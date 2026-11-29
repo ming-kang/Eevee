@@ -346,6 +346,38 @@ export function App() {
     "--ev-rail-w": `${layout.effectiveRailWidth}px`,
   } as CSSProperties;
 
+  const renderSidebar = (flyout: boolean) => {
+    const withDismiss = <Args extends unknown[]>(fn: (...args: Args) => void) =>
+      flyout
+        ? (...args: Args) => {
+            setFlyoutOpen(false);
+            fn(...args);
+          }
+        : fn;
+    return (
+      <Sidebar
+        showBrand={!flyout}
+        projects={projects}
+        boards={boards}
+        activeProject={activeProject}
+        route={surfaceRoute}
+        themePreference={theme.preference}
+        themeScheme={theme.scheme}
+        onOpenOverview={withDismiss(openOverview)}
+        onOpenProject={withDismiss(openProject)}
+        onOpenQuestion={withDismiss(openQuestion)}
+        onNewProject={withDismiss(() => setCreateOpen(true))}
+        onEditProject={withDismiss(setEditingProject)}
+        onDeleteProject={withDismiss(setDeletingProject)}
+        onOpenPalette={withDismiss(() => setPaletteOpen(true))}
+        onOpenControl={withDismiss(() => openControl("general"))}
+        onOpenShortcuts={withDismiss(() => setShortcutsOpen(true))}
+        onCycleTheme={theme.cycle}
+        onLogout={() => void logout()}
+      />
+    );
+  };
+
   return (
     <Tooltip.Provider delay={320} closeDelay={80}>
       <div className="ev-viewport">
@@ -419,27 +451,7 @@ export function App() {
                 onExpandSide={layout.toggleSide}
               />
             ) : (
-              <div className="ev-sidebar-inner">
-                <Sidebar
-                  projects={projects}
-                  boards={boards}
-                  activeProject={activeProject}
-                  route={surfaceRoute}
-                  themePreference={theme.preference}
-                  themeScheme={theme.scheme}
-                  onOpenOverview={openOverview}
-                  onOpenProject={(pid, view, wid) => openProject(pid, view, wid)}
-                  onOpenQuestion={openQuestion}
-                  onNewProject={() => setCreateOpen(true)}
-                  onEditProject={setEditingProject}
-                  onDeleteProject={setDeletingProject}
-                  onOpenPalette={() => setPaletteOpen(true)}
-                  onOpenControl={() => openControl("general")}
-                  onOpenShortcuts={() => setShortcutsOpen(true)}
-                  onCycleTheme={theme.cycle}
-                  onLogout={() => void logout()}
-                />
-              </div>
+              <div className="ev-sidebar-inner">{renderSidebar(false)}</div>
             )}
           </nav>
 
@@ -450,53 +462,7 @@ export function App() {
               onMouseEnter={openFlyout}
               onMouseLeave={scheduleCloseFlyout}
             >
-              <Sidebar
-                showBrand={false}
-                projects={projects}
-                boards={boards}
-                activeProject={activeProject}
-                route={surfaceRoute}
-                themePreference={theme.preference}
-                themeScheme={theme.scheme}
-                onOpenOverview={() => {
-                  setFlyoutOpen(false);
-                  openOverview();
-                }}
-                onOpenProject={(pid, view, wid) => {
-                  setFlyoutOpen(false);
-                  openProject(pid, view, wid);
-                }}
-                onOpenQuestion={(pid) => {
-                  setFlyoutOpen(false);
-                  openQuestion(pid);
-                }}
-                onNewProject={() => {
-                  setFlyoutOpen(false);
-                  setCreateOpen(true);
-                }}
-                onEditProject={(p) => {
-                  setFlyoutOpen(false);
-                  setEditingProject(p);
-                }}
-                onDeleteProject={(p) => {
-                  setFlyoutOpen(false);
-                  setDeletingProject(p);
-                }}
-                onOpenPalette={() => {
-                  setFlyoutOpen(false);
-                  setPaletteOpen(true);
-                }}
-                onOpenControl={() => {
-                  setFlyoutOpen(false);
-                  openControl("general");
-                }}
-                onOpenShortcuts={() => {
-                  setFlyoutOpen(false);
-                  setShortcutsOpen(true);
-                }}
-                onCycleTheme={theme.cycle}
-                onLogout={() => void logout()}
-              />
+              {renderSidebar(true)}
             </nav>
           )}
 

@@ -5,7 +5,9 @@ import {
   groupModelsByProvider,
   hasSelectableThinkingLevels,
   resolvePinnedModels,
+  resolveSelectedThinkingLevel,
   selectModelWithThinking,
+  stepThinkingFocusIndex,
   supportedThinkingLevelsOf,
   switchModelChoice,
   thinkingLevelsOfModel,
@@ -143,4 +145,49 @@ test("togglePinnedKey and resolvePinnedModels manage pinned ordering", () => {
     ["o3", "claude-sonnet-4"],
   );
   assert.deepEqual(togglePinnedKey(pinned2, "openai/o3"), ["anthropic/claude-sonnet-4"]);
+});
+
+test("resolveSelectedThinkingLevel and stepThinkingFocusIndex drive anchored pill keyboard focus", () => {
+  const [claude, , o3] = MODELS;
+  assert.ok(claude && o3);
+  const claudeLevels = thinkingLevelsOfModel(claude);
+  const o3Levels = thinkingLevelsOfModel(o3);
+
+  assert.equal(
+    resolveSelectedThinkingLevel(
+      claude,
+      { provider: "anthropic", modelId: "claude-sonnet-4" },
+      claudeLevels,
+    ),
+    "off",
+  );
+  assert.equal(
+    resolveSelectedThinkingLevel(
+      claude,
+      { provider: "anthropic", modelId: "claude-sonnet-4", thinkingLevel: "medium" },
+      claudeLevels,
+    ),
+    "medium",
+  );
+  assert.equal(
+    resolveSelectedThinkingLevel(
+      o3,
+      { provider: "anthropic", modelId: "claude-sonnet-4", thinkingLevel: "medium" },
+      o3Levels,
+    ),
+    undefined,
+  );
+  assert.equal(
+    resolveSelectedThinkingLevel(o3, { provider: "openai", modelId: "o3" }, o3Levels),
+    undefined,
+  );
+
+  assert.equal(stepThinkingFocusIndex(null, "ArrowLeft", claudeLevels, "medium"), undefined);
+  assert.equal(stepThinkingFocusIndex(null, "ArrowRight", [], undefined), undefined);
+  assert.equal(stepThinkingFocusIndex(null, "ArrowRight", claudeLevels, "medium"), 2);
+  assert.equal(stepThinkingFocusIndex(null, "ArrowRight", o3Levels, undefined), 0);
+  assert.equal(stepThinkingFocusIndex(2, "ArrowRight", claudeLevels, "medium"), 3);
+  assert.equal(stepThinkingFocusIndex(3, "ArrowRight", claudeLevels, "medium"), 0);
+  assert.equal(stepThinkingFocusIndex(1, "ArrowLeft", claudeLevels, "medium"), 0);
+  assert.equal(stepThinkingFocusIndex(0, "ArrowLeft", claudeLevels, "medium"), null);
 });

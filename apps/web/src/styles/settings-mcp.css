@@ -1,0 +1,198 @@
+.ev-mcp-form-top {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+  width: 100%;
+}
+
+.ev-mcp-form-toggles {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  flex-wrap: wrap;
+  width: 100%;
+}
+
+.ev-mcp-roles-group,
+.ev-mcp-roles-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ev-mcp-role-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8125rem;
+  color: var(--ev-fg-muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.ev-mcp-role-check > label {
+  cursor: pointer;
+}
+
+.ev-mcp-enable-switch {
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.ev-mcp-row-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  width: 100%;
+}
+
+.ev-mcp-row-title-col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.ev-mcp-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ev-mcp-row-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 0.8125rem;
+  color: var(--ev-fg-subtle);
+}
+
+.ev-mcp-row-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.ev-mcp-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ev-mcp-oauth-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 13px;
+  border-radius: 9px;
+  border: var(--ev-hairline) solid color-mix(in oklab, var(--ev-accent) 35%, var(--ev-border));
+  background: color-mix(in oklab, var(--ev-accent-soft) 55%, var(--ev-surface));
+}
+
+.ev-mcp-oauth-instructions {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.ev-mcp-oauth-url {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.8125rem;
+}
+
+.ev-mcp-oauth-url > a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.ev-mcp-oauth-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.8125rem;
+}
+
+.ev-mcp-oauth-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ev-mcp-oauth-input-row > :first-child {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.ev-mcp-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 13px;
+  border-radius: 9px;
+  border: var(--ev-hairline) solid var(--ev-border);
+  background: var(--ev-sidebar);
+  animation: ev-fade var(--ev-dur-fast) var(--ev-ease-out);
+}
+
+.ev-mcp-instructions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.8125rem;
+  color: var(--ev-fg-muted);
+}
+
+.ev-mcp-tools-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.ev-mcp-tools-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.ev-mcp-tools-table th,
+.ev-mcp-tools-table td {
+  padding: 7px 9px;
+  text-align: left;
+  vertical-align: middle;
+  border-top: var(--ev-hairline) solid var(--ev-separator);
+}
+
+.ev-mcp-tools-table thead th {
+  border-top: 0;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--ev-fg-subtle);
+}
+
+.ev-mcp-tool-desc {
+  color: var(--ev-fg-muted);
+  max-width: 420px;
+}
+
+.ev-mcp-log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}

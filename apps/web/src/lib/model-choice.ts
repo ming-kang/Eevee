@@ -173,3 +173,34 @@ export function thinkingLevelLocaleKey(level: ThinkingLevel): LocaleKey {
       return "modelMenu.thinking.max";
   }
 }
+
+export function resolveSelectedThinkingLevel(
+  activeModel: Pick<ModelInfo, "provider" | "id"> | undefined,
+  value: ModelChoice | undefined,
+  levels: readonly ThinkingLevel[],
+): ThinkingLevel | undefined {
+  if (!activeModel || !sameModelChoice(activeModel, value) || levels.length === 0) {
+    return undefined;
+  }
+  const candidate = value?.thinkingLevel ?? (levels.includes("off") ? "off" : undefined);
+  return candidate !== undefined && levels.includes(candidate) ? candidate : undefined;
+}
+
+export function stepThinkingFocusIndex(
+  current: number | null,
+  key: "ArrowRight" | "ArrowLeft",
+  levels: readonly ThinkingLevel[],
+  selectedLevel: ThinkingLevel | undefined,
+): number | null | undefined {
+  if (levels.length === 0) {
+    return current === null ? undefined : null;
+  }
+  if (current === null) {
+    if (key !== "ArrowRight") return undefined;
+    return selectedLevel !== undefined ? Math.max(0, levels.indexOf(selectedLevel)) : 0;
+  }
+  if (key === "ArrowRight") {
+    return (current + 1) % levels.length;
+  }
+  return current > 0 ? current - 1 : null;
+}

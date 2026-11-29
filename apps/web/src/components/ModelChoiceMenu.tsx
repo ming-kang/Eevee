@@ -1,6 +1,5 @@
 import {
   CheckIcon,
-  ChevronRightIcon,
   ExpandMoreIcon,
   SearchIcon,
   StarIcon,
@@ -9,7 +8,6 @@ import type { ModelChoice, ModelInfo, ThinkingLevel } from "@eevee/protocol";
 import {
   type CSSProperties,
   type KeyboardEvent,
-  type MouseEvent,
   useCallback,
   useEffect,
   useId,
@@ -19,14 +17,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import {
-  type ComputedPopoverPosition,
-  type ComputedSubmenuPosition,
-  computePopoverPosition,
-  computeSubmenuPosition,
-  isPointInSafeTriangle,
-  type Point2D,
-} from "../lib/floating.ts";
+import { type ComputedPopoverPosition, computePopoverPosition } from "../lib/floating.ts";
 import { formatTokens } from "../lib/format.ts";
 import { useI18n } from "../lib/i18n.ts";
 import {
@@ -36,8 +27,10 @@ import {
   modelInfoKey,
   readPinnedModelKeys,
   resolvePinnedModels,
+  resolveSelectedThinkingLevel,
   sameModelChoice,
   selectModelWithThinking,
+  stepThinkingFocusIndex,
   switchModelChoice,
   thinkingLevelLocaleKey,
   thinkingLevelsOfModel,
@@ -70,9 +63,6 @@ type MenuRow =
 const POPOVER_DESIRED_WIDTH = 360;
 const POPOVER_MAX_WIDTH = 440;
 const POPOVER_ESTIMATED_HEIGHT = 260;
-const SUBMENU_WIDTH = 156;
-const SUBMENU_GAP = 6;
-const SAFE_TRIANGLE_HOLD_MS = 180;
 
 export function ModelChoiceMenu({
   value,
@@ -93,30 +83,18 @@ export function ModelChoiceMenu({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
-  const listRef = useRef<HTMLDivElement | null>(null);
-  const submenuRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const rowRefs = useRef<Array<HTMLDivElement | null>>([]);
   const shouldScrollActiveRef = useRef(false);
-  const activeRowPointerRef = useRef<Point2D | undefined>(undefined);
-  const hoverTimerRef = useRef<number | undefined>(undefined);
 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
-  const [submenuFocusIndex, setSubmenuFocusIndex] = useState<number | null>(null);
+  const [thinkingFocusIndex, setThinkingFocusIndex] = useState<number | null>(null);
   const [pinnedKeys, setPinnedKeys] = useState<string[]>(() => readPinnedModelKeys());
   const [position, setPosition] = useState<ComputedPopoverPosition | undefined>(undefined);
-  const [submenuPosition, setSubmenuPosition] = useState<ComputedSubmenuPosition | undefined>(
-    undefined,
-  );
-  const [submenuHiddenByScroll, setSubmenuHiddenByScroll] = useState(false);
 
   const currentInfo = useMemo(() => findModelInfo(models, value), [models, value]);
-  const hasAnyThinkingModel = useMemo(
-    () => models.some((model) => hasSelectableThinkingLevels(model)),
-    [models],
-  );
   const groups = useMemo(() => groupModelsByProvider(models, query), [models, query]);
   const pinnedModels = useMemo(() => resolvePinnedModels(pinnedKeys, models), [pinnedKeys, models]);
 
@@ -146,74 +124,19 @@ export function ModelChoiceMenu({
     () => (hasSelectableThinkingLevels(activeModel) ? thinkingLevelsOfModel(activeModel) : []),
     [activeModel],
   );
-
-  const cancelPendingHover = useCallback(() => {
-    if (hoverTimerRef.current !== undefined) {
-      window.clearTimeout(hoverTimerRef.current);
-      hoverTimerRef.current = undefined;
-    }
-  }, []);
-
-  const closeMenu = useCallback(
-    (restoreFocus = false) => {
-      cancelPendingHover();
-      activeRowPointerRef.current = undefined;
-      setOpen(false);
-      setQuery("");
-      setSubmenuFocusIndex(null);
-      setSubmenuPosition(undefined);
-      setSubmenuHiddenByScroll(false);
-      if (restoreFocus) {
-        window.requestAnimationFrame(() => triggerRef.current?.focus());
-      }
-    },
-    [cancelPendingHover],
+  const selectedThinkingLevel = useMemo(
+    () => resolveSelectedThinkingLevel(activeModel, value, activeThinkingLevels),
+    [activeModel, value, activeThinkingLevels],
   );
 
-  useEffect(() => () => cancelPendingHover(), [cancelPendingHover]);
-
-  const updateSubmenuPosition = useCallback(() => {
-    if (!open || activeThinkingLevels.length === 0) {
-      setSubmenuPosition(undefined);
-      setSubmenuHiddenByScroll(false);
-      return;
+  const closeMenu = useCallback((restoreFocus = false) => {
+    setOpen(false);
+    setQuery("");
+    setThinkingFocusIndex(null);
+    if (restoreFocus) {
+      window.requestAnimationFrame(() => triggerRef.current?.focus());
     }
-    const popoverEl = popoverRef.current;
-    if (!popoverEl) return;
-    const parentRect = popoverEl.getBoundingClientRect();
-    const rowEl = rowRefs.current[safeActiveIndex];
-    const listEl = listRef.current;
-
-    let rowTop = parentRect.top;
-    if (rowEl && listEl) {
-      const rowRect = rowEl.getBoundingClientRect();
-      const listRect = listEl.getBoundingClientRect();
-      if (rowRect.bottom <= listRect.top + 2 || rowRect.top >= listRect.bottom - 2) {
-        setSubmenuPosition(undefined);
-        setSubmenuHiddenByScroll(true);
-        return;
-      }
-      rowTop = Math.max(listRect.top, Math.min(rowRect.top, listRect.bottom - 32));
-    }
-
-    setSubmenuHiddenByScroll(false);
-    const estimatedHeight = 32 + activeThinkingLevels.length * 32 + 12;
-    setSubmenuPosition(
-      computeSubmenuPosition({
-        parent: {
-          left: parentRect.left,
-          right: parentRect.right,
-          top: parentRect.top,
-          bottom: parentRect.bottom,
-        },
-        rowTop,
-        submenuWidth: SUBMENU_WIDTH,
-        estimatedHeight,
-        viewport: { width: window.innerWidth, height: window.innerHeight },
-        gap: SUBMENU_GAP,
-      }),
-    );
-  }, [open, activeThinkingLevels.length, safeActiveIndex]);
+  }, []);
 
   const updatePosition = useCallback(() => {
     const trigger = triggerRef.current;
@@ -242,16 +165,12 @@ export function ModelChoiceMenu({
   useLayoutEffect(() => {
     if (!open) {
       setPosition(undefined);
-      setSubmenuPosition(undefined);
       return;
     }
     updatePosition();
     const onScroll = (event: Event) => {
       const target = event.target;
-      if (
-        target instanceof Node &&
-        (popoverRef.current?.contains(target) || submenuRef.current?.contains(target))
-      ) {
+      if (target instanceof Node && popoverRef.current?.contains(target)) {
         return;
       }
       updatePosition();
@@ -281,11 +200,7 @@ export function ModelChoiceMenu({
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target;
       if (!(target instanceof Node)) return;
-      if (
-        rootRef.current?.contains(target) ||
-        popoverRef.current?.contains(target) ||
-        submenuRef.current?.contains(target)
-      ) {
+      if (rootRef.current?.contains(target) || popoverRef.current?.contains(target)) {
         return;
       }
       closeMenu(false);
@@ -315,14 +230,14 @@ export function ModelChoiceMenu({
     );
     shouldScrollActiveRef.current = true;
     setActiveIndex(Math.max(0, initial));
-    setSubmenuFocusIndex(null);
+    setThinkingFocusIndex(null);
   }, [open]);
 
   useEffect(() => {
     void query;
     shouldScrollActiveRef.current = true;
     setActiveIndex(0);
-    setSubmenuFocusIndex(null);
+    setThinkingFocusIndex(null);
   }, [query]);
 
   useLayoutEffect(() => {
@@ -331,8 +246,7 @@ export function ModelChoiceMenu({
       shouldScrollActiveRef.current = false;
       rowRefs.current[safeActiveIndex]?.scrollIntoView({ block: "nearest" });
     }
-    updateSubmenuPosition();
-  }, [open, position, safeActiveIndex, updateSubmenuPosition]);
+  }, [open, position, safeActiveIndex]);
 
   const handleToggleOpen = () => {
     if (disabled) return;
@@ -365,82 +279,44 @@ export function ModelChoiceMenu({
     writePinnedModelKeys(next);
   };
 
-  const activateRow = useCallback(
-    (idx: number) => {
-      cancelPendingHover();
-      setActiveIndex(idx);
-      setSubmenuFocusIndex(null);
-    },
-    [cancelPendingHover],
-  );
-
-  const handleRowPointerMove = (idx: number, event: MouseEvent<HTMLDivElement>) => {
-    const point: Point2D = { x: event.clientX, y: event.clientY };
-    if (idx === safeActiveIndex) {
-      activeRowPointerRef.current = point;
-      cancelPendingHover();
-      return;
-    }
-
-    const submenuEl = submenuRef.current;
-    const origin = activeRowPointerRef.current;
-    if (submenuEl && submenuPosition && origin) {
-      const rect = submenuEl.getBoundingClientRect();
-      if (
-        isPointInSafeTriangle(
-          point,
-          origin,
-          { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom },
-          submenuPosition.side,
-        )
-      ) {
-        cancelPendingHover();
-        hoverTimerRef.current = window.setTimeout(() => {
-          hoverTimerRef.current = undefined;
-          activeRowPointerRef.current = point;
-          setActiveIndex(idx);
-          setSubmenuFocusIndex(null);
-        }, SAFE_TRIANGLE_HOLD_MS);
-        return;
-      }
-    }
-
-    activeRowPointerRef.current = point;
-    activateRow(idx);
-  };
+  const activateRow = useCallback((idx: number) => {
+    setActiveIndex(idx);
+    setThinkingFocusIndex(null);
+  }, []);
 
   const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing) return;
 
-    if (submenuFocusIndex !== null && activeModel && activeThinkingLevels.length > 0) {
-      if (event.key === "ArrowDown") {
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      if (thinkingFocusIndex === null) {
+        const input = event.currentTarget;
+        if (
+          input.selectionStart !== null &&
+          input.selectionEnd !== null &&
+          (input.selectionStart !== input.value.length || input.selectionEnd !== input.value.length)
+        ) {
+          return;
+        }
+      }
+      const nextFocus = stepThinkingFocusIndex(
+        thinkingFocusIndex,
+        event.key,
+        activeThinkingLevels,
+        selectedThinkingLevel,
+      );
+      if (nextFocus !== undefined) {
         event.preventDefault();
-        setSubmenuFocusIndex((prev) => ((prev ?? 0) + 1) % activeThinkingLevels.length);
+        setThinkingFocusIndex(nextFocus);
         return;
       }
-      if (event.key === "ArrowUp") {
-        event.preventDefault();
-        setSubmenuFocusIndex(
-          (prev) => ((prev ?? 0) - 1 + activeThinkingLevels.length) % activeThinkingLevels.length,
-        );
-        return;
-      }
-      if (event.key === "ArrowLeft") {
-        event.preventDefault();
-        setSubmenuFocusIndex(null);
-        return;
-      }
+    }
+
+    if (thinkingFocusIndex !== null && activeModel && activeThinkingLevels.length > 0) {
       if (event.key === "Enter" || event.key === " ") {
-        const chosen = activeThinkingLevels[submenuFocusIndex];
+        const chosen = activeThinkingLevels[thinkingFocusIndex];
         if (!chosen) return;
         event.preventDefault();
         handlePickModelThinking(activeModel, chosen);
-        return;
-      }
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        closeMenu(true);
         return;
       }
     }
@@ -455,24 +331,6 @@ export function ModelChoiceMenu({
       event.preventDefault();
       shouldScrollActiveRef.current = true;
       activateRow((safeActiveIndex - 1 + flatRows.length) % flatRows.length);
-    } else if (event.key === "ArrowRight") {
-      if (!activeModel || activeThinkingLevels.length === 0) return;
-      const input = event.currentTarget;
-      if (
-        input.selectionStart !== null &&
-        input.selectionEnd !== null &&
-        (input.selectionStart !== input.value.length || input.selectionEnd !== input.value.length)
-      ) {
-        return;
-      }
-      event.preventDefault();
-      const effectiveLevel =
-        value?.thinkingLevel ?? (activeThinkingLevels.includes("off") ? "off" : undefined);
-      const selectedIdx =
-        sameModelChoice(activeModel, value) && effectiveLevel !== undefined
-          ? Math.max(0, activeThinkingLevels.indexOf(effectiveLevel))
-          : 0;
-      setSubmenuFocusIndex(selectedIdx);
     } else if (event.key === "Enter") {
       const target = flatRows[safeActiveIndex];
       if (!target) return;
@@ -504,7 +362,6 @@ export function ModelChoiceMenu({
     const key = `${prefix}:${modelInfoKey(model)}`;
     const selected = sameModelChoice(model, value);
     const pinned = pinnedKeys.includes(modelInfoKey(model));
-    const hasThinking = hasSelectableThinkingLevels(model);
     const isActive = idx === safeActiveIndex;
     return (
       <div
@@ -516,8 +373,7 @@ export function ModelChoiceMenu({
         tabIndex={-1}
         aria-selected={selected}
         className={`ev-model-menu-row${isActive ? " active" : ""}${selected ? " selected" : ""}`}
-        onMouseEnter={(event) => handleRowPointerMove(idx, event)}
-        onMouseMove={(event) => handleRowPointerMove(idx, event)}
+        onMouseEnter={() => activateRow(idx)}
         onClick={() => handlePickModel(model)}
         onKeyDown={(event) => {
           if (event.key === "Enter" || event.key === " ") {
@@ -546,11 +402,6 @@ export function ModelChoiceMenu({
         <span className="ev-model-menu-check" aria-hidden="true">
           {selected && <CheckIcon width={15} height={15} />}
         </span>
-        {hasAnyThinkingModel && (
-          <span className="ev-model-menu-chevron" aria-hidden="true">
-            {hasThinking && <ChevronRightIcon width={14} height={14} />}
-          </span>
-        )}
       </div>
     );
   };
@@ -565,180 +416,115 @@ export function ModelChoiceMenu({
       }
     : undefined;
 
-  const submenuStyle: CSSProperties | undefined = submenuPosition
-    ? {
-        left: submenuPosition.left,
-        top: submenuPosition.top,
-        width: submenuPosition.width,
-        maxHeight: submenuPosition.maxHeight,
-      }
-    : undefined;
-
-  const isActiveModelSelected = activeModel !== undefined && sameModelChoice(activeModel, value);
-  const selectedThinkingLevel = isActiveModelSelected
-    ? (value?.thinkingLevel ?? (activeThinkingLevels.includes("off") ? "off" : undefined))
-    : undefined;
-  const showInlineThinkingFallback =
-    open &&
-    isPositioned &&
-    activeModel !== undefined &&
-    activeThinkingLevels.length > 0 &&
-    submenuPosition === undefined &&
-    !submenuHiddenByScroll;
-
   const popoverNode =
     open && position ? (
-      <>
-        <div
-          ref={popoverRef}
-          id={menuId}
-          className={`ev-model-menu-popover placement-${position.placement}`}
-          style={popoverStyle}
-          role="dialog"
-          aria-label={ariaLabel ?? t("modelMenu.ariaLabel")}
-        >
-          <div className="ev-model-menu-search">
-            <SearchIcon width={15} height={15} />
-            <input
-              ref={searchRef}
-              type="search"
-              className="ev-raw-input"
-              value={query}
-              placeholder={t("modelMenu.searchPlaceholder")}
-              aria-label={t("modelMenu.searchPlaceholder")}
-              onChange={(event) => setQuery(event.target.value)}
-              onKeyDown={handleSearchKeyDown}
-            />
-          </div>
+      <div
+        ref={popoverRef}
+        id={menuId}
+        className={`ev-model-menu-popover placement-${position.placement}`}
+        style={popoverStyle}
+        role="dialog"
+        aria-label={ariaLabel ?? t("modelMenu.ariaLabel")}
+      >
+        <div className="ev-model-menu-search">
+          <SearchIcon width={15} height={15} />
+          <input
+            ref={searchRef}
+            type="search"
+            className="ev-raw-input"
+            value={query}
+            placeholder={t("modelMenu.searchPlaceholder")}
+            aria-label={t("modelMenu.searchPlaceholder")}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={handleSearchKeyDown}
+          />
+        </div>
 
-          <div
-            ref={listRef}
-            className="ev-model-menu-list"
-            role="listbox"
-            aria-label={t("modelMenu.model")}
-            onScroll={updateSubmenuPosition}
-          >
-            {showClear &&
-              (() => {
-                const idx = rowCursor++;
-                const selected = value === undefined;
-                return (
-                  <div
-                    key="__clear__"
-                    ref={(el) => {
-                      rowRefs.current[idx] = el;
-                    }}
-                    role="option"
-                    tabIndex={-1}
-                    aria-selected={selected}
-                    className={`ev-model-menu-row${idx === safeActiveIndex ? " active" : ""}${selected ? " selected" : ""}`}
-                    onMouseEnter={(event) => handleRowPointerMove(idx, event)}
-                    onMouseMove={(event) => handleRowPointerMove(idx, event)}
-                    onClick={handleClear}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" || event.key === " ") {
-                        event.preventDefault();
-                        handleClear();
-                      }
-                    }}
-                  >
-                    <span className="ev-truncate ev-model-menu-name">{clearLabel}</span>
-                    <span className="ev-model-menu-check" aria-hidden="true">
-                      {selected && <CheckIcon width={15} height={15} />}
-                    </span>
-                    {hasAnyThinkingModel && (
-                      <span className="ev-model-menu-chevron" aria-hidden="true" />
-                    )}
-                  </div>
-                );
-              })()}
-
-            {showPinned && (
-              <>
-                <div className="ev-model-menu-group">{t("modelMenu.pinned")}</div>
-                {pinnedModels.map((model) => renderModelRow(model, "pin"))}
-              </>
-            )}
-
-            {groups.map(([provider, list]) => (
-              <div key={provider}>
-                <div className="ev-model-menu-group">
-                  <ProviderIcon provider={provider} size={12} />
-                  <span>{provider}</span>
+        <div className="ev-model-menu-list" role="listbox" aria-label={t("modelMenu.model")}>
+          {showClear &&
+            (() => {
+              const idx = rowCursor++;
+              const selected = value === undefined;
+              return (
+                <div
+                  key="__clear__"
+                  ref={(el) => {
+                    rowRefs.current[idx] = el;
+                  }}
+                  role="option"
+                  tabIndex={-1}
+                  aria-selected={selected}
+                  className={`ev-model-menu-row${idx === safeActiveIndex ? " active" : ""}${selected ? " selected" : ""}`}
+                  onMouseEnter={() => activateRow(idx)}
+                  onClick={handleClear}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      handleClear();
+                    }
+                  }}
+                >
+                  <span className="ev-truncate ev-model-menu-name">{clearLabel}</span>
+                  <span className="ev-model-menu-check" aria-hidden="true">
+                    {selected && <CheckIcon width={15} height={15} />}
+                  </span>
                 </div>
-                {list.map((model) => renderModelRow(model, "grp"))}
-              </div>
-            ))}
+              );
+            })()}
 
-            {flatRows.length === 0 && (
-              <div className="ev-model-menu-empty">{t("modelMenu.empty")}</div>
-            )}
-          </div>
+          {showPinned && (
+            <>
+              <div className="ev-model-menu-group">{t("modelMenu.pinned")}</div>
+              {pinnedModels.map((model) => renderModelRow(model, "pin"))}
+            </>
+          )}
 
-          {showInlineThinkingFallback && activeModel && (
-            <div className="ev-model-thinking-footer">
-              <span className="ev-model-thinking-label">{t("modelMenu.thinking")}</span>
-              <div
-                className="ev-model-thinking-pills"
-                role="menu"
-                aria-label={t("modelMenu.thinking")}
-              >
-                {activeThinkingLevels.map((level) => {
-                  const pressed = selectedThinkingLevel === level;
-                  return (
-                    <button
-                      key={level}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={pressed}
-                      className="ev-model-thinking-pill ev-mono"
-                      onClick={() => handlePickModelThinking(activeModel, level)}
-                    >
-                      {t(thinkingLevelLocaleKey(level))}
-                    </button>
-                  );
-                })}
+          {groups.map(([provider, list]) => (
+            <div key={provider}>
+              <div className="ev-model-menu-group">
+                <ProviderIcon provider={provider} size={12} />
+                <span>{provider}</span>
               </div>
+              {list.map((model) => renderModelRow(model, "grp"))}
             </div>
+          ))}
+
+          {flatRows.length === 0 && (
+            <div className="ev-model-menu-empty">{t("modelMenu.empty")}</div>
           )}
         </div>
 
-        {activeModel && activeThinkingLevels.length > 0 && submenuPosition && submenuStyle && (
-          <div
-            ref={submenuRef}
-            className={`ev-model-thinking-submenu side-${submenuPosition.side}`}
-            style={submenuStyle}
-            role="menu"
-            aria-label={t("modelMenu.thinking")}
-            onMouseEnter={cancelPendingHover}
-          >
-            <div className="ev-model-thinking-submenu-title">{t("modelMenu.thinking")}</div>
-            <div className="ev-model-thinking-submenu-list">
-              {activeThinkingLevels.map((level, optionIdx) => {
+        {activeModel && activeThinkingLevels.length > 0 && (
+          <div className="ev-model-thinking-footer">
+            <span className="ev-model-thinking-label">{t("modelMenu.thinking")}</span>
+            <div
+              className="ev-model-thinking-pills"
+              role="menu"
+              aria-label={t("modelMenu.thinking")}
+            >
+              {activeThinkingLevels.map((level, pillIdx) => {
                 const selected = selectedThinkingLevel === level;
-                const focused = submenuFocusIndex === optionIdx;
+                const focused = thinkingFocusIndex === pillIdx;
                 return (
                   <button
                     key={level}
                     type="button"
                     role="menuitemradio"
                     aria-checked={selected}
-                    className={`ev-model-thinking-option ev-mono${focused ? " active" : ""}${selected ? " selected" : ""}`}
-                    onMouseEnter={() => setSubmenuFocusIndex(optionIdx)}
-                    onMouseLeave={() => setSubmenuFocusIndex(null)}
+                    className={`ev-model-thinking-pill ev-mono${focused ? " active" : ""}${selected ? " selected" : ""}`}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onMouseEnter={() => setThinkingFocusIndex(pillIdx)}
+                    onMouseLeave={() => setThinkingFocusIndex(null)}
                     onClick={() => handlePickModelThinking(activeModel, level)}
                   >
-                    <span className="ev-truncate">{t(thinkingLevelLocaleKey(level))}</span>
-                    <span className="ev-model-menu-check" aria-hidden="true">
-                      {selected && <CheckIcon width={14} height={14} />}
-                    </span>
+                    {t(thinkingLevelLocaleKey(level))}
                   </button>
                 );
               })}
             </div>
           </div>
         )}
-      </>
+      </div>
     ) : null;
 
   return (
