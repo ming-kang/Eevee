@@ -54,11 +54,12 @@ test("Slice 4B E2E: ask_user -> answer -> watch w1 -> bg task -> direct send -> 
           return {
             toolCalls: [
               {
-                name: "spawn_worker",
+                name: "worker",
                 arguments: {
+                  action: "spawn",
                   name: "ops",
                   prompt: "Start long monitor task in background.",
-                  ticketTitle: "Monitor deployment",
+                  title: "Monitor deployment",
                 },
               },
             ],
@@ -108,7 +109,7 @@ test("Slice 4B E2E: ask_user -> answer -> watch w1 -> bg task -> direct send -> 
         if (last.text.includes("Recorded user question q1")) {
           return { textChunks: ["Awaiting user confirmation."] };
         }
-        if (last.text.includes("Queued w1")) {
+        if (last.text.includes("Queued worker-")) {
           return { textChunks: ["Spawned worker ops."] };
         }
         if (last.text.includes("Started background task task-1")) {
@@ -173,11 +174,16 @@ test("Slice 4B E2E: ask_user -> answer -> watch w1 -> bg task -> direct send -> 
 
     await waitFor(async () => {
       const board = await fixture.client.getBoard(projectId);
-      const w1 = board.workers.find((w) => w.id === "w1");
-      return w1?.tasks.some((t) => t.id === "task-1" && t.status === "running") ?? false;
-    }, "worker w1 to start background task-1");
+      const w = board.workers.find((worker) => worker.name === "ops");
+      return w?.tasks.some((t) => t.id === "task-1" && t.status === "running") ?? false;
+    }, "worker ops to start background task-1");
 
-    const watchW1 = fixture.spawnCli(["watch", projectId, "w1"]);
+    const w1 = (await fixture.client.getBoard(projectId)).workers.find(
+      (worker) => worker.name === "ops",
+    )?.id;
+    assert.ok(w1 !== undefined);
+
+    const watchW1 = fixture.spawnCli(["watch", projectId, w1]);
     await watchW1.waitForStdout((out) => out.includes("Monitor task-1 started."), 15_000);
 
     const sendW1 = await fixture.runCli([
@@ -185,7 +191,7 @@ test("Slice 4B E2E: ask_user -> answer -> watch w1 -> bg task -> direct send -> 
       projectId,
       "Run slow check now",
       "--worker",
-      "w1",
+      w1,
       "--json",
     ]);
     assert.equal(sendW1.code, 0, sendW1.stderr);
@@ -193,18 +199,18 @@ test("Slice 4B E2E: ask_user -> answer -> watch w1 -> bg task -> direct send -> 
 
     await watchW1.waitForStdout((out) => out.includes("Starting slow check..."), 15_000);
 
-    const interruptRes = await fixture.runCli(["interrupt", projectId, "w1", "--json"]);
+    const interruptRes = await fixture.runCli(["interrupt", projectId, w1, "--json"]);
     assert.equal(interruptRes.code, 0, interruptRes.stderr);
     parseWithSchema(OkResponseSchema, JSON.parse(interruptRes.stdout));
 
     await waitFor(async () => {
       const board = await fixture.client.getBoard(projectId);
-      const w1 = board.workers.find((w) => w.id === "w1");
-      const task1 = w1?.tasks.find((t) => t.id === "task-1");
-      return task1?.status === "running" && w1?.status === "running";
+      const worker = board.workers.find((w) => w.id === w1);
+      const task1 = worker?.tasks.find((t) => t.id === "task-1");
+      return task1?.status === "running" && worker?.status === "running";
     }, "task-1 to remain running after interrupt");
 
-    const retryRes = await fixture.runCli(["retry", projectId, "w1", "--json"]);
+    const retryRes = await fixture.runCli(["retry", projectId, w1, "--json"]);
     assert.equal(retryRes.code, 0, retryRes.stderr);
     parseWithSchema(SendMessageResponseSchema, JSON.parse(retryRes.stdout));
 
@@ -219,7 +225,7 @@ test("Slice 4B E2E: ask_user -> answer -> watch w1 -> bg task -> direct send -> 
             "task",
             "read",
             projectId,
-            "w1",
+            w1,
             "task-1",
             "--mode",
             "head",
@@ -235,7 +241,7 @@ test("Slice 4B E2E: ask_user -> answer -> watch w1 -> bg task -> direct send -> 
         "task",
         "read",
         projectId,
-        "w1",
+        w1,
         "task-1",
         "--mode",
         "head",
@@ -257,7 +263,7 @@ test("Slice 4B E2E: ask_user -> answer -> watch w1 -> bg task -> direct send -> 
         "task",
         "read",
         projectId,
-        "w1",
+        w1,
         "task-1",
         "--since-bytes",
         String(sinceOffset),
@@ -274,7 +280,7 @@ test("Slice 4B E2E: ask_user -> answer -> watch w1 -> bg task -> direct send -> 
       "task",
       "read",
       projectId,
-      "w1",
+      w1,
       "task-1",
       "--mode",
       "tail",
@@ -282,7 +288,7 @@ test("Slice 4B E2E: ask_user -> answer -> watch w1 -> bg task -> direct send -> 
       "256",
     ]);
     assert.equal(humanTaskRead.code, 0, humanTaskRead.stderr);
-    assert.ok(humanTaskRead.stdout.includes("Worker w1 task task-1 [running]"));
+    assert.ok(humanTaskRead.stdout.includes(`Worker ${w1} task task-1 [running]`));
 
     const projectListJson = await fixture.runCli([
       "task",
@@ -297,7 +303,7 @@ test("Slice 4B E2E: ask_user -> answer -> watch w1 -> bg task -> direct send -> 
       tasks: Array<{ workerId?: string; id: string; status: string }>;
     };
     assert.equal(listedProject.tasks.length, 1);
-    assert.equal(listedProject.tasks[0]?.workerId, "w1");
+    assert.equal(listedProject.tasks[0]?.workerId, w1);
     assert.equal(listedProject.tasks[0]?.id, "task-1");
     assert.equal(listedProject.tasks[0]?.status, "running");
 
@@ -305,7 +311,7 @@ test("Slice 4B E2E: ask_user -> answer -> watch w1 -> bg task -> direct send -> 
       "task",
       "list",
       projectId,
-      "w1",
+      w1,
       "--status",
       "active",
       "--json",
@@ -320,14 +326,14 @@ test("Slice 4B E2E: ask_user -> answer -> watch w1 -> bg task -> direct send -> 
 
     const projectListHuman = await fixture.runCli(["task", "list", projectId]);
     assert.equal(projectListHuman.code, 0, projectListHuman.stderr);
-    assert.ok(projectListHuman.stdout.includes("w1\ttask-1\trunning"));
+    assert.ok(projectListHuman.stdout.includes(`${w1}\ttask-1\trunning`));
 
     await waitFor(async () => {
       const res = await fixture.runCli([
         "task",
         "read",
         projectId,
-        "w1",
+        w1,
         "task-1",
         "--filter",
         "/^line-2$/",
@@ -352,7 +358,7 @@ test("Slice 4B E2E: ask_user -> answer -> watch w1 -> bg task -> direct send -> 
       "task",
       "read",
       projectId,
-      "w1",
+      w1,
       "task-1",
       "--filter",
       "/^line-2$/",
@@ -363,13 +369,13 @@ test("Slice 4B E2E: ask_user -> answer -> watch w1 -> bg task -> direct send -> 
     assert.ok(filteredHuman.stdout.includes("Matches: 1 of 1 line(s)"));
     assert.ok(filteredHuman.stdout.includes("2: line-2"));
 
-    const watchTask = fixture.spawnCli(["task", "watch", projectId, "w1", "task-1"]);
+    const watchTask = fixture.spawnCli(["task", "watch", projectId, w1, "task-1"]);
     await watchTask.waitForStdout(
-      (out) => out.includes("Worker w1 task task-1 [running]") && out.includes("line-"),
+      (out) => out.includes(`Worker ${w1} task task-1 [running]`) && out.includes("line-"),
       15_000,
     );
 
-    const killRes = await fixture.runCli(["task", "kill", projectId, "w1", "task-1", "--json"]);
+    const killRes = await fixture.runCli(["task", "kill", projectId, w1, "task-1", "--json"]);
     assert.equal(killRes.code, 0, killRes.stderr);
     const killed = parseWithSchema(KillWorkerTaskResponseSchema, JSON.parse(killRes.stdout));
     assert.equal(killed.task.status, "cancelled");
@@ -401,7 +407,7 @@ test("Slice 4B E2E: ask_user -> answer -> watch w1 -> bg task -> direct send -> 
       "task",
       "watch",
       projectId,
-      "w1",
+      w1,
       "task-1",
       "--filter",
       "/^line-2$/",
@@ -427,7 +433,7 @@ test("Slice 4B E2E: ask_user -> answer -> watch w1 -> bg task -> direct send -> 
       "task",
       "watch",
       projectId,
-      "w1",
+      w1,
       "task-1",
       "--filter",
       "/^line-2$/",
@@ -441,7 +447,7 @@ test("Slice 4B E2E: ask_user -> answer -> watch w1 -> bg task -> direct send -> 
     assert.ok(watchFinishedFiltered.stdout.includes("[end] terminal"));
 
     await waitFor(async () => {
-      const workerEntries = await fixture.client.listEntries(projectId, "w1", { limit: 500 });
+      const workerEntries = await fixture.client.listEntries(projectId, w1, { limit: 500 });
       const routerEntries = await fixture.client.listEntries(projectId, "router", { limit: 500 });
       return (
         workerEntries.entries.some((e) =>
@@ -453,7 +459,7 @@ test("Slice 4B E2E: ask_user -> answer -> watch w1 -> bg task -> direct send -> 
       );
     }, "worker and router to settle after user kill steer notice");
 
-    const workerEntriesAfterKill = await fixture.client.listEntries(projectId, "w1", {
+    const workerEntriesAfterKill = await fixture.client.listEntries(projectId, w1, {
       limit: 500,
     });
     assert.ok(
@@ -463,7 +469,7 @@ test("Slice 4B E2E: ask_user -> answer -> watch w1 -> bg task -> direct send -> 
     );
 
     const finalBoard = await fixture.client.getBoard(projectId);
-    const w1Final = finalBoard.workers.find((w) => w.id === "w1");
+    const w1Final = finalBoard.workers.find((w) => w.id === w1);
     assert.equal(w1Final?.status, "idle");
     assert.equal(w1Final?.activeTaskCount, 0);
   } finally {

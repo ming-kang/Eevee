@@ -528,7 +528,12 @@ test("settings, model profiles, project update, and memory take effect live on t
       const secondPrompt = seenPrompts[1] ?? "";
       assert.ok(secondPrompt.includes("Memory v2 strict"));
       assert.ok(secondPrompt.includes("Project: Beta"));
-      assert.ok(secondPrompt.includes("fast-worker"));
+      assert.ok(
+        secondPrompt.includes(
+          "Configured Worker model profiles (pass `profile` name to `worker` spawn or send):",
+        ),
+      );
+      assert.ok(secondPrompt.includes("- fast-worker: Quick edits"));
       assert.ok(secondPrompt.includes("Prefer fast-worker for simple tasks."));
       assert.equal(seenModels[1], "faux-2");
 
@@ -536,6 +541,54 @@ test("settings, model profiles, project update, and memory take effect live on t
       assert.equal(cleared.memory, null);
       await sendAndWait("turn 3");
       assert.equal(seenPrompts[2]?.includes("Memory v2 strict"), false);
+
+      let workerObservedModel: string | undefined;
+      const profileSpawnBrain: FauxResponseFactory = (context, _opts, _state, model) => {
+        const last = lastMessage(context);
+        if (last?.role === "user" && messageText(last).includes("spawn-with-profile")) {
+          return fauxAssistantMessage(
+            [
+              fauxToolCall("worker", {
+                action: "spawn",
+                name: "profile-runner",
+                profile: "fast-worker",
+                prompt: "execute-profiled-task",
+              }),
+            ],
+            { stopReason: "toolUse" },
+          );
+        }
+        if (last?.role === "user" && messageText(last).includes("execute-profiled-task")) {
+          workerObservedModel = model.id;
+          return fauxAssistantMessage("profiled worker completed");
+        }
+        if (last?.role === "toolResult" && last.toolName === "worker") {
+          return fauxAssistantMessage("spawned profile-runner");
+        }
+        return fauxAssistantMessage("done");
+      };
+      faux.setResponses(Array.from({ length: 10 }, () => profileSpawnBrain));
+
+      await client.patchSettings({
+        models: {
+          router: { provider: faux.provider.id, modelId: MODEL_ID },
+          worker: { provider: faux.provider.id, modelId: MODEL_ID },
+        },
+      });
+      await client.sendMessage(projectId, "router", { text: "spawn-with-profile" });
+      await waitFor(async () => {
+        const board = await client.getBoard(projectId);
+        return board.workers.some((w) => w.name === "profile-runner" && w.status === "idle");
+      }, "profile-runner worker to finish on fast-worker profile");
+
+      assert.equal(workerObservedModel, "faux-2");
+      const boardWithProfile = await client.getBoard(projectId);
+      const profiledWorker = boardWithProfile.workers.find((w) => w.name === "profile-runner");
+      assert.equal(profiledWorker?.profile, "fast-worker");
+      assert.deepEqual(profiledWorker?.model, {
+        provider: faux.provider.id,
+        modelId: "faux-2",
+      });
     } finally {
       await foreground.close();
     }
@@ -1510,11 +1563,11 @@ test("GET /boards/stream multiplexes snapshots, creations, live updates, hiberna
       const last = lastMessage(context);
       if (last?.role === "user" && messageText(last).includes("spawn-one")) {
         return fauxAssistantMessage(
-          [fauxToolCall("spawn_worker", { name: "helper", prompt: "do-job" })],
+          [fauxToolCall("worker", { action: "spawn", name: "helper", prompt: "do-job" })],
           { stopReason: "toolUse" },
         );
       }
-      if (last?.role === "toolResult" && last.toolName === "spawn_worker") {
+      if (last?.role === "toolResult" && last.toolName === "worker") {
         return fauxAssistantMessage("spawned");
       }
       return fauxAssistantMessage("ack");

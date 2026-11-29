@@ -172,7 +172,7 @@ test("CLI validates 4B flags/arguments and formats 4B outputs cleanly", async ()
       "task",
       "read",
       "demo",
-      "w1",
+      "worker-a1b2c3",
       "task-1",
       "--mode",
       "middle",
@@ -186,7 +186,7 @@ test("CLI validates 4B flags/arguments and formats 4B outputs cleanly", async ()
       "task",
       "read",
       "demo",
-      "w1",
+      "worker-a1b2c3",
       "task-1",
       "--since-bytes",
       "-1",
@@ -207,7 +207,7 @@ test("CLI validates 4B flags/arguments and formats 4B outputs cleanly", async ()
     "Answered question q1 (1 answer)",
   );
 
-  const formattedTask = formatTaskOutput("w1", {
+  const formattedTask = formatTaskOutput("worker-a1b2c3", {
     task: {
       id: "task-1",
       command: "node -e 'console.log(1)'",
@@ -222,7 +222,7 @@ test("CLI validates 4B flags/arguments and formats 4B outputs cleanly", async ()
       endByte: 12,
     },
   });
-  assert.ok(formattedTask.includes("Worker w1 task task-1 [running]"));
+  assert.ok(formattedTask.includes("Worker worker-a1b2c3 task task-1 [running]"));
   assert.ok(formattedTask.includes("Bytes 0..12 of 12"));
   assert.ok(formattedTask.includes("line1\nline2"));
 });
@@ -274,23 +274,51 @@ test("parseModelFlag and formatBoard handle valid and edge-case inputs", () => {
   const formatted = formatBoard({
     workers: [
       {
-        id: "w1",
+        id: "worker-a1b2c3",
+        ticketId: "ticket-a1b2c3",
         name: "builder",
         cwd: "/ws",
         conversationId: 2,
-        activeTicketId: "t1",
         createdAt: 1,
         status: "running",
         activeTaskCount: 1,
         tasks: [],
       },
     ],
-    tickets: [{ id: "t1", workerId: "w1", title: "Build", status: "open", createdAt: 1 }],
+    tickets: [
+      {
+        id: "ticket-a1b2c3",
+        workerId: "worker-a1b2c3",
+        title: "Build",
+        body: "Spec",
+        todos: [
+          { content: "Step 1", status: "completed" },
+          { content: "Step 2", status: "pending" },
+        ],
+        status: "open",
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      {
+        id: "ticket-d4e5f6",
+        title: "Draft idea",
+        body: "",
+        todos: [],
+        status: "draft",
+        createdAt: 2,
+        updatedAt: 2,
+      },
+    ],
     questions: [{ id: "q1", items: [{ question: "Target port?" }], askedAt: 2 }],
   });
   assert.ok(
-    formatted.includes('w1 "builder" [running] — ticket t1 (Build), 1 running background task(s)'),
+    formatted.includes(
+      'worker-a1b2c3 "builder" [running] — ticket ticket-a1b2c3 (Build) (1/2 todos), 1 running background task(s)',
+    ),
   );
+  assert.ok(formatted.includes("ticket-a1b2c3 [open] (worker-a1b2c3) Build (1/2 todos)"));
+  assert.ok(formatted.includes("- ticket-d4e5f6 [draft] Draft idea"));
+  assert.equal(formatted.includes("undefined"), false);
   assert.ok(formatted.includes("q1: Target port?"));
 });
 
@@ -724,7 +752,7 @@ test("CLI validates task list, read, and watch flags cleanly", async () => {
       "task",
       "read",
       "demo",
-      "w1",
+      "worker-a1b2c3",
       "task-1",
       "--end-byte",
       "-1",
@@ -732,7 +760,17 @@ test("CLI validates task list, read, and watch flags cleanly", async () => {
     /Invalid --end-byte/,
   );
   await assert.rejects(
-    program.parseAsync(["node", "eevee", "task", "read", "demo", "w1", "task-1", "--filter", ""]),
+    program.parseAsync([
+      "node",
+      "eevee",
+      "task",
+      "read",
+      "demo",
+      "worker-a1b2c3",
+      "task-1",
+      "--filter",
+      "",
+    ]),
     /Invalid --filter/,
   );
   await assert.rejects(
@@ -742,7 +780,7 @@ test("CLI validates task list, read, and watch flags cleanly", async () => {
       "task",
       "read",
       "demo",
-      "w1",
+      "worker-a1b2c3",
       "task-1",
       "--filter",
       "/[unclosed/",
@@ -750,7 +788,17 @@ test("CLI validates task list, read, and watch flags cleanly", async () => {
     /Invalid filter regular expression/,
   );
   await assert.rejects(
-    program.parseAsync(["node", "eevee", "task", "read", "demo", "w1", "task-1", "--context", "1"]),
+    program.parseAsync([
+      "node",
+      "eevee",
+      "task",
+      "read",
+      "demo",
+      "worker-a1b2c3",
+      "task-1",
+      "--context",
+      "1",
+    ]),
     /--context requires --filter/,
   );
   await assert.rejects(
@@ -760,7 +808,7 @@ test("CLI validates task list, read, and watch flags cleanly", async () => {
       "task",
       "read",
       "demo",
-      "w1",
+      "worker-a1b2c3",
       "task-1",
       "--filter",
       "err",
@@ -776,7 +824,7 @@ test("CLI validates task list, read, and watch flags cleanly", async () => {
       "task",
       "read",
       "demo",
-      "w1",
+      "worker-a1b2c3",
       "task-1",
       "--filter",
       "err",
@@ -792,7 +840,7 @@ test("CLI validates task list, read, and watch flags cleanly", async () => {
       "task",
       "read",
       "demo",
-      "w1",
+      "worker-a1b2c3",
       "task-1",
       "--filter",
       "err",
@@ -809,7 +857,7 @@ test("CLI validates task list, read, and watch flags cleanly", async () => {
       "task",
       "watch",
       "demo",
-      "w1",
+      "worker-a1b2c3",
       "task-1",
       "--mode",
       "middle",
@@ -823,7 +871,7 @@ test("CLI validates task list, read, and watch flags cleanly", async () => {
       "task",
       "watch",
       "demo",
-      "w1",
+      "worker-a1b2c3",
       "task-1",
       "--since-bytes",
       "-5",
@@ -837,7 +885,7 @@ test("CLI validates task list, read, and watch flags cleanly", async () => {
       "task",
       "watch",
       "demo",
-      "w1",
+      "worker-a1b2c3",
       "task-1",
       "--context",
       "2",
@@ -851,7 +899,7 @@ test("CLI validates task list, read, and watch flags cleanly", async () => {
       "task",
       "watch",
       "demo",
-      "w1",
+      "worker-a1b2c3",
       "task-1",
       "--filter",
       "err",
@@ -867,7 +915,7 @@ test("CLI validates task list, read, and watch flags cleanly", async () => {
       "task",
       "watch",
       "demo",
-      "w1",
+      "worker-a1b2c3",
       "task-1",
       "--filter",
       "/[bad/",
@@ -3129,7 +3177,7 @@ test("eevee task list <project> calls GET /projects/:id/tasks directly without f
         tasks: [
           {
             id: "task-1",
-            workerId: "w2",
+            workerId: "worker-b2b2b2",
             command: "npm test",
             status: "running",
             startedAt: 200,
@@ -3138,7 +3186,7 @@ test("eevee task list <project> calls GET /projects/:id/tasks directly without f
       });
       return;
     }
-    if (req.method === "GET" && url.startsWith("/projects/demo/workers/w1/tasks")) {
+    if (req.method === "GET" && url.startsWith("/projects/demo/workers/worker-a1a1a1/tasks")) {
       writeHttpJson(res, 200, {
         tasks: [
           {
@@ -3179,7 +3227,7 @@ test("eevee task list <project> calls GET /projects/:id/tasks directly without f
       calls.some((call) => call.includes("/board")),
       false,
     );
-    assert.equal(logs[0], "w2\ttask-1\trunning\tnpm test");
+    assert.equal(logs[0], "worker-b2b2b2\ttask-1\trunning\tnpm test");
 
     logs.length = 0;
     await run(["task", "list", "demo", "--json"]);
@@ -3188,7 +3236,7 @@ test("eevee task list <project> calls GET /projects/:id/tasks directly without f
       tasks: [
         {
           id: "task-1",
-          workerId: "w2",
+          workerId: "worker-b2b2b2",
           command: "npm test",
           status: "running",
           startedAt: 200,
@@ -3197,8 +3245,8 @@ test("eevee task list <project> calls GET /projects/:id/tasks directly without f
     });
 
     logs.length = 0;
-    await run(["task", "list", "demo", "w1", "--status", "finished"]);
-    assert.equal(calls.at(-1), "GET /projects/demo/workers/w1/tasks?status=finished");
+    await run(["task", "list", "demo", "worker-a1a1a1", "--status", "finished"]);
+    assert.equal(calls.at(-1), "GET /projects/demo/workers/worker-a1a1a1/tasks?status=finished");
     assert.equal(logs[0], "task-9\tcompleted (exit 0)\techo hi");
   } finally {
     console.log = originalLog;

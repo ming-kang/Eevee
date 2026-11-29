@@ -21,7 +21,9 @@ import {
   type AnswerQuestionResponse,
   type ConversationRef,
   type CreateProjectRequest,
+  type CreateTicketRequest,
   type DeleteProjectResponse,
+  type DeleteTicketResponse,
   EntriesQuerySchema,
   type EntryRecordPayload,
   type GetProjectResponse,
@@ -45,7 +47,9 @@ import {
   type ScanOrder,
   type SendMessageRequest,
   type SendMessageResponse,
+  type TicketResponse,
   type UpdateProjectRequest,
+  type UpdateTicketRequest,
   validateTaskReadOptions as validateProtocolTaskReadOptions,
   type WorkerId,
 } from "@eevee/protocol";
@@ -118,6 +122,13 @@ export type ProjectsHandle = {
     questionId: QuestionId,
     input: AnswerQuestionRequest,
   ): Promise<AnswerQuestionResponse>;
+  createTicket(projectId: string, input: CreateTicketRequest): Promise<TicketResponse>;
+  updateTicket(
+    projectId: string,
+    ticketId: string,
+    input: UpdateTicketRequest,
+  ): Promise<TicketResponse>;
+  deleteTicket(projectId: string, ticketId: string): Promise<DeleteTicketResponse>;
   listProjectTasks(
     projectId: string,
     options?: CoreListWorkerTasksOptions,
@@ -371,6 +382,38 @@ export async function answerQuestion(
   }));
 }
 
+export async function createTicket(
+  deps: ProjectOpsDeps,
+  projectId: string,
+  input: CreateTicketRequest,
+): Promise<TicketResponse> {
+  return inProject(deps, projectId, async (handle) => ({
+    ticket: await handle.createTicket(input, BACKGROUND_CONTEXT),
+  }));
+}
+
+export async function updateTicket(
+  deps: ProjectOpsDeps,
+  projectId: string,
+  ticketId: string,
+  input: UpdateTicketRequest,
+): Promise<TicketResponse> {
+  return inProject(deps, projectId, async (handle) => ({
+    ticket: await handle.updateTicket(ticketId, input, BACKGROUND_CONTEXT),
+  }));
+}
+
+export async function deleteTicket(
+  deps: ProjectOpsDeps,
+  projectId: string,
+  ticketId: string,
+): Promise<DeleteTicketResponse> {
+  return inProject(deps, projectId, async (handle) => ({
+    ok: true,
+    id: await handle.deleteTicket(ticketId, BACKGROUND_CONTEXT),
+  }));
+}
+
 export async function listProjectTasks(
   deps: ProjectOpsDeps,
   projectId: string,
@@ -517,6 +560,15 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
     ),
     answerQuestion: guardAsync(deps.assertOpen, (projectId, questionId, input) =>
       answerQuestion(deps, projectId, questionId, input),
+    ),
+    createTicket: guardAsync(deps.assertOpen, (projectId, input) =>
+      createTicket(deps, projectId, input),
+    ),
+    updateTicket: guardAsync(deps.assertOpen, (projectId, ticketId, input) =>
+      updateTicket(deps, projectId, ticketId, input),
+    ),
+    deleteTicket: guardAsync(deps.assertOpen, (projectId, ticketId) =>
+      deleteTicket(deps, projectId, ticketId),
     ),
     listProjectTasks: guardAsync(deps.assertOpen, (projectId, options) =>
       listProjectTasks(deps, projectId, options),

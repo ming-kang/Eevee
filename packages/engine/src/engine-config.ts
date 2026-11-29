@@ -70,17 +70,9 @@ export function formatModelProfiles(doc: ModelProfilesDocument): string | undefi
   if (doc.profiles.length === 0 && !notes) return undefined;
   const lines: string[] = [];
   if (doc.profiles.length > 0) {
-    lines.push(
-      "Configured model profiles (pass `provider/modelId` and optional `thinkingLevel` to `spawn_worker` or `message_worker`):",
-    );
+    lines.push("Configured Worker model profiles (pass `profile` name to `worker` spawn or send):");
     for (const profile of doc.profiles) {
-      const thinking =
-        profile.model.thinkingLevel === undefined
-          ? ""
-          : ` (thinking: ${profile.model.thinkingLevel})`;
-      lines.push(
-        `- ${profile.id}: ${profile.model.provider}/${profile.model.modelId}${thinking} — ${profile.description}`,
-      );
+      lines.push(`- ${profile.id}: ${profile.description}`);
     }
   }
   if (notes) {

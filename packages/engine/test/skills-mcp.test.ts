@@ -671,14 +671,14 @@ test("non-blocking Engine.open with slow MCP server, role filtering, and MCP log
       const sys = getCurrentSystemPrompt(context.messages);
       const tools = getCurrentTools(context.messages).map((t) => t.name);
       const last = lastMessage(context);
-      if (sys.includes("You are an Eevee Worker")) {
+      if (sys.includes("You are a Worker")) {
         workerTools = tools;
         return fauxAssistantMessage("worker-done");
       }
       routerTools = tools;
       if (last?.role === "user" && messageText(last).includes("delegate")) {
         return fauxAssistantMessage(
-          [fauxToolCall("spawn_worker", { name: "w", prompt: "inspect" })],
+          [fauxToolCall("worker", { action: "spawn", name: "w", prompt: "inspect" })],
           { stopReason: "toolUse" },
         );
       }

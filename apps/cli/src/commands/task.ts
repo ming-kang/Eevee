@@ -72,7 +72,7 @@ export function registerTaskCommands(program: Command, env: NodeJS.ProcessEnv): 
     .command("list")
     .description("List background tasks for a project or Worker")
     .argument("<project>", "Project ID")
-    .argument("[worker]", "Worker ID (e.g. w1)")
+    .argument("[worker]", "Worker ID (e.g. worker-a1b2c3)")
     .option("--status <status>", "Filter by status: all, active, or finished")
     .option("--limit <n>", "Maximum number of tasks to return")
     .option("--json", "Output JSON")
@@ -113,7 +113,7 @@ export function registerTaskCommands(program: Command, env: NodeJS.ProcessEnv): 
     .command("read")
     .description("Read output from a Worker background task")
     .argument("<project>", "Project ID")
-    .argument("<worker>", "Worker ID (e.g. w1)")
+    .argument("<worker>", "Worker ID (e.g. worker-a1b2c3)")
     .argument("<taskId>", "Task ID (e.g. task-1)");
   addTaskReadOptions(taskReadCommand, { includeEndByte: true })
     .option("--json", "Output JSON")
@@ -157,7 +157,7 @@ export function registerTaskCommands(program: Command, env: NodeJS.ProcessEnv): 
     .command("watch")
     .description("Stream live output and status for a Worker background task")
     .argument("<project>", "Project ID")
-    .argument("<worker>", "Worker ID (e.g. w1)")
+    .argument("<worker>", "Worker ID (e.g. worker-a1b2c3)")
     .argument("<taskId>", "Task ID (e.g. task-1)");
   addTaskReadOptions(taskWatchCommand)
     .option("--json", "Output NDJSON stream events")
@@ -213,7 +213,7 @@ export function registerTaskCommands(program: Command, env: NodeJS.ProcessEnv): 
     .command("kill")
     .description("Kill a running Worker background task")
     .argument("<project>", "Project ID")
-    .argument("<worker>", "Worker ID (e.g. w1)")
+    .argument("<worker>", "Worker ID (e.g. worker-a1b2c3)")
     .argument("<taskId>", "Task ID (e.g. task-1)")
     .option("--json", "Output JSON")
     .action(

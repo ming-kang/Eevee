@@ -389,17 +389,18 @@ test("4D Engine crash during a Worker run resumes and hands off exactly once", a
       return {
         toolCalls: [
           {
-            name: "spawn_worker",
+            name: "worker",
             arguments: {
+              action: "spawn",
               name: "durable-worker",
               prompt: "do durable work",
-              ticketTitle: "Durable work",
+              title: "Durable work",
             },
           },
         ],
       };
     }
-    if (last.role === "tool" && last.toolName === "spawn_worker") {
+    if (last.role === "tool" && last.toolName === "worker") {
       return { textChunks: ["Delegated durable work."] };
     }
     throw new Error(`Unexpected request: ${JSON.stringify(last)}`);
@@ -436,7 +437,9 @@ test("4D Engine crash during a Worker run resumes and hands off exactly once", a
 
     const board = await (await fixture.client()).getBoard(projectId);
     assert.equal(board.workers.length, 1);
-    assert.equal(board.tickets.find((ticket) => ticket.workerId === "w1")?.status, "open");
+    const workerId = board.workers[0]?.id;
+    assert.ok(workerId !== undefined);
+    assert.equal(board.tickets.find((ticket) => ticket.workerId === workerId)?.status, "open");
     const currentSupervisor = await readSupervisorState(join(fixture.homeDir, "supervisor.json"));
     assert.equal(currentSupervisor?.pid, supervisor.pid);
     assert.equal(currentSupervisor?.restartCount, 1);

@@ -42,11 +42,12 @@ test("Slice 4A E2E: rejects invalid auth, runs Router -> Worker -> Handoff -> Bo
           return {
             toolCalls: [
               {
-                name: "spawn_worker",
+                name: "worker",
                 arguments: {
+                  action: "spawn",
                   name: "builder",
                   prompt: "Create hello.txt with a greeting.",
-                  ticketTitle: "Build greeting",
+                  title: "Build greeting",
                 },
               },
             ],
@@ -55,7 +56,7 @@ test("Slice 4A E2E: rejects invalid auth, runs Router -> Worker -> Handoff -> Bo
       }
 
       if (last.role === "tool") {
-        if (last.text.includes("Queued w1")) {
+        if (last.text.includes("Queued worker-")) {
           return {
             textChunks: ["Delegating ", "work to builder."],
             chunkDelayMs: 65,
@@ -163,7 +164,7 @@ test("Slice 4A E2E: rejects invalid auth, runs Router -> Worker -> Handoff -> Bo
     assert.equal(watchedText.split("Delegating work to builder.").length - 1, 1);
     assert.equal(watchedText.split("Worker finished! Result is ready.").length - 1, 1);
     assert.ok(watchedText.includes("[user] Build the greeting file."));
-    assert.ok(watchedText.includes("[toolCall] spawn_worker"));
+    assert.ok(watchedText.includes("[toolCall] worker"));
 
     const written = await readFile(join(fixture.workspaceDir, "hello.txt"), "utf8");
     assert.equal(written, "hello from e2e worker");
@@ -172,18 +173,22 @@ test("Slice 4A E2E: rejects invalid auth, runs Router -> Worker -> Handoff -> Bo
     assert.equal(boardJsonRes.code, 0, boardJsonRes.stderr);
     const board = parseWithSchema(BoardViewSchema, JSON.parse(boardJsonRes.stdout));
     assert.equal(board.workers.length, 1);
-    assert.equal(board.workers[0]?.id, "w1");
+    const workerId = board.workers[0]?.id;
+    assert.ok(workerId !== undefined);
+    assert.match(workerId, /^worker-[a-z0-9]{6}$/);
     assert.equal(board.workers[0]?.name, "builder");
     assert.equal(board.workers[0]?.status, "idle");
     assert.equal(board.tickets.length, 1);
-    assert.equal(board.tickets[0]?.id, "t1");
+    const ticketId = board.tickets[0]?.id;
+    assert.ok(ticketId !== undefined);
+    assert.match(ticketId, /^ticket-[a-z0-9]{6}$/);
     assert.equal(board.tickets[0]?.title, "Build greeting");
     assert.equal(board.tickets[0]?.status, "open");
 
     const boardHumanRes = await fixture.runCli(["board", projectId]);
     assert.equal(boardHumanRes.code, 0, boardHumanRes.stderr);
-    assert.ok(boardHumanRes.stdout.includes('w1 "builder" [idle]'));
-    assert.ok(boardHumanRes.stdout.includes("t1 [open] (w1) Build greeting"));
+    assert.ok(boardHumanRes.stdout.includes(`${workerId} "builder" [idle]`));
+    assert.ok(boardHumanRes.stdout.includes(`${ticketId} [open] (${workerId}) Build greeting`));
 
     const watchJsonProc = fixture.spawnCli(["watch", projectId, "--from", "1", "--json"]);
     const watchNdjson = await watchJsonProc.waitForStdout((out) => out.includes("\n"), 10_000);

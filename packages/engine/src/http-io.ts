@@ -314,6 +314,7 @@ type PathParams = {
   readonly ref: ConversationRef;
   readonly questionId: QuestionId;
   readonly workerId: WorkerId;
+  readonly ticketId: string;
   readonly providerId: string;
   readonly modelId: string;
   readonly sessionId: string;
@@ -326,6 +327,7 @@ const PATH_PARAM_PARSERS: { readonly [K in keyof PathParams]: (raw: string) => P
   ref: (raw) => parseWithSchema(ConversationRefSchema, raw, "conversationRef"),
   questionId: (raw) => parseWithSchema(QuestionIdSchema, raw, "questionId"),
   workerId: (raw) => parseWithSchema(WorkerIdSchema, raw, "workerId"),
+  ticketId: (raw) => parseNonEmptySegment(raw, "ticketId"),
   providerId: (raw) => parseNonEmptySegment(raw, "providerId"),
   modelId: (raw) => parseNonEmptySegment(raw, "modelId"),
   sessionId: (raw) => parseNonEmptySegment(raw, "sessionId"),

@@ -17,7 +17,7 @@ export function registerConversationCommands(program: Command, env: NodeJS.Proce
     .description("Send a message to a project's Router or Worker")
     .argument("<project>", "Project ID")
     .argument("<text>", "Message text")
-    .option("--worker <wN>", "Target Worker ID (defaults to router)")
+    .option("--worker <workerId>", "Target Worker ID (defaults to router)")
     .option("--when-busy <mode>", "Busy behavior: steer, followUp, or reject")
     .option("--json", "Output JSON")
     .action(
@@ -76,7 +76,7 @@ export function registerConversationCommands(program: Command, env: NodeJS.Proce
     .command("watch")
     .description("Stream a project's Router or Worker conversation")
     .argument("<project>", "Project ID")
-    .argument("[ref]", "Conversation target (router or wN)", "router")
+    .argument("[ref]", "Conversation target (router or worker-xxxxxx)", "router")
     .option("--from <entryId>", "Resume from entry ID (inclusive)")
     .option("--last-event-id <entryId>", "Resume strictly after event ID (Last-Event-ID)")
     .option("--json", "Output NDJSON stream events")
@@ -149,7 +149,7 @@ export function registerConversationCommands(program: Command, env: NodeJS.Proce
     .command("interrupt")
     .description("Interrupt a running Router or Worker conversation")
     .argument("<project>", "Project ID")
-    .argument("[ref]", "Conversation target (router or wN)", "router")
+    .argument("[ref]", "Conversation target (router or worker-xxxxxx)", "router")
     .option("--json", "Output JSON")
     .action(async (projectId: string, rawRef: string, options: { json?: boolean }) => {
       const ref = parseConversationRefArg(rawRef);
@@ -165,7 +165,7 @@ export function registerConversationCommands(program: Command, env: NodeJS.Proce
     .command("retry")
     .description("Retry or continue an idle Router or Worker conversation")
     .argument("<project>", "Project ID")
-    .argument("[ref]", "Conversation target (router or wN)", "router")
+    .argument("[ref]", "Conversation target (router or worker-xxxxxx)", "router")
     .option("--json", "Output JSON")
     .action(async (projectId: string, rawRef: string, options: { json?: boolean }) => {
       const ref = parseConversationRefArg(rawRef);

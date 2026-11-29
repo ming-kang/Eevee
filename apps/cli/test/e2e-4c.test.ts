@@ -149,8 +149,8 @@ test("Slice 4C E2E: auth, profiles, memory, live stdio MCP propagation, config e
           return {
             toolCalls: [
               {
-                name: "spawn_worker",
-                arguments: { name: "helper", prompt: "worker-initial-warmup" },
+                name: "worker",
+                arguments: { action: "spawn", name: "helper", prompt: "worker-initial-warmup" },
               },
             ],
           };
@@ -190,7 +190,7 @@ test("Slice 4C E2E: auth, profiles, memory, live stdio MCP propagation, config e
         }
       }
       if (last.role === "tool") {
-        if (last.toolName === "spawn_worker") {
+        if (last.toolName === "worker") {
           return { textChunks: ["Spawned helper worker."] };
         }
         if (last.toolName === "mcp__echomcp__echo_tag") {
@@ -389,19 +389,24 @@ test("Slice 4C E2E: auth, profiles, memory, live stdio MCP propagation, config e
       return entries.entries.some((e) => JSON.stringify(e).includes("STDIO_MCP_OK:pineapple-4c"));
     }, "turn 3 MCP tool call completion");
 
+    const w1 = (await fixture.client.getBoard(projectId)).workers.find(
+      (w) => w.name === "helper",
+    )?.id;
+    assert.ok(w1 !== undefined);
+
     const workerMcpTurn = await fixture.runCli([
       "send",
       projectId,
       "worker-call-stdio-mcp",
       "--worker",
-      "w1",
+      w1,
       "--json",
     ]);
     assert.equal(workerMcpTurn.code, 0, workerMcpTurn.stderr);
     await waitFor(async () => {
-      const entries = await fixture.client.listEntries(projectId, "w1", { order: "descending" });
+      const entries = await fixture.client.listEntries(projectId, w1, { order: "descending" });
       return entries.entries.some((e) => JSON.stringify(e).includes("STDIO_MCP_OK:worker-mcp-4c"));
-    }, "existing worker w1 MCP tool call completion");
+    }, "existing worker helper MCP tool call completion");
 
     let usageJson: ProjectUsageResponse | undefined;
     await waitFor(async () => {

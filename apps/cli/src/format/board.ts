@@ -1,4 +1,14 @@
-import type { AnswerQuestionResponse, BoardViewPayload } from "@eevee/protocol";
+import type {
+  AnswerQuestionResponse,
+  BoardViewPayload,
+  TicketRecordPayload,
+} from "@eevee/protocol";
+
+function formatTodoProgress(ticket: TicketRecordPayload): string {
+  if (ticket.todos.length === 0) return "";
+  const completed = ticket.todos.filter((todo) => todo.status === "completed").length;
+  return ` (${completed}/${ticket.todos.length} todos)`;
+}
 
 export function formatBoard(board: BoardViewPayload): string {
   const lines: string[] = [];
@@ -15,10 +25,11 @@ export function formatBoard(board: BoardViewPayload): string {
     const ticketById = new Map(board.tickets.map((ticket) => [ticket.id, ticket]));
     lines.push("Workers:");
     for (const worker of activeWorkers) {
-      const ticket =
-        worker.activeTicketId === undefined ? undefined : ticketById.get(worker.activeTicketId);
+      const ticket = ticketById.get(worker.ticketId);
       const ticketText =
-        ticket === undefined ? "no open ticket" : `ticket ${ticket.id} (${ticket.title})`;
+        ticket === undefined
+          ? `ticket ${worker.ticketId}`
+          : `ticket ${ticket.id} (${ticket.title})${formatTodoProgress(ticket)}`;
       const taskText =
         worker.activeTaskCount === 0
           ? ""
@@ -31,8 +42,10 @@ export function formatBoard(board: BoardViewPayload): string {
   if (board.tickets.length > 0) {
     lines.push("", "Tickets:");
     for (const ticket of board.tickets) {
+      const workerTag = ticket.workerId === undefined ? "" : ` (${ticket.workerId})`;
+      const todos = formatTodoProgress(ticket);
       const note = ticket.note === undefined ? "" : ` — ${ticket.note}`;
-      lines.push(`- ${ticket.id} [${ticket.status}] (${ticket.workerId}) ${ticket.title}${note}`);
+      lines.push(`- ${ticket.id} [${ticket.status}]${workerTag} ${ticket.title}${todos}${note}`);
     }
   }
 

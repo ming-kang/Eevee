@@ -607,6 +607,7 @@ export class ProjectPool {
         },
         projectMemory: () => store.getProject(project.id)?.memory,
         modelProfiles: () => formatModelProfiles(readModelProfiles(store)),
+        modelProfileList: () => readModelProfiles(store).profiles,
         maxActiveWorkers: () => knobs.maxActiveWorkers(),
         backgroundAfterMs: () => knobs.backgroundAfterMs(),
         routerContextTokens: () => knobs.routerContextTokens(),

@@ -40,8 +40,15 @@ export class EngineError extends Error {
 
 const PROJECT_ERROR_HTTP: Record<ProjectErrorCode, readonly [status: number, code: string]> = {
   worker_not_found: [404, "worker_not_found"],
+  worker_ambiguous: [400, "worker_ambiguous"],
   worker_closed: [409, "worker_closed"],
   worker_queued: [409, "worker_queued"],
+  ticket_not_found: [404, "ticket_not_found"],
+  ticket_ambiguous: [400, "ticket_ambiguous"],
+  ticket_not_draft: [409, "ticket_not_draft"],
+  ticket_already_closed: [409, "ticket_already_closed"],
+  ticket_already_started: [409, "ticket_already_started"],
+  invalid_ticket: [400, "invalid_request"],
   question_not_found: [404, "question_not_found"],
   question_closed: [409, "question_closed"],
   invalid_answer: [400, "invalid_request"],

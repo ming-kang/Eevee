@@ -5,6 +5,7 @@ import {
   BuiltinModelMatchRequestSchema,
   ConfigBundleSchema,
   CreateProjectRequestSchema,
+  CreateTicketRequestSchema,
   EngineSettingsSchema,
   ImportProviderModelsRequestSchema,
   LoginInputRequestSchema,
@@ -25,6 +26,7 @@ import {
   SmokeTestModelRequestSchema,
   StartLoginRequestSchema,
   UpdateProjectRequestSchema,
+  UpdateTicketRequestSchema,
   UpsertGlobalMcpServerRequestSchema,
   UpsertMcpServerRequestSchema,
   UpsertProviderModelRequestSchema,
@@ -511,6 +513,20 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     ),
   ];
 
+  const ticketRoutes: readonly Route[] = [
+    route("POST", "/projects/:projectId/tickets", async ({ req, res, params }) => {
+      const input = await readBody(req, CreateTicketRequestSchema, "CreateTicketRequest");
+      sendJson(res, 201, await projects.createTicket(params.projectId, input));
+    }),
+    route("PATCH", "/projects/:projectId/tickets/:ticketId", async ({ req, res, params }) => {
+      const input = await readBody(req, UpdateTicketRequestSchema, "UpdateTicketRequest");
+      sendJson(res, 200, await projects.updateTicket(params.projectId, params.ticketId, input));
+    }),
+    route("DELETE", "/projects/:projectId/tickets/:ticketId", async ({ res, params }) => {
+      sendJson(res, 200, await projects.deleteTicket(params.projectId, params.ticketId));
+    }),
+  ];
+
   const workerRoutes: readonly Route[] = [
     route("GET", "/projects/:projectId/workers/:workerId/tasks", async ({ res, url, params }) => {
       const query = parseListWorkerTasksQuery(url);
@@ -555,6 +571,7 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     ...projectRoutes,
     ...conversationRoutes,
     ...questionRoutes,
+    ...ticketRoutes,
     ...workerRoutes,
   ];
 }
