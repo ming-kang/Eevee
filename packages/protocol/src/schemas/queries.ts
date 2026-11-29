@@ -52,3 +52,9 @@ export const ProjectFilesQuerySchema = obj({
   limit: opt(int({ minimum: 1, maximum: 100 })),
 });
 export type ProjectFilesQuery = Static<typeof ProjectFilesQuerySchema>;
+
+export const ListDirectoriesQuerySchema = obj({
+  path: opt(str()),
+  limit: opt(int({ minimum: 1, maximum: 200 })),
+});
+export type ListDirectoriesQuery = Static<typeof ListDirectoriesQuerySchema>;

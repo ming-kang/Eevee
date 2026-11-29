@@ -4,6 +4,7 @@ import {
   type OkResponse,
   OkResponseSchema,
 } from "../schemas/common.ts";
+import type { ListDirectoriesQuery } from "../schemas/queries.ts";
 import {
   type ConfigBundle,
   ConfigBundleSchema,
@@ -12,13 +13,15 @@ import {
   CreateWebTicketResponseSchema,
   type EngineSettings,
   EngineSettingsSchema,
+  type ListDirectoriesResponse,
+  ListDirectoriesResponseSchema,
   type PickDirectoryRequest,
   type PickDirectoryResponse,
   PickDirectoryResponseSchema,
   type WebSessionResponse,
   WebSessionResponseSchema,
 } from "../schemas/settings.ts";
-import type { HttpTransport } from "./transport.ts";
+import { buildQuery, type HttpTransport } from "./transport.ts";
 
 export function createSettingsClient(transport: HttpTransport) {
   return {
@@ -74,6 +77,14 @@ export function createSettingsClient(transport: HttpTransport) {
       signal?: AbortSignal,
     ): Promise<PickDirectoryResponse> {
       return transport.post("/fs/pick-directory", PickDirectoryResponseSchema, input ?? {}, signal);
+    },
+
+    listDirectories(
+      params?: ListDirectoriesQuery,
+      signal?: AbortSignal,
+    ): Promise<ListDirectoriesResponse> {
+      const query = buildQuery({ path: params?.path, limit: params?.limit });
+      return transport.get(`/fs/directories${query}`, ListDirectoriesResponseSchema, signal);
     },
   };
 }

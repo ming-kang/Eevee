@@ -49,6 +49,8 @@ import {
   isMcpOverrideEntry,
   isMcpStdioConfig,
   KillWorkerTaskResponseSchema,
+  ListDirectoriesQuerySchema,
+  ListDirectoriesResponseSchema,
   ListEntriesResponseSchema,
   ListModelsResponseSchema,
   ListProjectsResponseSchema,
@@ -2747,4 +2749,58 @@ test("Task 6 protocol schemas and client methods decode merge updates, project t
     { type: "removed", projectId: "p1" },
     { type: "end", reason: "closed" },
   ]);
+});
+
+test("ListDirectoriesQuerySchema, ListDirectoriesResponseSchema, and client.listDirectories validate directory browsing payloads", async () => {
+  const checkQuery = compile(ListDirectoriesQuerySchema);
+  assert.equal(checkQuery.check({ path: "~/Projects", limit: 80 }), true);
+  assert.equal(checkQuery.check({}), true);
+  assert.equal(checkQuery.check({ limit: 0 }), false);
+  assert.equal(checkQuery.check({ limit: 201 }), false);
+
+  const sampleResponse = {
+    resolvedDir: "/Users/dev/Projects",
+    parentDir: "/Users/dev",
+    exactDirectory: "/Users/dev/Projects",
+    entries: [{ name: "Eevee", path: "/Users/dev/Projects/Eevee" }],
+    roots: [
+      { name: "~", path: "/Users/dev" },
+      { name: "Projects", path: "/Users/dev/Projects" },
+    ],
+  };
+  assert.equal(compile(ListDirectoriesResponseSchema).check(sampleResponse), true);
+  assert.equal(
+    compile(ListDirectoriesResponseSchema).check({
+      ...sampleResponse,
+      parentDir: null,
+      exactDirectory: null,
+    }),
+    true,
+  );
+  assert.equal(
+    compile(ListDirectoriesResponseSchema).check({
+      ...sampleResponse,
+      entries: [{ name: "", path: "/bad" }],
+    }),
+    false,
+  );
+
+  const requests: string[] = [];
+  const client = new EeveeClient({
+    baseUrl: "http://127.0.0.1:4173",
+    token: "tok",
+    fetch: async (input) => {
+      const url = new URL(String(input));
+      requests.push(`${url.pathname}${url.search}`);
+      return Response.json(sampleResponse);
+    },
+  });
+
+  const res1 = await client.listDirectories();
+  assert.deepEqual(res1, sampleResponse);
+  assert.equal(requests[0], "/fs/directories");
+
+  const res2 = await client.listDirectories({ path: "~/Projects", limit: 50 });
+  assert.deepEqual(res2, sampleResponse);
+  assert.equal(requests[1], "/fs/directories?path=%7E%2FProjects&limit=50");
 });

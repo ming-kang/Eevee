@@ -40,6 +40,8 @@ export {
   createDirectoryPicker,
   type DirectoryPicker,
   type DirectoryPickerOptions,
+  type ListDirectoriesOptions,
+  listDirectories,
   type PickerCommandResult,
   type PickerCommandRunner,
 } from "./directory-picker.ts";

@@ -10,10 +10,14 @@ import type {
 } from "@eevee/protocol";
 import {
   aggregateProjectsStage,
+  inferProjectNameFromWorkspaces,
+  mergeWorkspacePaths,
   openBoardQuestions,
   partitionBoardTickets,
   partitionSidebarWorkers,
+  promotePrimaryWorkspace,
   workerStage,
+  workspaceFolderName,
 } from "../src/lib/workspace-nav.ts";
 
 function makeWorker(
@@ -156,4 +160,33 @@ test("partitionBoardTickets partitions draft, open, and ended tickets and filter
     w1Only.ended.map((t) => t.id),
     ["t3"],
   );
+});
+
+test("workspace path helpers extract folder names, merge unique paths, promote primary, and infer default project name", () => {
+  assert.equal(workspaceFolderName("/Users/asterin/Projects/Eevee"), "Eevee");
+  assert.equal(workspaceFolderName("C:\\Users\\Asterin\\Projects\\Eevee\\"), "Eevee");
+  assert.equal(workspaceFolderName("/"), "/");
+  assert.equal(workspaceFolderName(""), "");
+
+  const merged = mergeWorkspacePaths(["/ws/one"], " /ws/two \n/ws/one\n/ws/three ");
+  assert.deepEqual(merged, {
+    next: ["/ws/one", "/ws/two", "/ws/three"],
+    added: 2,
+    hadDuplicate: true,
+  });
+
+  assert.deepEqual(promotePrimaryWorkspace(["/ws/one", "/ws/two", "/ws/three"], "/ws/three"), [
+    "/ws/three",
+    "/ws/one",
+    "/ws/two",
+  ]);
+  assert.deepEqual(promotePrimaryWorkspace(["/ws/one"], "/ws/missing"), ["/ws/one"]);
+
+  assert.equal(inferProjectNameFromWorkspaces(["/Users/asterin/Projects/Eevee"]), "Eevee");
+  assert.equal(
+    inferProjectNameFromWorkspaces([], "C:\\Users\\Asterin\\Projects\\Elanor"),
+    "Elanor",
+  );
+  assert.equal(inferProjectNameFromWorkspaces([], "~"), "");
+  assert.equal(inferProjectNameFromWorkspaces([], "/"), "");
 });

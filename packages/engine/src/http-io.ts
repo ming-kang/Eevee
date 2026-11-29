@@ -9,6 +9,8 @@ import {
   type ConversationRef,
   ConversationRefSchema,
   EntriesQuerySchema,
+  type ListDirectoriesQuery,
+  ListDirectoriesQuerySchema,
   ListWorkerTasksQuerySchema,
   ModelsQuerySchema,
   type Problem,
@@ -266,6 +268,13 @@ export function parseModelsQuery(url: URL): {
 export function parseProjectFilesQuery(url: URL): ProjectFilesQuery {
   return parseQueryWithSchema(url, ProjectFilesQuerySchema, {
     q: queryString,
+    limit: queryInt,
+  });
+}
+
+export function parseListDirectoriesQuery(url: URL): ListDirectoriesQuery {
+  return parseQueryWithSchema(url, ListDirectoriesQuerySchema, {
+    path: queryString,
     limit: queryInt,
   });
 }

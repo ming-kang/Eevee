@@ -89,3 +89,56 @@ export function partitionBoardTickets(
   ended.sort((a, b) => (b.closedAt ?? b.createdAt) - (a.closedAt ?? a.createdAt));
   return { draft, open, ended };
 }
+
+export function mergeWorkspacePaths(
+  existing: readonly string[],
+  rawInput: string,
+): { readonly next: string[]; readonly added: number; readonly hadDuplicate: boolean } {
+  const candidates = rawInput
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (candidates.length === 0) {
+    return { next: [...existing], added: 0, hadDuplicate: false };
+  }
+  const seen = new Set(existing);
+  const next = [...existing];
+  let added = 0;
+  let hadDuplicate = false;
+  for (const item of candidates) {
+    if (seen.has(item)) {
+      hadDuplicate = true;
+      continue;
+    }
+    seen.add(item);
+    next.push(item);
+    added += 1;
+  }
+  return { next, added, hadDuplicate };
+}
+
+export function workspaceFolderName(dirPath: string): string {
+  const trimmed = dirPath.trim();
+  if (!trimmed) return "";
+  const stripped = trimmed.replace(/[\\/]+$/, "");
+  if (!stripped) return trimmed;
+  const parts = stripped.split(/[\\/]/).filter((part) => part.length > 0);
+  return parts[parts.length - 1] ?? stripped;
+}
+
+export function promotePrimaryWorkspace(existing: readonly string[], target: string): string[] {
+  if (!existing.includes(target)) return [...existing];
+  return [target, ...existing.filter((item) => item !== target)];
+}
+
+export function inferProjectNameFromWorkspaces(
+  workspaces: readonly string[],
+  pendingPath = "",
+): string {
+  const first = workspaces[0] ?? pendingPath.split(/\r?\n/)[0] ?? "";
+  const name = workspaceFolderName(first);
+  if (name === "~" || name === "/" || name === "\\" || /^[a-zA-Z]:$/.test(name)) {
+    return "";
+  }
+  return name;
+}

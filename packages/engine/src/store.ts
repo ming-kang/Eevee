@@ -1,5 +1,6 @@
 import { mkdirSync } from "node:fs";
-import { basename, dirname, resolve } from "node:path";
+import { homedir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { arr, map, type Schema, type Static, str } from "@earendil-works/pi-schema";
 import {
@@ -227,7 +228,13 @@ function normalizeWorkspaces(workspaces: readonly string[]): string[] {
     if (trimmed.length === 0) {
       throw new StoreValidationError("Workspace path cannot be empty");
     }
-    resolved.push(resolve(trimmed));
+    const expanded =
+      trimmed === "~"
+        ? homedir()
+        : trimmed.startsWith("~/") || trimmed.startsWith("~\\")
+          ? join(homedir(), trimmed.slice(2))
+          : trimmed;
+    resolved.push(resolve(expanded));
   }
   return resolved;
 }

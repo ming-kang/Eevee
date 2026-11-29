@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -9,6 +9,7 @@ import {
   createDirectoryPicker,
   Engine,
   EngineError,
+  listDirectories,
   type PickerCommandRunner,
   startEngineHttpServer,
 } from "../src/index.ts";
@@ -125,5 +126,87 @@ test("POST /fs/pick-directory serves native picker over HTTP", async () => {
     await server.close();
     await engine.close();
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+test("listDirectories resolves recentWorkspaces parent, expands ~, filters prefixes, and serves GET /fs/directories", async () => {
+  const root = await mkdtemp(join(tmpdir(), "eevee-list-dirs-"));
+  const homeDir = join(root, "home");
+  const projectsDir = join(homeDir, "Projects");
+  const eeveeDir = join(projectsDir, "Eevee");
+  const elanorDir = join(projectsDir, "Elanor");
+  const hiddenDir = join(projectsDir, ".secret");
+  const nodeModulesDir = join(projectsDir, "node_modules");
+
+  await mkdir(eeveeDir, { recursive: true });
+  await mkdir(elanorDir, { recursive: true });
+  await mkdir(hiddenDir, { recursive: true });
+  await mkdir(nodeModulesDir, { recursive: true });
+  await writeFile(join(projectsDir, "README.md"), "not a directory");
+
+  try {
+    const fallbackHome = await listDirectories({ homeDir });
+    assert.equal(fallbackHome.resolvedDir, homeDir);
+    assert.equal(fallbackHome.exactDirectory, homeDir);
+    assert.deepEqual(
+      fallbackHome.entries.map((entry) => entry.name),
+      ["Projects"],
+    );
+
+    const fromRecent = await listDirectories({
+      homeDir,
+      recentWorkspaces: [eeveeDir],
+    });
+    assert.equal(fromRecent.resolvedDir, projectsDir);
+    assert.equal(fromRecent.parentDir, homeDir);
+    assert.equal(fromRecent.exactDirectory, projectsDir);
+    assert.deepEqual(
+      fromRecent.entries.map((entry) => entry.name),
+      ["Eevee", "Elanor"],
+    );
+    assert.deepEqual(fromRecent.roots, [
+      { name: "~", path: homeDir },
+      { name: "Projects", path: projectsDir },
+    ]);
+
+    const tildeFiltered = await listDirectories({
+      homeDir,
+      path: "~/Projects/ee",
+    });
+    assert.equal(tildeFiltered.resolvedDir, projectsDir);
+    assert.equal(tildeFiltered.exactDirectory, null);
+    assert.deepEqual(tildeFiltered.entries, [{ name: "Eevee", path: eeveeDir }]);
+
+    const dotFiltered = await listDirectories({
+      homeDir,
+      path: "~/Projects/.sec",
+    });
+    assert.deepEqual(dotFiltered.entries, [{ name: ".secret", path: hiddenDir }]);
+
+    const dataDir = join(root, "engine-data");
+    const faux = fauxProvider({ models: [{ id: "faux-1" }] });
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const engine = await Engine.open({ dataDir, models });
+    engine.projects.create({ workspaces: [eeveeDir] });
+    const server = await startEngineHttpServer(engine, {
+      port: 0,
+      token: "secret",
+      webDistDir: false,
+    });
+    try {
+      const client = new EeveeClient({ baseUrl: server.url, token: "secret" });
+      const overHttp = await client.listDirectories();
+      assert.equal(overHttp.resolvedDir, projectsDir);
+      assert.deepEqual(
+        overHttp.entries.map((entry) => entry.name),
+        ["Eevee", "Elanor"],
+      );
+    } finally {
+      await server.close();
+      await engine.close();
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

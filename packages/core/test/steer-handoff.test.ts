@@ -56,7 +56,7 @@ async function openFixture(): Promise<Fixture> {
 
 async function closeFixture(fixture: Fixture): Promise<void> {
   await fixture.project.close().catch(() => undefined);
-  await rm(fixture.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  await rm(fixture.dir, { recursive: true, force: true, maxRetries: 50, retryDelay: 100 });
 }
 
 function messageText(message: Message): string {
@@ -293,7 +293,7 @@ test("fast background task settling before Worker turn finishes queues steer in 
 test("killWorkerTask delivers cancelled-by-user steer notice while ticket(close) stays silent", async () => {
   const fixture = await openFixture();
   try {
-    const longCmd = "node -e \"setTimeout(() => console.log('NEVER'), 60000)\"";
+    const longCmd = "node -e \"setTimeout(() => console.log('NEVER'), 4000)\"";
     let w2TicketId = "";
 
     const brain: FauxResponseFactory = (context) => {
