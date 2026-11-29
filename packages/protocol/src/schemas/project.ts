@@ -7,6 +7,7 @@ import {
   nullable,
   num,
   obj,
+  oneOf,
   opt,
   type Static,
   str,
@@ -24,6 +25,7 @@ import {
   TaskShellSchema,
   TicketIdSchema,
   TicketStatusSchema,
+  TicketTodoItemSchema,
   ToolsSettingsSchema,
   WhenBusySchema,
   WorkerIdSchema,
@@ -225,11 +227,12 @@ export type ListProjectTasksResponse = Static<typeof ListProjectTasksResponseSch
 
 export const WorkerBoardItemSchema = obj({
   id: WorkerIdSchema,
+  ticketId: TicketIdSchema,
   name: str({ minLength: 1 }),
   cwd: str({ minLength: 1 }),
   conversationId: int({ minimum: 1 }),
+  profile: opt(str({ minLength: 1 })),
   model: opt(ModelChoiceSchema),
-  activeTicketId: opt(TicketIdSchema),
   reportedFailure: opt(int({ minimum: 1 })),
   createdAt: num(),
   closedAt: opt(num()),
@@ -241,14 +244,39 @@ export type WorkerBoardItemPayload = Static<typeof WorkerBoardItemSchema>;
 
 export const TicketRecordSchema = obj({
   id: TicketIdSchema,
-  workerId: WorkerIdSchema,
   title: str({ minLength: 1 }),
+  body: str(),
+  todos: arr(TicketTodoItemSchema),
   status: TicketStatusSchema,
+  workerId: opt(WorkerIdSchema),
   note: opt(str()),
   createdAt: num(),
+  updatedAt: num(),
   closedAt: opt(num()),
 });
 export type TicketRecordPayload = Static<typeof TicketRecordSchema>;
+
+export const CreateTicketRequestSchema = obj({
+  title: str({ minLength: 1 }),
+  body: opt(str()),
+  todos: opt(arr(TicketTodoItemSchema)),
+});
+export type CreateTicketRequest = Static<typeof CreateTicketRequestSchema>;
+
+export const UpdateTicketRequestSchema = obj({
+  title: opt(str({ minLength: 1 })),
+  body: opt(str()),
+  todos: opt(arr(TicketTodoItemSchema)),
+  status: opt(oneOf(["done", "cancelled"])),
+  note: opt(nullable(str())),
+});
+export type UpdateTicketRequest = Static<typeof UpdateTicketRequestSchema>;
+
+export const TicketResponseSchema = obj({ ticket: TicketRecordSchema });
+export type TicketResponse = Static<typeof TicketResponseSchema>;
+
+export const DeleteTicketResponseSchema = obj({ ok: lit(true), id: TicketIdSchema });
+export type DeleteTicketResponse = Static<typeof DeleteTicketResponseSchema>;
 
 export const QuestionItemSchema = obj({
   question: str({ minLength: 1 }),

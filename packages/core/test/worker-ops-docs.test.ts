@@ -36,6 +36,8 @@ import {
 import {
   buildWorkerMessageSubmission,
   findWorkerByConversationInTx,
+  generateTicketId,
+  generateWorkerId,
   killWorkerTask,
   NOTICE_ENTRY_KIND,
   openProject,
@@ -50,6 +52,9 @@ import {
   readTickets,
   readWorkers,
   reconfigureRoles,
+  resolveTicketId,
+  resolveWorkerId,
+  resolveWorkerOrTicketTarget,
   resolveWorkerTask,
   TicketDoc,
   type TicketDocState,
@@ -72,11 +77,9 @@ function deferred<T = void>() {
 
 test("readWorkers, readTickets, and readQuestions read in parallel while preserving order and dropping missing docs", async () => {
   const board: ProjectBoardState = {
-    nextWorkerSeq: 5,
-    nextTicketSeq: 5,
     nextQuestionSeq: 5,
-    workerOrder: ["w1", "w2", "w3", "w4"],
-    ticketOrder: ["t1", "t2", "t3", "t4"],
+    workerOrder: ["worker-111111", "worker-222222", "worker-333333", "worker-444444"],
+    ticketOrder: ["ticket-111111", "ticket-222222", "ticket-333333", "ticket-444444"],
     questionOrder: ["q1", "q2", "q3", "q4"],
     pendingStarts: [],
   };
@@ -87,22 +90,79 @@ test("readWorkers, readTickets, and readQuestions read in parallel while preserv
 
   const workersMap = new Map<WorkerId, WorkerDocState>([
     [
-      "w1",
-      { id: "w1", name: "first", cwd: "/tmp", conversationId: 1 as ConversationId, createdAt: 1 },
+      "worker-111111",
+      {
+        id: "worker-111111",
+        ticketId: "ticket-111111",
+        name: "first",
+        cwd: "/tmp",
+        conversationId: 1 as ConversationId,
+        createdAt: 1,
+      },
     ],
     [
-      "w3",
-      { id: "w3", name: "third", cwd: "/tmp", conversationId: 1 as ConversationId, createdAt: 1 },
+      "worker-333333",
+      {
+        id: "worker-333333",
+        ticketId: "ticket-333333",
+        name: "third",
+        cwd: "/tmp",
+        conversationId: 1 as ConversationId,
+        createdAt: 1,
+      },
     ],
     [
-      "w4",
-      { id: "w4", name: "fourth", cwd: "/tmp", conversationId: 1 as ConversationId, createdAt: 1 },
+      "worker-444444",
+      {
+        id: "worker-444444",
+        ticketId: "ticket-444444",
+        name: "fourth",
+        cwd: "/tmp",
+        conversationId: 1 as ConversationId,
+        createdAt: 1,
+      },
     ],
   ]);
   const ticketsMap = new Map<TicketId, TicketDocState>([
-    ["t1", { id: "t1", workerId: "w1", title: "first", status: "open", createdAt: 1 }],
-    ["t2", { id: "t2", workerId: "w1", title: "second", status: "open", createdAt: 1 }],
-    ["t4", { id: "t4", workerId: "w1", title: "fourth", status: "open", createdAt: 1 }],
+    [
+      "ticket-111111",
+      {
+        id: "ticket-111111",
+        workerId: "worker-111111",
+        title: "first",
+        body: "",
+        todos: [],
+        status: "open",
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ],
+    [
+      "ticket-222222",
+      {
+        id: "ticket-222222",
+        workerId: "worker-111111",
+        title: "second",
+        body: "",
+        todos: [],
+        status: "open",
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ],
+    [
+      "ticket-444444",
+      {
+        id: "ticket-444444",
+        workerId: "worker-111111",
+        title: "fourth",
+        body: "",
+        todos: [],
+        status: "open",
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ],
   ]);
   const questionsMap = new Map<QuestionId, QuestionDocState>([
     ["q1", { id: "q1", items: [{ question: "one?" }], askedAt: 1 }],
@@ -116,14 +176,14 @@ test("readWorkers, readTickets, and readQuestions read in parallel while preserv
       if (token === ProjectBoardDoc) return board;
       if (token === WorkerDoc) {
         const id = args[1] as WorkerId;
-        if (id === "w1") await w4Started.promise;
-        if (id === "w4") w4Started.resolve();
+        if (id === "worker-111111") await w4Started.promise;
+        if (id === "worker-444444") w4Started.resolve();
         return workersMap.get(id);
       }
       if (token === TicketDoc) {
         const id = args[1] as TicketId;
-        if (id === "t1") await t4Started.promise;
-        if (id === "t4") t4Started.resolve();
+        if (id === "ticket-111111") await t4Started.promise;
+        if (id === "ticket-444444") t4Started.resolve();
         return ticketsMap.get(id);
       }
       if (token === QuestionDoc) {
@@ -145,11 +205,11 @@ test("readWorkers, readTickets, and readQuestions read in parallel while preserv
 
   assert.deepEqual(
     workers.map((worker) => worker.id),
-    ["w1", "w3", "w4"],
+    ["worker-111111", "worker-333333", "worker-444444"],
   );
   assert.deepEqual(
     tickets.map((ticket) => ticket.id),
-    ["t1", "t2", "t4"],
+    ["ticket-111111", "ticket-222222", "ticket-444444"],
   );
   assert.deepEqual(
     questions.map((question) => question.id),
@@ -163,18 +223,20 @@ test("ambiguous task ID prefix throws ProjectError('task_ambiguous') across work
   const models = createModels();
   models.setProvider(faux.provider);
 
+  let spawnedWorkerId: WorkerId | undefined;
   faux.setResponses([
     () =>
       fauxAssistantMessage(
-        [fauxToolCall("spawn_worker", { name: "tasker", prompt: "seed tasks" })],
+        [fauxToolCall("worker", { action: "spawn", name: "tasker", prompt: "seed tasks" })],
         { stopReason: "toolUse" },
       ),
     () => fauxAssistantMessage("spawned"),
     () =>
       fauxAssistantMessage(
         [
-          fauxToolCall("inspect_worker", {
-            workerId: "w1",
+          fauxToolCall("worker", {
+            action: "inspect",
+            target: spawnedWorkerId ?? "worker-missing",
             include: "tasks",
             taskId: "1",
           }),
@@ -202,6 +264,7 @@ test("ambiguous task ID prefix throws ProjectError('task_ambiguous') across work
     const workers = await project.workers();
     const w1 = workers[0];
     assert.ok(w1 !== undefined);
+    spawnedWorkerId = w1.id;
 
     await project.harness.commit(async (tx) => {
       const board = await tx.doc(TasksBoardDoc, w1.conversationId);
@@ -216,10 +279,10 @@ test("ambiguous task ID prefix throws ProjectError('task_ambiguous') across work
       }
     }, BACKGROUND_CONTEXT);
 
-    const resolvedExact = await project.resolveWorkerTask("w1", "task-1");
+    const resolvedExact = await project.resolveWorkerTask(w1.id, "task-1");
     assert.equal(resolvedExact.record.id, "task-1");
 
-    const resolvedUniquePrefix = await resolveWorkerTask(project.harness as Harness, "w1", "2");
+    const resolvedUniquePrefix = await resolveWorkerTask(project.harness as Harness, w1.id, "2");
     assert.equal(resolvedUniquePrefix.record.id, "task-2");
 
     const isAmbiguousError = (error: unknown): boolean =>
@@ -228,21 +291,21 @@ test("ambiguous task ID prefix throws ProjectError('task_ambiguous') across work
       error.message.includes("task-1") &&
       error.message.includes("task-10");
 
-    await assert.rejects(project.resolveWorkerTask("w1", "1"), isAmbiguousError);
-    await assert.rejects(resolveWorkerTask(project.harness, "w1", "1"), isAmbiguousError);
-    await assert.rejects(project.readWorkerTaskOutput("w1", "1"), isAmbiguousError);
+    await assert.rejects(project.resolveWorkerTask(w1.id, "1"), isAmbiguousError);
+    await assert.rejects(resolveWorkerTask(project.harness, w1.id, "1"), isAmbiguousError);
+    await assert.rejects(project.readWorkerTaskOutput(w1.id, "1"), isAmbiguousError);
     await assert.rejects(
-      project.subscribeWorkerTaskOutput("w1", "1", () => {}),
+      project.subscribeWorkerTaskOutput(w1.id, "1", () => {}),
       isAmbiguousError,
     );
-    await assert.rejects(project.killWorkerTask("w1", "1"), isAmbiguousError);
+    await assert.rejects(project.killWorkerTask(w1.id, "1"), isAmbiguousError);
 
     await assert.rejects(
-      project.readWorkerTaskOutput("w1", "missing"),
+      project.readWorkerTaskOutput(w1.id, "missing"),
       (error: unknown) => error instanceof ProjectError && error.code === "task_not_found",
     );
     await assert.rejects(
-      project.readWorkerTaskOutput("w99" as WorkerId, "1"),
+      project.readWorkerTaskOutput("worker-999999" as WorkerId, "1"),
       (error: unknown) => error instanceof ProjectError && error.code === "worker_not_found",
     );
 
@@ -256,7 +319,7 @@ test("ambiguous task ID prefix throws ProjectError('task_ambiguous') across work
     );
     const toolResult = page.items
       .map((entry) => entry.model?.[0])
-      .find((msg) => msg?.role === "toolResult" && msg.toolName === "inspect_worker");
+      .findLast((msg) => msg?.role === "toolResult" && msg.toolName === "worker");
     assert.equal(toolResult?.role, "toolResult");
     if (toolResult?.role === "toolResult") {
       assert.equal(toolResult.isError, true);
@@ -315,9 +378,12 @@ test("buildWorkerMessageSubmission and findWorkerByConversationInTx unify submis
   models.setProvider(faux.provider);
   faux.setResponses([
     () =>
-      fauxAssistantMessage([fauxToolCall("spawn_worker", { name: "lookup", prompt: "hi" })], {
-        stopReason: "toolUse",
-      }),
+      fauxAssistantMessage(
+        [fauxToolCall("worker", { action: "spawn", name: "lookup", prompt: "hi" })],
+        {
+          stopReason: "toolUse",
+        },
+      ),
     () => fauxAssistantMessage("spawned"),
   ]);
 
@@ -345,7 +411,7 @@ test("buildWorkerMessageSubmission and findWorkerByConversationInTx unify submis
       ],
       BACKGROUND_CONTEXT,
     );
-    assert.equal(found?.id, "w1");
+    assert.equal(found?.id, w1.id);
     assert.equal(found?.conversationId, w1.conversationId);
     assert.equal(missing, undefined);
   } finally {
@@ -387,7 +453,7 @@ test("killWorkerTask handles active live tasks, non-live durable tasks, non-dura
       const text = contentText(last.content);
       if (text.includes("spawn")) {
         return fauxAssistantMessage(
-          [fauxToolCall("spawn_worker", { name: "killer", prompt: "start-bg" })],
+          [fauxToolCall("worker", { action: "spawn", name: "killer", prompt: "start-bg" })],
           { stopReason: "toolUse" },
         );
       }
@@ -407,7 +473,7 @@ test("killWorkerTask handles active live tasks, non-live durable tasks, non-dura
       }
     }
     if (last?.role === "toolResult") {
-      if (last.toolName === "spawn_worker") return fauxAssistantMessage("spawned killer");
+      if (last.toolName === "worker") return fauxAssistantMessage("spawned killer");
       if (last.toolName === "bash") return fauxAssistantMessage("started bg");
     }
     throw new Error(`unexpected killWorkerTask context: ${JSON.stringify(context.messages)}`);
@@ -442,14 +508,14 @@ test("killWorkerTask handles active live tasks, non-live durable tasks, non-dura
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
 
-    const killedLive = await project.killWorkerTask("w1", "task-1");
+    const killedLive = await project.killWorkerTask(w1.id, "task-1");
     assert.equal(killedLive.id, "task-1");
     assert.equal(killedLive.status, "cancelled");
     assert.equal(killedLive.cancelReason, "user");
     await project.root.waitForIdle(BACKGROUND_CONTEXT);
 
     await assert.rejects(
-      project.killWorkerTask("w1", "task-1"),
+      project.killWorkerTask(w1.id, "task-1"),
       (error: unknown) => error instanceof ProjectError && error.code === "task_not_running",
     );
 
@@ -482,13 +548,13 @@ test("killWorkerTask handles active live tasks, non-live durable tasks, non-dura
       return id;
     }, BACKGROUND_CONTEXT);
 
-    const killedDurable = await killWorkerTask(project.harness, project.tasks, "w1", "task-2");
+    const killedDurable = await killWorkerTask(project.harness, project.tasks, w1.id, "task-2");
     assert.equal(killedDurable.status, "cancelled");
     assert.equal(killedDurable.cancelReason, "user");
     const settled = await project.harness.waitForTask(durableTaskId, BACKGROUND_CONTEXT);
     assert.equal(settled.state.outcome.status, "aborted");
 
-    const killedNonDurable = await killWorkerTask(project.harness, project.tasks, "w1", "task-3");
+    const killedNonDurable = await killWorkerTask(project.harness, project.tasks, w1.id, "task-3");
     assert.equal(killedNonDurable.status, "cancelled");
     assert.equal(killedNonDurable.cancelReason, "user");
     assert.ok(killedNonDurable.endedAt !== undefined);
@@ -524,10 +590,10 @@ test("reconfigureRoles and ProjectPump handle multiple open and closed workers c
       if (text.includes("spawn-four")) {
         return fauxAssistantMessage(
           [
-            fauxToolCall("spawn_worker", { name: "one", prompt: "run-w1" }),
-            fauxToolCall("spawn_worker", { name: "two", prompt: "run-w2" }),
-            fauxToolCall("spawn_worker", { name: "three", prompt: "run-w3" }),
-            fauxToolCall("spawn_worker", { name: "four", prompt: "run-w4" }),
+            fauxToolCall("worker", { action: "spawn", name: "one", prompt: "run-w1" }),
+            fauxToolCall("worker", { action: "spawn", name: "two", prompt: "run-w2" }),
+            fauxToolCall("worker", { action: "spawn", name: "three", prompt: "run-w3" }),
+            fauxToolCall("worker", { action: "spawn", name: "four", prompt: "run-w4" }),
           ],
           { stopReason: "toolUse" },
         );
@@ -552,7 +618,7 @@ test("reconfigureRoles and ProjectPump handle multiple open and closed workers c
         return fauxAssistantMessage("router handled w2 handoff");
       }
     }
-    if (last?.role === "toolResult" && last.toolName === "spawn_worker") {
+    if (last?.role === "toolResult" && last.toolName === "worker") {
       return fauxAssistantMessage("spawned four");
     }
     return fauxAssistantMessage("ack");
@@ -578,22 +644,20 @@ test("reconfigureRoles and ProjectPump handle multiple open and closed workers c
     await Promise.all([w1Started.promise, w2Started.promise]);
 
     const initialWorkers = await project.workers();
+    assert.equal(initialWorkers.length, 4);
+    const [w1, w2, w3, w4] = initialWorkers;
+    assert.ok(w1 && w2 && w3 && w4);
     assert.deepEqual(
-      initialWorkers.map((worker) => [worker.id, worker.status]),
-      [
-        ["w1", "running"],
-        ["w2", "running"],
-        ["w3", "queued"],
-        ["w4", "queued"],
-      ],
+      initialWorkers.map((worker) => worker.status),
+      ["running", "running", "queued", "queued"],
     );
 
     await project.harness.commit(async (tx) => {
       const board = await tx.doc(ProjectBoardDoc);
-      const kept = board.pendingStarts.filter((start) => start.workerId !== "w4");
+      const kept = board.pendingStarts.filter((start) => start.workerId !== w4.id);
       board.pendingStarts.splice(0, board.pendingStarts.length, ...kept);
-      const w4 = await tx.doc(WorkerDoc, "w4", null);
-      w4.closedAt = Date.now();
+      const w4Doc = await tx.doc(WorkerDoc, w4.id, null);
+      w4Doc.closedAt = Date.now();
     }, BACKGROUND_CONTEXT);
 
     policy = { router: { ls: false }, worker: { bash: false, grep: true } };
@@ -604,9 +668,7 @@ test("reconfigureRoles and ProjectPump handle multiple open and closed workers c
       rootAgent.tools.some((tool) => tool.name === "ls"),
       false,
     );
-    for (const workerId of ["w1", "w2", "w3"] as const) {
-      const worker = initialWorkers.find((item) => item.id === workerId);
-      assert.ok(worker !== undefined);
+    for (const worker of [w1, w2, w3]) {
       const conv = await project.harness.conversation(worker.conversationId, BACKGROUND_CONTEXT);
       assert.ok(conv !== undefined);
       const agent = await conv.agent(BACKGROUND_CONTEXT);
@@ -619,8 +681,6 @@ test("reconfigureRoles and ProjectPump handle multiple open and closed workers c
         true,
       );
     }
-    const w4 = initialWorkers.find((item) => item.id === "w4");
-    assert.ok(w4 !== undefined);
     const w4Conv = await project.harness.conversation(w4.conversationId, BACKGROUND_CONTEXT);
     assert.ok(w4Conv !== undefined);
     const w4Agent = await w4Conv.agent(BACKGROUND_CONTEXT);
@@ -675,7 +735,7 @@ test("reconfigureRoles and ProjectPump handle multiple open and closed workers c
     );
     assert.deepEqual(
       failedNotices.map((entry) => (entry.data as { workerId?: string }).workerId),
-      ["w1", "w3"],
+      [w1.id, w3.id],
     );
   } finally {
     await project.close();
@@ -717,19 +777,26 @@ test("reconfigureRoles and ProjectPump.reportRunFailures operate concurrently ac
       BACKGROUND_CONTEXT,
     );
 
+    const wIds = [
+      "worker-111111" as WorkerId,
+      "worker-222222" as WorkerId,
+      "worker-333333" as WorkerId,
+      "worker-444444" as WorkerId,
+    ] as const;
+
     await harness.commit(async (tx) => {
       const board = await tx.doc(ProjectBoardDoc);
-      board.nextWorkerSeq = 5;
-      board.workerOrder.push("w1", "w2", "w3", "w4");
+      board.workerOrder.push(...wIds);
       const entries = [
-        { id: "w1" as WorkerId, conv: c1.id, closed: false },
-        { id: "w2" as WorkerId, conv: c2.id, closed: false },
-        { id: "w3" as WorkerId, conv: c3.id, closed: true },
-        { id: "w4" as WorkerId, conv: c4.id, closed: false },
+        { id: wIds[0], ticketId: "ticket-111111" as TicketId, conv: c1.id, closed: false },
+        { id: wIds[1], ticketId: "ticket-222222" as TicketId, conv: c2.id, closed: false },
+        { id: wIds[2], ticketId: "ticket-333333" as TicketId, conv: c3.id, closed: true },
+        { id: wIds[3], ticketId: "ticket-444444" as TicketId, conv: c4.id, closed: false },
       ];
       for (const item of entries) {
         const doc = await tx.doc(WorkerDoc, item.id, null);
         doc.id = item.id;
+        doc.ticketId = item.ticketId;
         doc.name = item.id;
         doc.cwd = "/tmp";
         doc.conversationId = item.conv;
@@ -810,9 +877,7 @@ test("reconfigureRoles and ProjectPump.reportRunFailures operate concurrently ac
     await root.waitForIdle(BACKGROUND_CONTEXT);
 
     const [w1Doc, w2Doc, w3Doc, w4Doc] = await Promise.all(
-      (["w1", "w2", "w3", "w4"] as const).map((id) =>
-        harness.snapshot(WorkerDoc, id, BACKGROUND_CONTEXT),
-      ),
+      wIds.map((id) => harness.snapshot(WorkerDoc, id, BACKGROUND_CONTEXT)),
     );
     assert.equal(w1Doc?.reportedFailure, c1.id * 10);
     assert.equal(w2Doc?.reportedFailure, undefined);
@@ -823,9 +888,111 @@ test("reconfigureRoles and ProjectPump.reportRunFailures operate concurrently ac
     const failed = page.items.filter((entry) => entry.kind === NOTICE_ENTRY_KIND);
     assert.deepEqual(
       failed.map((entry) => (entry.data as { workerId?: string }).workerId),
-      ["w1", "w4"],
+      [wIds[0], wIds[3]],
     );
   } finally {
     await harness.close(BACKGROUND_CONTEXT);
   }
+});
+
+test("generateWorkerId, generateTicketId, and prefix/suffix resolvers handle exact, prefix, suffix, @mention, and ambiguity", () => {
+  const seenWorkers = new Set<string>();
+  for (let i = 0; i < 20; i++) {
+    const id = generateWorkerId(seenWorkers);
+    assert.match(id, /^worker-[a-z0-9]{6}$/);
+    seenWorkers.add(id);
+  }
+  const seenTickets = new Set<string>();
+  for (let i = 0; i < 20; i++) {
+    const id = generateTicketId(seenTickets);
+    assert.match(id, /^ticket-[a-z0-9]{6}$/);
+    seenTickets.add(id);
+  }
+
+  const workers: WorkerDocState[] = [
+    {
+      id: "worker-ab1234",
+      ticketId: "ticket-xy1111",
+      name: "alpha",
+      cwd: "/tmp",
+      conversationId: 2 as ConversationId,
+      createdAt: 1,
+    },
+    {
+      id: "worker-ab5678",
+      ticketId: "ticket-xy2222",
+      name: "beta",
+      cwd: "/tmp",
+      conversationId: 3 as ConversationId,
+      createdAt: 2,
+    },
+  ];
+  const tickets: TicketDocState[] = [
+    {
+      id: "ticket-xy1111",
+      workerId: "worker-ab1234",
+      title: "Alpha ticket",
+      body: "",
+      todos: [],
+      status: "open",
+      createdAt: 1,
+      updatedAt: 1,
+    },
+    {
+      id: "ticket-xy2222",
+      workerId: "worker-ab5678",
+      title: "Beta ticket",
+      body: "",
+      todos: [],
+      status: "open",
+      createdAt: 2,
+      updatedAt: 2,
+    },
+    {
+      id: "ticket-zz9999",
+      title: "Draft ticket",
+      body: "",
+      todos: [],
+      status: "draft",
+      createdAt: 3,
+      updatedAt: 3,
+    },
+  ];
+
+  assert.deepEqual(resolveWorkerId(workers, "worker-ab1234"), {
+    kind: "match",
+    item: workers[0],
+  });
+  assert.deepEqual(resolveWorkerId(workers, "ab12"), {
+    kind: "match",
+    item: workers[0],
+  });
+  assert.equal(resolveWorkerId(workers, "ab").kind, "ambiguous");
+  assert.equal(resolveWorkerId(workers, "missing").kind, "not_found");
+
+  assert.deepEqual(resolveTicketId(tickets, "@ticket-zz9999"), {
+    kind: "match",
+    item: tickets[2],
+  });
+  assert.deepEqual(resolveTicketId(tickets, "zz99"), {
+    kind: "match",
+    item: tickets[2],
+  });
+  assert.equal(resolveTicketId(tickets, "xy").kind, "ambiguous");
+
+  const byWorkerPrefix = resolveWorkerOrTicketTarget(workers, tickets, "ab56");
+  assert.equal(byWorkerPrefix.kind, "match");
+  if (byWorkerPrefix.kind === "match") {
+    assert.equal(byWorkerPrefix.worker.id, "worker-ab5678");
+    assert.equal(byWorkerPrefix.ticket?.id, "ticket-xy2222");
+  }
+
+  const byTicketId = resolveWorkerOrTicketTarget(workers, tickets, "@ticket-xy1111");
+  assert.equal(byTicketId.kind, "match");
+  if (byTicketId.kind === "match") {
+    assert.equal(byTicketId.worker.id, "worker-ab1234");
+  }
+
+  const draftTarget = resolveWorkerOrTicketTarget(workers, tickets, "ticket-zz9999");
+  assert.equal(draftTarget.kind, "no_worker");
 });

@@ -27,7 +27,9 @@ import {
   readTickets,
   readWorkers,
   TicketDoc,
+  type TicketDocState,
   type TicketRecord,
+  type TicketTodoStatus,
   WorkerDoc,
   type WorkerRecord,
 } from "./docs.ts";
@@ -82,6 +84,66 @@ export async function readBoardView(reader: DocumentReader, context: Context): P
   return { workers, tickets, questions };
 }
 
+export function formatTodoCheckbox(status: TicketTodoStatus): string {
+  switch (status) {
+    case "completed":
+      return "[x]";
+    case "in_progress":
+      return "[~]";
+    case "pending":
+      return "[ ]";
+  }
+}
+
+export function formatTicketMarkdown(ticket: TicketDocState): string {
+  const headerLines = [
+    `# Ticket ${ticket.id}: ${ticket.title}`,
+    `Status: ${ticket.status}${ticket.workerId === undefined ? "" : ` (worker: ${ticket.workerId})`}`,
+  ];
+  if (ticket.note !== undefined && ticket.note.trim() !== "") {
+    headerLines.push(`Note: ${ticket.note}`);
+  }
+  const sections: string[] = [headerLines.join("\n")];
+  const body = ticket.body.trim();
+  if (body !== "") {
+    sections.push(body);
+  }
+  if (ticket.todos.length > 0) {
+    const completed = ticket.todos.filter((t) => t.status === "completed").length;
+    const todoLines = ticket.todos.map(
+      (todo) => `- ${formatTodoCheckbox(todo.status)} ${todo.content} (${todo.status})`,
+    );
+    sections.push(`## TODOs (${completed}/${ticket.todos.length})\n${todoLines.join("\n")}`);
+  } else {
+    sections.push("## TODOs\n(none)");
+  }
+  return sections.join("\n\n");
+}
+
+export function formatWorkerBriefing(input: {
+  readonly ticket: Pick<TicketDocState, "id" | "title" | "body" | "todos">;
+  readonly prompt?: string;
+}): string {
+  const sections: string[] = [`# Ticket ${input.ticket.id}: ${input.ticket.title}`];
+  const body = input.ticket.body.trim();
+  if (body !== "") {
+    sections.push(body);
+  }
+  if (input.ticket.todos.length > 0) {
+    const todoLines = input.ticket.todos.map(
+      (todo) => `- ${formatTodoCheckbox(todo.status)} ${todo.content}`,
+    );
+    sections.push(`## Initial TODOs\n${todoLines.join("\n")}`);
+  }
+  const prompt = input.prompt?.trim();
+  if (prompt !== undefined && prompt !== "") {
+    sections.push(
+      body === "" && input.ticket.todos.length === 0 ? prompt : `## Dispatch Notes\n${prompt}`,
+    );
+  }
+  return sections.join("\n\n");
+}
+
 export function formatBoardOverview(view: BoardView): string {
   const lines: string[] = [];
   const activeWorkers = view.workers.filter((worker) => worker.status !== "closed");
@@ -97,10 +159,16 @@ export function formatBoardOverview(view: BoardView): string {
     const ticketById = new Map(view.tickets.map((ticket) => [ticket.id, ticket]));
     lines.push("Active workers:");
     for (const worker of activeWorkers) {
-      const ticket =
-        worker.activeTicketId === undefined ? undefined : ticketById.get(worker.activeTicketId);
-      const ticketText =
-        ticket === undefined ? "no open ticket" : `ticket ${ticket.id} (${ticket.title})`;
+      const ticket = ticketById.get(worker.ticketId);
+      let ticketText: string;
+      if (ticket === undefined) {
+        ticketText = `ticket ${worker.ticketId}`;
+      } else {
+        const completedTodos = ticket.todos.filter((t) => t.status === "completed").length;
+        const todosSuffix =
+          ticket.todos.length > 0 ? ` (${completedTodos}/${ticket.todos.length} todos)` : "";
+        ticketText = `${ticket.id} "${ticket.title}"${todosSuffix}`;
+      }
       const tasksText =
         worker.activeTaskCount === 0
           ? ""
@@ -108,6 +176,17 @@ export function formatBoardOverview(view: BoardView): string {
       lines.push(`- ${worker.id} "${worker.name}" [${worker.status}] — ${ticketText}${tasksText}`);
     }
     if (closedCount > 0) lines.push(`(${closedCount} closed worker(s))`);
+  }
+
+  const draftTickets = view.tickets.filter((ticket) => ticket.status === "draft");
+  if (draftTickets.length > 0) {
+    lines.push("", "Draft tickets:");
+    for (const ticket of draftTickets) {
+      const completedTodos = ticket.todos.filter((t) => t.status === "completed").length;
+      const todosSuffix =
+        ticket.todos.length > 0 ? ` (${completedTodos}/${ticket.todos.length} todos)` : "";
+      lines.push(`- ${ticket.id} "${ticket.title}"${todosSuffix}`);
+    }
   }
 
   const pendingQuestions = view.questions.filter(

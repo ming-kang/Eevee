@@ -4,6 +4,7 @@ import {
   StreamEndEventSchema,
   type TaskListStatusFilter,
   type TaskReadMode,
+  type TicketId,
   type WorkerId,
 } from "../schemas/common.ts";
 import {
@@ -19,8 +20,11 @@ import {
   type CreateProjectRequest,
   type CreateProjectResponse,
   CreateProjectResponseSchema,
+  type CreateTicketRequest,
   type DeleteProjectResponse,
   DeleteProjectResponseSchema,
+  type DeleteTicketResponse,
+  DeleteTicketResponseSchema,
   type GetProjectResponse,
   GetProjectResponseSchema,
   type KillWorkerTaskResponse,
@@ -44,7 +48,10 @@ import {
   TaskStreamChunkEventSchema,
   TaskStreamSnapshotEventSchema,
   TaskStreamStatusEventSchema,
+  type TicketResponse,
+  TicketResponseSchema,
   type UpdateProjectRequest,
+  type UpdateTicketRequest,
 } from "../schemas/project.ts";
 import { buildQuery, type HttpTransport } from "./transport.ts";
 
@@ -198,6 +205,45 @@ export function createProjectsClient(transport: HttpTransport) {
         `/projects/${encodeURIComponent(projectId)}/questions/${encodeURIComponent(questionId)}/answer`,
         AnswerQuestionResponseSchema,
         input,
+        signal,
+      );
+    },
+
+    createTicket(
+      projectId: string,
+      input: CreateTicketRequest,
+      signal?: AbortSignal,
+    ): Promise<TicketResponse> {
+      return transport.post(
+        `/projects/${encodeURIComponent(projectId)}/tickets`,
+        TicketResponseSchema,
+        input,
+        signal,
+      );
+    },
+
+    updateTicket(
+      projectId: string,
+      ticketId: TicketId,
+      input: UpdateTicketRequest,
+      signal?: AbortSignal,
+    ): Promise<TicketResponse> {
+      return transport.patch(
+        `/projects/${encodeURIComponent(projectId)}/tickets/${encodeURIComponent(ticketId)}`,
+        TicketResponseSchema,
+        input,
+        signal,
+      );
+    },
+
+    deleteTicket(
+      projectId: string,
+      ticketId: TicketId,
+      signal?: AbortSignal,
+    ): Promise<DeleteTicketResponse> {
+      return transport.del(
+        `/projects/${encodeURIComponent(projectId)}/tickets/${encodeURIComponent(ticketId)}`,
+        DeleteTicketResponseSchema,
         signal,
       );
     },

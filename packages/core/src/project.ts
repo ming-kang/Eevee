@@ -39,6 +39,7 @@ import {
   readBoard,
   readQuestions,
   readTickets,
+  type TicketId,
   type TicketRecord,
   type WorkerId,
   type WorkerRecord,
@@ -47,11 +48,14 @@ import { ProjectError } from "./errors.ts";
 import { answerQuestion as submitQuestionAnswer } from "./extensions/ask-user.ts";
 import type { RouterProjectInfo } from "./extensions/router.ts";
 import { DEFAULT_ROUTER_CONTEXT_TOKENS, ProjectRuntime } from "./project-runtime.ts";
-import type { ModelSlots, ToolPolicy } from "./roles.ts";
+import type { ModelProfileEntry, ModelSlots, ToolPolicy } from "./roles.ts";
 import { type BoardView, type DailyUsageBucket, readBoardView } from "./views.ts";
 import {
   buildWorkerMessageSubmission,
+  type CreateTicketInput,
   commitWorkerSubmission,
+  createProjectTicket,
+  deleteProjectTicket,
   killWorkerTask,
   type ListWorkerTasksOptions,
   listProjectWorkers,
@@ -62,6 +66,8 @@ import {
   resolveTargetConversation,
   resolveWorkerTask,
   subscribeWorkerTaskOutput,
+  type UpdateTicketInput,
+  updateProjectTicket,
 } from "./worker-ops.ts";
 
 export type {
@@ -78,7 +84,13 @@ export type {
   OutputReadOptions,
   OutputSlice,
 } from "@eevee/agent";
-export type { ListWorkerTasksOptions, ProjectTarget, ResolvedWorkerTask } from "./worker-ops.ts";
+export type {
+  CreateTicketInput,
+  ListWorkerTasksOptions,
+  ProjectTarget,
+  ResolvedWorkerTask,
+  UpdateTicketInput,
+} from "./worker-ops.ts";
 export { DEFAULT_ROUTER_CONTEXT_TOKENS };
 
 export type OpenProjectDeps = {
@@ -97,6 +109,12 @@ export type OpenProjectDeps = {
   readonly projectMeta?: () => RouterProjectInfo;
   readonly projectMemory?: () => string | undefined;
   readonly modelProfiles?: () => string | undefined | Promise<string | undefined>;
+  readonly modelProfileList?: () =>
+    | readonly ModelProfileEntry[]
+    | Promise<readonly ModelProfileEntry[]>;
+  readonly resolveModelProfile?: (
+    profileId: string,
+  ) => ModelChoice | undefined | Promise<ModelChoice | undefined>;
   readonly memorySummarizer?: () => Summarize | undefined;
   readonly memoryBudget?: () => RecallBudget;
   readonly codemode?: CodemodeHandleOptions | CodemodeHandle | false;
@@ -154,6 +172,13 @@ export type ProjectHandle = {
     answers: readonly string[],
     context?: Context,
   ): Promise<QuestionRecord>;
+  createTicket(input: CreateTicketInput, context?: Context): Promise<TicketRecord>;
+  updateTicket(
+    ticketId: string,
+    input: UpdateTicketInput,
+    context?: Context,
+  ): Promise<TicketRecord>;
+  deleteTicket(ticketId: string, context?: Context): Promise<TicketId>;
   resolveWorkerTask(
     workerId: WorkerId,
     taskId: string,
@@ -259,6 +284,12 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     },
     answerQuestion: (questionId, answers, context = BACKGROUND_CONTEXT) =>
       submitQuestionAnswer(harness, questionId, answers, context),
+    createTicket: (input, context = BACKGROUND_CONTEXT) =>
+      createProjectTicket(harness, input, context),
+    updateTicket: async (ticketId, input, context = BACKGROUND_CONTEXT) =>
+      (await updateProjectTicket(harness, ticketId, input, context)).ticket,
+    deleteTicket: (ticketId, context = BACKGROUND_CONTEXT) =>
+      deleteProjectTicket(harness, ticketId, context),
     resolveWorkerTask: (workerId, taskId, context = BACKGROUND_CONTEXT) =>
       resolveWorkerTask(harness, workerId, taskId, context),
     listWorkerTasks: (workerId, options, context = BACKGROUND_CONTEXT) =>

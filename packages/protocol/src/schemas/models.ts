@@ -221,3 +221,23 @@ export const ModelProfilesDocumentSchema = obj({
   notes: opt(str()),
 });
 export type ModelProfilesDocument = Static<typeof ModelProfilesDocumentSchema>;
+
+export type ModelProfilePreset = {
+  readonly id: string;
+  readonly description: string;
+};
+
+export const DEFAULT_MODEL_PROFILE_PRESETS: readonly ModelProfilePreset[] = [
+  {
+    id: "Balanced",
+    description: "Standard feature implementation, general refactoring, and test authoring.",
+  },
+  {
+    id: "Precise",
+    description: "Complex architecture design, deep bug diagnosis, and high-risk core changes.",
+  },
+  {
+    id: "Fast",
+    description: "Quick code exploration, simple mechanical edits, and documentation cleanup.",
+  },
+] as const;

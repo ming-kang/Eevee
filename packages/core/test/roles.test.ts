@@ -75,10 +75,10 @@ test("Router uses readonly tools and binary-forest memory in prompt-cache extens
   assert.equal(router.has(AGENT_EXTENSIONS.codingTools), false);
   assert.equal(router.has(AGENT_EXTENSIONS.tasks), false);
   assert.equal(router.has(AGENT_EXTENSIONS.cachedCompaction), false);
-  assert.ok(ROUTER_COLLAB_TOOLS.includes("ask_user"));
+  assert.deepEqual(ROUTER_COLLAB_TOOLS, ["ticket", "worker", "ask_user"]);
 });
 
-test("Worker uses coding tools, tasks, cached compaction, and message_router with mcp last", () => {
+test("Worker uses coding tools, tasks, cached compaction, and ticket with mcp last", () => {
   assert.deepEqual(WORKER_EXTENSIONS, [
     AGENT_EXTENSIONS.codingTools,
     AGENT_EXTENSIONS.shellPaths,
@@ -92,16 +92,18 @@ test("Worker uses coding tools, tasks, cached compaction, and message_router wit
   const worker = new Set<string>(WORKER_EXTENSIONS);
   assert.equal(worker.has(AGENT_EXTENSIONS.readonlyTools), false);
   assert.equal(worker.has(MEMORY_EXTENSION), false);
-  assert.deepEqual(WORKER_COLLAB_TOOLS, ["message_router"]);
+  assert.deepEqual(WORKER_COLLAB_TOOLS, ["ticket"]);
 });
 
 test("role preambles define identity concisely and default instructions omit redundant identity", () => {
-  assert.ok(ROUTER_PREAMBLE.startsWith("You are Eevee Router,"));
-  assert.ok(WORKER_PREAMBLE.startsWith("You are an Eevee Worker,"));
+  assert.ok(ROUTER_PREAMBLE.startsWith("You are Router,"));
+  assert.ok(WORKER_PREAMBLE.startsWith("You are a Worker,"));
   assert.equal(DEFAULT_ROUTER_INSTRUCTIONS.includes("You are"), false);
   assert.equal(DEFAULT_WORKER_INSTRUCTIONS.includes("You are"), false);
-  assert.ok(DEFAULT_ROUTER_INSTRUCTIONS.includes("spawn_worker"));
-  assert.ok(DEFAULT_WORKER_INSTRUCTIONS.includes("message_router"));
+  assert.ok(DEFAULT_ROUTER_INSTRUCTIONS.includes("worker"));
+  assert.ok(DEFAULT_ROUTER_INSTRUCTIONS.includes("ticket"));
+  assert.ok(DEFAULT_WORKER_INSTRUCTIONS.includes("ticket"));
+  assert.equal(DEFAULT_WORKER_INSTRUCTIONS.includes("message_router"), false);
 });
 
 test("parseModelSpec splits provider from model id and validates the catalog", () => {

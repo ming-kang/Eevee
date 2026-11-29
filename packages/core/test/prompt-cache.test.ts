@@ -113,7 +113,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
         const text = messageText(last);
         if (text.includes("router-turn-1")) {
           return fauxAssistantMessage(
-            [fauxToolCall("spawn_worker", { name: "cachew", prompt: "worker-turn-1" })],
+            [fauxToolCall("worker", { action: "spawn", name: "cachew", prompt: "worker-turn-1" })],
             { stopReason: "toolUse" },
           );
         }
@@ -123,7 +123,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
         if (text.includes("worker-turn-2")) return fauxAssistantMessage("worker-done-2");
         if (text.includes("worker-done-2")) return fauxAssistantMessage("router-saw-worker-2");
       }
-      if (last?.role === "toolResult" && last.toolName === "spawn_worker") {
+      if (last?.role === "toolResult" && last.toolName === "worker") {
         return fauxAssistantMessage("spawned cachew");
       }
       throw new Error(`unexpected context: ${JSON.stringify(context.messages)}`);
@@ -171,7 +171,8 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     assert.equal(routerKeys.at(-1), "board-overview");
     assert.equal(routerBaseline.sections?.preamble, ROUTER_PREAMBLE);
     assert.equal(routerBaseline.sections?.instructions, undefined);
-    assert.ok(routerBaseline.sections?.tools?.includes("spawn_worker"));
+    assert.ok(routerBaseline.sections?.tools?.includes("- worker:"));
+    assert.ok(routerBaseline.sections?.tools?.includes("- ticket:"));
     assert.ok(routerBaseline.sections?.rules?.includes("self-contained briefing"));
     assert.ok(routerBaseline.sections?.rules?.includes("final decisions"));
 
@@ -202,7 +203,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     assert.equal(workerBaseline.sections?.preamble, WORKER_PREAMBLE);
     assert.equal(workerBaseline.sections?.instructions, undefined);
     assert.equal(workerBaseline.sections?.["worker-role"]?.includes("You are"), false);
-    assert.ok(workerBaseline.sections?.["worker-role"]?.includes("message_router"));
+    assert.ok(workerBaseline.sections?.["worker-role"]?.includes("ticket"));
     assert.ok(workerBaseline.sections?.rules?.includes("Never poll tasks"));
 
     const routerSysCountBefore = (await systemEntries(project.root)).length;
@@ -216,7 +217,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     const routerMemDelta = routerSysAfter.at(-1)?.model?.[0] as SystemMessage;
     assert.deepEqual(Object.keys(routerMemDelta.sections ?? {}), ["project-memory"]);
 
-    const w2 = await project.send("w1", "worker-turn-2");
+    const w2 = await project.send(w1.id, "worker-turn-2");
     await w2.wait(BACKGROUND_CONTEXT);
     const workerSysAfter = await systemEntries(workerConv);
     assert.equal(workerSysAfter.length, workerSysCountBefore + 1);
@@ -257,7 +258,7 @@ test("custom routerInstructions and workerInstructions render inside router-role
         const text = messageText(last);
         if (text.includes("start")) {
           return fauxAssistantMessage(
-            [fauxToolCall("spawn_worker", { name: "customw", prompt: "run-custom" })],
+            [fauxToolCall("worker", { action: "spawn", name: "customw", prompt: "run-custom" })],
             { stopReason: "toolUse" },
           );
         }

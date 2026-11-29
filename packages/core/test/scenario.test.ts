@@ -27,6 +27,7 @@ import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import { TaskRecordDoc, TasksBoardDoc } from "@eevee/agent";
 import {
   deriveWorkerStatus,
+  type ModelProfileEntry,
   NOTICE_ENTRY_KIND,
   openProject,
   ProjectBoardDoc,
@@ -46,6 +47,7 @@ type FixtureOptions = {
   readonly maxActiveWorkers?: number;
   readonly settings?: HarnessSettings;
   readonly storage?: Storage;
+  readonly modelProfileList?: () => readonly ModelProfileEntry[];
 };
 
 const MODEL_ID = "faux-1";
@@ -63,6 +65,9 @@ async function openFixture(options: FixtureOptions = {}): Promise<ProjectFixture
       router: { provider: faux.provider.id, modelId: MODEL_ID },
       worker: { provider: faux.provider.id, modelId: MODEL_ID },
     },
+    ...(options.modelProfileList === undefined
+      ? {}
+      : { modelProfileList: options.modelProfileList }),
     baseExtensionOptions: { globalDir: join(dir, "no-global-context") },
     settings: options.settings,
     maxActiveWorkers: options.maxActiveWorkers,
@@ -132,10 +137,11 @@ test("minimal end-to-end loop delegates to a Worker and receives its handoff", a
         if (text.includes("delegate-scribe")) {
           return fauxAssistantMessage(
             [
-              fauxToolCall("spawn_worker", {
+              fauxToolCall("worker", {
+                action: "spawn",
                 name: "scribe",
+                title: "Write result",
                 prompt: "scribe-write-task: create result.txt",
-                ticketTitle: "Write result",
               }),
             ],
             { stopReason: "toolUse" },
@@ -152,7 +158,7 @@ test("minimal end-to-end loop delegates to a Worker and receives its handoff", a
         }
       }
       if (last?.role === "toolResult") {
-        if (last.toolName === "spawn_worker") return fauxAssistantMessage("router delegated");
+        if (last.toolName === "worker") return fauxAssistantMessage("router delegated");
         if (last.toolName === "write") return fauxAssistantMessage("worker finished token");
       }
       throw new Error(`unexpected model context: ${contextText(context)}`);
@@ -179,6 +185,7 @@ test("minimal end-to-end loop delegates to a Worker and receives its handoff", a
     assert.equal(tickets.length, 1);
     assert.equal(tickets[0]?.status, "open");
     assert.equal(tickets[0]?.workerId, workers[0]?.id);
+    assert.equal(workers[0]?.ticketId, tickets[0]?.id);
     const notices = await noticeEntries(fixture.project.root);
     assert.equal(notices.length, 1);
     const data = notices[0]?.data as { type?: string; workerId?: string; answerEntryId?: number };
@@ -190,7 +197,7 @@ test("minimal end-to-end loop delegates to a Worker and receives its handoff", a
   }
 });
 
-test("worker handoff truncates long answers and points inspect_worker at the worker", async () => {
+test("worker handoff truncates long answers and points worker inspect at the worker", async () => {
   const fixture = await openFixture();
   try {
     const longAnswer = "x".repeat(4200);
@@ -201,7 +208,8 @@ test("worker handoff truncates long answers and points inspect_worker at the wor
         if (text.includes("delegate-long-answer")) {
           return fauxAssistantMessage(
             [
-              fauxToolCall("spawn_worker", {
+              fauxToolCall("worker", {
+                action: "spawn",
                 name: "verbose",
                 prompt: "verbose-answer-task",
               }),
@@ -212,7 +220,7 @@ test("worker handoff truncates long answers and points inspect_worker at the wor
         if (text.includes("verbose-answer-task")) return fauxAssistantMessage(longAnswer);
         if (text.includes("Worker verbose")) return fauxAssistantMessage("router saw truncation");
       }
-      if (last?.role === "toolResult" && last.toolName === "spawn_worker") {
+      if (last?.role === "toolResult" && last.toolName === "worker") {
         return fauxAssistantMessage("router delegated verbose worker");
       }
       throw new Error(`unexpected model context: ${contextText(context)}`);
@@ -226,12 +234,16 @@ test("worker handoff truncates long answers and points inspect_worker at the wor
       "truncated worker handoff",
     );
 
+    const w1 = (await fixture.project.workers())[0];
+    assert.ok(w1);
     const notice = (await noticeEntries(fixture.project.root))[0];
     const text = notice === undefined ? "" : entryText(notice);
     assert.ok(text.includes("x".repeat(4000)));
     assert.equal(text.includes("x".repeat(4001)), false);
     assert.ok(text.includes("[Answer truncated to 4000 characters."));
-    assert.ok(text.includes('inspect_worker({ workerId: "w1" })'));
+    assert.ok(
+      text.includes(`worker({ action: "inspect", target: "${w1.id}", include: "transcript" })`),
+    );
   } finally {
     await closeFixture(fixture);
   }
@@ -248,7 +260,8 @@ test("worker handoff stays silent while background tasks are active", async () =
         if (text.includes("delegate-background-worker")) {
           return fauxAssistantMessage(
             [
-              fauxToolCall("spawn_worker", {
+              fauxToolCall("worker", {
+                action: "spawn",
                 name: "backgrounded",
                 prompt: "background-worker-task",
               }),
@@ -264,7 +277,7 @@ test("worker handoff stays silent while background tasks are active", async () =
         }
       }
       if (last?.role === "toolResult") {
-        if (last.toolName === "spawn_worker") return fauxAssistantMessage("router delegated");
+        if (last.toolName === "worker") return fauxAssistantMessage("router delegated");
         if (last.toolName === "write") {
           if (!injectedRunningTask) {
             injectedRunningTask = true;
@@ -308,25 +321,36 @@ test("worker handoff stays silent while background tasks are active", async () =
   }
 });
 
-test("spawn_worker applies catalog model and thinking overrides to the Worker", async () => {
-  const fixture = await openFixture({ maxActiveWorkers: 0 });
+test("worker(spawn) resolves named Model Profile to model and thinkingLevel on the Worker", async () => {
+  let providerId = "";
+  const fixture = await openFixture({
+    maxActiveWorkers: 0,
+    modelProfileList: () => [
+      {
+        id: "Precise",
+        model: { provider: providerId, modelId: MODEL_ID, thinkingLevel: "high" },
+        description: "Deep reasoning profile",
+      },
+    ],
+  });
+  providerId = fixture.faux.provider.id;
   try {
     const brain: FauxResponseFactory = (context) => {
       const last = lastMessage(context);
       if (last?.role === "user" && messageText(last).includes("spawn-configured-worker")) {
         return fauxAssistantMessage(
           [
-            fauxToolCall("spawn_worker", {
+            fauxToolCall("worker", {
+              action: "spawn",
               name: "configured",
               prompt: "configured worker prompt",
-              model: `${fixture.faux.provider.id}/${MODEL_ID}`,
-              thinkingLevel: "high",
+              profile: "precise",
             }),
           ],
           { stopReason: "toolUse" },
         );
       }
-      if (last?.role === "toolResult" && last.toolName === "spawn_worker") {
+      if (last?.role === "toolResult" && last.toolName === "worker") {
         return fauxAssistantMessage("router delegated configured worker");
       }
       throw new Error(`unexpected model context: ${contextText(context)}`);
@@ -337,6 +361,7 @@ test("spawn_worker applies catalog model and thinking overrides to the Worker", 
     await submission.wait(BACKGROUND_CONTEXT);
     const worker = (await fixture.project.workers())[0];
     assert.ok(worker !== undefined);
+    assert.equal(worker.profile, "Precise");
     assert.deepEqual(worker.model, {
       provider: fixture.faux.provider.id,
       modelId: MODEL_ID,
@@ -354,24 +379,33 @@ test("spawn_worker applies catalog model and thinking overrides to the Worker", 
   }
 });
 
-test("spawn_worker rejects an unknown model without creating Worker records", async () => {
-  const fixture = await openFixture();
+test("worker(spawn) rejects an unknown profile without creating Worker records", async () => {
+  const fixture = await openFixture({
+    modelProfileList: () => [
+      {
+        id: "Balanced",
+        model: { provider: "faux", modelId: MODEL_ID },
+        description: "Balanced profile",
+      },
+    ],
+  });
   try {
     const brain: FauxResponseFactory = (context) => {
       const last = lastMessage(context);
       if (last?.role === "user" && messageText(last).includes("spawn-invalid-model")) {
         return fauxAssistantMessage(
           [
-            fauxToolCall("spawn_worker", {
+            fauxToolCall("worker", {
+              action: "spawn",
               name: "invalid",
               prompt: "invalid model prompt",
-              model: "missing/faux-1",
+              profile: "NonExistentProfile",
             }),
           ],
           { stopReason: "toolUse" },
         );
       }
-      if (last?.role === "toolResult" && last.toolName === "spawn_worker") {
+      if (last?.role === "toolResult" && last.toolName === "worker") {
         return fauxAssistantMessage("router saw invalid model");
       }
       throw new Error(`unexpected model context: ${contextText(context)}`);
@@ -384,11 +418,14 @@ test("spawn_worker rejects an unknown model without creating Worker records", as
     assert.equal((await fixture.project.tickets()).length, 0);
     const resultEntry = (await entries(fixture.project.root)).find((entry) => {
       const message = entry.model?.[0];
-      return message?.role === "toolResult" && message.toolName === "spawn_worker";
+      return message?.role === "toolResult" && message.toolName === "worker";
     });
     const result = resultEntry?.model?.[0];
     assert.equal(result?.role, "toolResult");
-    if (result?.role === "toolResult") assert.equal(result.isError, true);
+    if (result?.role === "toolResult") {
+      assert.equal(result.isError, true);
+      assert.ok(contentText(result.content).includes("Available profiles: Balanced"));
+    }
   } finally {
     await closeFixture(fixture);
   }
@@ -402,7 +439,8 @@ test("direct input to a queued Worker is appended passively without starting it"
       if (last?.role === "user" && messageText(last).includes("spawn-passive-target")) {
         return fauxAssistantMessage(
           [
-            fauxToolCall("spawn_worker", {
+            fauxToolCall("worker", {
+              action: "spawn",
               name: "passive",
               prompt: "initial passive prompt",
             }),
@@ -410,7 +448,7 @@ test("direct input to a queued Worker is appended passively without starting it"
           { stopReason: "toolUse" },
         );
       }
-      if (last?.role === "toolResult" && last.toolName === "spawn_worker") {
+      if (last?.role === "toolResult" && last.toolName === "worker") {
         return fauxAssistantMessage("router delegated passive worker");
       }
       throw new Error(`unexpected model context: ${contextText(context)}`);
@@ -424,7 +462,9 @@ test("direct input to a queued Worker is appended passively without starting it"
       "queued passive worker",
     );
 
-    const guidance = await fixture.project.send("w1", "queued guidance");
+    const w1 = (await fixture.project.workers())[0];
+    assert.ok(w1);
+    const guidance = await fixture.project.send(w1.id, "queued guidance");
     assert.equal((await guidance.wait(BACKGROUND_CONTEXT)).status, "done");
     const worker = (await fixture.project.workers())[0];
     assert.ok(worker !== undefined);
@@ -466,15 +506,17 @@ test("maxActiveWorkers 1 queues the second Worker and starts it after the first 
         if (text.includes("spawn-two-workers")) {
           return fauxAssistantMessage(
             [
-              fauxToolCall("spawn_worker", {
+              fauxToolCall("worker", {
+                action: "spawn",
                 name: "one",
+                title: "One",
                 prompt: "worker-one-task",
-                ticketTitle: "One",
               }),
-              fauxToolCall("spawn_worker", {
+              fauxToolCall("worker", {
+                action: "spawn",
                 name: "two",
+                title: "Two",
                 prompt: "worker-two-task",
-                ticketTitle: "Two",
               }),
             ],
             { stopReason: "toolUse" },
@@ -505,7 +547,7 @@ test("maxActiveWorkers 1 queues the second Worker and starts it after the first 
         }
       }
       if (last?.role === "toolResult") {
-        if (last.toolName === "spawn_worker") return fauxAssistantMessage("router delegated");
+        if (last.toolName === "worker") return fauxAssistantMessage("router delegated");
         if (last.toolName === "write" && serialized.includes("one.txt")) {
           return fauxAssistantMessage("worker one done");
         }
@@ -522,8 +564,8 @@ test("maxActiveWorkers 1 queues the second Worker and starts it after the first 
 
     const before = await fixture.project.workers();
     assert.equal(before.length, 2);
-    const first = before.find((worker) => worker.id === "w1");
-    const second = before.find((worker) => worker.id === "w2");
+    const first = before[0];
+    const second = before[1];
     assert.equal(first?.status, "running");
     assert.equal(second?.status, "queued");
     assert.ok(second !== undefined);
@@ -557,11 +599,8 @@ test("maxActiveWorkers 1 queues the second Worker and starts it after the first 
     assert.equal(await readFile(join(fixture.dir, "two.txt"), "utf8"), "two");
     const after = await fixture.project.workers();
     assert.deepEqual(
-      after.map((worker) => [worker.id, worker.status]),
-      [
-        ["w1", "idle"],
-        ["w2", "idle"],
-      ],
+      after.map((worker) => worker.status),
+      ["idle", "idle"],
     );
   } finally {
     await closeFixture(fixture);
@@ -569,11 +608,11 @@ test("maxActiveWorkers 1 queues the second Worker and starts it after the first 
 });
 
 test("worker status derivation covers queued, running, idle, and closed precedence", async () => {
-  const worker = { id: "w9" as WorkerId, closedAt: undefined };
+  const worker = { id: "worker-999999" as WorkerId, closedAt: undefined };
   assert.equal(
     deriveWorkerStatus({
       worker,
-      pendingWorkerIds: ["w9"],
+      pendingWorkerIds: ["worker-999999"],
       hasActiveRun: false,
       hasRunningTasks: false,
     }),
@@ -609,7 +648,7 @@ test("worker status derivation covers queued, running, idle, and closed preceden
   assert.equal(
     deriveWorkerStatus({
       worker: { ...worker, closedAt: 1 },
-      pendingWorkerIds: ["w9"],
+      pendingWorkerIds: ["worker-999999"],
       hasActiveRun: true,
       hasRunningTasks: true,
     }),
@@ -630,7 +669,8 @@ test("worker status derivation covers queued, running, idle, and closed preceden
         if (text.includes("spawn-status-worker")) {
           return fauxAssistantMessage(
             [
-              fauxToolCall("spawn_worker", {
+              fauxToolCall("worker", {
+                action: "spawn",
                 name: "status",
                 prompt: "status-worker-task",
               }),
@@ -646,7 +686,7 @@ test("worker status derivation covers queued, running, idle, and closed preceden
           return fauxAssistantMessage("router acknowledged status worker");
         }
       }
-      if (last?.role === "toolResult" && last.toolName === "spawn_worker") {
+      if (last?.role === "toolResult" && last.toolName === "worker") {
         return fauxAssistantMessage("router delegated status worker");
       }
       throw new Error(`unexpected model context: ${contextText(context)}`);
@@ -741,7 +781,8 @@ test("reopening shared storage resumes a Worker mid-run and hands off exactly on
         if (text.includes("spawn-restart-worker")) {
           return fauxAssistantMessage(
             [
-              fauxToolCall("spawn_worker", {
+              fauxToolCall("worker", {
+                action: "spawn",
                 name: "restarter",
                 prompt: "restart-worker-task",
               }),
@@ -758,7 +799,7 @@ test("reopening shared storage resumes a Worker mid-run and hands off exactly on
           });
         }
       }
-      if (last?.role === "toolResult" && last.toolName === "spawn_worker") {
+      if (last?.role === "toolResult" && last.toolName === "worker") {
         return fauxAssistantMessage("router delegated restart worker");
       }
       throw new Error(`unexpected first model context: ${contextText(context)}`);

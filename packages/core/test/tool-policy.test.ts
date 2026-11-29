@@ -86,7 +86,8 @@ test("live tool policy reconfigures Workers, prompts, codemode modes, and newly 
         const second = text.includes("spawn-second");
         return fauxAssistantMessage(
           [
-            fauxToolCall("spawn_worker", {
+            fauxToolCall("worker", {
+              action: "spawn",
               name: second ? "second" : "first",
               prompt: second ? "second-worker" : "first-worker",
             }),

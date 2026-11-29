@@ -93,7 +93,7 @@ function makeUsage(input: number, output: number): Usage {
   };
 }
 
-test("full optics paper scenario: ask_user, background simulation, inspect_worker, ticket reuse, and close", async () => {
+test("full optics paper scenario: ask_user, background simulation, worker inspect, ticket workflow, and close", async () => {
   const dir = await mkdtemp(join(tmpdir(), "eevee-core-3c-optics-"));
   const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
   const models = createModels();
@@ -119,6 +119,11 @@ test("full optics paper scenario: ask_user, background simulation, inspect_worke
 
     const unsubBoard = project.subscribeBoard((view) => boardSnapshots.push(view));
 
+    let writerWorkerId = "";
+    let writerTicketId = "";
+    let simWorkerId = "";
+    let simTicketId = "";
+
     const brain: FauxResponseFactory = (context) => {
       const last = lastMessage(context);
       const dump = JSON.stringify(context.messages);
@@ -127,24 +132,18 @@ test("full optics paper scenario: ask_user, background simulation, inspect_worke
         if (text.includes("Write the waveguide loss section")) {
           return fauxAssistantMessage(
             [
-              fauxToolCall("spawn_worker", {
+              fauxToolCall("worker", {
+                action: "spawn",
                 name: "writer",
                 prompt: "writer-task-1: prepare optics paper outline",
-                ticketTitle: "Outline waveguide section",
+                title: "Outline waveguide section",
               }),
             ],
             { stopReason: "toolUse" },
           );
         }
         if (text.includes("writer-task-1: prepare optics paper outline")) {
-          return fauxAssistantMessage(
-            [
-              fauxToolCall("message_router", {
-                message: "Missing target wavelength and substrate.",
-              }),
-            ],
-            { stopReason: "toolUse" },
-          );
+          return fauxAssistantMessage("Missing target wavelength and substrate.");
         }
         if (text.includes("Missing target wavelength and substrate.")) {
           return fauxAssistantMessage(
@@ -166,10 +165,11 @@ test("full optics paper scenario: ask_user, background simulation, inspect_worke
         if (text.includes("User answered question q1:")) {
           return fauxAssistantMessage(
             [
-              fauxToolCall("spawn_worker", {
+              fauxToolCall("worker", {
+                action: "spawn",
                 name: "simulator",
                 prompt: "sim-task: run waveguide loss sweep for 1550nm SiN",
-                ticketTitle: "Run FDTD sweep",
+                title: "Run FDTD sweep",
               }),
             ],
             { stopReason: "toolUse" },
@@ -187,23 +187,24 @@ test("full optics paper scenario: ask_user, background simulation, inspect_worke
         if (text.includes("Simulation measured 0.18 dB/cm")) {
           return fauxAssistantMessage(
             [
-              fauxToolCall("inspect_worker", {}),
-              fauxToolCall("inspect_worker", {
-                workerId: "w2",
+              fauxToolCall("worker", { action: "inspect" }),
+              fauxToolCall("worker", {
+                action: "inspect",
+                target: simWorkerId,
                 include: "tasks",
                 taskId: "task-1",
               }),
-              fauxToolCall("inspect_worker", { workerId: "w2", include: "transcript", limit: 10 }),
-              fauxToolCall("close_ticket", {
-                ticketId: "t1",
-                status: "done",
-                note: "outline ready",
+              fauxToolCall("worker", {
+                action: "inspect",
+                target: simWorkerId,
+                include: "transcript",
+                limit: 10,
               }),
-              fauxToolCall("close_ticket", {
-                ticketId: "t2",
+              fauxToolCall("ticket", {
+                action: "close",
+                ticketId: simTicketId,
                 status: "done",
                 note: "sweep complete",
-                closeWorker: true,
               }),
             ],
             { stopReason: "toolUse" },
@@ -223,11 +224,11 @@ test("full optics paper scenario: ask_user, background simulation, inspect_worke
         if (text.includes("Paper section drafted in paper.md")) {
           return fauxAssistantMessage(
             [
-              fauxToolCall("close_ticket", {
-                ticketId: "t3",
+              fauxToolCall("ticket", {
+                action: "close",
+                ticketId: writerTicketId,
                 status: "done",
                 note: "drafted",
-                closeWorker: true,
               }),
             ],
             { stopReason: "toolUse" },
@@ -236,14 +237,15 @@ test("full optics paper scenario: ask_user, background simulation, inspect_worke
       }
 
       if (last?.role === "toolResult") {
-        if (last.toolName === "spawn_worker" && dump.includes("Run FDTD sweep")) {
-          return fauxAssistantMessage("Launched simulator worker w2.");
+        if (last.toolName === "worker" && writerWorkerId === "") {
+          writerWorkerId = /worker-[a-z0-9]{6}/.exec(contentText(last.content))?.[0] ?? "";
+          writerTicketId = /ticket-[a-z0-9]{6}/.exec(contentText(last.content))?.[0] ?? "";
+          return fauxAssistantMessage("Launched writer worker.");
         }
-        if (last.toolName === "spawn_worker") {
-          return fauxAssistantMessage("Launched writer worker w1.");
-        }
-        if (last.toolName === "message_router") {
-          return fauxAssistantMessage("Standing by for parameters.");
+        if (last.toolName === "worker" && simWorkerId === "" && dump.includes("Run FDTD sweep")) {
+          simWorkerId = /worker-[a-z0-9]{6}/.exec(contentText(last.content))?.[0] ?? "";
+          simTicketId = /ticket-[a-z0-9]{6}/.exec(contentText(last.content))?.[0] ?? "";
+          return fauxAssistantMessage("Launched simulator worker.");
         }
         if (last.toolName === "ask_user") {
           return fauxAssistantMessage("Asked the user for wavelength and substrate.");
@@ -251,23 +253,23 @@ test("full optics paper scenario: ask_user, background simulation, inspect_worke
         if (last.toolName === "bash") {
           return fauxAssistantMessage("FDTD sweep running in background.");
         }
-        if (last.toolName === "close_ticket" && dump.includes('"ticketId":"t3"')) {
+        if (last.toolName === "ticket" && dump.includes('"note":"drafted"')) {
           return fauxAssistantMessage("Optics paper complete!");
         }
-        if (last.toolName === "close_ticket" && dump.includes("sweep complete")) {
+        if (last.toolName === "ticket" && dump.includes("sweep complete")) {
           return fauxAssistantMessage(
             [
-              fauxToolCall("message_worker", {
-                workerId: "w1",
+              fauxToolCall("worker", {
+                action: "send",
+                target: writerWorkerId,
                 message: "writer-task-2: incorporate 0.18 dB/cm at 1550nm SiN into paper.md",
-                newTicket: { title: "Draft final section" },
               }),
             ],
             { stopReason: "toolUse" },
           );
         }
-        if (last.toolName === "message_worker") {
-          return fauxAssistantMessage("Assigned final drafting to w1.");
+        if (last.toolName === "worker" && dump.includes("writer-task-2")) {
+          return fauxAssistantMessage("Assigned final drafting to writer.");
         }
         if (last.toolName === "write") {
           return fauxAssistantMessage("Paper section drafted in paper.md.");
@@ -310,9 +312,8 @@ test("full optics paper scenario: ask_user, background simulation, inspect_worke
     assert.deepEqual(
       finalBoard.tickets.map((t) => [t.id, t.status]),
       [
-        ["t1", "done"],
-        ["t2", "done"],
-        ["t3", "done"],
+        [writerTicketId, "done"],
+        [simTicketId, "done"],
       ],
     );
     assert.ok(boardSnapshots.length >= 2, "subscribeBoard should receive live updates");
@@ -322,7 +323,10 @@ test("full optics paper scenario: ask_user, background simulation, inspect_worke
       .map((entry) => entry.model?.[0])
       .filter(
         (msg): msg is Extract<Message, { role: "toolResult" }> =>
-          msg?.role === "toolResult" && msg.toolName === "inspect_worker",
+          msg?.role === "toolResult" &&
+          msg.toolName === "worker" &&
+          !contentText(msg.content).startsWith("Queued ") &&
+          !contentText(msg.content).startsWith("Delivered "),
       );
     assert.equal(inspectResults.length, 3);
     assert.ok(inspectResults.every((r) => !r.isError));
@@ -363,7 +367,7 @@ test("user direct observation and intervention: watch, direct send, interrupt, a
         const text = messageText(last);
         if (text.includes("spawn-observed-worker")) {
           return fauxAssistantMessage(
-            [fauxToolCall("spawn_worker", { name: "obs", prompt: "start-long-task" })],
+            [fauxToolCall("worker", { action: "spawn", name: "obs", prompt: "start-long-task" })],
             { stopReason: "toolUse" },
           );
         }
@@ -389,7 +393,7 @@ test("user direct observation and intervention: watch, direct send, interrupt, a
         }
       }
       if (last?.role === "toolResult") {
-        if (last.toolName === "spawn_worker") return fauxAssistantMessage("spawned obs");
+        if (last.toolName === "worker") return fauxAssistantMessage("spawned obs");
         if (last.toolName === "bash") return fauxAssistantMessage("long bg running");
       }
       throw new Error(`unexpected context: ${JSON.stringify(context.messages)}`);
@@ -409,7 +413,7 @@ test("user direct observation and intervention: watch, direct send, interrupt, a
     assert.ok(w1);
 
     const observedViews: ConversationView[] = [];
-    const obs = await p.observeConversation("w1", {
+    const obs = await p.observeConversation(w1.id, {
       advance: (call) => {
         if (call.kind === "value") observedViews.push(call.value);
       },
@@ -423,9 +427,9 @@ test("user direct observation and intervention: watch, direct send, interrupt, a
       return tasks[0]?.status === "running" && live?.run === undefined;
     }, "w1 background task running");
 
-    void p.send("w1", "direct-user-nudge");
+    void p.send(w1.id, "direct-user-nudge");
     await waitFor(() => pauseDirectRun, "direct message run paused");
-    await p.interrupt("w1");
+    await p.interrupt(w1.id);
 
     const tasksAfterInterrupt = await listConversationTasks(
       p.harness,
@@ -434,13 +438,13 @@ test("user direct observation and intervention: watch, direct send, interrupt, a
     );
     assert.equal(tasksAfterInterrupt[0]?.status, "running");
 
-    const taskOutput = await p.readWorkerTaskOutput("w1", "task-1");
+    const taskOutput = await p.readWorkerTaskOutput(w1.id, "task-1");
     assert.equal(taskOutput.task.id, "task-1");
     assert.equal(taskOutput.task.status, "running");
-    const entryPage = await p.listEntries("w1", { order: "ascending" }, 2);
+    const entryPage = await p.listEntries(w1.id, { order: "ascending" }, 2);
     assert.ok(entryPage.items.length >= 1);
 
-    const killed = await p.killWorkerTask("w1", "task-1");
+    const killed = await p.killWorkerTask(w1.id, "task-1");
     assert.equal(killed.status, "cancelled");
     assert.equal(killed.cancelReason, "user");
     await waitFor(
@@ -499,7 +503,7 @@ test("updating projectMemory appends only one incremental pi.system entry on the
         const text = messageText(last);
         if (text.includes("router-turn-1")) {
           return fauxAssistantMessage(
-            [fauxToolCall("spawn_worker", { name: "memw", prompt: "worker-turn-1" })],
+            [fauxToolCall("worker", { action: "spawn", name: "memw", prompt: "worker-turn-1" })],
             { stopReason: "toolUse" },
           );
         }
@@ -509,7 +513,7 @@ test("updating projectMemory appends only one incremental pi.system entry on the
         if (text.includes("worker-turn-2")) return fauxAssistantMessage("worker-reply-2");
         if (text.includes("worker-reply-2")) return fauxAssistantMessage("router-saw-reply-2");
       }
-      if (last?.role === "toolResult" && last.toolName === "spawn_worker") {
+      if (last?.role === "toolResult" && last.toolName === "worker") {
         return fauxAssistantMessage("spawned memw");
       }
       throw new Error(`unexpected context: ${JSON.stringify(context.messages)}`);
@@ -536,7 +540,7 @@ test("updating projectMemory appends only one incremental pi.system entry on the
     assert.ok(routerFirstSys.sections?.["project-memory"]?.includes("use SI units"));
 
     const workerFirstSys = capturedWorkerContexts[0]?.messages[0] as SystemMessage;
-    assert.ok(workerFirstSys.sections?.["worker-role"]?.includes("message_router"));
+    assert.ok(workerFirstSys.sections?.["worker-role"]?.includes("ticket"));
     assert.ok(workerFirstSys.sections?.["project-memory"]?.includes("use SI units"));
 
     const routerSysBefore = (await entries(project.root)).filter((e) => SystemEntry.is(e)).length;
@@ -557,7 +561,7 @@ test("updating projectMemory appends only one incremental pi.system entry on the
     assert.deepEqual(Object.keys(routerDelta.sections ?? {}), ["project-memory"]);
     assert.ok(routerDelta.sections?.["project-memory"]?.includes("wavelength in nanometers"));
 
-    const w2Sub = await project.send("w1", "worker-turn-2");
+    const w2Sub = await project.send(w1.id, "worker-turn-2");
     await w2Sub.wait(BACKGROUND_CONTEXT);
 
     const workerSysEntriesAfter = (await entries(workerConv)).filter((e) => SystemEntry.is(e));
@@ -670,10 +674,11 @@ test("reopening Storage preserves Workers, Tickets, and unanswered Questions and
       if (last?.role === "user" && messageText(last).includes("seed-state-before-restart")) {
         return fauxAssistantMessage(
           [
-            fauxToolCall("spawn_worker", {
+            fauxToolCall("worker", {
+              action: "spawn",
               name: "queuedAfterRestart",
               prompt: "after-restart-worker-task",
-              ticketTitle: "Queued ticket",
+              title: "Queued ticket",
             }),
             fauxToolCall("ask_user", {
               questions: [{ question: "Confirm deployment target?" }],
@@ -696,6 +701,8 @@ test("reopening Storage preserves Workers, Tickets, and unanswered Questions and
     assert.equal(beforeBoard.workers.length, 1);
     assert.equal(beforeBoard.workers[0]?.status, "queued");
     assert.equal(beforeBoard.tickets.length, 1);
+    const seededTicketId = beforeBoard.tickets[0]?.id;
+    assert.match(seededTicketId ?? "", /^ticket-[a-z0-9]{6}$/);
     assert.equal(beforeBoard.questions.length, 1);
     assert.equal(beforeBoard.questions[0]?.answeredAt, undefined);
     await p1.close();
@@ -757,7 +764,7 @@ test("reopening Storage preserves Workers, Tickets, and unanswered Questions and
 
       const finalBoard = await p2.board();
       assert.equal(finalBoard.workers[0]?.status, "idle");
-      assert.equal(finalBoard.tickets[0]?.id, "t1");
+      assert.equal(finalBoard.tickets[0]?.id, seededTicketId);
       assert.deepEqual(finalBoard.questions[0]?.answers, ["staging"]);
     } finally {
       await p2.close();
@@ -800,12 +807,12 @@ test("ProjectHandle.retry continues Router/Worker after failure and rejects queu
             });
           }
           return fauxAssistantMessage(
-            [fauxToolCall("spawn_worker", { name: "qworker", prompt: "do work" })],
+            [fauxToolCall("worker", { action: "spawn", name: "qworker", prompt: "do work" })],
             { stopReason: "toolUse" },
           );
         }
       }
-      if (last?.role === "toolResult" && last.toolName === "spawn_worker") {
+      if (last?.role === "toolResult" && last.toolName === "worker") {
         return fauxAssistantMessage("router queued qworker");
       }
       throw new Error(`unexpected context: ${JSON.stringify(context.messages)}`);
@@ -820,8 +827,10 @@ test("ProjectHandle.retry continues Router/Worker after failure and rejects queu
     const retriedSettled = await retriedRouter.wait(BACKGROUND_CONTEXT);
     assert.equal(retriedSettled.status, "done");
 
-    await assert.rejects(project.retry("w1"), /Worker w1 is queued/);
-    await assert.rejects(project.retry("w99"), /Unknown worker w99/);
+    const w1 = (await project.workers())[0];
+    assert.ok(w1);
+    await assert.rejects(project.retry(w1.id), new RegExp(`Worker ${w1.id} is queued`));
+    await assert.rejects(project.retry("worker-999999"), /Unknown worker worker-999999/);
   } finally {
     await project.close();
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });

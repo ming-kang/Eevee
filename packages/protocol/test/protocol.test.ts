@@ -27,8 +27,11 @@ import {
   ConversationViewPayloadSchema,
   CreateProjectRequestSchema,
   CreateProjectResponseSchema,
+  CreateTicketRequestSchema,
   DEFAULT_MCP_EXPOSURE,
+  DEFAULT_MODEL_PROFILE_PRESETS,
   DeleteProjectResponseSchema,
+  DeleteTicketResponseSchema,
   DeltaOpSchema,
   describeProviderConnectionNote,
   describeProviderConnectionUrl,
@@ -165,9 +168,14 @@ import {
   ThinkingLevelSchema,
   TicketIdSchema,
   TicketRecordSchema,
+  TicketResponseSchema,
   TicketStatusSchema,
+  TicketTodoItemSchema,
+  TicketTodoStatusSchema,
+  TicketUpdatedNoticeDataSchema,
   ToolsSettingsSchema,
   UpdateProjectRequestSchema,
+  UpdateTicketRequestSchema,
   UpsertGlobalMcpServerRequestSchema,
   UpsertMcpServerRequestSchema,
   UpsertProviderModelRequestSchema,
@@ -206,9 +214,11 @@ test("protocol schemas validate canonical IDs and health payloads", () => {
   const checkTicket = compile(TicketIdSchema);
   const checkHealth = compile(HealthResponseSchema);
 
-  assert.equal(checkWorker.check("w1"), true);
-  assert.equal(checkWorker.check("w0"), false);
-  assert.equal(checkTicket.check("t12"), true);
+  assert.equal(checkWorker.check("worker-a1b2c3"), true);
+  assert.equal(checkWorker.check("w1"), false);
+  assert.equal(checkWorker.check("worker-short"), false);
+  assert.equal(checkTicket.check("ticket-8k2m9p"), true);
+  assert.equal(checkTicket.check("t12"), false);
   assert.equal(checkTicket.check("x1"), false);
   assert.equal(
     checkHealth.check({ ok: true, protocolVersion: PROTOCOL_VERSION, engineVersion: "0.0.1" }),
@@ -242,13 +252,24 @@ test("protocol schemas validate IDs, enums, project, message, board, and stream 
 
   const checkRef = compile(ConversationRefSchema);
   assert.equal(checkRef.check("router"), true);
-  assert.equal(checkRef.check("w1"), true);
+  assert.equal(checkRef.check("worker-a1b2c3"), true);
   assert.equal(checkRef.check("w0"), false);
   assert.equal(checkRef.check("other"), false);
 
   assert.equal(compile(WorkerStatusSchema).check("queued"), true);
   assert.equal(compile(WorkerStatusSchema).check("paused"), false);
+  assert.equal(compile(TicketStatusSchema).check("draft"), true);
+  assert.equal(compile(TicketStatusSchema).check("open"), true);
+  assert.equal(compile(TicketStatusSchema).check("done"), true);
   assert.equal(compile(TicketStatusSchema).check("cancelled"), true);
+  assert.equal(compile(TicketTodoStatusSchema).check("pending"), true);
+  assert.equal(compile(TicketTodoStatusSchema).check("in_progress"), true);
+  assert.equal(compile(TicketTodoStatusSchema).check("completed"), true);
+  assert.equal(
+    compile(TicketTodoItemSchema).check({ content: "Write tests", status: "in_progress" }),
+    true,
+  );
+  assert.equal(compile(TicketTodoItemSchema).check({ content: "", status: "pending" }), false);
   const checkTaskStatus = compile(BackgroundTaskStatusSchema);
   for (const status of [
     "queued",
@@ -317,12 +338,13 @@ test("protocol schemas validate IDs, enums, project, message, board, and stream 
   const board = {
     workers: [
       {
-        id: "w1",
+        id: "worker-a1b2c3",
+        ticketId: "ticket-8k2m9p",
         name: "builder",
         cwd: "/tmp/demo",
         conversationId: 2,
+        profile: "Balanced",
         model,
-        activeTicketId: "t1",
         createdAt: 10,
         status: "running",
         activeTaskCount: 1,
@@ -343,11 +365,23 @@ test("protocol schemas validate IDs, enums, project, message, board, and stream 
     ],
     tickets: [
       {
-        id: "t1",
-        workerId: "w1",
+        id: "ticket-8k2m9p",
+        workerId: "worker-a1b2c3",
         title: "Build it",
+        body: "## Goal\nBuild the module.",
+        todos: [{ content: "Implement core", status: "completed" as const }],
         status: "open",
         createdAt: 10,
+        updatedAt: 11,
+      },
+      {
+        id: "ticket-d4e5f6",
+        title: "Draft idea",
+        body: "",
+        todos: [],
+        status: "draft",
+        createdAt: 12,
+        updatedAt: 12,
       },
     ],
     questions: [
@@ -360,12 +394,34 @@ test("protocol schemas validate IDs, enums, project, message, board, and stream 
   };
   assert.equal(compile(WorkerBoardItemSchema).check(board.workers[0]), true);
   assert.equal(compile(TicketRecordSchema).check(board.tickets[0]), true);
+  assert.equal(compile(TicketRecordSchema).check(board.tickets[1]), true);
   assert.equal(compile(QuestionRecordSchema).check(board.questions[0]), true);
   assert.equal(compile(BoardViewSchema).check(board), true);
   assert.equal(
     compile(BoardViewSchema).check({ ...board, workers: [{ ...board.workers[0], extra: 1 }] }),
     false,
   );
+  assert.equal(
+    compile(CreateTicketRequestSchema).check({
+      title: "Draft spec",
+      body: "# Spec",
+      todos: [{ content: "Step 1", status: "pending" }],
+    }),
+    true,
+  );
+  assert.equal(compile(CreateTicketRequestSchema).check({ title: "" }), false);
+  assert.equal(
+    compile(UpdateTicketRequestSchema).check({
+      title: "Refined spec",
+      body: "Updated body",
+      status: "done",
+      note: null,
+    }),
+    true,
+  );
+  assert.equal(compile(TicketResponseSchema).check({ ticket: board.tickets[0] }), true);
+  assert.equal(compile(DeleteTicketResponseSchema).check({ ok: true, id: "ticket-d4e5f6" }), true);
+  assert.equal(DEFAULT_MODEL_PROFILE_PRESETS.length, 3);
 
   const view = {
     conversation: { id: 1 },
@@ -2092,26 +2148,36 @@ test("conversation doc and notice parsers, task helpers, and tightened MCP schem
 
   const failedNotice = {
     type: "worker_failed",
-    workerId: "w1",
+    workerId: "worker-a1b2c3",
     workerName: "builder",
-    ticketId: "t2",
+    ticketId: "ticket-8k2m9p",
     taskId: 7,
     reason: "model_error",
     detail: "timeout",
   };
   const handoffNotice = {
     type: "handoff",
-    workerId: "w1",
+    workerId: "worker-a1b2c3",
     workerName: "builder",
+    ticketId: "ticket-8k2m9p",
     answerEntryId: 9,
   };
-  const msgNotice = { type: "worker_message", workerId: "w1", workerName: "builder" };
+  const ticketUpdatedNotice = {
+    type: "ticket_updated",
+    ticketId: "ticket-8k2m9p",
+    title: "Updated Spec",
+  };
   const answerNotice = { type: "question_answered", questionId: "q1", answers: ["yes"] };
 
-  for (const notice of [failedNotice, handoffNotice, msgNotice, answerNotice]) {
+  assert.equal(compile(TicketUpdatedNoticeDataSchema).check(ticketUpdatedNotice), true);
+  for (const notice of [failedNotice, handoffNotice, ticketUpdatedNotice, answerNotice]) {
     assert.equal(compile(NoticeDataSchema).check(notice), true);
     assert.deepEqual(parseNoticeData(notice), notice);
   }
+  assert.equal(
+    parseNoticeData({ type: "worker_message", workerId: "worker-a1b2c3", workerName: "builder" }),
+    undefined,
+  );
   assert.equal(parseNoticeData({ type: "unknown" }), undefined);
   assert.equal(parseNoticeData({ type: "handoff", workerId: "bad", workerName: "x" }), undefined);
 
@@ -2559,7 +2625,7 @@ test("Task 6 protocol schemas and client methods decode merge updates, project t
   assert.equal(
     compile(ProjectTaskItemSchema).check({
       id: "task-1",
-      workerId: "w1",
+      workerId: "worker-a1b2c3",
       command: "echo hi",
       status: "running",
       startedAt: 100,
@@ -2571,7 +2637,7 @@ test("Task 6 protocol schemas and client methods decode merge updates, project t
       tasks: [
         {
           id: "task-1",
-          workerId: "w1",
+          workerId: "worker-a1b2c3",
           command: "echo hi",
           status: "completed",
           exitCode: 0,
@@ -2590,6 +2656,16 @@ test("Task 6 protocol schemas and client methods decode merge updates, project t
   );
   assert.equal(compile(AllBoardsRemovedEventSchema).check({ projectId: "demo" }), true);
 
+  const sampleTicket = {
+    id: "ticket-8k2m9p",
+    title: "Draft Spec",
+    body: "## Overview",
+    todos: [{ content: "Step 1", status: "pending" as const }],
+    status: "draft" as const,
+    createdAt: 100,
+    updatedAt: 100,
+  };
+
   const requests: { url: string; method: string; body?: string }[] = [];
   const client = new EeveeClient({
     baseUrl: "http://127.0.0.1:4173",
@@ -2606,13 +2682,24 @@ test("Task 6 protocol schemas and client methods decode merge updates, project t
           tasks: [
             {
               id: "task-2",
-              workerId: "w2",
+              workerId: "worker-b2c3d4",
               command: "npm test",
               status: "running",
               startedAt: 200,
             },
           ],
         });
+      }
+      if (url.pathname === "/projects/demo/tickets" && init?.method === "POST") {
+        return Response.json({ ticket: sampleTicket }, { status: 201 });
+      }
+      if (url.pathname === "/projects/demo/tickets/ticket-8k2m9p" && init?.method === "PATCH") {
+        return Response.json({
+          ticket: { ...sampleTicket, title: "Updated Spec", updatedAt: 150 },
+        });
+      }
+      if (url.pathname === "/projects/demo/tickets/ticket-8k2m9p" && init?.method === "DELETE") {
+        return Response.json({ ok: true, id: "ticket-8k2m9p" });
       }
       if (url.pathname === "/boards/stream") {
         return sseResponse([
@@ -2629,8 +2716,29 @@ test("Task 6 protocol schemas and client methods decode merge updates, project t
 
   const tasks = await client.listProjectTasks("demo", { status: "active", limit: 5 });
   assert.equal(tasks.tasks.length, 1);
-  assert.equal(tasks.tasks[0]?.workerId, "w2");
+  assert.equal(tasks.tasks[0]?.workerId, "worker-b2c3d4");
   assert.equal(requests[0]?.url, "/projects/demo/tasks?status=active&limit=5");
+
+  const createdTicket = await client.createTicket("demo", {
+    title: "Draft Spec",
+    body: "## Overview",
+    todos: [{ content: "Step 1", status: "pending" }],
+  });
+  assert.equal(createdTicket.ticket.id, "ticket-8k2m9p");
+  assert.equal(requests[1]?.method, "POST");
+  assert.equal(requests[1]?.url, "/projects/demo/tickets");
+
+  const updatedTicket = await client.updateTicket("demo", "ticket-8k2m9p", {
+    title: "Updated Spec",
+  });
+  assert.equal(updatedTicket.ticket.title, "Updated Spec");
+  assert.equal(requests[2]?.method, "PATCH");
+  assert.equal(requests[2]?.url, "/projects/demo/tickets/ticket-8k2m9p");
+
+  const deletedTicket = await client.deleteTicket("demo", "ticket-8k2m9p");
+  assert.deepEqual(deletedTicket, { ok: true, id: "ticket-8k2m9p" });
+  assert.equal(requests[3]?.method, "DELETE");
+  assert.equal(requests[3]?.url, "/projects/demo/tickets/ticket-8k2m9p");
 
   const allEvents: AllBoardsStreamEvent[] = [];
   for await (const evt of client.streamAllBoards()) {

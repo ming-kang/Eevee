@@ -1,7 +1,5 @@
-import type { Context } from "@earendil-works/chord/context";
-import { type AssistantMessage, contentText } from "@earendil-works/pi-ai";
+import { contentText } from "@earendil-works/pi-ai";
 import {
-  type Cursor,
   defineExtension,
   defineTask,
   defineTool,
@@ -13,14 +11,22 @@ import {
   InboxDoc,
   ROOT_CONVERSATION_ID,
   section,
-  type TaskRuntime,
   type ToolExecutionResult,
   wrapSection,
 } from "@earendil-works/pi-durable";
-import { lit, obj, opt, str } from "@earendil-works/pi-schema";
+import { arr, num, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { isTaskActiveStatus, TaskRecordDoc, TasksBoardDoc, withToolPromptMeta } from "@eevee/agent";
-import { findWorkerByConversationInTx, NOTICE_ENTRY_KIND, type WorkerDocState } from "../docs.ts";
+import {
+  findWorkerByConversation,
+  findWorkerByConversationInTx,
+  NOTICE_ENTRY_KIND,
+  ProjectBoardDoc,
+  readTicket,
+  TicketDoc,
+  type TicketDocState,
+} from "../docs.ts";
 import { DEFAULT_WORKER_INSTRUCTIONS, WORKER_EXTENSION, WORKER_PREAMBLE } from "../roles.ts";
+import { formatTicketMarkdown, formatTodoCheckbox } from "../views.ts";
 
 export const HANDOFF_TASK_NAME = "eevee.worker-handoff";
 export const HANDOFF_MAX_CHARS = 4000;
@@ -36,15 +42,6 @@ type HandoffCheckpoint = {
   phase: "deliver";
 };
 
-type MessageRouterCommit =
-  | {
-      readonly workerId: WorkerDocState["id"];
-      readonly ticketId?: WorkerDocState["activeTicketId"];
-    }
-  | { readonly error: string };
-
-const EXCLUDED_TOOL_ROUND_STOP_REASONS = new Set(["aborted", "error", "deferred"]);
-
 function answerTextOf(entry: EntryRecord | undefined): string {
   const message = entry?.model?.[0];
   if (message?.role !== "assistant") return "";
@@ -58,34 +55,19 @@ function errorResult(message: string): ToolExecutionResult {
   };
 }
 
-async function lastToolCallingAssistant(
-  runtime: TaskRuntime<WorkerHandoffInput, HandoffCheckpoint, null, object>,
-  input: WorkerHandoffInput,
-  context: Context,
-): Promise<AssistantMessage | undefined> {
-  let cursor: Cursor | undefined;
-  let last: AssistantMessage | undefined;
-  do {
-    const page = await runtime.entries(
-      {
-        minEntryId: input.first,
-        maxEntryId: input.last,
-        order: "ascending",
-      },
-      500,
-      cursor,
-      context,
-    );
-    for (const entry of page.items) {
-      for (const message of entry.model ?? []) {
-        if (message.role !== "assistant") continue;
-        if (EXCLUDED_TOOL_ROUND_STOP_REASONS.has(message.stopReason)) continue;
-        if (message.content.some((block) => block.type === "toolCall")) last = message;
-      }
-    }
-    cursor = page.next;
-  } while (cursor !== undefined);
-  return last;
+function cloneTicketState(ticket: TicketDocState): TicketDocState {
+  return {
+    id: ticket.id,
+    title: ticket.title,
+    body: ticket.body,
+    todos: ticket.todos.map((item) => ({ content: item.content, status: item.status })),
+    status: ticket.status,
+    ...(ticket.workerId === undefined ? {} : { workerId: ticket.workerId }),
+    ...(ticket.note === undefined ? {} : { note: ticket.note }),
+    createdAt: ticket.createdAt,
+    updatedAt: ticket.updatedAt,
+    ...(ticket.closedAt === undefined ? {} : { closedAt: ticket.closedAt }),
+  };
 }
 
 export function createWorkerHandoffTask() {
@@ -97,11 +79,6 @@ export function createWorkerHandoffTask() {
       deliver: async (task, runtime, context) => {
         const answerEntry = await runtime.entry(task.input.answer, context);
         const root = await runtime.conversation(ROOT_CONVERSATION_ID, context);
-        const lastToolCall = await lastToolCallingAssistant(runtime, task.input, context);
-        const routerAlreadyMessaged =
-          lastToolCall?.content.some(
-            (block) => block.type === "toolCall" && block.name === "message_router",
-          ) === true;
         const fullAnswer = answerTextOf(answerEntry);
         const truncated = fullAnswer.length > HANDOFF_MAX_CHARS;
         const answer = truncated ? fullAnswer.slice(0, HANDOFF_MAX_CHARS) : fullAnswer;
@@ -126,11 +103,10 @@ export function createWorkerHandoffTask() {
 
           const worker = await findWorkerByConversationInTx(tx, runtime.conversationId);
           if (worker === undefined || worker.closedAt !== undefined) return terminal;
-          if (routerAlreadyMessaged) return terminal;
 
-          const ticketId = worker.activeTicketId;
+          const ticketId = worker.ticketId;
           const truncationHint = truncated
-            ? `\n\n[Answer truncated to ${HANDOFF_MAX_CHARS} characters. Use inspect_worker({ workerId: "${worker.id}" }) to read the full reply.]`
+            ? `\n\n[Answer truncated to ${HANDOFF_MAX_CHARS} characters. Use worker({ action: "inspect", target: "${worker.id}", include: "transcript" }) to read the full reply.]`
             : "";
           const text = answer.length === 0 ? "(empty final reply)" : answer;
           await root.admit(tx, {
@@ -145,7 +121,7 @@ export function createWorkerHandoffTask() {
                 type: "handoff",
                 workerId: worker.id,
                 workerName: worker.name,
-                ...(ticketId === undefined ? {} : { ticketId }),
+                ticketId,
                 answerEntryId: task.input.answer,
               },
             },
@@ -174,23 +150,84 @@ export type WorkerExtensionDeps = {
 
 export function createWorkerExtension(deps: WorkerExtensionDeps = {}) {
   const handoffTask = createWorkerHandoffTask();
-  const messageRouter = withToolPromptMeta(
+  const ticketTool = withToolPromptMeta(
     defineTool({
-      name: "message_router",
+      name: "ticket",
       description:
-        "Send a progress update, question, or conclusion to the Router and return immediately. Use this instead of waiting for the automatic end-of-run handoff when the Router should act now.",
+        "Read your assigned Ticket specification or update its structured TODO checklist.",
       parameters: obj({
-        message: str({ minLength: 1, description: "Message for the Router" }),
+        action: oneOf(["read", "todos"], {
+          description:
+            "read returns the full Ticket specification; todos replaces the Ticket's TODO checklist",
+        }),
+        todos: opt(
+          arr(
+            obj({
+              content: str({ minLength: 1, description: "Step description" }),
+              status: oneOf(["pending", "in_progress", "completed"], {
+                description: "Current step status",
+              }),
+            }),
+            { description: "Complete updated TODO list when action='todos'" },
+          ),
+        ),
       }),
-      structuredOutputSchema: obj({
-        delivered: lit(true),
-        workerId: str(),
-        ticketId: opt(str()),
-      }),
+      structuredOutputSchema: obj(
+        {
+          action: oneOf(["read", "todos"]),
+          ticket: obj(
+            {
+              id: str(),
+              title: str(),
+              body: str(),
+              status: oneOf(["draft", "open", "done", "cancelled"]),
+              todos: arr(
+                obj({
+                  content: str(),
+                  status: oneOf(["pending", "in_progress", "completed"]),
+                }),
+              ),
+              workerId: opt(str()),
+              note: opt(str()),
+              createdAt: num(),
+              updatedAt: num(),
+              closedAt: opt(num()),
+            },
+            { open: true },
+          ),
+        },
+        { open: true },
+      ),
       execute: async (args, api, context): Promise<ToolExecutionResult> => {
-        const router = await api.conversation(ROOT_CONVERSATION_ID, context);
-        if (router === undefined) return errorResult("The Router conversation is unavailable.");
-        const delivered = await api.commit(async (tx): Promise<MessageRouterCommit> => {
+        if (args.action === "read") {
+          const worker = await findWorkerByConversation(api, api.conversationId, context);
+          if (worker === undefined) {
+            return errorResult("This conversation is not registered as a Worker.");
+          }
+          const ticket = await readTicket(api, worker.ticketId, context);
+          if (ticket === undefined) {
+            return errorResult(`Assigned ticket ${worker.ticketId} was not found.`);
+          }
+          return {
+            output: [{ type: "text", text: formatTicketMarkdown(ticket) }],
+            structuredOutput: {
+              action: "read",
+              ticket,
+            },
+          };
+        }
+
+        if (args.todos === undefined) {
+          return errorResult("todos array is required when action='todos'.");
+        }
+        const nextTodos = args.todos.map((item) => ({
+          content: item.content,
+          status: item.status,
+        }));
+
+        type TodosOutcome = { readonly error: string } | { readonly ticket: TicketDocState };
+
+        const outcome = await api.commit(async (tx): Promise<TodosOutcome> => {
           const worker = await findWorkerByConversationInTx(tx, api.conversationId);
           if (worker === undefined) {
             return { error: "This conversation is not registered as a Worker." };
@@ -198,43 +235,37 @@ export function createWorkerExtension(deps: WorkerExtensionDeps = {}) {
           if (worker.closedAt !== undefined) {
             return { error: `Worker ${worker.id} is closed.` };
           }
-          const ticketId = worker.activeTicketId;
-          await router.admit(tx, {
-            type: "input",
-            content: `Worker ${worker.name} (${worker.id}) sent a message:\n\n${args.message}`,
-            whenBusy: "followUp",
-            onAbort: "keep",
-            requestId: `eevee.message-router:${api.taskId}`,
-            entry: {
-              kind: NOTICE_ENTRY_KIND,
-              data: {
-                type: "worker_message",
-                workerId: worker.id,
-                workerName: worker.name,
-                ...(ticketId === undefined ? {} : { ticketId }),
-              },
-            },
-          });
-          return {
-            workerId: worker.id,
-            ...(ticketId === undefined ? {} : { ticketId }),
-          };
+          const board = await tx.doc(ProjectBoardDoc);
+          if (!board.ticketOrder.includes(worker.ticketId)) {
+            return { error: `Assigned ticket ${worker.ticketId} was not found.` };
+          }
+          const ticket = await tx.doc(TicketDoc, worker.ticketId, null);
+          ticket.todos = nextTodos;
+          ticket.updatedAt = api.now();
+          return { ticket: cloneTicketState(ticket) };
         }, context);
-        if ("error" in delivered) return errorResult(delivered.error);
+
+        if ("error" in outcome) return errorResult(outcome.error);
+        const completed = outcome.ticket.todos.filter((t) => t.status === "completed").length;
+        const header = `Updated TODOs on ${outcome.ticket.id} (${completed}/${outcome.ticket.todos.length} completed).`;
+        const todoLines = outcome.ticket.todos.map(
+          (todo) => `- ${formatTodoCheckbox(todo.status)} ${todo.content} (${todo.status})`,
+        );
+        const text = todoLines.length === 0 ? header : `${header}\n${todoLines.join("\n")}`;
         return {
-          output: [{ type: "text", text: "Delivered to the Router." }],
+          output: [{ type: "text", text }],
           structuredOutput: {
-            delivered: true,
-            workerId: delivered.workerId,
-            ...(delivered.ticketId === undefined ? {} : { ticketId: delivered.ticketId }),
+            action: "todos",
+            ticket: outcome.ticket,
           },
         };
       },
     }),
     {
-      promptSnippet: "Send a progress update, question, or conclusion to the Router",
+      promptSnippet: "Read your assigned Ticket or update its TODO checklist",
       promptGuidelines: [
-        "Use message_router to send progress updates, ask the Router for missing decisions or information, or report conclusions immediately without waiting for run completion.",
+        'Use ticket({ action: "read" }) after context compaction or a ticket_updated notice to re-read the full Ticket specification.',
+        'Use ticket({ action: "todos", todos: [...] }) to break down multi-step work and keep progress up to date.',
       ],
     },
   );
@@ -251,7 +282,7 @@ export function createWorkerExtension(deps: WorkerExtensionDeps = {}) {
 
   return defineExtension({
     name: WORKER_EXTENSION,
-    tools: [messageRouter],
+    tools: [ticketTool],
     sections: [workerRoleSection, projectMemorySection],
     wraps: [
       wrapSection("preamble", (base) => ({

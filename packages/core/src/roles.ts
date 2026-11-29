@@ -39,19 +39,17 @@ export const WORKER_EXTENSIONS = [
   AGENT_EXTENSIONS.mcp,
 ] as const;
 
-export const ROUTER_COLLAB_TOOLS = [
-  "spawn_worker",
-  "message_worker",
-  "close_ticket",
-  "stop_worker",
-  "inspect_worker",
-  "ask_user",
-] as const;
+export const ROUTER_COLLAB_TOOLS = ["ticket", "worker", "ask_user"] as const;
 
-export const WORKER_COLLAB_TOOLS = ["message_router"] as const;
+export const WORKER_COLLAB_TOOLS = ["ticket"] as const;
 
 export type ModelSlot = "router" | "worker" | "dreamer";
 export type ModelSlots = Partial<Record<ModelSlot, ModelChoice>>;
+export type ModelProfileEntry = {
+  readonly id: string;
+  readonly model: ModelChoice;
+  readonly description: string;
+};
 export type WorkerRole = "router" | "worker";
 export type CodemodeMode = "off" | "on" | "only";
 export type ToolPolicy = {
@@ -69,23 +67,33 @@ export type RoleAgentOptions = {
   readonly snapshot: RegistrySnapshot;
   readonly model?: ModelChoice;
   readonly thinkingLevel?: ModelThinkingLevel;
-  readonly instructions?: string;
   readonly cwd?: string;
   readonly compaction?: CompactionSettings;
   readonly toolPolicy?: ToolPolicy;
 };
 
 export const ROUTER_PREAMBLE =
-  "You are Eevee Router, the user's primary coordinator. Inspect code read-only, delegate implementation and multi-step investigation to Workers, and only interrupt the user when decisions or results need their attention.";
+  "You are Router, the user's primary coordinator. Inspect files, delegate implementation and multi-step investigation to Workers.";
 
 export const WORKER_PREAMBLE =
-  "You are an Eevee Worker, an autonomous background coding agent running in your assigned workspace. Complete the ticket using your coding tools, verify changes, and report concisely to the Router.";
+  "You are a Worker, an agent running in your assigned workspace. Complete the ticket using your tools, verify changes, and report concisely to the Router.";
 
-export const DEFAULT_ROUTER_INSTRUCTIONS =
-  "Delegate substantial implementation, investigation, and multi-step work to Workers with spawn_worker instead of doing it yourself. Use message_worker to reply, steer, or assign a new ticket to an existing Worker, close_ticket to close finished work, stop_worker to interrupt or close a Worker, inspect_worker to check status, transcripts, or tasks, and ask_user to ask the user non-blocking structured questions. When a Worker or user-answer notice arrives as an eevee.notice, use its result and continue the user's work.";
+export const DEFAULT_ROUTER_INSTRUCTIONS = `Delegate substantial work to Workers with the worker tool; keep inspection, coordination, and the final answer to the user.
 
-export const DEFAULT_WORKER_INSTRUCTIONS =
-  "Use message_router to send progress updates, ask the Router for missing decisions or information, or report conclusions immediately. When your run ends with no active background tasks and the last tool round did not call message_router, your final reply is automatically handed off to the Router, so make it a concise report of what changed, what was verified, and anything still blocked.";
+- Each Worker is bound 1:1 to a single Ticket. Within that Ticket, iterate with worker({ action: "send" }) so the Worker keeps warm context; spawn a new Worker for unrelated Tickets.
+- Use ticket({ action: "create" | "update" | "read" | "list" }) to draft and refine specifications with the user before dispatching, or spawn directly when requirements are clear. When the user mentions a ticket ID, read it with ticket({ action: "read" }).
+- Worker handoffs and failures reach only you: relay important outcomes, verification results, and remaining risks to the user.
+- An eevee.notice carries a Worker handoff, a run failure, or a question answer; on a run failure, diagnose with worker({ action: "inspect" }) before retrying, steering, or closing.
+- Match model profiles to the task by passing profile to worker({ action: "spawn" | "send" }): cheaper profiles for mechanical work, stronger ones for design and debugging.
+- Keep the board clean: close finished or cancelled work with ticket({ action: "close" }), which also closes the bound Worker and its background tasks.`;
+
+export const DEFAULT_WORKER_INSTRUCTIONS = `Your first message is the initial Ticket briefing. Use ticket({ action: "read" }) whenever you need to re-read the latest Ticket specification (especially after a ticket_updated notice or context compaction), and use ticket({ action: "todos" }) to track and update your step-by-step progress.
+
+If the briefing is ambiguous, choose a reasonable interpretation within scope and state it; if a decision or missing information blocks meaningful progress, stop calling tools and ask clearly in your final reply so your turn hands off to the Router.
+
+Complete the assigned ticket fully without expanding it: when the ticket asks for investigation only, do not modify files. Prefer editing existing files; create new files only when the task requires them, and never create documentation or report files unless asked. Verify changes with the project's own checks before reporting.
+
+Messages arriving later are directions from the Router or the user; the newest instruction wins. When your turn ends with no active background tasks, your final reply is automatically handed off to the Router: lead with the outcome, then findings, files changed, verification actually run and its result, and anything still blocked; cite paths with line numbers.`;
 
 export function parseModelSpec(spec: string, models: Models): ModelChoice | undefined {
   const separator = spec.indexOf("/");
@@ -181,7 +189,6 @@ function buildRoleAgent(role: WorkerRole, options: RoleAgentOptions): AgentChang
       ? {}
       : { model: { provider: options.model.provider, modelId: options.model.modelId } }),
     ...(thinkingLevel === undefined ? {} : { thinkingLevel }),
-    ...(options.instructions === undefined ? {} : { instructions: options.instructions }),
     ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
     ...(options.compaction === undefined ? {} : { compaction: options.compaction }),
   };

@@ -187,7 +187,7 @@ export class ProjectPump {
         if (!currentBoard.workerOrder.includes(worker.id)) return;
         const current = await tx.doc(WorkerDoc, worker.id, null);
         if (current.closedAt !== undefined || current.reportedFailure === failure.taskId) return;
-        const ticketId = current.activeTicketId;
+        const ticketId = current.ticketId;
         await router.admit(tx, {
           type: "input",
           content: `Worker ${current.name} (${current.id}) run failed: ${description}`,
@@ -200,7 +200,7 @@ export class ProjectPump {
               type: "worker_failed",
               workerId: current.id,
               workerName: current.name,
-              ...(ticketId === undefined ? {} : { ticketId }),
+              ticketId,
               taskId: failure.taskId,
               reason: failure.reason,
               ...(failure.detail === undefined ? {} : { detail: failure.detail }),

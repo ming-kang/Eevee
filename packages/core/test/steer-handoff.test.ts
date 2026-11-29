@@ -126,7 +126,7 @@ test("multiple queued steers batch into a single postTools turn (steeringMode: a
         const text = messageText(last);
         if (text.includes("start-steer-batch")) {
           return fauxAssistantMessage(
-            [fauxToolCall("spawn_worker", { name: "steerer", prompt: "run-slow-tool" })],
+            [fauxToolCall("worker", { action: "spawn", name: "steerer", prompt: "run-slow-tool" })],
             { stopReason: "toolUse" },
           );
         }
@@ -151,7 +151,7 @@ test("multiple queued steers batch into a single postTools turn (steeringMode: a
       }
 
       if (last?.role === "toolResult") {
-        if (last.toolName === "spawn_worker") {
+        if (last.toolName === "worker") {
           return fauxAssistantMessage("spawned steerer");
         }
         if (last.toolName === "bash") {
@@ -185,8 +185,8 @@ test("multiple queued steers batch into a single postTools turn (steeringMode: a
     releaseWorkerTool?.();
     await workerToolEntered;
 
-    await fixture.project.send("w1", "steer-alpha", { whenBusy: "steer" });
-    await fixture.project.send("w1", "steer-beta", { whenBusy: "steer" });
+    await fixture.project.send(w1.id, "steer-alpha", { whenBusy: "steer" });
+    await fixture.project.send(w1.id, "steer-beta", { whenBusy: "steer" });
 
     await waitFor(
       async () => (await noticeEntries(fixture.project.root)).length === 1,
@@ -217,7 +217,7 @@ test("fast background task settling before Worker turn finishes queues steer in 
         const text = messageText(last);
         if (text.includes("launch-fast-bg")) {
           return fauxAssistantMessage(
-            [fauxToolCall("spawn_worker", { name: "fastbg", prompt: "start-fast-bg" })],
+            [fauxToolCall("worker", { action: "spawn", name: "fastbg", prompt: "start-fast-bg" })],
             { stopReason: "toolUse" },
           );
         }
@@ -241,7 +241,7 @@ test("fast background task settling before Worker turn finishes queues steer in 
       }
 
       if (last?.role === "toolResult") {
-        if (last.toolName === "spawn_worker") return fauxAssistantMessage("spawned fastbg");
+        if (last.toolName === "worker") return fauxAssistantMessage("spawned fastbg");
         if (last.toolName === "bash") {
           await new Promise<void>((resolve) => {
             delayedResolve = resolve;
@@ -290,10 +290,11 @@ test("fast background task settling before Worker turn finishes queues steer in 
   }
 });
 
-test("killWorkerTask delivers cancelled-by-user steer notice while stop_worker(close) stays silent", async () => {
+test("killWorkerTask delivers cancelled-by-user steer notice while ticket(close) stays silent", async () => {
   const fixture = await openFixture();
   try {
     const longCmd = "node -e \"setTimeout(() => console.log('NEVER'), 60000)\"";
+    let w2TicketId = "";
 
     const brain: FauxResponseFactory = (context) => {
       const last = lastMessage(context);
@@ -302,8 +303,8 @@ test("killWorkerTask delivers cancelled-by-user steer notice while stop_worker(c
         if (text.includes("spawn-two-workers")) {
           return fauxAssistantMessage(
             [
-              fauxToolCall("spawn_worker", { name: "userkill", prompt: "launch-w1" }),
-              fauxToolCall("spawn_worker", { name: "closer", prompt: "launch-w2" }),
+              fauxToolCall("worker", { action: "spawn", name: "userkill", prompt: "launch-w1" }),
+              fauxToolCall("worker", { action: "spawn", name: "closer", prompt: "launch-w2" }),
             ],
             { stopReason: "toolUse" },
           );
@@ -322,15 +323,21 @@ test("killWorkerTask delivers cancelled-by-user steer notice while stop_worker(c
         }
         if (text.includes("close-w2")) {
           return fauxAssistantMessage(
-            [fauxToolCall("stop_worker", { workerId: "w2", action: "close" })],
+            [
+              fauxToolCall("ticket", {
+                action: "close",
+                ticketId: w2TicketId,
+                status: "cancelled",
+              }),
+            ],
             { stopReason: "toolUse" },
           );
         }
       }
       if (last?.role === "toolResult") {
-        if (last.toolName === "spawn_worker") return fauxAssistantMessage("spawned both");
+        if (last.toolName === "worker") return fauxAssistantMessage("spawned both");
         if (last.toolName === "bash") return fauxAssistantMessage("bg running");
-        if (last.toolName === "stop_worker") return fauxAssistantMessage("closed w2");
+        if (last.toolName === "ticket") return fauxAssistantMessage("closed w2");
       }
       throw new Error(`unexpected context: ${JSON.stringify(context.messages)}`);
     };
@@ -361,6 +368,7 @@ test("killWorkerTask delivers cancelled-by-user steer notice while stop_worker(c
     const w1 = workers[0];
     const w2 = workers[1];
     assert.ok(w1 !== undefined && w2 !== undefined);
+    w2TicketId = w2.ticketId;
 
     await waitFor(async () => {
       const l1 = await fixture.project.harness.snapshot(
@@ -376,7 +384,7 @@ test("killWorkerTask delivers cancelled-by-user steer notice while stop_worker(c
       return l1?.run === undefined && l2?.run === undefined;
     }, "both workers idle after starting bg tasks");
 
-    const killedW1 = await fixture.project.killWorkerTask("w1", "1");
+    const killedW1 = await fixture.project.killWorkerTask(w1.id, "1");
     assert.equal(killedW1.id, "task-1");
     assert.equal(killedW1.status, "cancelled");
     assert.equal(killedW1.cancelReason, "user");
@@ -399,7 +407,7 @@ test("killWorkerTask delivers cancelled-by-user steer notice while stop_worker(c
     await (await fixture.project.send("close-w2")).wait(BACKGROUND_CONTEXT);
     await new Promise((resolve) => setTimeout(resolve, 100));
 
-    const w2TasksAfterClose = await fixture.project.listWorkerTasks("w2");
+    const w2TasksAfterClose = await fixture.project.listWorkerTasks(w2.id);
     assert.equal(w2TasksAfterClose[0]?.status, "cancelled");
     assert.equal(w2TasksAfterClose[0]?.cancelReason, "abort");
 
@@ -412,7 +420,7 @@ test("killWorkerTask delivers cancelled-by-user steer notice while stop_worker(c
     assert.equal(
       w2Entries.some((e) => e.kind === TASK_NOTIFICATION_ENTRY_KIND),
       false,
-      "stop_worker(close) must not send notification",
+      "ticket(close) must not send notification",
     );
     assert.equal(
       w2Entries.filter((e) => e.kind === "pi.assistant").length,
@@ -424,16 +432,17 @@ test("killWorkerTask delivers cancelled-by-user steer notice while stop_worker(c
   }
 });
 
-test("listWorkerTasks, subscribeWorkerTaskOutput, and inspect_worker prefix/filter/endByte work", async () => {
+test("listWorkerTasks, subscribeWorkerTaskOutput, and worker inspect prefix/filter/endByte work", async () => {
   const fixture = await openFixture();
   try {
+    let targetWorkerId = "";
     const brain: FauxResponseFactory = (context) => {
       const last = lastMessage(context);
       if (last?.role === "user") {
         const text = messageText(last);
         if (text.includes("start-inspect-test")) {
           return fauxAssistantMessage(
-            [fauxToolCall("spawn_worker", { name: "inspector", prompt: "run-bg-logs" })],
+            [fauxToolCall("worker", { action: "spawn", name: "inspector", prompt: "run-bg-logs" })],
             { stopReason: "toolUse" },
           );
         }
@@ -458,8 +467,9 @@ test("listWorkerTasks, subscribeWorkerTaskOutput, and inspect_worker prefix/filt
         if (text.includes("inspect-prefix-filter")) {
           return fauxAssistantMessage(
             [
-              fauxToolCall("inspect_worker", {
-                workerId: "w1",
+              fauxToolCall("worker", {
+                action: "inspect",
+                target: targetWorkerId,
                 include: "tasks",
                 taskId: "1",
                 filter: "match",
@@ -471,10 +481,11 @@ test("listWorkerTasks, subscribeWorkerTaskOutput, and inspect_worker prefix/filt
         }
       }
       if (last?.role === "toolResult") {
-        if (last.toolName === "spawn_worker") return fauxAssistantMessage("spawned");
+        if (last.toolName === "worker" && targetWorkerId === "") {
+          return fauxAssistantMessage("spawned");
+        }
         if (last.toolName === "bash") return fauxAssistantMessage("started");
-        if (last.toolName === "inspect_worker")
-          return fauxAssistantMessage("inspected filtered output");
+        if (last.toolName === "worker") return fauxAssistantMessage("inspected filtered output");
       }
       throw new Error(`unexpected context: ${JSON.stringify(context.messages)}`);
     };
@@ -482,33 +493,36 @@ test("listWorkerTasks, subscribeWorkerTaskOutput, and inspect_worker prefix/filt
     fixture.faux.setResponses(Array.from({ length: 20 }, () => brain));
 
     await (await fixture.project.send("start-inspect-test")).wait(BACKGROUND_CONTEXT);
+    const w1 = (await fixture.project.workers())[0];
+    assert.ok(w1);
 
     await waitFor(
-      async () => (await fixture.project.listWorkerTasks("w1", { status: "active" })).length === 1,
+      async () => (await fixture.project.listWorkerTasks(w1.id, { status: "active" })).length === 1,
       "active task listed",
     );
 
     let streamed = "";
-    const unsub = await fixture.project.subscribeWorkerTaskOutput("w1", "1", (chunk) => {
+    const unsub = await fixture.project.subscribeWorkerTaskOutput(w1.id, "1", (chunk) => {
       streamed += chunk;
     });
     assert.ok(unsub !== undefined);
 
     await waitFor(
       async () =>
-        (await fixture.project.listWorkerTasks("w1", { status: "finished" })).length === 1,
+        (await fixture.project.listWorkerTasks(w1.id, { status: "finished" })).length === 1,
       "task completed",
     );
     unsub();
     await fixture.project.root.waitForIdle(BACKGROUND_CONTEXT);
     assert.ok(streamed.includes("MATCH_HERE"), streamed);
 
+    targetWorkerId = w1.id;
     await (await fixture.project.send("inspect-prefix-filter")).wait(BACKGROUND_CONTEXT);
     const rootEntries = await entries(fixture.project.root);
-    const inspectResult = rootEntries.find((entry) => {
+    const inspectResult = rootEntries.findLast((entry) => {
       if (entry.kind !== "pi.tool-result") return false;
       const first = entry.model?.[0];
-      return first?.role === "toolResult" && first.toolName === "inspect_worker";
+      return first?.role === "toolResult" && first.toolName === "worker";
     });
     assert.ok(inspectResult);
     const resultStr = JSON.stringify(inspectResult.model ?? []);

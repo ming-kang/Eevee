@@ -21,10 +21,10 @@ export const PROTOCOL_VERSION = 1;
 export const ProjectIdSchema = str({ pattern: "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$" });
 export type ProjectId = Static<typeof ProjectIdSchema>;
 
-export const WorkerIdSchema = str({ pattern: "^w[1-9][0-9]*$" });
+export const WorkerIdSchema = str({ pattern: "^worker-[a-z0-9]{6}$" });
 export type WorkerId = Static<typeof WorkerIdSchema>;
 
-export const TicketIdSchema = str({ pattern: "^t[1-9][0-9]*$" });
+export const TicketIdSchema = str({ pattern: "^ticket-[a-z0-9]{6}$" });
 export type TicketId = Static<typeof TicketIdSchema>;
 
 export const QuestionIdSchema = str({ pattern: "^q[1-9][0-9]*$" });
@@ -36,8 +36,18 @@ export type ConversationRef = Static<typeof ConversationRefSchema>;
 export const WorkerStatusSchema = oneOf(["queued", "running", "idle", "closed"]);
 export type WorkerStatus = Static<typeof WorkerStatusSchema>;
 
-export const TicketStatusSchema = oneOf(["open", "done", "cancelled"]);
+export const TicketStatusSchema = oneOf(["draft", "open", "done", "cancelled"]);
 export type TicketStatus = Static<typeof TicketStatusSchema>;
+
+export const TicketTodoStatusSchema = oneOf(["pending", "in_progress", "completed"]);
+export type TicketTodoStatus = Static<typeof TicketTodoStatusSchema>;
+
+export const TicketTodoItemSchema = obj({
+  content: str({ minLength: 1 }),
+  status: TicketTodoStatusSchema,
+});
+export type TicketTodoItemPayload = Static<typeof TicketTodoItemSchema>;
+export type TicketTodoItem = TicketTodoItemPayload;
 
 export const BackgroundTaskStatusSchema = oneOf([
   "queued",

@@ -219,12 +219,11 @@ export const HandoffNoticeDataSchema = obj(
   { open: true },
 );
 
-export const WorkerMessageNoticeDataSchema = obj(
+export const TicketUpdatedNoticeDataSchema = obj(
   {
-    type: lit("worker_message"),
-    workerId: WorkerIdSchema,
-    workerName: str(),
-    ticketId: opt(TicketIdSchema),
+    type: lit("ticket_updated"),
+    ticketId: TicketIdSchema,
+    title: str(),
   },
   { open: true },
 );
@@ -241,7 +240,7 @@ export const QuestionAnsweredNoticeDataSchema = obj(
 export const NoticeDataSchema = union([
   WorkerFailedNoticeDataSchema,
   HandoffNoticeDataSchema,
-  WorkerMessageNoticeDataSchema,
+  TicketUpdatedNoticeDataSchema,
   QuestionAnsweredNoticeDataSchema,
 ]);
 export type NoticeData = Static<typeof NoticeDataSchema>;

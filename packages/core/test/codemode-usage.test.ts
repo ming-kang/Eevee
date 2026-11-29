@@ -180,7 +180,8 @@ test("Router codemode is limited to readonly tools while Worker codemode can wri
         if (text.includes("spawn-codemode-worker")) {
           return fauxAssistantMessage(
             [
-              fauxToolCall("spawn_worker", {
+              fauxToolCall("worker", {
+                action: "spawn",
                 name: "coder",
                 prompt: "worker-codemode-task",
               }),
@@ -198,7 +199,7 @@ test("Router codemode is limited to readonly tools while Worker codemode can wri
         }
       }
       if (last?.role === "toolResult") {
-        if (last.toolName === "spawn_worker") return fauxAssistantMessage("router delegated coder");
+        if (last.toolName === "worker") return fauxAssistantMessage("router delegated coder");
         if (last.toolName === "codemode") {
           const serialized = contextText(context);
           if (serialized.includes("worker-codemode-task")) {
@@ -319,7 +320,8 @@ test("worker cached-compaction usage persists in CompactionUsageDoc and project.
         if (text.includes("spawn-compaction-worker")) {
           return fauxAssistantMessage(
             [
-              fauxToolCall("spawn_worker", {
+              fauxToolCall("worker", {
+                action: "spawn",
                 name: "compactor",
                 prompt: `compaction-worker-task ${pad}`,
               }),
@@ -338,7 +340,7 @@ test("worker cached-compaction usage persists in CompactionUsageDoc and project.
         }
       }
       if (last?.role === "toolResult") {
-        if (last.toolName === "spawn_worker") {
+        if (last.toolName === "worker") {
           return fauxAssistantMessage("router delegated compactor");
         }
         if (last.toolName === "write") {
@@ -458,7 +460,8 @@ test("reconfigureWorkspaces updates router cwd, rediscovery, and spawn_worker de
         if (text.includes("spawn-after-reconfigure")) {
           return fauxAssistantMessage(
             [
-              fauxToolCall("spawn_worker", {
+              fauxToolCall("worker", {
+                action: "spawn",
                 name: "mover",
                 prompt: "mover-task",
               }),
@@ -473,7 +476,7 @@ test("reconfigureWorkspaces updates router cwd, rediscovery, and spawn_worker de
           return fauxAssistantMessage("router saw mover handoff");
         }
       }
-      if (last?.role === "toolResult" && last.toolName === "spawn_worker") {
+      if (last?.role === "toolResult" && last.toolName === "worker") {
         return fauxAssistantMessage("router delegated mover");
       }
       throw new Error(`unexpected model context: ${serialized}`);

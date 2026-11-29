@@ -149,6 +149,10 @@ export function installProjectExtensions(options: {
         deps.projectMeta?.() ?? { title: options.title, workspaces: options.getWorkspaces() },
       ...(deps.projectMemory === undefined ? {} : { projectMemory: deps.projectMemory }),
       ...(deps.modelProfiles === undefined ? {} : { modelProfiles: deps.modelProfiles }),
+      ...(deps.modelProfileList === undefined ? {} : { modelProfileList: deps.modelProfileList }),
+      ...(deps.resolveModelProfile === undefined
+        ? {}
+        : { resolveModelProfile: deps.resolveModelProfile }),
       tasks: options.taskManager,
       readEntries: async (conversationId, limit, context) => {
         const conversation = await options.getHarness().conversation(conversationId, context);
