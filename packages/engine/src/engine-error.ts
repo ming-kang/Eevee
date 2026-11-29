@@ -49,6 +49,8 @@ const PROJECT_ERROR_HTTP: Record<ProjectErrorCode, readonly [status: number, cod
   ticket_already_closed: [409, "ticket_already_closed"],
   ticket_already_started: [409, "ticket_already_started"],
   invalid_ticket: [400, "invalid_request"],
+  invalid_profile: [400, "invalid_request"],
+  invalid_message: [400, "invalid_request"],
   question_not_found: [404, "question_not_found"],
   question_closed: [409, "question_closed"],
   invalid_answer: [400, "invalid_request"],

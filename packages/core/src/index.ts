@@ -1,8 +1,10 @@
+export * from "./board-feed.ts";
 export * from "./docs.ts";
 export * from "./errors.ts";
 export * from "./extensions/ask-user.ts";
 export * from "./extensions/inspect-worker.ts";
 export * from "./extensions/router.ts";
+export * from "./extensions/router-ticket-tool.ts";
 export * from "./extensions/worker.ts";
 export * from "./project.ts";
 export * from "./pump.ts";
@@ -12,3 +14,4 @@ export * from "./serial-pass.ts";
 export * from "./status.ts";
 export * from "./views.ts";
 export * from "./worker-ops.ts";
+export * from "./worker-task-ops.ts";

@@ -306,6 +306,8 @@ export const ZH_CN = {
   "transcript.dispatch.spawn.done": "已创建 Worker",
   "transcript.dispatch.message.run": "发消息给 Worker",
   "transcript.dispatch.message.done": "已通知 Worker",
+  "transcript.dispatch.steer.run": "引导 Worker",
+  "transcript.dispatch.steer.done": "已引导 Worker",
   "transcript.dispatch.stop.run": "停止 Worker",
   "transcript.dispatch.stop.done": "已停止 Worker",
   "transcript.dispatch.closeTicket.run": "关闭 Ticket",

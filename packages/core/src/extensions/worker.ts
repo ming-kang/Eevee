@@ -27,6 +27,7 @@ import {
   type TicketDocState,
 } from "../docs.ts";
 import { DEFAULT_WORKER_INSTRUCTIONS, WORKER_EXTENSION, WORKER_PREAMBLE } from "../roles.ts";
+import { cloneTicketDoc } from "../ticket-ops.ts";
 import { formatTicketMarkdown, formatTodoCheckbox } from "../views.ts";
 
 export const HANDOFF_TASK_NAME = "eevee.worker-handoff";
@@ -53,21 +54,6 @@ function errorResult(message: string): ToolExecutionResult {
   return {
     output: [{ type: "text", text: message }],
     isError: true,
-  };
-}
-
-function cloneTicketState(ticket: TicketDocState): TicketDocState {
-  return {
-    id: ticket.id,
-    title: ticket.title,
-    body: ticket.body,
-    todos: ticket.todos.map((item) => ({ content: item.content, status: item.status })),
-    status: ticket.status,
-    ...(ticket.workerId === undefined ? {} : { workerId: ticket.workerId }),
-    ...(ticket.note === undefined ? {} : { note: ticket.note }),
-    createdAt: ticket.createdAt,
-    updatedAt: ticket.updatedAt,
-    ...(ticket.closedAt === undefined ? {} : { closedAt: ticket.closedAt }),
   };
 }
 
@@ -224,7 +210,7 @@ export function createWorkerExtension(deps: WorkerExtensionDeps = {}) {
           const ticket = await tx.doc(TicketDoc, worker.ticketId, null);
           ticket.todos = nextTodos;
           ticket.updatedAt = api.now();
-          return { ticket: cloneTicketState(ticket) };
+          return { ticket: cloneTicketDoc(ticket) };
         }, context);
 
         if ("error" in outcome) return errorResult(outcome.error);

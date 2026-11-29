@@ -25,6 +25,7 @@ import {
   type MemoryBinding,
   MemoryStore,
 } from "@eevee/memory";
+import { BoardFeed } from "./board-feed.ts";
 import type { OpenProjectDeps, ProjectMemoryHandle } from "./project.ts";
 import {
   type CompactionUsageTracker,
@@ -41,13 +42,12 @@ import {
 } from "./role-config.ts";
 import type { ModelSlots, ToolPolicy } from "./roles.ts";
 import { SerialPass } from "./serial-pass.ts";
+import { type BoardView, type DailyUsageBucket, projectDailyUsage, projectUsage } from "./views.ts";
 import {
-  BoardFeed,
-  type BoardView,
-  type DailyUsageBucket,
-  projectDailyUsage,
-  projectUsage,
-} from "./views.ts";
+  type SpawnWorkerInput,
+  type SpawnWorkerResult,
+  spawnProjectWorker,
+} from "./worker-spawn.ts";
 
 export const DEFAULT_ROUTER_CONTEXT_TOKENS = 80_000;
 
@@ -243,6 +243,29 @@ export class ProjectRuntime {
 
   requestPump(): void {
     this.#pump?.request();
+  }
+
+  spawnWorker(input: SpawnWorkerInput, context: Context): Promise<SpawnWorkerResult> {
+    const slots = this.#getModelSlots();
+    const defaultModel = slots.worker ?? slots.router;
+    return spawnProjectWorker(
+      this.#requireHarness(),
+      {
+        cwd: this.#primaryWorkspace(),
+        models: this.#getModels(),
+        registry: this.#registry.snapshot(),
+        ...(defaultModel === undefined ? {} : { defaultModel }),
+        toolPolicy: this.#getToolPolicy(),
+        ...(this.#deps.modelProfileList === undefined
+          ? {}
+          : { modelProfileList: this.#deps.modelProfileList }),
+        ...(this.#deps.resolveModelProfile === undefined
+          ? {}
+          : { resolveModelProfile: this.#deps.resolveModelProfile }),
+      },
+      input,
+      context,
+    );
   }
 
   async usage(context: Context): Promise<UsageState> {

@@ -1,40 +1,33 @@
-import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
+import type { Context } from "@earendil-works/chord/context";
 import type { JsonRepresentation } from "@earendil-works/chord/json";
 import type { Usage } from "@earendil-works/pi-ai";
 import {
-  type CommitObservation,
   type ConversationId,
+  type Cursor,
   type DocumentReader,
+  type EntryId,
   type Harness,
   LiveDoc,
+  ReadOnlySession,
   type UsageState,
 } from "@earendil-works/pi-durable";
-import {
-  type BackgroundTaskRecord,
-  isTaskActiveStatus,
-  listConversationTasks,
-  TaskRecordDoc,
-  TasksBoardDoc,
-} from "@eevee/agent";
+import { type BackgroundTaskRecord, isTaskActiveStatus, listConversationTasks } from "@eevee/agent";
 import { accumulateUsage, addUsage, MemoryMetaDoc } from "@eevee/memory";
 import type { DailyUsageBucket as ProtocolDailyUsageBucket } from "@eevee/protocol";
 import {
   CompactionUsageDoc,
-  ProjectBoardDoc,
-  QuestionDoc,
+  type DailyUsageBucketStats,
+  DailyUsageDoc,
   type QuestionRecord,
   readBoard,
   readQuestions,
   readTickets,
   readWorkers,
-  TicketDoc,
   type TicketDocState,
   type TicketRecord,
   type TicketTodoStatus,
-  WorkerDoc,
   type WorkerRecord,
 } from "./docs.ts";
-import { SerialPass } from "./serial-pass.ts";
 import { deriveWorkerStatus } from "./status.ts";
 
 export type WorkerBoardItem = WorkerRecord & {
@@ -47,16 +40,6 @@ export type BoardView = {
   readonly tickets: readonly TicketRecord[];
   readonly questions: readonly QuestionRecord[];
 };
-
-const BOARD_WATCHED_KINDS = new Set([
-  ProjectBoardDoc.definition.kind,
-  WorkerDoc.definition.kind,
-  TicketDoc.definition.kind,
-  QuestionDoc.definition.kind,
-  LiveDoc.definition.kind,
-  TasksBoardDoc.definition.kind,
-  TaskRecordDoc.definition.kind,
-]);
 
 export async function readBoardView(reader: DocumentReader, context: Context): Promise<BoardView> {
   const board = await readBoard(reader, context);
@@ -217,7 +200,17 @@ function mergeModelUsage(
 export type DailyUsageBucket = Readonly<ProtocolDailyUsageBucket>;
 
 const DAILY_ENTRY_PAGE_LIMIT = 500;
-const DAILY_MAX_PAGES_PER_CONV = 20;
+
+type ScannedUsageTurn = DailyUsageBucketStats & {
+  readonly entryId: number;
+  readonly date: string;
+};
+
+type ConversationUsageDelta = {
+  readonly convKey: string;
+  readonly maxEntryId: number;
+  readonly items: readonly ScannedUsageTurn[];
+};
 
 function toUtcDateKey(timestampMs: number): string {
   const d = new Date(timestampMs);
@@ -231,85 +224,161 @@ function asNonNegNumber(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
 }
 
+function accumulateDailyBucket(
+  buckets: Record<string, DailyUsageBucketStats>,
+  date: string,
+  stats: DailyUsageBucketStats,
+): void {
+  const existing = Object.hasOwn(buckets, date) ? buckets[date] : undefined;
+  if (existing === undefined) {
+    buckets[date] = {
+      input: stats.input,
+      output: stats.output,
+      cacheRead: stats.cacheRead,
+      cacheWrite: stats.cacheWrite,
+      totalTokens: stats.totalTokens,
+      cost: stats.cost,
+      turns: stats.turns,
+    };
+    return;
+  }
+  existing.input += stats.input;
+  existing.output += stats.output;
+  existing.cacheRead += stats.cacheRead;
+  existing.cacheWrite += stats.cacheWrite;
+  existing.totalTokens += stats.totalTokens;
+  existing.cost += stats.cost;
+  existing.turns += stats.turns;
+}
+
+function formatDailyUsageBuckets(
+  buckets: Readonly<Record<string, Readonly<DailyUsageBucketStats>>>,
+): DailyUsageBucket[] {
+  return Object.entries(buckets)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([date, stats]) => ({
+      date,
+      input: stats.input,
+      output: stats.output,
+      cacheRead: stats.cacheRead,
+      cacheWrite: stats.cacheWrite,
+      totalTokens: stats.totalTokens,
+      cost: stats.cost,
+      turns: stats.turns,
+    }));
+}
+
 export async function projectDailyUsage(
   harness: Harness,
   routerConversationId: ConversationId,
   context: Context,
 ): Promise<DailyUsageBucket[]> {
-  const board = await readBoard(harness, context);
+  const [dailySnapshot, board] = await Promise.all([
+    harness.snapshot(DailyUsageDoc, context),
+    readBoard(harness, context),
+  ]);
   const workers = await readWorkers(harness, context, board);
   const convIds = new Set<ConversationId>([routerConversationId]);
   for (const worker of workers) convIds.add(worker.conversationId);
 
-  const buckets = new Map<
-    string,
-    {
-      input: number;
-      output: number;
-      cacheRead: number;
-      cacheWrite: number;
-      totalTokens: number;
-      cost: number;
-      turns: number;
-    }
-  >();
-
-  for (const convId of convIds) {
-    const conv = await harness.conversation(convId, context);
-    if (!conv) continue;
-    let cursor: Parameters<typeof conv.entries>[2];
-    for (let pageIdx = 0; pageIdx < DAILY_MAX_PAGES_PER_CONV; pageIdx += 1) {
-      const page = await conv.entries(
-        { order: "ascending" },
-        DAILY_ENTRY_PAGE_LIMIT,
-        cursor,
-        context,
-      );
-      for (const entry of page.items) {
-        if (entry.kind !== "pi.assistant") continue;
-        const messages = entry.model ?? [];
-        for (const msg of messages) {
-          if (msg.role !== "assistant") continue;
-          const ts = asNonNegNumber(msg.timestamp);
-          if (ts <= 0) continue;
-          const usage = msg.usage;
-          if (!usage || typeof usage !== "object") continue;
-          const date = toUtcDateKey(ts);
-          const input = asNonNegNumber(usage.input);
-          const output = asNonNegNumber(usage.output);
-          const cacheRead = asNonNegNumber(usage.cacheRead);
-          const cacheWrite = asNonNegNumber(usage.cacheWrite);
-          const totalTokens =
-            asNonNegNumber(usage.totalTokens) || input + output + cacheRead + cacheWrite;
-          const cost =
-            usage.cost && typeof usage.cost === "object" ? asNonNegNumber(usage.cost.total) : 0;
-          const cur = buckets.get(date) ?? {
-            input: 0,
-            output: 0,
-            cacheRead: 0,
-            cacheWrite: 0,
-            totalTokens: 0,
-            cost: 0,
-            turns: 0,
-          };
-          cur.input += input;
-          cur.output += output;
-          cur.cacheRead += cacheRead;
-          cur.cacheWrite += cacheWrite;
-          cur.totalTokens += totalTokens;
-          cur.cost += cost;
-          cur.turns += 1;
-          buckets.set(date, cur);
+  const initialCursors = dailySnapshot?.cursors ?? {};
+  const scannedDeltas = await Promise.all(
+    [...convIds].map(async (convId): Promise<ConversationUsageDelta | undefined> => {
+      const conv = await harness.conversation(convId, context);
+      if (!conv) return undefined;
+      const convKey = String(convId);
+      const lastCursor = Object.hasOwn(initialCursors, convKey)
+        ? (initialCursors[convKey] ?? 0)
+        : 0;
+      const minEntryId = lastCursor > 0 ? ((lastCursor + 1) as EntryId) : undefined;
+      let maxEntryId = lastCursor;
+      const items: ScannedUsageTurn[] = [];
+      let pageCursor: Cursor | undefined;
+      do {
+        const page = await conv.entries(
+          { ...(minEntryId === undefined ? {} : { minEntryId }), order: "ascending" },
+          DAILY_ENTRY_PAGE_LIMIT,
+          pageCursor,
+          context,
+        );
+        for (const entry of page.items) {
+          if (entry.id <= lastCursor) continue;
+          if (entry.id > maxEntryId) maxEntryId = entry.id;
+          if (entry.kind !== "pi.assistant") continue;
+          for (const msg of entry.model ?? []) {
+            if (msg.role !== "assistant") continue;
+            const ts = asNonNegNumber(msg.timestamp);
+            if (ts <= 0) continue;
+            const usage = msg.usage;
+            if (!usage || typeof usage !== "object") continue;
+            const input = asNonNegNumber(usage.input);
+            const output = asNonNegNumber(usage.output);
+            const cacheRead = asNonNegNumber(usage.cacheRead);
+            const cacheWrite = asNonNegNumber(usage.cacheWrite);
+            const totalTokens =
+              asNonNegNumber(usage.totalTokens) || input + output + cacheRead + cacheWrite;
+            const cost =
+              usage.cost && typeof usage.cost === "object" ? asNonNegNumber(usage.cost.total) : 0;
+            items.push({
+              entryId: entry.id,
+              date: toUtcDateKey(ts),
+              input,
+              output,
+              cacheRead,
+              cacheWrite,
+              totalTokens,
+              cost,
+              turns: 1,
+            });
+          }
         }
-      }
-      if (!page.next) break;
-      cursor = page.next;
-    }
+        pageCursor = page.next;
+      } while (pageCursor !== undefined);
+      if (maxEntryId <= lastCursor) return undefined;
+      return { convKey, maxEntryId, items };
+    }),
+  );
+
+  const deltas = scannedDeltas.filter(
+    (delta): delta is ConversationUsageDelta => delta !== undefined,
+  );
+  if (deltas.length === 0) {
+    return formatDailyUsageBuckets(dailySnapshot?.buckets ?? {});
   }
 
-  return [...buckets.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([date, stats]) => ({ date, ...stats }));
+  try {
+    return await harness.commit(async (tx) => {
+      const doc = await tx.doc(DailyUsageDoc);
+      for (const delta of deltas) {
+        const prevCursor = Object.hasOwn(doc.cursors, delta.convKey)
+          ? (doc.cursors[delta.convKey] ?? 0)
+          : 0;
+        if (delta.maxEntryId <= prevCursor) continue;
+        for (const item of delta.items) {
+          if (item.entryId <= prevCursor) continue;
+          accumulateDailyBucket(doc.buckets, item.date, item);
+        }
+        doc.cursors[delta.convKey] = delta.maxEntryId;
+      }
+      return formatDailyUsageBuckets(doc.buckets);
+    }, context);
+  } catch (error) {
+    if (!(error instanceof ReadOnlySession)) throw error;
+    const merged: Record<string, DailyUsageBucketStats> = {};
+    for (const [date, stats] of Object.entries(dailySnapshot?.buckets ?? {})) {
+      merged[date] = { ...stats };
+    }
+    for (const delta of deltas) {
+      const prevCursor = Object.hasOwn(initialCursors, delta.convKey)
+        ? (initialCursors[delta.convKey] ?? 0)
+        : 0;
+      for (const item of delta.items) {
+        if (item.entryId <= prevCursor) continue;
+        accumulateDailyBucket(merged, item.date, item);
+      }
+    }
+    return formatDailyUsageBuckets(merged);
+  }
 }
 
 export async function projectUsage(
@@ -329,69 +398,4 @@ export async function projectUsage(
   mergeModelUsage(combined.models, memoryMeta?.usage ?? {});
   mergeModelUsage(combined.models, compactionUsage?.models ?? {});
   return combined;
-}
-
-export class BoardFeed {
-  readonly #harness: Harness;
-  readonly #context: Context;
-  readonly #listeners = new Set<(view: BoardView) => void>();
-  readonly #pass: SerialPass;
-  readonly #observation: CommitObservation;
-  #current: BoardView | undefined;
-  #signature: string | undefined;
-
-  constructor(
-    harness: Harness,
-    options: { readonly context?: Context; readonly onError?: (error: unknown) => void } = {},
-  ) {
-    this.#harness = harness;
-    this.#context = options.context ?? BACKGROUND_CONTEXT;
-    this.#pass = new SerialPass(() => this.#refresh(), {
-      ...(options.onError === undefined ? {} : { onError: options.onError }),
-    });
-    this.#observation = harness.observeCommits({
-      advance: (publication) => {
-        if (this.#listeners.size === 0) return;
-        const relevant = publication.changes.some(
-          (change) => change.type === "document" && BOARD_WATCHED_KINDS.has(change.record.kind),
-        );
-        if (relevant) this.#pass.request();
-      },
-      end: () => undefined,
-    });
-  }
-
-  subscribe(listener: (view: BoardView) => void): () => void {
-    this.#listeners.add(listener);
-    if (this.#current !== undefined) {
-      try {
-        listener(this.#current);
-      } catch {}
-    }
-    this.#pass.request();
-    return () => {
-      this.#listeners.delete(listener);
-    };
-  }
-
-  async close(): Promise<void> {
-    this.#observation.detach();
-    this.#listeners.clear();
-    this.#pass.close();
-    await this.#pass.idle();
-  }
-
-  async #refresh(): Promise<void> {
-    if (this.#listeners.size === 0) return;
-    const view = await readBoardView(this.#harness, this.#context);
-    const signature = JSON.stringify(view);
-    if (signature === this.#signature) return;
-    this.#signature = signature;
-    this.#current = view;
-    for (const listener of [...this.#listeners]) {
-      try {
-        listener(view);
-      } catch {}
-    }
-  }
 }

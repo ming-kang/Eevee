@@ -395,22 +395,36 @@ test("tasks tool lists, reads incrementally, and kills background tasks", async 
     extensions: [createCodingToolsExtension(), createTasksExtension({ manager })],
   });
   try {
+    const conversation = await th.createConversation();
     th.faux.setResponses([
       fauxAssistantMessage(
         [fauxToolCall("bash", { command: "echo listed-output && sleep 60", background: true })],
         { stopReason: "toolUse" },
       ),
       fauxAssistantMessage([fauxToolCall("tasks", { action: "list" })], { stopReason: "toolUse" }),
-      fauxAssistantMessage(
-        [fauxToolCall("tasks", { action: "read", taskId: "task-1", mode: "head" })],
-        { stopReason: "toolUse" },
-      ),
+      async () => {
+        await waitFor(async () => {
+          const rec = await th.harness.snapshot(
+            TaskRecordDoc,
+            conversation.id,
+            "task-1",
+            BACKGROUND_CONTEXT,
+          );
+          if (!rec) return false;
+          return (await manager.readOutput(conversation.id, "task-1", rec, {})).text.includes(
+            "listed-output",
+          );
+        }, "task-1 stdout flush");
+        return fauxAssistantMessage(
+          [fauxToolCall("tasks", { action: "read", taskId: "task-1", mode: "head" })],
+          { stopReason: "toolUse" },
+        );
+      },
       fauxAssistantMessage([fauxToolCall("tasks", { action: "kill", taskId: "task-1" })], {
         stopReason: "toolUse",
       }),
       fauxAssistantMessage("wrapped up"),
     ]);
-    const conversation = await th.createConversation();
     const submission = await conversation.submit(
       { type: "input", content: "go" },
       BACKGROUND_CONTEXT,

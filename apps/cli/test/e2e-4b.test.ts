@@ -23,7 +23,7 @@ import {
 
 test("Slice 4B E2E: ask_user -> answer -> watch w1 -> bg task -> direct send -> interrupt -> retry -> task read/kill", async () => {
   const nodeBin = JSON.stringify(process.execPath.replace(/\\/g, "/"));
-  const longTaskCmd = `${nodeBin} -e 'let i=0; const t=setInterval(()=>{ i++; process.stdout.write("line-"+i+"\\n"); }, 50); setTimeout(()=>clearInterval(t), 20000);'`;
+  const longTaskCmd = `${nodeBin} -e 'let i=0; const t=setInterval(()=>{ i++; process.stdout.write("line-"+i+"\\n"); }, 50); setTimeout(()=>clearInterval(t), 60000);'`;
 
   let slowAttempt = 0;
 

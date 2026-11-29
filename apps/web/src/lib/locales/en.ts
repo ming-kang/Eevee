@@ -307,6 +307,8 @@ export const EN: Readonly<Record<LocaleKey, string>> = {
   "transcript.dispatch.spawn.done": "Spawned worker",
   "transcript.dispatch.message.run": "Messaging worker",
   "transcript.dispatch.message.done": "Messaged worker",
+  "transcript.dispatch.steer.run": "Steering worker",
+  "transcript.dispatch.steer.done": "Steered worker",
   "transcript.dispatch.stop.run": "Stopping worker",
   "transcript.dispatch.stop.done": "Stopped worker",
   "transcript.dispatch.closeTicket.run": "Closing ticket",

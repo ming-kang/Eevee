@@ -24,7 +24,7 @@ import {
 } from "../docs.ts";
 import { ProjectError } from "../errors.ts";
 import { formatBoardOverview, formatTodoCheckbox, readBoardView } from "../views.ts";
-import { resolveWorkerTask } from "../worker-ops.ts";
+import { resolveWorkerTask } from "../worker-task-ops.ts";
 
 export type InspectWorkerDeps = {
   readonly tasks: TaskManager;

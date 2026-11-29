@@ -50,6 +50,7 @@ export type ProjectBoardState = {
   ticketOrder: TicketId[];
   questionOrder: QuestionId[];
   pendingStarts: PendingStart[];
+  workerByConversation?: Record<string, WorkerId>;
 };
 
 export type WorkerDocState = {
@@ -83,13 +84,15 @@ function randomBase36Suffix(): string {
   return out;
 }
 
+function toIdSet(
+  existingIds?: ReadonlySet<string> | readonly string[],
+): ReadonlySet<string> | undefined {
+  if (existingIds === undefined) return undefined;
+  return "has" in existingIds ? existingIds : new Set(existingIds);
+}
+
 export function generateWorkerId(existingIds?: ReadonlySet<string> | readonly string[]): WorkerId {
-  const existing =
-    existingIds === undefined
-      ? undefined
-      : "has" in existingIds
-        ? existingIds
-        : new Set(existingIds);
+  const existing = toIdSet(existingIds);
   for (;;) {
     const candidate = `worker-${randomBase36Suffix()}` as WorkerId;
     if (existing === undefined || !existing.has(candidate)) return candidate;
@@ -97,187 +100,20 @@ export function generateWorkerId(existingIds?: ReadonlySet<string> | readonly st
 }
 
 export function generateTicketId(existingIds?: ReadonlySet<string> | readonly string[]): TicketId {
-  const existing =
-    existingIds === undefined
-      ? undefined
-      : "has" in existingIds
-        ? existingIds
-        : new Set(existingIds);
+  const existing = toIdSet(existingIds);
   for (;;) {
     const candidate = `ticket-${randomBase36Suffix()}` as TicketId;
     if (existing === undefined || !existing.has(candidate)) return candidate;
   }
 }
 
-export type IdResolution<T> =
-  | { readonly kind: "match"; readonly item: T }
-  | { readonly kind: "ambiguous"; readonly matches: readonly T[] }
-  | { readonly kind: "not_found" };
-
-function idOf<T extends string | { readonly id: string }>(item: T): string {
-  return typeof item === "string" ? item : item.id;
-}
-
-function resolvePrefixedId<T extends string | { readonly id: string }>(
-  items: readonly T[],
-  rawId: string,
-  prefix: string,
-): IdResolution<T> {
-  const needle = rawId.trim().replace(/^@/, "");
-  if (needle === "") return { kind: "not_found" };
-
-  const exact = items.find((item) => idOf(item) === needle);
-  if (exact !== undefined) return { kind: "match", item: exact };
-
-  const lower = needle.toLowerCase();
-  const exactInsensitive = items.filter((item) => idOf(item).toLowerCase() === lower);
-  if (exactInsensitive.length === 1 && exactInsensitive[0] !== undefined) {
-    return { kind: "match", item: exactInsensitive[0] };
-  }
-
-  const matches = items.filter((item) => {
-    const idLower = idOf(item).toLowerCase();
-    if (idLower.startsWith(lower)) return true;
-    if (idLower.startsWith(prefix)) {
-      return idLower.slice(prefix.length).startsWith(lower);
-    }
-    return false;
-  });
-
-  if (matches.length === 1 && matches[0] !== undefined) {
-    return { kind: "match", item: matches[0] };
-  }
-  if (matches.length > 1) {
-    return { kind: "ambiguous", matches };
-  }
-  return { kind: "not_found" };
-}
-
-export function resolveWorkerId<T extends WorkerId | { readonly id: WorkerId }>(
-  items: readonly T[],
-  rawId: string,
-): IdResolution<T> {
-  return resolvePrefixedId(items, rawId, "worker-");
-}
-
-export function resolveTicketId<T extends TicketId | { readonly id: TicketId }>(
-  items: readonly T[],
-  rawId: string,
-): IdResolution<T> {
-  return resolvePrefixedId(items, rawId, "ticket-");
-}
-
-export type WorkerOrTicketResolution =
-  | {
-      readonly kind: "match";
-      readonly worker: WorkerDocState;
-      readonly ticket?: TicketDocState;
-    }
-  | {
-      readonly kind: "no_worker";
-      readonly ticket: TicketDocState;
-      readonly message: string;
-    }
-  | {
-      readonly kind: "ambiguous";
-      readonly message: string;
-    }
-  | {
-      readonly kind: "not_found";
-      readonly message: string;
-    };
-
-export function resolveWorkerOrTicketTarget(
-  workers: readonly WorkerDocState[],
-  tickets: readonly TicketDocState[],
-  rawTarget: string,
-): WorkerOrTicketResolution {
-  const needle = rawTarget.trim().replace(/^@/, "");
-  if (needle === "") {
-    return { kind: "not_found", message: `Unknown worker or ticket "${rawTarget}".` };
-  }
-  const lower = needle.toLowerCase();
-
-  const resolveFromTicket = (ticket: TicketDocState): WorkerOrTicketResolution => {
-    if (ticket.workerId === undefined) {
-      return {
-        kind: "no_worker",
-        ticket,
-        message: `Ticket ${ticket.id} is a draft and has no assigned Worker yet.`,
-      };
-    }
-    const worker = workers.find((candidate) => candidate.id === ticket.workerId);
-    if (worker === undefined) {
-      return {
-        kind: "not_found",
-        message: `Worker ${ticket.workerId} for ticket ${ticket.id} was not found.`,
-      };
-    }
-    return { kind: "match", worker, ticket };
-  };
-
-  if (lower.startsWith("ticket-")) {
-    const ticketRes = resolveTicketId(tickets, needle);
-    if (ticketRes.kind === "not_found") {
-      return { kind: "not_found", message: `Unknown ticket ${rawTarget}.` };
-    }
-    if (ticketRes.kind === "ambiguous") {
-      return {
-        kind: "ambiguous",
-        message: `Ambiguous ticket id "${rawTarget}"; matches: ${ticketRes.matches.map((t) => t.id).join(", ")}.`,
-      };
-    }
-    return resolveFromTicket(ticketRes.item);
-  }
-
-  if (lower.startsWith("worker-")) {
-    const workerRes = resolveWorkerId(workers, needle);
-    if (workerRes.kind === "not_found") {
-      return { kind: "not_found", message: `Unknown worker ${rawTarget}.` };
-    }
-    if (workerRes.kind === "ambiguous") {
-      return {
-        kind: "ambiguous",
-        message: `Ambiguous worker id "${rawTarget}"; matches: ${workerRes.matches.map((w) => w.id).join(", ")}.`,
-      };
-    }
-    const ticket = tickets.find((candidate) => candidate.id === workerRes.item.ticketId);
-    return {
-      kind: "match",
-      worker: workerRes.item,
-      ...(ticket === undefined ? {} : { ticket }),
-    };
-  }
-
-  const workerRes = resolveWorkerId(workers, needle);
-  if (workerRes.kind === "match") {
-    const ticket = tickets.find((candidate) => candidate.id === workerRes.item.ticketId);
-    return {
-      kind: "match",
-      worker: workerRes.item,
-      ...(ticket === undefined ? {} : { ticket }),
-    };
-  }
-  if (workerRes.kind === "ambiguous") {
-    return {
-      kind: "ambiguous",
-      message: `Ambiguous worker id "${rawTarget}"; matches: ${workerRes.matches.map((w) => w.id).join(", ")}.`,
-    };
-  }
-
-  const ticketRes = resolveTicketId(tickets, needle);
-  if (ticketRes.kind === "match") {
-    return resolveFromTicket(ticketRes.item);
-  }
-  if (ticketRes.kind === "ambiguous") {
-    return {
-      kind: "ambiguous",
-      message: `Ambiguous ticket id "${rawTarget}"; matches: ${ticketRes.matches.map((t) => t.id).join(", ")}.`,
-    };
-  }
-
-  return { kind: "not_found", message: `Unknown worker ${rawTarget}.` };
-}
+export {
+  type IdResolution,
+  resolveTicketId,
+  resolveWorkerId,
+  resolveWorkerOrTicketTarget,
+  type WorkerOrTicketResolution,
+} from "./id-resolution.ts";
 
 export const ProjectBoardDoc = defineDoc<ProjectBoardState>({
   kind: "eevee.project-board",
@@ -289,6 +125,7 @@ export const ProjectBoardDoc = defineDoc<ProjectBoardState>({
     ticketOrder: [],
     questionOrder: [],
     pendingStarts: [],
+    workerByConversation: {},
   }),
   checkpointWhen: () => true,
 });
@@ -348,6 +185,29 @@ export const CompactionUsageDoc = defineDoc<CompactionUsageState>({
   version: 1,
   scope: "session",
   initial: () => ({ models: {} }),
+  checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 20,
+});
+
+export type DailyUsageBucketStats = {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  totalTokens: number;
+  cost: number;
+  turns: number;
+};
+
+export type DailyUsageState = {
+  buckets: Record<string, DailyUsageBucketStats>;
+  cursors: Record<string, number>;
+};
+
+export const DailyUsageDoc = defineDoc<DailyUsageState>({
+  kind: "eevee.daily-usage",
+  version: 1,
+  scope: "session",
+  initial: () => ({ buckets: {}, cursors: {} }),
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 20,
 });
 
@@ -429,7 +289,18 @@ export async function findWorkerByConversation(
   conversationId: ConversationId,
   context: Context,
 ): Promise<WorkerDocState | undefined> {
-  const workers = await readWorkers(reader, context);
+  const board = await readBoard(reader, context);
+  if (board === undefined) return undefined;
+  const convKey = String(conversationId);
+  const indexedId =
+    board.workerByConversation !== undefined && Object.hasOwn(board.workerByConversation, convKey)
+      ? board.workerByConversation[convKey]
+      : undefined;
+  if (indexedId !== undefined) {
+    const indexed = await readWorker(reader, indexedId, context);
+    if (indexed !== undefined && indexed.conversationId === conversationId) return indexed;
+  }
+  const workers = await readWorkers(reader, context, board);
   return workers.find((worker) => worker.conversationId === conversationId);
 }
 
@@ -438,6 +309,15 @@ export async function findWorkerByConversationInTx(
   conversationId: ConversationId,
 ): Promise<WorkerDocState | undefined> {
   const board = await tx.doc(ProjectBoardDoc);
+  const convKey = String(conversationId);
+  const indexedId =
+    board.workerByConversation !== undefined && Object.hasOwn(board.workerByConversation, convKey)
+      ? board.workerByConversation[convKey]
+      : undefined;
+  if (indexedId !== undefined && board.workerOrder.includes(indexedId)) {
+    const indexed = await tx.doc(WorkerDoc, indexedId, null);
+    if (indexed.conversationId === conversationId) return { ...indexed };
+  }
   for (const workerId of board.workerOrder) {
     const candidate = await tx.doc(WorkerDoc, workerId, null);
     if (candidate.conversationId === conversationId) {

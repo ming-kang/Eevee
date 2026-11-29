@@ -24,7 +24,12 @@ import {
   type Storage,
 } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
-import { listConversationTasks, TASK_NOTIFICATION_ENTRY_KIND } from "@eevee/agent";
+import {
+  listConversationTasks,
+  TASK_NOTIFICATION_ENTRY_KIND,
+  TaskRecordDoc,
+  TasksBoardDoc,
+} from "@eevee/agent";
 import { NOTICE_ENTRY_KIND, openProject, type ProjectHandle } from "../src/index.ts";
 
 type Fixture = {
@@ -531,5 +536,131 @@ test("listWorkerTasks, subscribeWorkerTaskOutput, and worker inspect prefix/filt
     assert.ok(resultStr.includes("3- line3"), resultStr);
   } finally {
     await closeFixture(fixture);
+  }
+});
+
+test("worker tool validates whenBusy vs mode strictly without silent fallback", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "eevee-core-whenbusy-mode-"));
+  const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const project = await openProject(new MemoryStorage(), {
+    cwd: dir,
+    models,
+    modelSlots: {
+      router: { provider: faux.provider.id, modelId: MODEL_ID },
+      worker: { provider: faux.provider.id, modelId: MODEL_ID },
+    },
+    maxActiveWorkers: 0,
+    settings: { toolExecution: "sequential" },
+    baseExtensionOptions: { globalDir: join(dir, "no-global-context") },
+  });
+
+  try {
+    const seeded = await project.spawnWorker({ title: "Target worker", name: "target" });
+    await project.harness.commit(async (tx) => {
+      const board = await tx.doc(TasksBoardDoc, seeded.conversationId);
+      board.nextSeq = 2;
+      board.order.push("task-1");
+      const rec = await tx.doc(TaskRecordDoc, seeded.conversationId, "task-1", null);
+      rec.id = "task-1";
+      rec.command = "echo hello";
+      rec.status = "completed";
+      rec.exitCode = 0;
+      rec.startedAt = 1;
+      rec.endedAt = 2;
+    }, BACKGROUND_CONTEXT);
+
+    const brain: FauxResponseFactory = (context) => {
+      const last = lastMessage(context);
+      if (last?.role === "user" && messageText(last).includes("validate-worker-params")) {
+        return fauxAssistantMessage(
+          [
+            fauxToolCall("worker", {
+              action: "send",
+              target: seeded.workerId,
+              message: "valid steer",
+              whenBusy: "steer",
+            }),
+            fauxToolCall("worker", {
+              action: "send",
+              target: seeded.workerId,
+              message: "valid followUp",
+              whenBusy: "followUp",
+            }),
+            fauxToolCall("worker", {
+              action: "send",
+              target: seeded.workerId,
+              message: "wrong param",
+              mode: "head",
+            }),
+            fauxToolCall("worker", {
+              action: "send",
+              target: seeded.workerId,
+              message: "legacy invalid enum",
+              mode: "steer",
+            }),
+            fauxToolCall("worker", {
+              action: "spawn",
+              name: "bad-spawn",
+              whenBusy: "steer",
+            }),
+            fauxToolCall("worker", {
+              action: "interrupt",
+              target: seeded.workerId,
+              whenBusy: "followUp",
+            }),
+            fauxToolCall("worker", {
+              action: "inspect",
+              target: seeded.workerId,
+              whenBusy: "steer",
+            }),
+            fauxToolCall("worker", {
+              action: "inspect",
+              target: seeded.workerId,
+              include: "transcript",
+              mode: "head",
+            }),
+            fauxToolCall("worker", {
+              action: "inspect",
+              target: seeded.workerId,
+              include: "tasks",
+              taskId: "task-1",
+              mode: "head",
+            }),
+          ],
+          { stopReason: "toolUse" },
+        );
+      }
+      if (last?.role === "toolResult") {
+        return fauxAssistantMessage("validation complete");
+      }
+      throw new Error(`unexpected context: ${JSON.stringify(context.messages)}`);
+    };
+    faux.setResponses(Array.from({ length: 6 }, () => brain));
+
+    await (await project.send("validate-worker-params")).wait(BACKGROUND_CONTEXT);
+
+    const rootEntries = await entries(project.root);
+    const results = rootEntries
+      .flatMap((entry) => entry.model ?? [])
+      .filter((msg): msg is Extract<Message, { role: "toolResult" }> => msg.role === "toolResult");
+
+    assert.equal(results.length, 9);
+    assert.equal(results[0]?.isError, false, "send with whenBusy='steer' must succeed");
+    assert.equal(results[1]?.isError, false, "send with whenBusy='followUp' must succeed");
+    assert.equal(results[2]?.isError, true, "send with mode='head' must error");
+    assert.ok(contentText(results[2]?.content ?? []).includes("whenBusy"));
+    assert.equal(results[3]?.isError, true, "send with mode='steer' must be rejected by schema");
+    assert.equal(results[4]?.isError, true, "spawn with whenBusy must error");
+    assert.ok(contentText(results[4]?.content ?? []).includes("whenBusy is only valid"));
+    assert.equal(results[5]?.isError, true, "interrupt with whenBusy must error");
+    assert.equal(results[6]?.isError, true, "inspect with whenBusy must error");
+    assert.equal(results[7]?.isError, true, "inspect transcript with mode must error");
+    assert.ok(contentText(results[7]?.content ?? []).includes("mode is only valid"));
+    assert.equal(results[8]?.isError, false, "inspect task output with mode='head' must succeed");
+  } finally {
+    await project.close();
+    await rm(dir, { recursive: true, force: true, maxRetries: 50, retryDelay: 100 });
   }
 });

@@ -156,7 +156,8 @@ export function formatToolLabel(name: string, args: Record<string, unknown>): st
               : typeof args.ticketId === "string" && args.ticketId.trim()
                 ? args.ticketId.trim()
                 : undefined;
-    return target ? `worker ${action} ${target}` : `worker ${action}`;
+    const suffix = action === "send" && args.whenBusy === "steer" ? " (steer)" : "";
+    return target ? `worker ${action} ${target}${suffix}` : `worker ${action}${suffix}`;
   }
   for (const key of DETAIL_KEYS) {
     const val = args[key];

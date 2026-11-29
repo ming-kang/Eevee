@@ -599,6 +599,15 @@ test("buildDisplayItems and formatToolLabel render new worker and ticket tools c
     }),
     "ticket todos (2)",
   );
+  assert.equal(
+    formatToolLabel("worker", {
+      action: "send",
+      target: "worker-xyz789",
+      message: "Redirect now",
+      whenBusy: "steer",
+    }),
+    "worker send worker-xyz789 (steer)",
+  );
 
   const entries: EntryRecordPayload[] = [
     {
@@ -627,6 +636,17 @@ test("buildDisplayItems and formatToolLabel render new worker and ticket tools c
               id: "w-send",
               name: "worker",
               arguments: { action: "send", target: "worker-xyz789", message: "Check tests" },
+            },
+            {
+              type: "toolCall",
+              id: "w-steer",
+              name: "worker",
+              arguments: {
+                action: "send",
+                target: "worker-xyz789",
+                message: "Focus on auth",
+                whenBusy: "steer",
+              },
             },
             {
               type: "toolCall",
@@ -666,6 +686,12 @@ test("buildDisplayItems and formatToolLabel render new worker and ticket tools c
         },
         {
           role: "toolResult",
+          toolCallId: "w-steer",
+          content: "Delivered message to worker-xyz789.",
+          isError: false,
+        },
+        {
+          role: "toolResult",
           toolCallId: "w-todos",
           content: "Updated TODOs on ticket-abc123 (0/1 completed).",
           isError: false,
@@ -682,7 +708,7 @@ test("buildDisplayItems and formatToolLabel render new worker and ticket tools c
 
   const dispatch = items[0];
   assert.ok(dispatch && dispatch.kind === "dispatch");
-  assert.equal(dispatch.actions.length, 3);
+  assert.equal(dispatch.actions.length, 4);
   assert.equal(dispatch.actions[0]?.verb, "已创建 Ticket");
   assert.equal(dispatch.actions[0]?.target, "Draft OAuth spec");
   assert.equal(dispatch.actions[1]?.verb, "已创建 Worker");
@@ -691,6 +717,9 @@ test("buildDisplayItems and formatToolLabel render new worker and ticket tools c
   assert.equal(dispatch.actions[2]?.verb, "已通知 Worker");
   assert.equal(dispatch.actions[2]?.target, "worker-xyz789");
   assert.equal(dispatch.actions[2]?.workerId, "worker-xyz789");
+  assert.equal(dispatch.actions[3]?.verb, "已引导 Worker");
+  assert.equal(dispatch.actions[3]?.target, "worker-xyz789");
+  assert.equal(dispatch.actions[3]?.workerId, "worker-xyz789");
 
   const tools = items[1];
   assert.ok(tools && tools.kind === "tools");

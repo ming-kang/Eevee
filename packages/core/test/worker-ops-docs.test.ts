@@ -35,6 +35,7 @@ import {
 } from "@eevee/agent";
 import {
   buildWorkerMessageSubmission,
+  findWorkerByConversation,
   findWorkerByConversationInTx,
   generateTicketId,
   generateWorkerId,
@@ -48,6 +49,7 @@ import {
   QuestionDoc,
   type QuestionDocState,
   type QuestionId,
+  readBoard,
   readQuestions,
   readTickets,
   readWorkers,
@@ -56,6 +58,7 @@ import {
   resolveWorkerId,
   resolveWorkerOrTicketTarget,
   resolveWorkerTask,
+  sendWorkerMessage,
   TicketDoc,
   type TicketDocState,
   type TicketId,
@@ -995,4 +998,267 @@ test("generateWorkerId, generateTicketId, and prefix/suffix resolvers handle exa
 
   const draftTarget = resolveWorkerOrTicketTarget(workers, tickets, "ticket-zz9999");
   assert.equal(draftTarget.kind, "no_worker");
+});
+
+test("findWorkerByConversation and findWorkerByConversationInTx use O(1) workerByConversation index and fall back for legacy boards", async () => {
+  const allWorkers: Record<WorkerId, WorkerDocState> = {
+    "worker-111111": {
+      id: "worker-111111",
+      ticketId: "ticket-111111",
+      name: "one",
+      cwd: "/tmp",
+      conversationId: 11 as ConversationId,
+      createdAt: 1,
+    },
+    "worker-222222": {
+      id: "worker-222222",
+      ticketId: "ticket-222222",
+      name: "two",
+      cwd: "/tmp",
+      conversationId: 22 as ConversationId,
+      createdAt: 2,
+    },
+    "worker-333333": {
+      id: "worker-333333",
+      ticketId: "ticket-333333",
+      name: "three",
+      cwd: "/tmp",
+      conversationId: 33 as ConversationId,
+      createdAt: 3,
+    },
+  };
+
+  const indexedReads: WorkerId[] = [];
+  const indexedBoard: ProjectBoardState = {
+    nextQuestionSeq: 1,
+    workerOrder: ["worker-111111", "worker-222222", "worker-333333"],
+    ticketOrder: [],
+    questionOrder: [],
+    pendingStarts: [],
+    workerByConversation: {
+      "11": "worker-111111",
+      "22": "worker-222222",
+      "33": "worker-333333",
+    },
+  };
+  const indexedReader: DocumentReader = {
+    snapshot: (async (...args: unknown[]) => {
+      if (args[0] === ProjectBoardDoc) return indexedBoard;
+      if (args[0] === WorkerDoc) {
+        const id = args[1] as WorkerId;
+        indexedReads.push(id);
+        return allWorkers[id];
+      }
+      return undefined;
+    }) as DocumentReader["snapshot"],
+    snapshotAsOf: (async () => undefined) as DocumentReader["snapshotAsOf"],
+  };
+
+  const hit = await findWorkerByConversation(
+    indexedReader,
+    33 as ConversationId,
+    BACKGROUND_CONTEXT,
+  );
+  assert.equal(hit?.id, "worker-333333");
+  assert.deepEqual(indexedReads, ["worker-333333"], "O(1) index must read only the target worker");
+
+  const legacyReads: WorkerId[] = [];
+  const legacyBoard: ProjectBoardState = {
+    nextQuestionSeq: 1,
+    workerOrder: ["worker-111111", "worker-222222", "worker-333333"],
+    ticketOrder: [],
+    questionOrder: [],
+    pendingStarts: [],
+  };
+  const legacyReader: DocumentReader = {
+    snapshot: (async (...args: unknown[]) => {
+      if (args[0] === ProjectBoardDoc) return legacyBoard;
+      if (args[0] === WorkerDoc) {
+        const id = args[1] as WorkerId;
+        legacyReads.push(id);
+        return allWorkers[id];
+      }
+      return undefined;
+    }) as DocumentReader["snapshot"],
+    snapshotAsOf: (async () => undefined) as DocumentReader["snapshotAsOf"],
+  };
+
+  const legacyHit = await findWorkerByConversation(
+    legacyReader,
+    33 as ConversationId,
+    BACKGROUND_CONTEXT,
+  );
+  assert.equal(legacyHit?.id, "worker-333333");
+  assert.deepEqual(legacyReads, ["worker-111111", "worker-222222", "worker-333333"]);
+
+  const dir = await mkdtemp(join(tmpdir(), "eevee-core-conv-index-"));
+  const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const project = await openProject(new MemoryStorage(), {
+    cwd: dir,
+    models,
+    modelSlots: {
+      router: { provider: faux.provider.id, modelId: MODEL_ID },
+      worker: { provider: faux.provider.id, modelId: MODEL_ID },
+    },
+    maxActiveWorkers: 0,
+    baseExtensionOptions: { globalDir: join(dir, "no-global") },
+  });
+
+  try {
+    const spawned = await project.spawnWorker({ title: "Indexed worker", name: "idx" });
+    const board = await readBoard(project.harness, BACKGROUND_CONTEXT);
+    assert.equal(board?.workerByConversation?.[String(spawned.conversationId)], spawned.workerId);
+
+    const txIndexed = await project.harness.commit(
+      (tx) => findWorkerByConversationInTx(tx, spawned.conversationId),
+      BACKGROUND_CONTEXT,
+    );
+    assert.equal(txIndexed?.id, spawned.workerId);
+
+    await project.harness.commit(async (tx) => {
+      const b = await tx.doc(ProjectBoardDoc);
+      delete b.workerByConversation;
+    }, BACKGROUND_CONTEXT);
+
+    const afterClear = await findWorkerByConversation(
+      project.harness,
+      spawned.conversationId,
+      BACKGROUND_CONTEXT,
+    );
+    assert.equal(afterClear?.id, spawned.workerId);
+
+    const txFallback = await project.harness.commit(
+      (tx) => findWorkerByConversationInTx(tx, spawned.conversationId),
+      BACKGROUND_CONTEXT,
+    );
+    assert.equal(txFallback?.id, spawned.workerId);
+  } finally {
+    await project.close();
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+test("ProjectHandle.spawnWorker dispatches draft/inline workers and unified send rejects closed tickets", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "eevee-core-handle-spawn-"));
+  const faux = fauxProvider({ models: [{ id: MODEL_ID }, { id: "faux-alt" }] });
+  const models = createModels();
+  models.setProvider(faux.provider);
+
+  const brain: FauxResponseFactory = (context) => {
+    const last = context.messages.findLast((m) => m.role !== "system");
+    if (last?.role === "user") {
+      const text = contentText(last.content);
+      if (text.includes("direct-draft-briefing")) {
+        return fauxAssistantMessage("draft worker completed");
+      }
+      if (text.includes("draft worker completed")) {
+        return fauxAssistantMessage("router saw direct worker handoff");
+      }
+    }
+    return fauxAssistantMessage("ack");
+  };
+  faux.setResponses(Array.from({ length: 12 }, () => brain));
+
+  const project = await openProject(new MemoryStorage(), {
+    cwd: dir,
+    models,
+    modelSlots: {
+      router: { provider: faux.provider.id, modelId: MODEL_ID },
+      worker: { provider: faux.provider.id, modelId: MODEL_ID },
+    },
+    modelProfileList: () => [
+      {
+        id: "AltFast",
+        model: { provider: faux.provider.id, modelId: "faux-alt", thinkingLevel: "low" },
+        description: "Fast alternate profile",
+      },
+    ],
+    maxActiveWorkers: 1,
+    baseExtensionOptions: { globalDir: join(dir, "no-global") },
+  });
+
+  try {
+    await assert.rejects(
+      project.spawnWorker({}),
+      (err: unknown) => err instanceof ProjectError && err.code === "invalid_ticket",
+    );
+    await assert.rejects(
+      project.spawnWorker({ title: "Bad profile", profile: "MissingProfile" }),
+      (err: unknown) => err instanceof ProjectError && err.code === "invalid_profile",
+    );
+
+    const draft = await project.createTicket({
+      title: "Draft via handle",
+      body: "Verify direct spawn",
+      todos: [{ content: "step 1", status: "pending" }],
+    });
+    const spawned = await project.spawnWorker({
+      ticketId: draft.id,
+      name: "direct-runner",
+      prompt: "direct-draft-briefing",
+      profile: "altfast",
+    });
+    assert.equal(spawned.ticketId, draft.id);
+    assert.equal(spawned.name, "direct-runner");
+    assert.equal(spawned.profile, "AltFast");
+    assert.equal(spawned.status, "queued");
+
+    await assert.rejects(
+      project.spawnWorker({ ticketId: draft.id, name: "dup" }),
+      (err: unknown) => err instanceof ProjectError && err.code === "ticket_already_started",
+    );
+
+    const deadline = Date.now() + 10_000;
+    for (;;) {
+      const page = await project.root.entries(
+        { order: "ascending" },
+        50,
+        undefined,
+        BACKGROUND_CONTEXT,
+      );
+      const handoff = page.items.find(
+        (entry) =>
+          entry.kind === NOTICE_ENTRY_KIND &&
+          (entry.data as { workerId?: string } | undefined)?.workerId === spawned.workerId,
+      );
+      if (handoff !== undefined) break;
+      assert.ok(Date.now() < deadline, "timed out waiting for direct spawn handoff");
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    await project.root.waitForIdle(BACKGROUND_CONTEXT);
+
+    await project.harness.commit(async (tx) => {
+      const ticket = await tx.doc(TicketDoc, draft.id, null);
+      ticket.status = "done";
+      ticket.closedAt = Date.now();
+    }, BACKGROUND_CONTEXT);
+
+    await assert.rejects(
+      project.send(spawned.workerId, "late host send"),
+      (err: unknown) => err instanceof ProjectError && err.code === "ticket_already_closed",
+    );
+    await assert.rejects(
+      project.retry(spawned.workerId),
+      (err: unknown) => err instanceof ProjectError && err.code === "ticket_already_closed",
+    );
+    await assert.rejects(
+      sendWorkerMessage(project.harness, {
+        target: spawned.workerId,
+        message: "late router send",
+      }),
+      (err: unknown) => err instanceof ProjectError && err.code === "ticket_already_closed",
+    );
+
+    const inline = await project.spawnWorker({ title: "Inline ticket", name: "inline-worker" });
+    await project.updateTicket(inline.ticketId, { status: "cancelled" });
+    await assert.rejects(
+      project.send(inline.workerId, "after full close"),
+      (err: unknown) => err instanceof ProjectError && err.code === "worker_closed",
+    );
+  } finally {
+    await project.close();
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
 });

@@ -56,19 +56,24 @@ import {
   commitWorkerSubmission,
   createProjectTicket,
   deleteProjectTicket,
-  killWorkerTask,
-  type ListWorkerTasksOptions,
+  interruptProjectWorker,
   listProjectWorkers,
-  listWorkerTasks,
   type ProjectTarget,
-  type ResolvedWorkerTask,
-  readWorkerTaskOutput,
   resolveTargetConversation,
-  resolveWorkerTask,
-  subscribeWorkerTaskOutput,
+  type SpawnWorkerInput,
+  type SpawnWorkerResult,
   type UpdateTicketInput,
   updateProjectTicket,
 } from "./worker-ops.ts";
+import {
+  killWorkerTask,
+  type ListWorkerTasksOptions,
+  listWorkerTasks,
+  type ResolvedWorkerTask,
+  readWorkerTaskOutput,
+  resolveWorkerTask,
+  subscribeWorkerTaskOutput,
+} from "./worker-task-ops.ts";
 
 export type {
   Cursor,
@@ -86,11 +91,12 @@ export type {
 } from "@eevee/agent";
 export type {
   CreateTicketInput,
-  ListWorkerTasksOptions,
   ProjectTarget,
-  ResolvedWorkerTask,
+  SpawnWorkerInput,
+  SpawnWorkerResult,
   UpdateTicketInput,
 } from "./worker-ops.ts";
+export type { ListWorkerTasksOptions, ResolvedWorkerTask } from "./worker-task-ops.ts";
 export { DEFAULT_ROUTER_CONTEXT_TOKENS };
 
 export type OpenProjectDeps = {
@@ -172,6 +178,7 @@ export type ProjectHandle = {
     answers: readonly string[],
     context?: Context,
   ): Promise<QuestionRecord>;
+  spawnWorker(input: SpawnWorkerInput, context?: Context): Promise<SpawnWorkerResult>;
   createTicket(input: CreateTicketInput, context?: Context): Promise<TicketRecord>;
   updateTicket(
     ticketId: string,
@@ -273,8 +280,13 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
         cursor,
         context,
       ),
-    interrupt: async (target, context = BACKGROUND_CONTEXT) =>
-      (await resolveTargetConversation(harness, root, target, context)).abort(context),
+    interrupt: async (target, context = BACKGROUND_CONTEXT) => {
+      if (target === "router") {
+        await root.abort(context);
+        return;
+      }
+      await interruptProjectWorker(harness, target, context);
+    },
     retry: async (target, context = BACKGROUND_CONTEXT) => {
       if (target === "router") return root.submit({ type: "continue" }, context);
       return commitWorkerSubmission(harness, target, context, ({ queued }) => {
@@ -284,6 +296,7 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     },
     answerQuestion: (questionId, answers, context = BACKGROUND_CONTEXT) =>
       submitQuestionAnswer(harness, questionId, answers, context),
+    spawnWorker: (input, context = BACKGROUND_CONTEXT) => runtime.spawnWorker(input, context),
     createTicket: (input, context = BACKGROUND_CONTEXT) =>
       createProjectTicket(harness, input, context),
     updateTicket: async (ticketId, input, context = BACKGROUND_CONTEXT) =>

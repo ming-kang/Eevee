@@ -126,6 +126,9 @@ function dispatchVerb(call: ExtractedToolCall, running: boolean): string {
       case "spawn":
         return t(running ? "transcript.dispatch.spawn.run" : "transcript.dispatch.spawn.done");
       case "send":
+        if (nonEmptyString(call.arguments.whenBusy) === "steer") {
+          return t(running ? "transcript.dispatch.steer.run" : "transcript.dispatch.steer.done");
+        }
         return t(running ? "transcript.dispatch.message.run" : "transcript.dispatch.message.done");
       case "interrupt":
         return t(running ? "transcript.dispatch.stop.run" : "transcript.dispatch.stop.done");
