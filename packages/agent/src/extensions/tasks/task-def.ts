@@ -17,7 +17,7 @@ import {
   TaskRecordDoc,
   TasksBoardDoc,
 } from "./docs.ts";
-import { utf8Tail } from "./output.ts";
+import { utf8TailBytes } from "./output.ts";
 import type { CommandOutcome, TaskKillReason, TaskManager, TaskShell } from "./runner.ts";
 
 export const BACKGROUND_SHELL_TASK_NAME = "eevee.background-shell";
@@ -224,7 +224,7 @@ export function createBackgroundShellTask(manager: TaskManager): BackgroundShell
         }
 
         const outcome = raced.outcome;
-        const tail = utf8Tail(running.output().text, NOTIFICATION_TAIL_BYTES).text;
+        const tail = utf8TailBytes(running.outputBytes().bytes, NOTIFICATION_TAIL_BYTES).text;
         const killed = running.killed;
         const killReason = running.killReason;
         const preLogStatus = manager.logStatus(conversationId, taskId);

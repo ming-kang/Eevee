@@ -10,9 +10,10 @@ import {
   createEeveeMcpAuthProvider,
   createMcpHub,
   McpOAuthCredentialStore,
+  type McpOAuthNotifyEvent,
   McpOAuthSessionError,
-  type McpOAuthSignInEvent,
   McpRefreshLockBusyError,
+  McpSignInCancelledError,
   mcpOAuthStoreKey,
   startMcpOAuthSignIn,
 } from "../src/extensions/mcp/index.ts";
@@ -400,16 +401,23 @@ test("McpHub transitions to auth_required on 401 and connects after interactive 
     assert.equal(challenges.includes("authed"), true);
     assert.equal(hub.getAuthChallenge("authed")?.scope, "mcp:read");
 
-    const events: McpOAuthSignInEvent[] = [];
+    const events: McpOAuthNotifyEvent[] = [];
+    let resolveAuthUrl!: (url: string) => void;
+    const authUrlPromise = new Promise<string>((resolve) => {
+      resolveAuthUrl = resolve;
+    });
     const session = startMcpOAuthSignIn({
       name: "authed",
       serverUrl: mock.mcpUrl,
       store,
       challenge: hub.getAuthChallenge("authed"),
+      onEvent: (evt) => {
+        events.push(evt);
+        if (evt.type === "auth_url") resolveAuthUrl(evt.url);
+      },
     });
-    session.subscribe((evt) => events.push(evt));
 
-    const authUrl = await session.waitForAuthUrl();
+    const authUrl = await authUrlPromise;
     assert.ok(authUrl);
     const parsedAuth = new URL(authUrl);
     assert.equal(parsedAuth.searchParams.get("code_challenge_method"), "S256");
@@ -422,7 +430,10 @@ test("McpHub transitions to auth_required on 401 and connects after interactive 
       events.some((e) => e.type === "auth_url"),
       true,
     );
-    assert.equal(events.at(-1)?.type, "complete");
+    assert.equal(
+      events.some((e) => e.type === "progress"),
+      true,
+    );
     assert.equal(mock.registeredClients[0]?.client_name, "eevee");
     assert.equal(await store.hasTokens("authed", mock.mcpUrl), true);
 
@@ -450,12 +461,19 @@ test("startMcpOAuthSignIn supports manual redirect URL submission, cancellation,
   const store = new McpOAuthCredentialStore(dir);
 
   try {
+    let resolveAuthUrl!: (url: string) => void;
+    const authUrlPromise = new Promise<string>((resolve) => {
+      resolveAuthUrl = resolve;
+    });
     const session = startMcpOAuthSignIn({
       name: "manual",
       serverUrl: mock.mcpUrl,
       store,
       loopback: false,
       redirectUrl: "http://127.0.0.1:41999/callback",
+      onEvent: (evt) => {
+        if (evt.type === "auth_url") resolveAuthUrl(evt.url);
+      },
     });
 
     assert.throws(
@@ -466,7 +484,7 @@ test("startMcpOAuthSignIn supports manual redirect URL submission, cancellation,
         /not waiting/.test(err.message),
     );
 
-    const authUrl = await session.waitForAuthUrl();
+    const authUrl = await authUrlPromise;
     assert.ok(authUrl);
 
     assert.throws(
@@ -513,21 +531,38 @@ test("startMcpOAuthSignIn supports manual redirect URL submission, cancellation,
     await provider.settled();
 
     await store.remove("manual", mock.mcpUrl);
-    const cancelledEvents: McpOAuthSignInEvent[] = [];
+    const cancelledEvents: McpOAuthNotifyEvent[] = [];
+    let resolveCancelledAuthUrl!: () => void;
+    const cancelledAuthReady = new Promise<void>((resolve) => {
+      resolveCancelledAuthUrl = resolve;
+    });
     const cancelled = startMcpOAuthSignIn({
       name: "manual",
       serverUrl: mock.mcpUrl,
       store,
-      onEvent: (evt) => cancelledEvents.push(evt),
+      onEvent: (evt) => {
+        cancelledEvents.push(evt);
+        if (evt.type === "auth_url") resolveCancelledAuthUrl();
+      },
     });
-    await cancelled.waitForAuthUrl();
+    await cancelledAuthReady;
     cancelled.cancel();
-    await cancelled.done;
-    assert.deepEqual(cancelledEvents.at(-1), {
-      type: "error",
-      code: "login_cancelled",
-      message: "Sign-in cancelled",
+    await assert.rejects(cancelled.done, McpSignInCancelledError);
+    assert.deepEqual(
+      cancelledEvents.map((e) => e.type),
+      ["auth_url"],
+    );
+
+    const failed = startMcpOAuthSignIn({
+      name: "broken",
+      serverUrl: "http://127.0.0.1:1/mcp",
+      store,
+      loopback: false,
     });
+    await assert.rejects(
+      failed.done,
+      (err: unknown) => err instanceof Error && !(err instanceof McpSignInCancelledError),
+    );
   } finally {
     await mock.close();
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });

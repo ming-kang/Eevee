@@ -220,16 +220,16 @@ export function createEeveeMcpAuthProvider(
   });
 }
 
-export type McpOAuthSignInEvent =
+export type McpOAuthNotifyEvent =
   | {
       readonly type: "auth_url";
       readonly url: string;
       readonly redirectUrl: string;
       readonly instructions?: string;
     }
-  | { readonly type: "progress"; readonly message: string }
-  | { readonly type: "complete" }
-  | { readonly type: "error"; readonly code: string; readonly message: string };
+  | { readonly type: "progress"; readonly message: string };
+
+export type McpOAuthSignInEvent = McpOAuthNotifyEvent;
 
 export type StartMcpOAuthSignInOptions = {
   readonly name: string;
@@ -241,17 +241,14 @@ export type StartMcpOAuthSignInOptions = {
   readonly loopback?: boolean;
   readonly redirectUrl?: string;
   readonly signal?: AbortSignal;
-  readonly onEvent?: (event: McpOAuthSignInEvent) => void;
+  readonly onEvent?: (event: McpOAuthNotifyEvent) => void;
 };
 
 export type McpOAuthSession = {
   readonly id: string;
   readonly name: string;
   readonly serverUrl: string;
-  readonly history: readonly McpOAuthSignInEvent[];
   readonly done: Promise<void>;
-  subscribe(listener: (event: McpOAuthSignInEvent) => void): () => void;
-  waitForAuthUrl(): Promise<string | undefined>;
   submitRedirectUrl(redirectUrl: string): void;
   cancel(): void;
 };
@@ -263,10 +260,8 @@ export function startMcpOAuthSignIn(options: StartMcpOAuthSignInOptions): McpOAu
     options.signal === undefined
       ? abortController.signal
       : AbortSignal.any([abortController.signal, options.signal]);
-  const history: McpOAuthSignInEvent[] = [];
-  const subscribers = new Set<(event: McpOAuthSignInEvent) => void>();
 
-  let terminal = false;
+  let settled = false;
   let cancelled = false;
   let currentAuthorization: McpSignInRedirect | undefined;
   let queuedManualInput: string | undefined;
@@ -282,35 +277,11 @@ export function startMcpOAuthSignIn(options: StartMcpOAuthSignInOptions): McpOAu
     resolve?.(value);
   };
 
-  let resolveAuthUrl!: (url: string | undefined) => void;
-  let rejectAuthUrl!: (error: Error) => void;
-  let authUrlSettled = false;
-  const authUrlPromise = new Promise<string | undefined>((resolve, reject) => {
-    resolveAuthUrl = (url) => {
-      if (authUrlSettled) return;
-      authUrlSettled = true;
-      resolve(url);
-    };
-    rejectAuthUrl = (error) => {
-      if (authUrlSettled) return;
-      authUrlSettled = true;
-      reject(error);
-    };
-  });
-  authUrlPromise.catch(() => undefined);
-
-  const emit = (event: McpOAuthSignInEvent): void => {
-    history.push(event);
-    if (options.onEvent !== undefined) {
-      try {
-        options.onEvent(event);
-      } catch {}
-    }
-    for (const subscriber of [...subscribers]) {
-      try {
-        subscriber(event);
-      } catch {}
-    }
+  const emit = (event: McpOAuthNotifyEvent): void => {
+    if (options.onEvent === undefined) return;
+    try {
+      options.onEvent(event);
+    } catch {}
   };
 
   const serverStore = options.store.forServer(options.name, options.serverUrl);
@@ -391,9 +362,7 @@ export function startMcpOAuthSignIn(options: StartMcpOAuthSignInOptions): McpOAu
       });
 
       if (start.kind === "authorized") {
-        resolveAuthUrl(undefined);
-        terminal = true;
-        emit({ type: "complete" });
+        settled = true;
         return;
       }
 
@@ -407,7 +376,6 @@ export function startMcpOAuthSignIn(options: StartMcpOAuthSignInOptions): McpOAu
         redirectUrl: start.redirectUrl,
         instructions,
       });
-      resolveAuthUrl(start.authorizationUrl);
 
       const response =
         loopbackCallback !== undefined
@@ -429,46 +397,30 @@ export function startMcpOAuthSignIn(options: StartMcpOAuthSignInOptions): McpOAu
         signal,
       });
 
-      terminal = true;
-      emit({ type: "complete" });
+      settled = true;
     } catch (error) {
-      const normalized = error instanceof Error ? error : new Error(String(error));
-      const isCancelled = cancelled || error instanceof McpSignInCancelledError || signal.aborted;
-      const code = isCancelled ? "login_cancelled" : "login_failed";
-      const message = isCancelled ? "Sign-in cancelled" : normalized.message;
-      rejectAuthUrl(normalized);
-      terminal = true;
-      emit({ type: "error", code, message });
+      settled = true;
+      if (cancelled || error instanceof McpSignInCancelledError || signal.aborted) {
+        throw error instanceof McpSignInCancelledError ? error : new McpSignInCancelledError();
+      }
+      throw error instanceof Error ? error : new Error(String(error));
     } finally {
+      settled = true;
       currentAuthorization = undefined;
       if (loopbackCallback !== undefined) {
         await loopbackCallback.callback.close().catch(() => undefined);
       }
-      subscribers.clear();
     }
   })();
+  done.catch(() => undefined);
 
   return {
     id,
     name: options.name,
     serverUrl: options.serverUrl,
-    history,
     done,
-    subscribe(listener) {
-      for (const event of history) {
-        listener(event);
-      }
-      if (terminal) return () => {};
-      subscribers.add(listener);
-      return () => {
-        subscribers.delete(listener);
-      };
-    },
-    waitForAuthUrl() {
-      return authUrlPromise;
-    },
     submitRedirectUrl(redirectUrl: string) {
-      if (terminal) {
+      if (settled) {
         throw new McpOAuthSessionError("session_closed", "MCP OAuth sign-in session has ended");
       }
       if (currentAuthorization === undefined) {
@@ -486,7 +438,7 @@ export function startMcpOAuthSignIn(options: StartMcpOAuthSignInOptions): McpOAu
       setManualInput(redirectUrl);
     },
     cancel() {
-      if (terminal) return;
+      if (settled) return;
       cancelled = true;
       setManualInput(undefined);
       abortController.abort(new McpSignInCancelledError());

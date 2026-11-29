@@ -1,34 +1,31 @@
 import { createWriteStream, type WriteStream } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import { dirname } from "node:path";
-import { BACKGROUND_CONTEXT, withCancel } from "@earendil-works/chord/context";
-import { utf8ByteLength } from "@earendil-works/chord/output";
 import type { ConversationId } from "@earendil-works/pi-durable";
-import type {
-  ExecutionEnv,
-  ExecutionError,
-  Result,
-  ShellExecOptions,
-  ShellExecResult,
-  ShellSpillOptions,
-} from "@earendil-works/pi-durable/env";
-import type { TaskCancelReason, TaskShell } from "@eevee/protocol";
 import { errorMessage } from "../../shared/guards.ts";
-import { alignUtf8Start, formatSize, utf8HeadBytes } from "../../shared/truncate.ts";
-import { type ResolvedPowerShell, resolvePowerShell } from "../../shell/discovery.ts";
-import { normalizeCommandForEnv } from "../../shell/env.ts";
+import { alignUtf8End, alignUtf8Start, formatSize } from "../../shared/truncate.ts";
+import {
+  type CommandOutcome,
+  type CommandOutput,
+  type CommandOutputBytes,
+  RETAINED_OUTPUT_BYTES,
+  type RunningCommand,
+  type StartCommandOptions,
+  startCommand,
+  type TaskKillReason,
+  type TaskShell,
+} from "./command.ts";
 import type { BackgroundTaskRecord } from "./docs.ts";
 import {
-  clampReadBytes,
+  needsDiskFallback,
   type OutputReadOptions,
   type OutputSlice,
   readOutputFileSlice,
   sliceRetainedOutput,
-  utf8Tail,
   validateOutputReadOptions,
 } from "./output.ts";
+import { openTaskStream, type TaskManagerStreamOptions, type TaskStream } from "./stream.ts";
 
-const RETAINED_OUTPUT_BYTES = 2 * 1024 * 1024;
 const MEMORY_LOG_BYTES = 256 * 1024;
 
 export const DEFAULT_MAX_LOG_BYTES = 20 * 1024 * 1024;
@@ -36,245 +33,18 @@ export const DEFAULT_MAX_ACTIVE_PER_CONVERSATION = 4;
 export const DEFAULT_MAX_ACTIVE_TOTAL = 8;
 export const DEFAULT_MAX_FINISHED_PER_CONVERSATION = 32;
 
-export type { TaskShell };
-export type TaskKillReason = TaskCancelReason;
+export {
+  type CommandOutcome,
+  type CommandOutput,
+  type CommandOutputBytes,
+  RETAINED_OUTPUT_BYTES,
+  type RunningCommand,
+  type StartCommandOptions,
+  startCommand,
+  type TaskKillReason,
+  type TaskShell,
+};
 export type LogOverflowPolicy = "truncate" | "fail";
-
-export type CommandOutcome =
-  | { readonly kind: "exit"; readonly exitCode: number; readonly spillPath?: string }
-  | {
-      readonly kind: "error";
-      readonly code: string;
-      readonly message: string;
-      readonly spillPath?: string;
-    };
-
-export type CommandOutput = {
-  readonly text: string;
-  readonly totalBytes: number;
-  readonly droppedBytes: number;
-};
-
-export type StartCommandOptions = {
-  readonly shell?: TaskShell;
-  readonly command: string;
-  readonly cwd?: string;
-  readonly env?: Record<string, string>;
-  readonly inheritEnv?: boolean;
-  readonly timeoutSeconds?: number;
-  readonly spill?: ShellSpillOptions;
-  readonly platform?: NodeJS.Platform;
-  readonly powerShell?: ResolvedPowerShell;
-  readonly resolvePowerShell?: () => Promise<ResolvedPowerShell | undefined>;
-};
-
-export type RunningCommand = {
-  readonly shell: TaskShell;
-  readonly command: string;
-  readonly cwd?: string;
-  readonly rewrittenNul: boolean;
-  readonly settled: boolean;
-  readonly ready: Promise<void>;
-  /** Set only by an explicit kill request, never by a shutdown cancellation. */
-  readonly killed: boolean;
-  readonly killReason?: TaskKillReason;
-  readonly done: Promise<CommandOutcome>;
-  output(): CommandOutput;
-  /** Live chunks only; earlier output is not replayed. */
-  onOutput(listener: (chunk: string) => void): () => void;
-  kill(reason: TaskKillReason): void;
-  detachCancel(): void;
-};
-
-export function startCommand(env: ExecutionEnv, options: StartCommandOptions): RunningCommand {
-  // Detached from caller context so background commands survive tool calls and host turns until kill().
-  const { context, cancel } = withCancel(BACKGROUND_CONTEXT);
-  const shell: TaskShell = options.shell ?? "bash";
-  let killed = false;
-  let killReason: TaskKillReason | undefined;
-  let settled = false;
-  let chunks: string[] = [];
-  let retainedBytes = 0;
-  let totalBytes = 0;
-  const listeners = new Set<(chunk: string) => void>();
-
-  const push = (chunk: string) => {
-    totalBytes += utf8ByteLength(chunk);
-    retainedBytes += utf8ByteLength(chunk);
-    chunks.push(chunk);
-    for (const listener of [...listeners]) {
-      try {
-        listener(chunk);
-      } catch {}
-    }
-    if (retainedBytes > RETAINED_OUTPUT_BYTES) {
-      const buffer = Buffer.from(chunks.join(""), "utf8");
-      const start = alignUtf8Start(buffer, buffer.length - RETAINED_OUTPUT_BYTES);
-      chunks = [buffer.subarray(start).toString("utf8")];
-      retainedBytes = buffer.length - start;
-    }
-  };
-
-  let resolveReady!: () => void;
-  const ready = new Promise<void>((resolve) => {
-    resolveReady = resolve;
-  });
-
-  const normalized =
-    shell === "bash"
-      ? normalizeCommandForEnv(env, options.command, options.platform)
-      : { command: options.command, rewrittenNul: false };
-
-  const execOptions: ShellExecOptions = {
-    ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
-    env: options.env ?? {},
-    ...(options.inheritEnv === undefined ? {} : { inheritEnv: options.inheritEnv }),
-    ...(options.timeoutSeconds === undefined ? {} : { timeout: options.timeoutSeconds }),
-    ...(options.spill === undefined ? {} : { spill: options.spill }),
-    onOutput: (text: string) => push(text),
-  };
-
-  const toOutcome = (
-    result:
-      | { readonly ok: true; readonly value: ShellExecResult }
-      | {
-          readonly ok: false;
-          readonly error: { code: string; message: string; spillPath?: string };
-        },
-  ): CommandOutcome => {
-    settled = true;
-    if (result.ok) {
-      return {
-        kind: "exit",
-        exitCode: result.value.exitCode,
-        ...(result.value.spillPath === undefined ? {} : { spillPath: result.value.spillPath }),
-      };
-    }
-    return {
-      kind: "error",
-      code: result.error.code,
-      message: result.error.message,
-      ...(result.error.spillPath === undefined ? {} : { spillPath: result.error.spillPath }),
-    };
-  };
-
-  const runExec = (target: string | readonly string[]): Promise<CommandOutcome> => {
-    let execPromise: Promise<Result<ShellExecResult, ExecutionError>>;
-    try {
-      execPromise = env.exec(target, execOptions, context);
-    } catch (error) {
-      settled = true;
-      resolveReady();
-      return Promise.resolve({
-        kind: "error",
-        code: "unknown",
-        message: errorMessage(error),
-      });
-    }
-    const outcomePromise = execPromise.then(
-      (result) => {
-        const outcome = toOutcome(result);
-        resolveReady();
-        return outcome;
-      },
-      (error) => {
-        settled = true;
-        resolveReady();
-        return {
-          kind: "error",
-          code: "unknown",
-          message: errorMessage(error),
-        } satisfies CommandOutcome;
-      },
-    );
-    void Promise.resolve().then(resolveReady);
-    return outcomePromise;
-  };
-
-  const startExec = (): Promise<CommandOutcome> => {
-    if (shell === "bash") {
-      return runExec(normalized.command);
-    }
-    if (options.powerShell !== undefined) {
-      return runExec([
-        options.powerShell.executable,
-        ...options.powerShell.buildArgs(options.command),
-      ]);
-    }
-    const resolvePs =
-      options.resolvePowerShell ??
-      (() =>
-        resolvePowerShell({
-          ...(options.platform === undefined ? {} : { platform: options.platform }),
-          ...(options.env === undefined ? {} : { env: { ...process.env, ...options.env } }),
-        }));
-    return resolvePs().then((ps) => {
-      if (context.abortSignal?.aborted) {
-        settled = true;
-        resolveReady();
-        return { kind: "error", code: "aborted", message: "aborted" } satisfies CommandOutcome;
-      }
-      if (ps === undefined) {
-        settled = true;
-        resolveReady();
-        return {
-          kind: "error",
-          code: "shell_unavailable",
-          message: "PowerShell executable (pwsh or powershell) is unavailable on this system.",
-        } satisfies CommandOutcome;
-      }
-      return runExec([ps.executable, ...ps.buildArgs(options.command)]);
-    });
-  };
-
-  const done = startExec().catch((error): CommandOutcome => {
-    settled = true;
-    resolveReady();
-    return {
-      kind: "error",
-      code: "unknown",
-      message: errorMessage(error),
-    };
-  });
-
-  return {
-    shell,
-    command: options.command,
-    ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
-    rewrittenNul: normalized.rewrittenNul,
-    get settled() {
-      return settled;
-    },
-    ready,
-    get killed() {
-      return killed;
-    },
-    get killReason() {
-      return killReason;
-    },
-    done,
-    output: () => ({
-      text: chunks.join(""),
-      totalBytes,
-      droppedBytes: totalBytes - retainedBytes,
-    }),
-    onOutput: (listener) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    kill: (reason: TaskKillReason) => {
-      killed = true;
-      killReason ??= reason;
-      cancel();
-    },
-    detachCancel: () => {
-      killReason ??= "abort";
-      cancel();
-    },
-  };
-}
 
 export async function cleanupLog(logPath: string): Promise<void> {
   await rm(logPath, { force: true }).catch(() => undefined);
@@ -323,32 +93,12 @@ type TaskEntry = {
   running?: RunningCommand;
   sink?: LogSink;
   logState?: MutableLogState;
-  memoryLog?: CommandOutput;
+  memoryLog?: CommandOutputBytes;
 };
 
 function clampPositiveInt(value: number | undefined, fallback: number, minimum = 1): number {
   if (value === undefined || !Number.isFinite(value)) return fallback;
   return Math.max(minimum, Math.floor(value));
-}
-
-function needsDiskFallback(output: CommandOutput, options: OutputReadOptions): boolean {
-  if (output.droppedBytes <= 0) return false;
-  if (options.filter !== undefined && options.filter !== "") return true;
-  const mode = options.mode ?? "tail";
-  const ceiling =
-    options.endByte !== undefined && Number.isFinite(options.endByte)
-      ? Math.min(output.totalBytes, Math.max(0, Math.floor(options.endByte)))
-      : output.totalBytes;
-  if (options.endByte !== undefined && ceiling <= output.droppedBytes) return true;
-  const since =
-    options.sinceBytes !== undefined && Number.isFinite(options.sinceBytes)
-      ? Math.max(0, Math.floor(options.sinceBytes))
-      : undefined;
-  const effectiveSince = since === undefined || since > ceiling ? 0 : since;
-  if (mode === "head") {
-    return effectiveSince < output.droppedBytes;
-  }
-  return Math.max(effectiveSince, ceiling - clampReadBytes(options.bytes)) < output.droppedBytes;
 }
 
 export class TaskManager {
@@ -453,16 +203,24 @@ export class TaskManager {
       this.#pruneEntry(key);
       return;
     }
-    const output = running.output();
+    const output = running.outputBytes();
     if (output.totalBytes === 0) {
       this.#pruneEntry(key);
       return;
     }
-    const tail = utf8Tail(output.text, MEMORY_LOG_BYTES);
+    if (output.bytes.length <= MEMORY_LOG_BYTES) {
+      entry.memoryLog = {
+        bytes: Buffer.from(output.bytes),
+        totalBytes: output.totalBytes,
+        droppedBytes: output.droppedBytes,
+      };
+      return;
+    }
+    const start = alignUtf8Start(output.bytes, output.bytes.length - MEMORY_LOG_BYTES);
     entry.memoryLog = {
-      text: tail.text,
+      bytes: Buffer.from(output.bytes.subarray(start)),
       totalBytes: output.totalBytes,
-      droppedBytes: output.droppedBytes + tail.fromByte,
+      droppedBytes: output.droppedBytes + start,
     };
   }
 
@@ -480,6 +238,10 @@ export class TaskManager {
   ): (() => void) | undefined {
     const running = this.get(conversationId, taskId);
     return running?.onOutput(listener);
+  }
+
+  openStream(options: TaskManagerStreamOptions): Promise<TaskStream> {
+    return openTaskStream(this, options);
   }
 
   logStatus(conversationId: ConversationId, taskId: string): TaskLogStatus {
@@ -522,17 +284,16 @@ export class TaskManager {
       state.stopped = true;
     });
 
-    const writeChunk = (chunk: string) => {
-      if (state.stopped || chunk.length === 0) return;
-      const chunkBytes = Buffer.byteLength(chunk, "utf8");
-      if (state.writtenBytes + chunkBytes <= this.maxLogBytes) {
-        state.writtenBytes += chunkBytes;
-        if (!stream.destroyed) stream.write(chunk);
+    const writeBytes = (buf: Buffer) => {
+      if (state.stopped || buf.length === 0) return;
+      if (state.writtenBytes + buf.length <= this.maxLogBytes) {
+        state.writtenBytes += buf.length;
+        if (!stream.destroyed) stream.write(buf);
         return;
       }
       const remaining = Math.max(0, this.maxLogBytes - state.writtenBytes);
       if (remaining > 0) {
-        const prefix = utf8HeadBytes(chunk, remaining);
+        const prefix = buf.subarray(0, alignUtf8End(buf, remaining));
         if (prefix.length > 0) {
           state.writtenBytes += prefix.length;
           if (!stream.destroyed) stream.write(prefix);
@@ -551,13 +312,18 @@ export class TaskManager {
       }
     };
 
-    const snapshot = running.output();
+    const writeChunk = (chunk: string) => {
+      if (state.stopped || chunk.length === 0) return;
+      writeBytes(Buffer.from(chunk, "utf8"));
+    };
+
+    const snapshot = running.outputBytes();
     const detach = running.onOutput(writeChunk);
     entry.sink = { stream, detach, state };
     if (snapshot.droppedBytes > 0) {
       writeChunk(`[${snapshot.droppedBytes} bytes of earlier output were dropped]\n`);
     }
-    writeChunk(snapshot.text);
+    writeBytes(snapshot.bytes);
   }
 
   async #closeSink(
@@ -634,18 +400,16 @@ export class TaskManager {
     const entry = this.#entries.get(this.#key(conversationId, taskId));
     const running = entry?.running;
     if (running !== undefined) {
-      const output = running.output();
-      if (record.logPath !== undefined && needsDiskFallback(output, options)) {
+      const output = running.outputBytes();
+      if (
+        record.logPath !== undefined &&
+        needsDiskFallback(output.droppedBytes, output.totalBytes, options)
+      ) {
         try {
           return await readOutputFileSlice(record.logPath, options);
         } catch {}
       }
-      return sliceRetainedOutput(
-        Buffer.from(output.text, "utf8"),
-        output.droppedBytes,
-        output.totalBytes,
-        options,
-      );
+      return sliceRetainedOutput(output.bytes, output.droppedBytes, output.totalBytes, options);
     }
     if (record.logPath !== undefined) {
       try {
@@ -654,12 +418,7 @@ export class TaskManager {
     }
     const log = entry?.memoryLog;
     if (log !== undefined) {
-      return sliceRetainedOutput(
-        Buffer.from(log.text, "utf8"),
-        log.droppedBytes,
-        log.totalBytes,
-        options,
-      );
+      return sliceRetainedOutput(log.bytes, log.droppedBytes, log.totalBytes, options);
     }
     return { text: "", totalBytes: 0, truncated: false, fromByte: 0, endByte: 0 };
   }

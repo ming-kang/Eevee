@@ -31,6 +31,7 @@ import type {
   OutputReadOptions,
   OutputSlice,
   TaskManager,
+  TaskStream,
 } from "@eevee/agent";
 import type { Dreamer, MemoryStore, RecallBudget, Summarize } from "@eevee/memory";
 import {
@@ -73,6 +74,7 @@ import {
   readWorkerTaskOutput,
   resolveWorkerTask,
   subscribeWorkerTaskOutput,
+  subscribeWorkerTaskStream,
 } from "./worker-task-ops.ts";
 
 export type {
@@ -88,6 +90,9 @@ export type {
   BackgroundTaskStatus,
   OutputReadOptions,
   OutputSlice,
+  TaskStream,
+  TaskStreamCallbacks,
+  TaskStreamSnapshot,
 } from "@eevee/agent";
 export type {
   CreateTicketInput,
@@ -208,6 +213,12 @@ export type ProjectHandle = {
     listener: (chunk: string) => void,
     context?: Context,
   ): Promise<(() => void) | undefined>;
+  subscribeWorkerTaskStream(
+    workerId: WorkerId,
+    taskId: string,
+    options?: OutputReadOptions,
+    context?: Context,
+  ): Promise<TaskStream>;
   killWorkerTask(
     workerId: WorkerId,
     taskId: string,
@@ -311,6 +322,8 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
       readWorkerTaskOutput(harness, runtime.tasks, workerId, taskId, options, context),
     subscribeWorkerTaskOutput: (workerId, taskId, listener, context = BACKGROUND_CONTEXT) =>
       subscribeWorkerTaskOutput(harness, runtime.tasks, workerId, taskId, listener, context),
+    subscribeWorkerTaskStream: (workerId, taskId, options, context = BACKGROUND_CONTEXT) =>
+      subscribeWorkerTaskStream(harness, runtime.tasks, workerId, taskId, options, context),
     killWorkerTask: (workerId, taskId, context = BACKGROUND_CONTEXT) =>
       killWorkerTask(harness, runtime.tasks, workerId, taskId, context),
     board: (context = BACKGROUND_CONTEXT) => readBoardView(harness, context),

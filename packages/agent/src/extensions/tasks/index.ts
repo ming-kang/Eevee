@@ -45,6 +45,17 @@ export function createTasksExtension(options: TasksExtensionOptions = {}) {
 }
 
 export {
+  type CommandOutcome,
+  type CommandOutput,
+  type CommandOutputBytes,
+  RETAINED_OUTPUT_BYTES,
+  type RunningCommand,
+  type StartCommandOptions,
+  startCommand,
+  type TaskKillReason,
+  type TaskShell,
+} from "./command.ts";
+export {
   type BackgroundTaskRecord,
   type BackgroundTaskStatus,
   describeTaskOutcome,
@@ -64,6 +75,7 @@ export {
 export {
   clampReadBytes,
   MAX_FILTER_SCAN_BYTES,
+  needsDiskFallback,
   type OutputReadOptions,
   type OutputSlice,
   readOutputFileSlice,
@@ -74,12 +86,11 @@ export {
   TASK_READ_MAX_BYTES,
   TASK_READ_MIN_BYTES,
   utf8Tail,
+  utf8TailBytes,
   validateOutputReadOptions,
 } from "./output.ts";
 export {
   type ActiveTaskEntry,
-  type CommandOutcome,
-  type CommandOutput,
   cleanupLog,
   createTaskManager,
   DEFAULT_MAX_ACTIVE_PER_CONVERSATION,
@@ -87,16 +98,20 @@ export {
   DEFAULT_MAX_FINISHED_PER_CONVERSATION,
   DEFAULT_MAX_LOG_BYTES,
   type LogOverflowPolicy,
-  type RunningCommand,
-  type StartCommandOptions,
-  startCommand,
-  type TaskKillReason,
   type TaskLogStatus,
   TaskManager,
   type TaskManagerOptions,
-  type TaskShell,
 } from "./runner.ts";
 export { DEFAULT_BACKGROUND_AFTER_MS } from "./shell-wrap.ts";
+export {
+  observeConversationTask,
+  openTaskStream,
+  type TaskManagerStreamOptions,
+  type TaskStream,
+  type TaskStreamCallbacks,
+  type TaskStreamSnapshot,
+  taskStatusPhase,
+} from "./stream.ts";
 export {
   BACKGROUND_SHELL_TASK_NAME,
   type BackgroundShellInput,

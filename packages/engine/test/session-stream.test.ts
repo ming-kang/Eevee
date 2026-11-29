@@ -1,12 +1,27 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
+import { McpOAuthCredentialStore } from "@eevee/agent";
+import type { McpOAuthEvent } from "@eevee/protocol";
 import { EngineError } from "../src/engine-error.ts";
+import { McpOAuthSessionManager } from "../src/mcp-oauth-sessions.ts";
 import { KeyedSerialQueue } from "../src/serial-queue.ts";
 import { KeyedSessionRegistry, type ManagedSessionEntry } from "../src/session-registry.ts";
 import { BufferedSessionStream } from "../src/session-stream.ts";
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitForTerminal(events: readonly McpOAuthEvent[]): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (!events.some((evt) => evt.type === "complete" || evt.type === "error")) {
+    assert.ok(Date.now() < deadline, "timed out waiting for terminal McpOAuthEvent");
+    await delay(10);
+  }
 }
 
 test("BufferedSessionStream replays history, isolates subscriber errors, and clears subscribers on terminal", () => {
@@ -297,4 +312,217 @@ test("KeyedSessionRegistry handles scoped lookup, retention expiry, serialized s
     (err: unknown) =>
       err instanceof EngineError && err.status === 503 && err.code === "engine_closed",
   );
+});
+
+test("McpOAuthSessionManager waits for onComplete before completing stream or starting re-login", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "eevee-mcp-oauth-mgr-"));
+  const manager = new McpOAuthSessionManager();
+  let baseUrl = "";
+  let savedChallenge = "";
+  let savedRedirect = "";
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? "/", baseUrl);
+    res.setHeader("content-type", "application/json");
+    if (url.pathname === "/.well-known/oauth-protected-resource") {
+      res.end(JSON.stringify({ resource: `${baseUrl}/mcp`, authorization_servers: [baseUrl] }));
+      return;
+    }
+    if (url.pathname === "/.well-known/oauth-authorization-server") {
+      res.end(
+        JSON.stringify({
+          issuer: baseUrl,
+          authorization_endpoint: `${baseUrl}/authorize`,
+          token_endpoint: `${baseUrl}/token`,
+          registration_endpoint: `${baseUrl}/register`,
+          response_types_supported: ["code"],
+          grant_types_supported: ["authorization_code", "refresh_token"],
+          code_challenge_methods_supported: ["S256"],
+          token_endpoint_auth_methods_supported: ["none"],
+        }),
+      );
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/register") {
+      let body = "";
+      req.on("data", (chunk: Buffer) => {
+        body += chunk.toString("utf8");
+      });
+      req.on("end", () => {
+        const parsed = JSON.parse(body) as { redirect_uris?: string[] };
+        res.statusCode = 201;
+        res.end(
+          JSON.stringify({
+            client_id: "c1",
+            redirect_uris: parsed.redirect_uris ?? [],
+            grant_types: ["authorization_code", "refresh_token"],
+            response_types: ["code"],
+            token_endpoint_auth_method: "none",
+          }),
+        );
+      });
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/authorize") {
+      savedRedirect = url.searchParams.get("redirect_uri") ?? "";
+      savedChallenge = url.searchParams.get("code_challenge") ?? "";
+      const target = new URL(savedRedirect);
+      target.searchParams.set("code", "code-1");
+      target.searchParams.set("state", url.searchParams.get("state") ?? "");
+      target.searchParams.set("iss", baseUrl);
+      res.writeHead(302, { location: target.href });
+      res.end();
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/token") {
+      void savedChallenge;
+      res.end(
+        JSON.stringify({
+          access_token: "access-token",
+          token_type: "Bearer",
+          expires_in: 3600,
+          refresh_token: "ref-2",
+        }),
+      );
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const addr = server.address();
+  assert.ok(addr !== null && typeof addr !== "string");
+  baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    const store = new McpOAuthCredentialStore(dir);
+    const serverUrl = `${baseUrl}/mcp`;
+
+    const timeline: string[] = [];
+    let enteredOnComplete!: () => void;
+    const onCompleteEntered = new Promise<void>((resolve) => {
+      enteredOnComplete = resolve;
+    });
+    let releaseOnComplete!: () => void;
+    const onCompleteGate = new Promise<void>((resolve) => {
+      releaseOnComplete = resolve;
+    });
+
+    const first = await manager.start({
+      serverName: "srv",
+      serverUrl,
+      store,
+      onComplete: async () => {
+        timeline.push("onComplete:1:start");
+        enteredOnComplete();
+        await onCompleteGate;
+        timeline.push("onComplete:1:end");
+      },
+    });
+
+    const firstEvents: McpOAuthEvent[] = [];
+    manager.subscribe("srv", first.sessionId, (evt) => {
+      firstEvents.push(evt);
+      timeline.push(`event:1:${evt.type}`);
+      if (evt.type === "auth_url") {
+        void fetch(evt.url, { redirect: "follow" });
+      }
+    });
+
+    await onCompleteEntered;
+    assert.equal(
+      firstEvents.some((evt) => evt.type === "complete"),
+      false,
+    );
+
+    const secondPromise = manager.start({
+      serverName: "srv",
+      serverUrl,
+      store,
+      beforeStart: () => timeline.push("beforeStart:2"),
+      onComplete: async () => {
+        timeline.push("onComplete:2");
+      },
+    });
+
+    await delay(20);
+    assert.equal(timeline.includes("beforeStart:2"), false);
+
+    releaseOnComplete();
+    const second = await secondPromise;
+    assert.notEqual(second.sessionId, first.sessionId);
+    assert.equal(firstEvents.at(-1)?.type, "complete");
+    const idxStart = timeline.indexOf("onComplete:1:start");
+    const idxEnd = timeline.indexOf("onComplete:1:end");
+    const idxComplete = timeline.indexOf("event:1:complete");
+    const idxBefore2 = timeline.indexOf("beforeStart:2");
+    assert.ok(idxStart >= 0 && idxStart < idxEnd);
+    assert.ok(idxEnd < idxComplete);
+    assert.ok(idxComplete < idxBefore2);
+
+    const secondEvents: McpOAuthEvent[] = [];
+    manager.subscribe("srv", second.sessionId, (evt) => secondEvents.push(evt));
+    await waitForTerminal(secondEvents);
+    assert.deepEqual(secondEvents, [{ type: "complete" }]);
+
+    await store.remove("srv", serverUrl);
+    const cancelledSess = await manager.start({
+      serverName: "srv",
+      serverUrl,
+      store,
+      onComplete: async () => {
+        timeline.push("onComplete:cancelled");
+      },
+    });
+    const cancelledEvents: McpOAuthEvent[] = [];
+    manager.subscribe("srv", cancelledSess.sessionId, (evt) => {
+      cancelledEvents.push(evt);
+      if (evt.type === "auth_url") {
+        manager.cancel("srv", cancelledSess.sessionId);
+      }
+    });
+    await waitForTerminal(cancelledEvents);
+    assert.deepEqual(cancelledEvents.at(-1), {
+      type: "error",
+      code: "login_cancelled",
+      message: "Sign-in cancelled",
+    });
+    assert.equal(timeline.includes("onComplete:cancelled"), false);
+
+    let releaseCancelDuringComplete!: () => void;
+    const cancelDuringGate = new Promise<void>((resolve) => {
+      releaseCancelDuringComplete = resolve;
+    });
+    let enteredThirdComplete!: () => void;
+    const thirdEntered = new Promise<void>((resolve) => {
+      enteredThirdComplete = resolve;
+    });
+    const third = await manager.start({
+      serverName: "srv",
+      serverUrl,
+      store,
+      onComplete: async () => {
+        enteredThirdComplete();
+        await cancelDuringGate;
+      },
+    });
+    const thirdEvents: McpOAuthEvent[] = [];
+    manager.subscribe("srv", third.sessionId, (evt) => {
+      thirdEvents.push(evt);
+      if (evt.type === "auth_url") {
+        void fetch(evt.url, { redirect: "follow" });
+      }
+    });
+    await thirdEntered;
+    manager.cancel("srv", third.sessionId);
+    releaseCancelDuringComplete();
+    await waitForTerminal(thirdEvents);
+    assert.deepEqual(thirdEvents.at(-1), { type: "complete" });
+  } finally {
+    await manager.close();
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      server.closeAllConnections();
+    });
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
 });

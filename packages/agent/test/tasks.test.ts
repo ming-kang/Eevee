@@ -41,6 +41,7 @@ import {
   getConversationTask,
   killConversationTask,
   listConversationTasks,
+  RETAINED_OUTPUT_BYTES,
   type RunningCommand,
   readOutputFileSlice,
   sliceOutputText,
@@ -1397,6 +1398,7 @@ test("TaskManager.readOutput reads pre-retained disk bytes when a running task h
 
     const droppedBytes = Buffer.byteLength(earlyPart, "utf8");
     const totalBytes = Buffer.byteLength(fullText, "utf8");
+    const retainedBytes = Buffer.from(retainedPart, "utf8");
     const running: RunningCommand = {
       shell: "bash",
       command: "stream-lots",
@@ -1406,6 +1408,7 @@ test("TaskManager.readOutput reads pre-retained disk bytes when a running task h
       killed: false,
       done: new Promise(() => {}),
       output: () => ({ text: retainedPart, totalBytes, droppedBytes }),
+      outputBytes: () => ({ bytes: retainedBytes, totalBytes, droppedBytes }),
       onOutput: () => () => {},
       kill: () => {},
       detachCancel: () => {},
@@ -1526,6 +1529,7 @@ test("adoptCommand cleans up stale TaskManager attachments on commit retries, fa
     killed: false,
     done: new Promise(() => {}),
     output: () => ({ text: "", totalBytes: 0, droppedBytes: 0 }),
+    outputBytes: () => ({ bytes: Buffer.alloc(0), totalBytes: 0, droppedBytes: 0 }),
     onOutput: () => () => {},
     kill: () => {},
     detachCancel: () => {
@@ -2087,4 +2091,55 @@ test("compaction reminder hook clears conversation state on ResetEntry and bound
     (await beforeRequest({ messages: [] }, makeApi(c1), BACKGROUND_CONTEXT)) !== undefined,
     "oldest conversation entry should be evicted once map exceeds MAX_REMINDED_CONVERSATIONS",
   );
+});
+
+test("startCommand retains UTF-8 bytes capped at RETAINED_OUTPUT_BYTES aligned to codepoint boundaries", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "eevee-tasks-byte-ring-"));
+  const env = new NodeExecutionEnv({ cwd: dir });
+  try {
+    let pushChunk: ((text: string) => void) | undefined;
+    let finishExec: (() => void) | undefined;
+    env.exec = (_cmd, opts) => {
+      pushChunk = (text: string) =>
+        opts?.onOutput?.(text, BACKGROUND_CONTEXT, { stream: "stdout" });
+      return new Promise((resolve) => {
+        finishExec = () => resolve(ok({ exitCode: 0 }));
+      });
+    };
+
+    const running = startCommand(env, { command: "emit-utf8" });
+    await running.ready;
+    assert.equal(running.outputBytes().bytes.length, 0);
+    assert.equal(running.outputBytes().totalBytes, 0);
+    assert.equal(running.outputBytes().droppedBytes, 0);
+
+    const prefix = "a".repeat(RETAINED_OUTPUT_BYTES - 2);
+    const crab = "🦀";
+    const suffix = "tail-ok\n";
+    pushChunk?.(prefix);
+    pushChunk?.(crab);
+    const afterCrab = running.outputBytes();
+    const expectedTotalAfterCrab = RETAINED_OUTPUT_BYTES - 2 + 4;
+    assert.equal(afterCrab.totalBytes, expectedTotalAfterCrab);
+    assert.equal(afterCrab.droppedBytes, 2);
+    assert.equal(afterCrab.bytes.length, RETAINED_OUTPUT_BYTES);
+    assert.equal(afterCrab.bytes.subarray(-4).toString("utf8"), crab);
+
+    pushChunk?.(suffix);
+    const afterSuffix = running.outputBytes();
+    const suffixByteLen = Buffer.byteLength(suffix, "utf8");
+    assert.equal(afterSuffix.totalBytes, expectedTotalAfterCrab + suffixByteLen);
+    assert.equal(afterSuffix.droppedBytes + afterSuffix.bytes.length, afterSuffix.totalBytes);
+    assert.ok(afterSuffix.bytes.length <= RETAINED_OUTPUT_BYTES);
+    const decoded = running.output();
+    assert.equal(decoded.totalBytes, afterSuffix.totalBytes);
+    assert.equal(decoded.droppedBytes, afterSuffix.droppedBytes);
+    assert.equal(decoded.text.includes("\uFFFD"), false);
+    assert.ok(decoded.text.endsWith(`${crab}${suffix}`));
+
+    finishExec?.();
+    await running.done;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

@@ -50,6 +50,7 @@ export {
   McpOAuthAuthorizationRequiredError,
   McpOAuthCredentialStore,
   type McpOAuthCredentialStoreOptions,
+  type McpOAuthNotifyEvent,
   type McpOAuthSession,
   McpOAuthSessionError,
   type McpOAuthSessionErrorCode,

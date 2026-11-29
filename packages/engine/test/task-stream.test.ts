@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
   contentText,
   createModels,
@@ -13,20 +14,17 @@ import {
   type Message,
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
-import type { ConversationId } from "@earendil-works/pi-durable";
+import type { CommitObserver, ConversationId, DocumentId, Seq } from "@earendil-works/pi-durable";
 import {
   type BackgroundTaskRecord,
+  observeConversationTask,
   type RunningCommand,
   sliceRetainedOutput,
   TASK_READ_MAX_BYTES,
   TaskManager,
+  TaskRecordDoc,
 } from "@eevee/agent";
-import type {
-  BoardView,
-  TicketId as CoreTicketId,
-  WorkerId as CoreWorkerId,
-  ProjectHandle,
-} from "@eevee/core";
+import type { WorkerId as CoreWorkerId, ProjectHandle } from "@eevee/core";
 import type { WorkerId } from "@eevee/protocol";
 import { EeveeClient, type TaskStreamEvent } from "@eevee/protocol/client";
 import { subscribeWorkerTaskStream } from "../src/engine-task-stream.ts";
@@ -77,81 +75,75 @@ function createStubHandle(options: {
   ) => ReturnType<ProjectHandle["readWorkerTaskOutput"]>;
 }) {
   let currentTask = options.task;
-  const boardListeners = new Set<(board: BoardView) => void>();
-  const workerId = "worker-a1b2c3" as CoreWorkerId;
-  const ticketId = "ticket-a1b2c3" as CoreTicketId;
-
-  const makeBoard = (task: BackgroundTaskRecord): BoardView => ({
-    workers: [
-      {
-        id: workerId,
-        ticketId,
-        name: "worker",
-        conversationId: options.conversationId,
-        cwd: ".",
-        status: "running",
-        createdAt: 1,
-        tasks: [task],
-        activeTaskCount: task.status === "running" ? 1 : 0,
-      },
-    ],
-    tickets: [],
-    questions: [],
-  });
+  let nextSeq = 1;
+  const commitObservers = new Set<CommitObserver>();
+  const harness = {
+    snapshot: async () => currentTask,
+    observeCommits: (observer: CommitObserver) => {
+      commitObservers.add(observer);
+      return {
+        detach: () => {
+          commitObservers.delete(observer);
+        },
+      };
+    },
+  };
 
   const handle = {
     tasks: options.taskManager,
-    harness: {
-      snapshot: async () => currentTask,
-    },
-    workers: async () => [
-      {
-        id: workerId,
-        ticketId,
-        name: "worker",
-        conversationId: options.conversationId,
-        cwd: ".",
-        status: "running",
-        createdAt: 1,
-      },
-    ],
-    listWorkerTasks: async () => [currentTask],
-    resolveWorkerTask: async () => ({
-      worker: {
-        id: workerId,
-        ticketId,
-        name: "worker",
-        conversationId: options.conversationId,
-        cwd: ".",
-        createdAt: 1,
-      },
-      record: currentTask,
-    }),
-    readWorkerTaskOutput: async (
+    harness,
+    subscribeWorkerTaskStream: (
       _workerId: CoreWorkerId,
       _taskId: string,
-      readOpts?: Parameters<ProjectHandle["readWorkerTaskOutput"]>[2],
-    ) => options.readOutput(readOpts),
-    subscribeBoard: (listener: (board: BoardView) => void) => {
-      boardListeners.add(listener);
-      return () => {
-        boardListeners.delete(listener);
-      };
-    },
+      streamOpts?: Parameters<ProjectHandle["readWorkerTaskOutput"]>[2],
+    ) =>
+      options.taskManager.openStream({
+        conversationId: options.conversationId,
+        record: currentTask,
+        ...(streamOpts === undefined ? {} : { options: streamOpts }),
+        readTask: async () => currentTask,
+        observeTask: (listener) =>
+          observeConversationTask(harness, options.conversationId, currentTask.id, listener),
+        readOutput: async (_rec, readOpts) => (await options.readOutput(readOpts)).output,
+      }),
   } as unknown as ProjectHandle;
 
-  const emitBoard = (nextTask: BackgroundTaskRecord) => {
+  const emitTask = (nextTask: BackgroundTaskRecord) => {
     currentTask = nextTask;
-    const board = makeBoard(nextTask);
-    for (const listener of [...boardListeners]) {
-      listener(board);
+    const seq = nextSeq++ as Seq;
+    for (const observer of [...commitObservers]) {
+      observer.advance(
+        {
+          seq,
+          changes: [
+            {
+              type: "document",
+              kind: "change",
+              conversationId: options.conversationId,
+              version: 1,
+              ops: [],
+              record: {
+                id: 1 as DocumentId,
+                kind: TaskRecordDoc.definition.kind,
+                key: nextTask.id,
+                createdAt: 1 as Seq,
+                scope: { kind: "conversation", conversationId: options.conversationId },
+                history: "latest",
+                fork: "initial",
+              },
+              value: { ...nextTask },
+            },
+          ],
+        },
+        BACKGROUND_CONTEXT,
+      );
     }
   };
 
-  return { handle, emitBoard };
+  return { handle, emitTask };
 }
 
-test("subscribeWorkerTaskStream reports onEnd('failed', message) when processBoard terminal drain throws", async () => {
+test("subscribeWorkerTaskStream reports onEnd('failed', message) when terminal drain throws", async () => {
   const manager = new TaskManager();
   const convId = 1 as ConversationId;
   const runningTask: BackgroundTaskRecord = {
@@ -175,6 +167,10 @@ test("subscribeWorkerTaskStream reports onEnd('failed', message) when processBoa
       totalBytes: Buffer.byteLength(outputText, "utf8"),
       droppedBytes: 0,
     }),
+    outputBytes: () => {
+      const bytes = Buffer.from(outputText, "utf8");
+      return { bytes, totalBytes: bytes.length, droppedBytes: 0 };
+    },
     onOutput: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -185,7 +181,7 @@ test("subscribeWorkerTaskStream reports onEnd('failed', message) when processBoa
   manager.attach(convId, "task-1", running);
 
   let readCalls = 0;
-  const { handle, emitBoard } = createStubHandle({
+  const { handle, emitTask } = createStubHandle({
     task: runningTask,
     taskManager: manager,
     conversationId: convId,
@@ -206,7 +202,7 @@ test("subscribeWorkerTaskStream reports onEnd('failed', message) when processBoa
     });
   });
 
-  emitBoard({ ...runningTask, status: "completed", exitCode: 0, endedAt: 2 });
+  emitTask({ ...runningTask, status: "completed", exitCode: 0, endedAt: 2 });
   const result = await ended;
   assert.equal(result.reason, "failed");
   assert.equal(result.message, "simulated terminal drain failure");
@@ -236,13 +232,18 @@ test("handleTaskStream forwards end reason='failed' and message over SSE", async
     killed: false,
     done: new Promise(() => {}),
     output: () => ({ text: "initial\n", totalBytes: 8, droppedBytes: 0 }),
+    outputBytes: () => ({
+      bytes: Buffer.from("initial\n", "utf8"),
+      totalBytes: 8,
+      droppedBytes: 0,
+    }),
     onOutput: () => () => {},
     kill: () => {},
     detachCancel: () => {},
   };
   manager.attach(convId, "task-1", running);
 
-  const { handle, emitBoard } = createStubHandle({
+  const { handle, emitTask } = createStubHandle({
     task: runningTask,
     taskManager: manager,
     conversationId: convId,
@@ -275,7 +276,7 @@ test("handleTaskStream forwards end reason='failed' and message over SSE", async
       for await (const evt of client.streamWorkerTask("proj-1", "worker-a1b2c3", "task-1")) {
         events.push(evt);
         if (evt.type === "snapshot") {
-          emitBoard({ ...runningTask, status: "completed", exitCode: 0, endedAt: 2 });
+          emitTask({ ...runningTask, status: "completed", exitCode: 0, endedAt: 2 });
         }
       }
     })();
@@ -326,6 +327,10 @@ test("subscribeWorkerTaskStream with head mode catches up [endByte, live.totalBy
       totalBytes: Buffer.byteLength(currentText, "utf8"),
       droppedBytes: 0,
     }),
+    outputBytes: () => {
+      const bytes = Buffer.from(currentText, "utf8");
+      return { bytes, totalBytes: bytes.length, droppedBytes: 0 };
+    },
     onOutput: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -335,7 +340,7 @@ test("subscribeWorkerTaskStream with head mode catches up [endByte, live.totalBy
   };
   manager.attach(convId, "task-1", running);
 
-  const { handle, emitBoard } = createStubHandle({
+  const { handle, emitTask } = createStubHandle({
     task: runningTask,
     taskManager: manager,
     conversationId: convId,
@@ -365,10 +370,11 @@ test("subscribeWorkerTaskStream with head mode catches up [endByte, live.totalBy
   for (const listener of listeners) listener(bufferedLiveChunk);
 
   const chunks: { text: string; fromByte: number; endByte: number; totalBytes: number }[] = [];
+  const statuses: string[] = [];
   const ended = new Promise<string>((resolve) => {
     stream.start({
       onChunk: (chunk) => chunks.push(chunk),
-      onStatus: () => {},
+      onStatus: (task) => statuses.push(task.status),
       onEnd: (reason) => resolve(reason),
     });
   });
@@ -377,11 +383,14 @@ test("subscribeWorkerTaskStream with head mode catches up [endByte, live.totalBy
   currentText += activeLiveChunk;
   for (const listener of listeners) listener(activeLiveChunk);
 
+  emitTask({ ...runningTask, status: "queued" });
+  emitTask({ ...runningTask, status: "stopping" });
   const terminalTailChunk = "TERMINAL_TAIL\n";
   currentText += terminalTailChunk;
-  emitBoard({ ...runningTask, status: "completed", exitCode: 0, endedAt: 2 });
+  emitTask({ ...runningTask, status: "completed", exitCode: 0, endedAt: 2 });
 
   assert.equal(await ended, "completed");
+  assert.deepEqual(statuses, ["stopping", "completed"]);
 
   assert.equal(stream.snapshot.output.fromByte, 0);
   assert.equal(stream.snapshot.output.endByte, 255);
@@ -437,6 +446,11 @@ test("subscribeWorkerTaskStream with head mode catches up pre-retained disk byte
         totalBytes: Buffer.byteLength(currentFullText, "utf8"),
         droppedBytes,
       }),
+      outputBytes: () => ({
+        bytes: Buffer.from(currentRetained, "utf8"),
+        totalBytes: Buffer.byteLength(currentFullText, "utf8"),
+        droppedBytes,
+      }),
       onOutput: (listener) => {
         listeners.add(listener);
         return () => listeners.delete(listener);
@@ -446,7 +460,7 @@ test("subscribeWorkerTaskStream with head mode catches up pre-retained disk byte
     };
     manager.attach(convId, "task-1", running);
 
-    const { handle, emitBoard } = createStubHandle({
+    const { handle, emitTask } = createStubHandle({
       task: runningTask,
       taskManager: manager,
       conversationId: convId,
@@ -484,7 +498,7 @@ test("subscribeWorkerTaskStream with head mode catches up pre-retained disk byte
     });
 
     await waitFor(() => chunks.some((c) => c.text.includes("after-sub-live")), "catch-up + live");
-    emitBoard({ ...runningTask, status: "completed", exitCode: 0, endedAt: 2 });
+    emitTask({ ...runningTask, status: "completed", exitCode: 0, endedAt: 2 });
     assert.equal(await ended, "completed");
 
     let expectedByte = stream.snapshot.output.endByte;

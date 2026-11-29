@@ -1,15 +1,18 @@
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
-import type { DocumentReader, Harness } from "@earendil-works/pi-durable";
+import type { DocumentReader, Harness, Session } from "@earendil-works/pi-durable";
 import {
   type BackgroundTaskRecord,
+  getConversationTask,
   isTaskActiveStatus,
   isTaskTerminalStatus,
   killConversationTask,
   listConversationTasks,
   type OutputReadOptions,
   type OutputSlice,
+  observeConversationTask,
   resolveTaskId,
   type TaskManager,
+  type TaskStream,
 } from "@eevee/agent";
 import type { TaskListStatusFilter } from "@eevee/protocol";
 import type { WorkerDocState, WorkerId } from "./docs.ts";
@@ -95,6 +98,27 @@ export async function subscribeWorkerTaskOutput(
 ): Promise<(() => void) | undefined> {
   const { worker, record } = await resolveWorkerTask(reader, workerId, taskId, context);
   return taskManager.subscribeOutput(worker.conversationId, record.id, listener);
+}
+
+export type TaskCommitSource = DocumentReader & Pick<Session, "observeCommits">;
+
+export async function subscribeWorkerTaskStream(
+  source: TaskCommitSource,
+  taskManager: TaskManager,
+  workerId: WorkerId,
+  taskId: string,
+  options?: OutputReadOptions,
+  context: Context = BACKGROUND_CONTEXT,
+): Promise<TaskStream> {
+  const { worker, record } = await resolveWorkerTask(source, workerId, taskId, context);
+  return taskManager.openStream({
+    conversationId: worker.conversationId,
+    record,
+    ...(options === undefined ? {} : { options }),
+    readTask: () => getConversationTask(source, worker.conversationId, record.id, context),
+    observeTask: (listener) =>
+      observeConversationTask(source, worker.conversationId, record.id, listener),
+  });
 }
 
 export async function killWorkerTask(

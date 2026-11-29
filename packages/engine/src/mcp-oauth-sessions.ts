@@ -1,9 +1,11 @@
 import {
+  errorMessage,
   type McpOAuthConfig,
   type McpOAuthCredentialStore,
+  type McpOAuthNotifyEvent,
   type McpOAuthSession,
   McpOAuthSessionError,
-  type McpOAuthSignInEvent,
+  McpSignInCancelledError,
   type OAuthChallenge,
   startMcpOAuthSignIn,
 } from "@eevee/agent";
@@ -37,7 +39,6 @@ type ManagedOAuthSession = {
   readonly raw: McpOAuthSession;
   readonly stream: BufferedSessionStream<McpOAuthEvent>;
   cancelled: boolean;
-  completing: boolean;
 };
 
 function cancelOAuthSession(session: ManagedOAuthSession): void {
@@ -45,7 +46,7 @@ function cancelOAuthSession(session: ManagedOAuthSession): void {
   session.raw.cancel();
 }
 
-function toProtocolEvent(event: McpOAuthSignInEvent): McpOAuthEvent {
+function toProtocolEvent(event: McpOAuthNotifyEvent): McpOAuthEvent {
   switch (event.type) {
     case "auth_url":
       return {
@@ -56,10 +57,6 @@ function toProtocolEvent(event: McpOAuthSignInEvent): McpOAuthEvent {
       };
     case "progress":
       return { type: "progress", message: event.message };
-    case "complete":
-      return { type: "complete" };
-    case "error":
-      return { type: "error", code: event.code, message: event.message };
   }
 }
 
@@ -74,8 +71,6 @@ export class McpOAuthSessionManager {
       this.#registry.assertOpen();
       options.beforeStart?.();
 
-      let completed = false;
-      let terminalError: McpOAuthEvent | undefined;
       let sessionId = "";
       const stream = this.#registry.createStream(() => sessionId);
 
@@ -87,14 +82,6 @@ export class McpOAuthSessionManager {
         ...(options.env === undefined ? {} : { env: options.env }),
         ...(options.challenge === undefined ? {} : { challenge: options.challenge }),
         onEvent: (event) => {
-          if (event.type === "complete") {
-            completed = true;
-            return;
-          }
-          if (event.type === "error") {
-            terminalError = toProtocolEvent(event);
-            return;
-          }
           stream.emit(toProtocolEvent(event));
         },
       });
@@ -107,30 +94,23 @@ export class McpOAuthSessionManager {
         raw,
         stream,
         cancelled: false,
-        completing: false,
       };
 
       stream.track(
         (async () => {
           try {
             await raw.done;
-            if (completed && !entry.cancelled && !this.#registry.closed) {
-              entry.completing = true;
-              try {
-                await options.onComplete?.(options.serverName).catch(() => undefined);
-              } finally {
-                entry.completing = false;
-              }
+            if (!entry.cancelled && !this.#registry.closed) {
+              await options.onComplete?.(options.serverName).catch(() => undefined);
             }
-          } finally {
-            const terminalFrame: McpOAuthEvent = completed
-              ? { type: "complete" }
-              : (terminalError ?? {
-                  type: "error",
-                  code: "login_failed",
-                  message: "MCP OAuth sign-in ended unexpectedly",
-                });
-            stream.complete(terminalFrame);
+            stream.complete({ type: "complete" });
+          } catch (error) {
+            const isCancelled = entry.cancelled || error instanceof McpSignInCancelledError;
+            stream.complete({
+              type: "error",
+              code: isCancelled ? "login_cancelled" : "login_failed",
+              message: isCancelled ? "Sign-in cancelled" : errorMessage(error),
+            });
           }
         })(),
       );
@@ -177,11 +157,7 @@ export class McpOAuthSessionManager {
             throw new EngineError(400, "invalid_request", error.message);
         }
       }
-      throw new EngineError(
-        400,
-        "invalid_request",
-        error instanceof Error ? error.message : String(error),
-      );
+      throw new EngineError(400, "invalid_request", errorMessage(error));
     }
   }
 
@@ -203,7 +179,6 @@ export class McpOAuthSessionManager {
         targets.has(session.serverName) &&
         (scopeKey === undefined || session.scopeKey === scopeKey),
       cancelOAuthSession,
-      (session) => (session.completing ? session.raw.done : session.stream.done),
     );
   }
 
@@ -211,7 +186,6 @@ export class McpOAuthSessionManager {
     await this.#registry.cancelWhere(
       (session) => session.scopeKey === scopeKey,
       cancelOAuthSession,
-      (session) => (session.completing ? session.raw.done : session.stream.done),
     );
   }
 

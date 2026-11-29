@@ -51,10 +51,25 @@ function outputBounds(
       : size;
   const since =
     options.sinceBytes !== undefined && Number.isFinite(options.sinceBytes)
-      ? options.sinceBytes
+      ? Math.max(0, Math.floor(options.sinceBytes))
       : undefined;
-  const floor = since === undefined || since > ceiling ? 0 : Math.max(0, Math.floor(since));
+  const floor = since === undefined || since > ceiling ? 0 : since;
   return { mode, floor, ceiling };
+}
+
+export function needsDiskFallback(
+  droppedBytes: number,
+  totalBytes: number,
+  options: OutputReadOptions = {},
+): boolean {
+  if (droppedBytes <= 0) return false;
+  if (options.filter !== undefined && options.filter !== "") return true;
+  const { mode, floor, ceiling } = outputBounds(totalBytes, options);
+  if (options.endByte !== undefined && ceiling <= droppedBytes) return true;
+  if (mode === "head") {
+    return floor < droppedBytes;
+  }
+  return Math.max(floor, ceiling - clampReadBytes(options.bytes)) < droppedBytes;
 }
 
 function outputWindow(size: number, options: OutputReadOptions): OutputWindow {
@@ -405,12 +420,20 @@ export function sliceOutputText(text: string, options: OutputReadOptions = {}): 
   return sliceRetainedOutput(bytes, 0, bytes.length, options);
 }
 
+export function utf8TailBytes(
+  bytes: Uint8Array,
+  maxBytes: number,
+): { text: string; fromByte: number } {
+  if (bytes.length <= maxBytes) return { text: Buffer.from(bytes).toString("utf8"), fromByte: 0 };
+  if (!(maxBytes > 0)) return { text: "", fromByte: bytes.length };
+  const start = alignUtf8Start(bytes, bytes.length - maxBytes);
+  return { text: Buffer.from(bytes.subarray(start)).toString("utf8"), fromByte: start };
+}
+
 export function utf8Tail(text: string, maxBytes: number): { text: string; fromByte: number } {
   const bytes = Buffer.from(text, "utf8");
   if (bytes.length <= maxBytes) return { text, fromByte: 0 };
-  if (!(maxBytes > 0)) return { text: "", fromByte: bytes.length };
-  const start = alignUtf8Start(bytes, bytes.length - maxBytes);
-  return { text: bytes.subarray(start).toString("utf8"), fromByte: start };
+  return utf8TailBytes(bytes, maxBytes);
 }
 
 export async function sliceByteRange(
