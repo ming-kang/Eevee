@@ -6,10 +6,16 @@ import {
   Input,
   PageHeader,
   Section,
+  Stack,
   Text,
   TextArea,
 } from "@earendil-works/elanor-react";
-import type { ModelInfo, ModelProfile } from "@eevee/protocol";
+import {
+  DEFAULT_MODEL_PROFILE_PRESETS,
+  type ModelInfo,
+  type ModelProfile,
+  type ModelProfilePreset,
+} from "@eevee/protocol";
 import { useMemo } from "react";
 import { useI18n } from "../../../lib/i18n.ts";
 import {
@@ -32,21 +38,29 @@ export function wrapProfiles(list: readonly ModelProfile[]): IndexedProfile[] {
   return list.map((profile) => ({ uid: nextProfileUid++, profile }));
 }
 
-export function createNextIndexedProfile(
+export function createPresetIndexedProfile(
   allModels: readonly ModelInfo[],
-  index: number,
+  id: string,
+  description: string,
 ): IndexedProfile {
   const first = allModels.find((m) => m.available) ?? allModels[0];
   return {
     uid: nextProfileUid++,
     profile: {
-      id: `profile-${index + 1}`,
+      id,
       model: first
         ? selectModelWithThinking(first, undefined)
         : { provider: "openai", modelId: "gpt-4o" },
-      description: "",
+      description,
     },
   };
+}
+
+export function createNextIndexedProfile(
+  allModels: readonly ModelInfo[],
+  index: number,
+): IndexedProfile {
+  return createPresetIndexedProfile(allModels, `profile-${index + 1}`, "");
 }
 
 export type ModelProfilesSectionProps = {
@@ -55,6 +69,7 @@ export type ModelProfilesSectionProps = {
   readonly notes: string;
   readonly saving: boolean;
   readonly onAddProfile: () => void;
+  readonly onAddPresets?: (items: readonly IndexedProfile[]) => void;
   readonly onUpdateProfile: (uid: number, next: ModelProfile) => void;
   readonly onRemoveProfile: (uid: number) => void;
   readonly onNotesChange: (value: string) => void;
@@ -67,6 +82,7 @@ export function ModelProfilesSection({
   notes,
   saving,
   onAddProfile,
+  onAddPresets,
   onUpdateProfile,
   onRemoveProfile,
   onNotesChange,
@@ -79,6 +95,34 @@ export function ModelProfilesSection({
     const available = allModels.filter((item) => item.available);
     return available.length > 0 ? available : allModels;
   }, [allModels]);
+
+  const presetDescription = (preset: ModelProfilePreset): string => {
+    if (preset.id === "Balanced") return translate("models.preset.Balanced.desc");
+    if (preset.id === "Precise") return translate("models.preset.Precise.desc");
+    if (preset.id === "Fast") return translate("models.preset.Fast.desc");
+    return preset.description;
+  };
+
+  const missingPresets = useMemo(() => {
+    const existingIds = new Set(profiles.map((item) => item.profile.id.trim().toLowerCase()));
+    return DEFAULT_MODEL_PROFILE_PRESETS.filter(
+      (preset) => !existingIds.has(preset.id.toLowerCase()),
+    );
+  }, [profiles]);
+
+  const handleAddSinglePreset = (preset: ModelProfilePreset) => {
+    if (!onAddPresets) return;
+    onAddPresets([createPresetIndexedProfile(allModels, preset.id, presetDescription(preset))]);
+  };
+
+  const handleAddAllMissingPresets = () => {
+    if (!onAddPresets || missingPresets.length === 0) return;
+    onAddPresets(
+      missingPresets.map((preset) =>
+        createPresetIndexedProfile(allModels, preset.id, presetDescription(preset)),
+      ),
+    );
+  };
 
   const handleRemove = (uid: number) => {
     cancelTest(String(uid));
@@ -105,6 +149,16 @@ export function ModelProfilesSection({
             {translate("models.profilesTitle")}
           </PageHeader.Title>
           <PageHeader.Actions>
+            {onAddPresets && missingPresets.length > 0 && (
+              <Button
+                hierarchy="secondary"
+                density="compact"
+                iconStart={<AddIcon width={15} height={15} />}
+                onClick={handleAddAllMissingPresets}
+              >
+                {translate("models.addPresets")}
+              </Button>
+            )}
             <Button
               hierarchy="secondary"
               density="compact"
@@ -119,6 +173,24 @@ export function ModelProfilesSection({
           </PageHeader.Actions>
         </PageHeader.Row>
       </PageHeader.Root>
+
+      {onAddPresets && missingPresets.length > 0 && (
+        <Stack direction="row" gap="xSmall" align="center" className="ev-wrap-row">
+          <Text className="ev-inline-muted">{translate("models.presetsHint")}</Text>
+          {missingPresets.map((preset) => (
+            <Button
+              key={preset.id}
+              type="button"
+              hierarchy="tertiary"
+              density="compact"
+              iconStart={<AddIcon width={13} height={13} />}
+              onClick={() => handleAddSinglePreset(preset)}
+            >
+              {preset.id}
+            </Button>
+          ))}
+        </Stack>
+      )}
 
       {profiles.map(({ uid, profile }) => {
         const providerValue = profile.model.provider.trim();

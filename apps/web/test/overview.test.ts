@@ -19,18 +19,19 @@ test("buildOverviewItems uses question text directly as title and partitions lan
     p1: {
       workers: [
         {
-          id: "w1" as WorkerId,
+          id: "worker-aaaaaa" as WorkerId,
+          ticketId: "ticket-111111",
           name: "Builder",
           cwd: "/tmp/repo",
           conversationId: 2,
           createdAt: 200,
           status: "running",
-          activeTicketId: "t1",
           activeTaskCount: 2,
           tasks: [],
         },
         {
-          id: "w2" as WorkerId,
+          id: "worker-bbbbbb" as WorkerId,
+          ticketId: "ticket-333333",
           name: "QueuedWorker",
           cwd: "/tmp/repo",
           conversationId: 3,
@@ -42,19 +43,25 @@ test("buildOverviewItems uses question text directly as title and partitions lan
       ],
       tickets: [
         {
-          id: "t1",
-          workerId: "w1" as WorkerId,
+          id: "ticket-111111",
+          workerId: "worker-aaaaaa" as WorkerId,
           title: "Refactor composer",
+          body: "",
+          todos: [],
           status: "open",
           createdAt: 200,
+          updatedAt: 200,
         },
         {
-          id: "t2",
-          workerId: "w1" as WorkerId,
+          id: "ticket-222222",
+          workerId: "worker-aaaaaa" as WorkerId,
           title: "Ship icons",
+          body: "",
+          todos: [],
           status: "done",
           note: "All tests pass",
           createdAt: 100,
+          updatedAt: 180,
           closedAt: 180,
         },
       ],
@@ -83,7 +90,7 @@ test("buildOverviewItems uses question text directly as title and partitions lan
   const running = items.filter((item) => item.lane === "running");
   assert.equal(running.length, 2);
   assert.equal(running[0]?.title, "Refactor composer");
-  assert.equal(running[0]?.note, "w1 · Builder");
+  assert.equal(running[0]?.note, "worker-aaaaaa · Builder");
   assert.equal(running[0]?.activeTaskCount, 2);
   assert.equal(running[1]?.queued, true);
   assert.equal(running[1]?.title, "QueuedWorker");

@@ -15,6 +15,7 @@ import {
   readSentHistory,
   restoreFailedDraft,
   restoreFailedDraftToStorage,
+  subscribeDraftChanges,
   writeDraft,
 } from "../../lib/composer-draft.ts";
 import type { MessageValue } from "../../lib/composer-value.ts";
@@ -73,6 +74,15 @@ export function useComposerDraft(draftKey: string, disabled: boolean) {
     setAttachmentsState(nextAttachments);
     setSentHistory(readStoredHistory(draftKey));
   }, [draftKey]);
+
+  useEffect(() => {
+    return subscribeDraftChanges((changedKey, nextValue) => {
+      if (changedKey !== draftKeyRef.current) return;
+      if (valueRef.current === nextValue) return;
+      valueRef.current = nextValue;
+      setValue(nextValue);
+    });
+  }, []);
 
   const updateValue = useCallback((next: MessageValue) => {
     valueRef.current = next;

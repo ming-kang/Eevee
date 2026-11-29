@@ -84,6 +84,14 @@ export const EN_SETTINGS_A: Readonly<Record<keyof typeof ZH_CN_SETTINGS_A, strin
   "models.showAll": "Show all {count}",
   "models.defaultProfileDescription": "Best suited tasks and cost profile…",
   "models.profilesTitle": "Model profiles",
+  "models.addPresets": "Add presets",
+  "models.presetsHint": "Presets:",
+  "models.preset.Balanced.desc":
+    "Standard feature implementation, general refactoring, and test authoring.",
+  "models.preset.Precise.desc":
+    "Complex architecture design, deep bug diagnosis, and high-risk core changes.",
+  "models.preset.Fast.desc":
+    "Quick code exploration, simple mechanical edits, and documentation cleanup.",
   "models.profileId": "ID",
   "models.test": "Test",
   "models.deleteProfile": "Delete profile",

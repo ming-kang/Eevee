@@ -49,7 +49,7 @@ export function buildOverviewItems(
 
     for (const worker of board.workers) {
       if (worker.status !== "running" && worker.status !== "queued") continue;
-      const ticket = worker.activeTicketId ? ticketsById.get(worker.activeTicketId) : undefined;
+      const ticket = ticketsById.get(worker.ticketId);
       out.push({
         key: `${project.id}:w:${worker.id}`,
         lane: "running",

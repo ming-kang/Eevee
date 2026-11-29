@@ -23,6 +23,7 @@ function makeWorker(
 ): WorkerBoardItemPayload {
   return {
     id: id as WorkerId,
+    ticketId: "ticket-000001" as TicketRecordPayload["id"],
     name: `worker-${id}`,
     cwd: "/tmp/work",
     conversationId: 2,
@@ -36,16 +37,19 @@ function makeWorker(
 
 function makeTicket(
   id: string,
-  workerId: string,
+  workerId: string | undefined,
   status: TicketRecordPayload["status"],
   overrides: Partial<TicketRecordPayload> = {},
 ): TicketRecordPayload {
   return {
     id: id as TicketRecordPayload["id"],
-    workerId: workerId as WorkerId,
+    ...(workerId ? { workerId: workerId as WorkerId } : {}),
     title: `Ticket ${id}`,
+    body: "",
+    todos: [],
     status,
     createdAt: 100,
+    updatedAt: 100,
     ...overrides,
   };
 }
@@ -118,15 +122,21 @@ test("aggregateProjectsStage prioritizes answer over working over idle and exclu
   assert.equal(openBoardQuestions(boards.p2).length, 0);
 });
 
-test("partitionBoardTickets filters by worker when requested and orders open and ended newest first", () => {
+test("partitionBoardTickets partitions draft, open, and ended tickets and filters by worker when requested", () => {
   const tickets = [
     makeTicket("t1", "w1", "open", { createdAt: 10 }),
     makeTicket("t2", "w2", "open", { createdAt: 30 }),
     makeTicket("t3", "w1", "done", { createdAt: 5, closedAt: 40 }),
     makeTicket("t4", "w2", "cancelled", { createdAt: 15, closedAt: 20 }),
+    makeTicket("t5", undefined, "draft", { createdAt: 12, updatedAt: 25 }),
+    makeTicket("t6", undefined, "draft", { createdAt: 18, updatedAt: 50 }),
   ];
 
   const all = partitionBoardTickets(tickets);
+  assert.deepEqual(
+    all.draft.map((t) => t.id),
+    ["t6", "t5"],
+  );
   assert.deepEqual(
     all.open.map((t) => t.id),
     ["t2", "t1"],
@@ -137,6 +147,7 @@ test("partitionBoardTickets filters by worker when requested and orders open and
   );
 
   const w1Only = partitionBoardTickets(tickets, "w1" as WorkerId);
+  assert.deepEqual(w1Only.draft, []);
   assert.deepEqual(
     w1Only.open.map((t) => t.id),
     ["t1"],

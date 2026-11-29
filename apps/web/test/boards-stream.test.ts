@@ -8,7 +8,8 @@ function makeBoard(workerName?: string): BoardViewPayload {
     workers: workerName
       ? [
           {
-            id: "w1" as WorkerId,
+            id: "worker-111111" as WorkerId,
+            ticketId: "ticket-111111",
             name: workerName,
             cwd: "/repo",
             conversationId: 1,

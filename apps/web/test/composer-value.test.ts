@@ -52,7 +52,8 @@ const skill = (name: string, description = ""): SkillEntry => ({
 });
 
 const worker: WorkerBoardItemPayload = {
-  id: "w1",
+  id: "worker-111111",
+  ticketId: "ticket-111111",
   name: "backend",
   cwd: "/repo",
   conversationId: 2,
@@ -63,11 +64,14 @@ const worker: WorkerBoardItemPayload = {
 };
 
 const ticket: TicketRecordPayload = {
-  id: "t1",
-  workerId: "w1",
+  id: "ticket-111111",
+  workerId: "worker-111111",
   title: "Fix login",
+  body: "",
+  todos: [],
   status: "open",
   createdAt: 1,
+  updatedAt: 1,
 };
 
 const board: BoardViewPayload = { workers: [worker], tickets: [ticket], questions: [] };
@@ -87,7 +91,7 @@ test("messageText writes chips in the form the engine resolves", () => {
   ];
   assert.equal(
     messageText(value),
-    'Compare @src/app.ts with @"docs/my notes.md" for @w1 and @t1 using /skill:review',
+    'Compare @src/app.ts with @"docs/my notes.md" for @worker-111111 and @ticket-111111 using /skill:review',
   );
 });
 
@@ -158,11 +162,11 @@ test("suggestion items list files before board entries and become matching chips
   const items = mentionItems([file("src/app.ts")], board, "", "all");
   assert.deepEqual(
     items.map((item) => item.key),
-    ["file:0:src/app.ts", "worker:w1", "ticket:t1"],
+    ["file:0:src/app.ts", "worker:worker-111111", "ticket:ticket-111111"],
   );
   assert.deepEqual(
     items.map((item) => messageText([chipForItem(item)])),
-    ["@src/app.ts", "@w1", "@t1"],
+    ["@src/app.ts", "@worker-111111", "@ticket-111111"],
   );
 
   const skills = skillItems([skill("review"), skill("deploy", "ship a review build")], "rev");

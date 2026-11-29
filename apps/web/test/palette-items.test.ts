@@ -17,6 +17,7 @@ const boards: Record<string, BoardViewPayload> = {
     workers: [
       {
         id: "w1" as WorkerId,
+        ticketId: "ticket-111111",
         name: "UI",
         cwd: "/tmp/eevee",
         conversationId: 2,
@@ -27,6 +28,7 @@ const boards: Record<string, BoardViewPayload> = {
       },
       {
         id: "w2" as WorkerId,
+        ticketId: "ticket-222222",
         name: "Done",
         cwd: "/tmp/eevee",
         conversationId: 3,

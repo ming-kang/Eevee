@@ -1,12 +1,12 @@
-import { ExpandMoreIcon } from "@earendil-works/elanor-icons-react";
-import { SegmentedControl, Tabs } from "@earendil-works/elanor-react";
-import type { BoardViewPayload, ProjectId, TicketRecordPayload, WorkerId } from "@eevee/protocol";
+import { AddIcon } from "@earendil-works/elanor-icons-react";
+import { IconButton, SegmentedControl, Tabs } from "@earendil-works/elanor-react";
+import type { BoardViewPayload, ProjectId, WorkerId } from "@eevee/protocol";
 import { useEffect, useMemo, useState } from "react";
 import { useI18n } from "../lib/i18n.ts";
 import type { VisualStage } from "../lib/transcript.ts";
-import { partitionBoardTickets, workerStage } from "../lib/workspace-nav.ts";
 import { EvTooltip } from "./EvTooltip.tsx";
 import { TasksList } from "./rail/TasksList.tsx";
+import { TicketsList } from "./rail/TicketsList.tsx";
 
 export function RightRail({
   projectId,
@@ -22,21 +22,22 @@ export function RightRail({
   const { t } = useI18n();
   const [tab, setTab] = useState<"tickets" | "tasks">("tickets");
   const [scope, setScope] = useState<"all" | "worker">("all");
-  const [showEnded, setShowEnded] = useState(true);
+  const [creatingDraft, setCreatingDraft] = useState(false);
 
   useEffect(() => {
     if (!activeWorkerId) setScope("all");
   }, [activeWorkerId]);
+
+  useEffect(() => {
+    void projectId;
+    setCreatingDraft(false);
+  }, [projectId]);
 
   const workers = board?.workers ?? [];
   const tickets = board?.tickets ?? [];
   const workerById = useMemo(() => new Map(workers.map((w) => [w.id, w])), [workers]);
 
   const filterWorkerId = scope === "worker" && activeWorkerId ? activeWorkerId : undefined;
-  const { open: openTickets, ended: endedTickets } = useMemo(
-    () => partitionBoardTickets(tickets, filterWorkerId),
-    [tickets, filterWorkerId],
-  );
 
   const runningTasksCount = workers.reduce((sum, w) => sum + w.activeTaskCount, 0);
   const allOpenTickets = useMemo(
@@ -46,16 +47,11 @@ export function RightRail({
   const openTicketsStage: VisualStage | undefined = useMemo(() => {
     if (allOpenTickets.length === 0) return undefined;
     const anyWorking = allOpenTickets.some(
-      (ticket) => workerById.get(ticket.workerId)?.status === "running",
+      (ticket) =>
+        ticket.workerId !== undefined && workerById.get(ticket.workerId)?.status === "running",
     );
     return anyWorking ? "working" : "queued";
   }, [allOpenTickets, workerById]);
-
-  const ticketDotStage = (ticket: TicketRecordPayload): VisualStage => {
-    if (ticket.status !== "open") return ticket.status === "done" ? "done" : "idle";
-    const owner = workerById.get(ticket.workerId);
-    return owner ? workerStage(owner) : "queued";
-  };
 
   return (
     <section className="ev-rail-section">
@@ -79,6 +75,22 @@ export function RightRail({
             <Tabs.Indicator className="ev-header-tabs-indicator" />
           </Tabs.List>
         </Tabs.Root>
+
+        <span className="ev-flex-1" />
+
+        {tab === "tickets" && (
+          <EvTooltip content={t("rail.tickets.newDraft")} side="bottom">
+            <IconButton
+              aria-label={t("rail.tickets.newDraft")}
+              onClick={() => {
+                if (scope === "worker") setScope("all");
+                setCreatingDraft(true);
+              }}
+            >
+              <AddIcon width={16} height={16} />
+            </IconButton>
+          </EvTooltip>
+        )}
       </div>
 
       {activeWorkerId && (
@@ -98,8 +110,8 @@ export function RightRail({
         </div>
       )}
 
-      {tab === "tasks" ? (
-        <div className="ev-rail-scroll">
+      <div className="ev-rail-scroll">
+        {tab === "tasks" ? (
           <TasksList
             projectId={projectId}
             workers={workers}
@@ -107,113 +119,19 @@ export function RightRail({
             activeWorkerId={activeWorkerId}
             onOpenWorker={onOpenWorker}
           />
-        </div>
-      ) : (
-        <div className="ev-rail-scroll">
-          {openTickets.length === 0 && endedTickets.length === 0 ? (
-            <div className="ev-rail-empty">
-              {filterWorkerId ? t("rail.tickets.emptyWorker") : t("rail.tickets.empty")}
-            </div>
-          ) : (
-            <>
-              {openTickets.length > 0 && (
-                <>
-                  <div className="ev-group-label">
-                    <span>{t("rail.tickets.open")}</span>
-                  </div>
-                  {openTickets.map((ticket) => {
-                    const owner = workerById.get(ticket.workerId);
-                    const highlighted = !filterWorkerId && ticket.workerId === activeWorkerId;
-                    return (
-                      <button
-                        key={ticket.id}
-                        type="button"
-                        className="ev-rail-ticket"
-                        data-active={highlighted}
-                        onClick={() => onOpenWorker(ticket.workerId)}
-                      >
-                        <div className="ev-rail-item-main">
-                          <div className="ev-truncate ev-rail-item-title">{ticket.title}</div>
-                          <div className="ev-rail-ticket-meta">
-                            <span className="ev-chip-id">{ticket.id}</span>
-                            {!filterWorkerId && (
-                              <span className="ev-truncate ev-rail-item-sub">
-                                <span className="ev-mono">{ticket.workerId}</span>
-                                {owner ? ` · ${owner.name}` : ""}
-                              </span>
-                            )}
-                          </div>
-                          {ticket.note && (
-                            <EvTooltip content={ticket.note} side="left">
-                              <div className="ev-truncate ev-rail-ticket-note">{ticket.note}</div>
-                            </EvTooltip>
-                          )}
-                        </div>
-                        <span className="ev-dot" data-stage={ticketDotStage(ticket)} />
-                      </button>
-                    );
-                  })}
-                </>
-              )}
-
-              {endedTickets.length > 0 && (
-                <>
-                  <button
-                    type="button"
-                    className="ev-group-label ev-rail-group-btn"
-                    aria-expanded={showEnded}
-                    onClick={() => setShowEnded((prev) => !prev)}
-                  >
-                    <span>{t("rail.tickets.ended")}</span>
-                    <ExpandMoreIcon
-                      width={15}
-                      height={15}
-                      className={`ev-rail-chev${showEnded ? "" : " collapsed"}`}
-                    />
-                  </button>
-                  {showEnded &&
-                    endedTickets.slice(0, 24).map((ticket) => {
-                      const owner = workerById.get(ticket.workerId);
-                      const highlighted = !filterWorkerId && ticket.workerId === activeWorkerId;
-                      return (
-                        <button
-                          key={ticket.id}
-                          type="button"
-                          className="ev-rail-ticket muted"
-                          data-active={highlighted}
-                          onClick={() => onOpenWorker(ticket.workerId)}
-                        >
-                          <div className="ev-rail-item-main">
-                            <div className="ev-truncate ev-rail-item-title-sm">{ticket.title}</div>
-                            <div className="ev-rail-ticket-meta">
-                              <span className="ev-chip-id">{ticket.id}</span>
-                              <span className="ev-truncate ev-rail-item-sub-sm">
-                                {!filterWorkerId && (
-                                  <>
-                                    <span className="ev-mono">{ticket.workerId}</span>
-                                    {owner ? ` · ${owner.name}` : ""}
-                                    {" · "}
-                                  </>
-                                )}
-                                {ticket.status}
-                              </span>
-                            </div>
-                            {ticket.note && (
-                              <EvTooltip content={ticket.note} side="left">
-                                <div className="ev-truncate ev-rail-ticket-note">{ticket.note}</div>
-                              </EvTooltip>
-                            )}
-                          </div>
-                          <span className="ev-dot" data-stage={ticketDotStage(ticket)} />
-                        </button>
-                      );
-                    })}
-                </>
-              )}
-            </>
-          )}
-        </div>
-      )}
+        ) : (
+          <TicketsList
+            projectId={projectId}
+            tickets={tickets}
+            workers={workers}
+            filterWorkerId={filterWorkerId}
+            activeWorkerId={activeWorkerId}
+            creatingDraft={creatingDraft}
+            onCloseCreateDraft={() => setCreatingDraft(false)}
+            onOpenWorker={onOpenWorker}
+          />
+        )}
+      </div>
     </section>
   );
 }

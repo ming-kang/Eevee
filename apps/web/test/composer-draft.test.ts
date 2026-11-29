@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  appendChipToDraft,
   appendSentHistory,
   type DraftStorage,
   draftStorageKey,
@@ -12,6 +13,7 @@ import {
   restoreFailedDraftToStorage,
   SENT_HISTORY_LIMIT,
   sentHistoryStorageKey,
+  subscribeDraftChanges,
   writeDraft,
 } from "../src/lib/composer-draft.ts";
 import type { MessageChip } from "../src/lib/composer-value.ts";
@@ -105,4 +107,35 @@ test("sent history keeps messages with chips per conversation, skips repeats, an
 
   storage.setItem(sentHistoryStorageKey("p1:broken"), "not json");
   assert.deepEqual(readSentHistory(storage, "p1:broken"), []);
+});
+
+test("appendChipToDraft appends chips with clean spacing and notifies subscribers", () => {
+  const storage = memoryStorage();
+  const events: Array<{ key: string; len: number }> = [];
+  const unsubscribe = subscribeDraftChanges((key, value) => {
+    events.push({ key, len: value.length });
+  });
+
+  try {
+    const ticketChipItem: MessageChip = {
+      kind: "ticket",
+      id: "ticket-chip-1",
+      label: "ticket-abc123 Auth spec",
+      ref: "ticket-abc123",
+      title: "Auth spec",
+    };
+
+    const first = appendChipToDraft(storage, "router:p1", ticketChipItem);
+    assert.deepEqual(first, [ticketChipItem, " "]);
+    assert.deepEqual(readDraft(storage, "router:p1"), [ticketChipItem, " "]);
+
+    writeDraft(storage, "router:p1", ["Please review"]);
+    const second = appendChipToDraft(storage, "router:p1", ticketChipItem);
+    assert.deepEqual(second, ["Please review ", ticketChipItem, " "]);
+
+    assert.equal(events.length, 2);
+    assert.equal(events[0]?.key, "router:p1");
+  } finally {
+    unsubscribe();
+  }
 });

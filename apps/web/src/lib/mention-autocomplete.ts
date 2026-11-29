@@ -36,13 +36,13 @@ export function filterBoardMentions(
       ? []
       : board.tickets
           .filter((item) => {
-            if (needle === "") return item.status === "open";
+            if (needle === "") return item.status === "draft" || item.status === "open";
             return `${item.id} ${item.title}`.toLowerCase().includes(needle);
           })
           .sort((a, b) => {
-            const aOpen = a.status === "open" ? 0 : 1;
-            const bOpen = b.status === "open" ? 0 : 1;
-            return aOpen - bOpen;
+            const aActive = a.status === "draft" || a.status === "open" ? 0 : 1;
+            const bActive = b.status === "draft" || b.status === "open" ? 0 : 1;
+            return aActive - bActive;
           })
           .slice(0, 6);
 

@@ -123,3 +123,30 @@ export function appendSentHistory(
   storage.setItem(sentHistoryStorageKey(draftKey), JSON.stringify(next));
   return next;
 }
+
+type DraftListener = (draftKey: string, value: MessageValue) => void;
+const draftListeners = new Set<DraftListener>();
+
+export function subscribeDraftChanges(listener: DraftListener): () => void {
+  draftListeners.add(listener);
+  return () => {
+    draftListeners.delete(listener);
+  };
+}
+
+export function appendChipToDraft(
+  storage: DraftStorage,
+  draftKey: string,
+  chip: MessageChip,
+): MessageValue {
+  const current = readDraft(storage, draftKey);
+  const last = current.at(-1);
+  const needsLeadingSpace =
+    last !== undefined && (typeof last !== "string" || (last.length > 0 && !/\s$/.test(last)));
+  const next = normalizeMessageValue([...current, ...(needsLeadingSpace ? [" "] : []), chip, " "]);
+  writeDraft(storage, draftKey, next);
+  for (const listener of draftListeners) {
+    listener(draftKey, next);
+  }
+  return next;
+}

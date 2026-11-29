@@ -287,16 +287,19 @@ export function Sidebar({
             ) : (
               <>
                 {activeWorkers.map((worker) => {
-                  const ticket = worker.activeTicketId
-                    ? ticketById.get(worker.activeTicketId)
-                    : undefined;
+                  const ticket = ticketById.get(worker.ticketId);
                   const active = isProjectChat && activeWorkerId === worker.id;
+                  const completedTodos = ticket
+                    ? ticket.todos.filter((item) => item.status === "completed").length
+                    : 0;
+                  const totalTodos = ticket?.todos.length ?? 0;
+                  const primaryTitle = ticket ? ticket.title : worker.name;
                   return (
                     <div key={worker.id} className="ev-nav-row ev-worker-row" data-active={active}>
                       <EvTooltip
                         content={
                           ticket
-                            ? `${ticket.title} (${worker.id})`
+                            ? `${ticket.title} (${worker.id} · ${ticket.id})`
                             : `${worker.name} (${worker.id})`
                         }
                         side="right"
@@ -307,25 +310,16 @@ export function Sidebar({
                           onClick={() => onOpenProject(activeProject.id, "chat", worker.id)}
                         >
                           <WorkerAvatar workerId={worker.id} mascot={mascot} size={16} />
-                          {ticket ? (
-                            <div className="ev-worker-row-main">
-                              <span className="ev-truncate ev-worker-row-title">
-                                {ticket.title}
-                              </span>
-                              <span className="ev-truncate ev-worker-row-sub">
-                                <span className="ev-mono">{worker.id}</span>
-                                {" · "}
-                                {worker.name}
-                              </span>
-                            </div>
-                          ) : (
-                            <>
-                              <span className="ev-truncate ev-worker-row-title ev-flex-1">
-                                {worker.name}
-                              </span>
-                              <span className="ev-mono ev-worker-row-id">{worker.id}</span>
-                            </>
-                          )}
+                          <div className="ev-worker-row-main">
+                            <span className="ev-truncate ev-worker-row-title">{primaryTitle}</span>
+                            <span className="ev-truncate ev-worker-row-sub">
+                              <span className="ev-mono">{worker.id}</span>
+                              {" · "}
+                              {totalTodos > 0
+                                ? `${completedTodos}/${totalTodos} · ${worker.name}`
+                                : worker.name}
+                            </span>
+                          </div>
                           <span className="ev-dot" data-stage={workerStage(worker)} />
                         </button>
                       </EvTooltip>
@@ -350,6 +344,8 @@ export function Sidebar({
                     </button>
                     {closedExpanded &&
                       closedWorkers.map((worker) => {
+                        const ticket = ticketById.get(worker.ticketId);
+                        const primaryTitle = ticket ? ticket.title : worker.name;
                         const active = isProjectChat && activeWorkerId === worker.id;
                         return (
                           <div
@@ -357,7 +353,7 @@ export function Sidebar({
                             className="ev-nav-row ev-worker-row muted"
                             data-active={active}
                           >
-                            <EvTooltip content={`${worker.name} (${worker.id})`} side="right">
+                            <EvTooltip content={`${primaryTitle} (${worker.id})`} side="right">
                               <button
                                 type="button"
                                 className="ev-nav-row-btn ev-worker-row-btn"
@@ -365,7 +361,7 @@ export function Sidebar({
                               >
                                 <WorkerAvatar workerId={worker.id} mascot={mascot} size={16} />
                                 <span className="ev-truncate ev-worker-row-title ev-flex-1">
-                                  {worker.name}
+                                  {primaryTitle}
                                 </span>
                                 <span className="ev-mono ev-worker-row-id">{worker.id}</span>
                               </button>

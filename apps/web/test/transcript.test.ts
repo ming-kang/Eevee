@@ -12,6 +12,7 @@ import {
   deriveBoardSummary,
   findMatches,
   foldTurns,
+  formatToolLabel,
   lastContextUsage,
   outlineEntries,
   parseAgentDoc,
@@ -451,15 +452,24 @@ test("buildDisplayItems and noticeMetaLabel preserve strongly typed NoticeInfo v
       id: 1,
       conversationId: 1,
       kind: "eevee.notice",
-      data: { type: "handoff", workerId: "w1", workerName: "Builder", ticketId: "t1" },
+      data: {
+        type: "handoff",
+        workerId: "worker-111111",
+        workerName: "Builder",
+        ticketId: "ticket-111111",
+      },
       model: [{ role: "user", content: "Handoff done" }],
     },
     {
       id: 2,
       conversationId: 1,
       kind: "eevee.notice",
-      data: { type: "worker_message", workerId: "w2", workerName: "Reviewer" },
-      model: [{ role: "user", content: "Need feedback" }],
+      data: {
+        type: "ticket_updated",
+        ticketId: "ticket-222222",
+        title: "Refine Auth",
+      },
+      model: [{ role: "user", content: "Ticket updated" }],
     },
     {
       id: 3,
@@ -467,9 +477,9 @@ test("buildDisplayItems and noticeMetaLabel preserve strongly typed NoticeInfo v
       kind: "eevee.notice",
       data: {
         type: "worker_failed",
-        workerId: "w3",
+        workerId: "worker-333333",
         workerName: "Tester",
-        ticketId: "t2",
+        ticketId: "ticket-333333",
         reason: "crash",
       },
       model: [{ role: "user", content: "Worker crashed" }],
@@ -503,7 +513,7 @@ test("buildDisplayItems and noticeMetaLabel preserve strongly typed NoticeInfo v
     assert.equal(item.kind, "notice");
   }
 
-  const [handoff, workerMessage, workerFailed, questionAnswered, taskNote, generic] = notices as [
+  const [handoff, ticketUpdated, workerFailed, questionAnswered, taskNote, generic] = notices as [
     Extract<(typeof notices)[number], { kind: "notice" }>,
     Extract<(typeof notices)[number], { kind: "notice" }>,
     Extract<(typeof notices)[number], { kind: "notice" }>,
@@ -514,29 +524,42 @@ test("buildDisplayItems and noticeMetaLabel preserve strongly typed NoticeInfo v
 
   assert.deepEqual(handoff.meta, {
     kind: "notice",
-    data: { type: "handoff", workerId: "w1", workerName: "Builder", ticketId: "t1" },
+    data: {
+      type: "handoff",
+      workerId: "worker-111111",
+      workerName: "Builder",
+      ticketId: "ticket-111111",
+    },
   });
   assert.deepEqual(noticeMetaLabel(handoff.meta), {
     title: "Worker 交棒 · Builder",
     tone: "default",
     stage: "done",
-    workerId: "w1",
-    ticketId: "t1",
+    workerId: "worker-111111",
+    ticketId: "ticket-111111",
   });
 
-  assert.deepEqual(noticeMetaLabel(workerMessage.meta), {
-    title: "Worker 消息 · Reviewer",
+  assert.deepEqual(ticketUpdated.meta, {
+    kind: "notice",
+    data: {
+      type: "ticket_updated",
+      ticketId: "ticket-222222",
+      title: "Refine Auth",
+    },
+  });
+  assert.deepEqual(noticeMetaLabel(ticketUpdated.meta), {
+    title: "Ticket 已更新 · Refine Auth",
     tone: "default",
     stage: "done",
-    workerId: "w2",
+    ticketId: "ticket-222222",
   });
 
   assert.deepEqual(noticeMetaLabel(workerFailed.meta), {
     title: "Worker 失败 · Tester",
     tone: "danger",
     stage: "blocked",
-    workerId: "w3",
-    ticketId: "t2",
+    workerId: "worker-333333",
+    ticketId: "ticket-333333",
   });
 
   assert.deepEqual(noticeMetaLabel(questionAnswered.meta), {
@@ -558,6 +581,120 @@ test("buildDisplayItems and noticeMetaLabel preserve strongly typed NoticeInfo v
     tone: "default",
     stage: "done",
   });
+});
+
+test("buildDisplayItems and formatToolLabel render new worker and ticket tools cleanly", () => {
+  assert.equal(formatToolLabel("ticket", { action: "read" }), "ticket read");
+  assert.equal(
+    formatToolLabel("ticket", { action: "read", ticketId: "ticket-abc123" }),
+    "ticket read ticket-abc123",
+  );
+  assert.equal(
+    formatToolLabel("ticket", {
+      action: "todos",
+      todos: [
+        { content: "Step 1", status: "completed" },
+        { content: "Step 2", status: "in_progress" },
+      ],
+    }),
+    "ticket todos (2)",
+  );
+
+  const entries: EntryRecordPayload[] = [
+    {
+      id: 1,
+      conversationId: 1,
+      kind: "pi.assistant",
+      model: [
+        {
+          role: "assistant",
+          timestamp: 1000,
+          content: [
+            {
+              type: "toolCall",
+              id: "t-create",
+              name: "ticket",
+              arguments: { action: "create", title: "Draft OAuth spec" },
+            },
+            {
+              type: "toolCall",
+              id: "w-spawn",
+              name: "worker",
+              arguments: { action: "spawn", ticketId: "ticket-abc123", name: "OAuth Worker" },
+            },
+            {
+              type: "toolCall",
+              id: "w-send",
+              name: "worker",
+              arguments: { action: "send", target: "worker-xyz789", message: "Check tests" },
+            },
+            {
+              type: "toolCall",
+              id: "w-todos",
+              name: "ticket",
+              arguments: {
+                action: "todos",
+                todos: [{ content: "Write tests", status: "in_progress" }],
+              },
+            },
+          ],
+        },
+      ],
+    },
+    {
+      id: 2,
+      conversationId: 1,
+      kind: "pi.tool-result",
+      model: [
+        {
+          role: "toolResult",
+          toolCallId: "t-create",
+          content: 'Created draft ticket ticket-abc123 ("Draft OAuth spec").',
+          isError: false,
+        },
+        {
+          role: "toolResult",
+          toolCallId: "w-spawn",
+          content: "Queued worker-xyz789 (OAuth Worker) with ticket ticket-abc123.",
+          isError: false,
+        },
+        {
+          role: "toolResult",
+          toolCallId: "w-send",
+          content: "Delivered message to worker-xyz789.",
+          isError: false,
+        },
+        {
+          role: "toolResult",
+          toolCallId: "w-todos",
+          content: "Updated TODOs on ticket-abc123 (0/1 completed).",
+          isError: false,
+        },
+      ],
+    },
+  ];
+
+  const items = buildDisplayItems(entries, parseLiveDoc(undefined));
+  assert.deepEqual(
+    items.map((item) => item.kind),
+    ["dispatch", "tools"],
+  );
+
+  const dispatch = items[0];
+  assert.ok(dispatch && dispatch.kind === "dispatch");
+  assert.equal(dispatch.actions.length, 3);
+  assert.equal(dispatch.actions[0]?.verb, "已创建 Ticket");
+  assert.equal(dispatch.actions[0]?.target, "Draft OAuth spec");
+  assert.equal(dispatch.actions[1]?.verb, "已创建 Worker");
+  assert.equal(dispatch.actions[1]?.target, "OAuth Worker");
+  assert.equal(dispatch.actions[1]?.workerId, "worker-xyz789");
+  assert.equal(dispatch.actions[2]?.verb, "已通知 Worker");
+  assert.equal(dispatch.actions[2]?.target, "worker-xyz789");
+  assert.equal(dispatch.actions[2]?.workerId, "worker-xyz789");
+
+  const tools = items[1];
+  assert.ok(tools && tools.kind === "tools");
+  assert.equal(tools.steps[0]?.label, "ticket todos (1)");
 });
 
 test("buildDisplayItems separates user images and <file> parts cleanly", () => {
@@ -609,19 +746,31 @@ test("deriveBoardSummary computes stage priority across questions, workers, and 
   });
 
   const worker = {
-    id: "w1" as const,
+    id: "worker-111111" as const,
+    ticketId: "ticket-111111" as const,
     name: "worker-1",
     status: "idle" as const,
     cwd: "/repo",
+    conversationId: 2,
     createdAt: 100,
     activeTaskCount: 0,
     tasks: [],
   };
 
   const baseBoard: BoardViewPayload = {
-    projectId: "proj-1",
     workers: [worker],
-    tickets: [{ id: "t1", title: "Task 1", status: "open", workerId: "w1", createdAt: 100 }],
+    tickets: [
+      {
+        id: "ticket-111111",
+        title: "Task 1",
+        body: "",
+        todos: [],
+        status: "open",
+        workerId: "worker-111111",
+        createdAt: 100,
+        updatedAt: 100,
+      },
+    ],
     questions: [],
   };
 
@@ -645,7 +794,7 @@ test("deriveBoardSummary computes stage priority across questions, workers, and 
       {
         id: "q1",
         askedAt: 200,
-        items: [{ question: "Proceed?", options: [{ label: "Yes" }] }],
+        items: [{ question: "Proceed?", options: ["Yes"] }],
       },
     ],
   };

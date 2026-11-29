@@ -59,13 +59,15 @@ function noticeDataLabel(data: NoticeData): NoticeLabelInfo {
         workerId: data.workerId,
         ...(data.ticketId !== undefined ? { ticketId: data.ticketId } : {}),
       };
-    case "worker_message":
+    case "ticket_updated":
       return {
-        title: t("transcript.notice.workerMessage", { name: data.workerName || data.workerId }),
+        title: t("transcript.notice.ticketUpdated", {
+          ticketId: data.ticketId,
+          title: data.title || data.ticketId,
+        }),
         tone: "default",
         stage: "done",
-        workerId: data.workerId,
-        ...(data.ticketId !== undefined ? { ticketId: data.ticketId } : {}),
+        ticketId: data.ticketId,
       };
     case "worker_failed":
       return {

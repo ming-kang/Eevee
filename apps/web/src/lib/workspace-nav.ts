@@ -69,19 +69,23 @@ export function partitionBoardTickets(
   tickets: readonly TicketRecordPayload[],
   filterWorkerId?: WorkerId,
 ): {
+  readonly draft: TicketRecordPayload[];
   readonly open: TicketRecordPayload[];
   readonly ended: TicketRecordPayload[];
 } {
   const scoped = filterWorkerId
     ? tickets.filter((ticket) => ticket.workerId === filterWorkerId)
     : tickets;
+  const draft: TicketRecordPayload[] = [];
   const open: TicketRecordPayload[] = [];
   const ended: TicketRecordPayload[] = [];
   for (const ticket of scoped) {
-    if (ticket.status === "open") open.push(ticket);
+    if (ticket.status === "draft") draft.push(ticket);
+    else if (ticket.status === "open") open.push(ticket);
     else ended.push(ticket);
   }
+  draft.sort((a, b) => (b.updatedAt ?? b.createdAt) - (a.updatedAt ?? a.createdAt));
   open.sort((a, b) => b.createdAt - a.createdAt);
   ended.sort((a, b) => (b.closedAt ?? b.createdAt) - (a.closedAt ?? a.createdAt));
-  return { open, ended };
+  return { draft, open, ended };
 }

@@ -101,6 +101,7 @@ const DETAIL_KEYS = [
   "command",
   "query",
   "pattern",
+  "target",
   "name",
   "title",
   "prompt",
@@ -110,6 +111,11 @@ const DETAIL_KEYS = [
   "taskId",
 ];
 
+function flatSnippet(val: string): string {
+  const flat = val.replace(/\s+/g, " ").trim();
+  return flat.length > 72 ? `${flat.slice(0, 71)}…` : flat;
+}
+
 export function formatToolLabel(name: string, args: Record<string, unknown>): string {
   if (name === "read" && typeof args.path === "string") {
     const offset = typeof args.offset === "number" ? `:${args.offset}` : "";
@@ -117,11 +123,45 @@ export function formatToolLabel(name: string, args: Record<string, unknown>): st
   }
   if (name === "bash" && typeof args.command === "string") return args.command;
   if ((name === "edit" || name === "write") && typeof args.path === "string") return args.path;
+  if (name === "ticket" && typeof args.action === "string") {
+    const action = args.action.trim();
+    if (action === "todos") {
+      const count = Array.isArray(args.todos) ? args.todos.length : undefined;
+      return count !== undefined ? `ticket todos (${count})` : "ticket todos";
+    }
+    if (action === "read") {
+      return typeof args.ticketId === "string" && args.ticketId.trim()
+        ? `ticket read ${args.ticketId.trim()}`
+        : "ticket read";
+    }
+    const target =
+      typeof args.ticketId === "string" && args.ticketId.trim()
+        ? args.ticketId.trim()
+        : typeof args.title === "string" && args.title.trim()
+          ? flatSnippet(args.title)
+          : undefined;
+    return target ? `ticket ${action} ${target}` : `ticket ${action}`;
+  }
+  if (name === "worker" && typeof args.action === "string") {
+    const action = args.action.trim();
+    const target =
+      typeof args.target === "string" && args.target.trim()
+        ? args.target.trim()
+        : typeof args.workerId === "string" && args.workerId.trim()
+          ? args.workerId.trim()
+          : typeof args.name === "string" && args.name.trim()
+            ? flatSnippet(args.name)
+            : typeof args.title === "string" && args.title.trim()
+              ? flatSnippet(args.title)
+              : typeof args.ticketId === "string" && args.ticketId.trim()
+                ? args.ticketId.trim()
+                : undefined;
+    return target ? `worker ${action} ${target}` : `worker ${action}`;
+  }
   for (const key of DETAIL_KEYS) {
     const val = args[key];
     if (typeof val === "string" && val.trim()) {
-      const flat = val.replace(/\s+/g, " ").trim();
-      return flat.length > 72 ? `${flat.slice(0, 71)}…` : flat;
+      return flatSnippet(val);
     }
   }
   return name;

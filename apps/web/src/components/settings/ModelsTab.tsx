@@ -69,6 +69,10 @@ export function ModelsTab() {
     setProfiles((prev) => [...prev, createNextIndexedProfile(allModels, prev.length)]);
   };
 
+  const addPresets = (items: readonly IndexedProfile[]) => {
+    setProfiles((prev) => [...prev, ...items]);
+  };
+
   const updateProfile = (uid: number, next: ModelProfile) => {
     setProfiles((prev) =>
       prev.map((item) => (item.uid === uid ? { ...item, profile: next } : item)),
@@ -107,6 +111,7 @@ export function ModelsTab() {
         notes={notes}
         saving={savingProfiles}
         onAddProfile={addProfile}
+        onAddPresets={addPresets}
         onUpdateProfile={updateProfile}
         onRemoveProfile={removeProfile}
         onNotesChange={setNotes}
