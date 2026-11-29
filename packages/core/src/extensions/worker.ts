@@ -262,10 +262,9 @@ export function createWorkerExtension(deps: WorkerExtensionDeps = {}) {
       },
     }),
     {
-      promptSnippet: "Read your assigned Ticket or update its TODO checklist",
+      promptSnippet: "Read your assigned Ticket specification or update its TODO checklist",
       promptGuidelines: [
-        'Use ticket({ action: "read" }) after context compaction or a ticket_updated notice to re-read the full Ticket specification.',
-        'Use ticket({ action: "todos", todos: [...] }) to break down multi-step work and keep progress up to date.',
+        "Call ticket(read) after context compaction or a ticket_updated notice to reload the full Ticket specification, and keep ticket(todos) updated as steps progress.",
       ],
     },
   );

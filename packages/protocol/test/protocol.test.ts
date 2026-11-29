@@ -314,7 +314,6 @@ test("protocol schemas validate IDs, enums, project, message, board, and stream 
     title: "Demo",
     workspaces: ["/tmp/demo"],
     memory: "Keep tests fast",
-    models: { router: model },
     createdAt: 1,
     updatedAt: 2,
   };
@@ -1169,7 +1168,6 @@ test("protocol 4C schemas and EeveeClient methods validate providers, auth, mode
       title: "New Title",
       workspaces: ["/tmp/ws1"],
       memory: null,
-      models: null,
     }),
     true,
   );
@@ -2617,7 +2615,6 @@ test("Task 6 protocol schemas and client methods decode merge updates, project t
   assert.equal(
     compile(UpdateProjectRequestSchema).check({
       merge: true,
-      models: { worker: { provider: "anthropic", modelId: "claude" } },
       tools: { router: { grep: true } },
     }),
     true,

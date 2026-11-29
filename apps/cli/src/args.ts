@@ -321,13 +321,11 @@ export function parseKeyValueFlags(
   return record;
 }
 
-export function addModelSlotOptions(command: Command, prefix?: string): Command {
-  const describe = (role: string) =>
-    prefix === undefined ? `${role} model override` : `${prefix} ${role} model`;
+export function addModelSlotOptions(command: Command, prefix = "Default"): Command {
   return command
-    .option("--router-model <provider/modelId>", describe("Router"))
-    .option("--worker-model <provider/modelId>", describe("Worker"))
-    .option("--dreamer-model <provider/modelId>", describe("Dreamer"));
+    .option("--router-model <provider/modelId>", `${prefix} Router model`)
+    .option("--worker-model <provider/modelId>", `${prefix} Worker model`)
+    .option("--dreamer-model <provider/modelId>", `${prefix} Dreamer model`);
 }
 
 export function addToolSettingsOptions(command: Command): Command {

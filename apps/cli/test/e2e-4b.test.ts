@@ -122,16 +122,23 @@ test("Slice 4B E2E: ask_user -> answer -> watch w1 -> bg task -> direct send -> 
   });
 
   try {
+    const configSetRes = await fixture.runCli([
+      "config",
+      "set",
+      "--router-model",
+      "mock/test-model",
+      "--worker-model",
+      "mock/test-model",
+      "--json",
+    ]);
+    assert.equal(configSetRes.code, 0, configSetRes.stderr);
+
     const createRes = await fixture.runCli([
       "project",
       "create",
       fixture.workspaceDir,
       "--title",
       "Ops Demo",
-      "--router-model",
-      "mock/test-model",
-      "--worker-model",
-      "mock/test-model",
       "--json",
     ]);
     assert.equal(createRes.code, 0, createRes.stderr);
@@ -497,16 +504,23 @@ test("Slice 4B E2E: watch reconnect with lastEventId delivers only missed entrie
   });
 
   try {
+    const configSetRes = await fixture.runCli([
+      "config",
+      "set",
+      "--router-model",
+      "mock/test-model",
+      "--worker-model",
+      "mock/test-model",
+      "--json",
+    ]);
+    assert.equal(configSetRes.code, 0, configSetRes.stderr);
+
     const createRes = await fixture.runCli([
       "project",
       "create",
       fixture.workspaceDir,
       "--title",
       "Resume Demo",
-      "--router-model",
-      "mock/test-model",
-      "--worker-model",
-      "mock/test-model",
       "--json",
     ]);
     assert.equal(createRes.code, 0, createRes.stderr);

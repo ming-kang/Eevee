@@ -2,12 +2,10 @@ import { resolve } from "node:path";
 import type { UpdateProjectRequest } from "@eevee/protocol";
 import type { Command } from "commander";
 import {
-  addModelSlotOptions,
   addToolSettingsOptions,
-  type ModelAndToolFlagOptions,
-  type ModelSlotFlagOptions,
-  parseModelAndToolFlags,
+  parseToolsSettingsFlags,
   readTextInput,
+  type ToolSettingsFlagOptions,
 } from "../args.ts";
 import { runEngineCommand } from "../command-helpers.ts";
 import { formatProjectUsage, tabular } from "../format.ts";
@@ -15,18 +13,17 @@ import { formatProjectUsage, tabular } from "../format.ts";
 export function registerProjectCommands(program: Command, env: NodeJS.ProcessEnv): void {
   const projectCommand = program.command("project").description("Manage Eevee projects");
 
-  const projectCreateCommand = projectCommand
+  projectCommand
     .command("create")
     .description("Create a new project")
     .argument("[workspaces...]", "Workspace directories (defaults to current working directory)")
     .option("--title <title>", "Human-readable project title")
-    .option("--memory <text>", "Initial project memory instructions");
-  addModelSlotOptions(projectCreateCommand)
+    .option("--memory <text>", "Initial project memory instructions")
     .option("--json", "Output JSON")
     .action(
       async (
         workspaces: string[],
-        options: ModelSlotFlagOptions & {
+        options: {
           title?: string;
           memory?: string;
           json?: boolean;
@@ -35,7 +32,6 @@ export function registerProjectCommands(program: Command, env: NodeJS.ProcessEnv
         const resolvedWorkspaces = (workspaces.length > 0 ? workspaces : [process.cwd()]).map(
           (dir) => resolve(dir),
         );
-        const { models } = parseModelAndToolFlags(options);
 
         await runEngineCommand(
           env,
@@ -45,7 +41,6 @@ export function registerProjectCommands(program: Command, env: NodeJS.ProcessEnv
               workspaces: resolvedWorkspaces,
               ...(options.title === undefined ? {} : { title: options.title }),
               ...(options.memory === undefined ? {} : { memory: options.memory }),
-              ...(models === undefined ? {} : { models }),
             }),
           ({ project }) =>
             `Created project ${project.id} (${project.title})\nWorkspaces: ${project.workspaces.join(", ")}`,
@@ -71,41 +66,29 @@ export function registerProjectCommands(program: Command, env: NodeJS.ProcessEnv
 
   const projectUpdateCommand = projectCommand
     .command("update")
-    .description("Update project metadata, workspaces, memory, or model overrides")
+    .description("Update project metadata, workspaces, memory, or tool overrides")
     .argument("<project>", "Project ID")
     .option("--title <title>", "New project title")
     .option("--workspace <dirs...>", "Replace project workspace directories")
     .option("--memory <text>", "Set project memory instructions")
     .option("--clear-memory", "Clear project memory instructions");
-  addModelSlotOptions(projectUpdateCommand).option(
-    "--clear-models",
-    "Clear project model overrides",
-  );
   addToolSettingsOptions(projectUpdateCommand)
     .option("--clear-tools", "Clear project tool overrides to inherit global settings")
     .option("--json", "Output JSON")
     .action(
       async (
         projectId: string,
-        options: ModelAndToolFlagOptions & {
+        options: ToolSettingsFlagOptions & {
           title?: string;
           workspace?: string[];
           memory?: string;
           clearMemory?: boolean;
-          clearModels?: boolean;
           clearTools?: boolean;
           json?: boolean;
         },
       ) => {
         if (options.memory !== undefined && options.clearMemory) {
           throw new Error("Cannot combine --memory and --clear-memory");
-        }
-        const hasModelFlag =
-          options.routerModel !== undefined ||
-          options.workerModel !== undefined ||
-          options.dreamerModel !== undefined;
-        if (hasModelFlag && options.clearModels) {
-          throw new Error("Cannot combine model override flags with --clear-models");
         }
         const hasToolsFlag =
           options.routerTools !== undefined ||
@@ -115,7 +98,7 @@ export function registerProjectCommands(program: Command, env: NodeJS.ProcessEnv
         if (hasToolsFlag && options.clearTools) {
           throw new Error("Cannot combine tool override flags with --clear-tools");
         }
-        const { models, tools } = parseModelAndToolFlags(options);
+        const tools = parseToolsSettingsFlags(options);
         const patch: UpdateProjectRequest = {};
         if (options.title !== undefined) patch.title = options.title;
         if (options.workspace !== undefined) {
@@ -123,11 +106,9 @@ export function registerProjectCommands(program: Command, env: NodeJS.ProcessEnv
         }
         if (options.clearMemory) patch.memory = null;
         else if (options.memory !== undefined) patch.memory = options.memory;
-        if (options.clearModels) patch.models = null;
-        else if (models !== undefined) patch.models = models;
         if (options.clearTools) patch.tools = null;
         else if (tools !== undefined) patch.tools = tools;
-        if (models !== undefined || tools !== undefined) patch.merge = true;
+        if (tools !== undefined) patch.merge = true;
 
         if (Object.keys(patch).length === 0) {
           throw new Error("Specify at least one field to update.");

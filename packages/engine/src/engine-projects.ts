@@ -218,9 +218,6 @@ export async function updateProject(
   const openHandle = deps.pool.getOpenHandle(projectId);
   if (openHandle !== undefined) {
     deps.pool.touch(projectId);
-    if (patch.models !== undefined) {
-      await openHandle.reconfigureRouterModel(deps.knobs.modelSlots(projectId).router);
-    }
     if (patch.workspaces !== undefined) {
       await openHandle.reconfigureWorkspaces(updated.workspaces);
       await deps.pool.updateProjectMcpRoots(projectId, updated.workspaces);

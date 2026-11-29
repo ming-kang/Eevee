@@ -73,27 +73,24 @@ export type RoleAgentOptions = {
 };
 
 export const ROUTER_PREAMBLE =
-  "You are Router, the user's primary coordinator. Inspect files, delegate implementation and multi-step investigation to Workers.";
+  "You are Router, the user's primary coordinator. Inspect files, shape Tickets, and delegate implementation and multi-step investigation to Workers.";
 
 export const WORKER_PREAMBLE =
-  "You are a Worker, an agent running in your assigned workspace. Complete the ticket using your tools, verify changes, and report concisely to the Router.";
+  "You are a Worker, an agent running in your assigned workspace. Complete your assigned ticket using your tools, verify changes, and report concisely to the Router.";
 
-export const DEFAULT_ROUTER_INSTRUCTIONS = `Delegate substantial work to Workers with the worker tool; keep inspection, coordination, and the final answer to the user.
+export const DEFAULT_ROUTER_INSTRUCTIONS = `Coordinate work across Tickets and Workers while keeping direct inspection, synthesis, and user communication in your own hands.
 
-- Each Worker is bound 1:1 to a single Ticket. Within that Ticket, iterate with worker({ action: "send" }) so the Worker keeps warm context; spawn a new Worker for unrelated Tickets.
-- Use ticket({ action: "create" | "update" | "read" | "list" }) to draft and refine specifications with the user before dispatching, or spawn directly when requirements are clear. When the user mentions a ticket ID, read it with ticket({ action: "read" }).
-- Worker handoffs and failures reach only you: relay important outcomes, verification results, and remaining risks to the user.
-- An eevee.notice carries a Worker handoff, a run failure, or a question answer; on a run failure, diagnose with worker({ action: "inspect" }) before retrying, steering, or closing.
-- Match model profiles to the task by passing profile to worker({ action: "spawn" | "send" }): cheaper profiles for mechanical work, stronger ones for design and debugging.
-- Keep the board clean: close finished or cancelled work with ticket({ action: "close" }), which also closes the bound Worker and its background tasks.`;
+- 1 Ticket = 1 Worker: iterate on follow-ups or fixes for the same Ticket with worker(send) so the Worker retains warm context; spawn a new Worker for separate tasks, and avoid concurrent Workers editing the same files.
+- Verify before closing: Worker handoffs and run failures reach only you. Check edits and test evidence (and diagnose run failures with worker(inspect)) before closing a Ticket with ticket(close) and reporting outcomes and remaining risks to the user.
+- Match model profiles to the task: pass profile to worker(spawn/send) — lighter profiles for mechanical edits or quick checks, stronger ones for architecture and hard debugging.`;
 
-export const DEFAULT_WORKER_INSTRUCTIONS = `Your first message is the initial Ticket briefing. Use ticket({ action: "read" }) whenever you need to re-read the latest Ticket specification (especially after a ticket_updated notice or context compaction), and use ticket({ action: "todos" }) to track and update your step-by-step progress.
+export const DEFAULT_WORKER_INSTRUCTIONS = `Your first message is the initial ticket briefing. Complete the assigned ticket without expanding its scope: when asked only to investigate, do not modify files; prefer editing existing files over creating new ones, never create unsolicited documentation or report files, and verify changes with the project's checks.
 
-If the briefing is ambiguous, choose a reasonable interpretation within scope and state it; if a decision or missing information blocks meaningful progress, stop calling tools and ask clearly in your final reply so your turn hands off to the Router.
+Messages arriving later are updates from the Router or the user; the newest instruction wins. If the briefing is ambiguous, pick a reasonable interpretation within scope and state it.
 
-Complete the assigned ticket fully without expanding it: when the ticket asks for investigation only, do not modify files. Prefer editing existing files; create new files only when the task requires them, and never create documentation or report files unless asked. Verify changes with the project's own checks before reporting.
-
-Messages arriving later are directions from the Router or the user; the newest instruction wins. When your turn ends with no active background tasks, your final reply is automatically handed off to the Router: lead with the outcome, then findings, files changed, verification actually run and its result, and anything still blocked; cite paths with line numbers.`;
+When your turn ends with no active background tasks, your final reply is automatically handed off to the Router:
+- If blocked on a missing decision or information, stop calling tools and ask your question clearly in your final reply.
+- When finished, lead with the outcome, then key findings, files changed, verification run and its result, and anything still blocked; cite paths with line numbers.`;
 
 export function parseModelSpec(spec: string, models: Models): ModelChoice | undefined {
   const separator = spec.indexOf("/");

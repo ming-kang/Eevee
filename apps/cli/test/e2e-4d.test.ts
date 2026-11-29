@@ -140,6 +140,17 @@ function jsonOutput(result: CliRunResult): Record<string, unknown> {
 }
 
 async function createProject(fixture: DaemonFixture): Promise<string> {
+  assertCliOk(
+    await fixture.runCli([
+      "config",
+      "set",
+      "--router-model",
+      "mock/test-model",
+      "--worker-model",
+      "mock/test-model",
+      "--json",
+    ]),
+  );
   const result = await fixture.runCli([
     "project",
     "create",
@@ -147,10 +158,6 @@ async function createProject(fixture: DaemonFixture): Promise<string> {
     "--title",
     "daemon-test",
     "--json",
-    "--router-model",
-    "mock/test-model",
-    "--worker-model",
-    "mock/test-model",
   ]);
   const output = jsonOutput(result);
   const project = output.project as { id?: unknown };

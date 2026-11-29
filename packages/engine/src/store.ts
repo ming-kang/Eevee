@@ -6,9 +6,7 @@ import {
   type CreateProjectRequest,
   type McpServerEntryInput,
   McpServerEntryInputSchema,
-  type ModelChoice,
   type ModelSlotsOverride,
-  ModelSlotsOverrideSchema,
   type ProjectSummary,
   parseWithSchema,
   type SkillPolicyMap,
@@ -22,7 +20,6 @@ export type UpdateProjectInput = {
   readonly title?: string;
   readonly workspaces?: readonly string[];
   readonly memory?: string | null;
-  readonly models?: ModelSlotsOverride | null;
   readonly tools?: ToolsSettings | null;
   readonly merge?: boolean;
 };
@@ -32,7 +29,6 @@ type ProjectRow = {
   readonly title: string;
   readonly workspaces_json: string;
   readonly memory: string | null;
-  readonly models_json: string | null;
   readonly tools_json: string | null;
   readonly created_at: number;
   readonly updated_at: number;
@@ -68,7 +64,6 @@ const MIGRATIONS: readonly Migration[] = [
         title TEXT NOT NULL,
         workspaces_json TEXT NOT NULL,
         memory TEXT,
-        models_json TEXT,
         tools_json TEXT,
         skills_policy_json TEXT,
         mcp_json TEXT,
@@ -146,22 +141,6 @@ export function mergeToolsSettings(
   };
 }
 
-function cloneModelChoice(choice: ModelChoice): ModelChoice {
-  return {
-    provider: choice.provider,
-    modelId: choice.modelId,
-    ...(choice.thinkingLevel === undefined ? {} : { thinkingLevel: choice.thinkingLevel }),
-  };
-}
-
-function cloneModelSlots(models: ModelSlotsOverride): ModelSlotsOverride {
-  return {
-    ...(models.router === undefined ? {} : { router: cloneModelChoice(models.router) }),
-    ...(models.worker === undefined ? {} : { worker: cloneModelChoice(models.worker) }),
-    ...(models.dreamer === undefined ? {} : { dreamer: cloneModelChoice(models.dreamer) }),
-  };
-}
-
 function cloneToolsSettings(tools: ToolsSettings): ToolsSettings {
   const router = tools.router === undefined ? undefined : { ...tools.router };
   const worker = tools.worker === undefined ? undefined : { ...tools.worker };
@@ -187,7 +166,6 @@ function cloneProject(project: ProjectSummary): ProjectSummary {
     title: project.title,
     workspaces: [...project.workspaces],
     ...(project.memory === undefined ? {} : { memory: project.memory }),
-    ...(project.models === undefined ? {} : { models: cloneModelSlots(project.models) }),
     ...(project.tools === undefined ? {} : { tools: cloneToolsSettings(project.tools) }),
     createdAt: project.createdAt,
     updatedAt: project.updatedAt,
@@ -224,14 +202,6 @@ function rowToProject(row: ProjectRow): ProjectSummary {
     ProjectWorkspacesSchema,
     `project "${row.id}" workspaces_json`,
   );
-  const models =
-    row.models_json === null
-      ? undefined
-      : parseJsonColumn(
-          row.models_json,
-          ModelSlotsOverrideSchema,
-          `project "${row.id}" models_json`,
-        );
   const tools =
     row.tools_json === null
       ? undefined
@@ -241,7 +211,6 @@ function rowToProject(row: ProjectRow): ProjectSummary {
     title: row.title,
     workspaces,
     ...(row.memory === null ? {} : { memory: row.memory }),
-    ...(models === undefined ? {} : { models }),
     ...(tools === undefined ? {} : { tools }),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -352,9 +321,7 @@ export class EngineStore {
     const now = Date.now();
     const workspacesJson = JSON.stringify(workspaces);
     const memory = input.memory ?? null;
-    const normalizedModels = input.models === undefined ? undefined : cloneModelSlots(input.models);
     const normalizedTools = input.tools === undefined ? undefined : cloneToolsSettings(input.tools);
-    const modelsJson = normalizedModels === undefined ? null : JSON.stringify(normalizedModels);
     const toolsJson = normalizedTools === undefined ? null : JSON.stringify(normalizedTools);
 
     return this.transaction(() => {
@@ -368,17 +335,16 @@ export class EngineStore {
 
       this.#db
         .prepare(
-          `INSERT INTO projects (id, title, workspaces_json, memory, models_json, tools_json, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO projects (id, title, workspaces_json, memory, tools_json, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
         )
-        .run(id, title, workspacesJson, memory, modelsJson, toolsJson, now, now);
+        .run(id, title, workspacesJson, memory, toolsJson, now, now);
 
       const created: ProjectSummary = {
         id,
         title,
         workspaces,
         ...(memory === null ? {} : { memory }),
-        ...(normalizedModels === undefined ? {} : { models: normalizedModels }),
         ...(normalizedTools === undefined ? {} : { tools: normalizedTools }),
         createdAt: now,
         updatedAt: now,
@@ -418,7 +384,7 @@ export class EngineStore {
     }
     const rows = this.#db
       .prepare(
-        `SELECT id, title, workspaces_json, memory, models_json, tools_json, created_at, updated_at
+        `SELECT id, title, workspaces_json, memory, tools_json, created_at, updated_at
          FROM projects
          ORDER BY created_at ASC, id ASC`,
       )
@@ -438,7 +404,7 @@ export class EngineStore {
     if (this.#projectsListCache !== undefined) return undefined;
     const row = this.#db
       .prepare(
-        `SELECT id, title, workspaces_json, memory, models_json, tools_json, created_at, updated_at
+        `SELECT id, title, workspaces_json, memory, tools_json, created_at, updated_at
          FROM projects
          WHERE id = ?`,
       )
@@ -477,14 +443,6 @@ export class EngineStore {
             ? patch.memory
             : (existing.memory ?? null);
       const merge = patch.merge === true;
-      const mergedModels =
-        patch.models === null
-          ? undefined
-          : patch.models !== undefined
-            ? merge
-              ? mergeModelSlots(existing.models, patch.models)
-              : patch.models
-            : existing.models;
       const mergedTools =
         patch.tools === null
           ? undefined
@@ -493,21 +451,19 @@ export class EngineStore {
               ? mergeToolsSettings(existing.tools, patch.tools)
               : patch.tools
             : existing.tools;
-      const nextModels = mergedModels === undefined ? undefined : cloneModelSlots(mergedModels);
       const nextTools = mergedTools === undefined ? undefined : cloneToolsSettings(mergedTools);
       const updatedAt = Date.now();
 
       this.#db
         .prepare(
           `UPDATE projects
-           SET title = ?, workspaces_json = ?, memory = ?, models_json = ?, tools_json = ?, updated_at = ?
+           SET title = ?, workspaces_json = ?, memory = ?, tools_json = ?, updated_at = ?
            WHERE id = ?`,
         )
         .run(
           nextTitle,
           JSON.stringify(nextWorkspaces),
           nextMemory,
-          nextModels === undefined ? null : JSON.stringify(nextModels),
           nextTools === undefined ? null : JSON.stringify(nextTools),
           updatedAt,
           id,
@@ -518,7 +474,6 @@ export class EngineStore {
         title: nextTitle,
         workspaces: nextWorkspaces,
         ...(nextMemory === null ? {} : { memory: nextMemory }),
-        ...(nextModels === undefined ? {} : { models: nextModels }),
         ...(nextTools === undefined ? {} : { tools: nextTools }),
         createdAt: existing.createdAt,
         updatedAt,

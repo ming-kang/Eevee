@@ -403,8 +403,8 @@ export class ProjectPool {
   async applySettingsLive(): Promise<void> {
     this.#rescheduleHibernateSweeper();
     await Promise.all(
-      [...this.#projects.entries()].map(async ([projectId, entry]) => {
-        await entry.handle.reconfigureRouterModel(this.#deps.knobs.modelSlots(projectId).router);
+      [...this.#projects.values()].map(async (entry) => {
+        await entry.handle.reconfigureRouterModel(this.#deps.knobs.modelSlots().router);
         await entry.handle.reconfigureTools();
         entry.handle.requestPump();
       }),
@@ -594,7 +594,7 @@ export class ProjectPool {
         title: project.title,
         workspaces: project.workspaces,
         models: () => this.#deps.models(),
-        modelSlots: () => knobs.modelSlots(project.id),
+        modelSlots: () => knobs.modelSlots(),
         mcpHub: projectMcpHub ?? mcpHub,
         baseExtensionOptions: {
           globalDir: layout.root,

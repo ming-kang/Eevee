@@ -2450,11 +2450,6 @@ test("project update sends atomic merge:true PATCH and mcp add normalizes codemo
     id: "demo",
     title: "Demo",
     workspaces: ["/ws/demo"],
-    models: {
-      router: { provider: "openai", modelId: "gpt-4o-mini" },
-      worker: { provider: "anthropic", modelId: "claude-sonnet" },
-      dreamer: { provider: "openai", modelId: "gpt-4o-mini" },
-    },
     tools: {
       router: { ls: false, grep: true },
       worker: { bash: false },
@@ -2509,15 +2504,6 @@ test("project update sends atomic merge:true PATCH and mcp add normalizes codemo
       project = {
         ...project,
         ...(typeof body.title === "string" ? { title: body.title } : {}),
-        ...(body.models === null
-          ? {}
-          : body.models !== undefined
-            ? {
-                models: body.merge
-                  ? { ...project.models, ...(body.models as typeof project.models) }
-                  : (body.models as typeof project.models),
-              }
-            : {}),
         ...(body.tools === null
           ? {}
           : body.tools !== undefined
@@ -2606,18 +2592,6 @@ test("project update sends atomic merge:true PATCH and mcp add normalizes codemo
   try {
     const run = (argv: string[]) => createProgram(env).parseAsync(["node", "eevee", ...argv]);
 
-    await run(["project", "update", "demo", "--router-model", "openai/gpt-5"]);
-    assert.deepEqual(calls.at(-1), {
-      method: "PATCH",
-      url: "/projects/demo",
-      body: {
-        models: {
-          router: { provider: "openai", modelId: "gpt-5" },
-        },
-        merge: true,
-      },
-    });
-
     await run(["project", "update", "demo", "--worker-tools", "+powershell"]);
     assert.deepEqual(calls.at(-1), {
       method: "PATCH",
@@ -2642,11 +2616,11 @@ test("project update sends atomic merge:true PATCH and mcp add normalizes codemo
       },
     });
 
-    await run(["project", "update", "demo", "--clear-models", "--clear-tools"]);
+    await run(["project", "update", "demo", "--clear-tools"]);
     assert.deepEqual(calls.at(-1), {
       method: "PATCH",
       url: "/projects/demo",
-      body: { models: null, tools: null },
+      body: { tools: null },
     });
 
     await run(["project", "update", "demo", "--title", "Renamed"]);

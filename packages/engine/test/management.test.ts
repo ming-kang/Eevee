@@ -1369,7 +1369,6 @@ test("EngineStore PRAGMA user_version migrations are idempotent, upgrade legacy 
           title TEXT NOT NULL,
           workspaces_json TEXT NOT NULL,
           memory TEXT,
-          models_json TEXT,
           created_at INTEGER NOT NULL,
           updated_at INTEGER NOT NULL
         );
@@ -1381,7 +1380,7 @@ test("EngineStore PRAGMA user_version migrations are idempotent, upgrade legacy 
       `);
       rawMissing
         .prepare(
-          "INSERT INTO projects (id, title, workspaces_json, memory, models_json, created_at, updated_at) VALUES (?, ?, ?, NULL, NULL, 1, 1)",
+          "INSERT INTO projects (id, title, workspaces_json, memory, created_at, updated_at) VALUES (?, ?, ?, NULL, 1, 1)",
         )
         .run("legacy-1", "Legacy One", JSON.stringify([dir]));
     } finally {
@@ -1408,7 +1407,6 @@ test("EngineStore PRAGMA user_version migrations are idempotent, upgrade legacy 
           title TEXT NOT NULL,
           workspaces_json TEXT NOT NULL,
           memory TEXT,
-          models_json TEXT,
           tools_json TEXT,
           skills_policy_json TEXT,
           mcp_json TEXT,
@@ -1423,7 +1421,7 @@ test("EngineStore PRAGMA user_version migrations are idempotent, upgrade legacy 
       `);
       rawWithCols
         .prepare(
-          "INSERT INTO projects (id, title, workspaces_json, memory, models_json, tools_json, skills_policy_json, mcp_json, created_at, updated_at) VALUES (?, ?, ?, NULL, NULL, NULL, ?, ?, 1, 1)",
+          "INSERT INTO projects (id, title, workspaces_json, memory, tools_json, skills_policy_json, mcp_json, created_at, updated_at) VALUES (?, ?, ?, NULL, NULL, ?, ?, 1, 1)",
         )
         .run(
           "legacy-2",
@@ -1489,10 +1487,6 @@ test("PATCH /projects/:id supports atomic merge mode alongside default wholesale
       const created = await client.createProject({
         workspaces: [ws],
         title: "MergeMode",
-        models: {
-          router: { provider: faux.provider.id, modelId: MODEL_ID, thinkingLevel: "low" },
-          worker: { provider: faux.provider.id, modelId: MODEL_ID, thinkingLevel: "medium" },
-        },
         tools: {
           router: { ls: false, read: true },
           worker: { bash: false },
@@ -1503,19 +1497,10 @@ test("PATCH /projects/:id supports atomic merge mode alongside default wholesale
 
       const merged = await client.updateProject(projectId, {
         merge: true,
-        models: {
-          worker: { provider: faux.provider.id, modelId: MODEL_ID, thinkingLevel: "high" },
-          dreamer: { provider: faux.provider.id, modelId: MODEL_ID },
-        },
         tools: {
           router: { grep: true },
           codemode: { inlineBudget: 5_000 },
         },
-      });
-      assert.deepEqual(merged.project.models, {
-        router: { provider: faux.provider.id, modelId: MODEL_ID, thinkingLevel: "low" },
-        worker: { provider: faux.provider.id, modelId: MODEL_ID, thinkingLevel: "high" },
-        dreamer: { provider: faux.provider.id, modelId: MODEL_ID },
       });
       assert.deepEqual(merged.project.tools, {
         router: { ls: false, read: true, grep: true },
@@ -1524,11 +1509,7 @@ test("PATCH /projects/:id supports atomic merge mode alongside default wholesale
       });
 
       const replaced = await client.updateProject(projectId, {
-        models: { router: { provider: faux.provider.id, modelId: MODEL_ID } },
         tools: { worker: { powershell: true } },
-      });
-      assert.deepEqual(replaced.project.models, {
-        router: { provider: faux.provider.id, modelId: MODEL_ID },
       });
       assert.deepEqual(replaced.project.tools, {
         worker: { powershell: true },
@@ -1536,10 +1517,8 @@ test("PATCH /projects/:id supports atomic merge mode alongside default wholesale
 
       const cleared = await client.updateProject(projectId, {
         merge: true,
-        models: null,
         tools: null,
       });
-      assert.equal(cleared.project.models, undefined);
       assert.equal(cleared.project.tools, undefined);
     } finally {
       await foreground.close();
@@ -1675,7 +1654,6 @@ test("EngineStore caches isolate callers, invalidate on writes/rollbacks, expose
       const p1 = store.createProject({
         workspaces: [dir],
         title: "Alpha",
-        models: { router: { provider: "p", modelId: "m1" } },
         tools: { router: { ls: false } },
       });
       assert.throws(() => store.updateProject(p1.id, { title: "   " }), StoreValidationError);

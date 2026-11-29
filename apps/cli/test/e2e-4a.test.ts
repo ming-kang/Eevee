@@ -89,6 +89,17 @@ test("Slice 4A E2E: rejects invalid auth, runs Router -> Worker -> Handoff -> Bo
     parseWithSchema(HealthResponseSchema, health);
     assert.equal(health.ok, true);
 
+    const configSetRes = await fixture.runCli([
+      "config",
+      "set",
+      "--router-model",
+      "mock/test-model",
+      "--worker-model",
+      "mock/test-model",
+      "--json",
+    ]);
+    assert.equal(configSetRes.code, 0, configSetRes.stderr);
+
     const createRes = await fixture.runCli([
       "project",
       "create",
@@ -97,10 +108,6 @@ test("Slice 4A E2E: rejects invalid auth, runs Router -> Worker -> Handoff -> Bo
       "E2E Demo",
       "--memory",
       "Always delegate file writes.",
-      "--router-model",
-      "mock/test-model",
-      "--worker-model",
-      "mock/test-model",
       "--json",
     ]);
     assert.equal(createRes.code, 0, createRes.stderr);

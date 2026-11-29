@@ -219,7 +219,7 @@ export async function putEngineSettings(
 }
 
 export type EngineKnobs = {
-  readonly modelSlots: (projectId: string) => ModelSlots;
+  readonly modelSlots: () => ModelSlots;
   readonly maxActiveWorkers: () => number;
   readonly backgroundAfterMs: () => number;
   readonly routerContextTokens: () => number;
@@ -231,13 +231,12 @@ export function engineKnobs(store: EngineStore, defaults: EngineDefaults): Engin
   return {
     toolPolicy: (projectId) =>
       mergeToolsSettings(effectiveEngineSettings(store).tools, store.getProject(projectId)?.tools),
-    modelSlots: (projectId) => {
-      const project = store.getProject(projectId);
+    modelSlots: () => {
       const settingsModels = effectiveEngineSettings(store).models;
       const slots = defaults.defaultModelSlots;
-      const router = project?.models?.router ?? settingsModels?.router ?? slots?.router;
-      const worker = project?.models?.worker ?? settingsModels?.worker ?? slots?.worker;
-      const dreamer = project?.models?.dreamer ?? settingsModels?.dreamer ?? slots?.dreamer;
+      const router = settingsModels?.router ?? slots?.router;
+      const worker = settingsModels?.worker ?? slots?.worker;
+      const dreamer = settingsModels?.dreamer ?? slots?.dreamer;
       return {
         ...(router === undefined ? {} : { router }),
         ...(worker === undefined ? {} : { worker }),

@@ -417,10 +417,9 @@ export function createRouterExtension(deps: RouterExtensionDeps) {
       },
     }),
     {
-      promptSnippet: "Create, update, read, list, close, or delete project Tickets",
+      promptSnippet: "Draft, read, update, list, close, or delete project Tickets",
       promptGuidelines: [
-        'Use ticket({ action: "create" | "update" }) to draft and refine Markdown specifications and initial TODOs before spawning a Worker, or ticket({ action: "read" }) when the user references a Ticket ID.',
-        'Use ticket({ action: "close", ticketId, status: "done" | "cancelled" }) when a Ticket finishes; closing a Ticket automatically closes its bound Worker and background tasks.',
+        "Co-create drafts with ticket(create/update) when requirements need shaping; read any @ticket-xxxxxx the user mentions with ticket(read); close finished or cancelled work with ticket(close), which also closes its bound Worker and background tasks.",
       ],
     },
   );
@@ -931,12 +930,11 @@ export function createRouterExtension(deps: RouterExtensionDeps) {
     }),
     {
       promptSnippet:
-        "Spawn a Worker for a Ticket, send messages/steer, interrupt a run, or inspect Workers and task logs",
+        "Spawn a Worker for a Ticket, send/steer messages, interrupt, or inspect runs and task logs",
       promptGuidelines: [
-        'Use worker({ action: "spawn" }) for substantial implementation, multi-step investigation, and verification; handle single known-path read-only lookups directly.',
+        "Use worker(spawn) for implementation, multi-step investigation, and verification; handle single known-path read-only lookups directly.",
         "Give each Ticket/Worker a self-contained briefing: the goal, prior findings or ruled-out options, relevant paths and constraints, whether to investigate or edit, and expected verification; for open investigations, hand over the question rather than a fragile step-by-step procedure, and state any report-length limit. The Worker cannot see this conversation.",
-        'Use worker({ action: "send" }) to reply or steer a Worker within its Ticket, worker({ action: "interrupt" }) to pause an active turn while keeping background tasks alive, and worker({ action: "inspect" }) to check board state, transcripts, or task output.',
-        "Keep ownership of synthesis: verify Worker edits and test evidence before closing a Ticket as done, and avoid concurrent Workers writing to the same files or shared state.",
+        "Use worker(send) to reply or steer a Worker within its Ticket, worker(interrupt) to pause an active turn while keeping background tasks alive, and worker(inspect) to check board state, transcripts, or task output.",
       ],
     },
   );

@@ -17,7 +17,6 @@ import { MAX_MESSAGE_ATTACHMENTS } from "../file-parts.ts";
 import {
   BackgroundTaskStatusSchema,
   ModelChoiceSchema,
-  ModelSlotsOverrideSchema,
   ProjectIdSchema,
   QuestionIdSchema,
   SubmissionStatusSchema,
@@ -39,7 +38,6 @@ export const ProjectSummarySchema = obj({
   title: str({ minLength: 1 }),
   workspaces: arr(str({ minLength: 1 }), { minItems: 1 }),
   memory: opt(str()),
-  models: opt(ModelSlotsOverrideSchema),
   tools: opt(ToolsSettingsSchema),
   createdAt: num({ minimum: 0 }),
   updatedAt: num({ minimum: 0 }),
@@ -50,7 +48,6 @@ export const CreateProjectRequestSchema = obj({
   title: opt(str({ minLength: 1 })),
   workspaces: arr(str({ minLength: 1 }), { minItems: 1 }),
   memory: opt(str()),
-  models: opt(ModelSlotsOverrideSchema),
   tools: opt(ToolsSettingsSchema),
 });
 export type CreateProjectRequest = Static<typeof CreateProjectRequestSchema>;
@@ -68,7 +65,6 @@ export const UpdateProjectRequestSchema = obj({
   title: opt(str({ minLength: 1 })),
   workspaces: opt(arr(str({ minLength: 1 }), { minItems: 1 })),
   memory: opt(nullable(str())),
-  models: opt(nullable(ModelSlotsOverrideSchema)),
   tools: opt(nullable(ToolsSettingsSchema)),
   merge: opt(bool()),
 });
