@@ -189,8 +189,11 @@ export async function listModels(
 export async function refreshModels(
   deps: ProviderDeps,
   input: RefreshModelsRequest = {},
+  reloadRuntime: () => Promise<void> = async () => {
+    await deps.runtime?.().reload();
+  },
 ): Promise<RefreshModelsResponse> {
-  await deps.runtime?.().reload();
+  await reloadRuntime();
   const result = await deps.models().refresh({
     ...(input.providers === undefined ? {} : { providers: input.providers }),
     ...(input.force === undefined ? {} : { force: input.force }),

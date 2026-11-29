@@ -42,7 +42,6 @@ import type {
   ListProvidersResponse,
   LoginInputRequest,
   ModelDetail,
-  ModelProfilesDocument,
   OkResponse,
   ProbeProviderRequest,
   ProbeProviderResponse,
@@ -61,7 +60,6 @@ import type {
   UpsertProviderModelRequest,
   UpsertProviderRequest,
 } from "@eevee/protocol";
-import { putModelProfiles, readModelProfiles } from "./engine-config.ts";
 import { EngineError, guardAsync, guardSync } from "./engine-error.ts";
 import {
   listModels,
@@ -73,7 +71,7 @@ import {
   summarizeProvider,
 } from "./engine-providers.ts";
 import type { LoginSessionManager, LoginSseFrame } from "./login-sessions.ts";
-import type { EngineStore } from "./store.ts";
+import type { KeyedSerialQueue } from "./serial-queue.ts";
 
 function runtime(deps: ProviderDeps): ModelRuntime {
   const value = deps.runtime?.();
@@ -678,8 +676,8 @@ export async function testProviderModel(
 
 export type ProvidersHandleDeps = {
   readonly providerDeps: ProviderDeps;
-  readonly store: EngineStore;
   readonly loginSessions: LoginSessionManager;
+  readonly mutationQueue: KeyedSerialQueue;
   readonly assertOpen: () => void;
 };
 
@@ -737,26 +735,35 @@ export type ProvidersHandle = {
   }): Promise<ListModelsResponse>;
   refreshModels(input?: RefreshModelsRequest): Promise<RefreshModelsResponse>;
   reloadModels(): Promise<ReloadModelsResponse>;
-  getModelProfiles(): ModelProfilesDocument;
-  putModelProfiles(doc: ModelProfilesDocument): ModelProfilesDocument;
 };
 
 export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandle {
-  const { providerDeps, store, loginSessions, assertOpen } = deps;
+  const { providerDeps, loginSessions, mutationQueue, assertOpen } = deps;
+  const inGlobalMutation = <T>(fn: () => Promise<T>): Promise<T> =>
+    mutationQueue.enqueue("global", async () => {
+      assertOpen();
+      return fn();
+    });
   return {
     catalog: guardAsync(assertOpen, () => getProviderCatalog(providerDeps)),
     detail: guardAsync(assertOpen, (providerId) => getProviderDetail(providerDeps, providerId)),
-    create: guardAsync(assertOpen, (input) => createProvider(providerDeps, input)),
-    update: guardAsync(assertOpen, (id, input) => updateProvider(providerDeps, id, input)),
-    delete: guardAsync(assertOpen, (providerId) => deleteProvider(providerDeps, providerId)),
+    create: guardAsync(assertOpen, (input) =>
+      inGlobalMutation(() => createProvider(providerDeps, input)),
+    ),
+    update: guardAsync(assertOpen, (id, input) =>
+      inGlobalMutation(() => updateProvider(providerDeps, id, input)),
+    ),
+    delete: guardAsync(assertOpen, (providerId) =>
+      inGlobalMutation(() => deleteProvider(providerDeps, providerId)),
+    ),
     createModel: guardAsync(assertOpen, (providerId, input) =>
-      createProviderModel(providerDeps, providerId, input),
+      inGlobalMutation(() => createProviderModel(providerDeps, providerId, input)),
     ),
     updateModel: guardAsync(assertOpen, (providerId, modelId, input) =>
-      updateProviderModel(providerDeps, providerId, modelId, input),
+      inGlobalMutation(() => updateProviderModel(providerDeps, providerId, modelId, input)),
     ),
     deleteModel: guardAsync(assertOpen, (providerId, modelId) =>
-      deleteProviderModel(providerDeps, providerId, modelId),
+      inGlobalMutation(() => deleteProviderModel(providerDeps, providerId, modelId)),
     ),
     probeDraft: guardAsync(assertOpen, (input, signal) =>
       probeDraftProvider(providerDeps, input, signal),
@@ -765,7 +772,7 @@ export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandl
       probeProvider(providerDeps, providerId, input, signal),
     ),
     importModels: guardAsync(assertOpen, (providerId, input) =>
-      importProviderModels(providerDeps, providerId, input),
+      inGlobalMutation(() => importProviderModels(providerDeps, providerId, input)),
     ),
     matchBuiltinModel: guardAsync(assertOpen, (providerId, modelId, input = {}) =>
       matchBuiltinModel(providerDeps, providerId, modelId, input),
@@ -775,9 +782,11 @@ export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandl
     ),
     list: guardAsync(assertOpen, () => listProviders(providerDeps)),
     setApiKey: guardAsync(assertOpen, (providerId, input) =>
-      setProviderApiKey(providerDeps, providerId, input),
+      inGlobalMutation(() => setProviderApiKey(providerDeps, providerId, input)),
     ),
-    logout: guardAsync(assertOpen, (providerId) => logoutProvider(providerDeps, providerId)),
+    logout: guardAsync(assertOpen, (providerId) =>
+      inGlobalMutation(() => logoutProvider(providerDeps, providerId)),
+    ),
     startLogin: guardAsync(assertOpen, (providerId, input) =>
       loginSessions.start(providerDeps.models(), providerId, input.type),
     ),
@@ -791,9 +800,13 @@ export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandl
       loginSessions.cancel(providerId, sessionId),
     ),
     listModels: guardAsync(assertOpen, (opts) => listModels(providerDeps, opts)),
-    refreshModels: guardAsync(assertOpen, (input = {}) => refreshModels(providerDeps, input)),
-    reloadModels: guardAsync(assertOpen, () => reloadModels(providerDeps)),
-    getModelProfiles: guardSync(assertOpen, () => readModelProfiles(store)),
-    putModelProfiles: guardSync(assertOpen, (doc) => putModelProfiles(store, doc)),
+    refreshModels: guardAsync(assertOpen, (input = {}) =>
+      refreshModels(providerDeps, input, () =>
+        inGlobalMutation(async () => {
+          await providerDeps.runtime?.().reload();
+        }),
+      ),
+    ),
+    reloadModels: guardAsync(assertOpen, () => inGlobalMutation(() => reloadModels(providerDeps))),
   };
 }

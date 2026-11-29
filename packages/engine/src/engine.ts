@@ -97,12 +97,9 @@ export class Engine {
     return this.#ctx.pool.subscribeBoardEvents(listener);
   }
 
-  getCachedBoard(projectId: string): BoardView | undefined {
-    return this.#ctx.pool.getCachedBoard(projectId);
-  }
-
-  cacheBoard(projectId: string, board: BoardView): void {
-    this.#ctx.pool.cacheBoard(projectId, board);
+  async snapshotAllBoards(shouldStop?: () => boolean): Promise<Record<string, BoardView>> {
+    this.#ctx.assertOpen();
+    return this.#ctx.pool.snapshotAllBoards(shouldStop);
   }
 
   async recoverProjects(): Promise<void> {

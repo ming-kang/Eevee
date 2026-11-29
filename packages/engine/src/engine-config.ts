@@ -619,6 +619,8 @@ export type SettingsHandle = {
   get(): EngineSettings;
   patch(patch: EngineSettings): Promise<EngineSettings>;
   put(next: EngineSettings): Promise<EngineSettings>;
+  getModelProfiles(): ModelProfilesDocument;
+  putModelProfiles(doc: ModelProfilesDocument): Promise<ModelProfilesDocument>;
   exportConfig(): Promise<ConfigBundle>;
   importConfig(input: ConfigBundle): Promise<ConfigBundle>;
 };
@@ -636,6 +638,13 @@ export function createSettingsHandle(deps: ImportConfigDeps): SettingsHandle {
       deps.mutationQueue.enqueue("global", async () => {
         deps.assertOpen();
         return putEngineSettings(deps.store, next, deps.applySettings);
+      }),
+    ),
+    getModelProfiles: guardSync(deps.assertOpen, () => readModelProfiles(deps.store)),
+    putModelProfiles: guardAsync(deps.assertOpen, (doc) =>
+      deps.mutationQueue.enqueue("global", async () => {
+        deps.assertOpen();
+        return putModelProfiles(deps.store, doc);
       }),
     ),
     exportConfig: guardAsync(deps.assertOpen, () => exportEngineConfig(deps)),

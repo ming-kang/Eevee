@@ -1685,16 +1685,77 @@ test("EngineStore caches isolate callers, invalidate on writes/rollbacks, expose
 
       const p2 = store.createProject({ workspaces: [dir], title: "Beta" });
       assert.deepEqual(store.listProjectIds(), [p1.id, p2.id]);
-      store.setProjectMcpServers(p2.id, { srv: { command: "srv-cmd" } });
-      assert.deepEqual(store.listProjectMcpEntries(), [
+
+      const mcpInput = { srv: { command: "srv-cmd", args: ["--flag"] } };
+      assert.equal(store.setProjectMcpServers(p2.id, mcpInput), true);
+      mcpInput.srv.args.push("--mutated-caller-input");
+
+      const entries = store.listProjectMcpEntries();
+      assert.deepEqual(entries, [
         { id: p1.id, servers: undefined },
-        { id: p2.id, servers: { srv: { command: "srv-cmd" } } },
+        { id: p2.id, servers: { srv: { command: "srv-cmd", args: ["--flag"] } } },
       ]);
-      store.setProjectSkillsPolicy(p1.id, { mySkill: "disabled" });
+      const entrySrv = entries[1]?.servers?.srv;
+      if (entrySrv !== undefined && "args" in entrySrv && entrySrv.args !== undefined) {
+        entrySrv.args.push("--mutated-entry");
+      }
+      const p2Servers = store.getProjectMcpServers(p2.id);
+      assert.deepEqual(p2Servers, { srv: { command: "srv-cmd", args: ["--flag"] } });
+      if (p2Servers?.srv !== undefined && "args" in p2Servers.srv && p2Servers.srv.args) {
+        p2Servers.srv.args.push("--mutated-getter");
+      }
+      assert.deepEqual(store.getProjectMcpServers(p2.id), {
+        srv: { command: "srv-cmd", args: ["--flag"] },
+      });
+
+      const policyInput: Record<string, "user" | "disabled"> = { mySkill: "disabled" };
+      assert.equal(store.setProjectSkillsPolicy(p1.id, policyInput), true);
+      policyInput.mySkill = "user";
+      const fetchedPolicy = store.getProjectSkillsPolicy(p1.id);
+      assert.deepEqual(fetchedPolicy, { mySkill: "disabled" });
+      if (fetchedPolicy !== undefined) {
+        fetchedPolicy.mySkill = "user";
+      }
       assert.deepEqual(store.getProjectSkillsPolicy(p1.id), { mySkill: "disabled" });
+      assert.equal(store.setProjectSkillsPolicy(p1.id, {}), true);
+      assert.deepEqual(store.getProjectSkillsPolicy(p1.id), {});
+      assert.equal(store.setProjectSkillsPolicy(p1.id, null), true);
+      assert.equal(store.getProjectSkillsPolicy(p1.id), undefined);
+      assert.equal(store.setProjectSkillsPolicy(p1.id, { mySkill: "disabled" }), true);
+
+      const listedBefore = store.listProjects();
+      const beforeUpdatedAt = listedBefore[0]?.updatedAt ?? 0;
+      assert.equal(store.setProjectSkillsPolicy(p1.id, { mySkill: "user" }), true);
+      assert.ok((store.getProject(p1.id)?.updatedAt ?? 0) >= beforeUpdatedAt);
+      assert.deepEqual(store.listProjectIds(), [p1.id, p2.id]);
+      assert.deepEqual(
+        store.listProjects().map((item) => item.id),
+        [p1.id, p2.id],
+      );
+
+      assert.throws(() => {
+        store.transaction(() => {
+          store.setProjectSkillsPolicy(p1.id, { mySkill: "disabled" });
+          store.setProjectMcpServers(p2.id, null);
+          const p3 = store.createProject({ workspaces: [dir], title: "Gamma" });
+          assert.deepEqual(store.getProjectSkillsPolicy(p1.id), { mySkill: "disabled" });
+          assert.equal(store.getProjectMcpServers(p2.id), undefined);
+          assert.equal(store.getProject(p3.id)?.title, "Gamma");
+          throw new Error("rollback unified row cache");
+        });
+      }, /rollback unified row cache/);
+      assert.deepEqual(store.getProjectSkillsPolicy(p1.id), { mySkill: "user" });
+      assert.deepEqual(store.getProjectMcpServers(p2.id), {
+        srv: { command: "srv-cmd", args: ["--flag"] },
+      });
+      assert.deepEqual(store.listProjectIds(), [p1.id, p2.id]);
+
+      assert.equal(store.setProjectMcpServers(p2.id, {}), true);
+      assert.equal(store.getProjectMcpServers(p2.id), undefined);
 
       assert.equal(store.deleteProject(p2.id), true);
       assert.equal(store.getProject(p2.id), undefined);
+      assert.equal(store.getProjectMcpServers(p2.id), undefined);
       assert.deepEqual(store.listProjectIds(), [p1.id]);
     } finally {
       store.close();
@@ -1759,6 +1820,77 @@ test("Engine.recoverProjects opens projects with bounded concurrency and aggrega
       assert.equal(failingEngine.isProjectOpen(ids[1] ?? ""), false);
     } finally {
       await failingEngine.close();
+    }
+  });
+});
+
+test("GET /boards/stream opens cold projects with bounded concurrency while serving hibernated cached boards without reopening", async () => {
+  await withTempDir(async (dir) => {
+    const home = join(dir, "home");
+    const ws = join(dir, "ws");
+    await mkdir(ws, { recursive: true });
+
+    const setup = await Engine.open({ dataDir: home });
+    const ids: string[] = [];
+    for (let i = 0; i < 6; i += 1) {
+      ids.push(setup.projects.create({ workspaces: [ws], title: `ColdBoard${i}` }).id);
+    }
+    await setup.close();
+
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let openedIds: string[] = [];
+    const foreground = await startForegroundEngine({
+      dataDir: home,
+      port: 0,
+      recoverProjects: false,
+      idleHibernateMs: 5_000,
+      openProjectStorage: async (sessionDbPath, project) => {
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        openedIds.push(project.id);
+        await new Promise((r) => setTimeout(r, 30));
+        try {
+          return await openNodeSqliteStorage(sessionDbPath);
+        } finally {
+          inFlight -= 1;
+        }
+      },
+    });
+
+    try {
+      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const cachedId = ids[0] ?? "";
+      await client.getBoard(cachedId);
+      const hibernated = await foreground.engine.hibernateIdleProjects(Date.now() + 60_000);
+      assert.deepEqual(hibernated, [cachedId]);
+      assert.equal(foreground.engine.isProjectOpen(cachedId), false);
+
+      inFlight = 0;
+      maxInFlight = 0;
+      openedIds = [];
+
+      const abort = new AbortController();
+      const events: AllBoardsStreamEvent[] = [];
+      for await (const evt of client.streamAllBoards({ signal: abort.signal })) {
+        events.push(evt);
+        if (evt.type === "snapshot") abort.abort();
+      }
+
+      assert.equal(events[0]?.type, "snapshot");
+      if (events[0]?.type === "snapshot") {
+        assert.deepEqual(Object.keys(events[0].boards), ids);
+      }
+      assert.equal(foreground.engine.isProjectOpen(cachedId), false);
+      assert.equal(openedIds.includes(cachedId), false);
+      assert.equal(openedIds.length, 5);
+      assert.ok(
+        maxInFlight > 1,
+        `expected parallel board snapshot, saw maxInFlight=${maxInFlight}`,
+      );
+      assert.ok(maxInFlight <= 4, `expected bounded concurrency <= 4, saw ${maxInFlight}`);
+    } finally {
+      await foreground.close();
     }
   });
 });

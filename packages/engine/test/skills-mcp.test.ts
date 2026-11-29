@@ -2005,7 +2005,7 @@ test("importConfig rolls back SQLite KV, pruned project overrides, models.json, 
 
     try {
       await engineA.settings.put({ maxActiveWorkers: 4 });
-      engineA.providers.putModelProfiles({
+      await engineA.settings.putModelProfiles({
         profiles: [
           {
             id: "orig",

@@ -36,7 +36,7 @@ async function withEngine(
 ): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), "eevee-providers-3b-"));
   if (modelsJson !== undefined) await writeFile(join(dir, "models.json"), modelsJson);
-  const engine = await Engine.open({ dataDir: dir, env: {} });
+  const engine = await Engine.open({ dataDir: dir, env: {}, userHomeDir: null });
   const server = await startEngineHttpServer(engine, {
     port: 0,
     token: "providers-test",
@@ -396,4 +396,113 @@ test("getProviderDetail only inspects the requested provider without scanning un
   assert.deepEqual(checkAuthCalls, ["target-p"]);
   assert.deepEqual(authSummaryCalls, ["target-p"]);
   assert.deepEqual(getAvailableCalls, ["target-p"]);
+});
+
+test("global mutation queue serializes provider, model profile, and global skills writes after importConfig rollback", async () => {
+  await withEngine(undefined, async ({ engine, dir }) => {
+    await engine.settings.putModelProfiles({
+      profiles: [
+        {
+          id: "initial-prof",
+          model: { provider: "init-p", modelId: "init-1" },
+          description: "Initial profile",
+        },
+      ],
+    });
+    await engine.skills.putPolicy({ policy: { baseSkill: "disabled" } });
+
+    let resolveReloadEntered = () => {};
+    const reloadEntered = new Promise<void>((resolve) => {
+      resolveReloadEntered = resolve;
+    });
+    let rejectReload: (error: Error) => void = () => {};
+    const reloadGate = new Promise<void>((_, reject) => {
+      rejectReload = reject;
+    });
+
+    const originalReload = engine.mcpHub.reload.bind(engine.mcpHub);
+    let blockNext = true;
+    engine.mcpHub.reload = async (entries) => {
+      if (blockNext) {
+        blockNext = false;
+        resolveReloadEntered();
+        await reloadGate;
+      }
+      return originalReload(entries);
+    };
+
+    const importPromise = engine.settings.importConfig({
+      version: 1,
+      settings: { maxActiveWorkers: 9 },
+      modelProfiles: { profiles: [] },
+      skillsPolicy: { importedSkill: "model" },
+      mcpServers: { bad: { command: "bad-cmd", exposure: "direct" } },
+      modelsConfig: {
+        providers: {
+          imported: {
+            baseUrl: "http://127.0.0.1:2/v1",
+            api: "openai-responses",
+            apiKey: "imp-key",
+            models: [{ id: "imp-1", name: "Imported Model" }],
+          },
+        },
+      },
+    });
+
+    await Promise.race([reloadEntered, importPromise]);
+
+    const createProviderPromise = engine.providers.create({
+      id: "concurrent-p",
+      name: "Concurrent Provider",
+      baseUrl: "http://127.0.0.1:3/v1",
+      api: "openai-responses",
+      apiKey: "conc-key",
+      models: [{ id: "conc-1", name: "Concurrent Model" }],
+    });
+    const putProfilesPromise = engine.settings.putModelProfiles({
+      profiles: [
+        {
+          id: "conc-prof",
+          model: { provider: "concurrent-p", modelId: "conc-1" },
+          description: "Concurrent profile",
+        },
+      ],
+    });
+    const putSkillsPromise = engine.skills.putPolicy({
+      policy: { concurrentSkill: "user" },
+    });
+
+    rejectReload(new Error("simulated reload failure"));
+
+    await assert.rejects(importPromise, /simulated reload failure/);
+    const [createdProvider, updatedProfiles, updatedSkills] = await Promise.all([
+      createProviderPromise,
+      putProfilesPromise,
+      putSkillsPromise,
+    ]);
+
+    assert.equal(createdProvider.provider.id, "concurrent-p");
+    assert.equal(engine.models().getProvider("imported"), undefined);
+    assert.ok(engine.models().getModel("concurrent-p", "conc-1") !== undefined);
+
+    const diskModels = JSON.parse(await readFile(join(dir, "models.json"), "utf8")) as {
+      providers: Record<string, unknown>;
+    };
+    assert.equal(Object.hasOwn(diskModels.providers, "imported"), false);
+    assert.equal(Object.hasOwn(diskModels.providers, "concurrent-p"), true);
+
+    assert.deepEqual(engine.settings.get(), {});
+    assert.deepEqual(updatedProfiles, engine.settings.getModelProfiles());
+    assert.deepEqual(engine.settings.getModelProfiles(), {
+      profiles: [
+        {
+          id: "conc-prof",
+          model: { provider: "concurrent-p", modelId: "conc-1" },
+          description: "Concurrent profile",
+        },
+      ],
+    });
+    assert.deepEqual(updatedSkills.globalPolicy, { concurrentSkill: "user" });
+    assert.deepEqual((await engine.skills.list()).globalPolicy, { concurrentSkill: "user" });
+  });
 });

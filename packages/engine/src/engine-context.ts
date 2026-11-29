@@ -182,8 +182,8 @@ export async function openEngineContext(
 
     const providers = createProvidersHandle({
       providerDeps,
-      store,
       loginSessions,
+      mutationQueue,
       assertOpen,
     });
 
@@ -201,7 +201,7 @@ export async function openEngineContext(
       applySettings: () => pool.applySettingsLive(),
     });
 
-    const skills = createSkillsHandle({ ...skillsDeps, assertOpen });
+    const skills = createSkillsHandle({ ...skillsDeps, mutationQueue, assertOpen });
 
     const mcp = createEngineMcpAccessor({
       layout,

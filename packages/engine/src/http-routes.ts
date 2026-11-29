@@ -353,11 +353,11 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       sendJson(res, 200, await providers.reloadModels());
     }),
     route("GET", "/models/profiles", ({ res }) => {
-      sendJson(res, 200, providers.getModelProfiles());
+      sendJson(res, 200, settings.getModelProfiles());
     }),
     route("PUT", "/models/profiles", async ({ req, res }) => {
       const input = await readBody(req, ModelProfilesDocumentSchema, "ModelProfilesDocument");
-      sendJson(res, 200, providers.putModelProfiles(input));
+      sendJson(res, 200, await settings.putModelProfiles(input));
     }),
   ];
 

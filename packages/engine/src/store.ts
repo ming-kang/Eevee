@@ -31,9 +31,20 @@ type ProjectRow = {
   readonly workspaces_json: string;
   readonly memory: string | null;
   readonly tools_json: string | null;
+  readonly skills_policy_json: string | null;
+  readonly mcp_json: string | null;
   readonly created_at: number;
   readonly updated_at: number;
 };
+
+type CachedProjectRecord = {
+  readonly summary: ProjectSummary;
+  readonly skillsPolicy: SkillPolicyMap | undefined;
+  readonly mcpServers: Record<string, McpServerEntryInput> | undefined;
+};
+
+const PROJECT_ROW_COLUMNS =
+  "id, title, workspaces_json, memory, tools_json, skills_policy_json, mcp_json, created_at, updated_at";
 
 type KvRow = {
   readonly value_json: string;
@@ -173,6 +184,16 @@ function cloneProject(project: ProjectSummary): ProjectSummary {
   };
 }
 
+function cloneSkillsPolicy(policy: SkillPolicyMap | undefined): SkillPolicyMap | undefined {
+  return policy === undefined ? undefined : { ...policy };
+}
+
+function cloneMcpServers(
+  servers: Record<string, McpServerEntryInput> | undefined,
+): Record<string, McpServerEntryInput> | undefined {
+  return servers === undefined ? undefined : structuredClone(servers);
+}
+
 function parseJsonText(raw: string, label: string): unknown {
   try {
     return JSON.parse(raw) as unknown;
@@ -197,7 +218,7 @@ function baseSlug(source: string): string {
   return trimmed.length > 0 ? trimmed : "project";
 }
 
-function rowToProject(row: ProjectRow): ProjectSummary {
+function rowToProjectRecord(row: ProjectRow): CachedProjectRecord {
   const workspaces = parseJsonColumn(
     row.workspaces_json,
     ProjectWorkspacesSchema,
@@ -207,14 +228,30 @@ function rowToProject(row: ProjectRow): ProjectSummary {
     row.tools_json === null
       ? undefined
       : parseJsonColumn(row.tools_json, ToolsSettingsSchema, `project "${row.id}" tools_json`);
+  const skillsPolicy =
+    row.skills_policy_json === null
+      ? undefined
+      : parseJsonColumn(
+          row.skills_policy_json,
+          SkillPolicyMapSchema,
+          `project "${row.id}" skills_policy_json`,
+        );
+  const mcpServers =
+    row.mcp_json === null
+      ? undefined
+      : parseJsonColumn(row.mcp_json, McpServersMapSchema, `project "${row.id}" mcp_json`);
   return {
-    id: row.id,
-    title: row.title,
-    workspaces,
-    ...(row.memory === null ? {} : { memory: row.memory }),
-    ...(tools === undefined ? {} : { tools }),
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
+    summary: {
+      id: row.id,
+      title: row.title,
+      workspaces,
+      ...(row.memory === null ? {} : { memory: row.memory }),
+      ...(tools === undefined ? {} : { tools }),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    },
+    skillsPolicy,
+    mcpServers,
   };
 }
 
@@ -242,8 +279,8 @@ function normalizeWorkspaces(workspaces: readonly string[]): string[] {
 export class EngineStore {
   readonly #db: DatabaseSync;
   readonly #kvCache = new Map<string, KvCacheEntry>();
-  readonly #projectCache = new Map<string, ProjectSummary>();
-  #projectsListCache: readonly ProjectSummary[] | undefined;
+  readonly #projectCache = new Map<string, CachedProjectRecord>();
+  #projectOrderCache: readonly string[] | undefined;
   #closed = false;
   #transactionDepth = 0;
 
@@ -296,7 +333,43 @@ export class EngineStore {
   #invalidateAllCaches(): void {
     this.#kvCache.clear();
     this.#projectCache.clear();
-    this.#projectsListCache = undefined;
+    this.#projectOrderCache = undefined;
+  }
+
+  #getProjectRecord(id: string): CachedProjectRecord | undefined {
+    const cached = this.#projectCache.get(id);
+    if (cached !== undefined) return cached;
+    if (this.#projectOrderCache !== undefined) return undefined;
+    const row = this.#db
+      .prepare(`SELECT ${PROJECT_ROW_COLUMNS} FROM projects WHERE id = ?`)
+      .get(id) as ProjectRow | undefined;
+    if (row === undefined) return undefined;
+    const record = rowToProjectRecord(row);
+    this.#projectCache.set(id, record);
+    return record;
+  }
+
+  #loadAllProjectRecords(): CachedProjectRecord[] {
+    if (this.#projectOrderCache !== undefined) {
+      const records: CachedProjectRecord[] = [];
+      for (const id of this.#projectOrderCache) {
+        const cached = this.#projectCache.get(id);
+        if (cached !== undefined) records.push(cached);
+      }
+      return records;
+    }
+    const rows = this.#db
+      .prepare(`SELECT ${PROJECT_ROW_COLUMNS} FROM projects ORDER BY created_at ASC, id ASC`)
+      .all() as ProjectRow[];
+    const records = rows.map(rowToProjectRecord);
+    this.#projectCache.clear();
+    const order: string[] = [];
+    for (const record of records) {
+      this.#projectCache.set(record.summary.id, record);
+      order.push(record.summary.id);
+    }
+    this.#projectOrderCache = order;
+    return records;
   }
 
   #readUserVersion(): number {
@@ -356,15 +429,19 @@ export class EngineStore {
         createdAt: now,
         updatedAt: now,
       };
-      this.#projectCache.set(id, created);
-      this.#projectsListCache = undefined;
+      this.#projectCache.set(id, {
+        summary: created,
+        skillsPolicy: undefined,
+        mcpServers: undefined,
+      });
+      this.#projectOrderCache = undefined;
       return cloneProject(created);
     });
   }
 
   listProjectIds(): string[] {
-    if (this.#projectsListCache !== undefined) {
-      return this.#projectsListCache.map((project) => project.id);
+    if (this.#projectOrderCache !== undefined) {
+      return [...this.#projectOrderCache];
     }
     const rows = this.#db
       .prepare("SELECT id FROM projects ORDER BY created_at ASC, id ASC")
@@ -373,61 +450,28 @@ export class EngineStore {
   }
 
   listProjectMcpEntries(): ProjectMcpEntry[] {
-    const rows = this.#db
-      .prepare("SELECT id, mcp_json FROM projects ORDER BY created_at ASC, id ASC")
-      .all() as { readonly id: string; readonly mcp_json: string | null }[];
-    return rows.map((row) => ({
-      id: row.id,
-      servers:
-        row.mcp_json === null
-          ? undefined
-          : parseJsonColumn(row.mcp_json, McpServersMapSchema, `project "${row.id}" mcp_json`),
+    return this.#loadAllProjectRecords().map((record) => ({
+      id: record.summary.id,
+      servers: cloneMcpServers(record.mcpServers),
     }));
   }
 
   listProjects(): ProjectSummary[] {
-    if (this.#projectsListCache !== undefined) {
-      return this.#projectsListCache.map(cloneProject);
-    }
-    const rows = this.#db
-      .prepare(
-        `SELECT id, title, workspaces_json, memory, tools_json, created_at, updated_at
-         FROM projects
-         ORDER BY created_at ASC, id ASC`,
-      )
-      .all() as ProjectRow[];
-    const projects = rows.map(rowToProject);
-    this.#projectsListCache = projects;
-    this.#projectCache.clear();
-    for (const project of projects) {
-      this.#projectCache.set(project.id, project);
-    }
-    return projects.map(cloneProject);
+    return this.#loadAllProjectRecords().map((record) => cloneProject(record.summary));
   }
 
   getProject(id: string): ProjectSummary | undefined {
-    const cached = this.#projectCache.get(id);
-    if (cached !== undefined) return cloneProject(cached);
-    if (this.#projectsListCache !== undefined) return undefined;
-    const row = this.#db
-      .prepare(
-        `SELECT id, title, workspaces_json, memory, tools_json, created_at, updated_at
-         FROM projects
-         WHERE id = ?`,
-      )
-      .get(id) as ProjectRow | undefined;
-    if (row === undefined) return undefined;
-    const project = rowToProject(row);
-    this.#projectCache.set(id, project);
-    return cloneProject(project);
+    const record = this.#getProjectRecord(id);
+    return record === undefined ? undefined : cloneProject(record.summary);
   }
 
   updateProject(id: string, patch: UpdateProjectInput): ProjectSummary | undefined {
     return this.transaction(() => {
-      const existing = this.getProject(id);
-      if (existing === undefined) {
+      const existingRecord = this.#getProjectRecord(id);
+      if (existingRecord === undefined) {
         return undefined;
       }
+      const existing = existingRecord.summary;
 
       const nextTitle =
         patch.title !== undefined
@@ -442,7 +486,7 @@ export class EngineStore {
       const nextWorkspaces =
         patch.workspaces !== undefined
           ? normalizeWorkspaces(patch.workspaces)
-          : existing.workspaces;
+          : [...existing.workspaces];
       const nextMemory =
         patch.memory === null
           ? null
@@ -485,8 +529,11 @@ export class EngineStore {
         createdAt: existing.createdAt,
         updatedAt,
       };
-      this.#projectCache.set(id, updated);
-      this.#projectsListCache = undefined;
+      this.#projectCache.set(id, {
+        summary: updated,
+        skillsPolicy: existingRecord.skillsPolicy,
+        mcpServers: existingRecord.mcpServers,
+      });
       return cloneProject(updated);
     });
   }
@@ -494,52 +541,77 @@ export class EngineStore {
   deleteProject(id: string): boolean {
     const result = this.#db.prepare("DELETE FROM projects WHERE id = ?").run(id);
     this.#projectCache.delete(id);
-    this.#projectsListCache = undefined;
+    if (this.#projectOrderCache !== undefined) {
+      this.#projectOrderCache = this.#projectOrderCache.filter((item) => item !== id);
+    }
     return Number(result.changes) > 0;
   }
 
   getProjectSkillsPolicy(projectId: string): SkillPolicyMap | undefined {
-    const row = this.#db
-      .prepare("SELECT skills_policy_json FROM projects WHERE id = ?")
-      .get(projectId) as { readonly skills_policy_json: string | null } | undefined;
-    if (row === undefined || row.skills_policy_json === null) return undefined;
-    return parseJsonColumn(
-      row.skills_policy_json,
-      SkillPolicyMapSchema,
-      `project "${projectId}" skills_policy_json`,
-    );
+    return cloneSkillsPolicy(this.#getProjectRecord(projectId)?.skillsPolicy);
   }
 
   setProjectSkillsPolicy(projectId: string, policy: SkillPolicyMap | null): boolean {
-    const json = policy === null ? null : JSON.stringify(policy);
+    const nextPolicy =
+      policy === null
+        ? undefined
+        : parseWithSchema(
+            SkillPolicyMapSchema,
+            policy,
+            `project "${projectId}" skills_policy_json`,
+          );
+    const json = nextPolicy === undefined ? null : JSON.stringify(nextPolicy);
+    const now = Date.now();
     const result = this.#db
       .prepare("UPDATE projects SET skills_policy_json = ?, updated_at = ? WHERE id = ?")
-      .run(json, Date.now(), projectId);
-    this.#projectCache.delete(projectId);
-    this.#projectsListCache = undefined;
-    return Number(result.changes) > 0;
+      .run(json, now, projectId);
+    const updated = Number(result.changes) > 0;
+    if (updated) {
+      const cached = this.#projectCache.get(projectId);
+      if (cached !== undefined) {
+        this.#projectCache.set(projectId, {
+          ...cached,
+          summary: { ...cached.summary, updatedAt: now },
+          skillsPolicy: cloneSkillsPolicy(nextPolicy),
+        });
+      } else {
+        this.#projectOrderCache = undefined;
+      }
+    }
+    return updated;
   }
 
   getProjectMcpServers(projectId: string): Record<string, McpServerEntryInput> | undefined {
-    const row = this.#db.prepare("SELECT mcp_json FROM projects WHERE id = ?").get(projectId) as
-      | { readonly mcp_json: string | null }
-      | undefined;
-    if (row === undefined || row.mcp_json === null) return undefined;
-    return parseJsonColumn(row.mcp_json, McpServersMapSchema, `project "${projectId}" mcp_json`);
+    return cloneMcpServers(this.#getProjectRecord(projectId)?.mcpServers);
   }
 
   setProjectMcpServers(
     projectId: string,
     servers: Record<string, McpServerEntryInput> | null,
   ): boolean {
-    const json =
-      servers === null || Object.keys(servers).length === 0 ? null : JSON.stringify(servers);
+    const nextServers =
+      servers === null || Object.keys(servers).length === 0
+        ? undefined
+        : parseWithSchema(McpServersMapSchema, servers, `project "${projectId}" mcp_json`);
+    const json = nextServers === undefined ? null : JSON.stringify(nextServers);
+    const now = Date.now();
     const result = this.#db
       .prepare("UPDATE projects SET mcp_json = ?, updated_at = ? WHERE id = ?")
-      .run(json, Date.now(), projectId);
-    this.#projectCache.delete(projectId);
-    this.#projectsListCache = undefined;
-    return Number(result.changes) > 0;
+      .run(json, now, projectId);
+    const updated = Number(result.changes) > 0;
+    if (updated) {
+      const cached = this.#projectCache.get(projectId);
+      if (cached !== undefined) {
+        this.#projectCache.set(projectId, {
+          ...cached,
+          summary: { ...cached.summary, updatedAt: now },
+          mcpServers: cloneMcpServers(nextServers),
+        });
+      } else {
+        this.#projectOrderCache = undefined;
+      }
+    }
+    return updated;
   }
 
   hasKv(key: string): boolean {

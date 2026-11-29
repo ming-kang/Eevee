@@ -34,6 +34,34 @@ export type PoolBoardEvent =
   | { readonly type: "removed"; readonly projectId: string };
 
 const EMPTY_BOARD: BoardView = { workers: [], tickets: [], questions: [] };
+const POOL_CONCURRENCY = 4;
+
+async function runWithConcurrency<T>(
+  items: readonly T[],
+  shouldStop: () => boolean,
+  fn: (item: T, index: number) => Promise<void>,
+  concurrency = POOL_CONCURRENCY,
+): Promise<void> {
+  if (items.length === 0) return;
+  const workerCount = Math.min(concurrency, items.length);
+  let nextIndex = 0;
+  let failed = false;
+  const worker = async (): Promise<void> => {
+    while (!failed && !shouldStop()) {
+      const current = nextIndex;
+      nextIndex += 1;
+      const item = items[current];
+      if (item === undefined) return;
+      try {
+        await fn(item, current);
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+}
 
 export type OpenProjectStorage = (
   sessionDbPath: string,
@@ -230,29 +258,57 @@ export class ProjectPool {
 
   async recoverProjects(): Promise<void> {
     const projectIds = this.#deps.store.listProjectIds();
-    if (projectIds.length === 0) return;
     const errors: unknown[] = [];
-    const concurrency = Math.min(4, projectIds.length);
-    let index = 0;
-
-    const worker = async (): Promise<void> => {
-      while (!this.#closed) {
-        const current = index;
-        index += 1;
-        const projectId = projectIds[current];
-        if (projectId === undefined) return;
+    await runWithConcurrency(
+      projectIds,
+      () => this.#closed,
+      async (projectId) => {
         try {
           await this.openProject(projectId);
         } catch (error) {
           errors.push(error);
         }
-      }
-    };
-
-    await Promise.all(Array.from({ length: concurrency }, () => worker()));
+      },
+    );
     if (errors.length > 0) {
       throw new AggregateError(errors, `Failed to recover ${errors.length} project(s)`);
     }
+  }
+
+  async snapshotAllBoards(shouldStop?: () => boolean): Promise<Record<string, BoardView>> {
+    const projectIds = this.#deps.store.listProjectIds();
+    const resolved = new Array<BoardView | undefined>(projectIds.length);
+    await runWithConcurrency(
+      projectIds,
+      () => this.#closed || (shouldStop?.() ?? false),
+      async (projectId, index) => {
+        const cached = !this.isProjectOpen(projectId) ? this.getCachedBoard(projectId) : undefined;
+        if (cached !== undefined) {
+          resolved[index] = cached;
+          return;
+        }
+        try {
+          const handle = await this.openProject(projectId);
+          const board = await handle.board(BACKGROUND_CONTEXT);
+          this.cacheBoard(projectId, board);
+          resolved[index] = board;
+        } catch (error) {
+          if (error instanceof EngineError && error.status === 404) {
+            return;
+          }
+          throw error;
+        }
+      },
+    );
+    const boards: Record<string, BoardView> = {};
+    for (let i = 0; i < projectIds.length; i += 1) {
+      const projectId = projectIds[i];
+      const board = resolved[i];
+      if (projectId !== undefined && board !== undefined) {
+        boards[projectId] = board;
+      }
+    }
+    return boards;
   }
 
   async hibernateIdleProjects(now = Date.now()): Promise<string[]> {
@@ -265,9 +321,7 @@ export class ProjectPool {
 
     for (const [projectId, entry] of candidates) {
       if (this.#closed) break;
-      if ((this.#streamCounts.get(projectId) ?? 0) > 0) continue;
-      if (now - entry.lastActivityAt < idleMs) continue;
-      if (entry.handle.harness.wake().active) continue;
+      if (!this.#isEligibleForHibernate(projectId, entry, now, idleMs)) continue;
 
       let inspection: Awaited<ReturnType<ProjectHandle["harness"]["inspect"]>>;
       try {
@@ -276,29 +330,42 @@ export class ProjectPool {
         continue;
       }
       if (inspection.tasks.length > 0 || inspection.submissions.length > 0) continue;
-
-      if (this.#closed || this.#projects.get(projectId) !== entry) continue;
-      if ((this.#streamCounts.get(projectId) ?? 0) > 0) continue;
-      if (now - entry.lastActivityAt < idleMs) continue;
-      if (entry.handle.harness.wake().active) continue;
+      if (!this.#isEligibleForHibernate(projectId, entry, now, idleMs)) continue;
 
       try {
         const board = await entry.handle.board(BACKGROUND_CONTEXT);
-        if (!this.#closed && this.#projects.get(projectId) === entry) {
+        if (
+          !this.#closed &&
+          !this.#deletingProjects.has(projectId) &&
+          this.#projects.get(projectId) === entry
+        ) {
           this.#recordAndEmitBoard(projectId, board);
         }
       } catch {}
 
-      if (this.#closed || this.#projects.get(projectId) !== entry) continue;
-      if ((this.#streamCounts.get(projectId) ?? 0) > 0) continue;
-      if (now - entry.lastActivityAt < idleMs) continue;
-      if (entry.handle.harness.wake().active) continue;
+      if (!this.#isEligibleForHibernate(projectId, entry, now, idleMs)) continue;
 
       await this.#closeOpenProject(projectId);
       hibernated.push(projectId);
     }
 
     return hibernated;
+  }
+
+  #isEligibleForHibernate(
+    projectId: string,
+    entry: OpenProjectEntry,
+    now: number,
+    idleMs: number,
+  ): boolean {
+    return (
+      !this.#closed &&
+      !this.#deletingProjects.has(projectId) &&
+      this.#projects.get(projectId) === entry &&
+      (this.#streamCounts.get(projectId) ?? 0) === 0 &&
+      now - entry.lastActivityAt >= idleMs &&
+      !entry.handle.harness.wake().active
+    );
   }
 
   async syncMcpExtensions(): Promise<void> {

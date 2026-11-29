@@ -17,6 +17,7 @@ import {
   readGlobalSkillsPolicy,
 } from "./engine-config.ts";
 import { EngineError, guardAsync } from "./engine-error.ts";
+import type { KeyedSerialQueue } from "./serial-queue.ts";
 import type { EngineStore } from "./store.ts";
 
 export type SkillsDeps = {
@@ -31,14 +32,20 @@ export type SkillsHandle = {
 };
 
 export function createSkillsHandle(
-  deps: SkillsDeps & { readonly assertOpen: () => void },
+  deps: SkillsDeps & {
+    readonly mutationQueue: KeyedSerialQueue;
+    readonly assertOpen: () => void;
+  },
 ): SkillsHandle {
   return {
     list: guardAsync(deps.assertOpen, (projectId) => listSkills(deps, projectId)),
     putPolicy: guardAsync(deps.assertOpen, (input, projectId) =>
-      projectId === undefined
-        ? putGlobalSkillsPolicy(deps, input)
-        : putProjectSkillsPolicy(deps, projectId, input),
+      projectId !== undefined
+        ? putProjectSkillsPolicy(deps, projectId, input)
+        : deps.mutationQueue.enqueue("global", async () => {
+            deps.assertOpen();
+            return putGlobalSkillsPolicy(deps, input);
+          }),
     ),
   };
 }

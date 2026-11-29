@@ -1,15 +1,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import type { ConversationWatch, ConversationWindow } from "@earendil-works/pi-durable";
-import type { BoardView } from "@eevee/core";
 import type { ConversationRef, McpOAuthEvent, WorkerId } from "@eevee/protocol";
-import {
-  type Engine,
-  EngineError,
-  type LoginSseFrame,
-  type PoolBoardEvent,
-  type WorkerTaskStream,
-} from "./engine.ts";
+import type { Engine, LoginSseFrame, PoolBoardEvent, WorkerTaskStream } from "./engine.ts";
 import type { StreamWorkerTaskQuery } from "./http-io.ts";
 
 const SSE_KEEPALIVE_MS = 20_000;
@@ -323,30 +316,11 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
         emitEvent(event);
       });
 
-      const boards: Record<string, BoardView> = {};
-      for (const projectId of engine.store.listProjectIds()) {
-        if (isClosing() || res.destroyed || req.socket.destroyed) {
-          unsubscribe();
-          return;
-        }
-        const cached = !engine.isProjectOpen(projectId)
-          ? engine.getCachedBoard(projectId)
-          : undefined;
-        if (cached !== undefined) {
-          boards[projectId] = cached;
-          continue;
-        }
-        try {
-          const handle = await engine.openProject(projectId);
-          const board = await handle.board(BACKGROUND_CONTEXT);
-          engine.cacheBoard(projectId, board);
-          boards[projectId] = board;
-        } catch (error) {
-          if (error instanceof EngineError && error.status === 404) {
-            continue;
-          }
-          throw error;
-        }
+      const shouldStop = () => isClosing() || res.destroyed || req.socket.destroyed;
+      const boards = await engine.snapshotAllBoards(shouldStop);
+      if (shouldStop()) {
+        unsubscribe();
+        return;
       }
 
       if (
