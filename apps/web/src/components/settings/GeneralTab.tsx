@@ -7,7 +7,9 @@ import {
   SegmentedControl,
   Separator,
 } from "@earendil-works/elanor-react";
+import { useEffect, useId, useRef, useState } from "react";
 import { type Locale, useI18n } from "../../lib/i18n.ts";
+import { EEVEELUTIONS, type MascotId, useMascot } from "../../lib/mascot.ts";
 import {
   THEME_PRESETS,
   type ThemePreference,
@@ -24,6 +26,7 @@ import {
   useTypography,
 } from "../../lib/typography.ts";
 import { EvTooltip } from "../EvTooltip.tsx";
+import { MascotAvatar } from "../MascotAvatar.tsx";
 
 function FontSizeStepper({
   label,
@@ -142,10 +145,96 @@ function PresetCard({
   );
 }
 
+function MascotDot({
+  mascot,
+  selected,
+  name,
+  onSelect,
+}: {
+  readonly mascot: MascotId;
+  readonly selected: boolean;
+  readonly name: string;
+  readonly onSelect: () => void;
+}) {
+  const { t } = useI18n();
+  const label = t(`mascot.${mascot}` as const);
+  return (
+    <EvTooltip content={label} side="top">
+      <label className="ev-mascot-dot">
+        <input
+          type="radio"
+          className="ev-mascot-dot-input"
+          name={name}
+          aria-label={label}
+          checked={selected}
+          onChange={onSelect}
+        />
+        <MascotAvatar mascot={mascot} size={34} />
+      </label>
+    </EvTooltip>
+  );
+}
+
+function MascotDotRow({
+  value,
+  onSelect,
+  ariaLabel,
+}: {
+  readonly value: MascotId;
+  readonly onSelect: (mascot: MascotId) => void;
+  readonly ariaLabel: string;
+}) {
+  const rowRef = useRef<HTMLFieldSetElement | null>(null);
+  const radioName = useId();
+  const [edges, setEdges] = useState<{ left: boolean; right: boolean }>({
+    left: false,
+    right: false,
+  });
+
+  useEffect(() => {
+    const el = rowRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const update = () =>
+      setEdges({
+        left: el.scrollLeft > 6,
+        right: el.scrollWidth - el.scrollLeft - el.clientWidth > 6,
+      });
+    update();
+    el.addEventListener("scroll", update, { passive: true });
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => {
+      el.removeEventListener("scroll", update);
+      ro.disconnect();
+    };
+  }, []);
+
+  return (
+    <div
+      className="ev-mascot-scroll"
+      data-overflow-left={edges.left || undefined}
+      data-overflow-right={edges.right || undefined}
+    >
+      <fieldset ref={rowRef} className="ev-mascot-dot-row" aria-label={ariaLabel}>
+        {EEVEELUTIONS.map((mascot) => (
+          <MascotDot
+            key={mascot}
+            mascot={mascot}
+            selected={value === mascot}
+            name={radioName}
+            onSelect={() => onSelect(mascot)}
+          />
+        ))}
+      </fieldset>
+    </div>
+  );
+}
+
 export function GeneralTab() {
   const { locale, setLocale, t } = useI18n();
   const theme = useTheme();
   const typography = useTypography();
+  const mascotSetting = useMascot();
 
   const isDefaultTypography =
     typography.uiSize === UI_SIZE_BOUNDS.default &&
@@ -212,6 +301,17 @@ export function GeneralTab() {
                   />
                 ))}
               </fieldset>
+            </div>
+
+            <Separator />
+
+            <div className="ev-pref-block">
+              <div className="ev-pref-label">{t("general.mascot")}</div>
+              <MascotDotRow
+                value={mascotSetting.mascot}
+                onSelect={mascotSetting.setMascot}
+                ariaLabel={t("general.mascot")}
+              />
             </div>
           </div>
         </Section.Content>

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none" role="img" aria-label="Espeon logo">
+  <title>Espeon logo</title>
+  <g transform="translate(4 -3)">
+    <path d="M24 38H37V62.5H24Z" fill="#B685D1"/>
+    <path d="M24 62.5H37V88H24Z" fill="#4D2666"/>
+    <path d="M24 36C24 32.6 26.6 29.8 30 29.2L89 20.2C93.2 19.5 96.5 23.2 95.2 27.3L92 36.8C91.2 39.4 89 41.2 86.2 41.6L30 48C26.6 48.4 24 45.8 24 42.4Z" fill="#B685D1"/>
+    <path d="M24 54.5H60A8 8 0 0 1 60 70.5H24Z" fill="#E6D0F5"/>
+    <circle cx="81.5" cy="62.5" r="7.5" fill="#D94563"/>
+    <path d="M24 85.5C24 82.2 26.7 79.5 30 79.5H90.5C94.2 79.5 96.7 83.3 95.3 86.8L91.5 96.2C90.5 98.6 88.2 100 85.6 100H30C26.7 100 24 97.3 24 94Z" fill="#4D2666"/>
+  </g>
+</svg>

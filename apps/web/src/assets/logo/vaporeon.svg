@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none" role="img" aria-label="Vaporeon logo">
+  <title>Vaporeon logo</title>
+  <g transform="translate(5 -3)">
+    <path d="M24 38H37V62.5H24Z" fill="#4BA6C9"/>
+    <path d="M24 62.5H37V88H24Z" fill="#1A4B6E"/>
+    <path d="M24 36.5C24 32.5 27 29.5 31 29C52 26.2 72 20 91 20.8C95 21 97 25.2 94.5 28.6C88 37.2 76 42.8 62 44.4L30 48.2C26.6 48.6 24 46 24 42.6Z" fill="#4BA6C9"/>
+    <path d="M24 54.5H70A8 8 0 0 1 70 70.5H24Z" fill="#EFE2B4"/>
+    <path d="M24 85.5C24 82.2 26.7 79.5 30 79.5H89C93.2 79.5 96 83.6 94.2 87.4C91.4 93 88.2 100 82 100H30C26.7 100 24 97.3 24 94Z" fill="#1A4B6E"/>
+  </g>
+</svg>

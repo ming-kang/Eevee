@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none" role="img" aria-label="Sylveon avatar">
+  <title>Sylveon avatar</title>
+  <defs><clipPath id="sylveon-clip"><circle cx="60" cy="60" r="46"/></clipPath></defs>
+  <g clip-path="url(#sylveon-clip)">
+    <path d="M60 13A47 47 0 0 1 60 107L50 85C73 83 88 66 86 45C84 31 74 20 60 13Z" fill="#F092B2"/>
+    <path d="M60 107A47 47 0 0 1 60 13C50 24 46 39 50 53C55 68 70 76 84 73C77 92 70 102 60 107Z" fill="#5E9FE0"/>
+    <path d="M58 13A47 47 0 0 1 101 38C90 35 80 36 74 42C67 39 61 34 57 27C55 22 56 18 58 13Z" fill="#F9E5EC"/>
+    <path d="M71 22.5L75.5 27L71 31.5L66.5 27Z" fill="#8E3B5E"/>
+  </g>
+</svg>

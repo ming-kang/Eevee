@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none" role="img" aria-label="Sylveon logo">
+  <title>Sylveon logo</title>
+  <g transform="translate(4 -3)">
+    <path d="M24 38H37V62.5H24Z" fill="#F092B2"/>
+    <path d="M24 62.5H37V88H24Z" fill="#8E3B5E"/>
+    <path d="M24 36.5C24 32.8 26.8 29.8 30.6 29.2C52 26.2 71 23.2 89 19.5C93.5 18.5 96.8 22.7 95 26.9C91.5 34.8 85 40.8 74 42.8L30 48.5C26.6 48.9 24 46.2 24 42.8Z" fill="#F092B2"/>
+    <path d="M24 54.5H68.5L62.5 70.5H24Z" fill="#F5D9E4"/>
+    <path d="M72.5 54.5H76A8 8 0 0 1 76 70.5H66.5Z" fill="#5E9FE0"/>
+    <path d="M24 85.5C24 82.2 26.7 79.5 30 79.5H90.5C94.2 79.5 96.7 83.3 95.3 86.8L91.5 96.2C90.5 98.6 88.2 100 85.6 100H30C26.7 100 24 97.3 24 94Z" fill="#8E3B5E"/>
+  </g>
+</svg>

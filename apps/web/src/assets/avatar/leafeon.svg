@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none" role="img" aria-label="Leafeon avatar">
+  <title>Leafeon avatar</title>
+  <defs><clipPath id="leafeon-clip"><circle cx="60" cy="60" r="46"/></clipPath></defs>
+  <g clip-path="url(#leafeon-clip)">
+    <path d="M60 13A47 47 0 0 1 60 107L50 85C73 83 88 66 86 45C84 31 74 20 60 13Z" fill="#5CA858"/>
+    <path d="M60 107A47 47 0 0 1 60 13C50 24 46 39 50 53C55 68 70 76 84 73C77 92 70 102 60 107Z" fill="#2B5434"/>
+    <path d="M58 13A47 47 0 0 1 101 38L86 35L82 29L78 36C71 37 65 39 60 43C56 34 55 24 58 13Z" fill="#E9DFB5"/>
+  </g>
+</svg>

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none" role="img" aria-label="Glaceon logo">
+  <title>Glaceon logo</title>
+  <g transform="translate(5 -3)">
+    <path d="M24 36H37V62.5H24Z" fill="#63C3DA"/>
+    <path d="M24 62.5H37V90H24Z" fill="#1B5578"/>
+    <path d="M24 33.5L87 20L96 22.5L90 40L24 47.5Z" fill="#63C3DA"/>
+    <path d="M24 55H72L81 62.5L72 70H24Z" fill="#CBEBF5"/>
+    <path d="M24 80H94L87 100H24Z" fill="#1B5578"/>
+  </g>
+</svg>

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none" role="img" aria-label="Vaporeon avatar">
+  <title>Vaporeon avatar</title>
+  <defs><clipPath id="vaporeon-clip"><circle cx="60" cy="60" r="46"/></clipPath></defs>
+  <g clip-path="url(#vaporeon-clip)">
+    <path d="M60 13A47 47 0 0 1 60 107L50 85C73 83 88 66 86 45C84 31 74 20 60 13Z" fill="#4BA6C9"/>
+    <path d="M60 107A47 47 0 0 1 60 13C50 24 46 39 50 53C55 68 70 76 84 73C77 92 70 102 60 107Z" fill="#1A4B6E"/>
+    <path d="M58 13A47 47 0 0 1 101 37C91 36 82 37 76 41C80 34 80 28 74 26C72 34 67 40 60 44C56 35 55 24 58 13Z" fill="#EFE2B4"/>
+  </g>
+</svg>

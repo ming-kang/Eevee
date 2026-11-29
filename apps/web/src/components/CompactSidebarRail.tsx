@@ -2,7 +2,6 @@ import {
   AddIcon,
   DarkModeIcon,
   GridViewIcon,
-  HubIcon,
   KeyboardIcon,
   LightModeIcon,
   SearchIcon,
@@ -12,6 +11,7 @@ import { SideNavigation } from "@earendil-works/elanor-react";
 import type { BoardViewPayload, ProjectId, ProjectSummary, WorkerId } from "@eevee/protocol";
 import { useMemo } from "react";
 import { useI18n } from "../lib/i18n.ts";
+import { useMascot } from "../lib/mascot.ts";
 import type { Route } from "../lib/router.ts";
 import { modLabel } from "../lib/shortcuts.ts";
 import type { ThemePreference, ThemeScheme } from "../lib/theme.ts";
@@ -23,6 +23,7 @@ import {
 } from "../lib/workspace-nav.ts";
 import { BrandLogo } from "./BrandLogo.tsx";
 import { EvTooltip } from "./EvTooltip.tsx";
+import { RouterAvatar, WorkerAvatar } from "./MascotAvatar.tsx";
 
 function projectInitials(title: string): string {
   const cleaned = title.trim();
@@ -70,6 +71,7 @@ export function CompactSidebarRail({
   readonly onExpandSide: () => void;
 }) {
   const { t } = useI18n();
+  const { mascot } = useMascot();
   const themeLabel = t(`sidebar.theme.${themePreference}` as const);
   const allProjectsStage = useMemo(
     () => aggregateProjectsStage(projects, boards),
@@ -151,7 +153,7 @@ export function CompactSidebarRail({
                 <SideNavigation.Link
                   href={`#project-${activeProject.id}`}
                   active={isRouterActive}
-                  iconStart={<HubIcon width={17} height={17} />}
+                  iconStart={<RouterAvatar mascot={mascot} size={19} />}
                   className="ev-icon-rail-btn"
                   onClick={(event) => {
                     event.preventDefault();
@@ -171,7 +173,9 @@ export function CompactSidebarRail({
                     <SideNavigation.Link
                       href={`#worker-${worker.id}`}
                       active={activeWorkerId === worker.id}
-                      compactContent={<span className="ev-mono ev-icon-rail-tag">{worker.id}</span>}
+                      compactContent={
+                        <WorkerAvatar workerId={worker.id} mascot={mascot} size={20} />
+                      }
                       className="ev-icon-rail-btn"
                       onClick={(event) => {
                         event.preventDefault();

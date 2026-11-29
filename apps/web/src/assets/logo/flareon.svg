@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none" role="img" aria-label="Flareon logo">
+  <title>Flareon logo</title>
+  <g transform="translate(4 -3)">
+    <path d="M24 38H37V62.5H24Z" fill="#E35D33"/>
+    <path d="M24 62.5H37V88H24Z" fill="#5C1E16"/>
+    <path d="M24 36.5C24 32.5 27 29.5 31 29C53 26 73 22.5 90 18.5C95.2 22.3 95.2 30.8 89 37.5C84 42 77.5 43.2 70 44.2L30 48.5C26.6 48.9 24 46.2 24 42.8Z" fill="#E35D33"/>
+    <path d="M24 54.5H72A8 8 0 0 1 72 70.5H24Z" fill="#F5C451"/>
+    <path d="M24 85.5C24 82.2 26.7 79.5 30 79.5H90.5C94.2 79.5 96.7 83.3 95.3 86.8L91.5 96.2C90.5 98.6 88.2 100 85.6 100H30C26.7 100 24 97.3 24 94Z" fill="#5C1E16"/>
+  </g>
+</svg>

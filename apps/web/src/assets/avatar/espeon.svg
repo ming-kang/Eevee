@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none" role="img" aria-label="Espeon avatar">
+  <title>Espeon avatar</title>
+  <defs><clipPath id="espeon-clip"><circle cx="60" cy="60" r="46"/></clipPath></defs>
+  <g clip-path="url(#espeon-clip)">
+    <path d="M60 13A47 47 0 0 1 60 107L50 85C73 83 88 66 86 45C84 31 74 20 60 13Z" fill="#B685D1"/>
+    <path d="M60 107A47 47 0 0 1 60 13C50 24 46 39 50 53C55 68 70 76 84 73C77 92 70 102 60 107Z" fill="#4D2666"/>
+    <path d="M58 13A47 47 0 0 1 101 38C90 35 81 35 74 38C80 31 82 26 78 23C73 30 68 37 61 42C56 34 55 24 58 13Z" fill="#E6D0F5"/>
+    <circle cx="66.5" cy="54.5" r="6" fill="#D94563"/>
+  </g>
+</svg>

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none" role="img" aria-label="Leafeon logo">
+  <title>Leafeon logo</title>
+  <g transform="translate(5 -3)">
+    <path d="M24 38H37V62.5H24Z" fill="#5CA858"/>
+    <path d="M24 62.5H37V88H24Z" fill="#2B5434"/>
+    <path d="M24 36.5C24 32.5 27.2 29.4 31.6 28.8L66.5 23.8L70.5 30L77 22.2L90 20.2C94.2 19.5 97 23.4 95 27.2C90 36.2 81 41.8 69 43.8L30 48.5C26.6 48.9 24 46.2 24 42.8Z" fill="#5CA858"/>
+    <path d="M24 54.5H68A8 8 0 0 1 68 70.5H24Z" fill="#E9DFB5"/>
+    <path d="M24 85.5C24 82.2 26.7 79.5 30 79.5H90.5C94.2 79.5 96.7 83.3 95.3 86.8L91.5 96.2C90.5 98.6 88.2 100 85.6 100H30C26.7 100 24 97.3 24 94Z" fill="#2B5434"/>
+  </g>
+</svg>

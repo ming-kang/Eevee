@@ -270,6 +270,7 @@
   top: 0;
   bottom: 0;
   left: 54px;
+  padding-top: 12px;
   width: min(var(--ev-side-col-w), 320px);
   z-index: 36;
   display: flex;
@@ -568,6 +569,12 @@
 .ev-nav-row-icon {
   flex: none;
   color: var(--ev-fg-subtle);
+}
+
+.ev-mascot-avatar {
+  flex: none;
+  display: block;
+  border-radius: 50%;
 }
 
 .ev-side-question-row {

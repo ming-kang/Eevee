@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none" role="img" aria-label="Flareon avatar">
+  <title>Flareon avatar</title>
+  <defs><clipPath id="flareon-clip"><circle cx="60" cy="60" r="46"/></clipPath></defs>
+  <g clip-path="url(#flareon-clip)">
+    <path d="M60 13A47 47 0 0 1 60 107L50 85C73 83 88 66 86 45C84 31 74 20 60 13Z" fill="#E35D33"/>
+    <path d="M60 107A47 47 0 0 1 60 13C50 24 46 39 50 53C55 68 70 76 84 73C77 92 70 102 60 107Z" fill="#5C1E16"/>
+    <path d="M58 13A47 47 0 0 1 100 36C92 34 86 36 85 43C79 38 74 39 71 46C64 41 59 35 56 28C55 23 56 18 58 13Z" fill="#F5C451"/>
+  </g>
+</svg>

@@ -6,7 +6,6 @@ import {
   EditIcon,
   ExpandMoreIcon,
   GridViewIcon,
-  HubIcon,
   KeyboardArrowDownIcon,
   KeyboardIcon,
   LightModeIcon,
@@ -18,6 +17,7 @@ import { IconButton, ProjectSwitcher } from "@earendil-works/elanor-react";
 import type { BoardViewPayload, ProjectId, ProjectSummary, WorkerId } from "@eevee/protocol";
 import { useMemo, useState } from "react";
 import { useI18n } from "../lib/i18n.ts";
+import { useMascot } from "../lib/mascot.ts";
 import type { Route } from "../lib/router.ts";
 import { modLabel } from "../lib/shortcuts.ts";
 import type { ThemePreference, ThemeScheme } from "../lib/theme.ts";
@@ -30,6 +30,7 @@ import {
 } from "../lib/workspace-nav.ts";
 import { BrandLogo } from "./BrandLogo.tsx";
 import { EvTooltip } from "./EvTooltip.tsx";
+import { RouterAvatar, WorkerAvatar } from "./MascotAvatar.tsx";
 
 export type SidebarProps = {
   readonly projects: readonly ProjectSummary[];
@@ -53,6 +54,7 @@ export type SidebarProps = {
   readonly onOpenShortcuts: () => void;
   readonly onCycleTheme: () => void;
   readonly onLogout: () => void;
+  readonly showBrand?: boolean;
 };
 
 export function Sidebar({
@@ -62,6 +64,7 @@ export function Sidebar({
   route,
   themePreference,
   themeScheme,
+  showBrand = true,
   onOpenOverview,
   onOpenProject,
   onOpenQuestion,
@@ -75,6 +78,7 @@ export function Sidebar({
   onLogout,
 }: SidebarProps) {
   const { t } = useI18n();
+  const { mascot } = useMascot();
   const [showClosed, setShowClosed] = useState(false);
   const themeLabel = t(`sidebar.theme.${themePreference}` as const);
 
@@ -114,18 +118,20 @@ export function Sidebar({
 
   return (
     <>
-      <div className="ev-side-head">
-        <button type="button" className="ev-brand" onClick={onOpenOverview}>
-          <BrandLogo size={20} />
-          <span>Eevee</span>
-        </button>
-        <span className="ev-flex-1" />
-        <EvTooltip content={`${t("shortcuts.palette")} (${modLabel()} K)`} side="bottom">
-          <button type="button" className="ev-kbd-pill" onClick={onOpenPalette}>
-            {modLabel()} K
+      {showBrand && (
+        <div className="ev-side-head">
+          <button type="button" className="ev-brand" onClick={onOpenOverview}>
+            <BrandLogo size={20} />
+            <span>Eevee</span>
           </button>
-        </EvTooltip>
-      </div>
+          <span className="ev-flex-1" />
+          <EvTooltip content={`${t("shortcuts.palette")} (${modLabel()} K)`} side="bottom">
+            <button type="button" className="ev-kbd-pill" onClick={onOpenPalette}>
+              {modLabel()} K
+            </button>
+          </EvTooltip>
+        </div>
+      )}
 
       <div className="ev-project-switcher-wrap">
         <ProjectSwitcher.Root>
@@ -242,7 +248,7 @@ export function Sidebar({
                 className="ev-nav-row-btn"
                 onClick={() => onOpenProject(activeProject.id, "chat")}
               >
-                <HubIcon width={15} height={15} className="ev-nav-row-icon" />
+                <RouterAvatar mascot={mascot} size={16} />
                 <span className="ev-truncate ev-flex-1">{t("sidebar.router")}</span>
               </button>
             </div>
@@ -300,6 +306,7 @@ export function Sidebar({
                           className="ev-nav-row-btn ev-worker-row-btn"
                           onClick={() => onOpenProject(activeProject.id, "chat", worker.id)}
                         >
+                          <WorkerAvatar workerId={worker.id} mascot={mascot} size={16} />
                           {ticket ? (
                             <div className="ev-worker-row-main">
                               <span className="ev-truncate ev-worker-row-title">
@@ -356,6 +363,7 @@ export function Sidebar({
                                 className="ev-nav-row-btn ev-worker-row-btn"
                                 onClick={() => onOpenProject(activeProject.id, "chat", worker.id)}
                               >
+                                <WorkerAvatar workerId={worker.id} mascot={mascot} size={16} />
                                 <span className="ev-truncate ev-worker-row-title ev-flex-1">
                                   {worker.name}
                                 </span>

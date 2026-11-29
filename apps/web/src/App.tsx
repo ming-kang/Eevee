@@ -451,6 +451,7 @@ export function App() {
               onMouseLeave={scheduleCloseFlyout}
             >
               <Sidebar
+                showBrand={false}
                 projects={projects}
                 boards={boards}
                 activeProject={activeProject}
