@@ -14,6 +14,7 @@ import {
   inferProjectNameFromWorkspaces,
   mergeWorkspacePaths,
   promotePrimaryWorkspace,
+  splitPathBreadcrumbs,
   workspaceFolderName,
 } from "../lib/workspace-nav.ts";
 import { EvTooltip } from "./EvTooltip.tsx";
@@ -22,6 +23,7 @@ export {
   inferProjectNameFromWorkspaces,
   mergeWorkspacePaths,
   promotePrimaryWorkspace,
+  splitPathBreadcrumbs,
   workspaceFolderName,
 };
 
@@ -340,12 +342,35 @@ export function WorkspacesField({
                 )}
               </div>
               <div className="ev-dir-browser-current">
-                <span
-                  className="ev-mono ev-truncate ev-dir-browser-current-path"
-                  title={listing.resolvedDir}
-                >
-                  {listing.resolvedDir}
-                </span>
+                <div className="ev-mono ev-dir-browser-breadcrumbs">
+                  {splitPathBreadcrumbs(listing.resolvedDir).map((crumb, idx, all) => {
+                    const isLast = idx === all.length - 1;
+                    const sep = listing.resolvedDir.includes("\\") ? "\\" : "/";
+                    const showSep = !isLast && crumb.label !== "/";
+                    return (
+                      <span key={crumb.path} className="ev-dir-browser-crumb-item">
+                        <button
+                          type="button"
+                          className="ev-dir-browser-crumb"
+                          data-current={isLast || undefined}
+                          disabled={disabled}
+                          title={crumb.path}
+                          onClick={() => {
+                            setBrowsePath(crumb.path);
+                            onPendingPathChange("");
+                          }}
+                        >
+                          {crumb.label}
+                        </button>
+                        {showSep && (
+                          <span className="ev-dir-browser-crumb-sep" aria-hidden="true">
+                            {sep}
+                          </span>
+                        )}
+                      </span>
+                    );
+                  })}
+                </div>
                 {value.includes(listing.resolvedDir) ? (
                   <span className="ev-dir-browser-added-badge">
                     <CheckIcon width={12} height={12} />

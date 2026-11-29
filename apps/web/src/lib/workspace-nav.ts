@@ -142,3 +142,62 @@ export function inferProjectNameFromWorkspaces(
   }
   return name;
 }
+
+export type PathBreadcrumb = {
+  readonly label: string;
+  readonly path: string;
+};
+
+export function splitPathBreadcrumbs(dirPath: string): PathBreadcrumb[] {
+  const trimmed = dirPath.trim();
+  if (!trimmed) return [];
+
+  const driveMatch = /^([a-zA-Z]:)(?:[\\/](.*))?$/.exec(trimmed);
+  if (driveMatch) {
+    const drive = driveMatch[1] ?? "";
+    const rest = driveMatch[2] ?? "";
+    const crumbs: PathBreadcrumb[] = [{ label: drive, path: `${drive}\\` }];
+    let current = drive;
+    for (const part of rest.split(/[\\/]/)) {
+      if (!part) continue;
+      current = `${current}\\${part}`;
+      crumbs.push({ label: part, path: current });
+    }
+    return crumbs;
+  }
+
+  const uncMatch = /^\\\\([^\\/]+)\\([^\\/]+)(?:\\(.*))?$/.exec(trimmed);
+  if (uncMatch) {
+    const root = `\\\\${uncMatch[1] ?? ""}\\${uncMatch[2] ?? ""}`;
+    const rest = uncMatch[3] ?? "";
+    const crumbs: PathBreadcrumb[] = [{ label: root, path: root }];
+    let current = root;
+    for (const part of rest.split(/[\\/]/)) {
+      if (!part) continue;
+      current = `${current}\\${part}`;
+      crumbs.push({ label: part, path: current });
+    }
+    return crumbs;
+  }
+
+  if (trimmed.startsWith("/")) {
+    const crumbs: PathBreadcrumb[] = [{ label: "/", path: "/" }];
+    let current = "";
+    for (const part of trimmed.split("/")) {
+      if (!part) continue;
+      current = `${current}/${part}`;
+      crumbs.push({ label: part, path: current });
+    }
+    return crumbs;
+  }
+
+  const sep = trimmed.includes("\\") ? "\\" : "/";
+  const parts = trimmed.split(/[\\/]/).filter((part) => part.length > 0);
+  const crumbs: PathBreadcrumb[] = [];
+  let current = "";
+  for (const part of parts) {
+    current = current ? `${current}${sep}${part}` : part;
+    crumbs.push({ label: part, path: current });
+  }
+  return crumbs;
+}

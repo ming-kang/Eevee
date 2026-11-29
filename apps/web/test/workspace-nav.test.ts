@@ -16,6 +16,7 @@ import {
   partitionBoardTickets,
   partitionSidebarWorkers,
   promotePrimaryWorkspace,
+  splitPathBreadcrumbs,
   workerStage,
   workspaceFolderName,
 } from "../src/lib/workspace-nav.ts";
@@ -189,4 +190,18 @@ test("workspace path helpers extract folder names, merge unique paths, promote p
   );
   assert.equal(inferProjectNameFromWorkspaces([], "~"), "");
   assert.equal(inferProjectNameFromWorkspaces([], "/"), "");
+
+  assert.deepEqual(splitPathBreadcrumbs("C:\\Users\\Asterin\\Projects\\Eevee"), [
+    { label: "C:", path: "C:\\" },
+    { label: "Users", path: "C:\\Users" },
+    { label: "Asterin", path: "C:\\Users\\Asterin" },
+    { label: "Projects", path: "C:\\Users\\Asterin\\Projects" },
+    { label: "Eevee", path: "C:\\Users\\Asterin\\Projects\\Eevee" },
+  ]);
+  assert.deepEqual(splitPathBreadcrumbs("/Users/asterin/Projects"), [
+    { label: "/", path: "/" },
+    { label: "Users", path: "/Users" },
+    { label: "asterin", path: "/Users/asterin" },
+    { label: "Projects", path: "/Users/asterin/Projects" },
+  ]);
 });
