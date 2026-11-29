@@ -4,8 +4,8 @@ import {
   isActiveTaskStatus,
   type OutputSlice,
   type ReadWorkerTaskResponse,
-  type TaskStreamEvent,
 } from "@eevee/protocol";
+import type { TaskStreamEvent } from "@eevee/protocol/client";
 import { validateTaskFilterOptions } from "../args.ts";
 import { tabular } from "./settings.ts";
 

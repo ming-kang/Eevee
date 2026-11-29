@@ -27,7 +27,8 @@ import type {
   WorkerId as CoreWorkerId,
   ProjectHandle,
 } from "@eevee/core";
-import { EeveeClient, type TaskStreamEvent, type WorkerId } from "@eevee/protocol";
+import type { WorkerId } from "@eevee/protocol";
+import { EeveeClient, type TaskStreamEvent } from "@eevee/protocol/client";
 import { subscribeWorkerTaskStream } from "../src/engine-task-stream.ts";
 import { startEngineHttpServer } from "../src/http.ts";
 import { type Engine, startForegroundEngine } from "../src/index.ts";

@@ -1,4 +1,5 @@
-import type { LoginAuthEvent, LoginPromptEvent, LoginStreamEvent } from "@eevee/protocol";
+import type { LoginAuthEvent, LoginPromptEvent } from "@eevee/protocol";
+import type { LoginStreamEvent } from "@eevee/protocol/client";
 import { useCallback, useRef, useState } from "react";
 import { api } from "../../../lib/api.ts";
 import { t } from "../../../lib/i18n.ts";

@@ -1,7 +1,10 @@
 import type { ModelAuth, ModelInputModality } from "@earendil-works/pi-ai";
+import { modelCatalogUrl } from "@eevee/protocol";
 import { errorMessage, isRecord } from "../shared/guards.ts";
 import { AUTH_HEADERS } from "./auth-headers.ts";
 import { extractAuthSecrets, redactSecrets, withAbortTimeout } from "./sanitize.ts";
+
+export { modelCatalogUrl };
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
@@ -33,19 +36,6 @@ export type ProbeProviderModelsOptions = {
   readonly signal?: AbortSignal;
   readonly timeoutMs?: number;
 };
-
-export function modelCatalogUrl(base: URL, api?: string): URL {
-  const url = new URL(base);
-  url.search = "";
-  url.hash = "";
-  const path = url.pathname.replace(/\/+$/, "");
-  if (api === "anthropic-messages" && !/\/v1(?:\/anthropic)?$/i.test(path)) {
-    url.pathname = `${path}/v1/models`.replace(/^\/\//, "/");
-  } else {
-    url.pathname = `${path}/models`.replace(/^\/\//, "/");
-  }
-  return url;
-}
 
 function setHeader(headers: Record<string, string>, name: string, value: string | null): void {
   const existing = Object.keys(headers).find((key) => key.toLowerCase() === name.toLowerCase());

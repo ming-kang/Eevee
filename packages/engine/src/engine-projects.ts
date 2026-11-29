@@ -10,8 +10,6 @@ import type {
 import type {
   BoardView,
   ListWorkerTasksOptions as CoreListWorkerTasksOptions,
-  QuestionId as CoreQuestionId,
-  WorkerId as CoreWorkerId,
   OutputReadOptions,
   ProjectHandle,
   ProjectTarget,
@@ -158,7 +156,7 @@ export type ProjectsHandle = {
 };
 
 function conversationTarget(ref: ConversationRef): ProjectTarget {
-  return ref === "router" ? "router" : (ref as CoreWorkerId);
+  return ref;
 }
 
 async function submissionResponse(submission: Submission): Promise<SendMessageResponse> {
@@ -371,11 +369,7 @@ export async function answerQuestion(
   input: AnswerQuestionRequest,
 ): Promise<AnswerQuestionResponse> {
   return inProject(deps, projectId, async (handle) => ({
-    question: await handle.answerQuestion(
-      questionId as CoreQuestionId,
-      input.answers,
-      BACKGROUND_CONTEXT,
-    ),
+    question: await handle.answerQuestion(questionId, input.answers, BACKGROUND_CONTEXT),
   }));
 }
 
@@ -450,9 +444,7 @@ export async function listWorkerTasks(
   const validated =
     options === undefined ? undefined : parseQueryParams(ListWorkerTasksQuerySchema, options);
   return inProject(deps, projectId, async (handle) => ({
-    tasks: [
-      ...(await handle.listWorkerTasks(workerId as CoreWorkerId, validated, BACKGROUND_CONTEXT)),
-    ],
+    tasks: [...(await handle.listWorkerTasks(workerId, validated, BACKGROUND_CONTEXT))],
   }));
 }
 
@@ -478,7 +470,7 @@ export async function readWorkerTask(
 ): Promise<ReadWorkerTaskResponse> {
   validateTaskReadOptions(options);
   return inProject(deps, projectId, (handle) =>
-    handle.readWorkerTaskOutput(workerId as CoreWorkerId, taskId, options, BACKGROUND_CONTEXT),
+    handle.readWorkerTaskOutput(workerId, taskId, options, BACKGROUND_CONTEXT),
   );
 }
 
@@ -491,7 +483,7 @@ export async function subscribeTaskStream(
 ): Promise<WorkerTaskStream> {
   validateTaskReadOptions(options);
   return inProject(deps, projectId, (handle) =>
-    subscribeWorkerTaskStream(handle, workerId as CoreWorkerId, taskId, options),
+    subscribeWorkerTaskStream(handle, workerId, taskId, options),
   );
 }
 
@@ -502,7 +494,7 @@ export async function killWorkerTask(
   taskId: string,
 ): Promise<KillWorkerTaskResponse> {
   return inProject(deps, projectId, async (handle) => ({
-    task: await handle.killWorkerTask(workerId as CoreWorkerId, taskId, BACKGROUND_CONTEXT),
+    task: await handle.killWorkerTask(workerId, taskId, BACKGROUND_CONTEXT),
   }));
 }
 

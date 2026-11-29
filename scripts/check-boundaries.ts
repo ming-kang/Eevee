@@ -4,10 +4,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
 
 export const ALLOWED_WORKSPACE_DEPS: Readonly<Record<string, readonly string[]>> = {
-  "@eevee/agent": [],
-  "@eevee/memory": [],
-  "@eevee/core": ["@eevee/agent", "@eevee/memory"],
   "@eevee/protocol": [],
+  "@eevee/agent": ["@eevee/protocol"],
+  "@eevee/memory": [],
+  "@eevee/core": ["@eevee/protocol", "@eevee/agent", "@eevee/memory"],
   "@eevee/engine": ["@eevee/agent", "@eevee/memory", "@eevee/core", "@eevee/protocol"],
   "@eevee/cli": ["@eevee/protocol", "@eevee/engine"],
   "@eevee/web": ["@eevee/protocol"],
@@ -210,6 +210,14 @@ export function checkSource(input: SourceCheckInput): string[] {
     }
 
     if (isSrc) {
+      if (
+        (workspaceName === "@eevee/agent" || workspaceName === "@eevee/core") &&
+        (specifier === "@eevee/protocol/client" || specifier.startsWith("@eevee/protocol/client/"))
+      ) {
+        violations.push(
+          `${label}: ${workspaceName} must not import HTTP client transport ("${specifier}")`,
+        );
+      }
       if (
         (workspaceName === "@eevee/core" || workspaceName === "@eevee/memory") &&
         CORE_FORBIDDEN_IMPORTS.has(specifier)

@@ -9,7 +9,8 @@ import {
   fauxProvider,
   type Message,
 } from "@earendil-works/pi-ai";
-import { EeveeClient, filePartInner, MAX_ATTACHMENT_BYTES, parseFilePart } from "@eevee/protocol";
+import { filePartInner, MAX_ATTACHMENT_BYTES, parseFilePart } from "@eevee/protocol";
+import { EeveeClient } from "@eevee/protocol/client";
 import {
   buildUserMessageContent,
   Engine,

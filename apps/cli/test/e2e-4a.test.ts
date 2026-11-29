@@ -7,7 +7,6 @@ import {
   ConversationSnapshotEventSchema,
   ConversationViewPayloadSchema,
   CreateProjectResponseSchema,
-  EeveeClient,
   GetProjectResponseSchema,
   HealthResponseSchema,
   ListProjectsResponseSchema,
@@ -15,6 +14,7 @@ import {
   parseWithSchema,
   SendMessageResponseSchema,
 } from "@eevee/protocol";
+import { EeveeClient } from "@eevee/protocol/client";
 import { lastUserOrToolMessage, type ScriptedOpenAiTurn, startE2eFixture } from "./e2e-harness.ts";
 
 test("Slice 4A E2E: rejects invalid auth, runs Router -> Worker -> Handoff -> Board via real Engine & CLI", async () => {

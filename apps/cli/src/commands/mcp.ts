@@ -1,5 +1,4 @@
 import {
-  type EeveeClient,
   type McpLogsResponse,
   McpServerConfigSchema,
   McpServerEntryInputSchema,
@@ -9,6 +8,7 @@ import {
   PutMcpConfigRequestSchema,
   parseWithSchema,
 } from "@eevee/protocol";
+import type { EeveeClient } from "@eevee/protocol/client";
 import type { Command } from "commander";
 import { isRecord, parseNonEmpty, parseProjectIdFlag, readJsonInput } from "../args.ts";
 import { runAbortableEngineCommand, runEngineCommand } from "../command-helpers.ts";

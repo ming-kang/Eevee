@@ -27,6 +27,9 @@
       "@eevee/protocol": [
         "./packages/protocol/src/index.ts"
       ],
+      "@eevee/protocol/client": [
+        "./packages/protocol/src/client.ts"
+      ],
       "@eevee/engine": [
         "./packages/engine/src/index.ts"
       ],

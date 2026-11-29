@@ -10,7 +10,8 @@ import {
   getBuiltinProviderInfo,
   type ModelRuntime,
 } from "@eevee/agent/models";
-import { EeveeApiError, EeveeClient, type ThinkingLevelConfig } from "@eevee/protocol";
+import type { ThinkingLevelConfig } from "@eevee/protocol";
+import { EeveeApiError, EeveeClient } from "@eevee/protocol/client";
 import { Engine } from "../src/engine.ts";
 import type { ProviderDeps } from "../src/engine-providers.ts";
 import { getProviderDetail } from "../src/engine-providers-manage.ts";

@@ -1,12 +1,18 @@
 import { open } from "node:fs/promises";
-import { errorMessage } from "../../shared/guards.ts";
+import {
+  TASK_FILTER_MAX_CONTEXT_LINES,
+  type TaskOutputSlice,
+  type TaskReadMode,
+  validateTaskReadOptions,
+} from "@eevee/protocol";
 import { alignUtf8End, alignUtf8Start, utf8HeadClip, utf8TailClip } from "../../shared/truncate.ts";
+
+export { TASK_FILTER_MAX_CONTEXT_LINES, validateTaskReadOptions as validateOutputReadOptions };
 
 export const TASK_READ_MIN_BYTES = 256;
 export const TASK_READ_DEFAULT_BYTES = 8 * 1024;
 export const TASK_READ_MAX_BYTES = 48 * 1024;
 export const MAX_FILTER_SCAN_BYTES = 20 * 1024 * 1024;
-export const TASK_FILTER_MAX_CONTEXT_LINES = 5;
 
 const FILTER_CHUNK_BYTES = 64 * 1024;
 
@@ -15,19 +21,10 @@ export function clampReadBytes(bytes?: number): number {
   return Math.min(TASK_READ_MAX_BYTES, Math.max(TASK_READ_MIN_BYTES, Math.floor(bytes)));
 }
 
-export type OutputSlice = {
-  readonly text: string;
-  readonly totalBytes: number;
-  readonly truncated: boolean;
-  readonly fromByte: number;
-  readonly endByte: number;
-  readonly matchedLines?: number;
-  readonly totalMatchedLines?: number;
-  readonly scanTruncated?: boolean;
-};
+export type OutputSlice = Readonly<TaskOutputSlice>;
 
 export type OutputReadOptions = {
-  readonly mode?: "head" | "tail";
+  readonly mode?: TaskReadMode;
   readonly bytes?: number;
   readonly sinceBytes?: number;
   readonly endByte?: number;
@@ -36,7 +33,7 @@ export type OutputReadOptions = {
 };
 
 type OutputWindow = {
-  readonly mode: "head" | "tail";
+  readonly mode: TaskReadMode;
   readonly floor: number;
   readonly ceiling: number;
   readonly start: number;
@@ -46,7 +43,7 @@ type OutputWindow = {
 function outputBounds(
   size: number,
   options: OutputReadOptions,
-): { readonly mode: "head" | "tail"; readonly floor: number; readonly ceiling: number } {
+): { readonly mode: TaskReadMode; readonly floor: number; readonly ceiling: number } {
   const mode = options.mode ?? "tail";
   const ceiling =
     options.endByte !== undefined && Number.isFinite(options.endByte)
@@ -71,44 +68,6 @@ function outputWindow(size: number, options: OutputReadOptions): OutputWindow {
       : Math.max(floor, ceiling - bytes);
   const end = mode === "head" ? Math.min(start + bytes, ceiling) : ceiling;
   return { mode, floor, ceiling, start, end };
-}
-
-function buildLineMatcher(rawFilter: string): (line: string) => boolean {
-  const regexMatch = /^\/(.+)\/([dgimsuvy]*)$/.exec(rawFilter);
-  if (regexMatch !== null) {
-    const pattern = regexMatch[1] ?? "";
-    const flags = regexMatch[2] ?? "";
-    try {
-      new RegExp(pattern, flags);
-    } catch (error) {
-      throw new Error(`Invalid filter regular expression: ${errorMessage(error)}`);
-    }
-    const stateless = new RegExp(pattern, flags.replace(/[gy]/g, ""));
-    return (line) => stateless.test(line);
-  }
-  const needle = rawFilter.toLowerCase();
-  return (line) => line.toLowerCase().includes(needle);
-}
-
-export function validateOutputReadOptions(
-  options: OutputReadOptions = {},
-): ((line: string) => boolean) | undefined {
-  const hasFilter = options.filter !== undefined && options.filter !== "";
-  if (options.contextLines !== undefined) {
-    if (!hasFilter) {
-      throw new Error("contextLines requires filter");
-    }
-    if (
-      !Number.isInteger(options.contextLines) ||
-      options.contextLines < 0 ||
-      options.contextLines > TASK_FILTER_MAX_CONTEXT_LINES
-    ) {
-      throw new Error(
-        `Invalid contextLines: must be an integer between 0 and ${TASK_FILTER_MAX_CONTEXT_LINES}`,
-      );
-    }
-  }
-  return hasFilter ? buildLineMatcher(options.filter as string) : undefined;
 }
 
 function createFilterCollector(
@@ -306,7 +265,7 @@ function planByteRangeSlice(
   source: Pick<ByteRangeSource, "totalBytes" | "availableStart" | "availableEnd">,
   options: OutputReadOptions,
 ): SlicePlan {
-  const matcher = validateOutputReadOptions(options);
+  const matcher = validateTaskReadOptions(options);
   const availableStart = source.availableStart ?? 0;
   const availableEnd = source.availableEnd ?? source.totalBytes;
   if (matcher !== undefined) {

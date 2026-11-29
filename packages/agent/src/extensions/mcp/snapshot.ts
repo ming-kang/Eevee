@@ -1,3 +1,7 @@
+import type {
+  McpServerStatus,
+  McpServerToolSummary as ProtocolMcpServerToolSummary,
+} from "@eevee/protocol";
 import {
   DEFAULT_MCP_EXPOSURE,
   type McpExposure,
@@ -6,22 +10,8 @@ import {
   resolveMcpServerRoles,
 } from "./config.ts";
 
-export type McpServerStatus =
-  | "idle"
-  | "connecting"
-  | "connected"
-  | "auth_required"
-  | "degraded"
-  | "disconnected"
-  | "failed"
-  | "disabled"
-  | "closed";
-
-export type McpServerToolSummary = {
-  readonly name: string;
-  readonly description?: string;
-  readonly exposure: McpExposure;
-};
+export type { McpServerStatus };
+export type McpServerToolSummary = Readonly<ProtocolMcpServerToolSummary>;
 
 export type McpServerSnapshot = {
   readonly name: string;

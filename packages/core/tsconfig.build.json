@@ -11,6 +11,9 @@
   ],
   "references": [
     {
+      "path": "../protocol/tsconfig.build.json"
+    },
+    {
       "path": "../agent/tsconfig.build.json"
     },
     {

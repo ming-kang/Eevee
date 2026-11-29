@@ -17,6 +17,10 @@ export function isActiveTaskStatus(status: BackgroundTaskStatus): boolean {
   }
 }
 
+export function isTerminalTaskStatus(status: BackgroundTaskStatus): boolean {
+  return !isActiveTaskStatus(status);
+}
+
 export function buildTaskLineMatcher(
   rawFilter: string,
   label = "filter",

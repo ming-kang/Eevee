@@ -12,9 +12,9 @@ import {
   formatSize,
   listConversationTasks,
   MAX_FILTER_SCAN_BYTES,
-  TASK_FILTER_MAX_CONTEXT_LINES,
   type TaskManager,
 } from "@eevee/agent";
+import { TASK_FILTER_MAX_CONTEXT_LINES } from "@eevee/protocol";
 import {
   readBoard,
   readTickets,

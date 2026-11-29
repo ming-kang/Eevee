@@ -2,16 +2,25 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { compile } from "@earendil-works/pi-schema";
 import {
+  type AllBoardsStreamEvent,
+  type BoardStreamEvent,
+  type ConversationStreamEvent,
+  EeveeApiError,
+  EeveeClient,
+  type LoginStreamEvent,
+  type ScopedMcpClient,
+  type ScopedSkillsClient,
+  type TaskStreamEvent,
+} from "../src/client.ts";
+import {
   AgentDocPayloadSchema,
   AllBoardsRemovedEventSchema,
   AllBoardsSnapshotEventSchema,
-  type AllBoardsStreamEvent,
   AllBoardsUpdateEventSchema,
   AnswerQuestionRequestSchema,
   AnswerQuestionResponseSchema,
   AuthTypeSchema,
   BackgroundTaskStatusSchema,
-  type BoardStreamEvent,
   BoardViewSchema,
   BuiltinModelMatchRequestSchema,
   BuiltinModelMatchResponseSchema,
@@ -23,7 +32,6 @@ import {
   ConversationPatchEventSchema,
   ConversationRefSchema,
   ConversationSnapshotEventSchema,
-  type ConversationStreamEvent,
   ConversationViewPayloadSchema,
   CreateProjectRequestSchema,
   CreateProjectResponseSchema,
@@ -35,8 +43,6 @@ import {
   DeltaOpSchema,
   describeProviderConnectionNote,
   describeProviderConnectionUrl,
-  EeveeApiError,
-  EeveeClient,
   EngineSettingsSchema,
   EntriesQuerySchema,
   GetProjectResponseSchema,
@@ -48,6 +54,7 @@ import {
   isMcpHttpConfig,
   isMcpOverrideEntry,
   isMcpStdioConfig,
+  isTerminalTaskStatus,
   KillWorkerTaskResponseSchema,
   ListDirectoriesQuerySchema,
   ListDirectoriesResponseSchema,
@@ -64,7 +71,6 @@ import {
   LoginErrorEventSchema,
   LoginInputRequestSchema,
   LoginPromptEventSchema,
-  type LoginStreamEvent,
   MCP_EXPOSURES,
   MCP_SERVER_NAME_RE,
   McpExposureSchema,
@@ -76,6 +82,7 @@ import {
   McpServerConfigSchema,
   McpServerEntryInputSchema,
   McpServerOverrideSchema,
+  McpServerRolesInputSchema,
   McpServerRolesSchema,
   McpServerSnapshotSchema,
   McpServerStatusSchema,
@@ -85,13 +92,17 @@ import {
   McpStdioServerConfigSchema,
   ModelChoiceSchema,
   ModelDetailSchema,
+  ModelEntryConfigSchema,
   ModelInfoSchema,
+  ModelOverrideConfigSchema,
   ModelProfileSchema,
   ModelProfilesDocumentSchema,
   ModelSlotsOverrideSchema,
   ModelsConfigDiagnosticSchema,
+  ModelsConfigInputSchema,
   ModelsQuerySchema,
   mcpConnectionFieldsMatch,
+  modelCatalogUrl,
   NoticeDataSchema,
   normalizeMcpExposure,
   OkResponseSchema,
@@ -109,6 +120,7 @@ import {
   ProjectTaskItemSchema,
   ProjectUsageResponseSchema,
   ProviderCatalogResponseSchema,
+  ProviderConfigSchema,
   ProviderDetailResponseSchema,
   ProviderSummarySchema,
   PutGlobalMcpConfigRequestSchema,
@@ -118,6 +130,7 @@ import {
   parseAgentDocPayload,
   parseInboxDocPayload,
   parseLiveDocPayload,
+  parseMcpExposure,
   parseNoticeData,
   parseOptionalWithSchema,
   parseSseStream,
@@ -136,8 +149,6 @@ import {
   ROUTER_TOGGLEABLE_TOOLS,
   ScanOrderSchema,
   SchemaValidationError,
-  type ScopedMcpClient,
-  type ScopedSkillsClient,
   SendMessageRequestSchema,
   SendMessageResponseSchema,
   SetApiKeyRequestSchema,
@@ -162,7 +173,6 @@ import {
   TaskReadModeSchema,
   TaskShellSchema,
   TaskStreamChunkEventSchema,
-  type TaskStreamEvent,
   TaskStreamSnapshotEventSchema,
   TaskStreamStatusEventSchema,
   THINKING_LEVELS,
@@ -2198,6 +2208,7 @@ test("conversation doc and notice parsers, task helpers, and tightened MCP schem
   assert.equal(isActiveTaskStatus("queued"), true);
   assert.equal(isActiveTaskStatus("running"), true);
   assert.equal(isActiveTaskStatus("stopping"), true);
+  assert.equal(isTerminalTaskStatus("queued"), false);
   for (const terminal of [
     "completed",
     "failed",
@@ -2206,6 +2217,7 @@ test("conversation doc and notice parsers, task helpers, and tightened MCP schem
     "interrupted",
   ] as const) {
     assert.equal(isActiveTaskStatus(terminal), false);
+    assert.equal(isTerminalTaskStatus(terminal), true);
   }
 
   const subMatcher = buildTaskLineMatcher("ERR");
@@ -2452,9 +2464,14 @@ test("shared query schemas, validateTaskReadOptions, mcp-codec, and provider-cod
   assert.equal(MCP_SERVER_NAME_RE.test("my-mcp_1"), true);
   assert.equal(MCP_SERVER_NAME_RE.test("bad name"), false);
   assert.equal(DEFAULT_MCP_EXPOSURE, "codemode");
+  assert.equal(parseMcpExposure("codemode-deferred"), "codemode");
+  assert.equal(parseMcpExposure("direct"), "direct");
+  assert.equal(parseMcpExposure("bogus"), undefined);
   assert.equal(normalizeMcpExposure("codemode-deferred"), "codemode");
   assert.equal(normalizeMcpExposure("direct"), "direct");
   assert.equal(normalizeMcpExposure("bogus"), "codemode");
+  assert.equal(compile(McpServerRolesInputSchema).check({ router: false }), true);
+  assert.equal(compile(McpServerRolesInputSchema).check({ dreamer: true }), false);
   assert.equal(isMcpOverrideEntry(undefined), false);
   assert.equal(isMcpOverrideEntry({}), true);
   assert.equal(isMcpOverrideEntry({ enabled: false }), true);
@@ -2533,9 +2550,30 @@ test("shared query schemas, validateTaskReadOptions, mcp-codec, and provider-cod
   assert.equal(providerBaseUrlPlaceholder(undefined), "https://api.example.com/v1");
 
   assert.equal(
+    modelCatalogUrl(new URL("https://api.anthropic.com"), "anthropic-messages").toString(),
+    "https://api.anthropic.com/v1/models",
+  );
+  assert.equal(
     describeProviderConnectionUrl("https://api.anthropic.com", "anthropic-messages"),
     "https://api.anthropic.com/v1/models",
   );
+  assert.equal(
+    compile(ModelsConfigInputSchema).check({
+      $schema: "https://example.com/models.schema.json",
+      providers: {
+        local: {
+          baseUrl: "http://localhost:11434/v1",
+          api: "openai-completions",
+          models: [{ id: "qwen", contextWindow: 32000 }],
+          modelOverrides: { "vendor/m": { cost: { input: 2 } } },
+        },
+      },
+    }),
+    true,
+  );
+  assert.equal(compile(ProviderConfigSchema).check({ oauth: "other" }), false);
+  assert.equal(compile(ModelEntryConfigSchema).check({ id: "", contextWindow: 100 }), false);
+  assert.equal(compile(ModelOverrideConfigSchema).check({ contextWindow: 0 }), false);
   assert.equal(
     describeProviderConnectionUrl("https://gateway.test/v1/anthropic/", "anthropic-messages"),
     "https://gateway.test/v1/anthropic/models",

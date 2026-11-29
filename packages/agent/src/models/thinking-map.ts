@@ -1,14 +1,8 @@
-import type { ModelThinkingLevel, ThinkingLevelMap } from "@earendil-works/pi-ai";
+import type { ThinkingLevelMap } from "@earendil-works/pi-ai";
+import { THINKING_LEVELS, type ThinkingLevelConfig, type ThinkingLevelRule } from "@eevee/protocol";
 
-export const ALL_THINKING_LEVELS = [
-  "off",
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-] as const;
+export const ALL_THINKING_LEVELS = THINKING_LEVELS;
+export { THINKING_LEVELS, type ThinkingLevelConfig, type ThinkingLevelRule };
 
 export const DEFAULT_ENABLED_LEVELS = new Set(["off", "minimal", "low", "medium", "high"]);
 export const OPENAI_RESPONSES_APIS = new Set([
@@ -16,14 +10,6 @@ export const OPENAI_RESPONSES_APIS = new Set([
   "azure-openai-responses",
   "openai-codex-responses",
 ]);
-
-export type ThinkingLevelRule = {
-  readonly enabled: boolean;
-  readonly mappedTo?: string;
-  readonly inherited?: boolean;
-};
-
-export type ThinkingLevelConfig = Record<ModelThinkingLevel, ThinkingLevelRule>;
 
 export type EncodeThinkingLevelOptions = {
   readonly builtinMap?: ThinkingLevelMap;

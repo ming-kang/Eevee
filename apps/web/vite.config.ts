@@ -24,9 +24,16 @@ const API_PREFIXES = [
 export default defineConfig({
   plugins: [react()],
   resolve: {
-    alias: {
-      "@eevee/protocol": resolve(here, "../../packages/protocol/src/index.ts"),
-    },
+    alias: [
+      {
+        find: /^@eevee\/protocol\/client$/,
+        replacement: resolve(here, "../../packages/protocol/src/client.ts"),
+      },
+      {
+        find: /^@eevee\/protocol$/,
+        replacement: resolve(here, "../../packages/protocol/src/index.ts"),
+      },
+    ],
   },
   server: {
     host: "127.0.0.1",

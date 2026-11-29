@@ -14,6 +14,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { arr, bool, int, num, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { type ModelChoice, TaskManager, withToolPromptMeta } from "@eevee/agent";
+import { TicketRecordSchema } from "@eevee/protocol";
 import {
   generateTicketId,
   generateWorkerId,
@@ -225,52 +226,8 @@ export function createRouterExtension(deps: RouterExtensionDeps) {
       structuredOutputSchema: obj(
         {
           action: oneOf(["create", "update", "read", "list", "close", "delete"]),
-          ticket: opt(
-            obj(
-              {
-                id: str(),
-                title: str(),
-                body: str(),
-                status: oneOf(["draft", "open", "done", "cancelled"]),
-                todos: arr(
-                  obj({
-                    content: str(),
-                    status: oneOf(["pending", "in_progress", "completed"]),
-                  }),
-                ),
-                workerId: opt(str()),
-                note: opt(str()),
-                createdAt: num(),
-                updatedAt: num(),
-                closedAt: opt(num()),
-              },
-              { open: true },
-            ),
-          ),
-          tickets: opt(
-            arr(
-              obj(
-                {
-                  id: str(),
-                  title: str(),
-                  body: str(),
-                  status: oneOf(["draft", "open", "done", "cancelled"]),
-                  todos: arr(
-                    obj({
-                      content: str(),
-                      status: oneOf(["pending", "in_progress", "completed"]),
-                    }),
-                  ),
-                  workerId: opt(str()),
-                  note: opt(str()),
-                  createdAt: num(),
-                  updatedAt: num(),
-                  closedAt: opt(num()),
-                },
-                { open: true },
-              ),
-            ),
-          ),
+          ticket: opt(TicketRecordSchema),
+          tickets: opt(arr(TicketRecordSchema)),
           workerClosed: opt(bool()),
           deletedTicketId: opt(str()),
         },

@@ -32,16 +32,12 @@ import type { McpServerEntry } from "@eevee/agent";
 import { AuthStorage } from "@eevee/agent/models";
 import { MemoryMetaDoc } from "@eevee/memory";
 import {
-  type AllBoardsStreamEvent,
   ConfigBundleSchema,
   DeleteProjectResponseSchema,
-  EeveeApiError,
-  EeveeClient,
   EngineSettingsSchema,
   GetProjectResponseSchema,
   ListModelsResponseSchema,
   ListProvidersResponseSchema,
-  type LoginStreamEvent,
   McpStateResponseSchema,
   ModelProfilesDocumentSchema,
   OkResponseSchema,
@@ -53,6 +49,12 @@ import {
   RefreshModelsResponseSchema,
   StartLoginResponseSchema,
 } from "@eevee/protocol";
+import {
+  type AllBoardsStreamEvent,
+  EeveeApiError,
+  EeveeClient,
+  type LoginStreamEvent,
+} from "@eevee/protocol/client";
 import {
   KV_SETTINGS,
   KV_SKILLS_POLICY,

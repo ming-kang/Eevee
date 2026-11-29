@@ -14,8 +14,9 @@ import {
   type ToolExecutionResult,
   wrapSection,
 } from "@earendil-works/pi-durable";
-import { arr, num, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
+import { arr, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { isTaskActiveStatus, TaskRecordDoc, TasksBoardDoc, withToolPromptMeta } from "@eevee/agent";
+import { TicketRecordSchema } from "@eevee/protocol";
 import {
   findWorkerByConversation,
   findWorkerByConversationInTx,
@@ -175,26 +176,7 @@ export function createWorkerExtension(deps: WorkerExtensionDeps = {}) {
       structuredOutputSchema: obj(
         {
           action: oneOf(["read", "todos"]),
-          ticket: obj(
-            {
-              id: str(),
-              title: str(),
-              body: str(),
-              status: oneOf(["draft", "open", "done", "cancelled"]),
-              todos: arr(
-                obj({
-                  content: str(),
-                  status: oneOf(["pending", "in_progress", "completed"]),
-                }),
-              ),
-              workerId: opt(str()),
-              note: opt(str()),
-              createdAt: num(),
-              updatedAt: num(),
-              closedAt: opt(num()),
-            },
-            { open: true },
-          ),
+          ticket: TicketRecordSchema,
         },
         { open: true },
       ),

@@ -14,6 +14,11 @@ import {
   type ModelChoice,
 } from "@eevee/agent";
 import { MEMORY_EXTENSION } from "@eevee/memory";
+import {
+  type CodemodeMode,
+  type ModelProfile,
+  WORKER_DEFAULT_DISABLED_TOOLS,
+} from "@eevee/protocol";
 
 export const ROUTER_EXTENSION = "eevee.router";
 export const WORKER_EXTENSION = "eevee.worker";
@@ -45,13 +50,9 @@ export const WORKER_COLLAB_TOOLS = ["ticket"] as const;
 
 export type ModelSlot = "router" | "worker" | "dreamer";
 export type ModelSlots = Partial<Record<ModelSlot, ModelChoice>>;
-export type ModelProfileEntry = {
-  readonly id: string;
-  readonly model: ModelChoice;
-  readonly description: string;
-};
+export type ModelProfileEntry = Readonly<ModelProfile>;
 export type WorkerRole = "router" | "worker";
-export type CodemodeMode = "off" | "on" | "only";
+export type { CodemodeMode };
 export type ToolPolicy = {
   readonly router?: Readonly<Record<string, boolean>>;
   readonly worker?: Readonly<Record<string, boolean>>;
@@ -61,7 +62,7 @@ export type ToolPolicy = {
   };
 };
 
-export const WORKER_DEFAULT_DISABLED_TOOLS = ["powershell", "ls", "find", "grep"] as const;
+export { WORKER_DEFAULT_DISABLED_TOOLS };
 
 export type RoleAgentOptions = {
   readonly snapshot: RegistrySnapshot;

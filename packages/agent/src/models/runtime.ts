@@ -14,6 +14,7 @@ import {
   type MutableModels,
 } from "@earendil-works/pi-ai";
 import type { ModelRef } from "@earendil-works/pi-durable";
+import type { ModelsConfigDiagnostic, ModelChoice as ProtocolModelChoice } from "@eevee/protocol";
 import { errorMessage, isEnoent, isRecord } from "../shared/guards.ts";
 import { expandHome } from "../shared/paths.ts";
 import { REQUEST_AUTH_HEADER_NAMES } from "./auth-headers.ts";
@@ -26,9 +27,8 @@ export const AUTH_FILE = "auth.json";
 export const MODELS_FILE = "models.json";
 export const MODELS_STORE_FILE = "models-store.json";
 
-export type ModelChoice = ModelRef & {
-  readonly thinkingLevel?: ModelThinkingLevel;
-};
+export type ModelChoice = Readonly<ProtocolModelChoice>;
+export type { ModelsConfigDiagnostic };
 
 export type ModelRuntimeOptions = {
   readonly dir: string;
@@ -41,13 +41,6 @@ export type ModelRuntimeOptions = {
 export type ResolvedModelChoice = {
   readonly model: Model<Api>;
   readonly thinkingLevel?: ModelThinkingLevel;
-};
-
-export type ModelsConfigDiagnostic = {
-  readonly path: string;
-  readonly message: string;
-  readonly line?: number;
-  readonly column?: number;
 };
 
 export type ProviderAuthSummary = {

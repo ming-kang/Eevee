@@ -5,20 +5,18 @@
 ## 包划分与依赖
 
 ```text
-@eevee/agent ──▶ @eevee/core ──▶ @eevee/engine ──▶ @eevee/cli
-                     ▲                 │
-@eevee/memory ───────┘                 ▼
-                               @eevee/protocol ───▶ @eevee/cli
-                                       │
-                                       └──────────▶ @eevee/web
+                  ┌──▶ @eevee/agent ──▶ @eevee/core ──┐
+@eevee/protocol ──┤                 ▲                 ├──▶ @eevee/engine ──▶ @eevee/cli
+                  │   @eevee/memory ┘                 │
+                  └───────────────────────────────────┴──▶ @eevee/web (+ @eevee/cli)
 ```
 
 | 包 | 路径 | 职责 | 内部依赖 |
 |:-:|:-:|---|:-:|
-| `@eevee/agent` | `packages/agent` | 基于 `pi-durable` 的 Agent 底座：模型/凭据、上下文发现与内置扩展 | 无 |
+| `@eevee/protocol` | `packages/protocol` | 运行时无关的领域契约、Schema 与编解码器（基于 `pi-schema`）；HTTP/SSE 客户端单独导出为 `@eevee/protocol/client` | 无 |
+| `@eevee/agent` | `packages/agent` | 基于 `pi-durable` 的 Agent 底座：模型/凭据、上下文发现与内置扩展 | `protocol` |
 | `@eevee/memory` | `packages/memory` | 会话级二叉森林记忆与 Dreamer | 无 |
-| `@eevee/core` | `packages/core` | 存储无关的编排逻辑：Project、Router、Worker、Ticket、Question | `agent`, `memory` |
-| `@eevee/protocol` | `packages/protocol` | 运行时无关的 HTTP/SSE Schema 与契约（基于 `pi-schema`） | 无 |
+| `@eevee/core` | `packages/core` | 存储无关的编排逻辑：Project、Router、Worker、Ticket、Question | `protocol`, `agent`, `memory` |
 | `@eevee/engine` | `packages/engine` | 本地 Engine 与 Supervisor：`engine.sqlite`、多项目托管、共享与项目级 MCP Hub（含 MCP OAuth）、HTTP/SSE、Web 鉴权与静态托管、崩溃重启与优雅退出 | `agent`, `memory`, `core`, `protocol` |
 | `@eevee/cli` | `apps/cli` | 命令行客户端 | `protocol`, `engine` |
 | `@eevee/web` | `apps/web` | 浏览器端工作台，构建后由 Engine 同源托管 | `protocol` |
@@ -35,7 +33,7 @@
 
 - **依赖单向**：源码与 `package.json` 必须遵守上表依赖关系，禁止跨包相对路径导入。
 - **扩展隔离**：`packages/agent/src/extensions/<name>/` 下的扩展禁止互相 import。
-- **运行时纯净**：`@eevee/core` 与 `@eevee/memory` 禁止引入 `node:sqlite` / `node:http` / `ws`；`@eevee/protocol` 与 `@eevee/web` 禁止引入 Node 专属运行时模块。
+- **运行时纯净**：`@eevee/core` 与 `@eevee/memory` 禁止引入 `node:sqlite` / `node:http` / `ws`；`@eevee/agent` 与 `@eevee/core` 生产代码禁止引入 `@eevee/protocol/client`；`@eevee/protocol` 与 `@eevee/web` 禁止引入 Node 专属运行时模块。
 - **上游约定**：禁止引入 `@earendil-works/chord` 根 host runtime（仅使用 `/context`、`/watch`、`/json`）；生产代码禁止通过 `child_process` 调用 `git`。
 
 ## 角色扩展装配

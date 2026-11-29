@@ -6,7 +6,8 @@ import {
   FolderOpenIcon,
 } from "@earendil-works/elanor-icons-react";
 import { Button, Field, IconButton, Input } from "@earendil-works/elanor-react";
-import { EeveeApiError, type ListDirectoriesResponse } from "@eevee/protocol";
+import type { ListDirectoriesResponse } from "@eevee/protocol";
+import { EeveeApiError } from "@eevee/protocol/client";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { api } from "../lib/api.ts";
 import { useI18n } from "../lib/i18n.ts";

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { EeveeClient } from "@eevee/protocol";
+import { EeveeClient } from "@eevee/protocol/client";
 import type { Command } from "commander";
 import {
   parseIntRangeFlag,

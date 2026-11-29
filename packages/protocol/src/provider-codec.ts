@@ -1,5 +1,18 @@
 import type { ConnectionNote } from "./schemas/models.ts";
 
+export function modelCatalogUrl(base: URL, api?: string): URL {
+  const url = new URL(base);
+  url.search = "";
+  url.hash = "";
+  const path = url.pathname.replace(/\/+$/, "");
+  if (api === "anthropic-messages" && !/\/v1(?:\/anthropic)?$/i.test(path)) {
+    url.pathname = `${path}/v1/models`.replace(/^\/\//, "/");
+  } else {
+    url.pathname = `${path}/models`.replace(/^\/\//, "/");
+  }
+  return url;
+}
+
 export function validateProviderBaseUrl(raw: string): string | undefined {
   if (raw.trim().length === 0) return "Base URL is required";
   if (raw !== raw.trim()) return "Base URL must not have leading or trailing whitespace";
@@ -36,16 +49,7 @@ export function providerBaseUrlPlaceholder(api?: string): string {
 
 export function describeProviderConnectionUrl(baseUrl: string, api?: string): string | undefined {
   if (validateProviderBaseUrl(baseUrl) !== undefined) return undefined;
-  const url = new URL(baseUrl);
-  url.search = "";
-  url.hash = "";
-  const path = url.pathname.replace(/\/+$/, "");
-  if (api === "anthropic-messages" && !/\/v1(?:\/anthropic)?$/i.test(path)) {
-    url.pathname = `${path}/v1/models`.replace(/^\/\//, "/");
-  } else {
-    url.pathname = `${path}/models`.replace(/^\/\//, "/");
-  }
-  return url.toString();
+  return modelCatalogUrl(new URL(baseUrl), api).toString();
 }
 
 export function describeProviderConnectionNote(

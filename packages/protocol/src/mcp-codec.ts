@@ -41,10 +41,14 @@ function deepEqualJsonValue(a: unknown, b: unknown): boolean {
   return false;
 }
 
-export function normalizeMcpExposure(value: unknown): McpExposure {
+export function parseMcpExposure(value: unknown): McpExposure | undefined {
   if (value === "codemode-deferred") return "codemode";
   const parsed = validateWithSchema(McpExposureSchema, value);
-  return parsed.ok ? parsed.value : DEFAULT_MCP_EXPOSURE;
+  return parsed.ok ? parsed.value : undefined;
+}
+
+export function normalizeMcpExposure(value: unknown): McpExposure {
+  return parseMcpExposure(value) ?? DEFAULT_MCP_EXPOSURE;
 }
 
 export function isMcpOverrideEntry(config: Readonly<Record<string, unknown>> | undefined): boolean {

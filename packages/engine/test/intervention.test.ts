@@ -18,8 +18,6 @@ import { LiveDoc } from "@earendil-works/pi-durable";
 import { ProjectBoardDoc, QuestionDoc, type QuestionId } from "@eevee/core";
 import {
   AnswerQuestionResponseSchema,
-  EeveeApiError,
-  EeveeClient,
   KillWorkerTaskResponseSchema,
   ListEntriesResponseSchema,
   ListWorkerTasksResponseSchema,
@@ -28,8 +26,8 @@ import {
   parseWithSchema,
   ReadWorkerTaskResponseSchema,
   SendMessageResponseSchema,
-  type TaskStreamEvent,
 } from "@eevee/protocol";
+import { EeveeApiError, EeveeClient, type TaskStreamEvent } from "@eevee/protocol/client";
 import { startForegroundEngine } from "../src/index.ts";
 
 const MODEL_ID = "faux-1";

@@ -2,7 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { errorCode, isEnoent } from "@eevee/agent";
-import { EeveeClient } from "@eevee/protocol";
+import { EeveeClient } from "@eevee/protocol/client";
 import { dataDirLayout, resolveDataDir } from "./data-dir.ts";
 import { readPidStateFile, removePidStateFile, writePidStateFile } from "./state-file.ts";
 

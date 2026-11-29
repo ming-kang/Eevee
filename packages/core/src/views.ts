@@ -17,6 +17,7 @@ import {
   TasksBoardDoc,
 } from "@eevee/agent";
 import { accumulateUsage, addUsage, MemoryMetaDoc } from "@eevee/memory";
+import type { DailyUsageBucket as ProtocolDailyUsageBucket } from "@eevee/protocol";
 import {
   CompactionUsageDoc,
   ProjectBoardDoc,
@@ -213,16 +214,7 @@ function mergeModelUsage(
   }
 }
 
-export type DailyUsageBucket = {
-  readonly date: string;
-  readonly input: number;
-  readonly output: number;
-  readonly cacheRead: number;
-  readonly cacheWrite: number;
-  readonly totalTokens: number;
-  readonly cost: number;
-  readonly turns: number;
-};
+export type DailyUsageBucket = Readonly<ProtocolDailyUsageBucket>;
 
 const DAILY_ENTRY_PAGE_LIMIT = 500;
 const DAILY_MAX_PAGES_PER_CONV = 20;

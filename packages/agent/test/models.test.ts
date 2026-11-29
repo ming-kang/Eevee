@@ -86,15 +86,25 @@ test("parseModelsConfig parses provider fields and rejects malformed values", ()
 
   assert.throws(
     () => parseModelsConfig('{"providers": {"x": {"baseUrl": 42}}}'),
-    ModelsConfigError,
+    (err: unknown) => err instanceof ModelsConfigError && err.path === "providers.x.baseUrl",
   );
   assert.throws(
     () => parseModelsConfig('{"providers": {"x": {"models": [{"name": "noid"}]}}}'),
-    ModelsConfigError,
+    (err: unknown) => err instanceof ModelsConfigError && err.path === "providers.x.models[0].id",
   );
   assert.throws(
     () => parseModelsConfig('{"providers": {"x": {"models": [{"id": "a", "input": ["video"]}]}}}'),
-    ModelsConfigError,
+    (err: unknown) =>
+      err instanceof ModelsConfigError && err.path === "providers.x.models[0].input[0]",
+  );
+  assert.throws(
+    () =>
+      parseModelsConfig(
+        '{"providers": {"x": {"modelOverrides": {"vendor/m": {"contextWindow": 0}}}}}',
+      ),
+    (err: unknown) =>
+      err instanceof ModelsConfigError &&
+      err.path === "providers.x.modelOverrides.vendor/m.contextWindow",
   );
 });
 

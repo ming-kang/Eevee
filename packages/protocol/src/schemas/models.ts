@@ -4,6 +4,7 @@ import {
   int,
   lit,
   map,
+  nullable,
   num,
   obj,
   oneOf,
@@ -15,6 +16,78 @@ import {
 import { ModelChoiceSchema, ThinkingLevelSchema } from "./common.ts";
 
 export const InputModalitiesSchema = arr(oneOf(["text", "image"]));
+export type ModelInputModalityPayload = Static<typeof InputModalitiesSchema>[number];
+
+export const CompatConfigSchema = map(unknown());
+export type CompatConfig = Static<typeof CompatConfigSchema>;
+
+export const SamplingParamsSchema = map(unknown());
+export type SamplingParamsPayload = Static<typeof SamplingParamsSchema>;
+
+const ThinkingLevelTargetSchema = nullable(str());
+
+export const ThinkingLevelMapSchema = obj({
+  off: opt(ThinkingLevelTargetSchema),
+  minimal: opt(ThinkingLevelTargetSchema),
+  low: opt(ThinkingLevelTargetSchema),
+  medium: opt(ThinkingLevelTargetSchema),
+  high: opt(ThinkingLevelTargetSchema),
+  xhigh: opt(ThinkingLevelTargetSchema),
+  max: opt(ThinkingLevelTargetSchema),
+});
+export type ThinkingLevelMapPayload = Static<typeof ThinkingLevelMapSchema>;
+
+export const SamplingParamsByThinkingLevelSchema = obj({
+  off: opt(SamplingParamsSchema),
+  minimal: opt(SamplingParamsSchema),
+  low: opt(SamplingParamsSchema),
+  medium: opt(SamplingParamsSchema),
+  high: opt(SamplingParamsSchema),
+  xhigh: opt(SamplingParamsSchema),
+  max: opt(SamplingParamsSchema),
+});
+export type SamplingParamsByThinkingLevelPayload = Static<
+  typeof SamplingParamsByThinkingLevelSchema
+>;
+
+export const ModelPromptCacheSchema = obj(
+  {
+    short: opt(num()),
+    long: opt(num()),
+  },
+  { open: true },
+);
+export type ModelPromptCachePayload = Static<typeof ModelPromptCacheSchema>;
+
+export const ModelImageResizeOptionsSchema = obj(
+  {
+    maxWidth: opt(num()),
+    maxHeight: opt(num()),
+    maxBytes: opt(num()),
+    jpegQuality: opt(num()),
+  },
+  { open: true },
+);
+export type ModelImageResizeOptionsPayload = Static<typeof ModelImageResizeOptionsSchema>;
+
+export const ModelImageInputLimitsSchema = obj(
+  {
+    resize: opt(ModelImageResizeOptionsSchema),
+    maxPerMessage: opt(num()),
+    maxPerRequest: opt(num()),
+  },
+  { open: true },
+);
+export type ModelImageInputLimitsPayload = Static<typeof ModelImageInputLimitsSchema>;
+
+export const ModelInputLimitsSchema = obj(
+  {
+    maxRequestBytes: opt(num()),
+    images: opt(ModelImageInputLimitsSchema),
+  },
+  { open: true },
+);
+export type ModelInputLimitsPayload = Static<typeof ModelInputLimitsSchema>;
 
 export const ThinkingLevelRuleSchema = obj({
   enabled: bool(),
@@ -77,6 +150,115 @@ export const PartialModelCostSchema = obj({
   tiers: opt(arr(ModelCostTierSchema)),
 });
 export type PartialModelCostPayload = Static<typeof PartialModelCostSchema>;
+
+const MODEL_COMMON_CONFIG_FIELDS = {
+  name: opt(str({ minLength: 1 })),
+  reasoning: opt(bool()),
+  thinkingLevelMap: opt(ThinkingLevelMapSchema),
+  input: opt(InputModalitiesSchema),
+  inputLimits: opt(ModelInputLimitsSchema),
+  promptCache: opt(ModelPromptCacheSchema),
+  contextWindow: opt(num({ exclusiveMinimum: 0 })),
+  maxTokens: opt(num({ exclusiveMinimum: 0 })),
+  samplingParams: opt(SamplingParamsSchema),
+  samplingParamsByThinkingLevel: opt(SamplingParamsByThinkingLevelSchema),
+  headers: opt(map(str())),
+  compat: opt(CompatConfigSchema),
+} as const;
+
+export const ModelEntryConfigSchema = obj(
+  {
+    id: str({ minLength: 1 }),
+    api: opt(str({ minLength: 1 })),
+    baseUrl: opt(str({ minLength: 1 })),
+    ...MODEL_COMMON_CONFIG_FIELDS,
+    cost: opt(ModelCostSchema),
+  },
+  { open: true },
+);
+export type ModelEntryConfigPayload = Static<typeof ModelEntryConfigSchema>;
+
+export const ModelOverrideConfigSchema = obj(
+  {
+    ...MODEL_COMMON_CONFIG_FIELDS,
+    cost: opt(PartialModelCostSchema),
+  },
+  { open: true },
+);
+export type ModelOverrideConfigPayload = Static<typeof ModelOverrideConfigSchema>;
+
+export const ProviderConfigSchema = obj(
+  {
+    name: opt(str()),
+    baseUrl: opt(str()),
+    apiKey: opt(str()),
+    api: opt(str()),
+    oauth: opt(lit("radius")),
+    headers: opt(map(str())),
+    compat: opt(CompatConfigSchema),
+    authHeader: opt(bool()),
+    models: opt(arr(ModelEntryConfigSchema)),
+    modelOverrides: opt(map(ModelOverrideConfigSchema)),
+  },
+  { open: true },
+);
+export type ProviderConfigPayload = Static<typeof ProviderConfigSchema>;
+
+export const ModelsConfigInputSchema = obj(
+  {
+    providers: opt(map(ProviderConfigSchema)),
+  },
+  { open: true },
+);
+export type ModelsConfigInput = Static<typeof ModelsConfigInputSchema>;
+
+export const ModelsConfigSchema = obj(
+  {
+    providers: map(ProviderConfigSchema),
+  },
+  { open: true },
+);
+export type ModelsConfigPayload = Static<typeof ModelsConfigSchema>;
+
+export type ModelEntryConfig = {
+  readonly id: string;
+  readonly name?: string;
+  readonly api?: string;
+  readonly baseUrl?: string;
+  readonly reasoning?: boolean;
+  readonly thinkingLevelMap?: ThinkingLevelMapPayload;
+  readonly input?: readonly ModelInputModalityPayload[];
+  readonly inputLimits?: ModelInputLimitsPayload;
+  readonly cost?: ModelCostPayload;
+  readonly promptCache?: ModelPromptCachePayload;
+  readonly contextWindow?: number;
+  readonly maxTokens?: number;
+  readonly samplingParams?: SamplingParamsPayload;
+  readonly samplingParamsByThinkingLevel?: SamplingParamsByThinkingLevelPayload;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly compat?: CompatConfig;
+};
+
+export type ModelOverrideConfig = Omit<ModelEntryConfig, "id" | "api" | "baseUrl" | "cost"> & {
+  readonly cost?: PartialModelCostPayload;
+};
+
+export type ProviderConfig = {
+  readonly name?: string;
+  readonly baseUrl?: string;
+  readonly apiKey?: string;
+  readonly api?: string;
+  readonly oauth?: "radius";
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly compat?: CompatConfig;
+  readonly authHeader?: boolean;
+  readonly models?: readonly ModelEntryConfig[];
+  readonly modelOverrides?: Readonly<Record<string, ModelOverrideConfig>>;
+};
+
+export type ModelsConfig = {
+  readonly providers: Readonly<Record<string, ProviderConfig>>;
+};
 
 export const ModelInfoSchema = obj({
   provider: str({ minLength: 1 }),

@@ -1,10 +1,10 @@
 import type {
-  AllBoardsStreamEvent,
   BoardViewPayload,
   ConversationRef,
   ConversationViewPayload,
   EntryRecordPayload,
 } from "@eevee/protocol";
+import type { AllBoardsStreamEvent } from "@eevee/protocol/client";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api.ts";
 

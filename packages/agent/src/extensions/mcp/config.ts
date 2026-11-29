@@ -5,24 +5,24 @@ import {
   type McpStdioServerConfig as PiMcpStdioServerConfig,
   validateMcpServerConfig as validateSharedMcpServerConfig,
 } from "@earendil-works/pi-mcp";
+import {
+  DEFAULT_MCP_EXPOSURE,
+  MCP_EXPOSURES,
+  type McpExposure,
+  type McpServerRolesInput,
+  McpServerRolesInputSchema,
+  type McpServerRoles as ProtocolMcpServerRoles,
+  parseMcpExposure,
+  validateWithSchema,
+} from "@eevee/protocol";
 import { type ConfigValueFailure, resolveConfigRecordStrict } from "../../shared/config-value.ts";
 import { errorMessage, isRecord } from "../../shared/guards.ts";
 import { stripBom, stripJsonComments } from "../../shared/json.ts";
 
-export type McpExposure = "deferred" | "direct" | "codemode" | "hidden";
+export { DEFAULT_MCP_EXPOSURE, MCP_EXPOSURES, type McpExposure };
 export type McpOAuthConfig = PiMcpOAuthConfig;
-
-export const DEFAULT_MCP_EXPOSURE = "codemode" as const;
-
-export type McpServerRoles = {
-  readonly router?: boolean;
-  readonly worker?: boolean;
-};
-
-export type ResolvedMcpServerRoles = {
-  readonly router: boolean;
-  readonly worker: boolean;
-};
+export type McpServerRoles = Readonly<McpServerRolesInput>;
+export type ResolvedMcpServerRoles = Readonly<ProtocolMcpServerRoles>;
 
 export interface McpStdioServerConfig extends PiMcpStdioServerConfig {
   exposure?: McpExposure;
@@ -62,17 +62,8 @@ export type ParsedMcpConfig = {
   readonly errors: string[];
 };
 
-const MCP_EXPOSURES: readonly McpExposure[] = ["deferred", "direct", "codemode", "hidden"];
-const MCP_EXPOSURE_ALIASES: Readonly<Record<string, McpExposure>> = {
-  "codemode-deferred": "codemode",
-};
-
-function isExposure(value: unknown): value is McpExposure {
-  return typeof value === "string" && MCP_EXPOSURES.includes(value as McpExposure);
-}
-
 function resolveExposureAlias(value: unknown): unknown {
-  return typeof value === "string" ? (MCP_EXPOSURE_ALIASES[value] ?? value) : value;
+  return parseMcpExposure(value) ?? value;
 }
 
 function resolveExposureAliases(value: Record<string, unknown>): Record<string, unknown> {
@@ -93,13 +84,15 @@ function resolveExposureAliases(value: Record<string, unknown>): Record<string, 
 
 function checkExposures(entry: Record<string, unknown>): string | undefined {
   const exposures = MCP_EXPOSURES.map((exposure) => `"${exposure}"`).join(", ");
-  if (entry.exposure !== undefined && !isExposure(entry.exposure)) {
+  if (entry.exposure !== undefined && parseMcpExposure(entry.exposure) === undefined) {
     return `exposure must be one of ${exposures}`;
   }
   if (entry.toolExposure !== undefined) {
     if (!isRecord(entry.toolExposure)) return "toolExposure must map tool names to exposures";
     for (const [tool, exposure] of Object.entries(entry.toolExposure)) {
-      if (!isExposure(exposure)) return `toolExposure "${tool}" must be one of ${exposures}`;
+      if (parseMcpExposure(exposure) === undefined) {
+        return `toolExposure "${tool}" must be one of ${exposures}`;
+      }
     }
   }
   return undefined;
@@ -107,18 +100,17 @@ function checkExposures(entry: Record<string, unknown>): string | undefined {
 
 function checkRoles(entry: Record<string, unknown>): string | undefined {
   if (entry.roles === undefined) return undefined;
-  if (!isRecord(entry.roles)) {
+  const checked = validateWithSchema(McpServerRolesInputSchema, entry.roles);
+  if (checked.ok) return undefined;
+  const first = checked.errors[0];
+  if (first === undefined || first.path === "") {
     return 'roles must be an object with optional boolean "router" and "worker" properties';
   }
-  for (const [key, value] of Object.entries(entry.roles)) {
-    if (key !== "router" && key !== "worker") {
-      return `roles has unknown key "${key}" (expected "router" or "worker")`;
-    }
-    if (value !== undefined && typeof value !== "boolean") {
-      return `roles.${key} must be a boolean`;
-    }
+  const key = first.path.slice(1).replace(/~1/g, "/").replace(/~0/g, "~");
+  if (first.keyword === "additionalProperties") {
+    return `roles has unknown key "${key}" (expected "router" or "worker")`;
   }
-  return undefined;
+  return `roles.${key} must be a boolean`;
 }
 
 export function validateMcpServerEntry(name: string, raw: unknown): McpServerConfig | string {

@@ -2,13 +2,13 @@ import { createInterface, type Interface as ReadlineInterface } from "node:readl
 import { Writable } from "node:stream";
 import type {
   AuthType,
-  EeveeClient,
   LoginAuthEvent,
   LoginCompleteEvent,
   LoginPromptEvent,
   McpOAuthEvent,
   ProviderSummary,
 } from "@eevee/protocol";
+import type { EeveeClient } from "@eevee/protocol/client";
 import { withSignalAbort } from "./command-helpers.ts";
 
 export type LoginUiStreams = {

@@ -1,5 +1,5 @@
 import { connectLocalEngine, type LocalEngineConnection } from "@eevee/engine";
-import type { EeveeClient } from "@eevee/protocol";
+import type { EeveeClient } from "@eevee/protocol/client";
 import { installSignalAbort } from "./args.ts";
 
 export type JsonOptions = {

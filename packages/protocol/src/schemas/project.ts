@@ -210,6 +210,7 @@ const BACKGROUND_TASK_RECORD_PROPERTIES = {
 
 export const BackgroundTaskRecordSchema = obj(BACKGROUND_TASK_RECORD_PROPERTIES);
 export type BackgroundTaskRecordPayload = Static<typeof BackgroundTaskRecordSchema>;
+export type BackgroundTaskRecord = BackgroundTaskRecordPayload;
 
 export const ProjectTaskItemSchema = obj({
   ...BACKGROUND_TASK_RECORD_PROPERTIES,
@@ -251,6 +252,7 @@ export const TicketRecordSchema = obj({
   closedAt: opt(num()),
 });
 export type TicketRecordPayload = Static<typeof TicketRecordSchema>;
+export type TicketRecord = TicketRecordPayload;
 
 export const CreateTicketRequestSchema = obj({
   title: str({ minLength: 1 }),
@@ -280,6 +282,7 @@ export const QuestionItemSchema = obj({
   recommended: opt(str()),
 });
 export type QuestionItemPayload = Static<typeof QuestionItemSchema>;
+export type QuestionItem = QuestionItemPayload;
 
 export const QuestionRecordSchema = obj({
   id: QuestionIdSchema,
@@ -290,6 +293,7 @@ export const QuestionRecordSchema = obj({
   withdrawnAt: opt(num()),
 });
 export type QuestionRecordPayload = Static<typeof QuestionRecordSchema>;
+export type QuestionRecord = QuestionRecordPayload;
 
 export const BoardViewSchema = obj({
   workers: arr(WorkerBoardItemSchema),

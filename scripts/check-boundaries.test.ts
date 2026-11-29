@@ -8,8 +8,19 @@ const ws = (name: string) => join("/repo/packages", name);
 test("workspace manifest DAG enforces unidirectional boundaries", () => {
   assert.deepEqual(
     checkWorkspaceManifest({
+      workspaceName: "@eevee/agent",
+      dependencies: { "@eevee/protocol": "0.0.1" },
+    }),
+    [],
+  );
+  assert.deepEqual(
+    checkWorkspaceManifest({
       workspaceName: "@eevee/core",
-      dependencies: { "@eevee/agent": "0.0.1", "@eevee/memory": "0.0.1" },
+      dependencies: {
+        "@eevee/protocol": "0.0.1",
+        "@eevee/agent": "0.0.1",
+        "@eevee/memory": "0.0.1",
+      },
     }),
     [],
   );
@@ -27,6 +38,13 @@ test("workspace manifest DAG enforces unidirectional boundaries", () => {
     })[0] ?? "",
     /forbidden workspace dependency -> @eevee\/memory/,
   );
+  assert.match(
+    checkWorkspaceManifest({
+      workspaceName: "@eevee/protocol",
+      dependencies: { "@eevee/agent": "0.0.1" },
+    })[0] ?? "",
+    /forbidden workspace dependency -> @eevee\/agent/,
+  );
 });
 
 test("source boundary checker catches layer, runtime, extension, and relative import violations", () => {
@@ -36,10 +54,21 @@ test("source boundary checker catches layer, runtime, extension, and relative im
       workspaceName: "@eevee/core",
       workspaceDir: coreDir,
       file: join(coreDir, "src/index.ts"),
-      sourceText: 'import { AGENT_EXTENSIONS } from "@eevee/agent";',
-      declaredDeps: new Set(["@eevee/agent", "@eevee/memory"]),
+      sourceText:
+        'import { AGENT_EXTENSIONS } from "@eevee/agent";\nimport { TicketRecordSchema } from "@eevee/protocol";',
+      declaredDeps: new Set(["@eevee/protocol", "@eevee/agent", "@eevee/memory"]),
     }),
     [],
+  );
+  assert.match(
+    checkSource({
+      workspaceName: "@eevee/core",
+      workspaceDir: coreDir,
+      file: join(coreDir, "src/index.ts"),
+      sourceText: 'import { EeveeClient } from "@eevee/protocol/client";',
+      declaredDeps: new Set(["@eevee/protocol", "@eevee/agent", "@eevee/memory"]),
+    })[0] ?? "",
+    /must not import HTTP client transport/,
   );
 
   assert.match(
@@ -66,6 +95,26 @@ test("source boundary checker catches layer, runtime, extension, and relative im
   );
 
   const agentDir = ws("agent");
+  assert.deepEqual(
+    checkSource({
+      workspaceName: "@eevee/agent",
+      workspaceDir: agentDir,
+      file: join(agentDir, "src/index.ts"),
+      sourceText: 'import { THINKING_LEVELS } from "@eevee/protocol";',
+      declaredDeps: new Set(["@eevee/protocol"]),
+    }),
+    [],
+  );
+  assert.match(
+    checkSource({
+      workspaceName: "@eevee/agent",
+      workspaceDir: agentDir,
+      file: join(agentDir, "src/index.ts"),
+      sourceText: 'import { EeveeClient } from "@eevee/protocol/client";',
+      declaredDeps: new Set(["@eevee/protocol"]),
+    })[0] ?? "",
+    /must not import HTTP client transport/,
+  );
   assert.match(
     checkSource({
       workspaceName: "@eevee/agent",
@@ -105,7 +154,7 @@ test("source boundary checker catches layer, runtime, extension, and relative im
       workspaceName: "@eevee/web",
       workspaceDir: webDir,
       file: join(webDir, "src/App.tsx"),
-      sourceText: 'import { EeveeClient } from "@eevee/protocol";',
+      sourceText: 'import { EeveeClient } from "@eevee/protocol/client";',
       declaredDeps: new Set(["@eevee/protocol"]),
     }),
     [],

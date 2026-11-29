@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createModels, fauxProvider } from "@earendil-works/pi-ai";
-import { EeveeApiError, EeveeClient } from "@eevee/protocol";
+import { EeveeApiError, EeveeClient } from "@eevee/protocol/client";
 import {
   createDirectoryPicker,
   Engine,

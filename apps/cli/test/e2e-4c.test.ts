@@ -10,7 +10,6 @@ import {
   ConfigBundleSchema,
   CreateProjectResponseSchema,
   DeleteProjectResponseSchema,
-  EeveeClient,
   EngineSettingsSchema,
   GetProjectResponseSchema,
   ListEntriesResponseSchema,
@@ -24,6 +23,7 @@ import {
   parseWithSchema,
   ReconnectMcpResponseSchema,
 } from "@eevee/protocol";
+import { EeveeClient } from "@eevee/protocol/client";
 import {
   CLI_ENTRY,
   lastUserOrToolMessage,

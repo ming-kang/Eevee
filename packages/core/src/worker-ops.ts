@@ -24,6 +24,7 @@ import {
   resolveTaskId,
   type TaskManager,
 } from "@eevee/agent";
+import type { TaskListStatusFilter, WhenBusy } from "@eevee/protocol";
 import {
   generateTicketId,
   NOTICE_ENTRY_KIND,
@@ -50,7 +51,7 @@ import { resolveWorkerStatus } from "./status.ts";
 export type ProjectTarget = "router" | WorkerId;
 
 export type ListWorkerTasksOptions = {
-  readonly status?: "all" | "active" | "finished";
+  readonly status?: TaskListStatusFilter;
   readonly limit?: number;
 };
 
@@ -100,7 +101,7 @@ export async function resolveTargetConversation(
 
 export type WorkerMessageSubmissionInput = {
   readonly queued: boolean;
-  readonly whenBusy?: "steer" | "followUp" | "reject";
+  readonly whenBusy?: WhenBusy;
   readonly onAbort?: InputSubmissionDraft["onAbort"];
   readonly requestId?: string;
   readonly timestamp?: number;

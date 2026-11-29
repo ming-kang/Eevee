@@ -12,7 +12,7 @@ import {
   stopDaemon,
   writeSupervisorState,
 } from "@eevee/engine";
-import { EeveeClient } from "@eevee/protocol";
+import { EeveeClient } from "@eevee/protocol/client";
 import {
   CLI_ENTRY,
   type CliRunResult,

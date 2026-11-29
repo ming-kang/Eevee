@@ -9,6 +9,12 @@ import {
   type Tx,
 } from "@earendil-works/pi-durable";
 import { arr, bool, num, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
+import {
+  BackgroundTaskRecordSchema,
+  TASK_FILTER_MAX_CONTEXT_LINES,
+  type TaskListStatusFilter,
+  type TaskReadMode,
+} from "@eevee/protocol";
 import { withToolPromptMeta } from "../../context/tool-meta.ts";
 import { errorMessage } from "../../shared/guards.ts";
 import { formatSize } from "../../shared/truncate.ts";
@@ -25,7 +31,6 @@ import {
 } from "./docs.ts";
 import {
   MAX_FILTER_SCAN_BYTES,
-  TASK_FILTER_MAX_CONTEXT_LINES,
   TASK_READ_DEFAULT_BYTES,
   TASK_READ_MAX_BYTES,
   TASK_READ_MIN_BYTES,
@@ -38,9 +43,9 @@ const MAX_LIST_FINISHED_LIMIT = 100;
 type TasksToolArgs = {
   readonly action: "list" | "read" | "kill";
   readonly taskId?: string;
-  readonly status?: "all" | "active" | "finished";
+  readonly status?: TaskListStatusFilter;
   readonly limit?: number;
-  readonly mode?: "head" | "tail";
+  readonly mode?: TaskReadMode;
   readonly bytes?: number;
   readonly sinceBytes?: number;
   readonly endByte?: number;
@@ -352,29 +357,7 @@ export function createTasksTool(manager: TaskManager) {
       ),
       structuredOutputSchema: obj(
         {
-          tasks: opt(
-            arr(
-              obj(
-                {
-                  id: str(),
-                  durableTaskId: opt(num()),
-                  shell: opt(oneOf(["bash", "powershell"])),
-                  command: str(),
-                  cwd: opt(str()),
-                  status: str(),
-                  exitCode: opt(num()),
-                  error: opt(str()),
-                  logPath: opt(str()),
-                  logTruncated: opt(bool()),
-                  logError: opt(str()),
-                  cancelReason: opt(oneOf(["user", "tool", "abort"])),
-                  startedAt: num(),
-                  endedAt: opt(num()),
-                },
-                { open: true },
-              ),
-            ),
-          ),
+          tasks: opt(arr(BackgroundTaskRecordSchema)),
           omittedFinished: opt(num()),
           taskId: opt(str()),
           status: opt(str()),

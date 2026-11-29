@@ -26,6 +26,9 @@
     "paths": {
       "@eevee/protocol": [
         "../../packages/protocol/src/index.ts"
+      ],
+      "@eevee/protocol/client": [
+        "../../packages/protocol/src/client.ts"
       ]
     }
   },

@@ -23,7 +23,6 @@ import {
   ReadWorkerTaskQuerySchema,
   type StreamWorkerTaskQuery,
   StreamWorkerTaskQuerySchema,
-  validateTaskReadOptions,
   WindowQuerySchema,
   type WorkerId,
   WorkerIdSchema,
@@ -225,34 +224,17 @@ const TASK_STREAM_QUERY_COERCERS = {
   sinceBytes: queryInt,
 } as const;
 
-function validateTaskOutputOptions<T extends OutputReadOptions>(options: T): T {
-  try {
-    validateTaskReadOptions(options);
-  } catch (error) {
-    throw new EngineError(
-      400,
-      "invalid_query",
-      error instanceof Error ? error.message : String(error),
-    );
-  }
-  return options;
-}
-
 export function parseReadWorkerTaskQuery(url: URL): OutputReadOptions {
-  return validateTaskOutputOptions(
-    parseQueryWithSchema(url, ReadWorkerTaskQuerySchema, {
-      ...TASK_STREAM_QUERY_COERCERS,
-      endByte: queryInt,
-      filter: queryString,
-      contextLines: queryInt,
-    }),
-  );
+  return parseQueryWithSchema(url, ReadWorkerTaskQuerySchema, {
+    ...TASK_STREAM_QUERY_COERCERS,
+    endByte: queryInt,
+    filter: queryString,
+    contextLines: queryInt,
+  });
 }
 
 export function parseStreamWorkerTaskQuery(url: URL): StreamWorkerTaskQuery {
-  return validateTaskOutputOptions(
-    parseQueryWithSchema(url, StreamWorkerTaskQuerySchema, TASK_STREAM_QUERY_COERCERS),
-  );
+  return parseQueryWithSchema(url, StreamWorkerTaskQuerySchema, TASK_STREAM_QUERY_COERCERS);
 }
 
 export function parseModelsQuery(url: URL): {

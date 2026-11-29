@@ -12,6 +12,7 @@ import type {
   ShellExecResult,
   ShellSpillOptions,
 } from "@earendil-works/pi-durable/env";
+import type { TaskCancelReason, TaskShell } from "@eevee/protocol";
 import { errorMessage } from "../../shared/guards.ts";
 import { alignUtf8Start, formatSize, utf8HeadBytes } from "../../shared/truncate.ts";
 import { type ResolvedPowerShell, resolvePowerShell } from "../../shell/discovery.ts";
@@ -35,8 +36,8 @@ export const DEFAULT_MAX_ACTIVE_PER_CONVERSATION = 4;
 export const DEFAULT_MAX_ACTIVE_TOTAL = 8;
 export const DEFAULT_MAX_FINISHED_PER_CONVERSATION = 32;
 
-export type TaskShell = "bash" | "powershell";
-export type TaskKillReason = "user" | "tool" | "abort";
+export type { TaskShell };
+export type TaskKillReason = TaskCancelReason;
 export type LogOverflowPolicy = "truncate" | "fail";
 
 export type CommandOutcome =

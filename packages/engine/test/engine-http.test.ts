@@ -16,14 +16,10 @@ import {
 } from "@earendil-works/pi-ai";
 import { bool, obj } from "@earendil-works/pi-schema";
 import {
-  type BoardStreamEvent,
   BoardViewSchema,
-  type ConversationStreamEvent,
   ConversationViewPayloadSchema,
   CreateProjectResponseSchema,
   DeleteTicketResponseSchema,
-  EeveeApiError,
-  EeveeClient,
   GetProjectResponseSchema,
   HealthResponseSchema,
   ListProjectsResponseSchema,
@@ -33,6 +29,12 @@ import {
   SendMessageResponseSchema,
   TicketResponseSchema,
 } from "@eevee/protocol";
+import {
+  type BoardStreamEvent,
+  type ConversationStreamEvent,
+  EeveeApiError,
+  EeveeClient,
+} from "@eevee/protocol/client";
 import { decodeCursor, encodeCursor } from "../src/cursor.ts";
 import { RouteTrie, route } from "../src/http-io.ts";
 import {

@@ -42,6 +42,7 @@
     "@earendil-works/pi-durable": "1.7.0",
     "@earendil-works/pi-mcp": "1.7.0",
     "@earendil-works/pi-schema": "1.7.0",
+    "@eevee/protocol": "0.0.1",
     "ignore": "7.0.16",
     "jsonc-parser": "3.3.1",
     "yaml": "2.9.0"

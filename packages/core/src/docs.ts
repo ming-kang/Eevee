@@ -10,21 +10,34 @@ import {
   type Tx,
 } from "@earendil-works/pi-durable";
 import type { ModelChoice } from "@eevee/agent";
+import type {
+  QuestionItem as ProtocolQuestionItem,
+  TicketTodoItem as ProtocolTicketTodoItem,
+  QuestionRecord as QuestionDocState,
+  QuestionId,
+  TicketRecord as TicketDocState,
+  TicketId,
+  TicketStatus,
+  TicketTodoStatus,
+  WorkerId,
+  WorkerStatus,
+} from "@eevee/protocol";
 
 export const NOTICE_ENTRY_KIND = "eevee.notice";
 
-export type WorkerId = `worker-${string}`;
-export type TicketId = `ticket-${string}`;
-export type QuestionId = `q${number}`;
-
-export type WorkerStatus = "queued" | "running" | "idle" | "closed";
-export type TicketStatus = "draft" | "open" | "done" | "cancelled";
-export type TicketTodoStatus = "pending" | "in_progress" | "completed";
-
-export type TicketTodoItem = {
-  readonly content: string;
-  readonly status: TicketTodoStatus;
+export type {
+  QuestionDocState,
+  QuestionId,
+  TicketDocState,
+  TicketId,
+  TicketStatus,
+  TicketTodoStatus,
+  WorkerId,
+  WorkerStatus,
 };
+
+export type TicketTodoItem = Readonly<ProtocolTicketTodoItem>;
+export type QuestionItem = Readonly<ProtocolQuestionItem>;
 
 export type PendingStart = {
   workerId: WorkerId;
@@ -50,34 +63,6 @@ export type WorkerDocState = {
   reportedFailure?: TaskId;
   createdAt: number;
   closedAt?: number;
-};
-
-export type TicketDocState = {
-  id: TicketId;
-  title: string;
-  body: string;
-  todos: TicketTodoItem[];
-  status: TicketStatus;
-  workerId?: WorkerId;
-  note?: string;
-  createdAt: number;
-  updatedAt: number;
-  closedAt?: number;
-};
-
-export type QuestionItem = {
-  readonly question: string;
-  readonly options?: string[];
-  readonly recommended?: string;
-};
-
-export type QuestionDocState = {
-  id: QuestionId;
-  items: QuestionItem[];
-  answers?: string[];
-  askedAt: number;
-  answeredAt?: number;
-  withdrawnAt?: number;
 };
 
 export type WorkerRecord = WorkerDocState & {

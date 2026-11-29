@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readAuthToken, readEngineState } from "@eevee/engine";
-import { EeveeClient } from "@eevee/protocol";
+import { EeveeClient } from "@eevee/protocol/client";
 
 export const CLI_ENTRY = fileURLToPath(new URL("../src/index.ts", import.meta.url));
 

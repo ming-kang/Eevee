@@ -3,7 +3,7 @@ import { mkdir, open, rm, stat } from "node:fs/promises";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { EeveeClient } from "@eevee/protocol";
+import { EeveeClient } from "@eevee/protocol/client";
 import { readAuthToken, readEngineState, removeEngineState } from "./auth.ts";
 import { type DataDirLayout, dataDirLayout, resolveDataDir } from "./data-dir.ts";
 import { acquireProcessLock, isProcessAlive } from "./process-lock.ts";

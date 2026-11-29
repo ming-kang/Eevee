@@ -46,9 +46,12 @@ export {
 export { createSettingsClient, type SettingsClient } from "./settings.ts";
 export { createScopedSkillsClient, type ScopedSkillsClient } from "./skills.ts";
 export {
+  buildQuery,
   EeveeApiError,
   type EeveeClientOptions,
   type FetchCredentials,
+  HttpTransport,
+  parseJsonString,
   type SseRequestOptions,
 } from "./transport.ts";
 

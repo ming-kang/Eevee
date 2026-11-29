@@ -28,8 +28,6 @@ import {
 import type { McpServerEntry } from "@eevee/agent";
 import {
   ConfigBundleSchema,
-  EeveeApiError,
-  EeveeClient,
   McpLogsResponseSchema,
   type McpOAuthEvent,
   McpStateResponseSchema,
@@ -37,6 +35,7 @@ import {
   parseWithSchema,
   SkillsListResponseSchema,
 } from "@eevee/protocol";
+import { EeveeApiError, EeveeClient } from "@eevee/protocol/client";
 import {
   getMcpServersRecord,
   KV_MCP_SERVERS,

@@ -41,10 +41,11 @@ export const McpServerRolesSchema = obj({
 });
 export type McpServerRoles = Static<typeof McpServerRolesSchema>;
 
-const McpServerRolesInputSchema = obj({
+export const McpServerRolesInputSchema = obj({
   router: opt(bool()),
   worker: opt(bool()),
 });
+export type McpServerRolesInput = Static<typeof McpServerRolesInputSchema>;
 
 export const McpServerToolSummarySchema = obj({
   name: str(),

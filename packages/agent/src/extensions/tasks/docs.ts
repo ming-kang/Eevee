@@ -5,44 +5,22 @@ import {
   defineDoc,
   defineDocFamily,
 } from "@earendil-works/pi-durable";
+import {
+  type BackgroundTaskRecord,
+  type BackgroundTaskStatus,
+  isActiveTaskStatus as isTaskActiveStatus,
+  isTerminalTaskStatus as isTaskTerminalStatus,
+} from "@eevee/protocol";
 
 export const TASKS_EXTENSION = "eevee.tasks";
 export const TASKS_TOOL_NAME = "tasks";
 export const TASK_NOTIFICATION_ENTRY_KIND = "eevee.task-notification";
 
-export type BackgroundTaskStatus =
-  | "queued"
-  | "running"
-  | "stopping"
-  | "completed"
-  | "failed"
-  | "timed_out"
-  | "cancelled"
-  | "interrupted";
-
-export function isTaskActiveStatus(status: BackgroundTaskStatus): boolean {
-  return status === "queued" || status === "running" || status === "stopping";
-}
-
-export function isTaskTerminalStatus(status: BackgroundTaskStatus): boolean {
-  return !isTaskActiveStatus(status);
-}
-
-export type BackgroundTaskRecord = {
-  id: string;
-  durableTaskId?: number;
-  shell?: "bash" | "powershell";
-  command: string;
-  cwd?: string;
-  status: BackgroundTaskStatus;
-  exitCode?: number;
-  error?: string;
-  logPath?: string;
-  logTruncated?: boolean;
-  logError?: string;
-  cancelReason?: "user" | "tool" | "abort";
-  startedAt: number;
-  endedAt?: number;
+export {
+  type BackgroundTaskRecord,
+  type BackgroundTaskStatus,
+  isTaskActiveStatus,
+  isTaskTerminalStatus,
 };
 
 export type TaskIdResolution =
