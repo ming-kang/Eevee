@@ -16,7 +16,7 @@ import { registerTaskCommands } from "./commands/task.ts";
 
 export function createProgram(env: NodeJS.ProcessEnv = process.env): Command {
   const program = new Command();
-  program.name("eevee").description("Eevee proactive agent CLI").version(ENGINE_VERSION);
+  program.name("ev").description("Eevee proactive agent CLI").version(ENGINE_VERSION);
 
   registerDaemonCommands(program, env, fileURLToPath(import.meta.url));
   registerProjectCommands(program, env);

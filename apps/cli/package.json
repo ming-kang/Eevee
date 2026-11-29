@@ -5,7 +5,7 @@
   "description": "Command-line client for Eevee.",
   "type": "module",
   "bin": {
-    "eevee": "./dist/index.js"
+    "ev": "./dist/index.js"
   },
   "exports": {
     ".": {

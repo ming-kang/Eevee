@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { mkdir, open, rm, stat } from "node:fs/promises";
+import { createServer } from "node:net";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { EeveeClient } from "@eevee/protocol";
@@ -215,6 +216,9 @@ export async function startDaemon(options: StartDaemonOptions): Promise<DaemonSt
       if (previousEngine !== undefined && !isProcessAlive(previousEngine.pid)) {
         await removeEngineState(layout.stateFile, previousEngine.pid);
       }
+      if (port > 0) {
+        await ensurePortAvailableOrReclaimOrphan(layout, port, timeoutMs);
+      }
       await rm(layout.supervisorStopFile, { force: true });
 
       const log = await open(layout.daemonLogFile, "a", 0o600);
@@ -265,6 +269,42 @@ export async function startDaemon(options: StartDaemonOptions): Promise<DaemonSt
   } finally {
     await startLock.release();
   }
+}
+
+async function isPortFree(port: number): Promise<boolean> {
+  return new Promise<boolean>((resolvePort) => {
+    const probe = createServer();
+    probe.once("error", () => {
+      resolvePort(false);
+    });
+    probe.listen(port, "127.0.0.1", () => {
+      probe.close(() => resolvePort(true));
+    });
+  });
+}
+
+async function ensurePortAvailableOrReclaimOrphan(
+  layout: DataDirLayout,
+  port: number,
+  timeoutMs: number,
+): Promise<void> {
+  if (await isPortFree(port)) return;
+  const token = await readAuthToken(layout.tokenFile);
+  if (token !== undefined) {
+    const url = `http://127.0.0.1:${port}`;
+    try {
+      const client = new EeveeClient({ baseUrl: url, token });
+      const health = await client.health(AbortSignal.timeout(500));
+      if (health.ok && typeof health.pid === "number" && health.pid > 0) {
+        await client.shutdown(AbortSignal.timeout(2_000)).catch(() => undefined);
+        if (await waitForProcessExit(health.pid, timeoutMs)) {
+          await removeEngineState(layout.stateFile, health.pid).catch(() => undefined);
+          if (await isPortFree(port)) return;
+        }
+      }
+    } catch {}
+  }
+  throw new Error(`Port ${port} on 127.0.0.1 is already in use`);
 }
 
 async function waitForProcessExit(pid: number, timeoutMs: number): Promise<boolean> {

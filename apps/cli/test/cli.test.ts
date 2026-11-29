@@ -54,7 +54,7 @@ import { shouldSwitchMcpTransport } from "../src/mcp-config.ts";
 
 test("CLI program registers core metadata and all 4A + 4B subcommands and options", () => {
   const program = createProgram({ EEVEE_HOME: "/tmp/eevee-cli-test" });
-  assert.equal(program.name(), "eevee");
+  assert.equal(program.name(), "ev");
   const commands = program.commands.map((command) => command.name());
   for (const expected of [
     "info",
