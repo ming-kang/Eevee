@@ -185,30 +185,48 @@ export function MemoryPage({
   const { run: runLoadMemory } = useAbortableAsync();
   const { run: runLoadForest } = useAbortableAsync();
   const projectAbortRef = useRef<AbortController | null>(null);
+  const projectMemorySeedRef = useRef(project.memory ?? "");
+  projectMemorySeedRef.current = project.memory ?? "";
 
-  const loadForest = useCallback(async () => {
-    setForestLoading(true);
-    setError(undefined);
-    try {
-      const res = await runLoadForest((signal) => api.getProjectMemoryForest(project.id, signal));
-      if (!res) return;
-      setForest(res);
-      setViewMode((prev) => {
-        if (res.activeView.length === 0) return "roots";
-        return prev;
-      });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setForestLoading(false);
-    }
-  }, [project.id, runLoadForest]);
+  const loadForest = useCallback(
+    async (options?: { readonly invalidateCache?: boolean }) => {
+      setForestLoading(true);
+      setError(undefined);
+      try {
+        const res = await runLoadForest((signal) => api.getProjectMemoryForest(project.id, signal));
+        if (!res) return;
+        if (options?.invalidateCache) {
+          setExpanded(new Set());
+          setChildrenCache(new Map());
+          setLeafCache(new Map());
+          setLoadingSpans(new Set());
+          setInspectedHit(undefined);
+        }
+        setForest(res);
+        setViewMode((prev) => {
+          if (res.activeView.length === 0) return "roots";
+          return prev;
+        });
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setForestLoading(false);
+      }
+    },
+    [project.id, runLoadForest],
+  );
 
   useEffect(() => {
     projectAbortRef.current?.abort();
     const controller = new AbortController();
     projectAbortRef.current = controller;
 
+    const initialNotes = projectMemorySeedRef.current;
+    setSavedText(initialNotes);
+    setText(initialNotes);
+    setSaving(false);
+    setForest(undefined);
+    setSearching(false);
     setError(undefined);
     setExpanded(new Set());
     setChildrenCache(new Map());
@@ -245,12 +263,14 @@ export function MemoryPage({
 
   const save = useCallback(async () => {
     if (!dirty || saving) return;
+    const signal = projectAbortRef.current?.signal;
     setSaving(true);
     setError(undefined);
     try {
       const res = await api.putProjectMemory(project.id, {
         memory: text.trim().length > 0 ? text : null,
       });
+      if (signal?.aborted) return;
       const next = res.memory ?? "";
       setSavedText(next);
       setText(next);
@@ -260,9 +280,10 @@ export function MemoryPage({
       });
       showToast(t("memory.saved"));
     } catch (err) {
+      if (signal?.aborted) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setSaving(false);
+      if (!signal?.aborted) setSaving(false);
     }
   }, [dirty, saving, project, text, onProjectUpdated, t]);
 
@@ -505,7 +526,7 @@ export function MemoryPage({
               density="compact"
               iconStart={<RefreshIcon width={15} height={15} />}
               pending={forestLoading}
-              onClick={() => void loadForest()}
+              onClick={() => void loadForest({ invalidateCache: true })}
             >
               {t("memory.refresh")}
             </Button>

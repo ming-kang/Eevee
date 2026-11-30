@@ -480,6 +480,7 @@ export function App() {
               />
             ) : surfaceRoute.view === "memory" ? (
               <MemoryPage
+                key={activeProject.id}
                 project={activeProject}
                 onSelectView={(v) => openProject(activeProject.id, v)}
                 onEditProject={() => setEditingProject(activeProject)}
@@ -488,6 +489,7 @@ export function App() {
               />
             ) : surfaceRoute.view === "usage" ? (
               <UsagePage
+                key={activeProject.id}
                 project={activeProject}
                 onSelectView={(v) => openProject(activeProject.id, v)}
                 onEditProject={() => setEditingProject(activeProject)}

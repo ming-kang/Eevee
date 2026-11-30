@@ -1103,10 +1103,10 @@ test("HTTP controls: conversation compact, worker spawn/model, ticket close, sli
       assert.equal(coldStat?.totalWorkers, 0);
 
       const spawned = await client.spawnWorker(projectId, {
-        title: "Direct worker",
-        prompt: "say ok",
+        prompt: "Direct prompt-only worker\nsay ok",
       });
       assert.equal(spawned.status, "queued");
+      assert.equal(spawned.name, "Direct prompt-only worker");
       await waitFor(async () => {
         const board = await client.getBoard(projectId);
         return board.workers.some((w) => w.id === spawned.workerId && w.status === "idle");

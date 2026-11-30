@@ -132,6 +132,19 @@ export async function resolveProfileChoice(
   throw new ProjectError("invalid_profile", `Unknown model profile "${trimmed}".`);
 }
 
+function deriveTitleFromPrompt(prompt: string | undefined): string | undefined {
+  if (prompt === undefined) return undefined;
+  for (const rawLine of prompt.split(/\r?\n/)) {
+    const cleaned = rawLine
+      .replace(/^\s*(?:#{1,6}\s+|[-*+]\s+|\d+\.\s+|>\s+)+/, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (cleaned.length === 0) continue;
+    return cleaned.length <= 72 ? cleaned : `${cleaned.slice(0, 71).trimEnd()}…`;
+  }
+  return undefined;
+}
+
 export async function spawnProjectWorker(
   host: TicketMutationHost,
   deps: SpawnWorkerDeps,
@@ -148,6 +161,7 @@ export async function spawnProjectWorker(
   }
 
   let existingDraftId: TicketId | undefined;
+  let resolvedInlineTitle = "";
   if (input.ticketId !== undefined && input.ticketId.trim() !== "") {
     const existingTicket = await resolveTicketDoc(host, input.ticketId, context);
     if (existingTicket.status !== "draft" || existingTicket.workerId !== undefined) {
@@ -158,13 +172,15 @@ export async function spawnProjectWorker(
     }
     existingDraftId = existingTicket.id;
   } else {
-    const candidateTitle = (input.title ?? input.name)?.trim();
+    const candidateTitle =
+      (input.title ?? input.name)?.trim() || deriveTitleFromPrompt(input.prompt);
     if (candidateTitle === undefined || candidateTitle === "") {
       throw new ProjectError(
         "invalid_ticket",
-        "spawn requires either ticketId (of a draft Ticket) or title (or name).",
+        "spawn requires ticketId, title, name, or a non-empty prompt.",
       );
     }
+    resolvedInlineTitle = candidateTitle;
   }
 
   const cwd = resolve(deps.cwd, input.cwd ?? ".");
@@ -214,10 +230,9 @@ export async function spawnProjectWorker(
     } else {
       ticketId = generateTicketId(board.ticketOrder);
       board.ticketOrder.push(ticketId);
-      const inlineTitle = (input.title ?? input.name ?? "").trim();
       const ticket = await tx.doc(TicketDoc, ticketId, null);
       ticket.id = ticketId;
-      ticket.title = inlineTitle;
+      ticket.title = resolvedInlineTitle;
       ticket.body = input.body ?? "";
       ticket.todos = (input.todos ?? []).map((item) => ({
         content: item.content,

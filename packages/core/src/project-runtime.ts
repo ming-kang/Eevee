@@ -238,6 +238,7 @@ export class ProjectRuntime {
       }
 
       await this.reconfigureTools(this.#livingContext);
+      await this.#reconfigureOpenWorkerCompactions(this.#livingContext);
       await dreamer.sync(this.#livingContext);
       dreamer.wake();
       this.#pump.request();
@@ -358,7 +359,6 @@ export class ProjectRuntime {
         ? {}
         : { settingsCompaction: this.#deps.settings.compaction }),
     });
-    const slots = this.#getModelSlots();
     await Promise.all([
       this.#requireRoot().configure(
         {
@@ -368,17 +368,7 @@ export class ProjectRuntime {
         },
         context,
       ),
-      reconfigureWorkerCompactions({
-        harness: this.#requireHarness(),
-        models: this.#getModels(),
-        defaultWorkerModel: slots.worker ?? slots.router,
-        workerContextTokens: this.#getWorkerContextTokens(),
-        workerKeepRecentRatio: this.#getWorkerKeepRecentRatio(),
-        ...(this.#deps.settings?.compaction === undefined
-          ? {}
-          : { settingsCompaction: this.#deps.settings.compaction }),
-        context,
-      }),
+      this.#reconfigureOpenWorkerCompactions(context),
     ]);
     this.#dreamer?.wake();
   }
@@ -439,6 +429,21 @@ export class ProjectRuntime {
       ...(this.#deps.settings?.compaction === undefined
         ? {}
         : { settingsCompaction: this.#deps.settings.compaction }),
+    });
+  }
+
+  #reconfigureOpenWorkerCompactions(context: Context): Promise<void> {
+    const slots = this.#getModelSlots();
+    return reconfigureWorkerCompactions({
+      harness: this.#requireHarness(),
+      models: this.#getModels(),
+      defaultWorkerModel: slots.worker ?? slots.router,
+      workerContextTokens: this.#getWorkerContextTokens(),
+      workerKeepRecentRatio: this.#getWorkerKeepRecentRatio(),
+      ...(this.#deps.settings?.compaction === undefined
+        ? {}
+        : { settingsCompaction: this.#deps.settings.compaction }),
+      context,
     });
   }
 

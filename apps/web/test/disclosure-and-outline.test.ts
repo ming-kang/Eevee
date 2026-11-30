@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  computeScrollIndicators,
+  didConversationTargetChange,
+  nextScrollTopForContentUpdate,
+} from "../src/components/transcript/scroll-state.ts";
+import {
   createDisclosureState,
   stepDisclosureOnLiveChange,
   stepDisclosureOnUserToggle,
@@ -71,6 +76,47 @@ describe("outlineEntries proportional weights and sections", () => {
         { depth: 2, text: "Storage" },
         { depth: 3, text: "Cache" },
       ],
+    );
+  });
+});
+
+describe("transcript streaming scroll state", () => {
+  it("preserves upward scroll position across streaming growth unless activeRef changes", () => {
+    assert.equal(didConversationTargetChange(undefined, "router"), true);
+    assert.equal(didConversationTargetChange("router", "router"), false);
+    assert.equal(didConversationTargetChange("router", "worker-abc"), true);
+
+    const scrolledUp = computeScrollIndicators({
+      scrollTop: 400,
+      scrollHeight: 1600,
+      clientHeight: 600,
+    });
+    assert.equal(scrolledUp.stick, false);
+    assert.equal(scrolledUp.showScrollBottom, true);
+    assert.equal(scrolledUp.fadeTop, true);
+    assert.equal(scrolledUp.fadeBottom, true);
+
+    assert.equal(
+      nextScrollTopForContentUpdate(scrolledUp.stick, {
+        scrollTop: 400,
+        scrollHeight: 2200,
+      }),
+      400,
+    );
+
+    const nearBottom = computeScrollIndicators({
+      scrollTop: 1550,
+      scrollHeight: 2200,
+      clientHeight: 600,
+    });
+    assert.equal(nearBottom.stick, true);
+    assert.equal(nearBottom.showScrollBottom, false);
+    assert.equal(
+      nextScrollTopForContentUpdate(nearBottom.stick, {
+        scrollTop: 1550,
+        scrollHeight: 2500,
+      }),
+      2500,
     );
   });
 });

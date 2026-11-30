@@ -200,6 +200,21 @@ export function resolveWorkerCompactionSettings(options: {
   );
 }
 
+function sameCompactionSettings(
+  current: CompactionSettings | undefined,
+  desired: CompactionSettings | null,
+): boolean {
+  if (desired === null) return current === undefined;
+  return (
+    current !== undefined &&
+    current.enabled === desired.enabled &&
+    current.reserveTokens === desired.reserveTokens &&
+    current.keepRecentTokens === desired.keepRecentTokens &&
+    current.backgroundTokens === desired.backgroundTokens &&
+    current.modelOverrides === undefined
+  );
+}
+
 export async function reconfigureWorkerCompactions(options: {
   readonly harness: Harness;
   readonly models: Models;
@@ -215,10 +230,10 @@ export async function reconfigureWorkerCompactions(options: {
     workers
       .filter((worker) => worker.closedAt === undefined)
       .map(async (worker) => {
-        const conversation = await options.harness.conversation(
-          worker.conversationId,
-          options.context,
-        );
+        const [conversation, state] = await Promise.all([
+          options.harness.conversation(worker.conversationId, options.context),
+          options.harness.snapshot(AgentDoc, worker.conversationId, options.context),
+        ]);
         if (conversation === undefined) return;
         const compaction = resolveWorkerCompactionSettings({
           models: options.models,
@@ -226,7 +241,7 @@ export async function reconfigureWorkerCompactions(options: {
           workerContextTokens: options.workerContextTokens,
           workerKeepRecentRatio: options.workerKeepRecentRatio,
         });
-        if (compaction !== undefined) {
+        if (compaction !== undefined && !sameCompactionSettings(state?.compaction, compaction)) {
           await conversation.configure({ compaction }, options.context);
         }
       }),
@@ -290,6 +305,7 @@ export async function openRootConversation(options: {
     await root.configure(
       {
         ...routerAgent,
+        ...(initialCompaction === undefined ? {} : { compaction: initialCompaction }),
         tools: filters.tools,
         modelTools: filters.modelTools,
         ...clearModelFields,

@@ -14,10 +14,11 @@ import { ConversationOutline } from "./ConversationOutline.tsx";
 import { EvTooltip } from "./EvTooltip.tsx";
 import { FindBar } from "./FindBar.tsx";
 import { TranscriptItemView } from "./TranscriptItemView.tsx";
-
-const STICK_THRESHOLD_PX = 90;
-const SCROLL_FAB_THRESHOLD_PX = 180;
-const FADE_EDGE_PX = 12;
+import {
+  computeScrollIndicators,
+  didConversationTargetChange,
+  nextScrollTopForContentUpdate,
+} from "./transcript/scroll-state.ts";
 
 export type TranscriptViewProps = {
   readonly activeRef: ConversationRef;
@@ -119,19 +120,24 @@ export function TranscriptView({
     if (activeMatchKey) jumpToKey(activeMatchKey);
   }, [activeMatchKey, jumpToKey]);
 
+  const userAnchorsRef = useRef(userAnchors);
+  userAnchorsRef.current = userAnchors;
+  const outlineRef = useRef(outline);
+  outlineRef.current = outline;
+
   const syncScrollIndicators = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const distBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    setFadeTop(el.scrollTop > FADE_EDGE_PX);
-    setFadeBottom(distBottom > FADE_EDGE_PX);
-    setShowScrollBottom(distBottom > SCROLL_FAB_THRESHOLD_PX);
+    const indicators = computeScrollIndicators(el);
+    setFadeTop(indicators.fadeTop);
+    setFadeBottom(indicators.fadeBottom);
+    setShowScrollBottom(indicators.showScrollBottom);
 
     let nextSticky:
       | { readonly key: string; readonly turn: number; readonly text: string }
       | undefined;
     const topEdge = el.scrollTop + 20;
-    for (const anchor of userAnchors) {
+    for (const anchor of userAnchorsRef.current) {
       const node = itemNodesRef.current.get(anchor.key);
       if (!node) continue;
       if (node.offsetTop + node.offsetHeight < topEdge) {
@@ -143,24 +149,24 @@ export function TranscriptView({
     setStickyTurn((prev) =>
       prev?.key === nextSticky?.key && prev?.text === nextSticky?.text ? prev : nextSticky,
     );
-  }, [userAnchors]);
+  }, []);
 
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const distBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    stickRef.current = distBottom < STICK_THRESHOLD_PX;
+    stickRef.current = computeScrollIndicators(el).stick;
     syncScrollIndicators();
-    if (outline.length >= 3) {
+    const currentOutline = outlineRef.current;
+    if (currentOutline.length >= 3) {
       const line = el.scrollTop + 120;
       let current = 0;
-      outline.forEach((entry, idx) => {
+      currentOutline.forEach((entry, idx) => {
         const node = itemNodesRef.current.get(entry.key);
         if (node && node.offsetTop <= line) current = idx;
       });
       setActiveOutline(current);
     }
-  }, [outline, syncScrollIndicators]);
+  }, [syncScrollIndicators]);
 
   const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
     const el = scrollRef.current;
@@ -170,8 +176,10 @@ export function TranscriptView({
     setShowScrollBottom(false);
   }, []);
 
+  const prevActiveRef = useRef<ConversationRef | undefined>(undefined);
   useEffect(() => {
-    void activeRef;
+    if (!didConversationTargetChange(prevActiveRef.current, activeRef)) return;
+    prevActiveRef.current = activeRef;
     stickRef.current = true;
     const el = scrollRef.current;
     if (el) {
@@ -187,7 +195,7 @@ export function TranscriptView({
 
     const keepAtBottom = () => {
       if (stickRef.current) {
-        scrollEl.scrollTop = scrollEl.scrollHeight;
+        scrollEl.scrollTop = nextScrollTopForContentUpdate(true, scrollEl);
       }
       syncScrollIndicators();
     };
@@ -214,7 +222,7 @@ export function TranscriptView({
     const el = scrollRef.current;
     if (!el) return;
     if (stickRef.current) {
-      el.scrollTop = el.scrollHeight;
+      el.scrollTop = nextScrollTopForContentUpdate(true, el);
     }
     syncScrollIndicators();
   }, [scrollSignal, syncScrollIndicators]);

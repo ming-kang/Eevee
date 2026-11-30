@@ -1336,127 +1336,105 @@ test("updateProject workspaces reconfigures an already-open project cwd and AGEN
   });
 });
 
-test("EngineStore PRAGMA user_version migrations are idempotent, upgrade legacy DBs, and surface corrupt JSON/config", async () => {
+test("EngineStore uses frozen v1 document schema, evolves optional project fields without DDL migrations, and surfaces corrupt docs", async () => {
   await withTempDir(async (dir) => {
     const freshDb = join(dir, "fresh.sqlite");
     const store1 = EngineStore.open(freshDb);
-    const created = store1.createProject({ workspaces: [dir], title: "Fresh" });
+    const created = store1.createProject({
+      workspaces: [dir],
+      title: "Fresh",
+      env: { API_MODE: "local" },
+      instructions: "Follow rules",
+    });
     store1.close();
 
-    const readUserVersion = (dbPath: string): number | undefined => {
+    const inspectDb = (dbPath: string) => {
       const db = new DatabaseSync(dbPath);
       try {
-        return (
+        const userVersion = (
           db.prepare("PRAGMA user_version").get() as { readonly user_version: number } | undefined
         )?.user_version;
+        const columns = (
+          db.prepare("PRAGMA table_info(projects)").all() as { readonly name: string }[]
+        ).map((col) => col.name);
+        return { userVersion, columns };
       } finally {
         db.close();
       }
     };
 
-    assert.equal(readUserVersion(freshDb), 1);
+    assert.deepEqual(inspectDb(freshDb), {
+      userVersion: 1,
+      columns: ["id", "doc_json", "created_at", "updated_at"],
+    });
 
     const store1Reopened = EngineStore.open(freshDb);
     assert.equal(store1Reopened.getProject(created.id)?.title, "Fresh");
+    assert.deepEqual(store1Reopened.getProject(created.id)?.env, { API_MODE: "local" });
+    assert.equal(store1Reopened.getProject(created.id)?.instructions, "Follow rules");
     store1Reopened.close();
+    assert.equal(inspectDb(freshDb).userVersion, 1);
 
-    assert.equal(readUserVersion(freshDb), 1);
-
-    const legacyMissingColsDb = join(dir, "legacy-missing.sqlite");
-    const rawMissing = new DatabaseSync(legacyMissingColsDb);
+    const minimalDocDb = join(dir, "minimal-doc.sqlite");
+    const rawMinimal = EngineStore.open(minimalDocDb);
+    rawMinimal.close();
+    const rawDb = new DatabaseSync(minimalDocDb);
     try {
-      rawMissing.exec(`
-        CREATE TABLE projects (
-          id TEXT PRIMARY KEY,
-          title TEXT NOT NULL,
-          workspaces_json TEXT NOT NULL,
-          memory TEXT,
-          created_at INTEGER NOT NULL,
-          updated_at INTEGER NOT NULL
-        );
-        CREATE TABLE kv (
-          key TEXT PRIMARY KEY,
-          value_json TEXT NOT NULL,
-          updated_at INTEGER NOT NULL
-        );
-      `);
-      rawMissing
-        .prepare(
-          "INSERT INTO projects (id, title, workspaces_json, memory, created_at, updated_at) VALUES (?, ?, ?, NULL, 1, 1)",
-        )
-        .run("legacy-1", "Legacy One", JSON.stringify([dir]));
+      rawDb
+        .prepare("INSERT INTO projects (id, doc_json, created_at, updated_at) VALUES (?, ?, 1, 1)")
+        .run("minimal-1", JSON.stringify({ title: "Minimal One", workspaces: [dir] }));
     } finally {
-      rawMissing.close();
+      rawDb.close();
     }
 
-    const migratedMissing = EngineStore.open(legacyMissingColsDb);
+    const reopenedMinimal = EngineStore.open(minimalDocDb);
     try {
-      assert.equal(migratedMissing.getProject("legacy-1")?.title, "Legacy One");
-      assert.equal(migratedMissing.setProjectSkillsPolicy("legacy-1", { foo: "disabled" }), true);
-      assert.deepEqual(migratedMissing.getProjectSkillsPolicy("legacy-1"), { foo: "disabled" });
-    } finally {
-      migratedMissing.close();
-    }
-
-    assert.equal(readUserVersion(legacyMissingColsDb), 1);
-
-    const legacyWithColsDb = join(dir, "legacy-with-cols.sqlite");
-    const rawWithCols = new DatabaseSync(legacyWithColsDb);
-    try {
-      rawWithCols.exec(`
-        CREATE TABLE projects (
-          id TEXT PRIMARY KEY,
-          title TEXT NOT NULL,
-          workspaces_json TEXT NOT NULL,
-          memory TEXT,
-          tools_json TEXT,
-          skills_policy_json TEXT,
-          mcp_json TEXT,
-          created_at INTEGER NOT NULL,
-          updated_at INTEGER NOT NULL
-        );
-        CREATE TABLE kv (
-          key TEXT PRIMARY KEY,
-          value_json TEXT NOT NULL,
-          updated_at INTEGER NOT NULL
-        );
-      `);
-      rawWithCols
-        .prepare(
-          "INSERT INTO projects (id, title, workspaces_json, memory, tools_json, skills_policy_json, mcp_json, created_at, updated_at) VALUES (?, ?, ?, NULL, NULL, ?, ?, 1, 1)",
-        )
-        .run(
-          "legacy-2",
-          "Legacy Two",
-          JSON.stringify([dir]),
-          JSON.stringify({ s: "user" }),
-          JSON.stringify({ srv: { command: "cmd" } }),
-        );
-    } finally {
-      rawWithCols.close();
-    }
-
-    const migratedWithCols = EngineStore.open(legacyWithColsDb);
-    try {
-      assert.equal(migratedWithCols.getProject("legacy-2")?.title, "Legacy Two");
-      assert.deepEqual(migratedWithCols.getProjectSkillsPolicy("legacy-2"), { s: "user" });
-      assert.deepEqual(migratedWithCols.getProjectMcpServers("legacy-2"), {
+      const loaded = reopenedMinimal.getProject("minimal-1");
+      assert.equal(loaded?.title, "Minimal One");
+      assert.equal(loaded?.env, undefined);
+      assert.equal(loaded?.instructions, undefined);
+      assert.equal(reopenedMinimal.setProjectSkillsPolicy("minimal-1", { foo: "disabled" }), true);
+      assert.deepEqual(reopenedMinimal.getProjectSkillsPolicy("minimal-1"), { foo: "disabled" });
+      assert.equal(
+        reopenedMinimal.setProjectMcpServers("minimal-1", { srv: { command: "cmd" } }),
+        true,
+      );
+      assert.deepEqual(reopenedMinimal.getProjectMcpServers("minimal-1"), {
+        srv: { command: "cmd" },
+      });
+      const updated = reopenedMinimal.updateProject("minimal-1", {
+        env: { NODE_ENV: "test" },
+        instructions: "Keep it simple",
+      });
+      assert.deepEqual(updated?.env, { NODE_ENV: "test" });
+      assert.equal(updated?.instructions, "Keep it simple");
+      assert.deepEqual(reopenedMinimal.getProjectSkillsPolicy("minimal-1"), { foo: "disabled" });
+      assert.deepEqual(reopenedMinimal.getProjectMcpServers("minimal-1"), {
         srv: { command: "cmd" },
       });
     } finally {
-      migratedWithCols.close();
+      reopenedMinimal.close();
     }
-
-    assert.equal(readUserVersion(legacyWithColsDb), 1);
 
     const corruptDb = join(dir, "corrupt.sqlite");
     const setupCorrupt = EngineStore.open(corruptDb);
+    const brokenProj = setupCorrupt.createProject({ workspaces: [dir], title: "Broken" });
     setupCorrupt.setKv(KV_SETTINGS, { maxActiveWorkers: "not-a-number" });
     setupCorrupt.setKv(KV_SKILLS_POLICY, { broken: "invalid-mode" });
     setupCorrupt.close();
 
+    const rawCorrupt = new DatabaseSync(corruptDb);
+    try {
+      rawCorrupt
+        .prepare("UPDATE projects SET doc_json = ? WHERE id = ?")
+        .run("{not-valid-json", brokenProj.id);
+    } finally {
+      rawCorrupt.close();
+    }
+
     const readCorrupt = EngineStore.open(corruptDb);
     try {
+      assert.throws(() => readCorrupt.getProject(brokenProj.id), /Corrupt JSON in project/);
       assert.throws(() => readEngineSettings(readCorrupt), /Invalid stored kv "settings"/);
       assert.throws(() => readGlobalSkillsPolicy(readCorrupt), /Invalid stored kv "skills_policy"/);
     } finally {

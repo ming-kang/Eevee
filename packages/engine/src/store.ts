@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { arr, map, type Schema, type Static, str } from "@earendil-works/pi-schema";
+import { arr, map, obj, opt, type Schema, type Static, str } from "@earendil-works/pi-schema";
 import {
   type CreateProjectRequest,
   isValidEnvVarName,
@@ -30,28 +30,37 @@ export type UpdateProjectInput = {
   readonly merge?: boolean;
 };
 
+const ProjectWorkspacesSchema = arr(str({ minLength: 1 }), { minItems: 1 });
+const McpServersMapSchema = map(McpServerEntryInputSchema);
+
+export const StoredProjectDocSchema = obj({
+  title: str({ minLength: 1 }),
+  workspaces: ProjectWorkspacesSchema,
+  memory: opt(str()),
+  tools: opt(ToolsSettingsSchema),
+  env: opt(ProjectEnvSchema),
+  instructions: opt(str()),
+  skillsPolicy: opt(SkillPolicyMapSchema),
+  mcpServers: opt(McpServersMapSchema),
+});
+
+export type StoredProjectDoc = Static<typeof StoredProjectDocSchema>;
+
 type ProjectRow = {
   readonly id: string;
-  readonly title: string;
-  readonly workspaces_json: string;
-  readonly memory: string | null;
-  readonly tools_json: string | null;
-  readonly env_json: string | null;
-  readonly instructions: string | null;
-  readonly skills_policy_json: string | null;
-  readonly mcp_json: string | null;
+  readonly doc_json: string;
   readonly created_at: number;
   readonly updated_at: number;
 };
 
-type CachedProjectRecord = {
-  readonly summary: ProjectSummary;
-  readonly skillsPolicy: SkillPolicyMap | undefined;
-  readonly mcpServers: Record<string, McpServerEntryInput> | undefined;
+type CachedProjectEntry = {
+  readonly id: string;
+  readonly doc: StoredProjectDoc;
+  readonly createdAt: number;
+  readonly updatedAt: number;
 };
 
-const PROJECT_ROW_COLUMNS =
-  "id, title, workspaces_json, memory, tools_json, env_json, instructions, skills_policy_json, mcp_json, created_at, updated_at";
+const PROJECT_ROW_COLUMNS = "id, doc_json, created_at, updated_at";
 
 type KvRow = {
   readonly value_json: string;
@@ -70,10 +79,6 @@ export type ProjectMcpEntry = {
   readonly servers: Record<string, McpServerEntryInput> | undefined;
 };
 
-const ProjectWorkspacesSchema = arr(str({ minLength: 1 }), { minItems: 1 });
-const ProjectEnvMapSchema = ProjectEnvSchema;
-const McpServersMapSchema = map(McpServerEntryInputSchema);
-
 type Migration = (db: DatabaseSync) => void;
 
 const MIGRATIONS: readonly Migration[] = [
@@ -81,14 +86,7 @@ const MIGRATIONS: readonly Migration[] = [
     db.exec(`
       CREATE TABLE IF NOT EXISTS projects (
         id TEXT PRIMARY KEY,
-        title TEXT NOT NULL,
-        workspaces_json TEXT NOT NULL,
-        memory TEXT,
-        tools_json TEXT,
-        env_json TEXT,
-        instructions TEXT,
-        skills_policy_json TEXT,
-        mcp_json TEXT,
+        doc_json TEXT NOT NULL,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       );
@@ -98,22 +96,6 @@ const MIGRATIONS: readonly Migration[] = [
         updated_at INTEGER NOT NULL
       );
     `);
-    const columns = new Set(
-      (db.prepare("PRAGMA table_info(projects)").all() as { readonly name: string }[]).map(
-        (column) => column.name,
-      ),
-    );
-    for (const column of [
-      "tools_json",
-      "env_json",
-      "instructions",
-      "skills_policy_json",
-      "mcp_json",
-    ]) {
-      if (!columns.has(column)) {
-        db.exec(`ALTER TABLE projects ADD COLUMN ${column} TEXT`);
-      }
-    }
   },
 ];
 
@@ -208,17 +190,18 @@ function normalizeProjectEnv(
   return out;
 }
 
-function cloneProject(project: ProjectSummary): ProjectSummary {
+function toProjectSummary(entry: CachedProjectEntry): ProjectSummary {
+  const { doc } = entry;
   return {
-    id: project.id,
-    title: project.title,
-    workspaces: [...project.workspaces],
-    ...(project.memory === undefined ? {} : { memory: project.memory }),
-    ...(project.tools === undefined ? {} : { tools: cloneToolsSettings(project.tools) }),
-    ...(project.env === undefined ? {} : { env: { ...project.env } }),
-    ...(project.instructions === undefined ? {} : { instructions: project.instructions }),
-    createdAt: project.createdAt,
-    updatedAt: project.updatedAt,
+    id: entry.id,
+    title: doc.title,
+    workspaces: [...doc.workspaces],
+    ...(doc.memory === undefined ? {} : { memory: doc.memory }),
+    ...(doc.tools === undefined ? {} : { tools: cloneToolsSettings(doc.tools) }),
+    ...(doc.env === undefined ? {} : { env: { ...doc.env } }),
+    ...(doc.instructions === undefined ? {} : { instructions: doc.instructions }),
+    createdAt: entry.createdAt,
+    updatedAt: entry.updatedAt,
   };
 }
 
@@ -242,7 +225,7 @@ function parseJsonText(raw: string, label: string): unknown {
   }
 }
 
-function parseJsonColumn<S extends Schema>(raw: string, schema: S, label: string): Static<S> {
+function parseJsonDoc<S extends Schema>(raw: string, schema: S, label: string): Static<S> {
   return parseWithSchema(schema, parseJsonText(raw, label), label);
 }
 
@@ -256,46 +239,13 @@ function baseSlug(source: string): string {
   return trimmed.length > 0 ? trimmed : "project";
 }
 
-function rowToProjectRecord(row: ProjectRow): CachedProjectRecord {
-  const workspaces = parseJsonColumn(
-    row.workspaces_json,
-    ProjectWorkspacesSchema,
-    `project "${row.id}" workspaces_json`,
-  );
-  const tools =
-    row.tools_json === null
-      ? undefined
-      : parseJsonColumn(row.tools_json, ToolsSettingsSchema, `project "${row.id}" tools_json`);
-  const env =
-    row.env_json === null
-      ? undefined
-      : parseJsonColumn(row.env_json, ProjectEnvMapSchema, `project "${row.id}" env_json`);
-  const skillsPolicy =
-    row.skills_policy_json === null
-      ? undefined
-      : parseJsonColumn(
-          row.skills_policy_json,
-          SkillPolicyMapSchema,
-          `project "${row.id}" skills_policy_json`,
-        );
-  const mcpServers =
-    row.mcp_json === null
-      ? undefined
-      : parseJsonColumn(row.mcp_json, McpServersMapSchema, `project "${row.id}" mcp_json`);
+function rowToProjectEntry(row: ProjectRow): CachedProjectEntry {
+  const doc = parseJsonDoc(row.doc_json, StoredProjectDocSchema, `project "${row.id}" doc_json`);
   return {
-    summary: {
-      id: row.id,
-      title: row.title,
-      workspaces,
-      ...(row.memory === null ? {} : { memory: row.memory }),
-      ...(tools === undefined ? {} : { tools }),
-      ...(env === undefined ? {} : { env }),
-      ...(row.instructions === null ? {} : { instructions: row.instructions }),
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
-    },
-    skillsPolicy,
-    mcpServers,
+    id: row.id,
+    doc,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
   };
 }
 
@@ -323,7 +273,7 @@ function normalizeWorkspaces(workspaces: readonly string[]): string[] {
 export class EngineStore {
   readonly #db: DatabaseSync;
   readonly #kvCache = new Map<string, KvCacheEntry>();
-  readonly #projectCache = new Map<string, CachedProjectRecord>();
+  readonly #projectCache = new Map<string, CachedProjectEntry>();
   #projectOrderCache: readonly string[] | undefined;
   #closed = false;
   #transactionDepth = 0;
@@ -380,7 +330,7 @@ export class EngineStore {
     this.#projectOrderCache = undefined;
   }
 
-  #getProjectRecord(id: string): CachedProjectRecord | undefined {
+  #getProjectEntry(id: string): CachedProjectEntry | undefined {
     const cached = this.#projectCache.get(id);
     if (cached !== undefined) return cached;
     if (this.#projectOrderCache !== undefined) return undefined;
@@ -388,32 +338,59 @@ export class EngineStore {
       .prepare(`SELECT ${PROJECT_ROW_COLUMNS} FROM projects WHERE id = ?`)
       .get(id) as ProjectRow | undefined;
     if (row === undefined) return undefined;
-    const record = rowToProjectRecord(row);
-    this.#projectCache.set(id, record);
-    return record;
+    const entry = rowToProjectEntry(row);
+    this.#projectCache.set(id, entry);
+    return entry;
   }
 
-  #loadAllProjectRecords(): CachedProjectRecord[] {
+  #loadAllProjectEntries(): CachedProjectEntry[] {
     if (this.#projectOrderCache !== undefined) {
-      const records: CachedProjectRecord[] = [];
+      const entries: CachedProjectEntry[] = [];
       for (const id of this.#projectOrderCache) {
         const cached = this.#projectCache.get(id);
-        if (cached !== undefined) records.push(cached);
+        if (cached !== undefined) entries.push(cached);
       }
-      return records;
+      return entries;
     }
     const rows = this.#db
       .prepare(`SELECT ${PROJECT_ROW_COLUMNS} FROM projects ORDER BY created_at ASC, id ASC`)
       .all() as ProjectRow[];
-    const records = rows.map(rowToProjectRecord);
+    const entries = rows.map(rowToProjectEntry);
     this.#projectCache.clear();
     const order: string[] = [];
-    for (const record of records) {
-      this.#projectCache.set(record.summary.id, record);
-      order.push(record.summary.id);
+    for (const entry of entries) {
+      this.#projectCache.set(entry.id, entry);
+      order.push(entry.id);
     }
     this.#projectOrderCache = order;
-    return records;
+    return entries;
+  }
+
+  #mutateProject(
+    id: string,
+    transform: (doc: StoredProjectDoc) => StoredProjectDoc,
+  ): CachedProjectEntry | undefined {
+    return this.transaction(() => {
+      const existing = this.#getProjectEntry(id);
+      if (existing === undefined) return undefined;
+      const nextDoc = parseWithSchema(
+        StoredProjectDocSchema,
+        transform(existing.doc),
+        `project "${id}" doc_json`,
+      );
+      const updatedAt = Date.now();
+      this.#db
+        .prepare("UPDATE projects SET doc_json = ?, updated_at = ? WHERE id = ?")
+        .run(JSON.stringify(nextDoc), updatedAt, id);
+      const updated: CachedProjectEntry = {
+        id,
+        doc: nextDoc,
+        createdAt: existing.createdAt,
+        updatedAt,
+      };
+      this.#projectCache.set(id, updated);
+      return updated;
+    });
   }
 
   #readUserVersion(): number {
@@ -443,16 +420,24 @@ export class EngineStore {
     const title = input.title?.trim() || basename(firstWorkspace) || firstWorkspace;
     const base = baseSlug(title);
     const now = Date.now();
-    const workspacesJson = JSON.stringify(workspaces);
-    const memory = input.memory ?? null;
     const normalizedTools = input.tools === undefined ? undefined : cloneToolsSettings(input.tools);
-    const toolsJson = normalizedTools === undefined ? null : JSON.stringify(normalizedTools);
     const normalizedEnv = normalizeProjectEnv(input.env);
-    const envJson = normalizedEnv === undefined ? null : JSON.stringify(normalizedEnv);
     const instructions =
       input.instructions !== undefined && input.instructions.trim().length > 0
         ? input.instructions
-        : null;
+        : undefined;
+    const doc = parseWithSchema(
+      StoredProjectDocSchema,
+      {
+        title,
+        workspaces,
+        ...(input.memory === undefined ? {} : { memory: input.memory }),
+        ...(normalizedTools === undefined ? {} : { tools: normalizedTools }),
+        ...(normalizedEnv === undefined ? {} : { env: normalizedEnv }),
+        ...(instructions === undefined ? {} : { instructions }),
+      },
+      "new project doc_json",
+    );
 
     return this.transaction(() => {
       const checkStmt = this.#db.prepare("SELECT 1 FROM projects WHERE id = ? LIMIT 1");
@@ -464,30 +449,18 @@ export class EngineStore {
       }
 
       this.#db
-        .prepare(
-          `INSERT INTO projects (id, title, workspaces_json, memory, tools_json, env_json, instructions, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .run(id, title, workspacesJson, memory, toolsJson, envJson, instructions, now, now);
+        .prepare("INSERT INTO projects (id, doc_json, created_at, updated_at) VALUES (?, ?, ?, ?)")
+        .run(id, JSON.stringify(doc), now, now);
 
-      const created: ProjectSummary = {
+      const entry: CachedProjectEntry = {
         id,
-        title,
-        workspaces,
-        ...(memory === null ? {} : { memory }),
-        ...(normalizedTools === undefined ? {} : { tools: normalizedTools }),
-        ...(normalizedEnv === undefined ? {} : { env: normalizedEnv }),
-        ...(instructions === null ? {} : { instructions }),
+        doc,
         createdAt: now,
         updatedAt: now,
       };
-      this.#projectCache.set(id, {
-        summary: created,
-        skillsPolicy: undefined,
-        mcpServers: undefined,
-      });
+      this.#projectCache.set(id, entry);
       this.#projectOrderCache = undefined;
-      return cloneProject(created);
+      return toProjectSummary(entry);
     });
   }
 
@@ -502,29 +475,23 @@ export class EngineStore {
   }
 
   listProjectMcpEntries(): ProjectMcpEntry[] {
-    return this.#loadAllProjectRecords().map((record) => ({
-      id: record.summary.id,
-      servers: cloneMcpServers(record.mcpServers),
+    return this.#loadAllProjectEntries().map((entry) => ({
+      id: entry.id,
+      servers: cloneMcpServers(entry.doc.mcpServers),
     }));
   }
 
   listProjects(): ProjectSummary[] {
-    return this.#loadAllProjectRecords().map((record) => cloneProject(record.summary));
+    return this.#loadAllProjectEntries().map(toProjectSummary);
   }
 
   getProject(id: string): ProjectSummary | undefined {
-    const record = this.#getProjectRecord(id);
-    return record === undefined ? undefined : cloneProject(record.summary);
+    const entry = this.#getProjectEntry(id);
+    return entry === undefined ? undefined : toProjectSummary(entry);
   }
 
   updateProject(id: string, patch: UpdateProjectInput): ProjectSummary | undefined {
-    return this.transaction(() => {
-      const existingRecord = this.#getProjectRecord(id);
-      if (existingRecord === undefined) {
-        return undefined;
-      }
-      const existing = existingRecord.summary;
-
+    const updated = this.#mutateProject(id, (existing) => {
       const nextTitle =
         patch.title !== undefined
           ? (() => {
@@ -541,10 +508,10 @@ export class EngineStore {
           : [...existing.workspaces];
       const nextMemory =
         patch.memory === null
-          ? null
+          ? undefined
           : patch.memory !== undefined
             ? patch.memory
-            : (existing.memory ?? null);
+            : existing.memory;
       const merge = patch.merge === true;
       const mergedTools =
         patch.tools === null
@@ -563,49 +530,29 @@ export class EngineStore {
             : existing.env;
       const nextInstructions =
         patch.instructions === null
-          ? null
+          ? undefined
           : patch.instructions !== undefined
             ? patch.instructions.trim().length > 0
               ? patch.instructions
-              : null
-            : (existing.instructions ?? null);
-      const updatedAt = Date.now();
+              : undefined
+            : existing.instructions;
 
-      this.#db
-        .prepare(
-          `UPDATE projects
-           SET title = ?, workspaces_json = ?, memory = ?, tools_json = ?, env_json = ?, instructions = ?, updated_at = ?
-           WHERE id = ?`,
-        )
-        .run(
-          nextTitle,
-          JSON.stringify(nextWorkspaces),
-          nextMemory,
-          nextTools === undefined ? null : JSON.stringify(nextTools),
-          nextEnv === undefined ? null : JSON.stringify(nextEnv),
-          nextInstructions,
-          updatedAt,
-          id,
-        );
-
-      const updated: ProjectSummary = {
-        id,
+      return {
         title: nextTitle,
         workspaces: nextWorkspaces,
-        ...(nextMemory === null ? {} : { memory: nextMemory }),
+        ...(nextMemory === undefined ? {} : { memory: nextMemory }),
         ...(nextTools === undefined ? {} : { tools: nextTools }),
         ...(nextEnv === undefined ? {} : { env: nextEnv }),
-        ...(nextInstructions === null ? {} : { instructions: nextInstructions }),
-        createdAt: existing.createdAt,
-        updatedAt,
+        ...(nextInstructions === undefined ? {} : { instructions: nextInstructions }),
+        ...(existing.skillsPolicy === undefined
+          ? {}
+          : { skillsPolicy: cloneSkillsPolicy(existing.skillsPolicy) }),
+        ...(existing.mcpServers === undefined
+          ? {}
+          : { mcpServers: cloneMcpServers(existing.mcpServers) }),
       };
-      this.#projectCache.set(id, {
-        summary: updated,
-        skillsPolicy: existingRecord.skillsPolicy,
-        mcpServers: existingRecord.mcpServers,
-      });
-      return cloneProject(updated);
     });
+    return updated === undefined ? undefined : toProjectSummary(updated);
   }
 
   deleteProject(id: string): boolean {
@@ -618,41 +565,26 @@ export class EngineStore {
   }
 
   getProjectSkillsPolicy(projectId: string): SkillPolicyMap | undefined {
-    return cloneSkillsPolicy(this.#getProjectRecord(projectId)?.skillsPolicy);
+    return cloneSkillsPolicy(this.#getProjectEntry(projectId)?.doc.skillsPolicy);
   }
 
   setProjectSkillsPolicy(projectId: string, policy: SkillPolicyMap | null): boolean {
     const nextPolicy =
       policy === null
         ? undefined
-        : parseWithSchema(
-            SkillPolicyMapSchema,
-            policy,
-            `project "${projectId}" skills_policy_json`,
+        : cloneSkillsPolicy(
+            parseWithSchema(SkillPolicyMapSchema, policy, `project "${projectId}" skillsPolicy`),
           );
-    const json = nextPolicy === undefined ? null : JSON.stringify(nextPolicy);
-    const now = Date.now();
-    const result = this.#db
-      .prepare("UPDATE projects SET skills_policy_json = ?, updated_at = ? WHERE id = ?")
-      .run(json, now, projectId);
-    const updated = Number(result.changes) > 0;
-    if (updated) {
-      const cached = this.#projectCache.get(projectId);
-      if (cached !== undefined) {
-        this.#projectCache.set(projectId, {
-          ...cached,
-          summary: { ...cached.summary, updatedAt: now },
-          skillsPolicy: cloneSkillsPolicy(nextPolicy),
-        });
-      } else {
-        this.#projectOrderCache = undefined;
-      }
-    }
-    return updated;
+    return (
+      this.#mutateProject(projectId, (existing) => {
+        const { skillsPolicy: _omit, ...rest } = existing;
+        return nextPolicy === undefined ? rest : { ...rest, skillsPolicy: nextPolicy };
+      }) !== undefined
+    );
   }
 
   getProjectMcpServers(projectId: string): Record<string, McpServerEntryInput> | undefined {
-    return cloneMcpServers(this.#getProjectRecord(projectId)?.mcpServers);
+    return cloneMcpServers(this.#getProjectEntry(projectId)?.doc.mcpServers);
   }
 
   setProjectMcpServers(
@@ -662,26 +594,15 @@ export class EngineStore {
     const nextServers =
       servers === null || Object.keys(servers).length === 0
         ? undefined
-        : parseWithSchema(McpServersMapSchema, servers, `project "${projectId}" mcp_json`);
-    const json = nextServers === undefined ? null : JSON.stringify(nextServers);
-    const now = Date.now();
-    const result = this.#db
-      .prepare("UPDATE projects SET mcp_json = ?, updated_at = ? WHERE id = ?")
-      .run(json, now, projectId);
-    const updated = Number(result.changes) > 0;
-    if (updated) {
-      const cached = this.#projectCache.get(projectId);
-      if (cached !== undefined) {
-        this.#projectCache.set(projectId, {
-          ...cached,
-          summary: { ...cached.summary, updatedAt: now },
-          mcpServers: cloneMcpServers(nextServers),
-        });
-      } else {
-        this.#projectOrderCache = undefined;
-      }
-    }
-    return updated;
+        : cloneMcpServers(
+            parseWithSchema(McpServersMapSchema, servers, `project "${projectId}" mcpServers`),
+          );
+    return (
+      this.#mutateProject(projectId, (existing) => {
+        const { mcpServers: _omit, ...rest } = existing;
+        return nextServers === undefined ? rest : { ...rest, mcpServers: nextServers };
+      }) !== undefined
+    );
   }
 
   hasKv(key: string): boolean {
@@ -705,7 +626,7 @@ export class EngineStore {
       if (cached.parsed.has(schema)) {
         return structuredClone(cached.parsed.get(schema)) as Static<S>;
       }
-      const parsed = parseJsonColumn(cached.raw, schema, `stored kv "${key}"`);
+      const parsed = parseJsonDoc(cached.raw, schema, `stored kv "${key}"`);
       cached.parsed.set(schema, parsed);
       return structuredClone(parsed);
     }
@@ -716,7 +637,7 @@ export class EngineStore {
       this.#kvCache.set(key, { present: false });
       return undefined;
     }
-    const parsed = parseJsonColumn(row.value_json, schema, `stored kv "${key}"`);
+    const parsed = parseJsonDoc(row.value_json, schema, `stored kv "${key}"`);
     const bySchema = new WeakMap<Schema, unknown>();
     bySchema.set(schema, parsed);
     this.#kvCache.set(key, { present: true, raw: row.value_json, parsed: bySchema });

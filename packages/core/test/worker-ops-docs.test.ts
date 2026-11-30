@@ -1257,8 +1257,105 @@ test("ProjectHandle.spawnWorker dispatches draft/inline workers and unified send
       project.send(inline.workerId, "after full close"),
       (err: unknown) => err instanceof ProjectError && err.code === "worker_closed",
     );
+
+    await assert.rejects(
+      project.spawnWorker({ prompt: "   \n\t  " }),
+      (err: unknown) => err instanceof ProjectError && err.code === "invalid_ticket",
+    );
+
+    const promptOnly = await project.spawnWorker({
+      prompt: "\n  ## Fix flaky SSE reconnect race in ChatPage\nInspect retry timer cleanup.",
+    });
+    assert.equal(promptOnly.name, "Fix flaky SSE reconnect race in ChatPage");
+    const ticketsAfter = await project.tickets();
+    const derivedTicket = ticketsAfter.find((t) => t.id === promptOnly.ticketId);
+    assert.equal(derivedTicket?.title, "Fix flaky SSE reconnect race in ChatPage");
   } finally {
     await project.close();
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+test("reopening a project reconfigures open Worker compaction budgets while leaving closed Workers untouched", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "eevee-worker-compaction-reopen-"));
+  const faux = fauxProvider({
+    models: [{ id: MODEL_ID, contextWindow: 500_000 }],
+  });
+  faux.setResponses(Array.from({ length: 10 }, () => () => fauxAssistantMessage("done")));
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const storage = new MemoryStorage();
+  storage.close = () => Promise.resolve();
+
+  let activeWorkerConvId: ConversationId | undefined;
+  let closedWorkerConvId: ConversationId | undefined;
+
+  const first = await openProject(storage, {
+    cwd: dir,
+    models,
+    modelSlots: {
+      router: { provider: faux.provider.id, modelId: MODEL_ID },
+      worker: { provider: faux.provider.id, modelId: MODEL_ID },
+    },
+    workerContextTokens: 400_000,
+    workerKeepRecentRatio: 0.1,
+    baseExtensionOptions: { globalDir: join(dir, "no-global") },
+  });
+  try {
+    const wActive = await first.spawnWorker({ title: "Active worker", prompt: "step 1" });
+    const wClosed = await first.spawnWorker({ title: "Closed worker", prompt: "step 2" });
+    activeWorkerConvId = wActive.conversationId;
+    closedWorkerConvId = wClosed.conversationId;
+
+    const initialActiveState = await first.harness.snapshot(
+      AgentDoc,
+      activeWorkerConvId,
+      BACKGROUND_CONTEXT,
+    );
+    assert.deepEqual(initialActiveState?.compaction, {
+      reserveTokens: 100_000,
+      keepRecentTokens: 40_000,
+    });
+
+    await first.updateTicket(wClosed.ticketId, { status: "cancelled" });
+  } finally {
+    await first.close();
+  }
+
+  const reopened = await openProject(storage, {
+    cwd: dir,
+    models,
+    modelSlots: {
+      router: { provider: faux.provider.id, modelId: MODEL_ID },
+      worker: { provider: faux.provider.id, modelId: MODEL_ID },
+    },
+    workerContextTokens: 200_000,
+    workerKeepRecentRatio: 0.25,
+    baseExtensionOptions: { globalDir: join(dir, "no-global") },
+  });
+  try {
+    assert.ok(activeWorkerConvId !== undefined && closedWorkerConvId !== undefined);
+    const updatedActiveState = await reopened.harness.snapshot(
+      AgentDoc,
+      activeWorkerConvId,
+      BACKGROUND_CONTEXT,
+    );
+    assert.deepEqual(updatedActiveState?.compaction, {
+      reserveTokens: 300_000,
+      keepRecentTokens: 50_000,
+    });
+
+    const untouchedClosedState = await reopened.harness.snapshot(
+      AgentDoc,
+      closedWorkerConvId,
+      BACKGROUND_CONTEXT,
+    );
+    assert.deepEqual(untouchedClosedState?.compaction, {
+      reserveTokens: 100_000,
+      keepRecentTokens: 40_000,
+    });
+  } finally {
+    await reopened.close();
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
