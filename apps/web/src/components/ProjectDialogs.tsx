@@ -1,7 +1,16 @@
-import { Button, Field, Input, Modal, SegmentedControl, Text } from "@earendil-works/elanor-react";
+import {
+  Button,
+  Field,
+  Input,
+  Modal,
+  SegmentedControl,
+  Text,
+  TextArea,
+} from "@earendil-works/elanor-react";
 import type { ProjectSummary, ToolsSettings } from "@eevee/protocol";
 import { useEffect, useId, useState } from "react";
 import { api } from "../lib/api.ts";
+import { formatEnvText, parseEnvText } from "../lib/env-vars.ts";
 import { useI18n } from "../lib/i18n.ts";
 import { showToast } from "../lib/toasts.ts";
 import { useAbortableAsync } from "../lib/useAbortableAsync.ts";
@@ -14,12 +23,14 @@ import {
 } from "./settings/ToolsSettingsEditor.tsx";
 import { mergeWorkspacePaths, WorkspacesField } from "./WorkspacesField.tsx";
 
-type EditProjectTab = "general" | "tools" | "skills" | "mcp";
+type EditProjectTab = "general" | "env" | "tools" | "skills" | "mcp";
 
 type ProjectDraft = {
   readonly title: string;
   readonly workspaces: readonly string[];
   readonly pendingPath: string;
+  readonly envText: string;
+  readonly instructions: string;
   readonly tools: ToolsSettings | undefined;
   readonly inlineBudget: string;
   readonly dirty: boolean;
@@ -29,6 +40,8 @@ const EMPTY_DRAFT: ProjectDraft = {
   title: "",
   workspaces: [],
   pendingPath: "",
+  envText: "",
+  instructions: "",
   tools: undefined,
   inlineBudget: "",
   dirty: false,
@@ -63,6 +76,8 @@ export function EditProjectModal({
       title: project.title,
       workspaces: [...project.workspaces],
       pendingPath: "",
+      envText: formatEnvText(project.env),
+      instructions: project.instructions ?? "",
       tools: project.tools,
       inlineBudget: String(project.tools?.codemode?.inlineBudget ?? ""),
       dirty: false,
@@ -98,14 +113,24 @@ export function EditProjectModal({
       setError(t("project.workspace.atLeastOne"));
       return;
     }
+    const parsedEnv = parseEnvText(draft.envText);
+    if (parsedEnv.error) {
+      setActiveTab("env");
+      setError(parsedEnv.error);
+      return;
+    }
     setSaving(true);
     setError(undefined);
     try {
       const nextTools = resolveToolsSettings(draft.tools, draft.inlineBudget, "project");
+      const hasEnv = Object.keys(parsedEnv.env).length > 0;
+      const nextInstructions = draft.instructions.trim();
       const res = await api.updateProject(project.id, {
         title: draft.title.trim() || project.title,
         workspaces,
         tools: nextTools ?? null,
+        env: hasEnv ? parsedEnv.env : null,
+        instructions: nextInstructions.length > 0 ? nextInstructions : null,
       });
       setDraft((prev) => ({ ...prev, workspaces, pendingPath: "", dirty: false }));
       onUpdated(res.project);
@@ -119,7 +144,7 @@ export function EditProjectModal({
   };
 
   const hasToolOverrides = hasToolsOverrides(draft.tools) || draft.inlineBudget.trim().length > 0;
-  const isFieldsTab = activeTab === "general" || activeTab === "tools";
+  const isFieldsTab = activeTab === "general" || activeTab === "env" || activeTab === "tools";
 
   return (
     <Modal.Root open={project !== undefined} onOpenChange={(o) => !o && onClose()}>
@@ -136,6 +161,7 @@ export function EditProjectModal({
                   const next = vals[0];
                   if (
                     next === "general" ||
+                    next === "env" ||
                     next === "tools" ||
                     next === "skills" ||
                     next === "mcp"
@@ -146,6 +172,9 @@ export function EditProjectModal({
               >
                 <SegmentedControl.Item value="general">
                   {t("project.edit.tab.general")}
+                </SegmentedControl.Item>
+                <SegmentedControl.Item value="env">
+                  {t("project.edit.tab.env")}
                 </SegmentedControl.Item>
                 <SegmentedControl.Item value="tools">
                   <span className="ev-tab-with-dot">
@@ -196,6 +225,31 @@ export function EditProjectModal({
                         onPendingPathChange={(pendingPath) => patchDraft({ pendingPath })}
                         disabled={saving}
                       />
+                    </>
+                  ) : activeTab === "env" ? (
+                    <>
+                      <Field.Root>
+                        <Field.Label>{t("project.field.env")}</Field.Label>
+                        <TextArea
+                          rows={6}
+                          className="ev-mono"
+                          value={draft.envText}
+                          onValueChange={(envText) => {
+                            patchDraft({ envText });
+                            if (error) setError(undefined);
+                          }}
+                          placeholder={"NODE_ENV=development\nAPI_BASE=http://localhost:3000"}
+                        />
+                      </Field.Root>
+                      <Field.Root>
+                        <Field.Label>{t("prompts.instructions.title")}</Field.Label>
+                        <TextArea
+                          rows={5}
+                          value={draft.instructions}
+                          onValueChange={(instructions) => patchDraft({ instructions })}
+                          placeholder={t("project.field.instructionsPlaceholder")}
+                        />
+                      </Field.Root>
                     </>
                   ) : (
                     <div className="ev-form-stack">

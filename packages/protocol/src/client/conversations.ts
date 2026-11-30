@@ -8,6 +8,8 @@ import {
   StreamEndEventSchema,
 } from "../schemas/common.ts";
 import {
+  type ClearConversationRequest,
+  type CompactConversationRequest,
   ConversationFailedEventSchema,
   ConversationPatchEventSchema,
   ConversationSnapshotEventSchema,
@@ -110,6 +112,34 @@ export function createConversationsClient(transport: HttpTransport) {
         `/projects/${encodeURIComponent(projectId)}/conversations/${encodeURIComponent(ref)}/retry`,
         SendMessageResponseSchema,
         undefined,
+        signal,
+      );
+    },
+
+    compactConversation(
+      projectId: string,
+      ref: ConversationRef,
+      input?: CompactConversationRequest,
+      signal?: AbortSignal,
+    ): Promise<OkResponse> {
+      return transport.post(
+        `/projects/${encodeURIComponent(projectId)}/conversations/${encodeURIComponent(ref)}/compact`,
+        OkResponseSchema,
+        input,
+        signal,
+      );
+    },
+
+    clearConversation(
+      projectId: string,
+      ref: ConversationRef,
+      input?: ClearConversationRequest,
+      signal?: AbortSignal,
+    ): Promise<OkResponse> {
+      return transport.post(
+        `/projects/${encodeURIComponent(projectId)}/conversations/${encodeURIComponent(ref)}/clear`,
+        OkResponseSchema,
+        input,
         signal,
       );
     },

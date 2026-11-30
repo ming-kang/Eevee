@@ -560,6 +560,62 @@
   color: var(--ev-fg);
 }
 
+.ev-prompt-template-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ev-prompt-template-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-top: var(--ev-hairline) solid var(--ev-separator);
+  padding-top: 10px;
+}
+
+.ev-prompt-template-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: var(--ev-hairline) solid var(--ev-border);
+  background: var(--ev-bg);
+}
+
+.ev-prompt-template-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ev-fg);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ev-prompt-template-name {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--ev-accent);
+  flex: none;
+}
+
+.ev-prompt-template-preview {
+  font-size: 0.8125rem;
+  color: var(--ev-fg-subtle);
+}
+
+.ev-system-kv-grid {
+  display: grid;
+  grid-template-columns: minmax(120px, 180px) minmax(0, 1fr);
+  gap: 12px 20px;
+}
+
 @media (max-width: 640px) {
   .ev-mode-card-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));

@@ -18,6 +18,10 @@ import {
   type PickDirectoryRequest,
   type PickDirectoryResponse,
   PickDirectoryResponseSchema,
+  type ProjectBackupResponse,
+  ProjectBackupResponseSchema,
+  type SystemDiagnosticsResponse,
+  SystemDiagnosticsResponseSchema,
   type WebSessionResponse,
   WebSessionResponseSchema,
 } from "../schemas/settings.ts";
@@ -85,6 +89,18 @@ export function createSettingsClient(transport: HttpTransport) {
     ): Promise<ListDirectoriesResponse> {
       const query = buildQuery({ path: params?.path, limit: params?.limit });
       return transport.get(`/fs/directories${query}`, ListDirectoriesResponseSchema, signal);
+    },
+
+    getDiagnostics(signal?: AbortSignal): Promise<SystemDiagnosticsResponse> {
+      return transport.get("/system/diagnostics", SystemDiagnosticsResponseSchema, signal);
+    },
+
+    exportProjectBackup(projectId: string, signal?: AbortSignal): Promise<ProjectBackupResponse> {
+      return transport.get(
+        `/projects/${encodeURIComponent(projectId)}/export`,
+        ProjectBackupResponseSchema,
+        signal,
+      );
     },
   };
 }

@@ -33,6 +33,8 @@ import {
 import {
   type AnswerQuestionRequest,
   type AnswerQuestionResponse,
+  type ClearConversationRequest,
+  type CompactConversationRequest,
   type ConversationRef,
   type CreateProjectRequest,
   type CreateTicketRequest,
@@ -64,11 +66,15 @@ import {
   type ScanOrder,
   type SendMessageRequest,
   type SendMessageResponse,
+  type SpawnWorkerRequest,
+  type SpawnWorkerResponse,
   type TicketResponse,
   type UpdateProjectRequest,
   type UpdateTicketRequest,
+  type UpdateWorkerRequest,
   validateTaskReadOptions as validateProtocolTaskReadOptions,
   type WorkerId,
+  type WorkerResponse,
 } from "@eevee/protocol";
 import { decodeCursor, encodeCursor } from "./cursor.ts";
 import { type DataDirLayout, projectPaths } from "./data-dir.ts";
@@ -138,6 +144,23 @@ export type ProjectsHandle = {
   ): Promise<ListEntriesResponse>;
   interrupt(projectId: string, ref: ConversationRef): Promise<OkResponse>;
   retry(projectId: string, ref: ConversationRef): Promise<SendMessageResponse>;
+  compact(
+    projectId: string,
+    ref: ConversationRef,
+    input?: CompactConversationRequest,
+  ): Promise<OkResponse>;
+  clear(
+    projectId: string,
+    ref: ConversationRef,
+    input?: ClearConversationRequest,
+  ): Promise<OkResponse>;
+  spawnWorker(projectId: string, input: SpawnWorkerRequest): Promise<SpawnWorkerResponse>;
+  updateWorker(
+    projectId: string,
+    workerId: WorkerId,
+    input: UpdateWorkerRequest,
+  ): Promise<WorkerResponse>;
+  closeWorker(projectId: string, workerId: WorkerId): Promise<WorkerResponse>;
   watchConversation(
     projectId: string,
     ref: ConversationRef,
@@ -543,6 +566,71 @@ export async function retry(
   );
 }
 
+export async function compactConversation(
+  deps: ProjectOpsDeps,
+  projectId: string,
+  ref: ConversationRef,
+  input?: CompactConversationRequest,
+): Promise<OkResponse> {
+  return inProject(deps, projectId, async (handle) => {
+    const instructions = input?.instructions?.trim() || undefined;
+    await handle.compact(conversationTarget(ref), instructions, BACKGROUND_CONTEXT);
+    return { ok: true };
+  });
+}
+
+export async function clearConversation(
+  deps: ProjectOpsDeps,
+  projectId: string,
+  ref: ConversationRef,
+  input?: ClearConversationRequest,
+): Promise<OkResponse> {
+  if (ref !== "router") {
+    throw new EngineError(400, "invalid_target", "Only router conversations can be cleared.");
+  }
+  return inProject(deps, projectId, async (handle) => {
+    const handoff = input?.handoff?.trim() || undefined;
+    await handle.clearRouter(handoff, BACKGROUND_CONTEXT);
+    return { ok: true };
+  });
+}
+
+export async function spawnWorker(
+  deps: ProjectOpsDeps,
+  projectId: string,
+  input: SpawnWorkerRequest,
+): Promise<SpawnWorkerResponse> {
+  return inProject(deps, projectId, async (handle) => {
+    const result = await handle.spawnWorker(input, BACKGROUND_CONTEXT);
+    handle.requestPump();
+    return result;
+  });
+}
+
+export async function updateWorker(
+  deps: ProjectOpsDeps,
+  projectId: string,
+  workerId: WorkerId,
+  input: UpdateWorkerRequest,
+): Promise<WorkerResponse> {
+  return inProject(deps, projectId, async (handle) => {
+    const model = input.model === null ? undefined : input.model;
+    return {
+      worker: await handle.updateWorkerModel(workerId, model, BACKGROUND_CONTEXT),
+    };
+  });
+}
+
+export async function closeWorker(
+  deps: ProjectOpsDeps,
+  projectId: string,
+  workerId: WorkerId,
+): Promise<WorkerResponse> {
+  return inProject(deps, projectId, async (handle) => ({
+    worker: await handle.closeWorker(workerId, BACKGROUND_CONTEXT),
+  }));
+}
+
 export async function answerQuestion(
   deps: ProjectOpsDeps,
   projectId: string,
@@ -729,6 +817,21 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
     ),
     interrupt: guardAsync(deps.assertOpen, (projectId, ref) => interrupt(deps, projectId, ref)),
     retry: guardAsync(deps.assertOpen, (projectId, ref) => retry(deps, projectId, ref)),
+    compact: guardAsync(deps.assertOpen, (projectId, ref, input) =>
+      compactConversation(deps, projectId, ref, input),
+    ),
+    clear: guardAsync(deps.assertOpen, (projectId, ref, input) =>
+      clearConversation(deps, projectId, ref, input),
+    ),
+    spawnWorker: guardAsync(deps.assertOpen, (projectId, input) =>
+      spawnWorker(deps, projectId, input),
+    ),
+    updateWorker: guardAsync(deps.assertOpen, (projectId, workerId, input) =>
+      updateWorker(deps, projectId, workerId, input),
+    ),
+    closeWorker: guardAsync(deps.assertOpen, (projectId, workerId) =>
+      closeWorker(deps, projectId, workerId),
+    ),
     watchConversation: guardAsync(
       deps.assertOpen,
       (projectId, ref, context = BACKGROUND_CONTEXT, window) =>

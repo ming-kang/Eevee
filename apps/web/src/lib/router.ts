@@ -8,7 +8,9 @@ export type SettingsSection =
   | "models"
   | "mcp"
   | "skills"
-  | "config";
+  | "prompts"
+  | "config"
+  | "system";
 
 export type Route =
   | { readonly name: "overview" }
@@ -42,7 +44,9 @@ export function parseRoute(hash: string): Route {
       sec === "models" ||
       sec === "mcp" ||
       sec === "skills" ||
-      sec === "config"
+      sec === "prompts" ||
+      sec === "config" ||
+      sec === "system"
         ? sec
         : "general";
     return { name: "control", section };

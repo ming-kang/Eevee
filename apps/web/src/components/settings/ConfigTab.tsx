@@ -1,20 +1,5 @@
-import {
-  CodeIcon,
-  ContentCopyIcon,
-  RefreshIcon,
-  UndoIcon,
-  UploadIcon,
-} from "@earendil-works/elanor-icons-react";
-import {
-  Button,
-  Field,
-  Input,
-  Modal,
-  PageHeader,
-  Section,
-  TextArea,
-} from "@earendil-works/elanor-react";
-import { ConfigBundleSchema, parseWithSchema } from "@eevee/protocol";
+import { UndoIcon } from "@earendil-works/elanor-icons-react";
+import { Button, Field, Input, PageHeader, Section } from "@earendil-works/elanor-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../../lib/api.ts";
 import { useI18n } from "../../lib/i18n.ts";
@@ -23,7 +8,6 @@ import { isMacPlatform } from "../../lib/shortcuts.ts";
 import { showToast } from "../../lib/toasts.ts";
 import { useAbortableAsync } from "../../lib/useAbortableAsync.ts";
 import {
-  refreshEngineSettingsAndModels,
   setCachedEngineSettings,
   useEngineSettingsAndModels,
 } from "../../lib/useEngineSettings.ts";
@@ -47,12 +31,6 @@ export function ConfigTab() {
   const [form, setForm] = useState<ConfigFormState>(INITIAL_CONFIG_FORM_STATE);
   const [savedForm, setSavedForm] = useState<ConfigFormState>(INITIAL_CONFIG_FORM_STATE);
   const [saving, setSaving] = useState(false);
-
-  const [transferOpen, setTransferOpen] = useState(false);
-  const [bundleJson, setBundleJson] = useState("");
-  const [exporting, setExporting] = useState(false);
-  const [importing, setImporting] = useState(false);
-  const [transferError, setTransferError] = useState<string | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
 
   const { run: runLoad } = useAbortableAsync();
@@ -120,55 +98,6 @@ export function ConfigTab() {
     },
   });
 
-  const loadExportBundle = useCallback(
-    async (notify: boolean) => {
-      setExporting(true);
-      setTransferError(undefined);
-      try {
-        const bundle = await api.exportConfig();
-        setBundleJson(JSON.stringify(bundle, null, 2));
-        if (notify) showToast(t("config.exportedNotice"));
-      } catch (err) {
-        setTransferError(err instanceof Error ? err.message : String(err));
-      } finally {
-        setExporting(false);
-      }
-    },
-    [t],
-  );
-
-  const openTransferModal = () => {
-    setTransferOpen(true);
-    void loadExportBundle(false);
-  };
-
-  const handleCopyBundle = async () => {
-    if (!bundleJson.trim()) return;
-    try {
-      await navigator.clipboard.writeText(bundleJson);
-      showToast(t("transcript.copied"));
-    } catch (err) {
-      setTransferError(err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  const handleImport = async () => {
-    setImporting(true);
-    setTransferError(undefined);
-    try {
-      const parsed = parseWithSchema(ConfigBundleSchema, JSON.parse(bundleJson), "ConfigBundle");
-      await api.importConfig(parsed);
-      await load();
-      await refreshEngineSettingsAndModels(true);
-      setTransferOpen(false);
-      showToast(t("config.importedNotice"));
-    } catch (err) {
-      setTransferError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setImporting(false);
-    }
-  };
-
   return (
     <div className="ev-settings-stack ev-settings-narrow">
       <Section.Root className="ev-settings-section">
@@ -178,14 +107,6 @@ export function ConfigTab() {
               {t("config.modelsTitle")}
             </PageHeader.Title>
             <PageHeader.Actions>
-              <Button
-                hierarchy="secondary"
-                density="compact"
-                iconStart={<CodeIcon width={15} height={15} />}
-                onClick={openTransferModal}
-              >
-                {t("config.transferTitle")}
-              </Button>
               {dirty && (
                 <Button
                   hierarchy="tertiary"
@@ -270,10 +191,8 @@ export function ConfigTab() {
                   {t("config.unit.workers")}
                 </span>
               </div>
-              {fieldErrors.maxActiveWorkers ? (
+              {fieldErrors.maxActiveWorkers && (
                 <p className="ev-inline-error">{fieldErrors.maxActiveWorkers}</p>
-              ) : (
-                <p className="ev-inline-hint">{t("config.maxActiveWorkersHint")}</p>
               )}
             </Field.Root>
 
@@ -292,10 +211,8 @@ export function ConfigTab() {
                   s
                 </span>
               </div>
-              {fieldErrors.backgroundAfterSec ? (
+              {fieldErrors.backgroundAfterSec && (
                 <p className="ev-inline-error">{fieldErrors.backgroundAfterSec}</p>
-              ) : (
-                <p className="ev-inline-hint">{t("config.backgroundAfterHint")}</p>
               )}
             </Field.Root>
 
@@ -314,10 +231,8 @@ export function ConfigTab() {
                   min
                 </span>
               </div>
-              {fieldErrors.idleHibernateMin ? (
+              {fieldErrors.idleHibernateMin && (
                 <p className="ev-inline-error">{fieldErrors.idleHibernateMin}</p>
-              ) : (
-                <p className="ev-inline-hint">{t("config.idleHibernateHint")}</p>
               )}
             </Field.Root>
           </div>
@@ -373,68 +288,6 @@ export function ConfigTab() {
           </div>
         </div>
       )}
-
-      <Modal.Root open={transferOpen} onOpenChange={(open) => !importing && setTransferOpen(open)}>
-        <Modal.Portal>
-          <Modal.Backdrop />
-          <Modal.Viewport>
-            <Modal.Popup className="ev-transfer-dialog">
-              <Modal.Title>{t("config.transferTitle")}</Modal.Title>
-              <Modal.Body className="ev-form-stack">
-                {transferError && <div className="ev-error-banner">{transferError}</div>}
-                <div className="ev-settings-head">
-                  <p className="ev-inline-hint">{t("config.transferHint")}</p>
-                  <div className="ev-inline-actions">
-                    <Button
-                      hierarchy="secondary"
-                      density="compact"
-                      iconStart={<ContentCopyIcon width={14} height={14} />}
-                      disabled={bundleJson.trim().length === 0 || exporting}
-                      onClick={() => void handleCopyBundle()}
-                    >
-                      {t("config.copyJson")}
-                    </Button>
-                    <Button
-                      hierarchy="secondary"
-                      density="compact"
-                      iconStart={<RefreshIcon width={14} height={14} />}
-                      pending={exporting}
-                      onClick={() => void loadExportBundle(true)}
-                    >
-                      {t("config.export")}
-                    </Button>
-                  </div>
-                </div>
-                <TextArea
-                  monospace
-                  rows={12}
-                  value={bundleJson}
-                  onValueChange={setBundleJson}
-                  placeholder="ConfigBundle JSON"
-                />
-              </Modal.Body>
-              <Modal.Actions className="ev-editor-actions">
-                <Modal.Close
-                  render={
-                    <Button type="button" hierarchy="secondary" disabled={importing}>
-                      {t("common.close")}
-                    </Button>
-                  }
-                />
-                <Button
-                  hierarchy="primary"
-                  iconStart={<UploadIcon width={15} height={15} />}
-                  disabled={bundleJson.trim().length === 0 || exporting}
-                  pending={importing}
-                  onClick={() => void handleImport()}
-                >
-                  {t("config.import")}
-                </Button>
-              </Modal.Actions>
-            </Modal.Popup>
-          </Modal.Viewport>
-        </Modal.Portal>
-      </Modal.Root>
     </div>
   );
 }

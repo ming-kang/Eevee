@@ -49,7 +49,7 @@ export type RouterExtensionDeps = {
   readonly workerCompaction?: (
     model: ModelChoice | undefined,
   ) => CompactionSettings | null | undefined;
-  readonly routerInstructions?: string;
+  readonly routerInstructions?: string | (() => string | undefined);
   readonly toolPolicy?: ToolPolicy | (() => ToolPolicy | undefined);
   readonly project?: () => RouterProjectInfo;
   readonly projectMemory?: () => string | undefined;
@@ -410,7 +410,11 @@ export function createRouterExtension(deps: RouterExtensionDeps) {
   });
 
   const routerRoleSection = section("router-role", () => {
-    const text = (deps.routerInstructions ?? DEFAULT_ROUTER_INSTRUCTIONS).trim();
+    const raw =
+      typeof deps.routerInstructions === "function"
+        ? deps.routerInstructions()
+        : deps.routerInstructions;
+    const text = (raw ?? DEFAULT_ROUTER_INSTRUCTIONS).trim();
     return text ? text : undefined;
   });
 

@@ -49,6 +49,9 @@ import {
   type PutProjectMemoryRequest,
   type ReadWorkerTaskResponse,
   ReadWorkerTaskResponseSchema,
+  type SpawnWorkerRequest,
+  type SpawnWorkerResponse,
+  SpawnWorkerResponseSchema,
   TaskStreamChunkEventSchema,
   TaskStreamSnapshotEventSchema,
   TaskStreamStatusEventSchema,
@@ -56,6 +59,9 @@ import {
   TicketResponseSchema,
   type UpdateProjectRequest,
   type UpdateTicketRequest,
+  type UpdateWorkerRequest,
+  type WorkerResponse,
+  WorkerResponseSchema,
 } from "../schemas/project.ts";
 import { buildQuery, type HttpTransport } from "./transport.ts";
 
@@ -452,6 +458,46 @@ export function createProjectsClient(transport: HttpTransport) {
           }
           return undefined;
         },
+      );
+    },
+
+    spawnWorker(
+      projectId: string,
+      input: SpawnWorkerRequest,
+      signal?: AbortSignal,
+    ): Promise<SpawnWorkerResponse> {
+      return transport.post(
+        `/projects/${encodeURIComponent(projectId)}/workers`,
+        SpawnWorkerResponseSchema,
+        input,
+        signal,
+      );
+    },
+
+    updateWorker(
+      projectId: string,
+      workerId: WorkerId,
+      input: UpdateWorkerRequest,
+      signal?: AbortSignal,
+    ): Promise<WorkerResponse> {
+      return transport.patch(
+        `/projects/${encodeURIComponent(projectId)}/workers/${encodeURIComponent(workerId)}`,
+        WorkerResponseSchema,
+        input,
+        signal,
+      );
+    },
+
+    closeWorker(
+      projectId: string,
+      workerId: WorkerId,
+      signal?: AbortSignal,
+    ): Promise<WorkerResponse> {
+      return transport.post(
+        `/projects/${encodeURIComponent(projectId)}/workers/${encodeURIComponent(workerId)}/close`,
+        WorkerResponseSchema,
+        undefined,
+        signal,
       );
     },
 

@@ -140,8 +140,9 @@ export type OpenProjectDeps = {
   readonly mcpHub?: McpHub;
   readonly taskManager?: TaskManager;
   readonly taskLogPath?: (conversationId: ConversationId, taskId: string) => string;
-  readonly routerInstructions?: string;
+  readonly routerInstructions?: string | (() => string | undefined);
   readonly workerInstructions?: string;
+  readonly projectEnv?: () => Record<string, string> | undefined;
   readonly onReport?: (report: Report) => void;
   readonly onPumpError?: (error: unknown) => void;
 };
@@ -186,12 +187,20 @@ export type ProjectHandle = {
   ): Promise<Page<EntryRecord, Cursor>>;
   interrupt(target: ProjectTarget, context?: Context): Promise<void>;
   retry(target: ProjectTarget, context?: Context): Promise<Submission>;
+  compact(target: ProjectTarget, instructions?: string, context?: Context): Promise<void>;
+  clearRouter(handoff?: string, context?: Context): Promise<void>;
   answerQuestion(
     questionId: QuestionId,
     answers: readonly string[],
     context?: Context,
   ): Promise<QuestionRecord>;
   spawnWorker(input: SpawnWorkerInput, context?: Context): Promise<SpawnWorkerResult>;
+  updateWorkerModel(
+    workerId: WorkerId,
+    model: ModelChoice | undefined,
+    context?: Context,
+  ): Promise<WorkerRecord>;
+  closeWorker(workerId: WorkerId, context?: Context): Promise<WorkerRecord>;
   createTicket(input: CreateTicketInput, context?: Context): Promise<TicketRecord>;
   updateTicket(
     ticketId: string,
@@ -313,9 +322,19 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
         return { type: "continue" };
       });
     },
+    compact: async (target, instructions, context = BACKGROUND_CONTEXT) => {
+      const conversation = await resolveTargetConversation(harness, root, target, context);
+      await conversation.compact(instructions, context);
+    },
+    clearRouter: async (handoff, context = BACKGROUND_CONTEXT) => {
+      await root.reset(handoff, context);
+    },
     answerQuestion: (questionId, answers, context = BACKGROUND_CONTEXT) =>
       submitQuestionAnswer(harness, questionId, answers, context),
     spawnWorker: (input, context = BACKGROUND_CONTEXT) => runtime.spawnWorker(input, context),
+    updateWorkerModel: (workerId, model, context = BACKGROUND_CONTEXT) =>
+      runtime.updateWorkerModel(workerId, model, context),
+    closeWorker: (workerId, context = BACKGROUND_CONTEXT) => runtime.closeWorker(workerId, context),
     createTicket: (input, context = BACKGROUND_CONTEXT) =>
       createProjectTicket(harness, input, context),
     updateTicket: async (ticketId, input, context = BACKGROUND_CONTEXT) =>

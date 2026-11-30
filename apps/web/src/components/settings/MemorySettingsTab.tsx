@@ -266,7 +266,6 @@ export function MemorySettingsTab() {
               onOpen={() => void refreshSharedModels(false)}
               onChange={(dreamerModel) => patchForm({ dreamerModel })}
             />
-            <p className="ev-inline-hint">{t("memorySettings.dreamerHint")}</p>
           </Field.Root>
         </div>
       </Section.Root>
@@ -305,10 +304,8 @@ export function MemorySettingsTab() {
                   tokens
                 </span>
               </div>
-              {fieldErrors.routerContextTokens ? (
+              {fieldErrors.routerContextTokens && (
                 <p className="ev-inline-error">{fieldErrors.routerContextTokens}</p>
-              ) : (
-                <p className="ev-inline-hint">{t("memorySettings.routerContextHint")}</p>
               )}
             </Field.Root>
 
@@ -329,10 +326,8 @@ export function MemorySettingsTab() {
                   %
                 </span>
               </div>
-              {fieldErrors.routerKeepRecentPct ? (
+              {fieldErrors.routerKeepRecentPct && (
                 <p className="ev-inline-error">{fieldErrors.routerKeepRecentPct}</p>
-              ) : (
-                <p className="ev-inline-hint">{t("memorySettings.routerKeepHint")}</p>
               )}
             </Field.Root>
 
@@ -353,10 +348,8 @@ export function MemorySettingsTab() {
                   %
                 </span>
               </div>
-              {fieldErrors.routerMemoryViewPct ? (
+              {fieldErrors.routerMemoryViewPct && (
                 <p className="ev-inline-error">{fieldErrors.routerMemoryViewPct}</p>
-              ) : (
-                <p className="ev-inline-hint">{t("memorySettings.routerViewHint")}</p>
               )}
             </Field.Root>
           </div>
@@ -427,10 +420,8 @@ export function MemorySettingsTab() {
                   tokens
                 </span>
               </div>
-              {fieldErrors.workerContextTokens ? (
+              {fieldErrors.workerContextTokens && (
                 <p className="ev-inline-error">{fieldErrors.workerContextTokens}</p>
-              ) : (
-                <p className="ev-inline-hint">{t("memorySettings.workerContextHint")}</p>
               )}
             </Field.Root>
 
@@ -449,10 +440,8 @@ export function MemorySettingsTab() {
                   %
                 </span>
               </div>
-              {fieldErrors.workerKeepRecentPct ? (
+              {fieldErrors.workerKeepRecentPct && (
                 <p className="ev-inline-error">{fieldErrors.workerKeepRecentPct}</p>
-              ) : (
-                <p className="ev-inline-hint">{t("memorySettings.workerKeepHint")}</p>
               )}
             </Field.Root>
           </div>

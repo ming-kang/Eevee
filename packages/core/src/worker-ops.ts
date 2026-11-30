@@ -346,6 +346,102 @@ export async function interruptProjectWorker(
   };
 }
 
+export type UpdateWorkerModelDeps = {
+  readonly models?: Models;
+  readonly defaultModel?: ModelChoice;
+  readonly workerCompaction?: (
+    model: ModelChoice | undefined,
+  ) => CompactionSettings | null | undefined;
+};
+
+export async function updateProjectWorkerModel(
+  host: WorkerMutationHost,
+  rawTarget: string,
+  model: ModelChoice | undefined,
+  deps: UpdateWorkerModelDeps = {},
+  context: Context = BACKGROUND_CONTEXT,
+): Promise<WorkerRecord> {
+  const { worker: existing } = await resolveWorkerTarget(host, rawTarget, context);
+  if (existing.closedAt !== undefined) {
+    throw new ProjectError("worker_closed", `Worker ${existing.id} is already closed.`);
+  }
+  if (model !== undefined && deps.models !== undefined) {
+    if (deps.models.getModel(model.provider, model.modelId) === undefined) {
+      throw new ProjectError("invalid_model", `Unknown model ${model.provider}/${model.modelId}.`);
+    }
+  }
+  const effectiveModel = model ?? deps.defaultModel;
+  const compaction = deps.workerCompaction?.(effectiveModel);
+  await host.commit(async (tx) => {
+    const worker = await tx.doc(WorkerDoc, existing.id, null);
+    if (worker.closedAt !== undefined) {
+      throw new ProjectError("worker_closed", `Worker ${existing.id} is already closed.`);
+    }
+    if (model === undefined) {
+      delete worker.model;
+    } else {
+      worker.model = model;
+    }
+    delete worker.profile;
+    await configure(tx, worker.conversationId, {
+      model:
+        effectiveModel === undefined
+          ? null
+          : { provider: effectiveModel.provider, modelId: effectiveModel.modelId },
+      thinkingLevel: effectiveModel?.thinkingLevel ?? null,
+      ...(compaction === undefined ? {} : { compaction }),
+    });
+  }, context);
+  const [board, refreshed] = await Promise.all([
+    readBoard(host, context),
+    readWorker(host, existing.id, context),
+  ]);
+  if (refreshed === undefined) {
+    throw new ProjectError("worker_not_found", `Unknown worker ${existing.id}`);
+  }
+  const pendingIds = board?.pendingStarts.map((start) => start.workerId) ?? [];
+  return {
+    ...refreshed,
+    status: await resolveWorkerStatus(host, refreshed, pendingIds, context),
+  };
+}
+
+export async function closeProjectWorker(
+  host: WorkerMutationHost,
+  rawTarget: string,
+  context: Context = BACKGROUND_CONTEXT,
+): Promise<WorkerRecord> {
+  const { worker: existing } = await resolveWorkerTarget(host, rawTarget, context);
+  const now = host.now?.() ?? Date.now();
+  let shouldAbort = false;
+  await host.commit(async (tx) => {
+    const board = await tx.doc(ProjectBoardDoc);
+    const worker = await tx.doc(WorkerDoc, existing.id, null);
+    if (worker.closedAt === undefined) {
+      worker.closedAt = now;
+      shouldAbort = true;
+    }
+    const kept = board.pendingStarts.filter((start) => start.workerId !== existing.id);
+    board.pendingStarts.splice(0, board.pendingStarts.length, ...kept);
+  }, context);
+  if (shouldAbort) {
+    const workerConv = await host.conversation(existing.conversationId, context);
+    await workerConv?.abort(context);
+  }
+  const [board, refreshed] = await Promise.all([
+    readBoard(host, context),
+    readWorker(host, existing.id, context),
+  ]);
+  if (refreshed === undefined) {
+    throw new ProjectError("worker_not_found", `Unknown worker ${existing.id}`);
+  }
+  const pendingIds = board?.pendingStarts.map((start) => start.workerId) ?? [];
+  return {
+    ...refreshed,
+    status: await resolveWorkerStatus(host, refreshed, pendingIds, context),
+  };
+}
+
 export async function listProjectWorkers(
   harness: Harness,
   context: Context = BACKGROUND_CONTEXT,

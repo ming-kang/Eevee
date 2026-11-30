@@ -7,12 +7,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../lib/api.ts";
 import {
   mentionItems,
+  promptTemplateItems,
   type SuggestionItem,
   type SuggestionTarget,
   searchesFiles,
   skillItems,
+  slashCommandItems,
   suggestionTarget,
 } from "../../lib/composer-suggestions.ts";
+import { useEngineSettingsAndModels } from "../../lib/useEngineSettings.ts";
 
 const SKILLS_CACHE_TTL_MS = 4000;
 const FILE_SEARCH_DEBOUNCE_MS = 120;
@@ -132,10 +135,12 @@ export function useSuggestionResults(
   projectId: string | undefined,
   board: BoardViewPayload | undefined,
   match: ComposerSuggestionMatch | null,
+  isRouter = true,
 ): SuggestionState {
   const target = match ? suggestionTarget(match) : undefined;
   const catalog = useSkillCatalog(projectId, target?.kind === "skill" ? target.query : undefined);
   const fileSearch = useFileSearch(projectId, match, target);
+  const { settings } = useEngineSettingsAndModels(true);
 
   if (!match || !target) {
     return {
@@ -148,10 +153,19 @@ export function useSuggestionResults(
   }
 
   if (target.kind === "skill") {
+    const commands = target.explicit ? [] : slashCommandItems(target.query, isRouter);
+    const templates = target.explicit
+      ? []
+      : promptTemplateItems(settings?.promptTemplates ?? [], target.query);
+    const skills = catalog.skills ? skillItems(catalog.skills, target.query) : [];
     return {
       target,
-      results: { match, items: catalog.skills ? skillItems(catalog.skills, target.query) : [] },
-      loading: catalog.skills === undefined && catalog.error === undefined,
+      results: { match, items: [...commands, ...templates, ...skills] },
+      loading:
+        catalog.skills === undefined &&
+        catalog.error === undefined &&
+        commands.length === 0 &&
+        templates.length === 0,
       error: catalog.skills === undefined ? catalog.error : undefined,
       cancel: fileSearch.cancel,
     };

@@ -17,6 +17,22 @@ const selectValue = (value: MessageValue) => value;
 function SuggestionContent({ item }: { readonly item: SuggestionItem }) {
   const { t } = useI18n();
   switch (item.kind) {
+    case "command":
+      return (
+        <div className="ev-skill-ac-row">
+          <span className="ev-mono ev-skill-ac-name">/{item.name}</span>
+          <span className="ev-skill-ac-desc ev-truncate">
+            {item.name === "compact" ? t("chat.action.compact") : t("chat.action.clear")}
+          </span>
+        </div>
+      );
+    case "template":
+      return (
+        <div className="ev-skill-ac-row">
+          <span className="ev-mono ev-skill-ac-name">/{item.template.name}</span>
+          <span className="ev-skill-ac-desc ev-truncate">{item.template.content}</span>
+        </div>
+      );
     case "skill": {
       const { skill } = item;
       return (
@@ -87,16 +103,18 @@ function emptyMessage(state: SuggestionState, t: ReturnType<typeof useI18n>["t"]
 export function ComposerSuggestions({
   projectId,
   board,
+  isRouter = true,
 }: {
   readonly projectId: string | undefined;
   readonly board: BoardViewPayload | undefined;
+  readonly isRouter?: boolean;
 }) {
   const { t } = useI18n();
   const { insert } = Composer.useActions<MessageChip>();
   const value = Composer.useValue(selectValue);
   const match = Composer.useSuggestionMatch(SUGGESTION_TRIGGERS);
   const activeMatch = match && !isInsideCode(value, match.range) ? match : null;
-  const state = useSuggestionResults(projectId, board, activeMatch);
+  const state = useSuggestionResults(projectId, board, activeMatch, isRouter);
   const empty = emptyMessage(state, t);
 
   return (
@@ -104,6 +122,19 @@ export function ComposerSuggestions({
       match={activeMatch}
       results={state.results}
       onItemPick={(item, picked, { event }) => {
+        if (item.kind === "command") {
+          insert(`/${item.name}`, { at: picked.range, reason: "item-press", event, space: true });
+          return;
+        }
+        if (item.kind === "template") {
+          insert(item.template.content, {
+            at: picked.range,
+            reason: "item-press",
+            event,
+            space: true,
+          });
+          return;
+        }
         insert(chipForItem(item), { at: picked.range, reason: "item-press", event, space: true });
       }}
       onOpenChange={(open) => {

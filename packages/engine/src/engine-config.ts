@@ -216,6 +216,18 @@ export function mergeEngineSettings(
         : {}),
     ...(mergedModels !== undefined ? { models: mergedModels } : {}),
     ...(mergedTools !== undefined ? { tools: mergedTools } : {}),
+    ...(validated.routerInstructions !== undefined
+      ? validated.routerInstructions.trim().length > 0
+        ? { routerInstructions: validated.routerInstructions }
+        : {}
+      : current.routerInstructions !== undefined
+        ? { routerInstructions: current.routerInstructions }
+        : {}),
+    ...(validated.promptTemplates !== undefined
+      ? { promptTemplates: validated.promptTemplates }
+      : current.promptTemplates !== undefined
+        ? { promptTemplates: current.promptTemplates }
+        : {}),
   };
 }
 

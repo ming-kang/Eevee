@@ -132,6 +132,7 @@ export function installProjectExtensions(options: {
       ...(deps.backgroundAfterMs === undefined
         ? {}
         : { backgroundAfterMs: deps.backgroundAfterMs }),
+      ...(deps.projectEnv === undefined ? {} : { env: deps.projectEnv }),
     }),
     createToolSearchExtension(),
     createCachedCompactionExtension({ onCompact: options.onCompact }),

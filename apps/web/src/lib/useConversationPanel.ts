@@ -34,16 +34,53 @@ export function useConversationPanel(
     lastEscRef.current = 0;
   }, [live.busy, projectId, ref, interruptEnabled]);
 
+  const compact = useCallback(
+    async (instructions?: string) => {
+      if (!projectId || !ref) return;
+      await api.compactConversation(
+        projectId,
+        ref,
+        instructions?.trim() ? { instructions: instructions.trim() } : undefined,
+      );
+    },
+    [projectId, ref],
+  );
+
+  const clear = useCallback(
+    async (handoff?: string) => {
+      if (!projectId || ref !== "router") return;
+      await api.clearConversation(
+        projectId,
+        "router",
+        handoff?.trim() ? { handoff: handoff.trim() } : undefined,
+      );
+    },
+    [projectId, ref],
+  );
+
   const send = useCallback(
     async (text: string, whenBusy: WhenBusy, attachments?: readonly MessageAttachment[]) => {
       if (!projectId || !ref) return;
+      const trimmed = text.trim();
+      if (!attachments || attachments.length === 0) {
+        const compactMatch = /^\/compact(?:\s+([\s\S]*))?$/i.exec(trimmed);
+        if (compactMatch) {
+          await compact(compactMatch[1]);
+          return;
+        }
+        const clearMatch = /^\/clear(?:\s+([\s\S]*))?$/i.exec(trimmed);
+        if (clearMatch && ref === "router") {
+          await clear(clearMatch[1]);
+          return;
+        }
+      }
       await api.sendMessage(projectId, ref, {
         text,
         whenBusy,
         ...(attachments && attachments.length > 0 ? { attachments: [...attachments] } : {}),
       });
     },
-    [projectId, ref],
+    [projectId, ref, compact, clear],
   );
 
   const interrupt = useCallback(async () => {
@@ -84,5 +121,7 @@ export function useConversationPanel(
     send,
     interrupt,
     retry,
+    compact,
+    clear,
   };
 }

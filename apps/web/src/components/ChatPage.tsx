@@ -1,5 +1,5 @@
 import { FolderIcon } from "@earendil-works/elanor-icons-react";
-import { Button, Heading, KeyValue } from "@earendil-works/elanor-react";
+import { Button, Heading } from "@earendil-works/elanor-react";
 import type { BoardViewPayload, ProjectSummary, WorkerId } from "@eevee/protocol";
 import { useEffect, useMemo, useState } from "react";
 import { shortPath } from "../lib/format.ts";
@@ -7,6 +7,7 @@ import { useI18n } from "../lib/i18n.ts";
 import { useConversationPanel } from "../lib/useConversationPanel.ts";
 import { openBoardQuestions } from "../lib/workspace-nav.ts";
 import { BrandLogo } from "./BrandLogo.tsx";
+import { ChatActionsMenu } from "./ChatActionsMenu.tsx";
 import { ConversationDock } from "./ConversationDock.tsx";
 import { EvTooltip } from "./EvTooltip.tsx";
 import { ProjectHeader } from "./ProjectHeader.tsx";
@@ -91,30 +92,26 @@ export function ChatPage({
         onEditProject={onEditProject}
         onOpenFind={missingWorker ? undefined : onOpenFind}
         actions={
-          !missingWorker && !conv.connected ? (
-            <span className="eevee-badge" data-tone="warning">
-              {t("common.reconnecting")}
-            </span>
-          ) : undefined
+          <>
+            {!missingWorker && !conv.connected && (
+              <span className="eevee-badge" data-tone="warning">
+                {t("common.reconnecting")}
+              </span>
+            )}
+            {!missingWorker && (
+              <ChatActionsMenu
+                project={project}
+                worker={activeWorker}
+                entries={conv.entries}
+                disabled={isClosedWorker}
+                onCompact={() => conv.compact()}
+                onClear={() => conv.clear()}
+                onOpenWorker={onOpenWorker}
+              />
+            )}
+          </>
         }
       />
-
-      {activeWorker && (
-        <div className="ev-worker-meta-bar">
-          <KeyValue.Inline className="ev-worker-kv">
-            <KeyValue.Key>{t("modelMenu.model")}</KeyValue.Key>
-            <KeyValue.Value className="ev-mono ev-truncate">
-              {workerModelLabel ?? t("rail.defaultModel")}
-            </KeyValue.Value>
-            <KeyValue.Key>cwd</KeyValue.Key>
-            <EvTooltip content={activeWorker.cwd} side="bottom">
-              <KeyValue.Value className="ev-mono ev-truncate">
-                {shortPath(activeWorker.cwd)}
-              </KeyValue.Value>
-            </EvTooltip>
-          </KeyValue.Inline>
-        </div>
-      )}
 
       {isWorker && openQuestions.length > 0 && (
         <div className="ev-router-question-banner">
@@ -214,7 +211,7 @@ export function ChatPage({
                 hasRunFailure={conv.live.runFailure !== undefined}
                 contextUsage={conv.contextUsage}
                 sessionUsage={conv.sessionUsage}
-                modelLabel={isWorker ? undefined : conv.agent.modelLabel}
+                modelLabel={isWorker ? workerModelLabel : conv.agent.modelLabel}
                 onSend={conv.send}
                 onInterrupt={conv.interrupt}
                 onRetry={conv.retry}

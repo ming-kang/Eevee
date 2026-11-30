@@ -22,6 +22,7 @@ import {
   hasProjectMcpOverrides,
   MAX_HIBERNATE_SWEEP_MS,
   MIN_HIBERNATE_SWEEP_MS,
+  readEngineSettings,
   readModelProfiles,
   resolveEffectiveProjectMcpForStore,
 } from "./engine-config.ts";
@@ -673,6 +674,11 @@ export class ProjectPool {
           return { title: current.title, workspaces: current.workspaces };
         },
         projectMemory: () => store.getProject(project.id)?.memory,
+        projectEnv: () => store.getProject(project.id)?.env,
+        routerInstructions: () =>
+          store.getProject(project.id)?.instructions?.trim() ||
+          readEngineSettings(store).routerInstructions?.trim() ||
+          undefined,
         modelProfiles: () => formatModelProfiles(readModelProfiles(store)),
         modelProfileList: () => readModelProfiles(store).profiles,
         maxActiveWorkers: () => knobs.maxActiveWorkers(),

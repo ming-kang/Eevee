@@ -22,6 +22,8 @@ export type UpdateProjectInput = {
   readonly workspaces?: readonly string[];
   readonly memory?: string | null;
   readonly tools?: ToolsSettings | null;
+  readonly env?: Record<string, string> | null;
+  readonly instructions?: string | null;
   readonly merge?: boolean;
 };
 
@@ -31,6 +33,8 @@ type ProjectRow = {
   readonly workspaces_json: string;
   readonly memory: string | null;
   readonly tools_json: string | null;
+  readonly env_json: string | null;
+  readonly instructions: string | null;
   readonly skills_policy_json: string | null;
   readonly mcp_json: string | null;
   readonly created_at: number;
@@ -44,7 +48,7 @@ type CachedProjectRecord = {
 };
 
 const PROJECT_ROW_COLUMNS =
-  "id, title, workspaces_json, memory, tools_json, skills_policy_json, mcp_json, created_at, updated_at";
+  "id, title, workspaces_json, memory, tools_json, env_json, instructions, skills_policy_json, mcp_json, created_at, updated_at";
 
 type KvRow = {
   readonly value_json: string;
@@ -64,6 +68,7 @@ export type ProjectMcpEntry = {
 };
 
 const ProjectWorkspacesSchema = arr(str({ minLength: 1 }), { minItems: 1 });
+const ProjectEnvMapSchema = map(str());
 const McpServersMapSchema = map(McpServerEntryInputSchema);
 
 type Migration = (db: DatabaseSync) => void;
@@ -77,6 +82,8 @@ const MIGRATIONS: readonly Migration[] = [
         workspaces_json TEXT NOT NULL,
         memory TEXT,
         tools_json TEXT,
+        env_json TEXT,
+        instructions TEXT,
         skills_policy_json TEXT,
         mcp_json TEXT,
         created_at INTEGER NOT NULL,
@@ -93,7 +100,13 @@ const MIGRATIONS: readonly Migration[] = [
         (column) => column.name,
       ),
     );
-    for (const column of ["tools_json", "skills_policy_json", "mcp_json"]) {
+    for (const column of [
+      "tools_json",
+      "env_json",
+      "instructions",
+      "skills_policy_json",
+      "mcp_json",
+    ]) {
       if (!columns.has(column)) {
         db.exec(`ALTER TABLE projects ADD COLUMN ${column} TEXT`);
       }
@@ -179,6 +192,8 @@ function cloneProject(project: ProjectSummary): ProjectSummary {
     workspaces: [...project.workspaces],
     ...(project.memory === undefined ? {} : { memory: project.memory }),
     ...(project.tools === undefined ? {} : { tools: cloneToolsSettings(project.tools) }),
+    ...(project.env === undefined ? {} : { env: { ...project.env } }),
+    ...(project.instructions === undefined ? {} : { instructions: project.instructions }),
     createdAt: project.createdAt,
     updatedAt: project.updatedAt,
   };
@@ -228,6 +243,10 @@ function rowToProjectRecord(row: ProjectRow): CachedProjectRecord {
     row.tools_json === null
       ? undefined
       : parseJsonColumn(row.tools_json, ToolsSettingsSchema, `project "${row.id}" tools_json`);
+  const env =
+    row.env_json === null
+      ? undefined
+      : parseJsonColumn(row.env_json, ProjectEnvMapSchema, `project "${row.id}" env_json`);
   const skillsPolicy =
     row.skills_policy_json === null
       ? undefined
@@ -247,6 +266,8 @@ function rowToProjectRecord(row: ProjectRow): CachedProjectRecord {
       workspaces,
       ...(row.memory === null ? {} : { memory: row.memory }),
       ...(tools === undefined ? {} : { tools }),
+      ...(env === undefined ? {} : { env }),
+      ...(row.instructions === null ? {} : { instructions: row.instructions }),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     },
@@ -403,6 +424,13 @@ export class EngineStore {
     const memory = input.memory ?? null;
     const normalizedTools = input.tools === undefined ? undefined : cloneToolsSettings(input.tools);
     const toolsJson = normalizedTools === undefined ? null : JSON.stringify(normalizedTools);
+    const normalizedEnv =
+      input.env === undefined || Object.keys(input.env).length === 0 ? undefined : { ...input.env };
+    const envJson = normalizedEnv === undefined ? null : JSON.stringify(normalizedEnv);
+    const instructions =
+      input.instructions !== undefined && input.instructions.trim().length > 0
+        ? input.instructions
+        : null;
 
     return this.transaction(() => {
       const checkStmt = this.#db.prepare("SELECT 1 FROM projects WHERE id = ? LIMIT 1");
@@ -415,10 +443,10 @@ export class EngineStore {
 
       this.#db
         .prepare(
-          `INSERT INTO projects (id, title, workspaces_json, memory, tools_json, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO projects (id, title, workspaces_json, memory, tools_json, env_json, instructions, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
-        .run(id, title, workspacesJson, memory, toolsJson, now, now);
+        .run(id, title, workspacesJson, memory, toolsJson, envJson, instructions, now, now);
 
       const created: ProjectSummary = {
         id,
@@ -426,6 +454,8 @@ export class EngineStore {
         workspaces,
         ...(memory === null ? {} : { memory }),
         ...(normalizedTools === undefined ? {} : { tools: normalizedTools }),
+        ...(normalizedEnv === undefined ? {} : { env: normalizedEnv }),
+        ...(instructions === null ? {} : { instructions }),
         createdAt: now,
         updatedAt: now,
       };
@@ -503,12 +533,28 @@ export class EngineStore {
               : patch.tools
             : existing.tools;
       const nextTools = mergedTools === undefined ? undefined : cloneToolsSettings(mergedTools);
+      const nextEnv =
+        patch.env === null
+          ? undefined
+          : patch.env !== undefined
+            ? Object.keys(patch.env).length === 0
+              ? undefined
+              : { ...patch.env }
+            : existing.env;
+      const nextInstructions =
+        patch.instructions === null
+          ? null
+          : patch.instructions !== undefined
+            ? patch.instructions.trim().length > 0
+              ? patch.instructions
+              : null
+            : (existing.instructions ?? null);
       const updatedAt = Date.now();
 
       this.#db
         .prepare(
           `UPDATE projects
-           SET title = ?, workspaces_json = ?, memory = ?, tools_json = ?, updated_at = ?
+           SET title = ?, workspaces_json = ?, memory = ?, tools_json = ?, env_json = ?, instructions = ?, updated_at = ?
            WHERE id = ?`,
         )
         .run(
@@ -516,6 +562,8 @@ export class EngineStore {
           JSON.stringify(nextWorkspaces),
           nextMemory,
           nextTools === undefined ? null : JSON.stringify(nextTools),
+          nextEnv === undefined ? null : JSON.stringify(nextEnv),
+          nextInstructions,
           updatedAt,
           id,
         );
@@ -526,6 +574,8 @@ export class EngineStore {
         workspaces: nextWorkspaces,
         ...(nextMemory === null ? {} : { memory: nextMemory }),
         ...(nextTools === undefined ? {} : { tools: nextTools }),
+        ...(nextEnv === undefined ? {} : { env: nextEnv }),
+        ...(nextInstructions === null ? {} : { instructions: nextInstructions }),
         createdAt: existing.createdAt,
         updatedAt,
       };

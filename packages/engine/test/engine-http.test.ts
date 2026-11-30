@@ -1061,3 +1061,108 @@ test("HTTP Ticket CRUD endpoints create/update/delete draft tickets, notify open
     }
   });
 });
+
+test("HTTP Phase 1 controls: router clear/compact and direct worker spawn/model/close", async () => {
+  await withTempDir(async (dir) => {
+    const dataDir = join(dir, "data");
+    const workspace = join(dir, "workspace");
+    await mkdir(workspace, { recursive: true });
+
+    const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
+    const models = createModels();
+    models.setProvider(faux.provider);
+    faux.setResponses(Array.from({ length: 10 }, () => fauxAssistantMessage("ok")));
+
+    const foreground = await startForegroundEngine({
+      dataDir,
+      port: 0,
+      models,
+      defaultModelSlots: {
+        router: { provider: faux.provider.id, modelId: MODEL_ID },
+        worker: { provider: faux.provider.id, modelId: MODEL_ID },
+      },
+    });
+
+    try {
+      const client = new EeveeClient({
+        baseUrl: foreground.url,
+        token: foreground.token,
+      });
+      const created = await client.createProject({ title: "P1", workspaces: [workspace] });
+      const projectId = created.project.id;
+
+      await client.clearConversation(projectId, "router");
+      const routerEntries = await client.listEntries(projectId, "router", { limit: 50 });
+      assert.ok(routerEntries.entries.some((entry) => entry.kind === "pi.reset"));
+
+      const spawned = await client.spawnWorker(projectId, {
+        title: "Direct worker",
+        prompt: "say ok",
+      });
+      assert.equal(spawned.status, "queued");
+      await waitFor(async () => {
+        const board = await client.getBoard(projectId);
+        return board.workers.some((w) => w.id === spawned.workerId && w.status === "idle");
+      }, "spawned worker to become idle");
+
+      await assert.rejects(
+        client.clearConversation(projectId, spawned.workerId),
+        (err: unknown) =>
+          err instanceof EeveeApiError &&
+          err.status === 400 &&
+          err.problem.code === "invalid_target",
+      );
+
+      const updated = await client.updateWorker(projectId, spawned.workerId, {
+        model: { provider: faux.provider.id, modelId: MODEL_ID, thinkingLevel: "low" },
+      });
+      assert.equal(updated.worker.model?.thinkingLevel, "low");
+
+      const resetModel = await client.updateWorker(projectId, spawned.workerId, { model: null });
+      assert.equal(resetModel.worker.model, undefined);
+
+      const compacted = await client.compactConversation(projectId, "router");
+      assert.equal(compacted.ok, true);
+
+      const closed = await client.closeWorker(projectId, spawned.workerId);
+      assert.equal(closed.worker.status, "closed");
+      assert.ok(closed.worker.closedAt !== undefined);
+
+      const patched = await client.patchSettings({
+        routerInstructions: "Prefer concise bullet answers.",
+        promptTemplates: [{ name: "review", content: "Review the current diff" }],
+      });
+      assert.equal(patched.routerInstructions, "Prefer concise bullet answers.");
+      assert.deepEqual(patched.promptTemplates, [
+        { name: "review", content: "Review the current diff" },
+      ]);
+      const clearedInstructions = await client.patchSettings({ routerInstructions: "" });
+      assert.equal(clearedInstructions.routerInstructions, undefined);
+      assert.equal(clearedInstructions.promptTemplates?.length, 1);
+
+      const updatedProject = await client.updateProject(projectId, {
+        env: { EEVEE_TEST_ENV: "42" },
+        instructions: "Project-specific Router rule",
+      });
+      assert.deepEqual(updatedProject.project.env, { EEVEE_TEST_ENV: "42" });
+      assert.equal(updatedProject.project.instructions, "Project-specific Router rule");
+      const clearedProject = await client.updateProject(projectId, {
+        env: null,
+        instructions: null,
+      });
+      assert.equal(clearedProject.project.env, undefined);
+      assert.equal(clearedProject.project.instructions, undefined);
+
+      const diag = await client.getDiagnostics();
+      assert.ok(diag.uptimeMs >= 0);
+      assert.ok(diag.projects.some((p) => p.id === projectId));
+
+      const backup = await client.exportProjectBackup(projectId);
+      assert.equal(backup.version, 1);
+      assert.equal((backup.project as { id?: string }).id, projectId);
+      assert.ok(Array.isArray(backup.entries));
+    } finally {
+      await foreground.close();
+    }
+  });
+});

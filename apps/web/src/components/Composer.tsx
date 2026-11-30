@@ -20,6 +20,7 @@ import {
   type WhenBusy,
 } from "@eevee/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { api } from "../lib/api.ts";
 import { toProtocolAttachments } from "../lib/attachments.ts";
 import { useBusyDeliveryMode } from "../lib/composer-prefs.ts";
 import {
@@ -190,6 +191,23 @@ export function Composer({
     }
   };
 
+  const activeWorker = isRouterComposer
+    ? undefined
+    : board?.workers.find((worker) => worker.id === activeRef);
+
+  const handleWorkerModelChange = async (next: ModelChoice | undefined) => {
+    if (!projectId || isRouterComposer) return;
+    setSwitchingModel(true);
+    try {
+      await api.updateWorker(projectId, activeRef, { model: next ?? null });
+      showToast(t("modelMenu.updated"));
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), "danger");
+    } finally {
+      if (draft.mountedRef.current) setSwitchingModel(false);
+    }
+  };
+
   const placeholder =
     activeRef === "router"
       ? busy
@@ -257,7 +275,7 @@ export function Composer({
                   </ElanorComposer.Attach>
                 </EvTooltip>
 
-                {isRouterComposer && (
+                {isRouterComposer ? (
                   <ModelChoiceMenu
                     value={globalSettings?.models?.router}
                     models={availableModels}
@@ -269,6 +287,20 @@ export function Composer({
                     ariaLabel={t("config.routerModel")}
                     onOpen={() => void refreshModels(false)}
                     onChange={(next) => void handleRouterModelChange(next)}
+                  />
+                ) : (
+                  <ModelChoiceMenu
+                    value={activeWorker?.model}
+                    models={availableModels}
+                    placeholder={modelLabel ?? t("modelMenu.followRouter")}
+                    clearLabel={t("modelMenu.followRouter")}
+                    placement="up"
+                    variant="inline"
+                    disabled={disabled}
+                    busy={switchingModel}
+                    ariaLabel={t("config.workerModel")}
+                    onOpen={() => void refreshModels(false)}
+                    onChange={(next) => void handleWorkerModelChange(next)}
                   />
                 )}
               </Stack>
@@ -302,7 +334,7 @@ export function Composer({
             </ElanorComposer.Controls>
           </ElanorComposer.InputGroup>
         </ElanorComposer.Panel>
-        <ComposerSuggestions projectId={projectId} board={board} />
+        <ComposerSuggestions projectId={projectId} board={board} isRouter={isRouterComposer} />
       </ElanorComposer.Root>
 
       <AttachmentLightbox image={lightboxImage} onClose={() => setLightboxImage(undefined)} />

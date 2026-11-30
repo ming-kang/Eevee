@@ -3,6 +3,8 @@ import type { Schema, Static } from "@earendil-works/pi-schema";
 import {
   AnswerQuestionRequestSchema,
   BuiltinModelMatchRequestSchema,
+  ClearConversationRequestSchema,
+  CompactConversationRequestSchema,
   ConfigBundleSchema,
   CreateProjectRequestSchema,
   CreateTicketRequestSchema,
@@ -24,9 +26,11 @@ import {
   SendMessageRequestSchema,
   SetApiKeyRequestSchema,
   SmokeTestModelRequestSchema,
+  SpawnWorkerRequestSchema,
   StartLoginRequestSchema,
   UpdateProjectRequestSchema,
   UpdateTicketRequestSchema,
+  UpdateWorkerRequestSchema,
   UpsertGlobalMcpServerRequestSchema,
   UpsertMcpServerRequestSchema,
   UpsertProviderModelRequestSchema,
@@ -402,6 +406,12 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       const input = await readBody(req, ConfigBundleSchema, "ConfigBundle");
       sendJson(res, 200, await settings.importConfig(input));
     }),
+    route("GET", "/system/diagnostics", async ({ res }) => {
+      sendJson(res, 200, await engine.diagnostics());
+    }),
+    route("GET", "/projects/:projectId/export", async ({ params, res }) => {
+      sendJson(res, 200, await engine.exportProjectBackup(params.projectId));
+    }),
   ];
 
   const projectRoutes: readonly Route[] = [
@@ -521,6 +531,26 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       sendJson(res, 202, await projects.retry(params.projectId, params.ref));
     }),
     route(
+      "POST",
+      "/projects/:projectId/conversations/:ref/compact",
+      async ({ req, res, params }) => {
+        const input = await readOptionalBody(
+          req,
+          CompactConversationRequestSchema,
+          "CompactConversationRequest",
+        );
+        sendJson(res, 202, await projects.compact(params.projectId, params.ref, input));
+      },
+    ),
+    route("POST", "/projects/:projectId/conversations/:ref/clear", async ({ req, res, params }) => {
+      const input = await readOptionalBody(
+        req,
+        ClearConversationRequestSchema,
+        "ClearConversationRequest",
+      );
+      sendJson(res, 200, await projects.clear(params.projectId, params.ref, input));
+    }),
+    route(
       "GET",
       "/projects/:projectId/conversations/:ref/stream",
       async ({ req, res, url, params }) => {
@@ -557,6 +587,17 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
   ];
 
   const workerRoutes: readonly Route[] = [
+    route("POST", "/projects/:projectId/workers", async ({ req, res, params }) => {
+      const input = await readBody(req, SpawnWorkerRequestSchema, "SpawnWorkerRequest");
+      sendJson(res, 201, await projects.spawnWorker(params.projectId, input));
+    }),
+    route("PATCH", "/projects/:projectId/workers/:workerId", async ({ req, res, params }) => {
+      const input = await readBody(req, UpdateWorkerRequestSchema, "UpdateWorkerRequest");
+      sendJson(res, 200, await projects.updateWorker(params.projectId, params.workerId, input));
+    }),
+    route("POST", "/projects/:projectId/workers/:workerId/close", async ({ res, params }) => {
+      sendJson(res, 200, await projects.closeWorker(params.projectId, params.workerId));
+    }),
     route("GET", "/projects/:projectId/workers/:workerId/tasks", async ({ res, url, params }) => {
       const query = parseListWorkerTasksQuery(url);
       const { projectId, workerId } = params;

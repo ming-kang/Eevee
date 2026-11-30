@@ -28,6 +28,7 @@ import {
   MemoryStore,
 } from "@eevee/memory";
 import { BoardFeed } from "./board-feed.ts";
+import type { WorkerId, WorkerRecord } from "./docs.ts";
 import type { OpenProjectDeps, ProjectMemoryHandle } from "./project.ts";
 import {
   type CompactionUsageTracker,
@@ -47,6 +48,7 @@ import {
 import type { ModelSlots, ToolPolicy } from "./roles.ts";
 import { SerialPass } from "./serial-pass.ts";
 import { type BoardView, type DailyUsageBucket, projectDailyUsage, projectUsage } from "./views.ts";
+import { closeProjectWorker, updateProjectWorkerModel } from "./worker-ops.ts";
 import {
   type SpawnWorkerInput,
   type SpawnWorkerResult,
@@ -277,6 +279,32 @@ export class ProjectRuntime {
       input,
       context,
     );
+  }
+
+  updateWorkerModel(
+    workerId: WorkerId,
+    model: ModelChoice | undefined,
+    context: Context,
+  ): Promise<WorkerRecord> {
+    const slots = this.#getModelSlots();
+    const defaultModel = slots.worker ?? slots.router;
+    return updateProjectWorkerModel(
+      this.#requireHarness(),
+      workerId,
+      model,
+      {
+        models: this.#getModels(),
+        ...(defaultModel === undefined ? {} : { defaultModel }),
+        workerCompaction: (nextModel) => this.#resolveWorkerCompaction(nextModel),
+      },
+      context,
+    );
+  }
+
+  async closeWorker(workerId: WorkerId, context: Context): Promise<WorkerRecord> {
+    const worker = await closeProjectWorker(this.#requireHarness(), workerId, context);
+    this.#pump?.request();
+    return worker;
   }
 
   async usage(context: Context): Promise<UsageState> {

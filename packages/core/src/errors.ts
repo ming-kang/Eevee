@@ -10,6 +10,7 @@ export type ProjectErrorCode =
   | "ticket_already_started"
   | "invalid_ticket"
   | "invalid_profile"
+  | "invalid_model"
   | "invalid_message"
   | "question_not_found"
   | "question_closed"

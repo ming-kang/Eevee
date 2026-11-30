@@ -3,9 +3,11 @@ import {
   AutoAwesomeIcon,
   CloseIcon,
   CloudIcon,
+  DescriptionIcon,
   ExtensionIcon,
   PaletteIcon,
   SmartToyIcon,
+  StorageIcon,
   TuneIcon,
 } from "@earendil-works/elanor-icons-react";
 import { Heading, IconButton, SideNavigation, Tabs } from "@earendil-works/elanor-react";
@@ -19,8 +21,10 @@ import { GeneralTab } from "./settings/GeneralTab.tsx";
 import { McpTab } from "./settings/McpTab.tsx";
 import { MemorySettingsTab } from "./settings/MemorySettingsTab.tsx";
 import { ModelsTab } from "./settings/ModelsTab.tsx";
+import { PromptsTab } from "./settings/PromptsTab.tsx";
 import { ProvidersTab } from "./settings/ProvidersTab.tsx";
 import { SkillsTab } from "./settings/SkillsTab.tsx";
+import { SystemTab } from "./settings/SystemTab.tsx";
 
 type SectionDef = {
   readonly id: SettingsSection;
@@ -51,6 +55,11 @@ const SECTION_GROUPS: readonly {
         id: "config",
         labelKey: "settings.tab.config",
         icon: <TuneIcon width={16} height={16} />,
+      },
+      {
+        id: "system",
+        labelKey: "settings.tab.system",
+        icon: <StorageIcon width={16} height={16} />,
       },
     ],
   },
@@ -83,6 +92,11 @@ const SECTION_GROUPS: readonly {
         id: "skills",
         labelKey: "settings.tab.skills",
         icon: <AutoAwesomeIcon width={16} height={16} />,
+      },
+      {
+        id: "prompts",
+        labelKey: "settings.tab.prompts",
+        icon: <DescriptionIcon width={16} height={16} />,
       },
     ],
   },
@@ -213,7 +227,9 @@ export function SettingsView({
               {section === "models" && <ModelsTab />}
               {section === "mcp" && <McpTab />}
               {section === "skills" && <SkillsTab />}
+              {section === "prompts" && <PromptsTab />}
               {section === "config" && <ConfigTab />}
+              {section === "system" && <SystemTab />}
             </div>
           </div>
         </div>

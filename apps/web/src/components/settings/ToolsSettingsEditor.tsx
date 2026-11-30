@@ -47,13 +47,6 @@ const TOOL_DESC_KEYS: Readonly<Record<string, LocaleKey>> = {
   tool_search: "tools.desc.tool_search",
 };
 
-function modeHintKey(mode: ProjectCodemodeMode): LocaleKey {
-  if (mode === "inherit") return "tools.modeHint.inherit";
-  if (mode === "off") return "tools.modeHint.off";
-  if (mode === "only") return "tools.modeHint.only";
-  return "tools.modeHint.on";
-}
-
 function ToolGrid({
   toolRole,
   label,
@@ -210,7 +203,6 @@ export function ToolsSettingsEditor({
               {translate("tools.mode.only")}
             </SegmentedControl.Item>
           </SegmentedControl.Root>
-          <p className="ev-inline-hint">{translate(modeHintKey(selectedMode))}</p>
         </div>
 
         {effectiveMode !== "off" && (

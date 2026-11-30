@@ -39,6 +39,8 @@ export const ProjectSummarySchema = obj({
   workspaces: arr(str({ minLength: 1 }), { minItems: 1 }),
   memory: opt(str()),
   tools: opt(ToolsSettingsSchema),
+  env: opt(map(str())),
+  instructions: opt(str()),
   createdAt: num({ minimum: 0 }),
   updatedAt: num({ minimum: 0 }),
 });
@@ -49,6 +51,8 @@ export const CreateProjectRequestSchema = obj({
   workspaces: arr(str({ minLength: 1 }), { minItems: 1 }),
   memory: opt(str()),
   tools: opt(ToolsSettingsSchema),
+  env: opt(map(str())),
+  instructions: opt(str()),
 });
 export type CreateProjectRequest = Static<typeof CreateProjectRequestSchema>;
 
@@ -66,6 +70,8 @@ export const UpdateProjectRequestSchema = obj({
   workspaces: opt(arr(str({ minLength: 1 }), { minItems: 1 })),
   memory: opt(nullable(str())),
   tools: opt(nullable(ToolsSettingsSchema)),
+  env: opt(nullable(map(str()))),
+  instructions: opt(nullable(str())),
   merge: opt(bool()),
 });
 export type UpdateProjectRequest = Static<typeof UpdateProjectRequestSchema>;
@@ -438,6 +444,62 @@ export const TaskStreamChunkEventSchema = obj({
   totalBytes: int({ minimum: 0 }),
 });
 export type TaskStreamChunkEvent = Static<typeof TaskStreamChunkEventSchema>;
+
+export const CompactConversationRequestSchema = obj({
+  instructions: opt(str()),
+});
+export type CompactConversationRequest = Static<typeof CompactConversationRequestSchema>;
+
+export const ClearConversationRequestSchema = obj({
+  handoff: opt(str()),
+});
+export type ClearConversationRequest = Static<typeof ClearConversationRequestSchema>;
+
+export const SpawnWorkerRequestSchema = obj({
+  ticketId: opt(str({ minLength: 1 })),
+  title: opt(str({ minLength: 1 })),
+  body: opt(str()),
+  todos: opt(arr(TicketTodoItemSchema)),
+  name: opt(str({ minLength: 1 })),
+  prompt: opt(str()),
+  cwd: opt(str({ minLength: 1 })),
+  profile: opt(str({ minLength: 1 })),
+});
+export type SpawnWorkerRequest = Static<typeof SpawnWorkerRequestSchema>;
+
+export const SpawnWorkerResponseSchema = obj({
+  workerId: WorkerIdSchema,
+  ticketId: TicketIdSchema,
+  conversationId: int({ minimum: 1 }),
+  name: str({ minLength: 1 }),
+  cwd: str({ minLength: 1 }),
+  profile: opt(str({ minLength: 1 })),
+  status: lit("queued"),
+});
+export type SpawnWorkerResponse = Static<typeof SpawnWorkerResponseSchema>;
+
+export const UpdateWorkerRequestSchema = obj({
+  model: opt(nullable(ModelChoiceSchema)),
+});
+export type UpdateWorkerRequest = Static<typeof UpdateWorkerRequestSchema>;
+
+export const WorkerRecordSchema = obj({
+  id: WorkerIdSchema,
+  ticketId: TicketIdSchema,
+  name: str({ minLength: 1 }),
+  cwd: str({ minLength: 1 }),
+  conversationId: int({ minimum: 1 }),
+  profile: opt(str({ minLength: 1 })),
+  model: opt(ModelChoiceSchema),
+  reportedFailure: opt(int({ minimum: 1 })),
+  createdAt: num(),
+  closedAt: opt(num()),
+  status: WorkerStatusSchema,
+});
+export type WorkerRecordPayload = Static<typeof WorkerRecordSchema>;
+
+export const WorkerResponseSchema = obj({ worker: WorkerRecordSchema });
+export type WorkerResponse = Static<typeof WorkerResponseSchema>;
 
 export const TaskStreamStatusEventSchema = obj({ task: BackgroundTaskRecordSchema });
 export type TaskStreamStatusEvent = Static<typeof TaskStreamStatusEventSchema>;

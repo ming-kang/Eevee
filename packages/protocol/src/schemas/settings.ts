@@ -7,6 +7,7 @@ import {
   nullable,
   num,
   obj,
+  oneOf,
   opt,
   type Static,
   str,
@@ -15,6 +16,12 @@ import { ModelSlotsOverrideSchema, ToolsSettingsSchema } from "./common.ts";
 import { McpServerConfigSchema } from "./mcp.ts";
 import { ModelProfilesDocumentSchema } from "./providers.ts";
 import { SkillPolicyMapSchema } from "./skills.ts";
+
+export const PromptTemplateSchema = obj({
+  name: str({ minLength: 1 }),
+  content: str({ minLength: 1 }),
+});
+export type PromptTemplate = Static<typeof PromptTemplateSchema>;
 
 export const EngineSettingsSchema = obj({
   maxActiveWorkers: opt(int({ minimum: 0 })),
@@ -27,6 +34,8 @@ export const EngineSettingsSchema = obj({
   idleHibernateMs: opt(int({ minimum: 0 })),
   models: opt(ModelSlotsOverrideSchema),
   tools: opt(ToolsSettingsSchema),
+  routerInstructions: opt(str()),
+  promptTemplates: opt(arr(PromptTemplateSchema)),
 });
 export type EngineSettings = Static<typeof EngineSettingsSchema>;
 
@@ -81,3 +90,29 @@ export const ListDirectoriesResponseSchema = obj({
   roots: arr(DirectoryEntrySchema),
 });
 export type ListDirectoriesResponse = Static<typeof ListDirectoriesResponseSchema>;
+
+export const ProjectDiagnosticSchema = obj({
+  id: str({ minLength: 1 }),
+  title: str({ minLength: 1 }),
+  state: oneOf(["active", "hibernated"]),
+  activeWorkers: int({ minimum: 0 }),
+  totalWorkers: int({ minimum: 0 }),
+  dreamerRunning: bool(),
+});
+export type ProjectDiagnostic = Static<typeof ProjectDiagnosticSchema>;
+
+export const SystemDiagnosticsResponseSchema = obj({
+  uptimeMs: num({ minimum: 0 }),
+  dataDir: str(),
+  projects: arr(ProjectDiagnosticSchema),
+  recentLogs: arr(str()),
+});
+export type SystemDiagnosticsResponse = Static<typeof SystemDiagnosticsResponseSchema>;
+
+export const ProjectBackupResponseSchema = obj({
+  version: lit(1),
+  exportedAt: num(),
+  project: obj({}, { open: true }),
+  entries: arr(obj({}, { open: true })),
+});
+export type ProjectBackupResponse = Static<typeof ProjectBackupResponseSchema>;
