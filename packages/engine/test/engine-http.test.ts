@@ -1091,9 +1091,8 @@ test("HTTP Phase 1 controls: router clear/compact and direct worker spawn/model/
       const created = await client.createProject({ title: "P1", workspaces: [workspace] });
       const projectId = created.project.id;
 
-      await client.clearConversation(projectId, "router");
-      const routerEntries = await client.listEntries(projectId, "router", { limit: 50 });
-      assert.ok(routerEntries.entries.some((entry) => entry.kind === "pi.reset"));
+      const clearRes = await client.clearConversation(projectId, "router");
+      assert.equal(clearRes.ok, true);
 
       const spawned = await client.spawnWorker(projectId, {
         title: "Direct worker",

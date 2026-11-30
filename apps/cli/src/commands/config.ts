@@ -41,7 +41,6 @@ export function registerConfigCommands(program: Command, env: NodeJS.ProcessEnv)
     .option("--max-active-workers <n>", "Max concurrent active Workers per project")
     .option("--background-after-ms <n>", "Auto-background foreground commands after ms")
     .option("--router-context-tokens <n>", "Target Router context token budget")
-    .option("--router-keep-recent-ratio <r>", "Router recent messages share (0.01..0.85)")
     .option("--router-memory-view-ratio <r>", "Router forest memory view share (0.01..0.85)")
     .option("--worker-context-tokens <n>", "Target Worker context token budget")
     .option("--worker-keep-recent-ratio <r>", "Worker recent messages share (0.01..0.85)")
@@ -55,7 +54,6 @@ export function registerConfigCommands(program: Command, env: NodeJS.ProcessEnv)
           maxActiveWorkers?: string;
           backgroundAfterMs?: string;
           routerContextTokens?: string;
-          routerKeepRecentRatio?: string;
           routerMemoryViewRatio?: string;
           workerContextTokens?: string;
           workerKeepRecentRatio?: string;
@@ -88,14 +86,6 @@ export function registerConfigCommands(program: Command, env: NodeJS.ProcessEnv)
                 routerContextTokens: parsePositiveIntFlag(
                   options.routerContextTokens,
                   "--router-context-tokens",
-                ),
-              }),
-          ...(options.routerKeepRecentRatio === undefined
-            ? {}
-            : {
-                routerKeepRecentRatio: parseRatioFlag(
-                  options.routerKeepRecentRatio,
-                  "--router-keep-recent-ratio",
                 ),
               }),
           ...(options.routerMemoryViewRatio === undefined

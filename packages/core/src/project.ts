@@ -120,7 +120,6 @@ export type OpenProjectDeps = {
   readonly maxActiveWorkers?: number | (() => number);
   readonly backgroundAfterMs?: number | (() => number);
   readonly routerContextTokens?: number | (() => number);
-  readonly routerKeepRecentRatio?: number | (() => number);
   readonly routerMemoryViewRatio?: number | (() => number);
   readonly workerContextTokens?: number | (() => number);
   readonly workerKeepRecentRatio?: number | (() => number);
@@ -327,7 +326,7 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
       await conversation.compact(instructions, context);
     },
     clearRouter: async (handoff, context = BACKGROUND_CONTEXT) => {
-      await root.reset(handoff, context);
+      await root.compact(handoff, context);
     },
     answerQuestion: (questionId, answers, context = BACKGROUND_CONTEXT) =>
       submitQuestionAnswer(harness, questionId, answers, context),

@@ -27,7 +27,6 @@ export const EngineSettingsSchema = obj({
   maxActiveWorkers: opt(int({ minimum: 0 })),
   backgroundAfterMs: opt(int({ minimum: 0 })),
   routerContextTokens: opt(int({ minimum: 1 })),
-  routerKeepRecentRatio: opt(num({ minimum: 0.01, maximum: 0.85 })),
   routerMemoryViewRatio: opt(num({ minimum: 0.01, maximum: 0.85 })),
   workerContextTokens: opt(int({ minimum: 1 })),
   workerKeepRecentRatio: opt(num({ minimum: 0.01, maximum: 0.85 })),

@@ -7,7 +7,6 @@ import { useI18n } from "../../lib/i18n.ts";
 import {
   computeEffectiveContextTokens,
   DEFAULT_ROUTER_CONTEXT_TOKENS,
-  DEFAULT_ROUTER_KEEP_RECENT_RATIO,
   DEFAULT_ROUTER_MEMORY_VIEW_RATIO,
   DEFAULT_WORKER_CONTEXT_TOKENS,
   DEFAULT_WORKER_KEEP_RECENT_RATIO,
@@ -157,7 +156,6 @@ export function MemorySettingsTab() {
     setForm((prev) => ({
       ...prev,
       routerContextTokens: String(DEFAULT_ROUTER_CONTEXT_TOKENS),
-      routerKeepRecentPct: ratioToPercentText(DEFAULT_ROUTER_KEEP_RECENT_RATIO),
       routerMemoryViewPct: ratioToPercentText(DEFAULT_ROUTER_MEMORY_VIEW_RATIO),
       workerContextTokens: String(DEFAULT_WORKER_CONTEXT_TOKENS),
       workerKeepRecentPct: ratioToPercentText(DEFAULT_WORKER_KEEP_RECENT_RATIO),
@@ -182,18 +180,15 @@ export function MemorySettingsTab() {
   const workerModelInfo = findModelInfo(availableModels, form.workerModel ?? form.routerModel);
 
   const routerTarget = parsePositiveInt(form.routerContextTokens) ?? DEFAULT_ROUTER_CONTEXT_TOKENS;
-  const routerKeepRatio =
-    percentTextToRatio(form.routerKeepRecentPct) ?? DEFAULT_ROUTER_KEEP_RECENT_RATIO;
   const routerViewRatio =
     percentTextToRatio(form.routerMemoryViewPct) ?? DEFAULT_ROUTER_MEMORY_VIEW_RATIO;
-  const routerHeadroomRatio = Math.max(0, 1 - routerKeepRatio - routerViewRatio);
+  const routerHeadroomRatio = Math.max(0, 1 - routerViewRatio);
   const routerEffective = computeEffectiveContextTokens(
     routerModelInfo?.contextWindow,
     routerTarget,
   );
   const routerViewTokens = Math.round(routerEffective * routerViewRatio);
-  const routerRecentTokens = Math.round(routerEffective * routerKeepRatio);
-  const routerHeadroomTokens = Math.max(0, routerEffective - routerViewTokens - routerRecentTokens);
+  const routerHeadroomTokens = Math.max(0, routerEffective - routerViewTokens);
 
   const workerTarget = parsePositiveInt(form.workerContextTokens) ?? DEFAULT_WORKER_CONTEXT_TOKENS;
   const workerKeepRatio =
@@ -281,7 +276,7 @@ export function MemorySettingsTab() {
         </PageHeader.Root>
 
         <div className="ev-settings-card ev-memory-settings-card">
-          <div className="ev-settings-grid-3">
+          <div className="ev-settings-grid-2">
             <Field.Root>
               <Field.Label>
                 <span className="ev-field-label-row">
@@ -310,37 +305,13 @@ export function MemorySettingsTab() {
             </Field.Root>
 
             <Field.Root>
-              <Field.Label>{t("memorySettings.keepRecentRatio")}</Field.Label>
-              <div className="ev-unit-input">
-                <Input
-                  className="ev-unit-input-control"
-                  type="text"
-                  inputMode="decimal"
-                  aria-invalid={
-                    fieldErrors.routerKeepRecentPct || fieldErrors.routerRatioSum ? true : undefined
-                  }
-                  value={form.routerKeepRecentPct}
-                  onValueChange={(routerKeepRecentPct) => patchForm({ routerKeepRecentPct })}
-                />
-                <span className="ev-unit-suffix ev-mono" aria-hidden="true">
-                  %
-                </span>
-              </div>
-              {fieldErrors.routerKeepRecentPct && (
-                <p className="ev-inline-error">{fieldErrors.routerKeepRecentPct}</p>
-              )}
-            </Field.Root>
-
-            <Field.Root>
               <Field.Label>{t("memorySettings.memoryViewRatio")}</Field.Label>
               <div className="ev-unit-input">
                 <Input
                   className="ev-unit-input-control"
                   type="text"
                   inputMode="decimal"
-                  aria-invalid={
-                    fieldErrors.routerMemoryViewPct || fieldErrors.routerRatioSum ? true : undefined
-                  }
+                  aria-invalid={fieldErrors.routerMemoryViewPct ? true : undefined}
                   value={form.routerMemoryViewPct}
                   onValueChange={(routerMemoryViewPct) => patchForm({ routerMemoryViewPct })}
                 />
@@ -354,10 +325,6 @@ export function MemorySettingsTab() {
             </Field.Root>
           </div>
 
-          {fieldErrors.routerRatioSum && (
-            <p className="ev-inline-error">{fieldErrors.routerRatioSum}</p>
-          )}
-
           <BudgetBreakdownBar
             effectiveTokens={routerEffective}
             targetTokens={routerTarget}
@@ -368,12 +335,6 @@ export function MemorySettingsTab() {
                 label: t("memorySettings.segment.forest"),
                 ratio: routerViewRatio,
                 tokens: routerViewTokens,
-              },
-              {
-                id: "recent",
-                label: t("memorySettings.segment.recent"),
-                ratio: routerKeepRatio,
-                tokens: routerRecentTokens,
               },
               {
                 id: "headroom",

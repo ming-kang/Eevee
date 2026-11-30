@@ -48,15 +48,10 @@ export type MemoryView = {
   readonly tokens: number;
 };
 
-export const DEFAULT_KEEP_RECENT_RATIO = 0.25;
-export const DEFAULT_MEMORY_VIEW_RATIO = 0.15;
-export const MAX_ROUTER_RATIO_SUM = 0.85;
+export const DEFAULT_MEMORY_VIEW_RATIO = 0.1;
+export const DEFAULT_WORKER_KEEP_RECENT_RATIO = 0.1;
+export const MAX_MEMORY_VIEW_RATIO = 0.85;
 export const MAX_WORKER_KEEP_RATIO = 0.85;
-
-export type RecallBudgetRatios = {
-  readonly keepRecentRatio?: number;
-  readonly memoryViewRatio?: number;
-};
 
 // Rendered lines pass through `oneLine`, so closing tags only appear on their own line.
 const MEMORY_BLOCK = /(?:^|\n)<memory>\n([\s\S]*?)\n<\/memory>(?:\n|$)/;
@@ -107,7 +102,7 @@ export function effectiveContextTokens(window: number | undefined, threshold: nu
 export function compactionBudget(
   window: number | undefined,
   threshold: number,
-  keepRecentRatio = DEFAULT_KEEP_RECENT_RATIO,
+  keepRecentRatio = DEFAULT_WORKER_KEEP_RECENT_RATIO,
 ): CompactionSettings | null {
   const reserve =
     window === undefined
@@ -125,13 +120,11 @@ export function compactionBudget(
 export function recallBudget(
   window: number | undefined,
   threshold: number,
-  ratios?: RecallBudgetRatios,
+  memoryViewRatio = DEFAULT_MEMORY_VIEW_RATIO,
 ): RecallBudget {
-  const keepRatio = ratios?.keepRecentRatio ?? DEFAULT_KEEP_RECENT_RATIO;
-  const viewRatio = ratios?.memoryViewRatio ?? DEFAULT_MEMORY_VIEW_RATIO;
-  const compaction = compactionBudget(window, threshold, keepRatio);
+  const compaction = compactionBudget(window, threshold, 0);
   const usable = effectiveContextTokens(window, threshold);
-  const viewMax = Math.round(usable * viewRatio);
+  const viewMax = Math.round(usable * memoryViewRatio);
   return {
     compaction,
     view: { min: Math.round(viewMax / 2), max: viewMax },

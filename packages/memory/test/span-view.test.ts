@@ -381,19 +381,16 @@ test("spanText, leafPreview, composeView, and recallBudget preserve prefixes and
   assert.deepEqual(invalidPrev.spans.map(labelOf), ["0+1", "1+1", "2+1", "3+1"]);
 
   const bigBudget = recallBudget(1_000_000, 400_000);
-  assert.deepEqual(bigBudget.compaction, { reserveTokens: 600_000, keepRecentTokens: 100_000 });
-  assert.deepEqual(bigBudget.view, { min: 30_000, max: 60_000 });
+  assert.deepEqual(bigBudget.compaction, { reserveTokens: 600_000, keepRecentTokens: 0 });
+  assert.deepEqual(bigBudget.view, { min: 20_000, max: 40_000 });
 
-  const customBudget = recallBudget(200_000, 80_000, {
-    keepRecentRatio: 0.3,
-    memoryViewRatio: 0.2,
-  });
-  assert.deepEqual(customBudget.compaction, { reserveTokens: 120_000, keepRecentTokens: 24_000 });
+  const customBudget = recallBudget(200_000, 80_000, 0.2);
+  assert.deepEqual(customBudget.compaction, { reserveTokens: 120_000, keepRecentTokens: 0 });
   assert.deepEqual(customBudget.view, { min: 8_000, max: 16_000 });
 
-  assert.deepEqual(compactionBudget(1_000_000, 400_000, 0.25), {
+  assert.deepEqual(compactionBudget(1_000_000, 400_000, 0.1), {
     reserveTokens: 600_000,
-    keepRecentTokens: 100_000,
+    keepRecentTokens: 40_000,
   });
   assert.equal(effectiveContextTokens(1_000_000, 400_000), 400_000);
   assert.equal(effectiveContextTokens(200_000, 400_000), 200_000 - 16_384);

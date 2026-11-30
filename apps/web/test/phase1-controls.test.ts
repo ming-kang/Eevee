@@ -29,11 +29,11 @@ describe("Phase 1–3 controls", () => {
       assert.equal(items[0].template.name, "review");
     }
   });
-  it("shows /compact and /clear for router, and only /compact for worker", () => {
+  it("shows only /clear for router, and only /compact for worker", () => {
     const routerCmds = slashCommandItems("", true).map((item) =>
       item.kind === "command" ? item.name : "",
     );
-    assert.deepEqual(routerCmds, ["compact", "clear"]);
+    assert.deepEqual(routerCmds, ["clear"]);
 
     const workerCmds = slashCommandItems("", false).map((item) =>
       item.kind === "command" ? item.name : "",

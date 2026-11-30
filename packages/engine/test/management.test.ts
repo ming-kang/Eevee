@@ -1930,33 +1930,22 @@ test("memory settings defaults, ratio validation, forest inspection, and memory 
       const defaultForest = await client.getProjectMemoryForest(projectId);
       assert.equal(defaultForest.budget.targetTokens, 400_000);
       assert.equal(defaultForest.budget.effectiveTokens, 400_000);
-      assert.equal(defaultForest.budget.keepRecentRatio, 0.25);
-      assert.equal(defaultForest.budget.keepRecentTokens, 100_000);
-      assert.equal(defaultForest.budget.memoryViewRatio, 0.15);
-      assert.equal(defaultForest.budget.viewMaxTokens, 60_000);
-      assert.equal(defaultForest.budget.headroomTokens, 240_000);
-
-      await assert.rejects(
-        () =>
-          client.patchSettings({
-            routerKeepRecentRatio: 0.6,
-            routerMemoryViewRatio: 0.3,
-          }),
-        (err: unknown) => err instanceof EeveeApiError && err.status === 400,
-      );
+      assert.equal(defaultForest.budget.keepRecentRatio, 0);
+      assert.equal(defaultForest.budget.keepRecentTokens, 0);
+      assert.equal(defaultForest.budget.memoryViewRatio, 0.1);
+      assert.equal(defaultForest.budget.viewMaxTokens, 40_000);
+      assert.equal(defaultForest.budget.headroomTokens, 360_000);
 
       const updated = await client.patchSettings({
         routerContextTokens: 360_000,
-        routerKeepRecentRatio: 0.3,
         routerMemoryViewRatio: 0.15,
         workerContextTokens: 320_000,
-        workerKeepRecentRatio: 0.25,
+        workerKeepRecentRatio: 0.1,
       });
       assert.equal(updated.routerContextTokens, 360_000);
-      assert.equal(updated.routerKeepRecentRatio, 0.3);
       assert.equal(updated.routerMemoryViewRatio, 0.15);
       assert.equal(updated.workerContextTokens, 320_000);
-      assert.equal(updated.workerKeepRecentRatio, 0.25);
+      assert.equal(updated.workerKeepRecentRatio, 0.1);
 
       const handle = await foreground.engine.openProject(projectId);
       const sent = await client.sendMessage(projectId, "router", {
@@ -1971,9 +1960,9 @@ test("memory settings defaults, ratio validation, forest inspection, and memory 
       assert.equal(forest.budget.targetTokens, 360_000);
       assert.equal(forest.budget.effectiveTokens, 360_000);
       assert.equal(forest.budget.contextWindow, 1_000_000);
-      assert.equal(forest.budget.keepRecentTokens, 108_000);
+      assert.equal(forest.budget.keepRecentTokens, 0);
       assert.equal(forest.budget.viewMaxTokens, 54_000);
-      assert.equal(forest.budget.headroomTokens, 198_000);
+      assert.equal(forest.budget.headroomTokens, 306_000);
       assert.deepEqual(
         forest.roots.map((n) => n.label),
         ["0+2"],

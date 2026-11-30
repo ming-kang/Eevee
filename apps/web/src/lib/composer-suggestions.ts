@@ -64,7 +64,7 @@ export type SuggestionItem =
 
 export function slashCommandItems(query: string, isRouter: boolean): SuggestionItem[] {
   const q = query.trim().toLowerCase();
-  const commands: readonly SlashCommandName[] = isRouter ? ["compact", "clear"] : ["compact"];
+  const commands: readonly SlashCommandName[] = isRouter ? ["clear"] : ["compact"];
   return commands
     .filter((name) => q === "" || name.startsWith(q))
     .map((name) => ({ kind: "command" as const, key: `cmd:${name}`, name }));

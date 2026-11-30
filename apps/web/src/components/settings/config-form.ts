@@ -2,7 +2,6 @@ import type { EngineSettings, ModelChoice, ToolsSettings } from "@eevee/protocol
 import { t } from "../../lib/i18n.ts";
 import {
   DEFAULT_ROUTER_CONTEXT_TOKENS,
-  DEFAULT_ROUTER_KEEP_RECENT_RATIO,
   DEFAULT_ROUTER_MEMORY_VIEW_RATIO,
   DEFAULT_WORKER_CONTEXT_TOKENS,
   DEFAULT_WORKER_KEEP_RECENT_RATIO,
@@ -19,7 +18,6 @@ export type ConfigFormState = {
   readonly maxActiveWorkers: string;
   readonly backgroundAfterSec: string;
   readonly routerContextTokens: string;
-  readonly routerKeepRecentPct: string;
   readonly routerMemoryViewPct: string;
   readonly workerContextTokens: string;
   readonly workerKeepRecentPct: string;
@@ -35,9 +33,7 @@ export type ConfigFormErrors = {
   readonly maxActiveWorkers?: string;
   readonly backgroundAfterSec?: string;
   readonly routerContextTokens?: string;
-  readonly routerKeepRecentPct?: string;
   readonly routerMemoryViewPct?: string;
-  readonly routerRatioSum?: string;
   readonly workerContextTokens?: string;
   readonly workerKeepRecentPct?: string;
   readonly idleHibernateMin?: string;
@@ -48,7 +44,6 @@ export const INITIAL_CONFIG_FORM_STATE: ConfigFormState = {
   maxActiveWorkers: "3",
   backgroundAfterSec: "30",
   routerContextTokens: String(DEFAULT_ROUTER_CONTEXT_TOKENS),
-  routerKeepRecentPct: String(Math.round(DEFAULT_ROUTER_KEEP_RECENT_RATIO * 100)),
   routerMemoryViewPct: String(Math.round(DEFAULT_ROUTER_MEMORY_VIEW_RATIO * 100)),
   workerContextTokens: String(DEFAULT_WORKER_CONTEXT_TOKENS),
   workerKeepRecentPct: String(Math.round(DEFAULT_WORKER_KEEP_RECENT_RATIO * 100)),
@@ -133,9 +128,6 @@ export function configFormFromSettings(settings: EngineSettings): ConfigFormStat
     maxActiveWorkers: String(settings.maxActiveWorkers ?? 3),
     backgroundAfterSec: msToSecondsText(settings.backgroundAfterMs ?? 30_000),
     routerContextTokens: String(settings.routerContextTokens ?? DEFAULT_ROUTER_CONTEXT_TOKENS),
-    routerKeepRecentPct: ratioToPercentText(
-      settings.routerKeepRecentRatio ?? DEFAULT_ROUTER_KEEP_RECENT_RATIO,
-    ),
     routerMemoryViewPct: ratioToPercentText(
       settings.routerMemoryViewRatio ?? DEFAULT_ROUTER_MEMORY_VIEW_RATIO,
     ),
@@ -157,9 +149,7 @@ export function validateConfigForm(form: ConfigFormState): ConfigFormErrors {
     maxActiveWorkers?: string;
     backgroundAfterSec?: string;
     routerContextTokens?: string;
-    routerKeepRecentPct?: string;
     routerMemoryViewPct?: string;
-    routerRatioSum?: string;
     workerContextTokens?: string;
     workerKeepRecentPct?: string;
     idleHibernateMin?: string;
@@ -175,20 +165,9 @@ export function validateConfigForm(form: ConfigFormState): ConfigFormErrors {
   if (parsePositiveInt(form.routerContextTokens) === undefined) {
     errors.routerContextTokens = t("config.error.positiveInt");
   }
-  const routerKeepRatio = percentTextToRatio(form.routerKeepRecentPct);
-  if (routerKeepRatio === undefined) {
-    errors.routerKeepRecentPct = t("memorySettings.error.ratioRange");
-  }
   const routerViewRatio = percentTextToRatio(form.routerMemoryViewPct);
   if (routerViewRatio === undefined) {
     errors.routerMemoryViewPct = t("memorySettings.error.ratioRange");
-  }
-  if (
-    routerKeepRatio !== undefined &&
-    routerViewRatio !== undefined &&
-    routerKeepRatio + routerViewRatio > MAX_CONTEXT_RATIO_SUM + 1e-9
-  ) {
-    errors.routerRatioSum = t("memorySettings.error.routerRatioSum");
   }
   if (parsePositiveInt(form.workerContextTokens) === undefined) {
     errors.workerContextTokens = t("config.error.positiveInt");
@@ -227,20 +206,11 @@ export function buildEngineSettingsFromForm(form: ConfigFormState): EngineSettin
   if (routerContextTokens === undefined) {
     throw new Error(`${t("config.routerContextTokens")}: ${t("config.error.positiveInt")}`);
   }
-  const routerKeepRecentRatio = percentTextToRatio(form.routerKeepRecentPct);
-  if (routerKeepRecentRatio === undefined) {
-    throw new Error(
-      `${t("memorySettings.keepRecentRatio")}: ${t("memorySettings.error.ratioRange")}`,
-    );
-  }
   const routerMemoryViewRatio = percentTextToRatio(form.routerMemoryViewPct);
   if (routerMemoryViewRatio === undefined) {
     throw new Error(
       `${t("memorySettings.memoryViewRatio")}: ${t("memorySettings.error.ratioRange")}`,
     );
-  }
-  if (routerKeepRecentRatio + routerMemoryViewRatio > MAX_CONTEXT_RATIO_SUM + 1e-9) {
-    throw new Error(t("memorySettings.error.routerRatioSum"));
   }
   const workerContextTokens = parsePositiveInt(form.workerContextTokens);
   if (workerContextTokens === undefined) {
@@ -271,7 +241,6 @@ export function buildEngineSettingsFromForm(form: ConfigFormState): EngineSettin
     maxActiveWorkers,
     backgroundAfterMs,
     routerContextTokens,
-    routerKeepRecentRatio,
     routerMemoryViewRatio,
     workerContextTokens,
     workerKeepRecentRatio,

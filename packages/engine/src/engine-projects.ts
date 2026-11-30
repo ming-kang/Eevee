@@ -359,16 +359,11 @@ export async function getProjectMemoryForest(
         ? undefined
         : deps.models().getModel(routerModel.provider, routerModel.modelId)?.contextWindow;
     const targetTokens = deps.knobs.routerContextTokens();
-    const keepRecentRatio = deps.knobs.routerKeepRecentRatio();
     const memoryViewRatio = deps.knobs.routerMemoryViewRatio();
     const effectiveTokens = effectiveContextTokens(contextWindow, targetTokens);
-    const budget = recallBudget(contextWindow, targetTokens, {
-      keepRecentRatio,
-      memoryViewRatio,
-    });
-    const keepRecentTokens =
-      budget.compaction?.keepRecentTokens ?? Math.round(effectiveTokens * keepRecentRatio);
-    const headroomTokens = Math.max(0, effectiveTokens - keepRecentTokens - budget.view.max);
+    const budget = recallBudget(contextWindow, targetTokens, memoryViewRatio);
+    const keepRecentTokens = 0;
+    const headroomTokens = Math.max(0, effectiveTokens - budget.view.max);
 
     const recentPage = await handle.root.entries(
       { order: "descending" },
@@ -417,7 +412,7 @@ export async function getProjectMemoryForest(
         targetTokens,
         effectiveTokens,
         ...(contextWindow === undefined ? {} : { contextWindow }),
-        keepRecentRatio,
+        keepRecentRatio: 0,
         keepRecentTokens,
         memoryViewRatio,
         viewMinTokens: budget.view.min,

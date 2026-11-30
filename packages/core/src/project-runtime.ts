@@ -20,8 +20,8 @@ import {
 } from "@eevee/agent";
 import {
   createSummarizer,
-  DEFAULT_KEEP_RECENT_RATIO,
   DEFAULT_MEMORY_VIEW_RATIO,
+  DEFAULT_WORKER_KEEP_RECENT_RATIO,
   Dreamer,
   ENTRY_PAGE,
   type MemoryBinding,
@@ -155,7 +155,6 @@ export class ProjectRuntime {
         hasModelSlots: this.#deps.modelSlots !== undefined,
         routerModel: this.#getModelSlots().router,
         routerContextTokens: this.#getRouterContextTokens(),
-        routerKeepRecentRatio: this.#getRouterKeepRecentRatio(),
         routerMemoryViewRatio: this.#getRouterMemoryViewRatio(),
         toolPolicy: this.#getToolPolicy(),
         ...(this.#deps.memoryBudget === undefined ? {} : { memoryBudget: this.#deps.memoryBudget }),
@@ -196,7 +195,6 @@ export class ProjectRuntime {
             models: this.#getModels(),
             model: this.#getModelSlots().router,
             routerContextTokens: this.#getRouterContextTokens(),
-            routerKeepRecentRatio: this.#getRouterKeepRecentRatio(),
             routerMemoryViewRatio: this.#getRouterMemoryViewRatio(),
             ...(this.#deps.memoryBudget === undefined
               ? {}
@@ -357,7 +355,6 @@ export class ProjectRuntime {
       models: this.#getModels(),
       model,
       routerContextTokens: this.#getRouterContextTokens(),
-      routerKeepRecentRatio: this.#getRouterKeepRecentRatio(),
       routerMemoryViewRatio: this.#getRouterMemoryViewRatio(),
       ...(this.#deps.memoryBudget === undefined ? {} : { memoryBudget: this.#deps.memoryBudget }),
       ...(this.#deps.settings?.compaction === undefined
@@ -421,11 +418,6 @@ export class ProjectRuntime {
     return typeof option === "function" ? option() : (option ?? DEFAULT_ROUTER_CONTEXT_TOKENS);
   }
 
-  #getRouterKeepRecentRatio(): number {
-    const option = this.#deps.routerKeepRecentRatio;
-    return typeof option === "function" ? option() : (option ?? DEFAULT_KEEP_RECENT_RATIO);
-  }
-
   #getRouterMemoryViewRatio(): number {
     const option = this.#deps.routerMemoryViewRatio;
     return typeof option === "function" ? option() : (option ?? DEFAULT_MEMORY_VIEW_RATIO);
@@ -438,7 +430,7 @@ export class ProjectRuntime {
 
   #getWorkerKeepRecentRatio(): number {
     const option = this.#deps.workerKeepRecentRatio;
-    return typeof option === "function" ? option() : (option ?? DEFAULT_KEEP_RECENT_RATIO);
+    return typeof option === "function" ? option() : (option ?? DEFAULT_WORKER_KEEP_RECENT_RATIO);
   }
 
   #resolveWorkerCompaction(model: ModelChoice | undefined) {

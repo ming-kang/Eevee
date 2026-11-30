@@ -148,7 +148,7 @@ export function ChatActionsMenu({
         <Popover.Portal>
           <Popover.Positioner side="bottom" align="end" sideOffset={6} style={{ zIndex: 1300 }}>
             <Popover.Popup className="ev-action-menu">
-              {!disabled && (
+              {!isRouter && !disabled && (
                 <button
                   type="button"
                   className="ev-action-menu-item"

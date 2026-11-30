@@ -15,8 +15,8 @@ import {
 import type { ModelChoice } from "@eevee/agent";
 import {
   compactionBudget,
-  DEFAULT_KEEP_RECENT_RATIO,
   DEFAULT_MEMORY_VIEW_RATIO,
+  DEFAULT_WORKER_KEEP_RECENT_RATIO,
   type RecallBudget,
   recallBudget,
 } from "@eevee/memory";
@@ -150,7 +150,6 @@ export function resolveRouterMemoryBudget(options: {
   readonly models: Models;
   readonly model: ModelChoice | undefined;
   readonly routerContextTokens: number;
-  readonly routerKeepRecentRatio?: number;
   readonly routerMemoryViewRatio?: number;
   readonly memoryBudget?: () => RecallBudget;
 }): RecallBudget {
@@ -159,17 +158,17 @@ export function resolveRouterMemoryBudget(options: {
     options.model === undefined
       ? undefined
       : options.models.getModel(options.model.provider, options.model.modelId)?.contextWindow;
-  return recallBudget(contextWindow, options.routerContextTokens, {
-    keepRecentRatio: options.routerKeepRecentRatio ?? DEFAULT_KEEP_RECENT_RATIO,
-    memoryViewRatio: options.routerMemoryViewRatio ?? DEFAULT_MEMORY_VIEW_RATIO,
-  });
+  return recallBudget(
+    contextWindow,
+    options.routerContextTokens,
+    options.routerMemoryViewRatio ?? DEFAULT_MEMORY_VIEW_RATIO,
+  );
 }
 
 export function resolveRouterCompactionSettings(options: {
   readonly models: Models;
   readonly model: ModelChoice | undefined;
   readonly routerContextTokens: number;
-  readonly routerKeepRecentRatio?: number;
   readonly routerMemoryViewRatio?: number;
   readonly memoryBudget?: () => RecallBudget;
   readonly settingsCompaction?: CompactionSettings;
@@ -197,7 +196,7 @@ export function resolveWorkerCompactionSettings(options: {
   return compactionBudget(
     contextWindow,
     options.workerContextTokens,
-    options.workerKeepRecentRatio ?? DEFAULT_KEEP_RECENT_RATIO,
+    options.workerKeepRecentRatio ?? DEFAULT_WORKER_KEEP_RECENT_RATIO,
   );
 }
 
@@ -242,7 +241,6 @@ export async function openRootConversation(options: {
   readonly hasModelSlots: boolean;
   readonly routerModel: ModelChoice | undefined;
   readonly routerContextTokens: number;
-  readonly routerKeepRecentRatio?: number;
   readonly routerMemoryViewRatio?: number;
   readonly toolPolicy: ToolPolicy | undefined;
   readonly memoryBudget?: () => RecallBudget;
@@ -253,9 +251,6 @@ export async function openRootConversation(options: {
     models: options.models,
     model: options.routerModel,
     routerContextTokens: options.routerContextTokens,
-    ...(options.routerKeepRecentRatio === undefined
-      ? {}
-      : { routerKeepRecentRatio: options.routerKeepRecentRatio }),
     ...(options.routerMemoryViewRatio === undefined
       ? {}
       : { routerMemoryViewRatio: options.routerMemoryViewRatio }),

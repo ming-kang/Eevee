@@ -4,7 +4,6 @@ import { useI18n } from "../../lib/i18n.ts";
 import {
   computeEffectiveContextTokens,
   DEFAULT_ROUTER_CONTEXT_TOKENS,
-  DEFAULT_ROUTER_KEEP_RECENT_RATIO,
   DEFAULT_ROUTER_MEMORY_VIEW_RATIO,
   DEFAULT_WORKER_CONTEXT_TOKENS,
   DEFAULT_WORKER_KEEP_RECENT_RATIO,
@@ -48,7 +47,7 @@ export function ComposerDockStats({
   );
 
   const keepRatio = isRouter
-    ? (globalSettings?.routerKeepRecentRatio ?? DEFAULT_ROUTER_KEEP_RECENT_RATIO)
+    ? 0
     : (globalSettings?.workerKeepRecentRatio ?? DEFAULT_WORKER_KEEP_RECENT_RATIO);
   const forestRatio = isRouter
     ? (globalSettings?.routerMemoryViewRatio ?? DEFAULT_ROUTER_MEMORY_VIEW_RATIO)
@@ -121,11 +120,13 @@ export function ComposerDockStats({
                     style={{ width: `${Math.round(forestRatio * 100)}%` }}
                   />
                 )}
-                <span
-                  className="ev-dock-pop-seg"
-                  data-part="recent"
-                  style={{ width: `${Math.round(keepRatio * 100)}%` }}
-                />
+                {keepRatio > 0 && (
+                  <span
+                    className="ev-dock-pop-seg"
+                    data-part="recent"
+                    style={{ width: `${Math.round(keepRatio * 100)}%` }}
+                  />
+                )}
               </div>
               <div className="ev-dock-pop-kv">
                 <span>{t("composer.dock.used")}</span>
@@ -143,10 +144,14 @@ export function ComposerDockStats({
                   <strong className="ev-mono ev-num">{formatTokens(forestTokens)}</strong>
                 </div>
               )}
-              <div className="ev-dock-pop-kv">
-                <span>{t("composer.dock.recentQuota", { pct: Math.round(keepRatio * 100) })}</span>
-                <strong className="ev-mono ev-num">{formatTokens(recentTokens)}</strong>
-              </div>
+              {keepRatio > 0 && (
+                <div className="ev-dock-pop-kv">
+                  <span>
+                    {t("composer.dock.recentQuota", { pct: Math.round(keepRatio * 100) })}
+                  </span>
+                  <strong className="ev-mono ev-num">{formatTokens(recentTokens)}</strong>
+                </div>
+              )}
               <div className="ev-dock-pop-kv">
                 <span>
                   {t("composer.dock.headroomQuota", { pct: Math.round(headroomRatio * 100) })}

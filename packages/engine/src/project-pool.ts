@@ -684,7 +684,6 @@ export class ProjectPool {
         maxActiveWorkers: () => knobs.maxActiveWorkers(),
         backgroundAfterMs: () => knobs.backgroundAfterMs(),
         routerContextTokens: () => knobs.routerContextTokens(),
-        routerKeepRecentRatio: () => knobs.routerKeepRecentRatio(),
         routerMemoryViewRatio: () => knobs.routerMemoryViewRatio(),
         workerContextTokens: () => knobs.workerContextTokens(),
         workerKeepRecentRatio: () => knobs.workerKeepRecentRatio(),

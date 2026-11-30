@@ -32,7 +32,6 @@ export type StartForegroundEngineOptions = {
   readonly maxActiveWorkers?: number;
   readonly backgroundAfterMs?: number;
   readonly routerContextTokens?: number;
-  readonly routerKeepRecentRatio?: number;
   readonly routerMemoryViewRatio?: number;
   readonly workerContextTokens?: number;
   readonly workerKeepRecentRatio?: number;
@@ -98,7 +97,6 @@ async function startLockedForegroundEngine(
     maxActiveWorkers: options.maxActiveWorkers,
     backgroundAfterMs: options.backgroundAfterMs,
     routerContextTokens: options.routerContextTokens,
-    routerKeepRecentRatio: options.routerKeepRecentRatio,
     routerMemoryViewRatio: options.routerMemoryViewRatio,
     workerContextTokens: options.workerContextTokens,
     workerKeepRecentRatio: options.workerKeepRecentRatio,
