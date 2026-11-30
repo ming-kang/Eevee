@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { CreateWebSessionRequestSchema } from "@eevee/protocol";
+import { API_PREFIX, CreateWebSessionRequestSchema } from "@eevee/protocol";
 import { verifyBearerToken } from "./auth.ts";
 import { createDirectoryPicker, type DirectoryPicker } from "./directory-picker.ts";
 import { type Engine, EngineError } from "./engine.ts";
@@ -162,10 +162,8 @@ export async function startEngineHttpServer(
     const method = req.method ?? "GET";
 
     try {
-      if (await handlePublicAuthRoute(req, res, method, url.pathname)) return;
-
-      const routeMatch = routeTrie.matchPath(segments);
-      if (routeMatch === undefined) {
+      const isApiPath = url.pathname === API_PREFIX || url.pathname.startsWith(`${API_PREFIX}/`);
+      if (!isApiPath) {
         if (staticHandler !== undefined && (method === "GET" || method === "HEAD")) {
           if (await staticHandler.serve(req, res, url.pathname)) return;
         }
@@ -182,6 +180,10 @@ export async function startEngineHttpServer(
         sendProblem(res, 404, { code: "not_found", message: "Route not found" });
         return;
       }
+
+      const apiPathname = url.pathname.slice(API_PREFIX.length) || "/";
+      const apiSegments = segments.slice(1);
+      if (await handlePublicAuthRoute(req, res, method, apiPathname)) return;
 
       const authKind = isAuthenticatedRequest(req);
       if (authKind === undefined) {
@@ -203,12 +205,18 @@ export async function startEngineHttpServer(
         }
       }
 
+      const routeMatch = routeTrie.matchPath(apiSegments);
+      if (routeMatch === undefined) {
+        sendProblem(res, 404, { code: "not_found", message: "Route not found" });
+        return;
+      }
+
       const matched = routeMatch.methods.get(method);
       if (matched === undefined) {
         sendMethodNotAllowed(res, method, routeMatch.allowHeader);
         return;
       }
-      const params = parsePathParams(matched.pattern, segments);
+      const params = parsePathParams(matched.pattern, apiSegments);
       await matched.handle({ req, res, url, params });
     } catch (error) {
       if (res.headersSent) {

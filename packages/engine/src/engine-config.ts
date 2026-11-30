@@ -22,14 +22,15 @@ import {
 } from "@eevee/agent/models";
 import type { ModelSlots } from "@eevee/core";
 import {
-  DEFAULT_MEMORY_VIEW_RATIO,
-  DEFAULT_WORKER_KEEP_RECENT_RATIO,
-  MAX_MEMORY_VIEW_RATIO,
-} from "@eevee/memory";
-import {
   type ConfigBundle,
   ConfigBundleSchema,
+  DEFAULT_ROUTER_CONTEXT_TOKENS,
+  DEFAULT_ROUTER_MEMORY_VIEW_RATIO,
+  DEFAULT_WORKER_CONTEXT_TOKENS,
+  DEFAULT_WORKER_KEEP_RECENT_RATIO,
   type EngineSettings,
+  type EngineSettingsPatch,
+  EngineSettingsPatchSchema,
   EngineSettingsSchema,
   type McpServerConfigPayload,
   McpServerConfigSchema,
@@ -49,6 +50,11 @@ import type { KeyedSerialQueue } from "./serial-queue.ts";
 import { type EngineStore, mergeModelSlots, mergeToolsSettings } from "./store.ts";
 
 export { mergeModelSlots, mergeToolsSettings } from "./store.ts";
+export {
+  DEFAULT_ROUTER_CONTEXT_TOKENS,
+  DEFAULT_ROUTER_MEMORY_VIEW_RATIO,
+  DEFAULT_WORKER_CONTEXT_TOKENS,
+};
 
 export const KV_SETTINGS = "settings";
 export const KV_MODEL_PROFILES = "model_profiles";
@@ -57,9 +63,6 @@ export const KV_SKILLS_POLICY = "skills_policy";
 
 export const DEFAULT_MAX_ACTIVE_WORKERS = 3;
 export const DEFAULT_BACKGROUND_AFTER_MS = 30_000;
-export const DEFAULT_ROUTER_CONTEXT_TOKENS = 400_000;
-export const DEFAULT_ROUTER_MEMORY_VIEW_RATIO = DEFAULT_MEMORY_VIEW_RATIO;
-export const DEFAULT_WORKER_CONTEXT_TOKENS = 400_000;
 export const DEFAULT_IDLE_HIBERNATE_MS = 10 * 60_000;
 export const MAX_HIBERNATE_SWEEP_MS = 30_000;
 export const MIN_HIBERNATE_SWEEP_MS = 25;
@@ -137,6 +140,12 @@ export function hasProjectMcpOverrides(store: EngineStore, projectId: string): b
   return projectServers !== undefined && Object.keys(projectServers).length > 0;
 }
 
+export function hasDedicatedProjectMcpHub(store: EngineStore, projectId: string): boolean {
+  if (hasProjectMcpOverrides(store, projectId)) return true;
+  const projectEnv = store.getProject(projectId)?.env;
+  return projectEnv !== undefined && Object.keys(projectEnv).length > 0;
+}
+
 export function readEngineSettings(store: EngineStore): EngineSettings {
   return store.getKvParsed(KV_SETTINGS, EngineSettingsSchema) ?? {};
 }
@@ -166,10 +175,31 @@ export function effectiveSkillsPolicy(store: EngineStore, projectId: string): Sk
 
 export function mergeEngineSettings(
   current: EngineSettings,
-  validated: EngineSettings,
+  validated: EngineSettingsPatch,
 ): EngineSettings {
   const mergedModels = mergeModelSlots(current.models, validated.models);
-  const mergedTools = mergeToolsSettings(current.tools, validated.tools);
+  const mergedTools =
+    validated.tools === null
+      ? undefined
+      : validated.tools !== undefined
+        ? validated.merge === false
+          ? validated.tools
+          : mergeToolsSettings(current.tools, validated.tools)
+        : current.tools;
+  const nextInstructions =
+    validated.routerInstructions === null
+      ? undefined
+      : validated.routerInstructions !== undefined
+        ? validated.routerInstructions.trim().length > 0
+          ? validated.routerInstructions
+          : undefined
+        : current.routerInstructions;
+  const nextTemplates =
+    validated.promptTemplates === null
+      ? undefined
+      : validated.promptTemplates !== undefined
+        ? validated.promptTemplates
+        : current.promptTemplates;
   return {
     ...(validated.maxActiveWorkers !== undefined
       ? { maxActiveWorkers: validated.maxActiveWorkers }
@@ -208,18 +238,8 @@ export function mergeEngineSettings(
         : {}),
     ...(mergedModels !== undefined ? { models: mergedModels } : {}),
     ...(mergedTools !== undefined ? { tools: mergedTools } : {}),
-    ...(validated.routerInstructions !== undefined
-      ? validated.routerInstructions.trim().length > 0
-        ? { routerInstructions: validated.routerInstructions }
-        : {}
-      : current.routerInstructions !== undefined
-        ? { routerInstructions: current.routerInstructions }
-        : {}),
-    ...(validated.promptTemplates !== undefined
-      ? { promptTemplates: validated.promptTemplates }
-      : current.promptTemplates !== undefined
-        ? { promptTemplates: current.promptTemplates }
-        : {}),
+    ...(nextInstructions !== undefined ? { routerInstructions: nextInstructions } : {}),
+    ...(nextTemplates !== undefined ? { promptTemplates: nextTemplates } : {}),
   };
 }
 
@@ -232,25 +252,13 @@ export function putModelProfiles(
   return validated;
 }
 
-function assertValidContextRatios(settings: EngineSettings): void {
-  const viewRatio = settings.routerMemoryViewRatio ?? DEFAULT_ROUTER_MEMORY_VIEW_RATIO;
-  if (viewRatio > MAX_MEMORY_VIEW_RATIO + 1e-9) {
-    throw new EngineError(
-      400,
-      "invalid_settings",
-      `routerMemoryViewRatio (${viewRatio}) must be at most ${MAX_MEMORY_VIEW_RATIO}.`,
-    );
-  }
-}
-
 export async function patchEngineSettings(
   store: EngineStore,
-  patch: EngineSettings,
+  patch: EngineSettingsPatch,
   applySettings: () => Promise<void>,
 ): Promise<EngineSettings> {
-  const validated = parseWithSchema(EngineSettingsSchema, patch, "EngineSettings");
+  const validated = parseWithSchema(EngineSettingsPatchSchema, patch, "EngineSettingsPatch");
   const next = mergeEngineSettings(readEngineSettings(store), validated);
-  assertValidContextRatios(next);
   store.setKv(KV_SETTINGS, next);
   await applySettings();
   return next;
@@ -262,7 +270,6 @@ export async function putEngineSettings(
   applySettings: () => Promise<void>,
 ): Promise<EngineSettings> {
   const validated = parseWithSchema(EngineSettingsSchema, next, "EngineSettings");
-  assertValidContextRatios(validated);
   store.setKv(KV_SETTINGS, validated);
   await applySettings();
   return validated;
@@ -682,7 +689,7 @@ export async function importEngineConfig(
 
 export type SettingsHandle = {
   get(): EngineSettings;
-  patch(patch: EngineSettings): Promise<EngineSettings>;
+  patch(patch: EngineSettingsPatch): Promise<EngineSettings>;
   put(next: EngineSettings): Promise<EngineSettings>;
   getModelProfiles(): ModelProfilesDocument;
   putModelProfiles(doc: ModelProfilesDocument): Promise<ModelProfilesDocument>;

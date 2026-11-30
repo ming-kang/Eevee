@@ -1,9 +1,12 @@
 import {
   type ConversationViewPayload,
   type EntryRecordPayload,
+  estimateTokens,
   parseAgentDocPayload,
   parseInboxDocPayload,
   parseLiveDocPayload,
+  parseUsageDocPayload,
+  type UsageStatePayload,
 } from "@eevee/protocol";
 import { extractText, extractThinking, extractToolCalls, formatToolLabel } from "./content.ts";
 import type {
@@ -106,7 +109,15 @@ export function parseAgentDoc(view: ConversationViewPayload | undefined): {
 export function lastContextUsage(entries: readonly EntryRecordPayload[]): ContextUsage | undefined {
   for (let i = entries.length - 1; i >= 0; i -= 1) {
     const entry = entries[i];
-    if (entry?.kind !== "pi.assistant") continue;
+    if (!entry) continue;
+    if (entry.kind === "pi.reset") {
+      return undefined;
+    }
+    if (entry.kind === "pi.compaction") {
+      const summary = extractText(entry.model?.[0]?.content).trim();
+      return summary.length > 0 ? { used: estimateTokens(summary), cached: 0 } : undefined;
+    }
+    if (entry.kind !== "pi.assistant") continue;
     const usage = entry.model?.[0]?.usage;
     if (!usage) continue;
     const input = usage.input ?? 0;
@@ -116,6 +127,40 @@ export function lastContextUsage(entries: readonly EntryRecordPayload[]): Contex
     }
   }
   return undefined;
+}
+
+export function summarizeUsageState(
+  usage: UsageStatePayload | undefined,
+): SessionUsageSummary | undefined {
+  if (!usage) return undefined;
+  let input = 0;
+  let output = 0;
+  let cacheRead = 0;
+  let cacheWrite = 0;
+  let totalTokens = 0;
+  let cost = 0;
+  let sawMetric = false;
+
+  for (const bucket of [usage.models, usage.tools]) {
+    for (const metric of Object.values(bucket)) {
+      sawMetric = true;
+      input += metric.input;
+      output += metric.output;
+      cacheRead += metric.cacheRead;
+      cacheWrite += metric.cacheWrite;
+      totalTokens += metric.totalTokens;
+      cost += metric.cost.total;
+    }
+  }
+
+  if (!sawMetric) return undefined;
+  return { input, output, cacheRead, cacheWrite, totalTokens, cost };
+}
+
+export function parseSessionUsage(
+  view: ConversationViewPayload | undefined,
+): SessionUsageSummary | undefined {
+  return summarizeUsageState(parseUsageDocPayload(view?.docs?.["pi.usage"]));
 }
 
 export function summarizeSessionUsage(
@@ -143,14 +188,10 @@ export function summarizeSessionUsage(
     cacheRead += uCacheRead;
     cacheWrite += uCacheWrite;
     totalTokens += usage.totalTokens ?? uIn + uOut + uCacheRead + uCacheWrite;
-    const rawUsage = usage as Record<string, unknown>;
-    const costObj =
-      typeof rawUsage.cost === "object" && rawUsage.cost !== null
-        ? (rawUsage.cost as Record<string, unknown>)
-        : undefined;
-    const costTotal =
-      typeof costObj?.total === "number" && Number.isFinite(costObj.total) ? costObj.total : 0;
-    cost += costTotal;
+    const costTotal = usage.cost?.total;
+    if (typeof costTotal === "number" && Number.isFinite(costTotal)) {
+      cost += costTotal;
+    }
   }
 
   if (!sawUsage) return undefined;

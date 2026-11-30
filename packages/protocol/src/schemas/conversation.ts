@@ -80,6 +80,18 @@ export const EntryModelMessageSchema = obj(
           cacheRead: opt(num()),
           cacheWrite: opt(num()),
           totalTokens: opt(num()),
+          cost: opt(
+            obj(
+              {
+                input: opt(num()),
+                output: opt(num()),
+                cacheRead: opt(num()),
+                cacheWrite: opt(num()),
+                total: opt(num()),
+              },
+              { open: true },
+            ),
+          ),
         },
         { open: true },
       ),

@@ -37,7 +37,6 @@ export function SystemTab() {
   const [diag, setDiag] = useState<SystemDiagnosticsResponse | undefined>(undefined);
   const [loadingDiag, setLoadingDiag] = useState(false);
   const [diagError, setDiagError] = useState<string | undefined>(undefined);
-  const [exportingProjectId, setExportingProjectId] = useState<string | undefined>(undefined);
 
   const loadConfigBundle = useCallback(
     async (notify: boolean) => {
@@ -101,24 +100,6 @@ export function SystemTab() {
       setTransferError(err instanceof Error ? err.message : String(err));
     } finally {
       setImporting(false);
-    }
-  };
-
-  const handleExportProject = async (projectId: string) => {
-    setExportingProjectId(projectId);
-    try {
-      const backup = await api.exportProjectBackup(projectId);
-      const slug = projectId.replace(/[^a-zA-Z0-9_-]+/g, "-");
-      downloadTextFile(
-        `eevee-project-${slug}.json`,
-        JSON.stringify(backup, null, 2),
-        "application/json",
-      );
-      showToast(t("system.backup.exported"));
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), "danger");
-    } finally {
-      setExportingProjectId(undefined);
     }
   };
 
@@ -232,24 +213,17 @@ export function SystemTab() {
                       >
                         {p.state}
                       </span>
-                      <span className="ev-mono ev-prompt-template-preview">
-                        {p.activeWorkers}/{p.totalWorkers} W
-                      </span>
+                      {p.activeWorkers !== undefined && p.totalWorkers !== undefined && (
+                        <span className="ev-mono ev-prompt-template-preview">
+                          {p.activeWorkers}/{p.totalWorkers} W
+                        </span>
+                      )}
                       {p.dreamerRunning && (
                         <span className="eevee-badge" data-tone="warning">
                           Dreamer
                         </span>
                       )}
                     </div>
-                    <Button
-                      hierarchy="tertiary"
-                      density="compact"
-                      iconStart={<DownloadIcon width={14} height={14} />}
-                      pending={exportingProjectId === p.id}
-                      onClick={() => void handleExportProject(p.id)}
-                    >
-                      {t("system.backup.export")}
-                    </Button>
                   </div>
                 ))}
               </div>

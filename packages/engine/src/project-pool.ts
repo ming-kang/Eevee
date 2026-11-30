@@ -19,7 +19,7 @@ import {
   type EngineKnobs,
   effectiveSkillsPolicy,
   formatModelProfiles,
-  hasProjectMcpOverrides,
+  hasDedicatedProjectMcpHub,
   MAX_HIBERNATE_SWEEP_MS,
   MIN_HIBERNATE_SWEEP_MS,
   readEngineSettings,
@@ -163,7 +163,7 @@ export class ProjectPool {
     if (openEntry !== undefined) {
       return openEntry.projectMcpHub ?? this.#deps.mcpHub;
     }
-    if (!hasProjectMcpOverrides(this.#deps.store, projectId)) {
+    if (!hasDedicatedProjectMcpHub(this.#deps.store, projectId)) {
       return this.#deps.mcpHub;
     }
     return undefined;
@@ -380,8 +380,8 @@ export class ProjectPool {
     await Promise.all(projectIds.map((projectId) => this.syncProjectMcp(projectId)));
   }
 
-  async syncProjectMcp(projectId: string): Promise<void> {
-    await this.#mcpQueue.enqueue(projectId, () => this.#syncProjectMcpNow(projectId));
+  async syncProjectMcp(projectId: string, recreateHub = false): Promise<void> {
+    await this.#mcpQueue.enqueue(projectId, () => this.#syncProjectMcpNow(projectId, recreateHub));
   }
 
   async syncProjectMcpUnlocked(projectId: string): Promise<void> {
@@ -508,7 +508,7 @@ export class ProjectPool {
     );
   }
 
-  async #syncProjectMcpNow(projectId: string): Promise<void> {
+  async #syncProjectMcpNow(projectId: string, recreateHub = false): Promise<void> {
     if (this.#closed || this.#deletingProjects.has(projectId)) return;
     const opening = this.#opening.get(projectId);
     if (opening !== undefined) {
@@ -518,8 +518,8 @@ export class ProjectPool {
     const entry = this.#projects.get(projectId);
     if (entry === undefined) return;
 
-    const hasOverrides = hasProjectMcpOverrides(this.#deps.store, projectId);
-    if (!hasOverrides) {
+    const needsDedicated = hasDedicatedProjectMcpHub(this.#deps.store, projectId);
+    if (!needsDedicated) {
       if (entry.projectMcpHub !== undefined) {
         const oldHub = entry.projectMcpHub;
         entry.projectMcpHub = undefined;
@@ -535,13 +535,14 @@ export class ProjectPool {
     }
 
     const servers = resolveEffectiveProjectMcpForStore(this.#deps.store, projectId);
-    if (entry.projectMcpHub !== undefined) {
+    if (entry.projectMcpHub !== undefined && !recreateHub) {
       await entry.projectMcpHub.reload(servers);
       await entry.handle.syncMcpExtensions();
       return;
     }
 
     const project = this.#requireProject(projectId);
+    const prevHub = entry.projectMcpHub;
     const nextHub = this.#createProjectMcpHub(project, servers);
     try {
       await nextHub.start();
@@ -555,9 +556,10 @@ export class ProjectPool {
       }
       entry.projectMcpHub = nextHub;
       await entry.handle.rebindMcpHub(nextHub);
+      await prevHub?.close().catch(() => undefined);
     } catch (error) {
       if (entry.projectMcpHub === nextHub) {
-        entry.projectMcpHub = undefined;
+        entry.projectMcpHub = prevHub;
       }
       await nextHub.close().catch(() => undefined);
       throw error;
@@ -566,10 +568,12 @@ export class ProjectPool {
 
   #createProjectMcpHub(project: ProjectSummary, servers: readonly McpServerEntry[]): McpHub {
     const paths = projectPaths(this.#deps.layout, project.id);
+    const mergedEnv =
+      project.env === undefined ? this.#deps.env : { ...(this.#deps.env ?? {}), ...project.env };
     return createMcpHub({
       servers,
       cwd: project.workspaces[0],
-      env: this.#deps.env,
+      env: mergedEnv,
       roots: () => this.#deps.store.getProject(project.id)?.workspaces ?? project.workspaces,
       oauthStore: this.#deps.oauthStore,
       logPath: join(paths.logsDir, "mcp.log"),
@@ -651,7 +655,7 @@ export class ProjectPool {
 
     let projectMcpHub: McpHub | undefined;
     try {
-      if (hasProjectMcpOverrides(store, project.id)) {
+      if (hasDedicatedProjectMcpHub(store, project.id)) {
         const servers = resolveEffectiveProjectMcpForStore(store, project.id);
         projectMcpHub = this.#createProjectMcpHub(project, servers);
         projectMcpHub.startBackground();

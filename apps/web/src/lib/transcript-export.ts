@@ -1,5 +1,26 @@
-import type { EntryRecordPayload } from "@eevee/protocol";
+import type { ConversationRef, EntryRecordPayload } from "@eevee/protocol";
+import { api } from "./api.ts";
 import { buildDisplayItems, parseLiveDoc } from "./transcript.ts";
+
+export async function fetchAllConversationEntries(
+  projectId: string,
+  ref: ConversationRef,
+  signal?: AbortSignal,
+): Promise<EntryRecordPayload[]> {
+  const all: EntryRecordPayload[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await api.listEntries(projectId, ref, {
+      order: "ascending",
+      limit: 500,
+      ...(cursor === undefined ? {} : { cursor }),
+      ...(signal === undefined ? {} : { signal }),
+    });
+    all.push(...page.entries);
+    cursor = page.nextCursor;
+  } while (cursor !== undefined);
+  return all;
+}
 
 export function formatTranscriptMarkdown(
   entries: readonly EntryRecordPayload[],

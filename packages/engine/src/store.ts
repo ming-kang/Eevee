@@ -5,9 +5,12 @@ import { DatabaseSync } from "node:sqlite";
 import { arr, map, type Schema, type Static, str } from "@earendil-works/pi-schema";
 import {
   type CreateProjectRequest,
+  isValidEnvVarName,
   type McpServerEntryInput,
   McpServerEntryInputSchema,
   type ModelSlotsOverride,
+  type ModelSlotsPatch,
+  ProjectEnvSchema,
   type ProjectSummary,
   parseWithSchema,
   type SkillPolicyMap,
@@ -68,7 +71,7 @@ export type ProjectMcpEntry = {
 };
 
 const ProjectWorkspacesSchema = arr(str({ minLength: 1 }), { minItems: 1 });
-const ProjectEnvMapSchema = map(str());
+const ProjectEnvMapSchema = ProjectEnvSchema;
 const McpServersMapSchema = map(McpServerEntryInputSchema);
 
 type Migration = (db: DatabaseSync) => void;
@@ -116,12 +119,16 @@ const MIGRATIONS: readonly Migration[] = [
 
 export function mergeModelSlots(
   base: ModelSlotsOverride | undefined,
-  patch: ModelSlotsOverride | undefined,
+  patch: ModelSlotsPatch | ModelSlotsOverride | null | undefined,
 ): ModelSlotsOverride | undefined {
+  if (patch === null) return undefined;
   if (patch === undefined) return base;
-  const router = patch.router ?? base?.router;
-  const worker = patch.worker ?? base?.worker;
-  const dreamer = patch.dreamer ?? base?.dreamer;
+  const router = patch.router === null ? undefined : (patch.router ?? base?.router);
+  const worker = patch.worker === null ? undefined : (patch.worker ?? base?.worker);
+  const dreamer = patch.dreamer === null ? undefined : (patch.dreamer ?? base?.dreamer);
+  if (router === undefined && worker === undefined && dreamer === undefined) {
+    return undefined;
+  }
   return {
     ...(router === undefined ? {} : { router }),
     ...(worker === undefined ? {} : { worker }),
@@ -183,6 +190,22 @@ function cloneToolsSettings(tools: ToolsSettings): ToolsSettings {
     ...(worker === undefined ? {} : { worker }),
     ...(codemode === undefined ? {} : { codemode }),
   };
+}
+
+function normalizeProjectEnv(
+  env: Readonly<Record<string, string>> | undefined,
+): Record<string, string> | undefined {
+  if (env === undefined) return undefined;
+  const entries = Object.entries(env);
+  if (entries.length === 0) return undefined;
+  const out: Record<string, string> = {};
+  for (const [key, value] of entries) {
+    if (!isValidEnvVarName(key)) {
+      throw new StoreValidationError(`Invalid environment variable name "${key}"`);
+    }
+    out[key] = value;
+  }
+  return out;
 }
 
 function cloneProject(project: ProjectSummary): ProjectSummary {
@@ -424,8 +447,7 @@ export class EngineStore {
     const memory = input.memory ?? null;
     const normalizedTools = input.tools === undefined ? undefined : cloneToolsSettings(input.tools);
     const toolsJson = normalizedTools === undefined ? null : JSON.stringify(normalizedTools);
-    const normalizedEnv =
-      input.env === undefined || Object.keys(input.env).length === 0 ? undefined : { ...input.env };
+    const normalizedEnv = normalizeProjectEnv(input.env);
     const envJson = normalizedEnv === undefined ? null : JSON.stringify(normalizedEnv);
     const instructions =
       input.instructions !== undefined && input.instructions.trim().length > 0
@@ -537,9 +559,7 @@ export class EngineStore {
         patch.env === null
           ? undefined
           : patch.env !== undefined
-            ? Object.keys(patch.env).length === 0
-              ? undefined
-              : { ...patch.env }
+            ? normalizeProjectEnv(patch.env)
             : existing.env;
       const nextInstructions =
         patch.instructions === null

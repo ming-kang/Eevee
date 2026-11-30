@@ -6,15 +6,27 @@ import { formatEnvText, parseEnvText } from "../src/lib/env-vars.ts";
 import { formatTranscriptMarkdown } from "../src/lib/transcript-export.ts";
 
 describe("Phase 1–3 controls", () => {
-  it("parses and formats KEY=VALUE env text with comments and validation", () => {
+  it("losslessly roundtrips KEY=VALUE env text including whitespace, quotes, #, and multiline values", () => {
     const parsed = parseEnvText('# comment\nFOO=bar\nAPI_URL="http://localhost:3000"\n');
     assert.equal(parsed.error, undefined);
     assert.deepEqual(parsed.env, { FOO: "bar", API_URL: "http://localhost:3000" });
     assert.equal(formatEnvText(parsed.env), "FOO=bar\nAPI_URL=http://localhost:3000");
 
+    const tricky = {
+      PADDED: "  keep spaces  ",
+      HASH_START: "#not-a-comment",
+      QUOTED: '"inner"',
+      MULTILINE: "line1\nline2",
+    };
+    const formatted = formatEnvText(tricky);
+    const reparsed = parseEnvText(formatted);
+    assert.equal(reparsed.error, undefined);
+    assert.deepEqual(reparsed.env, tricky);
+
     const invalid = parseEnvText("123BAD=nope");
     assert.ok(invalid.error);
   });
+
   it("filters prompt template shortcuts for inline / suggestions", () => {
     const items = promptTemplateItems(
       [
@@ -29,6 +41,7 @@ describe("Phase 1–3 controls", () => {
       assert.equal(items[0].template.name, "review");
     }
   });
+
   it("shows only /clear for router, and only /compact for worker", () => {
     const routerCmds = slashCommandItems("", true).map((item) =>
       item.kind === "command" ? item.name : "",

@@ -1,7 +1,16 @@
+import { isValidEnvVarName } from "@eevee/protocol";
+
+function needsQuoting(value: string): boolean {
+  if (value.length === 0) return false;
+  if (value.trim() !== value) return true;
+  if (value.startsWith('"') || value.startsWith("'") || value.startsWith("#")) return true;
+  return /[\r\n\0]/.test(value);
+}
+
 export function formatEnvText(env: Readonly<Record<string, string>> | undefined): string {
   if (!env) return "";
   return Object.entries(env)
-    .map(([key, value]) => `${key}=${value}`)
+    .map(([key, value]) => `${key}=${needsQuoting(value) ? JSON.stringify(value) : value}`)
     .join("\n");
 }
 
@@ -12,22 +21,35 @@ export function parseEnvText(text: string): {
   const env: Record<string, string> = {};
   const lines = text.split(/\r?\n/);
   for (let i = 0; i < lines.length; i += 1) {
-    const line = (lines[i] ?? "").trim();
-    if (!line || line.startsWith("#")) continue;
-    const eq = line.indexOf("=");
+    const rawLine = lines[i] ?? "";
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const eq = rawLine.indexOf("=");
     if (eq <= 0) {
       return { env, error: `Line ${i + 1}: expected KEY=VALUE` };
     }
-    const key = line.slice(0, eq).trim();
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
+    const key = rawLine.slice(0, eq).trim();
+    if (!isValidEnvVarName(key)) {
       return { env, error: `Line ${i + 1}: invalid variable name "${key}"` };
     }
-    let value = line.slice(eq + 1);
-    if (
-      (value.startsWith('"') && value.endsWith('"') && value.length >= 2) ||
-      (value.startsWith("'") && value.endsWith("'") && value.length >= 2)
+    const rawValue = rawLine.slice(eq + 1);
+    const trimmedValue = rawValue.trim();
+    let value: string;
+    if (trimmedValue.startsWith('"') && trimmedValue.endsWith('"') && trimmedValue.length >= 2) {
+      try {
+        const parsed: unknown = JSON.parse(trimmedValue);
+        value = typeof parsed === "string" ? parsed : trimmedValue.slice(1, -1);
+      } catch {
+        value = trimmedValue.slice(1, -1);
+      }
+    } else if (
+      trimmedValue.startsWith("'") &&
+      trimmedValue.endsWith("'") &&
+      trimmedValue.length >= 2
     ) {
-      value = value.slice(1, -1);
+      value = trimmedValue.slice(1, -1);
+    } else {
+      value = trimmedValue;
     }
     env[key] = value;
   }

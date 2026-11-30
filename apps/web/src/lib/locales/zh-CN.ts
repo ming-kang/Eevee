@@ -453,7 +453,7 @@ export const ZH_CN = {
   "memory.stats.leaves": "{count} 条对话叶节点",
   "memory.stats.nodes": "{count} 个已摘要节点",
   "memory.stats.pending": "{count} 个待摘要",
-  "memory.budget.summary": "生效上限 {effective}（原文 {recent} · 森林 {view} · 余量 {headroom}）",
+  "memory.budget.summary": "生效上限 {effective}（森林 {view} · 余量 {headroom}）",
   "memory.budget.capped": "已按当前模型窗口（{window}）自动封顶",
   "memory.search.placeholder": "搜索历史对话原文…",
   "memory.search.submit": "搜索",
@@ -564,19 +564,13 @@ export const ZH_CN = {
     "Dreamer 在后台将历史对话逐层压缩为二叉记忆森林。留空则关闭后台摘要（仍保留原文检索）。",
   "memorySettings.routerTitle": "Router 记忆森林与上下文",
   "memorySettings.routerDesc":
-    "当 Router 对话上下文达到上限时，较早消息折叠为二叉记忆森林视图，保留近期原文并留出增长余量。",
+    "当 Router 对话上下文达到上限时，消息折叠为二叉记忆森林视图并留出增长余量。",
   "memorySettings.workerTitle": "Worker 上下文压缩",
   "memorySettings.workerDesc":
     "控制每个 Worker 独立对话触发上下文压缩的阈值与保留原文比例，对新建及活跃 Worker 生效。",
   "memorySettings.contextTokens": "上下文上限",
   "memorySettings.keepRecentRatio": "近期原文占比",
   "memorySettings.memoryViewRatio": "森林视图占比",
-  "memorySettings.routerContextHint": "触发折叠的目标上限（超出当前 Router 模型窗口时自动封顶）",
-  "memorySettings.routerKeepHint": "每次压缩后保留的近期原始对话占比（默认 25%）",
-  "memorySettings.routerViewHint": "记忆森林摘要区的最大占比，折叠下限自动为一半（默认 15%）",
-  "memorySettings.workerContextHint":
-    "触发 Worker 压缩的目标上限（超出 Worker 模型窗口时自动封顶）",
-  "memorySettings.workerKeepHint": "Worker 压缩后保留的近期原文占比（默认 25%）",
   "memorySettings.segment.forest": "森林视图",
   "memorySettings.segment.recent": "近期原文",
   "memorySettings.segment.headroom": "增长余量",
@@ -584,8 +578,6 @@ export const ZH_CN = {
   "memorySettings.modelWindow": "当前模型窗口 {window}",
   "memorySettings.noModelWindow": "按设定上限 {effective} 计算（未检测到模型窗口）",
   "memorySettings.error.ratioRange": "请输入 1 到 85 之间的百分比",
-  "memorySettings.error.routerRatioSum":
-    "近期原文占比与森林视图占比之和不能超过 85%（至少保留 15% 增长余量）",
   "memorySettings.resetDefaults": "恢复默认",
   "config.idleHibernate": "空闲休眠",
   "config.idleHibernateHint": "项目无活跃任务后自动休眠，0 表示关闭",
@@ -639,8 +631,6 @@ export const ZH_CN = {
   "system.diagnostics.uptime": "运行时长",
   "system.diagnostics.dataDir": "数据目录",
   "system.diagnostics.logs": "引擎日志",
-  "system.backup.export": "导出备份",
-  "system.backup.exported": "已下载项目备份",
 } as const;
 
 export type LocaleKey = keyof typeof ZH_CN;

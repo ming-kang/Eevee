@@ -1863,7 +1863,9 @@ test("skills and MCP CLI commands dispatch expected API requests and handle OAut
 
   const server = createServer(async (req, res) => {
     const method = req.method ?? "GET";
-    const url = req.url ?? "/";
+    const rawUrl = req.url ?? "/";
+    assert.ok(rawUrl.startsWith("/api/"), `expected /api/ prefix, got ${rawUrl}`);
+    const url = rawUrl.slice(4);
 
     if (method === "GET" && url === "/skills") {
       calls.push({ method, url });
@@ -2491,7 +2493,9 @@ test("project update sends atomic merge:true PATCH and mcp add normalizes codemo
 
   const server = createServer(async (req, res) => {
     const method = req.method ?? "GET";
-    const url = req.url ?? "/";
+    const rawUrl = req.url ?? "/";
+    assert.ok(rawUrl.startsWith("/api/"), `expected /api/ prefix, got ${rawUrl}`);
+    const url = rawUrl.slice(4);
 
     if (method === "GET" && url === "/projects/demo") {
       calls.push({ method, url });
@@ -2797,7 +2801,7 @@ test("parseNonEmpty, withSignalAbort, and runEngineCommand handle normal, JSON, 
   assert.equal(process.listenerCount("SIGINT"), beforeSigint);
 
   const server = createServer((req, res) => {
-    if (req.method === "GET" && req.url === "/settings") {
+    if (req.method === "GET" && req.url === "/api/settings") {
       writeHttpJson(res, 200, { maxActiveWorkers: 3 });
       return;
     }
@@ -2846,7 +2850,9 @@ test("login-ui drives provider login (menu, auth events, select, secret echo mut
 
   const server = createServer(async (req, res) => {
     const method = req.method ?? "GET";
-    const url = req.url ?? "/";
+    const rawUrl = req.url ?? "/";
+    assert.ok(rawUrl.startsWith("/api/"), `expected /api/ prefix, got ${rawUrl}`);
+    const url = rawUrl.slice(4);
 
     if (method === "GET" && url === "/providers") {
       writeHttpJson(res, 200, {
@@ -3144,7 +3150,9 @@ test("login-ui drives provider login (menu, auth events, select, secret echo mut
 test("eevee task list <project> calls GET /projects/:id/tasks directly without fetching board", async () => {
   const calls: string[] = [];
   const server = createServer((req, res) => {
-    const url = req.url ?? "/";
+    const rawUrl = req.url ?? "/";
+    assert.ok(rawUrl.startsWith("/api/"), `expected /api/ prefix, got ${rawUrl}`);
+    const url = rawUrl.slice(4);
     calls.push(`${req.method ?? "GET"} ${url}`);
     if (req.method === "GET" && url.startsWith("/projects/demo/tasks")) {
       writeHttpJson(res, 200, {
@@ -3254,11 +3262,11 @@ test("bounded integer parsers and parseModelAndToolFlags validate bounds and omi
 
 test("runAbortableEngineCommand and runStreamCommand handle normal, JSON, abort, and error paths", async () => {
   const server = createServer((req, res) => {
-    if (req.method === "GET" && req.url === "/settings") {
+    if (req.method === "GET" && req.url === "/api/settings") {
       writeHttpJson(res, 200, { maxActiveWorkers: 7 });
       return;
     }
-    if (req.method === "GET" && req.url === "/projects/demo/board/stream") {
+    if (req.method === "GET" && req.url === "/api/projects/demo/board/stream") {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
       res.write(
         `event: board\ndata: ${JSON.stringify({ workers: [], tickets: [], questions: [] })}\n\n`,
@@ -3394,7 +3402,9 @@ test("login-ui handles pre-aborted signals and active abort cancellation in both
 
   const server = createServer(async (req, res) => {
     const method = req.method ?? "GET";
-    const url = req.url ?? "/";
+    const rawUrl = req.url ?? "/";
+    assert.ok(rawUrl.startsWith("/api/"), `expected /api/ prefix, got ${rawUrl}`);
+    const url = rawUrl.slice(4);
 
     if (method === "GET" && url === "/providers") {
       providerListCalls += 1;

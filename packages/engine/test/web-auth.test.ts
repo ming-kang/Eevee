@@ -78,19 +78,25 @@ test("HTTP server supports web ticket login, HttpOnly cookie auth, CSRF protecti
       assert.equal(spaRes.status, 200);
       assert.match(await spaRes.text(), /EEVEE_SPA/);
 
+      const spaProjectRes = await fetch(`${foreground.url}/projects/demo`, {
+        headers: { Accept: "text/html" },
+      });
+      assert.equal(spaProjectRes.status, 200);
+      assert.match(await spaProjectRes.text(), /EEVEE_SPA/);
+
       const traversalRes = await fetch(`${foreground.url}/%2e%2e/secret.txt`);
       assert.equal(traversalRes.status, 401);
 
       const bearerClient = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
-      const api404Res = await fetch(`${foreground.url}/nonexistent-api`, {
+      const api404Res = await fetch(`${foreground.url}/api/nonexistent-api`, {
         headers: { Authorization: `Bearer ${foreground.token}`, Accept: "application/json" },
       });
       assert.equal(api404Res.status, 404);
 
-      const anonSession = await (await fetch(`${foreground.url}/auth/session`)).json();
+      const anonSession = await (await fetch(`${foreground.url}/api/auth/session`)).json();
       assert.deepEqual(anonSession, { authenticated: false });
 
-      const crossOriginLogin = await fetch(`${foreground.url}/auth/session`, {
+      const crossOriginLogin = await fetch(`${foreground.url}/api/auth/session`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -101,7 +107,7 @@ test("HTTP server supports web ticket login, HttpOnly cookie auth, CSRF protecti
       assert.equal(crossOriginLogin.status, 403);
 
       const { ticket } = await bearerClient.createWebTicket();
-      const loginRes = await fetch(`${foreground.url}/auth/session`, {
+      const loginRes = await fetch(`${foreground.url}/api/auth/session`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -116,7 +122,7 @@ test("HTTP server supports web ticket login, HttpOnly cookie auth, CSRF protecti
       assert.match(setCookie, /SameSite=Lax/i);
       const cookiePair = setCookie.split(";")[0] ?? "";
 
-      const replayRes = await fetch(`${foreground.url}/auth/session`, {
+      const replayRes = await fetch(`${foreground.url}/api/auth/session`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Origin: foreground.url },
         body: JSON.stringify({ ticket }),
@@ -124,16 +130,16 @@ test("HTTP server supports web ticket login, HttpOnly cookie auth, CSRF protecti
       assert.equal(replayRes.status, 401);
 
       const authedSession = await (
-        await fetch(`${foreground.url}/auth/session`, { headers: { Cookie: cookiePair } })
+        await fetch(`${foreground.url}/api/auth/session`, { headers: { Cookie: cookiePair } })
       ).json();
       assert.deepEqual(authedSession, { authenticated: true });
 
-      const cookieGet = await fetch(`${foreground.url}/projects`, {
+      const cookieGet = await fetch(`${foreground.url}/api/projects`, {
         headers: { Cookie: cookiePair },
       });
       assert.equal(cookieGet.status, 200);
 
-      const csrfPost = await fetch(`${foreground.url}/projects`, {
+      const csrfPost = await fetch(`${foreground.url}/api/projects`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -144,7 +150,7 @@ test("HTTP server supports web ticket login, HttpOnly cookie auth, CSRF protecti
       });
       assert.equal(csrfPost.status, 403);
 
-      const validPost = await fetch(`${foreground.url}/projects`, {
+      const validPost = await fetch(`${foreground.url}/api/projects`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -155,7 +161,7 @@ test("HTTP server supports web ticket login, HttpOnly cookie auth, CSRF protecti
       });
       assert.equal(validPost.status, 201);
 
-      const sameSitePost = await fetch(`${foreground.url}/projects`, {
+      const sameSitePost = await fetch(`${foreground.url}/api/projects`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -167,13 +173,13 @@ test("HTTP server supports web ticket login, HttpOnly cookie auth, CSRF protecti
       });
       assert.equal(sameSitePost.status, 403);
 
-      const logoutRes = await fetch(`${foreground.url}/auth/logout`, {
+      const logoutRes = await fetch(`${foreground.url}/api/auth/logout`, {
         method: "POST",
         headers: { Cookie: cookiePair, Origin: foreground.url },
       });
       assert.equal(logoutRes.status, 200);
 
-      const afterLogout = await fetch(`${foreground.url}/projects`, {
+      const afterLogout = await fetch(`${foreground.url}/api/projects`, {
         headers: { Cookie: cookiePair },
       });
       assert.equal(afterLogout.status, 401);

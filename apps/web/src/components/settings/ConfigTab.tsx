@@ -1,101 +1,37 @@
 import { UndoIcon } from "@earendil-works/elanor-icons-react";
 import { Button, Field, Input, PageHeader, Section } from "@earendil-works/elanor-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { api } from "../../lib/api.ts";
 import { useI18n } from "../../lib/i18n.ts";
-import { SHORTCUT_PRIORITY, useShortcutLayer } from "../../lib/shortcut-stack.ts";
 import { isMacPlatform } from "../../lib/shortcuts.ts";
-import { showToast } from "../../lib/toasts.ts";
-import { useAbortableAsync } from "../../lib/useAbortableAsync.ts";
-import {
-  setCachedEngineSettings,
-  useEngineSettingsAndModels,
-} from "../../lib/useEngineSettings.ts";
 import { ModelChoiceMenu } from "../ModelChoiceMenu.tsx";
 import {
-  buildEngineSettingsFromForm,
-  type ConfigFormState,
-  configFormFromSettings,
-  hasConfigFormErrors,
-  INITIAL_CONFIG_FORM_STATE,
-  isConfigFormDirty,
-  validateConfigForm,
+  buildRunPolicySettingsPatch,
+  INITIAL_RUN_POLICY_FORM,
+  runPolicyFormFromSettings,
+  useSettingsSliceForm,
+  validateRunPolicyForm,
 } from "./config-form.ts";
 import { ToolsSettingsEditor } from "./ToolsSettingsEditor.tsx";
 
-export { buildEngineSettingsFromForm, type ConfigFormState, configFormFromSettings };
-
 export function ConfigTab() {
   const { t } = useI18n();
-  const { availableModels, refresh: refreshSharedModels } = useEngineSettingsAndModels(true);
-  const [form, setForm] = useState<ConfigFormState>(INITIAL_CONFIG_FORM_STATE);
-  const [savedForm, setSavedForm] = useState<ConfigFormState>(INITIAL_CONFIG_FORM_STATE);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | undefined>(undefined);
-
-  const { run: runLoad } = useAbortableAsync();
-
-  const patchForm = (patch: Partial<ConfigFormState>) => {
-    setForm((prev) => ({ ...prev, ...patch }));
-  };
-
-  const load = useCallback(async () => {
-    setError(undefined);
-    try {
-      const settings = await runLoad((signal) => api.getSettings(signal));
-      if (!settings) return;
-      setCachedEngineSettings(settings);
-      const loaded = configFormFromSettings(settings);
-      setForm(loaded);
-      setSavedForm(loaded);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  }, [runLoad]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const fieldErrors = useMemo(() => validateConfigForm(form), [form]);
-  const invalid = hasConfigFormErrors(fieldErrors);
-  const dirty = useMemo(() => isConfigFormDirty(form, savedForm), [form, savedForm]);
-
-  const saveSettings = useCallback(async () => {
-    if (saving || !dirty || invalid) return;
-    setSaving(true);
-    setError(undefined);
-    try {
-      const updated = await api.putSettings(buildEngineSettingsFromForm(form));
-      setCachedEngineSettings(updated);
-      const nextSaved = configFormFromSettings(updated);
-      setForm(nextSaved);
-      setSavedForm(nextSaved);
-      showToast(t("common.saved"));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSaving(false);
-    }
-  }, [dirty, form, invalid, saving, t]);
-
-  const discardChanges = useCallback(() => {
-    setForm(savedForm);
-    setError(undefined);
-  }, [savedForm]);
-
-  useShortcutLayer({
-    id: "config-tab-save",
-    active: true,
-    priority: SHORTCUT_PRIORITY.OVERLAY,
-    onKeyDown: (event) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
-        event.preventDefault();
-        void saveSettings();
-        return true;
-      }
-      return false;
-    },
+  const {
+    availableModels,
+    refreshSharedModels,
+    form,
+    patchForm,
+    fieldErrors,
+    invalid,
+    dirty,
+    saving,
+    error,
+    saveSettings,
+    discardChanges,
+  } = useSettingsSliceForm({
+    shortcutId: "config-tab-save",
+    initial: INITIAL_RUN_POLICY_FORM,
+    fromSettings: runPolicyFormFromSettings,
+    validate: validateRunPolicyForm,
+    buildPatch: buildRunPolicySettingsPatch,
   });
 
   return (

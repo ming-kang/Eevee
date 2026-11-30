@@ -105,7 +105,6 @@ export function ChatPage({
                 entries={conv.entries}
                 disabled={isClosedWorker}
                 onCompact={() => conv.compact()}
-                onClear={() => conv.clear()}
                 onOpenWorker={onOpenWorker}
               />
             )}

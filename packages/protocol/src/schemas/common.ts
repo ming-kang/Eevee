@@ -4,6 +4,8 @@ import {
   int,
   lit,
   map,
+  nullable,
+  num,
   obj,
   oneOf,
   opt,
@@ -17,6 +19,7 @@ import {
 } from "@earendil-works/pi-schema";
 
 export const PROTOCOL_VERSION = 1;
+export const API_PREFIX = "/api" as const;
 
 export const ProjectIdSchema = str({ pattern: "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$" });
 export type ProjectId = Static<typeof ProjectIdSchema>;
@@ -100,6 +103,41 @@ export const ModelSlotsOverrideSchema = obj({
   dreamer: opt(ModelChoiceSchema),
 });
 export type ModelSlotsOverride = Static<typeof ModelSlotsOverrideSchema>;
+
+export const ModelSlotsPatchSchema = obj({
+  router: opt(nullable(ModelChoiceSchema)),
+  worker: opt(nullable(ModelChoiceSchema)),
+  dreamer: opt(nullable(ModelChoiceSchema)),
+});
+export type ModelSlotsPatch = Static<typeof ModelSlotsPatchSchema>;
+
+export const UsageCostSchema = obj({
+  input: num({ minimum: 0 }),
+  output: num({ minimum: 0 }),
+  cacheRead: num({ minimum: 0 }),
+  cacheWrite: num({ minimum: 0 }),
+  total: num({ minimum: 0 }),
+  totalFromProvider: opt(bool()),
+});
+export type UsageCostPayload = Static<typeof UsageCostSchema>;
+
+export const UsageMetricsSchema = obj({
+  input: num({ minimum: 0 }),
+  output: num({ minimum: 0 }),
+  cacheRead: num({ minimum: 0 }),
+  cacheWrite: num({ minimum: 0 }),
+  cacheWrite1h: opt(num({ minimum: 0 })),
+  reasoning: opt(num({ minimum: 0 })),
+  totalTokens: num({ minimum: 0 }),
+  cost: UsageCostSchema,
+});
+export type UsageMetricsPayload = Static<typeof UsageMetricsSchema>;
+
+export const UsageStateSchema = obj({
+  models: map(UsageMetricsSchema),
+  tools: map(UsageMetricsSchema),
+});
+export type UsageStatePayload = Static<typeof UsageStateSchema>;
 
 export const CodemodeModeSchema = oneOf(["off", "on", "only"]);
 export type CodemodeMode = Static<typeof CodemodeModeSchema>;

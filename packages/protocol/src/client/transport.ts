@@ -1,5 +1,6 @@
 import type { Schema, Static } from "@earendil-works/pi-schema";
 import {
+  API_PREFIX,
   type Problem,
   ProblemSchema,
   parseWithSchema,
@@ -101,6 +102,10 @@ export class HttpTransport {
     return this.requestJson("DELETE", path, schema, undefined, signal);
   }
 
+  #url(path: string): string {
+    return `${this.#baseUrl}${API_PREFIX}${path}`;
+  }
+
   async requestJson<S extends Schema>(
     method: string,
     path: string,
@@ -109,7 +114,7 @@ export class HttpTransport {
     signal?: AbortSignal,
   ): Promise<Static<S>> {
     const hasBody = body !== undefined;
-    const response = await this.#fetch(`${this.#baseUrl}${path}`, {
+    const response = await this.#fetch(this.#url(path), {
       method,
       headers: this.#headers("application/json", hasBody),
       ...(this.#credentials === undefined ? {} : { credentials: this.#credentials }),
@@ -131,7 +136,7 @@ export class HttpTransport {
     signal?: AbortSignal,
     extraHeaders?: Record<string, string>,
   ): Promise<Response> {
-    const response = await this.#fetch(`${this.#baseUrl}${path}`, {
+    const response = await this.#fetch(this.#url(path), {
       method: "GET",
       headers: this.#headers("text/event-stream", false, extraHeaders),
       ...(this.#credentials === undefined ? {} : { credentials: this.#credentials }),

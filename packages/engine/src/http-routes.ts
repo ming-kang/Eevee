@@ -3,11 +3,11 @@ import type { Schema, Static } from "@earendil-works/pi-schema";
 import {
   AnswerQuestionRequestSchema,
   BuiltinModelMatchRequestSchema,
-  ClearConversationRequestSchema,
   CompactConversationRequestSchema,
   ConfigBundleSchema,
   CreateProjectRequestSchema,
   CreateTicketRequestSchema,
+  EngineSettingsPatchSchema,
   EngineSettingsSchema,
   ImportProviderModelsRequestSchema,
   LoginInputRequestSchema,
@@ -392,7 +392,7 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       sendJson(res, 200, settings.get());
     }),
     route("PATCH", "/settings", async ({ req, res }) => {
-      const input = await readBody(req, EngineSettingsSchema, "EngineSettings");
+      const input = await readBody(req, EngineSettingsPatchSchema, "EngineSettingsPatch");
       sendJson(res, 200, await settings.patch(input));
     }),
     route("PUT", "/settings", async ({ req, res }) => {
@@ -408,9 +408,6 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     }),
     route("GET", "/system/diagnostics", async ({ res }) => {
       sendJson(res, 200, await engine.diagnostics());
-    }),
-    route("GET", "/projects/:projectId/export", async ({ params, res }) => {
-      sendJson(res, 200, await engine.exportProjectBackup(params.projectId));
     }),
   ];
 
@@ -442,13 +439,11 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       const input = await readBody(req, PutProjectMemoryRequestSchema, "PutProjectMemoryRequest");
       sendJson(res, 200, projects.putMemory(params.projectId, input));
     }),
-    route("GET", "/projects/:projectId/memory/forest", async ({ res, url, params }) => {
-      const span = url.searchParams.get("span") ?? undefined;
-      sendJson(
-        res,
-        200,
-        await projects.getMemoryForest(params.projectId, span === undefined ? {} : { span }),
-      );
+    route("GET", "/projects/:projectId/memory/forest", async ({ res, params }) => {
+      sendJson(res, 200, await projects.getMemoryForest(params.projectId));
+    }),
+    route("GET", "/projects/:projectId/memory/spans/:span", async ({ res, params }) => {
+      sendJson(res, 200, await projects.getMemorySpan(params.projectId, params.span));
     }),
     route("GET", "/projects/:projectId/memory/search", async ({ res, url, params }) => {
       const q = url.searchParams.get("q") ?? "";
@@ -542,14 +537,6 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
         sendJson(res, 202, await projects.compact(params.projectId, params.ref, input));
       },
     ),
-    route("POST", "/projects/:projectId/conversations/:ref/clear", async ({ req, res, params }) => {
-      const input = await readOptionalBody(
-        req,
-        ClearConversationRequestSchema,
-        "ClearConversationRequest",
-      );
-      sendJson(res, 200, await projects.clear(params.projectId, params.ref, input));
-    }),
     route(
       "GET",
       "/projects/:projectId/conversations/:ref/stream",
@@ -594,9 +581,6 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     route("PATCH", "/projects/:projectId/workers/:workerId", async ({ req, res, params }) => {
       const input = await readBody(req, UpdateWorkerRequestSchema, "UpdateWorkerRequest");
       sendJson(res, 200, await projects.updateWorker(params.projectId, params.workerId, input));
-    }),
-    route("POST", "/projects/:projectId/workers/:workerId/close", async ({ res, params }) => {
-      sendJson(res, 200, await projects.closeWorker(params.projectId, params.workerId));
     }),
     route("GET", "/projects/:projectId/workers/:workerId/tasks", async ({ res, url, params }) => {
       const query = parseListWorkerTasksQuery(url);

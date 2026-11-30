@@ -1,13 +1,12 @@
 import { rm } from "node:fs/promises";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
-import {
-  CompactionEntry,
-  type ConversationWatch,
-  type ConversationWindow,
-  type EntryId,
-  type EntryQuery,
-  type Submission,
+import type {
+  ConversationWatch,
+  ConversationWindow,
+  EntryId,
+  EntryQuery,
+  Submission,
 } from "@earendil-works/pi-durable";
 import type {
   BoardView,
@@ -17,23 +16,8 @@ import type {
   ProjectTarget,
 } from "@eevee/core";
 import {
-  effectiveContextTokens,
-  endOf,
-  labelOf,
-  type MemoryStore,
-  maximalSpans,
-  PENDING_LINE,
-  parseLabel,
-  parseMemorySpans,
-  recallBudget,
-  type Span,
-  spanText,
-  splitSpan,
-} from "@eevee/memory";
-import {
   type AnswerQuestionRequest,
   type AnswerQuestionResponse,
-  type ClearConversationRequest,
   type CompactConversationRequest,
   type ConversationRef,
   type CreateProjectRequest,
@@ -50,9 +34,9 @@ import {
   type ListProjectTasksResponse,
   ListWorkerTasksQuerySchema,
   type ListWorkerTasksResponse,
-  type MemoryForestNode,
   type MemoryForestResponse,
   type MemorySearchResponse,
+  type MemorySpanZoomResponse,
   type OkResponse,
   type ProjectFilesQuery,
   ProjectFilesQuerySchema,
@@ -86,6 +70,13 @@ import {
   parseQueryParams,
   toEngineError,
 } from "./engine-error.ts";
+import {
+  getProjectMemory,
+  getProjectMemoryForest,
+  getProjectMemorySpan,
+  putProjectMemory,
+  searchProjectMemory,
+} from "./engine-memory.ts";
 import { expandMessageSkills, type SkillsDeps } from "./engine-skills.ts";
 import { subscribeWorkerTaskStream, type WorkerTaskStream } from "./engine-task-stream.ts";
 import type { ProjectPool } from "./project-pool.ts";
@@ -120,10 +111,8 @@ export type ProjectsHandle = {
   delete(projectId: string): Promise<DeleteProjectResponse>;
   getMemory(projectId: string): ProjectMemoryResponse;
   putMemory(projectId: string, input: PutProjectMemoryRequest): ProjectMemoryResponse;
-  getMemoryForest(
-    projectId: string,
-    options?: { readonly span?: string },
-  ): Promise<MemoryForestResponse>;
+  getMemoryForest(projectId: string): Promise<MemoryForestResponse>;
+  getMemorySpan(projectId: string, span: string): Promise<MemorySpanZoomResponse>;
   searchMemory(
     projectId: string,
     query: string,
@@ -149,18 +138,12 @@ export type ProjectsHandle = {
     ref: ConversationRef,
     input?: CompactConversationRequest,
   ): Promise<OkResponse>;
-  clear(
-    projectId: string,
-    ref: ConversationRef,
-    input?: ClearConversationRequest,
-  ): Promise<OkResponse>;
   spawnWorker(projectId: string, input: SpawnWorkerRequest): Promise<SpawnWorkerResponse>;
   updateWorker(
     projectId: string,
     workerId: WorkerId,
     input: UpdateWorkerRequest,
   ): Promise<WorkerResponse>;
-  closeWorker(projectId: string, workerId: WorkerId): Promise<WorkerResponse>;
   watchConversation(
     projectId: string,
     ref: ConversationRef,
@@ -216,7 +199,7 @@ async function submissionResponse(submission: Submission): Promise<SendMessageRe
   return { submissionId: submission.id, status };
 }
 
-async function inProject<T>(
+export async function inProject<T>(
   deps: ProjectOpsDeps,
   projectId: string,
   run: (handle: ProjectHandle) => Promise<T>,
@@ -275,6 +258,9 @@ export async function updateProject(
     if (patch.tools !== undefined) {
       await openHandle.reconfigureTools();
     }
+    if (patch.env !== undefined) {
+      await deps.pool.syncProjectMcp(projectId, true);
+    }
   }
   return { project: updated };
 }
@@ -296,171 +282,13 @@ export async function deleteProject(
   return { ok: true, id: projectId };
 }
 
-export function getProjectMemory(deps: ProjectOpsDeps, projectId: string): ProjectMemoryResponse {
-  const project = getProject(deps, projectId);
-  return { projectId: project.id, memory: project.memory ?? null };
-}
-
-export function putProjectMemory(
-  deps: ProjectOpsDeps,
-  projectId: string,
-  input: PutProjectMemoryRequest,
-): ProjectMemoryResponse {
-  getProject(deps, projectId);
-  const updated = deps.store.updateProject(projectId, { memory: input.memory });
-  if (updated === undefined) {
-    throw new EngineError(404, "project_not_found", `Unknown project ${projectId}`);
-  }
-  deps.pool.touch(projectId);
-  return { projectId: updated.id, memory: updated.memory ?? null };
-}
-
-function buildForestNode(
-  store: MemoryStore,
-  span: Span,
-  includeFullText = false,
-): MemoryForestNode {
-  const built = store.node(span);
-  const text = spanText(store, span) ?? PENDING_LINE;
-  const firstLeaf = store.leaf(span.start);
-  const lastLeaf = store.leaf(endOf(span) - 1);
-  return {
-    id: span.start,
-    n: span.size,
-    label: labelOf(span),
-    text,
-    summarized: built !== undefined,
-    ...(span.size === 1 && firstLeaf !== undefined
-      ? {
-          leafKind: firstLeaf.kind,
-          at: firstLeaf.at,
-          ...(includeFullText ? { fullText: firstLeaf.text } : {}),
-        }
-      : {}),
-    ...(firstLeaf !== undefined ? { startAt: firstLeaf.at } : {}),
-    ...(lastLeaf !== undefined ? { endAt: lastLeaf.at } : {}),
-  };
-}
-
-export async function getProjectMemoryForest(
-  deps: ProjectOpsDeps,
-  projectId: string,
-  options?: { readonly span?: string },
-): Promise<MemoryForestResponse> {
-  return inProject(deps, projectId, async (handle) => {
-    await handle.memory.dreamer.sync(BACKGROUND_CONTEXT);
-    const { store, dreamer } = handle.memory;
-    const leafCount = store.leafCount();
-
-    const slots = deps.knobs.modelSlots();
-    const routerModel = slots.router;
-    const contextWindow =
-      routerModel === undefined
-        ? undefined
-        : deps.models().getModel(routerModel.provider, routerModel.modelId)?.contextWindow;
-    const targetTokens = deps.knobs.routerContextTokens();
-    const memoryViewRatio = deps.knobs.routerMemoryViewRatio();
-    const effectiveTokens = effectiveContextTokens(contextWindow, targetTokens);
-    const budget = recallBudget(contextWindow, targetTokens, memoryViewRatio);
-    const keepRecentTokens = 0;
-    const headroomTokens = Math.max(0, effectiveTokens - budget.view.max);
-
-    const recentPage = await handle.root.entries(
-      { order: "descending" },
-      100,
-      undefined,
-      BACKGROUND_CONTEXT,
-    );
-    const latestCompaction = recentPage.items.find((entry) => CompactionEntry.is(entry));
-    const activeSpans = parseMemorySpans(latestCompaction) ?? [];
-
-    let selectedSpanNode: MemoryForestNode | undefined;
-    let childrenNodes: MemoryForestNode[] | undefined;
-    if (options?.span !== undefined && options.span.trim() !== "") {
-      const parsed = parseLabel(options.span.trim());
-      if (parsed === undefined) {
-        throw new EngineError(400, "invalid_span", `Invalid memory span "${options.span}".`);
-      }
-      if (endOf(parsed) > leafCount) {
-        throw new EngineError(
-          404,
-          "span_not_found",
-          `Memory span ${labelOf(parsed)} exceeds current leaf count (${leafCount}).`,
-        );
-      }
-      selectedSpanNode = buildForestNode(store, parsed, true);
-      if (parsed.size > 1) {
-        childrenNodes = splitSpan(parsed).map((child) => buildForestNode(store, child, false));
-      }
-    }
-
-    const dreamerStatus = dreamer.status();
-    const dreamerChoice = slots.dreamer;
-    return {
-      projectId,
-      leafCount,
-      nodeCount: store.nodeCount(),
-      pendingLeaves: store.pendingLeaves().length,
-      pendingMerges: store.pendingMerges().length,
-      dreamer: {
-        ...dreamerStatus,
-        ...(dreamerChoice === undefined
-          ? {}
-          : { modelKey: `${dreamerChoice.provider}/${dreamerChoice.modelId}` }),
-      },
-      budget: {
-        targetTokens,
-        effectiveTokens,
-        ...(contextWindow === undefined ? {} : { contextWindow }),
-        keepRecentRatio: 0,
-        keepRecentTokens,
-        memoryViewRatio,
-        viewMinTokens: budget.view.min,
-        viewMaxTokens: budget.view.max,
-        headroomTokens,
-      },
-      usage: store.usage(),
-      activeView: activeSpans
-        .filter((span) => endOf(span) <= leafCount)
-        .map((span) => buildForestNode(store, span, false)),
-      roots: maximalSpans(leafCount).map((span) => buildForestNode(store, span, false)),
-      ...(selectedSpanNode === undefined ? {} : { span: selectedSpanNode }),
-      ...(childrenNodes === undefined ? {} : { children: childrenNodes }),
-    };
-  });
-}
-
-export async function searchProjectMemory(
-  deps: ProjectOpsDeps,
-  projectId: string,
-  query: string,
-  options?: { readonly before?: number; readonly limit?: number },
-): Promise<MemorySearchResponse> {
-  const trimmed = query.trim();
-  if (trimmed === "") {
-    throw new EngineError(400, "invalid_query", "Search query must not be empty.");
-  }
-  const limit = Math.min(50, Math.max(1, options?.limit ?? 20));
-  return inProject(deps, projectId, async (handle) => {
-    await handle.memory.dreamer.sync(BACKGROUND_CONTEXT);
-    const found = handle.memory.store.search(trimmed, limit + 1, options?.before);
-    const hasMore = found.length > limit;
-    const hits = hasMore ? found.slice(0, limit) : found;
-    const oldest = hits.at(-1)?.index;
-    const nextBefore = hasMore && oldest !== undefined && oldest > 0 ? oldest : undefined;
-    return {
-      projectId,
-      query: trimmed,
-      hits: hits.map((hit) => ({
-        id: hit.index,
-        kind: hit.kind,
-        at: hit.at,
-        snippet: hit.snippet,
-      })),
-      ...(nextBefore === undefined ? {} : { nextBefore }),
-    };
-  });
-}
+export {
+  getProjectMemory,
+  getProjectMemoryForest,
+  getProjectMemorySpan,
+  putProjectMemory,
+  searchProjectMemory,
+} from "./engine-memory.ts";
 
 export async function getProjectUsage(
   deps: ProjectOpsDeps,
@@ -574,22 +402,6 @@ export async function compactConversation(
   });
 }
 
-export async function clearConversation(
-  deps: ProjectOpsDeps,
-  projectId: string,
-  ref: ConversationRef,
-  input?: ClearConversationRequest,
-): Promise<OkResponse> {
-  if (ref !== "router") {
-    throw new EngineError(400, "invalid_target", "Only router conversations can be cleared.");
-  }
-  return inProject(deps, projectId, async (handle) => {
-    const handoff = input?.handoff?.trim() || undefined;
-    await handle.clearRouter(handoff, BACKGROUND_CONTEXT);
-    return { ok: true };
-  });
-}
-
 export async function spawnWorker(
   deps: ProjectOpsDeps,
   projectId: string,
@@ -614,16 +426,6 @@ export async function updateWorker(
       worker: await handle.updateWorkerModel(workerId, model, BACKGROUND_CONTEXT),
     };
   });
-}
-
-export async function closeWorker(
-  deps: ProjectOpsDeps,
-  projectId: string,
-  workerId: WorkerId,
-): Promise<WorkerResponse> {
-  return inProject(deps, projectId, async (handle) => ({
-    worker: await handle.closeWorker(workerId, BACKGROUND_CONTEXT),
-  }));
 }
 
 export async function answerQuestion(
@@ -793,8 +595,11 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
     putMemory: guardSync(deps.assertOpen, (projectId, input) =>
       putProjectMemory(deps, projectId, input),
     ),
-    getMemoryForest: guardAsync(deps.assertOpen, (projectId, options) =>
-      getProjectMemoryForest(deps, projectId, options),
+    getMemoryForest: guardAsync(deps.assertOpen, (projectId) =>
+      getProjectMemoryForest(deps, projectId),
+    ),
+    getMemorySpan: guardAsync(deps.assertOpen, (projectId, span) =>
+      getProjectMemorySpan(deps, projectId, span),
     ),
     searchMemory: guardAsync(deps.assertOpen, (projectId, query, options) =>
       searchProjectMemory(deps, projectId, query, options),
@@ -815,17 +620,11 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
     compact: guardAsync(deps.assertOpen, (projectId, ref, input) =>
       compactConversation(deps, projectId, ref, input),
     ),
-    clear: guardAsync(deps.assertOpen, (projectId, ref, input) =>
-      clearConversation(deps, projectId, ref, input),
-    ),
     spawnWorker: guardAsync(deps.assertOpen, (projectId, input) =>
       spawnWorker(deps, projectId, input),
     ),
     updateWorker: guardAsync(deps.assertOpen, (projectId, workerId, input) =>
       updateWorker(deps, projectId, workerId, input),
-    ),
-    closeWorker: guardAsync(deps.assertOpen, (projectId, workerId) =>
-      closeWorker(deps, projectId, workerId),
     ),
     watchConversation: guardAsync(
       deps.assertOpen,

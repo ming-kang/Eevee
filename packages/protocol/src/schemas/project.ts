@@ -12,7 +12,9 @@ import {
   type Static,
   str,
   union,
+  unsafe,
 } from "@earendil-works/pi-schema";
+import { ENV_VAR_NAME_PATTERN } from "../context-budget.ts";
 import { MAX_MESSAGE_ATTACHMENTS } from "../file-parts.ts";
 import {
   BackgroundTaskStatusSchema,
@@ -26,6 +28,8 @@ import {
   TicketStatusSchema,
   TicketTodoItemSchema,
   ToolsSettingsSchema,
+  UsageMetricsSchema,
+  UsageStateSchema,
   WhenBusySchema,
   WorkerIdSchema,
   WorkerStatusSchema,
@@ -33,13 +37,19 @@ import {
 
 export * from "./conversation.ts";
 
+export const ProjectEnvSchema = unsafe<Record<string, string>>({
+  ...map(str()),
+  propertyNames: str({ pattern: ENV_VAR_NAME_PATTERN }),
+});
+export type ProjectEnv = Static<typeof ProjectEnvSchema>;
+
 export const ProjectSummarySchema = obj({
   id: ProjectIdSchema,
   title: str({ minLength: 1 }),
   workspaces: arr(str({ minLength: 1 }), { minItems: 1 }),
   memory: opt(str()),
   tools: opt(ToolsSettingsSchema),
-  env: opt(map(str())),
+  env: opt(ProjectEnvSchema),
   instructions: opt(str()),
   createdAt: num({ minimum: 0 }),
   updatedAt: num({ minimum: 0 }),
@@ -51,7 +61,7 @@ export const CreateProjectRequestSchema = obj({
   workspaces: arr(str({ minLength: 1 }), { minItems: 1 }),
   memory: opt(str()),
   tools: opt(ToolsSettingsSchema),
-  env: opt(map(str())),
+  env: opt(ProjectEnvSchema),
   instructions: opt(str()),
 });
 export type CreateProjectRequest = Static<typeof CreateProjectRequestSchema>;
@@ -70,7 +80,7 @@ export const UpdateProjectRequestSchema = obj({
   workspaces: opt(arr(str({ minLength: 1 }), { minItems: 1 })),
   memory: opt(nullable(str())),
   tools: opt(nullable(ToolsSettingsSchema)),
-  env: opt(nullable(map(str()))),
+  env: opt(nullable(ProjectEnvSchema)),
   instructions: opt(nullable(str())),
   merge: opt(bool()),
 });
@@ -109,8 +119,6 @@ export const MemoryForestBudgetSchema = obj({
   targetTokens: int({ minimum: 1 }),
   effectiveTokens: int({ minimum: 1 }),
   contextWindow: opt(int({ minimum: 1 })),
-  keepRecentRatio: num({ minimum: 0, maximum: 1 }),
-  keepRecentTokens: int({ minimum: 0 }),
   memoryViewRatio: num({ minimum: 0, maximum: 1 }),
   viewMinTokens: int({ minimum: 0 }),
   viewMaxTokens: int({ minimum: 0 }),
@@ -145,34 +153,6 @@ export const MemorySearchResponseSchema = obj({
 });
 export type MemorySearchResponse = Static<typeof MemorySearchResponseSchema>;
 
-export const UsageCostSchema = obj({
-  input: num({ minimum: 0 }),
-  output: num({ minimum: 0 }),
-  cacheRead: num({ minimum: 0 }),
-  cacheWrite: num({ minimum: 0 }),
-  total: num({ minimum: 0 }),
-  totalFromProvider: opt(bool()),
-});
-export type UsageCostPayload = Static<typeof UsageCostSchema>;
-
-export const UsageMetricsSchema = obj({
-  input: num({ minimum: 0 }),
-  output: num({ minimum: 0 }),
-  cacheRead: num({ minimum: 0 }),
-  cacheWrite: num({ minimum: 0 }),
-  cacheWrite1h: opt(num({ minimum: 0 })),
-  reasoning: opt(num({ minimum: 0 })),
-  totalTokens: num({ minimum: 0 }),
-  cost: UsageCostSchema,
-});
-export type UsageMetricsPayload = Static<typeof UsageMetricsSchema>;
-
-export const UsageStateSchema = obj({
-  models: map(UsageMetricsSchema),
-  tools: map(UsageMetricsSchema),
-});
-export type UsageStatePayload = Static<typeof UsageStateSchema>;
-
 export const DailyUsageBucketSchema = obj({
   date: str({ pattern: "^\\d{4}-\\d{2}-\\d{2}$" }),
   input: num({ minimum: 0 }),
@@ -203,10 +183,14 @@ export const MemoryForestResponseSchema = obj({
   usage: map(UsageMetricsSchema),
   activeView: arr(MemoryForestNodeSchema),
   roots: arr(MemoryForestNodeSchema),
-  span: opt(MemoryForestNodeSchema),
-  children: opt(arr(MemoryForestNodeSchema)),
 });
 export type MemoryForestResponse = Static<typeof MemoryForestResponseSchema>;
+
+export const MemorySpanZoomResponseSchema = obj({
+  span: MemoryForestNodeSchema,
+  children: opt(arr(MemoryForestNodeSchema)),
+});
+export type MemorySpanZoomResponse = Static<typeof MemorySpanZoomResponseSchema>;
 
 export const InlineMessageAttachmentSchema = obj({
   kind: lit("inline"),
@@ -449,11 +433,6 @@ export const CompactConversationRequestSchema = obj({
   instructions: opt(str()),
 });
 export type CompactConversationRequest = Static<typeof CompactConversationRequestSchema>;
-
-export const ClearConversationRequestSchema = obj({
-  handoff: opt(str()),
-});
-export type ClearConversationRequest = Static<typeof ClearConversationRequestSchema>;
 
 export const SpawnWorkerRequestSchema = obj({
   ticketId: opt(str({ minLength: 1 })),

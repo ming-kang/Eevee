@@ -43,8 +43,11 @@ import {
   DeltaOpSchema,
   describeProviderConnectionNote,
   describeProviderConnectionUrl,
+  EngineSettingsPatchSchema,
   EngineSettingsSchema,
   EntriesQuerySchema,
+  effectiveContextTokens,
+  estimateTokens,
   GetProjectResponseSchema,
   HealthResponseSchema,
   ImportProviderModelsRequestSchema,
@@ -929,7 +932,7 @@ test("protocol 4B schemas and EeveeClient methods validate entries, intervention
   });
   assert.deepEqual(listed, entriesPage);
   const listUrl = new URL(calls[0]?.url ?? "");
-  assert.equal(listUrl.pathname, "/projects/demo/conversations/w1/entries");
+  assert.equal(listUrl.pathname, "/api/projects/demo/conversations/w1/entries");
   assert.equal(listUrl.searchParams.get("order"), "ascending");
   assert.equal(listUrl.searchParams.get("limit"), "20");
   assert.equal(listUrl.searchParams.get("minEntryId"), "1");
@@ -952,7 +955,7 @@ test("protocol 4B schemas and EeveeClient methods validate entries, intervention
   const taskList = await client.listWorkerTasks("demo", "w1", { status: "active", limit: 10 });
   assert.equal(taskList.tasks.length, 1);
   const taskListUrl = new URL(calls.at(-1)?.url ?? "");
-  assert.equal(taskListUrl.pathname, "/projects/demo/workers/w1/tasks");
+  assert.equal(taskListUrl.pathname, "/api/projects/demo/workers/w1/tasks");
   assert.equal(taskListUrl.searchParams.get("status"), "active");
   assert.equal(taskListUrl.searchParams.get("limit"), "10");
 
@@ -986,7 +989,7 @@ test("protocol 4B schemas and EeveeClient methods validate entries, intervention
     taskStreamEvents.push(event);
   }
   const taskStreamUrl = new URL(calls.at(-1)?.url ?? "");
-  assert.equal(taskStreamUrl.pathname, "/projects/demo/workers/w1/tasks/task-1/stream");
+  assert.equal(taskStreamUrl.pathname, "/api/projects/demo/workers/w1/tasks/task-1/stream");
   assert.equal(taskStreamUrl.searchParams.get("mode"), "tail");
   assert.equal(taskStreamUrl.searchParams.get("bytes"), "2048");
   assert.equal(taskStreamUrl.searchParams.get("sinceBytes"), "0");
@@ -1496,17 +1499,17 @@ test("protocol 3B model management schemas and client methods preserve typed pay
         pathname: url.pathname,
         body: typeof init?.body === "string" ? init.body : undefined,
       });
-      if (url.pathname === "/providers/catalog") return Response.json(catalog);
-      if (url.pathname === "/providers/probe") return Response.json(probe);
+      if (url.pathname === "/api/providers/catalog") return Response.json(catalog);
+      if (url.pathname === "/api/providers/probe") return Response.json(probe);
       if (url.pathname.endsWith("/probe")) return Response.json(probe);
       if (url.pathname.endsWith("/models/import")) {
         return Response.json({ imported: 1, provider });
       }
       if (url.pathname.endsWith("/builtin-match")) return Response.json(match);
       if (url.pathname.endsWith("/test")) return Response.json(smoke);
-      if (url.pathname === "/models/reload") return Response.json(reload);
-      if (url.pathname === "/providers" && method === "POST") return Response.json(detail);
-      if (url.pathname === "/providers/custom" && method === "DELETE") {
+      if (url.pathname === "/api/models/reload") return Response.json(reload);
+      if (url.pathname === "/api/providers" && method === "POST") return Response.json(detail);
+      if (url.pathname === "/api/providers/custom" && method === "DELETE") {
         return Response.json({ ok: true });
       }
       return Response.json(detail);
@@ -1520,9 +1523,9 @@ test("protocol 3B model management schemas and client methods preserve typed pay
   assert.deepEqual(await client.deleteProvider("custom"), { ok: true });
   assert.deepEqual(await client.createProviderModel("custom", { id: "vendor/model" }), detail);
   await client.updateProviderModel("custom", "vendor/model", { name: "Vendor Model" });
-  assert.equal(calls.at(-1)?.pathname, "/providers/custom/models/vendor%2Fmodel");
+  assert.equal(calls.at(-1)?.pathname, "/api/providers/custom/models/vendor%2Fmodel");
   await client.deleteProviderModel("custom", "vendor/model");
-  assert.equal(calls.at(-1)?.pathname, "/providers/custom/models/vendor%2Fmodel");
+  assert.equal(calls.at(-1)?.pathname, "/api/providers/custom/models/vendor%2Fmodel");
   assert.deepEqual(await client.probeDraftProvider({ baseUrl: "http://localhost:1234/v1" }), probe);
   assert.deepEqual(await client.probeProvider("custom"), probe);
   assert.deepEqual(
@@ -1530,9 +1533,9 @@ test("protocol 3B model management schemas and client methods preserve typed pay
     { imported: 1, provider },
   );
   assert.deepEqual(await client.matchBuiltinModel("custom", "vendor/model"), match);
-  assert.equal(calls.at(-1)?.pathname, "/providers/custom/models/vendor%2Fmodel/builtin-match");
+  assert.equal(calls.at(-1)?.pathname, "/api/providers/custom/models/vendor%2Fmodel/builtin-match");
   assert.deepEqual(await client.testProviderModel("custom", "vendor/model"), smoke);
-  assert.equal(calls.at(-1)?.pathname, "/providers/custom/models/vendor%2Fmodel/test");
+  assert.equal(calls.at(-1)?.pathname, "/api/providers/custom/models/vendor%2Fmodel/test");
   assert.deepEqual(await client.reloadModels(), reload);
 });
 
@@ -1702,28 +1705,27 @@ test("protocol 4B schemas and EeveeClient methods validate Skills, MCP OAuth/log
     fetch: async (input, init) => {
       const url = new URL(String(input));
       const method = init?.method ?? "GET";
+      assert.ok(url.pathname.startsWith("/api/"), `expected /api/ prefix, got ${url.pathname}`);
+      const apiPath = url.pathname.slice(4);
       calls.push({
         method,
-        pathname: url.pathname,
+        pathname: apiPath,
         body: typeof init?.body === "string" ? init.body : undefined,
       });
 
-      if (url.pathname === "/skills" || url.pathname === "/skills/policy") {
+      if (apiPath === "/skills" || apiPath === "/skills/policy") {
         return Response.json(skillsList);
       }
-      if (
-        url.pathname === "/projects/demo/skills" ||
-        url.pathname === "/projects/demo/skills/policy"
-      ) {
+      if (apiPath === "/projects/demo/skills" || apiPath === "/projects/demo/skills/policy") {
         return Response.json(skillsList);
       }
-      if (url.pathname === "/mcp/servers/remote/logs") {
+      if (apiPath === "/mcp/servers/remote/logs") {
         return Response.json(logsResp);
       }
-      if (url.pathname === "/mcp/servers/remote/oauth/login") {
+      if (apiPath === "/mcp/servers/remote/oauth/login") {
         return Response.json({ sessionId: "oa-1", server: "remote" }, { status: 201 });
       }
-      if (url.pathname === "/mcp/servers/remote/oauth/login/oa-1/stream") {
+      if (apiPath === "/mcp/servers/remote/oauth/login/oa-1/stream") {
         return sseResponse([
           `event: auth_url\ndata: ${JSON.stringify({ type: "auth_url", url: "https://a.example", redirectUrl: "http://127.0.0.1/cb" })}\n\n`,
           `event: progress\ndata: ${JSON.stringify({ type: "progress", message: "Exchanging" })}\n\n`,
@@ -1731,22 +1733,19 @@ test("protocol 4B schemas and EeveeClient methods validate Skills, MCP OAuth/log
         ]);
       }
       if (
-        url.pathname === "/mcp/servers/remote/oauth/login/oa-1/input" ||
-        url.pathname === "/mcp/servers/remote/oauth/login/oa-1/cancel" ||
-        url.pathname === "/mcp/servers/remote/oauth"
+        apiPath === "/mcp/servers/remote/oauth/login/oa-1/input" ||
+        apiPath === "/mcp/servers/remote/oauth/login/oa-1/cancel" ||
+        apiPath === "/mcp/servers/remote/oauth"
       ) {
         return Response.json({ ok: true });
       }
-      if (
-        url.pathname === "/projects/demo/mcp" ||
-        url.pathname === "/projects/demo/mcp/servers/local"
-      ) {
+      if (apiPath === "/projects/demo/mcp" || apiPath === "/projects/demo/mcp/servers/local") {
         return Response.json(projectMcpState);
       }
-      if (url.pathname === "/projects/demo/mcp/reconnect") {
+      if (apiPath === "/projects/demo/mcp/reconnect") {
         return Response.json({ status: [extendedSnapshot] });
       }
-      if (url.pathname === "/projects/demo/mcp/servers/local/logs") {
+      if (apiPath === "/projects/demo/mcp/servers/local/logs") {
         return Response.json({ server: "local", lines: ["local-log"] });
       }
       return Response.json({ code: "not_found", message: "missing" }, { status: 404 });
@@ -1818,21 +1817,20 @@ test("EeveeClient project-scoped MCP OAuth methods hit expected routes, bodies, 
     fetch: async (input, init) => {
       const url = new URL(String(input));
       const method = init?.method ?? "GET";
+      assert.ok(url.pathname.startsWith("/api/"), `expected /api/ prefix, got ${url.pathname}`);
+      const apiPath = url.pathname.slice(4);
       calls.push({
         method,
-        pathname: url.pathname,
+        pathname: apiPath,
         body: typeof init?.body === "string" ? init.body : undefined,
       });
 
-      if (
-        method === "POST" &&
-        url.pathname === "/projects/proj-1/mcp/servers/srv%20one/oauth/login"
-      ) {
+      if (method === "POST" && apiPath === "/projects/proj-1/mcp/servers/srv%20one/oauth/login") {
         return Response.json({ sessionId: "poa-1", server: "srv one" }, { status: 201 });
       }
       if (
         method === "GET" &&
-        url.pathname === "/projects/proj-1/mcp/servers/srv%20one/oauth/login/poa-1/stream"
+        apiPath === "/projects/proj-1/mcp/servers/srv%20one/oauth/login/poa-1/stream"
       ) {
         if (streamMode === "error") {
           return sseResponse([
@@ -1852,17 +1850,17 @@ test("EeveeClient project-scoped MCP OAuth methods hit expected routes, bodies, 
       }
       if (
         method === "POST" &&
-        url.pathname === "/projects/proj-1/mcp/servers/srv%20one/oauth/login/poa-1/input"
+        apiPath === "/projects/proj-1/mcp/servers/srv%20one/oauth/login/poa-1/input"
       ) {
         return Response.json({ ok: true });
       }
       if (
         method === "POST" &&
-        url.pathname === "/projects/proj-1/mcp/servers/srv%20one/oauth/login/poa-1/cancel"
+        apiPath === "/projects/proj-1/mcp/servers/srv%20one/oauth/login/poa-1/cancel"
       ) {
         return Response.json({ ok: true });
       }
-      if (method === "DELETE" && url.pathname === "/projects/proj-1/mcp/servers/srv%20one/oauth") {
+      if (method === "DELETE" && apiPath === "/projects/proj-1/mcp/servers/srv%20one/oauth") {
         return Response.json({ ok: true });
       }
       return Response.json({ code: "not_found", message: "missing" }, { status: 404 });
@@ -1940,61 +1938,60 @@ test("EeveeClient scoped mcp() and skills() sub-clients dispatch global and proj
     fetch: async (input, init) => {
       const url = new URL(String(input));
       const method = init?.method ?? "GET";
+      assert.ok(url.pathname.startsWith("/api/"), `expected /api/ prefix, got ${url.pathname}`);
+      const apiPath = url.pathname.slice(4);
       calls.push({
         method,
-        pathname: url.pathname,
+        pathname: apiPath,
         body: typeof init?.body === "string" ? init.body : undefined,
       });
 
-      if (url.pathname === "/mcp" || url.pathname === "/mcp/servers/srv%20a") {
+      if (apiPath === "/mcp" || apiPath === "/mcp/servers/srv%20a") {
         return Response.json(globalMcpState);
       }
-      if (
-        url.pathname === "/mcp/reconnect" ||
-        url.pathname === "/projects/proj%201/mcp/reconnect"
-      ) {
+      if (apiPath === "/mcp/reconnect" || apiPath === "/projects/proj%201/mcp/reconnect") {
         return Response.json({ status: globalMcpState.status });
       }
-      if (url.pathname === "/mcp/servers/srv%20a/logs") {
+      if (apiPath === "/mcp/servers/srv%20a/logs") {
         return Response.json({ server: "srv a", lines: ["g1"] });
       }
-      if (url.pathname === "/mcp/servers/srv%20a/oauth/login") {
+      if (apiPath === "/mcp/servers/srv%20a/oauth/login") {
         return Response.json({ sessionId: "gs1", server: "srv a" }, { status: 201 });
       }
-      if (url.pathname === "/mcp/servers/srv%20a/oauth/login/gs1/stream") {
+      if (apiPath === "/mcp/servers/srv%20a/oauth/login/gs1/stream") {
         return sseResponse([`event: complete\ndata: ${JSON.stringify({ type: "complete" })}\n\n`]);
       }
       if (
-        url.pathname === "/projects/proj%201/mcp" ||
-        url.pathname === "/projects/proj%201/mcp/servers/srv%20a"
+        apiPath === "/projects/proj%201/mcp" ||
+        apiPath === "/projects/proj%201/mcp/servers/srv%20a"
       ) {
         return Response.json(projectMcpState);
       }
-      if (url.pathname === "/projects/proj%201/mcp/servers/srv%20a/logs") {
+      if (apiPath === "/projects/proj%201/mcp/servers/srv%20a/logs") {
         return Response.json({ server: "srv a", lines: ["p1"] });
       }
-      if (url.pathname === "/projects/proj%201/mcp/servers/srv%20a/oauth/login") {
+      if (apiPath === "/projects/proj%201/mcp/servers/srv%20a/oauth/login") {
         return Response.json({ sessionId: "ps1", server: "srv a" }, { status: 201 });
       }
-      if (url.pathname === "/projects/proj%201/mcp/servers/srv%20a/oauth/login/ps1/stream") {
+      if (apiPath === "/projects/proj%201/mcp/servers/srv%20a/oauth/login/ps1/stream") {
         return sseResponse([
           `event: error\ndata: ${JSON.stringify({ type: "error", code: "denied", message: "No" })}\n\n`,
         ]);
       }
       if (
-        url.pathname.endsWith("/oauth/login/gs1/input") ||
-        url.pathname.endsWith("/oauth/login/gs1/cancel") ||
-        url.pathname.endsWith("/oauth") ||
-        url.pathname.endsWith("/oauth/login/ps1/input") ||
-        url.pathname.endsWith("/oauth/login/ps1/cancel")
+        apiPath.endsWith("/oauth/login/gs1/input") ||
+        apiPath.endsWith("/oauth/login/gs1/cancel") ||
+        apiPath.endsWith("/oauth") ||
+        apiPath.endsWith("/oauth/login/ps1/input") ||
+        apiPath.endsWith("/oauth/login/ps1/cancel")
       ) {
         return Response.json({ ok: true });
       }
       if (
-        url.pathname === "/skills" ||
-        url.pathname === "/skills/policy" ||
-        url.pathname === "/projects/proj%201/skills" ||
-        url.pathname === "/projects/proj%201/skills/policy"
+        apiPath === "/skills" ||
+        apiPath === "/skills/policy" ||
+        apiPath === "/projects/proj%201/skills" ||
+        apiPath === "/projects/proj%201/skills/policy"
       ) {
         return Response.json(skillsList);
       }
@@ -2595,23 +2592,23 @@ test("EeveeClient exposes domain sub-clients with flat method parity and termina
     token: "subclient-tok",
     fetch: async (input) => {
       const url = new URL(String(input));
-      if (url.pathname === "/health") {
+      if (url.pathname === "/api/health") {
         return Response.json({
           ok: true,
           protocolVersion: PROTOCOL_VERSION,
           engineVersion: "0.0.1",
         });
       }
-      if (url.pathname === "/projects") {
+      if (url.pathname === "/api/projects") {
         return Response.json({ projects: [] });
       }
-      if (url.pathname === "/providers") {
+      if (url.pathname === "/api/providers") {
         return Response.json({ providers: [] });
       }
-      if (url.pathname === "/projects/demo/conversations/router/entries") {
+      if (url.pathname === "/api/projects/demo/conversations/router/entries") {
         return Response.json({ entries: [] });
       }
-      if (url.pathname === "/projects/demo/board/stream") {
+      if (url.pathname === "/api/projects/demo/board/stream") {
         return sseResponse([
           `event: board\ndata: ${JSON.stringify({ workers: [], tickets: [], questions: [] })}\n\n`,
           `event: end\ndata: ${JSON.stringify({ reason: "closed" })}\n\n`,
@@ -2714,7 +2711,7 @@ test("Task 6 protocol schemas and client methods decode merge updates, project t
         method: init?.method ?? "GET",
         ...(typeof init?.body === "string" ? { body: init.body } : {}),
       });
-      if (url.pathname === "/projects/demo/tasks") {
+      if (url.pathname === "/api/projects/demo/tasks") {
         return Response.json({
           tasks: [
             {
@@ -2727,18 +2724,21 @@ test("Task 6 protocol schemas and client methods decode merge updates, project t
           ],
         });
       }
-      if (url.pathname === "/projects/demo/tickets" && init?.method === "POST") {
+      if (url.pathname === "/api/projects/demo/tickets" && init?.method === "POST") {
         return Response.json({ ticket: sampleTicket }, { status: 201 });
       }
-      if (url.pathname === "/projects/demo/tickets/ticket-8k2m9p" && init?.method === "PATCH") {
+      if (url.pathname === "/api/projects/demo/tickets/ticket-8k2m9p" && init?.method === "PATCH") {
         return Response.json({
           ticket: { ...sampleTicket, title: "Updated Spec", updatedAt: 150 },
         });
       }
-      if (url.pathname === "/projects/demo/tickets/ticket-8k2m9p" && init?.method === "DELETE") {
+      if (
+        url.pathname === "/api/projects/demo/tickets/ticket-8k2m9p" &&
+        init?.method === "DELETE"
+      ) {
         return Response.json({ ok: true, id: "ticket-8k2m9p" });
       }
-      if (url.pathname === "/boards/stream") {
+      if (url.pathname === "/api/boards/stream") {
         return sseResponse([
           `event: snapshot\ndata: ${JSON.stringify({ boards: { p1: emptyBoard } })}\n\n`,
           `event: board\ndata: ${JSON.stringify({ projectId: "p2", board: emptyBoard })}\n\n`,
@@ -2754,7 +2754,7 @@ test("Task 6 protocol schemas and client methods decode merge updates, project t
   const tasks = await client.listProjectTasks("demo", { status: "active", limit: 5 });
   assert.equal(tasks.tasks.length, 1);
   assert.equal(tasks.tasks[0]?.workerId, "worker-b2c3d4");
-  assert.equal(requests[0]?.url, "/projects/demo/tasks?status=active&limit=5");
+  assert.equal(requests[0]?.url, "/api/projects/demo/tasks?status=active&limit=5");
 
   const createdTicket = await client.createTicket("demo", {
     title: "Draft Spec",
@@ -2763,19 +2763,19 @@ test("Task 6 protocol schemas and client methods decode merge updates, project t
   });
   assert.equal(createdTicket.ticket.id, "ticket-8k2m9p");
   assert.equal(requests[1]?.method, "POST");
-  assert.equal(requests[1]?.url, "/projects/demo/tickets");
+  assert.equal(requests[1]?.url, "/api/projects/demo/tickets");
 
   const updatedTicket = await client.updateTicket("demo", "ticket-8k2m9p", {
     title: "Updated Spec",
   });
   assert.equal(updatedTicket.ticket.title, "Updated Spec");
   assert.equal(requests[2]?.method, "PATCH");
-  assert.equal(requests[2]?.url, "/projects/demo/tickets/ticket-8k2m9p");
+  assert.equal(requests[2]?.url, "/api/projects/demo/tickets/ticket-8k2m9p");
 
   const deletedTicket = await client.deleteTicket("demo", "ticket-8k2m9p");
   assert.deepEqual(deletedTicket, { ok: true, id: "ticket-8k2m9p" });
   assert.equal(requests[3]?.method, "DELETE");
-  assert.equal(requests[3]?.url, "/projects/demo/tickets/ticket-8k2m9p");
+  assert.equal(requests[3]?.url, "/api/projects/demo/tickets/ticket-8k2m9p");
 
   const allEvents: AllBoardsStreamEvent[] = [];
   for await (const evt of client.streamAllBoards()) {
@@ -2836,9 +2836,36 @@ test("ListDirectoriesQuerySchema, ListDirectoriesResponseSchema, and client.list
 
   const res1 = await client.listDirectories();
   assert.deepEqual(res1, sampleResponse);
-  assert.equal(requests[0], "/fs/directories");
+  assert.equal(requests[0], "/api/fs/directories");
 
   const res2 = await client.listDirectories({ path: "~/Projects", limit: 50 });
   assert.deepEqual(res2, sampleResponse);
-  assert.equal(requests[1], "/fs/directories?path=%7E%2FProjects&limit=50");
+  assert.equal(requests[1], "/api/fs/directories?path=%7E%2FProjects&limit=50");
+});
+
+test("context-budget helpers, ProjectEnvSchema, and EngineSettingsPatchSchema enforce contracts", () => {
+  assert.equal(effectiveContextTokens(1_000_000, 400_000), 400_000);
+  assert.equal(effectiveContextTokens(200_000, 400_000), 200_000 - 16_384);
+  assert.equal(effectiveContextTokens(undefined, 400_000), 400_000);
+  assert.equal(estimateTokens("hello world"), 3);
+  assert.equal(estimateTokens("中文测试"), 4);
+
+  const checkCreate = compile(CreateProjectRequestSchema);
+  assert.equal(
+    checkCreate.check({ workspaces: ["/ws"], env: { VALID_KEY_1: "ok", _PRIVATE: "1" } }),
+    true,
+  );
+  assert.equal(checkCreate.check({ workspaces: ["/ws"], env: { "123BAD": "no" } }), false);
+
+  const checkPatch = compile(EngineSettingsPatchSchema);
+  assert.equal(
+    checkPatch.check({
+      models: { router: { provider: "anthropic", modelId: "claude-sonnet-4" }, worker: null },
+      tools: null,
+      merge: false,
+      routerInstructions: null,
+      promptTemplates: null,
+    }),
+    true,
+  );
 });

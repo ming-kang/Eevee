@@ -1,13 +1,14 @@
-import type { BoardViewPayload, ConversationRef } from "@eevee/protocol";
-import { formatCost, formatTokens } from "../../lib/format.ts";
-import { useI18n } from "../../lib/i18n.ts";
 import {
-  computeEffectiveContextTokens,
+  type BoardViewPayload,
+  type ConversationRef,
   DEFAULT_ROUTER_CONTEXT_TOKENS,
   DEFAULT_ROUTER_MEMORY_VIEW_RATIO,
   DEFAULT_WORKER_CONTEXT_TOKENS,
   DEFAULT_WORKER_KEEP_RECENT_RATIO,
-} from "../../lib/memory-budget.ts";
+  effectiveContextTokens,
+} from "@eevee/protocol";
+import { formatCost, formatTokens } from "../../lib/format.ts";
+import { useI18n } from "../../lib/i18n.ts";
 import { findModelInfo } from "../../lib/model-choice.ts";
 import type { ContextUsage, SessionUsageSummary } from "../../lib/transcript.ts";
 import { useEngineSettingsAndModels } from "../../lib/useEngineSettings.ts";
@@ -41,10 +42,7 @@ export function ComposerDockStats({
   const targetContextTokens = isRouter
     ? (globalSettings?.routerContextTokens ?? DEFAULT_ROUTER_CONTEXT_TOKENS)
     : (globalSettings?.workerContextTokens ?? DEFAULT_WORKER_CONTEXT_TOKENS);
-  const effectiveCap = computeEffectiveContextTokens(
-    activeModelInfo?.contextWindow,
-    targetContextTokens,
-  );
+  const effectiveCap = effectiveContextTokens(activeModelInfo?.contextWindow, targetContextTokens);
 
   const keepRatio = isRouter
     ? 0

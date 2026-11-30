@@ -2,16 +2,19 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { EngineSettings } from "@eevee/protocol";
 import {
-  buildEngineSettingsFromForm,
-  configFormFromSettings,
+  buildMemoryBudgetSettingsPatch,
+  buildRunPolicySettingsPatch,
   formatTokenShorthand,
-  hasConfigFormErrors,
-  isConfigFormDirty,
+  hasFormErrors,
+  isFormDirty,
+  memoryBudgetFormFromSettings,
   minutesTextToMs,
   msToMinutesText,
   msToSecondsText,
+  runPolicyFormFromSettings,
   secondsTextToMs,
-  validateConfigForm,
+  validateMemoryBudgetForm,
+  validateRunPolicyForm,
 } from "../src/components/settings/config-form.ts";
 import { cleanToolsSettings } from "../src/components/settings/tools-settings.ts";
 
@@ -34,17 +37,20 @@ test("duration helpers convert ms to human seconds and minutes without precision
   assert.equal(minutesTextToMs(""), undefined);
 });
 
-test("configFormFromSettings and buildEngineSettingsFromForm roundtrip cleanly and detect dirty state", () => {
+test("runPolicy and memoryBudget forms produce disjoint settings patches without touching other slices", () => {
   const settings: EngineSettings = {
     maxActiveWorkers: 4,
     backgroundAfterMs: 15_000,
     routerContextTokens: 360_000,
-    routerMemoryViewRatio: 0.1,
+    routerMemoryViewRatio: 0.15,
     workerContextTokens: 320_000,
     workerKeepRecentRatio: 0.1,
     idleHibernateMs: 900_000,
+    routerInstructions: "Global rule",
+    promptTemplates: [{ name: "review", content: "Review diff" }],
     models: {
       router: { provider: "anthropic", modelId: "claude-sonnet-4" },
+      dreamer: { provider: "anthropic", modelId: "claude-haiku-4-5" },
     },
     tools: {
       worker: { powershell: true },
@@ -52,19 +58,48 @@ test("configFormFromSettings and buildEngineSettingsFromForm roundtrip cleanly a
     },
   };
 
-  const form = configFormFromSettings(settings);
-  assert.equal(form.backgroundAfterSec, "15");
-  assert.equal(form.routerMemoryViewPct, "10");
-  assert.equal(form.workerContextTokens, "320000");
-  assert.equal(form.workerKeepRecentPct, "10");
-  assert.equal(form.idleHibernateMin, "15");
-  assert.equal(form.inlineBudget, "4000");
-  assert.equal(isConfigFormDirty(form, form), false);
-  assert.deepEqual(buildEngineSettingsFromForm(form), settings);
+  const runForm = runPolicyFormFromSettings(settings);
+  assert.equal(runForm.backgroundAfterSec, "15");
+  assert.equal(runForm.idleHibernateMin, "15");
+  assert.equal(runForm.inlineBudget, "4000");
+  assert.equal(isFormDirty(runForm, runForm), false);
 
-  const edited = { ...form, backgroundAfterSec: "20" };
-  assert.equal(isConfigFormDirty(edited, form), true);
-  assert.equal(buildEngineSettingsFromForm(edited).backgroundAfterMs, 20_000);
+  const runPatch = buildRunPolicySettingsPatch(runForm);
+  assert.deepEqual(runPatch, {
+    maxActiveWorkers: 4,
+    backgroundAfterMs: 15_000,
+    idleHibernateMs: 900_000,
+    models: {
+      router: { provider: "anthropic", modelId: "claude-sonnet-4" },
+      worker: null,
+    },
+    tools: {
+      worker: { powershell: true },
+      codemode: { mode: "only", inlineBudget: 4000 },
+    },
+    merge: false,
+  });
+  assert.equal("routerInstructions" in runPatch, false);
+  assert.equal("promptTemplates" in runPatch, false);
+  assert.equal("routerContextTokens" in runPatch, false);
+
+  const memForm = memoryBudgetFormFromSettings(settings);
+  assert.equal(memForm.routerMemoryViewPct, "15");
+  assert.equal(memForm.workerContextTokens, "320000");
+  assert.equal(memForm.workerKeepRecentPct, "10");
+
+  const memPatch = buildMemoryBudgetSettingsPatch(memForm);
+  assert.deepEqual(memPatch, {
+    models: {
+      dreamer: { provider: "anthropic", modelId: "claude-haiku-4-5" },
+    },
+    routerContextTokens: 360_000,
+    routerMemoryViewRatio: 0.15,
+    workerContextTokens: 320_000,
+    workerKeepRecentRatio: 0.1,
+  });
+  assert.equal("tools" in memPatch, false);
+  assert.equal("routerInstructions" in memPatch, false);
 
   const normalizedDefaultTools = cleanToolsSettings(
     { codemode: { mode: "on" }, router: { read: true }, worker: { ls: false } },
@@ -73,26 +108,37 @@ test("configFormFromSettings and buildEngineSettingsFromForm roundtrip cleanly a
   assert.equal(normalizedDefaultTools, undefined);
 });
 
-test("validateConfigForm reports field errors and formatTokenShorthand summarizes large budgets", () => {
-  const base = configFormFromSettings({});
-  assert.equal(hasConfigFormErrors(validateConfigForm(base)), false);
+test("validateRunPolicyForm and validateMemoryBudgetForm report field errors cleanly", () => {
+  const baseRun = runPolicyFormFromSettings({});
+  assert.equal(hasFormErrors(validateRunPolicyForm(baseRun)), false);
 
-  const invalid = {
-    ...base,
+  const invalidRun = {
+    ...baseRun,
     maxActiveWorkers: "-1",
     backgroundAfterSec: "fast",
-    routerContextTokens: "0",
     idleHibernateMin: "",
     inlineBudget: "12.5",
   };
-  const errors = validateConfigForm(invalid);
-  assert.equal(hasConfigFormErrors(errors), true);
-  assert.ok(errors.maxActiveWorkers);
-  assert.ok(errors.backgroundAfterSec);
-  assert.ok(errors.routerContextTokens);
-  assert.ok(errors.idleHibernateMin);
-  assert.ok(errors.inlineBudget);
-  assert.throws(() => buildEngineSettingsFromForm(invalid));
+  const runErrors = validateRunPolicyForm(invalidRun);
+  assert.equal(hasFormErrors(runErrors), true);
+  assert.ok(runErrors.maxActiveWorkers);
+  assert.ok(runErrors.backgroundAfterSec);
+  assert.ok(runErrors.idleHibernateMin);
+  assert.ok(runErrors.inlineBudget);
+  assert.throws(() => buildRunPolicySettingsPatch(invalidRun));
+
+  const baseMem = memoryBudgetFormFromSettings({});
+  assert.equal(hasFormErrors(validateMemoryBudgetForm(baseMem)), false);
+  const invalidMem = {
+    ...baseMem,
+    routerContextTokens: "0",
+    routerMemoryViewPct: "95",
+  };
+  const memErrors = validateMemoryBudgetForm(invalidMem);
+  assert.equal(hasFormErrors(memErrors), true);
+  assert.ok(memErrors.routerContextTokens);
+  assert.ok(memErrors.routerMemoryViewPct);
+  assert.throws(() => buildMemoryBudgetSettingsPatch(invalidMem));
 
   assert.equal(formatTokenShorthand("80000"), "80k");
   assert.equal(formatTokenShorthand("12500"), "12.5k");

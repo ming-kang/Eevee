@@ -41,6 +41,8 @@ import {
   MemoryForestResponseSchema,
   type MemorySearchResponse,
   MemorySearchResponseSchema,
+  type MemorySpanZoomResponse,
+  MemorySpanZoomResponseSchema,
   type OutputSlice,
   type ProjectMemoryResponse,
   ProjectMemoryResponseSchema,
@@ -197,19 +199,22 @@ export function createProjectsClient(transport: HttpTransport) {
       );
     },
 
-    getProjectMemoryForest(
-      id: string,
-      options?: { readonly span?: string },
-      signal?: AbortSignal,
-    ): Promise<MemoryForestResponse> {
-      const qs = new URLSearchParams();
-      if (options?.span !== undefined && options.span.trim() !== "") {
-        qs.set("span", options.span.trim());
-      }
-      const suffix = qs.size > 0 ? `?${qs.toString()}` : "";
+    getProjectMemoryForest(id: string, signal?: AbortSignal): Promise<MemoryForestResponse> {
       return transport.get(
-        `/projects/${encodeURIComponent(id)}/memory/forest${suffix}`,
+        `/projects/${encodeURIComponent(id)}/memory/forest`,
         MemoryForestResponseSchema,
+        signal,
+      );
+    },
+
+    getProjectMemorySpan(
+      id: string,
+      span: string,
+      signal?: AbortSignal,
+    ): Promise<MemorySpanZoomResponse> {
+      return transport.get(
+        `/projects/${encodeURIComponent(id)}/memory/spans/${encodeURIComponent(span)}`,
+        MemorySpanZoomResponseSchema,
         signal,
       );
     },
@@ -484,19 +489,6 @@ export function createProjectsClient(transport: HttpTransport) {
         `/projects/${encodeURIComponent(projectId)}/workers/${encodeURIComponent(workerId)}`,
         WorkerResponseSchema,
         input,
-        signal,
-      );
-    },
-
-    closeWorker(
-      projectId: string,
-      workerId: WorkerId,
-      signal?: AbortSignal,
-    ): Promise<WorkerResponse> {
-      return transport.post(
-        `/projects/${encodeURIComponent(projectId)}/workers/${encodeURIComponent(workerId)}/close`,
-        WorkerResponseSchema,
-        undefined,
         signal,
       );
     },

@@ -1,37 +1,27 @@
 import { RestartAltIcon, UndoIcon } from "@earendil-works/elanor-icons-react";
 import { Button, Field, Input, PageHeader, Section } from "@earendil-works/elanor-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { api } from "../../lib/api.ts";
-import { formatTokens } from "../../lib/format.ts";
-import { useI18n } from "../../lib/i18n.ts";
 import {
-  computeEffectiveContextTokens,
   DEFAULT_ROUTER_CONTEXT_TOKENS,
   DEFAULT_ROUTER_MEMORY_VIEW_RATIO,
   DEFAULT_WORKER_CONTEXT_TOKENS,
   DEFAULT_WORKER_KEEP_RECENT_RATIO,
-} from "../../lib/memory-budget.ts";
+  effectiveContextTokens,
+} from "@eevee/protocol";
+import { useCallback } from "react";
+import { formatTokens } from "../../lib/format.ts";
+import { useI18n } from "../../lib/i18n.ts";
 import { findModelInfo } from "../../lib/model-choice.ts";
-import { SHORTCUT_PRIORITY, useShortcutLayer } from "../../lib/shortcut-stack.ts";
-import { showToast } from "../../lib/toasts.ts";
-import { useAbortableAsync } from "../../lib/useAbortableAsync.ts";
-import {
-  setCachedEngineSettings,
-  useEngineSettingsAndModels,
-} from "../../lib/useEngineSettings.ts";
 import { ModelChoiceMenu } from "../ModelChoiceMenu.tsx";
 import {
-  buildEngineSettingsFromForm,
-  type ConfigFormState,
-  configFormFromSettings,
+  buildMemoryBudgetSettingsPatch,
   formatTokenShorthand,
-  hasConfigFormErrors,
-  INITIAL_CONFIG_FORM_STATE,
-  isConfigFormDirty,
+  INITIAL_MEMORY_BUDGET_FORM,
+  memoryBudgetFormFromSettings,
   parsePositiveInt,
   percentTextToRatio,
   ratioToPercentText,
-  validateConfigForm,
+  useSettingsSliceForm,
+  validateMemoryBudgetForm,
 } from "./config-form.ts";
 
 type BudgetSegment = {
@@ -43,7 +33,7 @@ type BudgetSegment = {
 
 function BudgetBreakdownBar({
   segments,
-  effectiveTokens,
+  effectiveTokens: effective,
   targetTokens,
   contextWindow,
 }: {
@@ -53,14 +43,14 @@ function BudgetBreakdownBar({
   readonly contextWindow: number | undefined;
 }) {
   const { t } = useI18n();
-  const capped = contextWindow !== undefined && effectiveTokens < targetTokens;
+  const capped = contextWindow !== undefined && effective < targetTokens;
   const note =
     contextWindow === undefined
-      ? t("memorySettings.noModelWindow", { effective: formatTokens(effectiveTokens) })
+      ? t("memorySettings.noModelWindow", { effective: formatTokens(effective) })
       : capped
         ? t("memorySettings.effectiveCap", {
             window: formatTokens(contextWindow),
-            effective: formatTokens(effectiveTokens),
+            effective: formatTokens(effective),
           })
         : t("memorySettings.modelWindow", { window: formatTokens(contextWindow) });
 
@@ -96,61 +86,27 @@ function BudgetBreakdownBar({
 
 export function MemorySettingsTab() {
   const { t } = useI18n();
-  const { availableModels, refresh: refreshSharedModels } = useEngineSettingsAndModels(true);
-  const [form, setForm] = useState<ConfigFormState>(INITIAL_CONFIG_FORM_STATE);
-  const [savedForm, setSavedForm] = useState<ConfigFormState>(INITIAL_CONFIG_FORM_STATE);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | undefined>(undefined);
-  const { run: runLoad } = useAbortableAsync();
-
-  const patchForm = (patch: Partial<ConfigFormState>) => {
-    setForm((prev) => ({ ...prev, ...patch }));
-  };
-
-  const load = useCallback(async () => {
-    setError(undefined);
-    try {
-      const settings = await runLoad((signal) => api.getSettings(signal));
-      if (!settings) return;
-      setCachedEngineSettings(settings);
-      const loaded = configFormFromSettings(settings);
-      setForm(loaded);
-      setSavedForm(loaded);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  }, [runLoad]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const fieldErrors = useMemo(() => validateConfigForm(form), [form]);
-  const invalid = hasConfigFormErrors(fieldErrors);
-  const dirty = useMemo(() => isConfigFormDirty(form, savedForm), [form, savedForm]);
-
-  const saveSettings = useCallback(async () => {
-    if (saving || !dirty || invalid) return;
-    setSaving(true);
-    setError(undefined);
-    try {
-      const updated = await api.putSettings(buildEngineSettingsFromForm(form));
-      setCachedEngineSettings(updated);
-      const nextSaved = configFormFromSettings(updated);
-      setForm(nextSaved);
-      setSavedForm(nextSaved);
-      showToast(t("common.saved"));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSaving(false);
-    }
-  }, [dirty, form, invalid, saving, t]);
-
-  const discardChanges = useCallback(() => {
-    setForm(savedForm);
-    setError(undefined);
-  }, [savedForm]);
+  const {
+    settings,
+    availableModels,
+    refreshSharedModels,
+    form,
+    setForm,
+    patchForm,
+    fieldErrors,
+    invalid,
+    dirty,
+    saving,
+    error,
+    saveSettings,
+    discardChanges,
+  } = useSettingsSliceForm({
+    shortcutId: "memory-settings-tab-save",
+    initial: INITIAL_MEMORY_BUDGET_FORM,
+    fromSettings: memoryBudgetFormFromSettings,
+    validate: validateMemoryBudgetForm,
+    buildPatch: buildMemoryBudgetSettingsPatch,
+  });
 
   const resetDefaults = useCallback(() => {
     setForm((prev) => ({
@@ -160,33 +116,18 @@ export function MemorySettingsTab() {
       workerContextTokens: String(DEFAULT_WORKER_CONTEXT_TOKENS),
       workerKeepRecentPct: ratioToPercentText(DEFAULT_WORKER_KEEP_RECENT_RATIO),
     }));
-  }, []);
+  }, [setForm]);
 
-  useShortcutLayer({
-    id: "memory-settings-tab-save",
-    active: true,
-    priority: SHORTCUT_PRIORITY.OVERLAY,
-    onKeyDown: (event) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
-        event.preventDefault();
-        void saveSettings();
-        return true;
-      }
-      return false;
-    },
-  });
-
-  const routerModelInfo = findModelInfo(availableModels, form.routerModel);
-  const workerModelInfo = findModelInfo(availableModels, form.workerModel ?? form.routerModel);
+  const routerChoice = settings?.models?.router;
+  const workerChoice = settings?.models?.worker ?? routerChoice;
+  const routerModelInfo = findModelInfo(availableModels, routerChoice);
+  const workerModelInfo = findModelInfo(availableModels, workerChoice);
 
   const routerTarget = parsePositiveInt(form.routerContextTokens) ?? DEFAULT_ROUTER_CONTEXT_TOKENS;
   const routerViewRatio =
     percentTextToRatio(form.routerMemoryViewPct) ?? DEFAULT_ROUTER_MEMORY_VIEW_RATIO;
   const routerHeadroomRatio = Math.max(0, 1 - routerViewRatio);
-  const routerEffective = computeEffectiveContextTokens(
-    routerModelInfo?.contextWindow,
-    routerTarget,
-  );
+  const routerEffective = effectiveContextTokens(routerModelInfo?.contextWindow, routerTarget);
   const routerViewTokens = Math.round(routerEffective * routerViewRatio);
   const routerHeadroomTokens = Math.max(0, routerEffective - routerViewTokens);
 
@@ -194,10 +135,7 @@ export function MemorySettingsTab() {
   const workerKeepRatio =
     percentTextToRatio(form.workerKeepRecentPct) ?? DEFAULT_WORKER_KEEP_RECENT_RATIO;
   const workerHeadroomRatio = Math.max(0, 1 - workerKeepRatio);
-  const workerEffective = computeEffectiveContextTokens(
-    workerModelInfo?.contextWindow,
-    workerTarget,
-  );
+  const workerEffective = effectiveContextTokens(workerModelInfo?.contextWindow, workerTarget);
   const workerRecentTokens = Math.round(workerEffective * workerKeepRatio);
   const workerHeadroomTokens = Math.max(0, workerEffective - workerRecentTokens);
 

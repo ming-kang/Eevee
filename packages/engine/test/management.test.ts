@@ -349,9 +349,9 @@ test("providers list, API key login/logout, and interactive OAuth & cancel flows
       const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
       const authHeader = { Authorization: `Bearer ${foreground.token}` };
 
-      const unauthProviders = await fetch(`${foreground.url}/providers`);
+      const unauthProviders = await fetch(`${foreground.url}/api/providers`);
       assert.equal(unauthProviders.status, 401);
-      const wrongMethodProviders = await fetch(`${foreground.url}/providers`, {
+      const wrongMethodProviders = await fetch(`${foreground.url}/api/providers`, {
         method: "PUT",
         headers: authHeader,
       });
@@ -818,7 +818,7 @@ test("shared McpHub propagates live MCP reloads to multiple open projects and su
         ["/mcp/servers/bad", { config: {} }],
         ["/mcp/servers/bad", { config: { enabled: false } }],
       ] as const) {
-        const res = await fetch(`${foreground.url}${path}`, {
+        const res = await fetch(`${foreground.url}/api${path}`, {
           method: "PUT",
           headers: {
             Authorization: `Bearer ${foreground.token}`,
@@ -1930,8 +1930,6 @@ test("memory settings defaults, ratio validation, forest inspection, and memory 
       const defaultForest = await client.getProjectMemoryForest(projectId);
       assert.equal(defaultForest.budget.targetTokens, 400_000);
       assert.equal(defaultForest.budget.effectiveTokens, 400_000);
-      assert.equal(defaultForest.budget.keepRecentRatio, 0);
-      assert.equal(defaultForest.budget.keepRecentTokens, 0);
       assert.equal(defaultForest.budget.memoryViewRatio, 0.1);
       assert.equal(defaultForest.budget.viewMaxTokens, 40_000);
       assert.equal(defaultForest.budget.headroomTokens, 360_000);
@@ -1960,7 +1958,6 @@ test("memory settings defaults, ratio validation, forest inspection, and memory 
       assert.equal(forest.budget.targetTokens, 360_000);
       assert.equal(forest.budget.effectiveTokens, 360_000);
       assert.equal(forest.budget.contextWindow, 1_000_000);
-      assert.equal(forest.budget.keepRecentTokens, 0);
       assert.equal(forest.budget.viewMaxTokens, 54_000);
       assert.equal(forest.budget.headroomTokens, 306_000);
       assert.deepEqual(
@@ -1968,19 +1965,20 @@ test("memory settings defaults, ratio validation, forest inspection, and memory 
         ["0+2"],
       );
 
-      const zoomed = await client.getProjectMemoryForest(projectId, { span: "0+2" });
-      assert.equal(zoomed.span?.label, "0+2");
+      const zoomed = await client.getProjectMemorySpan(projectId, "0+2");
+      assert.equal(zoomed.span.label, "0+2");
       assert.deepEqual(
         zoomed.children?.map((n) => n.label),
         ["0+1", "1+1"],
       );
 
-      const leaf = await client.getProjectMemoryForest(projectId, { span: "0+1" });
-      assert.equal(leaf.span?.leafKind, "user");
-      assert.ok(leaf.span?.fullText?.includes("SQLite WAL"));
+      const leaf = await client.getProjectMemorySpan(projectId, "0+1");
+      assert.equal(leaf.span.leafKind, "user");
+      assert.ok(leaf.span.fullText?.includes("SQLite WAL"));
+      assert.equal(leaf.children, undefined);
 
       await assert.rejects(
-        () => client.getProjectMemoryForest(projectId, { span: "bad" }),
+        () => client.getProjectMemorySpan(projectId, "bad"),
         (err: unknown) => err instanceof EeveeApiError && err.status === 400,
       );
 
@@ -1988,6 +1986,50 @@ test("memory settings defaults, ratio validation, forest inspection, and memory 
       assert.equal(search.projectId, projectId);
       assert.ok(search.hits.length >= 1);
       assert.ok(search.hits.some((hit) => hit.snippet.includes("SQLite WAL")));
+    } finally {
+      await foreground.close();
+    }
+  });
+});
+
+test("project.env propagates to dedicated project MCP hub and hot-reloads on project update", async () => {
+  await withTempDir(async (dir) => {
+    const home = join(dir, "home");
+    const ws = join(dir, "workspace");
+    await mkdir(ws, { recursive: true });
+
+    const seenEnvs: Record<string, string | undefined>[] = [];
+    const envServer = new FakeMcpServer([mcpTool("ping", "Ping tool")]);
+
+    const foreground = await startForegroundEngine({
+      dataDir: home,
+      port: 0,
+      env: { BASE_KEY: "base" },
+      createMcpTransport: (_entry: McpServerEntry, _cwd: string, env) => {
+        seenEnvs.push({ ...env });
+        return envServer.createTransport();
+      },
+    });
+
+    try {
+      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      await client.upsertMcpServer("envcheck", {
+        config: { command: "envcheck-cmd", exposure: "direct" },
+      });
+      seenEnvs.length = 0;
+
+      const created = await client.createProject({
+        workspaces: [ws],
+        title: "EnvProj",
+        env: { PROJ_TOKEN: "v1" },
+      });
+      const projectId = created.project.id;
+      await foreground.engine.openProject(projectId);
+      await waitFor(() => seenEnvs.some((e) => e.PROJ_TOKEN === "v1"), "initial project.env MCP");
+      assert.equal(seenEnvs.at(-1)?.BASE_KEY, "base");
+
+      await client.updateProject(projectId, { env: { PROJ_TOKEN: "v2" } });
+      await waitFor(() => seenEnvs.some((e) => e.PROJ_TOKEN === "v2"), "updated project.env MCP");
     } finally {
       await foreground.close();
     }

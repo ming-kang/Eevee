@@ -25,7 +25,11 @@ import { useState } from "react";
 import { api } from "../lib/api.ts";
 import { useI18n } from "../lib/i18n.ts";
 import { showToast } from "../lib/toasts.ts";
-import { downloadTextFile, formatTranscriptMarkdown } from "../lib/transcript-export.ts";
+import {
+  downloadTextFile,
+  fetchAllConversationEntries,
+  formatTranscriptMarkdown,
+} from "../lib/transcript-export.ts";
 import { EvTooltip } from "./EvTooltip.tsx";
 
 export function ChatActionsMenu({
@@ -34,7 +38,6 @@ export function ChatActionsMenu({
   entries,
   disabled,
   onCompact,
-  onClear,
   onOpenWorker,
 }: {
   readonly project: ProjectSummary;
@@ -42,7 +45,6 @@ export function ChatActionsMenu({
   readonly entries: readonly EntryRecordPayload[];
   readonly disabled: boolean;
   readonly onCompact: () => Promise<void>;
-  readonly onClear: () => Promise<void>;
   readonly onOpenWorker: (workerId: WorkerId) => void;
 }) {
   const { t } = useI18n();
@@ -58,12 +60,13 @@ export function ChatActionsMenu({
   const isRouter = worker === undefined;
   const isOpenWorker = worker !== undefined && worker.status !== "closed";
 
-  const handleCompact = async () => {
+  const handleCompact = async (closeConfirmModal = false) => {
     setMenuOpen(false);
     setBusyAction(true);
     try {
       await onCompact();
-      showToast(t("chat.action.compacted"));
+      if (closeConfirmModal) setConfirmClearOpen(false);
+      showToast(isRouter ? t("chat.action.cleared") : t("chat.action.compacted"));
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), "danger");
     } finally {
@@ -71,35 +74,32 @@ export function ChatActionsMenu({
     }
   };
 
-  const handleClear = async () => {
+  const handleExport = async () => {
+    setMenuOpen(false);
     setBusyAction(true);
     try {
-      await onClear();
-      setConfirmClearOpen(false);
-      showToast(t("chat.action.cleared"));
+      const ref = worker ? worker.id : "router";
+      const allEntries = await fetchAllConversationEntries(project.id, ref);
+      const source = allEntries.length > 0 ? allEntries : entries;
+      const title = worker ? `${project.title} — ${worker.name}` : project.title;
+      const slug = (worker ? `${project.id}-${worker.id}` : project.id).replace(
+        /[^a-zA-Z0-9_-]+/g,
+        "-",
+      );
+      downloadTextFile(`${slug}.md`, formatTranscriptMarkdown(source, title));
+      showToast(t("chat.action.exported"));
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), "danger");
     } finally {
       setBusyAction(false);
     }
-  };
-
-  const handleExport = () => {
-    setMenuOpen(false);
-    const title = worker ? `${project.title} — ${worker.name}` : project.title;
-    const slug = (worker ? `${project.id}-${worker.id}` : project.id).replace(
-      /[^a-zA-Z0-9_-]+/g,
-      "-",
-    );
-    downloadTextFile(`${slug}.md`, formatTranscriptMarkdown(entries, title));
-    showToast(t("chat.action.exported"));
   };
 
   const handleCloseWorker = async () => {
     if (!worker) return;
     setBusyAction(true);
     try {
-      await api.closeWorker(project.id, worker.id);
+      await api.updateTicket(project.id, worker.ticketId, { status: "cancelled" });
       setConfirmCloseOpen(false);
       showToast(t("chat.action.workerClosed"));
     } catch (err) {
@@ -152,7 +152,7 @@ export function ChatActionsMenu({
                 <button
                   type="button"
                   className="ev-action-menu-item"
-                  onClick={() => void handleCompact()}
+                  onClick={() => void handleCompact(false)}
                 >
                   <CompressIcon width={15} height={15} />
                   <span>{t("chat.action.compact")}</span>
@@ -177,7 +177,7 @@ export function ChatActionsMenu({
                 type="button"
                 className="ev-action-menu-item"
                 disabled={entries.length === 0}
-                onClick={handleExport}
+                onClick={() => void handleExport()}
               >
                 <DownloadIcon width={15} height={15} />
                 <span>{t("chat.action.exportMarkdown")}</span>
@@ -235,7 +235,7 @@ export function ChatActionsMenu({
                   hierarchy="primary"
                   density="compact"
                   pending={busyAction}
-                  onClick={() => void handleClear()}
+                  onClick={() => void handleCompact(true)}
                 >
                   {t("chat.action.clear")}
                 </Button>

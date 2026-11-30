@@ -311,6 +311,7 @@ type PathParams = {
   readonly sessionId: string;
   readonly serverName: string;
   readonly taskId: string;
+  readonly span: string;
 };
 
 const PATH_PARAM_PARSERS: { readonly [K in keyof PathParams]: (raw: string) => PathParams[K] } = {
@@ -324,6 +325,7 @@ const PATH_PARAM_PARSERS: { readonly [K in keyof PathParams]: (raw: string) => P
   sessionId: (raw) => parseNonEmptySegment(raw, "sessionId"),
   serverName: (raw) => parseNonEmptySegment(raw, "serverName"),
   taskId: (raw) => parseNonEmptySegment(raw, "taskId"),
+  span: (raw) => parseNonEmptySegment(raw, "span"),
 };
 
 type ParamName<Path extends string> = Path extends `${string}:${infer Name}/${infer Rest}`

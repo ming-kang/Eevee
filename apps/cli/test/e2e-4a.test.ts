@@ -74,12 +74,12 @@ test("Slice 4A E2E: rejects invalid auth, runs Router -> Worker -> Handoff -> Bo
   });
 
   try {
-    const noAuthRes = await fetch(`${fixture.engineUrl}/health`);
+    const noAuthRes = await fetch(`${fixture.engineUrl}/api/health`);
     assert.equal(noAuthRes.status, 401);
     assert.equal(noAuthRes.headers.get("www-authenticate"), "Bearer");
     parseWithSchema(ProblemSchema, await noAuthRes.json());
 
-    const badAuthRes = await fetch(`${fixture.engineUrl}/projects`, {
+    const badAuthRes = await fetch(`${fixture.engineUrl}/api/projects`, {
       headers: { Authorization: "Bearer wrong-token" },
     });
     assert.equal(badAuthRes.status, 401);

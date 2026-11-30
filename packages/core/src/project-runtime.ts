@@ -20,13 +20,17 @@ import {
 } from "@eevee/agent";
 import {
   createSummarizer,
-  DEFAULT_MEMORY_VIEW_RATIO,
-  DEFAULT_WORKER_KEEP_RECENT_RATIO,
   Dreamer,
   ENTRY_PAGE,
   type MemoryBinding,
   MemoryStore,
 } from "@eevee/memory";
+import {
+  DEFAULT_ROUTER_CONTEXT_TOKENS,
+  DEFAULT_ROUTER_MEMORY_VIEW_RATIO,
+  DEFAULT_WORKER_CONTEXT_TOKENS,
+  DEFAULT_WORKER_KEEP_RECENT_RATIO,
+} from "@eevee/protocol";
 import { BoardFeed } from "./board-feed.ts";
 import type { WorkerId, WorkerRecord } from "./docs.ts";
 import type { OpenProjectDeps, ProjectMemoryHandle } from "./project.ts";
@@ -48,15 +52,14 @@ import {
 import type { ModelSlots, ToolPolicy } from "./roles.ts";
 import { SerialPass } from "./serial-pass.ts";
 import { type BoardView, type DailyUsageBucket, projectDailyUsage, projectUsage } from "./views.ts";
-import { closeProjectWorker, updateProjectWorkerModel } from "./worker-ops.ts";
+import { updateProjectWorkerModel } from "./worker-ops.ts";
 import {
   type SpawnWorkerInput,
   type SpawnWorkerResult,
   spawnProjectWorker,
 } from "./worker-spawn.ts";
 
-export const DEFAULT_ROUTER_CONTEXT_TOKENS = 400_000;
-export const DEFAULT_WORKER_CONTEXT_TOKENS = 400_000;
+export { DEFAULT_ROUTER_CONTEXT_TOKENS, DEFAULT_WORKER_CONTEXT_TOKENS };
 
 export class ProjectRuntime {
   readonly tasks: TaskManager;
@@ -299,12 +302,6 @@ export class ProjectRuntime {
     );
   }
 
-  async closeWorker(workerId: WorkerId, context: Context): Promise<WorkerRecord> {
-    const worker = await closeProjectWorker(this.#requireHarness(), workerId, context);
-    this.#pump?.request();
-    return worker;
-  }
-
   async usage(context: Context): Promise<UsageState> {
     await this.#compactionUsage.idle();
     return projectUsage(this.#requireHarness(), this.#requireRoot().id, context);
@@ -420,7 +417,7 @@ export class ProjectRuntime {
 
   #getRouterMemoryViewRatio(): number {
     const option = this.#deps.routerMemoryViewRatio;
-    return typeof option === "function" ? option() : (option ?? DEFAULT_MEMORY_VIEW_RATIO);
+    return typeof option === "function" ? option() : (option ?? DEFAULT_ROUTER_MEMORY_VIEW_RATIO);
   }
 
   #getWorkerContextTokens(): number {

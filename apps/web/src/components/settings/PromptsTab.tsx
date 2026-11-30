@@ -42,7 +42,10 @@ export function PromptsTab() {
   const saveInstructions = async () => {
     setSavingInstructions(true);
     try {
-      const updated = await api.patchSettings({ routerInstructions: instructions });
+      const next = instructions.trim();
+      const updated = await api.patchSettings({
+        routerInstructions: next.length > 0 ? instructions : null,
+      });
       setCachedEngineSettings(updated);
       setInstructionsDirty(false);
       showToast(t("common.saved"));
@@ -56,7 +59,9 @@ export function PromptsTab() {
   const persistTemplates = async (next: PromptTemplate[]) => {
     setSavingTemplates(true);
     try {
-      const updated = await api.patchSettings({ promptTemplates: next });
+      const updated = await api.patchSettings({
+        promptTemplates: next.length > 0 ? next : null,
+      });
       setCachedEngineSettings(updated);
       setTemplates([...(updated.promptTemplates ?? [])]);
       showToast(t("common.saved"));

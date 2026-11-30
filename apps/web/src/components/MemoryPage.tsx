@@ -7,18 +7,18 @@ import {
   TuneIcon,
 } from "@earendil-works/elanor-icons-react";
 import { Button, Input, Section, SegmentedControl } from "@earendil-works/elanor-react";
-import type {
-  MemoryForestNode,
-  MemoryForestResponse,
-  MemoryLeafKind,
-  MemorySearchHit,
-  ProjectSummary,
+import {
+  estimateTokens,
+  type MemoryForestNode,
+  type MemoryForestResponse,
+  type MemoryLeafKind,
+  type MemorySearchHit,
+  type ProjectSummary,
 } from "@eevee/protocol";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api.ts";
 import { formatTokens } from "../lib/format.ts";
 import { useI18n } from "../lib/i18n.ts";
-import { estimateTextTokens } from "../lib/memory-budget.ts";
 import { SHORTCUT_PRIORITY, useShortcutLayer } from "../lib/shortcut-stack.ts";
 import { showToast } from "../lib/toasts.ts";
 import { useAbortableAsync } from "../lib/useAbortableAsync.ts";
@@ -184,14 +184,13 @@ export function MemoryPage({
   const [error, setError] = useState<string | undefined>(undefined);
   const { run: runLoadMemory } = useAbortableAsync();
   const { run: runLoadForest } = useAbortableAsync();
+  const projectAbortRef = useRef<AbortController | null>(null);
 
   const loadForest = useCallback(async () => {
     setForestLoading(true);
     setError(undefined);
     try {
-      const res = await runLoadForest((signal) =>
-        api.getProjectMemoryForest(project.id, undefined, signal),
-      );
+      const res = await runLoadForest((signal) => api.getProjectMemoryForest(project.id, signal));
       if (!res) return;
       setForest(res);
       setViewMode((prev) => {
@@ -206,10 +205,15 @@ export function MemoryPage({
   }, [project.id, runLoadForest]);
 
   useEffect(() => {
+    projectAbortRef.current?.abort();
+    const controller = new AbortController();
+    projectAbortRef.current = controller;
+
     setError(undefined);
     setExpanded(new Set());
     setChildrenCache(new Map());
     setLeafCache(new Map());
+    setLoadingSpans(new Set());
     setActiveQuery(undefined);
     setSearchInput("");
     setSearchHits([]);
@@ -227,11 +231,15 @@ export function MemoryPage({
         setError(err instanceof Error ? err.message : String(err));
       });
     void loadForest();
+
+    return () => {
+      controller.abort();
+    };
   }, [project.id, runLoadMemory, loadForest]);
 
   const dirty = text !== savedText;
   const estimatedNotesTokens = useMemo(
-    () => (text.trim().length > 0 ? estimateTextTokens(text) : 0),
+    () => (text.trim().length > 0 ? estimateTokens(text) : 0),
     [text],
   );
 
@@ -290,25 +298,29 @@ export function MemoryPage({
         return;
       }
 
+      const signal = projectAbortRef.current?.signal;
       setLoadingSpans((prev) => new Set(prev).add(node.label));
       try {
-        const res = await api.getProjectMemoryForest(project.id, { span: node.label });
-        if (node.n === 1 && res.span) {
-          const leafSpan = res.span;
-          setLeafCache((prev) => new Map(prev).set(node.label, leafSpan));
+        const res = await api.getProjectMemorySpan(project.id, node.label, signal);
+        if (signal?.aborted) return;
+        if (node.n === 1) {
+          setLeafCache((prev) => new Map(prev).set(node.label, res.span));
         } else if (res.children) {
           const childList = res.children;
           setChildrenCache((prev) => new Map(prev).set(node.label, childList));
         }
         setExpanded((prev) => new Set(prev).add(node.label));
       } catch (err) {
+        if (signal?.aborted) return;
         setError(err instanceof Error ? err.message : String(err));
       } finally {
-        setLoadingSpans((prev) => {
-          const next = new Set(prev);
-          next.delete(node.label);
-          return next;
-        });
+        if (!signal?.aborted) {
+          setLoadingSpans((prev) => {
+            const next = new Set(prev);
+            next.delete(node.label);
+            return next;
+          });
+        }
       }
     },
     [childrenCache, expanded, leafCache, project.id],
@@ -324,21 +336,29 @@ export function MemoryPage({
         setInspectedHit(undefined);
         return;
       }
+      const signal = projectAbortRef.current?.signal;
       setSearching(true);
       setError(undefined);
       try {
-        const res = await api.searchProjectMemory(project.id, trimmed, {
-          ...(before === undefined ? {} : { before }),
-          limit: 20,
-        });
+        const res = await api.searchProjectMemory(
+          project.id,
+          trimmed,
+          {
+            ...(before === undefined ? {} : { before }),
+            limit: 20,
+          },
+          signal,
+        );
+        if (signal?.aborted) return;
         setActiveQuery(res.query);
         setSearchHits((prev) => (before === undefined ? res.hits : [...prev, ...res.hits]));
         setSearchNextBefore(res.nextBefore);
         if (before === undefined) setInspectedHit(undefined);
       } catch (err) {
+        if (signal?.aborted) return;
         setError(err instanceof Error ? err.message : String(err));
       } finally {
-        setSearching(false);
+        if (!signal?.aborted) setSearching(false);
       }
     },
     [project.id],
@@ -352,22 +372,24 @@ export function MemoryPage({
         setInspectedHit(cached);
         return;
       }
+      const signal = projectAbortRef.current?.signal;
       setLoadingSpans((prev) => new Set(prev).add(label));
       try {
-        const res = await api.getProjectMemoryForest(project.id, { span: label });
-        if (res.span) {
-          const leafSpan = res.span;
-          setLeafCache((prev) => new Map(prev).set(label, leafSpan));
-          setInspectedHit(leafSpan);
-        }
+        const res = await api.getProjectMemorySpan(project.id, label, signal);
+        if (signal?.aborted) return;
+        setLeafCache((prev) => new Map(prev).set(label, res.span));
+        setInspectedHit(res.span);
       } catch (err) {
+        if (signal?.aborted) return;
         setError(err instanceof Error ? err.message : String(err));
       } finally {
-        setLoadingSpans((prev) => {
-          const next = new Set(prev);
-          next.delete(label);
-          return next;
-        });
+        if (!signal?.aborted) {
+          setLoadingSpans((prev) => {
+            const next = new Set(prev);
+            next.delete(label);
+            return next;
+          });
+        }
       }
     },
     [leafCache, project.id],
@@ -547,7 +569,6 @@ export function MemoryPage({
                   <span className="ev-mono ev-num">
                     {t("memory.budget.summary", {
                       effective: formatTokens(forest.budget.effectiveTokens),
-                      recent: formatTokens(forest.budget.keepRecentTokens),
                       view: formatTokens(forest.budget.viewMaxTokens),
                       headroom: formatTokens(forest.budget.headroomTokens),
                     })}

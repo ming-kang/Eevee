@@ -12,14 +12,13 @@ import {
   type CreateWebTicketResponse,
   CreateWebTicketResponseSchema,
   type EngineSettings,
+  type EngineSettingsPatch,
   EngineSettingsSchema,
   type ListDirectoriesResponse,
   ListDirectoriesResponseSchema,
   type PickDirectoryRequest,
   type PickDirectoryResponse,
   PickDirectoryResponseSchema,
-  type ProjectBackupResponse,
-  ProjectBackupResponseSchema,
   type SystemDiagnosticsResponse,
   SystemDiagnosticsResponseSchema,
   type WebSessionResponse,
@@ -60,7 +59,7 @@ export function createSettingsClient(transport: HttpTransport) {
       return transport.get("/settings", EngineSettingsSchema, signal);
     },
 
-    patchSettings(input: EngineSettings, signal?: AbortSignal): Promise<EngineSettings> {
+    patchSettings(input: EngineSettingsPatch, signal?: AbortSignal): Promise<EngineSettings> {
       return transport.patch("/settings", EngineSettingsSchema, input, signal);
     },
 
@@ -93,14 +92,6 @@ export function createSettingsClient(transport: HttpTransport) {
 
     getDiagnostics(signal?: AbortSignal): Promise<SystemDiagnosticsResponse> {
       return transport.get("/system/diagnostics", SystemDiagnosticsResponseSchema, signal);
-    },
-
-    exportProjectBackup(projectId: string, signal?: AbortSignal): Promise<ProjectBackupResponse> {
-      return transport.get(
-        `/projects/${encodeURIComponent(projectId)}/export`,
-        ProjectBackupResponseSchema,
-        signal,
-      );
     },
   };
 }

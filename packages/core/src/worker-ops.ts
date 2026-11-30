@@ -406,42 +406,6 @@ export async function updateProjectWorkerModel(
   };
 }
 
-export async function closeProjectWorker(
-  host: WorkerMutationHost,
-  rawTarget: string,
-  context: Context = BACKGROUND_CONTEXT,
-): Promise<WorkerRecord> {
-  const { worker: existing } = await resolveWorkerTarget(host, rawTarget, context);
-  const now = host.now?.() ?? Date.now();
-  let shouldAbort = false;
-  await host.commit(async (tx) => {
-    const board = await tx.doc(ProjectBoardDoc);
-    const worker = await tx.doc(WorkerDoc, existing.id, null);
-    if (worker.closedAt === undefined) {
-      worker.closedAt = now;
-      shouldAbort = true;
-    }
-    const kept = board.pendingStarts.filter((start) => start.workerId !== existing.id);
-    board.pendingStarts.splice(0, board.pendingStarts.length, ...kept);
-  }, context);
-  if (shouldAbort) {
-    const workerConv = await host.conversation(existing.conversationId, context);
-    await workerConv?.abort(context);
-  }
-  const [board, refreshed] = await Promise.all([
-    readBoard(host, context),
-    readWorker(host, existing.id, context),
-  ]);
-  if (refreshed === undefined) {
-    throw new ProjectError("worker_not_found", `Unknown worker ${existing.id}`);
-  }
-  const pendingIds = board?.pendingStarts.map((start) => start.workerId) ?? [];
-  return {
-    ...refreshed,
-    status: await resolveWorkerStatus(host, refreshed, pendingIds, context),
-  };
-}
-
 export async function listProjectWorkers(
   harness: Harness,
   context: Context = BACKGROUND_CONTEXT,

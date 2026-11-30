@@ -187,7 +187,6 @@ export type ProjectHandle = {
   interrupt(target: ProjectTarget, context?: Context): Promise<void>;
   retry(target: ProjectTarget, context?: Context): Promise<Submission>;
   compact(target: ProjectTarget, instructions?: string, context?: Context): Promise<void>;
-  clearRouter(handoff?: string, context?: Context): Promise<void>;
   answerQuestion(
     questionId: QuestionId,
     answers: readonly string[],
@@ -199,7 +198,6 @@ export type ProjectHandle = {
     model: ModelChoice | undefined,
     context?: Context,
   ): Promise<WorkerRecord>;
-  closeWorker(workerId: WorkerId, context?: Context): Promise<WorkerRecord>;
   createTicket(input: CreateTicketInput, context?: Context): Promise<TicketRecord>;
   updateTicket(
     ticketId: string,
@@ -325,19 +323,18 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
       const conversation = await resolveTargetConversation(harness, root, target, context);
       await conversation.compact(instructions, context);
     },
-    clearRouter: async (handoff, context = BACKGROUND_CONTEXT) => {
-      await root.compact(handoff, context);
-    },
     answerQuestion: (questionId, answers, context = BACKGROUND_CONTEXT) =>
       submitQuestionAnswer(harness, questionId, answers, context),
     spawnWorker: (input, context = BACKGROUND_CONTEXT) => runtime.spawnWorker(input, context),
     updateWorkerModel: (workerId, model, context = BACKGROUND_CONTEXT) =>
       runtime.updateWorkerModel(workerId, model, context),
-    closeWorker: (workerId, context = BACKGROUND_CONTEXT) => runtime.closeWorker(workerId, context),
     createTicket: (input, context = BACKGROUND_CONTEXT) =>
       createProjectTicket(harness, input, context),
-    updateTicket: async (ticketId, input, context = BACKGROUND_CONTEXT) =>
-      (await updateProjectTicket(harness, ticketId, input, context)).ticket,
+    updateTicket: async (ticketId, input, context = BACKGROUND_CONTEXT) => {
+      const outcome = await updateProjectTicket(harness, ticketId, input, context);
+      if (outcome.workerClosed) runtime.requestPump();
+      return outcome.ticket;
+    },
     deleteTicket: (ticketId, context = BACKGROUND_CONTEXT) =>
       deleteProjectTicket(harness, ticketId, context),
     resolveWorkerTask: (workerId, taskId, context = BACKGROUND_CONTEXT) =>

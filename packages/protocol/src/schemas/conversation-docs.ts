@@ -19,6 +19,8 @@ import {
   TaskCancelReasonSchema,
   ThinkingLevelSchema,
   TicketIdSchema,
+  type UsageStatePayload,
+  UsageStateSchema,
   validateWithSchema,
   WorkerIdSchema,
 } from "./common.ts";
@@ -276,6 +278,10 @@ export function parseInboxDocPayload(raw: unknown): InboxDocPayload | undefined 
 
 export function parseAgentDocPayload(raw: unknown): AgentDocPayload | undefined {
   return parseOptionalWithSchema(AgentDocPayloadSchema, raw);
+}
+
+export function parseUsageDocPayload(raw: unknown): UsageStatePayload | undefined {
+  return parseOptionalWithSchema(UsageStateSchema, raw);
 }
 
 export function parseNoticeData(raw: unknown): NoticeData | undefined {

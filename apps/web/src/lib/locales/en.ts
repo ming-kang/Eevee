@@ -455,8 +455,7 @@ export const EN: Readonly<Record<LocaleKey, string>> = {
   "memory.stats.leaves": "{count} conversation leaves",
   "memory.stats.nodes": "{count} summarized nodes",
   "memory.stats.pending": "{count} pending",
-  "memory.budget.summary":
-    "Effective cap {effective} (recent {recent} · forest {view} · headroom {headroom})",
+  "memory.budget.summary": "Effective cap {effective} (forest {view} · headroom {headroom})",
   "memory.budget.capped": "Capped by active model window ({window})",
   "memory.search.placeholder": "Search raw conversation memory…",
   "memory.search.submit": "Search",
@@ -569,23 +568,13 @@ export const EN: Readonly<Record<LocaleKey, string>> = {
     "Dreamer compresses conversation history into a binary memory forest in the background. Leave empty to disable background summarization.",
   "memorySettings.routerTitle": "Router Memory Forest & Context",
   "memorySettings.routerDesc":
-    "When Router context reaches this cap, older turns fold into a binary memory forest while keeping recent raw messages and growth headroom.",
+    "When Router context reaches this cap, turns fold into a binary memory forest while keeping growth headroom.",
   "memorySettings.workerTitle": "Worker Context Compaction",
   "memorySettings.workerDesc":
     "Controls the compaction cap and kept recent context share for each Worker conversation, applied to new and active Workers.",
   "memorySettings.contextTokens": "Context cap",
   "memorySettings.keepRecentRatio": "Recent context share",
   "memorySettings.memoryViewRatio": "Forest view share",
-  "memorySettings.routerContextHint":
-    "Target compaction threshold (automatically capped by active Router model window)",
-  "memorySettings.routerKeepHint":
-    "Share of recent raw messages kept after compaction (default 25%)",
-  "memorySettings.routerViewHint":
-    "Max share for the memory forest view; fold target is half of max (default 15%)",
-  "memorySettings.workerContextHint":
-    "Target compaction threshold (automatically capped by active Worker model window)",
-  "memorySettings.workerKeepHint":
-    "Share of recent raw messages kept after Worker compaction (default 25%)",
   "memorySettings.segment.forest": "Forest view",
   "memorySettings.segment.recent": "Recent context",
   "memorySettings.segment.headroom": "Growth headroom",
@@ -594,8 +583,6 @@ export const EN: Readonly<Record<LocaleKey, string>> = {
   "memorySettings.noModelWindow":
     "Calculated against target cap {effective} (model window unknown)",
   "memorySettings.error.ratioRange": "Enter a percentage between 1 and 85",
-  "memorySettings.error.routerRatioSum":
-    "Recent context + forest view share must not exceed 85% (keep at least 15% headroom)",
   "memorySettings.resetDefaults": "Reset defaults",
   "config.idleHibernate": "Idle hibernate",
   "config.idleHibernateHint": "Hibernate idle projects after inactivity; 0 disables",
@@ -649,6 +636,4 @@ export const EN: Readonly<Record<LocaleKey, string>> = {
   "system.diagnostics.uptime": "Uptime",
   "system.diagnostics.dataDir": "Data directory",
   "system.diagnostics.logs": "Daemon logs",
-  "system.backup.export": "Backup",
-  "system.backup.exported": "Project backup downloaded",
 };

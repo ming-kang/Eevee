@@ -12,7 +12,8 @@ import {
   type Static,
   str,
 } from "@earendil-works/pi-schema";
-import { ModelSlotsOverrideSchema, ToolsSettingsSchema } from "./common.ts";
+import { MAX_CONTEXT_RATIO, MIN_CONTEXT_RATIO } from "../context-budget.ts";
+import { ModelSlotsOverrideSchema, ModelSlotsPatchSchema, ToolsSettingsSchema } from "./common.ts";
 import { McpServerConfigSchema } from "./mcp.ts";
 import { ModelProfilesDocumentSchema } from "./providers.ts";
 import { SkillPolicyMapSchema } from "./skills.ts";
@@ -23,13 +24,15 @@ export const PromptTemplateSchema = obj({
 });
 export type PromptTemplate = Static<typeof PromptTemplateSchema>;
 
+const CONTEXT_RATIO_SCHEMA = num({ minimum: MIN_CONTEXT_RATIO, maximum: MAX_CONTEXT_RATIO });
+
 export const EngineSettingsSchema = obj({
   maxActiveWorkers: opt(int({ minimum: 0 })),
   backgroundAfterMs: opt(int({ minimum: 0 })),
   routerContextTokens: opt(int({ minimum: 1 })),
-  routerMemoryViewRatio: opt(num({ minimum: 0.01, maximum: 0.85 })),
+  routerMemoryViewRatio: opt(CONTEXT_RATIO_SCHEMA),
   workerContextTokens: opt(int({ minimum: 1 })),
-  workerKeepRecentRatio: opt(num({ minimum: 0.01, maximum: 0.85 })),
+  workerKeepRecentRatio: opt(CONTEXT_RATIO_SCHEMA),
   idleHibernateMs: opt(int({ minimum: 0 })),
   models: opt(ModelSlotsOverrideSchema),
   tools: opt(ToolsSettingsSchema),
@@ -37,6 +40,22 @@ export const EngineSettingsSchema = obj({
   promptTemplates: opt(arr(PromptTemplateSchema)),
 });
 export type EngineSettings = Static<typeof EngineSettingsSchema>;
+
+export const EngineSettingsPatchSchema = obj({
+  maxActiveWorkers: opt(int({ minimum: 0 })),
+  backgroundAfterMs: opt(int({ minimum: 0 })),
+  routerContextTokens: opt(int({ minimum: 1 })),
+  routerMemoryViewRatio: opt(CONTEXT_RATIO_SCHEMA),
+  workerContextTokens: opt(int({ minimum: 1 })),
+  workerKeepRecentRatio: opt(CONTEXT_RATIO_SCHEMA),
+  idleHibernateMs: opt(int({ minimum: 0 })),
+  models: opt(nullable(ModelSlotsPatchSchema)),
+  tools: opt(nullable(ToolsSettingsSchema)),
+  merge: opt(bool()),
+  routerInstructions: opt(nullable(str())),
+  promptTemplates: opt(nullable(arr(PromptTemplateSchema))),
+});
+export type EngineSettingsPatch = Static<typeof EngineSettingsPatchSchema>;
 
 export const ConfigBundleSchema = obj({
   version: lit(1),
@@ -94,8 +113,8 @@ export const ProjectDiagnosticSchema = obj({
   id: str({ minLength: 1 }),
   title: str({ minLength: 1 }),
   state: oneOf(["active", "hibernated"]),
-  activeWorkers: int({ minimum: 0 }),
-  totalWorkers: int({ minimum: 0 }),
+  activeWorkers: opt(int({ minimum: 0 })),
+  totalWorkers: opt(int({ minimum: 0 })),
   dreamerRunning: bool(),
 });
 export type ProjectDiagnostic = Static<typeof ProjectDiagnosticSchema>;
@@ -107,11 +126,3 @@ export const SystemDiagnosticsResponseSchema = obj({
   recentLogs: arr(str()),
 });
 export type SystemDiagnosticsResponse = Static<typeof SystemDiagnosticsResponseSchema>;
-
-export const ProjectBackupResponseSchema = obj({
-  version: lit(1),
-  exportedAt: num(),
-  project: obj({}, { open: true }),
-  entries: arr(obj({}, { open: true })),
-});
-export type ProjectBackupResponse = Static<typeof ProjectBackupResponseSchema>;

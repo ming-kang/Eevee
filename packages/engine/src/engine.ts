@@ -1,13 +1,8 @@
-import { readFile } from "node:fs/promises";
 import type { Models } from "@earendil-works/pi-ai";
-import type { McpHub, McpOAuthCredentialStore } from "@eevee/agent";
+import { type McpHub, type McpOAuthCredentialStore, readOutputFileSlice } from "@eevee/agent";
 import type { ModelRuntime } from "@eevee/agent/models";
 import type { BoardView, ProjectHandle } from "@eevee/core";
-import type {
-  ProjectBackupResponse,
-  ProjectDiagnostic,
-  SystemDiagnosticsResponse,
-} from "@eevee/protocol";
+import type { ProjectDiagnostic, SystemDiagnosticsResponse } from "@eevee/protocol";
 import type { DataDirLayout } from "./data-dir.ts";
 import type { SettingsHandle } from "./engine-config.ts";
 import {
@@ -126,19 +121,26 @@ export class Engine {
       projects.map(async (project) => {
         const handle = this.#ctx.pool.getOpenHandle(project.id);
         if (handle === undefined) {
+          const cached = this.#ctx.pool.getCachedBoard(project.id);
           return {
             id: project.id,
             title: project.title,
             state: "hibernated",
-            activeWorkers: 0,
-            totalWorkers: 0,
+            ...(cached === undefined
+              ? {}
+              : {
+                  activeWorkers: cached.workers.filter((w) => w.status !== "closed").length,
+                  totalWorkers: cached.workers.length,
+                }),
             dreamerRunning: false,
           };
         }
         const board = await handle
           .board()
           .catch((): BoardView => ({ workers: [], tickets: [], questions: [] }));
-        const dreamerRunning = handle.memory.dreamer.status().active;
+        const ds = handle.memory.dreamer.status();
+        const dreamerRunning =
+          ds.active && (ds.inFlight > 0 || ds.queuedLeaves > 0 || ds.queuedMerges > 0);
         const activeWorkers = board.workers.filter((w) => w.status !== "closed").length;
         return {
           id: project.id,
@@ -152,8 +154,11 @@ export class Engine {
     );
     let recentLogs: string[] = [];
     try {
-      const raw = await readFile(this.layout.daemonLogFile, "utf8");
-      recentLogs = raw
+      const slice = await readOutputFileSlice(this.layout.daemonLogFile, {
+        mode: "tail",
+        bytes: 32_768,
+      });
+      recentLogs = slice.text
         .split(/\r?\n/)
         .filter((line) => line.length > 0)
         .slice(-40);
@@ -165,28 +170,6 @@ export class Engine {
       dataDir: this.layout.root,
       projects: projectStats,
       recentLogs,
-    };
-  }
-
-  async exportProjectBackup(projectId: string): Promise<ProjectBackupResponse> {
-    this.#ctx.assertOpen();
-    const project = this.projects.get(projectId);
-    const entries: Record<string, unknown>[] = [];
-    let cursor: string | undefined;
-    for (let page = 0; page < 20; page += 1) {
-      const listed = await this.projects.listEntries(projectId, "router", {
-        limit: 500,
-        ...(cursor === undefined ? {} : { cursor }),
-      });
-      entries.push(...(listed.entries as unknown as Record<string, unknown>[]));
-      if (!listed.nextCursor) break;
-      cursor = listed.nextCursor;
-    }
-    return {
-      version: 1,
-      exportedAt: Date.now(),
-      project,
-      entries,
     };
   }
 

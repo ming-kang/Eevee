@@ -8,6 +8,7 @@ import {
   parseAgentDoc,
   parseInbox,
   parseLiveDoc,
+  parseSessionUsage,
   summarizeSessionUsage,
 } from "./transcript.ts";
 
@@ -21,7 +22,10 @@ export function useConversationPanel(
   const inbox = useMemo(() => parseInbox(conv.view), [conv.view]);
   const agent = useMemo(() => parseAgentDoc(conv.view), [conv.view]);
   const contextUsage = useMemo(() => lastContextUsage(conv.entries), [conv.entries]);
-  const sessionUsage = useMemo(() => summarizeSessionUsage(conv.entries), [conv.entries]);
+  const sessionUsage = useMemo(
+    () => parseSessionUsage(conv.view) ?? summarizeSessionUsage(conv.entries),
+    [conv.view, conv.entries],
+  );
 
   const interruptEnabled = options?.interruptEnabled ?? true;
   const lastEscRef = useRef(0);
@@ -37,22 +41,11 @@ export function useConversationPanel(
   const compact = useCallback(
     async (instructions?: string) => {
       if (!projectId || !ref) return;
+      const trimmed = instructions?.trim();
       await api.compactConversation(
         projectId,
         ref,
-        instructions?.trim() ? { instructions: instructions.trim() } : undefined,
-      );
-    },
-    [projectId, ref],
-  );
-
-  const clear = useCallback(
-    async (handoff?: string) => {
-      if (!projectId || ref !== "router") return;
-      await api.clearConversation(
-        projectId,
-        "router",
-        handoff?.trim() ? { handoff: handoff.trim() } : undefined,
+        ref !== "router" && trimmed ? { instructions: trimmed } : undefined,
       );
     },
     [projectId, ref],
@@ -68,9 +61,8 @@ export function useConversationPanel(
           await compact(compactMatch[1]);
           return;
         }
-        const clearMatch = /^\/clear(?:\s+([\s\S]*))?$/i.exec(trimmed);
-        if (clearMatch && ref === "router") {
-          await clear(clearMatch[1]);
+        if (ref === "router" && /^\/clear$/i.test(trimmed)) {
+          await compact();
           return;
         }
       }
@@ -80,7 +72,7 @@ export function useConversationPanel(
         ...(attachments && attachments.length > 0 ? { attachments: [...attachments] } : {}),
       });
     },
-    [projectId, ref, compact, clear],
+    [projectId, ref, compact],
   );
 
   const interrupt = useCallback(async () => {
@@ -122,6 +114,5 @@ export function useConversationPanel(
     interrupt,
     retry,
     compact,
-    clear,
   };
 }

@@ -1,6 +1,12 @@
 import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { ConfigBundleSchema, type EngineSettings, parseWithSchema } from "@eevee/protocol";
+import {
+  ConfigBundleSchema,
+  type EngineSettingsPatch,
+  MAX_CONTEXT_RATIO,
+  MIN_CONTEXT_RATIO,
+  parseWithSchema,
+} from "@eevee/protocol";
 import type { Command } from "commander";
 import {
   addModelSlotOptions,
@@ -16,8 +22,10 @@ import { formatSettings } from "../format.ts";
 
 function parseRatioFlag(raw: string, flag: string): number {
   const value = Number(raw.trim());
-  if (!Number.isFinite(value) || value < 0.01 || value > 0.85) {
-    throw new Error(`${flag} must be a number between 0.01 and 0.85.`);
+  if (!Number.isFinite(value) || value < MIN_CONTEXT_RATIO || value > MAX_CONTEXT_RATIO) {
+    throw new Error(
+      `${flag} must be a number between ${MIN_CONTEXT_RATIO} and ${MAX_CONTEXT_RATIO}.`,
+    );
   }
   return value;
 }
@@ -63,7 +71,7 @@ export function registerConfigCommands(program: Command, env: NodeJS.ProcessEnv)
       ) => {
         const { models, tools } = parseModelAndToolFlags(options);
 
-        const patch: EngineSettings = {
+        const patch: EngineSettingsPatch = {
           ...(options.maxActiveWorkers === undefined
             ? {}
             : {

@@ -31,14 +31,12 @@ function extractAssistantMeta(
   const provider =
     typeof raw.provider === "string" && raw.provider.trim() ? raw.provider.trim() : undefined;
   const model = typeof raw.model === "string" && raw.model.trim() ? raw.model.trim() : undefined;
-  const usage: Record<string, unknown> | undefined = isRecord(msg.usage) ? msg.usage : undefined;
-  const input = finiteNumber(usage?.input);
-  const output = finiteNumber(usage?.output);
-  const cacheRead = finiteNumber(usage?.cacheRead);
-  const cacheWrite = finiteNumber(usage?.cacheWrite);
-  const totalTokens = finiteNumber(usage?.totalTokens);
-  const costObj = usage && isRecord(usage.cost) ? usage.cost : undefined;
-  const costTotal = finiteNumber(costObj?.total);
+  const input = finiteNumber(msg.usage?.input);
+  const output = finiteNumber(msg.usage?.output);
+  const cacheRead = finiteNumber(msg.usage?.cacheRead);
+  const cacheWrite = finiteNumber(msg.usage?.cacheWrite);
+  const totalTokens = finiteNumber(msg.usage?.totalTokens);
+  const costTotal = finiteNumber(msg.usage?.cost?.total);
   const durationMs =
     prevTimestamp !== undefined && at !== undefined && at > prevTimestamp
       ? at - prevTimestamp

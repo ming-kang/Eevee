@@ -103,7 +103,7 @@ test("4B routes enforce bearer auth, 405 Allow headers, and strict param/query v
         ["POST", `/projects/${projectId}/workers/worker-a1b2c3/tasks/task-1/kill`],
       ];
       for (const [method, path] of unauthRoutes) {
-        const res = await fetch(`${foreground.url}${path}`, { method });
+        const res = await fetch(`${foreground.url}/api${path}`, { method });
         assert.equal(res.status, 401);
         assert.equal(res.headers.get("www-authenticate"), "Bearer");
         parseWithSchema(ProblemSchema, await res.json());
@@ -122,7 +122,7 @@ test("4B routes enforce bearer auth, 405 Allow headers, and strict param/query v
         ["GET", `/projects/${projectId}/workers/worker-a1b2c3/tasks/task-1/kill`, "POST"],
       ];
       for (const [method, path, allow] of methodChecks) {
-        const res = await fetch(`${foreground.url}${path}`, { method, headers: auth });
+        const res = await fetch(`${foreground.url}/api${path}`, { method, headers: auth });
         assert.equal(res.status, 405);
         assert.equal(res.headers.get("allow"), allow);
         parseWithSchema(ProblemSchema, await res.json());
@@ -239,7 +239,7 @@ test("4B routes enforce bearer auth, 405 Allow headers, and strict param/query v
         ],
       ];
       for (const [path, init] of invalidRequests) {
-        const res = await fetch(`${foreground.url}${path}`, init);
+        const res = await fetch(`${foreground.url}/api${path}`, init);
         assert.equal(res.status, 400, `expected 400 for ${init.method} ${path}`);
         parseWithSchema(ProblemSchema, await res.json());
       }
