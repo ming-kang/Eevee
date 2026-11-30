@@ -6,7 +6,13 @@ import {
   parseLiveDocPayload,
 } from "@eevee/protocol";
 import { extractText, extractThinking, extractToolCalls, formatToolLabel } from "./content.ts";
-import type { ContextUsage, InboxPreview, LiveDocView, ToolStep } from "./types.ts";
+import type {
+  ContextUsage,
+  InboxPreview,
+  LiveDocView,
+  SessionUsageSummary,
+  ToolStep,
+} from "./types.ts";
 
 export { extractText } from "./content.ts";
 
@@ -110,4 +116,43 @@ export function lastContextUsage(entries: readonly EntryRecordPayload[]): Contex
     }
   }
   return undefined;
+}
+
+export function summarizeSessionUsage(
+  entries: readonly EntryRecordPayload[],
+): SessionUsageSummary | undefined {
+  let input = 0;
+  let output = 0;
+  let cacheRead = 0;
+  let cacheWrite = 0;
+  let totalTokens = 0;
+  let cost = 0;
+  let sawUsage = false;
+
+  for (const entry of entries) {
+    if (entry.kind !== "pi.assistant") continue;
+    const usage = entry.model?.[0]?.usage;
+    if (!usage) continue;
+    sawUsage = true;
+    const uIn = usage.input ?? 0;
+    const uOut = usage.output ?? 0;
+    const uCacheRead = usage.cacheRead ?? 0;
+    const uCacheWrite = usage.cacheWrite ?? 0;
+    input += uIn;
+    output += uOut;
+    cacheRead += uCacheRead;
+    cacheWrite += uCacheWrite;
+    totalTokens += usage.totalTokens ?? uIn + uOut + uCacheRead + uCacheWrite;
+    const rawUsage = usage as Record<string, unknown>;
+    const costObj =
+      typeof rawUsage.cost === "object" && rawUsage.cost !== null
+        ? (rawUsage.cost as Record<string, unknown>)
+        : undefined;
+    const costTotal =
+      typeof costObj?.total === "number" && Number.isFinite(costObj.total) ? costObj.total : 0;
+    cost += costTotal;
+  }
+
+  if (!sawUsage) return undefined;
+  return { input, output, cacheRead, cacheWrite, totalTokens, cost };
 }

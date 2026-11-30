@@ -9,8 +9,6 @@ import {
   type ComposerActions,
   type ComposerChipDeletion,
   Composer as ElanorComposer,
-  Meter,
-  SegmentedControl,
   Stack,
 } from "@earendil-works/elanor-react";
 import {
@@ -23,22 +21,17 @@ import {
 } from "@eevee/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toProtocolAttachments } from "../lib/attachments.ts";
+import { useBusyDeliveryMode } from "../lib/composer-prefs.ts";
 import {
   isMessageEmpty,
   type MessageChip,
   type MessageValue,
   messageText,
 } from "../lib/composer-value.ts";
-import { formatBytes, formatTokens } from "../lib/format.ts";
+import { formatBytes } from "../lib/format.ts";
 import { useI18n } from "../lib/i18n.ts";
-import {
-  computeEffectiveContextTokens,
-  DEFAULT_ROUTER_CONTEXT_TOKENS,
-  DEFAULT_WORKER_CONTEXT_TOKENS,
-} from "../lib/memory-budget.ts";
-import { findModelInfo } from "../lib/model-choice.ts";
 import { showToast } from "../lib/toasts.ts";
-import type { ContextUsage } from "../lib/transcript.ts";
+import type { ContextUsage, SessionUsageSummary } from "../lib/transcript.ts";
 import { updateGlobalRouterModel, useEngineSettingsAndModels } from "../lib/useEngineSettings.ts";
 import { AttachmentLightbox, type LightboxImage } from "./AttachmentLightbox.tsx";
 import { AttachmentPills } from "./AttachmentPills.tsx";
@@ -60,6 +53,7 @@ export type ComposerProps = {
   readonly hasRunFailure: boolean;
   readonly disabled?: boolean;
   readonly contextUsage?: ContextUsage;
+  readonly sessionUsage?: SessionUsageSummary;
   readonly modelLabel?: string;
   readonly onSend: (
     text: string,
@@ -82,7 +76,6 @@ export function Composer({
   busy,
   hasRunFailure,
   disabled = false,
-  contextUsage,
   modelLabel,
   onSend,
   onInterrupt,
@@ -98,7 +91,7 @@ export function Composer({
 
   const draft = useComposerDraft(draftKey, disabled);
   const actionsRef = useRef<ComposerActions<MessageChip> | null>(null);
-  const [whenBusy, setWhenBusy] = useState<WhenBusy>("followUp");
+  const { mode: whenBusy } = useBusyDeliveryMode();
   const [submitting, setSubmitting] = useState(false);
   const [switchingModel, setSwitchingModel] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
@@ -207,31 +200,6 @@ export function Composer({
   const canSend =
     (!isMessageEmpty(draft.value) || draft.attachments.length > 0) && !submitting && !disabled;
 
-  const activeWorker = !isRouterComposer
-    ? board?.workers.find((worker) => worker.id === activeRef)
-    : undefined;
-  const activeModelChoice = isRouterComposer
-    ? globalSettings?.models?.router
-    : (activeWorker?.model ?? globalSettings?.models?.worker ?? globalSettings?.models?.router);
-  const activeModelInfo = findModelInfo(availableModels, activeModelChoice);
-  const targetContextTokens = isRouterComposer
-    ? (globalSettings?.routerContextTokens ?? DEFAULT_ROUTER_CONTEXT_TOKENS)
-    : (globalSettings?.workerContextTokens ?? DEFAULT_WORKER_CONTEXT_TOKENS);
-  const effectiveContextWindow = computeEffectiveContextTokens(
-    activeModelInfo?.contextWindow,
-    targetContextTokens,
-  );
-  const ctxPct =
-    contextUsage && effectiveContextWindow > 0
-      ? Math.min(100, Math.round((contextUsage.used / effectiveContextWindow) * 100))
-      : undefined;
-  const ctxSemantic =
-    ctxPct !== undefined && ctxPct >= 90
-      ? "negative"
-      : ctxPct !== undefined && ctxPct >= 75
-        ? "warning"
-        : "neutral";
-
   return (
     <>
       <ElanorComposer.Root
@@ -251,37 +219,9 @@ export function Composer({
         actionsRef={actionsRef}
       >
         <ElanorComposer.Panel className="ev-composer-form">
-          {(busy || error) && (
+          {error && (
             <ElanorComposer.Header className="ev-composer-header">
-              {busy && (
-                <div className="ev-composer-busy-banner">
-                  <span className="ev-dot" data-stage="working" />
-                  <span className="ev-truncate ev-composer-busy-text">
-                    {t("composer.busyBanner")}
-                  </span>
-                  <SegmentedControl.Root
-                    density="compact"
-                    className="ev-composer-busy-seg"
-                    value={[whenBusy]}
-                    onValueChange={(values) => {
-                      const v = values[0];
-                      if (v === "followUp" || v === "steer") setWhenBusy(v);
-                    }}
-                  >
-                    <EvTooltip content={t("composer.mode.followUpHint")} side="top">
-                      <SegmentedControl.Item value="followUp">
-                        {t("composer.mode.followUp")}
-                      </SegmentedControl.Item>
-                    </EvTooltip>
-                    <EvTooltip content={t("composer.mode.steerHint")} side="top">
-                      <SegmentedControl.Item value="steer">
-                        {t("composer.mode.steer")}
-                      </SegmentedControl.Item>
-                    </EvTooltip>
-                  </SegmentedControl.Root>
-                </div>
-              )}
-              {error && <div className="ev-error-banner">{error}</div>}
+              <div className="ev-error-banner">{error}</div>
             </ElanorComposer.Header>
           )}
 
@@ -334,36 +274,6 @@ export function Composer({
               </Stack>
 
               <Stack direction="row" gap="xSmall" align="center" className="ev-push-end">
-                {contextUsage && (
-                  <EvTooltip
-                    content={t("composer.ctxTooltip", {
-                      used: formatTokens(contextUsage.used),
-                      cached: formatTokens(contextUsage.cached),
-                    })}
-                    side="top"
-                  >
-                    <span className="ev-mono ev-num ev-composer-meta">
-                      <span>
-                        CTX {formatTokens(contextUsage.used)} /{" "}
-                        {formatTokens(effectiveContextWindow)}
-                      </span>
-                      {effectiveContextWindow > 0 && (
-                        <Meter.Root
-                          className="ev-composer-meter"
-                          value={Math.min(contextUsage.used, effectiveContextWindow)}
-                          min={0}
-                          max={effectiveContextWindow}
-                          semantic={ctxSemantic}
-                          aria-label={`Context ${ctxPct ?? 0}%`}
-                        >
-                          <Meter.Track>
-                            <Meter.Indicator />
-                          </Meter.Track>
-                        </Meter.Root>
-                      )}
-                    </span>
-                  </EvTooltip>
-                )}
                 {hasRunFailure && !busy && (
                   <Button
                     type="button"

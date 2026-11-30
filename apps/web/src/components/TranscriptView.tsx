@@ -53,6 +53,9 @@ export function TranscriptView({
   const [fadeTop, setFadeTop] = useState(false);
   const [fadeBottom, setFadeBottom] = useState(false);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const [stickyTurn, setStickyTurn] = useState<
+    { readonly key: string; readonly turn: number; readonly text: string } | undefined
+  >(undefined);
 
   const registerItemNode = useCallback((key: string, el: HTMLElement | null) => {
     if (el) itemNodesRef.current.set(key, el);
@@ -65,6 +68,20 @@ export function TranscriptView({
   }, [entries, live]);
 
   const outline = useMemo(() => outlineEntries(displayItems), [displayItems]);
+  const userAnchors = useMemo(() => {
+    const anchors: Array<{ readonly key: string; readonly turn: number; readonly text: string }> =
+      [];
+    for (const item of displayItems) {
+      if (item.kind !== "user") continue;
+      const summary = item.text.replace(/\s+/g, " ").trim();
+      anchors.push({
+        key: item.key,
+        turn: anchors.length + 1,
+        text: summary || t("transcript.outlineMessageFallback"),
+      });
+    }
+    return anchors;
+  }, [displayItems, t]);
   const matches = useMemo(
     () => (findOpen ? findMatches(displayItems, query) : []),
     [displayItems, findOpen, query],
@@ -109,7 +126,24 @@ export function TranscriptView({
     setFadeTop(el.scrollTop > FADE_EDGE_PX);
     setFadeBottom(distBottom > FADE_EDGE_PX);
     setShowScrollBottom(distBottom > SCROLL_FAB_THRESHOLD_PX);
-  }, []);
+
+    let nextSticky:
+      | { readonly key: string; readonly turn: number; readonly text: string }
+      | undefined;
+    const topEdge = el.scrollTop + 20;
+    for (const anchor of userAnchors) {
+      const node = itemNodesRef.current.get(anchor.key);
+      if (!node) continue;
+      if (node.offsetTop + node.offsetHeight < topEdge) {
+        nextSticky = anchor;
+      } else {
+        break;
+      }
+    }
+    setStickyTurn((prev) =>
+      prev?.key === nextSticky?.key && prev?.text === nextSticky?.text ? prev : nextSticky,
+    );
+  }, [userAnchors]);
 
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
@@ -204,6 +238,22 @@ export function TranscriptView({
           }
           onClose={onCloseFind}
         />
+      )}
+
+      {stickyTurn && !findOpen && (
+        <div className="ev-sticky-prompt-wrap">
+          <button
+            type="button"
+            className="ev-sticky-prompt"
+            onClick={() => jumpToKey(stickyTurn.key)}
+            title={stickyTurn.text}
+          >
+            <span className="ev-sticky-prompt-arrow" aria-hidden="true">
+              <ArrowDownwardIcon width={12} height={12} />
+            </span>
+            <span className="ev-truncate ev-sticky-prompt-text">{stickyTurn.text}</span>
+          </button>
+        </div>
       )}
 
       <ConversationOutline

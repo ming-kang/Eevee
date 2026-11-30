@@ -213,6 +213,7 @@ export function ChatPage({
                 busy={conv.live.busy}
                 hasRunFailure={conv.live.runFailure !== undefined}
                 contextUsage={conv.contextUsage}
+                sessionUsage={conv.sessionUsage}
                 modelLabel={isWorker ? undefined : conv.agent.modelLabel}
                 onSend={conv.send}
                 onInterrupt={conv.interrupt}

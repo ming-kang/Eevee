@@ -3,7 +3,13 @@ import { useCallback, useEffect, useMemo, useRef } from "react";
 import { api } from "./api.ts";
 import { useConversationStream } from "./hooks.ts";
 import { SHORTCUT_PRIORITY, useShortcutLayer } from "./shortcut-stack.ts";
-import { lastContextUsage, parseAgentDoc, parseInbox, parseLiveDoc } from "./transcript.ts";
+import {
+  lastContextUsage,
+  parseAgentDoc,
+  parseInbox,
+  parseLiveDoc,
+  summarizeSessionUsage,
+} from "./transcript.ts";
 
 export function useConversationPanel(
   projectId: string | undefined,
@@ -15,6 +21,7 @@ export function useConversationPanel(
   const inbox = useMemo(() => parseInbox(conv.view), [conv.view]);
   const agent = useMemo(() => parseAgentDoc(conv.view), [conv.view]);
   const contextUsage = useMemo(() => lastContextUsage(conv.entries), [conv.entries]);
+  const sessionUsage = useMemo(() => summarizeSessionUsage(conv.entries), [conv.entries]);
 
   const interruptEnabled = options?.interruptEnabled ?? true;
   const lastEscRef = useRef(0);
@@ -73,6 +80,7 @@ export function useConversationPanel(
     inbox,
     agent,
     contextUsage,
+    sessionUsage,
     send,
     interrupt,
     retry,

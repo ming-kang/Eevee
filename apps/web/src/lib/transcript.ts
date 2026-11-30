@@ -4,6 +4,7 @@ export {
   parseAgentDoc,
   parseInbox,
   parseLiveDoc,
+  summarizeSessionUsage,
 } from "./transcript/docs.ts";
 export { closedWorkedItems, countWork, editSummary, foldTurns } from "./transcript/fold.ts";
 export {
@@ -33,6 +34,7 @@ export type {
   NoticeInfo,
   OutlineEntry,
   OutlineSection,
+  SessionUsageSummary,
   ToolStep,
   UserFilePart,
   UserImagePart,

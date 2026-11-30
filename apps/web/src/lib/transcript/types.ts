@@ -179,6 +179,15 @@ export type ContextUsage = {
   readonly cached: number;
 };
 
+export type SessionUsageSummary = {
+  readonly input: number;
+  readonly output: number;
+  readonly cacheRead: number;
+  readonly cacheWrite: number;
+  readonly totalTokens: number;
+  readonly cost: number;
+};
+
 export type OutlineSection = {
   readonly id: string;
   readonly depth: 1 | 2 | 3;

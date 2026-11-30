@@ -1,9 +1,11 @@
-import { DescriptionIcon } from "@earendil-works/elanor-icons-react";
+import { CheckIcon, ContentCopyIcon, DescriptionIcon } from "@earendil-works/elanor-icons-react";
 import { Button, Chip } from "@earendil-works/elanor-react";
 import type { WorkerId } from "@eevee/protocol";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { formatBytes, shortPath } from "../lib/format.ts";
+import { formatBytes, formatClock, shortPath } from "../lib/format.ts";
 import { type LocaleKey, useI18n } from "../lib/i18n.ts";
+import { copyToClipboard } from "../lib/markdown-utils.ts";
+import { showToast } from "../lib/toasts.ts";
 import type { DisplayItem } from "../lib/transcript.ts";
 import { AttachmentLightbox, type LightboxImage } from "./AttachmentLightbox.tsx";
 import { EvTooltip } from "./EvTooltip.tsx";
@@ -121,6 +123,8 @@ function EditDisclosure({
   );
 }
 
+const USER_COLLAPSE_MAX_PX = 148;
+
 function UserMessageItem({
   item,
   wrapClass,
@@ -134,75 +138,215 @@ function UserMessageItem({
 }) {
   const { t } = useI18n();
   const [expandedFileKey, setExpandedFileKey] = useState<string | undefined>(undefined);
+  const [expandedText, setExpandedText] = useState(false);
+  const [isOverflowing, setIsOverflowing] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const images = item.images ?? [];
   const files = item.files ?? [];
+
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (!el || !item.text) {
+      setIsOverflowing(false);
+      return;
+    }
+    const measure = () => {
+      setIsOverflowing(el.scrollHeight > USER_COLLAPSE_MAX_PX + 18);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [item.text]);
+
+  const handleCopy = useCallback(async () => {
+    if (!item.text) return;
+    const ok = await copyToClipboard(item.text);
+    if (!ok) return;
+    setCopied(true);
+    showToast(t("transcript.copied"));
+    window.setTimeout(() => setCopied(false), 1400);
+  }, [item.text, t]);
+
+  const collapsed = isOverflowing && !expandedText;
 
   return (
     <div
       ref={setRootRef}
-      className={`ev-msg-user${wrapClass ? ` ${wrapClass}` : ""}`}
+      className={`ev-msg-user-wrap${wrapClass ? ` ${wrapClass}` : ""}`}
       data-item-key={item.key}
     >
-      {images.length > 0 && (
-        <div className="ev-user-images">
-          {images.map((img, idx) => {
-            const src = `data:${img.mimeType};base64,${img.data}`;
-            const alt = `image-${idx + 1}`;
-            const imgKey = `${item.key}:${img.mimeType}:${img.data.slice(0, 24)}:${img.data.length}`;
-            return (
+      <div className="ev-msg-user">
+        {images.length > 0 && (
+          <div className="ev-user-images">
+            {images.map((img, idx) => {
+              const src = `data:${img.mimeType};base64,${img.data}`;
+              const alt = `image-${idx + 1}`;
+              const imgKey = `${item.key}:${img.mimeType}:${img.data.slice(0, 24)}:${img.data.length}`;
+              return (
+                <button
+                  key={imgKey}
+                  type="button"
+                  className="ev-user-image-btn"
+                  aria-label={t("composer.attachment.preview", { name: alt })}
+                  onClick={() => onPreviewImage({ src, alt })}
+                >
+                  <img className="ev-user-image-thumb" src={src} alt={alt} />
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {files.length > 0 && (
+          <div className="ev-user-files">
+            {files.map((file) => {
+              const label = file.path ?? file.name;
+              const fileKey = `${item.key}:${label}:${file.size}`;
+              const isOpen = expandedFileKey === fileKey;
+              const hasContent = file.content !== undefined && file.content.length > 0;
+              return (
+                <div key={fileKey} className="ev-user-file-item">
+                  <EvTooltip content={label} side="top">
+                    <Chip.Root
+                      variant="outline"
+                      className="ev-user-file-chip"
+                      render={
+                        <button
+                          type="button"
+                          disabled={!hasContent}
+                          aria-expanded={hasContent ? isOpen : undefined}
+                          onClick={() => setExpandedFileKey(isOpen ? undefined : fileKey)}
+                        />
+                      }
+                    >
+                      <Chip.Icon>
+                        <DescriptionIcon />
+                      </Chip.Icon>
+                      <Chip.Label className="ev-mono">{label}</Chip.Label>
+                      <span className="ev-attachment-size ev-num">{formatBytes(file.size)}</span>
+                    </Chip.Root>
+                  </EvTooltip>
+                  {hasContent && isOpen && (
+                    <pre className="ev-pre ev-user-file-pre">{file.content}</pre>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {item.text && (
+          <div ref={bodyRef} className="ev-msg-user-body" data-collapsed={collapsed || undefined}>
+            <Markdown text={item.text} />
+          </div>
+        )}
+
+        {isOverflowing && (
+          <button
+            type="button"
+            className="ev-msg-user-expand"
+            aria-expanded={expandedText}
+            onClick={() => setExpandedText((prev) => !prev)}
+          >
+            {expandedText ? t("transcript.collapseUser") : t("transcript.expandUser")}
+          </button>
+        )}
+      </div>
+
+      {(item.text || item.at !== undefined) && (
+        <div className="ev-msg-user-meta">
+          {item.at !== undefined && <span className="ev-mono ev-num">{formatClock(item.at)}</span>}
+          {item.text && (
+            <EvTooltip
+              content={copied ? t("transcript.copied") : t("transcript.copyMarkdown")}
+              side="top"
+            >
               <button
-                key={imgKey}
                 type="button"
-                className="ev-user-image-btn"
-                aria-label={t("composer.attachment.preview", { name: alt })}
-                onClick={() => onPreviewImage({ src, alt })}
+                className="ev-msg-action-btn"
+                aria-label={t("transcript.copyMarkdown")}
+                onClick={() => void handleCopy()}
               >
-                <img className="ev-user-image-thumb" src={src} alt={alt} />
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {files.length > 0 && (
-        <div className="ev-user-files">
-          {files.map((file) => {
-            const label = file.path ?? file.name;
-            const fileKey = `${item.key}:${label}:${file.size}`;
-            const isOpen = expandedFileKey === fileKey;
-            const hasContent = file.content !== undefined && file.content.length > 0;
-            return (
-              <div key={fileKey} className="ev-user-file-item">
-                <EvTooltip content={label} side="top">
-                  <Chip.Root
-                    variant="outline"
-                    className="ev-user-file-chip"
-                    render={
-                      <button
-                        type="button"
-                        disabled={!hasContent}
-                        aria-expanded={hasContent ? isOpen : undefined}
-                        onClick={() => setExpandedFileKey(isOpen ? undefined : fileKey)}
-                      />
-                    }
-                  >
-                    <Chip.Icon>
-                      <DescriptionIcon />
-                    </Chip.Icon>
-                    <Chip.Label className="ev-mono">{label}</Chip.Label>
-                    <span className="ev-attachment-size ev-num">{formatBytes(file.size)}</span>
-                  </Chip.Root>
-                </EvTooltip>
-                {hasContent && isOpen && (
-                  <pre className="ev-pre ev-user-file-pre">{file.content}</pre>
+                {copied ? (
+                  <CheckIcon width={13} height={13} />
+                ) : (
+                  <ContentCopyIcon width={13} height={13} />
                 )}
-              </div>
-            );
-          })}
+              </button>
+            </EvTooltip>
+          )}
         </div>
       )}
+    </div>
+  );
+}
 
-      {item.text && <Markdown text={item.text} />}
+function CompactionItemView({
+  item,
+  setRootRef,
+}: {
+  readonly item: Extract<DisplayItem, { kind: "compaction" }>;
+  readonly setRootRef: (el: HTMLElement | null) => void;
+}) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+
+  const memoryBody = item.summary?.match(/(?:^|\n)<memory>\n([\s\S]*?)\n<\/memory>(?:\n|$)/)?.[1];
+  const forestLines =
+    memoryBody !== undefined
+      ? memoryBody
+          .split("\n")
+          .map((line) => line.trim())
+          .filter(Boolean)
+          .map((line) => {
+            const sep = line.indexOf(" ");
+            const head = sep === -1 ? line : line.slice(0, sep);
+            return /^\d+\+\d+$/.test(head)
+              ? { span: head, text: sep === -1 ? "" : line.slice(sep + 1) }
+              : { span: undefined, text: line };
+          })
+      : undefined;
+
+  const pillLabel = forestLines
+    ? `${t("transcript.compaction.marker")} · ${t("transcript.compaction.forestSummary", { count: forestLines.length })}`
+    : t("transcript.compaction.marker");
+
+  return (
+    <div ref={setRootRef} className="ev-compact-wrap" data-item-key={item.key}>
+      <div className="ev-compact-divider">
+        {item.summary ? (
+          <button
+            type="button"
+            className="ev-compact-pill"
+            aria-expanded={open}
+            onClick={() => setOpen((prev) => !prev)}
+          >
+            <span>{pillLabel}</span>
+          </button>
+        ) : (
+          <span className="ev-compact-pill static">{pillLabel}</span>
+        )}
+      </div>
+
+      {item.summary && open && (
+        <div className="ev-compact-card">
+          {forestLines ? (
+            <div className="ev-compaction-forest">
+              {forestLines.map((row, idx) => (
+                <div key={row.span ?? idx} className="ev-compaction-forest-row">
+                  {row.span && <span className="ev-forest-span-badge ev-mono">{row.span}</span>}
+                  <span className="ev-compaction-forest-text">{row.text}</span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <pre className="ev-pre ev-compaction-pre">{item.summary}</pre>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -427,59 +571,8 @@ function renderDisplayItem(item: DisplayItem, ctx: ItemRenderContext): ReactNode
       );
     }
 
-    case "compaction": {
-      const memoryBody = item.summary?.match(
-        /(?:^|\n)<memory>\n([\s\S]*?)\n<\/memory>(?:\n|$)/,
-      )?.[1];
-      const forestLines =
-        memoryBody !== undefined
-          ? memoryBody
-              .split("\n")
-              .map((line) => line.trim())
-              .filter(Boolean)
-              .map((line) => {
-                const sep = line.indexOf(" ");
-                const head = sep === -1 ? line : line.slice(0, sep);
-                const isSpan = /^\d+\+\d+$/.test(head);
-                return isSpan
-                  ? { span: head, text: sep === -1 ? "" : line.slice(sep + 1) }
-                  : { span: undefined, text: line };
-              })
-          : undefined;
-      return (
-        <div ref={setRootRef} data-item-key={item.key}>
-          <div className="ev-marker">{t("transcript.compaction.marker")}</div>
-          {item.summary && (
-            <DisclosureLine
-              summary={
-                <span>
-                  {forestLines
-                    ? t("transcript.compaction.forestSummary", { count: forestLines.length })
-                    : t("transcript.compaction.summary")}
-                </span>
-              }
-            >
-              <div className="ev-proc-body">
-                {forestLines ? (
-                  <div className="ev-compaction-forest">
-                    {forestLines.map((row, idx) => (
-                      <div key={row.span ?? idx} className="ev-compaction-forest-row">
-                        {row.span && (
-                          <span className="ev-forest-span-badge ev-mono">{row.span}</span>
-                        )}
-                        <span className="ev-compaction-forest-text">{row.text}</span>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <pre className="ev-pre ev-compaction-pre">{item.summary}</pre>
-                )}
-              </div>
-            </DisclosureLine>
-          )}
-        </div>
-      );
-    }
+    case "compaction":
+      return <CompactionItemView item={item} setRootRef={setRootRef} />;
 
     case "reset":
       return (
