@@ -1,6 +1,7 @@
 import { Button, Input } from "@earendil-works/elanor-react";
-import { type ReactNode, useState } from "react";
+import { type ClipboardEvent, type ReactNode, useState } from "react";
 import { useI18n } from "../../lib/i18n.ts";
+import { buildSecretInputAttrs } from "./provider-utils.ts";
 
 export type SecretRevealInputProps = {
   readonly id?: string;
@@ -37,14 +38,22 @@ export function SecretRevealInput({
     onRevealedChange?.(next);
   };
 
+  const blockMaskedCopy = !isRevealed
+    ? (event: ClipboardEvent<HTMLInputElement>) => {
+        event.preventDefault();
+      }
+    : undefined;
+
   return (
     <div className="ev-key-input-row">
       <Input
         id={id}
-        type={isRevealed ? "text" : "password"}
+        {...buildSecretInputAttrs(isRevealed, value)}
         value={value}
         disabled={disabled}
         onValueChange={onValueChange}
+        onCopy={blockMaskedCopy}
+        onCut={blockMaskedCopy}
         placeholder={placeholder}
         aria-label={ariaLabel}
       />

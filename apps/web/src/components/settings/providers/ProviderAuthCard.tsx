@@ -8,6 +8,7 @@ import { useI18n } from "../../../lib/i18n.ts";
 import { ConfirmModal } from "../../ConfirmModal.tsx";
 import { EvDropdown } from "../../EvDropdown.tsx";
 import { formatAuthMeta } from "../provider-utils.ts";
+import { SecretRevealInput } from "../SecretRevealInput.tsx";
 import type { UseProviderOAuthResult } from "./useProviderOAuth.ts";
 
 export function ProviderOAuthPanel({ oauth }: { readonly oauth: UseProviderOAuthResult }) {
@@ -60,9 +61,15 @@ export function ProviderOAuthPanel({ oauth }: { readonly oauth: UseProviderOAuth
               options={login.prompt.options.map((opt) => ({ value: opt.id, label: opt.label }))}
               onChange={setPromptInput}
             />
+          ) : login.prompt.type === "secret" ? (
+            <SecretRevealInput
+              value={promptInput}
+              onValueChange={(value) => setPromptInput(value)}
+              placeholder={login.prompt.placeholder}
+            />
           ) : (
             <Input
-              type={login.prompt.type === "secret" ? "password" : "text"}
+              type="text"
               value={promptInput}
               onValueChange={(value) => setPromptInput(value)}
               placeholder={login.prompt.placeholder}
@@ -270,8 +277,7 @@ export function ProviderAuthCard({
         <div className="ev-inline-key-form">
           <Field.Root style={{ flex: 1 }}>
             <Field.Label>{t("providers.auth.apiKeyAuthJsonLabel")}</Field.Label>
-            <Input
-              type="password"
+            <SecretRevealInput
               value={apiKeyInput}
               onValueChange={setApiKeyInput}
               placeholder={t("providers.apiKeyInputPlaceholder")}

@@ -18,6 +18,7 @@ import {
   modelEditorReducer,
 } from "../src/components/settings/model-editor/state.ts";
 import {
+  buildSecretInputAttrs,
   defaultThinkingLevels,
   describeConnectionUrl,
   sortProvidersForSidebar,
@@ -610,4 +611,24 @@ test("tri-state compat booleans distinguish default, true, and false and support
   assert.deepEqual(buildModelUpsertRequest(target, draft, fields), {
     compat: null,
   });
+});
+
+test("buildSecretInputAttrs avoids type=password to suppress password managers and masks only non-empty hidden values", () => {
+  const emptyHidden = buildSecretInputAttrs(false, "");
+  assert.equal(emptyHidden.type, "text");
+  assert.equal(emptyHidden.className, undefined);
+  assert.equal(emptyHidden.autoComplete, "off");
+  assert.equal(emptyHidden.spellCheck, false);
+  assert.equal(emptyHidden["data-1p-ignore"], "");
+  assert.equal(emptyHidden["data-bwignore"], "true");
+  assert.equal(emptyHidden["data-lpignore"], "true");
+  assert.equal(emptyHidden["data-form-type"], "other");
+
+  const filledHidden = buildSecretInputAttrs(false, "sk-test-123");
+  assert.equal(filledHidden.type, "text");
+  assert.equal(filledHidden.className, "ev-secret-masked");
+
+  const filledRevealed = buildSecretInputAttrs(true, "sk-test-123");
+  assert.equal(filledRevealed.type, "text");
+  assert.equal(filledRevealed.className, undefined);
 });

@@ -208,3 +208,19 @@ export function sortProvidersForSidebar(providers: readonly ProviderSummary[]): 
     return a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
   });
 }
+
+export function buildSecretInputAttrs(isRevealed: boolean, value: string) {
+  const masked = !isRevealed && value.length > 0;
+  return {
+    type: "text" as const,
+    className: masked ? "ev-secret-masked" : undefined,
+    autoComplete: "off" as const,
+    autoCorrect: "off" as const,
+    autoCapitalize: "off" as const,
+    spellCheck: false,
+    "data-1p-ignore": "",
+    "data-bwignore": "true",
+    "data-lpignore": "true",
+    "data-form-type": "other",
+  };
+}

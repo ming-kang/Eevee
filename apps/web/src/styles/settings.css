@@ -202,6 +202,25 @@
   }
 }
 
+/* 668-byte WOFF1 disc glyph font mapping U+0020..U+007E -> solid circle for Firefox masking */
+@font-face {
+  font-family: "EvSecretMask";
+  src: url("data:font/woff;base64,d09GRgABAAAAAAKcAAoAAAAABEAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAABPUy8yAAAA9AAAAEAAAABgD4oMhWNtYXAAAAE0AAAALgAAAPIAXwG+Z2x5ZgAAAWQAAAA9AAAAwAzmEdZoZWFkAAABpAAAAC4AAAA2YU5DUWhoZWEAAAHUAAAAIAAAACQFUgHjaG10eAAAAfQAAAAIAAAACARgAPBsb2NhAAAB/AAAAAYAAAAGAGAAMG1heHAAAAIEAAAAFwAAACAABAARbmFtZQAAAhwAAABnAAAA0g48JVhwb3N0AAAChAAAABcAAAAg/58AM3jaY2BhMmCcwMDKwMDUxRTBwPC/BEIzPmAwYtRhIAQcGBQY6pgV/lswMDArMJxgYGBgBAkzfmHaA1EAAAHUCiN42tXHAQkAIAwAwdMtggFMalSrTFgLefjnMRFYwuimi5T9pwq7PWT7Yx7CmAYbAAB42mNgZKhgmMa4g/EaAz8DAyM6lGBwYtBn0GdgYGD4f/H/xf/7/u8D0SA+SJzxGnZxBie4PhqbDwAGhTaxAAAAeNpjYGRgYGBkYKisLneN57f5ysDN/IIBHVQwTGPcwXiNgYGBg4EJJAAA0hcG8AAAeNpjYGRgYFb4b8HAwGTAUMFQwbiDgZEBFTABAFAUAzoCMAB4AjAAeAAAADAAYAAAeNpjYGRgYGBiEGAA0QxQEgkAAAItABYAeNp1yqEKwkAAgOFvbg4sRrloMoq+gM04g8L6kEPEoXBTn3/l6rWPnx+ti1rVrFQC2QtrIbsW7LIbwSl7aaPPbgWjs7+b6C6JvjqDyctV9PAzGqTiVeq9KJk8fbxtHe0dSvcMM5YbrQB42mNgZgCD/3MYjBgYGBgZ0AAAKpQB0gA=")
+    format("woff");
+  font-weight: 400;
+  font-style: normal;
+}
+
+input.ev-secret-masked {
+  -webkit-text-security: disc;
+}
+
+@supports not (-webkit-text-security: disc) {
+  input.ev-secret-masked {
+    font-family: "EvSecretMask", var(--primitive-font-family-mono);
+  }
+}
+
 .ev-inline-key-form {
   display: flex;
   align-items: flex-end;

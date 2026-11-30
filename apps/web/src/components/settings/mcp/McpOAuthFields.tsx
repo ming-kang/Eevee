@@ -2,6 +2,7 @@ import { ChevronRightIcon } from "@earendil-works/elanor-icons-react";
 import { Field, Input, ProgressiveDisclosure } from "@earendil-works/elanor-react";
 import { useI18n } from "../../../lib/i18n.ts";
 import { EvDropdown } from "../../EvDropdown.tsx";
+import { SecretRevealInput } from "../SecretRevealInput.tsx";
 import type { OAuthClientRegistration, ServerFormState } from "./codec.ts";
 
 export function McpOAuthFields({
@@ -38,8 +39,7 @@ export function McpOAuthFields({
             </Field.Root>
             <Field.Root>
               <Field.Label>clientSecret</Field.Label>
-              <Input
-                type="password"
+              <SecretRevealInput
                 value={form.oauthClientSecret}
                 disabled={saving}
                 onValueChange={(oauthClientSecret) => onPatch({ oauthClientSecret })}
