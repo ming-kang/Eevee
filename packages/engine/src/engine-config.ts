@@ -22,6 +22,11 @@ import {
 } from "@eevee/agent/models";
 import type { ModelSlots } from "@eevee/core";
 import {
+  DEFAULT_KEEP_RECENT_RATIO,
+  DEFAULT_MEMORY_VIEW_RATIO,
+  MAX_ROUTER_RATIO_SUM,
+} from "@eevee/memory";
+import {
   type ConfigBundle,
   ConfigBundleSchema,
   type EngineSettings,
@@ -52,7 +57,11 @@ export const KV_SKILLS_POLICY = "skills_policy";
 
 export const DEFAULT_MAX_ACTIVE_WORKERS = 3;
 export const DEFAULT_BACKGROUND_AFTER_MS = 30_000;
-export const DEFAULT_ROUTER_CONTEXT_TOKENS = 80_000;
+export const DEFAULT_ROUTER_CONTEXT_TOKENS = 400_000;
+export const DEFAULT_ROUTER_KEEP_RECENT_RATIO = DEFAULT_KEEP_RECENT_RATIO;
+export const DEFAULT_ROUTER_MEMORY_VIEW_RATIO = DEFAULT_MEMORY_VIEW_RATIO;
+export const DEFAULT_WORKER_CONTEXT_TOKENS = 400_000;
+export const DEFAULT_WORKER_KEEP_RECENT_RATIO = DEFAULT_KEEP_RECENT_RATIO;
 export const DEFAULT_IDLE_HIBERNATE_MS = 10 * 60_000;
 export const MAX_HIBERNATE_SWEEP_MS = 30_000;
 export const MIN_HIBERNATE_SWEEP_MS = 25;
@@ -62,6 +71,10 @@ export type EngineDefaults = {
   readonly maxActiveWorkers?: number;
   readonly backgroundAfterMs?: number;
   readonly routerContextTokens?: number;
+  readonly routerKeepRecentRatio?: number;
+  readonly routerMemoryViewRatio?: number;
+  readonly workerContextTokens?: number;
+  readonly workerKeepRecentRatio?: number;
   readonly idleHibernateMs?: number;
 };
 
@@ -176,6 +189,26 @@ export function mergeEngineSettings(
       : current.routerContextTokens !== undefined
         ? { routerContextTokens: current.routerContextTokens }
         : {}),
+    ...(validated.routerKeepRecentRatio !== undefined
+      ? { routerKeepRecentRatio: validated.routerKeepRecentRatio }
+      : current.routerKeepRecentRatio !== undefined
+        ? { routerKeepRecentRatio: current.routerKeepRecentRatio }
+        : {}),
+    ...(validated.routerMemoryViewRatio !== undefined
+      ? { routerMemoryViewRatio: validated.routerMemoryViewRatio }
+      : current.routerMemoryViewRatio !== undefined
+        ? { routerMemoryViewRatio: current.routerMemoryViewRatio }
+        : {}),
+    ...(validated.workerContextTokens !== undefined
+      ? { workerContextTokens: validated.workerContextTokens }
+      : current.workerContextTokens !== undefined
+        ? { workerContextTokens: current.workerContextTokens }
+        : {}),
+    ...(validated.workerKeepRecentRatio !== undefined
+      ? { workerKeepRecentRatio: validated.workerKeepRecentRatio }
+      : current.workerKeepRecentRatio !== undefined
+        ? { workerKeepRecentRatio: current.workerKeepRecentRatio }
+        : {}),
     ...(validated.idleHibernateMs !== undefined
       ? { idleHibernateMs: validated.idleHibernateMs }
       : current.idleHibernateMs !== undefined
@@ -195,6 +228,18 @@ export function putModelProfiles(
   return validated;
 }
 
+function assertValidContextRatios(settings: EngineSettings): void {
+  const keepRatio = settings.routerKeepRecentRatio ?? DEFAULT_ROUTER_KEEP_RECENT_RATIO;
+  const viewRatio = settings.routerMemoryViewRatio ?? DEFAULT_ROUTER_MEMORY_VIEW_RATIO;
+  if (keepRatio + viewRatio > MAX_ROUTER_RATIO_SUM + 1e-9) {
+    throw new EngineError(
+      400,
+      "invalid_settings",
+      `routerKeepRecentRatio (${keepRatio}) + routerMemoryViewRatio (${viewRatio}) must be at most ${MAX_ROUTER_RATIO_SUM}.`,
+    );
+  }
+}
+
 export async function patchEngineSettings(
   store: EngineStore,
   patch: EngineSettings,
@@ -202,6 +247,7 @@ export async function patchEngineSettings(
 ): Promise<EngineSettings> {
   const validated = parseWithSchema(EngineSettingsSchema, patch, "EngineSettings");
   const next = mergeEngineSettings(readEngineSettings(store), validated);
+  assertValidContextRatios(next);
   store.setKv(KV_SETTINGS, next);
   await applySettings();
   return next;
@@ -213,6 +259,7 @@ export async function putEngineSettings(
   applySettings: () => Promise<void>,
 ): Promise<EngineSettings> {
   const validated = parseWithSchema(EngineSettingsSchema, next, "EngineSettings");
+  assertValidContextRatios(validated);
   store.setKv(KV_SETTINGS, validated);
   await applySettings();
   return validated;
@@ -223,6 +270,10 @@ export type EngineKnobs = {
   readonly maxActiveWorkers: () => number;
   readonly backgroundAfterMs: () => number;
   readonly routerContextTokens: () => number;
+  readonly routerKeepRecentRatio: () => number;
+  readonly routerMemoryViewRatio: () => number;
+  readonly workerContextTokens: () => number;
+  readonly workerKeepRecentRatio: () => number;
   readonly idleHibernateMs: () => number;
   readonly toolPolicy: (projectId: string) => ToolsSettings | undefined;
 };
@@ -255,6 +306,22 @@ export function engineKnobs(store: EngineStore, defaults: EngineDefaults): Engin
       effectiveEngineSettings(store).routerContextTokens ??
       defaults.routerContextTokens ??
       DEFAULT_ROUTER_CONTEXT_TOKENS,
+    routerKeepRecentRatio: () =>
+      effectiveEngineSettings(store).routerKeepRecentRatio ??
+      defaults.routerKeepRecentRatio ??
+      DEFAULT_ROUTER_KEEP_RECENT_RATIO,
+    routerMemoryViewRatio: () =>
+      effectiveEngineSettings(store).routerMemoryViewRatio ??
+      defaults.routerMemoryViewRatio ??
+      DEFAULT_ROUTER_MEMORY_VIEW_RATIO,
+    workerContextTokens: () =>
+      effectiveEngineSettings(store).workerContextTokens ??
+      defaults.workerContextTokens ??
+      DEFAULT_WORKER_CONTEXT_TOKENS,
+    workerKeepRecentRatio: () =>
+      effectiveEngineSettings(store).workerKeepRecentRatio ??
+      defaults.workerKeepRecentRatio ??
+      DEFAULT_WORKER_KEEP_RECENT_RATIO,
     idleHibernateMs: () =>
       effectiveEngineSettings(store).idleHibernateMs ??
       defaults.idleHibernateMs ??

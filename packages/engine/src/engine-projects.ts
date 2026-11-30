@@ -1,11 +1,13 @@
 import { rm } from "node:fs/promises";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
-import type {
-  ConversationWatch,
-  ConversationWindow,
-  EntryId,
-  EntryQuery,
-  Submission,
+import type { Models } from "@earendil-works/pi-ai";
+import {
+  CompactionEntry,
+  type ConversationWatch,
+  type ConversationWindow,
+  type EntryId,
+  type EntryQuery,
+  type Submission,
 } from "@earendil-works/pi-durable";
 import type {
   BoardView,
@@ -14,6 +16,20 @@ import type {
   ProjectHandle,
   ProjectTarget,
 } from "@eevee/core";
+import {
+  effectiveContextTokens,
+  endOf,
+  labelOf,
+  type MemoryStore,
+  maximalSpans,
+  PENDING_LINE,
+  parseLabel,
+  parseMemorySpans,
+  recallBudget,
+  type Span,
+  spanText,
+  splitSpan,
+} from "@eevee/memory";
 import {
   type AnswerQuestionRequest,
   type AnswerQuestionResponse,
@@ -32,6 +48,9 @@ import {
   type ListProjectTasksResponse,
   ListWorkerTasksQuerySchema,
   type ListWorkerTasksResponse,
+  type MemoryForestNode,
+  type MemoryForestResponse,
+  type MemorySearchResponse,
   type OkResponse,
   type ProjectFilesQuery,
   ProjectFilesQuerySchema,
@@ -80,6 +99,7 @@ export type ProjectOpsDeps = {
   readonly store: EngineStore;
   readonly pool: ProjectPool;
   readonly knobs: EngineKnobs;
+  readonly models: () => Models;
   readonly skills: SkillsDeps;
   readonly assertOpen: () => void;
   readonly requireProject: (projectId: string) => ProjectSummary;
@@ -94,6 +114,15 @@ export type ProjectsHandle = {
   delete(projectId: string): Promise<DeleteProjectResponse>;
   getMemory(projectId: string): ProjectMemoryResponse;
   putMemory(projectId: string, input: PutProjectMemoryRequest): ProjectMemoryResponse;
+  getMemoryForest(
+    projectId: string,
+    options?: { readonly span?: string },
+  ): Promise<MemoryForestResponse>;
+  searchMemory(
+    projectId: string,
+    query: string,
+    options?: { readonly before?: number; readonly limit?: number },
+  ): Promise<MemorySearchResponse>;
   getUsage(projectId: string): Promise<ProjectUsageResponse>;
   listFiles(projectId: string, params?: ProjectFilesQuery): Promise<ListProjectFilesResponse>;
   getBoard(projectId: string): Promise<BoardView>;
@@ -261,6 +290,158 @@ export function putProjectMemory(
   }
   deps.pool.touch(projectId);
   return { projectId: updated.id, memory: updated.memory ?? null };
+}
+
+function buildForestNode(
+  store: MemoryStore,
+  span: Span,
+  includeFullText = false,
+): MemoryForestNode {
+  const built = store.node(span);
+  const text = spanText(store, span) ?? PENDING_LINE;
+  const firstLeaf = store.leaf(span.start);
+  const lastLeaf = store.leaf(endOf(span) - 1);
+  return {
+    id: span.start,
+    n: span.size,
+    label: labelOf(span),
+    text,
+    summarized: built !== undefined,
+    ...(span.size === 1 && firstLeaf !== undefined
+      ? {
+          leafKind: firstLeaf.kind,
+          at: firstLeaf.at,
+          ...(includeFullText ? { fullText: firstLeaf.text } : {}),
+        }
+      : {}),
+    ...(firstLeaf !== undefined ? { startAt: firstLeaf.at } : {}),
+    ...(lastLeaf !== undefined ? { endAt: lastLeaf.at } : {}),
+  };
+}
+
+export async function getProjectMemoryForest(
+  deps: ProjectOpsDeps,
+  projectId: string,
+  options?: { readonly span?: string },
+): Promise<MemoryForestResponse> {
+  return inProject(deps, projectId, async (handle) => {
+    await handle.memory.dreamer.sync(BACKGROUND_CONTEXT);
+    const { store, dreamer } = handle.memory;
+    const leafCount = store.leafCount();
+
+    const slots = deps.knobs.modelSlots();
+    const routerModel = slots.router;
+    const contextWindow =
+      routerModel === undefined
+        ? undefined
+        : deps.models().getModel(routerModel.provider, routerModel.modelId)?.contextWindow;
+    const targetTokens = deps.knobs.routerContextTokens();
+    const keepRecentRatio = deps.knobs.routerKeepRecentRatio();
+    const memoryViewRatio = deps.knobs.routerMemoryViewRatio();
+    const effectiveTokens = effectiveContextTokens(contextWindow, targetTokens);
+    const budget = recallBudget(contextWindow, targetTokens, {
+      keepRecentRatio,
+      memoryViewRatio,
+    });
+    const keepRecentTokens =
+      budget.compaction?.keepRecentTokens ?? Math.round(effectiveTokens * keepRecentRatio);
+    const headroomTokens = Math.max(0, effectiveTokens - keepRecentTokens - budget.view.max);
+
+    const recentPage = await handle.root.entries(
+      { order: "descending" },
+      100,
+      undefined,
+      BACKGROUND_CONTEXT,
+    );
+    const latestCompaction = recentPage.items.find((entry) => CompactionEntry.is(entry));
+    const activeSpans = parseMemorySpans(latestCompaction) ?? [];
+
+    let selectedSpanNode: MemoryForestNode | undefined;
+    let childrenNodes: MemoryForestNode[] | undefined;
+    if (options?.span !== undefined && options.span.trim() !== "") {
+      const parsed = parseLabel(options.span.trim());
+      if (parsed === undefined) {
+        throw new EngineError(400, "invalid_span", `Invalid memory span "${options.span}".`);
+      }
+      if (endOf(parsed) > leafCount) {
+        throw new EngineError(
+          404,
+          "span_not_found",
+          `Memory span ${labelOf(parsed)} exceeds current leaf count (${leafCount}).`,
+        );
+      }
+      selectedSpanNode = buildForestNode(store, parsed, true);
+      if (parsed.size > 1) {
+        childrenNodes = splitSpan(parsed).map((child) => buildForestNode(store, child, false));
+      }
+    }
+
+    const dreamerStatus = dreamer.status();
+    const dreamerChoice = slots.dreamer;
+    return {
+      projectId,
+      leafCount,
+      nodeCount: store.nodeCount(),
+      pendingLeaves: store.pendingLeaves().length,
+      pendingMerges: store.pendingMerges().length,
+      dreamer: {
+        ...dreamerStatus,
+        ...(dreamerChoice === undefined
+          ? {}
+          : { modelKey: `${dreamerChoice.provider}/${dreamerChoice.modelId}` }),
+      },
+      budget: {
+        targetTokens,
+        effectiveTokens,
+        ...(contextWindow === undefined ? {} : { contextWindow }),
+        keepRecentRatio,
+        keepRecentTokens,
+        memoryViewRatio,
+        viewMinTokens: budget.view.min,
+        viewMaxTokens: budget.view.max,
+        headroomTokens,
+      },
+      usage: store.usage(),
+      activeView: activeSpans
+        .filter((span) => endOf(span) <= leafCount)
+        .map((span) => buildForestNode(store, span, false)),
+      roots: maximalSpans(leafCount).map((span) => buildForestNode(store, span, false)),
+      ...(selectedSpanNode === undefined ? {} : { span: selectedSpanNode }),
+      ...(childrenNodes === undefined ? {} : { children: childrenNodes }),
+    };
+  });
+}
+
+export async function searchProjectMemory(
+  deps: ProjectOpsDeps,
+  projectId: string,
+  query: string,
+  options?: { readonly before?: number; readonly limit?: number },
+): Promise<MemorySearchResponse> {
+  const trimmed = query.trim();
+  if (trimmed === "") {
+    throw new EngineError(400, "invalid_query", "Search query must not be empty.");
+  }
+  const limit = Math.min(50, Math.max(1, options?.limit ?? 20));
+  return inProject(deps, projectId, async (handle) => {
+    await handle.memory.dreamer.sync(BACKGROUND_CONTEXT);
+    const found = handle.memory.store.search(trimmed, limit + 1, options?.before);
+    const hasMore = found.length > limit;
+    const hits = hasMore ? found.slice(0, limit) : found;
+    const oldest = hits.at(-1)?.index;
+    const nextBefore = hasMore && oldest !== undefined && oldest > 0 ? oldest : undefined;
+    return {
+      projectId,
+      query: trimmed,
+      hits: hits.map((hit) => ({
+        id: hit.index,
+        kind: hit.kind,
+        at: hit.at,
+        snippet: hit.snippet,
+      })),
+      ...(nextBefore === undefined ? {} : { nextBefore }),
+    };
+  });
 }
 
 export async function getProjectUsage(
@@ -528,6 +709,12 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
     getMemory: guardSync(deps.assertOpen, (projectId) => getProjectMemory(deps, projectId)),
     putMemory: guardSync(deps.assertOpen, (projectId, input) =>
       putProjectMemory(deps, projectId, input),
+    ),
+    getMemoryForest: guardAsync(deps.assertOpen, (projectId, options) =>
+      getProjectMemoryForest(deps, projectId, options),
+    ),
+    searchMemory: guardAsync(deps.assertOpen, (projectId, query, options) =>
+      searchProjectMemory(deps, projectId, query, options),
     ),
     getUsage: guardAsync(deps.assertOpen, (projectId) => getProjectUsage(deps, projectId)),
     listFiles: guardAsync(deps.assertOpen, (projectId, params) =>

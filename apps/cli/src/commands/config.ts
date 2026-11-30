@@ -14,6 +14,14 @@ import {
 import { runEngineCommand } from "../command-helpers.ts";
 import { formatSettings } from "../format.ts";
 
+function parseRatioFlag(raw: string, flag: string): number {
+  const value = Number(raw.trim());
+  if (!Number.isFinite(value) || value < 0.01 || value > 0.85) {
+    throw new Error(`${flag} must be a number between 0.01 and 0.85.`);
+  }
+  return value;
+}
+
 export function registerConfigCommands(program: Command, env: NodeJS.ProcessEnv): void {
   const configCommand = program
     .command("config")
@@ -33,6 +41,10 @@ export function registerConfigCommands(program: Command, env: NodeJS.ProcessEnv)
     .option("--max-active-workers <n>", "Max concurrent active Workers per project")
     .option("--background-after-ms <n>", "Auto-background foreground commands after ms")
     .option("--router-context-tokens <n>", "Target Router context token budget")
+    .option("--router-keep-recent-ratio <r>", "Router recent messages share (0.01..0.85)")
+    .option("--router-memory-view-ratio <r>", "Router forest memory view share (0.01..0.85)")
+    .option("--worker-context-tokens <n>", "Target Worker context token budget")
+    .option("--worker-keep-recent-ratio <r>", "Worker recent messages share (0.01..0.85)")
     .option("--idle-hibernate-ms <n>", "Idle project hibernation timeout in ms (0 disables)");
   addModelSlotOptions(configSetCommand, "Default");
   addToolSettingsOptions(configSetCommand)
@@ -43,6 +55,10 @@ export function registerConfigCommands(program: Command, env: NodeJS.ProcessEnv)
           maxActiveWorkers?: string;
           backgroundAfterMs?: string;
           routerContextTokens?: string;
+          routerKeepRecentRatio?: string;
+          routerMemoryViewRatio?: string;
+          workerContextTokens?: string;
+          workerKeepRecentRatio?: string;
           idleHibernateMs?: string;
           json?: boolean;
         },
@@ -72,6 +88,38 @@ export function registerConfigCommands(program: Command, env: NodeJS.ProcessEnv)
                 routerContextTokens: parsePositiveIntFlag(
                   options.routerContextTokens,
                   "--router-context-tokens",
+                ),
+              }),
+          ...(options.routerKeepRecentRatio === undefined
+            ? {}
+            : {
+                routerKeepRecentRatio: parseRatioFlag(
+                  options.routerKeepRecentRatio,
+                  "--router-keep-recent-ratio",
+                ),
+              }),
+          ...(options.routerMemoryViewRatio === undefined
+            ? {}
+            : {
+                routerMemoryViewRatio: parseRatioFlag(
+                  options.routerMemoryViewRatio,
+                  "--router-memory-view-ratio",
+                ),
+              }),
+          ...(options.workerContextTokens === undefined
+            ? {}
+            : {
+                workerContextTokens: parsePositiveIntFlag(
+                  options.workerContextTokens,
+                  "--worker-context-tokens",
+                ),
+              }),
+          ...(options.workerKeepRecentRatio === undefined
+            ? {}
+            : {
+                workerKeepRecentRatio: parseRatioFlag(
+                  options.workerKeepRecentRatio,
+                  "--worker-keep-recent-ratio",
                 ),
               }),
           ...(options.idleHibernateMs === undefined

@@ -82,6 +82,63 @@ export type ProjectMemoryResponse = Static<typeof ProjectMemoryResponseSchema>;
 export const PutProjectMemoryRequestSchema = obj({ memory: nullable(str()) });
 export type PutProjectMemoryRequest = Static<typeof PutProjectMemoryRequestSchema>;
 
+export const MemoryLeafKindSchema = oneOf(["user", "assistant", "tool"]);
+export type MemoryLeafKind = Static<typeof MemoryLeafKindSchema>;
+
+export const MemoryForestNodeSchema = obj({
+  id: int({ minimum: 0 }),
+  n: int({ minimum: 1 }),
+  label: str({ minLength: 1 }),
+  text: str(),
+  summarized: bool(),
+  leafKind: opt(MemoryLeafKindSchema),
+  at: opt(num()),
+  fullText: opt(str()),
+  startAt: opt(num()),
+  endAt: opt(num()),
+});
+export type MemoryForestNode = Static<typeof MemoryForestNodeSchema>;
+
+export const MemoryForestBudgetSchema = obj({
+  targetTokens: int({ minimum: 1 }),
+  effectiveTokens: int({ minimum: 1 }),
+  contextWindow: opt(int({ minimum: 1 })),
+  keepRecentRatio: num({ minimum: 0, maximum: 1 }),
+  keepRecentTokens: int({ minimum: 0 }),
+  memoryViewRatio: num({ minimum: 0, maximum: 1 }),
+  viewMinTokens: int({ minimum: 0 }),
+  viewMaxTokens: int({ minimum: 0 }),
+  headroomTokens: int({ minimum: 0 }),
+});
+export type MemoryForestBudget = Static<typeof MemoryForestBudgetSchema>;
+
+export const MemoryDreamerStatusSchema = obj({
+  active: bool(),
+  modelKey: opt(str()),
+  inFlight: int({ minimum: 0 }),
+  queuedLeaves: int({ minimum: 0 }),
+  queuedMerges: int({ minimum: 0 }),
+  retrying: int({ minimum: 0 }),
+  failing: bool(),
+});
+export type MemoryDreamerStatus = Static<typeof MemoryDreamerStatusSchema>;
+
+export const MemorySearchHitSchema = obj({
+  id: int({ minimum: 0 }),
+  kind: MemoryLeafKindSchema,
+  at: num(),
+  snippet: str(),
+});
+export type MemorySearchHit = Static<typeof MemorySearchHitSchema>;
+
+export const MemorySearchResponseSchema = obj({
+  projectId: ProjectIdSchema,
+  query: str(),
+  hits: arr(MemorySearchHitSchema),
+  nextBefore: opt(int({ minimum: 1 })),
+});
+export type MemorySearchResponse = Static<typeof MemorySearchResponseSchema>;
+
 export const UsageCostSchema = obj({
   input: num({ minimum: 0 }),
   output: num({ minimum: 0 }),
@@ -128,6 +185,22 @@ export const ProjectUsageResponseSchema = obj({
   daily: opt(arr(DailyUsageBucketSchema)),
 });
 export type ProjectUsageResponse = Static<typeof ProjectUsageResponseSchema>;
+
+export const MemoryForestResponseSchema = obj({
+  projectId: ProjectIdSchema,
+  leafCount: int({ minimum: 0 }),
+  nodeCount: int({ minimum: 0 }),
+  pendingLeaves: int({ minimum: 0 }),
+  pendingMerges: int({ minimum: 0 }),
+  dreamer: MemoryDreamerStatusSchema,
+  budget: MemoryForestBudgetSchema,
+  usage: map(UsageMetricsSchema),
+  activeView: arr(MemoryForestNodeSchema),
+  roots: arr(MemoryForestNodeSchema),
+  span: opt(MemoryForestNodeSchema),
+  children: opt(arr(MemoryForestNodeSchema)),
+});
+export type MemoryForestResponse = Static<typeof MemoryForestResponseSchema>;
 
 export const InlineMessageAttachmentSchema = obj({
   kind: lit("inline"),

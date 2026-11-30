@@ -1,7 +1,12 @@
 import { resolve } from "node:path";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { Models, ModelThinkingLevel } from "@earendil-works/pi-ai";
-import { configure, type RegistrySnapshot, UserEntry } from "@earendil-works/pi-durable";
+import {
+  type CompactionSettings,
+  configure,
+  type RegistrySnapshot,
+  UserEntry,
+} from "@earendil-works/pi-durable";
 import type { ModelChoice } from "@eevee/agent";
 import {
   generateTicketId,
@@ -43,6 +48,9 @@ export type SpawnWorkerDeps = ModelProfileResolver & {
   readonly models: Models;
   readonly registry: RegistrySnapshot;
   readonly defaultModel?: ModelChoice;
+  readonly workerCompaction?: (
+    model: ModelChoice | undefined,
+  ) => CompactionSettings | null | undefined;
   readonly toolPolicy?: ToolPolicy;
 };
 
@@ -237,10 +245,12 @@ export async function spawnProjectWorker(
     });
 
     const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
+    const compaction = deps.workerCompaction?.(effectiveModel);
     const workerAgent = buildWorkerAgent({
       snapshot: deps.registry,
       ...(effectiveModel === undefined ? {} : { model: effectiveModel }),
       ...(thinkingLevel === undefined ? {} : { thinkingLevel }),
+      ...(compaction == null ? {} : { compaction }),
       cwd,
       toolPolicy: deps.toolPolicy,
     });

@@ -25,6 +25,15 @@ export type DreamerErrorInfo = {
   readonly span?: Span;
 };
 
+export type DreamerStatus = {
+  readonly active: boolean;
+  readonly inFlight: number;
+  readonly queuedLeaves: number;
+  readonly queuedMerges: number;
+  readonly retrying: number;
+  readonly failing: boolean;
+};
+
 export type DreamerDeps = {
   readonly store: MemoryStore;
   readonly pager: EntryPager;
@@ -151,6 +160,17 @@ export class Dreamer {
     while (this.#running.size > 0) {
       await Promise.allSettled([...this.#running]);
     }
+  }
+
+  status(): DreamerStatus {
+    return {
+      active: !this.#closed && this.#deps.summarizer() !== undefined,
+      inFlight: this.#inFlight.size,
+      queuedLeaves: this.#leaves.length,
+      queuedMerges: this.#merges.length,
+      retrying: this.#retries.size,
+      failing: this.#failing,
+    };
   }
 
   #now(): number {

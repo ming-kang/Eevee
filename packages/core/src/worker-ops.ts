@@ -1,6 +1,7 @@
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
 import {
+  type CompactionSettings,
   type Conversation,
   configure,
   type DocumentReader,
@@ -13,7 +14,7 @@ import {
   UserEntry,
   type UserInput,
 } from "@earendil-works/pi-durable";
-import type { WhenBusy } from "@eevee/protocol";
+import type { ModelChoice, WhenBusy } from "@eevee/protocol";
 import {
   ProjectBoardDoc,
   readBoard,
@@ -49,6 +50,9 @@ export type WorkerMutationHost = TicketMutationHost;
 
 export type SendWorkerMessageDeps = ModelProfileResolver & {
   readonly models?: Models;
+  readonly workerCompaction?: (
+    model: ModelChoice | undefined,
+  ) => CompactionSettings | null | undefined;
 };
 
 export type SendWorkerMessageInput = {
@@ -298,12 +302,14 @@ export async function sendWorkerMessage(
       : async (tx, currentWorker) => {
           currentWorker.profile = resolvedProfile.profileId;
           currentWorker.model = resolvedProfile.model;
+          const compaction = deps.workerCompaction?.(resolvedProfile.model);
           await configure(tx, currentWorker.conversationId, {
             model: {
               provider: resolvedProfile.model.provider,
               modelId: resolvedProfile.model.modelId,
             },
             thinkingLevel: resolvedProfile.model.thinkingLevel ?? null,
+            ...(compaction === undefined ? {} : { compaction }),
           });
         },
   );

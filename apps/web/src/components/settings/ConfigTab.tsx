@@ -32,7 +32,6 @@ import {
   buildEngineSettingsFromForm,
   type ConfigFormState,
   configFormFromSettings,
-  formatTokenShorthand,
   hasConfigFormErrors,
   INITIAL_CONFIG_FORM_STATE,
   isConfigFormDirty,
@@ -83,7 +82,6 @@ export function ConfigTab() {
   const fieldErrors = useMemo(() => validateConfigForm(form), [form]);
   const invalid = hasConfigFormErrors(fieldErrors);
   const dirty = useMemo(() => isConfigFormDirty(form, savedForm), [form, savedForm]);
-  const memoryShorthand = formatTokenShorthand(form.routerContextTokens);
 
   const saveSettings = useCallback(async () => {
     if (saving || !dirty || invalid) return;
@@ -215,7 +213,7 @@ export function ConfigTab() {
         {error && <div className="ev-error-banner">{error}</div>}
 
         <div className="ev-settings-card">
-          <div className="ev-settings-grid-3">
+          <div className="ev-settings-grid-2">
             <Field.Root>
               <Field.Label>{t("config.routerModel")}</Field.Label>
               <ModelChoiceMenu
@@ -236,23 +234,10 @@ export function ConfigTab() {
                 placeholder={t("modelMenu.followRouter")}
                 clearLabel={t("modelMenu.followRouter")}
                 variant="field"
+                align="end"
                 ariaLabel={t("config.workerModel")}
                 onOpen={() => void refreshSharedModels(false)}
                 onChange={(workerModel) => patchForm({ workerModel })}
-              />
-            </Field.Root>
-            <Field.Root>
-              <Field.Label>{t("config.dreamerModel")}</Field.Label>
-              <ModelChoiceMenu
-                value={form.dreamerModel}
-                models={availableModels}
-                placeholder={t("modelMenu.disabled")}
-                clearLabel={t("modelMenu.disabled")}
-                variant="field"
-                align="end"
-                ariaLabel={t("config.dreamerModel")}
-                onOpen={() => void refreshSharedModels(false)}
-                onChange={(dreamerModel) => patchForm({ dreamerModel })}
               />
             </Field.Root>
           </div>
@@ -311,35 +296,6 @@ export function ConfigTab() {
                 <p className="ev-inline-error">{fieldErrors.backgroundAfterSec}</p>
               ) : (
                 <p className="ev-inline-hint">{t("config.backgroundAfterHint")}</p>
-              )}
-            </Field.Root>
-
-            <Field.Root>
-              <Field.Label>
-                <span className="ev-field-label-row">
-                  <span>{t("config.routerContextTokens")}</span>
-                  {memoryShorthand && (
-                    <span className="ev-field-label-meta ev-mono">{memoryShorthand}</span>
-                  )}
-                </span>
-              </Field.Label>
-              <div className="ev-unit-input">
-                <Input
-                  className="ev-unit-input-control"
-                  type="text"
-                  inputMode="numeric"
-                  aria-invalid={fieldErrors.routerContextTokens ? true : undefined}
-                  value={form.routerContextTokens}
-                  onValueChange={(routerContextTokens) => patchForm({ routerContextTokens })}
-                />
-                <span className="ev-unit-suffix ev-mono" aria-hidden="true">
-                  tokens
-                </span>
-              </div>
-              {fieldErrors.routerContextTokens ? (
-                <p className="ev-inline-error">{fieldErrors.routerContextTokens}</p>
-              ) : (
-                <p className="ev-inline-hint">{t("config.routerContextTokensHint")}</p>
               )}
             </Field.Root>
 

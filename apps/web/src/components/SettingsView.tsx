@@ -1,4 +1,5 @@
 import {
+  AccountTreeIcon,
   AutoAwesomeIcon,
   CloseIcon,
   CloudIcon,
@@ -16,6 +17,7 @@ import { EvTooltip } from "./EvTooltip.tsx";
 import { ConfigTab } from "./settings/ConfigTab.tsx";
 import { GeneralTab } from "./settings/GeneralTab.tsx";
 import { McpTab } from "./settings/McpTab.tsx";
+import { MemorySettingsTab } from "./settings/MemorySettingsTab.tsx";
 import { ModelsTab } from "./settings/ModelsTab.tsx";
 import { ProvidersTab } from "./settings/ProvidersTab.tsx";
 import { SkillsTab } from "./settings/SkillsTab.tsx";
@@ -39,6 +41,11 @@ const SECTION_GROUPS: readonly {
         id: "general",
         labelKey: "settings.tab.general",
         icon: <PaletteIcon width={16} height={16} />,
+      },
+      {
+        id: "memory",
+        labelKey: "settings.tab.memory",
+        icon: <AccountTreeIcon width={16} height={16} />,
       },
       {
         id: "config",
@@ -201,6 +208,7 @@ export function SettingsView({
           <div className="ev-page-scroll ev-settings-main">
             <div className="ev-page-wide">
               {section === "general" && <GeneralTab />}
+              {section === "memory" && <MemorySettingsTab />}
               {section === "providers" && <ProvidersTab />}
               {section === "models" && <ModelsTab />}
               {section === "mcp" && <McpTab />}

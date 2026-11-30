@@ -678,6 +678,10 @@ export class ProjectPool {
         maxActiveWorkers: () => knobs.maxActiveWorkers(),
         backgroundAfterMs: () => knobs.backgroundAfterMs(),
         routerContextTokens: () => knobs.routerContextTokens(),
+        routerKeepRecentRatio: () => knobs.routerKeepRecentRatio(),
+        routerMemoryViewRatio: () => knobs.routerMemoryViewRatio(),
+        workerContextTokens: () => knobs.workerContextTokens(),
+        workerKeepRecentRatio: () => knobs.workerKeepRecentRatio(),
         toolPolicy: () => knobs.toolPolicy(project.id),
         taskLogPath: (conversationId, taskId) =>
           join(paths.logsDir, `${conversationId}-${taskId}.log`),

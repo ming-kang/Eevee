@@ -48,7 +48,11 @@ import {
 import { ProjectError } from "./errors.ts";
 import { answerQuestion as submitQuestionAnswer } from "./extensions/ask-user.ts";
 import type { RouterProjectInfo } from "./extensions/router.ts";
-import { DEFAULT_ROUTER_CONTEXT_TOKENS, ProjectRuntime } from "./project-runtime.ts";
+import {
+  DEFAULT_ROUTER_CONTEXT_TOKENS,
+  DEFAULT_WORKER_CONTEXT_TOKENS,
+  ProjectRuntime,
+} from "./project-runtime.ts";
 import type { ModelProfileEntry, ModelSlots, ToolPolicy } from "./roles.ts";
 import { type BoardView, type DailyUsageBucket, readBoardView } from "./views.ts";
 import {
@@ -102,7 +106,7 @@ export type {
   UpdateTicketInput,
 } from "./worker-ops.ts";
 export type { ListWorkerTasksOptions, ResolvedWorkerTask } from "./worker-task-ops.ts";
-export { DEFAULT_ROUTER_CONTEXT_TOKENS };
+export { DEFAULT_ROUTER_CONTEXT_TOKENS, DEFAULT_WORKER_CONTEXT_TOKENS };
 
 export type OpenProjectDeps = {
   readonly cwd: string;
@@ -116,6 +120,10 @@ export type OpenProjectDeps = {
   readonly maxActiveWorkers?: number | (() => number);
   readonly backgroundAfterMs?: number | (() => number);
   readonly routerContextTokens?: number | (() => number);
+  readonly routerKeepRecentRatio?: number | (() => number);
+  readonly routerMemoryViewRatio?: number | (() => number);
+  readonly workerContextTokens?: number | (() => number);
+  readonly workerKeepRecentRatio?: number | (() => number);
   readonly toolPolicy?: ToolPolicy | (() => ToolPolicy | undefined);
   readonly projectMeta?: () => RouterProjectInfo;
   readonly projectMemory?: () => string | undefined;

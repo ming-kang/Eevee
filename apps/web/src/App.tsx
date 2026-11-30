@@ -484,6 +484,7 @@ export function App() {
                 onSelectView={(v) => openProject(activeProject.id, v)}
                 onEditProject={() => setEditingProject(activeProject)}
                 onProjectUpdated={projectsStore.upsertProject}
+                onOpenMemorySettings={() => openControl("memory")}
               />
             ) : surfaceRoute.view === "usage" ? (
               <UsagePage

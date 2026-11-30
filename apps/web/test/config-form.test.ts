@@ -38,7 +38,11 @@ test("configFormFromSettings and buildEngineSettingsFromForm roundtrip cleanly a
   const settings: EngineSettings = {
     maxActiveWorkers: 4,
     backgroundAfterMs: 15_000,
-    routerContextTokens: 120_000,
+    routerContextTokens: 360_000,
+    routerKeepRecentRatio: 0.3,
+    routerMemoryViewRatio: 0.15,
+    workerContextTokens: 320_000,
+    workerKeepRecentRatio: 0.25,
     idleHibernateMs: 900_000,
     models: {
       router: { provider: "anthropic", modelId: "claude-sonnet-4" },
@@ -51,6 +55,10 @@ test("configFormFromSettings and buildEngineSettingsFromForm roundtrip cleanly a
 
   const form = configFormFromSettings(settings);
   assert.equal(form.backgroundAfterSec, "15");
+  assert.equal(form.routerKeepRecentPct, "30");
+  assert.equal(form.routerMemoryViewPct, "15");
+  assert.equal(form.workerContextTokens, "320000");
+  assert.equal(form.workerKeepRecentPct, "25");
   assert.equal(form.idleHibernateMin, "15");
   assert.equal(form.inlineBudget, "4000");
   assert.equal(isConfigFormDirty(form, form), false);

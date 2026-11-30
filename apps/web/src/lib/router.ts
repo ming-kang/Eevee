@@ -1,7 +1,14 @@
 import type { ProjectId, WorkerId } from "@eevee/protocol";
 
 export type ProjectSubView = "chat" | "memory" | "usage";
-export type SettingsSection = "general" | "providers" | "models" | "mcp" | "skills" | "config";
+export type SettingsSection =
+  | "general"
+  | "memory"
+  | "providers"
+  | "models"
+  | "mcp"
+  | "skills"
+  | "config";
 
 export type Route =
   | { readonly name: "overview" }
@@ -30,6 +37,7 @@ export function parseRoute(hash: string): Route {
     const sec = parts[1];
     const section: SettingsSection =
       sec === "general" ||
+      sec === "memory" ||
       sec === "providers" ||
       sec === "models" ||
       sec === "mcp" ||

@@ -432,6 +432,29 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       const input = await readBody(req, PutProjectMemoryRequestSchema, "PutProjectMemoryRequest");
       sendJson(res, 200, projects.putMemory(params.projectId, input));
     }),
+    route("GET", "/projects/:projectId/memory/forest", async ({ res, url, params }) => {
+      const span = url.searchParams.get("span") ?? undefined;
+      sendJson(
+        res,
+        200,
+        await projects.getMemoryForest(params.projectId, span === undefined ? {} : { span }),
+      );
+    }),
+    route("GET", "/projects/:projectId/memory/search", async ({ res, url, params }) => {
+      const q = url.searchParams.get("q") ?? "";
+      const rawBefore = url.searchParams.get("before");
+      const rawLimit = url.searchParams.get("limit");
+      const before = rawBefore !== null && /^\d+$/.test(rawBefore) ? Number(rawBefore) : undefined;
+      const limit = rawLimit !== null && /^\d+$/.test(rawLimit) ? Number(rawLimit) : undefined;
+      sendJson(
+        res,
+        200,
+        await projects.searchMemory(params.projectId, q, {
+          ...(before === undefined ? {} : { before }),
+          ...(limit === undefined ? {} : { limit }),
+        }),
+      );
+    }),
     route("GET", "/projects/:projectId/usage", async ({ res, params }) => {
       sendJson(res, 200, await projects.getUsage(params.projectId));
     }),

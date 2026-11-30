@@ -1,6 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Usage } from "@earendil-works/pi-ai";
 import {
+  type CompactionSettings,
   type Extension,
   type Harness,
   type Registry,
@@ -18,6 +19,7 @@ import {
   createShellPathsExtension,
   createTasksExtension,
   createToolSearchExtension,
+  type ModelChoice,
   type TaskManager,
 } from "@eevee/agent";
 import { accumulateUsage, createMemoryExtension, type MemoryBinding } from "@eevee/memory";
@@ -109,6 +111,9 @@ export function installProjectExtensions(options: {
   readonly getWorkspaces: () => readonly string[];
   readonly getPrimaryWorkspace: () => string;
   readonly getModelSlots: () => ModelSlots;
+  readonly getWorkerCompaction: (
+    model: ModelChoice | undefined,
+  ) => CompactionSettings | null | undefined;
   readonly getToolPolicy: () => ToolPolicy | undefined;
   readonly getMemoryBinding: () => MemoryBinding | undefined;
   readonly getHarness: () => Harness;
@@ -141,6 +146,7 @@ export function installProjectExtensions(options: {
         const slots = options.getModelSlots();
         return slots.worker ?? slots.router;
       },
+      workerCompaction: options.getWorkerCompaction,
       ...(deps.routerInstructions === undefined
         ? {}
         : { routerInstructions: deps.routerInstructions }),

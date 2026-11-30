@@ -13,7 +13,13 @@ import {
   ROOT_CONVERSATION_ID,
 } from "@earendil-works/pi-durable";
 import type { ModelChoice } from "@eevee/agent";
-import { type RecallBudget, recallBudget } from "@eevee/memory";
+import {
+  compactionBudget,
+  DEFAULT_KEEP_RECENT_RATIO,
+  DEFAULT_MEMORY_VIEW_RATIO,
+  type RecallBudget,
+  recallBudget,
+} from "@eevee/memory";
 import { readWorkers } from "./docs.ts";
 import {
   buildRouterAgent,
@@ -144,6 +150,8 @@ export function resolveRouterMemoryBudget(options: {
   readonly models: Models;
   readonly model: ModelChoice | undefined;
   readonly routerContextTokens: number;
+  readonly routerKeepRecentRatio?: number;
+  readonly routerMemoryViewRatio?: number;
   readonly memoryBudget?: () => RecallBudget;
 }): RecallBudget {
   if (options.memoryBudget !== undefined) return options.memoryBudget();
@@ -151,13 +159,18 @@ export function resolveRouterMemoryBudget(options: {
     options.model === undefined
       ? undefined
       : options.models.getModel(options.model.provider, options.model.modelId)?.contextWindow;
-  return recallBudget(contextWindow, options.routerContextTokens);
+  return recallBudget(contextWindow, options.routerContextTokens, {
+    keepRecentRatio: options.routerKeepRecentRatio ?? DEFAULT_KEEP_RECENT_RATIO,
+    memoryViewRatio: options.routerMemoryViewRatio ?? DEFAULT_MEMORY_VIEW_RATIO,
+  });
 }
 
 export function resolveRouterCompactionSettings(options: {
   readonly models: Models;
   readonly model: ModelChoice | undefined;
   readonly routerContextTokens: number;
+  readonly routerKeepRecentRatio?: number;
+  readonly routerMemoryViewRatio?: number;
   readonly memoryBudget?: () => RecallBudget;
   readonly settingsCompaction?: CompactionSettings;
 }): CompactionSettings | null | undefined {
@@ -165,6 +178,60 @@ export function resolveRouterCompactionSettings(options: {
     return undefined;
   }
   return resolveRouterMemoryBudget(options).compaction;
+}
+
+export function resolveWorkerCompactionSettings(options: {
+  readonly models: Models;
+  readonly model: ModelChoice | undefined;
+  readonly workerContextTokens: number;
+  readonly workerKeepRecentRatio?: number;
+  readonly settingsCompaction?: CompactionSettings;
+}): CompactionSettings | null | undefined {
+  if (options.settingsCompaction !== undefined) {
+    return undefined;
+  }
+  const contextWindow =
+    options.model === undefined
+      ? undefined
+      : options.models.getModel(options.model.provider, options.model.modelId)?.contextWindow;
+  return compactionBudget(
+    contextWindow,
+    options.workerContextTokens,
+    options.workerKeepRecentRatio ?? DEFAULT_KEEP_RECENT_RATIO,
+  );
+}
+
+export async function reconfigureWorkerCompactions(options: {
+  readonly harness: Harness;
+  readonly models: Models;
+  readonly defaultWorkerModel: ModelChoice | undefined;
+  readonly workerContextTokens: number;
+  readonly workerKeepRecentRatio: number;
+  readonly settingsCompaction?: CompactionSettings;
+  readonly context: Context;
+}): Promise<void> {
+  if (options.settingsCompaction !== undefined) return;
+  const workers = await readWorkers(options.harness, options.context);
+  await Promise.all(
+    workers
+      .filter((worker) => worker.closedAt === undefined)
+      .map(async (worker) => {
+        const conversation = await options.harness.conversation(
+          worker.conversationId,
+          options.context,
+        );
+        if (conversation === undefined) return;
+        const compaction = resolveWorkerCompactionSettings({
+          models: options.models,
+          model: worker.model ?? options.defaultWorkerModel,
+          workerContextTokens: options.workerContextTokens,
+          workerKeepRecentRatio: options.workerKeepRecentRatio,
+        });
+        if (compaction !== undefined) {
+          await conversation.configure({ compaction }, options.context);
+        }
+      }),
+  );
 }
 
 export async function openRootConversation(options: {
@@ -175,6 +242,8 @@ export async function openRootConversation(options: {
   readonly hasModelSlots: boolean;
   readonly routerModel: ModelChoice | undefined;
   readonly routerContextTokens: number;
+  readonly routerKeepRecentRatio?: number;
+  readonly routerMemoryViewRatio?: number;
   readonly toolPolicy: ToolPolicy | undefined;
   readonly memoryBudget?: () => RecallBudget;
   readonly settingsCompaction?: CompactionSettings;
@@ -184,6 +253,12 @@ export async function openRootConversation(options: {
     models: options.models,
     model: options.routerModel,
     routerContextTokens: options.routerContextTokens,
+    ...(options.routerKeepRecentRatio === undefined
+      ? {}
+      : { routerKeepRecentRatio: options.routerKeepRecentRatio }),
+    ...(options.routerMemoryViewRatio === undefined
+      ? {}
+      : { routerMemoryViewRatio: options.routerMemoryViewRatio }),
     ...(options.memoryBudget === undefined ? {} : { memoryBudget: options.memoryBudget }),
     ...(options.settingsCompaction === undefined
       ? {}

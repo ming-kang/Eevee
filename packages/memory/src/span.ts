@@ -56,6 +56,23 @@ export function covers(spans: readonly Span[], count: number): boolean {
   return next === count;
 }
 
+export function maximalSpans(count: number): Span[] {
+  if (!Number.isSafeInteger(count) || count <= 0) return [];
+  const spans: Span[] = [];
+  let start = 0;
+  let remaining = count;
+  while (remaining > 0) {
+    let size = 1;
+    while (size * 2 <= remaining && start % (size * 2) === 0) {
+      size *= 2;
+    }
+    spans.push({ start, size });
+    start += size;
+    remaining -= size;
+  }
+  return spans;
+}
+
 export function mergeDue(parent: Span, totalLeaves: number): number {
   const newestLeafInPair = endOf(parent) - 1;
   const age = totalLeaves - newestLeafInPair;

@@ -20,6 +20,8 @@ import {
 } from "@eevee/agent";
 import {
   createSummarizer,
+  DEFAULT_KEEP_RECENT_RATIO,
+  DEFAULT_MEMORY_VIEW_RATIO,
   Dreamer,
   ENTRY_PAGE,
   type MemoryBinding,
@@ -37,8 +39,10 @@ import { ProjectPump } from "./pump.ts";
 import {
   openRootConversation,
   reconfigureRoles,
+  reconfigureWorkerCompactions,
   resolveRouterCompactionSettings,
   resolveRouterMemoryBudget,
+  resolveWorkerCompactionSettings,
 } from "./role-config.ts";
 import type { ModelSlots, ToolPolicy } from "./roles.ts";
 import { SerialPass } from "./serial-pass.ts";
@@ -49,7 +53,8 @@ import {
   spawnProjectWorker,
 } from "./worker-spawn.ts";
 
-export const DEFAULT_ROUTER_CONTEXT_TOKENS = 80_000;
+export const DEFAULT_ROUTER_CONTEXT_TOKENS = 400_000;
+export const DEFAULT_WORKER_CONTEXT_TOKENS = 400_000;
 
 export class ProjectRuntime {
   readonly tasks: TaskManager;
@@ -115,6 +120,7 @@ export class ProjectRuntime {
         getWorkspaces: () => this.#workspaces,
         getPrimaryWorkspace: () => this.#primaryWorkspace(),
         getModelSlots: () => this.#getModelSlots(),
+        getWorkerCompaction: (model) => this.#resolveWorkerCompaction(model),
         getToolPolicy: () => this.#getToolPolicy(),
         getMemoryBinding: () => this.#memoryBinding,
         getHarness: () => this.#requireHarness(),
@@ -147,6 +153,8 @@ export class ProjectRuntime {
         hasModelSlots: this.#deps.modelSlots !== undefined,
         routerModel: this.#getModelSlots().router,
         routerContextTokens: this.#getRouterContextTokens(),
+        routerKeepRecentRatio: this.#getRouterKeepRecentRatio(),
+        routerMemoryViewRatio: this.#getRouterMemoryViewRatio(),
         toolPolicy: this.#getToolPolicy(),
         ...(this.#deps.memoryBudget === undefined ? {} : { memoryBudget: this.#deps.memoryBudget }),
         ...(this.#deps.settings?.compaction === undefined
@@ -186,6 +194,8 @@ export class ProjectRuntime {
             models: this.#getModels(),
             model: this.#getModelSlots().router,
             routerContextTokens: this.#getRouterContextTokens(),
+            routerKeepRecentRatio: this.#getRouterKeepRecentRatio(),
+            routerMemoryViewRatio: this.#getRouterMemoryViewRatio(),
             ...(this.#deps.memoryBudget === undefined
               ? {}
               : { memoryBudget: this.#deps.memoryBudget }),
@@ -255,6 +265,7 @@ export class ProjectRuntime {
         models: this.#getModels(),
         registry: this.#registry.snapshot(),
         ...(defaultModel === undefined ? {} : { defaultModel }),
+        workerCompaction: (model) => this.#resolveWorkerCompaction(model),
         toolPolicy: this.#getToolPolicy(),
         ...(this.#deps.modelProfileList === undefined
           ? {}
@@ -318,19 +329,36 @@ export class ProjectRuntime {
       models: this.#getModels(),
       model,
       routerContextTokens: this.#getRouterContextTokens(),
+      routerKeepRecentRatio: this.#getRouterKeepRecentRatio(),
+      routerMemoryViewRatio: this.#getRouterMemoryViewRatio(),
       ...(this.#deps.memoryBudget === undefined ? {} : { memoryBudget: this.#deps.memoryBudget }),
       ...(this.#deps.settings?.compaction === undefined
         ? {}
         : { settingsCompaction: this.#deps.settings.compaction }),
     });
-    await this.#requireRoot().configure(
-      {
-        model: model === undefined ? null : { provider: model.provider, modelId: model.modelId },
-        thinkingLevel: model?.thinkingLevel ?? null,
-        ...(compaction === undefined ? {} : { compaction }),
-      },
-      context,
-    );
+    const slots = this.#getModelSlots();
+    await Promise.all([
+      this.#requireRoot().configure(
+        {
+          model: model === undefined ? null : { provider: model.provider, modelId: model.modelId },
+          thinkingLevel: model?.thinkingLevel ?? null,
+          ...(compaction === undefined ? {} : { compaction }),
+        },
+        context,
+      ),
+      reconfigureWorkerCompactions({
+        harness: this.#requireHarness(),
+        models: this.#getModels(),
+        defaultWorkerModel: slots.worker ?? slots.router,
+        workerContextTokens: this.#getWorkerContextTokens(),
+        workerKeepRecentRatio: this.#getWorkerKeepRecentRatio(),
+        ...(this.#deps.settings?.compaction === undefined
+          ? {}
+          : { settingsCompaction: this.#deps.settings.compaction }),
+        context,
+      }),
+    ]);
+    this.#dreamer?.wake();
   }
 
   async reconfigureWorkspaces(workspaces: readonly string[], context: Context): Promise<void> {
@@ -363,6 +391,38 @@ export class ProjectRuntime {
   #getRouterContextTokens(): number {
     const option = this.#deps.routerContextTokens;
     return typeof option === "function" ? option() : (option ?? DEFAULT_ROUTER_CONTEXT_TOKENS);
+  }
+
+  #getRouterKeepRecentRatio(): number {
+    const option = this.#deps.routerKeepRecentRatio;
+    return typeof option === "function" ? option() : (option ?? DEFAULT_KEEP_RECENT_RATIO);
+  }
+
+  #getRouterMemoryViewRatio(): number {
+    const option = this.#deps.routerMemoryViewRatio;
+    return typeof option === "function" ? option() : (option ?? DEFAULT_MEMORY_VIEW_RATIO);
+  }
+
+  #getWorkerContextTokens(): number {
+    const option = this.#deps.workerContextTokens;
+    return typeof option === "function" ? option() : (option ?? DEFAULT_WORKER_CONTEXT_TOKENS);
+  }
+
+  #getWorkerKeepRecentRatio(): number {
+    const option = this.#deps.workerKeepRecentRatio;
+    return typeof option === "function" ? option() : (option ?? DEFAULT_KEEP_RECENT_RATIO);
+  }
+
+  #resolveWorkerCompaction(model: ModelChoice | undefined) {
+    return resolveWorkerCompactionSettings({
+      models: this.#getModels(),
+      model,
+      workerContextTokens: this.#getWorkerContextTokens(),
+      workerKeepRecentRatio: this.#getWorkerKeepRecentRatio(),
+      ...(this.#deps.settings?.compaction === undefined
+        ? {}
+        : { settingsCompaction: this.#deps.settings.compaction }),
+    });
   }
 
   #getToolPolicy(): ToolPolicy | undefined {

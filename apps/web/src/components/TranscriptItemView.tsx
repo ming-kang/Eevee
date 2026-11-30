@@ -427,19 +427,59 @@ function renderDisplayItem(item: DisplayItem, ctx: ItemRenderContext): ReactNode
       );
     }
 
-    case "compaction":
+    case "compaction": {
+      const memoryBody = item.summary?.match(
+        /(?:^|\n)<memory>\n([\s\S]*?)\n<\/memory>(?:\n|$)/,
+      )?.[1];
+      const forestLines =
+        memoryBody !== undefined
+          ? memoryBody
+              .split("\n")
+              .map((line) => line.trim())
+              .filter(Boolean)
+              .map((line) => {
+                const sep = line.indexOf(" ");
+                const head = sep === -1 ? line : line.slice(0, sep);
+                const isSpan = /^\d+\+\d+$/.test(head);
+                return isSpan
+                  ? { span: head, text: sep === -1 ? "" : line.slice(sep + 1) }
+                  : { span: undefined, text: line };
+              })
+          : undefined;
       return (
         <div ref={setRootRef} data-item-key={item.key}>
           <div className="ev-marker">{t("transcript.compaction.marker")}</div>
           {item.summary && (
-            <DisclosureLine summary={<span>{t("transcript.compaction.summary")}</span>}>
+            <DisclosureLine
+              summary={
+                <span>
+                  {forestLines
+                    ? t("transcript.compaction.forestSummary", { count: forestLines.length })
+                    : t("transcript.compaction.summary")}
+                </span>
+              }
+            >
               <div className="ev-proc-body">
-                <pre className="ev-pre ev-compaction-pre">{item.summary}</pre>
+                {forestLines ? (
+                  <div className="ev-compaction-forest">
+                    {forestLines.map((row, idx) => (
+                      <div key={row.span ?? idx} className="ev-compaction-forest-row">
+                        {row.span && (
+                          <span className="ev-forest-span-badge ev-mono">{row.span}</span>
+                        )}
+                        <span className="ev-compaction-forest-text">{row.text}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <pre className="ev-pre ev-compaction-pre">{item.summary}</pre>
+                )}
               </div>
             </DisclosureLine>
           )}
         </div>
       );
+    }
 
     case "reset":
       return (

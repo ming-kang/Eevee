@@ -37,6 +37,10 @@ import {
   ListProjectTasksResponseSchema,
   type ListWorkerTasksResponse,
   ListWorkerTasksResponseSchema,
+  type MemoryForestResponse,
+  MemoryForestResponseSchema,
+  type MemorySearchResponse,
+  MemorySearchResponseSchema,
   type OutputSlice,
   type ProjectMemoryResponse,
   ProjectMemoryResponseSchema,
@@ -183,6 +187,39 @@ export function createProjectsClient(transport: HttpTransport) {
         `/projects/${encodeURIComponent(id)}/memory`,
         ProjectMemoryResponseSchema,
         input,
+        signal,
+      );
+    },
+
+    getProjectMemoryForest(
+      id: string,
+      options?: { readonly span?: string },
+      signal?: AbortSignal,
+    ): Promise<MemoryForestResponse> {
+      const qs = new URLSearchParams();
+      if (options?.span !== undefined && options.span.trim() !== "") {
+        qs.set("span", options.span.trim());
+      }
+      const suffix = qs.size > 0 ? `?${qs.toString()}` : "";
+      return transport.get(
+        `/projects/${encodeURIComponent(id)}/memory/forest${suffix}`,
+        MemoryForestResponseSchema,
+        signal,
+      );
+    },
+
+    searchProjectMemory(
+      id: string,
+      query: string,
+      options?: { readonly before?: number; readonly limit?: number },
+      signal?: AbortSignal,
+    ): Promise<MemorySearchResponse> {
+      const qs = new URLSearchParams({ q: query });
+      if (options?.before !== undefined) qs.set("before", String(options.before));
+      if (options?.limit !== undefined) qs.set("limit", String(options.limit));
+      return transport.get(
+        `/projects/${encodeURIComponent(id)}/memory/search?${qs.toString()}`,
+        MemorySearchResponseSchema,
         signal,
       );
     },

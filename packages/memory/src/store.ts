@@ -199,6 +199,10 @@ export class MemoryStore {
     return this.#nodes.get(labelOf(span));
   }
 
+  nodeCount(): number {
+    return this.#nodes.size;
+  }
+
   usage(): Record<string, JsonRepresentation<Usage>> {
     return structuredClone(this.#usage);
   }

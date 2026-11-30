@@ -1,5 +1,13 @@
 import type { EngineSettings, ModelChoice, ToolsSettings } from "@eevee/protocol";
 import { t } from "../../lib/i18n.ts";
+import {
+  DEFAULT_ROUTER_CONTEXT_TOKENS,
+  DEFAULT_ROUTER_KEEP_RECENT_RATIO,
+  DEFAULT_ROUTER_MEMORY_VIEW_RATIO,
+  DEFAULT_WORKER_CONTEXT_TOKENS,
+  DEFAULT_WORKER_KEEP_RECENT_RATIO,
+  MAX_CONTEXT_RATIO_SUM,
+} from "../../lib/memory-budget.ts";
 import { deepEqualJson } from "../../lib/object.ts";
 import {
   cleanToolsSettings,
@@ -11,6 +19,10 @@ export type ConfigFormState = {
   readonly maxActiveWorkers: string;
   readonly backgroundAfterSec: string;
   readonly routerContextTokens: string;
+  readonly routerKeepRecentPct: string;
+  readonly routerMemoryViewPct: string;
+  readonly workerContextTokens: string;
+  readonly workerKeepRecentPct: string;
   readonly idleHibernateMin: string;
   readonly routerModel: ModelChoice | undefined;
   readonly workerModel: ModelChoice | undefined;
@@ -23,6 +35,11 @@ export type ConfigFormErrors = {
   readonly maxActiveWorkers?: string;
   readonly backgroundAfterSec?: string;
   readonly routerContextTokens?: string;
+  readonly routerKeepRecentPct?: string;
+  readonly routerMemoryViewPct?: string;
+  readonly routerRatioSum?: string;
+  readonly workerContextTokens?: string;
+  readonly workerKeepRecentPct?: string;
   readonly idleHibernateMin?: string;
   readonly inlineBudget?: string;
 };
@@ -30,7 +47,11 @@ export type ConfigFormErrors = {
 export const INITIAL_CONFIG_FORM_STATE: ConfigFormState = {
   maxActiveWorkers: "3",
   backgroundAfterSec: "30",
-  routerContextTokens: "80000",
+  routerContextTokens: String(DEFAULT_ROUTER_CONTEXT_TOKENS),
+  routerKeepRecentPct: String(Math.round(DEFAULT_ROUTER_KEEP_RECENT_RATIO * 100)),
+  routerMemoryViewPct: String(Math.round(DEFAULT_ROUTER_MEMORY_VIEW_RATIO * 100)),
+  workerContextTokens: String(DEFAULT_WORKER_CONTEXT_TOKENS),
+  workerKeepRecentPct: String(Math.round(DEFAULT_WORKER_KEEP_RECENT_RATIO * 100)),
   idleHibernateMin: "10",
   routerModel: undefined,
   workerModel: undefined,
@@ -42,6 +63,18 @@ export const INITIAL_CONFIG_FORM_STATE: ConfigFormState = {
 function formatScaledValue(value: number, maxDecimals: number): string {
   if (value === 0) return "0";
   return Number(value.toFixed(maxDecimals)).toString();
+}
+
+export function ratioToPercentText(ratio: number): string {
+  return formatScaledValue(ratio * 100, 2);
+}
+
+export function percentTextToRatio(raw: string): number | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed || !/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(trimmed)) return undefined;
+  const pct = Number(trimmed);
+  if (!Number.isFinite(pct) || pct < 1 || pct > MAX_CONTEXT_RATIO_SUM * 100) return undefined;
+  return Number((pct / 100).toFixed(4));
 }
 
 export function msToSecondsText(ms: number): string {
@@ -61,7 +94,7 @@ function parseNonNegativeInt(raw: string): number | undefined {
   return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined;
 }
 
-function parsePositiveInt(raw: string): number | undefined {
+export function parsePositiveInt(raw: string): number | undefined {
   const parsed = parseNonNegativeInt(raw);
   return parsed !== undefined && parsed >= 1 ? parsed : undefined;
 }
@@ -99,7 +132,17 @@ export function configFormFromSettings(settings: EngineSettings): ConfigFormStat
   return {
     maxActiveWorkers: String(settings.maxActiveWorkers ?? 3),
     backgroundAfterSec: msToSecondsText(settings.backgroundAfterMs ?? 30_000),
-    routerContextTokens: String(settings.routerContextTokens ?? 80_000),
+    routerContextTokens: String(settings.routerContextTokens ?? DEFAULT_ROUTER_CONTEXT_TOKENS),
+    routerKeepRecentPct: ratioToPercentText(
+      settings.routerKeepRecentRatio ?? DEFAULT_ROUTER_KEEP_RECENT_RATIO,
+    ),
+    routerMemoryViewPct: ratioToPercentText(
+      settings.routerMemoryViewRatio ?? DEFAULT_ROUTER_MEMORY_VIEW_RATIO,
+    ),
+    workerContextTokens: String(settings.workerContextTokens ?? DEFAULT_WORKER_CONTEXT_TOKENS),
+    workerKeepRecentPct: ratioToPercentText(
+      settings.workerKeepRecentRatio ?? DEFAULT_WORKER_KEEP_RECENT_RATIO,
+    ),
     idleHibernateMin: msToMinutesText(settings.idleHibernateMs ?? 600_000),
     routerModel: settings.models?.router,
     workerModel: settings.models?.worker,
@@ -114,6 +157,11 @@ export function validateConfigForm(form: ConfigFormState): ConfigFormErrors {
     maxActiveWorkers?: string;
     backgroundAfterSec?: string;
     routerContextTokens?: string;
+    routerKeepRecentPct?: string;
+    routerMemoryViewPct?: string;
+    routerRatioSum?: string;
+    workerContextTokens?: string;
+    workerKeepRecentPct?: string;
     idleHibernateMin?: string;
     inlineBudget?: string;
   } = {};
@@ -126,6 +174,27 @@ export function validateConfigForm(form: ConfigFormState): ConfigFormErrors {
   }
   if (parsePositiveInt(form.routerContextTokens) === undefined) {
     errors.routerContextTokens = t("config.error.positiveInt");
+  }
+  const routerKeepRatio = percentTextToRatio(form.routerKeepRecentPct);
+  if (routerKeepRatio === undefined) {
+    errors.routerKeepRecentPct = t("memorySettings.error.ratioRange");
+  }
+  const routerViewRatio = percentTextToRatio(form.routerMemoryViewPct);
+  if (routerViewRatio === undefined) {
+    errors.routerMemoryViewPct = t("memorySettings.error.ratioRange");
+  }
+  if (
+    routerKeepRatio !== undefined &&
+    routerViewRatio !== undefined &&
+    routerKeepRatio + routerViewRatio > MAX_CONTEXT_RATIO_SUM + 1e-9
+  ) {
+    errors.routerRatioSum = t("memorySettings.error.routerRatioSum");
+  }
+  if (parsePositiveInt(form.workerContextTokens) === undefined) {
+    errors.workerContextTokens = t("config.error.positiveInt");
+  }
+  if (percentTextToRatio(form.workerKeepRecentPct) === undefined) {
+    errors.workerKeepRecentPct = t("memorySettings.error.ratioRange");
   }
   if (minutesTextToMs(form.idleHibernateMin) === undefined) {
     errors.idleHibernateMin = t("config.error.nonNegativeNumber");
@@ -158,6 +227,31 @@ export function buildEngineSettingsFromForm(form: ConfigFormState): EngineSettin
   if (routerContextTokens === undefined) {
     throw new Error(`${t("config.routerContextTokens")}: ${t("config.error.positiveInt")}`);
   }
+  const routerKeepRecentRatio = percentTextToRatio(form.routerKeepRecentPct);
+  if (routerKeepRecentRatio === undefined) {
+    throw new Error(
+      `${t("memorySettings.keepRecentRatio")}: ${t("memorySettings.error.ratioRange")}`,
+    );
+  }
+  const routerMemoryViewRatio = percentTextToRatio(form.routerMemoryViewPct);
+  if (routerMemoryViewRatio === undefined) {
+    throw new Error(
+      `${t("memorySettings.memoryViewRatio")}: ${t("memorySettings.error.ratioRange")}`,
+    );
+  }
+  if (routerKeepRecentRatio + routerMemoryViewRatio > MAX_CONTEXT_RATIO_SUM + 1e-9) {
+    throw new Error(t("memorySettings.error.routerRatioSum"));
+  }
+  const workerContextTokens = parsePositiveInt(form.workerContextTokens);
+  if (workerContextTokens === undefined) {
+    throw new Error(`${t("memorySettings.contextTokens")}: ${t("config.error.positiveInt")}`);
+  }
+  const workerKeepRecentRatio = percentTextToRatio(form.workerKeepRecentPct);
+  if (workerKeepRecentRatio === undefined) {
+    throw new Error(
+      `${t("memorySettings.keepRecentRatio")}: ${t("memorySettings.error.ratioRange")}`,
+    );
+  }
   const idleHibernateMs = minutesTextToMs(form.idleHibernateMin);
   if (idleHibernateMs === undefined) {
     throw new Error(`${t("config.idleHibernate")}: ${t("config.error.nonNegativeNumber")}`);
@@ -177,6 +271,10 @@ export function buildEngineSettingsFromForm(form: ConfigFormState): EngineSettin
     maxActiveWorkers,
     backgroundAfterMs,
     routerContextTokens,
+    routerKeepRecentRatio,
+    routerMemoryViewRatio,
+    workerContextTokens,
+    workerKeepRecentRatio,
     idleHibernateMs,
     ...(models ? { models } : {}),
     ...(nextTools ? { tools: nextTools } : {}),

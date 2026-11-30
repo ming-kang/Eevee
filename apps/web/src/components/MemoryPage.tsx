@@ -1,33 +1,221 @@
-import { Button, Section } from "@earendil-works/elanor-react";
-import type { ProjectSummary } from "@eevee/protocol";
-import { useCallback, useEffect, useState } from "react";
+import {
+  ChevronRightIcon,
+  CloseIcon,
+  ExpandMoreIcon,
+  RefreshIcon,
+  SearchIcon,
+  TuneIcon,
+} from "@earendil-works/elanor-icons-react";
+import { Button, Input, Section, SegmentedControl } from "@earendil-works/elanor-react";
+import type {
+  MemoryForestNode,
+  MemoryForestResponse,
+  MemoryLeafKind,
+  MemorySearchHit,
+  ProjectSummary,
+} from "@eevee/protocol";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../lib/api.ts";
+import { formatTokens } from "../lib/format.ts";
 import { useI18n } from "../lib/i18n.ts";
+import { estimateTextTokens } from "../lib/memory-budget.ts";
 import { SHORTCUT_PRIORITY, useShortcutLayer } from "../lib/shortcut-stack.ts";
 import { showToast } from "../lib/toasts.ts";
 import { useAbortableAsync } from "../lib/useAbortableAsync.ts";
+import { Markdown } from "./Markdown.tsx";
 import { ProjectHeader } from "./ProjectHeader.tsx";
+
+type MemoryTab = "forest" | "notes";
+type ForestViewMode = "active" | "roots";
+type NotesMode = "edit" | "preview";
+
+function formatShortTime(ts: number | undefined): string | undefined {
+  if (ts === undefined || !Number.isFinite(ts)) return undefined;
+  try {
+    return new Date(ts).toLocaleString(undefined, {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return undefined;
+  }
+}
+
+function LeafKindBadge({ kind }: { readonly kind: MemoryLeafKind }) {
+  const { t } = useI18n();
+  const label =
+    kind === "user"
+      ? t("memory.forest.kind.user")
+      : kind === "assistant"
+        ? t("memory.forest.kind.assistant")
+        : t("memory.forest.kind.tool");
+  return (
+    <span className="ev-memory-kind-badge" data-kind={kind}>
+      {label}
+    </span>
+  );
+}
+
+function ForestNodeRow({
+  node,
+  depth,
+  expanded,
+  childrenCache,
+  leafCache,
+  loadingSpans,
+  onToggle,
+}: {
+  readonly node: MemoryForestNode;
+  readonly depth: number;
+  readonly expanded: ReadonlySet<string>;
+  readonly childrenCache: ReadonlyMap<string, readonly MemoryForestNode[]>;
+  readonly leafCache: ReadonlyMap<string, MemoryForestNode>;
+  readonly loadingSpans: ReadonlySet<string>;
+  readonly onToggle: (node: MemoryForestNode) => void;
+}) {
+  const { t } = useI18n();
+  const isOpen = expanded.has(node.label);
+  const isLoading = loadingSpans.has(node.label);
+  const isLeaf = node.n === 1;
+  const children = childrenCache.get(node.label);
+  const detailedLeaf = leafCache.get(node.label);
+  const timeLabel = formatShortTime(node.at ?? node.endAt);
+
+  return (
+    <div className="ev-forest-node" style={{ "--ev-forest-depth": depth } as React.CSSProperties}>
+      <button
+        type="button"
+        className="ev-forest-row"
+        data-open={isOpen ? "true" : undefined}
+        data-leaf={isLeaf ? "true" : undefined}
+        aria-expanded={isOpen}
+        onClick={() => onToggle(node)}
+      >
+        <span className="ev-forest-chevron" aria-hidden="true">
+          {isLoading ? (
+            <span className="ev-spinner" />
+          ) : isOpen ? (
+            <ExpandMoreIcon width={15} height={15} />
+          ) : (
+            <ChevronRightIcon width={15} height={15} />
+          )}
+        </span>
+        <span className="ev-forest-span-badge ev-mono">{node.label}</span>
+        {node.leafKind && <LeafKindBadge kind={node.leafKind} />}
+        <span className="ev-forest-summary" data-pending={!node.summarized ? "true" : undefined}>
+          {node.summarized ? node.text : node.text || t("memory.forest.pendingNode")}
+        </span>
+        <span className="ev-forest-meta">
+          {!isLeaf && (
+            <span className="ev-forest-count ev-mono">
+              {t("memory.forest.leafCount", { n: node.n })}
+            </span>
+          )}
+          {timeLabel && <span className="ev-forest-time">{timeLabel}</span>}
+        </span>
+      </button>
+
+      {isOpen && isLeaf && detailedLeaf?.fullText !== undefined && (
+        <div className="ev-forest-leaf-detail">
+          <pre className="ev-pre ev-forest-leaf-pre">{detailedLeaf.fullText}</pre>
+        </div>
+      )}
+
+      {isOpen && !isLeaf && children && children.length > 0 && (
+        <div className="ev-forest-children">
+          {children.map((child) => (
+            <ForestNodeRow
+              key={child.label}
+              node={child}
+              depth={depth + 1}
+              expanded={expanded}
+              childrenCache={childrenCache}
+              leafCache={leafCache}
+              loadingSpans={loadingSpans}
+              onToggle={onToggle}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function MemoryPage({
   project,
   onSelectView,
   onEditProject,
   onProjectUpdated,
+  onOpenMemorySettings,
 }: {
   readonly project: ProjectSummary;
   readonly onSelectView: (view: "chat" | "memory" | "usage") => void;
   readonly onEditProject: () => void;
   readonly onProjectUpdated: (project: ProjectSummary) => void;
+  readonly onOpenMemorySettings: () => void;
 }) {
   const { t } = useI18n();
+  const [tab, setTab] = useState<MemoryTab>("forest");
+
   const [savedText, setSavedText] = useState(project.memory ?? "");
   const [text, setText] = useState(project.memory ?? "");
+  const [notesMode, setNotesMode] = useState<NotesMode>("edit");
   const [saving, setSaving] = useState(false);
+
+  const [forest, setForest] = useState<MemoryForestResponse | undefined>(undefined);
+  const [forestLoading, setForestLoading] = useState(false);
+  const [viewMode, setViewMode] = useState<ForestViewMode>("active");
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [childrenCache, setChildrenCache] = useState<Map<string, readonly MemoryForestNode[]>>(
+    () => new Map(),
+  );
+  const [leafCache, setLeafCache] = useState<Map<string, MemoryForestNode>>(() => new Map());
+  const [loadingSpans, setLoadingSpans] = useState<Set<string>>(() => new Set());
+
+  const [searchInput, setSearchInput] = useState("");
+  const [activeQuery, setActiveQuery] = useState<string | undefined>(undefined);
+  const [searchHits, setSearchHits] = useState<readonly MemorySearchHit[]>([]);
+  const [searchNextBefore, setSearchNextBefore] = useState<number | undefined>(undefined);
+  const [searching, setSearching] = useState(false);
+  const [inspectedHit, setInspectedHit] = useState<MemoryForestNode | undefined>(undefined);
+
   const [error, setError] = useState<string | undefined>(undefined);
   const { run: runLoadMemory } = useAbortableAsync();
+  const { run: runLoadForest } = useAbortableAsync();
+
+  const loadForest = useCallback(async () => {
+    setForestLoading(true);
+    setError(undefined);
+    try {
+      const res = await runLoadForest((signal) =>
+        api.getProjectMemoryForest(project.id, undefined, signal),
+      );
+      if (!res) return;
+      setForest(res);
+      setViewMode((prev) => {
+        if (res.activeView.length === 0) return "roots";
+        return prev;
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setForestLoading(false);
+    }
+  }, [project.id, runLoadForest]);
 
   useEffect(() => {
     setError(undefined);
+    setExpanded(new Set());
+    setChildrenCache(new Map());
+    setLeafCache(new Map());
+    setActiveQuery(undefined);
+    setSearchInput("");
+    setSearchHits([]);
+    setSearchNextBefore(undefined);
+    setInspectedHit(undefined);
+
     void runLoadMemory((signal) => api.getProjectMemory(project.id, signal))
       .then((res) => {
         if (!res) return;
@@ -38,9 +226,14 @@ export function MemoryPage({
       .catch((err) => {
         setError(err instanceof Error ? err.message : String(err));
       });
-  }, [project.id, runLoadMemory]);
+    void loadForest();
+  }, [project.id, runLoadMemory, loadForest]);
 
   const dirty = text !== savedText;
+  const estimatedNotesTokens = useMemo(
+    () => (text.trim().length > 0 ? estimateTextTokens(text) : 0),
+    [text],
+  );
 
   const save = useCallback(async () => {
     if (!dirty || saving) return;
@@ -67,7 +260,7 @@ export function MemoryPage({
 
   useShortcutLayer({
     id: "memory-save",
-    active: true,
+    active: tab === "notes",
     priority: SHORTCUT_PRIORITY.PAGE,
     onKeyDown: (event) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
@@ -79,6 +272,130 @@ export function MemoryPage({
     },
   });
 
+  const toggleNode = useCallback(
+    async (node: MemoryForestNode) => {
+      if (expanded.has(node.label)) {
+        setExpanded((prev) => {
+          const next = new Set(prev);
+          next.delete(node.label);
+          return next;
+        });
+        return;
+      }
+
+      const alreadyCached =
+        node.n === 1 ? leafCache.has(node.label) : childrenCache.has(node.label);
+      if (alreadyCached) {
+        setExpanded((prev) => new Set(prev).add(node.label));
+        return;
+      }
+
+      setLoadingSpans((prev) => new Set(prev).add(node.label));
+      try {
+        const res = await api.getProjectMemoryForest(project.id, { span: node.label });
+        if (node.n === 1 && res.span) {
+          const leafSpan = res.span;
+          setLeafCache((prev) => new Map(prev).set(node.label, leafSpan));
+        } else if (res.children) {
+          const childList = res.children;
+          setChildrenCache((prev) => new Map(prev).set(node.label, childList));
+        }
+        setExpanded((prev) => new Set(prev).add(node.label));
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setLoadingSpans((prev) => {
+          const next = new Set(prev);
+          next.delete(node.label);
+          return next;
+        });
+      }
+    },
+    [childrenCache, expanded, leafCache, project.id],
+  );
+
+  const runSearch = useCallback(
+    async (query: string, before?: number) => {
+      const trimmed = query.trim();
+      if (!trimmed) {
+        setActiveQuery(undefined);
+        setSearchHits([]);
+        setSearchNextBefore(undefined);
+        setInspectedHit(undefined);
+        return;
+      }
+      setSearching(true);
+      setError(undefined);
+      try {
+        const res = await api.searchProjectMemory(project.id, trimmed, {
+          ...(before === undefined ? {} : { before }),
+          limit: 20,
+        });
+        setActiveQuery(res.query);
+        setSearchHits((prev) => (before === undefined ? res.hits : [...prev, ...res.hits]));
+        setSearchNextBefore(res.nextBefore);
+        if (before === undefined) setInspectedHit(undefined);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setSearching(false);
+      }
+    },
+    [project.id],
+  );
+
+  const inspectSearchHit = useCallback(
+    async (hit: MemorySearchHit) => {
+      const label = `${hit.id}+1`;
+      const cached = leafCache.get(label);
+      if (cached) {
+        setInspectedHit(cached);
+        return;
+      }
+      setLoadingSpans((prev) => new Set(prev).add(label));
+      try {
+        const res = await api.getProjectMemoryForest(project.id, { span: label });
+        if (res.span) {
+          const leafSpan = res.span;
+          setLeafCache((prev) => new Map(prev).set(label, leafSpan));
+          setInspectedHit(leafSpan);
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setLoadingSpans((prev) => {
+          const next = new Set(prev);
+          next.delete(label);
+          return next;
+        });
+      }
+    },
+    [leafCache, project.id],
+  );
+
+  const dreamerBadge = useMemo(() => {
+    if (!forest) return undefined;
+    const { dreamer } = forest;
+    if (!dreamer.active) return { tone: "muted", label: t("memory.dreamer.disabled") };
+    if (dreamer.failing) return { tone: "warn", label: t("memory.dreamer.failing") };
+    if (dreamer.inFlight > 0 || dreamer.queuedLeaves > 0 || dreamer.queuedMerges > 0) {
+      return { tone: "active", label: t("memory.dreamer.active") };
+    }
+    return { tone: "ok", label: t("memory.dreamer.idle") };
+  }, [forest, t]);
+
+  const visibleNodes = useMemo(() => {
+    if (!forest) return [];
+    if (viewMode === "active" && forest.activeView.length > 0) return forest.activeView;
+    return forest.roots;
+  }, [forest, viewMode]);
+
+  const pendingTotal = (forest?.pendingLeaves ?? 0) + (forest?.pendingMerges ?? 0);
+  const budgetCapped =
+    forest !== undefined &&
+    forest.budget.contextWindow !== undefined &&
+    forest.budget.effectiveTokens < forest.budget.targetTokens;
+
   return (
     <section className="ev-page">
       <ProjectHeader
@@ -87,27 +404,29 @@ export function MemoryPage({
         onSelectView={onSelectView}
         onEditProject={onEditProject}
         actions={
-          <div className="ev-inline-actions">
-            {dirty && (
+          tab === "notes" ? (
+            <div className="ev-inline-actions">
+              {dirty && (
+                <Button
+                  hierarchy="tertiary"
+                  density="compact"
+                  disabled={saving}
+                  onClick={() => setText(savedText)}
+                >
+                  {t("memory.discard")}
+                </Button>
+              )}
               <Button
-                hierarchy="tertiary"
+                hierarchy="primary"
                 density="compact"
-                disabled={saving}
-                onClick={() => setText(savedText)}
+                disabled={!dirty}
+                pending={saving}
+                onClick={() => void save()}
               >
-                {t("memory.discard")}
+                {t("common.save")}
               </Button>
-            )}
-            <Button
-              hierarchy="primary"
-              density="compact"
-              disabled={!dirty}
-              pending={saving}
-              onClick={() => void save()}
-            >
-              {t("common.save")}
-            </Button>
-          </div>
+            </div>
+          ) : undefined
         }
       />
 
@@ -119,17 +438,277 @@ export function MemoryPage({
         </div>
       )}
 
-      <Section.Root className="ev-note-surface">
-        <Section.Content className="ev-note-content">
-          <textarea
-            className="ev-note-editor"
-            aria-label={t("project.tab.memory")}
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-            placeholder={t("memory.placeholder")}
-          />
-        </Section.Content>
-      </Section.Root>
+      <div className="ev-memory-subbar">
+        <SegmentedControl.Root
+          density="compact"
+          value={[tab]}
+          onValueChange={(values) => {
+            const next = values[0];
+            if (next === "forest" || next === "notes") setTab(next);
+          }}
+        >
+          <SegmentedControl.Item value="forest">{t("memory.tab.forest")}</SegmentedControl.Item>
+          <SegmentedControl.Item value="notes">{t("memory.tab.notes")}</SegmentedControl.Item>
+        </SegmentedControl.Root>
+
+        {tab === "forest" && (
+          <div className="ev-memory-notes-meta">
+            {forest && forest.activeView.length > 0 && (
+              <SegmentedControl.Root
+                density="compact"
+                value={[viewMode]}
+                onValueChange={(values) => {
+                  const next = values[0];
+                  if (next === "active" || next === "roots") setViewMode(next);
+                }}
+              >
+                <SegmentedControl.Item value="active">
+                  {t("memory.view.active")}
+                </SegmentedControl.Item>
+                <SegmentedControl.Item value="roots">
+                  {t("memory.view.roots")}
+                </SegmentedControl.Item>
+              </SegmentedControl.Root>
+            )}
+            <Button
+              hierarchy="tertiary"
+              density="compact"
+              iconStart={<TuneIcon width={15} height={15} />}
+              onClick={onOpenMemorySettings}
+            >
+              {t("memory.configure")}
+            </Button>
+            <Button
+              hierarchy="secondary"
+              density="compact"
+              iconStart={<RefreshIcon width={15} height={15} />}
+              pending={forestLoading}
+              onClick={() => void loadForest()}
+            >
+              {t("memory.refresh")}
+            </Button>
+          </div>
+        )}
+
+        {tab === "notes" && (
+          <div className="ev-memory-notes-meta">
+            <span className="ev-memory-pill ev-mono">
+              {t("memory.notes.tokens", { count: formatTokens(estimatedNotesTokens) })}
+            </span>
+            <SegmentedControl.Root
+              density="compact"
+              value={[notesMode]}
+              onValueChange={(values) => {
+                const next = values[0];
+                if (next === "edit" || next === "preview") setNotesMode(next);
+              }}
+            >
+              <SegmentedControl.Item value="edit">{t("memory.notes.edit")}</SegmentedControl.Item>
+              <SegmentedControl.Item value="preview">
+                {t("memory.notes.preview")}
+              </SegmentedControl.Item>
+            </SegmentedControl.Root>
+          </div>
+        )}
+      </div>
+
+      {tab === "forest" ? (
+        <div className="ev-page-scroll">
+          <div className="ev-page-wide ev-memory-workspace">
+            {forest && (
+              <div className="ev-memory-status-card">
+                <div className="ev-memory-status-row">
+                  <div className="ev-memory-status-group">
+                    <span className="ev-memory-status-label">{t("memory.dreamer.title")}</span>
+                    {dreamerBadge && (
+                      <span className="ev-memory-status-badge" data-tone={dreamerBadge.tone}>
+                        {dreamerBadge.label}
+                      </span>
+                    )}
+                    {forest.dreamer.modelKey && (
+                      <span className="ev-memory-model-key ev-mono">{forest.dreamer.modelKey}</span>
+                    )}
+                  </div>
+                  <div className="ev-memory-stats-group">
+                    <span className="ev-memory-pill ev-mono">
+                      {t("memory.stats.leaves", { count: forest.leafCount })}
+                    </span>
+                    <span className="ev-memory-pill ev-mono">
+                      {t("memory.stats.nodes", { count: forest.nodeCount })}
+                    </span>
+                    {pendingTotal > 0 && (
+                      <span className="ev-memory-pill ev-mono" data-tone="warn">
+                        {t("memory.stats.pending", { count: pendingTotal })}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="ev-memory-budget-line">
+                  <span className="ev-mono ev-num">
+                    {t("memory.budget.summary", {
+                      effective: formatTokens(forest.budget.effectiveTokens),
+                      recent: formatTokens(forest.budget.keepRecentTokens),
+                      view: formatTokens(forest.budget.viewMaxTokens),
+                      headroom: formatTokens(forest.budget.headroomTokens),
+                    })}
+                  </span>
+                  {budgetCapped && forest.budget.contextWindow !== undefined && (
+                    <span className="ev-memory-cap-tag">
+                      {t("memory.budget.capped", {
+                        window: formatTokens(forest.budget.contextWindow),
+                      })}
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <form
+              className="ev-memory-search-bar"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void runSearch(searchInput);
+              }}
+            >
+              <Input
+                className="ev-memory-search-input"
+                type="text"
+                value={searchInput}
+                onValueChange={setSearchInput}
+                placeholder={t("memory.search.placeholder")}
+                aria-label={t("memory.search.placeholder")}
+              />
+              <Button
+                type="submit"
+                hierarchy="secondary"
+                density="compact"
+                iconStart={<SearchIcon width={15} height={15} />}
+                pending={searching}
+                disabled={searchInput.trim().length === 0}
+              >
+                {t("memory.search.submit")}
+              </Button>
+              {activeQuery !== undefined && (
+                <Button
+                  type="button"
+                  hierarchy="tertiary"
+                  density="compact"
+                  iconStart={<CloseIcon width={14} height={14} />}
+                  onClick={() => {
+                    setSearchInput("");
+                    setActiveQuery(undefined);
+                    setSearchHits([]);
+                    setSearchNextBefore(undefined);
+                    setInspectedHit(undefined);
+                  }}
+                >
+                  {t("memory.search.clear")}
+                </Button>
+              )}
+            </form>
+
+            {activeQuery !== undefined && (
+              <div className="ev-memory-search-panel">
+                <div className="ev-memory-search-head">
+                  <span>{t("memory.search.results", { count: searchHits.length })}</span>
+                </div>
+                {searchHits.length === 0 ? (
+                  <p className="ev-memory-empty-text">{t("memory.search.empty")}</p>
+                ) : (
+                  <div className="ev-memory-hit-list">
+                    {searchHits.map((hit) => (
+                      <button
+                        key={hit.id}
+                        type="button"
+                        className="ev-memory-hit-row"
+                        data-selected={inspectedHit?.id === hit.id ? "true" : undefined}
+                        onClick={() => void inspectSearchHit(hit)}
+                      >
+                        <span className="ev-forest-span-badge ev-mono">#{hit.id}</span>
+                        <LeafKindBadge kind={hit.kind} />
+                        <span className="ev-memory-hit-snippet">{hit.snippet}</span>
+                        <span className="ev-forest-time">{formatShortTime(hit.at)}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {searchNextBefore !== undefined && (
+                  <div className="ev-memory-search-more">
+                    <Button
+                      hierarchy="tertiary"
+                      density="compact"
+                      pending={searching}
+                      onClick={() => void runSearch(activeQuery, searchNextBefore)}
+                    >
+                      {t("memory.search.loadMore")}
+                    </Button>
+                  </div>
+                )}
+                {inspectedHit?.fullText !== undefined && (
+                  <div className="ev-forest-leaf-detail ev-memory-hit-detail">
+                    <div className="ev-memory-hit-detail-head">
+                      <span className="ev-forest-span-badge ev-mono">{inspectedHit.label}</span>
+                      {inspectedHit.leafKind && <LeafKindBadge kind={inspectedHit.leafKind} />}
+                      <span className="ev-forest-time">{formatShortTime(inspectedHit.at)}</span>
+                    </div>
+                    <pre className="ev-pre ev-forest-leaf-pre">{inspectedHit.fullText}</pre>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="ev-forest-card">
+              {forestLoading && !forest ? (
+                <div className="ev-memory-empty-box">
+                  <span className="ev-spinner" />
+                </div>
+              ) : visibleNodes.length === 0 ? (
+                <div className="ev-memory-empty-box">
+                  <p className="ev-memory-empty-text">{t("memory.forest.empty")}</p>
+                </div>
+              ) : (
+                <div className="ev-forest-tree">
+                  {visibleNodes.map((node) => (
+                    <ForestNodeRow
+                      key={node.label}
+                      node={node}
+                      depth={0}
+                      expanded={expanded}
+                      childrenCache={childrenCache}
+                      leafCache={leafCache}
+                      loadingSpans={loadingSpans}
+                      onToggle={(target) => void toggleNode(target)}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <Section.Root className="ev-note-surface">
+          <div className="ev-memory-notes-banner">{t("memory.notes.hint")}</div>
+          <Section.Content className="ev-note-content">
+            {notesMode === "edit" ? (
+              <textarea
+                className="ev-note-editor"
+                aria-label={t("memory.tab.notes")}
+                value={text}
+                onChange={(event) => setText(event.target.value)}
+                placeholder={t("memory.placeholder")}
+              />
+            ) : (
+              <div className="ev-memory-notes-preview">
+                {text.trim().length > 0 ? (
+                  <Markdown text={text} />
+                ) : (
+                  <p className="ev-memory-empty-text">{t("memory.notes.emptyPreview")}</p>
+                )}
+              </div>
+            )}
+          </Section.Content>
+        </Section.Root>
+      )}
     </section>
   );
 }

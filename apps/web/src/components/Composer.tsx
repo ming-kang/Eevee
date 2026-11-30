@@ -31,6 +31,11 @@ import {
 } from "../lib/composer-value.ts";
 import { formatBytes, formatTokens } from "../lib/format.ts";
 import { useI18n } from "../lib/i18n.ts";
+import {
+  computeEffectiveContextTokens,
+  DEFAULT_ROUTER_CONTEXT_TOKENS,
+  DEFAULT_WORKER_CONTEXT_TOKENS,
+} from "../lib/memory-budget.ts";
 import { findModelInfo } from "../lib/model-choice.ts";
 import { showToast } from "../lib/toasts.ts";
 import type { ContextUsage } from "../lib/transcript.ts";
@@ -89,7 +94,7 @@ export function Composer({
     settings: globalSettings,
     availableModels,
     refresh: refreshModels,
-  } = useEngineSettingsAndModels(isRouterComposer);
+  } = useEngineSettingsAndModels(true);
 
   const draft = useComposerDraft(draftKey, disabled);
   const actionsRef = useRef<ComposerActions<MessageChip> | null>(null);
@@ -202,13 +207,23 @@ export function Composer({
   const canSend =
     (!isMessageEmpty(draft.value) || draft.attachments.length > 0) && !submitting && !disabled;
 
-  const activeModelInfo = isRouterComposer
-    ? findModelInfo(availableModels, globalSettings?.models?.router)
+  const activeWorker = !isRouterComposer
+    ? board?.workers.find((worker) => worker.id === activeRef)
     : undefined;
-  const contextWindow = activeModelInfo?.contextWindow;
+  const activeModelChoice = isRouterComposer
+    ? globalSettings?.models?.router
+    : (activeWorker?.model ?? globalSettings?.models?.worker ?? globalSettings?.models?.router);
+  const activeModelInfo = findModelInfo(availableModels, activeModelChoice);
+  const targetContextTokens = isRouterComposer
+    ? (globalSettings?.routerContextTokens ?? DEFAULT_ROUTER_CONTEXT_TOKENS)
+    : (globalSettings?.workerContextTokens ?? DEFAULT_WORKER_CONTEXT_TOKENS);
+  const effectiveContextWindow = computeEffectiveContextTokens(
+    activeModelInfo?.contextWindow,
+    targetContextTokens,
+  );
   const ctxPct =
-    contextUsage && contextWindow && contextWindow > 0
-      ? Math.min(100, Math.round((contextUsage.used / contextWindow) * 100))
+    contextUsage && effectiveContextWindow > 0
+      ? Math.min(100, Math.round((contextUsage.used / effectiveContextWindow) * 100))
       : undefined;
   const ctxSemantic =
     ctxPct !== undefined && ctxPct >= 90
@@ -328,13 +343,16 @@ export function Composer({
                     side="top"
                   >
                     <span className="ev-mono ev-num ev-composer-meta">
-                      <span>CTX {formatTokens(contextUsage.used)}</span>
-                      {contextWindow !== undefined && contextWindow > 0 && (
+                      <span>
+                        CTX {formatTokens(contextUsage.used)} /{" "}
+                        {formatTokens(effectiveContextWindow)}
+                      </span>
+                      {effectiveContextWindow > 0 && (
                         <Meter.Root
                           className="ev-composer-meter"
-                          value={Math.min(contextUsage.used, contextWindow)}
+                          value={Math.min(contextUsage.used, effectiveContextWindow)}
                           min={0}
-                          max={contextWindow}
+                          max={effectiveContextWindow}
                           semantic={ctxSemantic}
                           aria-label={`Context ${ctxPct ?? 0}%`}
                         >

@@ -1894,3 +1894,113 @@ test("GET /boards/stream opens cold projects with bounded concurrency while serv
     }
   });
 });
+
+test("memory settings defaults, ratio validation, forest inspection, and memory search", async () => {
+  await withTempDir(async (dir) => {
+    const home = join(dir, "home");
+    const ws = join(dir, "workspace");
+    await mkdir(ws, { recursive: true });
+
+    const faux = fauxProvider({
+      models: [{ id: MODEL_ID, contextWindow: 1_000_000 }],
+    });
+    const models = createModels();
+    models.setProvider(faux.provider);
+    faux.setResponses([
+      () => fauxAssistantMessage("We decided to use SQLite WAL mode for durability."),
+      () => fauxAssistantMessage("Summary line for memory node."),
+      () => fauxAssistantMessage("Summary line for memory node."),
+      () => fauxAssistantMessage("Summary line for memory node."),
+    ]);
+
+    const foreground = await startForegroundEngine({
+      dataDir: home,
+      port: 0,
+      models,
+      defaultModelSlots: {
+        router: { provider: faux.provider.id, modelId: MODEL_ID },
+        worker: { provider: faux.provider.id, modelId: MODEL_ID },
+      },
+    });
+
+    try {
+      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const projectId = (await client.createProject({ workspaces: [ws], title: "Forest" })).project
+        .id;
+      const defaultForest = await client.getProjectMemoryForest(projectId);
+      assert.equal(defaultForest.budget.targetTokens, 400_000);
+      assert.equal(defaultForest.budget.effectiveTokens, 400_000);
+      assert.equal(defaultForest.budget.keepRecentRatio, 0.25);
+      assert.equal(defaultForest.budget.keepRecentTokens, 100_000);
+      assert.equal(defaultForest.budget.memoryViewRatio, 0.15);
+      assert.equal(defaultForest.budget.viewMaxTokens, 60_000);
+      assert.equal(defaultForest.budget.headroomTokens, 240_000);
+
+      await assert.rejects(
+        () =>
+          client.patchSettings({
+            routerKeepRecentRatio: 0.6,
+            routerMemoryViewRatio: 0.3,
+          }),
+        (err: unknown) => err instanceof EeveeApiError && err.status === 400,
+      );
+
+      const updated = await client.patchSettings({
+        routerContextTokens: 360_000,
+        routerKeepRecentRatio: 0.3,
+        routerMemoryViewRatio: 0.15,
+        workerContextTokens: 320_000,
+        workerKeepRecentRatio: 0.25,
+      });
+      assert.equal(updated.routerContextTokens, 360_000);
+      assert.equal(updated.routerKeepRecentRatio, 0.3);
+      assert.equal(updated.routerMemoryViewRatio, 0.15);
+      assert.equal(updated.workerContextTokens, 320_000);
+      assert.equal(updated.workerKeepRecentRatio, 0.25);
+
+      const handle = await foreground.engine.openProject(projectId);
+      const sent = await client.sendMessage(projectId, "router", {
+        text: "Why did we pick SQLite WAL mode?",
+      });
+      const sub = await handle.harness.submission(sent.submissionId as never, BACKGROUND_CONTEXT);
+      await sub?.wait(BACKGROUND_CONTEXT);
+
+      const forest = await client.getProjectMemoryForest(projectId);
+      assert.equal(forest.projectId, projectId);
+      assert.equal(forest.leafCount, 2);
+      assert.equal(forest.budget.targetTokens, 360_000);
+      assert.equal(forest.budget.effectiveTokens, 360_000);
+      assert.equal(forest.budget.contextWindow, 1_000_000);
+      assert.equal(forest.budget.keepRecentTokens, 108_000);
+      assert.equal(forest.budget.viewMaxTokens, 54_000);
+      assert.equal(forest.budget.headroomTokens, 198_000);
+      assert.deepEqual(
+        forest.roots.map((n) => n.label),
+        ["0+2"],
+      );
+
+      const zoomed = await client.getProjectMemoryForest(projectId, { span: "0+2" });
+      assert.equal(zoomed.span?.label, "0+2");
+      assert.deepEqual(
+        zoomed.children?.map((n) => n.label),
+        ["0+1", "1+1"],
+      );
+
+      const leaf = await client.getProjectMemoryForest(projectId, { span: "0+1" });
+      assert.equal(leaf.span?.leafKind, "user");
+      assert.ok(leaf.span?.fullText?.includes("SQLite WAL"));
+
+      await assert.rejects(
+        () => client.getProjectMemoryForest(projectId, { span: "bad" }),
+        (err: unknown) => err instanceof EeveeApiError && err.status === 400,
+      );
+
+      const search = await client.searchProjectMemory(projectId, "SQLite WAL");
+      assert.equal(search.projectId, projectId);
+      assert.ok(search.hits.length >= 1);
+      assert.ok(search.hits.some((hit) => hit.snippet.includes("SQLite WAL")));
+    } finally {
+      await foreground.close();
+    }
+  });
+});

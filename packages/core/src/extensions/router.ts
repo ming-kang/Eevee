@@ -1,6 +1,7 @@
 import { basename } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
 import {
+  type CompactionSettings,
   type ConversationId,
   defineExtension,
   defineTool,
@@ -45,6 +46,9 @@ export type RouterProjectInfo = {
 export type RouterExtensionDeps = {
   readonly cwd: string | (() => string);
   readonly workerModel?: ModelChoice | (() => ModelChoice | undefined);
+  readonly workerCompaction?: (
+    model: ModelChoice | undefined,
+  ) => CompactionSettings | null | undefined;
   readonly routerInstructions?: string;
   readonly toolPolicy?: ToolPolicy | (() => ToolPolicy | undefined);
   readonly project?: () => RouterProjectInfo;
@@ -286,6 +290,9 @@ export function createRouterExtension(deps: RouterExtensionDeps) {
                 models: api.models,
                 registry: api.registry,
                 ...(defaultModel === undefined ? {} : { defaultModel }),
+                ...(deps.workerCompaction === undefined
+                  ? {}
+                  : { workerCompaction: deps.workerCompaction }),
                 toolPolicy: getToolPolicy(),
               },
               {
@@ -354,6 +361,9 @@ export function createRouterExtension(deps: RouterExtensionDeps) {
             {
               ...profileResolver,
               models: api.models,
+              ...(deps.workerCompaction === undefined
+                ? {}
+                : { workerCompaction: deps.workerCompaction }),
             },
             context,
           );
