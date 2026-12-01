@@ -4,8 +4,18 @@ export {
   TASK_FILTER_MAX_CONTEXT_LINES,
 } from "@eevee/protocol";
 export { parseModelFlag } from "./args.ts";
-export { formatBoard, formatQuestionAnswered } from "./format/board.ts";
-export { ConversationWatchRenderer } from "./format/conversation.ts";
+export {
+  ConversationWatchRenderer,
+  type ConversationWatchRendererOptions,
+  extractAssistantEntryText,
+  isAssistantEntry,
+} from "./format/conversation.ts";
+export {
+  formatInboxAnswered,
+  formatInboxDismissed,
+  formatInboxItemSummary,
+  formatInboxList,
+} from "./format/inbox.ts";
 export {
   type FormatMcpStatusOptions,
   formatMcpLogs,
@@ -34,3 +44,9 @@ export {
   TaskWatchRenderer,
   type TaskWatchRendererOptions,
 } from "./format/tasks.ts";
+export {
+  formatProjectState,
+  formatTicketActionSummary,
+  formatTicketDetail,
+  formatTicketList,
+} from "./format/tickets.ts";

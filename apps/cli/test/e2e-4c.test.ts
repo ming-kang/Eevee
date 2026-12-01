@@ -149,16 +149,20 @@ test("Slice 4C E2E: auth, profiles, memory, live stdio MCP propagation, config e
           return {
             toolCalls: [
               {
-                name: "worker",
-                arguments: { action: "spawn", name: "helper", prompt: "worker-initial-warmup" },
+                name: "ticket",
+                arguments: {
+                  action: "create",
+                  title: "Helper ticket",
+                  body: "worker-initial-warmup",
+                },
               },
             ],
           };
         }
         if (last.text.includes("worker-initial-warmup")) {
-          return { textChunks: ["Worker helper ready."] };
+          return { textChunks: ["Ticket helper ready."] };
         }
-        if (last.text.includes("Worker helper ready.")) {
+        if (last.text.includes("Ticket helper ready.")) {
           return {
             textChunks: ["Initial router reply acknowledging baseline setup."],
           };
@@ -190,8 +194,21 @@ test("Slice 4C E2E: auth, profiles, memory, live stdio MCP propagation, config e
         }
       }
       if (last.role === "tool") {
-        if (last.toolName === "worker") {
-          return { textChunks: ["Spawned helper worker."] };
+        if (last.toolName === "ticket" && last.text.includes("Created draft ticket ")) {
+          const match = /ticket-[a-z0-9]{6}/.exec(last.text);
+          if (match !== null) {
+            return {
+              toolCalls: [
+                {
+                  name: "ticket",
+                  arguments: { action: "start", ticketId: match[0] },
+                },
+              ],
+            };
+          }
+        }
+        if (last.toolName === "ticket" && last.text.includes("Started ticket ")) {
+          return { textChunks: ["Started helper ticket."] };
         }
         if (last.toolName === "mcp__echomcp__echo_tag") {
           return {
@@ -267,14 +284,15 @@ test("Slice 4C E2E: auth, profiles, memory, live stdio MCP propagation, config e
     const longPadding = "detailed-architecture-context-segment ".repeat(45);
     const turn1 = await fixture.runCli([
       "send",
-      projectId,
       `turn-initial-long ${longPadding}`,
+      "-p",
+      projectId,
       "--json",
     ]);
     assert.equal(turn1.code, 0, turn1.stderr);
 
     await waitFor(async () => {
-      const entries = await fixture.client.listEntries(projectId, "router", {
+      const entries = await fixture.client.listRouterEntries(projectId, {
         order: "descending",
       });
       return entries.entries.some((e) =>
@@ -333,20 +351,12 @@ test("Slice 4C E2E: auth, profiles, memory, live stdio MCP propagation, config e
 
     const turn2 = await fixture.runCli([
       "send",
-      projectId,
       "turn-after-memory-and-profiles",
-      "--json",
+      "-p",
+      projectId,
+      "--wait",
     ]);
     assert.equal(turn2.code, 0, turn2.stderr);
-
-    await waitFor(async () => {
-      const entries = await fixture.client.listEntries(projectId, "router", {
-        order: "descending",
-      });
-      return entries.entries.some((e) =>
-        JSON.stringify(e).includes("Updated memory and model profiles visible."),
-      );
-    }, "turn 2 reply");
 
     const turn2Req = fixture.mockOpenAi.requests
       .filter((r) => r.body.model === "test-model")
@@ -378,35 +388,38 @@ test("Slice 4C E2E: auth, profiles, memory, live stdio MCP propagation, config e
     assert.equal(mcpReconnectRes.code, 0, mcpReconnectRes.stderr);
     parseWithSchema(ReconnectMcpResponseSchema, JSON.parse(mcpReconnectRes.stdout));
 
-    const turn3 = await fixture.runCli(["send", projectId, "turn-call-stdio-mcp", "--json"]);
+    const turn3 = await fixture.runCli(["send", "turn-call-stdio-mcp", "-p", projectId, "--json"]);
     assert.equal(turn3.code, 0, turn3.stderr);
 
     await waitFor(async () => {
-      const entries = await fixture.client.listEntries(projectId, "router", {
+      const entries = await fixture.client.listRouterEntries(projectId, {
         order: "descending",
       });
       parseWithSchema(ListEntriesResponseSchema, entries);
       return entries.entries.some((e) => JSON.stringify(e).includes("STDIO_MCP_OK:pineapple-4c"));
     }, "turn 3 MCP tool call completion");
 
-    const w1 = (await fixture.client.getBoard(projectId)).workers.find(
-      (w) => w.name === "helper",
-    )?.id;
-    assert.ok(w1 !== undefined);
+    const helperTicketId = (await fixture.client.getProjectState(projectId)).tickets.find(
+      (view) => view.ticket.title === "Helper ticket",
+    )?.ticket.id;
+    assert.ok(helperTicketId !== undefined);
 
     const workerMcpTurn = await fixture.runCli([
       "send",
-      projectId,
       "worker-call-stdio-mcp",
-      "--worker",
-      w1,
+      "-p",
+      projectId,
+      "-t",
+      helperTicketId,
       "--json",
     ]);
     assert.equal(workerMcpTurn.code, 0, workerMcpTurn.stderr);
     await waitFor(async () => {
-      const entries = await fixture.client.listEntries(projectId, w1, { order: "descending" });
+      const entries = await fixture.client.listTicketEntries(projectId, helperTicketId, {
+        order: "descending",
+      });
       return entries.entries.some((e) => JSON.stringify(e).includes("STDIO_MCP_OK:worker-mcp-4c"));
-    }, "existing worker helper MCP tool call completion");
+    }, "existing ticket worker MCP tool call completion");
 
     let usageJson: ProjectUsageResponse | undefined;
     await waitFor(async () => {

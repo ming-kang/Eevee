@@ -1,180 +1,214 @@
 import {
   type ConversationViewPayload,
   type EntryRecordPayload,
-  parseLiveDocPayload,
+  extractContentText,
+  extractContentToolCalls,
+  parseConversationView,
+  type RunFailureSummary,
 } from "@eevee/protocol";
-import { isRecord } from "../args.ts";
 
-function extractContentText(content: unknown): string {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-  const parts: string[] = [];
-  for (const block of content) {
-    if (isRecord(block) && block.type === "text" && typeof block.text === "string") {
-      parts.push(block.text);
-    }
-  }
-  return parts.join("");
-}
-
-function extractAssistantTextFromMessage(message: unknown): string {
-  if (!isRecord(message) || message.role !== "assistant") return "";
-  return extractContentText(message.content);
-}
-
-function extractEntryAssistantText(entry: EntryRecordPayload): string {
-  if (!Array.isArray(entry.model)) return "";
-  return entry.model.map((msg) => extractAssistantTextFromMessage(msg)).join("");
-}
-
-function extractAssistantExtraLines(entry: EntryRecordPayload): string[] {
-  const lines: string[] = [];
-  if (!Array.isArray(entry.model)) return lines;
-  for (const msg of entry.model) {
-    if (!isRecord(msg) || msg.role !== "assistant") continue;
-    if (Array.isArray(msg.content)) {
-      for (const block of msg.content) {
-        if (isRecord(block) && block.type === "toolCall" && typeof block.name === "string") {
-          const args = isRecord(block.arguments) ? JSON.stringify(block.arguments) : "{}";
-          lines.push(`[toolCall] ${block.name}(${args})`);
-        }
-      }
-    }
-    if (msg.stopReason === "error" && typeof msg.errorMessage === "string" && msg.errorMessage) {
-      lines.push(`[error] ${msg.errorMessage}`);
-    }
-  }
-  return lines;
-}
-
-function formatNonAssistantEntryLines(entry: EntryRecordPayload): string[] {
-  if (entry.kind === "pi.system") return [];
-  if (entry.kind === "pi.compaction") return ["[compaction] Context summarized"];
-
-  const lines: string[] = [];
-  if (entry.kind === "pi.reset") {
-    lines.push("[reset]");
-  }
-
-  if (!Array.isArray(entry.model)) return lines;
-  for (const msg of entry.model) {
-    if (!isRecord(msg) || typeof msg.role !== "string") continue;
-    if (msg.role === "user") {
-      const text = extractContentText(msg.content).trim();
-      if (text.length > 0) {
-        const label = entry.kind === "eevee.notice" ? "notice" : "user";
-        lines.push(`[${label}] ${text}`);
-      }
-    } else if (msg.role === "toolResult") {
-      const toolName = typeof msg.toolName === "string" ? msg.toolName : "tool";
-      const isError = msg.isError === true ? " error" : "";
-      const text = extractContentText(msg.content).trim();
-      lines.push(`[toolResult:${toolName}${isError}] ${text}`);
-    }
-  }
-  return lines;
-}
-
-function isAssistantEntry(entry: EntryRecordPayload): boolean {
+export function isAssistantEntry(entry: EntryRecordPayload): boolean {
   if (entry.kind === "pi.assistant") return true;
-  return (
-    Array.isArray(entry.model) &&
-    entry.model.some((msg) => isRecord(msg) && msg.role === "assistant")
-  );
+  return Array.isArray(entry.model) && entry.model.some((message) => message.role === "assistant");
 }
+
+export function extractAssistantEntryText(entry: EntryRecordPayload): string {
+  if (!Array.isArray(entry.model)) return "";
+  const parts: string[] = [];
+  for (const message of entry.model) {
+    if (message.role !== "assistant") continue;
+    const text = extractContentText(message.content);
+    if (text.length > 0) parts.push(text);
+  }
+  return parts.join("\n");
+}
+
+function formatRunFailureLine(failure: RunFailureSummary): string {
+  return failure.detail
+    ? `[runFailure] ${failure.reason}: ${failure.detail}`
+    : `[runFailure] ${failure.reason}`;
+}
+
+function failureKey(failure: RunFailureSummary | undefined): string | undefined {
+  if (failure === undefined) return undefined;
+  return `${failure.reason}\0${failure.detail ?? ""}`;
+}
+
+export type ConversationWatchRendererOptions = {
+  readonly writeError?: (text: string) => void;
+  readonly initialEntryIds?: ReadonlySet<number>;
+  readonly suppressInitialRunFailure?: boolean;
+  readonly emitRunFailures?: boolean;
+  readonly showUserMessages?: boolean;
+};
 
 export class ConversationWatchRenderer {
   readonly #write: (text: string) => void;
-  readonly #renderedEntryIds = new Set<number>();
+  readonly #writeError: (text: string) => void;
+  readonly #renderedEntryIds: Set<number>;
+  readonly #emitRunFailures: boolean;
+  readonly #showUserMessages: boolean;
+  #suppressInitialRunFailure: boolean;
   #livePrefix = "";
   #liveAttempt: number | undefined;
+  #lastRunFailureKey: string | undefined;
 
-  constructor(write: (text: string) => void) {
+  constructor(write: (text: string) => void, options: ConversationWatchRendererOptions = {}) {
     this.#write = write;
+    this.#writeError = options.writeError ?? write;
+    this.#renderedEntryIds = new Set(options.initialEntryIds);
+    this.#suppressInitialRunFailure = options.suppressInitialRunFailure ?? false;
+    this.#emitRunFailures = options.emitRunFailures ?? true;
+    this.#showUserMessages = options.showUserMessages ?? true;
   }
 
   onSnapshot(view: ConversationViewPayload): void {
-    this.#applyView(view);
+    this.#applyView(view, true);
   }
 
   onPatch(view: ConversationViewPayload): void {
-    this.#applyView(view);
+    this.#applyView(view, false);
   }
 
   onFailed(message: string): void {
     this.#flushOpenLiveLine();
-    this.#write(`[failed] ${message}\n`);
+    this.#writeError(`[failed] ${message}\n`);
   }
 
   onEnd(): void {
     this.#flushOpenLiveLine();
   }
 
-  #applyView(view: ConversationViewPayload): void {
+  #applyView(view: ConversationViewPayload, isSnapshot: boolean): void {
     for (const entry of view.entries) {
       if (this.#renderedEntryIds.has(entry.id)) continue;
       this.#renderedEntryIds.add(entry.id);
 
       if (isAssistantEntry(entry)) {
-        const text = extractEntryAssistantText(entry);
-        if (this.#livePrefix.length > 0) {
-          if (text.startsWith(this.#livePrefix)) {
-            const remaining = text.slice(this.#livePrefix.length);
-            if (remaining.length > 0) this.#write(remaining);
-            this.#write("\n");
-          } else {
-            this.#write("\n");
-            if (text.length > 0) this.#write(`[assistant] ${text}\n`);
-          }
-          this.#livePrefix = "";
-          this.#liveAttempt = undefined;
-        } else if (text.length > 0) {
-          this.#write(`[assistant] ${text}\n`);
-        }
-        for (const extra of extractAssistantExtraLines(entry)) {
-          this.#write(`${extra}\n`);
+        this.#renderAssistantEntry(entry);
+      } else {
+        this.#renderNonAssistantEntry(entry);
+      }
+    }
+
+    const parsed = parseConversationView(view);
+    const { live } = parsed;
+
+    if (live.busy) {
+      this.#lastRunFailureKey = undefined;
+      this.#suppressInitialRunFailure = false;
+    }
+
+    if (live.partialText.length > 0) {
+      if (
+        live.attempt !== undefined &&
+        this.#liveAttempt !== undefined &&
+        live.attempt !== this.#liveAttempt
+      ) {
+        this.#flushOpenLiveLine();
+      }
+      this.#liveAttempt = live.attempt;
+
+      if (this.#livePrefix.length === 0) {
+        this.#write(`[assistant] ${live.partialText}`);
+        this.#livePrefix = live.partialText;
+      } else if (live.partialText.startsWith(this.#livePrefix)) {
+        const delta = live.partialText.slice(this.#livePrefix.length);
+        if (delta.length > 0) {
+          this.#write(delta);
+          this.#livePrefix = live.partialText;
         }
       } else {
-        const lines = formatNonAssistantEntryLines(entry);
-        if (lines.length > 0) {
-          this.#flushOpenLiveLine();
-          for (const line of lines) this.#write(`${line}\n`);
+        this.#write(`\n[assistant] ${live.partialText}`);
+        this.#livePrefix = live.partialText;
+      }
+    } else if (this.#livePrefix.length > 0) {
+      this.#flushOpenLiveLine();
+    }
+
+    if (!live.busy) {
+      const nextKey = failureKey(live.runFailure);
+      if (isSnapshot && this.#suppressInitialRunFailure) {
+        this.#lastRunFailureKey = nextKey;
+        this.#suppressInitialRunFailure = false;
+      } else if (
+        this.#emitRunFailures &&
+        live.runFailure !== undefined &&
+        nextKey !== this.#lastRunFailureKey
+      ) {
+        this.#flushOpenLiveLine();
+        this.#lastRunFailureKey = nextKey;
+        this.#writeError(`${formatRunFailureLine(live.runFailure)}\n`);
+      }
+    }
+  }
+
+  #renderAssistantEntry(entry: EntryRecordPayload): void {
+    const text = extractAssistantEntryText(entry);
+    if (this.#livePrefix.length > 0) {
+      if (text.startsWith(this.#livePrefix)) {
+        const remaining = text.slice(this.#livePrefix.length);
+        if (remaining.length > 0) this.#write(remaining);
+        this.#write("\n");
+      } else {
+        this.#write("\n");
+        if (text.length > 0) this.#write(`[assistant] ${text}\n`);
+      }
+      this.#livePrefix = "";
+      this.#liveAttempt = undefined;
+    } else if (text.length > 0) {
+      this.#write(`[assistant] ${text}\n`);
+    }
+
+    if (!Array.isArray(entry.model)) return;
+    for (const message of entry.model) {
+      if (message.role !== "assistant") continue;
+      for (const call of extractContentToolCalls(message.content)) {
+        this.#write(`[toolCall] ${call.name}(${JSON.stringify(call.arguments)})\n`);
+      }
+      if (this.#emitRunFailures && message.stopReason === "error") {
+        const errMessage = message.errorMessage || "Model generation failed";
+        this.#writeError(`[error] ${errMessage}\n`);
+      } else if (this.#emitRunFailures && message.stopReason === "aborted") {
+        this.#writeError("[aborted] Run was aborted\n");
+      }
+    }
+  }
+
+  #renderNonAssistantEntry(entry: EntryRecordPayload): void {
+    if (entry.kind === "pi.system") return;
+    if (entry.kind === "pi.compaction") {
+      this.#flushOpenLiveLine();
+      this.#write("[compaction] Context summarized\n");
+      return;
+    }
+
+    const lines: string[] = [];
+    if (entry.kind === "pi.reset") {
+      lines.push("[reset]");
+    }
+    if (Array.isArray(entry.model)) {
+      for (const message of entry.model) {
+        if (message.role === "user") {
+          const text = extractContentText(message.content).trim();
+          if (text.length === 0) continue;
+          const isNotice = entry.kind === "eevee.notice";
+          if (!isNotice && !this.#showUserMessages) continue;
+          lines.push(`[${isNotice ? "notice" : "user"}] ${text}`);
+        } else if (message.role === "toolResult") {
+          const toolName = message.toolName ?? "tool";
+          const errTag = message.isError === true ? " error" : "";
+          const text = extractContentText(message.content).trim();
+          lines.push(`[toolResult:${toolName}${errTag}] ${text}`);
         }
       }
     }
 
-    const liveDoc = parseLiveDocPayload(view.docs["pi.live"]);
-    const generation = liveDoc?.generation;
-    const liveMessage = generation?.message;
-    if (liveMessage !== undefined) {
-      const attempt = generation?.attempt;
-      if (
-        attempt !== undefined &&
-        this.#liveAttempt !== undefined &&
-        attempt !== this.#liveAttempt
-      ) {
-        this.#flushOpenLiveLine();
-      }
-      this.#liveAttempt = attempt;
-
-      const liveText = extractAssistantTextFromMessage(liveMessage);
-      if (liveText.length > 0) {
-        if (this.#livePrefix.length === 0) {
-          this.#write(`[assistant] ${liveText}`);
-          this.#livePrefix = liveText;
-        } else if (liveText.startsWith(this.#livePrefix)) {
-          const delta = liveText.slice(this.#livePrefix.length);
-          if (delta.length > 0) {
-            this.#write(delta);
-            this.#livePrefix = liveText;
-          }
-        } else {
-          this.#write(`\n[assistant] ${liveText}`);
-          this.#livePrefix = liveText;
-        }
-      }
-    } else if (this.#livePrefix.length > 0) {
+    if (lines.length > 0) {
       this.#flushOpenLiveLine();
+      for (const line of lines) {
+        this.#write(`${line}\n`);
+      }
     }
   }
 

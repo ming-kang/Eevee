@@ -1,31 +1,48 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { EeveeClient } from "@eevee/protocol/client";
+import { EeveeApiError, EeveeClient } from "@eevee/protocol/client";
 import type { Command } from "commander";
 import {
+  parseInboxId,
   parseIntRangeFlag,
   parseModelAndToolFlags,
   parseNonEmpty,
   parseNonNegativeIntFlag,
   parsePositiveIntFlag,
+  parseTicketId,
+  parseTodoUpdateFlag,
   parseToolOverridesFlag,
   parseToolsSettingsFlags,
 } from "../src/args.ts";
 import {
+  CliExitError,
+  EXIT_CANCELLED,
+  EXIT_ERROR,
+  EXIT_OK,
+  EXIT_SIGINT,
+  formatApiError,
+  formatCliError,
+  resolveProjectId,
   runAbortableEngineCommand,
   runEngineCommand,
   runStreamCommand,
   withSignalAbort,
 } from "../src/command-helpers.ts";
+import { runChatSession } from "../src/commands/chat.ts";
+import { formatDoctorReport } from "../src/commands/doctor.ts";
 import { mergeMcpAddConfig } from "../src/commands/mcp.ts";
+import { sendAndWait } from "../src/commands/send.ts";
+import { runSetup } from "../src/commands/setup.ts";
 import {
   ConversationWatchRenderer,
-  formatBoard,
+  formatInboxAnswered,
+  formatInboxDismissed,
+  formatInboxList,
   formatMcpLogs,
   formatMcpState,
   formatMcpStatus,
@@ -33,11 +50,11 @@ import {
   formatModels,
   formatProbeResult,
   formatProjectMcpState,
+  formatProjectState,
   formatProjectUsage,
   formatProviderCatalog,
   formatProviderDetail,
   formatProviders,
-  formatQuestionAnswered,
   formatRefreshModels,
   formatReloadModels,
   formatSettings,
@@ -45,6 +62,8 @@ import {
   formatSmokeTestResult,
   formatTaskList,
   formatTaskOutput,
+  formatTicketDetail,
+  formatTicketList,
   parseModelFlag,
   TaskWatchRenderer,
 } from "../src/format.ts";
@@ -52,7 +71,7 @@ import { createProgram } from "../src/index.ts";
 import { runMcpOAuthLogin, runProviderLogin } from "../src/login-ui.ts";
 import { shouldSwitchMcpTransport } from "../src/mcp-config.ts";
 
-test("CLI program registers core metadata and all 4A + 4B subcommands and options", () => {
+test("CLI program registers core metadata and all Step 4a collaboration and daemon commands", () => {
   const program = createProgram({ EEVEE_HOME: "/tmp/eevee-cli-test" });
   assert.equal(program.name(), "ev");
   const commands = program.commands.map((command) => command.name());
@@ -60,119 +79,172 @@ test("CLI program registers core metadata and all 4A + 4B subcommands and option
     "info",
     "start",
     "stop",
+    "restart",
     "status",
-    "project",
+    "web",
+    "setup",
+    "doctor",
+    "chat",
     "send",
-    "board",
-    "watch",
-    "answer",
-    "interrupt",
+    "state",
+    "pause",
     "retry",
+    "ticket",
+    "inbox",
+    "logs",
     "task",
+    "project",
   ]) {
     assert.ok(commands.includes(expected), `missing command ${expected}`);
   }
-
-  const projectCmd = program.commands.find((command) => command.name() === "project");
-  assert.ok(projectCmd);
-  const projectSubcommands = projectCmd.commands.map((command) => command.name());
-  assert.ok(projectSubcommands.includes("create"));
-  assert.ok(projectSubcommands.includes("list"));
+  for (const removed of ["board", "watch", "answer", "interrupt"]) {
+    assert.equal(commands.includes(removed), false, `legacy command ${removed} must be removed`);
+  }
 
   const sendCmd = program.commands.find((command) => command.name() === "send");
   assert.ok(sendCmd);
-  assert.ok(sendCmd.options.some((opt) => opt.long === "--worker"));
-  assert.ok(sendCmd.options.some((opt) => opt.long === "--when-busy"));
+  for (const flag of ["--project", "--ticket", "--profile", "--model", "--wait", "--json"]) {
+    assert.ok(
+      sendCmd.options.some((opt) => opt.long === flag),
+      `missing send flag ${flag}`,
+    );
+  }
 
-  const watchCmd = program.commands.find((command) => command.name() === "watch");
-  assert.ok(watchCmd);
-  assert.ok(watchCmd.options.some((opt) => opt.long === "--from"));
-  assert.ok(watchCmd.options.some((opt) => opt.long === "--last-event-id"));
-  assert.equal(watchCmd.registeredArguments.length, 2);
+  const ticketCmd = program.commands.find((command) => command.name() === "ticket");
+  assert.ok(ticketCmd);
+  assert.deepEqual(ticketCmd.commands.map((c) => c.name()).sort(), [
+    "accept",
+    "cancel",
+    "compact",
+    "delete",
+    "edit",
+    "fork",
+    "list",
+    "new",
+    "pause",
+    "retry",
+    "show",
+    "start",
+  ]);
 
-  const answerCmd = program.commands.find((command) => command.name() === "answer");
-  assert.ok(answerCmd);
-  assert.equal(answerCmd.registeredArguments.length, 3);
+  const inboxCmd = program.commands.find((command) => command.name() === "inbox");
+  assert.ok(inboxCmd);
+  assert.deepEqual(inboxCmd.commands.map((c) => c.name()).sort(), ["answer", "dismiss"]);
+  for (const flag of ["--project", "--all", "--watch", "--json"]) {
+    assert.ok(
+      inboxCmd.options.some((opt) => opt.long === flag),
+      `missing inbox flag ${flag}`,
+    );
+  }
 
-  const interruptCmd = program.commands.find((command) => command.name() === "interrupt");
-  assert.ok(interruptCmd);
-  assert.equal(interruptCmd.registeredArguments.length, 2);
+  const logsCmd = program.commands.find((command) => command.name() === "logs");
+  assert.ok(logsCmd);
+  assert.equal(logsCmd.registeredArguments.length, 2);
+  for (const flag of [
+    "--project",
+    "--follow",
+    "--no-follow",
+    "--from",
+    "--mode",
+    "--bytes",
+    "--since-bytes",
+    "--end-byte",
+    "--filter",
+    "--context",
+    "--json",
+  ]) {
+    assert.ok(
+      logsCmd.options.some((opt) => opt.long === flag),
+      `missing logs flag ${flag}`,
+    );
+  }
 
-  const retryCmd = program.commands.find((command) => command.name() === "retry");
-  assert.ok(retryCmd);
-  assert.equal(retryCmd.registeredArguments.length, 2);
+  const setupCmd = program.commands.find((command) => command.name() === "setup");
+  assert.ok(setupCmd);
+  for (const flag of [
+    "--provider",
+    "--api-key",
+    "--api-key-env",
+    "--router-model",
+    "--worker-model",
+    "--workspace",
+    "--title",
+    "--json",
+  ]) {
+    assert.ok(
+      setupCmd.options.some((opt) => opt.long === flag),
+      `missing setup flag ${flag}`,
+    );
+  }
 
   const taskCmd = program.commands.find((command) => command.name() === "task");
   assert.ok(taskCmd);
-  const taskSubcommands = taskCmd.commands.map((command) => command.name());
-  assert.ok(taskSubcommands.includes("list"));
-  assert.ok(taskSubcommands.includes("read"));
-  assert.ok(taskSubcommands.includes("watch"));
-  assert.ok(taskSubcommands.includes("kill"));
-
-  const taskListCmd = taskCmd.commands.find((command) => command.name() === "list");
-  assert.ok(taskListCmd);
-  assert.equal(taskListCmd.registeredArguments.length, 2);
-  assert.ok(taskListCmd.options.some((opt) => opt.long === "--status"));
-  assert.ok(taskListCmd.options.some((opt) => opt.long === "--limit"));
-  assert.ok(taskListCmd.options.some((opt) => opt.long === "--json"));
-
-  const taskReadCmd = taskCmd.commands.find((command) => command.name() === "read");
-  assert.ok(taskReadCmd);
-  assert.ok(taskReadCmd.options.some((opt) => opt.long === "--mode"));
-  assert.ok(taskReadCmd.options.some((opt) => opt.long === "--bytes"));
-  assert.ok(taskReadCmd.options.some((opt) => opt.long === "--since-bytes"));
-  assert.ok(taskReadCmd.options.some((opt) => opt.long === "--end-byte"));
-  assert.ok(taskReadCmd.options.some((opt) => opt.long === "--filter"));
-  assert.ok(taskReadCmd.options.some((opt) => opt.long === "--context"));
-  assert.ok(taskReadCmd.options.some((opt) => opt.long === "--json"));
-
-  const taskWatchCmd = taskCmd.commands.find((command) => command.name() === "watch");
-  assert.ok(taskWatchCmd);
-  assert.ok(taskWatchCmd.options.some((opt) => opt.long === "--mode"));
-  assert.ok(taskWatchCmd.options.some((opt) => opt.long === "--bytes"));
-  assert.ok(taskWatchCmd.options.some((opt) => opt.long === "--since-bytes"));
-  assert.ok(taskWatchCmd.options.some((opt) => opt.long === "--filter"));
-  assert.ok(taskWatchCmd.options.some((opt) => opt.long === "--context"));
-  assert.ok(taskWatchCmd.options.some((opt) => opt.long === "--json"));
-
-  const taskKillCmd = taskCmd.commands.find((command) => command.name() === "kill");
-  assert.ok(taskKillCmd);
-  assert.ok(taskKillCmd.options.some((opt) => opt.long === "--json"));
+  assert.deepEqual(taskCmd.commands.map((c) => c.name()).sort(), ["kill", "list", "read", "watch"]);
 });
 
-test("CLI validates 4B flags/arguments and formats 4B outputs cleanly", async () => {
+test("CLI validates Step 4a flags/arguments and formats outputs cleanly", async () => {
   const program = createProgram({ EEVEE_HOME: "/tmp/eevee-cli-test" });
   program.exitOverride();
 
   await assert.rejects(
-    program.parseAsync(["node", "eevee", "send", "demo", "hi", "--worker", "bad-worker"]),
-    /Invalid --worker/,
+    program.parseAsync(["node", "ev", "send", "hi", "-t", "bad-ticket"]),
+    /Invalid --ticket/,
   );
   await assert.rejects(
-    program.parseAsync(["node", "eevee", "watch", "demo", "bad-ref"]),
-    /Invalid ref/,
+    program.parseAsync(["node", "ev", "send", "hi", "--profile", "fast"]),
+    /--profile and --model require --ticket/,
+  );
+  await assert.rejects(program.parseAsync(["node", "ev", "logs", "bad-target"]), /Invalid tid/);
+  await assert.rejects(
+    program.parseAsync(["node", "ev", "logs", "router", "task-1"]),
+    /Router does not have background tasks/,
   );
   await assert.rejects(
-    program.parseAsync(["node", "eevee", "answer", "demo", "q0", "yes"]),
-    /Invalid questionId/,
+    program.parseAsync(["node", "ev", "logs", "ticket-a1b2c3", "--mode", "tail"]),
+    /require \[taskId\]/,
   );
   await assert.rejects(
-    program.parseAsync(["node", "eevee", "interrupt", "demo", "bad-ref"]),
-    /Invalid ref/,
+    program.parseAsync(["node", "ev", "inbox", "answer", "inb-0", "yes"]),
+    /Invalid inboxId/,
   );
   await assert.rejects(
-    program.parseAsync(["node", "eevee", "retry", "demo", "bad-ref"]),
-    /Invalid ref/,
+    program.parseAsync(["node", "ev", "inbox", "answer", "inb-1"]),
+    /Provide answer\(s\) or --text/,
+  );
+  await assert.rejects(
+    program.parseAsync(["node", "ev", "inbox", "answer", "inb-1", "a", "--text", "b"]),
+    /Cannot combine positional answers with --text/,
+  );
+  await assert.rejects(
+    program.parseAsync(["node", "ev", "ticket", "show", "not-a-ticket"]),
+    /Invalid ticketId/,
+  );
+  await assert.rejects(
+    program.parseAsync(["node", "ev", "ticket", "edit", "ticket-a1b2c3"]),
+    /Specify at least one edit option/,
   );
   await assert.rejects(
     program.parseAsync([
       "node",
-      "eevee",
+      "ev",
+      "setup",
+      "--provider",
+      "mock",
+      "--api-key",
+      "k",
+      "--api-key-env",
+      "ENV_K",
+    ]),
+    /Cannot combine --api-key and --api-key-env/,
+  );
+  await assert.rejects(
+    program.parseAsync([
+      "node",
+      "ev",
       "task",
       "read",
       "demo",
-      "worker-a1b2c3",
+      "ticket-a1b2c3",
       "task-1",
       "--mode",
       "middle",
@@ -182,11 +254,11 @@ test("CLI validates 4B flags/arguments and formats 4B outputs cleanly", async ()
   await assert.rejects(
     program.parseAsync([
       "node",
-      "eevee",
+      "ev",
       "task",
       "read",
       "demo",
-      "worker-a1b2c3",
+      "ticket-a1b2c3",
       "task-1",
       "--since-bytes",
       "-1",
@@ -195,19 +267,29 @@ test("CLI validates 4B flags/arguments and formats 4B outputs cleanly", async ()
   );
 
   assert.equal(
-    formatQuestionAnswered({
-      question: {
-        id: "q1",
-        items: [{ question: "Port?" }],
-        answers: ["8080"],
-        askedAt: 1,
-        answeredAt: 2,
-      },
+    formatInboxAnswered({
+      id: "inb-1",
+      kind: "question",
+      status: "answered",
+      payload: { kind: "question", items: [{ question: "Port?" }], answers: ["8080"] },
+      createdAt: 1,
+      updatedAt: 2,
     }),
-    "Answered question q1 (1 answer)",
+    "Answered inbox item inb-1 (1 answer)",
+  );
+  assert.equal(
+    formatInboxDismissed({
+      id: "inb-2",
+      kind: "review",
+      status: "dismissed",
+      payload: { kind: "review", summary: "Check PR" },
+      createdAt: 1,
+      updatedAt: 2,
+    }),
+    "Dismissed review inbox item inb-2",
   );
 
-  const formattedTask = formatTaskOutput("worker-a1b2c3", {
+  const formattedTask = formatTaskOutput("ticket-a1b2c3", {
     task: {
       id: "task-1",
       command: "node -e 'console.log(1)'",
@@ -222,7 +304,7 @@ test("CLI validates 4B flags/arguments and formats 4B outputs cleanly", async ()
       endByte: 12,
     },
   });
-  assert.ok(formattedTask.includes("Worker worker-a1b2c3 task task-1 [running]"));
+  assert.ok(formattedTask.includes("Ticket ticket-a1b2c3 task task-1 [running]"));
   assert.ok(formattedTask.includes("Bytes 0..12 of 12"));
   assert.ok(formattedTask.includes("line1\nline2"));
 });
@@ -262,7 +344,7 @@ test("eevee status reports stopped without a runtime state", async () => {
   assert.deepEqual(JSON.parse(logs[0] ?? "{}"), { status: "stopped", restartCount: 0 });
 });
 
-test("parseModelFlag and formatBoard handle valid and edge-case inputs", () => {
+test("parseModelFlag, formatProjectState, formatTicketDetail, formatTicketList, and formatInboxList handle rich views", () => {
   assert.deepEqual(parseModelFlag("openrouter/anthropic/claude-3.7", "--router-model"), {
     provider: "openrouter",
     modelId: "anthropic/claude-3.7",
@@ -271,55 +353,97 @@ test("parseModelFlag and formatBoard handle valid and edge-case inputs", () => {
   assert.throws(() => parseModelFlag("/model", "--router-model"), /provider/);
   assert.throws(() => parseModelFlag("provider/", "--router-model"), /provider/);
 
-  const formatted = formatBoard({
-    workers: [
-      {
-        id: "worker-a1b2c3",
-        ticketId: "ticket-a1b2c3",
-        name: "builder",
-        cwd: "/ws",
+  const openTicket = {
+    ticket: {
+      id: "ticket-a1b2c3",
+      title: "Build",
+      body: "Build spec",
+      todos: [
+        { id: "todo-111111", content: "Step 1", status: "completed" as const },
+        { id: "todo-222222", content: "Step 2", status: "pending" as const },
+      ],
+      status: "open" as const,
+      revision: 3,
+      execution: {
         conversationId: 2,
-        createdAt: 1,
-        status: "running",
-        activeTaskCount: 1,
-        tasks: [],
+        cwd: "/ws",
+        epoch: 1,
+        model: { provider: "mock", modelId: "m1" },
+      },
+      createdAt: 1,
+      updatedAt: 2,
+    },
+    displayStatus: "needs_you" as const,
+    activity: "running" as const,
+    activeTaskCount: 1,
+    tasks: [
+      {
+        id: "task-1",
+        command: "npm test",
+        status: "running" as const,
+        startedAt: 10,
       },
     ],
-    tickets: [
-      {
-        id: "ticket-a1b2c3",
-        workerId: "worker-a1b2c3",
-        title: "Build",
-        body: "Spec",
-        todos: [
-          { content: "Step 1", status: "completed" },
-          { content: "Step 2", status: "pending" },
-        ],
-        status: "open",
-        createdAt: 1,
-        updatedAt: 1,
-      },
-      {
-        id: "ticket-d4e5f6",
-        title: "Draft idea",
-        body: "",
-        todos: [],
-        status: "draft",
-        createdAt: 2,
-        updatedAt: 2,
-      },
-    ],
-    questions: [{ id: "q1", items: [{ question: "Target port?" }], askedAt: 2 }],
+    pendingInboxCount: 1,
+  };
+  const draftTicket = {
+    ticket: {
+      id: "ticket-d4e5f6",
+      title: "Draft idea",
+      body: "",
+      todos: [],
+      status: "draft" as const,
+      revision: 1,
+      createdAt: 2,
+      updatedAt: 2,
+    },
+    displayStatus: "draft" as const,
+    activeTaskCount: 0,
+    tasks: [],
+    pendingInboxCount: 0,
+  };
+  const inboxItem = {
+    id: "inb-1",
+    ticketId: "ticket-a1b2c3",
+    kind: "question" as const,
+    status: "pending" as const,
+    payload: {
+      kind: "question" as const,
+      items: [{ question: "Target port?", options: ["8080", "3000"], recommended: "8080" }],
+    },
+    createdAt: 2,
+    updatedAt: 2,
+  };
+
+  const stateOut = formatProjectState({
+    projectId: "demo",
+    version: 4,
+    router: { activity: "idle", model: { provider: "mock", modelId: "m1" } },
+    tickets: [openTicket, draftTicket],
+    inbox: [inboxItem],
   });
-  assert.ok(
-    formatted.includes(
-      'worker-a1b2c3 "builder" [running] — ticket ticket-a1b2c3 (Build) (1/2 todos), 1 running background task(s)',
-    ),
-  );
-  assert.ok(formatted.includes("ticket-a1b2c3 [open] (worker-a1b2c3) Build (1/2 todos)"));
-  assert.ok(formatted.includes("- ticket-d4e5f6 [draft] Draft idea"));
-  assert.equal(formatted.includes("undefined"), false);
-  assert.ok(formatted.includes("q1: Target port?"));
+  assert.ok(stateOut.includes("Project demo (state v4)"));
+  assert.ok(stateOut.includes("Router: idle (mock/m1)"));
+  assert.ok(stateOut.includes("ticket-a1b2c3 [needs_you/running] (rev 3) Build"));
+  assert.ok(stateOut.includes("ticket-d4e5f6 [draft] (rev 1) Draft idea"));
+  assert.ok(stateOut.includes("inb-1 [question] (ticket-a1b2c3)"));
+
+  const detailOut = formatTicketDetail(openTicket, [inboxItem]);
+  assert.ok(detailOut.includes("Status: open (displayStatus=needs_you, activity=running)"));
+  assert.ok(detailOut.includes("Revision: 3"));
+  assert.ok(detailOut.includes("Allowed actions: edit, send, pause, accept, cancel"));
+  assert.ok(detailOut.includes("- [x] todo-111111 (completed) Step 1"));
+  assert.ok(detailOut.includes("- [ ] todo-222222 (pending) Step 2"));
+  assert.ok(detailOut.includes("- task-1 [running] npm test"));
+  assert.ok(detailOut.includes("inb-1 [question]"));
+
+  const listOut = formatTicketList([openTicket, draftTicket]);
+  assert.ok(listOut.includes("ticket-a1b2c3\tneeds_you/running\trev=3\tBuild"));
+  assert.equal(formatTicketList([]), "No tickets.");
+
+  const inboxOut = formatInboxList([inboxItem]);
+  assert.ok(inboxOut.includes("inb-1 [question] (ticket-a1b2c3): 1. Target port? [8080 | 3000]"));
+  assert.equal(formatInboxList([]), "No pending inbox items.");
 });
 
 test("parseToolOverridesFlag parses Pi-style toggles and boolean assignments", () => {
@@ -729,8 +853,8 @@ test("CLI validates task list, read, and watch flags cleanly", async () => {
   program.exitOverride();
 
   await assert.rejects(
-    program.parseAsync(["node", "eevee", "task", "list", "demo", "bad-worker"]),
-    /Invalid worker/,
+    program.parseAsync(["node", "eevee", "task", "list", "demo", "bad-ticket"]),
+    /Invalid ticket/,
   );
   await assert.rejects(
     program.parseAsync(["node", "eevee", "task", "list", "demo", "--status", "paused"]),
@@ -752,7 +876,7 @@ test("CLI validates task list, read, and watch flags cleanly", async () => {
       "task",
       "read",
       "demo",
-      "worker-a1b2c3",
+      "ticket-a1b2c3",
       "task-1",
       "--end-byte",
       "-1",
@@ -766,7 +890,7 @@ test("CLI validates task list, read, and watch flags cleanly", async () => {
       "task",
       "read",
       "demo",
-      "worker-a1b2c3",
+      "ticket-a1b2c3",
       "task-1",
       "--filter",
       "",
@@ -780,7 +904,7 @@ test("CLI validates task list, read, and watch flags cleanly", async () => {
       "task",
       "read",
       "demo",
-      "worker-a1b2c3",
+      "ticket-a1b2c3",
       "task-1",
       "--filter",
       "/[unclosed/",
@@ -794,7 +918,7 @@ test("CLI validates task list, read, and watch flags cleanly", async () => {
       "task",
       "read",
       "demo",
-      "worker-a1b2c3",
+      "ticket-a1b2c3",
       "task-1",
       "--context",
       "1",
@@ -808,7 +932,7 @@ test("CLI validates task list, read, and watch flags cleanly", async () => {
       "task",
       "read",
       "demo",
-      "worker-a1b2c3",
+      "ticket-a1b2c3",
       "task-1",
       "--filter",
       "err",
@@ -824,7 +948,7 @@ test("CLI validates task list, read, and watch flags cleanly", async () => {
       "task",
       "read",
       "demo",
-      "worker-a1b2c3",
+      "ticket-a1b2c3",
       "task-1",
       "--filter",
       "err",
@@ -840,7 +964,7 @@ test("CLI validates task list, read, and watch flags cleanly", async () => {
       "task",
       "read",
       "demo",
-      "worker-a1b2c3",
+      "ticket-a1b2c3",
       "task-1",
       "--filter",
       "err",
@@ -857,7 +981,7 @@ test("CLI validates task list, read, and watch flags cleanly", async () => {
       "task",
       "watch",
       "demo",
-      "worker-a1b2c3",
+      "ticket-a1b2c3",
       "task-1",
       "--mode",
       "middle",
@@ -871,7 +995,7 @@ test("CLI validates task list, read, and watch flags cleanly", async () => {
       "task",
       "watch",
       "demo",
-      "worker-a1b2c3",
+      "ticket-a1b2c3",
       "task-1",
       "--since-bytes",
       "-5",
@@ -885,7 +1009,7 @@ test("CLI validates task list, read, and watch flags cleanly", async () => {
       "task",
       "watch",
       "demo",
-      "worker-a1b2c3",
+      "ticket-a1b2c3",
       "task-1",
       "--context",
       "2",
@@ -899,7 +1023,7 @@ test("CLI validates task list, read, and watch flags cleanly", async () => {
       "task",
       "watch",
       "demo",
-      "worker-a1b2c3",
+      "ticket-a1b2c3",
       "task-1",
       "--filter",
       "err",
@@ -915,7 +1039,7 @@ test("CLI validates task list, read, and watch flags cleanly", async () => {
       "task",
       "watch",
       "demo",
-      "worker-a1b2c3",
+      "ticket-a1b2c3",
       "task-1",
       "--filter",
       "/[bad/",
@@ -925,7 +1049,7 @@ test("CLI validates task list, read, and watch flags cleanly", async () => {
 });
 
 test("formatTaskOutput and formatTaskList format task metadata and filters", () => {
-  const richOutput = formatTaskOutput("w2", {
+  const richOutput = formatTaskOutput("ticket-b2b2b2", {
     task: {
       id: "task-3",
       command: "npm test",
@@ -947,7 +1071,9 @@ test("formatTaskOutput and formatTaskList format task metadata and filters", () 
       scanTruncated: true,
     },
   });
-  assert.ok(richOutput.includes("Worker w2 task task-3 [cancelled] (reason user) — npm test"));
+  assert.ok(
+    richOutput.includes("Ticket ticket-b2b2b2 task task-3 [cancelled] (reason user) — npm test"),
+  );
   assert.ok(
     richOutput.includes(
       "Bytes 0..4096 of 4096 (truncated) | Matches: 1 of 4 line(s), scan truncated",
@@ -964,21 +1090,21 @@ test("formatTaskOutput and formatTaskList format task metadata and filters", () 
 
   const projectTasks = [
     {
-      workerId: "w2",
+      ticketId: "ticket-b2b2b2",
       id: "task-1",
       command: "watch logs",
       status: "queued" as const,
       startedAt: 200,
     },
     {
-      workerId: "w1",
+      ticketId: "ticket-a1a1a1",
       id: "task-2",
       command: "npm run dev",
       status: "running" as const,
       startedAt: 300,
     },
     {
-      workerId: "w1",
+      ticketId: "ticket-a1a1a1",
       id: "task-1",
       command: "echo done",
       status: "completed" as const,
@@ -987,7 +1113,7 @@ test("formatTaskOutput and formatTaskList format task metadata and filters", () 
       endedAt: 150,
     },
     {
-      workerId: "w2",
+      ticketId: "ticket-b2b2b2",
       id: "task-2",
       command: "sleep 60",
       status: "cancelled" as const,
@@ -997,13 +1123,13 @@ test("formatTaskOutput and formatTaskList format task metadata and filters", () 
     },
   ];
 
-  const projectTable = formatTaskList(projectTasks, { showWorker: true });
-  assert.ok(projectTable.includes("w2\ttask-1\tqueued\twatch logs"));
-  assert.ok(projectTable.includes("w1\ttask-2\trunning\tnpm run dev"));
-  assert.ok(projectTable.includes("w1\ttask-1\tcompleted (exit 0)\techo done"));
-  assert.ok(projectTable.includes("w2\ttask-2\tcancelled (reason user)\tsleep 60"));
+  const projectTable = formatTaskList(projectTasks, { showTicket: true });
+  assert.ok(projectTable.includes("ticket-b2b2b2\ttask-1\tqueued\twatch logs"));
+  assert.ok(projectTable.includes("ticket-a1a1a1\ttask-2\trunning\tnpm run dev"));
+  assert.ok(projectTable.includes("ticket-a1a1a1\ttask-1\tcompleted (exit 0)\techo done"));
+  assert.ok(projectTable.includes("ticket-b2b2b2\ttask-2\tcancelled (reason user)\tsleep 60"));
 
-  const singleWorkerTable = formatTaskList(
+  const singleTicketTable = formatTaskList(
     [
       {
         id: "task-1",
@@ -1015,17 +1141,19 @@ test("formatTaskOutput and formatTaskList format task metadata and filters", () 
       },
       { id: "task-2", command: "npm run dev", status: "running", startedAt: 300 },
     ],
-    { showWorker: false },
+    { showTicket: false },
   );
   assert.equal(
-    singleWorkerTable,
+    singleTicketTable,
     "task-1\tcompleted (exit 0)\techo done\ntask-2\trunning\tnpm run dev",
   );
 });
 
 test("TaskWatchRenderer streams raw and filtered chunks with context and status transitions", () => {
   const rawChunks: string[] = [];
-  const raw = new TaskWatchRenderer((chunk) => rawChunks.push(chunk), { workerId: "w1" });
+  const raw = new TaskWatchRenderer((chunk) => rawChunks.push(chunk), {
+    ticketId: "ticket-a1a1a1",
+  });
   raw.onSnapshot(
     { id: "task-1", command: "echo hi", status: "queued", startedAt: 1 },
     { text: "hello ", totalBytes: 6, truncated: false, fromByte: 0, endByte: 6 },
@@ -1045,7 +1173,7 @@ test("TaskWatchRenderer streams raw and filtered chunks with context and status 
   assert.equal(
     rawChunks.join(""),
     [
-      "Worker w1 task task-1 [queued] — echo hi",
+      "Ticket ticket-a1a1a1 task task-1 [queued] — echo hi",
       "hello ",
       "[status] queued -> running",
       "world",
@@ -1058,7 +1186,7 @@ test("TaskWatchRenderer streams raw and filtered chunks with context and status 
 
   const filteredChunks: string[] = [];
   const filtered = new TaskWatchRenderer((chunk) => filteredChunks.push(chunk), {
-    workerId: "w1",
+    ticketId: "ticket-a1a1a1",
     filter: "/err|warn/i",
     contextLines: 1,
   });
@@ -1079,7 +1207,7 @@ test("TaskWatchRenderer streams raw and filtered chunks with context and status 
   assert.equal(
     filteredChunks.join(""),
     [
-      "Worker w1 task task-2 [running] — run",
+      "Ticket ticket-a1a1a1 task task-2 [running] — run",
       "2- b",
       "3: ERR: one",
       "4- c",
@@ -1094,7 +1222,7 @@ test("TaskWatchRenderer streams raw and filtered chunks with context and status 
 
   const zeroContextChunks: string[] = [];
   const zeroContext = new TaskWatchRenderer((chunk) => zeroContextChunks.push(chunk), {
-    workerId: "w1",
+    ticketId: "ticket-a1a1a1",
     filter: "hit",
     contextLines: 0,
   });
@@ -1106,7 +1234,7 @@ test("TaskWatchRenderer streams raw and filtered chunks with context and status 
   assert.equal(
     zeroContextChunks.join(""),
     [
-      "Worker w1 task task-3 [completed] (exit 0) — run",
+      "Ticket ticket-a1a1a1 task task-3 [completed] (exit 0) — run",
       "1: hit 1",
       "3: hit 2",
       "[end] terminal",
@@ -2758,7 +2886,7 @@ test("project update sends atomic merge:true PATCH and mcp add normalizes codemo
 
 test("parseNonEmpty, withSignalAbort, and runEngineCommand handle normal, JSON, error, and abort paths", async () => {
   assert.equal(parseNonEmpty("docs", "server name"), "docs");
-  assert.equal(parseNonEmpty(" w1 ", "workerId"), " w1 ");
+  assert.equal(parseNonEmpty(" ticket-1 ", "ticketId"), " ticket-1 ");
   assert.throws(() => parseNonEmpty("", "taskId"), /Invalid taskId: must not be empty/);
   assert.throws(
     () => parseNonEmpty(" \t\n ", "server name"),
@@ -3147,7 +3275,7 @@ test("login-ui drives provider login (menu, auth events, select, secret echo mut
   }
 });
 
-test("eevee task list <project> calls GET /projects/:id/tasks directly without fetching board", async () => {
+test("ev task list calls GET /projects/:id/tasks and /projects/:id/tickets/:tid/tasks directly", async () => {
   const calls: string[] = [];
   const server = createServer((req, res) => {
     const rawUrl = req.url ?? "/";
@@ -3159,7 +3287,7 @@ test("eevee task list <project> calls GET /projects/:id/tasks directly without f
         tasks: [
           {
             id: "task-1",
-            workerId: "worker-b2b2b2",
+            ticketId: "ticket-b2b2b2",
             command: "npm test",
             status: "running",
             startedAt: 200,
@@ -3168,7 +3296,7 @@ test("eevee task list <project> calls GET /projects/:id/tasks directly without f
       });
       return;
     }
-    if (req.method === "GET" && url.startsWith("/projects/demo/workers/worker-a1a1a1/tasks")) {
+    if (req.method === "GET" && url.startsWith("/projects/demo/tickets/ticket-a1a1a1/tasks")) {
       writeHttpJson(res, 200, {
         tasks: [
           {
@@ -3205,20 +3333,16 @@ test("eevee task list <project> calls GET /projects/:id/tasks directly without f
 
     await run(["task", "list", "demo", "--status", "active", "--limit", "5"]);
     assert.deepEqual(calls, ["GET /projects/demo/tasks?status=active&limit=5"]);
-    assert.equal(
-      calls.some((call) => call.includes("/board")),
-      false,
-    );
-    assert.equal(logs[0], "worker-b2b2b2\ttask-1\trunning\tnpm test");
+    assert.equal(logs[0], "ticket-b2b2b2\ttask-1\trunning\tnpm test");
 
     logs.length = 0;
-    await run(["task", "list", "demo", "--json"]);
+    await run(["task", "list", "-p", "demo", "--json"]);
     assert.equal(calls.at(-1), "GET /projects/demo/tasks");
     assert.deepEqual(JSON.parse(logs[0] ?? "{}"), {
       tasks: [
         {
           id: "task-1",
-          workerId: "worker-b2b2b2",
+          ticketId: "ticket-b2b2b2",
           command: "npm test",
           status: "running",
           startedAt: 200,
@@ -3227,8 +3351,8 @@ test("eevee task list <project> calls GET /projects/:id/tasks directly without f
     });
 
     logs.length = 0;
-    await run(["task", "list", "demo", "worker-a1a1a1", "--status", "finished"]);
-    assert.equal(calls.at(-1), "GET /projects/demo/workers/worker-a1a1a1/tasks?status=finished");
+    await run(["task", "list", "demo", "ticket-a1a1a1", "--status", "finished"]);
+    assert.equal(calls.at(-1), "GET /projects/demo/tickets/ticket-a1a1a1/tasks?status=finished");
     assert.equal(logs[0], "task-9\tcompleted (exit 0)\techo hi");
   } finally {
     console.log = originalLog;
@@ -3261,16 +3385,21 @@ test("bounded integer parsers and parseModelAndToolFlags validate bounds and omi
 });
 
 test("runAbortableEngineCommand and runStreamCommand handle normal, JSON, abort, and error paths", async () => {
+  const emptyState = {
+    projectId: "demo",
+    version: 1,
+    router: { activity: "idle" },
+    tickets: [],
+    inbox: [],
+  };
   const server = createServer((req, res) => {
     if (req.method === "GET" && req.url === "/api/settings") {
       writeHttpJson(res, 200, { maxActiveWorkers: 7 });
       return;
     }
-    if (req.method === "GET" && req.url === "/api/projects/demo/board/stream") {
+    if (req.method === "GET" && req.url === "/api/projects/demo/state/stream") {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
-      res.write(
-        `event: board\ndata: ${JSON.stringify({ workers: [], tickets: [], questions: [] })}\n\n`,
-      );
+      res.write(`event: state\ndata: ${JSON.stringify(emptyState)}\n\n`);
       res.write(`event: end\ndata: ${JSON.stringify({ reason: "closed" })}\n\n`);
       res.end();
       return;
@@ -3367,26 +3496,26 @@ test("runAbortableEngineCommand and runStreamCommand handle normal, JSON, abort,
     await runStreamCommand(
       env,
       {},
-      (client, signal) => client.streamBoard("demo", { signal }),
+      (client, signal) => client.streamProjectState("demo", { signal }),
       (event) => {
         seenEvents.push(event.type);
       },
     );
-    assert.deepEqual(seenEvents, ["board", "end"]);
+    assert.deepEqual(seenEvents, ["state", "end"]);
 
     stdoutChunks.length = 0;
     await runStreamCommand(
       env,
       { json: true },
-      (client, signal) => client.streamBoard("demo", { signal }),
+      (client, signal) => client.streamProjectState("demo", { signal }),
       () => {
         throw new Error("should not call onEvent in json mode");
       },
-      (event) => (event.type === "board" ? event.board : undefined),
+      (event) => (event.type === "state" ? event.state : undefined),
     );
     assert.deepEqual(
       stdoutChunks.map((line) => JSON.parse(line.trim())),
-      [{ workers: [], tickets: [], questions: [] }],
+      [emptyState],
     );
     assert.equal(process.listenerCount("SIGINT"), beforeSigint);
   } finally {
@@ -3528,5 +3657,900 @@ test("login-ui handles pre-aborted signals and active abort cancellation in both
     assert.ok(cancelledUrls.includes("/providers/dual/auth/login/prov-hang/cancel"));
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test("formatApiError, formatCliError, CliExitError, and exit codes format errors uniformly", () => {
+  assert.equal(EXIT_OK, 0);
+  assert.equal(EXIT_ERROR, 1);
+  assert.equal(EXIT_CANCELLED, 2);
+  assert.equal(EXIT_SIGINT, 130);
+
+  const apiErr = new EeveeApiError(412, {
+    code: "not_ready",
+    message: "Router model is not configured.",
+    detail: "router_model_unconfigured",
+  });
+  assert.equal(
+    formatApiError(apiErr.error),
+    "[not_ready] Router model is not configured. (router_model_unconfigured)",
+  );
+  assert.equal(
+    formatCliError(apiErr, false),
+    "[not_ready] Router model is not configured. (router_model_unconfigured)",
+  );
+  assert.deepEqual(JSON.parse(formatCliError(apiErr, true)), {
+    error: {
+      code: "not_ready",
+      message: "Router model is not configured.",
+      detail: "router_model_unconfigured",
+    },
+  });
+
+  const plainApiErr = new EeveeApiError(404, {
+    code: "not_found",
+    message: "Unknown ticket",
+  });
+  assert.equal(formatCliError(plainApiErr, false), "[not_found] Unknown ticket");
+
+  const generic = new Error("bad flag");
+  assert.equal(formatCliError(generic, false), "bad flag");
+  assert.deepEqual(JSON.parse(formatCliError(generic, true)), {
+    error: { code: "cli_error", message: "bad flag" },
+  });
+
+  const exitErr = new CliExitError(EXIT_CANCELLED, "stopped", { printed: true });
+  assert.equal(exitErr.exitCode, 2);
+  assert.equal(exitErr.printed, true);
+});
+
+test("parseTicketId, parseInboxId, and parseTodoUpdateFlag validate inputs", () => {
+  assert.equal(parseTicketId("ticket-a1b2c3"), "ticket-a1b2c3");
+  assert.throws(() => parseTicketId("ticket-1"), /Invalid ticketId/);
+  assert.equal(parseInboxId("inb-12"), "inb-12");
+  assert.throws(() => parseInboxId("inb-0"), /Invalid inboxId/);
+
+  assert.deepEqual(parseTodoUpdateFlag("todo-a1b2c3=completed"), {
+    op: "update",
+    id: "todo-a1b2c3",
+    status: "completed",
+  });
+  assert.deepEqual(parseTodoUpdateFlag("todo-a1b2c3=in_progress:Write unit tests"), {
+    op: "update",
+    id: "todo-a1b2c3",
+    status: "in_progress",
+    content: "Write unit tests",
+  });
+  assert.deepEqual(parseTodoUpdateFlag("todo-a1b2c3=:Renamed todo"), {
+    op: "update",
+    id: "todo-a1b2c3",
+    content: "Renamed todo",
+  });
+  assert.throws(() => parseTodoUpdateFlag("todo-a1b2c3"), /Invalid --update-todo/);
+  assert.throws(() => parseTodoUpdateFlag("todo-bad=completed"), /Invalid --update-todo/);
+  assert.throws(() => parseTodoUpdateFlag("todo-a1b2c3=done"), /Invalid --update-todo/);
+  assert.throws(() => parseTodoUpdateFlag("todo-a1b2c3=pending:   "), /must not be empty/);
+});
+
+test("resolveProjectId resolves explicit -p, exact/deepest workspace match, single fallback, and errors", async () => {
+  const rootWs = resolve("/tmp/ev-proj-root");
+  const nestedWs = resolve("/tmp/ev-proj-root/packages/app");
+  const siblingWs = resolve("/tmp/ev-proj-root-sibling");
+  let projectList: Array<{
+    id: string;
+    title: string;
+    workspaces: string[];
+    createdAt: number;
+    updatedAt: number;
+  }> = [
+    { id: "root", title: "Root", workspaces: [rootWs], createdAt: 1, updatedAt: 1 },
+    { id: "nested", title: "Nested", workspaces: [nestedWs], createdAt: 2, updatedAt: 2 },
+  ];
+
+  const server = createServer((req, res) => {
+    if (req.method === "GET" && req.url === "/api/projects") {
+      writeHttpJson(res, 200, { projects: projectList });
+      return;
+    }
+    writeHttpJson(res, 404, { code: "not_found", message: "Not found" });
+  });
+  await new Promise<void>((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const client = new EeveeClient({
+    baseUrl: `http://127.0.0.1:${address.port}`,
+    token: "test-token",
+  });
+
+  try {
+    assert.equal(await resolveProjectId(client, "explicit-1", siblingWs), "explicit-1");
+    await assert.rejects(resolveProjectId(client, "../bad"), /Invalid --project/);
+
+    assert.equal(await resolveProjectId(client, undefined, rootWs), "root");
+    assert.equal(await resolveProjectId(client, undefined, join(rootWs, "docs")), "root");
+    assert.equal(await resolveProjectId(client, undefined, nestedWs), "nested");
+    assert.equal(await resolveProjectId(client, undefined, join(nestedWs, "src")), "nested");
+
+    // Sibling path sharing string prefix must NOT match rootWs
+    await assert.rejects(
+      resolveProjectId(client, undefined, siblingWs),
+      /Multiple projects exist \(root, nested\).*Pass -p <project>/,
+    );
+
+    // Single project fallback when cwd does not match any workspace
+    projectList = [{ id: "only", title: "Only", workspaces: [rootWs], createdAt: 1, updatedAt: 1 }];
+    assert.equal(await resolveProjectId(client, undefined, siblingWs), "only");
+
+    // Zero projects
+    projectList = [];
+    await assert.rejects(resolveProjectId(client, undefined, siblingWs), /No projects found/);
+  } finally {
+    await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+  }
+});
+
+test("formatDoctorReport groups readiness issues by area and includes diagnostics summary", () => {
+  const notReady = formatDoctorReport({
+    ready: false,
+    reachable: true,
+    daemon: { status: "running", enginePid: 123, url: "http://127.0.0.1:7788", restartCount: 0 },
+    issues: [
+      { code: "workspace_missing", area: "workspace", message: "Missing /nope" },
+      { code: "router_model_unconfigured", area: "router_model", message: "No router model" },
+      { code: "provider_unauthenticated", area: "auth", message: "No auth" },
+    ],
+    diagnostics: {
+      uptimeMs: 65_000,
+      dataDir: "/tmp/eevee",
+      projects: [
+        {
+          id: "demo",
+          title: "Demo",
+          state: "active",
+          activeTickets: 2,
+          totalTickets: 5,
+          pendingInbox: 1,
+          dreamerRunning: true,
+        },
+      ],
+      recentLogs: [],
+    },
+  });
+  assert.ok(notReady.includes("Status: NOT READY (3 issue(s))"));
+  assert.ok(notReady.indexOf("[router_model]") < notReady.indexOf("[auth]"));
+  assert.ok(notReady.indexOf("[auth]") < notReady.indexOf("[workspace]"));
+  assert.ok(
+    notReady.includes(
+      "demo (Demo) [active] — activeTickets=2, totalTickets=5, pendingInbox=1, dreamerRunning=true",
+    ),
+  );
+
+  const ready = formatDoctorReport({
+    ready: true,
+    reachable: true,
+    daemon: { status: "stopped", restartCount: 0 },
+    issues: [],
+    diagnostics: { uptimeMs: 2_000, dataDir: "/tmp/eevee", projects: [], recentLogs: [] },
+  });
+  assert.ok(ready.includes("Status: READY"));
+  assert.ok(ready.includes("Readiness: all checks passed."));
+  assert.ok(ready.includes("Projects: none."));
+});
+
+test("ConversationWatchRenderer renders tool calls, tool results, notices, stopReason errors, and deduplicated runFailures via parseConversationView", () => {
+  const out: string[] = [];
+  const err: string[] = [];
+  const renderer = new ConversationWatchRenderer((chunk) => out.push(chunk), {
+    writeError: (chunk) => err.push(chunk),
+  });
+
+  renderer.onSnapshot({
+    conversation: { id: 1 },
+    entries: [
+      {
+        id: 1,
+        conversationId: 1,
+        kind: "eevee.notice",
+        model: [{ role: "user", content: "Handoff" }],
+      },
+      {
+        id: 2,
+        conversationId: 1,
+        kind: "pi.assistant",
+        model: [
+          {
+            role: "assistant",
+            content: [
+              { type: "text", text: "Checking..." },
+              { type: "toolCall", id: "c1", name: "read", arguments: { path: "a.ts" } },
+            ],
+          },
+        ],
+      },
+      {
+        id: 3,
+        conversationId: 1,
+        kind: "pi.toolResult",
+        model: [{ role: "toolResult", toolName: "read", isError: true, content: "ENOENT" }],
+      },
+    ],
+    docs: { "pi.live": {} },
+  });
+
+  renderer.onPatch({
+    conversation: { id: 1 },
+    entries: [
+      {
+        id: 1,
+        conversationId: 1,
+        kind: "eevee.notice",
+        model: [{ role: "user", content: "Handoff" }],
+      },
+      {
+        id: 2,
+        conversationId: 1,
+        kind: "pi.assistant",
+        model: [
+          {
+            role: "assistant",
+            content: [
+              { type: "text", text: "Checking..." },
+              { type: "toolCall", id: "c1", name: "read", arguments: { path: "a.ts" } },
+            ],
+          },
+        ],
+      },
+      {
+        id: 3,
+        conversationId: 1,
+        kind: "pi.toolResult",
+        model: [{ role: "toolResult", toolName: "read", isError: true, content: "ENOENT" }],
+      },
+      {
+        id: 4,
+        conversationId: 1,
+        kind: "pi.assistant",
+        model: [
+          { role: "assistant", content: [], stopReason: "error", errorMessage: "401 denied" },
+        ],
+      },
+    ],
+    docs: { "pi.live": { runFailure: { reason: "model_error", detail: "401 denied" } } },
+  });
+
+  // Repeated identical patch should NOT duplicate runFailure
+  renderer.onPatch({
+    conversation: { id: 1 },
+    entries: [],
+    docs: { "pi.live": { runFailure: { reason: "model_error", detail: "401 denied" } } },
+  });
+
+  const outText = out.join("");
+  const errText = err.join("");
+  assert.ok(outText.includes("[notice] Handoff\n"));
+  assert.ok(outText.includes("[assistant] Checking...\n"));
+  assert.ok(outText.includes('[toolCall] read({"path":"a.ts"})\n'));
+  assert.ok(outText.includes("[toolResult:read error] ENOENT\n"));
+  assert.ok(errText.includes("[error] 401 denied\n"));
+  assert.equal(errText.split("[runFailure] model_error: 401 denied").length - 1, 1);
+});
+
+test("sendAndWait handles success, model_error, aborted, stream failed, and unexpected end with accurate exit codes", async () => {
+  type Scenario =
+    | "ok"
+    | "error_entry"
+    | "run_failure"
+    | "aborted"
+    | "stream_failed"
+    | "unexpected_end";
+  let scenario: Scenario = "ok";
+
+  const server = createServer(async (req, res) => {
+    const method = req.method ?? "GET";
+    const url = (req.url ?? "/").slice(4);
+
+    if (method === "GET" && url === "/projects/demo/router/stream") {
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+      res.write(
+        `event: snapshot\ndata: ${JSON.stringify({
+          view: { conversation: { id: 1 }, entries: [], docs: { "pi.live": {} } },
+        })}\n\n`,
+      );
+      req.on("close", () => res.end());
+      // Wait briefly until send arrives, then push scenario patch
+      setTimeout(() => {
+        if (res.writableEnded || res.destroyed) return;
+        if (scenario === "stream_failed") {
+          res.write(`event: failed\ndata: ${JSON.stringify({ message: "Watch crashed" })}\n\n`);
+          res.end();
+          return;
+        }
+        if (scenario === "unexpected_end") {
+          res.write(`event: end\ndata: ${JSON.stringify({ reason: "closed" })}\n\n`);
+          res.end();
+          return;
+        }
+        if (scenario === "ok") {
+          const ops = [
+            [
+              "s",
+              ["entries"],
+              [
+                {
+                  id: 1,
+                  conversationId: 1,
+                  kind: "pi.user",
+                  model: [{ role: "user", content: "hi" }],
+                },
+                {
+                  id: 2,
+                  conversationId: 1,
+                  kind: "pi.assistant",
+                  model: [
+                    {
+                      role: "assistant",
+                      content: [{ type: "text", text: "Hello back" }],
+                      stopReason: "stop",
+                    },
+                  ],
+                },
+              ],
+            ],
+          ];
+          res.write(`event: patch\ndata: ${JSON.stringify({ ops, retired: false })}\n\n`);
+        } else if (scenario === "error_entry") {
+          const ops = [
+            [
+              "s",
+              ["entries"],
+              [
+                {
+                  id: 1,
+                  conversationId: 1,
+                  kind: "pi.user",
+                  model: [{ role: "user", content: "hi" }],
+                },
+                {
+                  id: 2,
+                  conversationId: 1,
+                  kind: "pi.assistant",
+                  model: [
+                    {
+                      role: "assistant",
+                      content: [],
+                      stopReason: "error",
+                      errorMessage: "Rate limited",
+                    },
+                  ],
+                },
+              ],
+            ],
+          ];
+          res.write(`event: patch\ndata: ${JSON.stringify({ ops, retired: false })}\n\n`);
+        } else if (scenario === "run_failure") {
+          const ops = [
+            [
+              "s",
+              ["docs", "pi.live"],
+              { runFailure: { reason: "model_error", detail: "Provider 401" } },
+            ],
+          ];
+          res.write(`event: patch\ndata: ${JSON.stringify({ ops, retired: false })}\n\n`);
+        } else if (scenario === "aborted") {
+          const ops = [["s", ["docs", "pi.live"], { runFailure: { reason: "aborted" } }]];
+          res.write(`event: patch\ndata: ${JSON.stringify({ ops, retired: false })}\n\n`);
+        }
+      }, 30);
+      return;
+    }
+
+    if (method === "POST" && url === "/projects/demo/router/messages") {
+      await readHttpJson(req);
+      writeHttpJson(res, 202, { ok: true });
+      return;
+    }
+
+    writeHttpJson(res, 404, { code: "not_found", message: `Unhandled ${method} ${url}` });
+  });
+
+  await new Promise<void>((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const client = new EeveeClient({
+    baseUrl: `http://127.0.0.1:${address.port}`,
+    token: "test-token",
+  });
+
+  const runScenario = async (nextScenario: Scenario, json = false) => {
+    scenario = nextScenario;
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    let outText = "";
+    let errText = "";
+    stdout.on("data", (chunk: Buffer) => {
+      outText += chunk.toString("utf8");
+    });
+    stderr.on("data", (chunk: Buffer) => {
+      errText += chunk.toString("utf8");
+    });
+    let exitCode = EXIT_OK;
+    try {
+      await sendAndWait({ client, projectId: "demo", text: "hi", json, stdout, stderr });
+    } catch (error) {
+      assert.ok(error instanceof CliExitError);
+      exitCode = error.exitCode;
+    }
+    return { exitCode, outText, errText };
+  };
+
+  try {
+    const okRes = await runScenario("ok", true);
+    assert.equal(okRes.exitCode, EXIT_OK);
+    assert.equal(JSON.parse(okRes.outText).text, "Hello back");
+
+    const errEntry = await runScenario("error_entry");
+    assert.equal(errEntry.exitCode, EXIT_ERROR);
+    assert.ok(errEntry.errText.includes("Rate limited"));
+
+    const runFail = await runScenario("run_failure", true);
+    assert.equal(runFail.exitCode, EXIT_ERROR);
+    assert.equal(JSON.parse(runFail.errText).error.code, "model_error");
+
+    const aborted = await runScenario("aborted");
+    assert.equal(aborted.exitCode, EXIT_CANCELLED);
+    assert.ok(aborted.errText.includes("[aborted]"));
+
+    const failedStream = await runScenario("stream_failed");
+    assert.equal(failedStream.exitCode, EXIT_ERROR);
+    assert.ok(failedStream.errText.includes("Watch crashed"));
+
+    const unexpectedEnd = await runScenario("unexpected_end");
+    assert.equal(unexpectedEnd.exitCode, EXIT_ERROR);
+    assert.ok(unexpectedEnd.errText.includes("stream_ended"));
+  } finally {
+    await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+  }
+});
+
+test("runChatSession handles turns, slash commands, recoverable ApiErrors, /exit, and runSetup configures non-interactively", async () => {
+  const actions: string[] = [];
+  let streamRes: ServerResponse | undefined;
+  let settings: Record<string, unknown> = {};
+  let apiKeySet = false;
+
+  const server = createServer(async (req, res) => {
+    const method = req.method ?? "GET";
+    const url = (req.url ?? "/").slice(4);
+
+    if (method === "GET" && url === "/projects/demo/router/stream") {
+      streamRes = res;
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+      res.write(
+        `event: snapshot\ndata: ${JSON.stringify({
+          view: { conversation: { id: 1 }, entries: [], docs: { "pi.live": {} } },
+        })}\n\n`,
+      );
+      req.on("close", () => res.end());
+      return;
+    }
+    if (method === "POST" && url === "/projects/demo/router/messages") {
+      const body = await readHttpJson(req);
+      actions.push(`send:${body.text}`);
+      writeHttpJson(res, 202, { ok: true });
+      if (streamRes && !streamRes.writableEnded) {
+        const ops = [
+          [
+            "s",
+            ["entries"],
+            [
+              {
+                id: 1,
+                conversationId: 1,
+                kind: "pi.assistant",
+                model: [{ role: "assistant", content: [{ type: "text", text: "Echoed reply!" }] }],
+              },
+            ],
+          ],
+        ];
+        streamRes.write(`event: patch\ndata: ${JSON.stringify({ ops, retired: false })}\n\n`);
+      }
+      return;
+    }
+    if (method === "POST" && url === "/projects/demo/router/pause") {
+      actions.push("pause");
+      writeHttpJson(res, 200, { ok: true });
+      return;
+    }
+    if (method === "POST" && url === "/projects/demo/router/retry") {
+      actions.push("retry");
+      writeHttpJson(res, 409, { code: "invalid_action", message: "Router is idle" });
+      return;
+    }
+    if (method === "POST" && url === "/projects/demo/router/compact") {
+      actions.push("compact");
+      writeHttpJson(res, 202, { ok: true });
+      return;
+    }
+    if (method === "GET" && url === "/projects/demo/state") {
+      writeHttpJson(res, 200, {
+        projectId: "demo",
+        version: 2,
+        router: { activity: "idle" },
+        tickets: [],
+        inbox: [],
+      });
+      return;
+    }
+    if (method === "PUT" && url === "/providers/openai/auth/api-key") {
+      apiKeySet = true;
+      writeHttpJson(res, 200, { ok: true });
+      return;
+    }
+    if (method === "PATCH" && url === "/settings") {
+      const body = await readHttpJson(req);
+      settings = { ...settings, ...body };
+      writeHttpJson(res, 200, settings);
+      return;
+    }
+    if (method === "GET" && url === "/ready") {
+      writeHttpJson(res, 200, { ready: apiKeySet, issues: [] });
+      return;
+    }
+    writeHttpJson(res, 404, { code: "not_found", message: `Unhandled ${method} ${url}` });
+  });
+
+  await new Promise<void>((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const client = new EeveeClient({
+    baseUrl: `http://127.0.0.1:${address.port}`,
+    token: "test-token",
+  });
+
+  try {
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    let out = "";
+    let err = "";
+    stdout.on("data", (chunk: Buffer) => {
+      out += chunk.toString("utf8");
+    });
+    stderr.on("data", (chunk: Buffer) => {
+      err += chunk.toString("utf8");
+    });
+
+    const waitText = async (getText: () => string, needle: string) => {
+      const deadline = Date.now() + 2000;
+      while (!getText().includes(needle)) {
+        if (Date.now() > deadline)
+          throw new Error(`Timed out waiting for ${needle} in ${getText()}`);
+        await new Promise((r) => setTimeout(r, 10));
+      }
+    };
+
+    const chatPromise = runChatSession({
+      client,
+      projectId: "demo",
+      streams: { stdin, stdout, stderr, isTTY: false },
+    });
+
+    await waitText(() => out, "Connected to project demo");
+    stdin.write("hello router\n");
+    await waitText(() => out, "Echoed reply!");
+    stdin.write("/pause\n");
+    await waitText(() => out, "Paused router.");
+    stdin.write("/retry\n");
+    await waitText(() => err, "[invalid_action] Router is idle");
+    stdin.write("/compact focus on tests\n");
+    await waitText(() => out, "Compaction requested.");
+    stdin.write("/state\n");
+    await waitText(() => out, "Project demo (state v2)");
+    stdin.write("/inbox\n");
+    await waitText(() => out, "No pending inbox items.");
+    stdin.write("/exit\n");
+
+    const code = await chatPromise;
+    assert.equal(code, EXIT_OK);
+    assert.deepEqual(actions, ["send:hello router", "pause", "retry", "compact"]);
+
+    const setupResult = await runSetup({
+      client,
+      flags: {
+        provider: "openai",
+        apiKeyEnv: "TEST_OPENAI_KEY",
+        routerModel: "openai/gpt-4o",
+        workerModel: "openai/gpt-4o",
+      },
+      env: { TEST_OPENAI_KEY: "sk-test" },
+      signal: new AbortController().signal,
+    });
+    assert.equal(setupResult.provider?.id, "openai");
+    assert.equal(setupResult.provider?.authMethod, "api_key");
+    assert.equal(setupResult.readiness.ready, true);
+  } finally {
+    await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+  }
+});
+
+test("ev inbox supports --text and parent/subcommand flag placement, and ev doctor exits 1 when engine unreachable", async () => {
+  const calls: Array<{ method: string; url: string; body?: Record<string, unknown> }> = [];
+  const server = createServer(async (req, res) => {
+    const method = req.method ?? "GET";
+    const url = (req.url ?? "/").slice(4);
+    if (method === "GET" && url === "/projects/demo/state") {
+      writeHttpJson(res, 200, {
+        projectId: "demo",
+        version: 1,
+        router: { activity: "idle" },
+        tickets: [],
+        inbox: [
+          {
+            id: "inb-1",
+            kind: "question",
+            status: "pending",
+            payload: { kind: "question", items: [{ question: "Port?" }] },
+            createdAt: 1,
+            updatedAt: 1,
+          },
+          {
+            id: "inb-2",
+            kind: "review",
+            status: "pending",
+            payload: { kind: "review", summary: "Ship?" },
+            createdAt: 1,
+            updatedAt: 1,
+          },
+        ],
+      });
+      return;
+    }
+    if (method === "POST" && url === "/projects/demo/inbox/inb-1/answer") {
+      const body = await readHttpJson(req);
+      calls.push({ method, url, body });
+      writeHttpJson(res, 200, {
+        item: {
+          id: "inb-1",
+          kind: "question",
+          status: "answered",
+          payload: { kind: "question", items: [{ question: "Port?" }], answers: body.answers },
+          createdAt: 1,
+          updatedAt: 2,
+        },
+      });
+      return;
+    }
+    if (method === "POST" && url === "/projects/demo/inbox/inb-2/answer") {
+      const body = await readHttpJson(req);
+      calls.push({ method, url, body });
+      writeHttpJson(res, 200, {
+        item: {
+          id: "inb-2",
+          kind: "review",
+          status: "answered",
+          payload: { kind: "review", summary: "Ship?", response: body.response },
+          createdAt: 1,
+          updatedAt: 2,
+        },
+      });
+      return;
+    }
+    if (method === "POST" && url === "/projects/demo/inbox/inb-2/dismiss") {
+      calls.push({ method, url });
+      writeHttpJson(res, 200, {
+        item: {
+          id: "inb-2",
+          kind: "review",
+          status: "dismissed",
+          payload: { kind: "review", summary: "Ship?" },
+          createdAt: 1,
+          updatedAt: 2,
+        },
+      });
+      return;
+    }
+    writeHttpJson(res, 404, { code: "not_found", message: `Unhandled ${method} ${url}` });
+  });
+
+  await new Promise<void>((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const env: NodeJS.ProcessEnv = {
+    EEVEE_HOME: "/tmp/eevee-cli-inbox-unit",
+    EEVEE_URL: `http://127.0.0.1:${address.port}`,
+    EEVEE_TOKEN: "test-token",
+  };
+
+  try {
+    const ansQuestion = await runCliSubprocess(
+      ["inbox", "answer", "inb-1", "--text", "8080", "-p", "demo", "--json"],
+      env,
+    );
+    assert.equal(ansQuestion.code, 0, ansQuestion.stderr);
+    assert.deepEqual(calls.at(-1), {
+      method: "POST",
+      url: "/projects/demo/inbox/inb-1/answer",
+      body: { answers: ["8080"] },
+    });
+    assert.equal(JSON.parse(ansQuestion.stdout).item.status, "answered");
+
+    const ansReview = await runCliSubprocess(
+      ["inbox", "answer", "inb-2", "--text", "Looks good", "-p", "demo", "--json"],
+      env,
+    );
+    assert.equal(ansReview.code, 0, ansReview.stderr);
+    assert.deepEqual(calls.at(-1), {
+      method: "POST",
+      url: "/projects/demo/inbox/inb-2/answer",
+      body: { response: "Looks good" },
+    });
+
+    const dismissParentFlag = await runCliSubprocess(
+      ["inbox", "-p", "demo", "--json", "dismiss", "inb-2"],
+      env,
+    );
+    assert.equal(dismissParentFlag.code, 0, dismissParentFlag.stderr);
+    assert.equal(JSON.parse(dismissParentFlag.stdout).item.status, "dismissed");
+
+    const unreachable = await runCliSubprocess(["doctor", "--json"], {
+      EEVEE_HOME: "/tmp/eevee-cli-nonexistent-home-for-doctor",
+      EEVEE_URL: "",
+      EEVEE_TOKEN: "",
+    });
+    assert.equal(unreachable.code, 1);
+    const parsed = JSON.parse(unreachable.stdout) as {
+      ready: boolean;
+      reachable: boolean;
+      issues: Array<{ area: string; code: string }>;
+    };
+    assert.equal(parsed.ready, false);
+    assert.equal(parsed.reachable, false);
+    assert.equal(parsed.issues[0]?.area, "engine");
+    assert.equal(parsed.issues[0]?.code, "engine_unreachable");
+  } finally {
+    await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+  }
+});
+
+test("runSetup drives interactive TTY setup end-to-end", async () => {
+  let savedKey = "";
+  let savedModels: Record<string, unknown> = {};
+  let createdWorkspace = "";
+
+  const server = createServer(async (req, res) => {
+    const method = req.method ?? "GET";
+    const url = (req.url ?? "/").slice(4);
+    if (method === "GET" && url === "/providers") {
+      writeHttpJson(res, 200, {
+        providers: [
+          {
+            id: "openai",
+            name: "OpenAI",
+            authMethods: { apiKey: true, apiKeyLogin: false, oauth: false },
+            configured: false,
+            modelCount: 1,
+          },
+        ],
+      });
+      return;
+    }
+    if (method === "GET" && url === "/settings") {
+      writeHttpJson(res, 200, {});
+      return;
+    }
+    if (method === "GET" && url === "/projects") {
+      writeHttpJson(res, 200, { projects: [] });
+      return;
+    }
+    if (method === "PUT" && url === "/providers/openai/auth/api-key") {
+      const body = await readHttpJson(req);
+      savedKey = String(body.key ?? "");
+      writeHttpJson(res, 200, { ok: true });
+      return;
+    }
+    if (method === "GET" && url.startsWith("/models")) {
+      writeHttpJson(res, 200, {
+        models: [
+          {
+            provider: "openai",
+            id: "gpt-4o",
+            name: "GPT-4o",
+            api: "openai-responses",
+            reasoning: false,
+            contextWindow: 128_000,
+            maxTokens: 16_384,
+            cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
+            available: true,
+          },
+        ],
+      });
+      return;
+    }
+    if (method === "PATCH" && url === "/settings") {
+      const body = await readHttpJson(req);
+      savedModels = (body.models as Record<string, unknown>) ?? {};
+      writeHttpJson(res, 200, { models: savedModels });
+      return;
+    }
+    if (method === "POST" && url === "/projects") {
+      const body = await readHttpJson(req);
+      const workspaces = (body.workspaces as string[]) ?? [];
+      createdWorkspace = workspaces[0] ?? "";
+      writeHttpJson(res, 201, {
+        project: {
+          id: "demo",
+          title: String(body.title ?? "Demo"),
+          workspaces,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      });
+      return;
+    }
+    if (method === "GET" && url === "/ready") {
+      writeHttpJson(res, 200, { ready: true, issues: [] });
+      return;
+    }
+    writeHttpJson(res, 404, { code: "not_found", message: `Unhandled ${method} ${url}` });
+  });
+
+  await new Promise<void>((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const client = new EeveeClient({
+    baseUrl: `http://127.0.0.1:${address.port}`,
+    token: "test-token",
+  });
+
+  try {
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    let out = "";
+    stdout.on("data", (chunk: Buffer) => {
+      out += chunk.toString("utf8");
+    });
+    const waitOut = async (needle: string) => {
+      const deadline = Date.now() + 2000;
+      while (!out.includes(needle)) {
+        if (Date.now() > deadline) throw new Error(`Timed out waiting for ${needle} in ${out}`);
+        await new Promise((r) => setTimeout(r, 10));
+      }
+    };
+
+    const wsDir = resolve("/tmp/setup-interactive-ws");
+    const setupPromise = runSetup({
+      client,
+      flags: {},
+      env: {},
+      signal: new AbortController().signal,
+      streams: { stdin, stdout, stderr: new PassThrough(), isTTY: true },
+      cwd: wsDir,
+    });
+
+    await waitOut("Provider ID to authenticate");
+    stdin.write("openai\n");
+    await waitOut("Enter API key for OpenAI:");
+    stdin.write("sk-interactive-secret\n");
+    await waitOut("Default Router model");
+    stdin.write("\n");
+    await waitOut("Default Worker model");
+    stdin.write("\n");
+    await waitOut("Initial project workspace directory");
+    stdin.write("\n");
+    await waitOut("Project title (optional):");
+    stdin.write("Interactive Demo\n");
+
+    const result = await setupPromise;
+    assert.equal(savedKey, "sk-interactive-secret");
+    assert.equal(out.includes("sk-interactive-secret"), false);
+    assert.deepEqual(savedModels, {
+      router: { provider: "openai", modelId: "gpt-4o" },
+      worker: { provider: "openai", modelId: "gpt-4o" },
+    });
+    assert.equal(createdWorkspace, wsDir);
+    assert.equal(result.project?.title, "Interactive Demo");
+    assert.equal(result.readiness.ready, true);
+  } finally {
+    await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
   }
 });

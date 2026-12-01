@@ -1,91 +1,103 @@
+import { connectLocalEngine } from "@eevee/engine";
 import {
   type ListProjectTasksResponse,
-  type ListWorkerTasksResponse,
+  type ListTicketTasksResponse,
+  ProjectIdSchema,
   parseWithSchema,
-  TASK_FILTER_MAX_CONTEXT_LINES,
   type TaskListStatusFilter,
   TaskListStatusFilterSchema,
-  type TaskReadMode,
-  TaskReadModeSchema,
-  WorkerIdSchema,
+  type TicketId,
+  TicketIdSchema,
+  validateWithSchema,
 } from "@eevee/protocol";
 import type { Command } from "commander";
 import {
   addTaskReadOptions,
-  parseIntRangeFlag,
   parseNonEmptyTaskId,
-  parseNonNegativeIntFlag,
   parsePositiveIntFlag,
-  validateTaskFilterOptions,
+  parseProjectIdFlag,
+  parseTaskReadCommonOptions,
+  parseTicketId,
 } from "../args.ts";
-import { runEngineCommand, runStreamCommand } from "../command-helpers.ts";
+import { resolveProjectId, runEngineCommand, runStreamCommand } from "../command-helpers.ts";
 import { formatTaskList, formatTaskOutput, TaskWatchRenderer } from "../format.ts";
 
-function parseTaskStreamOptions(options: {
-  readonly mode?: string;
-  readonly bytes?: string;
-  readonly sinceBytes?: string;
-  readonly filter?: string;
-  readonly context?: string;
-}): {
-  readonly mode?: TaskReadMode;
-  readonly bytes?: number;
-  readonly sinceBytes?: number;
-  readonly filter?: string;
-  readonly contextLines?: number;
-} {
-  const mode =
-    options.mode === undefined
-      ? undefined
-      : parseWithSchema(TaskReadModeSchema, options.mode, "--mode");
-  const bytes =
-    options.bytes === undefined ? undefined : parsePositiveIntFlag(options.bytes, "--bytes");
-  const sinceBytes =
-    options.sinceBytes === undefined
-      ? undefined
-      : parseNonNegativeIntFlag(options.sinceBytes, "--since-bytes");
-  const contextLines =
-    options.context === undefined
-      ? undefined
-      : parseIntRangeFlag(options.context, "--context", 0, TASK_FILTER_MAX_CONTEXT_LINES);
+function resolveTaskListArgs(
+  arg1: string | undefined,
+  arg2: string | undefined,
+  projectFlag: string | undefined,
+): { readonly explicitProject?: string; readonly ticketId?: TicketId } {
+  const flagProject = parseProjectIdFlag(projectFlag);
+  if (arg1 === undefined && arg2 === undefined) {
+    return { ...(flagProject === undefined ? {} : { explicitProject: flagProject }) };
+  }
+  if (arg2 !== undefined) {
+    if (flagProject !== undefined) {
+      throw new Error("Cannot specify both positional <project> and -p/--project");
+    }
+    return {
+      explicitProject: parseWithSchema(ProjectIdSchema, arg1, "project"),
+      ticketId: parseTicketId(arg2, "ticket"),
+    };
+  }
+  if (flagProject !== undefined) {
+    return {
+      explicitProject: flagProject,
+      ticketId: parseTicketId(arg1 ?? "", "ticket"),
+    };
+  }
+  const ticketCheck = validateWithSchema(TicketIdSchema, arg1);
+  if (ticketCheck.ok) {
+    return { ticketId: ticketCheck.value };
+  }
+  return { explicitProject: parseWithSchema(ProjectIdSchema, arg1, "project") };
+}
 
-  validateTaskFilterOptions({
-    ...(options.filter === undefined ? {} : { filter: options.filter }),
-    ...(contextLines === undefined ? {} : { contextLines }),
-  });
-
+function resolveTaskTargetArgs(
+  a1: string,
+  a2: string,
+  a3: string | undefined,
+  projectFlag: string | undefined,
+): { readonly explicitProject?: string; readonly ticketId: TicketId; readonly taskId: string } {
+  const flagProject = parseProjectIdFlag(projectFlag);
+  if (a3 !== undefined) {
+    if (flagProject !== undefined) {
+      throw new Error("Cannot specify both positional <project> and -p/--project");
+    }
+    return {
+      explicitProject: parseWithSchema(ProjectIdSchema, a1, "project"),
+      ticketId: parseTicketId(a2, "ticket"),
+      taskId: parseNonEmptyTaskId(a3),
+    };
+  }
   return {
-    ...(mode === undefined ? {} : { mode }),
-    ...(bytes === undefined ? {} : { bytes }),
-    ...(sinceBytes === undefined ? {} : { sinceBytes }),
-    ...(options.filter === undefined ? {} : { filter: options.filter }),
-    ...(contextLines === undefined ? {} : { contextLines }),
+    ...(flagProject === undefined ? {} : { explicitProject: flagProject }),
+    ticketId: parseTicketId(a1, "ticket"),
+    taskId: parseNonEmptyTaskId(a2),
   };
 }
 
 export function registerTaskCommands(program: Command, env: NodeJS.ProcessEnv): void {
   const taskCommand = program
     .command("task")
-    .description("Inspect and control Worker background tasks");
+    .description("Inspect and control Ticket background tasks");
 
   taskCommand
     .command("list")
-    .description("List background tasks for a project or Worker")
-    .argument("<project>", "Project ID")
-    .argument("[worker]", "Worker ID (e.g. worker-a1b2c3)")
+    .description("List background tasks for a project or Ticket")
+    .argument("[projectOrTicket]", "Project ID or Ticket ID")
+    .argument("[ticket]", "Ticket ID (e.g. ticket-a1b2c3)")
+    .option("-p, --project <project>", "Project ID (defaults to workspace match or sole project)")
     .option("--status <status>", "Filter by status: all, active, or finished")
     .option("--limit <n>", "Maximum number of tasks to return")
     .option("--json", "Output JSON")
     .action(
       async (
-        projectId: string,
-        rawWorker: string | undefined,
-        options: { status?: string; limit?: string; json?: boolean },
+        arg1: string | undefined,
+        arg2: string | undefined,
+        options: { project?: string; status?: string; limit?: string; json?: boolean },
       ) => {
-        const workerId =
-          rawWorker === undefined
-            ? undefined
-            : parseWithSchema(WorkerIdSchema, rawWorker, "worker");
+        const { explicitProject, ticketId } = resolveTaskListArgs(arg1, arg2, options.project);
         const status: TaskListStatusFilter | undefined =
           options.status === undefined
             ? undefined
@@ -97,32 +109,36 @@ export function registerTaskCommands(program: Command, env: NodeJS.ProcessEnv): 
           ...(limit === undefined ? {} : { limit }),
         };
 
-        await runEngineCommand<ListWorkerTasksResponse | ListProjectTasksResponse>(
+        await runEngineCommand<ListTicketTasksResponse | ListProjectTasksResponse>(
           env,
           options,
-          (client) =>
-            workerId !== undefined
-              ? client.listWorkerTasks(projectId, workerId, query)
-              : client.listProjectTasks(projectId, query),
-          (response) => formatTaskList(response.tasks, { showWorker: workerId === undefined }),
+          async (client) => {
+            const projectId = await resolveProjectId(client, explicitProject);
+            return ticketId !== undefined
+              ? client.listTicketTasks(projectId, ticketId, query)
+              : client.listProjectTasks(projectId, query);
+          },
+          (response) => formatTaskList(response.tasks, { showTicket: ticketId === undefined }),
         );
       },
     );
 
   const taskReadCommand = taskCommand
     .command("read")
-    .description("Read output from a Worker background task")
-    .argument("<project>", "Project ID")
-    .argument("<worker>", "Worker ID (e.g. worker-a1b2c3)")
-    .argument("<taskId>", "Task ID (e.g. task-1)");
+    .description("Read output from a Ticket background task")
+    .argument("<projectOrTicket>", "Project ID (3-arg form) or Ticket ID (2-arg form)")
+    .argument("<ticketOrTaskId>", "Ticket ID (3-arg form) or Task ID (2-arg form)")
+    .argument("[taskId]", "Task ID (3-arg form)")
+    .option("-p, --project <project>", "Project ID (defaults to workspace match or sole project)");
   addTaskReadOptions(taskReadCommand, { includeEndByte: true })
     .option("--json", "Output JSON")
     .action(
       async (
-        projectId: string,
-        rawWorker: string,
-        rawTaskId: string,
+        a1: string,
+        a2: string,
+        a3: string | undefined,
         options: {
+          project?: string;
           mode?: string;
           bytes?: string;
           sinceBytes?: string;
@@ -132,41 +148,42 @@ export function registerTaskCommands(program: Command, env: NodeJS.ProcessEnv): 
           json?: boolean;
         },
       ) => {
-        const workerId = parseWithSchema(WorkerIdSchema, rawWorker, "worker");
-        const taskId = parseNonEmptyTaskId(rawTaskId);
-        const parsed = parseTaskStreamOptions(options);
-        const endByte =
-          options.endByte === undefined
-            ? undefined
-            : parseNonNegativeIntFlag(options.endByte, "--end-byte");
+        const { explicitProject, ticketId, taskId } = resolveTaskTargetArgs(
+          a1,
+          a2,
+          a3,
+          options.project,
+        );
+        const parsed = parseTaskReadCommonOptions(options);
 
         await runEngineCommand(
           env,
           options,
-          (client) =>
-            client.readWorkerTask(projectId, workerId, taskId, {
-              ...parsed,
-              ...(endByte === undefined ? {} : { endByte }),
-            }),
-          (response) => formatTaskOutput(workerId, response),
+          async (client) => {
+            const projectId = await resolveProjectId(client, explicitProject);
+            return client.readTicketTask(projectId, ticketId, taskId, parsed);
+          },
+          (response) => formatTaskOutput(ticketId, response),
         );
       },
     );
 
   const taskWatchCommand = taskCommand
     .command("watch")
-    .description("Stream live output and status for a Worker background task")
-    .argument("<project>", "Project ID")
-    .argument("<worker>", "Worker ID (e.g. worker-a1b2c3)")
-    .argument("<taskId>", "Task ID (e.g. task-1)");
+    .description("Stream live output and status for a Ticket background task")
+    .argument("<projectOrTicket>", "Project ID (3-arg form) or Ticket ID (2-arg form)")
+    .argument("<ticketOrTaskId>", "Ticket ID (3-arg form) or Task ID (2-arg form)")
+    .argument("[taskId]", "Task ID (3-arg form)")
+    .option("-p, --project <project>", "Project ID (defaults to workspace match or sole project)");
   addTaskReadOptions(taskWatchCommand)
     .option("--json", "Output NDJSON stream events")
     .action(
       async (
-        projectId: string,
-        rawWorker: string,
-        rawTaskId: string,
+        a1: string,
+        a2: string,
+        a3: string | undefined,
         options: {
+          project?: string;
           mode?: string;
           bytes?: string;
           sinceBytes?: string;
@@ -175,20 +192,27 @@ export function registerTaskCommands(program: Command, env: NodeJS.ProcessEnv): 
           json?: boolean;
         },
       ) => {
-        const workerId = parseWithSchema(WorkerIdSchema, rawWorker, "worker");
-        const taskId = parseNonEmptyTaskId(rawTaskId);
-        const parsed = parseTaskStreamOptions(options);
+        const { explicitProject, ticketId, taskId } = resolveTaskTargetArgs(
+          a1,
+          a2,
+          a3,
+          options.project,
+        );
+        const parsed = parseTaskReadCommonOptions(options);
         const renderer = new TaskWatchRenderer((chunk) => process.stdout.write(chunk), {
-          workerId,
+          ticketId,
           ...(parsed.filter === undefined ? {} : { filter: parsed.filter }),
           ...(parsed.contextLines === undefined ? {} : { contextLines: parsed.contextLines }),
         });
 
+        const { client } = await connectLocalEngine(env);
+        const projectId = await resolveProjectId(client, explicitProject);
+
         await runStreamCommand(
           env,
           options,
-          (client, signal) =>
-            client.streamWorkerTask(projectId, workerId, taskId, {
+          (streamClient, signal) =>
+            streamClient.streamTicketTask(projectId, ticketId, taskId, {
               ...(parsed.mode === undefined ? {} : { mode: parsed.mode }),
               ...(parsed.bytes === undefined ? {} : { bytes: parsed.bytes }),
               ...(parsed.sinceBytes === undefined ? {} : { sinceBytes: parsed.sinceBytes }),
@@ -211,30 +235,38 @@ export function registerTaskCommands(program: Command, env: NodeJS.ProcessEnv): 
 
   taskCommand
     .command("kill")
-    .description("Kill a running Worker background task")
-    .argument("<project>", "Project ID")
-    .argument("<worker>", "Worker ID (e.g. worker-a1b2c3)")
-    .argument("<taskId>", "Task ID (e.g. task-1)")
+    .description("Kill a running Ticket background task")
+    .argument("<projectOrTicket>", "Project ID (3-arg form) or Ticket ID (2-arg form)")
+    .argument("<ticketOrTaskId>", "Ticket ID (3-arg form) or Task ID (2-arg form)")
+    .argument("[taskId]", "Task ID (3-arg form)")
+    .option("-p, --project <project>", "Project ID (defaults to workspace match or sole project)")
     .option("--json", "Output JSON")
     .action(
       async (
-        projectId: string,
-        rawWorker: string,
-        rawTaskId: string,
-        options: { json?: boolean },
+        a1: string,
+        a2: string,
+        a3: string | undefined,
+        options: { project?: string; json?: boolean },
       ) => {
-        const workerId = parseWithSchema(WorkerIdSchema, rawWorker, "worker");
-        const taskId = parseNonEmptyTaskId(rawTaskId);
+        const { explicitProject, ticketId, taskId } = resolveTaskTargetArgs(
+          a1,
+          a2,
+          a3,
+          options.project,
+        );
         await runEngineCommand(
           env,
           options,
-          (client) => client.killWorkerTask(projectId, workerId, taskId),
+          async (client) => {
+            const projectId = await resolveProjectId(client, explicitProject);
+            return client.killTicketTask(projectId, ticketId, taskId);
+          },
           (response) => {
             const reason =
               response.task.cancelReason === undefined
                 ? ""
                 : `, reason: ${response.task.cancelReason}`;
-            return `Killed task ${response.task.id} on ${workerId} (status: ${response.task.status}${reason})`;
+            return `Killed task ${response.task.id} on ${ticketId} (status: ${response.task.status}${reason})`;
           },
         );
       },

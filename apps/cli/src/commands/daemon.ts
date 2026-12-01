@@ -95,6 +95,23 @@ export function registerDaemonCommands(
     });
 
   program
+    .command("restart")
+    .description("Restart the supervised local Eevee Engine")
+    .option("--port <port>", "Port to listen on (127.0.0.1 only)")
+    .option("--json", "Output JSON")
+    .action(async (options: { port?: string; json?: boolean }) => {
+      const port = options.port === undefined ? DEFAULT_ENGINE_PORT : parsePort(options.port);
+      const stopped = await stopDaemon({ env });
+      const started = await startDaemon({ env, port, cliEntry });
+      printResult(
+        { ...started, previousStop: stopped.outcome },
+        options,
+        (res) =>
+          `Restarted Eevee engine at ${res.url} (pid ${res.enginePid}, supervisor pid ${res.supervisorPid})`,
+      );
+    });
+
+  program
     .command("status")
     .description("Show local Eevee Engine and supervisor status")
     .option("--json", "Output JSON")

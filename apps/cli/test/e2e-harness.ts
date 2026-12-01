@@ -311,7 +311,11 @@ export type RunningCliProcess = {
   readonly child: ChildProcess;
   stdout(): string;
   stderr(): string;
+  writeStdin(text: string): void;
+  endStdin(): void;
   waitForStdout(predicate: (stdout: string) => boolean, timeoutMs?: number): Promise<string>;
+  waitForStderr(predicate: (stderr: string) => boolean, timeoutMs?: number): Promise<string>;
+  waitForExit(timeoutMs?: number): Promise<CliRunResult>;
   stop(): Promise<CliRunResult>;
 };
 
@@ -364,11 +368,19 @@ export type E2eFixture = {
   readonly client: EeveeClient;
   runCli(
     args: readonly string[],
-    options?: { readonly env?: Record<string, string | undefined>; readonly cwd?: string },
+    options?: {
+      readonly env?: Record<string, string | undefined>;
+      readonly cwd?: string;
+      readonly input?: string;
+    },
   ): Promise<CliRunResult>;
   spawnCli(
     args: readonly string[],
-    options?: { readonly env?: Record<string, string | undefined>; readonly cwd?: string },
+    options?: {
+      readonly env?: Record<string, string | undefined>;
+      readonly cwd?: string;
+      readonly pipeStdin?: boolean;
+    },
   ): RunningCliProcess;
   cleanup(): Promise<void>;
 };
@@ -380,7 +392,7 @@ export type StartE2eFixtureOptions = {
   ) => ScriptedOpenAiTurn | Promise<ScriptedOpenAiTurn>;
   readonly providerId?: string;
   readonly modelId?: string;
-  readonly modelsConfig?: (baseUrl: string) => Record<string, unknown>;
+  readonly modelsConfig?: ((baseUrl: string) => Record<string, unknown>) | null;
 };
 
 export async function startE2eFixture(options: StartE2eFixtureOptions): Promise<E2eFixture> {
@@ -394,20 +406,22 @@ export async function startE2eFixture(options: StartE2eFixtureOptions): Promise<
   const modelId = options.modelId ?? "test-model";
   const mockOpenAi = await createScriptedOpenAiServer(options.resolveTurn);
 
-  const modelsJson = options.modelsConfig
-    ? options.modelsConfig(mockOpenAi.baseUrl)
-    : {
-        providers: {
-          [providerId]: {
-            baseUrl: mockOpenAi.baseUrl,
-            api: "openai-completions",
-            apiKey: "test-key",
-            models: [{ id: modelId, reasoning: false }],
+  if (options.modelsConfig !== null) {
+    const modelsJson = options.modelsConfig
+      ? options.modelsConfig(mockOpenAi.baseUrl)
+      : {
+          providers: {
+            [providerId]: {
+              baseUrl: mockOpenAi.baseUrl,
+              api: "openai-completions",
+              apiKey: "test-key",
+              models: [{ id: modelId, reasoning: false }],
+            },
           },
-        },
-      };
+        };
 
-  await writeFile(join(homeDir, "models.json"), JSON.stringify(modelsJson, null, 2), "utf8");
+    await writeFile(join(homeDir, "models.json"), JSON.stringify(modelsJson, null, 2), "utf8");
+  }
 
   const engineStdout: string[] = [];
   const engineStderr: string[] = [];
@@ -446,13 +460,16 @@ export async function startE2eFixture(options: StartE2eFixtureOptions): Promise<
       const child = spawn(process.execPath, ["--conditions=eevee-source", CLI_ENTRY, ...args], {
         cwd: opts.cwd ?? workspaceDir,
         env: { ...process.env, EEVEE_HOME: homeDir, ...opts.env },
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: [opts.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
       });
       activeChildren.add(child);
       const out: string[] = [];
       const err: string[] = [];
       child.stdout?.on("data", (chunk: Buffer) => out.push(chunk.toString("utf8")));
       child.stderr?.on("data", (chunk: Buffer) => err.push(chunk.toString("utf8")));
+      if (opts.input !== undefined) {
+        child.stdin?.end(opts.input);
+      }
       try {
         const result = await waitForChildExit(child, 30_000);
         return {
@@ -469,7 +486,7 @@ export async function startE2eFixture(options: StartE2eFixtureOptions): Promise<
       const child = spawn(process.execPath, ["--conditions=eevee-source", CLI_ENTRY, ...args], {
         cwd: opts.cwd ?? workspaceDir,
         env: { ...process.env, EEVEE_HOME: homeDir, ...opts.env },
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: [opts.pipeStdin ? "pipe" : "ignore", "pipe", "pipe"],
       });
       activeChildren.add(child);
       const out: string[] = [];
@@ -491,40 +508,60 @@ export async function startE2eFixture(options: StartE2eFixtureOptions): Promise<
         notify();
       });
 
+      const waitStream = (
+        getter: () => string,
+        label: string,
+        predicate: (text: string) => boolean,
+        timeoutMs = 15_000,
+      ) =>
+        new Promise<string>((resolve, reject) => {
+          const check = () => {
+            const current = getter();
+            if (predicate(current)) {
+              cleanupWait();
+              resolve(current);
+              return true;
+            }
+            return false;
+          };
+          const timer = setTimeout(() => {
+            cleanupWait();
+            reject(
+              new Error(
+                `Timed out waiting for CLI ${label}.\nstdout:\n${out.join("")}\nstderr:\n${err.join("")}`,
+              ),
+            );
+          }, timeoutMs);
+          timer.unref?.();
+          const onUpdate = () => {
+            void check();
+          };
+          const cleanupWait = () => {
+            clearTimeout(timer);
+            waiters.delete(onUpdate);
+          };
+          waiters.add(onUpdate);
+          void check();
+        });
+
       return {
         child,
         stdout: () => out.join(""),
         stderr: () => err.join(""),
+        writeStdin: (text: string) => {
+          child.stdin?.write(text);
+        },
+        endStdin: () => {
+          child.stdin?.end();
+        },
         waitForStdout: (predicate, timeoutMs = 15_000) =>
-          new Promise<string>((resolve, reject) => {
-            const check = () => {
-              const current = out.join("");
-              if (predicate(current)) {
-                cleanupWait();
-                resolve(current);
-                return true;
-              }
-              return false;
-            };
-            const timer = setTimeout(() => {
-              cleanupWait();
-              reject(
-                new Error(
-                  `Timed out waiting for CLI stdout.\nstdout:\n${out.join("")}\nstderr:\n${err.join("")}`,
-                ),
-              );
-            }, timeoutMs);
-            timer.unref?.();
-            const onUpdate = () => {
-              void check();
-            };
-            const cleanupWait = () => {
-              clearTimeout(timer);
-              waiters.delete(onUpdate);
-            };
-            waiters.add(onUpdate);
-            void check();
-          }),
+          waitStream(() => out.join(""), "stdout", predicate, timeoutMs),
+        waitForStderr: (predicate, timeoutMs = 15_000) =>
+          waitStream(() => err.join(""), "stderr", predicate, timeoutMs),
+        waitForExit: async (timeoutMs = 15_000) => {
+          const result = await waitForChildExit(child, timeoutMs);
+          return { ...result, stdout: out.join(""), stderr: err.join("") };
+        },
         stop: async () => {
           const result = await stopChildProcess(child);
           activeChildren.delete(child);

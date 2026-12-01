@@ -3,14 +3,15 @@ import {
   type BackgroundTaskStatus,
   isActiveTaskStatus,
   type OutputSlice,
-  type ReadWorkerTaskResponse,
+  type ReadTicketTaskResponse,
+  type TicketId,
 } from "@eevee/protocol";
 import type { TaskStreamEvent } from "@eevee/protocol/client";
 import { validateTaskFilterOptions } from "../args.ts";
 import { tabular } from "./settings.ts";
 
 export type TaskListItem = BackgroundTaskRecordPayload & {
-  readonly workerId?: string;
+  readonly ticketId?: TicketId;
 };
 
 function formatTaskStatusDetails(task: BackgroundTaskRecordPayload): string {
@@ -23,22 +24,22 @@ function formatTaskStatusDetails(task: BackgroundTaskRecordPayload): string {
 
 export function formatTaskList(
   tasks: readonly TaskListItem[],
-  options?: { readonly showWorker?: boolean },
+  options?: { readonly showTicket?: boolean },
 ): string {
   if (tasks.length === 0) return "No tasks.";
-  const showWorker = options?.showWorker ?? tasks.some((task) => task.workerId !== undefined);
+  const showTicket = options?.showTicket ?? tasks.some((task) => task.ticketId !== undefined);
   return tabular(
     tasks.map((task) => {
       const command = task.command.replace(/\r?\n/g, " ");
       const statusText = `${task.status}${formatTaskStatusDetails(task)}`;
-      return showWorker
-        ? [task.workerId ?? "-", task.id, statusText, command]
+      return showTicket
+        ? [task.ticketId ?? "-", task.id, statusText, command]
         : [task.id, statusText, command];
     }),
   );
 }
 
-export function formatTaskOutput(workerId: string, response: ReadWorkerTaskResponse): string {
+export function formatTaskOutput(ticketId: TicketId, response: ReadTicketTaskResponse): string {
   const { task, output } = response;
   const statusDetails = formatTaskStatusDetails(task);
   const bytesParts = [
@@ -54,7 +55,7 @@ export function formatTaskOutput(workerId: string, response: ReadWorkerTaskRespo
   }
 
   const lines = [
-    `Worker ${workerId} task ${task.id} [${task.status}]${statusDetails} — ${task.command}`,
+    `Ticket ${ticketId} task ${task.id} [${task.status}]${statusDetails} — ${task.command}`,
     bytesParts.join(" | "),
   ];
 
@@ -76,14 +77,14 @@ export function formatTaskOutput(workerId: string, response: ReadWorkerTaskRespo
 }
 
 export type TaskWatchRendererOptions = {
-  readonly workerId: string;
+  readonly ticketId: TicketId;
   readonly filter?: string;
   readonly contextLines?: number;
 };
 
 export class TaskWatchRenderer {
   readonly #write: (text: string) => void;
-  readonly #workerId: string;
+  readonly #ticketId: TicketId;
   readonly #matcher?: (line: string) => boolean;
   readonly #contextLines: number;
   readonly #beforeRing: Array<{ readonly lineNo: number; readonly text: string }> = [];
@@ -99,7 +100,7 @@ export class TaskWatchRenderer {
 
   constructor(write: (text: string) => void, options: TaskWatchRendererOptions) {
     this.#write = write;
-    this.#workerId = options.workerId;
+    this.#ticketId = options.ticketId;
     this.#matcher = validateTaskFilterOptions(options);
     this.#contextLines = options.contextLines ?? 0;
   }
@@ -107,7 +108,7 @@ export class TaskWatchRenderer {
   onSnapshot(task: BackgroundTaskRecordPayload, output: OutputSlice): void {
     this.#lastStatus = task.status;
     this.#write(
-      `Worker ${this.#workerId} task ${task.id} [${task.status}]${formatTaskStatusDetails(task)} — ${task.command}\n`,
+      `Ticket ${this.#ticketId} task ${task.id} [${task.status}]${formatTaskStatusDetails(task)} — ${task.command}\n`,
     );
     this.#emitLogWarnings(task);
     if (output.truncated || output.fromByte > 0) {

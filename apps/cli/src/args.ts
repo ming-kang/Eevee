@@ -2,13 +2,20 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
   CodemodeModeSchema,
-  type ConversationRef,
-  ConversationRefSchema,
+  type InboxId,
+  InboxIdSchema,
   type ModelChoice,
   type ModelSlotsOverride,
   ProjectIdSchema,
   parseWithSchema,
   TASK_FILTER_MAX_CONTEXT_LINES,
+  type TaskReadMode,
+  TaskReadModeSchema,
+  type TicketId,
+  TicketIdSchema,
+  type TicketTodoOp,
+  TicketTodoStatusSchema,
+  TodoIdSchema,
   type ToolsSettings,
   validateTaskReadOptions,
 } from "@eevee/protocol";
@@ -73,8 +80,94 @@ export function parseIntRangeFlag(raw: string, flagName: string, min: number, ma
   });
 }
 
-export function parseConversationRefArg(raw: string | undefined): ConversationRef {
-  return parseWithSchema(ConversationRefSchema, raw ?? "router", "ref");
+export function parseTicketId(raw: string, label = "ticketId"): TicketId {
+  return parseWithSchema(TicketIdSchema, raw, label);
+}
+
+export function parseInboxId(raw: string, label = "inboxId"): InboxId {
+  return parseWithSchema(InboxIdSchema, raw, label);
+}
+
+export function parseTodoUpdateFlag(
+  spec: string,
+): Extract<TicketTodoOp, { readonly op: "update" }> {
+  const eq = spec.indexOf("=");
+  if (eq <= 0) {
+    throw new Error(
+      `Invalid --update-todo "${spec}": expected <todoId>=<pending|in_progress|completed>[:<content>]`,
+    );
+  }
+  const id = parseWithSchema(TodoIdSchema, spec.slice(0, eq), "--update-todo");
+  const rest = spec.slice(eq + 1);
+  if (rest.length === 0) {
+    throw new Error(
+      `Invalid --update-todo "${spec}": expected <todoId>=<pending|in_progress|completed>[:<content>]`,
+    );
+  }
+  const colon = rest.indexOf(":");
+  if (colon < 0) {
+    const status = parseWithSchema(TicketTodoStatusSchema, rest, "--update-todo");
+    return { op: "update", id, status };
+  }
+  const rawStatus = rest.slice(0, colon);
+  const content = rest.slice(colon + 1);
+  if (content.trim().length === 0) {
+    throw new Error(`Invalid --update-todo "${spec}": todo content after ":" must not be empty`);
+  }
+  if (rawStatus.length === 0) {
+    return { op: "update", id, content };
+  }
+  const status = parseWithSchema(TicketTodoStatusSchema, rawStatus, "--update-todo");
+  return { op: "update", id, status, content };
+}
+
+export function parseTaskReadCommonOptions(options: {
+  readonly mode?: string;
+  readonly bytes?: string;
+  readonly sinceBytes?: string;
+  readonly endByte?: string;
+  readonly filter?: string;
+  readonly context?: string;
+}): {
+  readonly mode?: TaskReadMode;
+  readonly bytes?: number;
+  readonly sinceBytes?: number;
+  readonly endByte?: number;
+  readonly filter?: string;
+  readonly contextLines?: number;
+} {
+  const mode =
+    options.mode === undefined
+      ? undefined
+      : parseWithSchema(TaskReadModeSchema, options.mode, "--mode");
+  const bytes =
+    options.bytes === undefined ? undefined : parsePositiveIntFlag(options.bytes, "--bytes");
+  const sinceBytes =
+    options.sinceBytes === undefined
+      ? undefined
+      : parseNonNegativeIntFlag(options.sinceBytes, "--since-bytes");
+  const endByte =
+    options.endByte === undefined
+      ? undefined
+      : parseNonNegativeIntFlag(options.endByte, "--end-byte");
+  const contextLines =
+    options.context === undefined
+      ? undefined
+      : parseIntRangeFlag(options.context, "--context", 0, TASK_FILTER_MAX_CONTEXT_LINES);
+
+  validateTaskFilterOptions({
+    ...(options.filter === undefined ? {} : { filter: options.filter }),
+    ...(contextLines === undefined ? {} : { contextLines }),
+  });
+
+  return {
+    ...(mode === undefined ? {} : { mode }),
+    ...(bytes === undefined ? {} : { bytes }),
+    ...(sinceBytes === undefined ? {} : { sinceBytes }),
+    ...(endByte === undefined ? {} : { endByte }),
+    ...(options.filter === undefined ? {} : { filter: options.filter }),
+    ...(contextLines === undefined ? {} : { contextLines }),
+  };
 }
 
 export function parseNonEmpty(raw: string, label: string): string {

@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  AnswerQuestionResponseSchema,
-  BoardViewSchema,
   ConversationSnapshotEventSchema,
   CreateProjectResponseSchema,
-  KillWorkerTaskResponseSchema,
+  DeleteTicketResponseSchema,
+  InboxItemResponseSchema,
+  KillTicketTaskResponseSchema,
   ListEntriesResponseSchema,
-  ListWorkerTasksResponseSchema,
-  OkResponseSchema,
+  ListTicketTasksResponseSchema,
+  ProjectStateSchema,
   parseWithSchema,
-  ReadWorkerTaskResponseSchema,
-  SendMessageResponseSchema,
+  ReadTicketTaskResponseSchema,
+  TicketViewResponseSchema,
 } from "@eevee/protocol";
 import {
   lastUserOrToolMessage,
@@ -21,11 +21,12 @@ import {
   waitForChildExit,
 } from "./e2e-harness.ts";
 
-test("Slice 4B E2E: ask_user -> answer -> watch w1 -> bg task -> direct send -> interrupt -> retry -> task read/kill", async () => {
+test("Step 4b E2E: ticket CRUD/edit/start/pause/retry/accept/fork/cancel, inbox answer/dismiss, logs, and task controls", async () => {
   const nodeBin = JSON.stringify(process.execPath.replace(/\\/g, "/"));
   const longTaskCmd = `${nodeBin} -e 'let i=0; const t=setInterval(()=>{ i++; process.stdout.write("line-"+i+"\\n"); }, 50); setTimeout(()=>clearInterval(t), 60000);'`;
 
-  let slowAttempt = 0;
+  let monitoredTicketId: string | undefined;
+  let ticketFailAttempt = 0;
 
   const fixture = await startE2eFixture({
     resolveTurn: (request): ScriptedOpenAiTurn => {
@@ -37,6 +38,8 @@ test("Slice 4B E2E: ask_user -> answer -> watch w1 -> bg task -> direct send -> 
               {
                 name: "ask_user",
                 arguments: {
+                  kind: "question",
+                  ...(monitoredTicketId === undefined ? {} : { ticketId: monitoredTicketId }),
                   questions: [
                     {
                       question: "Target environment?",
@@ -47,23 +50,21 @@ test("Slice 4B E2E: ask_user -> answer -> watch w1 -> bg task -> direct send -> 
                   ],
                 },
               },
-            ],
-          };
-        }
-        if (last.text.includes("User answered question q1")) {
-          return {
-            toolCalls: [
               {
-                name: "worker",
+                name: "ask_user",
                 arguments: {
-                  action: "spawn",
-                  name: "ops",
-                  prompt: "Start long monitor task in background.",
-                  title: "Monitor deployment",
+                  kind: "review",
+                  summary: "Check rollout plan before shipping.",
                 },
               },
             ],
           };
+        }
+        if (last.text.includes("User answered inbox item inb-1")) {
+          return { textChunks: ["Recorded staging/us-east-1 decision."] };
+        }
+        if (last.text.includes("User dismissed review inbox item inb-2")) {
+          return { textChunks: ["Acknowledged review dismissal."] };
         }
         if (last.text.includes("Start long monitor task")) {
           return {
@@ -79,38 +80,47 @@ test("Slice 4B E2E: ask_user -> answer -> watch w1 -> bg task -> direct send -> 
           };
         }
         if (last.text.includes("Run slow check now")) {
-          slowAttempt += 1;
-          if (slowAttempt === 1) {
+          return {
+            textChunks: [
+              "Starting slow check... ",
+              ...Array.from({ length: 35 }, (_, idx) => `step-${idx + 1} `),
+            ],
+            chunkDelayMs: 90,
+          };
+        }
+        if (last.text.includes("Trigger ticket failure")) {
+          ticketFailAttempt += 1;
+          if (ticketFailAttempt === 1) {
             return {
-              textChunks: [
-                "Starting slow check... ",
-                ...Array.from({ length: 35 }, (_, idx) => `step-${idx + 1} `),
-              ],
-              chunkDelayMs: 100,
+              status: 400,
+              errorBody: { error: { message: "Ticket worker simulated 400 failure" } },
             };
           }
-          return {
-            textChunks: ["Slow check resumed and completed!"],
-          };
+          return { textChunks: ["Recovered after ticket retry!"] };
         }
         if (last.text.includes("cancelled by the user")) {
-          return {
-            textChunks: ["Monitor task-1 cancelled by user."],
-          };
+          return { textChunks: ["Monitor task-1 cancelled by user."] };
         }
         if (last.text.includes("Monitor task-1 cancelled by user.")) {
+          return { textChunks: ["Acknowledged task-1 cancellation."] };
+        }
+        if (last.text.includes("execution failed:")) {
+          return { textChunks: ["Noted worker failure notice."] };
+        }
+        if (last.text.includes("Quick forked run")) {
           return {
-            textChunks: ["Acknowledged task-1 cancellation."],
+            textChunks: [
+              "Forked check running... ",
+              ...Array.from({ length: 20 }, (_, i) => `f${i} `),
+            ],
+            chunkDelayMs: 80,
           };
         }
       }
 
       if (last.role === "tool") {
-        if (last.text.includes("Recorded user question q1")) {
-          return { textChunks: ["Awaiting user confirmation."] };
-        }
-        if (last.text.includes("Queued worker-")) {
-          return { textChunks: ["Spawned worker ops."] };
+        if (last.toolName === "ask_user") {
+          return { textChunks: ["Awaiting user response in Inbox."] };
         }
         if (last.text.includes("Started background task task-1")) {
           return { textChunks: ["Monitor task-1 started."] };
@@ -142,98 +152,249 @@ test("Slice 4B E2E: ask_user -> answer -> watch w1 -> bg task -> direct send -> 
       "--json",
     ]);
     assert.equal(createRes.code, 0, createRes.stderr);
-    const created = parseWithSchema(CreateProjectResponseSchema, JSON.parse(createRes.stdout));
-    const projectId = created.project.id;
+    const projectId = parseWithSchema(CreateProjectResponseSchema, JSON.parse(createRes.stdout))
+      .project.id;
 
-    const sendRouter = await fixture.runCli([
-      "send",
+    // 1. Ticket new / list / show / edit / revision_conflict / delete
+    const newTicketRes = await fixture.runCli([
+      "ticket",
+      "new",
+      "Monitor deployment",
+      "-p",
       projectId,
-      "Plan deployment and confirm target",
+      "--body",
+      "Initial monitoring spec.",
+      "--todo",
+      "Start monitor",
+      "--todo",
+      "Drop me",
       "--json",
     ]);
-    assert.equal(sendRouter.code, 0, sendRouter.stderr);
-    parseWithSchema(SendMessageResponseSchema, JSON.parse(sendRouter.stdout));
+    assert.equal(newTicketRes.code, 0, newTicketRes.stderr);
+    const createdTicket = parseWithSchema(
+      TicketViewResponseSchema,
+      JSON.parse(newTicketRes.stdout),
+    ).ticket;
+    const tid1 = createdTicket.ticket.id;
+    monitoredTicketId = tid1;
+    assert.equal(createdTicket.ticket.status, "draft");
+    assert.equal(createdTicket.ticket.revision, 1);
+    assert.equal(createdTicket.ticket.todos.length, 2);
+    const todo1Id = createdTicket.ticket.todos[0]?.id;
+    const todo2Id = createdTicket.ticket.todos[1]?.id;
+    assert.ok(todo1Id && todo2Id);
+
+    const tempDraftRes = await fixture.runCli([
+      "ticket",
+      "new",
+      "Throwaway draft",
+      "-p",
+      projectId,
+      "--json",
+    ]);
+    assert.equal(tempDraftRes.code, 0, tempDraftRes.stderr);
+    const tempTid = parseWithSchema(TicketViewResponseSchema, JSON.parse(tempDraftRes.stdout))
+      .ticket.ticket.id;
+
+    const delRes = await fixture.runCli(["ticket", "delete", tempTid, "-p", projectId, "--json"]);
+    assert.equal(delRes.code, 0, delRes.stderr);
+    const deleted = parseWithSchema(DeleteTicketResponseSchema, JSON.parse(delRes.stdout));
+    assert.equal(deleted.id, tempTid);
+
+    const listDraftsRes = await fixture.runCli(["ticket", "list", "--status", "draft"]);
+    assert.equal(listDraftsRes.code, 0, listDraftsRes.stderr);
+    assert.ok(listDraftsRes.stdout.includes(tid1), listDraftsRes.stdout);
+    assert.equal(listDraftsRes.stdout.includes(tempTid), false);
+
+    const showDraftRes = await fixture.runCli(["ticket", "show", tid1, "--json"]);
+    assert.equal(showDraftRes.code, 0, showDraftRes.stderr);
+    const showDraft = JSON.parse(showDraftRes.stdout) as {
+      displayStatus: string;
+      allowedActions: string[];
+      ticket: { revision: number };
+    };
+    assert.equal(showDraft.displayStatus, "draft");
+    assert.deepEqual(showDraft.allowedActions, ["edit", "delete", "start"]);
+
+    const editRes = await fixture.runCli([
+      "ticket",
+      "edit",
+      tid1,
+      "--body",
+      "Updated monitoring spec.",
+      "--add-todo",
+      "Verify logs",
+      "--update-todo",
+      `${todo1Id}=in_progress:Start monitor task`,
+      "--remove-todo",
+      todo2Id,
+      "--json",
+    ]);
+    assert.equal(editRes.code, 0, editRes.stderr);
+    const edited = parseWithSchema(TicketViewResponseSchema, JSON.parse(editRes.stdout)).ticket;
+    assert.equal(edited.ticket.revision, 2);
+    assert.equal(edited.ticket.body, "Updated monitoring spec.");
+    assert.equal(edited.ticket.todos.length, 2);
+    assert.equal(edited.ticket.todos[0]?.status, "in_progress");
+    assert.equal(edited.ticket.todos[0]?.content, "Start monitor task");
+    assert.equal(edited.ticket.todos[1]?.content, "Verify logs");
+
+    const conflictRes = await fixture.runCli([
+      "ticket",
+      "edit",
+      tid1,
+      "--body",
+      "Stale update",
+      "--expected-revision",
+      "1",
+    ]);
+    assert.equal(conflictRes.code, 1);
+    assert.ok(conflictRes.stderr.includes("[revision_conflict]"), conflictRes.stderr);
+
+    // 2. Start ticket -> background task task-1 starts
+    const startRes = await fixture.runCli([
+      "ticket",
+      "start",
+      tid1,
+      "--prompt",
+      "Start long monitor task in background.",
+      "--json",
+    ]);
+    assert.equal(startRes.code, 0, startRes.stderr);
+    const started = parseWithSchema(TicketViewResponseSchema, JSON.parse(startRes.stdout)).ticket;
+    assert.equal(started.ticket.status, "open");
 
     await waitFor(async () => {
-      const boardRes = await fixture.runCli(["board", projectId, "--json"]);
-      if (boardRes.code !== 0) return false;
-      const board = parseWithSchema(BoardViewSchema, JSON.parse(boardRes.stdout));
-      return board.questions.some((q) => q.id === "q1" && q.answeredAt === undefined);
-    }, "board to show unanswered q1");
+      const state = await fixture.client.getProjectState(projectId);
+      const t = state.tickets.find((view) => view.ticket.id === tid1);
+      return t?.tasks.some((task) => task.id === "task-1" && task.status === "running") ?? false;
+    }, "ticket to start background task-1");
 
-    const boardHuman = await fixture.runCli(["board", projectId]);
-    assert.equal(boardHuman.code, 0, boardHuman.stderr);
-    assert.ok(boardHuman.stdout.includes("Unanswered questions:"));
-    assert.ok(boardHuman.stdout.includes("q1: Target environment?; Region?"));
+    // 3. Router ask_user -> Inbox list, ticket show (needs_you), answer, dismiss
+    const sendRouter = await fixture.runCli([
+      "send",
+      "Plan deployment and confirm target",
+      "-p",
+      projectId,
+      "--wait",
+    ]);
+    assert.equal(sendRouter.code, 0, sendRouter.stderr);
+
+    await waitFor(async () => {
+      const state = await fixture.client.getProjectState(projectId);
+      return (
+        state.inbox.some((item) => item.id === "inb-1" && item.status === "pending") &&
+        state.inbox.some((item) => item.id === "inb-2" && item.status === "pending")
+      );
+    }, "inbox items inb-1 and inb-2 to appear");
+
+    const inboxHuman = await fixture.runCli(["inbox", "-p", projectId]);
+    assert.equal(inboxHuman.code, 0, inboxHuman.stderr);
+    assert.ok(inboxHuman.stdout.includes("inb-1 [question]"), inboxHuman.stdout);
+    assert.ok(inboxHuman.stdout.includes("inb-2 [review]"), inboxHuman.stdout);
+
+    const showNeedsYou = await fixture.runCli(["ticket", "show", tid1]);
+    assert.equal(showNeedsYou.code, 0, showNeedsYou.stderr);
+    assert.ok(showNeedsYou.stdout.includes("displayStatus=needs_you"), showNeedsYou.stdout);
+    assert.ok(showNeedsYou.stdout.includes("inb-1"), showNeedsYou.stdout);
 
     const answerRes = await fixture.runCli([
+      "inbox",
       "answer",
-      projectId,
-      "q1",
+      "inb-1",
       "staging",
       "us-east-1",
+      "-p",
+      projectId,
       "--json",
     ]);
     assert.equal(answerRes.code, 0, answerRes.stderr);
-    const answered = parseWithSchema(AnswerQuestionResponseSchema, JSON.parse(answerRes.stdout));
-    assert.equal(answered.question.id, "q1");
-    assert.deepEqual(answered.question.answers, ["staging", "us-east-1"]);
+    const answered = parseWithSchema(InboxItemResponseSchema, JSON.parse(answerRes.stdout));
+    assert.equal(answered.item.id, "inb-1");
+    assert.equal(answered.item.status, "answered");
+    assert.equal(answered.item.payload.kind, "question");
+    if (answered.item.payload.kind === "question") {
+      assert.deepEqual(answered.item.payload.answers, ["staging", "us-east-1"]);
+    }
 
-    await waitFor(async () => {
-      const board = await fixture.client.getBoard(projectId);
-      const w = board.workers.find((worker) => worker.name === "ops");
-      return w?.tasks.some((t) => t.id === "task-1" && t.status === "running") ?? false;
-    }, "worker ops to start background task-1");
-
-    const w1 = (await fixture.client.getBoard(projectId)).workers.find(
-      (worker) => worker.name === "ops",
-    )?.id;
-    assert.ok(w1 !== undefined);
-
-    const watchW1 = fixture.spawnCli(["watch", projectId, w1]);
-    await watchW1.waitForStdout((out) => out.includes("Monitor task-1 started."), 15_000);
-
-    const sendW1 = await fixture.runCli([
-      "send",
+    const dismissRes = await fixture.runCli([
+      "inbox",
+      "dismiss",
+      "inb-2",
+      "-p",
       projectId,
-      "Run slow check now",
-      "--worker",
-      w1,
       "--json",
     ]);
-    assert.equal(sendW1.code, 0, sendW1.stderr);
-    parseWithSchema(SendMessageResponseSchema, JSON.parse(sendW1.stdout));
+    assert.equal(dismissRes.code, 0, dismissRes.stderr);
+    const dismissed = parseWithSchema(InboxItemResponseSchema, JSON.parse(dismissRes.stdout));
+    assert.equal(dismissed.item.status, "dismissed");
 
-    await watchW1.waitForStdout((out) => out.includes("Starting slow check..."), 15_000);
+    const inboxAll = await fixture.runCli(["inbox", "--all", "-p", projectId, "--json"]);
+    assert.equal(inboxAll.code, 0, inboxAll.stderr);
+    const allItems = (
+      JSON.parse(inboxAll.stdout) as { items: Array<{ id: string; status: string }> }
+    ).items;
+    assert.equal(allItems.length, 2);
 
-    const interruptRes = await fixture.runCli(["interrupt", projectId, w1, "--json"]);
-    assert.equal(interruptRes.code, 0, interruptRes.stderr);
-    parseWithSchema(OkResponseSchema, JSON.parse(interruptRes.stdout));
+    // 4. Stream ticket logs + direct send + pause + invalid retry + failure + valid retry
+    const logsTicket = fixture.spawnCli(["logs", tid1, "-p", projectId]);
+    await logsTicket.waitForStdout((out) => out.includes("Monitor task-1 started."), 15_000);
 
-    await waitFor(async () => {
-      const board = await fixture.client.getBoard(projectId);
-      const worker = board.workers.find((w) => w.id === w1);
-      const task1 = worker?.tasks.find((t) => t.id === "task-1");
-      return task1?.status === "running" && worker?.status === "running";
-    }, "task-1 to remain running after interrupt");
+    const sendTicketSlow = await fixture.runCli([
+      "send",
+      "Run slow check now",
+      "-p",
+      projectId,
+      "-t",
+      tid1,
+      "--json",
+    ]);
+    assert.equal(sendTicketSlow.code, 0, sendTicketSlow.stderr);
 
-    const retryRes = await fixture.runCli(["retry", projectId, w1, "--json"]);
-    assert.equal(retryRes.code, 0, retryRes.stderr);
-    parseWithSchema(SendMessageResponseSchema, JSON.parse(retryRes.stdout));
+    await logsTicket.waitForStdout((out) => out.includes("Starting slow check..."), 15_000);
 
-    await watchW1.waitForStdout((out) => out.includes("Slow check resumed and completed!"), 15_000);
-    await watchW1.stop();
+    const pauseTicketRes = await fixture.runCli([
+      "ticket",
+      "pause",
+      tid1,
+      "-p",
+      projectId,
+      "--json",
+    ]);
+    assert.equal(pauseTicketRes.code, 0, pauseTicketRes.stderr);
 
+    // Retry when not failed must be rejected with invalid_action
+    const invalidRetry = await fixture.runCli(["ticket", "retry", tid1, "-p", projectId]);
+    assert.equal(invalidRetry.code, 1);
+    assert.ok(invalidRetry.stderr.includes("[invalid_action]"), invalidRetry.stderr);
+
+    // Trigger model failure on ticket, verify retry succeeds
+    const failTicketRes = await fixture.runCli([
+      "send",
+      "Trigger ticket failure",
+      "-p",
+      projectId,
+      "-t",
+      tid1,
+      "--wait",
+    ]);
+    assert.equal(failTicketRes.code, 1);
+    assert.ok(
+      failTicketRes.stderr.includes("Ticket worker simulated 400 failure") ||
+        failTicketRes.stderr.includes("model_error"),
+      failTicketRes.stderr,
+    );
+
+    // Note: task-1 is still active, so read task logs before killing task-1
     let firstRead = parseWithSchema(
-      ReadWorkerTaskResponseSchema,
+      ReadTicketTaskResponseSchema,
       JSON.parse(
         (
           await fixture.runCli([
-            "task",
-            "read",
-            projectId,
-            w1,
+            "logs",
+            tid1,
             "task-1",
+            "--no-follow",
             "--mode",
             "head",
             "--bytes",
@@ -245,11 +406,10 @@ test("Slice 4B E2E: ask_user -> answer -> watch w1 -> bg task -> direct send -> 
     );
     await waitFor(async () => {
       const res = await fixture.runCli([
-        "task",
-        "read",
-        projectId,
-        w1,
+        "logs",
+        tid1,
         "task-1",
+        "--no-follow",
         "--mode",
         "head",
         "--bytes",
@@ -257,7 +417,7 @@ test("Slice 4B E2E: ask_user -> answer -> watch w1 -> bg task -> direct send -> 
         "--json",
       ]);
       assert.equal(res.code, 0, res.stderr);
-      firstRead = parseWithSchema(ReadWorkerTaskResponseSchema, JSON.parse(res.stdout));
+      firstRead = parseWithSchema(ReadTicketTaskResponseSchema, JSON.parse(res.stdout));
       return (
         firstRead.output.text.includes("line-1\n") && firstRead.output.text.includes("line-2\n")
       );
@@ -269,37 +429,23 @@ test("Slice 4B E2E: ask_user -> answer -> watch w1 -> bg task -> direct send -> 
       const res = await fixture.runCli([
         "task",
         "read",
-        projectId,
-        w1,
+        tid1,
         "task-1",
         "--since-bytes",
         String(sinceOffset),
         "--json",
       ]);
       assert.equal(res.code, 0, res.stderr);
-      incRead = parseWithSchema(ReadWorkerTaskResponseSchema, JSON.parse(res.stdout));
+      incRead = parseWithSchema(ReadTicketTaskResponseSchema, JSON.parse(res.stdout));
       return incRead.output.endByte > sinceOffset;
     }, "incremental output beyond sinceOffset");
     assert.equal(incRead.output.fromByte, sinceOffset);
     assert.equal(incRead.output.text.includes("line-1\n"), false);
 
-    const humanTaskRead = await fixture.runCli([
-      "task",
-      "read",
-      projectId,
-      w1,
-      "task-1",
-      "--mode",
-      "tail",
-      "--bytes",
-      "256",
-    ]);
-    assert.equal(humanTaskRead.code, 0, humanTaskRead.stderr);
-    assert.ok(humanTaskRead.stdout.includes(`Worker ${w1} task task-1 [running]`));
-
     const projectListJson = await fixture.runCli([
       "task",
       "list",
+      "-p",
       projectId,
       "--status",
       "active",
@@ -307,40 +453,32 @@ test("Slice 4B E2E: ask_user -> answer -> watch w1 -> bg task -> direct send -> 
     ]);
     assert.equal(projectListJson.code, 0, projectListJson.stderr);
     const listedProject = JSON.parse(projectListJson.stdout) as {
-      tasks: Array<{ workerId?: string; id: string; status: string }>;
+      tasks: Array<{ ticketId?: string; id: string; status: string }>;
     };
     assert.equal(listedProject.tasks.length, 1);
-    assert.equal(listedProject.tasks[0]?.workerId, w1);
+    assert.equal(listedProject.tasks[0]?.ticketId, tid1);
     assert.equal(listedProject.tasks[0]?.id, "task-1");
-    assert.equal(listedProject.tasks[0]?.status, "running");
 
-    const workerListJson = await fixture.runCli([
+    const ticketListJson = await fixture.runCli([
       "task",
       "list",
       projectId,
-      w1,
+      tid1,
       "--status",
       "active",
       "--json",
     ]);
-    assert.equal(workerListJson.code, 0, workerListJson.stderr);
-    const listedWorker = parseWithSchema(
-      ListWorkerTasksResponseSchema,
-      JSON.parse(workerListJson.stdout),
+    assert.equal(ticketListJson.code, 0, ticketListJson.stderr);
+    const listedTicket = parseWithSchema(
+      ListTicketTasksResponseSchema,
+      JSON.parse(ticketListJson.stdout),
     );
-    assert.equal(listedWorker.tasks.length, 1);
-    assert.equal(listedWorker.tasks[0]?.id, "task-1");
-
-    const projectListHuman = await fixture.runCli(["task", "list", projectId]);
-    assert.equal(projectListHuman.code, 0, projectListHuman.stderr);
-    assert.ok(projectListHuman.stdout.includes(`${w1}\ttask-1\trunning`));
+    assert.equal(listedTicket.tasks.length, 1);
 
     await waitFor(async () => {
       const res = await fixture.runCli([
-        "task",
-        "read",
-        projectId,
-        w1,
+        "logs",
+        tid1,
         "task-1",
         "--filter",
         "/^line-2$/",
@@ -351,7 +489,7 @@ test("Slice 4B E2E: ask_user -> answer -> watch w1 -> bg task -> direct send -> 
         "--json",
       ]);
       assert.equal(res.code, 0, res.stderr);
-      const filtered = parseWithSchema(ReadWorkerTaskResponseSchema, JSON.parse(res.stdout));
+      const filtered = parseWithSchema(ReadTicketTaskResponseSchema, JSON.parse(res.stdout));
       return (
         filtered.output.matchedLines === 1 &&
         filtered.output.endByte <= sinceOffset + 256 &&
@@ -361,130 +499,118 @@ test("Slice 4B E2E: ask_user -> answer -> watch w1 -> bg task -> direct send -> 
       );
     }, "task-1 filtered read with context lines");
 
-    const filteredHuman = await fixture.runCli([
-      "task",
-      "read",
-      projectId,
-      w1,
-      "task-1",
-      "--filter",
-      "/^line-2$/",
-      "--context",
-      "1",
-    ]);
-    assert.equal(filteredHuman.code, 0, filteredHuman.stderr);
-    assert.ok(filteredHuman.stdout.includes("Matches: 1 of 1 line(s)"));
-    assert.ok(filteredHuman.stdout.includes("2: line-2"));
-
-    const watchTask = fixture.spawnCli(["task", "watch", projectId, w1, "task-1"]);
-    await watchTask.waitForStdout(
-      (out) => out.includes(`Worker ${w1} task task-1 [running]`) && out.includes("line-"),
+    const logsTaskFollow = fixture.spawnCli(["logs", tid1, "task-1"]);
+    await logsTaskFollow.waitForStdout(
+      (out) => out.includes(`Ticket ${tid1} task task-1 [running]`) && out.includes("line-"),
       15_000,
     );
 
-    const killRes = await fixture.runCli(["task", "kill", projectId, w1, "task-1", "--json"]);
+    const killRes = await fixture.runCli(["task", "kill", tid1, "task-1", "--json"]);
     assert.equal(killRes.code, 0, killRes.stderr);
-    const killed = parseWithSchema(KillWorkerTaskResponseSchema, JSON.parse(killRes.stdout));
+    const killed = parseWithSchema(KillTicketTaskResponseSchema, JSON.parse(killRes.stdout));
     assert.equal(killed.task.status, "cancelled");
     assert.equal(killed.task.cancelReason, "user");
 
-    const watchExit = await waitForChildExit(watchTask.child, 15_000);
-    assert.equal(watchExit.code, 0, watchTask.stderr());
-    const watchOut = watchTask.stdout();
-    assert.ok(watchOut.includes("cancelled (reason user)"), watchOut);
-    assert.ok(watchOut.includes("[end] completed"), watchOut);
-
-    const finishedListJson = await fixture.runCli([
-      "task",
-      "list",
-      projectId,
-      "--status",
-      "finished",
-      "--json",
-    ]);
-    assert.equal(finishedListJson.code, 0, finishedListJson.stderr);
-    const finishedListed = JSON.parse(finishedListJson.stdout) as {
-      tasks: Array<{ workerId?: string; id: string; status: string; cancelReason?: string }>;
-    };
-    assert.equal(finishedListed.tasks.length, 1);
-    assert.equal(finishedListed.tasks[0]?.status, "cancelled");
-    assert.equal(finishedListed.tasks[0]?.cancelReason, "user");
-
-    const watchFinishedJson = await fixture.runCli([
-      "task",
-      "watch",
-      projectId,
-      w1,
-      "task-1",
-      "--filter",
-      "/^line-2$/",
-      "--context",
-      "1",
-      "--json",
-    ]);
-    assert.equal(watchFinishedJson.code, 0, watchFinishedJson.stderr);
-    const watchEvents = watchFinishedJson.stdout
-      .trim()
-      .split("\n")
-      .map(
-        (line) => JSON.parse(line) as { type: string; reason?: string; task?: { status: string } },
-      );
-    assert.deepEqual(
-      watchEvents.map((event) => event.type),
-      ["snapshot", "end"],
-    );
-    assert.equal(watchEvents[0]?.task?.status, "cancelled");
-    assert.equal(watchEvents[1]?.reason, "terminal");
-
-    const watchFinishedFiltered = await fixture.runCli([
-      "task",
-      "watch",
-      projectId,
-      w1,
-      "task-1",
-      "--filter",
-      "/^line-2$/",
-      "--context",
-      "1",
-    ]);
-    assert.equal(watchFinishedFiltered.code, 0, watchFinishedFiltered.stderr);
-    assert.ok(watchFinishedFiltered.stdout.includes("1- line-1"));
-    assert.ok(watchFinishedFiltered.stdout.includes("2: line-2"));
-    assert.ok(watchFinishedFiltered.stdout.includes("3- line-3"));
-    assert.ok(watchFinishedFiltered.stdout.includes("[end] terminal"));
+    const logsTaskExit = await waitForChildExit(logsTaskFollow.child, 15_000);
+    assert.equal(logsTaskExit.code, 0, logsTaskFollow.stderr());
+    assert.ok(logsTaskFollow.stdout().includes("cancelled (reason user)"));
+    assert.ok(logsTaskFollow.stdout().includes("[end] completed"));
 
     await waitFor(async () => {
-      const workerEntries = await fixture.client.listEntries(projectId, w1, { limit: 500 });
-      const routerEntries = await fixture.client.listEntries(projectId, "router", { limit: 500 });
-      return (
-        workerEntries.entries.some((e) =>
-          JSON.stringify(e).includes("Monitor task-1 cancelled by user."),
-        ) &&
-        routerEntries.entries.some((e) =>
-          JSON.stringify(e).includes("Acknowledged task-1 cancellation."),
-        )
+      const workerEntries = await fixture.client.listTicketEntries(projectId, tid1, { limit: 500 });
+      return workerEntries.entries.some((e) =>
+        JSON.stringify(e).includes("Monitor task-1 cancelled by user."),
       );
-    }, "worker and router to settle after user kill steer notice");
+    }, "worker to settle after user kill steer notice");
 
-    const workerEntriesAfterKill = await fixture.client.listEntries(projectId, w1, {
-      limit: 500,
-    });
-    assert.ok(
-      workerEntriesAfterKill.entries.some((e) =>
-        JSON.stringify(e).includes("cancelled by the user"),
-      ),
+    // Now test ticket retry after a clean failure with no active tasks
+    ticketFailAttempt = 0;
+    const cleanFailRes = await fixture.runCli([
+      "send",
+      "Trigger ticket failure",
+      "-p",
+      projectId,
+      "-t",
+      tid1,
+      "--wait",
+    ]);
+    assert.equal(cleanFailRes.code, 1);
+
+    await waitFor(async () => {
+      const state = await fixture.client.getProjectState(projectId);
+      return state.tickets.find((v) => v.ticket.id === tid1)?.activity === "failed";
+    }, "ticket activity to become failed");
+
+    const retryTicketRes = await fixture.runCli([
+      "ticket",
+      "retry",
+      tid1,
+      "-p",
+      projectId,
+      "--json",
+    ]);
+    assert.equal(retryTicketRes.code, 0, retryTicketRes.stderr);
+
+    await logsTicket.waitForStdout((out) => out.includes("Recovered after ticket retry!"), 15_000);
+    await logsTicket.stop();
+
+    // 5. Accept -> Fork -> Start -> Cancel
+    const acceptRes = await fixture.runCli([
+      "ticket",
+      "accept",
+      tid1,
+      "--note",
+      "All checks passed",
+      "--json",
+    ]);
+    assert.equal(acceptRes.code, 0, acceptRes.stderr);
+    const accepted = parseWithSchema(TicketViewResponseSchema, JSON.parse(acceptRes.stdout)).ticket;
+    assert.equal(accepted.ticket.status, "done");
+    assert.equal(accepted.ticket.note, "All checks passed");
+
+    const forkRes = await fixture.runCli(["ticket", "fork", tid1, "--json"]);
+    assert.equal(forkRes.code, 0, forkRes.stderr);
+    const forked = parseWithSchema(TicketViewResponseSchema, JSON.parse(forkRes.stdout)).ticket;
+    assert.equal(forked.ticket.status, "draft");
+    assert.equal(forked.ticket.sourceTicketId, tid1);
+
+    const startForkRes = await fixture.runCli([
+      "ticket",
+      "start",
+      forked.ticket.id,
+      "--prompt",
+      "Quick forked run",
+      "--json",
+    ]);
+    assert.equal(startForkRes.code, 0, startForkRes.stderr);
+
+    const cancelRes = await fixture.runCli([
+      "ticket",
+      "cancel",
+      forked.ticket.id,
+      "--note",
+      "Superseded",
+      "--json",
+    ]);
+    assert.equal(cancelRes.code, 0, cancelRes.stderr);
+    const cancelled = parseWithSchema(
+      TicketViewResponseSchema,
+      JSON.parse(cancelRes.stdout),
+    ).ticket;
+    assert.equal(cancelled.ticket.status, "cancelled");
+    assert.equal(cancelled.ticket.note, "Superseded");
+
+    const finalState = parseWithSchema(
+      ProjectStateSchema,
+      await fixture.client.getProjectState(projectId),
     );
-
-    const finalBoard = await fixture.client.getBoard(projectId);
-    const w1Final = finalBoard.workers.find((w) => w.id === w1);
-    assert.equal(w1Final?.status, "idle");
-    assert.equal(w1Final?.activeTaskCount, 0);
+    assert.equal(finalState.tickets.length, 2);
   } finally {
     await fixture.cleanup();
   }
 });
 
-test("Slice 4B E2E: watch reconnect with lastEventId delivers only missed entries and listEntries paginates full history", async () => {
+test("Step 4b E2E: logs reconnect with lastEventId delivers only missed entries and listRouterEntries paginates full history", async () => {
   const fixture = await startE2eFixture({
     resolveTurn: (request): ScriptedOpenAiTurn => {
       const last = lastUserOrToolMessage(request);
@@ -530,9 +656,7 @@ test("Slice 4B E2E: watch reconnect with lastEventId delivers only missed entrie
     const ac1 = new AbortController();
     let savedEventId: string | undefined;
     const firstStreamLoop = (async () => {
-      for await (const event of fixture.client.streamConversation(projectId, "router", {
-        signal: ac1.signal,
-      })) {
+      for await (const event of fixture.client.streamRouter(projectId, { signal: ac1.signal })) {
         if (event.type === "snapshot" || event.type === "patch") {
           if (event.eventId !== undefined) savedEventId = event.eventId;
           if (JSON.stringify(event.view.entries).includes("Alpha response complete.")) {
@@ -542,7 +666,7 @@ test("Slice 4B E2E: watch reconnect with lastEventId delivers only missed entrie
       }
     })();
 
-    const send1 = await fixture.runCli(["send", projectId, "First turn", "--json"]);
+    const send1 = await fixture.runCli(["send", "First turn", "-p", projectId, "--json"]);
     assert.equal(send1.code, 0, send1.stderr);
     await firstStreamLoop;
 
@@ -550,14 +674,8 @@ test("Slice 4B E2E: watch reconnect with lastEventId delivers only missed entrie
     const lastSeenId = Number(savedEventId);
     assert.ok(Number.isSafeInteger(lastSeenId) && lastSeenId >= 1);
 
-    const send2 = await fixture.runCli(["send", projectId, "Second turn", "--json"]);
+    const send2 = await fixture.runCli(["send", "Second turn", "-p", projectId, "--wait"]);
     assert.equal(send2.code, 0, send2.stderr);
-    await waitFor(async () => {
-      const page = await fixture.client.listEntries(projectId, "router", { order: "descending" });
-      return page.entries.some((entry) =>
-        JSON.stringify(entry).includes("Beta response complete."),
-      );
-    }, "turn 2 to commit while disconnected");
 
     const ac2 = new AbortController();
     let resumedSnapshotEntries: number[] = [];
@@ -566,7 +684,7 @@ test("Slice 4B E2E: watch reconnect with lastEventId delivers only missed entrie
     let thirdTurnEventId: string | undefined;
 
     const resumedLoop = (async () => {
-      for await (const event of fixture.client.streamConversation(projectId, "router", {
+      for await (const event of fixture.client.streamRouter(projectId, {
         lastEventId: savedEventId,
         signal: ac2.signal,
       })) {
@@ -591,26 +709,25 @@ test("Slice 4B E2E: watch reconnect with lastEventId delivers only missed entrie
     assert.equal(resumedText.includes("First turn"), false);
     assert.ok(resumedText.includes("Beta response complete."));
 
-    const send3 = await fixture.runCli(["send", projectId, "Third turn", "--json"]);
+    const send3 = await fixture.runCli(["send", "Third turn", "-p", projectId, "--json"]);
     assert.equal(send3.code, 0, send3.stderr);
     await resumedLoop;
     assert.ok(thirdTurnEventId !== undefined && Number(thirdTurnEventId) > lastSeenId);
 
-    const cliWatchResumed = fixture.spawnCli([
-      "watch",
-      projectId,
+    const cliLogsResumed = await fixture.runCli([
+      "logs",
       "router",
+      "-p",
+      projectId,
       "--last-event-id",
       savedEventId,
+      "--no-follow",
       "--json",
     ]);
-    const ndjson = await cliWatchResumed.waitForStdout((out) => out.includes("\n"), 10_000);
-    await cliWatchResumed.stop();
-
-    const firstEvent = JSON.parse(ndjson.trim().split("\n")[0] ?? "{}") as {
+    assert.equal(cliLogsResumed.code, 0, cliLogsResumed.stderr);
+    const firstEvent = JSON.parse(cliLogsResumed.stdout.trim().split("\n")[0] ?? "{}") as {
       type?: string;
       view?: unknown;
-      eventId?: string;
     };
     assert.equal(firstEvent.type, "snapshot");
     const parsedSnapshot = parseWithSchema(ConversationSnapshotEventSchema, {
@@ -620,14 +737,13 @@ test("Slice 4B E2E: watch reconnect with lastEventId delivers only missed entrie
     assert.ok(parsedSnapshot.view.entries.every((entry) => entry.id > lastSeenId));
     const cliResumedDump = JSON.stringify(parsedSnapshot.view.entries);
     assert.equal(cliResumedDump.includes("Alpha response complete."), false);
-    assert.equal(cliResumedDump.includes("First turn"), false);
     assert.ok(cliResumedDump.includes("Beta response complete."));
     assert.ok(cliResumedDump.includes("Gamma response complete."));
 
     const ascIds: number[] = [];
     let cursor: string | undefined;
     do {
-      const page = await fixture.client.listEntries(projectId, "router", {
+      const page = await fixture.client.listRouterEntries(projectId, {
         order: "ascending",
         limit: 2,
         ...(cursor === undefined ? {} : { cursor }),
@@ -640,7 +756,7 @@ test("Slice 4B E2E: watch reconnect with lastEventId delivers only missed entrie
     const descIds: number[] = [];
     cursor = undefined;
     do {
-      const page = await fixture.client.listEntries(projectId, "router", {
+      const page = await fixture.client.listRouterEntries(projectId, {
         order: "descending",
         limit: 2,
         ...(cursor === undefined ? {} : { cursor }),
@@ -652,14 +768,6 @@ test("Slice 4B E2E: watch reconnect with lastEventId delivers only missed entrie
 
     assert.ok(ascIds.length >= 6);
     assert.deepEqual([...descIds].reverse(), ascIds);
-    const fullPage = await fixture.client.listEntries(projectId, "router", {
-      order: "ascending",
-      limit: 500,
-    });
-    const fullDump = JSON.stringify(fullPage.entries);
-    assert.ok(fullDump.includes("Alpha response complete."));
-    assert.ok(fullDump.includes("Beta response complete."));
-    assert.ok(fullDump.includes("Gamma response complete."));
   } finally {
     await fixture.cleanup();
   }

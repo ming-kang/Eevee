@@ -167,11 +167,11 @@ async function createProject(fixture: DaemonFixture): Promise<string> {
 
 async function routerText(fixture: DaemonFixture, projectId: string): Promise<string> {
   const client = await fixture.client();
-  const entries = await client.listEntries(projectId, "router", { limit: 500 });
+  const entries = await client.listRouterEntries(projectId, { limit: 500 });
   return entries.entries.map((entry) => JSON.stringify(entry)).join("\n");
 }
 
-test("4D start/status, crash restart, idempotent start, and graceful stop clean up processes and state", async () => {
+test("4D start/status/restart, crash restart, idempotent start, and graceful stop clean up processes and state", async () => {
   const fixture = await createDaemonFixture(() => ({ textChunks: ["unused"] }));
   try {
     const [firstStart, secondStart] = await Promise.all([
@@ -200,11 +200,23 @@ test("4D start/status, crash restart, idempotent start, and graceful stop clean 
     assert.equal(running.enginePid, firstEnginePid);
     assert.equal(running.supervisorPid, supervisorPid);
 
-    process.kill(firstEnginePid, "SIGKILL");
+    // Test explicit ev restart command
+    const explicitRestart = jsonOutput(await fixture.runCli(["restart", "--port", "0", "--json"]));
+    assert.equal(explicitRestart.status, "running");
+    assert.equal(explicitRestart.outcome, "started");
+    assert.equal(explicitRestart.previousStop, "stopped");
+    const restartedByCmdPid = Number(explicitRestart.enginePid);
+    const restartedSupervisorPid = Number(explicitRestart.supervisorPid);
+    assert.notEqual(restartedByCmdPid, firstEnginePid);
+    assert.notEqual(restartedSupervisorPid, supervisorPid);
+    assert.ok(isProcessAlive(restartedByCmdPid));
+    assert.ok(isProcessAlive(restartedSupervisorPid));
+
+    process.kill(restartedByCmdPid, "SIGKILL");
     await waitFor(async () => {
       const engine = await readEngineState(join(fixture.homeDir, "engine.json"));
       const supervisor = await readSupervisorState(join(fixture.homeDir, "supervisor.json"));
-      if (engine === undefined || engine.pid === firstEnginePid) return false;
+      if (engine === undefined || engine.pid === restartedByCmdPid) return false;
       if (supervisor?.restartCount !== 1 || supervisor.enginePid !== engine.pid) return false;
       try {
         const client = await fixture.client();
@@ -217,12 +229,12 @@ test("4D start/status, crash restart, idempotent start, and graceful stop clean 
     const restarted = jsonOutput(await fixture.runCli(["status", "--json"]));
     assert.equal(restarted.status, "running");
     assert.equal(restarted.restartCount, 1);
-    assert.notEqual(restarted.enginePid, firstEnginePid);
+    assert.notEqual(restarted.enginePid, restartedByCmdPid);
     const secondEnginePid = Number(restarted.enginePid);
 
     assertCliOk(await fixture.runCli(["stop"]));
     await waitFor(
-      () => !isProcessAlive(supervisorPid) && !isProcessAlive(secondEnginePid),
+      () => !isProcessAlive(restartedSupervisorPid) && !isProcessAlive(secondEnginePid),
       "supervisor and replacement Engine to exit",
     );
     assert.equal(await readEngineState(join(fixture.homeDir, "engine.json")), undefined);
@@ -350,7 +362,7 @@ test("4D graceful stop and restart recovers an unfinished Router run without dup
   try {
     assertCliOk(await fixture.runCli(["start", "--port", "0"]));
     const projectId = await createProject(fixture);
-    assertCliOk(await fixture.runCli(["send", projectId, "resume this run"]));
+    assertCliOk(await fixture.runCli(["send", "resume this run", "-p", projectId]));
     await waitFor(() => requestCount >= 1, "first Router model request");
 
     assertCliOk(await fixture.runCli(["stop"]));
@@ -373,7 +385,7 @@ test("4D graceful stop and restart recovers an unfinished Router run without dup
   }
 });
 
-test("4D Engine crash during a Worker run resumes and hands off exactly once", async () => {
+test("4D Engine crash during a Ticket run resumes and hands off exactly once", async () => {
   let releaseFirstWorker: (() => void) | undefined;
   const firstWorkerGate = new Promise<void>((resolve) => {
     releaseFirstWorker = resolve;
@@ -396,18 +408,38 @@ test("4D Engine crash during a Worker run resumes and hands off exactly once", a
       return {
         toolCalls: [
           {
-            name: "worker",
+            name: "ticket",
             arguments: {
-              action: "spawn",
-              name: "durable-worker",
-              prompt: "do durable work",
+              action: "create",
               title: "Durable work",
+              body: "do durable work",
             },
           },
         ],
       };
     }
-    if (last.role === "tool" && last.toolName === "worker") {
+    if (
+      last.role === "tool" &&
+      last.toolName === "ticket" &&
+      last.text.includes("Created draft ticket ")
+    ) {
+      const match = /ticket-[a-z0-9]{6}/.exec(last.text);
+      if (match !== null) {
+        return {
+          toolCalls: [
+            {
+              name: "ticket",
+              arguments: { action: "start", ticketId: match[0] },
+            },
+          ],
+        };
+      }
+    }
+    if (
+      last.role === "tool" &&
+      last.toolName === "ticket" &&
+      last.text.includes("Started ticket ")
+    ) {
       return { textChunks: ["Delegated durable work."] };
     }
     throw new Error(`Unexpected request: ${JSON.stringify(last)}`);
@@ -415,8 +447,8 @@ test("4D Engine crash during a Worker run resumes and hands off exactly once", a
   try {
     assertCliOk(await fixture.runCli(["start", "--port", "0"]));
     const projectId = await createProject(fixture);
-    assertCliOk(await fixture.runCli(["send", projectId, "start crash test"]));
-    await waitFor(() => workerAttempts >= 1, "first Worker model request");
+    assertCliOk(await fixture.runCli(["send", "start crash test", "-p", projectId]));
+    await waitFor(() => workerAttempts >= 1, "first Ticket worker model request");
     const firstEngine = await readEngineState(join(fixture.homeDir, "engine.json"));
     const supervisor = await readSupervisorState(join(fixture.homeDir, "supervisor.json"));
     assert.ok(firstEngine);
@@ -433,7 +465,7 @@ test("4D Engine crash during a Worker run resumes and hands off exactly once", a
           return false;
         }
       },
-      "Worker recovery and final Router reply",
+      "Ticket worker recovery and final Router reply",
       25_000,
     );
     releaseFirstWorker?.();
@@ -442,11 +474,10 @@ test("4D Engine crash during a Worker run resumes and hands off exactly once", a
     assert.equal(text.includes("late first attempt"), false);
     assert.equal(workerAttempts, 2);
 
-    const board = await (await fixture.client()).getBoard(projectId);
-    assert.equal(board.workers.length, 1);
-    const workerId = board.workers[0]?.id;
-    assert.ok(workerId !== undefined);
-    assert.equal(board.tickets.find((ticket) => ticket.workerId === workerId)?.status, "open");
+    const state = await (await fixture.client()).getProjectState(projectId);
+    assert.equal(state.tickets.length, 1);
+    assert.equal(state.tickets[0]?.ticket.status, "open");
+    assert.equal(state.tickets[0]?.activity, "idle");
     const currentSupervisor = await readSupervisorState(join(fixture.homeDir, "supervisor.json"));
     assert.equal(currentSupervisor?.pid, supervisor.pid);
     assert.equal(currentSupervisor?.restartCount, 1);
