@@ -31,10 +31,13 @@ import {
 } from "@earendil-works/pi-durable";
 import { obj, str } from "@earendil-works/pi-schema";
 import {
+  clipMiddle,
   createMemoryExtension,
   Dreamer,
   ENTRY_PAGE,
   type EntryPager,
+  leafOf,
+  leafSpan,
   MEMORY_EXTENSION,
   type MemoryBinding,
   MemoryBucketDoc,
@@ -42,6 +45,8 @@ import {
   MemoryStore,
   type RecallBudget,
   type Summarize,
+  type SummaryTask,
+  sourceOf,
 } from "../src/index.ts";
 
 type CapturedCall = {
@@ -628,6 +633,188 @@ test("memory compaction falls back to native compaction when forest view exceeds
       entryText(summaries[0] as EntryRecord).includes("Native fallback on oversized view."),
     );
   } finally {
+    await harness.close(BACKGROUND_CONTEXT);
+  }
+});
+
+test("large toolResult preserves middle content for leafOf, search, and zoom(id, 1) while Dreamer clips summarizer input to SOURCE_CHARS", async () => {
+  const bindings = new Map<ConversationId, MemoryBinding>();
+  const toolMiddleToken = "UNIQUE_MIDDLE_TOOL_TOKEN_7741";
+  const userMiddleToken = "UNIQUE_MIDDLE_USER_TOKEN_9912";
+  const largeToolOutput = `${"A".repeat(25_000)} ${toolMiddleToken} ${"B".repeat(25_000)}`;
+  const largeUserPrompt = `${"U".repeat(35_000)} ${userMiddleToken} ${"V".repeat(35_000)}`;
+  assert.ok(largeToolOutput.length > 40_000);
+  assert.ok(largeUserPrompt.length > 60_000);
+
+  let zoomToolResult: NestedToolExecutionResult | undefined;
+  let zoomUserResult: NestedToolExecutionResult | undefined;
+  let toolLeafIndex = -1;
+  let userLeafIndex = -1;
+
+  const toolExt = defineExtension({
+    name: "test.large-tool",
+    tools: [
+      defineTool({
+        name: "dump_large_output",
+        description: "Return a > 40,000-char tool output with a token in the middle.",
+        parameters: obj({}),
+        async execute() {
+          return { output: [{ type: "text", text: largeToolOutput }] };
+        },
+      }),
+      defineTool({
+        name: "probe_zoom_large",
+        description: "Invoke zoom(id, 1) on the large toolResult and user leaves.",
+        parameters: obj({}),
+        async execute(_args, api, context) {
+          zoomToolResult = await api.executeTool("zoom", { id: toolLeafIndex, n: 1 }, context);
+          zoomUserResult = await api.executeTool("zoom", { id: userLeafIndex, n: 1 }, context);
+          return { output: [{ type: "text", text: "probed" }] };
+        },
+      }),
+    ],
+  });
+
+  const { harness, faux, memoryExt } = await createMemoryHarness({
+    bindings,
+    extraExtensions: [toolExt],
+  });
+
+  let dreamer: Dreamer | undefined;
+  try {
+    const conv = await harness.createConversation(
+      {
+        ownership: { kind: "ownerless" },
+        agent: {
+          model: { provider: faux.provider.id, modelId: "faux-1" },
+          extensions: [memoryExt, toolExt],
+        },
+      },
+      BACKGROUND_CONTEXT,
+    );
+    const store = await MemoryStore.open(harness, conv.id, BACKGROUND_CONTEXT);
+    const capturedTasks: SummaryTask[] = [];
+    dreamer = new Dreamer({
+      store,
+      pager: pagerFor(conv),
+      summarizer: () => async (task) => {
+        capturedTasks.push(task);
+        return { text: `sum(${task.input[0]?.slice(0, 32) ?? ""})` };
+      },
+      harness,
+      context: BACKGROUND_CONTEXT,
+    });
+    bindings.set(conv.id, {
+      store,
+      budget: () => ({ compaction: null, view: { min: 100, max: 200 } }),
+      sync: (ctx) => dreamer?.sync(ctx) ?? Promise.resolve(),
+    });
+
+    faux.setResponses([
+      fauxAssistantMessage([fauxToolCall("dump_large_output", {})], { stopReason: "toolUse" }),
+      fauxAssistantMessage("Captured the large tool output."),
+    ]);
+
+    await submitAndWait(conv, largeUserPrompt);
+    await dreamer.sync();
+    await dreamer.idle();
+
+    const entriesPage = await conv.entries(
+      { order: "ascending" },
+      100,
+      undefined,
+      BACKGROUND_CONTEXT,
+    );
+    const toolEntry = entriesPage.items.find((entry) =>
+      (entry.model ?? []).some(
+        (message) => message.role === "toolResult" && message.toolName === "dump_large_output",
+      ),
+    );
+    assert.ok(toolEntry, "expected dump_large_output toolResult entry");
+
+    const rawToolLeaf = leafOf(toolEntry);
+    assert.ok(rawToolLeaf);
+    assert.equal(rawToolLeaf.kind, "tool");
+    assert.equal(rawToolLeaf.text, `dump_large_output: ${largeToolOutput}`);
+    assert.ok(rawToolLeaf.text.includes(toolMiddleToken));
+
+    const toolHits = store.search(toolMiddleToken, 10);
+    assert.equal(toolHits.length, 1);
+    assert.equal(toolHits[0]?.kind, "tool");
+    assert.ok(toolHits[0]?.snippet.includes(toolMiddleToken));
+    toolLeafIndex = toolHits[0]?.index ?? -1;
+    assert.ok(toolLeafIndex >= 0);
+
+    const userHits = store.search(userMiddleToken, 10);
+    assert.equal(userHits.length, 1);
+    assert.equal(userHits[0]?.kind, "user");
+    userLeafIndex = userHits[0]?.index ?? -1;
+    assert.ok(userLeafIndex >= 0);
+
+    const userLeaf = store.leaf(userLeafIndex);
+    assert.ok(userLeaf);
+    const userTask = capturedTasks.find((task) => task.input[0]?.startsWith("user: UUU"));
+    assert.ok(userTask, "expected Dreamer summarizer to receive the large user leaf");
+    assert.equal(userTask.input[0], clipMiddle(sourceOf(userLeaf), 60_000));
+    assert.ok(userTask.input[0]?.includes("characters omitted"));
+    assert.equal(userTask.input[0]?.includes(userMiddleToken), false);
+    assert.ok(store.node(leafSpan(toolLeafIndex)));
+
+    const calls: CapturedCall[] = [];
+    const capture =
+      (response: AssistantMessage) =>
+      (context: TranscriptContext, options?: SimpleStreamOptions) => {
+        calls.push({ messages: [...context.messages], options });
+        return response;
+      };
+
+    faux.setResponses([
+      fauxAssistantMessage(
+        [fauxToolCall("zoom", { id: toolLeafIndex, n: 1 }), fauxToolCall("probe_zoom_large", {})],
+        { stopReason: "toolUse" },
+      ),
+      capture(fauxAssistantMessage("Zoom verification complete.")),
+    ]);
+    await submitAndWait(conv, "Verify zoom(id, 1) returns full entries.");
+
+    const zoomToolMsg = calls[0]?.messages.find(
+      (message): message is ToolResultMessage =>
+        message.role === "toolResult" && message.toolName === "zoom",
+    );
+    assert.ok(zoomToolMsg, "expected direct zoom(id, 1) toolResult message");
+    assert.equal(zoomToolMsg.isError, false);
+    const zoomToolText = contentText(zoomToolMsg.content);
+    assert.ok(zoomToolText.includes(`dump_large_output: ${largeToolOutput}`));
+    assert.ok(zoomToolText.includes(toolMiddleToken));
+
+    assert.ok(zoomToolResult);
+    assert.equal(zoomToolResult.isError, false);
+    const zoomedTool = zoomToolResult.structuredOutput as {
+      kind: string;
+      id: number;
+      n: number;
+      leafKind: string;
+      text: string;
+    };
+    assert.equal(zoomedTool.kind, "leaf");
+    assert.equal(zoomedTool.id, toolLeafIndex);
+    assert.equal(zoomedTool.n, 1);
+    assert.equal(zoomedTool.leafKind, "tool");
+    assert.equal(zoomedTool.text, `dump_large_output: ${largeToolOutput}`);
+    assert.ok(zoomedTool.text.includes(toolMiddleToken));
+
+    assert.ok(zoomUserResult);
+    assert.equal(zoomUserResult.isError, false);
+    const zoomedUser = zoomUserResult.structuredOutput as {
+      kind: string;
+      id: number;
+      n: number;
+      text: string;
+    };
+    assert.equal(zoomedUser.text, largeUserPrompt);
+    assert.ok(zoomedUser.text.includes(userMiddleToken));
+  } finally {
+    await dreamer?.close();
     await harness.close(BACKGROUND_CONTEXT);
   }
 });

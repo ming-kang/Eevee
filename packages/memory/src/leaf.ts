@@ -1,6 +1,5 @@
 import type { Message } from "@earendil-works/pi-ai";
 import type { EntryRecord } from "@earendil-works/pi-durable";
-import { clipMiddle } from "./text.ts";
 
 export const ZOOM_TOOL = "zoom";
 export const SEARCH_TOOL = "search";
@@ -13,7 +12,6 @@ export const MEMORY_TOOLS = {
 const LOOKUPS: ReadonlySet<string> = new Set([ZOOM_TOOL, SEARCH_TOOL]);
 const EXCLUDED_STOP_REASONS: ReadonlySet<string> = new Set(["aborted", "error", "deferred"]);
 const CALL_MARK = "→ ";
-const TOOL_OUTPUT_CHARS = 30_000;
 
 export type LeafKind = "user" | "assistant" | "tool";
 
@@ -79,7 +77,7 @@ function textOf(message: Exclude<Message, { role: "system" }>): string {
         .map((part) => (part.type === "text" ? part.text : "[image]"))
         .join("\n");
       const status = message.isError ? " (error)" : "";
-      return `${message.toolName}${status}: ${clipMiddle(output, TOOL_OUTPUT_CHARS)}`;
+      return `${message.toolName}${status}: ${output}`;
     }
   }
 }

@@ -32,6 +32,7 @@ export type DreamerStatus = {
   readonly queuedMerges: number;
   readonly retrying: number;
   readonly failing: boolean;
+  readonly lastError?: string;
 };
 
 export type DreamerDeps = {
@@ -92,6 +93,10 @@ function isHigherPriorityMerge(a: Span, aDue: number, b: Span, bDue: number): bo
   return a.size < b.size;
 }
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 export class Dreamer {
   readonly #deps: DreamerDeps;
   readonly #merges: Span[];
@@ -105,6 +110,7 @@ export class Dreamer {
   #nextLeaf: number;
   #ingesting: Promise<void> = Promise.resolve();
   #failing = false;
+  #lastError: string | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #closed = false;
 
@@ -142,7 +148,10 @@ export class Dreamer {
   wake(): void {
     if (this.#closed) return;
     this.sync().then(
-      () => this.#pump(),
+      () => {
+        if (!this.#failing) this.#lastError = undefined;
+        this.#pump();
+      },
       (error) => this.#report(error, { phase: "ingest" }),
     );
   }
@@ -170,6 +179,7 @@ export class Dreamer {
       queuedMerges: this.#merges.length,
       retrying: this.#retries.size,
       failing: this.#failing,
+      ...(this.#lastError === undefined ? {} : { lastError: this.#lastError }),
     };
   }
 
@@ -388,6 +398,7 @@ export class Dreamer {
     }
     if (this.#closed) return;
     this.#failing = false;
+    this.#lastError = undefined;
     try {
       await this.#settle(span, text, usage);
     } catch (error) {
@@ -399,7 +410,10 @@ export class Dreamer {
     const { store } = this.#deps;
     await store.putNode(span, text, this.#deps.context, usage);
     const label = labelOf(span);
-    this.#retries.delete(label);
+    if (this.#retries.delete(label)) {
+      this.#failing = false;
+      this.#lastError = undefined;
+    }
     this.#needsModel.delete(label);
     const parent = parentOf(span);
     if (store.node(partnerOf(span)) !== undefined && store.node(parent) === undefined) {
@@ -418,6 +432,7 @@ export class Dreamer {
     // Clear in-flight before re-enqueuing so `#enqueue` accepts it; `#track`'s finally is idempotent.
     this.#inFlight.delete(label);
     this.#enqueue(span, true);
+    this.#lastError = errorMessage(error);
     if (!this.#failing) {
       this.#failing = true;
       this.#report(error, { phase, span });
@@ -425,6 +440,7 @@ export class Dreamer {
   }
 
   #report(error: unknown, info: DreamerErrorInfo): void {
+    this.#lastError = errorMessage(error);
     if (this.#deps.onError !== undefined) {
       this.#deps.onError(error, info);
       return;

@@ -691,3 +691,167 @@ test("addUsage accumulates imageOutput across successive records", () => {
   addUsage(direct, makeUsage(1, 1, { imageOutput: 2 }));
   assert.equal(direct.imageOutput, 2);
 });
+
+function deferred<T = void>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+test("Dreamer.status() tracks failing and lastError across summarize retries and clears on recovery", async () => {
+  const storage = new MemoryStorage();
+  const { harness } = await openHarness(storage);
+  const errors: DreamerErrorInfo[] = [];
+  const attempt2Gate = deferred();
+  const attempt3Gate = deferred();
+  let attempts = 0;
+
+  const summarize: Summarize = async () => {
+    attempts++;
+    if (attempts === 1) {
+      throw new Error("rate limit exceeded");
+    }
+    if (attempts === 2) {
+      await attempt2Gate.promise;
+      throw "gateway timeout";
+    }
+    await attempt3Gate.promise;
+    return { text: "recovered summary" };
+  };
+
+  try {
+    const conv = await harness.createConversation(
+      { ownership: { kind: "ownerless" } },
+      BACKGROUND_CONTEXT,
+    );
+    const store = await MemoryStore.open(harness, conv.id, BACKGROUND_CONTEXT);
+    const dreamer = new Dreamer({
+      store,
+      pager: pagerFor(conv),
+      summarizer: () => summarize,
+      context: BACKGROUND_CONTEXT,
+      retryBaseMs: 15,
+      retryMaxMs: 30,
+      onError: (_error, info) => errors.push(info),
+    });
+
+    try {
+      const initial = dreamer.status();
+      assert.equal(initial.failing, false);
+      assert.equal(initial.lastError, undefined);
+      assert.equal("lastError" in initial, false);
+
+      await writeUserEntry(conv, `Long entry requiring model summary ${"token ".repeat(220)}`);
+      await writeUserEntry(conv, "Short free entry");
+      dreamer.wake();
+
+      await waitUntil(() => dreamer.status().failing && store.node(leafSpan(1)) !== undefined);
+      assert.equal(attempts >= 1, true);
+      const afterFirstFailure = dreamer.status();
+      assert.equal(afterFirstFailure.failing, true);
+      assert.equal(afterFirstFailure.lastError, "rate limit exceeded");
+      assert.equal(afterFirstFailure.retrying, 1);
+
+      attempt2Gate.resolve();
+      await waitUntil(() => dreamer.status().lastError === "gateway timeout");
+      const afterSecondFailure = dreamer.status();
+      assert.equal(afterSecondFailure.failing, true);
+      assert.equal(afterSecondFailure.lastError, "gateway timeout");
+      assert.equal(errors.length, 1);
+
+      attempt3Gate.resolve();
+      await waitUntil(
+        () => store.node(leafSpan(0)) === "recovered summary" && dreamer.status().retrying === 0,
+      );
+      const recovered = dreamer.status();
+      assert.equal(recovered.failing, false);
+      assert.equal(recovered.lastError, undefined);
+      assert.equal("lastError" in recovered, false);
+    } finally {
+      attempt2Gate.resolve();
+      attempt3Gate.resolve();
+      await dreamer.close();
+    }
+  } finally {
+    await harness.close(BACKGROUND_CONTEXT);
+  }
+});
+
+test("Dreamer.status() tracks store and ingest failures and clears on #settle recovery", async () => {
+  const storage = new MemoryStorage();
+  const { harness } = await openHarness(storage);
+
+  try {
+    const conv = await harness.createConversation(
+      { ownership: { kind: "ownerless" } },
+      BACKGROUND_CONTEXT,
+    );
+    await writeUserEntry(conv, "Short free leaf");
+
+    const store = await MemoryStore.open(harness, conv.id, BACKGROUND_CONTEXT);
+    const originalPutNode = store.putNode.bind(store);
+    const retryStoreGate = deferred();
+    let putAttempts = 0;
+    store.putNode = async (span, text, context, usage) => {
+      putAttempts++;
+      if (putAttempts === 1) {
+        throw new Error("sqlite busy");
+      }
+      await retryStoreGate.promise;
+      return originalPutNode(span, text, context, usage);
+    };
+
+    const basePager = pagerFor(conv);
+    let failIngest = true;
+    const pager: EntryPager = (minEntryId, cursor, context) => {
+      if (failIngest) {
+        failIngest = false;
+        return Promise.reject(new Error("storage offline"));
+      }
+      return basePager(minEntryId, cursor, context);
+    };
+
+    const reported: DreamerErrorInfo[] = [];
+    const dreamer = new Dreamer({
+      store,
+      pager,
+      summarizer: () => undefined,
+      context: BACKGROUND_CONTEXT,
+      retryBaseMs: 15,
+      retryMaxMs: 30,
+      onError: (_error, info) => reported.push(info),
+    });
+
+    try {
+      dreamer.wake();
+      await waitUntil(() => reported.length === 1);
+      assert.equal(reported[0]?.phase, "ingest");
+      assert.equal(dreamer.status().lastError, "storage offline");
+
+      dreamer.wake();
+      await waitUntil(
+        () => dreamer.status().failing && dreamer.status().lastError === "sqlite busy",
+      );
+      assert.equal(dreamer.status().failing, true);
+      assert.equal(dreamer.status().lastError, "sqlite busy");
+
+      retryStoreGate.resolve();
+      await waitUntil(
+        () => store.node(leafSpan(0)) !== undefined && dreamer.status().retrying === 0,
+      );
+      const recovered = dreamer.status();
+      assert.equal(recovered.failing, false);
+      assert.equal(recovered.lastError, undefined);
+      assert.equal("lastError" in recovered, false);
+    } finally {
+      retryStoreGate.resolve();
+      await dreamer.close();
+    }
+  } finally {
+    await harness.close(BACKGROUND_CONTEXT);
+  }
+});
