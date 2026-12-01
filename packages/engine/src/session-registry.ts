@@ -71,6 +71,15 @@ export class KeyedSessionRegistry<TSession extends ManagedSessionEntry<TFrame>, 
     return session;
   }
 
+  hasActive(predicate: (session: TSession) => boolean): boolean {
+    for (const session of this.#sessions.values()) {
+      if (!session.stream.terminal && predicate(session)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   async cancelWhere(
     predicate: (session: TSession) => boolean,
     cancelFn: (session: TSession) => void,

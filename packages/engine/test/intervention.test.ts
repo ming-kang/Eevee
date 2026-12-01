@@ -1273,3 +1273,89 @@ test("streamTicketTask closes cleanly with end reason='closed' on server shutdow
     }
   });
 });
+
+test("HTTP returns 410 log_unavailable when a finished ticket task disk log is deleted", async () => {
+  await withTempDir(async (dir) => {
+    const home = join(dir, "home");
+    const ws = join(dir, "ws");
+    await mkdir(ws, { recursive: true });
+    const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
+    const models = createModels();
+    models.setProvider(faux.provider);
+
+    const nodeBin = JSON.stringify(process.execPath.replace(/\\/g, "/"));
+    const quickCmd = `${nodeBin} -e 'console.log("finished-log-line");'`;
+    const brain: FauxResponseFactory = (context) => {
+      const last = lastMessage(context);
+      if (last?.role === "user" && messageText(last).includes("run-quick")) {
+        return fauxAssistantMessage(
+          [fauxToolCall("bash", { command: quickCmd, background: true })],
+          { stopReason: "toolUse" },
+        );
+      }
+      if (last?.role === "toolResult" && last.toolName === "bash") {
+        return fauxAssistantMessage("started quick task");
+      }
+      return fauxAssistantMessage("ack");
+    };
+    faux.setResponses(Array.from({ length: 10 }, () => brain));
+
+    let projectId = "";
+    let ticketId = "";
+    let logPath = "";
+
+    const first = await startForegroundEngine({
+      dataDir: home,
+      port: 0,
+      models,
+      defaultModelSlots: {
+        router: { provider: faux.provider.id, modelId: MODEL_ID },
+        worker: { provider: faux.provider.id, modelId: MODEL_ID },
+      },
+    });
+    try {
+      const client = new EeveeClient({ baseUrl: first.url, token: first.token });
+      projectId = (await client.createProject({ workspaces: [ws], title: "LogGone" })).project.id;
+      ticketId = (await client.createTicket(projectId, { title: "TaskLog" })).ticket.ticket.id;
+      await client.startTicket(projectId, ticketId, { prompt: "run-quick" });
+
+      await waitFor(async () => {
+        const res = await client.listTicketTasks(projectId, ticketId, { status: "finished" });
+        const finished = res.tasks.find((t) => t.id === "task-1");
+        if (finished?.logPath) logPath = finished.logPath;
+        return finished !== undefined;
+      }, "task-1 to finish");
+
+      const beforeDelete = await client.readTicketTask(projectId, ticketId, "task-1");
+      assert.match(beforeDelete.output.text, /finished-log-line/);
+      assert.ok(logPath.length > 0);
+    } finally {
+      await first.close();
+    }
+
+    await rm(logPath, { force: true });
+
+    const second = await startForegroundEngine({
+      dataDir: home,
+      port: 0,
+      models,
+      defaultModelSlots: {
+        router: { provider: faux.provider.id, modelId: MODEL_ID },
+        worker: { provider: faux.provider.id, modelId: MODEL_ID },
+      },
+    });
+    try {
+      const client = new EeveeClient({ baseUrl: second.url, token: second.token });
+      const isLogUnavailable = (err: unknown): boolean =>
+        err instanceof EeveeApiError && err.status === 410 && err.error.code === "log_unavailable";
+
+      await assert.rejects(client.readTicketTask(projectId, ticketId, "task-1"), isLogUnavailable);
+      await assert.rejects(async () => {
+        for await (const _ of client.streamTicketTask(projectId, ticketId, "task-1")) {
+        }
+      }, isLogUnavailable);
+    } finally {
+      await second.close();
+    }
+  });
+});

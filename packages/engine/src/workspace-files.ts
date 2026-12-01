@@ -1,7 +1,8 @@
+import type { Dirent } from "node:fs";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
-import { createIgnoreRule, type IgnoreRule, isIgnoredByRules } from "@eevee/agent";
+import { createIgnoreRule, errorCode, type IgnoreRule, isIgnoredByRules } from "@eevee/agent";
 import type { UserInput } from "@eevee/core";
 import {
   filePartText,
@@ -103,6 +104,18 @@ function isContainedIn(root: string, candidate: string): boolean {
   return rel !== ".." && !rel.startsWith(`..${sep}`);
 }
 
+function workspaceUnreadableError(targetPath: string, error: unknown): EngineError {
+  const code = errorCode(error);
+  const status = code === "EACCES" || code === "EPERM" ? 403 : 422;
+  const detail = error instanceof Error ? error.message : String(error);
+  return new EngineError(
+    status,
+    "workspace_unreadable",
+    `Workspace path is unreadable: ${targetPath}`,
+    detail,
+  );
+}
+
 export async function resolveInsideWorkspace(root: string, relPath: string): Promise<string> {
   if (relPath.length === 0 || relPath.includes("\0") || isAbsolute(relPath)) {
     throw new EngineError(400, "invalid_path", `Invalid workspace file path: ${relPath}`);
@@ -113,10 +126,19 @@ export async function resolveInsideWorkspace(root: string, relPath: string): Pro
     throw new EngineError(400, "invalid_path", `Path escapes workspace: ${relPath}`);
   }
   let realRoot: string;
+  try {
+    realRoot = await realpath(resolvedRoot);
+  } catch (error) {
+    throw workspaceUnreadableError(resolvedRoot, error);
+  }
   let realCandidate: string;
   try {
-    [realRoot, realCandidate] = await Promise.all([realpath(resolvedRoot), realpath(candidate)]);
-  } catch {
+    realCandidate = await realpath(candidate);
+  } catch (error) {
+    const code = errorCode(error);
+    if (code === "EACCES" || code === "EPERM") {
+      throw workspaceUnreadableError(candidate, error);
+    }
     throw new EngineError(404, "file_not_found", `Workspace file not found: ${relPath}`);
   }
   if (!isContainedIn(realRoot, realCandidate)) {
@@ -169,8 +191,18 @@ async function scanWorkspace(
     const current = queue.shift();
     if (current === undefined) break;
     if (current.depth > MAX_DEPTH) continue;
-    const entries = await readdir(current.dir, { withFileTypes: true }).catch(() => undefined);
-    if (entries === undefined) continue;
+    let entries: Dirent[];
+    if (current.depth === 0) {
+      try {
+        entries = await readdir(current.dir, { withFileTypes: true });
+      } catch (error) {
+        throw workspaceUnreadableError(resolvedRoot, error);
+      }
+    } else {
+      const nested = await readdir(current.dir, { withFileTypes: true }).catch(() => undefined);
+      if (nested === undefined) continue;
+      entries = nested;
+    }
     scanned += entries.length;
 
     for (const entry of entries) {

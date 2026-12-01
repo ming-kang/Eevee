@@ -43,6 +43,12 @@ import {
   SkillPolicyMapSchema,
   type ToolsSettings,
 } from "@eevee/protocol";
+import {
+  redactMcpServerMap,
+  redactModelsConfig,
+  restoreMcpServerMap,
+  restoreModelsConfig,
+} from "./config-redaction.ts";
 import type { DataDirLayout } from "./data-dir.ts";
 import { EngineError, guardAsync, guardSync } from "./engine-error.ts";
 import { GLOBAL_MCP_OAUTH_SCOPE, projectMcpOAuthScope } from "./mcp-oauth-sessions.ts";
@@ -333,25 +339,36 @@ function isEnoent(error: unknown): boolean {
   return error instanceof Error && "code" in error && error.code === "ENOENT";
 }
 
+export type ExportConfigOptions = {
+  readonly includeSecrets?: boolean;
+};
+
 export type ExportConfigDeps = {
   readonly layout: DataDirLayout;
   readonly store: EngineStore;
 };
 
-export async function exportEngineConfig(deps: ExportConfigDeps): Promise<ConfigBundle> {
+export async function exportEngineConfig(
+  deps: ExportConfigDeps,
+  opts?: ExportConfigOptions,
+): Promise<ConfigBundle> {
+  const includeSecrets = opts?.includeSecrets === true;
   let modelsConfig: Record<string, unknown> | undefined;
   try {
     const text = await readFile(deps.layout.modelsFile, "utf8");
-    modelsConfig = parseModelsConfig(text) as unknown as Record<string, unknown>;
+    const parsed = parseModelsConfig(text) as unknown as Record<string, unknown>;
+    modelsConfig = includeSecrets ? parsed : redactModelsConfig(parsed);
   } catch (error) {
     if (!isEnoent(error)) throw error;
   }
   const skillsPolicy = deps.store.getKvParsed(KV_SKILLS_POLICY, SkillPolicyMapSchema);
+  const rawMcpServers = getMcpServersRecord(deps.store);
+  const mcpServers = includeSecrets ? rawMcpServers : redactMcpServerMap(rawMcpServers);
   return {
     version: 1,
     settings: readEngineSettings(deps.store),
     modelProfiles: readModelProfiles(deps.store),
-    mcpServers: getMcpServersRecord(deps.store),
+    mcpServers,
     ...(skillsPolicy === undefined ? {} : { skillsPolicy }),
     ...(modelsConfig === undefined ? {} : { modelsConfig }),
   };
@@ -614,32 +631,47 @@ export async function importEngineConfig(
   input: ConfigBundle,
 ): Promise<ConfigBundle> {
   const bundle = parseWithSchema(ConfigBundleSchema, input, "ConfigBundle");
-  const parsedMcp = parseMcpConfig({ mcpServers: bundle.mcpServers });
-  if (parsedMcp.errors.length > 0) {
-    throw new EngineError(400, "invalid_mcp_config", parsedMcp.errors.join("; "));
-  }
-
-  let parsedModelsConfig: ReturnType<typeof parseModelsConfig> | undefined;
-  if (bundle.modelsConfig !== undefined) {
-    try {
-      parsedModelsConfig = parseModelsConfig(JSON.stringify(bundle.modelsConfig));
-      composeProviders(parsedModelsConfig, { env: deps.env });
-    } catch (error) {
-      if (error instanceof ModelsConfigError || error instanceof Error) {
-        throw new EngineError(400, "invalid_models_config", error.message);
-      }
-      throw error;
-    }
-  }
 
   return deps.mutationQueue.enqueue("global", async () => {
     deps.assertOpen();
-    const previousModelsRaw =
-      parsedModelsConfig === undefined
-        ? undefined
-        : await withFileLock(deps.layout.modelsFile, () =>
-            readOptionalFileText(deps.layout.modelsFile),
-          );
+    const restoredMcpServers = restoreMcpServerMap(
+      bundle.mcpServers,
+      getMcpServersRecord(deps.store),
+    );
+    const parsedMcp = parseMcpConfig({ mcpServers: restoredMcpServers });
+    if (parsedMcp.errors.length > 0) {
+      throw new EngineError(400, "invalid_mcp_config", parsedMcp.errors.join("; "));
+    }
+
+    let previousModelsRaw: string | undefined;
+    let parsedModelsConfig: ReturnType<typeof parseModelsConfig> | undefined;
+    if (bundle.modelsConfig !== undefined) {
+      previousModelsRaw = await withFileLock(deps.layout.modelsFile, () =>
+        readOptionalFileText(deps.layout.modelsFile),
+      );
+      let existingModelsConfig: Record<string, unknown> | undefined;
+      if (previousModelsRaw !== undefined) {
+        try {
+          existingModelsConfig = parseModelsConfig(previousModelsRaw) as unknown as Record<
+            string,
+            unknown
+          >;
+        } catch {
+          existingModelsConfig = undefined;
+        }
+      }
+      const restoredModelsConfig = restoreModelsConfig(bundle.modelsConfig, existingModelsConfig);
+      try {
+        parsedModelsConfig = parseModelsConfig(JSON.stringify(restoredModelsConfig));
+        composeProviders(parsedModelsConfig, { env: deps.env });
+      } catch (error) {
+        if (error instanceof ModelsConfigError || error instanceof Error) {
+          throw new EngineError(400, "invalid_models_config", error.message);
+        }
+        throw error;
+      }
+    }
+
     let modelsWritten = false;
 
     await applyGlobalMcpReplacement(deps, {
@@ -688,7 +720,7 @@ export type SettingsHandle = {
   put(next: EngineSettings): Promise<EngineSettings>;
   getModelProfiles(): ModelProfilesDocument;
   putModelProfiles(doc: ModelProfilesDocument): Promise<ModelProfilesDocument>;
-  exportConfig(): Promise<ConfigBundle>;
+  exportConfig(opts?: ExportConfigOptions): Promise<ConfigBundle>;
   importConfig(input: ConfigBundle): Promise<ConfigBundle>;
 };
 
@@ -714,7 +746,7 @@ export function createSettingsHandle(deps: ImportConfigDeps): SettingsHandle {
         return putModelProfiles(deps.store, doc);
       }),
     ),
-    exportConfig: guardAsync(deps.assertOpen, () => exportEngineConfig(deps)),
+    exportConfig: guardAsync(deps.assertOpen, (opts) => exportEngineConfig(deps, opts)),
     importConfig: guardAsync(deps.assertOpen, (input) => importEngineConfig(deps, input)),
   };
 }

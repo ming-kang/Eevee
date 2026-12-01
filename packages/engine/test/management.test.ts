@@ -1354,7 +1354,7 @@ test("EngineStore uses frozen v1 document schema, evolves optional project field
     };
 
     assert.deepEqual(inspectDb(freshDb), {
-      userVersion: 1,
+      userVersion: 2,
       columns: ["id", "doc_json", "created_at", "updated_at"],
     });
 
@@ -1363,7 +1363,7 @@ test("EngineStore uses frozen v1 document schema, evolves optional project field
     assert.deepEqual(store1Reopened.getProject(created.id)?.env, { API_MODE: "local" });
     assert.equal(store1Reopened.getProject(created.id)?.instructions, "Follow rules");
     store1Reopened.close();
-    assert.equal(inspectDb(freshDb).userVersion, 1);
+    assert.equal(inspectDb(freshDb).userVersion, 2);
 
     const minimalDocDb = join(dir, "minimal-doc.sqlite");
     const rawMinimal = EngineStore.open(minimalDocDb);
@@ -1983,6 +1983,222 @@ test("project.env propagates to dedicated project MCP hub and hot-reloads on pro
 
       await client.updateProject(projectId, { env: { PROJ_TOKEN: "v2" } });
       await waitFor(() => seenEnvs.some((e) => e.PROJ_TOKEN === "v2"), "updated project.env MCP");
+    } finally {
+      await foreground.close();
+    }
+  });
+});
+
+test("provider auth single-concurrency lock rejects concurrent startLogin, setApiKey, and logout with 409 auth_in_progress", async () => {
+  await withTempDir(async (dir) => {
+    const home = join(dir, "home");
+    const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
+    const credentials = new AuthStorage(join(home, "auth.json"));
+    const models = createModels({ credentials });
+    models.setProvider(createOAuthTestProvider("lock-a", faux));
+    models.setProvider(createOAuthTestProvider("lock-b", faux));
+
+    const foreground = await startForegroundEngine({
+      dataDir: home,
+      port: 0,
+      models,
+      credentials,
+    });
+
+    try {
+      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const started = await client.startProviderLogin("lock-a", { type: "oauth" });
+
+      let sawPrompt!: () => void;
+      const promptReady = new Promise<void>((resolve) => {
+        sawPrompt = resolve;
+      });
+      const streamDone = (async () => {
+        for await (const evt of client.streamLoginSession("lock-a", started.sessionId)) {
+          if (evt.type === "prompt") sawPrompt();
+        }
+      })();
+
+      await promptReady;
+
+      const isAuthInProgress = (err: unknown): boolean =>
+        err instanceof EeveeApiError && err.status === 409 && err.error.code === "auth_in_progress";
+
+      await assert.rejects(
+        client.startProviderLogin("lock-a", { type: "oauth" }),
+        isAuthInProgress,
+      );
+      await assert.rejects(
+        client.startProviderLogin("lock-a", { type: "api_key" }),
+        isAuthInProgress,
+      );
+      await assert.rejects(
+        client.setProviderApiKey("lock-a", { key: "k-blocked" }),
+        isAuthInProgress,
+      );
+      await assert.rejects(client.logoutProvider("lock-a"), isAuthInProgress);
+
+      assert.deepEqual(await client.setProviderApiKey("lock-b", { key: "k-other" }), { ok: true });
+
+      await client.cancelLoginSession("lock-a", started.sessionId);
+      await streamDone;
+
+      assert.deepEqual(await client.setProviderApiKey("lock-a", { key: "k-after" }), { ok: true });
+      assert.deepEqual(await client.logoutProvider("lock-a"), { ok: true });
+    } finally {
+      await foreground.close();
+    }
+  });
+});
+
+test("diagnostics and memory forest report Dreamer activation state and reason across hibernated, unconfigured, missing auth, idle, and failing states", async () => {
+  await withTempDir(async (dir) => {
+    const home = join(dir, "home");
+    const ws = join(dir, "ws");
+    await mkdir(ws, { recursive: true });
+
+    const routerFaux = fauxProvider({ models: [{ id: MODEL_ID }] });
+    routerFaux.setResponses([() => fauxAssistantMessage("Acknowledged detailed notes.")]);
+
+    const failingDreamerFaux = fauxProvider({ models: [{ id: "dreamer-fail" }] });
+    failingDreamerFaux.setResponses([
+      () =>
+        fauxAssistantMessage("", {
+          stopReason: "error",
+          errorMessage: "dreamer upstream 503",
+        }),
+    ]);
+    const failingDreamerProvider = createProvider({
+      id: "dreamer-fail-provider",
+      name: "Failing Dreamer Provider",
+      baseUrl: "https://dreamer-fail.example.com",
+      models: [
+        {
+          id: "dreamer-fail",
+          name: "Dreamer Fail",
+          api: "openai-completions",
+          provider: "dreamer-fail-provider",
+          baseUrl: "https://dreamer-fail.example.com",
+          input: ["text"],
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          reasoning: false,
+          contextWindow: 32_000,
+          maxTokens: 4_096,
+        },
+      ],
+      api: failingDreamerFaux.provider,
+      auth: {
+        apiKey: {
+          name: "Failing Dreamer Key",
+          resolve: async () => ({ auth: { apiKey: "dreamer-test-key" }, source: "test" }),
+        },
+      },
+    });
+
+    const credentials = new AuthStorage(join(home, "auth.json"));
+    const models = createModels({ credentials });
+    models.setProvider(routerFaux.provider);
+    models.setProvider(failingDreamerProvider);
+    models.setProvider(createOAuthTestProvider("unauthed-dreamer", routerFaux));
+
+    const foreground = await startForegroundEngine({
+      dataDir: home,
+      port: 0,
+      models,
+      credentials,
+      defaultModelSlots: {
+        router: { provider: routerFaux.provider.id, modelId: MODEL_ID },
+        worker: { provider: routerFaux.provider.id, modelId: MODEL_ID },
+      },
+      onPumpError: () => {},
+    });
+
+    try {
+      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const projectId = (await client.createProject({ workspaces: [ws], title: "DreamerDiag" }))
+        .project.id;
+
+      const diagHibernated = await client.getDiagnostics();
+      const projHib = diagHibernated.projects.find((p) => p.id === projectId);
+      assert.equal(projHib?.state, "hibernated");
+      assert.equal(projHib?.dreamerRunning, false);
+      assert.deepEqual(projHib?.dreamer, {
+        active: false,
+        running: false,
+        state: "hibernated",
+        reason: "Project is hibernated",
+      });
+
+      const handle = await foreground.engine.openProject(projectId);
+      const diagUnconfigured = await client.getDiagnostics();
+      const projUnconf = diagUnconfigured.projects.find((p) => p.id === projectId);
+      assert.equal(projUnconf?.dreamer?.state, "disabled");
+      assert.equal(projUnconf?.dreamer?.active, false);
+      assert.equal(projUnconf?.dreamer?.reason, "No dreamer model configured");
+      const forestUnconf = await client.getProjectMemoryForest(projectId);
+      assert.equal(forestUnconf.dreamer.active, false);
+      assert.equal(forestUnconf.dreamer.reason, "No dreamer model configured");
+
+      await client.patchSettings({
+        models: { dreamer: { provider: routerFaux.provider.id, modelId: "missing-model" } },
+      });
+      const diagMissing = await client.getDiagnostics();
+      const projMissing = diagMissing.projects.find((p) => p.id === projectId);
+      assert.equal(projMissing?.dreamer?.state, "disabled");
+      assert.equal(projMissing?.dreamer?.active, false);
+      assert.match(projMissing?.dreamer?.reason ?? "", /was not found/);
+
+      await client.patchSettings({
+        models: { dreamer: { provider: "unauthed-dreamer", modelId: "oauth-model-1" } },
+      });
+      const diagNoAuth = await client.getDiagnostics();
+      const projNoAuth = diagNoAuth.projects.find((p) => p.id === projectId);
+      assert.equal(projNoAuth?.dreamer?.state, "disabled");
+      assert.equal(projNoAuth?.dreamer?.active, false);
+      assert.match(projNoAuth?.dreamer?.reason ?? "", /not authenticated/);
+      const forestNoAuth = await client.getProjectMemoryForest(projectId);
+      assert.equal(forestNoAuth.dreamer.active, false);
+      assert.match(forestNoAuth.dreamer.reason ?? "", /not authenticated/);
+
+      await client.patchSettings({
+        models: { dreamer: { provider: routerFaux.provider.id, modelId: MODEL_ID } },
+      });
+      const diagIdle = await client.getDiagnostics();
+      const projIdle = diagIdle.projects.find((p) => p.id === projectId);
+      assert.equal(projIdle?.dreamer?.state, "idle");
+      assert.equal(projIdle?.dreamer?.active, true);
+      assert.equal(projIdle?.dreamer?.running, false);
+      assert.equal(projIdle?.dreamerRunning, false);
+      assert.equal(projIdle?.dreamer?.modelKey, `${routerFaux.provider.id}/${MODEL_ID}`);
+      const forestIdle = await client.getProjectMemoryForest(projectId);
+      assert.equal(forestIdle.dreamer.active, true);
+      assert.ok((forestIdle.dreamer.reason ?? "").length > 0);
+
+      await client.patchSettings({
+        models: {
+          dreamer: { provider: failingDreamerProvider.id, modelId: "dreamer-fail" },
+        },
+      });
+      await client.sendRouterMessage(projectId, {
+        text: `Long architectural specification: ${"decision record item ".repeat(300)}`,
+      });
+      await handle.root.waitForIdle(BACKGROUND_CONTEXT);
+      handle.memory.dreamer.wake();
+      await waitFor(
+        () => handle.memory.dreamer.status().failing,
+        "dreamer to record summarization failure",
+      );
+
+      const diagFailing = await client.getDiagnostics();
+      const projFailing = diagFailing.projects.find((p) => p.id === projectId);
+      assert.equal(projFailing?.dreamer?.state, "failing");
+      assert.match(projFailing?.dreamer?.lastError ?? "", /dreamer upstream 503/);
+      assert.match(projFailing?.dreamer?.reason ?? "", /dreamer upstream 503/);
+
+      const forestFailing = await client.getProjectMemoryForest(projectId);
+      assert.equal(forestFailing.dreamer.failing, true);
+      assert.match(forestFailing.dreamer.lastError ?? "", /dreamer upstream 503/);
+      assert.match(forestFailing.dreamer.reason ?? "", /dreamer upstream 503/);
     } finally {
       await foreground.close();
     }

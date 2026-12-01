@@ -23,6 +23,11 @@ import type {
   UpsertGlobalMcpServerRequest,
   UpsertMcpServerRequest,
 } from "@eevee/protocol";
+import {
+  redactMcpServerMap,
+  restoreMcpServerEntry,
+  restoreMcpServerMap,
+} from "./config-redaction.ts";
 import { type DataDirLayout, projectPaths } from "./data-dir.ts";
 import {
   applyGlobalMcpReplacement,
@@ -141,7 +146,7 @@ function projectScopeOf(
 
 function getMcpState(deps: McpDeps): McpStateResponse {
   return {
-    servers: getMcpServersRecord(deps.store),
+    servers: redactMcpServerMap(getMcpServersRecord(deps.store)),
     status: deps.mcpHub.status().map((snap) => toSnapshotPayload(snap, "global")),
   };
 }
@@ -175,14 +180,10 @@ async function putMcpConfig(
   deps: McpDeps,
   input: PutGlobalMcpConfigRequest,
 ): Promise<McpStateResponse> {
-  const parsed = parseMcpConfig({ mcpServers: input.servers });
-  if (parsed.errors.length > 0) {
-    throw new EngineError(400, "invalid_mcp_config", parsed.errors.join("; "));
-  }
   return deps.mutationQueue.enqueue("global", async () => {
     deps.assertOpen();
-    await applyGlobalMcpReplacement(deps, { servers: parsed.servers });
-    return getMcpState(deps);
+    const restored = restoreMcpServerMap(input.servers, getMcpServersRecord(deps.store));
+    return replaceMcpServersUnlocked(deps, restored);
   });
 }
 
@@ -191,14 +192,19 @@ async function upsertMcpServer(
   name: string,
   input: UpsertGlobalMcpServerRequest,
 ): Promise<McpStateResponse> {
-  const validated = validateMcpServerEntry(name, input.config);
-  if (typeof validated === "string") {
-    throw new EngineError(400, "invalid_mcp_config", validated);
-  }
   return deps.mutationQueue.enqueue("global", async () => {
     deps.assertOpen();
+    const current = getMcpServersRecord(deps.store);
+    const restored = restoreMcpServerEntry(
+      input.config,
+      Object.hasOwn(current, name) ? current[name] : undefined,
+    );
+    const validated = validateMcpServerEntry(name, restored);
+    if (typeof validated === "string") {
+      throw new EngineError(400, "invalid_mcp_config", validated);
+    }
     return replaceMcpServersUnlocked(deps, {
-      ...getMcpServersRecord(deps.store),
+      ...current,
       [name]: { ...validated },
     });
   });
@@ -250,9 +256,9 @@ function getProjectMcpState(deps: McpDeps, projectId: string): ProjectMcpStateRe
   );
 
   return {
-    globalServers,
-    projectServers,
-    effectiveServers,
+    globalServers: redactMcpServerMap(globalServers),
+    projectServers: redactMcpServerMap(projectServers),
+    effectiveServers: redactMcpServerMap(effectiveServers),
     status,
   };
 }
@@ -269,7 +275,11 @@ async function mutateProjectMcpServers(
     deps.requireProject(projectId);
     const globalServers = getMcpServersRecord(deps.store);
     const previousProjectServers = deps.store.getProjectMcpServers(projectId) ?? {};
-    const nextProjectServers = buildNextServers(previousProjectServers);
+    const nextProjectServers = restoreMcpServerMap(
+      buildNextServers(previousProjectServers),
+      previousProjectServers,
+      globalServers,
+    );
     const { effectiveServers: previousEffective } = resolveEffectiveProjectMcp(
       globalServers,
       previousProjectServers,

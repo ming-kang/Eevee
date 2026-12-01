@@ -51,7 +51,7 @@ export async function startEngineHttpServer(
   let closing = false;
   let boundPort = requestedPort;
 
-  const webAuth = new WebAuthManager();
+  const webAuth = new WebAuthManager(engine.store);
   const directoryPicker = options.directoryPicker ?? createDirectoryPicker();
   const resolvedWebDist =
     options.webDistDir === false ? undefined : (options.webDistDir ?? resolveDefaultWebDistDir());

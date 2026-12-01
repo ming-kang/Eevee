@@ -40,6 +40,7 @@ import {
 import { ENGINE_PROTOCOL_VERSION, ENGINE_VERSION } from "./constants.ts";
 import { type DirectoryPicker, listDirectories } from "./directory-picker.ts";
 import type { Engine, ScopedMcpHandle } from "./engine.ts";
+import { EngineError } from "./engine-error.ts";
 import {
   MAX_MESSAGE_BODY_BYTES,
   type PathParamsFor,
@@ -398,8 +399,21 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       const input = await readBody(req, EngineSettingsSchema, "EngineSettings");
       sendJson(res, 200, await settings.put(input));
     }),
-    route("GET", "/config/export", async ({ res }) => {
-      sendJson(res, 200, await settings.exportConfig());
+    route("GET", "/config/export", async ({ res, url }) => {
+      const includeSecretsRaw = url.searchParams.get("includeSecrets");
+      let includeSecrets = false;
+      if (includeSecretsRaw !== null) {
+        if (includeSecretsRaw === "true") {
+          includeSecrets = true;
+        } else if (includeSecretsRaw !== "false") {
+          throw new EngineError(
+            400,
+            "invalid_query",
+            "Query parameter includeSecrets must be true or false",
+          );
+        }
+      }
+      sendJson(res, 200, await settings.exportConfig({ includeSecrets }));
     }),
     route("POST", "/config/import", async ({ req, res }) => {
       const input = await readBody(req, ConfigBundleSchema, "ConfigBundle");

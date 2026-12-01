@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -10,7 +10,7 @@ import {
   type Message,
 } from "@earendil-works/pi-ai";
 import { filePartInner, MAX_ATTACHMENT_BYTES, parseFilePart } from "@eevee/protocol";
-import { EeveeClient } from "@eevee/protocol/client";
+import { EeveeApiError, EeveeClient } from "@eevee/protocol/client";
 import {
   buildUserMessageContent,
   Engine,
@@ -229,6 +229,94 @@ test("HTTP API lists project files and accepts multimodal payloads larger than 2
       assert.equal(userMsg.content[1]?.type, "text");
       assert.equal(parseFilePart(userMsg.content[1]?.text ?? "")?.path, "src/app.ts");
       assert.deepEqual(userMsg.content[2], { type: "text", text: "Review @src/app.ts" });
+    } finally {
+      await server.close();
+      await engine.close();
+    }
+  });
+});
+
+test("searchWorkspaceFiles, resolveInsideWorkspace, and GET /api/projects/:id/files return workspace_unreadable for missing or unreadable roots", async () => {
+  await withTempDir(async (dir) => {
+    const missingRoot = join(dir, "does-not-exist");
+    const fileAsRoot = join(dir, "not-a-dir.txt");
+    await writeFile(fileAsRoot, "plain file", "utf8");
+
+    await assert.rejects(
+      () => searchWorkspaceFiles([missingRoot]),
+      (err: unknown) =>
+        err instanceof EngineError && err.status === 422 && err.code === "workspace_unreadable",
+    );
+    await assert.rejects(
+      () => searchWorkspaceFiles([fileAsRoot]),
+      (err: unknown) =>
+        err instanceof EngineError && err.status === 422 && err.code === "workspace_unreadable",
+    );
+    await assert.rejects(
+      () => resolveInsideWorkspace(missingRoot, "README.md"),
+      (err: unknown) =>
+        err instanceof EngineError && err.status === 422 && err.code === "workspace_unreadable",
+    );
+
+    const existingRoot = join(dir, "existing");
+    await mkdir(existingRoot, { recursive: true });
+    await assert.rejects(
+      () => resolveInsideWorkspace(existingRoot, "no-such-file.txt"),
+      (err: unknown) =>
+        err instanceof EngineError && err.status === 404 && err.code === "file_not_found",
+    );
+
+    const dataDir = join(dir, "data");
+    const ws = join(dir, "repo");
+    await mkdir(ws, { recursive: true });
+    await writeFile(join(ws, "hello.ts"), "export const x = 1;\n", "utf8");
+
+    const engine = await Engine.open({ dataDir });
+    const server = await startEngineHttpServer(engine, {
+      port: 0,
+      token: "ws-unreadable-token",
+      webDistDir: false,
+    });
+    try {
+      const client = new EeveeClient({ baseUrl: server.url, token: "ws-unreadable-token" });
+      const { project } = await client.createProject({ title: "Vanishing", workspaces: [ws] });
+      assert.equal((await client.listProjectFiles(project.id)).files.length, 1);
+
+      await rm(ws, { recursive: true, force: true });
+      await assert.rejects(
+        () => client.listProjectFiles(project.id),
+        (err: unknown) =>
+          err instanceof EeveeApiError &&
+          err.status === 422 &&
+          err.error.code === "workspace_unreadable",
+      );
+
+      if (process.platform !== "win32" && process.getuid?.() !== 0) {
+        const lockedRoot = join(dir, "locked");
+        const nestedLocked = join(existingRoot, "nested-locked");
+        await mkdir(lockedRoot, { recursive: true });
+        await mkdir(nestedLocked, { recursive: true });
+        await writeFile(join(existingRoot, "visible.ts"), "ok", "utf8");
+        await chmod(lockedRoot, 0o000);
+        await chmod(nestedLocked, 0o000);
+        try {
+          await assert.rejects(
+            () => searchWorkspaceFiles([lockedRoot]),
+            (err: unknown) =>
+              err instanceof EngineError &&
+              err.status === 403 &&
+              err.code === "workspace_unreadable",
+          );
+          const scanned = await searchWorkspaceFiles([existingRoot]);
+          assert.equal(
+            scanned.some((f) => f.path === "visible.ts"),
+            true,
+          );
+        } finally {
+          await chmod(lockedRoot, 0o755);
+          await chmod(nestedLocked, 0o755);
+        }
+      }
     } finally {
       await server.close();
       await engine.close();

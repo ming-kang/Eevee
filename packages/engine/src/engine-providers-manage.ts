@@ -5,6 +5,7 @@ import {
   type ModelAuth,
   type Provider,
 } from "@earendil-works/pi-ai";
+import { isRecord } from "@eevee/agent";
 import {
   compatFieldsForApi,
   computeBuiltinFieldDiffs,
@@ -33,33 +34,41 @@ import {
   upsertProviderConfig,
   validateBaseUrl,
 } from "@eevee/agent/models";
-import type {
-  BuiltinModelMatchRequest,
-  BuiltinModelMatchResponse,
-  ImportProviderModelsRequest,
-  ImportProviderModelsResponse,
-  ListModelsResponse,
-  ListProvidersResponse,
-  LoginInputRequest,
-  ModelDetail,
-  OkResponse,
-  ProbeProviderRequest,
-  ProbeProviderResponse,
-  ProviderCatalogResponse,
-  ProviderDetail,
-  ProviderDetailResponse,
-  ProviderSummary,
-  RefreshModelsRequest,
-  RefreshModelsResponse,
-  ReloadModelsResponse,
-  SetApiKeyRequest,
-  SmokeTestModelRequest,
-  SmokeTestModelResponse,
-  StartLoginRequest,
-  StartLoginResponse,
-  UpsertProviderModelRequest,
-  UpsertProviderRequest,
+import {
+  type AffectedModelReference,
+  type AffectedModelRole,
+  type BuiltinModelMatchRequest,
+  type BuiltinModelMatchResponse,
+  type DeleteProviderResponse,
+  type ImportProviderModelsRequest,
+  type ImportProviderModelsResponse,
+  type ListModelsResponse,
+  type ListProvidersResponse,
+  type LoginInputRequest,
+  type ModelChoice,
+  type ModelDetail,
+  mergeRedactedHeaders,
+  type OkResponse,
+  type ProbeProviderRequest,
+  type ProbeProviderResponse,
+  type ProviderCatalogResponse,
+  type ProviderDetail,
+  type ProviderDetailResponse,
+  type ProviderSummary,
+  REDACTED_SECRET,
+  type RefreshModelsRequest,
+  type RefreshModelsResponse,
+  type ReloadModelsResponse,
+  redactHeaders,
+  type SetApiKeyRequest,
+  type SmokeTestModelRequest,
+  type SmokeTestModelResponse,
+  type StartLoginRequest,
+  type StartLoginResponse,
+  type UpsertProviderModelRequest,
+  type UpsertProviderRequest,
 } from "@eevee/protocol";
+import { readEngineSettings, readModelProfiles } from "./engine-config.ts";
 import { EngineError, guardAsync, guardSync } from "./engine-error.ts";
 import {
   listModels,
@@ -136,7 +145,14 @@ function modelDetail(
   const isCustom = custom !== undefined;
   const baseline = !isCustom && builtin ? reference?.thinkingLevelMap : undefined;
   const ownMap = isCustom ? custom.thinkingLevelMap : override?.thinkingLevelMap;
-  const headers = model.headers ?? custom?.headers ?? override?.headers;
+  const headers = redactHeaders(model.headers ?? custom?.headers ?? override?.headers);
+  const redactedOverride =
+    override === undefined
+      ? undefined
+      : {
+          ...override,
+          ...(override.headers === undefined ? {} : { headers: redactHeaders(override.headers) }),
+        };
   return {
     provider: model.provider,
     id: model.id,
@@ -154,7 +170,7 @@ function modelDetail(
     hasOverride: override !== undefined,
     supportedThinkingLevels: getSupportedThinkingLevels(model),
     thinkingLevels: decodeThinkingLevelConfig(model.thinkingLevelMap, baseline, ownMap),
-    ...(headers === undefined ? {} : { headers: { ...headers } }),
+    ...(headers === undefined ? {} : { headers }),
     ...(optionalObject(model.compat) === undefined ? {} : { compat: optionalObject(model.compat) }),
     ...(optionalObject(model.promptCache) === undefined
       ? {}
@@ -168,7 +184,7 @@ function modelDetail(
     ...(optionalObject(model.samplingParamsByThinkingLevel) === undefined
       ? {}
       : { samplingParamsByThinkingLevel: optionalObject(model.samplingParamsByThinkingLevel) }),
-    ...(override === undefined ? {} : { override: optionalObject(override) }),
+    ...(redactedOverride === undefined ? {} : { override: optionalObject(redactedOverride) }),
   };
 }
 
@@ -187,6 +203,7 @@ async function providerDetail(
   );
   const apiKeyRef =
     config?.apiKey !== undefined && /^[$!]/.test(config.apiKey) ? config.apiKey : undefined;
+  const configHeaders = redactHeaders(config?.headers);
   const detail: ProviderDetail = {
     ...summary,
     ...(config === undefined
@@ -200,7 +217,7 @@ async function providerDetail(
             ...(config.oauth === undefined ? {} : { oauth: config.oauth }),
             hasApiKey: config.apiKey !== undefined,
             ...(apiKeyRef === undefined ? {} : { apiKeyRef }),
-            ...(config.headers === undefined ? {} : { headers: { ...config.headers } }),
+            ...(configHeaders === undefined ? {} : { headers: configHeaders }),
             ...(config.compat === undefined
               ? {}
               : { compat: config.compat as Record<string, unknown> }),
@@ -277,23 +294,113 @@ export async function getProviderDetail(
   return providerDetail(deps, providerId);
 }
 
-const PROVIDER_PATCH_FIELDS = [
-  "name",
-  "baseUrl",
-  "api",
-  "apiKey",
-  "authHeader",
-  "oauth",
-  "headers",
-  "compat",
-] as const;
+type AffectedRoleAction =
+  | "provider_deleted"
+  | "provider_updated"
+  | "model_deleted"
+  | "model_updated";
 
-function providerPatch(input: UpsertProviderRequest): ProviderConfigPatch {
+function findAffectedModelRoles(
+  deps: ProviderDeps,
+  providerId: string,
+  action: AffectedRoleAction,
+  modelId?: string,
+): AffectedModelReference[] {
+  const store = deps.store?.();
+  if (store === undefined) return [];
+  const models = deps.models();
+  const settingsModels = readEngineSettings(store).models;
+  const profiles = readModelProfiles(store).profiles;
+  const affected: AffectedModelReference[] = [];
+
+  const inspect = (
+    role: AffectedModelRole,
+    target: string,
+    label: string,
+    choice: ModelChoice | undefined,
+  ): void => {
+    if (choice === undefined || choice.provider !== providerId) return;
+    if (modelId !== undefined && choice.modelId !== modelId) return;
+    const ref = `${choice.provider}/${choice.modelId}`;
+    const stillExists = models.getModel(choice.provider, choice.modelId) !== undefined;
+    let message: string;
+    if (!stillExists) {
+      message = `${label} references ${ref}, which is no longer available`;
+    } else if (action === "provider_deleted") {
+      message = `${label} references ${ref}, whose provider override was removed`;
+    } else if (action === "model_deleted") {
+      message = `${label} references ${ref}, whose model override was removed`;
+    } else if (action === "provider_updated") {
+      message = `${label} uses updated provider "${providerId}" (${ref})`;
+    } else {
+      message = `${label} uses updated model ${ref}`;
+    }
+    affected.push({
+      role,
+      target,
+      provider: choice.provider,
+      modelId: choice.modelId,
+      message,
+    });
+  };
+
+  inspect("router", "settings.models.router", "Router model", settingsModels?.router);
+  inspect("worker", "settings.models.worker", "Worker model", settingsModels?.worker);
+  inspect("dreamer", "settings.models.dreamer", "Dreamer model", settingsModels?.dreamer);
+  for (const profile of profiles) {
+    inspect("profile", `profile:${profile.id}`, `Profile "${profile.id}"`, profile.model);
+  }
+  return affected;
+}
+
+const PROVIDER_PATCH_FIELDS = ["name", "baseUrl", "api", "authHeader", "oauth", "compat"] as const;
+
+function isStringRecord(value: unknown): value is Record<string, string> {
+  if (!isRecord(value)) return false;
+  for (const entry of Object.values(value)) {
+    if (typeof entry !== "string") return false;
+  }
+  return true;
+}
+
+function providerPatch(
+  input: UpsertProviderRequest,
+  existing?: ProviderConfig,
+): ProviderConfigPatch {
   const patch: Record<string, unknown> = {};
   for (const key of PROVIDER_PATCH_FIELDS) {
     if (input[key] !== undefined) patch[key] = input[key];
   }
-  if (input.models !== undefined) patch.models = input.models;
+  if (input.apiKey !== undefined && input.apiKey !== REDACTED_SECRET) {
+    patch.apiKey = input.apiKey;
+  }
+  if (input.headers === null) {
+    patch.headers = null;
+  } else if (input.headers !== undefined) {
+    const merged = mergeRedactedHeaders(input.headers, existing?.headers);
+    if (merged !== undefined && Object.keys(merged).length > 0) {
+      patch.headers = merged;
+    } else if (existing?.headers !== undefined) {
+      patch.headers = null;
+    }
+  }
+  if (input.models !== undefined) {
+    const existingById = new Map((existing?.models ?? []).map((entry) => [entry.id, entry]));
+    patch.models = input.models.map((rawModel) => {
+      const clone = structuredClone(rawModel);
+      if (isRecord(clone) && isStringRecord(clone.headers)) {
+        const existingHeaders =
+          typeof clone.id === "string" ? existingById.get(clone.id)?.headers : undefined;
+        const merged = mergeRedactedHeaders(clone.headers, existingHeaders);
+        if (merged === undefined || Object.keys(merged).length === 0) {
+          delete clone.headers;
+        } else {
+          clone.headers = merged;
+        }
+      }
+      return clone;
+    });
+  }
   return patch as ProviderConfigPatch;
 }
 
@@ -304,9 +411,21 @@ function validateProviderInput(input: UpsertProviderRequest): void {
   }
 }
 
-async function finishProviderMutation(deps: ProviderDeps, providerId: string) {
+async function finishProviderMutation(
+  deps: ProviderDeps,
+  providerId: string,
+  affectedAction?: { readonly action: AffectedRoleAction; readonly modelId?: string },
+): Promise<ProviderDetailResponse> {
   await runtime(deps).reload();
-  return providerDetail(deps, providerId);
+  const detail = await providerDetail(deps, providerId);
+  if (affectedAction === undefined) return detail;
+  const affectedRoles = findAffectedModelRoles(
+    deps,
+    providerId,
+    affectedAction.action,
+    affectedAction.modelId,
+  );
+  return affectedRoles.length === 0 ? detail : { ...detail, affectedRoles };
 }
 
 export async function createProvider(
@@ -333,18 +452,23 @@ export async function updateProvider(
     throw new EngineError(400, "invalid_request", "Provider id cannot be changed");
   }
   validateProviderInput(input);
-  await upsertProviderConfig(modelsFile(deps), providerId, providerPatch(input));
-  return finishProviderMutation(deps, providerId);
+  const existing = runtime(deps).config().providers[providerId];
+  await upsertProviderConfig(modelsFile(deps), providerId, providerPatch(input, existing));
+  return finishProviderMutation(deps, providerId, { action: "provider_updated" });
 }
 
 export async function deleteProvider(
   deps: ProviderDeps,
   providerId: string,
-): Promise<{ ok: true }> {
+): Promise<DeleteProviderResponse> {
   providerOrThrow(deps, providerId);
   await deleteProviderConfig(modelsFile(deps), providerId);
   await runtime(deps).reload();
-  return { ok: true };
+  const affectedRoles = findAffectedModelRoles(deps, providerId, "provider_deleted");
+  return {
+    ok: true,
+    ...(affectedRoles.length === 0 ? {} : { affectedRoles }),
+  };
 }
 
 const CUSTOM_MODEL_FIELDS = [
@@ -360,7 +484,6 @@ const CUSTOM_MODEL_FIELDS = [
   "inputLimits",
   "samplingParams",
   "samplingParamsByThinkingLevel",
-  "headers",
   "compat",
 ] as const;
 
@@ -377,6 +500,16 @@ function customModelInput(
     const value = input[key];
     if (value === null) delete model[key];
     else if (value !== undefined) model[key] = value;
+  }
+  if (input.headers === null) {
+    delete model.headers;
+  } else if (input.headers !== undefined) {
+    const merged = mergeRedactedHeaders(input.headers, current?.headers);
+    if (merged === undefined || Object.keys(merged).length === 0) {
+      delete model.headers;
+    } else {
+      model.headers = merged;
+    }
   }
   if (input.thinkingLevels !== undefined) {
     if (input.thinkingLevels === null) delete model.thinkingLevelMap;
@@ -396,6 +529,7 @@ function overrideInput(
   input: UpsertProviderModelRequest,
   builtinMap: Model<Api>["thinkingLevelMap"],
   effectiveApi: string,
+  existingHeaders?: Readonly<Record<string, string>>,
 ): ModelOverridePatch {
   if (input.api != null || input.baseUrl != null) {
     throw new EngineError(
@@ -408,6 +542,12 @@ function overrideInput(
   for (const key of CUSTOM_MODEL_FIELDS) {
     if (key === "api" || key === "baseUrl") continue;
     if (input[key] !== undefined) patch[key] = input[key];
+  }
+  if (input.headers === null) {
+    patch.headers = null;
+  } else if (input.headers !== undefined) {
+    const merged = mergeRedactedHeaders(input.headers, existingHeaders);
+    patch.headers = merged === undefined || Object.keys(merged).length === 0 ? null : merged;
   }
   if (input.thinkingLevels !== undefined) {
     patch.thinkingLevelMap =
@@ -467,14 +607,15 @@ export async function updateProviderModel(
     const reference = getBuiltinProviderInfo(providerId)?.models.find(
       (candidate) => candidate.id === modelId,
     );
+    const existingHeaders = config?.modelOverrides?.[modelId]?.headers ?? currentModel.headers;
     await upsertModelOverride(
       modelsFile(deps),
       providerId,
       modelId,
-      overrideInput(input, reference?.thinkingLevelMap, currentModel.api),
+      overrideInput(input, reference?.thinkingLevelMap, currentModel.api, existingHeaders),
     );
   }
-  return finishProviderMutation(deps, providerId);
+  return finishProviderMutation(deps, providerId, { action: "model_updated", modelId });
 }
 
 export async function deleteProviderModel(
@@ -489,14 +630,25 @@ export async function deleteProviderModel(
   } else {
     await deleteModelOverride(modelsFile(deps), providerId, modelId);
   }
-  return finishProviderMutation(deps, providerId);
+  return finishProviderMutation(deps, providerId, { action: "model_deleted", modelId });
 }
 
 function draftAuth(input: ProbeProviderRequest, saved?: ModelAuth): ModelAuth | undefined {
+  const savedStringHeaders =
+    saved?.headers === undefined
+      ? undefined
+      : Object.fromEntries(
+          Object.entries(saved.headers).filter(
+            (entry): entry is [string, string] => typeof entry[1] === "string",
+          ),
+        );
+  const mergedInputHeaders = mergeRedactedHeaders(input.headers, savedStringHeaders);
   const auth: ModelAuth = {
     ...(saved?.apiKey === undefined ? {} : { apiKey: saved.apiKey }),
-    ...(input.apiKey === undefined ? {} : { apiKey: input.apiKey }),
-    headers: { ...(saved?.headers ?? {}), ...(input.headers ?? {}) },
+    ...(input.apiKey === undefined || input.apiKey === REDACTED_SECRET
+      ? {}
+      : { apiKey: input.apiKey }),
+    headers: { ...(saved?.headers ?? {}), ...(mergedInputHeaders ?? {}) },
   };
   if (input.authHeader === true && auth.apiKey !== undefined) {
     auth.headers = { ...(auth.headers ?? {}), Authorization: `Bearer ${auth.apiKey}` };
@@ -686,7 +838,7 @@ export type ProvidersHandle = {
   detail(providerId: string): Promise<ProviderDetailResponse>;
   create(input: UpsertProviderRequest): Promise<ProviderDetailResponse>;
   update(id: string, input: UpsertProviderRequest): Promise<ProviderDetailResponse>;
-  delete(providerId: string): Promise<OkResponse>;
+  delete(providerId: string): Promise<DeleteProviderResponse>;
   createModel(
     providerId: string,
     input: UpsertProviderModelRequest,
@@ -744,6 +896,18 @@ export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandl
       assertOpen();
       return fn();
     });
+  const inProviderAuthMutation = <T>(providerId: string, fn: () => Promise<T>): Promise<T> =>
+    mutationQueue.enqueue(`provider-auth:${providerId}`, async () => {
+      assertOpen();
+      if (loginSessions.hasActiveForProvider(providerId)) {
+        throw new EngineError(
+          409,
+          "auth_in_progress",
+          `Authentication is already in progress for provider ${providerId}`,
+        );
+      }
+      return fn();
+    });
   return {
     catalog: guardAsync(assertOpen, () => getProviderCatalog(providerDeps)),
     detail: guardAsync(assertOpen, (providerId) => getProviderDetail(providerDeps, providerId)),
@@ -782,13 +946,16 @@ export function createProvidersHandle(deps: ProvidersHandleDeps): ProvidersHandl
     ),
     list: guardAsync(assertOpen, () => listProviders(providerDeps)),
     setApiKey: guardAsync(assertOpen, (providerId, input) =>
-      inGlobalMutation(() => setProviderApiKey(providerDeps, providerId, input)),
+      inProviderAuthMutation(providerId, () => setProviderApiKey(providerDeps, providerId, input)),
     ),
     logout: guardAsync(assertOpen, (providerId) =>
-      inGlobalMutation(() => logoutProvider(providerDeps, providerId)),
+      inProviderAuthMutation(providerId, () => logoutProvider(providerDeps, providerId)),
     ),
     startLogin: guardAsync(assertOpen, (providerId, input) =>
-      loginSessions.start(providerDeps.models(), providerId, input.type),
+      mutationQueue.enqueue(`provider-auth:${providerId}`, async () => {
+        assertOpen();
+        return loginSessions.start(providerDeps.models(), providerId, input.type);
+      }),
     ),
     subscribeLogin: guardSync(assertOpen, (providerId, sessionId, onFrame) =>
       loginSessions.subscribe(providerId, sessionId, onFrame),

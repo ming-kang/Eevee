@@ -16,12 +16,14 @@ import type {
   SetApiKeyRequest,
 } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
+import type { EngineStore } from "./store.ts";
 
 export type ProviderDeps = {
   readonly models: () => Models;
   readonly credentials: () => CredentialStore | undefined;
   readonly runtime?: () => ModelRuntime;
   readonly modelsFile?: () => string;
+  readonly store?: () => EngineStore;
   readonly fetch?: typeof globalThis.fetch;
 };
 

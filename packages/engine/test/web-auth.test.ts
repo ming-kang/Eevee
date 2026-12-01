@@ -5,10 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { EeveeClient } from "@eevee/protocol/client";
-import { startForegroundEngine } from "../src/index.ts";
+import { EngineStore, startForegroundEngine } from "../src/index.ts";
 import {
   isSameOriginRequest,
   WEB_SESSION_COOKIE,
+  WEB_SESSION_TTL_MS,
   WEB_TICKET_TTL_MS,
   WebAuthManager,
 } from "../src/web-auth.ts";
@@ -230,4 +231,136 @@ test("isSameOriginRequest rejects sec-fetch-site same-site/cross-site while allo
     true,
   );
   assert.equal(isSameOriginRequest(reqWith({ "sec-fetch-site": "none" }), 4173), true);
+});
+
+test("WebAuthManager persists sessions in EngineStore across restarts, persists revoke, and prunes expired", async () => {
+  await withTempDir(async (dir) => {
+    const dbPath = join(dir, "engine.sqlite");
+    const t0 = 1_800_000_000_000;
+
+    const store1 = EngineStore.open(dbPath);
+    let cookie1: string;
+    let cookie2: string;
+    try {
+      const auth1 = new WebAuthManager(store1, t0);
+      const s1 = auth1.createSession(t0);
+      const s2 = auth1.createSession(t0 + 1_000);
+      cookie1 = `${WEB_SESSION_COOKIE}=${s1.sessionId}`;
+      cookie2 = `${WEB_SESSION_COOKIE}=${s2.sessionId}`;
+
+      assert.equal(auth1.verifyCookieHeader(cookie1, t0 + 10_000), s1.sessionId);
+      assert.equal(store1.listWebSessions(t0 + 10_000).length, 2);
+      const ordered = store1.listWebSessions(t0 + 10_000);
+      assert.ok((ordered[0]?.updatedAt ?? 0) < (ordered[1]?.updatedAt ?? 0));
+    } finally {
+      store1.close();
+    }
+
+    const store2 = EngineStore.open(dbPath);
+    try {
+      const auth2 = new WebAuthManager(store2, t0 + 20_000);
+      assert.ok(auth2.verifyCookieHeader(cookie1, t0 + 20_000) !== undefined);
+      assert.ok(auth2.verifyCookieHeader(cookie2, t0 + 20_000) !== undefined);
+
+      auth2.revokeCookieHeader(cookie2);
+      assert.equal(auth2.verifyCookieHeader(cookie2, t0 + 21_000), undefined);
+      assert.equal(store2.listWebSessions(t0 + 21_000).length, 1);
+
+      store2.upsertWebSession("expired-hash", t0 + 5_000, t0);
+      store2.upsertWebSession("extra-1", t0 + WEB_SESSION_TTL_MS + 100_000, t0 + 30_000);
+      store2.upsertWebSession("extra-2", t0 + WEB_SESSION_TTL_MS + 100_000, t0 + 40_000);
+      store2.pruneWebSessions(t0 + 50_000, 2);
+      const remaining = store2.listWebSessions(t0 + 50_000);
+      assert.equal(remaining.length, 2);
+      assert.deepEqual(
+        remaining.map((r) => r.tokenHash),
+        ["extra-1", "extra-2"],
+      );
+    } finally {
+      store2.close();
+    }
+
+    const store3 = EngineStore.open(dbPath);
+    try {
+      const auth3 = new WebAuthManager(store3, t0 + 60_000);
+      assert.equal(auth3.verifyCookieHeader(cookie2, t0 + 60_000), undefined);
+      const authExpired = new WebAuthManager(store3, t0 + WEB_SESSION_TTL_MS + 200_000);
+      assert.equal(
+        authExpired.verifyCookieHeader(cookie1, t0 + WEB_SESSION_TTL_MS + 200_000),
+        undefined,
+      );
+      assert.equal(store3.listWebSessions(t0 + WEB_SESSION_TTL_MS + 200_000).length, 0);
+    } finally {
+      store3.close();
+    }
+  });
+});
+
+test("HTTP web session cookie survives server restart and stays revoked after logout + restart", async () => {
+  await withTempDir(async (dir) => {
+    const home = join(dir, "home");
+    let cookiePair = "";
+
+    const server1 = await startForegroundEngine({
+      dataDir: home,
+      port: 0,
+      webDistDir: false,
+      recoverProjects: false,
+    });
+    try {
+      const client1 = new EeveeClient({ baseUrl: server1.url, token: server1.token });
+      const { ticket } = await client1.createWebTicket();
+      const loginRes = await fetch(`${server1.url}/api/auth/session`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: server1.url },
+        body: JSON.stringify({ ticket }),
+      });
+      assert.equal(loginRes.status, 200);
+      cookiePair = (loginRes.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+      assert.ok(cookiePair.startsWith(`${WEB_SESSION_COOKIE}=`));
+    } finally {
+      await server1.close();
+    }
+
+    const server2 = await startForegroundEngine({
+      dataDir: home,
+      port: 0,
+      webDistDir: false,
+      recoverProjects: false,
+    });
+    try {
+      const sessionRes = await fetch(`${server2.url}/api/auth/session`, {
+        headers: { Cookie: cookiePair },
+      });
+      assert.deepEqual(await sessionRes.json(), { authenticated: true });
+
+      const projectsRes = await fetch(`${server2.url}/api/projects`, {
+        headers: { Cookie: cookiePair },
+      });
+      assert.equal(projectsRes.status, 200);
+
+      const logoutRes = await fetch(`${server2.url}/api/auth/logout`, {
+        method: "POST",
+        headers: { Cookie: cookiePair, Origin: server2.url },
+      });
+      assert.equal(logoutRes.status, 200);
+    } finally {
+      await server2.close();
+    }
+
+    const server3 = await startForegroundEngine({
+      dataDir: home,
+      port: 0,
+      webDistDir: false,
+      recoverProjects: false,
+    });
+    try {
+      const afterRestart = await fetch(`${server3.url}/api/projects`, {
+        headers: { Cookie: cookiePair },
+      });
+      assert.equal(afterRestart.status, 401);
+    } finally {
+      await server3.close();
+    }
+  });
 });

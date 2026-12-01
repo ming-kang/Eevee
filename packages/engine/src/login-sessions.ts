@@ -111,11 +111,22 @@ function cancelLoginSession(session: LoginSession, reason: string): void {
 export class LoginSessionManager {
   readonly #registry = new KeyedSessionRegistry<LoginSession, LoginSseFrame>();
 
+  hasActiveForProvider(providerId: string): boolean {
+    return this.#registry.hasActive((session) => session.providerId === providerId);
+  }
+
   async start(models: Models, providerId: string, type: AuthType): Promise<StartLoginResponse> {
     const session = await this.#registry.start(providerId, () => {
       const provider = models.getProvider(providerId);
       if (provider === undefined) {
         throw new EngineError(404, "provider_not_found", `Unknown provider ${providerId}`);
+      }
+      if (this.hasActiveForProvider(providerId)) {
+        throw new EngineError(
+          409,
+          "auth_in_progress",
+          `Authentication is already in progress for provider ${providerId}`,
+        );
       }
       const method = type === "oauth" ? provider.auth.oauth : provider.auth.apiKey;
       if (!method?.login) {

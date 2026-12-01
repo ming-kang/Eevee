@@ -41,9 +41,36 @@ export function isSameOriginRequest(req: IncomingMessage, port: number): boolean
   return true;
 }
 
+export type WebSessionRecord = {
+  readonly tokenHash: string;
+  readonly expiresAt: number;
+  readonly updatedAt: number;
+};
+
+export type WebSessionStore = {
+  listWebSessions(now?: number): readonly WebSessionRecord[];
+  upsertWebSession(tokenHash: string, expiresAt: number, now?: number): void;
+  deleteWebSession(tokenHash: string): void;
+  pruneWebSessions(now: number, maxRetained: number): void;
+};
+
 export class WebAuthManager {
+  readonly #store: WebSessionStore | undefined;
   readonly #tickets = new Map<string, number>();
   readonly #sessions = new Map<string, number>();
+
+  constructor(store?: WebSessionStore, now = Date.now()) {
+    this.#store = store;
+    if (store !== undefined) {
+      for (const session of store.listWebSessions(now)) {
+        this.#sessions.set(session.tokenHash, session.expiresAt);
+      }
+      if (this.#sessions.size > MAX_ACTIVE_SESSIONS) {
+        this.#prune(this.#sessions, now, MAX_ACTIVE_SESSIONS);
+        store.pruneWebSessions(now, MAX_ACTIVE_SESSIONS);
+      }
+    }
+  }
 
   issueTicket(now = Date.now()): { readonly ticket: string; readonly expiresAt: number } {
     this.#prune(this.#tickets, now, MAX_PENDING_TICKETS - 1);
@@ -64,8 +91,12 @@ export class WebAuthManager {
 
   createSession(now = Date.now()): { readonly sessionId: string; readonly cookieHeader: string } {
     this.#prune(this.#sessions, now, MAX_ACTIVE_SESSIONS - 1);
+    this.#store?.pruneWebSessions(now, MAX_ACTIVE_SESSIONS - 1);
     const sessionId = randomBytes(32).toString("hex");
-    this.#sessions.set(sha256Hex(sessionId), now + WEB_SESSION_TTL_MS);
+    const digest = sha256Hex(sessionId);
+    const expiresAt = now + WEB_SESSION_TTL_MS;
+    this.#sessions.set(digest, expiresAt);
+    this.#store?.upsertWebSession(digest, expiresAt, now);
     const maxAge = Math.floor(WEB_SESSION_TTL_MS / 1000);
     return {
       sessionId,
@@ -81,16 +112,22 @@ export class WebAuthManager {
     if (expiresAt === undefined) return undefined;
     if (expiresAt <= now) {
       this.#sessions.delete(digest);
+      this.#store?.deleteWebSession(digest);
       return undefined;
     }
-    this.#sessions.set(digest, now + WEB_SESSION_TTL_MS);
+    const nextExpiresAt = now + WEB_SESSION_TTL_MS;
+    this.#sessions.delete(digest);
+    this.#sessions.set(digest, nextExpiresAt);
+    this.#store?.upsertWebSession(digest, nextExpiresAt, now);
     return sessionId;
   }
 
   revokeCookieHeader(cookieHeader: string | undefined): void {
     const sessionId = parseCookies(cookieHeader).get(WEB_SESSION_COOKIE);
     if (!sessionId) return;
-    this.#sessions.delete(sha256Hex(sessionId));
+    const digest = sha256Hex(sessionId);
+    this.#sessions.delete(digest);
+    this.#store?.deleteWebSession(digest);
   }
 
   clearCookieHeader(): string {

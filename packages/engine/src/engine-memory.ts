@@ -1,6 +1,8 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { Models } from "@earendil-works/pi-ai";
 import { CompactionEntry } from "@earendil-works/pi-durable";
 import {
+  type DreamerStatus,
   effectiveContextTokens,
   endOf,
   labelOf,
@@ -19,11 +21,123 @@ import type {
   MemoryForestResponse,
   MemorySearchResponse,
   MemorySpanZoomResponse,
+  ModelChoice,
+  ProjectDreamerDiagnostic,
   ProjectMemoryResponse,
   PutProjectMemoryRequest,
 } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
 import { getProject, inProject, type ProjectOpsDeps } from "./engine-projects.ts";
+
+export type DescribeProjectDreamerInput = {
+  readonly state: "active" | "hibernated";
+  readonly models: Models;
+  readonly dreamerChoice: ModelChoice | undefined;
+  readonly dreamerStatus?: DreamerStatus;
+};
+
+export async function describeProjectDreamer(
+  input: DescribeProjectDreamerInput,
+): Promise<ProjectDreamerDiagnostic> {
+  const { dreamerChoice, dreamerStatus } = input;
+  const modelKey =
+    dreamerChoice === undefined ? undefined : `${dreamerChoice.provider}/${dreamerChoice.modelId}`;
+
+  if (input.state === "hibernated" || dreamerStatus === undefined) {
+    return {
+      active: false,
+      running: false,
+      state: "hibernated",
+      reason: "Project is hibernated",
+      ...(modelKey === undefined ? {} : { modelKey }),
+    };
+  }
+
+  const queued = dreamerStatus.queuedLeaves + dreamerStatus.queuedMerges;
+  const counts = {
+    ...(modelKey === undefined ? {} : { modelKey }),
+    inFlight: dreamerStatus.inFlight,
+    queued,
+    retrying: dreamerStatus.retrying,
+    ...(dreamerStatus.lastError === undefined ? {} : { lastError: dreamerStatus.lastError }),
+  };
+
+  if (dreamerChoice === undefined) {
+    return {
+      active: false,
+      running: false,
+      state: "disabled",
+      reason: "No dreamer model configured",
+      ...counts,
+    };
+  }
+
+  const resolvedModel = input.models.getModel(dreamerChoice.provider, dreamerChoice.modelId);
+  if (resolvedModel === undefined) {
+    return {
+      active: false,
+      running: false,
+      state: "disabled",
+      reason: `Configured dreamer model "${modelKey}" was not found`,
+      ...counts,
+    };
+  }
+
+  const running = dreamerStatus.active && (dreamerStatus.inFlight > 0 || queued > 0);
+
+  if (dreamerStatus.failing) {
+    return {
+      active: dreamerStatus.active,
+      running,
+      state: "failing",
+      reason: dreamerStatus.lastError
+        ? `Dreamer failing: ${dreamerStatus.lastError}`
+        : "Dreamer summarization is failing",
+      ...counts,
+    };
+  }
+
+  if ((await input.models.checkAuth(dreamerChoice.provider)) === undefined) {
+    return {
+      active: false,
+      running: false,
+      state: "disabled",
+      reason: `Provider "${dreamerChoice.provider}" is not authenticated for dreamer model "${modelKey}"`,
+      ...counts,
+    };
+  }
+
+  if (!dreamerStatus.active) {
+    return {
+      active: false,
+      running: false,
+      state: "disabled",
+      reason: "Dreamer is inactive",
+      ...counts,
+    };
+  }
+
+  if (running) {
+    return {
+      active: true,
+      running: true,
+      state: "running",
+      reason:
+        dreamerStatus.inFlight > 0
+          ? `Summarizing memory (${dreamerStatus.inFlight} in flight, ${queued} queued)`
+          : `Queued ${queued} memory summarization task${queued === 1 ? "" : "s"}`,
+      ...counts,
+    };
+  }
+
+  return {
+    active: true,
+    running: false,
+    state: "idle",
+    reason: `Ready (${modelKey})`,
+    ...counts,
+  };
+}
 
 export function getProjectMemory(deps: ProjectOpsDeps, projectId: string): ProjectMemoryResponse {
   const project = getProject(deps, projectId);
@@ -103,6 +217,12 @@ export async function getProjectMemoryForest(
 
     const dreamerStatus = dreamer.status();
     const dreamerChoice = slots.dreamer;
+    const dreamerDiag = await describeProjectDreamer({
+      state: "active",
+      models: deps.models(),
+      dreamerChoice,
+      dreamerStatus,
+    });
     return {
       projectId,
       leafCount,
@@ -111,9 +231,12 @@ export async function getProjectMemoryForest(
       pendingMerges: store.pendingMerges().length,
       dreamer: {
         ...dreamerStatus,
+        active: dreamerDiag.active,
         ...(dreamerChoice === undefined
           ? {}
           : { modelKey: `${dreamerChoice.provider}/${dreamerChoice.modelId}` }),
+        reason: dreamerDiag.reason,
+        ...(dreamerDiag.lastError === undefined ? {} : { lastError: dreamerDiag.lastError }),
       },
       budget: {
         targetTokens,

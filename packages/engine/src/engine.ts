@@ -19,6 +19,7 @@ import {
   openEngineContext,
 } from "./engine-context.ts";
 import type { EngineMcpAccessor } from "./engine-mcp.ts";
+import { describeProjectDreamer } from "./engine-memory.ts";
 import type { ProjectsHandle } from "./engine-projects.ts";
 import type { ProvidersHandle } from "./engine-providers-manage.ts";
 import type { SkillsHandle } from "./engine-skills.ts";
@@ -26,7 +27,11 @@ import type { PoolStateEvent } from "./project-pool.ts";
 import { computeReadinessReport, type EngineRecoveryState } from "./readiness.ts";
 import type { EngineStore } from "./store.ts";
 
-export { formatModelProfiles, type SettingsHandle } from "./engine-config.ts";
+export {
+  type ExportConfigOptions,
+  formatModelProfiles,
+  type SettingsHandle,
+} from "./engine-config.ts";
 export type { EngineOptions } from "./engine-context.ts";
 export { EngineError, type EngineErrorOptions, StoreValidationError } from "./engine-error.ts";
 export type {
@@ -159,17 +164,25 @@ export class Engine {
   async diagnostics(): Promise<SystemDiagnosticsResponse> {
     this.#ctx.assertOpen();
     const projects = this.store.listProjects();
+    const models = this.#ctx.models();
+    const dreamerChoice = this.#ctx.knobs.modelSlots().dreamer;
     const projectStats: ProjectDiagnostic[] = await Promise.all(
       projects.map(async (project) => {
         const handle = this.#ctx.pool.getOpenHandle(project.id);
         if (handle === undefined) {
           const cached = this.#ctx.pool.getCachedState(project.id);
+          const dreamer = await describeProjectDreamer({
+            state: "hibernated",
+            models,
+            dreamerChoice,
+          });
           return {
             id: project.id,
             title: project.title,
             state: "hibernated",
             ...(cached === undefined ? {} : summarizeDiagnosticCounts(cached)),
-            dreamerRunning: false,
+            dreamerRunning: dreamer.running,
+            dreamer,
           };
         }
         const state = await handle
@@ -179,9 +192,12 @@ export class Engine {
             return live;
           })
           .catch(() => this.#ctx.pool.getCachedState(project.id));
-        const ds = handle.memory.dreamer.status();
-        const dreamerRunning =
-          ds.active && (ds.inFlight > 0 || ds.queuedLeaves > 0 || ds.queuedMerges > 0);
+        const dreamer = await describeProjectDreamer({
+          state: "active",
+          models,
+          dreamerChoice,
+          dreamerStatus: handle.memory.dreamer.status(),
+        });
         return {
           id: project.id,
           title: project.title,
@@ -189,7 +205,8 @@ export class Engine {
           ...(state === undefined
             ? { activeTickets: 0, totalTickets: 0, pendingInbox: 0 }
             : summarizeDiagnosticCounts(state)),
-          dreamerRunning,
+          dreamerRunning: dreamer.running,
+          dreamer,
         };
       }),
     );

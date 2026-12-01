@@ -101,14 +101,33 @@ export class McpOAuthSessionManager {
           try {
             await raw.done;
             if (!entry.cancelled && !this.#registry.closed) {
-              await options.onComplete?.(options.serverName).catch(() => undefined);
+              const hasTokens = await options.store.hasTokens(
+                options.serverName,
+                options.serverUrl,
+              );
+              if (!hasTokens) {
+                throw new EngineError(
+                  502,
+                  "oauth_credentials_missing",
+                  `OAuth sign-in finished for MCP server "${options.serverName}", but no credentials were stored`,
+                );
+              }
+              if (options.onComplete !== undefined) {
+                stream.emit({ type: "progress", message: "Reconnecting MCP server..." });
+                await options.onComplete(options.serverName);
+              }
             }
             stream.complete({ type: "complete" });
           } catch (error) {
             const isCancelled = entry.cancelled || error instanceof McpSignInCancelledError;
+            const code = isCancelled
+              ? "login_cancelled"
+              : error instanceof EngineError
+                ? error.code
+                : "login_failed";
             stream.complete({
               type: "error",
-              code: isCancelled ? "login_cancelled" : "login_failed",
+              code,
               message: isCancelled ? "Sign-in cancelled" : errorMessage(error),
             });
           }

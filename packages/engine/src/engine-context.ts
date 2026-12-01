@@ -172,6 +172,7 @@ export async function openEngineContext(
 
     const providerDeps: ProviderDeps = {
       models,
+      store: () => store,
       ...(options.models === undefined
         ? { runtime: () => modelRuntime, modelsFile: () => join(layout.root, MODELS_FILE) }
         : {}),
@@ -229,8 +230,8 @@ export async function openEngineContext(
       syncMcpExtensions: () => pool.syncMcpExtensions(),
       getProjectMcpHub: (projectId) => pool.getProjectMcpHub(projectId),
       openProjectMcpHub: (projectId) => pool.openProjectMcpHub(projectId),
-      reconnectServerOnProject: (projectId, serverName) =>
-        pool.reconnectServerOnProject(projectId, serverName),
+      reconnectServerOnProject: (projectId, serverName, options) =>
+        pool.reconnectServerOnProject(projectId, serverName, options),
       reconnectServerOnProjectHubs: (serverName, storeKey, excludeProjectId) =>
         pool.reconnectServerOnProjectHubs(serverName, storeKey, excludeProjectId),
       runProjectMcpMutation: (projectId, fn) => pool.runProjectMcpMutation(projectId, fn),

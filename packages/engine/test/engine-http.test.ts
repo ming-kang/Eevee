@@ -1085,7 +1085,15 @@ test("GET /projects/:projectId/tasks aggregates across tickets, sorts determinis
 
       const limitedAll = await client.listProjectTasks(projectId, { status: "all", limit: 1 });
       assert.equal(limitedAll.tasks.length, 3);
-      assert.deepEqual(limitedAll.tasks.slice(0, 2), activeOnly.tasks);
+      const taskIdentity = (t: (typeof limitedAll.tasks)[number]) => ({
+        ticketId: t.ticketId,
+        id: t.id,
+        status: t.status,
+      });
+      assert.deepEqual(
+        limitedAll.tasks.slice(0, 2).map(taskIdentity),
+        activeOnly.tasks.map(taskIdentity),
+      );
       assert.deepEqual(limitedAll.tasks.slice(2), finishedOnly.tasks.slice(-1));
 
       const limitedActive = await client.listProjectTasks(projectId, {

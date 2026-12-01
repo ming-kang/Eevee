@@ -462,7 +462,10 @@ test("McpOAuthSessionManager waits for onComplete before completing stream or st
     const secondEvents: McpOAuthEvent[] = [];
     manager.subscribe("srv", second.sessionId, (evt) => secondEvents.push(evt));
     await waitForTerminal(secondEvents);
-    assert.deepEqual(secondEvents, [{ type: "complete" }]);
+    assert.deepEqual(secondEvents, [
+      { type: "progress", message: "Reconnecting MCP server..." },
+      { type: "complete" },
+    ]);
 
     await store.remove("srv", serverUrl);
     const cancelledSess = await manager.start({
@@ -517,6 +520,141 @@ test("McpOAuthSessionManager waits for onComplete before completing stream or st
     releaseCancelDuringComplete();
     await waitForTerminal(thirdEvents);
     assert.deepEqual(thirdEvents.at(-1), { type: "complete" });
+  } finally {
+    await manager.close();
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      server.closeAllConnections();
+    });
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+});
+
+test("McpOAuthSessionManager emits error when credentials are missing or onComplete reconnect fails", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "eevee-mcp-oauth-gate-"));
+  const manager = new McpOAuthSessionManager();
+  let baseUrl = "";
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? "/", baseUrl);
+    res.setHeader("content-type", "application/json");
+    if (url.pathname === "/.well-known/oauth-protected-resource") {
+      res.end(JSON.stringify({ resource: `${baseUrl}/mcp`, authorization_servers: [baseUrl] }));
+      return;
+    }
+    if (url.pathname === "/.well-known/oauth-authorization-server") {
+      res.end(
+        JSON.stringify({
+          issuer: baseUrl,
+          authorization_endpoint: `${baseUrl}/authorize`,
+          token_endpoint: `${baseUrl}/token`,
+          registration_endpoint: `${baseUrl}/register`,
+          response_types_supported: ["code"],
+          grant_types_supported: ["authorization_code", "refresh_token"],
+          code_challenge_methods_supported: ["S256"],
+          token_endpoint_auth_methods_supported: ["none"],
+        }),
+      );
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/register") {
+      let body = "";
+      req.on("data", (chunk: Buffer) => {
+        body += chunk.toString("utf8");
+      });
+      req.on("end", () => {
+        const parsed = JSON.parse(body) as { redirect_uris?: string[] };
+        res.statusCode = 201;
+        res.end(
+          JSON.stringify({
+            client_id: "c1",
+            redirect_uris: parsed.redirect_uris ?? [],
+            grant_types: ["authorization_code", "refresh_token"],
+            response_types: ["code"],
+            token_endpoint_auth_method: "none",
+          }),
+        );
+      });
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/authorize") {
+      const target = new URL(url.searchParams.get("redirect_uri") ?? "");
+      target.searchParams.set("code", "code-1");
+      target.searchParams.set("state", url.searchParams.get("state") ?? "");
+      target.searchParams.set("iss", baseUrl);
+      res.writeHead(302, { location: target.href });
+      res.end();
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/token") {
+      res.end(
+        JSON.stringify({
+          access_token: "access-token",
+          token_type: "Bearer",
+          expires_in: 3600,
+        }),
+      );
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const addr = server.address();
+  assert.ok(addr !== null && typeof addr !== "string");
+  baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    const serverUrl = `${baseUrl}/mcp`;
+
+    const missingStore = new McpOAuthCredentialStore(dir);
+    missingStore.hasTokens = async () => false;
+    let onCompleteCalled = false;
+    const s1 = await manager.start({
+      serverName: "srv-missing",
+      serverUrl,
+      store: missingStore,
+      onComplete: async () => {
+        onCompleteCalled = true;
+      },
+    });
+    const events1: McpOAuthEvent[] = [];
+    manager.subscribe("srv-missing", s1.sessionId, (evt) => {
+      events1.push(evt);
+      if (evt.type === "auth_url") void fetch(evt.url, { redirect: "follow" });
+    });
+    await waitForTerminal(events1);
+    assert.equal(onCompleteCalled, false);
+    const last1 = events1.at(-1);
+    assert.equal(last1?.type, "error");
+    if (last1?.type === "error") {
+      assert.equal(last1.code, "oauth_credentials_missing");
+    }
+
+    const realStore = new McpOAuthCredentialStore(dir);
+    const s2 = await manager.start({
+      serverName: "srv-fail",
+      serverUrl,
+      store: realStore,
+      onComplete: async () => {
+        throw new EngineError(502, "mcp_reconnect_failed", "MCP server stayed auth_required");
+      },
+    });
+    const events2: McpOAuthEvent[] = [];
+    manager.subscribe("srv-fail", s2.sessionId, (evt) => {
+      events2.push(evt);
+      if (evt.type === "auth_url") void fetch(evt.url, { redirect: "follow" });
+    });
+    await waitForTerminal(events2);
+    assert.ok(
+      events2.some(
+        (evt) => evt.type === "progress" && evt.message === "Reconnecting MCP server...",
+      ),
+    );
+    const last2 = events2.at(-1);
+    assert.equal(last2?.type, "error");
+    if (last2?.type === "error") {
+      assert.equal(last2.code, "mcp_reconnect_failed");
+    }
   } finally {
     await manager.close();
     await new Promise<void>((resolve) => {

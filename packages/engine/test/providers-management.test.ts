@@ -10,7 +10,7 @@ import {
   getBuiltinProviderInfo,
   type ModelRuntime,
 } from "@eevee/agent/models";
-import type { ThinkingLevelConfig } from "@eevee/protocol";
+import { REDACTED_SECRET, type ThinkingLevelConfig } from "@eevee/protocol";
 import { EeveeApiError, EeveeClient } from "@eevee/protocol/client";
 import { Engine } from "../src/engine.ts";
 import type { ProviderDeps } from "../src/engine-providers.ts";
@@ -33,10 +33,11 @@ function thinkingLevels(overrides: Partial<ThinkingLevelConfig> = {}): ThinkingL
 async function withEngine(
   modelsJson: string | undefined,
   run: (context: { client: EeveeClient; engine: Engine; dir: string }) => Promise<void>,
+  env: Readonly<Record<string, string | undefined>> = {},
 ): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), "eevee-providers-3b-"));
   if (modelsJson !== undefined) await writeFile(join(dir, "models.json"), modelsJson);
-  const engine = await Engine.open({ dataDir: dir, env: {}, userHomeDir: null });
+  const engine = await Engine.open({ dataDir: dir, env, userHomeDir: null });
   const server = await startEngineHttpServer(engine, {
     port: 0,
     token: "providers-test",
@@ -504,5 +505,266 @@ test("global mutation queue serializes provider, model profile, and global skill
     });
     assert.deepEqual(updatedSkills.globalPolicy, { concurrentSkill: "user" });
     assert.deepEqual((await engine.skills.list()).globalPolicy, { concurrentSkill: "user" });
+  });
+});
+
+test("provider detail and config export redact secrets by default while preserving stored secrets on redacted writes and imports", async () => {
+  const builtinProviderId = getBuiltinProviderIds().find(
+    (id) => (getBuiltinProviderInfo(id)?.models.length ?? 0) > 0,
+  );
+  assert.ok(builtinProviderId);
+  const builtinModelId = getBuiltinProviderInfo(builtinProviderId)?.models[0]?.id;
+  assert.ok(builtinModelId);
+
+  await withEngine(
+    undefined,
+    async ({ client, dir }) => {
+      const created = await client.createProvider({
+        id: "sec-provider",
+        name: "Secret Provider",
+        baseUrl: "http://127.0.0.1:1/v1",
+        api: "openai-responses",
+        apiKey: "sk-real-provider-key",
+        headers: {
+          Authorization: "Bearer provider-secret",
+          "X-Api-Key": "$ENV_API_KEY",
+          "X-Public-Tag": "public-value",
+        },
+      });
+      assert.equal(created.provider.config?.headers?.Authorization, REDACTED_SECRET);
+      assert.equal(created.provider.config?.headers?.["X-Api-Key"], "$ENV_API_KEY");
+      assert.equal(created.provider.config?.headers?.["X-Public-Tag"], "public-value");
+      assert.equal(JSON.stringify(created).includes("sk-real-provider-key"), false);
+      assert.equal(JSON.stringify(created).includes("provider-secret"), false);
+
+      const createdModel = await client.createProviderModel("sec-provider", {
+        id: "sec-model",
+        name: "Secret Model",
+        headers: {
+          "X-Auth-Token": "model-secret-token",
+          "X-Trace": "keep-me",
+        },
+      });
+      const mDetail = createdModel.provider.models.find((m) => m.id === "sec-model");
+      assert.equal(mDetail?.headers?.["X-Auth-Token"], REDACTED_SECRET);
+      assert.equal(mDetail?.headers?.["X-Trace"], "keep-me");
+      assert.equal(JSON.stringify(createdModel).includes("model-secret-token"), false);
+
+      const builtinUpdated = await client.updateProviderModel(builtinProviderId, builtinModelId, {
+        headers: {
+          Authorization: "Bearer builtin-override-secret",
+          "X-Mode": "fast",
+        },
+      });
+      const bModel = builtinUpdated.provider.models.find((m) => m.id === builtinModelId);
+      assert.equal(bModel?.headers?.Authorization, REDACTED_SECRET);
+      assert.equal(bModel?.headers?.["X-Mode"], "fast");
+      assert.equal(
+        (
+          (bModel?.override as Record<string, unknown> | undefined)?.headers as
+            | Record<string, string>
+            | undefined
+        )?.Authorization,
+        REDACTED_SECRET,
+      );
+      assert.equal(JSON.stringify(builtinUpdated).includes("builtin-override-secret"), false);
+
+      await client.updateProvider("sec-provider", {
+        name: "Secret Provider Renamed",
+        apiKey: REDACTED_SECRET,
+        headers: {
+          authorization: REDACTED_SECRET,
+          "X-Api-Key": "$ENV_API_KEY",
+          "X-Public-Tag": "updated-public",
+          "X-Unbacked-Token": REDACTED_SECRET,
+        },
+      });
+      await client.updateProviderModel("sec-provider", "sec-model", {
+        name: "Secret Model Renamed",
+        headers: {
+          "X-Auth-Token": REDACTED_SECRET,
+          "X-Trace": "updated-trace",
+        },
+      });
+      await client.updateProviderModel(builtinProviderId, builtinModelId, {
+        name: "Builtin Renamed",
+        headers: {
+          Authorization: REDACTED_SECRET,
+          "X-Mode": "slow",
+        },
+      });
+
+      const onDisk = JSON.parse(await readFile(join(dir, "models.json"), "utf8")) as {
+        providers: Record<
+          string,
+          {
+            apiKey?: string;
+            headers?: Record<string, string>;
+            models?: { id: string; headers?: Record<string, string> }[];
+            modelOverrides?: Record<string, { headers?: Record<string, string> }>;
+          }
+        >;
+      };
+      assert.equal(onDisk.providers["sec-provider"]?.apiKey, "sk-real-provider-key");
+      assert.deepEqual(onDisk.providers["sec-provider"]?.headers, {
+        authorization: "Bearer provider-secret",
+        "X-Api-Key": "$ENV_API_KEY",
+        "X-Public-Tag": "updated-public",
+      });
+      assert.deepEqual(onDisk.providers["sec-provider"]?.models?.[0]?.headers, {
+        "X-Auth-Token": "model-secret-token",
+        "X-Trace": "updated-trace",
+      });
+      assert.deepEqual(
+        onDisk.providers[builtinProviderId]?.modelOverrides?.[builtinModelId]?.headers,
+        {
+          Authorization: "Bearer builtin-override-secret",
+          "X-Mode": "slow",
+        },
+      );
+
+      const redactedExport = await client.exportConfig();
+      const redactedJson = JSON.stringify(redactedExport);
+      assert.equal(redactedJson.includes("sk-real-provider-key"), false);
+      assert.equal(redactedJson.includes("provider-secret"), false);
+      assert.equal(redactedJson.includes("model-secret-token"), false);
+      assert.equal(redactedJson.includes("builtin-override-secret"), false);
+      const exportedProviders = (
+        redactedExport.modelsConfig as { providers: Record<string, Record<string, unknown>> }
+      ).providers;
+      assert.equal(exportedProviders["sec-provider"]?.apiKey, REDACTED_SECRET);
+
+      const fullExport = await client.exportConfig({ includeSecrets: true });
+      const fullProviders = (
+        fullExport.modelsConfig as { providers: Record<string, Record<string, unknown>> }
+      ).providers;
+      assert.equal(fullProviders["sec-provider"]?.apiKey, "sk-real-provider-key");
+      assert.equal(
+        (fullProviders["sec-provider"]?.headers as Record<string, string> | undefined)
+          ?.authorization,
+        "Bearer provider-secret",
+      );
+
+      await client.importConfig(redactedExport);
+      const diskAfterImport = JSON.parse(
+        await readFile(join(dir, "models.json"), "utf8"),
+      ) as typeof onDisk;
+      assert.equal(diskAfterImport.providers["sec-provider"]?.apiKey, "sk-real-provider-key");
+      assert.equal(
+        diskAfterImport.providers["sec-provider"]?.headers?.authorization,
+        "Bearer provider-secret",
+      );
+      assert.equal(
+        diskAfterImport.providers["sec-provider"]?.models?.[0]?.headers?.["X-Auth-Token"],
+        "model-secret-token",
+      );
+      assert.equal(
+        diskAfterImport.providers[builtinProviderId]?.modelOverrides?.[builtinModelId]?.headers
+          ?.Authorization,
+        "Bearer builtin-override-secret",
+      );
+
+      await withEngine(
+        undefined,
+        async ({ client: freshClient, dir: freshDir }) => {
+          await freshClient.importConfig(redactedExport);
+          const freshDiskRaw = await readFile(join(freshDir, "models.json"), "utf8");
+          assert.equal(freshDiskRaw.includes(REDACTED_SECRET), false);
+        },
+        { ENV_API_KEY: "resolved-from-env-secret" },
+      );
+    },
+    { ENV_API_KEY: "resolved-from-env-secret" },
+  );
+});
+
+test("provider and model update/delete report affectedRoles across settings slots and model profiles", async () => {
+  await withEngine(undefined, async ({ client }) => {
+    await client.createProvider({
+      id: "role-provider",
+      name: "Role Provider",
+      baseUrl: "http://127.0.0.1:1/v1",
+      api: "openai-responses",
+      apiKey: "role-key",
+    });
+    await client.createProviderModel("role-provider", { id: "m-main", name: "Main" });
+    await client.createProviderModel("role-provider", { id: "m-side", name: "Side" });
+    await client.createProviderModel("role-provider", { id: "m-unused", name: "Unused" });
+
+    await client.putSettings({
+      models: {
+        router: { provider: "role-provider", modelId: "m-main" },
+        worker: { provider: "role-provider", modelId: "m-main" },
+        dreamer: { provider: "role-provider", modelId: "m-side" },
+      },
+    });
+    await client.putModelProfiles({
+      profiles: [
+        {
+          id: "fast",
+          model: { provider: "role-provider", modelId: "m-side" },
+          description: "Fast worker",
+        },
+      ],
+    });
+
+    const unusedUpdated = await client.updateProviderModel("role-provider", "m-unused", {
+      name: "Still Unused",
+    });
+    assert.equal(unusedUpdated.affectedRoles, undefined);
+
+    const mainUpdated = await client.updateProviderModel("role-provider", "m-main", {
+      name: "Main v2",
+    });
+    assert.deepEqual(
+      mainUpdated.affectedRoles?.map((r) => ({
+        role: r.role,
+        target: r.target,
+        modelId: r.modelId,
+      })),
+      [
+        { role: "router", target: "settings.models.router", modelId: "m-main" },
+        { role: "worker", target: "settings.models.worker", modelId: "m-main" },
+      ],
+    );
+
+    const providerUpdated = await client.updateProvider("role-provider", {
+      name: "Role Provider v2",
+    });
+    assert.deepEqual(
+      providerUpdated.affectedRoles?.map((r) => ({ role: r.role, target: r.target })),
+      [
+        { role: "router", target: "settings.models.router" },
+        { role: "worker", target: "settings.models.worker" },
+        { role: "dreamer", target: "settings.models.dreamer" },
+        { role: "profile", target: "profile:fast" },
+      ],
+    );
+
+    const sideDeleted = await client.deleteProviderModel("role-provider", "m-side");
+    assert.deepEqual(
+      sideDeleted.affectedRoles?.map((r) => ({
+        role: r.role,
+        target: r.target,
+        modelId: r.modelId,
+      })),
+      [
+        { role: "dreamer", target: "settings.models.dreamer", modelId: "m-side" },
+        { role: "profile", target: "profile:fast", modelId: "m-side" },
+      ],
+    );
+    assert.ok(sideDeleted.affectedRoles?.every((r) => r.message.includes("no longer available")));
+
+    const providerDeleted = await client.deleteProvider("role-provider");
+    assert.equal(providerDeleted.ok, true);
+    assert.deepEqual(
+      providerDeleted.affectedRoles?.map((r) => ({ role: r.role, target: r.target })),
+      [
+        { role: "router", target: "settings.models.router" },
+        { role: "worker", target: "settings.models.worker" },
+        { role: "dreamer", target: "settings.models.dreamer" },
+        { role: "profile", target: "profile:fast" },
+      ],
+    );
   });
 });

@@ -72,6 +72,7 @@ const PROJECT_ERROR_HTTP: Record<ProjectErrorCode, readonly [status: number, cod
   task_not_found: [404, "task_not_found"],
   task_ambiguous: [400, "task_ambiguous"],
   task_not_running: [409, "task_not_running"],
+  log_unavailable: [410, "log_unavailable"],
 };
 
 export function toEngineError(error: unknown): unknown {

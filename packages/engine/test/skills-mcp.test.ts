@@ -32,6 +32,7 @@ import {
   McpStateResponseSchema,
   ProjectMcpStateResponseSchema,
   parseWithSchema,
+  REDACTED_SECRET,
   SkillsListResponseSchema,
 } from "@eevee/protocol";
 import { EeveeApiError, EeveeClient } from "@eevee/protocol/client";
@@ -268,6 +269,7 @@ function sendHttpJson(res: ServerResponse, status: number, body: unknown): void 
 async function startMockOAuthMcpServer(toolName = "whoami"): Promise<{
   readonly baseUrl: string;
   readonly mcpUrl: string;
+  setRejectMcp(reject: boolean): void;
   close(): Promise<void>;
 }> {
   const codes = new Map<
@@ -275,6 +277,7 @@ async function startMockOAuthMcpServer(toolName = "whoami"): Promise<{
     { clientId: string; redirectUri: string; codeChallenge: string; scope?: string }
   >();
   const validTokens = new Set<string>();
+  let rejectMcp = false;
   let seq = 0;
   let baseUrl = "";
 
@@ -337,6 +340,17 @@ async function startMockOAuthMcpServer(toolName = "whoami"): Promise<{
     }
     if (req.method === "POST" && reqUrl.pathname === "/token") {
       const params = new URLSearchParams(await readHttpBody(req));
+      if (params.get("grant_type") === "refresh_token") {
+        const accessToken = `access-${++seq}`;
+        validTokens.add(accessToken);
+        sendHttpJson(res, 200, {
+          access_token: accessToken,
+          token_type: "Bearer",
+          expires_in: 3600,
+          refresh_token: `refresh-${++seq}`,
+        });
+        return;
+      }
       if (params.get("grant_type") !== "authorization_code") {
         sendHttpJson(res, 400, { error: "unsupported_grant_type" });
         return;
@@ -379,7 +393,7 @@ async function startMockOAuthMcpServer(toolName = "whoami"): Promise<{
       }
       const authHeader = req.headers.authorization ?? "";
       const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : "";
-      if (!validTokens.has(token)) {
+      if (rejectMcp || !validTokens.has(token)) {
         res.writeHead(401, {
           "www-authenticate": `Bearer resource_metadata="${baseUrl}/.well-known/oauth-protected-resource", scope="mcp:read"`,
           "content-type": "application/json",
@@ -440,6 +454,9 @@ async function startMockOAuthMcpServer(toolName = "whoami"): Promise<{
   return {
     baseUrl,
     mcpUrl: `${baseUrl}/mcp`,
+    setRejectMcp(reject: boolean) {
+      rejectMcp = reject;
+    },
     close: () =>
       new Promise<void>((resolve) => {
         server.close(() => resolve());
@@ -1633,8 +1650,6 @@ test("project-scoped MCP OAuth error paths, cross-scope session isolation, and s
     const mock1 = await startMockOAuthMcpServer("tool1");
     const mock2 = await startMockOAuthMcpServer("tool2");
 
-    const stdioSrv = new FakeMcpServer([mcpTool("stdio_tool", "Stdio tool")]);
-
     const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
     const models = createModels();
     models.setProvider(faux.provider);
@@ -1647,10 +1662,6 @@ test("project-scoped MCP OAuth error paths, cross-scope session isolation, and s
       defaultModelSlots: {
         router: { provider: faux.provider.id, modelId: MODEL_ID },
       },
-      createMcpTransport: (entry: McpServerEntry) => {
-        if (entry.name === "stdiosrv") return stdioSrv.createTransport();
-        throw new Error(`Unexpected stdio transport request for ${entry.name}`);
-      },
     });
 
     try {
@@ -1662,7 +1673,7 @@ test("project-scoped MCP OAuth error paths, cross-scope session isolation, and s
         servers: {
           shared: { type: "http", url: mock1.mcpUrl, exposure: "direct" },
           inherited: { type: "http", url: mock1.mcpUrl, exposure: "direct" },
-          stdiosrv: { command: "stdio-cmd" },
+          stdiosrv: { command: "stdio-cmd", enabled: false },
           disabledsrv: { type: "http", url: mock1.mcpUrl, enabled: false },
         },
       });
@@ -2182,6 +2193,292 @@ test("deleteProject rejects concurrent project OAuth start and openProject once 
       }
     } finally {
       await engine.close();
+      await mock.close();
+    }
+  });
+});
+
+test("MCP state redacts secrets by default and non-destructively restores redacted writes across global, project, and config export/import", async () => {
+  await withTempDir(async (dir) => {
+    const home = join(dir, "home");
+    const ws = join(dir, "ws");
+    await mkdir(ws, { recursive: true });
+
+    const stdioServer = new FakeMcpServer([mcpTool("ping", "Ping")]);
+    const httpServer = new FakeMcpServer([mcpTool("fetch", "Fetch")]);
+
+    const foreground = await startForegroundEngine({
+      dataDir: home,
+      port: 0,
+      userHomeDir: null,
+      createMcpTransport: (entry: McpServerEntry) => {
+        if ("command" in entry.config) return stdioServer.createTransport();
+        return httpServer.createTransport();
+      },
+    });
+
+    try {
+      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const projectId = (await client.createProject({ workspaces: [ws], title: "RedactMcp" }))
+        .project.id;
+
+      const globalState = await client.putMcpConfig({
+        servers: {
+          localstdio: {
+            command: "stdio-mcp",
+            env: { API_TOKEN: "stdio-secret-1", REF_KEY: "$FROM_ENV" },
+          },
+          remotehttp: {
+            type: "http",
+            url: "http://127.0.0.1:9111/mcp",
+            headers: {
+              Authorization: "Bearer global-http-secret",
+              "X-Public": "plain-header",
+            },
+            oauth: {
+              clientId: "cid-1",
+              clientSecret: "oauth-client-secret-1",
+            },
+          },
+        },
+      });
+
+      const stdioOut = globalState.servers.localstdio;
+      assert.ok(stdioOut && "env" in stdioOut);
+      assert.equal(stdioOut.env?.API_TOKEN, REDACTED_SECRET);
+      assert.equal(stdioOut.env?.REF_KEY, "$FROM_ENV");
+
+      const httpOut = globalState.servers.remotehttp;
+      assert.ok(httpOut && "url" in httpOut);
+      assert.equal(httpOut.headers?.Authorization, REDACTED_SECRET);
+      assert.equal(httpOut.headers?.["X-Public"], "plain-header");
+      assert.equal(httpOut.oauth?.clientSecret, REDACTED_SECRET);
+      assert.equal(httpOut.oauth?.clientId, "cid-1");
+      assert.equal(JSON.stringify(globalState).includes("stdio-secret-1"), false);
+      assert.equal(JSON.stringify(globalState).includes("global-http-secret"), false);
+      assert.equal(JSON.stringify(globalState).includes("oauth-client-secret-1"), false);
+
+      await client.upsertMcpServer("remotehttp", {
+        config: {
+          type: "http",
+          url: "http://127.0.0.1:9111/mcp",
+          headers: {
+            authorization: REDACTED_SECRET,
+            "X-Public": "updated-plain",
+            "X-Unbacked-Key": REDACTED_SECRET,
+          },
+          oauth: {
+            clientId: "cid-1",
+            clientSecret: REDACTED_SECRET,
+          },
+        },
+      });
+      await client.putMcpConfig({
+        servers: {
+          localstdio: {
+            command: "stdio-mcp",
+            env: { API_TOKEN: REDACTED_SECRET, REF_KEY: "$FROM_ENV", UNBACKED: REDACTED_SECRET },
+          },
+          remotehttp: {
+            type: "http",
+            url: "http://127.0.0.1:9111/mcp",
+            headers: {
+              authorization: REDACTED_SECRET,
+              "X-Public": "updated-plain",
+            },
+            oauth: {
+              clientId: "cid-1",
+              clientSecret: REDACTED_SECRET,
+            },
+          },
+        },
+      });
+
+      const rawGlobal = getMcpServersRecord(foreground.engine.store);
+      assert.deepEqual((rawGlobal.localstdio as { env?: Record<string, string> }).env, {
+        API_TOKEN: "stdio-secret-1",
+        REF_KEY: "$FROM_ENV",
+      });
+      assert.deepEqual((rawGlobal.remotehttp as { headers?: Record<string, string> }).headers, {
+        authorization: "Bearer global-http-secret",
+        "X-Public": "updated-plain",
+      });
+      assert.equal(
+        (rawGlobal.remotehttp as { oauth?: { clientSecret?: string } }).oauth?.clientSecret,
+        "oauth-client-secret-1",
+      );
+
+      const redactedBundle = await client.exportConfig();
+      assert.equal(JSON.stringify(redactedBundle).includes("global-http-secret"), false);
+      assert.equal(JSON.stringify(redactedBundle).includes("stdio-secret-1"), false);
+      assert.equal(JSON.stringify(redactedBundle).includes("oauth-client-secret-1"), false);
+      const fullBundle = await client.exportConfig({ includeSecrets: true });
+      assert.equal(JSON.stringify(fullBundle).includes("global-http-secret"), true);
+      assert.equal(JSON.stringify(fullBundle).includes("stdio-secret-1"), true);
+      assert.equal(JSON.stringify(fullBundle).includes("oauth-client-secret-1"), true);
+
+      await client.importConfig(redactedBundle);
+      const rawAfterImport = getMcpServersRecord(foreground.engine.store);
+      assert.equal(
+        (rawAfterImport.localstdio as { env?: Record<string, string> }).env?.API_TOKEN,
+        "stdio-secret-1",
+      );
+      assert.equal(
+        (rawAfterImport.remotehttp as { oauth?: { clientSecret?: string } }).oauth?.clientSecret,
+        "oauth-client-secret-1",
+      );
+
+      const projInherited = await client.mcp(projectId).getState();
+      assert.equal(JSON.stringify(projInherited).includes("global-http-secret"), false);
+      assert.equal(JSON.stringify(projInherited).includes("stdio-secret-1"), false);
+
+      const projForked = await client.mcp(projectId).upsertServer("remotehttp", {
+        config: {
+          type: "http",
+          url: "http://127.0.0.1:9111/mcp",
+          headers: { Authorization: REDACTED_SECRET, "X-Scope": "proj" },
+          oauth: { clientId: "cid-1", clientSecret: REDACTED_SECRET },
+        },
+      });
+      assert.equal(JSON.stringify(projForked).includes("global-http-secret"), false);
+      const storedProj1 = foreground.engine.store.getProjectMcpServers(projectId);
+      assert.equal(
+        (storedProj1?.remotehttp as { headers?: Record<string, string> } | undefined)?.headers
+          ?.Authorization,
+        "Bearer global-http-secret",
+      );
+      assert.equal(
+        (storedProj1?.remotehttp as { oauth?: { clientSecret?: string } } | undefined)?.oauth
+          ?.clientSecret,
+        "oauth-client-secret-1",
+      );
+
+      await client.mcp(projectId).upsertServer("remotehttp", {
+        config: {
+          type: "http",
+          url: "http://127.0.0.1:9111/mcp",
+          headers: { Authorization: "Bearer proj-only-secret" },
+        },
+      });
+      await client.mcp(projectId).upsertServer("remotehttp", {
+        config: {
+          type: "http",
+          url: "http://127.0.0.1:9111/mcp",
+          headers: { Authorization: REDACTED_SECRET, "X-Extra": "ok" },
+        },
+      });
+      const storedProj2 = foreground.engine.store.getProjectMcpServers(projectId);
+      assert.deepEqual(
+        (storedProj2?.remotehttp as { headers?: Record<string, string> } | undefined)?.headers,
+        {
+          Authorization: "Bearer proj-only-secret",
+          "X-Extra": "ok",
+        },
+      );
+    } finally {
+      await foreground.close();
+    }
+  });
+});
+
+test("MCP OAuth completion gate emits error when reconnect fails and succeeds when reconnect reaches connected (incl. hibernated project)", async () => {
+  await withTempDir(async (dir) => {
+    const home = join(dir, "home");
+    const ws = join(dir, "ws");
+    await mkdir(ws, { recursive: true });
+    const mock = await startMockOAuthMcpServer("gated_tool");
+
+    const foreground = await startForegroundEngine({
+      dataDir: home,
+      port: 0,
+      userHomeDir: null,
+    });
+
+    try {
+      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      await client.upsertMcpServer("gated", {
+        config: { type: "http", url: mock.mcpUrl, exposure: "direct" },
+      });
+
+      mock.setRejectMcp(true);
+      const sFail = await client.startMcpOAuth("gated");
+      const failEvents: McpOAuthEvent[] = [];
+      for await (const evt of client.streamMcpOAuth("gated", sFail.sessionId)) {
+        failEvents.push(evt);
+        if (evt.type === "auth_url") {
+          const res = await fetch(evt.url, { redirect: "follow" });
+          assert.equal(res.status, 200);
+        }
+      }
+      assert.ok(
+        failEvents.some(
+          (evt) => evt.type === "progress" && evt.message === "Reconnecting MCP server...",
+        ),
+      );
+      const failLast = failEvents.at(-1);
+      assert.equal(failLast?.type, "error");
+      if (failLast?.type === "error") {
+        assert.equal(failLast.code, "mcp_reconnect_failed");
+      }
+
+      mock.setRejectMcp(false);
+      const sOk = await client.startMcpOAuth("gated");
+      const okEvents: McpOAuthEvent[] = [];
+      for await (const evt of client.streamMcpOAuth("gated", sOk.sessionId)) {
+        okEvents.push(evt);
+        if (evt.type === "auth_url") {
+          const res = await fetch(evt.url, { redirect: "follow" });
+          assert.equal(res.status, 200);
+        }
+      }
+      assert.deepEqual(okEvents.at(-1), { type: "complete" });
+      assert.equal(
+        (await client.getMcpState()).status.find((s) => s.name === "gated")?.status,
+        "connected",
+      );
+
+      const projectId = (await client.createProject({ workspaces: [ws], title: "HibernatedOAuth" }))
+        .project.id;
+      await client.mcp(projectId).upsertServer("projgated", {
+        config: { type: "http", url: mock.mcpUrl, exposure: "direct" },
+      });
+      assert.equal(foreground.engine.isProjectOpen(projectId), false);
+
+      mock.setRejectMcp(true);
+      const pFail = await client.mcp(projectId).startOAuth("projgated");
+      const pFailEvents: McpOAuthEvent[] = [];
+      for await (const evt of client.mcp(projectId).streamOAuth("projgated", pFail.sessionId)) {
+        pFailEvents.push(evt);
+        if (evt.type === "auth_url") {
+          const res = await fetch(evt.url, { redirect: "follow" });
+          assert.equal(res.status, 200);
+        }
+      }
+      const pFailLast = pFailEvents.at(-1);
+      assert.equal(pFailLast?.type, "error");
+      if (pFailLast?.type === "error") {
+        assert.equal(pFailLast.code, "mcp_reconnect_failed");
+      }
+
+      await foreground.engine.hibernateIdleProjects(Date.now() + 60 * 60_000);
+      assert.equal(foreground.engine.isProjectOpen(projectId), false);
+      mock.setRejectMcp(false);
+      const pOk = await client.mcp(projectId).startOAuth("projgated");
+      const pOkEvents: McpOAuthEvent[] = [];
+      for await (const evt of client.mcp(projectId).streamOAuth("projgated", pOk.sessionId)) {
+        pOkEvents.push(evt);
+        if (evt.type === "auth_url") {
+          const res = await fetch(evt.url, { redirect: "follow" });
+          assert.equal(res.status, 200);
+        }
+      }
+      assert.equal(pOkEvents.at(-1)?.type, "complete");
+      assert.equal(
+        (await client.mcp(projectId).getState()).status.find((s) => s.name === "projgated")?.status,
+        "connected",
+      );
+    } finally {
+      await foreground.close();
       await mock.close();
     }
   });

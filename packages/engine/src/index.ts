@@ -51,6 +51,7 @@ export {
   type EngineErrorOptions,
   type EngineMcpAccessor,
   type EngineOptions,
+  type ExportConfigOptions,
   formatModelProfiles,
   type GlobalMcpHandle,
   type ListEntriesParams,
@@ -94,6 +95,7 @@ export {
   mergeToolsSettings,
   normalizeWorkspaces,
   type ProjectMcpEntry,
+  type StoredWebSession,
   type UpdateProjectInput,
 } from "./store.ts";
 export { type RunSupervisorOptions, runSupervisor } from "./supervisor.ts";

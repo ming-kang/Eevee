@@ -10,6 +10,7 @@ import {
   type McpHubOptions,
   type McpOAuthCredentialStore,
   type McpServerEntry,
+  type McpServerSnapshot,
   mcpOAuthStoreKey,
 } from "@eevee/agent";
 import {
@@ -448,19 +449,45 @@ export class ProjectPool {
     });
   }
 
-  async reconnectServerOnProject(projectId: string, serverName: string): Promise<void> {
-    await this.#mcpQueue.enqueue(projectId, async () => {
-      if (this.#closed || this.#deletingProjects.has(projectId)) return;
+  async reconnectServerOnProject(
+    projectId: string,
+    serverName: string,
+    options?: { readonly ensureOpen?: boolean },
+  ): Promise<McpServerSnapshot[] | undefined> {
+    if (this.#closed || this.#deletingProjects.has(projectId)) return undefined;
+    if (
+      options?.ensureOpen === true &&
+      !this.#projects.has(projectId) &&
+      hasDedicatedProjectMcpHub(this.#deps.store, projectId)
+    ) {
+      await this.openProject(projectId);
+    }
+    return this.#mcpQueue.enqueue(projectId, async () => {
+      if (this.#closed || this.#deletingProjects.has(projectId)) return undefined;
       const opening = this.#opening.get(projectId);
       if (opening !== undefined) {
         await opening.catch(() => undefined);
       }
-      if (this.#closed || this.#deletingProjects.has(projectId)) return;
+      if (this.#closed || this.#deletingProjects.has(projectId)) return undefined;
       const entry = this.#projects.get(projectId);
-      if (entry?.projectMcpHub?.status().some((snap) => snap.name === serverName && snap.enabled)) {
-        await entry.projectMcpHub.reconnect(serverName).catch(() => undefined);
+      if (entry?.projectMcpHub !== undefined) {
+        if (
+          !entry.projectMcpHub.status().some((snap) => snap.name === serverName && snap.enabled)
+        ) {
+          return entry.projectMcpHub.status();
+        }
+        const snapshots = await entry.projectMcpHub.reconnect(serverName);
         await entry.handle.syncMcpExtensions();
+        return snapshots;
       }
+      if (!hasDedicatedProjectMcpHub(this.#deps.store, projectId)) {
+        const snapshots = await this.#deps.mcpHub.reconnect(serverName);
+        if (entry !== undefined) {
+          await entry.handle.syncMcpExtensions();
+        }
+        return snapshots;
+      }
+      return undefined;
     });
   }
 
