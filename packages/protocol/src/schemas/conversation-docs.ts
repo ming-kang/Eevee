@@ -85,6 +85,12 @@ export const LiveToolDiagnosticSchema = obj(
 );
 export type LiveToolDiagnostic = Static<typeof LiveToolDiagnosticSchema>;
 
+export const ToolResultEntryDataSchema = obj(
+  { diagnostics: opt(arr(LiveToolDiagnosticSchema)) },
+  { open: true },
+);
+export type ToolResultEntryData = Static<typeof ToolResultEntryDataSchema>;
+
 export const LiveToolSlotSchema = obj(
   {
     callId: str(),
@@ -323,4 +329,11 @@ export function parseNoticeData(raw: unknown): NoticeData | undefined {
 
 export function parseTaskNotificationData(raw: unknown): TaskNotificationData | undefined {
   return parseOptionalWithSchema(TaskNotificationDataSchema, raw);
+}
+
+export function parseToolResultDiagnostics(
+  raw: unknown,
+): readonly LiveToolDiagnostic[] | undefined {
+  const parsed = parseOptionalWithSchema(ToolResultEntryDataSchema, raw);
+  return parsed?.diagnostics && parsed.diagnostics.length > 0 ? parsed.diagnostics : undefined;
 }

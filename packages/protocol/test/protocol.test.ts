@@ -13,11 +13,14 @@ import {
   type TaskStreamEvent,
 } from "../src/client.ts";
 import {
+  AffectedModelReferenceSchema,
+  AffectedModelRoleSchema,
   AgentDocPayloadSchema,
   AnswerInboxRequestSchema,
   ApiErrorSchema,
   AuthTypeSchema,
   availableTicketActions,
+  BackgroundTaskRecordSchema,
   BackgroundTaskStatusSchema,
   BuiltinModelMatchRequestSchema,
   BuiltinModelMatchResponseSchema,
@@ -38,6 +41,7 @@ import {
   DEFAULT_MCP_EXPOSURE,
   DEFAULT_MODEL_PROFILE_PRESETS,
   DeleteProjectResponseSchema,
+  DeleteProviderResponseSchema,
   DeleteTicketResponseSchema,
   DeltaOpSchema,
   deriveTicketDisplayStatus,
@@ -71,6 +75,8 @@ import {
   isMcpHttpConfig,
   isMcpOverrideEntry,
   isMcpStdioConfig,
+  isSecretReference,
+  isSensitiveHeaderName,
   isTerminalTaskStatus,
   isTicketActionAllowed,
   KillTicketTaskResponseSchema,
@@ -108,6 +114,7 @@ import {
   type McpStateResponse,
   McpStateResponseSchema,
   McpStdioServerConfigSchema,
+  MemoryDreamerStatusSchema,
   ModelChoiceSchema,
   ModelDetailSchema,
   ModelEntryConfigSchema,
@@ -120,6 +127,8 @@ import {
   ModelsConfigInputSchema,
   ModelsQuerySchema,
   mcpConnectionFieldsMatch,
+  mergeRedactedHeaders,
+  mergeRedactedRecord,
   modelCatalogUrl,
   NoticeDataSchema,
   normalizeMcpExposure,
@@ -131,6 +140,8 @@ import {
   ProbeProviderResponseSchema,
   ProjectActivitySummarySchema,
   ProjectDiagnosticSchema,
+  ProjectDreamerDiagnosticSchema,
+  ProjectDreamerStateSchema,
   ProjectIdSchema,
   type ProjectMcpStateResponse,
   ProjectMcpStateResponseSchema,
@@ -160,9 +171,11 @@ import {
   parseOptionalWithSchema,
   parseSseStream,
   parseTaskNotificationData,
+  parseToolResultDiagnostics,
   parseWithSchema,
   providerBaseUrlPlaceholder,
   QuestionItemSchema,
+  REDACTED_SECRET,
   ReadinessAreaSchema,
   ReadinessIssueSchema,
   ReadinessReportSchema,
@@ -177,6 +190,10 @@ import {
   RouterActivitySchema,
   RouterSummarySchema,
   RunFailureSummarySchema,
+  redactEnvMap,
+  redactHeaders,
+  redactSecretValue,
+  resolveRedactedSecret,
   ScanOrderSchema,
   SchemaValidationError,
   SendMessageRequestSchema,
@@ -223,6 +240,7 @@ import {
   TicketViewResponseSchema,
   TicketViewSchema,
   TodoIdSchema,
+  ToolResultEntryDataSchema,
   ToolsSettingsSchema,
   UpdateProjectRequestSchema,
   UpsertGlobalMcpServerRequestSchema,
@@ -2974,4 +2992,338 @@ test("context-budget helpers, ProjectEnvSchema, and EngineSettingsPatchSchema en
     }),
     true,
   );
+});
+
+test("redaction helpers classify references/headers, redact secrets, and merge without losing or persisting [REDACTED]", () => {
+  const bracedApiKey = `${"$"}{API_KEY}`;
+  const bracedOpenAiKey = `${"$"}{OPENAI_API_KEY}`;
+  assert.equal(REDACTED_SECRET, "[REDACTED]");
+
+  assert.equal(isSecretReference(""), true);
+  assert.equal(isSecretReference("   "), true);
+  assert.equal(isSecretReference(REDACTED_SECRET), true);
+  assert.equal(isSecretReference(` ${REDACTED_SECRET} `), true);
+  assert.equal(isSecretReference("$API_KEY"), true);
+  assert.equal(isSecretReference(bracedApiKey), true);
+  assert.equal(isSecretReference("!op read op://vault/key"), true);
+  assert.equal(isSecretReference("sk-live-secret-123"), false);
+
+  for (const sensitive of [
+    "Authorization",
+    "proxy-authorization",
+    "Cookie",
+    "Set-Cookie",
+    "X-API-Key",
+    "api-key",
+    "X-Goog-Api-Key",
+    "CF-AIG-Authorization",
+    "X-Auth-Token",
+    "X-Custom-Token",
+    "X_Secret_Header",
+    "My-Passwd",
+    "X-Password",
+    "X-Credential-Id",
+    "auth",
+  ]) {
+    assert.equal(isSensitiveHeaderName(sensitive), true, `expected sensitive: ${sensitive}`);
+  }
+  for (const safe of [
+    "Content-Type",
+    "Accept",
+    "User-Agent",
+    "X-Request-Id",
+    "X-Author",
+    "X-Keyboard",
+  ]) {
+    assert.equal(isSensitiveHeaderName(safe), false, `expected non-sensitive: ${safe}`);
+  }
+
+  assert.equal(redactSecretValue(undefined), undefined);
+  assert.equal(redactSecretValue("sk-secret"), REDACTED_SECRET);
+  assert.equal(redactSecretValue("$OPENAI_API_KEY"), "$OPENAI_API_KEY");
+  assert.equal(redactSecretValue(bracedOpenAiKey), bracedOpenAiKey);
+  assert.equal(redactSecretValue("!pass openai"), "!pass openai");
+  assert.equal(redactSecretValue(""), "");
+  assert.equal(redactSecretValue(REDACTED_SECRET), REDACTED_SECRET);
+
+  assert.equal(redactHeaders(undefined), undefined);
+  assert.deepEqual(
+    redactHeaders({
+      Authorization: "Bearer sk-live",
+      "X-API-Key": "$PROVIDER_KEY",
+      "X-Custom-Secret": "!fetch-secret",
+      "X-Empty-Token": "",
+      "X-Already-Redacted-Key": REDACTED_SECRET,
+      "Content-Type": "application/json",
+      "X-Request-Id": "req-1",
+    }),
+    {
+      Authorization: REDACTED_SECRET,
+      "X-API-Key": "$PROVIDER_KEY",
+      "X-Custom-Secret": "!fetch-secret",
+      "X-Empty-Token": "",
+      "X-Already-Redacted-Key": REDACTED_SECRET,
+      "Content-Type": "application/json",
+      "X-Request-Id": "req-1",
+    },
+  );
+
+  assert.equal(redactEnvMap(undefined), undefined);
+  assert.deepEqual(
+    redactEnvMap({
+      API_KEY: "literal-secret",
+      REF: "$API_KEY",
+      BRACED_REF: bracedApiKey,
+      CMD_REF: "!security find-generic-password",
+      EMPTY: "",
+      ALREADY: REDACTED_SECRET,
+    }),
+    {
+      API_KEY: REDACTED_SECRET,
+      REF: "$API_KEY",
+      BRACED_REF: bracedApiKey,
+      CMD_REF: "!security find-generic-password",
+      EMPTY: "",
+      ALREADY: REDACTED_SECRET,
+    },
+  );
+
+  assert.equal(resolveRedactedSecret(REDACTED_SECRET, "stored-secret"), "stored-secret");
+  assert.equal(resolveRedactedSecret(REDACTED_SECRET, undefined), undefined);
+  assert.equal(resolveRedactedSecret(REDACTED_SECRET, REDACTED_SECRET), undefined);
+  assert.equal(resolveRedactedSecret("new-secret", "stored-secret"), "new-secret");
+  assert.equal(resolveRedactedSecret("$NEW_ENV", "stored-secret"), "$NEW_ENV");
+  assert.equal(resolveRedactedSecret(undefined, "stored-secret"), undefined);
+  assert.equal(resolveRedactedSecret("", "stored-secret"), "");
+
+  assert.equal(mergeRedactedRecord(undefined, { A: "1" }), undefined);
+  assert.deepEqual(mergeRedactedRecord({}, { A: "1" }), {});
+  assert.deepEqual(
+    mergeRedactedRecord(
+      {
+        KEEP: REDACTED_SECRET,
+        UNBACKED: REDACTED_SECRET,
+        case_mismatch: REDACTED_SECRET,
+        UPDATED: "fresh",
+        toString: REDACTED_SECRET,
+      },
+      {
+        KEEP: "real-secret",
+        CASE_MISMATCH: "other",
+        UPDATED: "old",
+      },
+    ),
+    {
+      KEEP: "real-secret",
+      UPDATED: "fresh",
+    },
+  );
+
+  assert.equal(mergeRedactedHeaders(undefined, { Authorization: "Bearer x" }), undefined);
+  assert.deepEqual(mergeRedactedHeaders({}, { Authorization: "Bearer x" }), {});
+  assert.deepEqual(
+    mergeRedactedHeaders(
+      {
+        authorization: REDACTED_SECRET,
+        "X-Api-Key": REDACTED_SECRET,
+        "X-Unbacked-Token": REDACTED_SECRET,
+        "X-Custom": "plain",
+        toString: REDACTED_SECRET,
+      },
+      {
+        Authorization: "Bearer secret-1",
+        "x-api-key": "key-2",
+      },
+    ),
+    {
+      authorization: "Bearer secret-1",
+      "X-Api-Key": "key-2",
+      "X-Custom": "plain",
+    },
+  );
+});
+
+test("parseToolResultDiagnostics validates pi.tool-result payloads and ignores empty or malformed data", () => {
+  const validData = {
+    diagnostics: [
+      { severity: "warning", message: "Output truncated", code: "output_truncated" },
+      { severity: "info", message: "Using fallback shell", extra: true },
+    ],
+    exitCode: 0,
+  };
+  assert.equal(compile(ToolResultEntryDataSchema).check(validData), true);
+  assert.deepEqual(parseToolResultDiagnostics(validData), validData.diagnostics);
+
+  assert.equal(parseToolResultDiagnostics({ diagnostics: [] }), undefined);
+  assert.equal(parseToolResultDiagnostics({}), undefined);
+  assert.equal(parseToolResultDiagnostics(undefined), undefined);
+  assert.equal(parseToolResultDiagnostics(null), undefined);
+  assert.equal(parseToolResultDiagnostics("invalid"), undefined);
+  assert.equal(parseToolResultDiagnostics({ diagnostics: "not-an-array" }), undefined);
+  assert.equal(parseToolResultDiagnostics({ diagnostics: [{ severity: 123 }] }), undefined);
+});
+
+test("hardening schemas validate task lastOutputAt, affectedRoles, and dreamer diagnostics", () => {
+  const baseTask = {
+    id: "task-1",
+    command: "npm test",
+    status: "running" as const,
+    startedAt: 100,
+  };
+  assert.equal(compile(BackgroundTaskRecordSchema).check({ ...baseTask, lastOutputAt: 150 }), true);
+  assert.equal(
+    compile(BackgroundTaskRecordSchema).check({ ...baseTask, lastOutputAt: "150" }),
+    false,
+  );
+  assert.equal(
+    compile(ProjectTaskItemSchema).check({
+      ...baseTask,
+      ticketId: "ticket-8k2m9p",
+      lastOutputAt: 175,
+    }),
+    true,
+  );
+
+  for (const role of ["router", "worker", "dreamer", "profile"]) {
+    assert.equal(compile(AffectedModelRoleSchema).check(role), true);
+  }
+  assert.equal(compile(AffectedModelRoleSchema).check("unknown"), false);
+
+  const affectedRole = {
+    role: "worker" as const,
+    target: "settings.models.worker",
+    provider: "custom",
+    modelId: "vendor/model",
+    message: "Worker default model references removed provider custom/vendor/model",
+  };
+  assert.equal(compile(AffectedModelReferenceSchema).check(affectedRole), true);
+  assert.equal(
+    compile(AffectedModelReferenceSchema).check({ ...affectedRole, message: "" }),
+    false,
+  );
+
+  const provider = {
+    id: "custom",
+    name: "Custom",
+    authMethods: { apiKey: true, apiKeyLogin: false, oauth: false },
+    configured: true,
+    modelCount: 0,
+    models: [],
+  };
+  assert.equal(
+    compile(ProviderDetailResponseSchema).check({ provider, affectedRoles: [affectedRole] }),
+    true,
+  );
+  assert.equal(compile(DeleteProviderResponseSchema).check({ ok: true }), true);
+  assert.equal(
+    compile(DeleteProviderResponseSchema).check({ ok: true, affectedRoles: [affectedRole] }),
+    true,
+  );
+  assert.equal(compile(DeleteProviderResponseSchema).check({ ok: false }), false);
+
+  for (const state of ["running", "idle", "disabled", "failing", "hibernated"]) {
+    assert.equal(compile(ProjectDreamerStateSchema).check(state), true);
+  }
+  assert.equal(compile(ProjectDreamerStateSchema).check("paused"), false);
+
+  const dreamerDiag = {
+    active: true,
+    running: true,
+    state: "failing" as const,
+    reason: "Provider auth expired",
+    modelKey: "anthropic/claude-haiku-4-5",
+    inFlight: 0,
+    queued: 3,
+    retrying: 1,
+    lastError: "401 Unauthorized",
+  };
+  assert.equal(compile(ProjectDreamerDiagnosticSchema).check(dreamerDiag), true);
+  assert.equal(
+    compile(ProjectDreamerDiagnosticSchema).check({ ...dreamerDiag, reason: "" }),
+    false,
+  );
+  assert.equal(
+    compile(ProjectDreamerDiagnosticSchema).check({ ...dreamerDiag, queued: -1 }),
+    false,
+  );
+  assert.equal(
+    compile(ProjectDiagnosticSchema).check({
+      id: "demo",
+      title: "Demo",
+      state: "active",
+      dreamerRunning: true,
+      dreamer: dreamerDiag,
+    }),
+    true,
+  );
+
+  assert.equal(
+    compile(MemoryDreamerStatusSchema).check({
+      active: false,
+      inFlight: 0,
+      queuedLeaves: 0,
+      queuedMerges: 0,
+      retrying: 0,
+      failing: true,
+      reason: "Model unavailable",
+      lastError: "HTTP 503",
+    }),
+    true,
+  );
+});
+
+test("EeveeClient exportConfig supports includeSecrets option and AbortSignal, and deleteProvider parses affectedRoles", async () => {
+  const bundle = {
+    version: 1 as const,
+    settings: {},
+    modelProfiles: { profiles: [] },
+    mcpServers: {},
+  };
+  const affectedRoles = [
+    {
+      role: "router" as const,
+      target: "settings.models.router",
+      provider: "custom",
+      modelId: "m1",
+      message: "Router model references deleted provider custom/m1",
+    },
+  ];
+  const calls: { method: string; url: string; signal?: AbortSignal | null }[] = [];
+  const client = new EeveeClient({
+    baseUrl: "http://127.0.0.1:4173",
+    fetch: async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      calls.push({ method, url, signal: init?.signal });
+      if (url.includes("/api/config/export")) {
+        return Response.json(bundle);
+      }
+      if (method === "DELETE" && url.endsWith("/api/providers/custom")) {
+        return Response.json({ ok: true, affectedRoles });
+      }
+      return Response.json({ code: "not_found", message: "Not found" }, { status: 404 });
+    },
+  });
+
+  const ac1 = new AbortController();
+  const ac2 = new AbortController();
+
+  assert.deepEqual(await client.exportConfig(), bundle);
+  assert.equal(calls.at(-1)?.url, "http://127.0.0.1:4173/api/config/export");
+
+  assert.deepEqual(await client.exportConfig({ includeSecrets: false }), bundle);
+  assert.equal(calls.at(-1)?.url, "http://127.0.0.1:4173/api/config/export");
+
+  assert.deepEqual(await client.exportConfig({ includeSecrets: true }), bundle);
+  assert.equal(calls.at(-1)?.url, "http://127.0.0.1:4173/api/config/export?includeSecrets=true");
+
+  assert.deepEqual(await client.exportConfig(ac1.signal), bundle);
+  assert.equal(calls.at(-1)?.url, "http://127.0.0.1:4173/api/config/export");
+  assert.equal(calls.at(-1)?.signal, ac1.signal);
+
+  assert.deepEqual(await client.exportConfig({ includeSecrets: true }, ac2.signal), bundle);
+  assert.equal(calls.at(-1)?.url, "http://127.0.0.1:4173/api/config/export?includeSecrets=true");
+  assert.equal(calls.at(-1)?.signal, ac2.signal);
+
+  assert.deepEqual(await client.deleteProvider("custom"), { ok: true, affectedRoles });
 });

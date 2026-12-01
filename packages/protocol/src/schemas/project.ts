@@ -173,6 +173,8 @@ export const MemoryDreamerStatusSchema = obj({
   queuedMerges: int({ minimum: 0 }),
   retrying: int({ minimum: 0 }),
   failing: bool(),
+  reason: opt(str()),
+  lastError: opt(str()),
 });
 export type MemoryDreamerStatus = Static<typeof MemoryDreamerStatusSchema>;
 

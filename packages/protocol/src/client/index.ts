@@ -42,7 +42,11 @@ export {
   type StreamLoginOptions,
 } from "./providers.ts";
 export { createRouterClient, type RouterClient } from "./router.ts";
-export { createSettingsClient, type SettingsClient } from "./settings.ts";
+export {
+  createSettingsClient,
+  type ExportConfigOptions,
+  type SettingsClient,
+} from "./settings.ts";
 export { createScopedSkillsClient, type ScopedSkillsClient } from "./skills.ts";
 export {
   createTicketsClient,

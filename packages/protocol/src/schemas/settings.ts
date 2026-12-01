@@ -101,6 +101,28 @@ export const ListDirectoriesResponseSchema = obj({
 });
 export type ListDirectoriesResponse = Static<typeof ListDirectoriesResponseSchema>;
 
+export const ProjectDreamerStateSchema = oneOf([
+  "running",
+  "idle",
+  "disabled",
+  "failing",
+  "hibernated",
+]);
+export type ProjectDreamerState = Static<typeof ProjectDreamerStateSchema>;
+
+export const ProjectDreamerDiagnosticSchema = obj({
+  active: bool(),
+  running: bool(),
+  state: ProjectDreamerStateSchema,
+  reason: str({ minLength: 1 }),
+  modelKey: opt(str()),
+  inFlight: opt(int({ minimum: 0 })),
+  queued: opt(int({ minimum: 0 })),
+  retrying: opt(int({ minimum: 0 })),
+  lastError: opt(str()),
+});
+export type ProjectDreamerDiagnostic = Static<typeof ProjectDreamerDiagnosticSchema>;
+
 export const ProjectDiagnosticSchema = obj({
   id: str({ minLength: 1 }),
   title: str({ minLength: 1 }),
@@ -109,6 +131,7 @@ export const ProjectDiagnosticSchema = obj({
   totalTickets: opt(int({ minimum: 0 })),
   pendingInbox: opt(int({ minimum: 0 })),
   dreamerRunning: bool(),
+  dreamer: opt(ProjectDreamerDiagnosticSchema),
 });
 export type ProjectDiagnostic = Static<typeof ProjectDiagnosticSchema>;
 

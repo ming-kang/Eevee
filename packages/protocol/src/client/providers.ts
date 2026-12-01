@@ -3,6 +3,8 @@ import {
   type BuiltinModelMatchRequest,
   type BuiltinModelMatchResponse,
   BuiltinModelMatchResponseSchema,
+  type DeleteProviderResponse,
+  DeleteProviderResponseSchema,
   type ImportProviderModelsRequest,
   type ImportProviderModelsResponse,
   ImportProviderModelsResponseSchema,
@@ -99,10 +101,10 @@ export function createProvidersClient(transport: HttpTransport) {
       );
     },
 
-    deleteProvider(providerId: string, signal?: AbortSignal): Promise<OkResponse> {
+    deleteProvider(providerId: string, signal?: AbortSignal): Promise<DeleteProviderResponse> {
       return transport.del(
         `/providers/${encodeURIComponent(providerId)}`,
-        OkResponseSchema,
+        DeleteProviderResponseSchema,
         signal,
       );
     },

@@ -28,6 +28,20 @@ import {
 } from "../schemas/settings.ts";
 import { buildQuery, type HttpTransport } from "./transport.ts";
 
+export type ExportConfigOptions = {
+  readonly includeSecrets?: boolean;
+};
+
+function isAbortSignal(value: ExportConfigOptions | AbortSignal | undefined): value is AbortSignal {
+  return (
+    value instanceof AbortSignal ||
+    (typeof value === "object" &&
+      value !== null &&
+      "aborted" in value &&
+      typeof value.aborted === "boolean")
+  );
+}
+
 export function createSettingsClient(transport: HttpTransport) {
   return {
     getWebSession(signal?: AbortSignal): Promise<WebSessionResponse> {
@@ -69,8 +83,17 @@ export function createSettingsClient(transport: HttpTransport) {
       return transport.put("/settings", EngineSettingsSchema, input, signal);
     },
 
-    exportConfig(signal?: AbortSignal): Promise<ConfigBundle> {
-      return transport.get("/config/export", ConfigBundleSchema, signal);
+    exportConfig(
+      optionsOrSignal?: ExportConfigOptions | AbortSignal,
+      signal?: AbortSignal,
+    ): Promise<ConfigBundle> {
+      const hasSignalFirst = isAbortSignal(optionsOrSignal);
+      const options = hasSignalFirst ? undefined : optionsOrSignal;
+      const effectiveSignal = hasSignalFirst ? optionsOrSignal : signal;
+      const query = buildQuery({
+        includeSecrets: options?.includeSecrets === true ? true : undefined,
+      });
+      return transport.get(`/config/export${query}`, ConfigBundleSchema, effectiveSignal);
     },
 
     importConfig(input: ConfigBundle, signal?: AbortSignal): Promise<ConfigBundle> {

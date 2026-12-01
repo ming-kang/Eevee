@@ -3,6 +3,7 @@ export * from "./conversation-view.ts";
 export * from "./file-parts.ts";
 export * from "./mcp-codec.ts";
 export * from "./provider-codec.ts";
+export * from "./redaction.ts";
 export * from "./schemas.ts";
 export * from "./sse.ts";
 export * from "./tasks.ts";

@@ -42,6 +42,7 @@ const BACKGROUND_TASK_RECORD_PROPERTIES = {
   logError: opt(str()),
   cancelReason: opt(TaskCancelReasonSchema),
   startedAt: num(),
+  lastOutputAt: opt(num()),
   endedAt: opt(num()),
 } as const;
 
