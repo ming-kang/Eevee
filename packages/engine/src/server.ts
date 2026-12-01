@@ -1,6 +1,9 @@
+import { type FSWatcher, watch } from "node:fs";
+import { readFile, rm } from "node:fs/promises";
+import { basename } from "node:path";
 import type { CredentialStore, Models } from "@earendil-works/pi-ai";
 import type { Report } from "@earendil-works/pi-durable";
-import type { McpHubOptions } from "@eevee/agent";
+import { isEnoent, type McpHubOptions } from "@eevee/agent";
 import type { ModelSlots } from "@eevee/core";
 import {
   type EngineRuntimeState,
@@ -53,6 +56,97 @@ export type ForegroundEngineHandle = {
   close(): Promise<void>;
 };
 
+async function isEngineStopForProcess(stopFile: string, pid: number): Promise<boolean> {
+  let raw: string;
+  try {
+    raw = await readFile(stopFile, "utf8");
+  } catch (error) {
+    if (isEnoent(error)) return false;
+    return false;
+  }
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return true;
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      const candidate = parsed as Record<string, unknown>;
+      if (candidate.pid === undefined) return true;
+      return candidate.pid === pid;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function watchEngineStopFile(
+  layout: DataDirLayout,
+  pid: number,
+  onShutdown: () => void,
+): () => void {
+  let triggered = false;
+  let checking = false;
+  let recheck = false;
+  let watcher: FSWatcher | undefined;
+  let fallbackTimer: ReturnType<typeof setInterval> | undefined;
+
+  const stop = () => {
+    triggered = true;
+    if (fallbackTimer !== undefined) {
+      clearInterval(fallbackTimer);
+      fallbackTimer = undefined;
+    }
+    if (watcher !== undefined) {
+      watcher.close();
+      watcher = undefined;
+    }
+  };
+
+  const check = () => {
+    if (triggered) return;
+    if (checking) {
+      recheck = true;
+      return;
+    }
+    checking = true;
+    void isEngineStopForProcess(layout.engineStopFile, pid)
+      .then((matched) => {
+        if (matched && !triggered) {
+          stop();
+          void rm(layout.engineStopFile, { force: true }).catch(() => undefined);
+          onShutdown();
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        checking = false;
+        if (recheck && !triggered) {
+          recheck = false;
+          check();
+        }
+      });
+  };
+
+  const stopFileName = basename(layout.engineStopFile);
+  try {
+    watcher = watch(layout.root, (_eventType, filename) => {
+      if (filename === null || filename === undefined || String(filename) === stopFileName) {
+        check();
+      }
+    });
+    watcher.on("error", () => {
+      watcher?.close();
+      watcher = undefined;
+    });
+  } catch {
+    watcher = undefined;
+  }
+  fallbackTimer = setInterval(check, 500);
+  fallbackTimer.unref?.();
+  check();
+  return stop;
+}
+
 export async function startForegroundEngine(
   options: StartForegroundEngineOptions = {},
 ): Promise<ForegroundEngineHandle> {
@@ -67,6 +161,7 @@ export async function startForegroundEngine(
   let handle: ForegroundEngineHandle | undefined;
   try {
     await removeEngineState(layout.stateFile);
+    await rm(layout.engineStopFile, { force: true });
     handle = await startLockedForegroundEngine(layout, options);
     const started = handle;
     return {
@@ -113,7 +208,6 @@ async function startLockedForegroundEngine(
       port: options.port ?? DEFAULT_ENGINE_PORT,
       token,
       ...(options.webDistDir === undefined ? {} : { webDistDir: options.webDistDir }),
-      ...(options.onShutdown === undefined ? {} : { onShutdown: options.onShutdown }),
     });
   } catch (error) {
     await engine.close().catch(() => undefined);
@@ -138,6 +232,11 @@ async function startLockedForegroundEngine(
     throw error;
   }
 
+  const stopWatching =
+    options.onShutdown === undefined
+      ? () => {}
+      : watchEngineStopFile(layout, process.pid, options.onShutdown);
+
   let closePromise: Promise<void> | undefined;
   const recovery =
     options.recoverProjects === false
@@ -154,6 +253,10 @@ async function startLockedForegroundEngine(
     recovery,
     close: () => {
       closePromise ??= (async () => {
+        stopWatching();
+        if (await isEngineStopForProcess(layout.engineStopFile, process.pid)) {
+          await rm(layout.engineStopFile, { force: true }).catch(() => undefined);
+        }
         await removeEngineState(layout.stateFile, process.pid).catch(() => undefined);
         await httpServer.close().catch(() => undefined);
         await engine.close();

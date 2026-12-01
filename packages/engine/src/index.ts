@@ -48,6 +48,7 @@ export {
 export {
   Engine,
   EngineError,
+  type EngineErrorOptions,
   type EngineMcpAccessor,
   type EngineOptions,
   formatModelProfiles,
@@ -55,7 +56,7 @@ export {
   type ListEntriesParams,
   type LoginSseFrame,
   type OpenProjectStorage,
-  type PoolBoardEvent,
+  type PoolStateEvent,
   type ProjectMcpHandle,
   type ProjectsHandle,
   type ProvidersHandle,
@@ -63,8 +64,8 @@ export {
   type SettingsHandle,
   type SkillsHandle,
   StoreValidationError,
-  type WorkerTaskStream,
-  type WorkerTaskStreamCallbacks,
+  type TicketTaskStream,
+  type TicketTaskStreamCallbacks,
 } from "./engine.ts";
 export {
   type EngineHttpServer,
@@ -72,6 +73,14 @@ export {
   startEngineHttpServer,
 } from "./http.ts";
 export { isProcessAlive } from "./process-lock.ts";
+export {
+  assertWorkspacesReady,
+  checkModelSlotReady,
+  checkWorkspaceDir,
+  computeReadinessReport,
+  createProjectAssertReady,
+  type EngineRecoveryState,
+} from "./readiness.ts";
 export {
   DEFAULT_ENGINE_HOST,
   DEFAULT_ENGINE_PORT,
@@ -83,6 +92,7 @@ export {
   EngineStore,
   mergeModelSlots,
   mergeToolsSettings,
+  normalizeWorkspaces,
   type ProjectMcpEntry,
   type UpdateProjectInput,
 } from "./store.ts";

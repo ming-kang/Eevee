@@ -188,7 +188,7 @@ test("listDirectories resolves recentWorkspaces parent, expands ~, filters prefi
     const models = createModels();
     models.setProvider(faux.provider);
     const engine = await Engine.open({ dataDir, models });
-    engine.projects.create({ workspaces: [eeveeDir] });
+    await engine.projects.create({ workspaces: [eeveeDir] });
     const server = await startEngineHttpServer(engine, {
       port: 0,
       token: "secret",

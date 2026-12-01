@@ -209,13 +209,13 @@ test("HTTP API lists project files and accepts multimodal payloads larger than 2
 
       // >2 MiB raw image (~2.9 MiB base64) to verify per-route message body cap
       const largeImageBase64 = Buffer.alloc(2_200_000, 0x41).toString("base64");
-      const sent = await client.sendMessage(project.id, "router", {
+      const sent = await client.sendRouterMessage(project.id, {
         text: "Review @src/app.ts",
         attachments: [
           { kind: "inline", name: "screen.png", mimeType: "image/png", data: largeImageBase64 },
         ],
       });
-      assert.ok(sent.submissionId >= 1);
+      assert.deepEqual(sent, { ok: true });
 
       const deadline = Date.now() + 10_000;
       while (seenUserMessages.length === 0 && Date.now() < deadline) {

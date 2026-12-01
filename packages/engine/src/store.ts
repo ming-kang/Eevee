@@ -249,7 +249,7 @@ function rowToProjectEntry(row: ProjectRow): CachedProjectEntry {
   };
 }
 
-function normalizeWorkspaces(workspaces: readonly string[]): string[] {
+export function normalizeWorkspaces(workspaces: readonly string[]): string[] {
   if (workspaces.length === 0) {
     throw new StoreValidationError("Project requires at least one workspace");
   }

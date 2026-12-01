@@ -15,6 +15,7 @@ import type { ProjectSummary } from "@eevee/protocol";
 import { type DataDirLayout, dataDirLayout, resolveDataDir } from "./data-dir.ts";
 import {
   createSettingsHandle,
+  type EngineKnobs,
   engineKnobs,
   getMcpServersRecord,
   type SettingsHandle,
@@ -66,6 +67,7 @@ export type EngineContext = {
   readonly loginSessions: LoginSessionManager;
   readonly mcpOAuthSessions: McpOAuthSessionManager;
   readonly mutationQueue: KeyedSerialQueue;
+  readonly knobs: EngineKnobs;
   readonly models: () => Models;
   readonly assertOpen: () => void;
   readonly providers: ProvidersHandle;
@@ -258,6 +260,7 @@ export async function openEngineContext(
       loginSessions,
       mcpOAuthSessions,
       mutationQueue,
+      knobs,
       models,
       assertOpen,
       providers,

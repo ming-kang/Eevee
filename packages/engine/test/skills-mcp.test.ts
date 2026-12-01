@@ -13,7 +13,6 @@ import {
   type FauxResponseFactory,
   fauxAssistantMessage,
   fauxProvider,
-  fauxToolCall,
   getCurrentSystemPrompt,
   getCurrentTools,
   type Message,
@@ -564,22 +563,21 @@ test("Skills discovery, global & project policy overrides, config export/import,
       assert.equal(sharedEntry?.effectiveMode, "model");
 
       await assert.rejects(
-        client.sendMessage(projectId, "router", { text: "/skill:ws-skill do work" }),
+        client.sendRouterMessage(projectId, { text: "/skill:ws-skill do work" }),
         (err: unknown) =>
           err instanceof EeveeApiError &&
           err.status === 400 &&
-          err.problem.code === "skill_disabled" &&
+          err.error.code === "skill_disabled" &&
           err.message.includes("ws-skill"),
       );
       assert.equal(seenUserMessages.length, 0);
 
       const handle = await engineA.engine.openProject(projectId);
-      const sent = await client.sendMessage(projectId, "router", {
+      const sent = await client.sendRouterMessage(projectId, {
         text: "/skill:shared-skill analyze this",
       });
-      await (await handle.harness.submission(sent.submissionId as never, BACKGROUND_CONTEXT))?.wait(
-        BACKGROUND_CONTEXT,
-      );
+      assert.deepEqual(sent, { ok: true });
+      await handle.root.waitForIdle(BACKGROUND_CONTEXT);
 
       assert.equal(seenUserMessages.length, 1);
       assert.ok(seenUserMessages[0]?.includes('<skill name="shared-skill"'));
@@ -600,8 +598,8 @@ test("Skills discovery, global & project policy overrides, config export/import,
       assert.equal(clearedProj.skills.find((s) => s.name === "ws-skill")?.effectiveMode, "model");
 
       await assert.rejects(
-        client.sendMessage(projectId, "router", { text: "/skill:shared-skill retry" }),
-        (err: unknown) => err instanceof EeveeApiError && err.problem.code === "skill_disabled",
+        client.sendRouterMessage(projectId, { text: "/skill:shared-skill retry" }),
+        (err: unknown) => err instanceof EeveeApiError && err.error.code === "skill_disabled",
       );
 
       const clearedGlobal = await client.putSkillsPolicy({ policy: {} });
@@ -669,18 +667,11 @@ test("non-blocking Engine.open with slow MCP server, role filtering, and MCP log
     const brain: FauxResponseFactory = (context) => {
       const sys = getCurrentSystemPrompt(context.messages);
       const tools = getCurrentTools(context.messages).map((t) => t.name);
-      const last = lastMessage(context);
       if (sys.includes("You are a Worker")) {
         workerTools = tools;
         return fauxAssistantMessage("worker-done");
       }
       routerTools = tools;
-      if (last?.role === "user" && messageText(last).includes("delegate")) {
-        return fauxAssistantMessage(
-          [fauxToolCall("worker", { action: "spawn", name: "w", prompt: "inspect" })],
-          { stopReason: "toolUse" },
-        );
-      }
       return fauxAssistantMessage("router-done");
     };
     faux.setResponses(Array.from({ length: 12 }, () => brain));
@@ -747,10 +738,12 @@ test("non-blocking Engine.open with slow MCP server, role filtering, and MCP log
       const projectId = (await client.createProject({ workspaces: [ws], title: "Roles" })).project
         .id;
       const handle = await foreground.engine.openProject(projectId);
-      const sent = await client.sendMessage(projectId, "router", { text: "delegate" });
-      await (await handle.harness.submission(sent.submissionId as never, BACKGROUND_CONTEXT))?.wait(
-        BACKGROUND_CONTEXT,
-      );
+      assert.deepEqual(await client.sendRouterMessage(projectId, { text: "inspect" }), {
+        ok: true,
+      });
+      await handle.root.waitForIdle(BACKGROUND_CONTEXT);
+      const created = await client.createTicket(projectId, { title: "Inspect MCP tools" });
+      await client.startTicket(projectId, created.ticket.ticket.id, { prompt: "inspect" });
       await waitFor(() => workerTools.length > 0, "worker run observed tools");
 
       assert.equal(routerTools.includes("mcp__routeronly__r_ping"), true);
@@ -1682,14 +1675,14 @@ test("project-scoped MCP OAuth error paths, cross-scope session isolation, and s
         (err: unknown) =>
           err instanceof EeveeApiError &&
           err.status === 404 &&
-          err.problem.code === "project_not_found",
+          err.error.code === "project_not_found",
       );
       await assert.rejects(
         client.mcp("missing-project").logoutOAuth("shared"),
         (err: unknown) =>
           err instanceof EeveeApiError &&
           err.status === 404 &&
-          err.problem.code === "project_not_found",
+          err.error.code === "project_not_found",
       );
 
       await assert.rejects(
@@ -1697,7 +1690,7 @@ test("project-scoped MCP OAuth error paths, cross-scope session isolation, and s
         (err: unknown) =>
           err instanceof EeveeApiError &&
           err.status === 404 &&
-          err.problem.code === "mcp_server_not_found",
+          err.error.code === "mcp_server_not_found",
       );
 
       await assert.rejects(
@@ -1705,14 +1698,14 @@ test("project-scoped MCP OAuth error paths, cross-scope session isolation, and s
         (err: unknown) =>
           err instanceof EeveeApiError &&
           err.status === 400 &&
-          err.problem.code === "mcp_oauth_unsupported",
+          err.error.code === "mcp_oauth_unsupported",
       );
       await assert.rejects(
         client.mcp(p1).logoutOAuth("stdiosrv"),
         (err: unknown) =>
           err instanceof EeveeApiError &&
           err.status === 400 &&
-          err.problem.code === "mcp_oauth_unsupported",
+          err.error.code === "mcp_oauth_unsupported",
       );
 
       await assert.rejects(
@@ -1720,7 +1713,7 @@ test("project-scoped MCP OAuth error paths, cross-scope session isolation, and s
         (err: unknown) =>
           err instanceof EeveeApiError &&
           err.status === 409 &&
-          err.problem.code === "mcp_server_disabled",
+          err.error.code === "mcp_server_disabled",
       );
       assert.deepEqual(await client.mcp(p1).logoutOAuth("disabledsrv"), { ok: true });
 
@@ -1745,7 +1738,7 @@ test("project-scoped MCP OAuth error paths, cross-scope session isolation, and s
         (err: unknown) =>
           err instanceof EeveeApiError &&
           err.status === 404 &&
-          err.problem.code === "mcp_oauth_session_not_found",
+          err.error.code === "mcp_oauth_session_not_found",
       );
       await assert.rejects(
         client.mcp(p1).submitOAuthInput("shared", globalSess.sessionId, {
@@ -1754,28 +1747,28 @@ test("project-scoped MCP OAuth error paths, cross-scope session isolation, and s
         (err: unknown) =>
           err instanceof EeveeApiError &&
           err.status === 404 &&
-          err.problem.code === "mcp_oauth_session_not_found",
+          err.error.code === "mcp_oauth_session_not_found",
       );
       await assert.rejects(
         client.mcp(p1).cancelOAuth("shared", globalSess.sessionId),
         (err: unknown) =>
           err instanceof EeveeApiError &&
           err.status === 404 &&
-          err.problem.code === "mcp_oauth_session_not_found",
+          err.error.code === "mcp_oauth_session_not_found",
       );
       await assert.rejects(
         client.cancelMcpOAuth("shared", projSess.sessionId),
         (err: unknown) =>
           err instanceof EeveeApiError &&
           err.status === 404 &&
-          err.problem.code === "mcp_oauth_session_not_found",
+          err.error.code === "mcp_oauth_session_not_found",
       );
       await assert.rejects(
         client.mcp(p2).cancelOAuth("shared", projSess.sessionId),
         (err: unknown) =>
           err instanceof EeveeApiError &&
           err.status === 404 &&
-          err.problem.code === "mcp_oauth_session_not_found",
+          err.error.code === "mcp_oauth_session_not_found",
       );
 
       await client.mcp(p1).deleteServer("shared");
@@ -1853,7 +1846,7 @@ test("replaceMcpServers rolls back global KV and pruned project overrides when m
       await engine.mcp().putConfig({
         servers: { g1: { command: "g1-cmd", exposure: "direct" } },
       });
-      const project = engine.projects.create({ workspaces: [ws], title: "RollbackTest" });
+      const project = await engine.projects.create({ workspaces: [ws], title: "RollbackTest" });
       await engine.mcp(project.id).putConfig({
         servers: {
           g1: { enabled: false },
@@ -2023,7 +2016,7 @@ test("importConfig rolls back SQLite KV, pruned project overrides, models.json, 
         tokens: { access_token: "keep-me", token_type: "bearer" },
       });
 
-      const project = engineA.projects.create({ workspaces: [ws], title: "ImportRollback" });
+      const project = await engineA.projects.create({ workspaces: [ws], title: "ImportRollback" });
       await engineA.mcp(project.id).putConfig({
         servers: {
           g1: { enabled: false },
@@ -2134,7 +2127,7 @@ test("deleteProject rejects concurrent project OAuth start and openProject once 
 
     const engine = await Engine.open({ dataDir: home, userHomeDir: null });
     try {
-      const project = engine.projects.create({ workspaces: [ws], title: "DeleteRace" });
+      const project = await engine.projects.create({ workspaces: [ws], title: "DeleteRace" });
       await engine.mcp(project.id).putConfig({
         servers: {
           projhttp: { type: "http", url: mock.mcpUrl, exposure: "direct" },

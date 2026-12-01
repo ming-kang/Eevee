@@ -6,34 +6,28 @@ import type {
   ConversationWindow,
   EntryId,
   EntryQuery,
-  Submission,
 } from "@earendil-works/pi-durable";
-import type {
-  BoardView,
-  ListWorkerTasksOptions as CoreListWorkerTasksOptions,
-  OutputReadOptions,
-  ProjectHandle,
-  ProjectTarget,
-} from "@eevee/core";
+import type { ListTicketTasksOptions, OutputReadOptions, ProjectHandle } from "@eevee/core";
 import {
-  type AnswerQuestionRequest,
-  type AnswerQuestionResponse,
+  type AnswerInboxRequest,
+  type CloseTicketRequest,
   type CompactConversationRequest,
-  type ConversationRef,
   type CreateProjectRequest,
   type CreateTicketRequest,
   type DeleteProjectResponse,
   type DeleteTicketResponse,
+  type EditTicketRequest,
   EntriesQuerySchema,
   type EntryRecordPayload,
   type GetProjectResponse,
-  isActiveTaskStatus,
-  type KillWorkerTaskResponse,
+  type InboxId,
+  type InboxItemResponse,
+  type KillTicketTaskResponse,
   type ListEntriesResponse,
   type ListProjectFilesResponse,
   type ListProjectTasksResponse,
-  ListWorkerTasksQuerySchema,
-  type ListWorkerTasksResponse,
+  ListTasksQuerySchema,
+  type ListTicketTasksResponse,
   type MemoryForestResponse,
   type MemorySearchResponse,
   type MemorySpanZoomResponse,
@@ -41,24 +35,18 @@ import {
   type ProjectFilesQuery,
   ProjectFilesQuerySchema,
   type ProjectMemoryResponse,
+  type ProjectState,
   type ProjectSummary,
-  type ProjectTaskItemPayload,
   type ProjectUsageResponse,
   type PutProjectMemoryRequest,
-  type QuestionId,
-  type ReadWorkerTaskResponse,
+  type ReadTicketTaskResponse,
   type ScanOrder,
   type SendMessageRequest,
-  type SendMessageResponse,
-  type SpawnWorkerRequest,
-  type SpawnWorkerResponse,
-  type TicketResponse,
+  type SendTicketMessageRequest,
+  type StartTicketRequest,
+  type TicketViewResponse,
   type UpdateProjectRequest,
-  type UpdateTicketRequest,
-  type UpdateWorkerRequest,
   validateTaskReadOptions as validateProtocolTaskReadOptions,
-  type WorkerId,
-  type WorkerResponse,
 } from "@eevee/protocol";
 import { decodeCursor, encodeCursor } from "./cursor.ts";
 import { type DataDirLayout, projectPaths } from "./data-dir.ts";
@@ -78,8 +66,12 @@ import {
   searchProjectMemory,
 } from "./engine-memory.ts";
 import { expandMessageSkills, type SkillsDeps } from "./engine-skills.ts";
-import { subscribeWorkerTaskStream, type WorkerTaskStream } from "./engine-task-stream.ts";
+import {
+  subscribeTicketTaskStream as subscribeCoreTicketTaskStream,
+  type TicketTaskStream,
+} from "./engine-task-stream.ts";
 import type { ProjectPool } from "./project-pool.ts";
+import { assertWorkspacesReady } from "./readiness.ts";
 import type { EngineStore } from "./store.ts";
 import { buildUserMessageContent, searchWorkspaceFiles } from "./workspace-files.ts";
 
@@ -104,11 +96,12 @@ export type ProjectOpsDeps = {
 };
 
 export type ProjectsHandle = {
-  create(input: CreateProjectRequest): ProjectSummary;
+  create(input: CreateProjectRequest): Promise<ProjectSummary>;
   list(): ProjectSummary[];
   get(projectId: string): ProjectSummary;
   update(projectId: string, patch: UpdateProjectRequest): Promise<GetProjectResponse>;
   delete(projectId: string): Promise<DeleteProjectResponse>;
+  getState(projectId: string): Promise<ProjectState>;
   getMemory(projectId: string): ProjectMemoryResponse;
   putMemory(projectId: string, input: PutProjectMemoryRequest): ProjectMemoryResponse;
   getMemoryForest(projectId: string): Promise<MemoryForestResponse>;
@@ -120,84 +113,98 @@ export type ProjectsHandle = {
   ): Promise<MemorySearchResponse>;
   getUsage(projectId: string): Promise<ProjectUsageResponse>;
   listFiles(projectId: string, params?: ProjectFilesQuery): Promise<ListProjectFilesResponse>;
-  getBoard(projectId: string): Promise<BoardView>;
-  sendMessage(
+
+  sendRouterMessage(projectId: string, input: SendMessageRequest): Promise<OkResponse>;
+  pauseRouter(projectId: string): Promise<OkResponse>;
+  retryRouter(projectId: string): Promise<OkResponse>;
+  compactRouter(projectId: string, input?: CompactConversationRequest): Promise<OkResponse>;
+  listRouterEntries(projectId: string, params?: ListEntriesParams): Promise<ListEntriesResponse>;
+  watchRouter(
     projectId: string,
-    ref: ConversationRef,
-    input: SendMessageRequest,
-  ): Promise<SendMessageResponse>;
-  listEntries(
-    projectId: string,
-    ref: ConversationRef,
-    params?: ListEntriesParams,
-  ): Promise<ListEntriesResponse>;
-  interrupt(projectId: string, ref: ConversationRef): Promise<OkResponse>;
-  retry(projectId: string, ref: ConversationRef): Promise<SendMessageResponse>;
-  compact(
-    projectId: string,
-    ref: ConversationRef,
-    input?: CompactConversationRequest,
-  ): Promise<OkResponse>;
-  spawnWorker(projectId: string, input: SpawnWorkerRequest): Promise<SpawnWorkerResponse>;
-  updateWorker(
-    projectId: string,
-    workerId: WorkerId,
-    input: UpdateWorkerRequest,
-  ): Promise<WorkerResponse>;
-  watchConversation(
-    projectId: string,
-    ref: ConversationRef,
     context?: Context,
     window?: ConversationWindow,
   ): Promise<ConversationWatch>;
-  answerQuestion(
-    projectId: string,
-    questionId: QuestionId,
-    input: AnswerQuestionRequest,
-  ): Promise<AnswerQuestionResponse>;
-  createTicket(projectId: string, input: CreateTicketRequest): Promise<TicketResponse>;
-  updateTicket(
+
+  createTicket(projectId: string, input: CreateTicketRequest): Promise<TicketViewResponse>;
+  editTicket(
     projectId: string,
     ticketId: string,
-    input: UpdateTicketRequest,
-  ): Promise<TicketResponse>;
+    input: EditTicketRequest,
+  ): Promise<TicketViewResponse>;
   deleteTicket(projectId: string, ticketId: string): Promise<DeleteTicketResponse>;
+  startTicket(
+    projectId: string,
+    ticketId: string,
+    input?: StartTicketRequest,
+  ): Promise<TicketViewResponse>;
+  sendTicketMessage(
+    projectId: string,
+    ticketId: string,
+    input: SendTicketMessageRequest,
+  ): Promise<TicketViewResponse>;
+  pauseTicket(projectId: string, ticketId: string): Promise<TicketViewResponse>;
+  retryTicket(projectId: string, ticketId: string): Promise<TicketViewResponse>;
+  acceptTicket(
+    projectId: string,
+    ticketId: string,
+    input?: CloseTicketRequest,
+  ): Promise<TicketViewResponse>;
+  cancelTicket(
+    projectId: string,
+    ticketId: string,
+    input?: CloseTicketRequest,
+  ): Promise<TicketViewResponse>;
+  forkTicket(projectId: string, ticketId: string): Promise<TicketViewResponse>;
+  compactTicket(
+    projectId: string,
+    ticketId: string,
+    input?: CompactConversationRequest,
+  ): Promise<OkResponse>;
+  listTicketEntries(
+    projectId: string,
+    ticketId: string,
+    params?: ListEntriesParams,
+  ): Promise<ListEntriesResponse>;
+  watchTicket(
+    projectId: string,
+    ticketId: string,
+    context?: Context,
+    window?: ConversationWindow,
+  ): Promise<ConversationWatch>;
   listProjectTasks(
     projectId: string,
-    options?: CoreListWorkerTasksOptions,
+    options?: ListTicketTasksOptions,
   ): Promise<ListProjectTasksResponse>;
-  listWorkerTasks(
+  listTicketTasks(
     projectId: string,
-    workerId: WorkerId,
-    options?: CoreListWorkerTasksOptions,
-  ): Promise<ListWorkerTasksResponse>;
-  readWorkerTask(
+    ticketId: string,
+    options?: ListTicketTasksOptions,
+  ): Promise<ListTicketTasksResponse>;
+  readTicketTask(
     projectId: string,
-    workerId: WorkerId,
+    ticketId: string,
     taskId: string,
     options?: OutputReadOptions,
-  ): Promise<ReadWorkerTaskResponse>;
-  subscribeWorkerTaskStream(
+  ): Promise<ReadTicketTaskResponse>;
+  subscribeTicketTaskStream(
     projectId: string,
-    workerId: WorkerId,
+    ticketId: string,
     taskId: string,
     options?: OutputReadOptions,
-  ): Promise<WorkerTaskStream>;
-  killWorkerTask(
+  ): Promise<TicketTaskStream>;
+  killTicketTask(
     projectId: string,
-    workerId: WorkerId,
+    ticketId: string,
     taskId: string,
-  ): Promise<KillWorkerTaskResponse>;
+  ): Promise<KillTicketTaskResponse>;
+
+  answerInbox(
+    projectId: string,
+    inboxId: InboxId,
+    input: AnswerInboxRequest,
+  ): Promise<InboxItemResponse>;
+  dismissInbox(projectId: string, inboxId: InboxId): Promise<InboxItemResponse>;
 };
-
-function conversationTarget(ref: ConversationRef): ProjectTarget {
-  return ref;
-}
-
-async function submissionResponse(submission: Submission): Promise<SendMessageResponse> {
-  const { status } = await submission.status(BACKGROUND_CONTEXT);
-  return { submissionId: submission.id, status };
-}
 
 export async function inProject<T>(
   deps: ProjectOpsDeps,
@@ -214,7 +221,11 @@ export async function inProject<T>(
   }
 }
 
-export function createProject(deps: ProjectOpsDeps, input: CreateProjectRequest): ProjectSummary {
+export async function createProject(
+  deps: ProjectOpsDeps,
+  input: CreateProjectRequest,
+): Promise<ProjectSummary> {
+  await assertWorkspacesReady(input.workspaces);
   let created: ProjectSummary;
   try {
     created = deps.store.createProject(input);
@@ -239,6 +250,9 @@ export async function updateProject(
   patch: UpdateProjectRequest,
 ): Promise<GetProjectResponse> {
   getProject(deps, projectId);
+  if (patch.workspaces !== undefined) {
+    await assertWorkspacesReady(patch.workspaces);
+  }
   let updated: ProjectSummary | undefined;
   try {
     updated = deps.store.updateProject(projectId, patch);
@@ -282,6 +296,15 @@ export async function deleteProject(
   return { ok: true, id: projectId };
 }
 
+export async function getProjectState(
+  deps: ProjectOpsDeps,
+  projectId: string,
+): Promise<ProjectState> {
+  const state = await inProject(deps, projectId, (handle) => handle.state(BACKGROUND_CONTEXT));
+  deps.pool.cacheState(projectId, state);
+  return state;
+}
+
 export {
   getProjectMemory,
   getProjectMemoryForest,
@@ -318,33 +341,27 @@ export async function listProjectFiles(
   return { files };
 }
 
-export async function sendMessage(
+async function prepareMessageContent(
   deps: ProjectOpsDeps,
   projectId: string,
-  ref: ConversationRef,
   input: SendMessageRequest,
-): Promise<SendMessageResponse> {
+) {
   const project = deps.requireProject(projectId);
   const rawText = input.text ?? "";
   const expandedText =
     rawText.length > 0 ? await expandMessageSkills(deps.skills, projectId, rawText) : "";
-  const content = await buildUserMessageContent({
+  return buildUserMessageContent({
     text: expandedText,
     ...(input.attachments === undefined ? {} : { attachments: input.attachments }),
     workspaces: project.workspaces,
   });
-  const options = input.whenBusy === undefined ? undefined : { whenBusy: input.whenBusy };
-  return inProject(deps, projectId, async (handle) =>
-    submissionResponse(await handle.send(conversationTarget(ref), content, options)),
-  );
 }
 
-export async function listEntries(
-  deps: ProjectOpsDeps,
-  projectId: string,
-  ref: ConversationRef,
-  params: ListEntriesParams = {},
-): Promise<ListEntriesResponse> {
+function prepareEntriesQuery(params: ListEntriesParams): {
+  readonly query: Omit<EntryQuery, "conversationId">;
+  readonly limit: number;
+  readonly cursor: ReturnType<typeof decodeCursor> | undefined;
+} {
   const validated = parseQueryParams(EntriesQuerySchema, params);
   const limit = validated.limit ?? 50;
   const cursor = validated.cursor === undefined ? undefined : decodeCursor(validated.cursor);
@@ -353,14 +370,49 @@ export async function listEntries(
     ...(validated.minEntryId === undefined ? {} : { minEntryId: validated.minEntryId as EntryId }),
     ...(validated.maxEntryId === undefined ? {} : { maxEntryId: validated.maxEntryId as EntryId }),
   };
+  return { query, limit, cursor };
+}
+
+export async function sendRouterMessage(
+  deps: ProjectOpsDeps,
+  projectId: string,
+  input: SendMessageRequest,
+): Promise<OkResponse> {
+  const content = await prepareMessageContent(deps, projectId, input);
+  await inProject(deps, projectId, (handle) => handle.router.send(content, BACKGROUND_CONTEXT));
+  return { ok: true };
+}
+
+export async function pauseRouter(deps: ProjectOpsDeps, projectId: string): Promise<OkResponse> {
+  await inProject(deps, projectId, (handle) => handle.router.pause(BACKGROUND_CONTEXT));
+  return { ok: true };
+}
+
+export async function retryRouter(deps: ProjectOpsDeps, projectId: string): Promise<OkResponse> {
+  await inProject(deps, projectId, (handle) => handle.router.retry(BACKGROUND_CONTEXT));
+  return { ok: true };
+}
+
+export async function compactRouter(
+  deps: ProjectOpsDeps,
+  projectId: string,
+  input?: CompactConversationRequest,
+): Promise<OkResponse> {
+  const instructions = input?.instructions?.trim() || undefined;
+  await inProject(deps, projectId, (handle) =>
+    handle.router.compact(instructions, BACKGROUND_CONTEXT),
+  );
+  return { ok: true };
+}
+
+export async function listRouterEntries(
+  deps: ProjectOpsDeps,
+  projectId: string,
+  params: ListEntriesParams = {},
+): Promise<ListEntriesResponse> {
+  const { query, limit, cursor } = prepareEntriesQuery(params);
   return inProject(deps, projectId, async (handle) => {
-    const page = await handle.listEntries(
-      conversationTarget(ref),
-      query,
-      limit,
-      cursor,
-      BACKGROUND_CONTEXT,
-    );
+    const page = await handle.router.entries(query, limit, cursor, BACKGROUND_CONTEXT);
     return {
       entries: page.items as unknown as EntryRecordPayload[],
       ...(page.next === undefined ? {} : { nextCursor: encodeCursor(page.next) }),
@@ -368,95 +420,33 @@ export async function listEntries(
   });
 }
 
-export async function interrupt(
+export async function watchRouter(
   deps: ProjectOpsDeps,
   projectId: string,
-  ref: ConversationRef,
-): Promise<OkResponse> {
-  return inProject(deps, projectId, async (handle) => {
-    await handle.interrupt(conversationTarget(ref), BACKGROUND_CONTEXT);
-    return { ok: true };
-  });
-}
-
-export async function retry(
-  deps: ProjectOpsDeps,
-  projectId: string,
-  ref: ConversationRef,
-): Promise<SendMessageResponse> {
-  return inProject(deps, projectId, async (handle) =>
-    submissionResponse(await handle.retry(conversationTarget(ref), BACKGROUND_CONTEXT)),
-  );
-}
-
-export async function compactConversation(
-  deps: ProjectOpsDeps,
-  projectId: string,
-  ref: ConversationRef,
-  input?: CompactConversationRequest,
-): Promise<OkResponse> {
-  return inProject(deps, projectId, async (handle) => {
-    const instructions = input?.instructions?.trim() || undefined;
-    await handle.compact(conversationTarget(ref), instructions, BACKGROUND_CONTEXT);
-    return { ok: true };
-  });
-}
-
-export async function spawnWorker(
-  deps: ProjectOpsDeps,
-  projectId: string,
-  input: SpawnWorkerRequest,
-): Promise<SpawnWorkerResponse> {
-  return inProject(deps, projectId, async (handle) => {
-    const result = await handle.spawnWorker(input, BACKGROUND_CONTEXT);
-    handle.requestPump();
-    return result;
-  });
-}
-
-export async function updateWorker(
-  deps: ProjectOpsDeps,
-  projectId: string,
-  workerId: WorkerId,
-  input: UpdateWorkerRequest,
-): Promise<WorkerResponse> {
-  return inProject(deps, projectId, async (handle) => {
-    const model = input.model === null ? undefined : input.model;
-    return {
-      worker: await handle.updateWorkerModel(workerId, model, BACKGROUND_CONTEXT),
-    };
-  });
-}
-
-export async function answerQuestion(
-  deps: ProjectOpsDeps,
-  projectId: string,
-  questionId: QuestionId,
-  input: AnswerQuestionRequest,
-): Promise<AnswerQuestionResponse> {
-  return inProject(deps, projectId, async (handle) => ({
-    question: await handle.answerQuestion(questionId, input.answers, BACKGROUND_CONTEXT),
-  }));
+  context: Context = BACKGROUND_CONTEXT,
+  window?: ConversationWindow,
+): Promise<ConversationWatch> {
+  return inProject(deps, projectId, (handle) => handle.router.watch(context, window));
 }
 
 export async function createTicket(
   deps: ProjectOpsDeps,
   projectId: string,
   input: CreateTicketRequest,
-): Promise<TicketResponse> {
+): Promise<TicketViewResponse> {
   return inProject(deps, projectId, async (handle) => ({
-    ticket: await handle.createTicket(input, BACKGROUND_CONTEXT),
+    ticket: await handle.tickets.create(input, BACKGROUND_CONTEXT),
   }));
 }
 
-export async function updateTicket(
+export async function editTicket(
   deps: ProjectOpsDeps,
   projectId: string,
   ticketId: string,
-  input: UpdateTicketRequest,
-): Promise<TicketResponse> {
+  input: EditTicketRequest,
+): Promise<TicketViewResponse> {
   return inProject(deps, projectId, async (handle) => ({
-    ticket: await handle.updateTicket(ticketId, input, BACKGROUND_CONTEXT),
+    ticket: await handle.tickets.edit(ticketId, input, BACKGROUND_CONTEXT),
   }));
 }
 
@@ -467,50 +457,154 @@ export async function deleteTicket(
 ): Promise<DeleteTicketResponse> {
   return inProject(deps, projectId, async (handle) => ({
     ok: true,
-    id: await handle.deleteTicket(ticketId, BACKGROUND_CONTEXT),
+    id: await handle.tickets.delete(ticketId, BACKGROUND_CONTEXT),
   }));
+}
+
+export async function startTicket(
+  deps: ProjectOpsDeps,
+  projectId: string,
+  ticketId: string,
+  input?: StartTicketRequest,
+): Promise<TicketViewResponse> {
+  return inProject(deps, projectId, async (handle) => ({
+    ticket: await handle.tickets.start(ticketId, input, BACKGROUND_CONTEXT),
+  }));
+}
+
+export async function sendTicketMessage(
+  deps: ProjectOpsDeps,
+  projectId: string,
+  ticketId: string,
+  input: SendTicketMessageRequest,
+): Promise<TicketViewResponse> {
+  const content = await prepareMessageContent(deps, projectId, input);
+  return inProject(deps, projectId, async (handle) => ({
+    ticket: await handle.tickets.send(
+      ticketId,
+      {
+        content,
+        ...(input.profile === undefined ? {} : { profile: input.profile }),
+        ...(input.model === undefined ? {} : { model: input.model }),
+      },
+      BACKGROUND_CONTEXT,
+    ),
+  }));
+}
+
+export async function pauseTicket(
+  deps: ProjectOpsDeps,
+  projectId: string,
+  ticketId: string,
+): Promise<TicketViewResponse> {
+  return inProject(deps, projectId, async (handle) => ({
+    ticket: await handle.tickets.pause(ticketId, BACKGROUND_CONTEXT),
+  }));
+}
+
+export async function retryTicket(
+  deps: ProjectOpsDeps,
+  projectId: string,
+  ticketId: string,
+): Promise<TicketViewResponse> {
+  return inProject(deps, projectId, async (handle) => ({
+    ticket: await handle.tickets.retry(ticketId, BACKGROUND_CONTEXT),
+  }));
+}
+
+export async function acceptTicket(
+  deps: ProjectOpsDeps,
+  projectId: string,
+  ticketId: string,
+  input?: CloseTicketRequest,
+): Promise<TicketViewResponse> {
+  return inProject(deps, projectId, async (handle) => ({
+    ticket: await handle.tickets.accept(ticketId, input, BACKGROUND_CONTEXT),
+  }));
+}
+
+export async function cancelTicket(
+  deps: ProjectOpsDeps,
+  projectId: string,
+  ticketId: string,
+  input?: CloseTicketRequest,
+): Promise<TicketViewResponse> {
+  return inProject(deps, projectId, async (handle) => ({
+    ticket: await handle.tickets.cancel(ticketId, input, BACKGROUND_CONTEXT),
+  }));
+}
+
+export async function forkTicket(
+  deps: ProjectOpsDeps,
+  projectId: string,
+  ticketId: string,
+): Promise<TicketViewResponse> {
+  return inProject(deps, projectId, async (handle) => ({
+    ticket: await handle.tickets.fork(ticketId, BACKGROUND_CONTEXT),
+  }));
+}
+
+export async function compactTicket(
+  deps: ProjectOpsDeps,
+  projectId: string,
+  ticketId: string,
+  input?: CompactConversationRequest,
+): Promise<OkResponse> {
+  const instructions = input?.instructions?.trim() || undefined;
+  await inProject(deps, projectId, (handle) =>
+    handle.tickets.compact(ticketId, instructions, BACKGROUND_CONTEXT),
+  );
+  return { ok: true };
+}
+
+export async function listTicketEntries(
+  deps: ProjectOpsDeps,
+  projectId: string,
+  ticketId: string,
+  params: ListEntriesParams = {},
+): Promise<ListEntriesResponse> {
+  const { query, limit, cursor } = prepareEntriesQuery(params);
+  return inProject(deps, projectId, async (handle) => {
+    const page = await handle.tickets.entries(ticketId, query, limit, cursor, BACKGROUND_CONTEXT);
+    return {
+      entries: page.items as unknown as EntryRecordPayload[],
+      ...(page.next === undefined ? {} : { nextCursor: encodeCursor(page.next) }),
+    };
+  });
+}
+
+export async function watchTicket(
+  deps: ProjectOpsDeps,
+  projectId: string,
+  ticketId: string,
+  context: Context = BACKGROUND_CONTEXT,
+  window?: ConversationWindow,
+): Promise<ConversationWatch> {
+  return inProject(deps, projectId, (handle) => handle.tickets.watch(ticketId, context, window));
 }
 
 export async function listProjectTasks(
   deps: ProjectOpsDeps,
   projectId: string,
-  options?: CoreListWorkerTasksOptions,
+  options?: ListTicketTasksOptions,
 ): Promise<ListProjectTasksResponse> {
   const validated =
-    options === undefined ? undefined : parseQueryParams(ListWorkerTasksQuerySchema, options);
-  const board = await getBoard(deps, projectId);
-  const tasks: ProjectTaskItemPayload[] = [];
-  for (const worker of board.workers) {
-    for (const task of worker.tasks) {
-      tasks.push({ ...task, workerId: worker.id });
-    }
-  }
-  tasks.sort((a, b) => {
-    if (a.startedAt !== b.startedAt) return a.startedAt - b.startedAt;
-    if (a.workerId !== b.workerId) return a.workerId < b.workerId ? -1 : 1;
-    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-  });
-  const status = validated?.status ?? "all";
-  const limit = validated?.limit;
-  const active = tasks.filter((task) => isActiveTaskStatus(task.status));
-  const finished = tasks.filter((task) => !isActiveTaskStatus(task.status));
-  if (status === "active") {
-    return { tasks: limit === undefined ? active : active.slice(-limit) };
-  }
-  const boundedFinished = limit === undefined ? finished : finished.slice(-limit);
-  return { tasks: status === "finished" ? boundedFinished : [...active, ...boundedFinished] };
+    options === undefined ? undefined : parseQueryParams(ListTasksQuerySchema, options);
+  return inProject(deps, projectId, async (handle) => ({
+    tasks: [...(await handle.tickets.listProjectTasks(validated, BACKGROUND_CONTEXT))],
+  }));
 }
 
-export async function listWorkerTasks(
+export async function listTicketTasks(
   deps: ProjectOpsDeps,
   projectId: string,
-  workerId: WorkerId,
-  options?: CoreListWorkerTasksOptions,
-): Promise<ListWorkerTasksResponse> {
+  ticketId: string,
+  options?: ListTicketTasksOptions,
+): Promise<ListTicketTasksResponse> {
   const validated =
-    options === undefined ? undefined : parseQueryParams(ListWorkerTasksQuerySchema, options);
+    options === undefined ? undefined : parseQueryParams(ListTasksQuerySchema, options);
   return inProject(deps, projectId, async (handle) => ({
-    tasks: [...(await handle.listWorkerTasks(workerId, validated, BACKGROUND_CONTEXT))],
+    tasks: [...(await handle.tickets.listTasks(ticketId, validated, BACKGROUND_CONTEXT))],
   }));
 }
 
@@ -527,70 +621,74 @@ function validateTaskReadOptions(options?: OutputReadOptions): void {
   }
 }
 
-export async function readWorkerTask(
+export async function readTicketTask(
   deps: ProjectOpsDeps,
   projectId: string,
-  workerId: WorkerId,
+  ticketId: string,
   taskId: string,
   options?: OutputReadOptions,
-): Promise<ReadWorkerTaskResponse> {
+): Promise<ReadTicketTaskResponse> {
   validateTaskReadOptions(options);
   return inProject(deps, projectId, (handle) =>
-    handle.readWorkerTaskOutput(workerId, taskId, options, BACKGROUND_CONTEXT),
+    handle.tickets.readTask(ticketId, taskId, options, BACKGROUND_CONTEXT),
   );
 }
 
-export async function subscribeTaskStream(
+export async function subscribeTicketTaskStream(
   deps: ProjectOpsDeps,
   projectId: string,
-  workerId: WorkerId,
+  ticketId: string,
   taskId: string,
   options?: OutputReadOptions,
-): Promise<WorkerTaskStream> {
+): Promise<TicketTaskStream> {
   validateTaskReadOptions(options);
   return inProject(deps, projectId, (handle) =>
-    subscribeWorkerTaskStream(handle, workerId, taskId, options),
+    subscribeCoreTicketTaskStream(handle, ticketId, taskId, options),
   );
 }
 
-export async function killWorkerTask(
+export async function killTicketTask(
   deps: ProjectOpsDeps,
   projectId: string,
-  workerId: WorkerId,
+  ticketId: string,
   taskId: string,
-): Promise<KillWorkerTaskResponse> {
+): Promise<KillTicketTaskResponse> {
   return inProject(deps, projectId, async (handle) => ({
-    task: await handle.killWorkerTask(workerId, taskId, BACKGROUND_CONTEXT),
+    task: await handle.tickets.killTask(ticketId, taskId, BACKGROUND_CONTEXT),
   }));
 }
 
-export async function getBoard(deps: ProjectOpsDeps, projectId: string): Promise<BoardView> {
-  const board = await inProject(deps, projectId, (handle) => handle.board(BACKGROUND_CONTEXT));
-  deps.pool.cacheBoard(projectId, board);
-  return board;
-}
-
-export async function watchConversation(
+export async function answerInbox(
   deps: ProjectOpsDeps,
   projectId: string,
-  ref: ConversationRef,
-  context: Context = BACKGROUND_CONTEXT,
-  window?: ConversationWindow,
-): Promise<ConversationWatch> {
-  return inProject(deps, projectId, (handle) =>
-    handle.watchConversation(conversationTarget(ref), context, window),
-  );
+  inboxId: InboxId,
+  input: AnswerInboxRequest,
+): Promise<InboxItemResponse> {
+  return inProject(deps, projectId, async (handle) => ({
+    item: await handle.inbox.answer(inboxId, input, BACKGROUND_CONTEXT),
+  }));
+}
+
+export async function dismissInbox(
+  deps: ProjectOpsDeps,
+  projectId: string,
+  inboxId: InboxId,
+): Promise<InboxItemResponse> {
+  return inProject(deps, projectId, async (handle) => ({
+    item: await handle.inbox.dismiss(inboxId, BACKGROUND_CONTEXT),
+  }));
 }
 
 export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
   return {
-    create: guardSync(deps.assertOpen, (input) => createProject(deps, input)),
+    create: guardAsync(deps.assertOpen, (input) => createProject(deps, input)),
     list: guardSync(deps.assertOpen, () => listProjects(deps)),
     get: guardSync(deps.assertOpen, (projectId) => getProject(deps, projectId)),
     update: guardAsync(deps.assertOpen, (projectId, patch) =>
       updateProject(deps, projectId, patch),
     ),
     delete: guardAsync(deps.assertOpen, (projectId) => deleteProject(deps, projectId)),
+    getState: guardAsync(deps.assertOpen, (projectId) => getProjectState(deps, projectId)),
     getMemory: guardSync(deps.assertOpen, (projectId) => getProjectMemory(deps, projectId)),
     putMemory: guardSync(deps.assertOpen, (projectId, input) =>
       putProjectMemory(deps, projectId, input),
@@ -608,55 +706,84 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
     listFiles: guardAsync(deps.assertOpen, (projectId, params) =>
       listProjectFiles(deps, projectId, params),
     ),
-    getBoard: guardAsync(deps.assertOpen, (projectId) => getBoard(deps, projectId)),
-    sendMessage: guardAsync(deps.assertOpen, (projectId, ref, input) =>
-      sendMessage(deps, projectId, ref, input),
+
+    sendRouterMessage: guardAsync(deps.assertOpen, (projectId, input) =>
+      sendRouterMessage(deps, projectId, input),
     ),
-    listEntries: guardAsync(deps.assertOpen, (projectId, ref, params = {}) =>
-      listEntries(deps, projectId, ref, params),
+    pauseRouter: guardAsync(deps.assertOpen, (projectId) => pauseRouter(deps, projectId)),
+    retryRouter: guardAsync(deps.assertOpen, (projectId) => retryRouter(deps, projectId)),
+    compactRouter: guardAsync(deps.assertOpen, (projectId, input) =>
+      compactRouter(deps, projectId, input),
     ),
-    interrupt: guardAsync(deps.assertOpen, (projectId, ref) => interrupt(deps, projectId, ref)),
-    retry: guardAsync(deps.assertOpen, (projectId, ref) => retry(deps, projectId, ref)),
-    compact: guardAsync(deps.assertOpen, (projectId, ref, input) =>
-      compactConversation(deps, projectId, ref, input),
+    listRouterEntries: guardAsync(deps.assertOpen, (projectId, params = {}) =>
+      listRouterEntries(deps, projectId, params),
     ),
-    spawnWorker: guardAsync(deps.assertOpen, (projectId, input) =>
-      spawnWorker(deps, projectId, input),
+    watchRouter: guardAsync(deps.assertOpen, (projectId, context = BACKGROUND_CONTEXT, window) =>
+      watchRouter(deps, projectId, context, window),
     ),
-    updateWorker: guardAsync(deps.assertOpen, (projectId, workerId, input) =>
-      updateWorker(deps, projectId, workerId, input),
-    ),
-    watchConversation: guardAsync(
-      deps.assertOpen,
-      (projectId, ref, context = BACKGROUND_CONTEXT, window) =>
-        watchConversation(deps, projectId, ref, context, window),
-    ),
-    answerQuestion: guardAsync(deps.assertOpen, (projectId, questionId, input) =>
-      answerQuestion(deps, projectId, questionId, input),
-    ),
+
     createTicket: guardAsync(deps.assertOpen, (projectId, input) =>
       createTicket(deps, projectId, input),
     ),
-    updateTicket: guardAsync(deps.assertOpen, (projectId, ticketId, input) =>
-      updateTicket(deps, projectId, ticketId, input),
+    editTicket: guardAsync(deps.assertOpen, (projectId, ticketId, input) =>
+      editTicket(deps, projectId, ticketId, input),
     ),
     deleteTicket: guardAsync(deps.assertOpen, (projectId, ticketId) =>
       deleteTicket(deps, projectId, ticketId),
     ),
+    startTicket: guardAsync(deps.assertOpen, (projectId, ticketId, input) =>
+      startTicket(deps, projectId, ticketId, input),
+    ),
+    sendTicketMessage: guardAsync(deps.assertOpen, (projectId, ticketId, input) =>
+      sendTicketMessage(deps, projectId, ticketId, input),
+    ),
+    pauseTicket: guardAsync(deps.assertOpen, (projectId, ticketId) =>
+      pauseTicket(deps, projectId, ticketId),
+    ),
+    retryTicket: guardAsync(deps.assertOpen, (projectId, ticketId) =>
+      retryTicket(deps, projectId, ticketId),
+    ),
+    acceptTicket: guardAsync(deps.assertOpen, (projectId, ticketId, input) =>
+      acceptTicket(deps, projectId, ticketId, input),
+    ),
+    cancelTicket: guardAsync(deps.assertOpen, (projectId, ticketId, input) =>
+      cancelTicket(deps, projectId, ticketId, input),
+    ),
+    forkTicket: guardAsync(deps.assertOpen, (projectId, ticketId) =>
+      forkTicket(deps, projectId, ticketId),
+    ),
+    compactTicket: guardAsync(deps.assertOpen, (projectId, ticketId, input) =>
+      compactTicket(deps, projectId, ticketId, input),
+    ),
+    listTicketEntries: guardAsync(deps.assertOpen, (projectId, ticketId, params = {}) =>
+      listTicketEntries(deps, projectId, ticketId, params),
+    ),
+    watchTicket: guardAsync(
+      deps.assertOpen,
+      (projectId, ticketId, context = BACKGROUND_CONTEXT, window) =>
+        watchTicket(deps, projectId, ticketId, context, window),
+    ),
     listProjectTasks: guardAsync(deps.assertOpen, (projectId, options) =>
       listProjectTasks(deps, projectId, options),
     ),
-    listWorkerTasks: guardAsync(deps.assertOpen, (projectId, workerId, options) =>
-      listWorkerTasks(deps, projectId, workerId, options),
+    listTicketTasks: guardAsync(deps.assertOpen, (projectId, ticketId, options) =>
+      listTicketTasks(deps, projectId, ticketId, options),
     ),
-    readWorkerTask: guardAsync(deps.assertOpen, (projectId, workerId, taskId, options) =>
-      readWorkerTask(deps, projectId, workerId, taskId, options),
+    readTicketTask: guardAsync(deps.assertOpen, (projectId, ticketId, taskId, options) =>
+      readTicketTask(deps, projectId, ticketId, taskId, options),
     ),
-    subscribeWorkerTaskStream: guardAsync(deps.assertOpen, (projectId, workerId, taskId, options) =>
-      subscribeTaskStream(deps, projectId, workerId, taskId, options),
+    subscribeTicketTaskStream: guardAsync(deps.assertOpen, (projectId, ticketId, taskId, options) =>
+      subscribeTicketTaskStream(deps, projectId, ticketId, taskId, options),
     ),
-    killWorkerTask: guardAsync(deps.assertOpen, (projectId, workerId, taskId) =>
-      killWorkerTask(deps, projectId, workerId, taskId),
+    killTicketTask: guardAsync(deps.assertOpen, (projectId, ticketId, taskId) =>
+      killTicketTask(deps, projectId, ticketId, taskId),
+    ),
+
+    answerInbox: guardAsync(deps.assertOpen, (projectId, inboxId, input) =>
+      answerInbox(deps, projectId, inboxId, input),
+    ),
+    dismissInbox: guardAsync(deps.assertOpen, (projectId, inboxId) =>
+      dismissInbox(deps, projectId, inboxId),
     ),
   };
 }

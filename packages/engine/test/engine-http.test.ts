@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -7,6 +7,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
   contentText,
   createModels,
+  createProvider,
   type FauxResponseFactory,
   fauxAssistantMessage,
   fauxProvider,
@@ -14,9 +15,10 @@ import {
   type Message,
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { bool, obj } from "@earendil-works/pi-schema";
 import {
-  BoardViewSchema,
+  ApiErrorSchema,
   ConversationViewPayloadSchema,
   CreateProjectResponseSchema,
   DeleteTicketResponseSchema,
@@ -24,16 +26,18 @@ import {
   HealthResponseSchema,
   ListProjectsResponseSchema,
   ListProjectTasksResponseSchema,
-  ProblemSchema,
+  OkResponseSchema,
+  ProjectStateSchema,
   parseWithSchema,
-  SendMessageResponseSchema,
-  TicketResponseSchema,
+  ReadinessReportSchema,
+  SystemDiagnosticsResponseSchema,
+  TicketViewResponseSchema,
 } from "@eevee/protocol";
 import {
-  type BoardStreamEvent,
   type ConversationStreamEvent,
   EeveeApiError,
   EeveeClient,
+  type ProjectStateStreamEvent,
 } from "@eevee/protocol/client";
 import { decodeCursor, encodeCursor } from "../src/cursor.ts";
 import { RouteTrie, route } from "../src/http-io.ts";
@@ -140,10 +144,9 @@ test("auth helpers manage 0o600 token, timing-safe bearer verification, state PI
   });
 });
 
-test("startEngineHttpServer rejects non-127.0.0.1 hosts and enforces bearer auth on every route", async () => {
+test("startEngineHttpServer rejects non-127.0.0.1 hosts, enforces bearer auth, and returns 404 for removed legacy routes", async () => {
   await withTempDir(async (dir) => {
     const engine = await Engine.open({ dataDir: dir });
-    let shutdownRequests = 0;
     try {
       for (const badHost of ["0.0.0.0", "::", "localhost", "192.168.1.10"]) {
         await assert.rejects(
@@ -160,43 +163,65 @@ test("startEngineHttpServer rejects non-127.0.0.1 hosts and enforces bearer auth
       const server = await startEngineHttpServer(engine, {
         port: 0,
         token: "secret-token",
-        onShutdown: () => {
-          shutdownRequests += 1;
-        },
+        webDistDir: false,
       });
       try {
         const routes: [string, string][] = [
           ["GET", "/health"],
-          ["POST", "/shutdown"],
+          ["GET", "/ready"],
           ["GET", "/projects"],
           ["POST", "/projects"],
-          ["GET", "/boards/stream"],
+          ["GET", "/projects/summary/stream"],
           ["GET", "/projects/demo"],
+          ["GET", "/projects/demo/state"],
+          ["GET", "/projects/demo/state/stream"],
           ["GET", "/projects/demo/tasks"],
-          ["POST", "/projects/demo/conversations/router/messages"],
-          ["GET", "/projects/demo/board"],
-          ["GET", "/projects/demo/board/stream"],
-          ["GET", "/projects/demo/conversations/router/stream"],
+          ["POST", "/projects/demo/router/messages"],
+          ["GET", "/projects/demo/router/stream"],
+          ["POST", "/projects/demo/tickets"],
         ];
 
         for (const [method, path] of routes) {
           const unauth = await fetch(`${server.url}/api${path}`, { method });
           assert.equal(unauth.status, 401, `expected 401 for ${method} ${path} without auth`);
           assert.equal(unauth.headers.get("www-authenticate"), "Bearer");
-          const problem = parseWithSchema(ProblemSchema, await unauth.json());
-          assert.equal(problem.code, "unauthorized");
+          const apiErr = parseWithSchema(ApiErrorSchema, await unauth.json());
+          assert.equal(apiErr.code, "unauthorized");
 
           const wrong = await fetch(`${server.url}/api${path}`, {
             method,
             headers: { Authorization: "Bearer wrong-token" },
           });
           assert.equal(wrong.status, 401, `expected 401 for ${method} ${path} with wrong token`);
-          parseWithSchema(ProblemSchema, await wrong.json());
+          parseWithSchema(ApiErrorSchema, await wrong.json());
         }
 
-        const client = new EeveeClient({ baseUrl: server.url, token: "secret-token" });
-        assert.deepEqual(await client.shutdown(), { ok: true });
-        await waitFor(() => shutdownRequests === 1, "authenticated shutdown callback");
+        const auth = { Authorization: "Bearer secret-token" };
+        const removedLegacyRoutes: [string, string][] = [
+          ["POST", "/shutdown"],
+          ["GET", "/boards/stream"],
+          ["GET", "/projects/demo/board"],
+          ["GET", "/projects/demo/board/stream"],
+          ["POST", "/projects/demo/conversations/router/messages"],
+          ["GET", "/projects/demo/conversations/router/entries"],
+          ["POST", "/projects/demo/conversations/router/interrupt"],
+          ["POST", "/projects/demo/conversations/router/retry"],
+          ["POST", "/projects/demo/conversations/router/compact"],
+          ["GET", "/projects/demo/conversations/router/stream"],
+          ["POST", "/projects/demo/questions/q1/answer"],
+          ["POST", "/projects/demo/workers"],
+          ["PATCH", "/projects/demo/workers/worker-a1b2c3"],
+          ["GET", "/projects/demo/workers/worker-a1b2c3/tasks"],
+          ["GET", "/projects/demo/workers/worker-a1b2c3/tasks/task-1"],
+          ["GET", "/projects/demo/workers/worker-a1b2c3/tasks/task-1/stream"],
+          ["POST", "/projects/demo/workers/worker-a1b2c3/tasks/task-1/kill"],
+        ];
+        for (const [method, path] of removedLegacyRoutes) {
+          const res = await fetch(`${server.url}/api${path}`, { method, headers: auth });
+          assert.equal(res.status, 404, `expected 404 for removed legacy route ${method} ${path}`);
+          const err = parseWithSchema(ApiErrorSchema, await res.json());
+          assert.equal(err.code, "not_found");
+        }
       } finally {
         await server.close();
       }
@@ -206,31 +231,255 @@ test("startEngineHttpServer rejects non-127.0.0.1 hosts and enforces bearer auth
   });
 });
 
-test("HTTP server validates request bodies/queries and maps 404/409 errors to Problem", async () => {
+test("GET /api/ready and assertReady enforce workspace, router model/auth, worker model/auth, and recovery gates", async () => {
+  await withTempDir(async (dir) => {
+    const home = join(dir, "home");
+    const ws = join(dir, "ws");
+    const notADir = join(dir, "not-a-dir.txt");
+    const missingDir = join(dir, "does-not-exist");
+    await mkdir(ws, { recursive: true });
+    await writeFile(notADir, "file", "utf8");
+
+    const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
+    faux.setResponses(Array.from({ length: 10 }, () => () => fauxAssistantMessage("ok")));
+    const models = createModels();
+    models.setProvider(faux.provider);
+    models.setProvider(
+      createProvider({
+        id: "unauth-prov",
+        name: "Unauthenticated Provider",
+        models: [
+          {
+            id: "unauth-1",
+            name: "Unauth 1",
+            api: "openai-completions",
+            provider: "unauth-prov",
+            baseUrl: "https://unauth.example.com",
+            input: ["text"],
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+            reasoning: false,
+            contextWindow: 16_000,
+            maxTokens: 2_048,
+          },
+        ],
+        api: faux.provider,
+        auth: {
+          apiKey: {
+            name: "Key",
+            resolve: async () => undefined,
+          },
+        },
+      }),
+    );
+
+    const foreground = await startForegroundEngine({
+      dataDir: home,
+      port: 0,
+      models,
+    });
+
+    try {
+      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+
+      // Workspace readiness gates on createProject
+      await assert.rejects(
+        client.createProject({ workspaces: [missingDir], title: "Missing" }),
+        (err: unknown) =>
+          err instanceof EeveeApiError && err.status === 412 && err.error.code === "not_ready",
+      );
+      await assert.rejects(
+        client.createProject({ workspaces: [notADir], title: "File" }),
+        (err: unknown) =>
+          err instanceof EeveeApiError && err.status === 412 && err.error.code === "not_ready",
+      );
+
+      if (process.platform !== "win32" && process.getuid?.() !== 0) {
+        const unreadableDir = join(dir, "unreadable");
+        await mkdir(unreadableDir, { recursive: true });
+        await chmod(unreadableDir, 0o000);
+        try {
+          await assert.rejects(
+            client.createProject({ workspaces: [unreadableDir], title: "Unreadable" }),
+            (err: unknown) =>
+              err instanceof EeveeApiError && err.status === 412 && err.error.code === "not_ready",
+          );
+        } finally {
+          await chmod(unreadableDir, 0o755);
+        }
+      }
+
+      const projectId = (await client.createProject({ workspaces: [ws], title: "Gates" })).project
+        .id;
+
+      // Workspace readiness gate on updateProject
+      await assert.rejects(
+        client.updateProject(projectId, { workspaces: [missingDir] }),
+        (err: unknown) =>
+          err instanceof EeveeApiError && err.status === 412 && err.error.code === "not_ready",
+      );
+
+      // Unconfigured models: /ready reports router_model and worker_model issues
+      const initialReady = await client.ready();
+      parseWithSchema(ReadinessReportSchema, initialReady);
+      assert.equal(initialReady.ready, false);
+      assert.ok(initialReady.issues.some((i) => i.area === "router_model"));
+      assert.ok(initialReady.issues.some((i) => i.area === "worker_model"));
+
+      // Router send blocked with 412 not_ready
+      await assert.rejects(
+        client.sendRouterMessage(projectId, { text: "hello" }),
+        (err: unknown) =>
+          err instanceof EeveeApiError && err.status === 412 && err.error.code === "not_ready",
+      );
+
+      // Draft ticket create & edit work WITHOUT worker/router model configured
+      const draft = await client.createTicket(projectId, {
+        title: "Draft without worker",
+        body: "v1",
+      });
+      const ticketId = draft.ticket.ticket.id;
+      const edited = await client.editTicket(projectId, ticketId, {
+        expectedRevision: 1,
+        body: "v2",
+      });
+      assert.equal(edited.ticket.ticket.revision, 2);
+
+      // Starting the draft ticket is rejected with 412 not_ready and leaves it as draft
+      await assert.rejects(
+        client.startTicket(projectId, ticketId),
+        (err: unknown) =>
+          err instanceof EeveeApiError && err.status === 412 && err.error.code === "not_ready",
+      );
+      const stateAfterReject = await client.getProjectState(projectId);
+      assert.equal(
+        stateAfterReject.tickets.find((t) => t.ticket.id === ticketId)?.ticket.status,
+        "draft",
+      );
+
+      // Configure authenticated router model + unauthenticated worker model
+      await client.patchSettings({
+        models: {
+          router: { provider: faux.provider.id, modelId: MODEL_ID },
+          worker: { provider: "unauth-prov", modelId: "unauth-1" },
+        },
+      });
+      const authReady = await client.ready();
+      assert.equal(authReady.ready, false);
+      assert.ok(authReady.issues.some((i) => i.area === "auth"));
+
+      // Router send now works, draft edit works, ticket start still rejected with 412 not_ready
+      assert.deepEqual(await client.sendRouterMessage(projectId, { text: "hello router" }), {
+        ok: true,
+      });
+      const handle = await foreground.engine.openProject(projectId);
+      await handle.root.waitForIdle(BACKGROUND_CONTEXT);
+
+      await assert.rejects(
+        client.startTicket(projectId, ticketId),
+        (err: unknown) =>
+          err instanceof EeveeApiError && err.status === 412 && err.error.code === "not_ready",
+      );
+
+      // Configure authenticated worker model too -> ready === true and startTicket succeeds
+      await client.patchSettings({
+        models: {
+          worker: { provider: faux.provider.id, modelId: MODEL_ID },
+        },
+      });
+      const fullReady = await client.ready();
+      assert.deepEqual(fullReady, { ready: true, issues: [] });
+
+      // startTicket with missing explicit cwd is still rejected with 412 not_ready
+      await assert.rejects(
+        client.startTicket(projectId, ticketId, { cwd: missingDir }),
+        (err: unknown) =>
+          err instanceof EeveeApiError && err.status === 412 && err.error.code === "not_ready",
+      );
+
+      const started = await client.startTicket(projectId, ticketId);
+      assert.equal(started.ticket.ticket.status, "open");
+    } finally {
+      await foreground.close();
+    }
+
+    // Verify GET /api/ready reports area: "engine" during pending & failed recovery
+    let releaseRecovery!: () => void;
+    const recoveryGate = new Promise<void>((resolve) => {
+      releaseRecovery = resolve;
+    });
+    let recoveryStarted!: () => void;
+    const recoveryStartedPromise = new Promise<void>((resolve) => {
+      recoveryStarted = resolve;
+    });
+
+    const pendingServer = await startForegroundEngine({
+      dataDir: home,
+      port: 0,
+      models,
+      defaultModelSlots: {
+        router: { provider: faux.provider.id, modelId: MODEL_ID },
+        worker: { provider: faux.provider.id, modelId: MODEL_ID },
+      },
+      openProjectStorage: async (sessionDbPath) => {
+        recoveryStarted();
+        await recoveryGate;
+        return openNodeSqliteStorage(sessionDbPath);
+      },
+    });
+    try {
+      await recoveryStartedPromise;
+      const client = new EeveeClient({ baseUrl: pendingServer.url, token: pendingServer.token });
+      const whilePending = await client.ready();
+      assert.equal(whilePending.ready, false);
+      assert.ok(whilePending.issues.some((i) => i.area === "engine"));
+
+      releaseRecovery();
+      await pendingServer.recovery;
+      const afterDone = await client.ready();
+      assert.deepEqual(afterDone, { ready: true, issues: [] });
+    } finally {
+      releaseRecovery();
+      await pendingServer.close();
+    }
+
+    let capturedRecoveryError: unknown;
+    const failedServer = await startForegroundEngine({
+      dataDir: home,
+      port: 0,
+      models,
+      defaultModelSlots: {
+        router: { provider: faux.provider.id, modelId: MODEL_ID },
+        worker: { provider: faux.provider.id, modelId: MODEL_ID },
+      },
+      openProjectStorage: async () => {
+        throw new Error("corrupt storage");
+      },
+      onRecoveryError: (err) => {
+        capturedRecoveryError = err;
+      },
+    });
+    try {
+      await failedServer.recovery;
+      assert.ok(capturedRecoveryError instanceof AggregateError);
+      const client = new EeveeClient({ baseUrl: failedServer.url, token: failedServer.token });
+      const afterFail = await client.ready();
+      assert.equal(afterFail.ready, false);
+      assert.ok(afterFail.issues.some((i) => i.area === "engine" && i.code === "recovery_failed"));
+    } finally {
+      await failedServer.close();
+    }
+  });
+});
+
+test("HTTP server validates request bodies/queries and maps 404/409 errors to ApiError", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
     const workspace = join(dir, "ws");
+    await mkdir(workspace, { recursive: true });
     const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
     const models = createModels();
     models.setProvider(faux.provider);
-
-    let releaseFirstRun: (() => void) | undefined;
-    const firstRunGate = new Promise<void>((resolve) => {
-      releaseFirstRun = resolve;
-    });
-    let startedGate: (() => void) | undefined;
-    const firstRunStarted = new Promise<void>((resolve) => {
-      startedGate = resolve;
-    });
-
-    faux.setResponses([
-      async () => {
-        startedGate?.();
-        await firstRunGate;
-        return fauxAssistantMessage("done");
-      },
-      () => fauxAssistantMessage("second"),
-    ]);
+    faux.setResponses(Array.from({ length: 10 }, () => () => fauxAssistantMessage("done")));
 
     const foreground = await startForegroundEngine({
       dataDir: home,
@@ -252,7 +501,7 @@ test("HTTP server validates request bodies/queries and maps 404/409 errors to Pr
         body: "{bad",
       });
       assert.equal(badJsonRes.status, 400);
-      parseWithSchema(ProblemSchema, await badJsonRes.json());
+      parseWithSchema(ApiErrorSchema, await badJsonRes.json());
 
       const badSchemaRes = await fetch(`${foreground.url}/api/projects`, {
         method: "POST",
@@ -260,7 +509,7 @@ test("HTTP server validates request bodies/queries and maps 404/409 errors to Pr
         body: JSON.stringify({ workspaces: [] }),
       });
       assert.equal(badSchemaRes.status, 400);
-      parseWithSchema(ProblemSchema, await badSchemaRes.json());
+      parseWithSchema(ApiErrorSchema, await badSchemaRes.json());
 
       const hugeRes = await fetch(`${foreground.url}/api/projects`, {
         method: "POST",
@@ -268,129 +517,95 @@ test("HTTP server validates request bodies/queries and maps 404/409 errors to Pr
         body: JSON.stringify({ workspaces: [workspace], memory: "x".repeat(2 * 1024 * 1024 + 64) }),
       });
       assert.equal(hugeRes.status, 413);
-      assert.equal(parseWithSchema(ProblemSchema, await hugeRes.json()).code, "payload_too_large");
+      assert.equal(parseWithSchema(ApiErrorSchema, await hugeRes.json()).code, "payload_too_large");
 
       await assert.rejects(
         client.getProject("missing"),
         (error: unknown) => error instanceof EeveeApiError && error.status === 404,
       );
-      const boardStreamMissing = await fetch(
-        `${foreground.url}/api/projects/missing/board/stream`,
+      const stateStreamMissing = await fetch(
+        `${foreground.url}/api/projects/missing/state/stream`,
         {
           headers: auth,
         },
       );
-      assert.equal(boardStreamMissing.status, 404);
-      assert.ok(boardStreamMissing.headers.get("content-type")?.includes("application/json"));
-      parseWithSchema(ProblemSchema, await boardStreamMissing.json());
+      assert.equal(stateStreamMissing.status, 404);
+      assert.ok(stateStreamMissing.headers.get("content-type")?.includes("application/json"));
+      parseWithSchema(ApiErrorSchema, await stateStreamMissing.json());
 
-      const convStreamMissing = await fetch(
-        `${foreground.url}/api/projects/missing/conversations/router/stream`,
+      const routerStreamMissing = await fetch(
+        `${foreground.url}/api/projects/missing/router/stream`,
         { headers: auth },
       );
-      assert.equal(convStreamMissing.status, 404);
-      parseWithSchema(ProblemSchema, await convStreamMissing.json());
+      assert.equal(routerStreamMissing.status, 404);
+      parseWithSchema(ApiErrorSchema, await routerStreamMissing.json());
 
       const created = await client.createProject({ workspaces: [workspace], title: "App" });
       parseWithSchema(CreateProjectResponseSchema, created);
       const projectId = created.project.id;
 
       const badQueryRes = await fetch(
-        `${foreground.url}/api/projects/${projectId}/conversations/router/stream?from=0`,
+        `${foreground.url}/api/projects/${projectId}/router/stream?from=0`,
         { headers: auth },
       );
       assert.equal(badQueryRes.status, 400);
-      parseWithSchema(ProblemSchema, await badQueryRes.json());
+      parseWithSchema(ApiErrorSchema, await badQueryRes.json());
 
       const badMinMaxRes = await fetch(
-        `${foreground.url}/api/projects/${projectId}/conversations/router/stream?min=10&max=5`,
+        `${foreground.url}/api/projects/${projectId}/router/stream?min=10&max=5`,
         { headers: auth },
       );
       assert.equal(badMinMaxRes.status, 400);
-      parseWithSchema(ProblemSchema, await badMinMaxRes.json());
+      parseWithSchema(ApiErrorSchema, await badMinMaxRes.json());
 
       await assert.rejects(
-        client.sendMessage(projectId, "worker-999999", { text: "hi" }),
+        client.sendTicketMessage(projectId, "ticket-999999", { text: "hi" }),
         (error: unknown) =>
           error instanceof EeveeApiError &&
           error.status === 404 &&
-          error.problem.code === "worker_not_found",
+          error.error.code === "ticket_not_found",
       );
-      const workerStreamMissing = await fetch(
-        `${foreground.url}/api/projects/${projectId}/conversations/worker-999999/stream`,
+      const ticketStreamMissing = await fetch(
+        `${foreground.url}/api/projects/${projectId}/tickets/ticket-999999/stream`,
         { headers: auth },
       );
-      assert.equal(workerStreamMissing.status, 404);
-      parseWithSchema(ProblemSchema, await workerStreamMissing.json());
+      assert.equal(ticketStreamMissing.status, 404);
+      parseWithSchema(ApiErrorSchema, await ticketStreamMissing.json());
 
-      const firstSend = await client.sendMessage(projectId, "router", { text: "start slow run" });
-      parseWithSchema(SendMessageResponseSchema, firstSend);
-      await firstRunStarted;
+      const draft = await client.createTicket(projectId, { title: "Temp" });
+      const ticketId = draft.ticket.ticket.id;
 
+      // Draft has no conversation yet -> stream and send return 409 invalid_action
       await assert.rejects(
-        client.sendMessage(projectId, "router", { text: "conflict", whenBusy: "reject" }),
+        client.sendTicketMessage(projectId, ticketId, { text: "too early" }),
         (error: unknown) =>
           error instanceof EeveeApiError &&
           error.status === 409 &&
-          error.problem.code === "conversation_busy",
+          error.error.code === "invalid_action",
+      );
+      const draftStreamRes = await fetch(
+        `${foreground.url}/api/projects/${projectId}/tickets/${ticketId}/stream`,
+        { headers: auth },
+      );
+      assert.equal(draftStreamRes.status, 409);
+      assert.equal(
+        parseWithSchema(ApiErrorSchema, await draftStreamRes.json()).code,
+        "invalid_action",
       );
 
-      releaseFirstRun?.();
-      const handle = await foreground.engine.openProject(projectId);
-      await handle.root.waitForIdle(BACKGROUND_CONTEXT);
-
-      const closeBrain: FauxResponseFactory = (ctx) => {
-        const last = lastMessage(ctx);
-        if (last?.role === "user") {
-          const text = messageText(last);
-          if (text.includes("spawn-and-close")) {
-            return fauxAssistantMessage(
-              [fauxToolCall("worker", { action: "spawn", name: "temp", prompt: "do tiny task" })],
-              { stopReason: "toolUse" },
-            );
-          }
-          if (text.includes("tiny done")) {
-            return fauxAssistantMessage(
-              [
-                fauxToolCall("ticket", {
-                  action: "close",
-                  ticketId: "ticket-",
-                  status: "done",
-                }),
-              ],
-              { stopReason: "toolUse" },
-            );
-          }
-          if (text.includes("do tiny task")) {
-            return fauxAssistantMessage("tiny done");
-          }
-        }
-        if (last?.role === "toolResult" && last.toolName === "worker") {
-          return fauxAssistantMessage("spawned");
-        }
-        if (last?.role === "toolResult" && last.toolName === "ticket") {
-          return fauxAssistantMessage("closed temp");
-        }
-        return fauxAssistantMessage("ok");
-      };
-      faux.setResponses(Array.from({ length: 15 }, () => closeBrain));
-      await client.sendMessage(projectId, "router", { text: "spawn-and-close" });
+      await client.startTicket(projectId, ticketId);
       await waitFor(async () => {
-        const board = await client.getBoard(projectId);
-        return board.workers.some((w) => w.name === "temp" && w.status === "closed");
-      }, "worker temp to close");
+        const state = await client.getProjectState(projectId);
+        return state.tickets.find((t) => t.ticket.id === ticketId)?.activity === "idle";
+      }, "ticket to settle idle");
 
-      const closedWorkerId = (await client.getBoard(projectId)).workers.find(
-        (w) => w.name === "temp",
-      )?.id;
-      assert.ok(closedWorkerId !== undefined);
-
+      await client.acceptTicket(projectId, ticketId, { note: "done" });
       await assert.rejects(
-        client.sendMessage(projectId, closedWorkerId, { text: "too late" }),
+        client.sendTicketMessage(projectId, ticketId, { text: "too late" }),
         (error: unknown) =>
           error instanceof EeveeApiError &&
           error.status === 409 &&
-          error.problem.code === "worker_closed",
+          error.error.code === "invalid_action",
       );
     } finally {
       await foreground.close();
@@ -399,10 +614,11 @@ test("HTTP server validates request bodies/queries and maps 404/409 errors to Pr
   });
 });
 
-test("HTTP endpoints satisfy protocol contracts, stream Board and Conversation SSE, and persist across SQLite reopen", async () => {
+test("HTTP endpoints satisfy protocol contracts, stream ProjectState (incl. removed on delete) and Router SSE, and persist across SQLite reopen", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
     const ws1 = join(dir, "workspace-one");
+    await mkdir(ws1, { recursive: true });
     const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
     const models = createModels();
     models.setProvider(faux.provider);
@@ -412,17 +628,7 @@ test("HTTP endpoints satisfy protocol contracts, stream Board and Conversation S
       if (last?.role === "user") {
         const text = messageText(last);
         if (text.includes("start work")) {
-          return fauxAssistantMessage(
-            [
-              fauxToolCall("worker", {
-                action: "spawn",
-                name: "helper",
-                prompt: "helper job",
-                title: "Help out",
-              }),
-            ],
-            { stopReason: "toolUse" },
-          );
+          return fauxAssistantMessage("router replied to start work");
         }
         if (text.includes("worker completed helper job")) {
           return fauxAssistantMessage("all work complete");
@@ -431,14 +637,12 @@ test("HTTP endpoints satisfy protocol contracts, stream Board and Conversation S
           return fauxAssistantMessage("worker completed helper job");
         }
       }
-      if (last?.role === "toolResult" && last.toolName === "worker") {
-        return fauxAssistantMessage("delegated to helper");
-      }
       return fauxAssistantMessage("acknowledged");
     };
     faux.setResponses(Array.from({ length: 20 }, () => brain));
 
     let projectId: string;
+    let ticketId: string;
     let lastEntryIdFromStream: number | undefined;
 
     const first = await startForegroundEngine({
@@ -478,19 +682,35 @@ test("HTTP endpoints satisfy protocol contracts, stream Board and Conversation S
       parseWithSchema(GetProjectResponseSchema, fetched);
       assert.equal(fetched.project.memory, "Prefer concise output");
 
-      const boardAbort = new AbortController();
+      // Stream state for dup and verify terminal `removed` event on deleteProject
+      const dupEvents: ProjectStateStreamEvent[] = [];
+      const dupLoop = (async () => {
+        for await (const evt of client.streamProjectState(dup.project.id)) {
+          dupEvents.push(evt);
+        }
+      })();
+      await waitFor(() => dupEvents.length >= 1, "initial state for dup project");
+      assert.equal(dupEvents[0]?.type, "state");
+      await client.deleteProject(dup.project.id);
+      await dupLoop;
+      const lastDupEvt = dupEvents.at(-1);
+      assert.deepEqual(lastDupEvt, { type: "removed", projectId: dup.project.id });
+
+      const stateAbort = new AbortController();
       const convAbort = new AbortController();
-      const boardEvents: BoardStreamEvent[] = [];
+      const stateEvents: ProjectStateStreamEvent[] = [];
       const convEvents: ConversationStreamEvent[] = [];
 
-      const boardLoop = (async () => {
-        for await (const evt of client.streamBoard(projectId, { signal: boardAbort.signal })) {
-          boardEvents.push(evt);
+      const stateLoop = (async () => {
+        for await (const evt of client.streamProjectState(projectId, {
+          signal: stateAbort.signal,
+        })) {
+          stateEvents.push(evt);
         }
       })();
 
       const convLoop = (async () => {
-        for await (const evt of client.streamConversation(projectId, "router", {
+        for await (const evt of client.streamRouter(projectId, {
           signal: convAbort.signal,
         })) {
           convEvents.push(evt);
@@ -502,8 +722,15 @@ test("HTTP endpoints satisfy protocol contracts, stream Board and Conversation S
         }
       })();
 
-      const sent = await client.sendMessage(projectId, "router", { text: "start work" });
-      parseWithSchema(SendMessageResponseSchema, sent);
+      const sent = await client.sendRouterMessage(projectId, { text: "start work" });
+      parseWithSchema(OkResponseSchema, sent);
+
+      const ticketResp = await client.createTicket(projectId, {
+        title: "Help out",
+        body: "helper job",
+      });
+      ticketId = ticketResp.ticket.ticket.id;
+      await client.startTicket(projectId, ticketId);
 
       await waitFor(() => {
         const hasRouterFinal = convEvents.some(
@@ -511,26 +738,29 @@ test("HTTP endpoints satisfy protocol contracts, stream Board and Conversation S
             (evt.type === "snapshot" || evt.type === "patch") &&
             JSON.stringify(evt.view.entries).includes("all work complete"),
         );
-        const hasIdleWorker = boardEvents.some(
+        const hasIdleTicket = stateEvents.some(
           (evt) =>
-            evt.type === "board" &&
-            evt.board.workers.some((w) => w.name === "helper" && w.status === "idle"),
+            evt.type === "state" &&
+            evt.state.tickets.some(
+              (t) =>
+                t.ticket.id === ticketId && t.ticket.status === "open" && t.activity === "idle",
+            ),
         );
-        return hasRouterFinal && hasIdleWorker;
-      }, "SSE conversation and board updates");
+        return hasRouterFinal && hasIdleTicket;
+      }, "SSE conversation and state updates");
 
-      const board = await client.getBoard(projectId);
-      parseWithSchema(BoardViewSchema, board);
-      assert.equal(board.workers.length, 1);
-      assert.equal(board.tickets.length, 1);
+      const state = await client.getProjectState(projectId);
+      parseWithSchema(ProjectStateSchema, state);
+      assert.equal(state.projectId, projectId);
+      assert.equal(state.tickets.length, 1);
 
-      boardAbort.abort();
+      stateAbort.abort();
       convAbort.abort();
-      await Promise.all([boardLoop, convLoop]);
+      await Promise.all([stateLoop, convLoop]);
 
       const closingEvents: ConversationStreamEvent[] = [];
       const closingStream = (async () => {
-        for await (const evt of client.streamConversation(projectId, "router")) {
+        for await (const evt of client.streamRouter(projectId)) {
           closingEvents.push(evt);
         }
       })();
@@ -571,13 +801,13 @@ test("HTTP endpoints satisfy protocol contracts, stream Board and Conversation S
     try {
       const client = new EeveeClient({ baseUrl: reopened.url, token: reopened.token });
       const listed = await client.listProjects();
-      assert.equal(listed.projects.length, 2);
+      assert.equal(listed.projects.length, 1);
 
       assert.ok(lastEntryIdFromStream !== undefined);
       const resumedAbort = new AbortController();
       const resumedEvents: ConversationStreamEvent[] = [];
       const resumedLoop = (async () => {
-        for await (const evt of client.streamConversation(projectId, "router", {
+        for await (const evt of client.streamRouter(projectId, {
           lastEventId: lastEntryIdFromStream,
           signal: resumedAbort.signal,
         })) {
@@ -592,11 +822,11 @@ test("HTTP endpoints satisfy protocol contracts, stream Board and Conversation S
         assert.equal(resumedEvents[0].view.before, lastEntryIdFromStream);
       }
 
-      const boardAfterReopen = await client.getBoard(projectId);
-      assert.equal(boardAfterReopen.workers.length, 1);
-      assert.match(boardAfterReopen.workers[0]?.id ?? "", /^worker-[a-z0-9]{6}$/);
-      assert.equal(boardAfterReopen.workers[0]?.name, "helper");
-      assert.equal(boardAfterReopen.workers[0]?.status, "idle");
+      const stateAfterReopen = await client.getProjectState(projectId);
+      assert.equal(stateAfterReopen.tickets.length, 1);
+      assert.equal(stateAfterReopen.tickets[0]?.ticket.id, ticketId);
+      assert.equal(stateAfterReopen.tickets[0]?.ticket.title, "Help out");
+      assert.equal(stateAfterReopen.tickets[0]?.activity, "idle");
     } finally {
       await reopened.close();
     }
@@ -656,7 +886,7 @@ test("RouteTrie enforces static-before-param precedence regardless of registrati
       });
       assert.equal(catalog405.status, 405);
       assert.equal(catalog405.headers.get("allow"), "GET");
-      parseWithSchema(ProblemSchema, await catalog405.json());
+      parseWithSchema(ApiErrorSchema, await catalog405.json());
 
       const probe405 = await fetch(`${server.url}/api/providers/probe`, {
         method: "GET",
@@ -664,7 +894,7 @@ test("RouteTrie enforces static-before-param precedence regardless of registrati
       });
       assert.equal(probe405.status, 405);
       assert.equal(probe405.headers.get("allow"), "POST");
-      parseWithSchema(ProblemSchema, await probe405.json());
+      parseWithSchema(ApiErrorSchema, await probe405.json());
     } finally {
       await server.close();
       await engine.close();
@@ -726,7 +956,7 @@ test("HTTP maps StoreValidationError to 400 while surfacing genuine SQLite failu
         (err: unknown) =>
           err instanceof EeveeApiError &&
           err.status === 400 &&
-          err.problem.code === "invalid_request",
+          err.error.code === "invalid_request",
       );
 
       const created = await client.createProject({ workspaces: [dir], title: "Good" });
@@ -735,23 +965,19 @@ test("HTTP maps StoreValidationError to 400 while surfacing genuine SQLite failu
         (err: unknown) =>
           err instanceof EeveeApiError &&
           err.status === 400 &&
-          err.problem.code === "invalid_request",
+          err.error.code === "invalid_request",
       );
 
       engine.store.close();
       await assert.rejects(
         client.createProject({ workspaces: [dir], title: "After DB Close" }),
         (err: unknown) =>
-          err instanceof EeveeApiError &&
-          err.status === 500 &&
-          err.problem.code === "internal_error",
+          err instanceof EeveeApiError && err.status === 500 && err.error.code === "internal_error",
       );
       await assert.rejects(
         client.updateProject(created.project.id, { title: "After DB Close" }),
         (err: unknown) =>
-          err instanceof EeveeApiError &&
-          err.status === 500 &&
-          err.problem.code === "internal_error",
+          err instanceof EeveeApiError && err.status === 500 && err.error.code === "internal_error",
       );
     } finally {
       await server.close();
@@ -760,7 +986,7 @@ test("HTTP maps StoreValidationError to 400 while surfacing genuine SQLite failu
   });
 });
 
-test("GET /projects/:projectId/tasks aggregates, sorts deterministically, and preserves active tasks under limit", async () => {
+test("GET /projects/:projectId/tasks aggregates across tickets, sorts deterministically, and preserves active tasks under limit", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
     const ws = join(dir, "ws");
@@ -776,22 +1002,7 @@ test("GET /projects/:projectId/tasks aggregates, sorts deterministically, and pr
       const last = lastMessage(context);
       if (last?.role === "user") {
         const text = messageText(last);
-        if (text.includes("spawn-two")) {
-          return fauxAssistantMessage(
-            [
-              fauxToolCall("worker", { action: "spawn", name: "alpha", prompt: "alpha-init" }),
-              fauxToolCall("worker", { action: "spawn", name: "beta", prompt: "beta-init" }),
-            ],
-            { stopReason: "toolUse" },
-          );
-        }
-        if (text.includes("run-finished-1")) {
-          return fauxAssistantMessage(
-            [fauxToolCall("bash", { command: quickCmd, background: true })],
-            { stopReason: "toolUse" },
-          );
-        }
-        if (text.includes("run-finished-2")) {
+        if (text.includes("run-finished-1") || text.includes("run-finished-2")) {
           return fauxAssistantMessage(
             [fauxToolCall("bash", { command: quickCmd, background: true })],
             { stopReason: "toolUse" },
@@ -826,31 +1037,29 @@ test("GET /projects/:projectId/tasks aggregates, sorts deterministically, and pr
       const projectId = (await client.createProject({ workspaces: [ws], title: "ProjectTasks" }))
         .project.id;
 
-      await client.sendMessage(projectId, "router", { text: "spawn-two" });
+      const t1 = (await client.createTicket(projectId, { title: "Alpha" })).ticket.ticket.id;
+      const t2 = (await client.createTicket(projectId, { title: "Beta" })).ticket.ticket.id;
+      await client.startTicket(projectId, t1);
+      await client.startTicket(projectId, t2);
       await waitFor(async () => {
-        const board = await client.getBoard(projectId);
-        return board.workers.length === 2 && board.workers.every((w) => w.status === "idle");
-      }, "both workers alpha and beta idle");
+        const state = await client.getProjectState(projectId);
+        return state.tickets.length === 2 && state.tickets.every((v) => v.activity === "idle");
+      }, "both tickets alpha and beta idle");
 
-      const initialBoard = await client.getBoard(projectId);
-      const w1 = initialBoard.workers.find((w) => w.name === "alpha")?.id;
-      const w2 = initialBoard.workers.find((w) => w.name === "beta")?.id;
-      assert.ok(w1 !== undefined && w2 !== undefined);
-
-      await client.sendMessage(projectId, w1, { text: "run-finished-1" });
+      await client.sendTicketMessage(projectId, t1, { text: "run-finished-1" });
       await waitFor(async () => {
-        const res = await client.listWorkerTasks(projectId, w1, { status: "finished" });
+        const res = await client.listTicketTasks(projectId, t1, { status: "finished" });
         return res.tasks.length >= 1;
       }, "alpha finished task-1");
 
-      await client.sendMessage(projectId, w2, { text: "run-finished-2" });
+      await client.sendTicketMessage(projectId, t2, { text: "run-finished-2" });
       await waitFor(async () => {
-        const res = await client.listWorkerTasks(projectId, w2, { status: "finished" });
+        const res = await client.listTicketTasks(projectId, t2, { status: "finished" });
         return res.tasks.length >= 1;
       }, "beta finished task-1");
 
-      await client.sendMessage(projectId, w1, { text: "run-active" });
-      await client.sendMessage(projectId, w2, { text: "run-active" });
+      await client.sendTicketMessage(projectId, t1, { text: "run-active" });
+      await client.sendTicketMessage(projectId, t2, { text: "run-active" });
       await waitFor(async () => {
         const res = await client.listProjectTasks(projectId, { status: "active" });
         return res.tasks.length === 2;
@@ -862,14 +1071,14 @@ test("GET /projects/:projectId/tasks aggregates, sorts deterministically, and pr
 
       const activeOnly = await client.listProjectTasks(projectId, { status: "active" });
       assert.equal(activeOnly.tasks.length, 2);
-      assert.deepEqual(activeOnly.tasks.map((t) => t.workerId).sort(), [w1, w2].sort());
+      assert.deepEqual(activeOnly.tasks.map((t) => t.ticketId).sort(), [t1, t2].sort());
 
       const finishedOnly = await client.listProjectTasks(projectId, { status: "finished" });
       assert.equal(finishedOnly.tasks.length, 2);
 
       const sortedCheck = [...finishedOnly.tasks].sort((a, b) => {
         if (a.startedAt !== b.startedAt) return a.startedAt - b.startedAt;
-        if (a.workerId !== b.workerId) return a.workerId < b.workerId ? -1 : 1;
+        if (a.ticketId !== b.ticketId) return a.ticketId < b.ticketId ? -1 : 1;
         return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
       });
       assert.deepEqual(finishedOnly.tasks, sortedCheck);
@@ -899,43 +1108,15 @@ test("GET /projects/:projectId/tasks aggregates, sorts deterministically, and pr
   });
 });
 
-test("HTTP Ticket CRUD endpoints create/update/delete draft tickets, notify open Worker on spec change, and close bound Worker", async () => {
+test("HTTP Ticket REST lifecycle supports create/edit with revision_conflict & todoOps, delete, start, send, compact, accept, cancel, and fork", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
     const ws = join(dir, "ws");
     await mkdir(ws, { recursive: true });
-    const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
+    const faux = fauxProvider({ models: [{ id: MODEL_ID }, { id: "faux-2" }] });
     const models = createModels();
     models.setProvider(faux.provider);
-
-    let spawnedTicketId: string | undefined;
-    const brain: FauxResponseFactory = (context) => {
-      const last = lastMessage(context);
-      if (last?.role === "user") {
-        const text = messageText(last);
-        if (text.includes("dispatch-draft") && spawnedTicketId !== undefined) {
-          return fauxAssistantMessage(
-            [
-              fauxToolCall("worker", {
-                action: "spawn",
-                ticketId: spawnedTicketId,
-                name: "spec-worker",
-                prompt: "initial-briefing",
-              }),
-            ],
-            { stopReason: "toolUse" },
-          );
-        }
-        if (text.includes("initial-briefing")) {
-          return fauxAssistantMessage("worker started on draft ticket");
-        }
-      }
-      if (last?.role === "toolResult" && last.toolName === "worker") {
-        return fauxAssistantMessage("spawned spec-worker");
-      }
-      return fauxAssistantMessage("ack");
-    };
-    faux.setResponses(Array.from({ length: 20 }, () => brain));
+    faux.setResponses(Array.from({ length: 30 }, () => () => fauxAssistantMessage("ack")));
 
     const foreground = await startForegroundEngine({
       dataDir: home,
@@ -952,120 +1133,183 @@ test("HTTP Ticket CRUD endpoints create/update/delete draft tickets, notify open
       const projectId = (await client.createProject({ workspaces: [ws], title: "TicketsHTTP" }))
         .project.id;
 
+      // Create draft ticket with initial todos
       const createdDraft1 = await client.createTicket(projectId, {
         title: "Draft One",
         body: "Initial spec body",
         todos: [{ content: "Step A", status: "pending" }],
       });
-      parseWithSchema(TicketResponseSchema, createdDraft1);
-      assert.equal(createdDraft1.ticket.status, "draft");
-      assert.equal(createdDraft1.ticket.title, "Draft One");
-      assert.equal(createdDraft1.ticket.body, "Initial spec body");
-      assert.equal(createdDraft1.ticket.workerId, undefined);
-      assert.equal(createdDraft1.ticket.todos.length, 1);
+      parseWithSchema(TicketViewResponseSchema, createdDraft1);
+      assert.equal(createdDraft1.ticket.ticket.status, "draft");
+      assert.equal(createdDraft1.ticket.displayStatus, "draft");
+      assert.equal(createdDraft1.ticket.ticket.revision, 1);
+      const todoA = createdDraft1.ticket.ticket.todos[0];
+      assert.ok(todoA !== undefined);
+      assert.match(todoA.id, /^todo-[a-z0-9]{6}$/);
 
-      const updatedDraft1 = await client.updateTicket(projectId, createdDraft1.ticket.id, {
+      // Edit with item-level todoOps (add, update, move)
+      const edited1 = await client.editTicket(projectId, createdDraft1.ticket.ticket.id, {
+        expectedRevision: 1,
         title: "Draft One Refined",
         body: "Refined spec body",
-        todos: [
-          { content: "Step A", status: "completed" },
-          { content: "Step B", status: "in_progress" },
+        todoOps: [
+          { op: "update", id: todoA.id, status: "completed" },
+          { op: "add", content: "Step B", status: "in_progress" },
+          { op: "move", id: todoA.id, index: 1 },
         ],
         note: "Draft note",
       });
-      parseWithSchema(TicketResponseSchema, updatedDraft1);
-      assert.equal(updatedDraft1.ticket.title, "Draft One Refined");
-      assert.equal(updatedDraft1.ticket.body, "Refined spec body");
-      assert.equal(updatedDraft1.ticket.todos.length, 2);
-      assert.equal(updatedDraft1.ticket.note, "Draft note");
+      parseWithSchema(TicketViewResponseSchema, edited1);
+      assert.equal(edited1.ticket.ticket.revision, 2);
+      assert.equal(edited1.ticket.ticket.title, "Draft One Refined");
+      assert.equal(edited1.ticket.ticket.body, "Refined spec body");
+      assert.equal(edited1.ticket.ticket.note, "Draft note");
+      assert.deepEqual(
+        edited1.ticket.ticket.todos.map((t) => [t.content, t.status]),
+        [
+          ["Step B", "in_progress"],
+          ["Step A", "completed"],
+        ],
+      );
 
-      const clearedNote = await client.updateTicket(projectId, createdDraft1.ticket.id, {
+      // Stale expectedRevision returns 409 revision_conflict
+      await assert.rejects(
+        client.editTicket(projectId, createdDraft1.ticket.ticket.id, {
+          expectedRevision: 1,
+          body: "stale overwrite",
+        }),
+        (err: unknown) =>
+          err instanceof EeveeApiError &&
+          err.status === 409 &&
+          err.error.code === "revision_conflict",
+      );
+
+      // Clear note and remove todoA
+      const edited2 = await client.editTicket(projectId, createdDraft1.ticket.ticket.id, {
+        expectedRevision: 2,
         note: null,
+        todoOps: [{ op: "remove", id: todoA.id }],
       });
-      assert.equal(clearedNote.ticket.note, undefined);
+      assert.equal(edited2.ticket.ticket.revision, 3);
+      assert.equal(edited2.ticket.ticket.note, undefined);
+      assert.equal(edited2.ticket.ticket.todos.length, 1);
 
-      const deletedDraft1 = await client.deleteTicket(projectId, createdDraft1.ticket.id);
+      // Delete draft succeeds; second delete returns 404 ticket_not_found
+      const deletedDraft1 = await client.deleteTicket(projectId, createdDraft1.ticket.ticket.id);
       parseWithSchema(DeleteTicketResponseSchema, deletedDraft1);
       assert.equal(deletedDraft1.ok, true);
-      assert.equal(deletedDraft1.id, createdDraft1.ticket.id);
+      assert.equal(deletedDraft1.id, createdDraft1.ticket.ticket.id);
 
       await assert.rejects(
-        client.deleteTicket(projectId, createdDraft1.ticket.id),
+        client.deleteTicket(projectId, createdDraft1.ticket.ticket.id),
         (err: unknown) =>
           err instanceof EeveeApiError &&
           err.status === 404 &&
-          err.problem.code === "ticket_not_found",
+          err.error.code === "ticket_not_found",
       );
 
+      // Create second ticket, start it, edit while open (notifies Worker), send message with model override, compact, accept, fork
       const createdDraft2 = await client.createTicket(projectId, {
         title: "Executable Ticket",
         body: "v1 requirements",
       });
-      spawnedTicketId = createdDraft2.ticket.id;
+      const tid2 = createdDraft2.ticket.ticket.id;
 
-      await client.sendMessage(projectId, "router", { text: "dispatch-draft" });
+      const started = await client.startTicket(projectId, tid2, { prompt: "begin work" });
+      parseWithSchema(TicketViewResponseSchema, started);
+      assert.equal(started.ticket.ticket.status, "open");
+      assert.ok(started.ticket.ticket.execution !== undefined);
+
       await waitFor(async () => {
-        const board = await client.getBoard(projectId);
-        return (
-          board.workers.some(
-            (w) => w.ticketId === createdDraft2.ticket.id && w.status === "idle",
-          ) && board.tickets.some((t) => t.id === createdDraft2.ticket.id && t.status === "open")
-        );
-      }, "draft2 to transition to open with an idle worker");
+        const state = await client.getProjectState(projectId);
+        return state.tickets.find((t) => t.ticket.id === tid2)?.activity === "idle";
+      }, "ticket 2 initial turn idle");
 
-      const boardOpen = await client.getBoard(projectId);
-      const workerId = boardOpen.workers[0]?.id;
-      assert.ok(workerId !== undefined);
-      assert.equal(boardOpen.tickets[0]?.workerId, workerId);
-
+      // Deleting an open ticket is rejected with 409 invalid_action
       await assert.rejects(
-        client.deleteTicket(projectId, createdDraft2.ticket.id),
+        client.deleteTicket(projectId, tid2),
         (err: unknown) =>
-          err instanceof EeveeApiError &&
-          err.status === 409 &&
-          err.problem.code === "ticket_not_draft",
+          err instanceof EeveeApiError && err.status === 409 && err.error.code === "invalid_action",
       );
 
-      const updatedOpen = await client.updateTicket(projectId, createdDraft2.ticket.id, {
+      // Edit open ticket -> notifies worker via eevee.notice
+      const openRev = (await client.getProjectState(projectId)).tickets.find(
+        (t) => t.ticket.id === tid2,
+      )?.ticket.revision;
+      assert.ok(openRev !== undefined);
+      const editedOpen = await client.editTicket(projectId, tid2, {
+        expectedRevision: openRev,
         body: "v2 updated requirements",
       });
-      assert.equal(updatedOpen.ticket.body, "v2 updated requirements");
-      assert.equal(updatedOpen.ticket.status, "open");
+      assert.equal(editedOpen.ticket.ticket.body, "v2 updated requirements");
 
-      const workerEntries = await client.listEntries(projectId, workerId, { limit: 100 });
+      const ticketEntries = await client.listTicketEntries(projectId, tid2, { limit: 100 });
       assert.ok(
-        workerEntries.entries.some(
+        ticketEntries.entries.some(
           (entry) =>
             entry.kind === "eevee.notice" &&
             JSON.stringify(entry.data).includes('"type":"ticket_updated"'),
         ),
       );
 
-      const closedOpen = await client.updateTicket(projectId, createdDraft2.ticket.id, {
-        status: "done",
+      // Send message to open ticket with explicit model override
+      const sentTicket = await client.sendTicketMessage(projectId, tid2, {
+        text: "follow up with faux-2",
+        model: { provider: faux.provider.id, modelId: "faux-2", thinkingLevel: "low" },
+      });
+      assert.equal(sentTicket.ticket.ticket.execution?.model?.modelId, "faux-2");
+      assert.equal(sentTicket.ticket.ticket.execution?.model?.thinkingLevel, "low");
+
+      await waitFor(async () => {
+        const state = await client.getProjectState(projectId);
+        return state.tickets.find((t) => t.ticket.id === tid2)?.activity === "idle";
+      }, "ticket 2 follow-up turn idle");
+
+      // Stream ticket conversation
+      const ticketStreamAbort = new AbortController();
+      let sawTicketSnapshot = false;
+      for await (const evt of client.streamTicket(projectId, tid2, {
+        signal: ticketStreamAbort.signal,
+      })) {
+        if (evt.type === "snapshot") {
+          sawTicketSnapshot = true;
+          ticketStreamAbort.abort();
+        }
+      }
+      assert.equal(sawTicketSnapshot, true);
+
+      // Compact both router and open ticket
+      assert.deepEqual(await client.compactRouter(projectId), { ok: true });
+      assert.deepEqual(await client.compactTicket(projectId, tid2), { ok: true });
+
+      // Accept ticket -> status done
+      const accepted = await client.acceptTicket(projectId, tid2, {
         note: "Completed via HTTP",
       });
-      assert.equal(closedOpen.ticket.status, "done");
-      assert.equal(closedOpen.ticket.note, "Completed via HTTP");
-      assert.ok(closedOpen.ticket.closedAt !== undefined);
+      assert.equal(accepted.ticket.ticket.status, "done");
+      assert.equal(accepted.ticket.ticket.note, "Completed via HTTP");
+      assert.ok(accepted.ticket.ticket.closedAt !== undefined);
 
-      const boardClosed = await client.getBoard(projectId);
-      assert.equal(boardClosed.workers.find((w) => w.id === workerId)?.status, "closed");
-
+      // Closing again returns 409 invalid_action
       await assert.rejects(
-        client.updateTicket(projectId, createdDraft2.ticket.id, { status: "cancelled" }),
+        client.cancelTicket(projectId, tid2, { note: "too late" }),
         (err: unknown) =>
-          err instanceof EeveeApiError &&
-          err.status === 409 &&
-          err.problem.code === "ticket_already_closed",
+          err instanceof EeveeApiError && err.status === 409 && err.error.code === "invalid_action",
       );
+
+      // Fork closed ticket -> creates new draft referencing sourceTicketId
+      const forked = await client.forkTicket(projectId, tid2);
+      parseWithSchema(TicketViewResponseSchema, forked);
+      assert.equal(forked.ticket.ticket.status, "draft");
+      assert.equal(forked.ticket.ticket.sourceTicketId, tid2);
+      assert.notEqual(forked.ticket.ticket.id, tid2);
     } finally {
       await foreground.close();
     }
   });
 });
 
-test("HTTP controls: conversation compact, worker spawn/model, ticket close, slice settings patch, env validation, and diagnostics", async () => {
+test("HTTP controls: settings patch without promptTemplates, env validation, and diagnostics shape", async () => {
   await withTempDir(async (dir) => {
     const dataDir = join(dir, "data");
     const workspace = join(dir, "workspace");
@@ -1074,7 +1318,7 @@ test("HTTP controls: conversation compact, worker spawn/model, ticket close, sli
     const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
     const models = createModels();
     models.setProvider(faux.provider);
-    faux.setResponses(Array.from({ length: 10 }, () => fauxAssistantMessage("ok")));
+    faux.setResponses(Array.from({ length: 10 }, () => () => fauxAssistantMessage("ok")));
 
     const foreground = await startForegroundEngine({
       dataDir,
@@ -1097,49 +1341,41 @@ test("HTTP controls: conversation compact, worker spawn/model, ticket close, sli
       const coldProject = await client.createProject({ title: "Cold", workspaces: [workspace] });
 
       const diagBeforeOpen = await client.getDiagnostics();
+      parseWithSchema(SystemDiagnosticsResponseSchema, diagBeforeOpen);
       const coldStat = diagBeforeOpen.projects.find((p) => p.id === coldProject.project.id);
       assert.equal(coldStat?.state, "hibernated");
-      assert.equal(coldStat?.activeWorkers, 0);
-      assert.equal(coldStat?.totalWorkers, 0);
+      assert.equal(coldStat?.activeTickets, 0);
+      assert.equal(coldStat?.totalTickets, 0);
+      assert.equal(coldStat?.pendingInbox, 0);
+      assert.equal(coldStat?.dreamerRunning, false);
 
-      const spawned = await client.spawnWorker(projectId, {
-        prompt: "Direct prompt-only worker\nsay ok",
-      });
-      assert.equal(spawned.status, "queued");
-      assert.equal(spawned.name, "Direct prompt-only worker");
+      const ticket = await client.createTicket(projectId, { title: "Work item" });
+      await client.startTicket(projectId, ticket.ticket.ticket.id);
       await waitFor(async () => {
-        const board = await client.getBoard(projectId);
-        return board.workers.some((w) => w.id === spawned.workerId && w.status === "idle");
-      }, "spawned worker to become idle");
+        const state = await client.getProjectState(projectId);
+        return state.tickets[0]?.activity === "idle";
+      }, "ticket to settle idle");
 
-      const updated = await client.updateWorker(projectId, spawned.workerId, {
-        model: { provider: faux.provider.id, modelId: MODEL_ID, thinkingLevel: "low" },
-      });
-      assert.equal(updated.worker.model?.thinkingLevel, "low");
+      const handle = await foreground.engine.openProject(projectId);
+      await handle.inbox.create(
+        { kind: "review", ticketId: ticket.ticket.ticket.id, summary: "Review me" },
+        BACKGROUND_CONTEXT,
+      );
 
-      const resetModel = await client.updateWorker(projectId, spawned.workerId, { model: null });
-      assert.equal(resetModel.worker.model, undefined);
+      const diagActive = await client.getDiagnostics();
+      parseWithSchema(SystemDiagnosticsResponseSchema, diagActive);
+      const p1Active = diagActive.projects.find((p) => p.id === projectId);
+      assert.equal(p1Active?.state, "active");
+      assert.equal(p1Active?.activeTickets, 1);
+      assert.equal(p1Active?.totalTickets, 1);
+      assert.equal(p1Active?.pendingInbox, 1);
 
-      const compacted = await client.compactConversation(projectId, "router");
-      assert.equal(compacted.ok, true);
+      await client.cancelTicket(projectId, ticket.ticket.ticket.id, { note: "cancelled" });
 
-      const closedTicket = await client.updateTicket(projectId, spawned.ticketId, {
-        status: "cancelled",
-      });
-      assert.equal(closedTicket.ticket.status, "cancelled");
-      const boardAfterClose = await client.getBoard(projectId);
-      const closedWorker = boardAfterClose.workers.find((w) => w.id === spawned.workerId);
-      assert.equal(closedWorker?.status, "closed");
-      assert.ok(closedWorker?.closedAt !== undefined);
-
-      const patchedPrompts = await client.patchSettings({
+      const patchedInstructions = await client.patchSettings({
         routerInstructions: "Prefer concise bullet answers.",
-        promptTemplates: [{ name: "review", content: "Review the current diff" }],
       });
-      assert.equal(patchedPrompts.routerInstructions, "Prefer concise bullet answers.");
-      assert.deepEqual(patchedPrompts.promptTemplates, [
-        { name: "review", content: "Review the current diff" },
-      ]);
+      assert.equal(patchedInstructions.routerInstructions, "Prefer concise bullet answers.");
 
       const patchedConfigSlice = await client.patchSettings({
         maxActiveWorkers: 5,
@@ -1153,7 +1389,6 @@ test("HTTP controls: conversation compact, worker spawn/model, ticket close, sli
       assert.equal(patchedConfigSlice.maxActiveWorkers, 5);
       assert.equal(patchedConfigSlice.models?.worker, undefined);
       assert.equal(patchedConfigSlice.routerInstructions, "Prefer concise bullet answers.");
-      assert.equal(patchedConfigSlice.promptTemplates?.length, 1);
 
       const patchedMemorySlice = await client.patchSettings({
         models: { dreamer: null },
@@ -1162,14 +1397,11 @@ test("HTTP controls: conversation compact, worker spawn/model, ticket close, sli
       assert.equal(patchedMemorySlice.models?.router?.modelId, MODEL_ID);
       assert.equal(patchedMemorySlice.models?.dreamer, undefined);
       assert.equal(patchedMemorySlice.routerInstructions, "Prefer concise bullet answers.");
-      assert.equal(patchedMemorySlice.promptTemplates?.length, 1);
 
-      const clearedPrompts = await client.patchSettings({
+      const clearedInstructions = await client.patchSettings({
         routerInstructions: null,
-        promptTemplates: null,
       });
-      assert.equal(clearedPrompts.routerInstructions, undefined);
-      assert.equal(clearedPrompts.promptTemplates, undefined);
+      assert.equal(clearedInstructions.routerInstructions, undefined);
 
       await assert.rejects(
         client.updateProject(projectId, { env: { "123_INVALID": "nope" } }),
@@ -1189,13 +1421,14 @@ test("HTTP controls: conversation compact, worker spawn/model, ticket close, sli
       assert.equal(clearedProject.project.env, undefined);
       assert.equal(clearedProject.project.instructions, undefined);
 
-      const diag = await client.getDiagnostics();
-      assert.ok(diag.uptimeMs >= 0);
-      const p1Diag = diag.projects.find((p) => p.id === projectId);
+      const diagAfterCancel = await client.getDiagnostics();
+      assert.ok(diagAfterCancel.uptimeMs >= 0);
+      const p1Diag = diagAfterCancel.projects.find((p) => p.id === projectId);
       assert.ok(p1Diag);
       assert.equal(p1Diag.state, "active");
-      assert.equal(p1Diag.activeWorkers, 0);
-      assert.equal(p1Diag.totalWorkers, 1);
+      assert.equal(p1Diag.activeTickets, 0);
+      assert.equal(p1Diag.totalTickets, 1);
+      assert.equal(p1Diag.pendingInbox, 0);
       assert.equal(p1Diag.dreamerRunning, false);
     } finally {
       await foreground.close();

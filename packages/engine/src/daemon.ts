@@ -220,6 +220,7 @@ export async function startDaemon(options: StartDaemonOptions): Promise<DaemonSt
         await ensurePortAvailableOrReclaimOrphan(layout, port, timeoutMs);
       }
       await rm(layout.supervisorStopFile, { force: true });
+      await rm(layout.engineStopFile, { force: true });
 
       const log = await open(layout.daemonLogFile, "a", 0o600);
       try {
@@ -296,9 +297,13 @@ async function ensurePortAvailableOrReclaimOrphan(
       const client = new EeveeClient({ baseUrl: url, token });
       const health = await client.health(AbortSignal.timeout(500));
       if (health.ok && typeof health.pid === "number" && health.pid > 0) {
-        await client.shutdown(AbortSignal.timeout(2_000)).catch(() => undefined);
+        await writeJsonAtomic(layout.engineStopFile, {
+          pid: health.pid,
+          requestedAt: Date.now(),
+        });
         if (await waitForProcessExit(health.pid, timeoutMs)) {
           await removeEngineState(layout.stateFile, health.pid).catch(() => undefined);
+          await rm(layout.engineStopFile, { force: true }).catch(() => undefined);
           if (await isPortFree(port)) return;
         }
       }
@@ -325,19 +330,17 @@ async function stopVerifiedOrphanEngine(layout: DataDirLayout, timeoutMs: number
       `Cannot verify Eevee engine identity for PID ${engine.pid}; refusing to signal this process`,
     );
   }
-  const token = await readAuthToken(layout.tokenFile);
-  if (token === undefined) {
-    throw new Error(
-      `Cannot verify Eevee engine identity for PID ${engine.pid}: missing auth token`,
-    );
-  }
-  const client = new EeveeClient({ baseUrl: healthy.url, token });
-  await client.shutdown(AbortSignal.timeout(2_000)).catch(() => undefined);
+  await writeJsonAtomic(layout.engineStopFile, {
+    pid: healthy.pid,
+    requestedAt: Date.now(),
+  });
   if (!(await waitForProcessExit(engine.pid, timeoutMs))) {
+    await rm(layout.engineStopFile, { force: true }).catch(() => undefined);
     throw new Error(
-      `Eevee engine ${engine.pid} did not exit after authenticated shutdown; refusing to force-kill by PID`,
+      `Eevee engine ${engine.pid} did not exit after stop request; refusing to force-kill by PID`,
     );
   }
+  await rm(layout.engineStopFile, { force: true }).catch(() => undefined);
 }
 
 export async function stopDaemon(options: DaemonControlOptions = {}): Promise<DaemonStopResult> {
@@ -356,6 +359,7 @@ export async function stopDaemon(options: DaemonControlOptions = {}): Promise<Da
       }
       if (engine !== undefined) await removeEngineState(layout.stateFile, engine.pid);
       await rm(layout.supervisorStopFile, { force: true });
+      await rm(layout.engineStopFile, { force: true });
       return { outcome: "already_stopped" };
     }
 
@@ -376,6 +380,7 @@ export async function stopDaemon(options: DaemonControlOptions = {}): Promise<Da
     }
     if (engine !== undefined) await removeEngineState(layout.stateFile, engine.pid);
     await rm(layout.supervisorStopFile, { force: true });
+    await rm(layout.engineStopFile, { force: true });
     return { outcome: "stopped" };
   } finally {
     await startLock.release();

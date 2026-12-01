@@ -14,18 +14,17 @@ import {
   type Message,
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
-import { LiveDoc } from "@earendil-works/pi-durable";
-import { ProjectBoardDoc, QuestionDoc, type QuestionId } from "@eevee/core";
+import { type ConversationId, LiveDoc } from "@earendil-works/pi-durable";
 import {
-  AnswerQuestionResponseSchema,
-  KillWorkerTaskResponseSchema,
+  ApiErrorSchema,
+  InboxItemResponseSchema,
+  KillTicketTaskResponseSchema,
   ListEntriesResponseSchema,
-  ListWorkerTasksResponseSchema,
+  ListTicketTasksResponseSchema,
   OkResponseSchema,
-  ProblemSchema,
   parseWithSchema,
-  ReadWorkerTaskResponseSchema,
-  SendMessageResponseSchema,
+  ReadTicketTaskResponseSchema,
+  TicketViewResponseSchema,
 } from "@eevee/protocol";
 import { EeveeApiError, EeveeClient, type TaskStreamEvent } from "@eevee/protocol/client";
 import { startForegroundEngine } from "../src/index.ts";
@@ -65,10 +64,11 @@ async function withTempDir(fn: (dir: string) => Promise<void>): Promise<void> {
   }
 }
 
-test("4B routes enforce bearer auth, 405 Allow headers, and strict param/query validation", async () => {
+test("router, ticket, inbox, and task routes enforce bearer auth, 405 Allow headers, and strict param/query validation", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
     const ws = join(dir, "ws");
+    await mkdir(ws, { recursive: true });
     const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
     const models = createModels();
     models.setProvider(faux.provider);
@@ -90,71 +90,65 @@ test("4B routes enforce bearer auth, 405 Allow headers, and strict param/query v
       const projectId = created.project.id;
 
       const unauthRoutes: [string, string][] = [
-        ["GET", `/projects/${projectId}/conversations/router/entries`],
-        ["POST", `/projects/${projectId}/conversations/router/interrupt`],
-        ["POST", `/projects/${projectId}/conversations/router/retry`],
-        ["POST", `/projects/${projectId}/questions/q1/answer`],
+        ["GET", `/projects/${projectId}/router/entries`],
+        ["POST", `/projects/${projectId}/router/pause`],
+        ["POST", `/projects/${projectId}/router/retry`],
+        ["POST", `/projects/${projectId}/inbox/inb-1/answer`],
+        ["POST", `/projects/${projectId}/inbox/inb-1/dismiss`],
         ["POST", `/projects/${projectId}/tickets`],
         ["PATCH", `/projects/${projectId}/tickets/ticket-a1b2c3`],
         ["DELETE", `/projects/${projectId}/tickets/ticket-a1b2c3`],
-        ["GET", `/projects/${projectId}/workers/worker-a1b2c3/tasks`],
-        ["GET", `/projects/${projectId}/workers/worker-a1b2c3/tasks/task-1`],
-        ["GET", `/projects/${projectId}/workers/worker-a1b2c3/tasks/task-1/stream`],
-        ["POST", `/projects/${projectId}/workers/worker-a1b2c3/tasks/task-1/kill`],
+        ["POST", `/projects/${projectId}/tickets/ticket-a1b2c3/start`],
+        ["POST", `/projects/${projectId}/tickets/ticket-a1b2c3/send`],
+        ["POST", `/projects/${projectId}/tickets/ticket-a1b2c3/pause`],
+        ["POST", `/projects/${projectId}/tickets/ticket-a1b2c3/retry`],
+        ["POST", `/projects/${projectId}/tickets/ticket-a1b2c3/accept`],
+        ["POST", `/projects/${projectId}/tickets/ticket-a1b2c3/cancel`],
+        ["POST", `/projects/${projectId}/tickets/ticket-a1b2c3/fork`],
+        ["GET", `/projects/${projectId}/tickets/ticket-a1b2c3/tasks`],
+        ["GET", `/projects/${projectId}/tickets/ticket-a1b2c3/tasks/task-1`],
+        ["GET", `/projects/${projectId}/tickets/ticket-a1b2c3/tasks/task-1/stream`],
+        ["POST", `/projects/${projectId}/tickets/ticket-a1b2c3/tasks/task-1/kill`],
       ];
       for (const [method, path] of unauthRoutes) {
         const res = await fetch(`${foreground.url}/api${path}`, { method });
         assert.equal(res.status, 401);
         assert.equal(res.headers.get("www-authenticate"), "Bearer");
-        parseWithSchema(ProblemSchema, await res.json());
+        parseWithSchema(ApiErrorSchema, await res.json());
       }
 
       const methodChecks: [string, string, string][] = [
-        ["POST", `/projects/${projectId}/conversations/router/entries`, "GET"],
-        ["GET", `/projects/${projectId}/conversations/router/interrupt`, "POST"],
-        ["GET", `/projects/${projectId}/conversations/router/retry`, "POST"],
-        ["GET", `/projects/${projectId}/questions/q1/answer`, "POST"],
+        ["POST", `/projects/${projectId}/router/entries`, "GET"],
+        ["GET", `/projects/${projectId}/router/pause`, "POST"],
+        ["GET", `/projects/${projectId}/router/retry`, "POST"],
+        ["GET", `/projects/${projectId}/inbox/inb-1/answer`, "POST"],
+        ["GET", `/projects/${projectId}/inbox/inb-1/dismiss`, "POST"],
         ["GET", `/projects/${projectId}/tickets`, "POST"],
         ["POST", `/projects/${projectId}/tickets/ticket-a1b2c3`, "PATCH, DELETE"],
-        ["POST", `/projects/${projectId}/workers/worker-a1b2c3/tasks`, "GET"],
-        ["POST", `/projects/${projectId}/workers/worker-a1b2c3/tasks/task-1`, "GET"],
-        ["POST", `/projects/${projectId}/workers/worker-a1b2c3/tasks/task-1/stream`, "GET"],
-        ["GET", `/projects/${projectId}/workers/worker-a1b2c3/tasks/task-1/kill`, "POST"],
+        ["POST", `/projects/${projectId}/tickets/ticket-a1b2c3/tasks`, "GET"],
+        ["POST", `/projects/${projectId}/tickets/ticket-a1b2c3/tasks/task-1`, "GET"],
+        ["POST", `/projects/${projectId}/tickets/ticket-a1b2c3/tasks/task-1/stream`, "GET"],
+        ["GET", `/projects/${projectId}/tickets/ticket-a1b2c3/tasks/task-1/kill`, "POST"],
       ];
       for (const [method, path, allow] of methodChecks) {
         const res = await fetch(`${foreground.url}/api${path}`, { method, headers: auth });
         assert.equal(res.status, 405);
         assert.equal(res.headers.get("allow"), allow);
-        parseWithSchema(ProblemSchema, await res.json());
+        parseWithSchema(ApiErrorSchema, await res.json());
       }
 
       const invalidRequests: [string, RequestInit][] = [
+        [`/projects/${projectId}/router/entries?limit=0`, { method: "GET", headers: auth }],
+        [`/projects/${projectId}/router/entries?limit=501`, { method: "GET", headers: auth }],
+        [`/projects/${projectId}/router/entries?order=sideways`, { method: "GET", headers: auth }],
+        [`/projects/${projectId}/router/entries?minEntryId=0`, { method: "GET", headers: auth }],
+        [`/projects/${projectId}/router/entries?maxEntryId=abc`, { method: "GET", headers: auth }],
         [
-          `/projects/${projectId}/conversations/router/entries?limit=0`,
+          `/projects/${projectId}/router/entries?cursor=not!valid`,
           { method: "GET", headers: auth },
         ],
         [
-          `/projects/${projectId}/conversations/router/entries?limit=501`,
-          { method: "GET", headers: auth },
-        ],
-        [
-          `/projects/${projectId}/conversations/router/entries?order=sideways`,
-          { method: "GET", headers: auth },
-        ],
-        [
-          `/projects/${projectId}/conversations/router/entries?minEntryId=0`,
-          { method: "GET", headers: auth },
-        ],
-        [
-          `/projects/${projectId}/conversations/router/entries?maxEntryId=abc`,
-          { method: "GET", headers: auth },
-        ],
-        [
-          `/projects/${projectId}/conversations/router/entries?cursor=not!valid`,
-          { method: "GET", headers: auth },
-        ],
-        [
-          `/projects/${projectId}/questions/bad-id/answer`,
+          `/projects/${projectId}/inbox/bad-id/answer`,
           {
             method: "POST",
             headers: { ...auth, "Content-Type": "application/json" },
@@ -162,7 +156,7 @@ test("4B routes enforce bearer auth, 405 Allow headers, and strict param/query v
           },
         ],
         [
-          `/projects/${projectId}/questions/q1/answer`,
+          `/projects/${projectId}/inbox/inb-1/answer`,
           {
             method: "POST",
             headers: { ...auth, "Content-Type": "application/json" },
@@ -170,78 +164,74 @@ test("4B routes enforce bearer auth, 405 Allow headers, and strict param/query v
           },
         ],
         [
-          `/projects/${projectId}/workers/bad-worker/tasks/task-1`,
+          `/projects/${projectId}/tickets/ticket-a1b2c3/tasks/%20`,
           { method: "GET", headers: auth },
         ],
         [
-          `/projects/${projectId}/workers/worker-a1b2c3/tasks/%20`,
+          `/projects/${projectId}/tickets/ticket-a1b2c3/tasks?status=bogus`,
           { method: "GET", headers: auth },
         ],
         [
-          `/projects/${projectId}/workers/worker-a1b2c3/tasks?status=bogus`,
+          `/projects/${projectId}/tickets/ticket-a1b2c3/tasks?limit=0`,
           { method: "GET", headers: auth },
         ],
         [
-          `/projects/${projectId}/workers/worker-a1b2c3/tasks?limit=0`,
+          `/projects/${projectId}/tickets/ticket-a1b2c3/tasks?limit=101`,
           { method: "GET", headers: auth },
         ],
         [
-          `/projects/${projectId}/workers/worker-a1b2c3/tasks?limit=101`,
+          `/projects/${projectId}/tickets/ticket-a1b2c3/tasks/task-1?mode=middle`,
           { method: "GET", headers: auth },
         ],
         [
-          `/projects/${projectId}/workers/worker-a1b2c3/tasks/task-1?mode=middle`,
+          `/projects/${projectId}/tickets/ticket-a1b2c3/tasks/task-1?bytes=0`,
           { method: "GET", headers: auth },
         ],
         [
-          `/projects/${projectId}/workers/worker-a1b2c3/tasks/task-1?bytes=0`,
+          `/projects/${projectId}/tickets/ticket-a1b2c3/tasks/task-1?sinceBytes=-1`,
           { method: "GET", headers: auth },
         ],
         [
-          `/projects/${projectId}/workers/worker-a1b2c3/tasks/task-1?sinceBytes=-1`,
+          `/projects/${projectId}/tickets/ticket-a1b2c3/tasks/task-1?endByte=-1`,
           { method: "GET", headers: auth },
         ],
         [
-          `/projects/${projectId}/workers/worker-a1b2c3/tasks/task-1?endByte=-1`,
+          `/projects/${projectId}/tickets/ticket-a1b2c3/tasks/task-1?filter=`,
           { method: "GET", headers: auth },
         ],
         [
-          `/projects/${projectId}/workers/worker-a1b2c3/tasks/task-1?filter=`,
+          `/projects/${projectId}/tickets/ticket-a1b2c3/tasks/task-1?filter=${encodeURIComponent("/[/")}`,
           { method: "GET", headers: auth },
         ],
         [
-          `/projects/${projectId}/workers/worker-a1b2c3/tasks/task-1?filter=${encodeURIComponent("/[/")}`,
+          `/projects/${projectId}/tickets/ticket-a1b2c3/tasks/task-1?filter=ok&contextLines=-1`,
           { method: "GET", headers: auth },
         ],
         [
-          `/projects/${projectId}/workers/worker-a1b2c3/tasks/task-1?filter=ok&contextLines=-1`,
+          `/projects/${projectId}/tickets/ticket-a1b2c3/tasks/task-1?filter=ok&contextLines=6`,
           { method: "GET", headers: auth },
         ],
         [
-          `/projects/${projectId}/workers/worker-a1b2c3/tasks/task-1?filter=ok&contextLines=6`,
+          `/projects/${projectId}/tickets/ticket-a1b2c3/tasks/task-1?contextLines=1`,
           { method: "GET", headers: auth },
         ],
         [
-          `/projects/${projectId}/workers/worker-a1b2c3/tasks/task-1?contextLines=1`,
+          `/projects/${projectId}/tickets/ticket-a1b2c3/tasks/task-1/stream?mode=middle`,
           { method: "GET", headers: auth },
         ],
         [
-          `/projects/${projectId}/workers/worker-a1b2c3/tasks/task-1/stream?mode=middle`,
+          `/projects/${projectId}/tickets/ticket-a1b2c3/tasks/task-1/stream?bytes=0`,
           { method: "GET", headers: auth },
         ],
         [
-          `/projects/${projectId}/workers/worker-a1b2c3/tasks/task-1/stream?bytes=0`,
-          { method: "GET", headers: auth },
-        ],
-        [
-          `/projects/${projectId}/workers/worker-a1b2c3/tasks/task-1/stream?sinceBytes=-1`,
+          `/projects/${projectId}/tickets/ticket-a1b2c3/tasks/task-1/stream?sinceBytes=-1`,
           { method: "GET", headers: auth },
         ],
       ];
       for (const [path, init] of invalidRequests) {
         const res = await fetch(`${foreground.url}/api${path}`, init);
         assert.equal(res.status, 400, `expected 400 for ${init.method} ${path}`);
-        parseWithSchema(ProblemSchema, await res.json());
+        parseWithSchema(ApiErrorSchema, await res.json());
       }
     } finally {
       await foreground.close();
@@ -249,10 +239,11 @@ test("4B routes enforce bearer auth, 405 Allow headers, and strict param/query v
   });
 });
 
-test("listEntries paginates ascending/descending, enforces min/max bounds, and rejects bad cursors", async () => {
+test("listRouterEntries paginates ascending/descending, enforces min/max bounds, and rejects bad cursors", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
     const ws = join(dir, "ws");
+    await mkdir(ws, { recursive: true });
     const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
     const models = createModels();
     models.setProvider(faux.provider);
@@ -279,16 +270,15 @@ test("listEntries paginates ascending/descending, enforces min/max bounds, and r
       const handle = await foreground.engine.openProject(projectId);
 
       for (const text of ["msg 1", "msg 2", "msg 3"]) {
-        const sent = await client.sendMessage(projectId, "router", { text });
-        const sub = await handle.harness.submission(sent.submissionId as never, BACKGROUND_CONTEXT);
-        await sub?.wait(BACKGROUND_CONTEXT);
+        await client.sendRouterMessage(projectId, { text });
+        await handle.root.waitForIdle(BACKGROUND_CONTEXT);
       }
 
       const ascEntries: number[] = [];
       let cursor: string | undefined;
       let pages = 0;
       do {
-        const page = await client.listEntries(projectId, "router", {
+        const page = await client.listRouterEntries(projectId, {
           order: "ascending",
           limit: 2,
           ...(cursor === undefined ? {} : { cursor }),
@@ -309,7 +299,7 @@ test("listEntries paginates ascending/descending, enforces min/max bounds, and r
       const descEntries: number[] = [];
       cursor = undefined;
       do {
-        const page = await client.listEntries(projectId, "router", {
+        const page = await client.listRouterEntries(projectId, {
           order: "descending",
           limit: 2,
           ...(cursor === undefined ? {} : { cursor }),
@@ -324,7 +314,7 @@ test("listEntries paginates ascending/descending, enforces min/max bounds, and r
       const lo = ascEntries[1];
       const hi = ascEntries[ascEntries.length - 2];
       assert.ok(lo !== undefined && hi !== undefined);
-      const bounded = await client.listEntries(projectId, "router", {
+      const bounded = await client.listRouterEntries(projectId, {
         order: "ascending",
         minEntryId: lo,
         maxEntryId: hi,
@@ -335,7 +325,7 @@ test("listEntries paginates ascending/descending, enforces min/max bounds, and r
         ascEntries.slice(1, -1),
       );
 
-      const firstAscPage = await client.listEntries(projectId, "router", {
+      const firstAscPage = await client.listRouterEntries(projectId, {
         order: "ascending",
         limit: 2,
       });
@@ -350,23 +340,23 @@ test("listEntries paginates ascending/descending, enforces min/max bounds, and r
       ];
       for (const badCursor of nonObjectCursors) {
         await assert.rejects(
-          client.listEntries(projectId, "router", { cursor: badCursor }),
+          client.listRouterEntries(projectId, { cursor: badCursor }),
           (error: unknown) =>
             error instanceof EeveeApiError &&
             error.status === 400 &&
-            error.problem.code === "invalid_query",
+            error.error.code === "invalid_query",
         );
       }
 
       await assert.rejects(
-        client.listEntries(projectId, "router", {
+        client.listRouterEntries(projectId, {
           order: "descending",
           cursor: firstAscPage.nextCursor,
         }),
         (error: unknown) =>
           error instanceof EeveeApiError &&
           error.status === 400 &&
-          error.problem.code === "invalid_query",
+          error.error.code === "invalid_query",
       );
     } finally {
       await foreground.close();
@@ -374,47 +364,35 @@ test("listEntries paginates ascending/descending, enforces min/max bounds, and r
   });
 });
 
-test("interrupt and retry handle active runs, model errors, busy/queued/closed conflicts, and unknown workers", async () => {
+test("pause and retry enforce failed-only retry, handle active runs and model errors, and reject unknown/closed tickets", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
     const ws = join(dir, "ws");
+    await mkdir(ws, { recursive: true });
     const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
     const models = createModels();
     models.setProvider(faux.provider);
 
-    let worker1Started!: () => void;
-    const worker1StartedPromise = new Promise<void>((resolve) => {
-      worker1Started = resolve;
+    let ticket1Started!: () => void;
+    const ticket1StartedPromise = new Promise<void>((resolve) => {
+      ticket1Started = resolve;
     });
-    let releaseWorker1!: () => void;
-    const worker1Gate = new Promise<void>((resolve) => {
-      releaseWorker1 = resolve;
+    let releaseTicket1!: () => void;
+    const ticket1Gate = new Promise<void>((resolve) => {
+      releaseTicket1 = resolve;
     });
-    let worker1SlowUsed = false;
-    let modelFailOnce = true;
-    let firstTicketId: string | undefined;
+    let ticket1SlowUsed = false;
+    let ticketModelFailOnce = true;
+    let routerFailOnce = true;
 
     const brain: FauxResponseFactory = async (context, streamOptions) => {
       const last = lastMessage(context);
       if (last?.role === "user") {
         const text = messageText(last);
-        if (text.includes("spawn-two")) {
-          return fauxAssistantMessage(
-            [
-              fauxToolCall("worker", { action: "spawn", name: "first", prompt: "slow-worker-1" }),
-              fauxToolCall("worker", {
-                action: "spawn",
-                name: "second",
-                prompt: "queued-worker-2",
-              }),
-            ],
-            { stopReason: "toolUse" },
-          );
-        }
-        if (text.includes("slow-worker-1")) {
-          if (!worker1SlowUsed) {
-            worker1SlowUsed = true;
-            worker1Started();
+        if (text.includes("slow-ticket-1")) {
+          if (!ticket1SlowUsed) {
+            ticket1SlowUsed = true;
+            ticket1Started();
             await new Promise<void>((resolve) => {
               const onAbort = () => resolve();
               if (streamOptions?.signal?.aborted) {
@@ -422,7 +400,7 @@ test("interrupt and retry handle active runs, model errors, busy/queued/closed c
                 return;
               }
               streamOptions?.signal?.addEventListener("abort", onAbort, { once: true });
-              void worker1Gate.then(() => {
+              void ticket1Gate.then(() => {
                 streamOptions?.signal?.removeEventListener("abort", onAbort);
                 resolve();
               });
@@ -431,38 +409,33 @@ test("interrupt and retry handle active runs, model errors, busy/queued/closed c
               return fauxAssistantMessage("", { stopReason: "aborted" });
             }
           }
-          if (modelFailOnce) {
-            modelFailOnce = false;
+          return fauxAssistantMessage("ticket-1-initial-ok");
+        }
+        if (text.includes("trigger-ticket-error")) {
+          if (ticketModelFailOnce) {
+            ticketModelFailOnce = false;
             return fauxAssistantMessage("", {
               stopReason: "error",
               errorMessage: "invalid_api_key",
             });
           }
-          return fauxAssistantMessage("worker-1-recovered");
+          return fauxAssistantMessage("ticket-1-recovered");
         }
-        if (text.includes("queued-worker-2")) {
-          return fauxAssistantMessage("worker-2-done");
+        if (text.includes("queued-ticket-2")) {
+          return fauxAssistantMessage("ticket-2-done");
         }
-        if (text.includes("Worker first") && text.includes("worker-1-recovered")) {
-          return fauxAssistantMessage(
-            [
-              fauxToolCall("ticket", {
-                action: "close",
-                ticketId: firstTicketId ?? "ticket-",
-                status: "done",
-              }),
-            ],
-            { stopReason: "toolUse" },
-          );
+        if (text.includes("trigger-router-error")) {
+          if (routerFailOnce) {
+            routerFailOnce = false;
+            return fauxAssistantMessage("", {
+              stopReason: "error",
+              errorMessage: "router_transient_error",
+            });
+          }
+          return fauxAssistantMessage("router-recovered");
         }
       }
-      if (last?.role === "toolResult" && last.toolName === "worker") {
-        return fauxAssistantMessage("router spawned workers");
-      }
-      if (last?.role === "toolResult" && last.toolName === "ticket") {
-        return fauxAssistantMessage("closed w1 cleanly");
-      }
-      return fauxAssistantMessage("router ack");
+      return fauxAssistantMessage("ack");
     };
     faux.setResponses(Array.from({ length: 30 }, () => brain));
 
@@ -484,101 +457,115 @@ test("interrupt and retry handle active runs, model errors, busy/queued/closed c
       const handle = await foreground.engine.openProject(projectId);
 
       await assert.rejects(
-        client.interrupt(projectId, "worker-999999"),
+        client.pauseTicket(projectId, "ticket-999999"),
         (err: unknown) =>
           err instanceof EeveeApiError &&
           err.status === 404 &&
-          err.problem.code === "worker_not_found",
+          err.error.code === "ticket_not_found",
       );
       await assert.rejects(
-        client.retry(projectId, "worker-999999"),
+        client.retryTicket(projectId, "ticket-999999"),
         (err: unknown) =>
           err instanceof EeveeApiError &&
           err.status === 404 &&
-          err.problem.code === "worker_not_found",
+          err.error.code === "ticket_not_found",
       );
 
-      await client.sendMessage(projectId, "router", { text: "spawn-two" });
-      await worker1StartedPromise;
+      const d1 = await client.createTicket(projectId, { title: "First", body: "slow-ticket-1" });
+      const d2 = await client.createTicket(projectId, { title: "Second", body: "queued-ticket-2" });
+      const t1 = d1.ticket.ticket.id;
+      const t2 = d2.ticket.ticket.id;
 
-      const workersOnBoard = await handle.workers();
-      const w1Record = workersOnBoard.find((w) => w.name === "first");
-      const w2Record = workersOnBoard.find((w) => w.name === "second");
-      assert.ok(w1Record !== undefined && w2Record !== undefined);
-      const w1 = w1Record.id;
-      const w2 = w2Record.id;
-      firstTicketId = w1Record.ticketId;
+      await client.startTicket(projectId, t1);
+      await ticket1StartedPromise;
+      await client.startTicket(projectId, t2);
 
       await assert.rejects(
-        client.retry(projectId, w1),
+        client.retryTicket(projectId, t1),
         (err: unknown) =>
-          err instanceof EeveeApiError &&
-          err.status === 409 &&
-          err.problem.code === "conversation_busy",
+          err instanceof EeveeApiError && err.status === 409 && err.error.code === "invalid_action",
       );
-
       await assert.rejects(
-        client.retry(projectId, w2),
+        client.retryTicket(projectId, t2),
         (err: unknown) =>
-          err instanceof EeveeApiError &&
-          err.status === 409 &&
-          err.problem.code === "worker_queued",
+          err instanceof EeveeApiError && err.status === 409 && err.error.code === "invalid_action",
       );
 
-      const interrupted = await client.interrupt(projectId, w1);
-      parseWithSchema(OkResponseSchema, interrupted);
-      assert.equal(interrupted.ok, true);
+      const paused = await client.pauseTicket(projectId, t1);
+      parseWithSchema(TicketViewResponseSchema, paused);
 
       await waitFor(async () => {
-        const live = await handle.harness.snapshot(
-          LiveDoc,
-          w1Record.conversationId,
-          BACKGROUND_CONTEXT,
-        );
-        return live?.run === undefined;
-      }, "w1 interrupt to settle");
+        const state = await client.getProjectState(projectId);
+        return state.tickets.find((v) => v.ticket.id === t1)?.activity === "idle";
+      }, "t1 pause to settle to idle");
 
-      const retry1 = await client.retry(projectId, w1);
-      parseWithSchema(SendMessageResponseSchema, retry1);
-      const retry1Sub = await handle.harness.submission(
-        retry1.submissionId as never,
-        BACKGROUND_CONTEXT,
+      // Deliberate pause settles to idle, not failed -> retry must be rejected
+      await assert.rejects(
+        client.retryTicket(projectId, t1),
+        (err: unknown) =>
+          err instanceof EeveeApiError && err.status === 409 && err.error.code === "invalid_action",
       );
-      const settled1 = await retry1Sub?.wait(BACKGROUND_CONTEXT);
-      assert.equal(settled1?.status, "unanswered");
 
-      const retry2 = await client.retry(projectId, w1);
-      parseWithSchema(SendMessageResponseSchema, retry2);
-      const retry2Sub = await handle.harness.submission(
-        retry2.submissionId as never,
-        BACKGROUND_CONTEXT,
-      );
-      const settled2 = await retry2Sub?.wait(BACKGROUND_CONTEXT);
-      assert.equal(settled2?.status, "done");
+      // Trigger a real failure, then retry
+      await client.sendTicketMessage(projectId, t1, { text: "trigger-ticket-error" });
+      await waitFor(async () => {
+        const state = await client.getProjectState(projectId);
+        return state.tickets.find((v) => v.ticket.id === t1)?.activity === "failed";
+      }, "t1 to reach failed activity");
+
+      const retried = await client.retryTicket(projectId, t1);
+      parseWithSchema(TicketViewResponseSchema, retried);
+      assert.ok((retried.ticket.ticket.execution?.epoch ?? 0) >= 2);
 
       await waitFor(async () => {
-        const board = await client.getBoard(projectId);
-        return board.workers.some((w) => w.id === w1 && w.status === "closed");
-      }, "w1 to close via router");
+        const state = await client.getProjectState(projectId);
+        const view = state.tickets.find((v) => v.ticket.id === t1);
+        if (view?.activity !== "idle") return false;
+        const entries = await client.listTicketEntries(projectId, t1, { limit: 100 });
+        return entries.entries.some((e) => JSON.stringify(e).includes("ticket-1-recovered"));
+      }, "t1 retry recovery");
 
+      await client.acceptTicket(projectId, t1, { note: "done" });
       await assert.rejects(
-        client.retry(projectId, w1),
+        client.retryTicket(projectId, t1),
         (err: unknown) =>
-          err instanceof EeveeApiError &&
-          err.status === 409 &&
-          err.problem.code === "worker_closed",
+          err instanceof EeveeApiError && err.status === 409 && err.error.code === "invalid_action",
       );
+
+      // Router retry is also failed-only
+      await handle.root.waitForIdle(BACKGROUND_CONTEXT);
+      await assert.rejects(
+        client.retryRouter(projectId),
+        (err: unknown) =>
+          err instanceof EeveeApiError && err.status === 409 && err.error.code === "invalid_action",
+      );
+
+      await client.sendRouterMessage(projectId, { text: "trigger-router-error" });
+      await waitFor(async () => {
+        const state = await client.getProjectState(projectId);
+        return state.router.activity === "failed";
+      }, "router to reach failed activity");
+
+      const routerRetry = await client.retryRouter(projectId);
+      parseWithSchema(OkResponseSchema, routerRetry);
+      await waitFor(async () => {
+        const state = await client.getProjectState(projectId);
+        if (state.router.activity !== "idle") return false;
+        const entries = await client.listRouterEntries(projectId, { order: "descending" });
+        return entries.entries.some((e) => JSON.stringify(e).includes("router-recovered"));
+      }, "router retry recovery");
     } finally {
-      releaseWorker1();
+      releaseTicket1();
       await foreground.close();
     }
   });
 });
 
-test("answerQuestion handles valid answers, 404, 400 count mismatch, and 409 closed/withdrawn", async () => {
+test("answerInbox and dismissInbox handle valid answers, 404, 400 count mismatch, and 409 inbox_closed", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
     const ws = join(dir, "ws");
+    await mkdir(ws, { recursive: true });
     const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
     const models = createModels();
     models.setProvider(faux.provider);
@@ -600,8 +587,11 @@ test("answerQuestion handles valid answers, 404, 400 count mismatch, and 409 clo
             { stopReason: "toolUse" },
           );
         }
-        if (text.includes("User answered question q1")) {
+        if (text.includes("User answered inbox item inb-1")) {
           return fauxAssistantMessage("using port 8080 on localhost");
+        }
+        if (text.includes("User dismissed review inbox item")) {
+          return fauxAssistantMessage("noted dismissed review");
         }
       }
       if (last?.role === "toolResult" && last.toolName === "ask_user") {
@@ -623,81 +613,95 @@ test("answerQuestion handles valid answers, 404, 400 count mismatch, and 409 clo
 
     try {
       const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
-      const created = await client.createProject({ workspaces: [ws], title: "Questions" });
+      const created = await client.createProject({ workspaces: [ws], title: "Inbox" });
       const projectId = created.project.id;
       const handle = await foreground.engine.openProject(projectId);
 
       await assert.rejects(
-        client.answerQuestion(projectId, "q99", { answers: ["a"] }),
+        client.answerInbox(projectId, "inb-99", { answers: ["a"] }),
         (err: unknown) =>
           err instanceof EeveeApiError &&
           err.status === 404 &&
-          err.problem.code === "question_not_found",
+          err.error.code === "inbox_not_found",
+      );
+      await assert.rejects(
+        client.dismissInbox(projectId, "inb-99"),
+        (err: unknown) =>
+          err instanceof EeveeApiError &&
+          err.status === 404 &&
+          err.error.code === "inbox_not_found",
       );
 
-      await client.sendMessage(projectId, "router", { text: "ask-me" });
+      await client.sendRouterMessage(projectId, { text: "ask-me" });
       await waitFor(async () => {
-        const board = await client.getBoard(projectId);
-        return board.questions.some((q) => q.id === "q1");
-      }, "question q1 to be recorded");
+        const state = await client.getProjectState(projectId);
+        return state.inbox.some((item) => item.id === "inb-1" && item.status === "pending");
+      }, "inbox item inb-1 to be recorded");
 
       await assert.rejects(
-        client.answerQuestion(projectId, "q1", { answers: ["only-one"] }),
+        client.answerInbox(projectId, "inb-1", { answers: ["only-one"] }),
         (err: unknown) =>
           err instanceof EeveeApiError &&
           err.status === 400 &&
-          err.problem.code === "invalid_request",
+          err.error.code === "invalid_request",
       );
 
-      const answered = await client.answerQuestion(projectId, "q1", {
+      const answered = await client.answerInbox(projectId, "inb-1", {
         answers: ["8080", "localhost"],
       });
-      parseWithSchema(AnswerQuestionResponseSchema, answered);
-      assert.equal(answered.question.id, "q1");
-      assert.deepEqual(answered.question.answers, ["8080", "localhost"]);
-      assert.ok(answered.question.answeredAt !== undefined);
+      parseWithSchema(InboxItemResponseSchema, answered);
+      assert.equal(answered.item.id, "inb-1");
+      assert.equal(answered.item.status, "answered");
+      assert.equal(answered.item.payload.kind, "question");
+      if (answered.item.payload.kind === "question") {
+        assert.deepEqual(answered.item.payload.answers, ["8080", "localhost"]);
+      }
 
       await assert.rejects(
-        client.answerQuestion(projectId, "q1", { answers: ["8080", "localhost"] }),
+        client.answerInbox(projectId, "inb-1", { answers: ["8080", "localhost"] }),
         (err: unknown) =>
-          err instanceof EeveeApiError &&
-          err.status === 409 &&
-          err.problem.code === "question_closed",
+          err instanceof EeveeApiError && err.status === 409 && err.error.code === "inbox_closed",
       );
 
       await waitFor(async () => {
-        const page = await client.listEntries(projectId, "router", { order: "descending" });
+        const page = await client.listRouterEntries(projectId, { order: "descending" });
         return page.entries.some((entry) =>
           JSON.stringify(entry).includes("using port 8080 on localhost"),
         );
-      }, "router to resume after answer");
+      }, "router to resume after inbox answer");
 
-      await handle.harness.commit(async (tx) => {
-        const board = await tx.doc(ProjectBoardDoc);
-        const id = "q2" as QuestionId;
-        board.nextQuestionSeq = Math.max(board.nextQuestionSeq, 3);
-        board.questionOrder.push(id);
-        const doc = await tx.doc(QuestionDoc, id, null);
-        doc.id = id;
-        doc.items = [{ question: "Withdrawn?" }];
-        doc.askedAt = 1;
-        doc.withdrawnAt = 2;
-      }, BACKGROUND_CONTEXT);
+      const reviewItem = await handle.inbox.create(
+        { kind: "review", summary: "Check generated output" },
+        BACKGROUND_CONTEXT,
+      );
+      const dismissed = await client.dismissInbox(projectId, reviewItem.id);
+      parseWithSchema(InboxItemResponseSchema, dismissed);
+      assert.equal(dismissed.item.id, reviewItem.id);
+      assert.equal(dismissed.item.status, "dismissed");
 
       await assert.rejects(
-        client.answerQuestion(projectId, "q2", { answers: ["nope"] }),
+        client.dismissInbox(projectId, reviewItem.id),
         (err: unknown) =>
-          err instanceof EeveeApiError &&
-          err.status === 409 &&
-          err.problem.code === "question_closed",
+          err instanceof EeveeApiError && err.status === 409 && err.error.code === "inbox_closed",
       );
+      await assert.rejects(
+        client.answerInbox(projectId, reviewItem.id, { response: "too late" }),
+        (err: unknown) =>
+          err instanceof EeveeApiError && err.status === 409 && err.error.code === "inbox_closed",
+      );
+      await waitFor(async () => {
+        const page = await client.listRouterEntries(projectId, { order: "descending" });
+        return page.entries.some((entry) =>
+          JSON.stringify(entry).includes("noted dismissed review"),
+        );
+      }, "router to receive dismiss notice");
     } finally {
       await foreground.close();
     }
   });
 });
 
-test("readWorkerTask supports head/tail/sinceBytes and killWorkerTask cancels task and wakes Worker with cancelled-by-user notice", async () => {
+test("readTicketTask supports head/tail/sinceBytes and killTicketTask cancels task and wakes Worker with cancelled-by-user notice", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
     const ws = join(dir, "ws");
@@ -713,12 +717,6 @@ test("readWorkerTask supports head/tail/sinceBytes and killWorkerTask cancels ta
       const last = lastMessage(context);
       if (last?.role === "user") {
         const text = messageText(last);
-        if (text.includes("start-bg-worker")) {
-          return fauxAssistantMessage(
-            [fauxToolCall("worker", { action: "spawn", name: "runner", prompt: "launch-bg-task" })],
-            { stopReason: "toolUse" },
-          );
-        }
         if (text.includes("launch-bg-task")) {
           return fauxAssistantMessage(
             [fauxToolCall("bash", { command: longTaskCmd, background: true })],
@@ -732,15 +730,10 @@ test("readWorkerTask supports head/tail/sinceBytes and killWorkerTask cancels ta
           return fauxAssistantMessage("router acknowledged cancellation");
         }
       }
-      if (last?.role === "toolResult") {
-        if (last.toolName === "worker") {
-          return fauxAssistantMessage("spawned runner");
-        }
-        if (last.toolName === "bash") {
-          return fauxAssistantMessage("started background task-1");
-        }
+      if (last?.role === "toolResult" && last.toolName === "bash") {
+        return fauxAssistantMessage("started background task-1");
       }
-      throw new Error(`Unexpected faux request: ${JSON.stringify(last)}`);
+      return fauxAssistantMessage("ack");
     };
     faux.setResponses(Array.from({ length: 15 }, () => brain));
 
@@ -759,106 +752,101 @@ test("readWorkerTask supports head/tail/sinceBytes and killWorkerTask cancels ta
       const created = await client.createProject({ workspaces: [ws], title: "Tasks" });
       const projectId = created.project.id;
 
-      await client.sendMessage(projectId, "router", { text: "start-bg-worker" });
+      const ticket = await client.createTicket(projectId, { title: "Runner" });
+      const ticketId = ticket.ticket.ticket.id;
+      await client.startTicket(projectId, ticketId, { prompt: "launch-bg-task" });
 
       await waitFor(async () => {
-        const board = await client.getBoard(projectId);
-        const w = board.workers.find((worker) => worker.name === "runner");
-        return w?.tasks.some((t) => t.id === "task-1" && t.status === "running") ?? false;
-      }, "worker runner task-1 to start running");
-
-      const w1 = (await client.getBoard(projectId)).workers.find((w) => w.name === "runner")?.id;
-      assert.ok(w1 !== undefined);
+        const state = await client.getProjectState(projectId);
+        const view = state.tickets.find((t) => t.ticket.id === ticketId);
+        return view?.tasks.some((t) => t.id === "task-1" && t.status === "running") ?? false;
+      }, "ticket task-1 to start running");
 
       await waitFor(async () => {
-        const entries = await client.listEntries(projectId, w1, { order: "ascending" });
+        const entries = await client.listTicketEntries(projectId, ticketId, { order: "ascending" });
         return entries.entries.some((e) => JSON.stringify(e).includes("started background task-1"));
-      }, "w1 initial turn to settle");
+      }, "ticket initial turn to settle");
 
-      let slice1 = await client.readWorkerTask(projectId, w1, "task-1", {
+      let slice1 = await client.readTicketTask(projectId, ticketId, "task-1", {
         mode: "head",
         bytes: 256,
       });
       await waitFor(async () => {
-        slice1 = await client.readWorkerTask(projectId, w1, "task-1", {
+        slice1 = await client.readTicketTask(projectId, ticketId, "task-1", {
           mode: "head",
           bytes: 256,
         });
         return slice1.output.text.includes("tick-1\n") && slice1.output.text.includes("tick-2\n");
       }, "initial background output ticks");
-      parseWithSchema(ReadWorkerTaskResponseSchema, slice1);
+      parseWithSchema(ReadTicketTaskResponseSchema, slice1);
 
       const firstCursor = slice1.output.endByte;
       assert.ok(firstCursor > 0);
 
-      let incremental = await client.readWorkerTask(projectId, w1, "task-1", {
+      let incremental = await client.readTicketTask(projectId, ticketId, "task-1", {
         sinceBytes: firstCursor,
       });
       await waitFor(async () => {
-        incremental = await client.readWorkerTask(projectId, w1, "task-1", {
+        incremental = await client.readTicketTask(projectId, ticketId, "task-1", {
           sinceBytes: firstCursor,
         });
         return incremental.output.endByte > firstCursor;
       }, "incremental output after firstCursor");
-      parseWithSchema(ReadWorkerTaskResponseSchema, incremental);
+      parseWithSchema(ReadTicketTaskResponseSchema, incremental);
       assert.equal(incremental.output.fromByte, firstCursor);
       assert.equal(incremental.output.text.includes("tick-1\n"), false);
 
-      const tailRead = await client.readWorkerTask(projectId, w1, "task-1", {
+      const tailRead = await client.readTicketTask(projectId, ticketId, "task-1", {
         mode: "tail",
         bytes: 256,
       });
-      parseWithSchema(ReadWorkerTaskResponseSchema, tailRead);
+      parseWithSchema(ReadTicketTaskResponseSchema, tailRead);
       assert.ok(tailRead.output.text.length > 0);
 
       await assert.rejects(
-        client.readWorkerTask(projectId, "worker-999999", "task-1"),
+        client.readTicketTask(projectId, "ticket-999999", "task-1"),
         (err: unknown) =>
           err instanceof EeveeApiError &&
           err.status === 404 &&
-          err.problem.code === "worker_not_found",
+          err.error.code === "ticket_not_found",
       );
       await assert.rejects(
-        client.killWorkerTask(projectId, "worker-999999", "task-1"),
+        client.killTicketTask(projectId, "ticket-999999", "task-1"),
         (err: unknown) =>
           err instanceof EeveeApiError &&
           err.status === 404 &&
-          err.problem.code === "worker_not_found",
+          err.error.code === "ticket_not_found",
       );
 
       await assert.rejects(
-        client.readWorkerTask(projectId, w1, "task-999"),
+        client.readTicketTask(projectId, ticketId, "task-999"),
         (err: unknown) =>
-          err instanceof EeveeApiError &&
-          err.status === 404 &&
-          err.problem.code === "task_not_found",
+          err instanceof EeveeApiError && err.status === 404 && err.error.code === "task_not_found",
       );
       await assert.rejects(
-        client.killWorkerTask(projectId, w1, "task-999"),
+        client.killTicketTask(projectId, ticketId, "task-999"),
         (err: unknown) =>
-          err instanceof EeveeApiError &&
-          err.status === 404 &&
-          err.problem.code === "task_not_found",
+          err instanceof EeveeApiError && err.status === 404 && err.error.code === "task_not_found",
       );
 
-      const killed = await client.killWorkerTask(projectId, w1, "task-1");
-      parseWithSchema(KillWorkerTaskResponseSchema, killed);
+      const killed = await client.killTicketTask(projectId, ticketId, "task-1");
+      parseWithSchema(KillTicketTaskResponseSchema, killed);
       assert.equal(killed.task.status, "cancelled");
       assert.equal(killed.task.cancelReason, "user");
 
       await assert.rejects(
-        client.killWorkerTask(projectId, w1, "task-1"),
+        client.killTicketTask(projectId, ticketId, "task-1"),
         (err: unknown) =>
           err instanceof EeveeApiError &&
           err.status === 409 &&
-          err.problem.code === "task_not_running",
+          err.error.code === "task_not_running",
       );
 
       await waitFor(async () => {
-        const workerEntries = await client.listEntries(projectId, w1, { limit: 500 });
-        const routerEntries = await client.listEntries(projectId, "router", { limit: 500 });
+        const ticketEntries = await client.listTicketEntries(projectId, ticketId, { limit: 500 });
+        const routerEntries = await client.listRouterEntries(projectId, { limit: 500 });
         return (
-          workerEntries.entries.some((e) =>
+          ticketEntries.entries.some((e) =>
             JSON.stringify(e).includes("worker noted user cancellation"),
           ) &&
           routerEntries.entries.some((e) =>
@@ -867,35 +855,37 @@ test("readWorkerTask supports head/tail/sinceBytes and killWorkerTask cancels ta
         );
       }, "worker and router to settle after user kill steer notice");
 
-      const workerAfterKill = await client.listEntries(projectId, w1, { limit: 500 });
+      const ticketAfterKill = await client.listTicketEntries(projectId, ticketId, { limit: 500 });
       assert.ok(
-        workerAfterKill.entries.some((e) => JSON.stringify(e).includes("cancelled by the user")),
+        ticketAfterKill.entries.some((e) => JSON.stringify(e).includes("cancelled by the user")),
       );
 
       const handle = await foreground.engine.openProject(projectId);
-      const w1Record = (await handle.workers(BACKGROUND_CONTEXT)).find((w) => w.id === w1);
-      assert.ok(w1Record !== undefined);
+      const stateBeforeCheck = await client.getProjectState(projectId);
+      const convId = stateBeforeCheck.tickets.find((t) => t.ticket.id === ticketId)?.ticket
+        .execution?.conversationId;
+      assert.ok(convId !== undefined);
       await waitFor(async () => {
         const live = await handle.harness.snapshot(
           LiveDoc,
-          w1Record.conversationId,
+          convId as ConversationId,
           BACKGROUND_CONTEXT,
         );
         return live?.run === undefined;
-      }, "w1 to go idle after user kill wrap-up");
+      }, "ticket conversation to go idle after user kill wrap-up");
       await handle.root.waitForIdle(BACKGROUND_CONTEXT);
 
-      const boardAfterKill = await client.getBoard(projectId);
-      const w1Final = boardAfterKill.workers.find((w) => w.id === w1);
-      assert.equal(w1Final?.status, "idle");
-      assert.equal(w1Final?.activeTaskCount, 0);
+      const stateAfterKill = await client.getProjectState(projectId);
+      const finalView = stateAfterKill.tickets.find((t) => t.ticket.id === ticketId);
+      assert.equal(finalView?.activity, "idle");
+      assert.equal(finalView?.activeTaskCount, 0);
     } finally {
       await foreground.close();
     }
   });
 });
 
-test("listWorkerTasks, filtered/paged readWorkerTask, ambiguous prefix 400, and streamWorkerTask SSE", async () => {
+test("listTicketTasks, filtered/paged readTicketTask, ambiguous prefix 400, and streamTicketTask SSE", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
     const ws = join(dir, "ws");
@@ -913,18 +903,6 @@ test("listWorkerTasks, filtered/paged readWorkerTask, ambiguous prefix 400, and 
       const last = lastMessage(context);
       if (last?.role === "user") {
         const text = messageText(last);
-        if (text.includes("spawn-task-worker")) {
-          return fauxAssistantMessage(
-            [
-              fauxToolCall("worker", {
-                action: "spawn",
-                name: "streamer",
-                prompt: "run-finished-logs",
-              }),
-            ],
-            { stopReason: "toolUse" },
-          );
-        }
         if (text.includes("run-finished-logs")) {
           return fauxAssistantMessage(
             [fauxToolCall("bash", { command: finishedLogCmd, background: true })],
@@ -961,9 +939,8 @@ test("listWorkerTasks, filtered/paged readWorkerTask, ambiguous prefix 400, and 
           return fauxAssistantMessage("router noted worker wrap-up");
         }
       }
-      if (last?.role === "toolResult") {
-        if (last.toolName === "worker") return fauxAssistantMessage("spawned streamer");
-        if (last.toolName === "bash") return fauxAssistantMessage("started background command");
+      if (last?.role === "toolResult" && last.toolName === "bash") {
+        return fauxAssistantMessage("started background command");
       }
       return fauxAssistantMessage("ack");
     };
@@ -984,42 +961,42 @@ test("listWorkerTasks, filtered/paged readWorkerTask, ambiguous prefix 400, and 
       const created = await client.createProject({ workspaces: [ws], title: "TaskStream" });
       const projectId = created.project.id;
 
-      await client.sendMessage(projectId, "router", { text: "spawn-task-worker" });
+      const ticket = await client.createTicket(projectId, { title: "Streamer" });
+      const ticketId = ticket.ticket.ticket.id;
+      await client.startTicket(projectId, ticketId, { prompt: "run-finished-logs" });
+
       await waitFor(async () => {
-        const board = await client.getBoard(projectId);
-        const w = board.workers.find((worker) => worker.name === "streamer");
-        return w?.tasks.some((t) => t.id === "task-1" && t.status === "completed") ?? false;
+        const state = await client.getProjectState(projectId);
+        const view = state.tickets.find((t) => t.ticket.id === ticketId);
+        return view?.tasks.some((t) => t.id === "task-1" && t.status === "completed") ?? false;
       }, "task-1 to complete");
 
-      const w1 = (await client.getBoard(projectId)).workers.find((w) => w.name === "streamer")?.id;
-      assert.ok(w1 !== undefined);
-
       await assert.rejects(
-        client.listWorkerTasks(projectId, "worker-999999"),
+        client.listTicketTasks(projectId, "ticket-999999"),
         (err: unknown) =>
           err instanceof EeveeApiError &&
           err.status === 404 &&
-          err.problem.code === "worker_not_found",
+          err.error.code === "ticket_not_found",
       );
-      const listedAll = await client.listWorkerTasks(projectId, w1);
-      parseWithSchema(ListWorkerTasksResponseSchema, listedAll);
+      const listedAll = await client.listTicketTasks(projectId, ticketId);
+      parseWithSchema(ListTicketTasksResponseSchema, listedAll);
       assert.equal(listedAll.tasks.length, 1);
       assert.equal(listedAll.tasks[0]?.status, "completed");
       assert.equal(
-        (await client.listWorkerTasks(projectId, w1, { status: "active" })).tasks.length,
+        (await client.listTicketTasks(projectId, ticketId, { status: "active" })).tasks.length,
         0,
       );
       assert.equal(
-        (await client.listWorkerTasks(projectId, w1, { status: "finished" })).tasks.length,
+        (await client.listTicketTasks(projectId, ticketId, { status: "finished" })).tasks.length,
         1,
       );
 
-      const headPart = await client.readWorkerTask(projectId, w1, "task-1", {
+      const headPart = await client.readTicketTask(projectId, ticketId, "task-1", {
         mode: "head",
         bytes: 256,
       });
       assert.ok(headPart.output.totalBytes > 40);
-      const midSlice = await client.readWorkerTask(projectId, w1, "task-1", {
+      const midSlice = await client.readTicketTask(projectId, ticketId, "task-1", {
         mode: "tail",
         bytes: 256,
         endByte: Math.floor(headPart.output.totalBytes / 2),
@@ -1027,7 +1004,7 @@ test("listWorkerTasks, filtered/paged readWorkerTask, ambiguous prefix 400, and 
       assert.ok(midSlice.output.endByte <= Math.floor(headPart.output.totalBytes / 2));
       assert.equal(midSlice.output.text.includes("line-12"), false);
 
-      const substrFiltered = await client.readWorkerTask(projectId, w1, "task-1", {
+      const substrFiltered = await client.readTicketTask(projectId, ticketId, "task-1", {
         filter: "BOOM-MARKER",
         contextLines: 1,
       });
@@ -1038,7 +1015,7 @@ test("listWorkerTasks, filtered/paged readWorkerTask, ambiguous prefix 400, and 
       assert.ok(substrFiltered.output.text.includes("5: ERR: boom-marker"));
       assert.ok(substrFiltered.output.text.includes("6- line-6"));
 
-      const regexFiltered = await client.readWorkerTask(projectId, w1, "task-1", {
+      const regexFiltered = await client.readTicketTask(projectId, ticketId, "task-1", {
         filter: "/(boom|warn)-marker/i",
         contextLines: 0,
       });
@@ -1048,22 +1025,18 @@ test("listWorkerTasks, filtered/paged readWorkerTask, ambiguous prefix 400, and 
       assert.ok(regexFiltered.output.text.includes("9: WARN: warn-marker"));
 
       await assert.rejects(
-        client.readWorkerTask(projectId, w1, "task-1", { filter: "/[unclosed/" }),
+        client.readTicketTask(projectId, ticketId, "task-1", { filter: "/[unclosed/" }),
         (err: unknown) =>
-          err instanceof EeveeApiError &&
-          err.status === 400 &&
-          err.problem.code === "invalid_query",
+          err instanceof EeveeApiError && err.status === 400 && err.error.code === "invalid_query",
       );
       await assert.rejects(
-        client.readWorkerTask(projectId, w1, "task-1", { contextLines: 1 }),
+        client.readTicketTask(projectId, ticketId, "task-1", { contextLines: 1 }),
         (err: unknown) =>
-          err instanceof EeveeApiError &&
-          err.status === 400 &&
-          err.problem.code === "invalid_query",
+          err instanceof EeveeApiError && err.status === 400 && err.error.code === "invalid_query",
       );
 
       const terminalEvents: TaskStreamEvent[] = [];
-      for await (const evt of client.streamWorkerTask(projectId, w1, "task-1")) {
+      for await (const evt of client.streamTicketTask(projectId, ticketId, "task-1")) {
         terminalEvents.push(evt);
       }
       assert.deepEqual(
@@ -1080,33 +1053,31 @@ test("listWorkerTasks, filtered/paged readWorkerTask, ambiguous prefix 400, and 
 
       await assert.rejects(
         async () => {
-          for await (const _ of client.streamWorkerTask(projectId, "worker-999999", "task-1")) {
+          for await (const _ of client.streamTicketTask(projectId, "ticket-999999", "task-1")) {
           }
         },
         (err: unknown) =>
           err instanceof EeveeApiError &&
           err.status === 404 &&
-          err.problem.code === "worker_not_found",
+          err.error.code === "ticket_not_found",
       );
       await assert.rejects(
         async () => {
-          for await (const _ of client.streamWorkerTask(projectId, w1, "task-999")) {
+          for await (const _ of client.streamTicketTask(projectId, ticketId, "task-999")) {
           }
         },
         (err: unknown) =>
-          err instanceof EeveeApiError &&
-          err.status === 404 &&
-          err.problem.code === "task_not_found",
+          err instanceof EeveeApiError && err.status === 404 && err.error.code === "task_not_found",
       );
 
-      await client.sendMessage(projectId, w1, { text: "launch-live-stream" });
+      await client.sendTicketMessage(projectId, ticketId, { text: "launch-live-stream" });
       await waitFor(async () => {
-        const res = await client.listWorkerTasks(projectId, w1, { status: "active" });
+        const res = await client.listTicketTasks(projectId, ticketId, { status: "active" });
         return res.tasks.some((t) => t.id === "task-2");
       }, "task-2 to start running");
 
       const liveEvents: TaskStreamEvent[] = [];
-      for await (const evt of client.streamWorkerTask(projectId, w1, "task-2", {
+      for await (const evt of client.streamTicketTask(projectId, ticketId, "task-2", {
         mode: "head",
         bytes: 8192,
       })) {
@@ -1138,7 +1109,7 @@ test("listWorkerTasks, filtered/paged readWorkerTask, ambiguous prefix 400, and 
         expectedByte = evt.endByte;
         reconstructed += evt.text;
       }
-      const diskFull = await client.readWorkerTask(projectId, w1, "task-2", {
+      const diskFull = await client.readTicketTask(projectId, ticketId, "task-2", {
         mode: "head",
         bytes: 48 * 1024,
       });
@@ -1147,16 +1118,16 @@ test("listWorkerTasks, filtered/paged readWorkerTask, ambiguous prefix 400, and 
       assert.ok(reconstructed.includes("chunk-1-🦀"));
       assert.ok(reconstructed.includes("chunk-2"));
 
-      await client.sendMessage(projectId, w1, { text: "launch-kill-stream" });
+      await client.sendTicketMessage(projectId, ticketId, { text: "launch-kill-stream" });
       await waitFor(async () => {
-        const res = await client.listWorkerTasks(projectId, w1, { status: "active" });
+        const res = await client.listTicketTasks(projectId, ticketId, { status: "active" });
         return res.tasks.some((t) => t.id === "task-3");
       }, "task-3 to start running");
 
       const killEvents: TaskStreamEvent[] = [];
       let killTriggered = false;
       const killStreamLoop = (async () => {
-        for await (const evt of client.streamWorkerTask(projectId, w1, "task-3")) {
+        for await (const evt of client.streamTicketTask(projectId, ticketId, "task-3")) {
           killEvents.push(evt);
           if (!killTriggered && (evt.type === "snapshot" || evt.type === "chunk")) {
             const combined = killEvents
@@ -1170,7 +1141,7 @@ test("listWorkerTasks, filtered/paged readWorkerTask, ambiguous prefix 400, and 
               .join("");
             if (combined.includes("kill-tick")) {
               killTriggered = true;
-              void client.killWorkerTask(projectId, w1, "task-3");
+              void client.killTicketTask(projectId, ticketId, "task-3");
             }
           }
         }
@@ -1188,9 +1159,9 @@ test("listWorkerTasks, filtered/paged readWorkerTask, ambiguous prefix 400, and 
       }
 
       for (let idx = 4; idx <= 10; idx++) {
-        await client.sendMessage(projectId, w1, { text: "launch-extra-task" });
+        await client.sendTicketMessage(projectId, ticketId, { text: "launch-extra-task" });
         await waitFor(async () => {
-          const res = await client.listWorkerTasks(projectId, w1, {
+          const res = await client.listTicketTasks(projectId, ticketId, {
             status: "finished",
             limit: 20,
           });
@@ -1198,7 +1169,7 @@ test("listWorkerTasks, filtered/paged readWorkerTask, ambiguous prefix 400, and 
         }, `task-${idx} to finish`);
       }
 
-      const limited = await client.listWorkerTasks(projectId, w1, {
+      const limited = await client.listTicketTasks(projectId, ticketId, {
         status: "finished",
         limit: 3,
       });
@@ -1208,28 +1179,22 @@ test("listWorkerTasks, filtered/paged readWorkerTask, ambiguous prefix 400, and 
       );
 
       await assert.rejects(
-        client.readWorkerTask(projectId, w1, "1"),
+        client.readTicketTask(projectId, ticketId, "1"),
         (err: unknown) =>
-          err instanceof EeveeApiError &&
-          err.status === 400 &&
-          err.problem.code === "task_ambiguous",
+          err instanceof EeveeApiError && err.status === 400 && err.error.code === "task_ambiguous",
       );
       await assert.rejects(
-        client.killWorkerTask(projectId, w1, "1"),
+        client.killTicketTask(projectId, ticketId, "1"),
         (err: unknown) =>
-          err instanceof EeveeApiError &&
-          err.status === 400 &&
-          err.problem.code === "task_ambiguous",
+          err instanceof EeveeApiError && err.status === 400 && err.error.code === "task_ambiguous",
       );
       await assert.rejects(
         async () => {
-          for await (const _ of client.streamWorkerTask(projectId, w1, "1")) {
+          for await (const _ of client.streamTicketTask(projectId, ticketId, "1")) {
           }
         },
         (err: unknown) =>
-          err instanceof EeveeApiError &&
-          err.status === 400 &&
-          err.problem.code === "task_ambiguous",
+          err instanceof EeveeApiError && err.status === 400 && err.error.code === "task_ambiguous",
       );
     } finally {
       await foreground.close();
@@ -1237,7 +1202,7 @@ test("listWorkerTasks, filtered/paged readWorkerTask, ambiguous prefix 400, and 
   });
 });
 
-test("streamWorkerTask closes cleanly with end reason='closed' on server shutdown", async () => {
+test("streamTicketTask closes cleanly with end reason='closed' on server shutdown", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
     const ws = join(dir, "ws");
@@ -1251,24 +1216,14 @@ test("streamWorkerTask closes cleanly with end reason='closed' on server shutdow
 
     const brain: FauxResponseFactory = (context) => {
       const last = lastMessage(context);
-      if (last?.role === "user") {
-        const text = messageText(last);
-        if (text.includes("spawn-idle")) {
-          return fauxAssistantMessage(
-            [fauxToolCall("worker", { action: "spawn", name: "keeper", prompt: "run-steady" })],
-            { stopReason: "toolUse" },
-          );
-        }
-        if (text.includes("run-steady")) {
-          return fauxAssistantMessage(
-            [fauxToolCall("bash", { command: idleCmd, background: true })],
-            { stopReason: "toolUse" },
-          );
-        }
+      if (last?.role === "user" && messageText(last).includes("run-steady")) {
+        return fauxAssistantMessage(
+          [fauxToolCall("bash", { command: idleCmd, background: true })],
+          { stopReason: "toolUse" },
+        );
       }
-      if (last?.role === "toolResult") {
-        if (last.toolName === "worker") return fauxAssistantMessage("spawned");
-        if (last.toolName === "bash") return fauxAssistantMessage("running steady");
+      if (last?.role === "toolResult" && last.toolName === "bash") {
+        return fauxAssistantMessage("running steady");
       }
       return fauxAssistantMessage("ack");
     };
@@ -1289,19 +1244,19 @@ test("streamWorkerTask closes cleanly with end reason='closed' on server shutdow
       const created = await client.createProject({ workspaces: [ws], title: "CloseStream" });
       const projectId = created.project.id;
 
-      await client.sendMessage(projectId, "router", { text: "spawn-idle" });
-      await waitFor(async () => {
-        const board = await client.getBoard(projectId);
-        const w = board.workers.find((worker) => worker.name === "keeper");
-        return w?.tasks.some((t) => t.id === "task-1" && t.status === "running") ?? false;
-      }, "task-1 running before server close");
+      const ticket = await client.createTicket(projectId, { title: "Keeper" });
+      const ticketId = ticket.ticket.ticket.id;
+      await client.startTicket(projectId, ticketId, { prompt: "run-steady" });
 
-      const w1 = (await client.getBoard(projectId)).workers.find((w) => w.name === "keeper")?.id;
-      assert.ok(w1 !== undefined);
+      await waitFor(async () => {
+        const state = await client.getProjectState(projectId);
+        const view = state.tickets.find((t) => t.ticket.id === ticketId);
+        return view?.tasks.some((t) => t.id === "task-1" && t.status === "running") ?? false;
+      }, "task-1 running before server close");
 
       const events: TaskStreamEvent[] = [];
       const streamDone = (async () => {
-        for await (const evt of client.streamWorkerTask(projectId, w1, "task-1")) {
+        for await (const evt of client.streamTicketTask(projectId, ticketId, "task-1")) {
           events.push(evt);
         }
       })();

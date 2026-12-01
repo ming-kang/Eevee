@@ -1,8 +1,14 @@
 import type { Models } from "@earendil-works/pi-ai";
 import { type McpHub, type McpOAuthCredentialStore, readOutputFileSlice } from "@eevee/agent";
 import type { ModelRuntime } from "@eevee/agent/models";
-import type { BoardView, ProjectHandle } from "@eevee/core";
-import type { ProjectDiagnostic, SystemDiagnosticsResponse } from "@eevee/protocol";
+import type { ProjectHandle } from "@eevee/core";
+import type {
+  ProjectActivitySummary,
+  ProjectDiagnostic,
+  ProjectState,
+  ReadinessReport,
+  SystemDiagnosticsResponse,
+} from "@eevee/protocol";
 import type { DataDirLayout } from "./data-dir.ts";
 import type { SettingsHandle } from "./engine-config.ts";
 import {
@@ -16,12 +22,13 @@ import type { EngineMcpAccessor } from "./engine-mcp.ts";
 import type { ProjectsHandle } from "./engine-projects.ts";
 import type { ProvidersHandle } from "./engine-providers-manage.ts";
 import type { SkillsHandle } from "./engine-skills.ts";
-import type { PoolBoardEvent } from "./project-pool.ts";
+import type { PoolStateEvent } from "./project-pool.ts";
+import { computeReadinessReport, type EngineRecoveryState } from "./readiness.ts";
 import type { EngineStore } from "./store.ts";
 
 export { formatModelProfiles, type SettingsHandle } from "./engine-config.ts";
 export type { EngineOptions } from "./engine-context.ts";
-export { EngineError, StoreValidationError } from "./engine-error.ts";
+export { EngineError, type EngineErrorOptions, StoreValidationError } from "./engine-error.ts";
 export type {
   EngineMcpAccessor,
   GlobalMcpHandle,
@@ -32,12 +39,24 @@ export type { ListEntriesParams, ProjectsHandle } from "./engine-projects.ts";
 export type { ProvidersHandle } from "./engine-providers-manage.ts";
 export type { SkillsHandle } from "./engine-skills.ts";
 export {
+  type TicketTaskStream,
+  type TicketTaskStreamCallbacks,
   taskStatusPhase,
-  type WorkerTaskStream,
-  type WorkerTaskStreamCallbacks,
 } from "./engine-task-stream.ts";
 export type { LoginSseFrame } from "./login-sessions.ts";
-export type { OpenProjectStorage, PoolBoardEvent } from "./project-pool.ts";
+export type { OpenProjectStorage, PoolStateEvent } from "./project-pool.ts";
+
+function summarizeDiagnosticCounts(state: ProjectState): {
+  readonly activeTickets: number;
+  readonly totalTickets: number;
+  readonly pendingInbox: number;
+} {
+  return {
+    activeTickets: state.tickets.filter((view) => view.ticket.status === "open").length,
+    totalTickets: state.tickets.length,
+    pendingInbox: state.inbox.filter((item) => item.status === "pending").length,
+  };
+}
 
 export class Engine {
   readonly layout: DataDirLayout;
@@ -54,6 +73,7 @@ export class Engine {
   readonly #ctx: EngineContext;
   readonly #state: EngineLifecycleState;
   readonly #startedAt: number;
+  #recovery: EngineRecoveryState = { status: "ready" };
   #closePromise: Promise<void> | undefined;
 
   private constructor(ctx: EngineContext, state: EngineLifecycleState) {
@@ -95,19 +115,41 @@ export class Engine {
     return this.#ctx.pool.acquireStream(projectId);
   }
 
-  subscribeBoardEvents(listener: (event: PoolBoardEvent) => void): () => void {
+  subscribeStateEvents(listener: (event: PoolStateEvent) => void): () => void {
     this.#ctx.assertOpen();
-    return this.#ctx.pool.subscribeBoardEvents(listener);
+    return this.#ctx.pool.subscribeStateEvents(listener);
   }
 
-  async snapshotAllBoards(shouldStop?: () => boolean): Promise<Record<string, BoardView>> {
+  async snapshotAllSummaries(
+    shouldStop?: () => boolean,
+  ): Promise<Record<string, ProjectActivitySummary>> {
     this.#ctx.assertOpen();
-    return this.#ctx.pool.snapshotAllBoards(shouldStop);
+    return this.#ctx.pool.snapshotAllSummaries(shouldStop);
   }
 
   async recoverProjects(): Promise<void> {
     this.#ctx.assertOpen();
-    return this.#ctx.pool.recoverProjects();
+    this.#recovery = { status: "pending" };
+    try {
+      await this.#ctx.pool.recoverProjects();
+      this.#recovery = { status: "ready" };
+    } catch (error) {
+      this.#recovery = {
+        status: "failed",
+        message: error instanceof Error ? error.message : String(error),
+      };
+      throw error;
+    }
+  }
+
+  async ready(): Promise<ReadinessReport> {
+    this.#ctx.assertOpen();
+    return computeReadinessReport({
+      recovery: this.#recovery,
+      models: this.#ctx.models,
+      knobs: this.#ctx.knobs,
+      store: this.store,
+    });
   }
 
   hibernateIdleProjects(now = Date.now()): Promise<string[]> {
@@ -121,33 +163,32 @@ export class Engine {
       projects.map(async (project) => {
         const handle = this.#ctx.pool.getOpenHandle(project.id);
         if (handle === undefined) {
-          const cached = this.#ctx.pool.getCachedBoard(project.id);
+          const cached = this.#ctx.pool.getCachedState(project.id);
           return {
             id: project.id,
             title: project.title,
             state: "hibernated",
-            ...(cached === undefined
-              ? {}
-              : {
-                  activeWorkers: cached.workers.filter((w) => w.status !== "closed").length,
-                  totalWorkers: cached.workers.length,
-                }),
+            ...(cached === undefined ? {} : summarizeDiagnosticCounts(cached)),
             dreamerRunning: false,
           };
         }
-        const board = await handle
-          .board()
-          .catch((): BoardView => ({ workers: [], tickets: [], questions: [] }));
+        const state = await handle
+          .state()
+          .then((live) => {
+            this.#ctx.pool.cacheState(project.id, live);
+            return live;
+          })
+          .catch(() => this.#ctx.pool.getCachedState(project.id));
         const ds = handle.memory.dreamer.status();
         const dreamerRunning =
           ds.active && (ds.inFlight > 0 || ds.queuedLeaves > 0 || ds.queuedMerges > 0);
-        const activeWorkers = board.workers.filter((w) => w.status !== "closed").length;
         return {
           id: project.id,
           title: project.title,
           state: "active",
-          activeWorkers,
-          totalWorkers: board.workers.length,
+          ...(state === undefined
+            ? { activeTickets: 0, totalTickets: 0, pendingInbox: 0 }
+            : summarizeDiagnosticCounts(state)),
           dreamerRunning,
         };
       }),

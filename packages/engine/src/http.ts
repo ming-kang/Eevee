@@ -9,9 +9,9 @@ import {
   RouteTrie,
   readBody,
   readOptionalJsonBody,
+  sendApiError,
   sendJson,
   sendMethodNotAllowed,
-  sendProblem,
 } from "./http-io.ts";
 import { createEngineRoutes } from "./http-routes.ts";
 import { createSseStreamHandlers } from "./http-sse.ts";
@@ -27,7 +27,6 @@ export type EngineHttpServerOptions = {
   readonly port?: number;
   readonly token: string;
   readonly webDistDir?: string | false;
-  readonly onShutdown?: () => void;
   readonly directoryPicker?: DirectoryPicker;
 };
 
@@ -73,7 +72,6 @@ export async function startEngineHttpServer(
       streams,
       webAuth,
       directoryPicker,
-      ...(options.onShutdown === undefined ? {} : { onShutdown: options.onShutdown }),
     }),
   );
 
@@ -96,7 +94,7 @@ export async function startEngineHttpServer(
       }
       if (method === "POST") {
         if (!isSameOriginRequest(req, boundPort)) {
-          sendProblem(res, 403, {
+          sendApiError(res, 403, {
             code: "csrf_rejected",
             message: "Cross-origin request rejected",
           });
@@ -107,7 +105,10 @@ export async function startEngineHttpServer(
           (input.ticket !== undefined && webAuth.redeemTicket(input.ticket)) ||
           (input.token !== undefined && verifyBearerToken(`Bearer ${input.token}`, options.token));
         if (!valid) {
-          sendProblem(res, 401, { code: "unauthorized", message: "Invalid token or login ticket" });
+          sendApiError(res, 401, {
+            code: "unauthorized",
+            message: "Invalid token or login ticket",
+          });
           return true;
         }
         const session = webAuth.createSession();
@@ -124,7 +125,7 @@ export async function startEngineHttpServer(
         return true;
       }
       if (!isSameOriginRequest(req, boundPort)) {
-        sendProblem(res, 403, { code: "csrf_rejected", message: "Cross-origin request rejected" });
+        sendApiError(res, 403, { code: "csrf_rejected", message: "Cross-origin request rejected" });
         return true;
       }
       await readOptionalJsonBody(req);
@@ -138,7 +139,7 @@ export async function startEngineHttpServer(
 
   async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (closing) {
-      sendProblem(res, 503, { code: "engine_closed", message: "Engine is closing" });
+      sendApiError(res, 503, { code: "engine_closed", message: "Engine is closing" });
       return;
     }
 
@@ -151,7 +152,7 @@ export async function startEngineHttpServer(
         .filter((part) => part.length > 0)
         .map((part) => decodeURIComponent(part));
     } catch (error) {
-      sendProblem(res, 400, {
+      sendApiError(res, 400, {
         code: "invalid_url",
         message: "Malformed request URL",
         detail: error instanceof Error ? error.message : String(error),
@@ -169,7 +170,7 @@ export async function startEngineHttpServer(
         }
         const authKind = isAuthenticatedRequest(req);
         if (authKind === undefined) {
-          sendProblem(
+          sendApiError(
             res,
             401,
             { code: "unauthorized", message: "Missing or invalid bearer token" },
@@ -177,7 +178,7 @@ export async function startEngineHttpServer(
           );
           return;
         }
-        sendProblem(res, 404, { code: "not_found", message: "Route not found" });
+        sendApiError(res, 404, { code: "not_found", message: "Route not found" });
         return;
       }
 
@@ -187,7 +188,7 @@ export async function startEngineHttpServer(
 
       const authKind = isAuthenticatedRequest(req);
       if (authKind === undefined) {
-        sendProblem(
+        sendApiError(
           res,
           401,
           { code: "unauthorized", message: "Missing or invalid bearer token" },
@@ -197,7 +198,7 @@ export async function startEngineHttpServer(
       }
       if (authKind === "cookie" && method !== "GET" && method !== "HEAD") {
         if (!isSameOriginRequest(req, boundPort)) {
-          sendProblem(res, 403, {
+          sendApiError(res, 403, {
             code: "csrf_rejected",
             message: "Cross-origin request rejected",
           });
@@ -207,7 +208,7 @@ export async function startEngineHttpServer(
 
       const routeMatch = routeTrie.matchPath(apiSegments);
       if (routeMatch === undefined) {
-        sendProblem(res, 404, { code: "not_found", message: "Route not found" });
+        sendApiError(res, 404, { code: "not_found", message: "Route not found" });
         return;
       }
 
@@ -225,15 +226,15 @@ export async function startEngineHttpServer(
       }
       if (error instanceof EngineError) {
         const extra = error.code === "payload_too_large" ? { Connection: "close" } : undefined;
-        sendProblem(res, error.status, error.toProblem(), extra);
+        sendApiError(res, error.status, error.toApiError(), extra);
         return;
       }
       const mapped = toEngineError(error);
       if (mapped instanceof EngineError) {
-        sendProblem(res, mapped.status, mapped.toProblem());
+        sendApiError(res, mapped.status, mapped.toApiError());
         return;
       }
-      sendProblem(res, 500, {
+      sendApiError(res, 500, {
         code: "internal_error",
         message: error instanceof Error ? error.message : String(error),
       });

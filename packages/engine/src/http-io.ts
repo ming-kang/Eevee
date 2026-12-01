@@ -1,31 +1,24 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ConversationWindow, EntryId } from "@earendil-works/pi-durable";
 import type { Schema, Static } from "@earendil-works/pi-schema";
-import type {
-  ListWorkerTasksOptions as CoreListWorkerTasksOptions,
-  OutputReadOptions,
-} from "@eevee/core";
+import type { ListTicketTasksOptions, OutputReadOptions } from "@eevee/core";
 import {
-  type ConversationRef,
-  ConversationRefSchema,
+  type ApiError,
   EntriesQuerySchema,
+  type InboxId,
+  InboxIdSchema,
   type ListDirectoriesQuery,
   ListDirectoriesQuerySchema,
-  ListWorkerTasksQuerySchema,
+  ListTasksQuerySchema,
   ModelsQuerySchema,
-  type Problem,
   type ProjectFilesQuery,
   ProjectFilesQuerySchema,
   ProjectIdSchema,
   parseWithSchema,
-  type QuestionId,
-  QuestionIdSchema,
-  ReadWorkerTaskQuerySchema,
-  type StreamWorkerTaskQuery,
-  StreamWorkerTaskQuerySchema,
+  ReadTaskQuerySchema,
+  type StreamTaskQuery,
+  StreamTaskQuerySchema,
   WindowQuerySchema,
-  type WorkerId,
-  WorkerIdSchema,
 } from "@eevee/protocol";
 import { EngineError, type ListEntriesParams } from "./engine.ts";
 import { parseQueryParams } from "./engine-error.ts";
@@ -49,17 +42,17 @@ export function sendJson(
   res.end(payload);
 }
 
-export function sendProblem(
+export function sendApiError(
   res: ServerResponse,
   status: number,
-  problem: Problem,
+  error: ApiError,
   extraHeaders?: Record<string, string>,
 ): void {
-  sendJson(res, status, problem, extraHeaders);
+  sendJson(res, status, error, extraHeaders);
 }
 
 export function sendMethodNotAllowed(res: ServerResponse, method: string, allow: string): void {
-  sendProblem(
+  sendApiError(
     res,
     405,
     { code: "method_not_allowed", message: `Method ${method} not allowed` },
@@ -199,7 +192,7 @@ function parsePositiveInt(raw: string, label: string): number {
   return value;
 }
 
-export type { StreamWorkerTaskQuery };
+export type { StreamTaskQuery };
 
 export function parseEntriesQuery(url: URL): ListEntriesParams {
   return parseQueryWithSchema(url, EntriesQuerySchema, {
@@ -211,8 +204,8 @@ export function parseEntriesQuery(url: URL): ListEntriesParams {
   });
 }
 
-export function parseListWorkerTasksQuery(url: URL): CoreListWorkerTasksOptions {
-  return parseQueryWithSchema(url, ListWorkerTasksQuerySchema, {
+export function parseListTasksQuery(url: URL): ListTicketTasksOptions {
+  return parseQueryWithSchema(url, ListTasksQuerySchema, {
     status: queryString,
     limit: queryInt,
   });
@@ -224,8 +217,8 @@ const TASK_STREAM_QUERY_COERCERS = {
   sinceBytes: queryInt,
 } as const;
 
-export function parseReadWorkerTaskQuery(url: URL): OutputReadOptions {
-  return parseQueryWithSchema(url, ReadWorkerTaskQuerySchema, {
+export function parseReadTaskQuery(url: URL): OutputReadOptions {
+  return parseQueryWithSchema(url, ReadTaskQuerySchema, {
     ...TASK_STREAM_QUERY_COERCERS,
     endByte: queryInt,
     filter: queryString,
@@ -233,8 +226,8 @@ export function parseReadWorkerTaskQuery(url: URL): OutputReadOptions {
   });
 }
 
-export function parseStreamWorkerTaskQuery(url: URL): StreamWorkerTaskQuery {
-  return parseQueryWithSchema(url, StreamWorkerTaskQuerySchema, TASK_STREAM_QUERY_COERCERS);
+export function parseStreamTaskQuery(url: URL): StreamTaskQuery {
+  return parseQueryWithSchema(url, StreamTaskQuerySchema, TASK_STREAM_QUERY_COERCERS);
 }
 
 export function parseModelsQuery(url: URL): {
@@ -302,10 +295,8 @@ function parseNonEmptySegment(raw: string, label: string): string {
 
 type PathParams = {
   readonly projectId: string;
-  readonly ref: ConversationRef;
-  readonly questionId: QuestionId;
-  readonly workerId: WorkerId;
   readonly ticketId: string;
+  readonly inboxId: InboxId;
   readonly providerId: string;
   readonly modelId: string;
   readonly sessionId: string;
@@ -316,10 +307,8 @@ type PathParams = {
 
 const PATH_PARAM_PARSERS: { readonly [K in keyof PathParams]: (raw: string) => PathParams[K] } = {
   projectId: (raw) => parseWithSchema(ProjectIdSchema, raw, "projectId"),
-  ref: (raw) => parseWithSchema(ConversationRefSchema, raw, "conversationRef"),
-  questionId: (raw) => parseWithSchema(QuestionIdSchema, raw, "questionId"),
-  workerId: (raw) => parseWithSchema(WorkerIdSchema, raw, "workerId"),
   ticketId: (raw) => parseNonEmptySegment(raw, "ticketId"),
+  inboxId: (raw) => parseWithSchema(InboxIdSchema, raw, "inboxId"),
   providerId: (raw) => parseNonEmptySegment(raw, "providerId"),
   modelId: (raw) => parseNonEmptySegment(raw, "modelId"),
   sessionId: (raw) => parseNonEmptySegment(raw, "sessionId"),

@@ -1,9 +1,10 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT, type Context, withAbortSignal } from "@earendil-works/chord/context";
 import type { ConversationWatch, ConversationWindow } from "@earendil-works/pi-durable";
-import type { ConversationRef, McpOAuthEvent, WorkerId } from "@eevee/protocol";
-import type { Engine, LoginSseFrame, PoolBoardEvent, WorkerTaskStream } from "./engine.ts";
-import type { StreamWorkerTaskQuery } from "./http-io.ts";
+import { deriveProjectActivitySummary } from "@eevee/core";
+import type { McpOAuthEvent, ProjectState } from "@eevee/protocol";
+import type { Engine, LoginSseFrame, PoolStateEvent, TicketTaskStream } from "./engine.ts";
+import type { StreamTaskQuery } from "./http-io.ts";
 
 const SSE_KEEPALIVE_MS = 20_000;
 
@@ -14,26 +15,35 @@ export type SseStreamDeps = {
 };
 
 export type SseStreamHandlers = {
-  readonly handleAllBoardsStream: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
-  readonly handleBoardStream: (
+  readonly handleProjectSummariesStream: (
+    req: IncomingMessage,
+    res: ServerResponse,
+  ) => Promise<void>;
+  readonly handleProjectStateStream: (
     req: IncomingMessage,
     res: ServerResponse,
     projectId: string,
   ) => Promise<void>;
-  readonly handleConversationStream: (
+  readonly handleRouterStream: (
     req: IncomingMessage,
     res: ServerResponse,
     projectId: string,
-    ref: ConversationRef,
+    window: ConversationWindow | undefined,
+  ) => Promise<void>;
+  readonly handleTicketStream: (
+    req: IncomingMessage,
+    res: ServerResponse,
+    projectId: string,
+    ticketId: string,
     window: ConversationWindow | undefined,
   ) => Promise<void>;
   readonly handleTaskStream: (
     req: IncomingMessage,
     res: ServerResponse,
     projectId: string,
-    workerId: WorkerId,
+    ticketId: string,
     taskId: string,
-    query: StreamWorkerTaskQuery,
+    query: StreamTaskQuery,
   ) => Promise<void>;
   readonly handleLoginStream: (
     req: IncomingMessage,
@@ -239,6 +249,14 @@ function conversationEndFrame(
   }
 }
 
+function stateContentSignature(state: ProjectState): string {
+  return JSON.stringify({
+    router: state.router,
+    tickets: state.tickets,
+    inbox: state.inbox,
+  });
+}
+
 export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers {
   const { engine, isClosing } = deps;
 
@@ -285,29 +303,33 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
     );
   }
 
-  async function handleAllBoardsStream(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  async function handleProjectSummariesStream(
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> {
     const stream = new SseStream(req, res, deps);
-    const pending: PoolBoardEvent[] = [];
+    const pending: PoolStateEvent[] = [];
     let snapshotReady = false;
-    const sentSignatures = new Map<string, string>();
+    const sentSummaries = new Map<string, string>();
     let unsubscribe = () => {};
 
-    const emitEvent = (event: PoolBoardEvent) => {
+    const emitEvent = (event: PoolStateEvent) => {
       if (stream.ended) return;
-      if (event.type === "board") {
-        const signature = JSON.stringify(event.board);
-        if (sentSignatures.get(event.projectId) === signature) return;
-        sentSignatures.set(event.projectId, signature);
-        stream.send("board", { projectId: event.projectId, board: event.board });
+      if (event.type === "state") {
+        const summary = deriveProjectActivitySummary(event.state);
+        const signature = JSON.stringify(summary);
+        if (sentSummaries.get(event.projectId) === signature) return;
+        sentSummaries.set(event.projectId, signature);
+        stream.send("summary", { projectId: event.projectId, summary });
       } else {
-        if (!sentSignatures.has(event.projectId)) return;
-        sentSignatures.delete(event.projectId);
+        if (!sentSummaries.has(event.projectId)) return;
+        sentSummaries.delete(event.projectId);
         stream.send("removed", { projectId: event.projectId });
       }
     };
 
     try {
-      unsubscribe = engine.subscribeBoardEvents((event) => {
+      unsubscribe = engine.subscribeStateEvents((event) => {
         if (stream.ended) return;
         if (!snapshotReady) {
           pending.push(event);
@@ -317,7 +339,7 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
       });
 
       const shouldStop = () => isClosing() || res.destroyed || req.socket.destroyed;
-      const boards = await engine.snapshotAllBoards(shouldStop);
+      const summaries = await engine.snapshotAllSummaries(shouldStop);
       if (shouldStop()) {
         unsubscribe();
         return;
@@ -335,11 +357,11 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
         return;
       }
 
-      for (const [projectId, board] of Object.entries(boards)) {
-        sentSignatures.set(projectId, JSON.stringify(board));
+      for (const [projectId, summary] of Object.entries(summaries)) {
+        sentSummaries.set(projectId, JSON.stringify(summary));
       }
       stream.flush();
-      stream.send("snapshot", { boards });
+      stream.send("snapshot", { summaries });
       snapshotReady = true;
       for (const event of pending) {
         emitEvent(event);
@@ -352,65 +374,89 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
     }
   }
 
-  async function handleBoardStream(
+  async function handleProjectStateStream(
     req: IncomingMessage,
     res: ServerResponse,
     projectId: string,
   ): Promise<void> {
     const releaseStream = engine.acquireStream(projectId);
-    let unsubscribe = () => {};
+    let unsubscribeState = () => {};
+    let unsubscribePool = () => {};
+    let removed = false;
     const stream = new SseStream(req, res, deps);
     try {
+      unsubscribePool = engine.subscribeStateEvents((event) => {
+        if (event.projectId !== projectId || event.type !== "removed") return;
+        removed = true;
+        if (stream.opened && !stream.ended) {
+          void stream.finish({ event: "removed", data: { projectId } });
+        }
+      });
+
       const handle = await engine.openProject(projectId);
-      const initial = await handle.board(BACKGROUND_CONTEXT);
+      const initial = await handle.state(BACKGROUND_CONTEXT);
+
       if (
         !stream.open({
           onServerClose: () => ({ event: "end", data: { reason: "closed" } }),
           onCleanup: () => {
-            unsubscribe();
+            unsubscribeState();
+            unsubscribePool();
             releaseStream();
           },
         })
       ) {
+        unsubscribePool();
         releaseStream();
         return;
       }
 
-      let lastSignature = JSON.stringify(initial);
+      let lastVersion = initial.version;
+      let lastSignature = stateContentSignature(initial);
       stream.flush();
-      stream.send("board", initial);
+      stream.send("state", initial);
+
+      if (removed) {
+        await stream.finish({ event: "removed", data: { projectId } });
+        return;
+      }
 
       if (!stream.ended) {
-        unsubscribe = handle.subscribeBoard((board) => {
+        unsubscribeState = handle.subscribeState((state) => {
           if (stream.ended) return;
-          const signature = JSON.stringify(board);
-          if (signature === lastSignature) return;
+          const signature = stateContentSignature(state);
+          if (state.version === lastVersion && signature === lastSignature) return;
+          lastVersion = state.version;
           lastSignature = signature;
-          stream.send("board", board);
+          stream.send("state", state);
         });
       }
     } catch (error) {
-      if (stream.opened) await stream.finish();
-      else releaseStream();
+      if (stream.opened) {
+        await stream.finish();
+      } else {
+        unsubscribeState();
+        unsubscribePool();
+        releaseStream();
+      }
       throw error;
     }
   }
 
-  async function handleConversationStream(
+  async function handleWatchStream(
     req: IncomingMessage,
     res: ServerResponse,
     projectId: string,
-    ref: ConversationRef,
-    window: ConversationWindow | undefined,
+    openWatch: (context: Context) => Promise<ConversationWatch>,
   ): Promise<void> {
     const releaseStream = engine.acquireStream(projectId);
     const stream = new SseStream(req, res, deps);
     let watchClosed = false;
     const watchAbort = new AbortController();
-    let watch: Awaited<ReturnType<Engine["projects"]["watchConversation"]>> | undefined;
+    let watch: ConversationWatch | undefined;
     try {
       const watchContext = withAbortSignal(watchAbort.signal, BACKGROUND_CONTEXT);
-      watch = await engine.projects.watchConversation(projectId, ref, watchContext, window);
+      watch = await openWatch(watchContext);
 
       if (
         !stream.open({
@@ -463,21 +509,44 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
     }
   }
 
+  function handleRouterStream(
+    req: IncomingMessage,
+    res: ServerResponse,
+    projectId: string,
+    window: ConversationWindow | undefined,
+  ): Promise<void> {
+    return handleWatchStream(req, res, projectId, (ctx) =>
+      engine.projects.watchRouter(projectId, ctx, window),
+    );
+  }
+
+  function handleTicketStream(
+    req: IncomingMessage,
+    res: ServerResponse,
+    projectId: string,
+    ticketId: string,
+    window: ConversationWindow | undefined,
+  ): Promise<void> {
+    return handleWatchStream(req, res, projectId, (ctx) =>
+      engine.projects.watchTicket(projectId, ticketId, ctx, window),
+    );
+  }
+
   async function handleTaskStream(
     req: IncomingMessage,
     res: ServerResponse,
     projectId: string,
-    workerId: WorkerId,
+    ticketId: string,
     taskId: string,
-    query: StreamWorkerTaskQuery,
+    query: StreamTaskQuery,
   ): Promise<void> {
     const releaseStream = engine.acquireStream(projectId);
-    let taskStream: WorkerTaskStream | undefined;
+    let taskStream: TicketTaskStream | undefined;
     const stream = new SseStream(req, res, deps);
     try {
-      taskStream = await engine.projects.subscribeWorkerTaskStream(
+      taskStream = await engine.projects.subscribeTicketTaskStream(
         projectId,
-        workerId,
+        ticketId,
         taskId,
         query,
       );
@@ -541,9 +610,10 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
   }
 
   return {
-    handleAllBoardsStream,
-    handleBoardStream,
-    handleConversationStream,
+    handleProjectSummariesStream,
+    handleProjectStateStream,
+    handleRouterStream,
+    handleTicketStream,
     handleTaskStream,
     handleLoginStream,
     handleMcpOAuthStream,

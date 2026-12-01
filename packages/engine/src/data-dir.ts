@@ -18,6 +18,7 @@ export type DataDirLayout = {
   readonly stateFile: string;
   readonly supervisorStateFile: string;
   readonly supervisorStopFile: string;
+  readonly engineStopFile: string;
   readonly supervisorLockFile: string;
   readonly runtimeLockFile: string;
   readonly startLockFile: string;
@@ -49,6 +50,7 @@ export function dataDirLayout(root: string): DataDirLayout {
     stateFile: join(resolved, ENGINE_STATE_FILE),
     supervisorStateFile: join(resolved, SUPERVISOR_STATE_FILE),
     supervisorStopFile: join(resolved, "supervisor.stop"),
+    engineStopFile: join(resolved, "engine.stop"),
     supervisorLockFile: join(resolved, "supervisor.lock"),
     runtimeLockFile: join(resolved, "engine.lock"),
     startLockFile: join(resolved, "start.lock"),

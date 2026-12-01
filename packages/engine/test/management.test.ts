@@ -32,6 +32,7 @@ import type { McpServerEntry } from "@eevee/agent";
 import { AuthStorage } from "@eevee/agent/models";
 import { MemoryMetaDoc } from "@eevee/memory";
 import {
+  ApiErrorSchema,
   ConfigBundleSchema,
   DeleteProjectResponseSchema,
   EngineSettingsSchema,
@@ -41,7 +42,6 @@ import {
   McpStateResponseSchema,
   ModelProfilesDocumentSchema,
   OkResponseSchema,
-  ProblemSchema,
   ProjectMemoryResponseSchema,
   ProjectUsageResponseSchema,
   parseWithSchema,
@@ -50,10 +50,10 @@ import {
   StartLoginResponseSchema,
 } from "@eevee/protocol";
 import {
-  type AllBoardsStreamEvent,
   EeveeApiError,
   EeveeClient,
   type LoginStreamEvent,
+  type ProjectSummariesStreamEvent,
 } from "@eevee/protocol/client";
 import {
   KV_SETTINGS,
@@ -357,7 +357,7 @@ test("providers list, API key login/logout, and interactive OAuth & cancel flows
       });
       assert.equal(wrongMethodProviders.status, 405);
       assert.equal(wrongMethodProviders.headers.get("allow"), "GET, POST");
-      parseWithSchema(ProblemSchema, await wrongMethodProviders.json());
+      parseWithSchema(ApiErrorSchema, await wrongMethodProviders.json());
 
       const initialProviders = await client.listProviders();
       parseWithSchema(ListProvidersResponseSchema, initialProviders);
@@ -484,10 +484,9 @@ test("settings, model profiles, project update, and memory take effect live on t
       const projectId = created.project.id;
 
       const sendAndWait = async (text: string) => {
-        const sent = await client.sendMessage(projectId, "router", { text });
         const handle = await foreground.engine.openProject(projectId);
-        const sub = await handle.harness.submission(sent.submissionId as never, BACKGROUND_CONTEXT);
-        await sub?.wait(BACKGROUND_CONTEXT);
+        await client.sendRouterMessage(projectId, { text });
+        await handle.root.waitForIdle(BACKGROUND_CONTEXT);
       };
 
       await sendAndWait("turn 1");
@@ -532,7 +531,7 @@ test("settings, model profiles, project update, and memory take effect live on t
       assert.ok(secondPrompt.includes("Project: Beta"));
       assert.ok(
         secondPrompt.includes(
-          "Configured Worker model profiles (pass `profile` name to `worker` spawn or send):",
+          "Configured Worker model profiles (pass `profile` name to `ticket` `start` or `send`):",
         ),
       );
       assert.ok(secondPrompt.includes("- fast-worker: Quick edits"));
@@ -545,31 +544,15 @@ test("settings, model profiles, project update, and memory take effect live on t
       assert.equal(seenPrompts[2]?.includes("Memory v2 strict"), false);
 
       let workerObservedModel: string | undefined;
-      const profileSpawnBrain: FauxResponseFactory = (context, _opts, _state, model) => {
+      const profileStartBrain: FauxResponseFactory = (context, _opts, _state, model) => {
         const last = lastMessage(context);
-        if (last?.role === "user" && messageText(last).includes("spawn-with-profile")) {
-          return fauxAssistantMessage(
-            [
-              fauxToolCall("worker", {
-                action: "spawn",
-                name: "profile-runner",
-                profile: "fast-worker",
-                prompt: "execute-profiled-task",
-              }),
-            ],
-            { stopReason: "toolUse" },
-          );
-        }
         if (last?.role === "user" && messageText(last).includes("execute-profiled-task")) {
           workerObservedModel = model.id;
           return fauxAssistantMessage("profiled worker completed");
         }
-        if (last?.role === "toolResult" && last.toolName === "worker") {
-          return fauxAssistantMessage("spawned profile-runner");
-        }
         return fauxAssistantMessage("done");
       };
-      faux.setResponses(Array.from({ length: 10 }, () => profileSpawnBrain));
+      faux.setResponses(Array.from({ length: 10 }, () => profileStartBrain));
 
       await client.patchSettings({
         models: {
@@ -577,17 +560,23 @@ test("settings, model profiles, project update, and memory take effect live on t
           worker: { provider: faux.provider.id, modelId: MODEL_ID },
         },
       });
-      await client.sendMessage(projectId, "router", { text: "spawn-with-profile" });
+      const draft = await client.createTicket(projectId, {
+        title: "Profile runner",
+        body: "execute-profiled-task",
+      });
+      const ticketId = draft.ticket.ticket.id;
+      await client.startTicket(projectId, ticketId, { profile: "fast-worker" });
       await waitFor(async () => {
-        const board = await client.getBoard(projectId);
-        return board.workers.some((w) => w.name === "profile-runner" && w.status === "idle");
-      }, "profile-runner worker to finish on fast-worker profile");
+        const state = await client.getProjectState(projectId);
+        const view = state.tickets.find((t) => t.ticket.id === ticketId);
+        return view?.ticket.status === "open" && view.activity === "idle";
+      }, "profile-runner ticket to finish on fast-worker profile");
 
       assert.equal(workerObservedModel, "faux-2");
-      const boardWithProfile = await client.getBoard(projectId);
-      const profiledWorker = boardWithProfile.workers.find((w) => w.name === "profile-runner");
-      assert.equal(profiledWorker?.profile, "fast-worker");
-      assert.deepEqual(profiledWorker?.model, {
+      const stateWithProfile = await client.getProjectState(projectId);
+      const profiledTicket = stateWithProfile.tickets.find((t) => t.ticket.id === ticketId);
+      assert.equal(profiledTicket?.ticket.execution?.profile, "fast-worker");
+      assert.deepEqual(profiledTicket?.ticket.execution?.model, {
         provider: faux.provider.id,
         modelId: "faux-2",
       });
@@ -802,9 +791,8 @@ test("shared McpHub propagates live MCP reloads to multiple open projects and su
 
       const sendAndWait = async (projectId: string, text: string) => {
         const handle = await foreground.engine.openProject(projectId);
-        const sent = await client.sendMessage(projectId, "router", { text });
-        const sub = await handle.harness.submission(sent.submissionId as never, BACKGROUND_CONTEXT);
-        await sub?.wait(BACKGROUND_CONTEXT);
+        await client.sendRouterMessage(projectId, { text });
+        await handle.root.waitForIdle(BACKGROUND_CONTEXT);
       };
 
       await sendAndWait(p1, "warmup-1");
@@ -898,9 +886,20 @@ test("project idle hibernation skips active/streaming projects, closes idle ones
     });
     faux.setResponses([
       () => fauxAssistantMessage("hello"),
-      async () => {
+      async (_context, options) => {
         runStarted();
-        await runGate;
+        await new Promise<void>((resolve) => {
+          if (options?.signal?.aborted) {
+            resolve();
+            return;
+          }
+          const onAbort = () => resolve();
+          options?.signal?.addEventListener("abort", onAbort, { once: true });
+          void runGate.then(() => {
+            options?.signal?.removeEventListener("abort", onAbort);
+            resolve();
+          });
+        });
         return fauxAssistantMessage("finished");
       },
     ]);
@@ -922,15 +921,14 @@ test("project idle hibernation skips active/streaming projects, closes idle ones
         .project.id;
 
       const handle = await foreground.engine.openProject(projectId);
-      const sent = await client.sendMessage(projectId, "router", { text: "first" });
-      const sub = await handle.harness.submission(sent.submissionId as never, BACKGROUND_CONTEXT);
-      await sub?.wait(BACKGROUND_CONTEXT);
+      await client.sendRouterMessage(projectId, { text: "first" });
+      await handle.root.waitForIdle(BACKGROUND_CONTEXT);
       assert.equal(foreground.engine.isProjectOpen(projectId), true);
 
       const streamAbort = new AbortController();
       let gotSnapshot = false;
       const streamLoop = (async () => {
-        for await (const evt of client.streamConversation(projectId, "router", {
+        for await (const evt of client.streamRouter(projectId, {
           signal: streamAbort.signal,
         })) {
           if (evt.type === "snapshot") {
@@ -940,32 +938,30 @@ test("project idle hibernation skips active/streaming projects, closes idle ones
         }
       })();
       await waitFor(() => gotSnapshot, "initial snapshot on active stream");
-      const boardAbort = new AbortController();
-      let gotBoard = false;
-      const boardLoop = (async () => {
-        for await (const evt of client.streamBoard(projectId, { signal: boardAbort.signal })) {
-          if (evt.type === "board") gotBoard = true;
+      const stateAbort = new AbortController();
+      let gotState = false;
+      const stateLoop = (async () => {
+        for await (const evt of client.streamProjectState(projectId, {
+          signal: stateAbort.signal,
+        })) {
+          if (evt.type === "state") gotState = true;
         }
       })();
-      await waitFor(() => gotBoard, "initial board SSE event");
+      await waitFor(() => gotState, "initial state SSE event");
 
       assert.deepEqual(await foreground.engine.hibernateIdleProjects(Date.now() + 60_000), []);
       assert.equal(foreground.engine.isProjectOpen(projectId), true);
 
       streamAbort.abort();
-      boardAbort.abort();
-      await Promise.all([streamLoop, boardLoop]);
+      stateAbort.abort();
+      await Promise.all([streamLoop, stateLoop]);
 
-      const slowSend = await client.sendMessage(projectId, "router", { text: "slow run" });
+      await client.sendRouterMessage(projectId, { text: "slow run" });
       await runStartedPromise;
       assert.deepEqual(await foreground.engine.hibernateIdleProjects(Date.now() + 60_000), []);
       assert.equal(foreground.engine.isProjectOpen(projectId), true);
       releaseRun();
-      const slowSub = await handle.harness.submission(
-        slowSend.submissionId as never,
-        BACKGROUND_CONTEXT,
-      );
-      await slowSub?.wait(BACKGROUND_CONTEXT);
+      await handle.root.waitForIdle(BACKGROUND_CONTEXT);
 
       await waitFor(
         async () =>
@@ -974,7 +970,7 @@ test("project idle hibernation skips active/streaming projects, closes idle ones
       );
       assert.equal(foreground.engine.isProjectOpen(projectId), false);
 
-      const entries = await client.listEntries(projectId, "router");
+      const entries = await client.listRouterEntries(projectId);
       assert.equal(foreground.engine.isProjectOpen(projectId), true);
       assert.ok(entries.entries.some((e) => JSON.stringify(e).includes("hello")));
 
@@ -1017,9 +1013,8 @@ test("project deletion closes open handle, removes projects/<id>/, and leaves wo
       const projectId = (await client.createProject({ workspaces: [ws], title: "Temp" })).project
         .id;
       const handle = await foreground.engine.openProject(projectId);
-      const sent = await client.sendMessage(projectId, "router", { text: "hi" });
-      const sub = await handle.harness.submission(sent.submissionId as never, BACKGROUND_CONTEXT);
-      await sub?.wait(BACKGROUND_CONTEXT);
+      await client.sendRouterMessage(projectId, { text: "hi" });
+      await handle.root.waitForIdle(BACKGROUND_CONTEXT);
 
       const projectDataDir = join(home, "projects", projectId);
       assert.equal(existsSync(projectDataDir), true);
@@ -1245,9 +1240,8 @@ test("project usage sums conversation pi.usage and Dreamer MemoryMetaDoc.usage",
       const projectId = (await client.createProject({ workspaces: [ws], title: "Usage" })).project
         .id;
       const handle = await foreground.engine.openProject(projectId);
-      const sent = await client.sendMessage(projectId, "router", { text: "count usage" });
-      const sub = await handle.harness.submission(sent.submissionId as never, BACKGROUND_CONTEXT);
-      await sub?.wait(BACKGROUND_CONTEXT);
+      await client.sendRouterMessage(projectId, { text: "count usage" });
+      await handle.root.waitForIdle(BACKGROUND_CONTEXT);
 
       await handle.harness.commit(async (tx) => {
         const meta = await tx.doc(MemoryMetaDoc, handle.root.id);
@@ -1310,10 +1304,8 @@ test("updateProject workspaces reconfigures an already-open project cwd and AGEN
         .id;
       const handle = await foreground.engine.openProject(projectId);
 
-      const first = await client.sendMessage(projectId, "router", { text: "turn 1" });
-      await (
-        await handle.harness.submission(first.submissionId as never, BACKGROUND_CONTEXT)
-      )?.wait(BACKGROUND_CONTEXT);
+      await client.sendRouterMessage(projectId, { text: "turn 1" });
+      await handle.root.waitForIdle(BACKGROUND_CONTEXT);
 
       assert.equal((await handle.root.agent(BACKGROUND_CONTEXT)).cwd, ws1);
       assert.ok(seenPrompts[0]?.includes("WS1_ONLY_CONTEXT_MARKER"));
@@ -1323,10 +1315,8 @@ test("updateProject workspaces reconfigures an already-open project cwd and AGEN
       assert.equal(foreground.engine.isProjectOpen(projectId), true);
       assert.equal((await handle.root.agent(BACKGROUND_CONTEXT)).cwd, ws2);
 
-      const second = await client.sendMessage(projectId, "router", { text: "turn 2" });
-      await (
-        await handle.harness.submission(second.submissionId as never, BACKGROUND_CONTEXT)
-      )?.wait(BACKGROUND_CONTEXT);
+      await client.sendRouterMessage(projectId, { text: "turn 2" });
+      await handle.root.waitForIdle(BACKGROUND_CONTEXT);
 
       assert.ok(seenPrompts[1]?.includes("WS2_LIVE_CONTEXT_MARKER"));
       assert.equal(seenPrompts[1]?.includes("WS1_ONLY_CONTEXT_MARKER"), false);
@@ -1506,7 +1496,7 @@ test("PATCH /projects/:id supports atomic merge mode alongside default wholesale
   });
 });
 
-test("GET /boards/stream multiplexes snapshots, creations, live updates, hibernation caching, deletions, and shutdown", async () => {
+test("GET /projects/summary/stream multiplexes snapshots, creations, live updates, hibernation caching, deletions, and shutdown", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
     const ws1 = join(dir, "ws1");
@@ -1517,21 +1507,7 @@ test("GET /boards/stream multiplexes snapshots, creations, live updates, hiberna
     const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
     const models = createModels();
     models.setProvider(faux.provider);
-
-    const brain: FauxResponseFactory = (context) => {
-      const last = lastMessage(context);
-      if (last?.role === "user" && messageText(last).includes("spawn-one")) {
-        return fauxAssistantMessage(
-          [fauxToolCall("worker", { action: "spawn", name: "helper", prompt: "do-job" })],
-          { stopReason: "toolUse" },
-        );
-      }
-      if (last?.role === "toolResult" && last.toolName === "worker") {
-        return fauxAssistantMessage("spawned");
-      }
-      return fauxAssistantMessage("ack");
-    };
-    faux.setResponses(Array.from({ length: 20 }, () => brain));
+    faux.setResponses(Array.from({ length: 20 }, () => () => fauxAssistantMessage("ack")));
 
     const foreground = await startForegroundEngine({
       dataDir: home,
@@ -1546,53 +1522,53 @@ test("GET /boards/stream multiplexes snapshots, creations, live updates, hiberna
 
     try {
       const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
-      const p1 = (await client.createProject({ workspaces: [ws1], title: "BoardOne" })).project.id;
+      const p1 = (await client.createProject({ workspaces: [ws1], title: "SummaryOne" })).project
+        .id;
 
       const streamAbort = new AbortController();
-      const events: AllBoardsStreamEvent[] = [];
+      const events: ProjectSummariesStreamEvent[] = [];
       const streamLoop = (async () => {
-        for await (const evt of client.streamAllBoards({ signal: streamAbort.signal })) {
+        for await (const evt of client.streamProjectSummaries({ signal: streamAbort.signal })) {
           events.push(evt);
         }
       })();
 
-      await waitFor(() => events.length >= 1, "initial boards snapshot");
+      await waitFor(() => events.length >= 1, "initial summaries snapshot");
       assert.equal(events[0]?.type, "snapshot");
       if (events[0]?.type === "snapshot") {
-        assert.ok(Object.hasOwn(events[0].boards, p1));
-        assert.equal(events[0].boards[p1]?.workers.length, 0);
+        assert.ok(Object.hasOwn(events[0].summaries, p1));
+        assert.equal(events[0].summaries[p1]?.activeTicketCount, 0);
       }
 
-      const p2 = (await client.createProject({ workspaces: [ws2], title: "BoardTwo" })).project.id;
+      const p2 = (await client.createProject({ workspaces: [ws2], title: "SummaryTwo" })).project
+        .id;
       await waitFor(
-        () => events.some((evt) => evt.type === "board" && evt.projectId === p2),
-        "board event for newly created project p2",
+        () => events.some((evt) => evt.type === "summary" && evt.projectId === p2),
+        "summary event for newly created project p2",
       );
 
-      const handle1 = await foreground.engine.openProject(p1);
-      const sent = await client.sendMessage(p1, "router", { text: "spawn-one" });
-      await (
-        await handle1.harness.submission(sent.submissionId as never, BACKGROUND_CONTEXT)
-      )?.wait(BACKGROUND_CONTEXT);
+      const created = await client.createTicket(p1, { title: "Do job" });
+      await client.startTicket(p1, created.ticket.ticket.id);
       await waitFor(
         () =>
           events.some(
-            (evt) => evt.type === "board" && evt.projectId === p1 && evt.board.workers.length === 1,
+            (evt) =>
+              evt.type === "summary" && evt.projectId === p1 && evt.summary.activeTicketCount === 1,
           ),
-        "live board update for p1 worker",
+        "live summary update for p1 active ticket",
       );
 
       await waitFor(
         async () =>
           (await foreground.engine.hibernateIdleProjects(Date.now() + 60_000)).includes(p1),
-        "p1 hibernation while /boards/stream is connected",
+        "p1 hibernation while /projects/summary/stream is connected",
       );
       assert.equal(foreground.engine.isProjectOpen(p1), false);
 
       const secondAbort = new AbortController();
-      const secondEvents: AllBoardsStreamEvent[] = [];
+      const secondEvents: ProjectSummariesStreamEvent[] = [];
       const secondLoop = (async () => {
-        for await (const evt of client.streamAllBoards({ signal: secondAbort.signal })) {
+        for await (const evt of client.streamProjectSummaries({ signal: secondAbort.signal })) {
           secondEvents.push(evt);
           if (evt.type === "snapshot") secondAbort.abort();
         }
@@ -1601,7 +1577,7 @@ test("GET /boards/stream multiplexes snapshots, creations, live updates, hiberna
       assert.equal(foreground.engine.isProjectOpen(p1), false);
       assert.equal(secondEvents[0]?.type, "snapshot");
       if (secondEvents[0]?.type === "snapshot") {
-        assert.equal(secondEvents[0].boards[p1]?.workers.length, 1);
+        assert.equal(secondEvents[0].summaries[p1]?.activeTicketCount, 1);
       }
 
       await client.deleteProject(p2);
@@ -1750,7 +1726,7 @@ test("Engine.recoverProjects opens projects with bounded concurrency and aggrega
     const setup = await Engine.open({ dataDir: home });
     const ids: string[] = [];
     for (let i = 0; i < 6; i++) {
-      ids.push(setup.projects.create({ workspaces: [ws], title: `Proj${i}` }).id);
+      ids.push((await setup.projects.create({ workspaces: [ws], title: `Proj${i}` })).id);
     }
     await setup.close();
 
@@ -1802,7 +1778,7 @@ test("Engine.recoverProjects opens projects with bounded concurrency and aggrega
   });
 });
 
-test("GET /boards/stream opens cold projects with bounded concurrency while serving hibernated cached boards without reopening", async () => {
+test("GET /projects/summary/stream opens cold projects with bounded concurrency while serving hibernated cached summaries without reopening", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
     const ws = join(dir, "ws");
@@ -1811,7 +1787,7 @@ test("GET /boards/stream opens cold projects with bounded concurrency while serv
     const setup = await Engine.open({ dataDir: home });
     const ids: string[] = [];
     for (let i = 0; i < 6; i += 1) {
-      ids.push(setup.projects.create({ workspaces: [ws], title: `ColdBoard${i}` }).id);
+      ids.push((await setup.projects.create({ workspaces: [ws], title: `ColdSummary${i}` })).id);
     }
     await setup.close();
 
@@ -1839,7 +1815,7 @@ test("GET /boards/stream opens cold projects with bounded concurrency while serv
     try {
       const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
       const cachedId = ids[0] ?? "";
-      await client.getBoard(cachedId);
+      await client.getProjectState(cachedId);
       const hibernated = await foreground.engine.hibernateIdleProjects(Date.now() + 60_000);
       assert.deepEqual(hibernated, [cachedId]);
       assert.equal(foreground.engine.isProjectOpen(cachedId), false);
@@ -1849,22 +1825,22 @@ test("GET /boards/stream opens cold projects with bounded concurrency while serv
       openedIds = [];
 
       const abort = new AbortController();
-      const events: AllBoardsStreamEvent[] = [];
-      for await (const evt of client.streamAllBoards({ signal: abort.signal })) {
+      const events: ProjectSummariesStreamEvent[] = [];
+      for await (const evt of client.streamProjectSummaries({ signal: abort.signal })) {
         events.push(evt);
         if (evt.type === "snapshot") abort.abort();
       }
 
       assert.equal(events[0]?.type, "snapshot");
       if (events[0]?.type === "snapshot") {
-        assert.deepEqual(Object.keys(events[0].boards), ids);
+        assert.deepEqual(Object.keys(events[0].summaries), ids);
       }
       assert.equal(foreground.engine.isProjectOpen(cachedId), false);
       assert.equal(openedIds.includes(cachedId), false);
       assert.equal(openedIds.length, 5);
       assert.ok(
         maxInFlight > 1,
-        `expected parallel board snapshot, saw maxInFlight=${maxInFlight}`,
+        `expected parallel summary snapshot, saw maxInFlight=${maxInFlight}`,
       );
       assert.ok(maxInFlight <= 4, `expected bounded concurrency <= 4, saw ${maxInFlight}`);
     } finally {
@@ -1924,11 +1900,10 @@ test("memory settings defaults, ratio validation, forest inspection, and memory 
       assert.equal(updated.workerKeepRecentRatio, 0.1);
 
       const handle = await foreground.engine.openProject(projectId);
-      const sent = await client.sendMessage(projectId, "router", {
+      await client.sendRouterMessage(projectId, {
         text: "Why did we pick SQLite WAL mode?",
       });
-      const sub = await handle.harness.submission(sent.submissionId as never, BACKGROUND_CONTEXT);
-      await sub?.wait(BACKGROUND_CONTEXT);
+      await handle.root.waitForIdle(BACKGROUND_CONTEXT);
 
       const forest = await client.getProjectMemoryForest(projectId);
       assert.equal(forest.projectId, projectId);

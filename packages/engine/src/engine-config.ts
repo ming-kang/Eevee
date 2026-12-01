@@ -83,7 +83,9 @@ export function formatModelProfiles(doc: ModelProfilesDocument): string | undefi
   if (doc.profiles.length === 0 && !notes) return undefined;
   const lines: string[] = [];
   if (doc.profiles.length > 0) {
-    lines.push("Configured Worker model profiles (pass `profile` name to `worker` spawn or send):");
+    lines.push(
+      "Configured Worker model profiles (pass `profile` name to `ticket` `start` or `send`):",
+    );
     for (const profile of doc.profiles) {
       lines.push(`- ${profile.id}: ${profile.description}`);
     }
@@ -194,12 +196,6 @@ export function mergeEngineSettings(
           ? validated.routerInstructions
           : undefined
         : current.routerInstructions;
-  const nextTemplates =
-    validated.promptTemplates === null
-      ? undefined
-      : validated.promptTemplates !== undefined
-        ? validated.promptTemplates
-        : current.promptTemplates;
   return {
     ...(validated.maxActiveWorkers !== undefined
       ? { maxActiveWorkers: validated.maxActiveWorkers }
@@ -239,7 +235,6 @@ export function mergeEngineSettings(
     ...(mergedModels !== undefined ? { models: mergedModels } : {}),
     ...(mergedTools !== undefined ? { tools: mergedTools } : {}),
     ...(nextInstructions !== undefined ? { routerInstructions: nextInstructions } : {}),
-    ...(nextTemplates !== undefined ? { promptTemplates: nextTemplates } : {}),
   };
 }
 

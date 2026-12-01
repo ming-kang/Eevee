@@ -327,3 +327,105 @@ await runSupervisor({
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
+
+test("startForegroundEngine watches engine.stop and stopDaemon stops a verified orphan engine without HTTP /shutdown", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "eevee-engine-stop-file-"));
+  const layout = dataDirLayout(dir);
+
+  // First test in-process onShutdown filtering by PID
+  let shutdownCalls = 0;
+  const fg = await startForegroundEngine({
+    dataDir: dir,
+    port: 0,
+    recoverProjects: false,
+    onShutdown: () => {
+      shutdownCalls += 1;
+    },
+  });
+  try {
+    // Mismatched PID must be ignored
+    await writeFile(
+      layout.engineStopFile,
+      JSON.stringify({ pid: process.pid + 999_999, requestedAt: Date.now() }),
+      "utf8",
+    );
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(shutdownCalls, 0);
+
+    // Matching PID triggers onShutdown once
+    await writeFile(
+      layout.engineStopFile,
+      JSON.stringify({ pid: process.pid, requestedAt: Date.now() }),
+      "utf8",
+    );
+    const deadline = Date.now() + 5_000;
+    while (shutdownCalls === 0 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    assert.equal(shutdownCalls, 1);
+  } finally {
+    await fg.close();
+  }
+
+  // Second test: orphan foreground engine child process stopped via stopDaemon -> engine.stop
+  const serverUrl = pathToFileURL(join(import.meta.dirname, "../src/server.ts")).href;
+  const orphanScript = join(dir, "run-orphan-engine.mjs");
+  await writeFile(
+    orphanScript,
+    `import { startForegroundEngine } from ${JSON.stringify(serverUrl)};
+let handle;
+handle = await startForegroundEngine({
+  dataDir: process.argv[2],
+  port: 0,
+  recoverProjects: false,
+  onShutdown: () => {
+    void handle.close().finally(() => process.exit(0));
+  },
+});
+setInterval(() => {}, 1000);
+`,
+    "utf8",
+  );
+  const child = spawn(process.execPath, ["--conditions=eevee-source", orphanScript, dir], {
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let stderr = "";
+  child.stderr.on("data", (chunk: Buffer) => {
+    stderr += chunk.toString("utf8");
+  });
+  const exited = new Promise<number | null>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", (code) => resolve(code));
+  });
+
+  try {
+    const deadline = Date.now() + 10_000;
+    let ready = false;
+    while (Date.now() < deadline) {
+      const status = await getDaemonStatus({ dataDir: dir });
+      if (status.status === "running" && status.enginePid === child.pid) {
+        ready = true;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    assert.ok(ready, `orphan engine did not become running: ${stderr}`);
+
+    const stopped = await stopDaemon({ dataDir: dir, timeoutMs: 10_000 });
+    assert.deepEqual(stopped, { outcome: "stopped" });
+    const code = await Promise.race([
+      exited,
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error(`Orphan engine did not exit: ${stderr}`)), 5_000),
+      ),
+    ]);
+    assert.equal(code, 0, stderr);
+    assert.equal(await readEngineState(layout.stateFile), undefined);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill("SIGKILL");
+      await exited.catch(() => undefined);
+    }
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});

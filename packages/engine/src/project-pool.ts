@@ -12,8 +12,18 @@ import {
   type McpServerEntry,
   mcpOAuthStoreKey,
 } from "@eevee/agent";
-import { type BoardView, openProject as openCoreProject, type ProjectHandle } from "@eevee/core";
-import type { ProjectSummary } from "@eevee/protocol";
+import {
+  type AssertReadyFn,
+  deriveProjectActivitySummary,
+  openProject as openCoreProject,
+  type ProjectHandle,
+} from "@eevee/core";
+import type {
+  ProjectActivitySummary,
+  ProjectId,
+  ProjectState,
+  ProjectSummary,
+} from "@eevee/protocol";
 import { type DataDirLayout, projectPaths } from "./data-dir.ts";
 import {
   type EngineKnobs,
@@ -27,15 +37,34 @@ import {
   resolveEffectiveProjectMcpForStore,
 } from "./engine-config.ts";
 import { EngineError } from "./engine-error.ts";
+import { createProjectAssertReady } from "./readiness.ts";
 import { KeyedSerialQueue } from "./serial-queue.ts";
 import type { EngineStore } from "./store.ts";
 
-export type PoolBoardEvent =
-  | { readonly type: "board"; readonly projectId: string; readonly board: BoardView }
+export type PoolStateEvent =
+  | { readonly type: "state"; readonly projectId: string; readonly state: ProjectState }
   | { readonly type: "removed"; readonly projectId: string };
 
-const EMPTY_BOARD: BoardView = { workers: [], tickets: [], questions: [] };
 const POOL_CONCURRENCY = 4;
+
+function emptyProjectState(projectId: ProjectId): ProjectState {
+  return {
+    projectId,
+    version: 0,
+    router: { activity: "idle" },
+    tickets: [],
+    inbox: [],
+  };
+}
+
+function projectStateSignature(state: ProjectState): string {
+  return JSON.stringify({
+    projectId: state.projectId,
+    router: state.router,
+    tickets: state.tickets,
+    inbox: state.inbox,
+  });
+}
 
 async function runWithConcurrency<T>(
   items: readonly T[],
@@ -93,55 +122,60 @@ type OpenProjectEntry = {
 
 export class ProjectPool {
   readonly #deps: ProjectPoolDeps;
+  readonly #assertReady: AssertReadyFn;
   readonly #projects = new Map<string, OpenProjectEntry>();
   readonly #opening = new Map<string, Promise<ProjectHandle>>();
   readonly #closingProjects = new Map<string, Promise<void>>();
   readonly #mcpQueue = new KeyedSerialQueue();
   readonly #deletingProjects = new Set<string>();
   readonly #streamCounts = new Map<string, number>();
-  readonly #boardListeners = new Set<(event: PoolBoardEvent) => void>();
-  readonly #boardCache = new Map<
+  readonly #stateListeners = new Set<(event: PoolStateEvent) => void>();
+  readonly #stateCache = new Map<
     string,
-    { readonly board: BoardView; readonly signature: string }
+    { readonly state: ProjectState; readonly signature: string }
   >();
-  readonly #boardUnsubs = new Map<string, () => void>();
+  readonly #stateUnsubs = new Map<string, () => void>();
   #hibernateTimer: ReturnType<typeof setInterval> | undefined;
   #closed = false;
 
   constructor(deps: ProjectPoolDeps) {
     this.#deps = deps;
+    this.#assertReady = createProjectAssertReady({
+      models: deps.models,
+      knobs: deps.knobs,
+    });
     this.#rescheduleHibernateSweeper();
   }
 
-  getCachedBoard(projectId: string): BoardView | undefined {
-    return this.#boardCache.get(projectId)?.board;
+  getCachedState(projectId: string): ProjectState | undefined {
+    return this.#stateCache.get(projectId)?.state;
   }
 
-  cacheBoard(projectId: string, board: BoardView): void {
+  cacheState(projectId: string, state: ProjectState): void {
     if (this.#closed || this.#deletingProjects.has(projectId)) return;
-    this.#recordAndEmitBoard(projectId, board);
+    this.#recordAndEmitState(projectId, state);
   }
 
-  notifyProjectCreated(projectId: string): void {
+  notifyProjectCreated(projectId: ProjectId): void {
     if (this.#closed || this.#deletingProjects.has(projectId)) return;
-    this.#recordAndEmitBoard(projectId, EMPTY_BOARD);
+    this.#recordAndEmitState(projectId, emptyProjectState(projectId));
   }
 
-  subscribeBoardEvents(listener: (event: PoolBoardEvent) => void): () => void {
+  subscribeStateEvents(listener: (event: PoolStateEvent) => void): () => void {
     if (this.#closed) return () => {};
-    this.#boardListeners.add(listener);
-    if (this.#boardListeners.size === 1) {
+    this.#stateListeners.add(listener);
+    if (this.#stateListeners.size === 1) {
       for (const [projectId, entry] of this.#projects) {
-        this.#attachBoardFeed(projectId, entry.handle);
+        this.#attachStateFeed(projectId, entry.handle);
       }
     }
     return () => {
-      this.#boardListeners.delete(listener);
-      if (this.#boardListeners.size === 0) {
-        for (const unsub of this.#boardUnsubs.values()) {
+      this.#stateListeners.delete(listener);
+      if (this.#stateListeners.size === 0) {
+        for (const unsub of this.#stateUnsubs.values()) {
           unsub();
         }
-        this.#boardUnsubs.clear();
+        this.#stateUnsubs.clear();
       }
     };
   }
@@ -276,23 +310,25 @@ export class ProjectPool {
     }
   }
 
-  async snapshotAllBoards(shouldStop?: () => boolean): Promise<Record<string, BoardView>> {
+  async snapshotAllSummaries(
+    shouldStop?: () => boolean,
+  ): Promise<Record<string, ProjectActivitySummary>> {
     const projectIds = this.#deps.store.listProjectIds();
-    const resolved = new Array<BoardView | undefined>(projectIds.length);
+    const resolved = new Array<ProjectActivitySummary | undefined>(projectIds.length);
     await runWithConcurrency(
       projectIds,
       () => this.#closed || (shouldStop?.() ?? false),
       async (projectId, index) => {
-        const cached = !this.isProjectOpen(projectId) ? this.getCachedBoard(projectId) : undefined;
+        const cached = !this.isProjectOpen(projectId) ? this.getCachedState(projectId) : undefined;
         if (cached !== undefined) {
-          resolved[index] = cached;
+          resolved[index] = deriveProjectActivitySummary(cached);
           return;
         }
         try {
           const handle = await this.openProject(projectId);
-          const board = await handle.board(BACKGROUND_CONTEXT);
-          this.cacheBoard(projectId, board);
-          resolved[index] = board;
+          const state = await handle.state(BACKGROUND_CONTEXT);
+          this.cacheState(projectId, state);
+          resolved[index] = deriveProjectActivitySummary(state);
         } catch (error) {
           if (error instanceof EngineError && error.status === 404) {
             return;
@@ -301,15 +337,15 @@ export class ProjectPool {
         }
       },
     );
-    const boards: Record<string, BoardView> = {};
+    const summaries: Record<string, ProjectActivitySummary> = {};
     for (let i = 0; i < projectIds.length; i += 1) {
       const projectId = projectIds[i];
-      const board = resolved[i];
-      if (projectId !== undefined && board !== undefined) {
-        boards[projectId] = board;
+      const summary = resolved[i];
+      if (projectId !== undefined && summary !== undefined) {
+        summaries[projectId] = summary;
       }
     }
-    return boards;
+    return summaries;
   }
 
   async hibernateIdleProjects(now = Date.now()): Promise<string[]> {
@@ -334,13 +370,13 @@ export class ProjectPool {
       if (!this.#isEligibleForHibernate(projectId, entry, now, idleMs)) continue;
 
       try {
-        const board = await entry.handle.board(BACKGROUND_CONTEXT);
+        const state = await entry.handle.state(BACKGROUND_CONTEXT);
         if (
           !this.#closed &&
           !this.#deletingProjects.has(projectId) &&
           this.#projects.get(projectId) === entry
         ) {
-          this.#recordAndEmitBoard(projectId, board);
+          this.#recordAndEmitState(projectId, state);
         }
       } catch {}
 
@@ -481,12 +517,12 @@ export class ProjectPool {
 
   async closeAll(): Promise<void> {
     this.#closed = true;
-    for (const unsub of this.#boardUnsubs.values()) {
+    for (const unsub of this.#stateUnsubs.values()) {
       unsub();
     }
-    this.#boardUnsubs.clear();
-    this.#boardListeners.clear();
-    this.#boardCache.clear();
+    this.#stateUnsubs.clear();
+    this.#stateListeners.clear();
+    this.#stateCache.clear();
     if (this.#hibernateTimer !== undefined) {
       clearInterval(this.#hibernateTimer);
       this.#hibernateTimer = undefined;
@@ -610,8 +646,8 @@ export class ProjectPool {
   }
 
   async #closeOpenProject(projectId: string): Promise<void> {
-    this.#boardUnsubs.get(projectId)?.();
-    this.#boardUnsubs.delete(projectId);
+    this.#stateUnsubs.get(projectId)?.();
+    this.#stateUnsubs.delete(projectId);
     const entry = this.#projects.get(projectId);
     if (entry === undefined) {
       const existingClosing = this.#closingProjects.get(projectId);
@@ -662,11 +698,13 @@ export class ProjectPool {
       }
 
       const handle = await openCoreProject(storage, {
+        projectId: project.id,
         cwd: primaryWorkspace,
         title: project.title,
         workspaces: project.workspaces,
         models: () => this.#deps.models(),
         modelSlots: () => knobs.modelSlots(),
+        assertReady: this.#assertReady,
         mcpHub: projectMcpHub ?? mcpHub,
         baseExtensionOptions: {
           globalDir: layout.root,
@@ -727,8 +765,8 @@ export class ProjectPool {
       };
       entryRef = entry;
       this.#projects.set(project.id, entry);
-      if (this.#boardListeners.size > 0) {
-        this.#attachBoardFeed(project.id, handle);
+      if (this.#stateListeners.size > 0) {
+        this.#attachStateFeed(project.id, handle);
       }
       return handle;
     } catch (error) {
@@ -738,39 +776,39 @@ export class ProjectPool {
     }
   }
 
-  #attachBoardFeed(projectId: string, handle: ProjectHandle): void {
+  #attachStateFeed(projectId: string, handle: ProjectHandle): void {
     if (
       this.#closed ||
       this.#deletingProjects.has(projectId) ||
-      this.#boardListeners.size === 0 ||
-      this.#boardUnsubs.has(projectId)
+      this.#stateListeners.size === 0 ||
+      this.#stateUnsubs.has(projectId)
     ) {
       return;
     }
     let primed = false;
-    const unsub = handle.subscribeBoard((board) => {
+    const unsub = handle.subscribeState((state) => {
       if (!primed || this.#closed || this.#deletingProjects.has(projectId)) return;
-      this.#recordAndEmitBoard(projectId, board);
+      this.#recordAndEmitState(projectId, state);
     });
     primed = true;
-    this.#boardUnsubs.set(projectId, unsub);
+    this.#stateUnsubs.set(projectId, unsub);
   }
 
-  #recordAndEmitBoard(projectId: string, board: BoardView): void {
-    const signature = JSON.stringify(board);
-    const cached = this.#boardCache.get(projectId);
+  #recordAndEmitState(projectId: string, state: ProjectState): void {
+    const signature = projectStateSignature(state);
+    const cached = this.#stateCache.get(projectId);
     if (cached !== undefined && cached.signature === signature) return;
-    this.#boardCache.set(projectId, { board, signature });
-    for (const listener of [...this.#boardListeners]) {
+    this.#stateCache.set(projectId, { state, signature });
+    for (const listener of [...this.#stateListeners]) {
       try {
-        listener({ type: "board", projectId, board });
+        listener({ type: "state", projectId, state });
       } catch {}
     }
   }
 
   #emitProjectRemoved(projectId: string): void {
-    this.#boardCache.delete(projectId);
-    for (const listener of [...this.#boardListeners]) {
+    this.#stateCache.delete(projectId);
+    for (const listener of [...this.#stateListeners]) {
       try {
         listener({ type: "removed", projectId });
       } catch {}

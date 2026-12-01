@@ -24,10 +24,9 @@ import {
   TaskManager,
   TaskRecordDoc,
 } from "@eevee/agent";
-import type { WorkerId as CoreWorkerId, ProjectHandle } from "@eevee/core";
-import type { WorkerId } from "@eevee/protocol";
+import type { OutputReadOptions, ProjectHandle } from "@eevee/core";
 import { EeveeClient, type TaskStreamEvent } from "@eevee/protocol/client";
-import { subscribeWorkerTaskStream } from "../src/engine-task-stream.ts";
+import { subscribeTicketTaskStream } from "../src/engine-task-stream.ts";
 import { startEngineHttpServer } from "../src/http.ts";
 import { type Engine, startForegroundEngine } from "../src/index.ts";
 
@@ -71,8 +70,8 @@ function createStubHandle(options: {
   readonly taskManager: TaskManager;
   readonly conversationId: ConversationId;
   readonly readOutput: (
-    opts?: Parameters<ProjectHandle["readWorkerTaskOutput"]>[2],
-  ) => ReturnType<ProjectHandle["readWorkerTaskOutput"]>;
+    opts?: OutputReadOptions,
+  ) => ReturnType<ProjectHandle["tickets"]["readTask"]>;
 }) {
   let currentTask = options.task;
   let nextSeq = 1;
@@ -92,20 +91,18 @@ function createStubHandle(options: {
   const handle = {
     tasks: options.taskManager,
     harness,
-    subscribeWorkerTaskStream: (
-      _workerId: CoreWorkerId,
-      _taskId: string,
-      streamOpts?: Parameters<ProjectHandle["readWorkerTaskOutput"]>[2],
-    ) =>
-      options.taskManager.openStream({
-        conversationId: options.conversationId,
-        record: currentTask,
-        ...(streamOpts === undefined ? {} : { options: streamOpts }),
-        readTask: async () => currentTask,
-        observeTask: (listener) =>
-          observeConversationTask(harness, options.conversationId, currentTask.id, listener),
-        readOutput: async (_rec, readOpts) => (await options.readOutput(readOpts)).output,
-      }),
+    tickets: {
+      subscribeTaskStream: (_ticketId: string, _taskId: string, streamOpts?: OutputReadOptions) =>
+        options.taskManager.openStream({
+          conversationId: options.conversationId,
+          record: currentTask,
+          ...(streamOpts === undefined ? {} : { options: streamOpts }),
+          readTask: async () => currentTask,
+          observeTask: (listener) =>
+            observeConversationTask(harness, options.conversationId, currentTask.id, listener),
+          readOutput: async (_rec, readOpts) => (await options.readOutput(readOpts)).output,
+        }),
+    },
   } as unknown as ProjectHandle;
 
   const emitTask = (nextTask: BackgroundTaskRecord) => {
@@ -143,7 +140,7 @@ function createStubHandle(options: {
   return { handle, emitTask };
 }
 
-test("subscribeWorkerTaskStream reports onEnd('failed', message) when terminal drain throws", async () => {
+test("subscribeTicketTaskStream reports onEnd('failed', message) when terminal drain throws", async () => {
   const manager = new TaskManager();
   const convId = 1 as ConversationId;
   const runningTask: BackgroundTaskRecord = {
@@ -191,7 +188,7 @@ test("subscribeWorkerTaskStream reports onEnd('failed', message) when terminal d
     },
   });
 
-  const stream = await subscribeWorkerTaskStream(handle, "worker-a1b2c3" as CoreWorkerId, "task-1");
+  const stream = await subscribeTicketTaskStream(handle, "ticket-a1b2c3", "task-1");
   assert.equal(stream.terminal, false);
 
   const ended = new Promise<{ reason: string; message?: string }>((resolve) => {
@@ -255,12 +252,12 @@ test("handleTaskStream forwards end reason='failed' and message over SSE", async
   const stubEngine = {
     acquireStream: () => () => {},
     projects: {
-      subscribeWorkerTaskStream: (
+      subscribeTicketTaskStream: (
         _projectId: string,
-        workerId: WorkerId,
+        ticketId: string,
         taskId: string,
-        opts?: Parameters<ProjectHandle["readWorkerTaskOutput"]>[2],
-      ) => subscribeWorkerTaskStream(handle, workerId as CoreWorkerId, taskId, opts),
+        opts?: OutputReadOptions,
+      ) => subscribeTicketTaskStream(handle, ticketId, taskId, opts),
     },
   } as unknown as Engine;
 
@@ -273,7 +270,7 @@ test("handleTaskStream forwards end reason='failed' and message over SSE", async
     const client = new EeveeClient({ baseUrl: server.url, token: "stream-fail-test" });
     const events: TaskStreamEvent[] = [];
     const loop = (async () => {
-      for await (const evt of client.streamWorkerTask("proj-1", "worker-a1b2c3", "task-1")) {
+      for await (const evt of client.streamTicketTask("proj-1", "ticket-a1b2c3", "task-1")) {
         events.push(evt);
         if (evt.type === "snapshot") {
           emitTask({ ...runningTask, status: "completed", exitCode: 0, endedAt: 2 });
@@ -297,7 +294,7 @@ test("handleTaskStream forwards end reason='failed' and message over SSE", async
   }
 });
 
-test("subscribeWorkerTaskStream with head mode catches up [endByte, live.totalBytes) in bounded slices before live chunks", async () => {
+test("subscribeTicketTaskStream with head mode catches up [endByte, live.totalBytes) in bounded slices before live chunks", async () => {
   const manager = new TaskManager();
   const convId = 3 as ConversationId;
   const runningTask: BackgroundTaskRecord = {
@@ -355,15 +352,10 @@ test("subscribeWorkerTaskStream with head mode catches up [endByte, live.totalBy
     }),
   });
 
-  const stream = await subscribeWorkerTaskStream(
-    handle,
-    "worker-a1b2c3" as CoreWorkerId,
-    "task-1",
-    {
-      mode: "head",
-      bytes: 256,
-    },
-  );
+  const stream = await subscribeTicketTaskStream(handle, "ticket-a1b2c3", "task-1", {
+    mode: "head",
+    bytes: 256,
+  });
 
   const bufferedLiveChunk = "LIVE_BUFFERED_1\n";
   currentText += bufferedLiveChunk;
@@ -411,7 +403,7 @@ test("subscribeWorkerTaskStream with head mode catches up [endByte, live.totalBy
   manager.killAll();
 });
 
-test("subscribeWorkerTaskStream with head mode catches up pre-retained disk bytes when droppedBytes > 0", async () => {
+test("subscribeTicketTaskStream with head mode catches up pre-retained disk bytes when droppedBytes > 0", async () => {
   await withTempDir(async (dir) => {
     const manager = new TaskManager();
     const convId = 4 as ConversationId;
@@ -470,15 +462,10 @@ test("subscribeWorkerTaskStream with head mode catches up pre-retained disk byte
       }),
     });
 
-    const stream = await subscribeWorkerTaskStream(
-      handle,
-      "worker-a1b2c3" as CoreWorkerId,
-      "task-1",
-      {
-        mode: "head",
-        bytes: 256,
-      },
-    );
+    const stream = await subscribeTicketTaskStream(handle, "ticket-a1b2c3", "task-1", {
+      mode: "head",
+      bytes: 256,
+    });
     assert.equal(stream.snapshot.output.fromByte, 0);
     assert.equal(stream.snapshot.output.endByte, 256);
 
@@ -514,7 +501,7 @@ test("subscribeWorkerTaskStream with head mode catches up pre-retained disk byte
   });
 });
 
-test("EeveeClient.streamWorkerTask with head bytes=256 streams zero-gap catch-up end-to-end", async () => {
+test("EeveeClient.streamTicketTask with head bytes=256 streams zero-gap catch-up end-to-end", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
     const ws = join(dir, "ws");
@@ -530,18 +517,6 @@ test("EeveeClient.streamWorkerTask with head bytes=256 streams zero-gap catch-up
       const last = lastMessage(context);
       if (last?.role === "user") {
         const text = messageText(last);
-        if (text.includes("spawn-head-stream")) {
-          return fauxAssistantMessage(
-            [
-              fauxToolCall("worker", {
-                action: "spawn",
-                name: "head-runner",
-                prompt: "launch-head-task",
-              }),
-            ],
-            { stopReason: "toolUse" },
-          );
-        }
         if (text.includes("launch-head-task")) {
           return fauxAssistantMessage([fauxToolCall("bash", { command: cmd, background: true })], {
             stopReason: "toolUse",
@@ -550,13 +525,9 @@ test("EeveeClient.streamWorkerTask with head bytes=256 streams zero-gap catch-up
         if (text.includes("Background task")) {
           return fauxAssistantMessage("worker noted completion");
         }
-        if (text.includes("worker noted completion")) {
-          return fauxAssistantMessage("router noted completion");
-        }
       }
-      if (last?.role === "toolResult") {
-        if (last.toolName === "worker") return fauxAssistantMessage("spawned");
-        if (last.toolName === "bash") return fauxAssistantMessage("started");
+      if (last?.role === "toolResult" && last.toolName === "bash") {
+        return fauxAssistantMessage("started");
       }
       return fauxAssistantMessage("ack");
     };
@@ -577,25 +548,23 @@ test("EeveeClient.streamWorkerTask with head bytes=256 streams zero-gap catch-up
       const projectId = (await client.createProject({ workspaces: [ws], title: "HeadStream" }))
         .project.id;
 
-      await client.sendMessage(projectId, "router", { text: "spawn-head-stream" });
+      const created = await client.createTicket(projectId, { title: "Head Runner" });
+      const ticketId = created.ticket.ticket.id;
+      await client.startTicket(projectId, ticketId, { prompt: "launch-head-task" });
+
       await waitFor(async () => {
-        const board = await client.getBoard(projectId);
-        const w = board.workers.find((worker) => worker.name === "head-runner");
-        if (!w?.tasks.some((t) => t.id === "task-1" && t.status === "running")) return false;
-        const read = await client.readWorkerTask(projectId, w.id, "task-1", {
+        const state = await client.getProjectState(projectId);
+        const view = state.tickets.find((t) => t.ticket.id === ticketId);
+        if (!view?.tasks.some((t) => t.id === "task-1" && t.status === "running")) return false;
+        const read = await client.readTicketTask(projectId, ticketId, "task-1", {
           mode: "head",
           bytes: 512,
         });
         return read.output.totalBytes >= 401;
       }, "task-1 running with > 400 bytes");
 
-      const w1 = (await client.getBoard(projectId)).workers.find(
-        (w) => w.name === "head-runner",
-      )?.id;
-      assert.ok(w1 !== undefined);
-
       const events: TaskStreamEvent[] = [];
-      for await (const evt of client.streamWorkerTask(projectId, w1, "task-1", {
+      for await (const evt of client.streamTicketTask(projectId, ticketId, "task-1", {
         mode: "head",
         bytes: 256,
       })) {

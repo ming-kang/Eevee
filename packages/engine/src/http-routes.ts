@@ -1,12 +1,14 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Schema, Static } from "@earendil-works/pi-schema";
 import {
-  AnswerQuestionRequestSchema,
+  AnswerInboxRequestSchema,
   BuiltinModelMatchRequestSchema,
+  CloseTicketRequestSchema,
   CompactConversationRequestSchema,
   ConfigBundleSchema,
   CreateProjectRequestSchema,
   CreateTicketRequestSchema,
+  EditTicketRequestSchema,
   EngineSettingsPatchSchema,
   EngineSettingsSchema,
   ImportProviderModelsRequestSchema,
@@ -24,13 +26,12 @@ import {
   ReconnectMcpRequestSchema,
   RefreshModelsRequestSchema,
   SendMessageRequestSchema,
+  SendTicketMessageRequestSchema,
   SetApiKeyRequestSchema,
   SmokeTestModelRequestSchema,
-  SpawnWorkerRequestSchema,
   StartLoginRequestSchema,
+  StartTicketRequestSchema,
   UpdateProjectRequestSchema,
-  UpdateTicketRequestSchema,
-  UpdateWorkerRequestSchema,
   UpsertGlobalMcpServerRequestSchema,
   UpsertMcpServerRequestSchema,
   UpsertProviderModelRequestSchema,
@@ -44,11 +45,11 @@ import {
   type PathParamsFor,
   parseEntriesQuery,
   parseListDirectoriesQuery,
-  parseListWorkerTasksQuery,
+  parseListTasksQuery,
   parseModelsQuery,
   parseProjectFilesQuery,
-  parseReadWorkerTaskQuery,
-  parseStreamWorkerTaskQuery,
+  parseReadTaskQuery,
+  parseStreamTaskQuery,
   parseWindowParams,
   prefixedRoute,
   type Route,
@@ -174,7 +175,6 @@ function createScopedMcpRoutes<
 }
 
 export type EngineRoutesOptions = {
-  readonly onShutdown?: () => void;
   readonly streams: SseStreamHandlers;
   readonly webAuth: WebAuthManager;
   readonly directoryPicker: DirectoryPicker;
@@ -193,9 +193,8 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
         pid: process.pid,
       });
     }),
-    route("POST", "/shutdown", ({ res }) => {
-      sendJson(res, 200, { ok: true });
-      if (options.onShutdown !== undefined) setImmediate(options.onShutdown);
+    route("GET", "/ready", async ({ res }) => {
+      sendJson(res, 200, await engine.ready());
     }),
     route("POST", "/auth/web-ticket", async ({ req, res }) => {
       await readOptionalJsonBody(req);
@@ -412,15 +411,15 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
   ];
 
   const projectRoutes: readonly Route[] = [
-    route("GET", "/boards/stream", async ({ req, res }) => {
-      await streams.handleAllBoardsStream(req, res);
+    route("GET", "/projects/summary/stream", async ({ req, res }) => {
+      await streams.handleProjectSummariesStream(req, res);
     }),
     route("GET", "/projects", ({ res }) => {
       sendJson(res, 200, { projects: projects.list() });
     }),
     route("POST", "/projects", async ({ req, res }) => {
       const input = await readBody(req, CreateProjectRequestSchema, "CreateProjectRequest");
-      sendJson(res, 201, { project: projects.create(input) });
+      sendJson(res, 201, { project: await projects.create(input) });
     }),
     route("GET", "/projects/:projectId", ({ res, params }) => {
       sendJson(res, 200, { project: projects.get(params.projectId) });
@@ -431,6 +430,12 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     }),
     route("DELETE", "/projects/:projectId", async ({ res, params }) => {
       sendJson(res, 200, await projects.delete(params.projectId));
+    }),
+    route("GET", "/projects/:projectId/state", async ({ res, params }) => {
+      sendJson(res, 200, await projects.getState(params.projectId));
+    }),
+    route("GET", "/projects/:projectId/state/stream", async ({ req, res, params }) => {
+      await streams.handleProjectStateStream(req, res, params.projectId);
     }),
     route("GET", "/projects/:projectId/memory", ({ res, params }) => {
       sendJson(res, 200, projects.getMemory(params.projectId));
@@ -468,7 +473,7 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       sendJson(res, 200, await projects.listFiles(params.projectId, query));
     }),
     route("GET", "/projects/:projectId/tasks", async ({ res, url, params }) => {
-      const query = parseListWorkerTasksQuery(url);
+      const query = parseListTasksQuery(url);
       sendJson(res, 200, await projects.listProjectTasks(params.projectId, query));
     }),
     route("GET", "/projects/:projectId/skills", async ({ res, params }) => {
@@ -489,74 +494,40 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       (projectId) => engine.mcp(projectId ?? ""),
       streams,
     ),
-    route("GET", "/projects/:projectId/board", async ({ res, params }) => {
-      sendJson(res, 200, await projects.getBoard(params.projectId));
-    }),
-    route("GET", "/projects/:projectId/board/stream", async ({ req, res, params }) => {
-      await streams.handleBoardStream(req, res, params.projectId);
-    }),
   ];
 
-  const conversationRoutes: readonly Route[] = [
-    route(
-      "POST",
-      "/projects/:projectId/conversations/:ref/messages",
-      async ({ req, res, params }) => {
-        const input = await readBody(
-          req,
-          SendMessageRequestSchema,
-          "SendMessageRequest",
-          MAX_MESSAGE_BODY_BYTES,
-        );
-        sendJson(res, 202, await projects.sendMessage(params.projectId, params.ref, input));
-      },
-    ),
-    route(
-      "GET",
-      "/projects/:projectId/conversations/:ref/entries",
-      async ({ res, url, params }) => {
-        const query = parseEntriesQuery(url);
-        sendJson(res, 200, await projects.listEntries(params.projectId, params.ref, query));
-      },
-    ),
-    route("POST", "/projects/:projectId/conversations/:ref/interrupt", async ({ res, params }) => {
-      sendJson(res, 200, await projects.interrupt(params.projectId, params.ref));
+  const routerRoutes: readonly Route[] = [
+    route("POST", "/projects/:projectId/router/messages", async ({ req, res, params }) => {
+      const input = await readBody(
+        req,
+        SendMessageRequestSchema,
+        "SendMessageRequest",
+        MAX_MESSAGE_BODY_BYTES,
+      );
+      sendJson(res, 202, await projects.sendRouterMessage(params.projectId, input));
     }),
-    route("POST", "/projects/:projectId/conversations/:ref/retry", async ({ res, params }) => {
-      sendJson(res, 202, await projects.retry(params.projectId, params.ref));
+    route("POST", "/projects/:projectId/router/pause", async ({ res, params }) => {
+      sendJson(res, 200, await projects.pauseRouter(params.projectId));
     }),
-    route(
-      "POST",
-      "/projects/:projectId/conversations/:ref/compact",
-      async ({ req, res, params }) => {
-        const input = await readOptionalBody(
-          req,
-          CompactConversationRequestSchema,
-          "CompactConversationRequest",
-        );
-        sendJson(res, 202, await projects.compact(params.projectId, params.ref, input));
-      },
-    ),
-    route(
-      "GET",
-      "/projects/:projectId/conversations/:ref/stream",
-      async ({ req, res, url, params }) => {
-        const window = parseWindowParams(url, req);
-        await streams.handleConversationStream(req, res, params.projectId, params.ref, window);
-      },
-    ),
-  ];
-
-  const questionRoutes: readonly Route[] = [
-    route(
-      "POST",
-      "/projects/:projectId/questions/:questionId/answer",
-      async ({ req, res, params }) => {
-        const input = await readBody(req, AnswerQuestionRequestSchema, "AnswerQuestionRequest");
-        const result = await projects.answerQuestion(params.projectId, params.questionId, input);
-        sendJson(res, 200, result);
-      },
-    ),
+    route("POST", "/projects/:projectId/router/retry", async ({ res, params }) => {
+      sendJson(res, 202, await projects.retryRouter(params.projectId));
+    }),
+    route("POST", "/projects/:projectId/router/compact", async ({ req, res, params }) => {
+      const input = await readOptionalBody(
+        req,
+        CompactConversationRequestSchema,
+        "CompactConversationRequest",
+      );
+      sendJson(res, 202, await projects.compactRouter(params.projectId, input));
+    }),
+    route("GET", "/projects/:projectId/router/entries", async ({ res, url, params }) => {
+      const query = parseEntriesQuery(url);
+      sendJson(res, 200, await projects.listRouterEntries(params.projectId, query));
+    }),
+    route("GET", "/projects/:projectId/router/stream", async ({ req, res, url, params }) => {
+      const window = parseWindowParams(url, req);
+      await streams.handleRouterStream(req, res, params.projectId, window);
+    }),
   ];
 
   const ticketRoutes: readonly Route[] = [
@@ -565,54 +536,126 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       sendJson(res, 201, await projects.createTicket(params.projectId, input));
     }),
     route("PATCH", "/projects/:projectId/tickets/:ticketId", async ({ req, res, params }) => {
-      const input = await readBody(req, UpdateTicketRequestSchema, "UpdateTicketRequest");
-      sendJson(res, 200, await projects.updateTicket(params.projectId, params.ticketId, input));
+      const input = await readBody(req, EditTicketRequestSchema, "EditTicketRequest");
+      sendJson(res, 200, await projects.editTicket(params.projectId, params.ticketId, input));
     }),
     route("DELETE", "/projects/:projectId/tickets/:ticketId", async ({ res, params }) => {
       sendJson(res, 200, await projects.deleteTicket(params.projectId, params.ticketId));
     }),
-  ];
-
-  const workerRoutes: readonly Route[] = [
-    route("POST", "/projects/:projectId/workers", async ({ req, res, params }) => {
-      const input = await readBody(req, SpawnWorkerRequestSchema, "SpawnWorkerRequest");
-      sendJson(res, 201, await projects.spawnWorker(params.projectId, input));
+    route("POST", "/projects/:projectId/tickets/:ticketId/start", async ({ req, res, params }) => {
+      const input = await readOptionalBody(req, StartTicketRequestSchema, "StartTicketRequest");
+      sendJson(res, 200, await projects.startTicket(params.projectId, params.ticketId, input));
     }),
-    route("PATCH", "/projects/:projectId/workers/:workerId", async ({ req, res, params }) => {
-      const input = await readBody(req, UpdateWorkerRequestSchema, "UpdateWorkerRequest");
-      sendJson(res, 200, await projects.updateWorker(params.projectId, params.workerId, input));
+    route("POST", "/projects/:projectId/tickets/:ticketId/send", async ({ req, res, params }) => {
+      const input = await readBody(
+        req,
+        SendTicketMessageRequestSchema,
+        "SendTicketMessageRequest",
+        MAX_MESSAGE_BODY_BYTES,
+      );
+      sendJson(
+        res,
+        200,
+        await projects.sendTicketMessage(params.projectId, params.ticketId, input),
+      );
     }),
-    route("GET", "/projects/:projectId/workers/:workerId/tasks", async ({ res, url, params }) => {
-      const query = parseListWorkerTasksQuery(url);
-      const { projectId, workerId } = params;
-      sendJson(res, 200, await projects.listWorkerTasks(projectId, workerId, query));
+    route("POST", "/projects/:projectId/tickets/:ticketId/pause", async ({ res, params }) => {
+      sendJson(res, 200, await projects.pauseTicket(params.projectId, params.ticketId));
+    }),
+    route("POST", "/projects/:projectId/tickets/:ticketId/retry", async ({ res, params }) => {
+      sendJson(res, 200, await projects.retryTicket(params.projectId, params.ticketId));
+    }),
+    route("POST", "/projects/:projectId/tickets/:ticketId/accept", async ({ req, res, params }) => {
+      const input = await readOptionalBody(req, CloseTicketRequestSchema, "CloseTicketRequest");
+      sendJson(res, 200, await projects.acceptTicket(params.projectId, params.ticketId, input));
+    }),
+    route("POST", "/projects/:projectId/tickets/:ticketId/cancel", async ({ req, res, params }) => {
+      const input = await readOptionalBody(req, CloseTicketRequestSchema, "CloseTicketRequest");
+      sendJson(res, 200, await projects.cancelTicket(params.projectId, params.ticketId, input));
+    }),
+    route("POST", "/projects/:projectId/tickets/:ticketId/fork", async ({ res, params }) => {
+      sendJson(res, 201, await projects.forkTicket(params.projectId, params.ticketId));
+    }),
+    route(
+      "POST",
+      "/projects/:projectId/tickets/:ticketId/compact",
+      async ({ req, res, params }) => {
+        const input = await readOptionalBody(
+          req,
+          CompactConversationRequestSchema,
+          "CompactConversationRequest",
+        );
+        sendJson(res, 202, await projects.compactTicket(params.projectId, params.ticketId, input));
+      },
+    ),
+    route("GET", "/projects/:projectId/tickets/:ticketId/entries", async ({ res, url, params }) => {
+      const query = parseEntriesQuery(url);
+      sendJson(
+        res,
+        200,
+        await projects.listTicketEntries(params.projectId, params.ticketId, query),
+      );
     }),
     route(
       "GET",
-      "/projects/:projectId/workers/:workerId/tasks/:taskId",
+      "/projects/:projectId/tickets/:ticketId/stream",
+      async ({ req, res, url, params }) => {
+        const window = parseWindowParams(url, req);
+        await streams.handleTicketStream(req, res, params.projectId, params.ticketId, window);
+      },
+    ),
+    route("GET", "/projects/:projectId/tickets/:ticketId/tasks", async ({ res, url, params }) => {
+      const query = parseListTasksQuery(url);
+      sendJson(res, 200, await projects.listTicketTasks(params.projectId, params.ticketId, query));
+    }),
+    route(
+      "GET",
+      "/projects/:projectId/tickets/:ticketId/tasks/:taskId",
       async ({ res, url, params }) => {
-        const query = parseReadWorkerTaskQuery(url);
-        const { projectId, workerId, taskId } = params;
-        sendJson(res, 200, await projects.readWorkerTask(projectId, workerId, taskId, query));
+        const query = parseReadTaskQuery(url);
+        sendJson(
+          res,
+          200,
+          await projects.readTicketTask(params.projectId, params.ticketId, params.taskId, query),
+        );
       },
     ),
     route(
       "GET",
-      "/projects/:projectId/workers/:workerId/tasks/:taskId/stream",
+      "/projects/:projectId/tickets/:ticketId/tasks/:taskId/stream",
       async ({ req, res, url, params }) => {
-        const query = parseStreamWorkerTaskQuery(url);
-        const { projectId, workerId, taskId } = params;
-        await streams.handleTaskStream(req, res, projectId, workerId, taskId, query);
+        const query = parseStreamTaskQuery(url);
+        await streams.handleTaskStream(
+          req,
+          res,
+          params.projectId,
+          params.ticketId,
+          params.taskId,
+          query,
+        );
       },
     ),
     route(
       "POST",
-      "/projects/:projectId/workers/:workerId/tasks/:taskId/kill",
+      "/projects/:projectId/tickets/:ticketId/tasks/:taskId/kill",
       async ({ res, params }) => {
-        const { projectId, workerId, taskId } = params;
-        sendJson(res, 200, await projects.killWorkerTask(projectId, workerId, taskId));
+        sendJson(
+          res,
+          200,
+          await projects.killTicketTask(params.projectId, params.ticketId, params.taskId),
+        );
       },
     ),
+  ];
+
+  const inboxRoutes: readonly Route[] = [
+    route("POST", "/projects/:projectId/inbox/:inboxId/answer", async ({ req, res, params }) => {
+      const input = await readBody(req, AnswerInboxRequestSchema, "AnswerInboxRequest");
+      sendJson(res, 200, await projects.answerInbox(params.projectId, params.inboxId, input));
+    }),
+    route("POST", "/projects/:projectId/inbox/:inboxId/dismiss", async ({ res, params }) => {
+      sendJson(res, 200, await projects.dismissInbox(params.projectId, params.inboxId));
+    }),
   ];
 
   return [
@@ -623,9 +666,8 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     ...mcpRoutes,
     ...settingsRoutes,
     ...projectRoutes,
-    ...conversationRoutes,
-    ...questionRoutes,
+    ...routerRoutes,
     ...ticketRoutes,
-    ...workerRoutes,
+    ...inboxRoutes,
   ];
 }
