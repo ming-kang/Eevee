@@ -13,6 +13,7 @@ import {
   MAX_FILTER_SCAN_BYTES,
   needsDiskFallback,
   observeConversationTask,
+  type RunningCommand,
   readOutputFileSlice,
   resolveTaskId,
   sliceOutputText,
@@ -423,4 +424,134 @@ test("TaskManager.openStream returns terminal snapshot immediately for finished 
     assert.equal(observed, false);
     assert.equal(stream.snapshot.output.text, "done output\n");
   });
+});
+
+test("TaskManager.openStream on a queued task attaches live output seamlessly via onTaskStarted", async () => {
+  const manager = new TaskManager({ maxActivePerConversation: 1, maxActiveTotal: 1 });
+  const convId = 9 as ConversationId;
+  let finishBlocker!: () => void;
+  let blockerSettled = false;
+  const blocker: RunningCommand = {
+    shell: "bash",
+    command: "blocker",
+    rewrittenNul: false,
+    get settled() {
+      return blockerSettled;
+    },
+    ready: Promise.resolve(),
+    killed: false,
+    done: new Promise((resolve) => {
+      finishBlocker = () => {
+        blockerSettled = true;
+        resolve({ kind: "exit", exitCode: 0 });
+      };
+    }),
+    output: () => ({ text: "", totalBytes: 0, droppedBytes: 0 }),
+    outputBytes: () => ({ bytes: Buffer.alloc(0), totalBytes: 0, droppedBytes: 0 }),
+    onOutput: () => () => {},
+    kill: () => {},
+    detachCancel: () => {},
+  };
+  manager.attach(convId, "task-1", blocker);
+
+  const listeners = new Set<(chunk: string) => void>();
+  let promotedText = "";
+  let promotedLastOutputAt: number | undefined;
+  let finishPromoted!: () => void;
+  let promotedSettled = false;
+  const queuedPromise = manager.enqueueQueued(convId, "task-2", () => ({
+    shell: "bash",
+    command: "promoted",
+    rewrittenNul: false,
+    get settled() {
+      return promotedSettled;
+    },
+    ready: Promise.resolve(),
+    killed: false,
+    get lastOutputAt() {
+      return promotedLastOutputAt;
+    },
+    done: new Promise((resolve) => {
+      finishPromoted = () => {
+        promotedSettled = true;
+        resolve({ kind: "exit", exitCode: 0 });
+      };
+    }),
+    output: () => ({
+      text: promotedText,
+      totalBytes: Buffer.byteLength(promotedText, "utf8"),
+      droppedBytes: 0,
+    }),
+    outputBytes: () => {
+      const bytes = Buffer.from(promotedText, "utf8");
+      return { bytes, totalBytes: bytes.length, droppedBytes: 0 };
+    },
+    onOutput: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    kill: () => {},
+    detachCancel: () => {},
+  }));
+
+  let currentTask: BackgroundTaskRecord = {
+    id: "task-2",
+    command: "promoted",
+    status: "queued",
+    startedAt: 1,
+  };
+  let taskListener: ((record?: BackgroundTaskRecord) => void) | undefined;
+  const stream = await manager.openStream({
+    conversationId: convId,
+    record: currentTask,
+    readTask: async () => currentTask,
+    observeTask: (listener) => {
+      taskListener = listener;
+      return () => {
+        taskListener = undefined;
+      };
+    },
+  });
+  assert.equal(stream.terminal, false);
+  assert.equal(stream.snapshot.task.status, "queued");
+  assert.equal(stream.snapshot.output.totalBytes, 0);
+
+  const chunks: string[] = [];
+  const statuses: BackgroundTaskRecord[] = [];
+  const ended = new Promise<string>((resolve) => {
+    stream.start({
+      onChunk: (chunk) => chunks.push(chunk.text),
+      onStatus: (task) => statuses.push(task),
+      onEnd: (reason) => resolve(reason),
+    });
+  });
+
+  finishBlocker();
+  const started = await queuedPromise;
+  assert.ok(started !== undefined);
+
+  promotedText += "hello-after-queue\n";
+  promotedLastOutputAt = 5555;
+  for (const listener of listeners) listener("hello-after-queue\n");
+
+  currentTask = { ...currentTask, status: "running", startedAt: 2 };
+  taskListener?.(currentTask);
+
+  finishPromoted();
+  manager.delete(convId, "task-2");
+  currentTask = {
+    ...currentTask,
+    status: "completed",
+    exitCode: 0,
+    endedAt: 3,
+    lastOutputAt: promotedLastOutputAt,
+  };
+  taskListener?.(currentTask);
+
+  assert.equal(await ended, "completed");
+  assert.deepEqual(chunks, ["hello-after-queue\n"]);
+  assert.equal(statuses[0]?.status, "running");
+  assert.equal(statuses[0]?.lastOutputAt, 5555);
+  assert.equal(statuses[1]?.status, "completed");
+  await manager.close();
 });

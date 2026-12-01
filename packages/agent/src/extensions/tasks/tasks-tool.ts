@@ -34,6 +34,7 @@ import {
   TASK_READ_DEFAULT_BYTES,
   TASK_READ_MAX_BYTES,
   TASK_READ_MIN_BYTES,
+  TaskLogUnavailableError,
 } from "./output.ts";
 import type { TaskKillReason, TaskManager } from "./runner.ts";
 
@@ -174,6 +175,13 @@ async function readTaskResult(
       ...(args.contextLines === undefined ? {} : { contextLines: args.contextLines }),
     });
   } catch (error) {
+    if (error instanceof TaskLogUnavailableError) {
+      return {
+        output: [{ type: "text", text: error.message }],
+        isError: true,
+        diagnostics: [{ severity: "error", code: "log_unavailable", message: error.message }],
+      };
+    }
     return textResult(errorMessage(error), true);
   }
 
@@ -215,6 +223,7 @@ async function readTaskResult(
         : { totalMatchedLines: slice.totalMatchedLines }),
       ...(slice.scanTruncated === undefined ? {} : { scanTruncated: slice.scanTruncated }),
       ...(record.logPath === undefined ? {} : { logPath: record.logPath }),
+      ...(record.lastOutputAt === undefined ? {} : { lastOutputAt: record.lastOutputAt }),
     },
   };
 }
@@ -260,7 +269,8 @@ export async function killConversationTask(
   }
 
   const after = await ops.snapshot(TaskRecordDoc, conversationId, taskId, context);
-  const finalRecord = after === undefined ? undefined : { ...after };
+  const finalRecord =
+    after === undefined ? undefined : manager.overlayLastOutputAt(conversationId, { ...after });
   return {
     status: finalRecord?.status ?? "cancelled",
     record: finalRecord,
@@ -371,11 +381,14 @@ export function createTasksTool(manager: TaskManager) {
           totalMatchedLines: opt(num()),
           scanTruncated: opt(bool()),
           logPath: opt(str()),
+          lastOutputAt: opt(num()),
         },
         { open: true },
       ),
       execute: async (args, api, context): Promise<ToolExecutionResult> => {
-        const records = await listConversationTasks(api, api.conversationId, context);
+        const records = (await listConversationTasks(api, api.conversationId, context)).map(
+          (record) => manager.overlayLastOutputAt(api.conversationId, record),
+        );
         if (args.action === "list") {
           return listTasksResult(records, args.status ?? "all", args.limit);
         }

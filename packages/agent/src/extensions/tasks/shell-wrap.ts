@@ -10,10 +10,16 @@ import { bool, num, obj, opt, str } from "@earendil-works/pi-schema";
 import { getToolPromptMeta, withToolPromptMeta } from "../../context/tool-meta.ts";
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "../../shared/truncate.ts";
 import type { ResolvedPowerShell } from "../../shell/index.ts";
-import { isTaskActiveStatus, listConversationTasks, TaskRecordDoc, TasksBoardDoc } from "./docs.ts";
+import {
+  type BackgroundTaskStatus,
+  listConversationTasks,
+  TaskRecordDoc,
+  TasksBoardDoc,
+} from "./docs.ts";
 import {
   type CommandOutcome,
   type RunningCommand,
+  type StartCommandOptions,
   startCommand,
   type TaskManager,
   type TaskShell,
@@ -56,6 +62,17 @@ export type AdoptCommandOptions = {
   readonly shell: TaskShell;
   readonly command: string;
   readonly skipIfSettled?: boolean;
+  readonly context: Context;
+};
+
+export type AdoptQueuedCommandOptions = {
+  readonly api: ToolExecutionApi;
+  readonly manager: TaskManager;
+  readonly backgroundShellTask: BackgroundShellTask;
+  readonly env: ExecutionEnv;
+  readonly startOpts: StartCommandOptions;
+  readonly shell: TaskShell;
+  readonly command: string;
   readonly context: Context;
 };
 
@@ -110,13 +127,17 @@ function abortedBy(signal: AbortSignal | undefined): AbortRace | undefined {
   return { promise, dispose: () => signal.removeEventListener("abort", onAbort) };
 }
 
+function isTaskExecutingStatus(status: BackgroundTaskStatus): boolean {
+  return status === "running" || status === "stopping";
+}
+
 async function checkAdmission(
   manager: TaskManager,
   api: ToolExecutionApi,
   context: Context,
 ): Promise<string | undefined> {
   const convTasks = await listConversationTasks(api, api.conversationId, context);
-  const activeConv = convTasks.filter((record) => isTaskActiveStatus(record.status));
+  const activeConv = convTasks.filter((record) => isTaskExecutingStatus(record.status));
   const liveConvCount = manager.activeCount(api.conversationId);
   if (Math.max(activeConv.length, liveConvCount) >= manager.maxActivePerConversation) {
     const listing =
@@ -143,6 +164,59 @@ async function checkAdmission(
   }
 
   return undefined;
+}
+
+export async function adoptQueuedCommand(
+  options: AdoptQueuedCommandOptions,
+): Promise<AdoptedCommand> {
+  const { api, manager, backgroundShellTask, env, startOpts, shell, command, context } = options;
+  let enqueuedTaskId: string | undefined;
+  const cleanupEnqueued = (tid: string) => {
+    const started = manager.get(api.conversationId, tid);
+    if (started !== undefined) {
+      manager.delete(api.conversationId, tid, false);
+      started.detachCancel();
+    } else {
+      manager.cancelQueued(api.conversationId, tid);
+    }
+  };
+  try {
+    return await api.commit(async (tx) => {
+      if (enqueuedTaskId !== undefined) {
+        cleanupEnqueued(enqueuedTaskId);
+        enqueuedTaskId = undefined;
+      }
+      const board = await tx.doc(TasksBoardDoc, api.conversationId);
+      const taskId = `task-${board.nextSeq}`;
+      board.nextSeq += 1;
+      board.order.push(taskId);
+      const durableTaskId = await tx.createTask(
+        backgroundShellTask,
+        { taskId, command, shell },
+        {
+          ownership: { kind: "conversation" },
+          conversationId: api.conversationId,
+          background: true,
+        },
+      );
+      const record = await tx.doc(TaskRecordDoc, api.conversationId, taskId, null);
+      record.id = taskId;
+      record.durableTaskId = durableTaskId;
+      record.shell = shell;
+      record.command = command;
+      if (startOpts.cwd !== undefined) record.cwd = startOpts.cwd;
+      record.status = "queued";
+      record.startedAt = api.now();
+      const logPath = manager.logPathOf(api.conversationId, taskId);
+      if (logPath !== undefined) record.logPath = logPath;
+      void manager.enqueueQueued(api.conversationId, taskId, () => startCommand(env, startOpts));
+      enqueuedTaskId = taskId;
+      return { taskId, durableTaskId };
+    }, context);
+  } catch (error) {
+    if (enqueuedTaskId !== undefined) cleanupEnqueued(enqueuedTaskId);
+    throw error;
+  }
 }
 
 export async function adoptCommand(
@@ -321,9 +395,23 @@ async function runForeground(
       return finishedResult(await running.done, timeoutSeconds, api);
     }
     if (admissionError !== undefined) {
-      running.detachCancel();
-      await running.done;
-      return textResult(admissionError, true);
+      api.diagnostic({
+        severity: "warn",
+        code: "background_handoff_skipped",
+        message: "Background slots full; continuing in foreground.",
+      });
+      const continued = await Promise.race([
+        running.done.then((outcome) => ({ kind: "done" as const, outcome })),
+        ...(abortRace === undefined
+          ? []
+          : [abortRace.promise.then(() => ({ kind: "aborted" as const }))]),
+      ]);
+      if (continued.kind === "aborted") {
+        running.detachCancel();
+        await running.done;
+        return abortedResult(api);
+      }
+      return finishedResult(continued.outcome, timeoutSeconds, api);
     }
     const adopted = await adoptCommand({
       api,
@@ -370,13 +458,8 @@ async function executeShell(
   const invalid = timeoutMessage(args.timeout);
   if (invalid !== undefined) return textResult(invalid, true);
 
-  if (args.background === true) {
-    const admissionError = await checkAdmission(deps.manager, api, context);
-    if (admissionError !== undefined) return textResult(admissionError, true);
-  }
-
   const extraEnv = deps.env?.();
-  const running = startCommand(env, {
+  const startOpts: StartCommandOptions = {
     shell,
     command: args.command,
     cwd: env.cwd,
@@ -386,7 +469,43 @@ async function executeShell(
     ...(args.background === true
       ? {}
       : { spill: { afterBytes: DEFAULT_MAX_BYTES, afterLines: DEFAULT_MAX_LINES } }),
-  });
+  };
+
+  if (args.background === true) {
+    const admissionError = await checkAdmission(deps.manager, api, context);
+    if (admissionError !== undefined) {
+      if (context.abortSignal?.aborted) return abortedResult(api);
+      const adopted = await adoptQueuedCommand({
+        api,
+        manager: deps.manager,
+        backgroundShellTask: deps.backgroundShellTask,
+        env,
+        startOpts,
+        shell,
+        command: args.command,
+        context,
+      });
+      return {
+        output: [
+          {
+            type: "text",
+            text:
+              `Queued background task ${adopted.taskId} (background slots are currently full). ` +
+              `It will start automatically when a slot frees up and you will be notified when it finishes; ` +
+              `inspect or cancel it meanwhile with tasks({ action: "read", taskId: "${adopted.taskId}" }) or tasks({ action: "kill", taskId: "${adopted.taskId}" }).`,
+          },
+        ],
+        structuredOutput: {
+          output: "",
+          truncated: false,
+          taskId: adopted.taskId,
+          status: "queued",
+        },
+      };
+    }
+  }
+
+  const running = startCommand(env, startOpts);
   if (running.rewrittenNul) {
     api.diagnostic({
       severity: "info",

@@ -11,6 +11,7 @@ import {
   type OutputSlice,
   observeConversationTask,
   resolveTaskId,
+  TaskLogUnavailableError,
   type TaskManager,
   type TaskStream,
 } from "@eevee/agent";
@@ -111,14 +112,16 @@ export async function listTicketTasks(
   rawTicketId: string,
   options?: ListTicketTasksOptions,
   context: Context = BACKGROUND_CONTEXT,
+  taskManager?: TaskManager,
 ): Promise<readonly BackgroundTaskRecord[]> {
   const ticket = await resolveTicketForTasks(reader, rawTicketId, context);
   if (ticket.execution === undefined) return [];
-  const tasks = await listConversationTasks(
-    reader,
-    ticket.execution.conversationId as ConversationId,
-    context,
-  );
+  const conversationId = ticket.execution.conversationId as ConversationId;
+  const rawTasks = await listConversationTasks(reader, conversationId, context);
+  const tasks =
+    taskManager === undefined
+      ? rawTasks
+      : rawTasks.map((task) => taskManager.overlayLastOutputAt(conversationId, task));
   return filterAndLimitTasks(tasks, options);
 }
 
@@ -126,6 +129,7 @@ export async function listProjectTasks(
   reader: DocumentReader,
   options?: ListTicketTasksOptions,
   context: Context = BACKGROUND_CONTEXT,
+  taskManager?: TaskManager,
 ): Promise<readonly ProjectTaskItem[]> {
   const tickets = await readTickets(reader, context);
   const withExecution = tickets.filter((ticket) => ticket.execution !== undefined);
@@ -134,7 +138,11 @@ export async function listProjectTasks(
       const convId = ticket.execution?.conversationId as ConversationId | undefined;
       if (convId === undefined) return [];
       const tasks = await listConversationTasks(reader, convId, context);
-      return tasks.map((task) => ({ ...task, ticketId: ticket.id }));
+      return tasks.map((task) => {
+        const overlaid =
+          taskManager === undefined ? task : taskManager.overlayLastOutputAt(convId, task);
+        return { ...overlaid, ticketId: ticket.id };
+      });
     }),
   );
   const all = perTicket.flat().sort((a, b) => a.startedAt - b.startedAt);
@@ -150,10 +158,18 @@ export async function readTicketTaskOutput(
   context: Context = BACKGROUND_CONTEXT,
 ): Promise<{ readonly task: BackgroundTaskRecord; readonly output: OutputSlice }> {
   const { conversationId, record } = await resolveTicketTask(reader, rawTicketId, taskId, context);
-  return {
-    task: record,
-    output: await taskManager.readOutput(conversationId, record.id, record, options),
-  };
+  try {
+    const output = await taskManager.readOutput(conversationId, record.id, record, options);
+    return {
+      task: taskManager.overlayLastOutputAt(conversationId, record),
+      output,
+    };
+  } catch (error) {
+    if (error instanceof TaskLogUnavailableError) {
+      throw new ProjectError("log_unavailable", error.message);
+    }
+    throw error;
+  }
 }
 
 export async function subscribeTicketTaskOutput(
@@ -177,13 +193,21 @@ export async function subscribeTicketTaskStream(
   context: Context = BACKGROUND_CONTEXT,
 ): Promise<TaskStream> {
   const { conversationId, record } = await resolveTicketTask(source, rawTicketId, taskId, context);
-  return taskManager.openStream({
-    conversationId,
-    record,
-    ...(options === undefined ? {} : { options }),
-    readTask: () => getConversationTask(source, conversationId, record.id, context),
-    observeTask: (listener) => observeConversationTask(source, conversationId, record.id, listener),
-  });
+  try {
+    return await taskManager.openStream({
+      conversationId,
+      record,
+      ...(options === undefined ? {} : { options }),
+      readTask: () => getConversationTask(source, conversationId, record.id, context),
+      observeTask: (listener) =>
+        observeConversationTask(source, conversationId, record.id, listener),
+    });
+  } catch (error) {
+    if (error instanceof TaskLogUnavailableError) {
+      throw new ProjectError("log_unavailable", error.message);
+    }
+    throw error;
+  }
 }
 
 export async function killTicketTask(

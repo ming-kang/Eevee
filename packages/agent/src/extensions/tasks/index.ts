@@ -85,6 +85,7 @@ export {
   TASK_READ_DEFAULT_BYTES,
   TASK_READ_MAX_BYTES,
   TASK_READ_MIN_BYTES,
+  TaskLogUnavailableError,
   utf8Tail,
   utf8TailBytes,
   validateOutputReadOptions,

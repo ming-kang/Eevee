@@ -14,7 +14,12 @@ import {
   ROOT_CONVERSATION_ID,
   type UsageState,
 } from "@earendil-works/pi-durable";
-import { isTaskActiveStatus, listConversationTasks, type ModelChoice } from "@eevee/agent";
+import {
+  isTaskActiveStatus,
+  listConversationTasks,
+  type ModelChoice,
+  type TaskManager,
+} from "@eevee/agent";
 import { accumulateUsage, addUsage, MemoryMetaDoc } from "@eevee/memory";
 import {
   deriveTicketDisplayStatus,
@@ -90,15 +95,20 @@ async function assembleTicketView(
   pendingStarts: ReadonlySet<TicketId>,
   pendingInboxCount: number,
   context: Context,
+  taskManager?: TaskManager,
 ): Promise<TicketView> {
   const conversationId = ticket.execution?.conversationId as ConversationId | undefined;
-  const [live, tasks] =
+  const [live, rawTasks] =
     conversationId === undefined
       ? [undefined, []]
       : await Promise.all([
           reader.snapshot(LiveDoc, conversationId, context),
           listConversationTasks(reader, conversationId, context),
         ]);
+  const tasks =
+    conversationId === undefined || taskManager === undefined
+      ? rawTasks
+      : rawTasks.map((task) => taskManager.overlayLastOutputAt(conversationId, task));
   const activeTaskCount = tasks.filter((task) => isTaskActiveStatus(task.status)).length;
   const activity = deriveTicketActivity({ ticket, pendingStarts, live, activeTaskCount });
   const displayStatus = deriveTicketDisplayStatus(ticket.status, pendingInboxCount);
@@ -118,6 +128,7 @@ export async function readTicketView(
   reader: DocumentReader,
   ticketId: TicketId,
   context: Context,
+  taskManager?: TaskManager,
 ): Promise<TicketView> {
   const [index, ticket] = await Promise.all([
     readProjectIndex(reader, context),
@@ -131,7 +142,7 @@ export async function readTicketView(
   const pendingInboxCount = inboxItems.filter(
     (item) => item.status === "pending" && item.ticketId === ticket.id,
   ).length;
-  return assembleTicketView(reader, ticket, pendingStarts, pendingInboxCount, context);
+  return assembleTicketView(reader, ticket, pendingStarts, pendingInboxCount, context, taskManager);
 }
 
 export async function readRouterSummary(
@@ -166,6 +177,7 @@ export async function readProjectState(
   projectId: ProjectId,
   version: number,
   context: Context,
+  taskManager?: TaskManager,
 ): Promise<ProjectState> {
   const [index, router] = await Promise.all([
     readProjectIndex(reader, context),
@@ -190,6 +202,7 @@ export async function readProjectState(
         pendingStarts,
         pendingByTicket.get(ticket.id) ?? 0,
         context,
+        taskManager,
       ),
     ),
   );

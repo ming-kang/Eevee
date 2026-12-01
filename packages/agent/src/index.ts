@@ -230,6 +230,7 @@ export {
   type TaskIdResolution,
   type TaskKillReason,
   type TaskLogStatus,
+  TaskLogUnavailableError,
   TaskManager,
   type TaskManagerOptions,
   type TaskManagerStreamOptions,

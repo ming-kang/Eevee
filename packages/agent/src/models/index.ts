@@ -16,12 +16,14 @@ export {
   validateBaseUrl,
 } from "./catalog.ts";
 export {
+  type LenientModelsConfigParseResult,
   type ModelEntryConfig,
   type ModelOverrideConfig,
   type ModelsConfig,
   ModelsConfigError,
   type ProviderConfig,
   parseModelsConfig,
+  parseModelsConfigLenient,
 } from "./model-config.ts";
 export {
   type ModelSpecResolution,
@@ -52,7 +54,12 @@ export {
   type ProviderProbeResult,
   probeProviderModels,
 } from "./probe.ts";
-export { type ComposeOptions, composeProviders } from "./provider-composer.ts";
+export {
+  type ComposeOptions,
+  composeProviders,
+  composeProvidersLenient,
+  type LenientComposeResult,
+} from "./provider-composer.ts";
 export {
   AUTH_FILE,
   MODELS_FILE,

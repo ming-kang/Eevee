@@ -387,7 +387,7 @@ export function createRouterExtension(deps: RouterExtensionDeps) {
           }
 
           if (args.action === "list") {
-            const state = await readProjectState(api, projectId, 0, context);
+            const state = await readProjectState(api, projectId, 0, context, taskManager);
             const filter = args.status ?? "all";
             const filtered = state.tickets.filter((view) => {
               if (filter === "all") return true;
@@ -428,7 +428,7 @@ export function createRouterExtension(deps: RouterExtensionDeps) {
           const rawTicketId = args.ticketId;
 
           if (args.action === "read") {
-            const view = await readTicketViewByRawId(api, rawTicketId, context);
+            const view = await readTicketViewByRawId(api, rawTicketId, context, taskManager);
             return {
               output: [{ type: "text", text: formatTicketViewSummary(view) }],
               structuredOutput: { action: "read", ticket: view },
@@ -747,7 +747,7 @@ export function createRouterExtension(deps: RouterExtensionDeps) {
   });
 
   const projectOverviewSection = section("project-overview", async (input, context) => {
-    const state = await readProjectState(input.read, projectId, 0, context);
+    const state = await readProjectState(input.read, projectId, 0, context, taskManager);
     return formatProjectOverview(state);
   });
 

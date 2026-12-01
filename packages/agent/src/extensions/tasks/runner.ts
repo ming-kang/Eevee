@@ -22,6 +22,7 @@ import {
   type OutputSlice,
   readOutputFileSlice,
   sliceRetainedOutput,
+  TaskLogUnavailableError,
   validateOutputReadOptions,
 } from "./output.ts";
 import { openTaskStream, type TaskManagerStreamOptions, type TaskStream } from "./stream.ts";
@@ -87,10 +88,21 @@ type LogSink = {
   readonly state: MutableLogState;
 };
 
+type QueuedTaskEntry = {
+  readonly conversationId: ConversationId;
+  readonly taskId: string;
+  readonly launch: () => RunningCommand;
+  readonly resolve: (running: RunningCommand | undefined) => void;
+};
+
 type TaskEntry = {
   readonly conversationId: ConversationId;
   readonly taskId: string;
   running?: RunningCommand;
+  queued?: QueuedTaskEntry;
+  queuedPromise?: Promise<RunningCommand | undefined>;
+  queuedCancelReason?: TaskKillReason;
+  lastOutputAt?: number;
   sink?: LogSink;
   logState?: MutableLogState;
   memoryLog?: CommandOutputBytes;
@@ -109,6 +121,8 @@ export class TaskManager {
   readonly maxActiveTotal: number;
   readonly maxFinishedPerConversation: number;
   readonly #entries = new Map<TaskKey, TaskEntry>();
+  readonly #queue: QueuedTaskEntry[] = [];
+  readonly #startListeners = new Map<TaskKey, Set<(running: RunningCommand) => void>>();
 
   constructor(options: TaskManagerOptions = {}) {
     this.#logPath = options.logPath;
@@ -145,6 +159,10 @@ export class TaskManager {
     if (
       entry !== undefined &&
       entry.running === undefined &&
+      entry.queued === undefined &&
+      entry.queuedPromise === undefined &&
+      entry.queuedCancelReason === undefined &&
+      entry.lastOutputAt === undefined &&
       entry.sink === undefined &&
       entry.logState === undefined &&
       entry.memoryLog === undefined
@@ -153,13 +171,168 @@ export class TaskManager {
     }
   }
 
+  #clearQueue(): void {
+    const queued = this.#queue.splice(0, this.#queue.length);
+    this.#startListeners.clear();
+    for (const item of queued) {
+      item.resolve(undefined);
+    }
+  }
+
   logPathOf(conversationId: ConversationId, taskId: string): string | undefined {
     return this.#logPath?.(conversationId, taskId);
+  }
+
+  lastOutputAtOf(conversationId: ConversationId, taskId: string): number | undefined {
+    const entry = this.#entries.get(this.#key(conversationId, taskId));
+    return entry?.running?.lastOutputAt ?? entry?.lastOutputAt;
+  }
+
+  overlayLastOutputAt<T extends BackgroundTaskRecord>(
+    conversationId: ConversationId,
+    record: T,
+  ): T {
+    const live = this.lastOutputAtOf(conversationId, record.id);
+    if (live === undefined) return record;
+    if (record.lastOutputAt !== undefined && record.lastOutputAt >= live) return record;
+    return { ...record, lastOutputAt: live };
+  }
+
+  hasCapacity(conversationId: ConversationId): boolean {
+    return (
+      this.activeCount(conversationId) < this.maxActivePerConversation &&
+      this.activeCount() < this.maxActiveTotal
+    );
   }
 
   attach(conversationId: ConversationId, taskId: string, running: RunningCommand): void {
     const entry = this.#getOrCreateEntry(conversationId, taskId);
     entry.running = running;
+    entry.queued = undefined;
+    entry.queuedPromise = undefined;
+    entry.queuedCancelReason = undefined;
+    void running.done.finally(() => {
+      if (this.#queue.length > 0) this.pumpQueue();
+    });
+  }
+
+  enqueueQueued(
+    conversationId: ConversationId,
+    taskId: string,
+    launch: () => RunningCommand,
+  ): Promise<RunningCommand | undefined> {
+    const entry = this.#getOrCreateEntry(conversationId, taskId);
+    let resolveQueued!: (running: RunningCommand | undefined) => void;
+    const promise = new Promise<RunningCommand | undefined>((resolve) => {
+      resolveQueued = resolve;
+    });
+    const queued: QueuedTaskEntry = {
+      conversationId,
+      taskId,
+      launch,
+      resolve: resolveQueued,
+    };
+    entry.queued = queued;
+    entry.queuedPromise = promise;
+    entry.queuedCancelReason = undefined;
+    this.#queue.push(queued);
+    this.pumpQueue();
+    return promise;
+  }
+
+  waitForQueued(
+    conversationId: ConversationId,
+    taskId: string,
+  ): Promise<RunningCommand | undefined> | undefined {
+    return this.#entries.get(this.#key(conversationId, taskId))?.queuedPromise;
+  }
+
+  queuedCancelReason(conversationId: ConversationId, taskId: string): TaskKillReason | undefined {
+    return this.#entries.get(this.#key(conversationId, taskId))?.queuedCancelReason;
+  }
+
+  cancelQueued(conversationId: ConversationId, taskId: string, reason?: TaskKillReason): boolean {
+    const key = this.#key(conversationId, taskId);
+    const entry = this.#entries.get(key);
+    const queued = entry?.queued;
+    if (entry === undefined || queued === undefined) return false;
+    const idx = this.#queue.indexOf(queued);
+    if (idx >= 0) this.#queue.splice(idx, 1);
+    entry.queued = undefined;
+    this.#startListeners.delete(key);
+    if (reason !== undefined) {
+      entry.queuedCancelReason = reason;
+    } else {
+      entry.queuedPromise = undefined;
+      entry.queuedCancelReason = undefined;
+    }
+    queued.resolve(undefined);
+    this.#pruneEntry(key);
+    return true;
+  }
+
+  onTaskStarted(
+    conversationId: ConversationId,
+    taskId: string,
+    listener: (running: RunningCommand) => void,
+  ): () => void {
+    const key = this.#key(conversationId, taskId);
+    let listeners = this.#startListeners.get(key);
+    if (listeners === undefined) {
+      listeners = new Set();
+      this.#startListeners.set(key, listeners);
+    }
+    listeners.add(listener);
+    return () => {
+      const current = this.#startListeners.get(key);
+      if (current === undefined) return;
+      current.delete(listener);
+      if (current.size === 0) this.#startListeners.delete(key);
+    };
+  }
+
+  pumpQueue(): void {
+    if (this.#queue.length === 0) return;
+    let index = 0;
+    while (index < this.#queue.length) {
+      if (this.activeCount() >= this.maxActiveTotal) break;
+      const queued = this.#queue[index];
+      if (queued === undefined) break;
+      if (!this.hasCapacity(queued.conversationId)) {
+        index += 1;
+        continue;
+      }
+      this.#queue.splice(index, 1);
+      const key = this.#key(queued.conversationId, queued.taskId);
+      const entry = this.#entries.get(key);
+      if (entry !== undefined && entry.queued === queued) {
+        entry.queued = undefined;
+      }
+      let running: RunningCommand;
+      try {
+        running = queued.launch();
+      } catch {
+        if (entry !== undefined) {
+          entry.queuedPromise = undefined;
+          entry.queuedCancelReason = undefined;
+          this.#pruneEntry(key);
+        }
+        this.#startListeners.delete(key);
+        queued.resolve(undefined);
+        continue;
+      }
+      this.attach(queued.conversationId, queued.taskId, running);
+      const listeners = this.#startListeners.get(key);
+      if (listeners !== undefined) {
+        this.#startListeners.delete(key);
+        for (const listener of [...listeners]) {
+          try {
+            listener(running);
+          } catch {}
+        }
+      }
+      queued.resolve(running);
+    }
   }
 
   get(conversationId: ConversationId, taskId: string): RunningCommand | undefined {
@@ -195,17 +368,35 @@ export class TaskManager {
   delete(conversationId: ConversationId, taskId: string, retain = true): void {
     const key = this.#key(conversationId, taskId);
     const entry = this.#entries.get(key);
-    if (entry === undefined || entry.running === undefined) return;
+    if (entry === undefined) return;
     const running = entry.running;
+    if (running === undefined) {
+      if (!retain) {
+        entry.logState = undefined;
+        entry.lastOutputAt = undefined;
+        entry.queuedPromise = undefined;
+        entry.queuedCancelReason = undefined;
+        this.#pruneEntry(key);
+      }
+      return;
+    }
     entry.running = undefined;
     if (!retain) {
       entry.logState = undefined;
+      entry.lastOutputAt = undefined;
+      entry.queuedPromise = undefined;
+      entry.queuedCancelReason = undefined;
       this.#pruneEntry(key);
+      this.pumpQueue();
       return;
+    }
+    if (running.lastOutputAt !== undefined) {
+      entry.lastOutputAt = running.lastOutputAt;
     }
     const output = running.outputBytes();
     if (output.totalBytes === 0) {
       this.#pruneEntry(key);
+      this.pumpQueue();
       return;
     }
     if (output.bytes.length <= MEMORY_LOG_BYTES) {
@@ -214,6 +405,7 @@ export class TaskManager {
         totalBytes: output.totalBytes,
         droppedBytes: output.droppedBytes,
       };
+      this.pumpQueue();
       return;
     }
     const start = alignUtf8Start(output.bytes, output.bytes.length - MEMORY_LOG_BYTES);
@@ -222,13 +414,19 @@ export class TaskManager {
       totalBytes: output.totalBytes,
       droppedBytes: output.droppedBytes + start,
     };
+    this.pumpQueue();
   }
 
   kill(conversationId: ConversationId, taskId: string, reason: TaskKillReason = "tool"): boolean {
-    const running = this.#entries.get(this.#key(conversationId, taskId))?.running;
-    if (running === undefined) return false;
-    running.kill(reason);
-    return true;
+    const entry = this.#entries.get(this.#key(conversationId, taskId));
+    if (entry?.running !== undefined) {
+      entry.running.kill(reason);
+      return true;
+    }
+    if (entry?.queued !== undefined) {
+      return this.cancelQueued(conversationId, taskId, reason);
+    }
+    return false;
   }
 
   subscribeOutput(
@@ -383,6 +581,9 @@ export class TaskManager {
     if (entry !== undefined) {
       entry.memoryLog = undefined;
       entry.logState = undefined;
+      entry.lastOutputAt = undefined;
+      entry.queuedPromise = undefined;
+      entry.queuedCancelReason = undefined;
       this.#pruneEntry(key);
     }
     if (logPath !== undefined) {
@@ -411,10 +612,19 @@ export class TaskManager {
       }
       return sliceRetainedOutput(output.bytes, output.droppedBytes, output.totalBytes, options);
     }
+    if (record.status === "queued") {
+      return { text: "", totalBytes: 0, truncated: false, fromByte: 0, endByte: 0 };
+    }
     if (record.logPath !== undefined) {
       try {
         return await readOutputFileSlice(record.logPath, options);
-      } catch {}
+      } catch (error) {
+        const log = entry?.memoryLog;
+        if (log !== undefined) {
+          return sliceRetainedOutput(log.bytes, log.droppedBytes, log.totalBytes, options);
+        }
+        throw new TaskLogUnavailableError(taskId, record.logPath, { cause: error });
+      }
     }
     const log = entry?.memoryLog;
     if (log !== undefined) {
@@ -424,6 +634,7 @@ export class TaskManager {
   }
 
   killAll(): void {
+    this.#clearQueue();
     for (const entry of this.#entries.values()) {
       entry.running?.detachCancel();
       if (entry.sink !== undefined) {
@@ -435,6 +646,7 @@ export class TaskManager {
   }
 
   async close(graceMs = 3_000): Promise<void> {
+    this.#clearQueue();
     const running: RunningCommand[] = [];
     for (const entry of this.#entries.values()) {
       if (entry.running === undefined) continue;

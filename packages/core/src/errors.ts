@@ -14,7 +14,8 @@ export type ProjectErrorCode =
   | "invalid_answer"
   | "task_not_found"
   | "task_ambiguous"
-  | "task_not_running";
+  | "task_not_running"
+  | "log_unavailable";
 
 export type ProjectErrorOptions = {
   readonly retryable?: boolean;

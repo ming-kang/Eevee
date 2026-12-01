@@ -14,6 +14,7 @@ import type {
   GenerationHooks,
   HookApi,
   TaskId,
+  ToolDiagnostic,
   ToolExecutionApi,
   ToolRegistration,
 } from "@earendil-works/pi-durable";
@@ -51,6 +52,7 @@ import {
   TASK_READ_DEFAULT_BYTES,
   TASK_READ_MAX_BYTES,
   TASK_READ_MIN_BYTES,
+  TaskLogUnavailableError,
   TaskManager,
   TaskRecordDoc,
   TasksBoardDoc,
@@ -62,6 +64,7 @@ type ToolResultEntry = {
   toolName?: string;
   isError?: boolean;
   content?: unknown;
+  diagnostics?: ToolDiagnostic[];
 };
 
 async function toolResults(conversation: Conversation): Promise<ToolResultEntry[]> {
@@ -70,8 +73,14 @@ async function toolResults(conversation: Conversation): Promise<ToolResultEntry[
   for (const entry of entries.items) {
     if (entry.kind !== "pi.tool-result") continue;
     const model = (entry as { model?: unknown[] }).model;
+    const data = (entry as { data?: { diagnostics?: ToolDiagnostic[] } }).data;
     const first = Array.isArray(model) ? (model[0] as ToolResultEntry) : undefined;
-    if (first !== undefined) results.push(first);
+    if (first !== undefined) {
+      results.push({
+        ...first,
+        ...(data?.diagnostics === undefined ? {} : { diagnostics: data.diagnostics }),
+      });
+    }
   }
   return results;
 }
@@ -798,18 +807,27 @@ test("TaskManager enforces maxActivePerConversation and maxActiveTotal admission
   const th = await createTestHarness({
     extensions: [createCodingToolsExtension(), createTasksExtension({ manager })],
   });
+  const longCmd = "sleep 60";
   try {
     th.faux.setResponses([
-      fauxAssistantMessage([fauxToolCall("bash", { command: "sleep 60", background: true })], {
+      fauxAssistantMessage([fauxToolCall("bash", { command: longCmd, background: true })], {
         stopReason: "toolUse",
       }),
-      fauxAssistantMessage([fauxToolCall("bash", { command: "sleep 60", background: true })], {
+      fauxAssistantMessage([fauxToolCall("bash", { command: longCmd, background: true })], {
         stopReason: "toolUse",
       }),
-      fauxAssistantMessage([fauxToolCall("bash", { command: "sleep 60", background: true })], {
-        stopReason: "toolUse",
-      }),
-      fauxAssistantMessage("limit seen"),
+      fauxAssistantMessage(
+        [
+          fauxToolCall("bash", {
+            command: "node -e \"console.log('promoted-conv1')\"",
+            background: true,
+          }),
+        ],
+        {
+          stopReason: "toolUse",
+        },
+      ),
+      fauxAssistantMessage("conv1 queued"),
     ]);
     const conv1 = await th.createConversation();
     const sub1 = await conv1.submit({ type: "input", content: "go" }, BACKGROUND_CONTEXT);
@@ -819,19 +837,27 @@ test("TaskManager enforces maxActivePerConversation and maxActiveTotal admission
     assert.equal(bashResults.length, 3);
     assert.equal(bashResults[0]?.isError, false);
     assert.equal(bashResults[1]?.isError, false);
-    assert.equal(bashResults[2]?.isError, true);
-    assert.match(resultText(bashResults[2] as ToolResultEntry), /active limit/i);
-    assert.match(resultText(bashResults[2] as ToolResultEntry), /task-1/);
-    assert.match(resultText(bashResults[2] as ToolResultEntry), /task-2/);
+    assert.equal(bashResults[2]?.isError, false);
+    assert.match(resultText(bashResults[2] as ToolResultEntry), /queued background task task-3/i);
+    assert.equal(manager.activeCount(conv1.id), 2);
+    assert.equal((await taskRecord(th, conv1.id, "task-3"))?.status, "queued");
 
     th.faux.appendResponses([
-      fauxAssistantMessage([fauxToolCall("bash", { command: "sleep 60", background: true })], {
+      fauxAssistantMessage([fauxToolCall("bash", { command: longCmd, background: true })], {
         stopReason: "toolUse",
       }),
-      fauxAssistantMessage([fauxToolCall("bash", { command: "sleep 60", background: true })], {
-        stopReason: "toolUse",
-      }),
-      fauxAssistantMessage("total limit seen"),
+      fauxAssistantMessage(
+        [
+          fauxToolCall("bash", {
+            command: "node -e \"console.log('promoted-conv2')\"",
+            background: true,
+          }),
+        ],
+        {
+          stopReason: "toolUse",
+        },
+      ),
+      fauxAssistantMessage("conv2 queued"),
     ]);
     const conv2 = await th.createConversation();
     const sub2 = await conv2.submit({ type: "input", content: "go2" }, BACKGROUND_CONTEXT);
@@ -839,8 +865,30 @@ test("TaskManager enforces maxActivePerConversation and maxActiveTotal admission
     const results2 = await toolResults(conv2);
     const conv2Bash = results2.filter((entry) => entry.toolName === "bash").reverse();
     assert.equal(conv2Bash[0]?.isError, false);
-    assert.equal(conv2Bash[1]?.isError, true);
-    assert.match(resultText(conv2Bash[1] as ToolResultEntry), /total active limit/i);
+    assert.equal(conv2Bash[1]?.isError, false);
+    assert.match(resultText(conv2Bash[1] as ToolResultEntry), /queued background task task-2/i);
+    assert.equal(manager.activeCount(), 3);
+    assert.equal((await taskRecord(th, conv2.id, "task-2"))?.status, "queued");
+
+    th.faux.appendResponses([
+      fauxAssistantMessage("conv1 noted promoted"),
+      fauxAssistantMessage("conv2 noted promoted"),
+    ]);
+    assert.equal(manager.kill(conv1.id, "task-1", "tool"), true);
+    await waitForRecord(th, conv1.id, "task-1", "cancelled");
+
+    const promotedConv1 = await waitForRecord(th, conv1.id, "task-3", "completed");
+    assert.equal(promotedConv1.exitCode, 0);
+    const conv1Out = await manager.readOutput(conv1.id, "task-3", promotedConv1);
+    assert.ok(conv1Out.text.includes("promoted-conv1"), conv1Out.text);
+
+    const promotedConv2 = await waitForRecord(th, conv2.id, "task-2", "completed");
+    assert.equal(promotedConv2.exitCode, 0);
+    const conv2Out = await manager.readOutput(conv2.id, "task-2", promotedConv2);
+    assert.ok(conv2Out.text.includes("promoted-conv2"), conv2Out.text);
+
+    await conv1.waitForIdle(BACKGROUND_CONTEXT);
+    await conv2.waitForIdle(BACKGROUND_CONTEXT);
   } finally {
     await manager.close();
     await th.cleanup();
@@ -2141,5 +2189,384 @@ test("startCommand retains UTF-8 bytes capped at RETAINED_OUTPUT_BYTES aligned t
     await running.done;
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("foreground command exceeding backgroundAfterMs when slots are full continues in foreground with warning diagnostic", async () => {
+  const manager = new TaskManager({ maxActivePerConversation: 1, maxActiveTotal: 1 });
+  const th = await createTestHarness({
+    extensions: [
+      createCodingToolsExtension(),
+      createTasksExtension({ manager, backgroundAfterMs: 50 }),
+    ],
+  });
+  try {
+    th.faux.setResponses([
+      fauxAssistantMessage(
+        [
+          fauxToolCall("bash", {
+            command: "sleep 60",
+            background: true,
+          }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage(
+        [
+          fauxToolCall("bash", {
+            command: "node -e \"setTimeout(() => { console.log('fg-finished-ok'); }, 220)\"",
+          }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("fg completed"),
+    ]);
+    const conv = await th.createConversation();
+    await (await conv.submit({ type: "input", content: "go" }, BACKGROUND_CONTEXT)).wait(
+      BACKGROUND_CONTEXT,
+    );
+
+    const results = await toolResults(conv);
+    const bashResults = results.filter((entry) => entry.toolName === "bash").reverse();
+    assert.equal(bashResults.length, 2);
+    const fg = bashResults[1];
+    assert.ok(fg);
+    assert.equal(fg.isError, false);
+    assert.ok(resultText(fg).includes("fg-finished-ok"), resultText(fg));
+    assert.ok(
+      fg.diagnostics?.some((d) => d.severity === "warn" && d.code === "background_handoff_skipped"),
+      JSON.stringify(fg.diagnostics),
+    );
+    const tasks = await listConversationTasks(th.harness, conv.id, BACKGROUND_CONTEXT);
+    assert.deepEqual(
+      tasks.map((t) => t.id),
+      ["task-1"],
+    );
+  } finally {
+    await manager.close();
+    await th.cleanup();
+  }
+});
+
+test("killing a queued task cancels it cleanly without ever spawning its process", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "eevee-tasks-kill-queued-"));
+  const env = new NodeExecutionEnv({ cwd: dir });
+  const spawned: string[] = [];
+  const origExec = env.exec.bind(env);
+  env.exec = (cmd, opts, ctx) => {
+    spawned.push(typeof cmd === "string" ? cmd : cmd.join(" "));
+    return origExec(cmd, opts, ctx);
+  };
+
+  const logRoot = await mkdtemp(join(tmpdir(), "eevee-tasks-kill-queued-logs-"));
+  const manager = new TaskManager({
+    maxActivePerConversation: 1,
+    maxActiveTotal: 1,
+    logPath: (convId, taskId) => join(logRoot, `${convId}-${taskId}.log`),
+  });
+  const th = await createTestHarness({
+    env,
+    extensions: [createCodingToolsExtension(), createTasksExtension({ manager })],
+  });
+  try {
+    th.faux.setResponses([
+      fauxAssistantMessage(
+        [
+          fauxToolCall("bash", {
+            command: "sleep 60",
+            background: true,
+          }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage(
+        [
+          fauxToolCall("bash", {
+            command: "node -e \"console.log('NEVER_SPAWN_TOOL')\"",
+            background: true,
+          }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage(
+        [
+          fauxToolCall("bash", {
+            command: "node -e \"console.log('NEVER_SPAWN_USER')\"",
+            background: true,
+          }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage([fauxToolCall("tasks", { action: "kill", taskId: "task-2" })], {
+        stopReason: "toolUse",
+      }),
+      fauxAssistantMessage("killed queued task"),
+      fauxAssistantMessage("noted user cancel"),
+    ]);
+
+    const conv = await th.createConversation();
+    await (await conv.submit({ type: "input", content: "go" }, BACKGROUND_CONTEXT)).wait(
+      BACKGROUND_CONTEXT,
+    );
+
+    const rec2 = await waitForRecord(th, conv.id, "task-2", "cancelled");
+    assert.equal(rec2.cancelReason, "tool");
+    assert.equal(rec2.logPath, undefined);
+    const readRec2 = await manager.readOutput(conv.id, "task-2", rec2);
+    assert.equal(readRec2.totalBytes, 0);
+
+    const rec3Before = await waitForRecord(th, conv.id, "task-3", "queued");
+    const killRes = await killConversationTask(
+      manager,
+      conv.id,
+      rec3Before,
+      "user",
+      {
+        commit: (change, ctx) => th.harness.commit(change, ctx),
+        snapshot: (token, cid, key, ctx) => th.harness.snapshot(token, cid, key, ctx),
+        waitForTask: (id, ctx) => th.harness.waitForTask(id, ctx),
+        abortTask: (id, ctx) => th.harness.abortTask(id, ctx),
+        now: () => Date.now(),
+      },
+      BACKGROUND_CONTEXT,
+    );
+    assert.equal(killRes.status, "cancelled");
+    assert.equal(killRes.record?.cancelReason, "user");
+    await waitFor(() => hasNotification(conv), "user-cancelled queued task notification");
+
+    assert.equal(manager.kill(conv.id, "task-1", "tool"), true);
+    await waitForRecord(th, conv.id, "task-1", "cancelled");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    assert.equal(
+      spawned.some((c) => c.includes("NEVER_SPAWN_TOOL") || c.includes("NEVER_SPAWN_USER")),
+      false,
+      `queued cancelled tasks must never spawn: ${JSON.stringify(spawned)}`,
+    );
+    await conv.waitForIdle(BACKGROUND_CONTEXT);
+  } finally {
+    await manager.close();
+    await th.cleanup();
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await rm(logRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+test("lastOutputAt is populated on RunningCommand, TaskRecordDoc, and overlaid live during execution", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "eevee-tasks-lastoutput-"));
+  const env = new NodeExecutionEnv({ cwd: dir });
+  let pushChunk: ((text: string) => void) | undefined;
+  let finishExec: (() => void) | undefined;
+  env.exec = (_cmd, opts) => {
+    pushChunk = (text: string) => opts?.onOutput?.(text, BACKGROUND_CONTEXT, { stream: "stdout" });
+    return new Promise((resolve) => {
+      finishExec = () => resolve(ok({ exitCode: 0 }));
+    });
+  };
+
+  const manager = new TaskManager();
+  const th = await createTestHarness({
+    env,
+    extensions: [createCodingToolsExtension(), createTasksExtension({ manager })],
+  });
+  try {
+    th.faux.setResponses([
+      fauxAssistantMessage([fauxToolCall("bash", { command: "emit-stream", background: true })], {
+        stopReason: "toolUse",
+      }),
+      fauxAssistantMessage("started"),
+      fauxAssistantMessage([fauxToolCall("tasks", { action: "list" })], { stopReason: "toolUse" }),
+      fauxAssistantMessage("listed"),
+      fauxAssistantMessage("completed notice"),
+    ]);
+    const conv = await th.createConversation();
+    await (await conv.submit({ type: "input", content: "start" }, BACKGROUND_CONTEXT)).wait(
+      BACKGROUND_CONTEXT,
+    );
+
+    const running = manager.get(conv.id, "task-1");
+    assert.ok(running);
+    assert.equal(running.lastOutputAt, undefined);
+    assert.equal(manager.lastOutputAtOf(conv.id, "task-1"), undefined);
+
+    pushChunk?.("");
+    assert.equal(running.lastOutputAt, undefined);
+
+    pushChunk?.("first-chunk\n");
+    const firstTs = running.lastOutputAt;
+    assert.ok(typeof firstTs === "number" && firstTs > 0);
+    assert.equal(manager.lastOutputAtOf(conv.id, "task-1"), firstTs);
+
+    await waitFor(async () => {
+      const rec = await taskRecord(th, conv.id, "task-1");
+      return rec?.lastOutputAt === firstTs;
+    }, "initial persisted lastOutputAt");
+
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    pushChunk?.("second-chunk\n");
+    const secondTs = running.lastOutputAt;
+    assert.ok(typeof secondTs === "number" && secondTs > firstTs);
+    assert.equal(manager.lastOutputAtOf(conv.id, "task-1"), secondTs);
+
+    const durableDuringThrottle = await taskRecord(th, conv.id, "task-1");
+    assert.equal(durableDuringThrottle?.lastOutputAt, firstTs);
+
+    const stream = await manager.openStream({
+      conversationId: conv.id,
+      record: durableDuringThrottle as BackgroundTaskRecord,
+      readTask: () => taskRecord(th, conv.id, "task-1"),
+      observeTask: () => () => {},
+    });
+    assert.equal(stream.snapshot.task.lastOutputAt, secondTs);
+    stream.close();
+
+    const listTool = createTasksExtension({ manager }).tools?.[0];
+    assert.ok(listTool);
+    const listed = await listTool.execute(
+      { action: "list" },
+      {
+        conversationId: conv.id,
+        snapshot: (token: never, cid: ConversationId, key?: string) =>
+          key === undefined
+            ? th.harness.snapshot(token, cid, BACKGROUND_CONTEXT)
+            : th.harness.snapshot(token, cid, key, BACKGROUND_CONTEXT),
+      } as unknown as ToolExecutionApi,
+      BACKGROUND_CONTEXT,
+    );
+    const listedTasks = (listed as { structuredOutput?: { tasks?: BackgroundTaskRecord[] } })
+      .structuredOutput?.tasks;
+    assert.equal(listedTasks?.[0]?.lastOutputAt, secondTs);
+
+    finishExec?.();
+    const completed = await waitForRecord(th, conv.id, "task-1", "completed");
+    assert.equal(completed.lastOutputAt, secondTs);
+    assert.equal(manager.lastOutputAtOf(conv.id, "task-1"), secondTs);
+
+    await manager.evict(conv.id, "task-1");
+    assert.equal(manager.lastOutputAtOf(conv.id, "task-1"), undefined);
+    await conv.waitForIdle(BACKGROUND_CONTEXT);
+  } finally {
+    await manager.close();
+    await th.cleanup();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("post-restart byte-range log reading works from disk and missing log raises log_unavailable", async () => {
+  const logRoot = await mkdtemp(join(tmpdir(), "eevee-tasks-post-restart-"));
+  const baseStorage = new MemoryStorage();
+  baseStorage.close = () => Promise.resolve();
+  const logPathFn = (conversationId: ConversationId, taskId: string) =>
+    join(logRoot, `${conversationId}-${taskId}.log`);
+
+  const manager1 = new TaskManager({ logPath: logPathFn });
+  const th1 = await createTestHarness({
+    storage: baseStorage,
+    extensions: [createCodingToolsExtension(), createTasksExtension({ manager: manager1 })],
+  });
+
+  let convId!: ConversationId;
+  let finishedRecord!: BackgroundTaskRecord;
+  try {
+    th1.faux.setResponses([
+      fauxAssistantMessage(
+        [
+          fauxToolCall("bash", {
+            command:
+              "node -e \"for (let i = 1; i <= 40; i++) console.log('line-' + String(i).padStart(2, '0') + '-' + 'x'.repeat(16))\"",
+            background: true,
+          }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("started"),
+      fauxAssistantMessage("finished"),
+    ]);
+    const conv = await th1.createConversation();
+    convId = conv.id;
+    await (await conv.submit({ type: "input", content: "go" }, BACKGROUND_CONTEXT)).wait(
+      BACKGROUND_CONTEXT,
+    );
+    finishedRecord = await waitForRecord(th1, convId, "task-1", "completed");
+    await conv.waitForIdle(BACKGROUND_CONTEXT);
+    assert.ok(finishedRecord.logPath && existsSync(finishedRecord.logPath));
+  } finally {
+    await manager1.close();
+    await th1.cleanup();
+  }
+
+  const manager2 = new TaskManager({ logPath: logPathFn });
+  const th2 = await createTestHarness({
+    storage: baseStorage,
+    env: th1.env,
+    extensions: [createCodingToolsExtension(), createTasksExtension({ manager: manager2 })],
+  });
+  try {
+    const head1 = await manager2.readOutput(convId, "task-1", finishedRecord, {
+      mode: "head",
+      bytes: 256,
+    });
+    assert.equal(head1.fromByte, 0);
+    assert.equal(head1.endByte, 256);
+    assert.ok(head1.text.startsWith("line-01-"), head1.text);
+
+    const head2 = await manager2.readOutput(convId, "task-1", finishedRecord, {
+      mode: "head",
+      sinceBytes: head1.endByte,
+      bytes: 256,
+    });
+    assert.equal(head2.fromByte, 256);
+    assert.equal(head2.endByte, 512);
+    assert.notEqual(head2.text, head1.text);
+
+    const pagedBack = await manager2.readOutput(convId, "task-1", finishedRecord, {
+      mode: "tail",
+      bytes: 256,
+      endByte: head2.endByte,
+    });
+    assert.equal(pagedBack.fromByte, 256);
+    assert.equal(pagedBack.endByte, 512);
+    assert.equal(pagedBack.text, head2.text);
+
+    const tail = await manager2.readOutput(convId, "task-1", finishedRecord, {
+      mode: "tail",
+      bytes: 256,
+    });
+    assert.equal(tail.endByte, tail.totalBytes);
+    assert.ok(tail.text.includes("line-40-"), tail.text);
+
+    await rm(finishedRecord.logPath as string, { force: true });
+    await assert.rejects(
+      manager2.readOutput(convId, "task-1", finishedRecord, {}),
+      (err) =>
+        err instanceof TaskLogUnavailableError &&
+        err.code === "log_unavailable" &&
+        err.taskId === "task-1" &&
+        err.logPath === finishedRecord.logPath,
+    );
+
+    th2.faux.setResponses([
+      fauxAssistantMessage([fauxToolCall("tasks", { action: "read", taskId: "task-1" })], {
+        stopReason: "toolUse",
+      }),
+      fauxAssistantMessage("saw missing log"),
+    ]);
+    const conv2 = await th2.harness.conversation(convId, BACKGROUND_CONTEXT);
+    assert.ok(conv2);
+    await (await conv2.submit({ type: "input", content: "read again" }, BACKGROUND_CONTEXT)).wait(
+      BACKGROUND_CONTEXT,
+    );
+    const results = await toolResults(conv2);
+    const readRes = results.find((entry) => entry.toolName === "tasks");
+    assert.ok(readRes);
+    assert.equal(readRes.isError, true);
+    assert.ok(
+      readRes.diagnostics?.some((d) => d.severity === "error" && d.code === "log_unavailable"),
+      JSON.stringify(readRes.diagnostics),
+    );
+  } finally {
+    await manager2.close();
+    await th2.cleanup();
+    await rm(logRoot, { recursive: true, force: true });
   }
 });

@@ -12,16 +12,22 @@ import {
   type ModelsRefreshResult,
   type ModelThinkingLevel,
   type MutableModels,
+  type Provider,
 } from "@earendil-works/pi-ai";
 import type { ModelRef } from "@earendil-works/pi-durable";
 import type { ModelsConfigDiagnostic, ModelChoice as ProtocolModelChoice } from "@eevee/protocol";
-import { errorMessage, isEnoent, isRecord } from "../shared/guards.ts";
+import { isEnoent, isRecord } from "../shared/guards.ts";
 import { expandHome } from "../shared/paths.ts";
 import { REQUEST_AUTH_HEADER_NAMES } from "./auth-headers.ts";
 import { AuthStorage } from "./auth-storage.ts";
-import { type ModelsConfig, ModelsConfigError, parseModelsConfig } from "./model-config.ts";
+import {
+  type LenientModelsConfigParseResult,
+  type ModelsConfig,
+  parseModelsConfig,
+  parseModelsConfigLenient,
+} from "./model-config.ts";
 import { FileModelsStore } from "./models-store.ts";
-import { composeProviders } from "./provider-composer.ts";
+import { composeProviders, composeProvidersLenient } from "./provider-composer.ts";
 
 export const AUTH_FILE = "auth.json";
 export const MODELS_FILE = "models.json";
@@ -69,52 +75,29 @@ function runtimeAuthContext(env?: Readonly<Record<string, string | undefined>>):
   };
 }
 
-function errorPosition(text: string, error: unknown): { line?: number; column?: number } {
-  if (!(error instanceof Error)) return {};
-  const lineMatch = /line (\d+) column (\d+)/i.exec(error.message);
-  if (lineMatch) return { line: Number(lineMatch[1]), column: Number(lineMatch[2]) };
-  const positionMatch = /position (\d+)/i.exec(error.message);
-  if (!positionMatch) return {};
-  const position = Number(positionMatch[1]);
-  const before = text.slice(0, position);
-  const lines = before.split(/\r\n|\r|\n/);
-  return { line: lines.length, column: (lines.at(-1)?.length ?? 0) + 1 };
-}
-
-function diagnosticFor(error: unknown, text = "", fallbackPath = ""): ModelsConfigDiagnostic {
-  return {
-    path: error instanceof ModelsConfigError ? error.path : fallbackPath,
-    message: errorMessage(error),
-    ...errorPosition(text, error),
-  };
-}
-
-type ConfigReadResult = {
+type ComposedRuntimeState = {
   readonly config: ModelsConfig;
-  readonly diagnostics: readonly ModelsConfigDiagnostic[];
-  readonly error?: unknown;
+  readonly models: MutableModels;
+  readonly diagnostics: ModelsConfigDiagnostic[];
 };
 
-async function readModelsConfig(filePath: string, strict: boolean): Promise<ConfigReadResult> {
+async function readModelsConfig(
+  filePath: string,
+  strict: boolean,
+): Promise<LenientModelsConfigParseResult> {
   let text: string;
   try {
     text = await readFile(filePath, "utf8");
   } catch (error) {
     if (isEnoent(error)) {
-      return { config: { providers: {} }, diagnostics: [] };
+      return { config: { providers: {} }, diagnostics: [], fatal: false };
     }
     throw error;
   }
-  try {
-    return { config: parseModelsConfig(text), diagnostics: [] };
-  } catch (error) {
-    if (strict) throw error;
-    return {
-      config: { providers: {} },
-      diagnostics: [diagnosticFor(error, text)],
-      error,
-    };
+  if (strict) {
+    return { config: parseModelsConfig(text), diagnostics: [], fatal: false };
   }
+  return parseModelsConfigLenient(text);
 }
 
 function maskSecret(value: string | undefined): string | undefined {
@@ -143,14 +126,11 @@ export class ModelRuntime {
   readonly #strict: boolean;
   #config: ModelsConfig;
   #models: MutableModels;
+  #pendingModels?: MutableModels;
   #diagnostics: ModelsConfigDiagnostic[];
   #reloadChain: Promise<void> = Promise.resolve();
 
-  private constructor(
-    options: ModelRuntimeOptions,
-    config: ModelsConfig,
-    diagnostics: readonly ModelsConfigDiagnostic[],
-  ) {
+  private constructor(options: ModelRuntimeOptions, loaded: LenientModelsConfigParseResult) {
     this.dir = options.dir;
     this.credentials = new AuthStorage(join(options.dir, AUTH_FILE), options.env);
     this.modelsStore = new FileModelsStore(join(options.dir, MODELS_STORE_FILE));
@@ -158,21 +138,15 @@ export class ModelRuntime {
     this.#identity = options.identity;
     this.#authContext = runtimeAuthContext(options.env);
     this.#strict = options.strict ?? false;
-    this.#config = config;
-    this.#diagnostics = [...diagnostics];
-    try {
-      this.#models = this.compose(config);
-    } catch (error) {
-      if (this.#strict) throw error;
-      this.#diagnostics.push(diagnosticFor(error));
-      this.#config = { providers: {} };
-      this.#models = this.compose(this.#config);
-    }
+    const composed = this.composeState(loaded, this.#strict);
+    this.#config = composed.config;
+    this.#models = composed.models;
+    this.#diagnostics = composed.diagnostics;
   }
 
   static async open(options: ModelRuntimeOptions): Promise<ModelRuntime> {
     const loaded = await readModelsConfig(join(options.dir, MODELS_FILE), options.strict ?? false);
-    const runtime = new ModelRuntime(options, loaded.config, loaded.diagnostics);
+    const runtime = new ModelRuntime(options, loaded);
     await runtime.hydrateStoredCatalogs();
     return runtime;
   }
@@ -198,25 +172,24 @@ export class ModelRuntime {
   async #runReload(options?: { readonly strict?: boolean }): Promise<void> {
     const strict = options?.strict ?? this.#strict;
     const loaded = await readModelsConfig(join(this.dir, MODELS_FILE), strict);
-    let models: MutableModels;
-    let config = loaded.config;
-    const diagnostics = [...loaded.diagnostics];
-    try {
-      models = this.compose(config);
-    } catch (error) {
-      if (strict) throw error;
-      diagnostics.push(diagnosticFor(error));
-      config = { providers: {} };
-      models = this.compose(config);
+    if (!strict && loaded.fatal) {
+      this.#diagnostics = [...loaded.diagnostics];
+      return;
     }
-    this.#config = config;
-    this.#models = models;
-    this.#diagnostics = diagnostics;
-    await this.hydrateStoredCatalogs();
+    const next = this.composeState(loaded, strict);
+    this.#pendingModels = next.models;
+    try {
+      await this.hydrateStoredCatalogs();
+    } finally {
+      this.#pendingModels = undefined;
+    }
+    this.#config = next.config;
+    this.#models = next.models;
+    this.#diagnostics = next.diagnostics;
   }
 
   async hydrateStoredCatalogs(): Promise<ModelsRefreshResult> {
-    return this.#models.refresh({ allowNetwork: false });
+    return (this.#pendingModels ?? this.#models).refresh({ allowNetwork: false });
   }
 
   async getAuthSummary(providerId: string): Promise<ProviderAuthSummary> {
@@ -262,16 +235,36 @@ export class ModelRuntime {
     return { model, thinkingLevel: clampThinkingLevel(model, choice.thinkingLevel) };
   }
 
-  private compose(config: ModelsConfig): MutableModels {
+  private buildModels(providers: readonly Provider[]): MutableModels {
     const models = createModels({
       credentials: this.credentials,
       modelsStore: this.modelsStore,
       authContext: this.#authContext,
       ...(this.#identity === undefined ? {} : { identity: this.#identity }),
     });
-    for (const provider of composeProviders(config, { env: this.#env })) {
+    for (const provider of providers) {
       models.setProvider(provider);
     }
     return models;
+  }
+
+  private composeState(
+    loaded: LenientModelsConfigParseResult,
+    strict: boolean,
+  ): ComposedRuntimeState {
+    if (strict) {
+      const providers = composeProviders(loaded.config, { env: this.#env });
+      return {
+        config: loaded.config,
+        models: this.buildModels(providers),
+        diagnostics: [],
+      };
+    }
+    const composed = composeProvidersLenient(loaded.config, { env: this.#env });
+    return {
+      config: composed.validConfig,
+      models: this.buildModels(composed.providers),
+      diagnostics: [...loaded.diagnostics, ...composed.diagnostics],
+    };
   }
 }

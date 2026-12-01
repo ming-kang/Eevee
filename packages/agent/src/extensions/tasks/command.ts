@@ -64,6 +64,7 @@ export type RunningCommand = {
   /** Set only by an explicit kill request, never by a shutdown cancellation. */
   readonly killed: boolean;
   readonly killReason?: TaskKillReason;
+  readonly lastOutputAt?: number;
   readonly done: Promise<CommandOutcome>;
   output(): CommandOutput;
   outputBytes(): CommandOutputBytes;
@@ -79,6 +80,7 @@ export function startCommand(env: ExecutionEnv, options: StartCommandOptions): R
   const shell: TaskShell = options.shell ?? "bash";
   let killed = false;
   let killReason: TaskKillReason | undefined;
+  let lastOutputAt: number | undefined;
   let settled = false;
   let chunks: Buffer[] = [];
   let retainedBytes = 0;
@@ -116,6 +118,7 @@ export function startCommand(env: ExecutionEnv, options: StartCommandOptions): R
     totalBytes += bytes.length;
     retainedBytes += bytes.length;
     if (bytes.length > 0) {
+      lastOutputAt = Date.now();
       chunks.push(bytes);
     }
     compactRetained();
@@ -262,6 +265,9 @@ export function startCommand(env: ExecutionEnv, options: StartCommandOptions): R
     },
     get killReason() {
       return killReason;
+    },
+    get lastOutputAt() {
+      return lastOutputAt;
     },
     done,
     output: () => {

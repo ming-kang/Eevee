@@ -72,6 +72,7 @@ function sameTaskRecord(a: BackgroundTaskRecord, b: BackgroundTaskRecord): boole
     a.error === b.error &&
     a.cancelReason === b.cancelReason &&
     a.endedAt === b.endedAt &&
+    a.lastOutputAt === b.lastOutputAt &&
     a.logPath === b.logPath &&
     a.logTruncated === b.logTruncated &&
     a.logError === b.logError &&
@@ -126,9 +127,12 @@ export async function openTaskStream(
       ? streamOptions.readOutput(target, readOpts)
       : manager.readOutput(conversationId, taskId, target, readOpts);
 
+  const overlay = (target: BackgroundTaskRecord): BackgroundTaskRecord =>
+    manager.overlayLastOutputAt(conversationId, target);
+
   if (isTaskTerminalStatus(record.status)) {
     return {
-      snapshot: { task: record, output: await readSlice(record, options) },
+      snapshot: { task: overlay(record), output: await readSlice(record, options) },
       terminal: true,
       start: () => {},
       close: () => {},
@@ -142,6 +146,7 @@ export async function openTaskStream(
   const bufferedChunks: string[] = [];
   const bufferedTaskUpdates: (BackgroundTaskRecord | undefined)[] = [];
   let unsubOutput: (() => void) | undefined;
+  let unsubStart: (() => void) | undefined;
   let unsubTask: (() => void) | undefined;
 
   const cleanup = () => {
@@ -149,6 +154,8 @@ export async function openTaskStream(
     closed = true;
     unsubOutput?.();
     unsubOutput = undefined;
+    unsubStart?.();
+    unsubStart = undefined;
     unsubTask?.();
     unsubTask = undefined;
     bufferedChunks.length = 0;
@@ -158,6 +165,7 @@ export async function openTaskStream(
   let enqueueTaskUpdate = (_next?: BackgroundTaskRecord) => {};
   let snapshot: TaskStreamSnapshot;
   let live: CommandOutputBytes | undefined;
+  const currentLive = (): CommandOutputBytes | undefined => live;
   let cursorByte = 0;
 
   const emitChunkText = (text: string) => {
@@ -189,17 +197,35 @@ export async function openTaskStream(
     readonly terminal: boolean;
   }> => {
     if (live === undefined) {
-      const freshTask = (await streamOptions.readTask()) ?? record;
+      const freshTask = overlay((await streamOptions.readTask()) ?? record);
+      if (isTaskTerminalStatus(freshTask.status)) {
+        return {
+          snapshot: { task: freshTask, output: await readSlice(freshTask, options) },
+          terminal: true,
+        };
+      }
+      const startedLive = currentLive();
+      if (startedLive !== undefined) {
+        const output = needsDiskFallback(startedLive.droppedBytes, startedLive.totalBytes, options)
+          ? await readSlice(freshTask, options)
+          : sliceRetainedOutput(
+              startedLive.bytes,
+              startedLive.droppedBytes,
+              startedLive.totalBytes,
+              options,
+            );
+        return { snapshot: { task: freshTask, output }, terminal: false };
+      }
       const output = await readSlice(freshTask, options);
       return {
         snapshot: { task: freshTask, output },
-        terminal: isTaskTerminalStatus(freshTask.status),
+        terminal: false,
       };
     }
     const preOutput = needsDiskFallback(live.droppedBytes, live.totalBytes, options)
       ? await readSlice(record, options)
       : undefined;
-    const freshTask = (await streamOptions.readTask()) ?? record;
+    const freshTask = overlay((await streamOptions.readTask()) ?? record);
     if (isTaskTerminalStatus(freshTask.status)) {
       return {
         snapshot: { task: freshTask, output: await readSlice(freshTask, options) },
@@ -221,9 +247,9 @@ export async function openTaskStream(
       enqueueTaskUpdate(nextRecord);
     });
 
-    const running = manager.get(conversationId, taskId);
-    if (running !== undefined) {
-      unsubOutput = running.onOutput((chunk) => {
+    const attachRunningOutput = (target: NonNullable<ReturnType<TaskManager["get"]>>) => {
+      if (closed || unsubOutput !== undefined) return;
+      unsubOutput = target.onOutput((chunk) => {
         if (closed) return;
         if (!started) {
           bufferedChunks.push(chunk);
@@ -231,7 +257,44 @@ export async function openTaskStream(
         }
         emitChunkText(chunk);
       });
+    };
+
+    const running = manager.get(conversationId, taskId);
+    if (running !== undefined) {
+      attachRunningOutput(running);
       live = running.outputBytes();
+    } else {
+      unsubStart = manager.onTaskStarted(conversationId, taskId, (startedRunning) => {
+        unsubStart = undefined;
+        if (closed || unsubOutput !== undefined) return;
+        attachRunningOutput(startedRunning);
+        const initialBytes = startedRunning.outputBytes();
+        if (!started) {
+          live = initialBytes;
+          return;
+        }
+        while (!closed && cursorByte < initialBytes.totalBytes) {
+          const slice = sliceRetainedOutput(
+            initialBytes.bytes,
+            initialBytes.droppedBytes,
+            initialBytes.totalBytes,
+            {
+              mode: "head",
+              sinceBytes: cursorByte,
+              endByte: initialBytes.totalBytes,
+              bytes: TASK_READ_MAX_BYTES,
+            },
+          );
+          if (
+            slice.fromByte < cursorByte ||
+            slice.endByte <= cursorByte ||
+            slice.text.length === 0
+          ) {
+            break;
+          }
+          emitChunkSlice(slice);
+        }
+      });
     }
 
     const initial = await resolveInitialSnapshot();
@@ -281,14 +344,17 @@ export async function openTaskStream(
 
   const processTaskUpdate = async (incoming?: BackgroundTaskRecord): Promise<void> => {
     if (closed) return;
-    const candidate = incoming ?? (await streamOptions.readTask());
-    if (candidate === undefined || closed) return;
+    const rawCandidate = incoming ?? (await streamOptions.readTask());
+    if (rawCandidate === undefined || closed) return;
+    const candidate = overlay(rawCandidate);
     if (taskStatusPhase(candidate.status) < taskStatusPhase(lastTask.status)) {
       return;
     }
     if (isTaskTerminalStatus(candidate.status)) {
       unsubOutput?.();
       unsubOutput = undefined;
+      unsubStart?.();
+      unsubStart = undefined;
       await emitDiskCatchUp(candidate);
       if (closed) return;
       lastTask = candidate;

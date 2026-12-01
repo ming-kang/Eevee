@@ -1,5 +1,5 @@
 import type { Context } from "@earendil-works/chord/context";
-import { defineTool } from "@earendil-works/pi-durable";
+import { defineTool, type ToolDiagnostic } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { arr, bool, int, num, obj, opt, str } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "../../context/tool-meta.ts";
@@ -20,8 +20,12 @@ const grepStructuredOutput = obj({
   matchLimitReached: opt(num()),
 });
 
-function errorResult(text: string) {
-  return { output: [{ type: "text" as const, text }], isError: true };
+function errorResult(text: string, code: string) {
+  return {
+    output: [{ type: "text" as const, text }],
+    isError: true,
+    diagnostics: [{ severity: "error" as const, code, message: text }],
+  };
 }
 
 function escapeRegExp(text: string): string {
@@ -110,6 +114,7 @@ export const grepTool = withToolPromptMeta(
       if (env === undefined) {
         return errorResult(
           "This tool needs a workspace environment, which this conversation does not have.",
+          "no_env",
         );
       }
       let expression: RegExp;
@@ -117,15 +122,18 @@ export const grepTool = withToolPromptMeta(
         const source = args.literal === true ? escapeRegExp(args.pattern) : args.pattern;
         expression = new RegExp(source, args.ignoreCase === true ? "i" : "");
       } catch (error) {
-        return errorResult(`Invalid regular expression: ${(error as Error).message}`);
+        return errorResult(
+          `Invalid regular expression: ${(error as Error).message}`,
+          "invalid_regex",
+        );
       }
       const effectiveLimit = Math.max(1, Math.floor(args.limit ?? DEFAULT_LIMIT));
       const contextLines = Math.max(0, Math.floor(args.context ?? 0));
 
       const resolved = await env.absolutePath(args.path ?? ".", context);
-      if (!resolved.ok) return errorResult(resolved.error.message);
+      if (!resolved.ok) return errorResult(resolved.error.message, resolved.error.code);
       const info = await env.fileInfo(resolved.value, context);
-      if (!info.ok) return errorResult(`Path not found: ${resolved.value}`);
+      if (!info.ok) return errorResult(`Path not found: ${resolved.value}`, info.error.code);
 
       const targets: { path: string; display: string }[] = [];
       let listingTruncated = false;
@@ -133,7 +141,7 @@ export const grepTool = withToolPromptMeta(
         targets.push({ path: resolved.value, display: resolved.value });
       } else if (info.value.kind === "directory") {
         const listing = await walkFiles(env, args.path ?? ".", context);
-        if (!listing.ok) return errorResult(listing.error);
+        if (!listing.ok) return errorResult(listing.error, "walk_error");
         listingTruncated = listing.truncated;
         for (const entry of listing.entries) {
           if (entry.kind !== "file") continue;
@@ -145,7 +153,7 @@ export const grepTool = withToolPromptMeta(
           });
         }
       } else {
-        return errorResult(`Not a file or directory: ${resolved.value}`);
+        return errorResult(`Not a file or directory: ${resolved.value}`, "invalid_path");
       }
 
       const emitted: string[] = [];
@@ -214,38 +222,63 @@ export const grepTool = withToolPromptMeta(
       }
 
       if (matchCount === 0) {
+        const diagnostics: ToolDiagnostic[] = [];
+        if (oversizeSkipped > 0) {
+          diagnostics.push({
+            severity: "info",
+            code: "oversize_skipped",
+            message: `${oversizeSkipped} files over ${formatSize(MAX_FILE_BYTES)} skipped`,
+          });
+        }
+        if (listingTruncated) {
+          diagnostics.push({
+            severity: "info",
+            code: "listing_truncated",
+            message: "directory listing truncated before every entry was seen",
+          });
+        }
         return {
           output: [{ type: "text" as const, text: "No matches found" }],
           structuredOutput: { matches: [], truncated: false },
+          ...(diagnostics.length > 0 ? { diagnostics } : {}),
         };
       }
       const truncation = truncateHead(emitted.join("\n"), { maxLines: Number.MAX_SAFE_INTEGER });
       let output = truncation.content;
       const notices: string[] = [];
+      const diagnostics: ToolDiagnostic[] = [];
       const details: {
         truncation?: ReturnType<typeof truncateHead>;
         matchLimitReached?: number;
         linesTruncated?: boolean;
       } = {};
       if (matchLimitReached) {
-        notices.push(
-          `${effectiveLimit} matches limit reached. Use limit=${effectiveLimit * 2} for more, or refine pattern`,
-        );
+        const message = `${effectiveLimit} matches limit reached. Use limit=${effectiveLimit * 2} for more, or refine pattern`;
+        notices.push(message);
+        diagnostics.push({ severity: "info", code: "match_limit", message });
         details.matchLimitReached = effectiveLimit;
       }
       if (truncation.truncated) {
-        notices.push(`${formatSize(DEFAULT_MAX_BYTES)} limit reached`);
+        const message = `${formatSize(DEFAULT_MAX_BYTES)} limit reached`;
+        notices.push(message);
+        diagnostics.push({ severity: "info", code: "truncated", message });
         details.truncation = truncation;
       }
       if (linesTruncated) {
-        notices.push("Some lines truncated to 500 chars. Use read tool to see full lines");
+        const message = "Some lines truncated to 500 chars. Use read tool to see full lines";
+        notices.push(message);
+        diagnostics.push({ severity: "info", code: "lines_truncated", message });
         details.linesTruncated = true;
       }
       if (oversizeSkipped > 0) {
-        notices.push(`${oversizeSkipped} files over ${formatSize(MAX_FILE_BYTES)} skipped`);
+        const message = `${oversizeSkipped} files over ${formatSize(MAX_FILE_BYTES)} skipped`;
+        notices.push(message);
+        diagnostics.push({ severity: "info", code: "oversize_skipped", message });
       }
       if (listingTruncated) {
-        notices.push("directory listing truncated before every entry was seen");
+        const message = "directory listing truncated before every entry was seen";
+        notices.push(message);
+        diagnostics.push({ severity: "info", code: "listing_truncated", message });
       }
       if (notices.length > 0) output += `\n\n[${notices.join(". ")}]`;
       return {
@@ -256,6 +289,7 @@ export const grepTool = withToolPromptMeta(
           ...(matchLimitReached ? { matchLimitReached: effectiveLimit } : {}),
         },
         ...(Object.keys(details).length > 0 ? { details } : {}),
+        ...(diagnostics.length > 0 ? { diagnostics } : {}),
       };
     },
   }),

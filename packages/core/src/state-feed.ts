@@ -5,7 +5,7 @@ import {
   type Harness,
   LiveDoc,
 } from "@earendil-works/pi-durable";
-import { TaskRecordDoc, TasksBoardDoc } from "@eevee/agent";
+import { type TaskManager, TaskRecordDoc, TasksBoardDoc } from "@eevee/agent";
 import type { ProjectId, ProjectState } from "@eevee/protocol";
 import { InboxItemDoc, ProjectIndexDoc, TicketDoc } from "./docs.ts";
 import { SerialPass } from "./serial-pass.ts";
@@ -34,6 +34,7 @@ export class ProjectStateFeed {
   readonly #harness: Harness;
   readonly #projectId: ProjectId;
   readonly #context: Context;
+  readonly #taskManager: TaskManager | undefined;
   readonly #listeners = new Set<(state: ProjectState) => void>();
   readonly #pass: SerialPass;
   readonly #observation: CommitObservation;
@@ -44,11 +45,16 @@ export class ProjectStateFeed {
   constructor(
     harness: Harness,
     projectId: ProjectId,
-    options: { readonly context?: Context; readonly onError?: (error: unknown) => void } = {},
+    options: {
+      readonly context?: Context;
+      readonly taskManager?: TaskManager;
+      readonly onError?: (error: unknown) => void;
+    } = {},
   ) {
     this.#harness = harness;
     this.#projectId = projectId;
     this.#context = options.context ?? BACKGROUND_CONTEXT;
+    this.#taskManager = options.taskManager;
     this.#pass = new SerialPass(() => this.#refresh(), {
       ...(options.onError === undefined ? {} : { onError: options.onError }),
     });
@@ -65,7 +71,13 @@ export class ProjectStateFeed {
   }
 
   async read(context: Context = this.#context): Promise<ProjectState> {
-    const next = await readProjectState(this.#harness, this.#projectId, this.#version, context);
+    const next = await readProjectState(
+      this.#harness,
+      this.#projectId,
+      this.#version,
+      context,
+      this.#taskManager,
+    );
     return this.#adopt(next);
   }
 
@@ -96,6 +108,7 @@ export class ProjectStateFeed {
       this.#projectId,
       this.#version,
       this.#context,
+      this.#taskManager,
     );
     this.#adopt(next);
   }

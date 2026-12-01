@@ -31,6 +31,7 @@ import {
   getBuiltinProviders,
 } from "@earendil-works/pi-ai/providers/all";
 import { radiusProvider } from "@earendil-works/pi-ai/providers/radius";
+import type { ModelsConfigDiagnostic } from "@eevee/protocol";
 import {
   isConfigValueConfigured,
   resolveConfigValue,
@@ -44,6 +45,7 @@ import {
   type ModelOverrideConfig,
   type ModelsConfig,
   ModelsConfigError,
+  modelsConfigDiagnosticFor,
   type ProviderConfig,
 } from "./model-config.ts";
 import { normalizeThinkingLevelMapForRuntime } from "./thinking-map.ts";
@@ -52,6 +54,12 @@ export type ComposeEnvironment = Readonly<Record<string, string | undefined>>;
 
 export type ComposeOptions = {
   readonly env?: ComposeEnvironment;
+};
+
+export type LenientComposeResult = {
+  readonly providers: Provider[];
+  readonly validConfig: ModelsConfig;
+  readonly diagnostics: readonly ModelsConfigDiagnostic[];
 };
 
 const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -817,29 +825,65 @@ export function validateComposedModelsConfig(config: ModelsConfig): void {
   }
 }
 
+function composeSingleProvider(
+  providerId: string,
+  providerConfig: ProviderConfig,
+  builtin: Provider | undefined,
+  env: ComposeEnvironment | undefined,
+): Provider {
+  if (builtin) {
+    const wrapped = wrapProvider(builtin, providerConfig, env);
+    const transformed = wrapped.getAllModels?.() ?? wrapped.getModels();
+    validateAuthHeaderApis(providerId, providerConfig, transformed);
+    return wrapped;
+  }
+  if (providerConfig.oauth === "radius") {
+    const base = createRadiusProvider(providerId, providerConfig);
+    const wrapped = wrapProvider(base, providerConfig, env);
+    wrapped.getModels();
+    return wrapped;
+  }
+  return createCustomProvider(providerId, providerConfig, env);
+}
+
 export function composeProviders(config: ModelsConfig, options?: ComposeOptions): Provider[] {
   const builtins = new Map(builtinProviders().map((provider) => [provider.id, provider]));
   const configured = new Map<string, Provider>();
 
   for (const [providerId, providerConfig] of Object.entries(config.providers)) {
     const builtin = builtins.get(providerId);
-    if (builtin) {
-      const wrapped = wrapProvider(builtin, providerConfig, options?.env);
-      const transformed = wrapped.getAllModels?.() ?? wrapped.getModels();
-      validateAuthHeaderApis(providerId, providerConfig, transformed);
-      configured.set(providerId, wrapped);
-      builtins.delete(providerId);
-      continue;
-    }
-    if (providerConfig.oauth === "radius") {
-      const base = createRadiusProvider(providerId, providerConfig);
-      const wrapped = wrapProvider(base, providerConfig, options?.env);
-      wrapped.getModels();
-      configured.set(providerId, wrapped);
-      continue;
-    }
-    configured.set(providerId, createCustomProvider(providerId, providerConfig, options?.env));
+    const composed = composeSingleProvider(providerId, providerConfig, builtin, options?.env);
+    configured.set(providerId, composed);
+    if (builtin) builtins.delete(providerId);
   }
 
   return [...builtins.values(), ...configured.values()];
+}
+
+export function composeProvidersLenient(
+  config: ModelsConfig,
+  options?: ComposeOptions,
+): LenientComposeResult {
+  const builtins = new Map(builtinProviders().map((provider) => [provider.id, provider]));
+  const configured = new Map<string, Provider>();
+  const validEntries: [string, ProviderConfig][] = [];
+  const diagnostics: ModelsConfigDiagnostic[] = [];
+
+  for (const [providerId, providerConfig] of Object.entries(config.providers)) {
+    const builtin = builtins.get(providerId);
+    try {
+      const composed = composeSingleProvider(providerId, providerConfig, builtin, options?.env);
+      configured.set(providerId, composed);
+      validEntries.push([providerId, providerConfig]);
+      if (builtin) builtins.delete(providerId);
+    } catch (error) {
+      diagnostics.push(modelsConfigDiagnosticFor(error, "", `providers.${providerId}`));
+    }
+  }
+
+  return {
+    providers: [...builtins.values(), ...configured.values()],
+    validConfig: { providers: Object.fromEntries(validEntries) },
+    diagnostics,
+  };
 }

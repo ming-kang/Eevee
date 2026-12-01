@@ -1,6 +1,7 @@
-import { defineTool } from "@earendil-works/pi-durable";
+import { defineTool, type ToolDiagnostic } from "@earendil-works/pi-durable";
 import { arr, bool, int, num, obj, opt, str } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "../../context/tool-meta.ts";
+import { DEFAULT_MAX_BYTES, formatSize } from "../../shared/truncate.ts";
 import { formatTruncatedListing, matchGlob, walkFiles } from "./listings.ts";
 
 const DEFAULT_LIMIT = 1000;
@@ -11,8 +12,12 @@ const findStructuredOutput = obj({
   resultLimitReached: opt(num()),
 });
 
-function errorResult(text: string) {
-  return { output: [{ type: "text" as const, text }], isError: true };
+function errorResult(text: string, code: string) {
+  return {
+    output: [{ type: "text" as const, text }],
+    isError: true,
+    diagnostics: [{ severity: "error" as const, code, message: text }],
+  };
 }
 
 export const findTool = withToolPromptMeta(
@@ -35,11 +40,12 @@ export const findTool = withToolPromptMeta(
       if (env === undefined) {
         return errorResult(
           "This tool needs a workspace environment, which this conversation does not have.",
+          "no_env",
         );
       }
       const effectiveLimit = Math.max(1, Math.floor(args.limit ?? DEFAULT_LIMIT));
       const listing = await walkFiles(env, args.path ?? ".", context);
-      if (!listing.ok) return errorResult(listing.error);
+      if (!listing.ok) return errorResult(listing.error, "walk_error");
 
       const matched: string[] = [];
       let resultLimitReached = false;
@@ -56,14 +62,39 @@ export const findTool = withToolPromptMeta(
         return {
           output: [{ type: "text" as const, text: "No files found matching pattern" }],
           structuredOutput: { paths: [], truncated: false },
+          ...(listing.truncated
+            ? {
+                diagnostics: [
+                  {
+                    severity: "info" as const,
+                    code: "listing_truncated",
+                    message: "directory listing truncated before every entry was seen",
+                  },
+                ],
+              }
+            : {}),
         };
       }
       const notices: string[] = [];
-      if (resultLimitReached) notices.push(`${effectiveLimit} results limit reached`);
+      const diagnostics: ToolDiagnostic[] = [];
+      if (resultLimitReached) {
+        const message = `${effectiveLimit} results limit reached`;
+        notices.push(message);
+        diagnostics.push({ severity: "info", code: "result_limit", message });
+      }
       if (listing.truncated) {
-        notices.push("directory listing truncated before every entry was seen");
+        const message = "directory listing truncated before every entry was seen";
+        notices.push(message);
+        diagnostics.push({ severity: "info", code: "listing_truncated", message });
       }
       const { text, truncation } = formatTruncatedListing(matched, notices);
+      if (truncation.truncated) {
+        diagnostics.push({
+          severity: "info",
+          code: "truncated",
+          message: `${formatSize(DEFAULT_MAX_BYTES)} limit reached`,
+        });
+      }
       const details = {
         ...(resultLimitReached ? { resultLimitReached: effectiveLimit } : {}),
         ...(truncation.truncated ? { truncation } : {}),
@@ -76,6 +107,7 @@ export const findTool = withToolPromptMeta(
           ...(resultLimitReached ? { resultLimitReached: effectiveLimit } : {}),
         },
         ...(Object.keys(details).length > 0 ? { details } : {}),
+        ...(diagnostics.length > 0 ? { diagnostics } : {}),
       };
     },
   }),

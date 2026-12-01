@@ -14,6 +14,24 @@ export const TASK_READ_DEFAULT_BYTES = 8 * 1024;
 export const TASK_READ_MAX_BYTES = 48 * 1024;
 export const MAX_FILTER_SCAN_BYTES = 20 * 1024 * 1024;
 
+export class TaskLogUnavailableError extends Error {
+  readonly code = "log_unavailable" as const;
+  readonly taskId: string;
+  readonly logPath?: string;
+
+  constructor(taskId: string, logPath?: string, options?: ErrorOptions) {
+    super(
+      logPath === undefined
+        ? `Log for task ${taskId} is no longer available.`
+        : `Log for task ${taskId} is no longer available (${logPath}).`,
+      options,
+    );
+    this.name = "TaskLogUnavailableError";
+    this.taskId = taskId;
+    if (logPath !== undefined) this.logPath = logPath;
+  }
+}
+
 const FILTER_CHUNK_BYTES = 64 * 1024;
 
 export function clampReadBytes(bytes?: number): number {

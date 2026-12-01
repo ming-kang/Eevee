@@ -296,9 +296,9 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     compact: (ticketId, instructions, context = BACKGROUND_CONTEXT) =>
       runtime.compactTicket(ticketId, instructions, context),
     get: (ticketId, context = BACKGROUND_CONTEXT) =>
-      readTicketViewByRawId(harness, ticketId, context),
+      readTicketViewByRawId(harness, ticketId, context, runtime.tasks),
     list: async (context = BACKGROUND_CONTEXT) =>
-      (await readProjectState(harness, runtime.projectId, 0, context)).tickets,
+      (await readProjectState(harness, runtime.projectId, 0, context, runtime.tasks)).tickets,
     entries: async (ticketId, query, limit, cursor, context = BACKGROUND_CONTEXT) =>
       (await runtime.resolveTicketConversation(ticketId, context)).entries(
         query,
@@ -313,9 +313,9 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
       return harness.observeConversation(conversation.id, observer, context, window);
     },
     listTasks: (ticketId, options, context = BACKGROUND_CONTEXT) =>
-      listTicketTasks(harness, ticketId, options, context),
+      listTicketTasks(harness, ticketId, options, context, runtime.tasks),
     listProjectTasks: (options, context = BACKGROUND_CONTEXT) =>
-      listProjectTasks(harness, options, context),
+      listProjectTasks(harness, options, context, runtime.tasks),
     readTask: (ticketId, taskId, options, context = BACKGROUND_CONTEXT) =>
       readTicketTaskOutput(harness, runtime.tasks, ticketId, taskId, options, context),
     subscribeTaskStream: (ticketId, taskId, options, context = BACKGROUND_CONTEXT) =>

@@ -3,7 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { ToolExecutionApi } from "@earendil-works/pi-durable";
+import type { ToolDiagnostic, ToolExecutionApi } from "@earendil-works/pi-durable";
 import type { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import {
   createCodingToolsExtension,
@@ -291,4 +291,77 @@ test("readonly tools are replay-safe", () => {
   for (const tool of [lsTool, findTool, grepTool]) {
     assert.equal(tool.replay, "safe");
   }
+});
+
+test("ls, find, and grep emit native ToolExecutionResult.diagnostics for notices and errors", async () => {
+  const diagnosticsOf = (result: unknown): readonly ToolDiagnostic[] | undefined =>
+    (result as { diagnostics?: readonly ToolDiagnostic[] }).diagnostics;
+
+  await withEnv(async (env) => {
+    const lsErr = await lsTool.execute({ path: "does-not-exist" }, apiFor(env), BACKGROUND_CONTEXT);
+    assert.equal((lsErr as { isError?: boolean }).isError, true);
+    assert.ok(diagnosticsOf(lsErr)?.some((d) => d.severity === "error"));
+
+    await writeFile(join(env.cwd, "a.txt"), "hit\nhit\nhit\n");
+    await writeFile(join(env.cwd, "b.txt"), `${"z".repeat(600)} needle\n`);
+
+    const lsClean = await lsTool.execute({}, apiFor(env), BACKGROUND_CONTEXT);
+    assert.equal(diagnosticsOf(lsClean), undefined);
+
+    const lsLimited = await lsTool.execute({ limit: 1 }, apiFor(env), BACKGROUND_CONTEXT);
+    assert.ok(
+      diagnosticsOf(lsLimited)?.some((d) => d.severity === "info" && d.code === "entry_limit"),
+    );
+    assert.ok(outputText(lsLimited).includes("1 entries limit reached"));
+
+    const findErr = await findTool.execute(
+      { pattern: "*.txt", path: "missing-dir" },
+      apiFor(env),
+      BACKGROUND_CONTEXT,
+    );
+    assert.equal((findErr as { isError?: boolean }).isError, true);
+    assert.ok(diagnosticsOf(findErr)?.some((d) => d.severity === "error"));
+
+    const findLimited = await findTool.execute(
+      { pattern: "*.txt", limit: 1 },
+      apiFor(env),
+      BACKGROUND_CONTEXT,
+    );
+    assert.ok(
+      diagnosticsOf(findLimited)?.some((d) => d.severity === "info" && d.code === "result_limit"),
+    );
+    assert.ok(outputText(findLimited).includes("1 results limit reached"));
+
+    const grepBadRegex = await grepTool.execute({ pattern: "[" }, apiFor(env), BACKGROUND_CONTEXT);
+    assert.equal((grepBadRegex as { isError?: boolean }).isError, true);
+    assert.ok(
+      diagnosticsOf(grepBadRegex)?.some(
+        (d) => d.severity === "error" && d.code === "invalid_regex",
+      ),
+    );
+
+    const grepLimited = await grepTool.execute(
+      { pattern: "hit", limit: 2 },
+      apiFor(env),
+      BACKGROUND_CONTEXT,
+    );
+    assert.ok(
+      diagnosticsOf(grepLimited)?.some((d) => d.severity === "info" && d.code === "match_limit"),
+    );
+
+    const grepLongLine = await grepTool.execute(
+      { pattern: "needle" },
+      apiFor(env),
+      BACKGROUND_CONTEXT,
+    );
+    assert.ok(
+      diagnosticsOf(grepLongLine)?.some(
+        (d) => d.severity === "info" && d.code === "lines_truncated",
+      ),
+    );
+    assert.equal(
+      (grepLongLine as { details?: { linesTruncated?: boolean } }).details?.linesTruncated,
+      true,
+    );
+  });
 });

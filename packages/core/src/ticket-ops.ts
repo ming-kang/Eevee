@@ -16,7 +16,13 @@ import {
   UserEntry,
   type UserInput,
 } from "@earendil-works/pi-durable";
-import { isTaskActiveStatus, type ModelChoice, TaskRecordDoc, TasksBoardDoc } from "@eevee/agent";
+import {
+  isTaskActiveStatus,
+  type ModelChoice,
+  type TaskManager,
+  TaskRecordDoc,
+  TasksBoardDoc,
+} from "@eevee/agent";
 import type {
   CloseTicketRequest,
   CreateTicketRequest,
@@ -216,9 +222,10 @@ export async function readTicketViewByRawId(
   reader: DocumentReader,
   rawTicketId: string,
   context: Context = BACKGROUND_CONTEXT,
+  taskManager?: TaskManager,
 ): Promise<TicketView> {
   const ticket = await resolveTicketDoc(reader, rawTicketId, context);
-  return readTicketView(reader, ticket.id, context);
+  return readTicketView(reader, ticket.id, context, taskManager);
 }
 
 async function countActiveTasksInTx(tx: Tx, conversationId: ConversationId): Promise<number> {

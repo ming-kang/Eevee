@@ -1392,3 +1392,203 @@ test("ModelRuntime.getAuthSummary does not re-execute !command apiKey", async ()
     assert.equal(hits.length, 1);
   });
 });
+
+test("ModelRuntime isolates broken custom providers from healthy custom providers", async () => {
+  await withTempDir(async (dir) => {
+    const file = join(dir, "models.json");
+    const mixedConfig = JSON.stringify({
+      providers: {
+        healthy: {
+          baseUrl: "http://localhost:11434/v1",
+          api: "openai-completions",
+          models: [{ id: "qwen" }],
+        },
+        badSchema: {
+          baseUrl: 42,
+          api: "openai-completions",
+          models: [{ id: "broken-schema" }],
+        },
+        badApi: {
+          baseUrl: "http://localhost:1/v1",
+          api: "not-a-real-api",
+          models: [{ id: "broken-api" }],
+        },
+        badAuthHeader: {
+          baseUrl: "http://localhost:1/v1beta",
+          api: "google-generative-ai",
+          apiKey: "k",
+          authHeader: true,
+          models: [{ id: "broken-auth" }],
+        },
+      },
+    });
+    await writeFile(file, mixedConfig);
+
+    const assertIsolated = (runtime: ModelRuntime) => {
+      assert.ok(runtime.resolveModel({ provider: "healthy", modelId: "qwen" }));
+      assert.ok(runtime.models().getModel("healthy", "qwen"));
+      assert.deepEqual(Object.keys(runtime.config().providers), ["healthy"]);
+      assert.equal(runtime.models().getProvider("badSchema"), undefined);
+      assert.equal(runtime.models().getProvider("badApi"), undefined);
+      assert.equal(runtime.models().getProvider("badAuthHeader"), undefined);
+
+      const diagnostics = runtime.configDiagnostics();
+      assert.equal(diagnostics.length, 3);
+      assert.ok(diagnostics.some((diag) => diag.path === "providers.badSchema.baseUrl"));
+      assert.ok(
+        diagnostics.some(
+          (diag) => diag.path === "providers.badApi" && /unknown api/.test(diag.message),
+        ),
+      );
+      assert.ok(diagnostics.some((diag) => diag.path === "providers.badAuthHeader.authHeader"));
+    };
+
+    const opened = await ModelRuntime.open({ dir, env: {} });
+    assertIsolated(opened);
+    await assert.rejects(ModelRuntime.open({ dir, env: {}, strict: true }), ModelsConfigError);
+
+    await writeFile(file, "{}");
+    const reloaded = await ModelRuntime.open({ dir, env: {} });
+    await writeFile(file, mixedConfig);
+    await reloaded.reload();
+    assertIsolated(reloaded);
+  });
+});
+
+test("ModelRuntime falls back broken built-in overrides to unmodified built-in while keeping healthy custom providers", async () => {
+  const baseline = composeProviders({ providers: {} }, { env: {} });
+  const baselineGoogle = baseline.find((provider) => provider.id === "google")?.getModels()[0];
+  const baselineAnthropic = baseline
+    .find((provider) => provider.id === "anthropic")
+    ?.getModels()[0];
+  assert.ok(baselineGoogle);
+  assert.ok(baselineAnthropic);
+
+  await withTempDir(async (dir) => {
+    await writeFile(
+      join(dir, "models.json"),
+      JSON.stringify({
+        providers: {
+          google: {
+            baseUrl: "https://broken-google.example",
+            apiKey: "k",
+            authHeader: true,
+          },
+          anthropic: {
+            baseUrl: 123,
+          },
+          ollama: {
+            baseUrl: "http://localhost:11434/v1",
+            api: "openai-completions",
+            models: [{ id: "llama3" }],
+          },
+        },
+      }),
+    );
+
+    const runtime = await ModelRuntime.open({ dir, env: {} });
+    assert.ok(runtime.resolveModel({ provider: "ollama", modelId: "llama3" }));
+    assert.deepEqual(Object.keys(runtime.config().providers), ["ollama"]);
+
+    const googleModel = runtime.resolveModel({ provider: "google", modelId: baselineGoogle.id });
+    assert.ok(googleModel);
+    assert.equal(googleModel.baseUrl, baselineGoogle.baseUrl);
+    assert.notEqual(googleModel.baseUrl, "https://broken-google.example");
+
+    const anthropicModel = runtime.resolveModel({
+      provider: "anthropic",
+      modelId: baselineAnthropic.id,
+    });
+    assert.ok(anthropicModel);
+    assert.equal(anthropicModel.baseUrl, baselineAnthropic.baseUrl);
+
+    const diagnostics = runtime.configDiagnostics();
+    assert.equal(diagnostics.length, 2);
+    assert.ok(diagnostics.some((diag) => diag.path === "providers.anthropic.baseUrl"));
+    assert.ok(diagnostics.some((diag) => diag.path === "providers.google.authHeader"));
+  });
+});
+
+test("ModelRuntime.reload() preserves healthy state transactionally on invalid JSON, strict errors, and hydration failures", async () => {
+  await withTempDir(async (dir) => {
+    const file = join(dir, "models.json");
+    const providerConfig = (port: number, modelId: string) => ({
+      baseUrl: `http://localhost:${port}/v1`,
+      api: "openai-completions",
+      models: [{ id: modelId }],
+    });
+
+    await writeFile(file, JSON.stringify({ providers: { p1: providerConfig(1, "m1") } }));
+    const runtime = await ModelRuntime.open({ dir, env: {} });
+    assert.ok(runtime.resolveModel({ provider: "p1", modelId: "m1" }));
+    assert.deepEqual(runtime.configDiagnostics(), []);
+
+    await writeFile(file, '{\n  "providers": { bad json\n}');
+    await runtime.reload();
+    assert.ok(runtime.resolveModel({ provider: "p1", modelId: "m1" }));
+    assert.deepEqual(Object.keys(runtime.config().providers), ["p1"]);
+    assert.equal(runtime.configDiagnostics().length, 1);
+    assert.match(runtime.configDiagnostics()[0]?.message ?? "", /invalid JSON/);
+    assert.ok(runtime.configDiagnostics()[0]?.line);
+
+    await assert.rejects(runtime.reload({ strict: true }), ModelsConfigError);
+    assert.ok(runtime.resolveModel({ provider: "p1", modelId: "m1" }));
+    assert.deepEqual(Object.keys(runtime.config().providers), ["p1"]);
+
+    await writeFile(file, JSON.stringify({ providers: [] }));
+    await runtime.reload();
+    assert.ok(runtime.resolveModel({ provider: "p1", modelId: "m1" }));
+    assert.deepEqual(Object.keys(runtime.config().providers), ["p1"]);
+    assert.equal(runtime.configDiagnostics()[0]?.path, "providers");
+
+    await writeFile(file, JSON.stringify({ providers: { p2: providerConfig(2, "m2") } }));
+    await runtime.reload();
+    assert.deepEqual(runtime.configDiagnostics(), []);
+    assert.equal(runtime.resolveModel({ provider: "p1", modelId: "m1" }), undefined);
+    assert.ok(runtime.resolveModel({ provider: "p2", modelId: "m2" }));
+
+    await writeFile(file, JSON.stringify({ providers: { p3: providerConfig(3, "m3") } }));
+    const originalHydrate = runtime.hydrateStoredCatalogs.bind(runtime);
+    let releaseHydrate!: () => void;
+    const hydrateGate = new Promise<void>((resolve) => {
+      releaseHydrate = resolve;
+    });
+    let hydrateEntered!: () => void;
+    const enteredPromise = new Promise<void>((resolve) => {
+      hydrateEntered = resolve;
+    });
+    runtime.hydrateStoredCatalogs = async () => {
+      hydrateEntered();
+      await hydrateGate;
+      throw new Error("simulated store corruption");
+    };
+
+    const failingReload = runtime.reload();
+    await enteredPromise;
+    assert.ok(runtime.resolveModel({ provider: "p2", modelId: "m2" }));
+    assert.equal(runtime.resolveModel({ provider: "p3", modelId: "m3" }), undefined);
+    releaseHydrate();
+    await assert.rejects(failingReload, /simulated store corruption/);
+    assert.ok(runtime.resolveModel({ provider: "p2", modelId: "m2" }));
+    assert.equal(runtime.resolveModel({ provider: "p3", modelId: "m3" }), undefined);
+    assert.deepEqual(Object.keys(runtime.config().providers), ["p2"]);
+
+    runtime.hydrateStoredCatalogs = originalHydrate;
+    await runtime.reload({ strict: true });
+    assert.ok(runtime.resolveModel({ provider: "p3", modelId: "m3" }));
+    assert.deepEqual(runtime.configDiagnostics(), []);
+
+    await writeFile(
+      file,
+      JSON.stringify({
+        providers: {
+          broken: { baseUrl: "http://localhost:4/v1", api: "bad-api", models: [{ id: "m4" }] },
+        },
+      }),
+    );
+    await assert.rejects(runtime.reload({ strict: true }), ModelsConfigError);
+    assert.ok(runtime.resolveModel({ provider: "p3", modelId: "m3" }));
+    assert.deepEqual(Object.keys(runtime.config().providers), ["p3"]);
+    assert.deepEqual(runtime.configDiagnostics(), []);
+  });
+});

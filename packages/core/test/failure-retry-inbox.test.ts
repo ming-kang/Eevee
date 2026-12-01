@@ -22,7 +22,15 @@ import {
   type SubmissionId,
 } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
-import { NOTICE_ENTRY_KIND, openProject, ProjectError, type ProjectHandle } from "../src/index.ts";
+import { type RunningCommand, TaskManager } from "@eevee/agent";
+import {
+  NOTICE_ENTRY_KIND,
+  openProject,
+  ProjectError,
+  type ProjectHandle,
+  readTicketTaskOutput,
+  subscribeTicketTaskStream,
+} from "../src/index.ts";
 
 const MODEL_ID = "faux-1";
 
@@ -551,6 +559,155 @@ test("ticket task ops (listTasks, listProjectTasks, readTask, subscribeTaskStrea
     await project.router.send(`inspect-logs-for: ${draft.ticket.id}`);
     await project.root.waitForIdle(BACKGROUND_CONTEXT);
     assert.ok(logsToolOutput.includes("ERROR: needle match"));
+  } finally {
+    await project?.close();
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+test("readTicketTaskOutput reads byte ranges post-restart from disk and throws log_unavailable when log is deleted", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "eevee-core-log-restart-"));
+  const logDir = join(dir, "task-logs");
+  await writeFile(
+    join(dir, "chunked.mjs"),
+    "for (let i = 1; i <= 35; i++) console.log('row-' + String(i).padStart(2, '0') + '-' + 'p'.repeat(16));",
+  );
+  const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
+  const models = createModels();
+  models.setProvider(faux.provider);
+
+  const brain: FauxResponseFactory = (context) => {
+    const last = lastMessage(context);
+    if (last?.role === "user") {
+      const text = messageText(last);
+      if (text.includes("run-chunked-script")) {
+        return fauxAssistantMessage(
+          [fauxToolCall("bash", { command: "node chunked.mjs", background: true })],
+          { stopReason: "toolUse" },
+        );
+      }
+      if (text.includes("Background task")) {
+        return fauxAssistantMessage("chunked done");
+      }
+    }
+    if (last?.role === "toolResult" && last.toolName === "bash") {
+      return fauxAssistantMessage("started chunked");
+    }
+    return fauxAssistantMessage("ack");
+  };
+  faux.setResponses(Array.from({ length: 15 }, () => brain));
+
+  let project: ProjectHandle | undefined;
+  try {
+    project = await openProject(new MemoryStorage(), {
+      cwd: dir,
+      models,
+      modelSlots: {
+        router: { provider: faux.provider.id, modelId: MODEL_ID },
+        worker: { provider: faux.provider.id, modelId: MODEL_ID },
+      },
+      taskLogPath: (convId, taskId) => join(logDir, `${convId}-${taskId}.log`),
+      codemode: false,
+      baseExtensionOptions: { globalDir: join(dir, "no-global") },
+    });
+
+    const draft = await project.tickets.create({
+      title: "Chunked log reader",
+      body: "run-chunked-script",
+    });
+    await project.tickets.start(draft.ticket.id);
+
+    await waitFor(
+      async () =>
+        (await project?.tickets.listTasks(draft.ticket.id, { status: "finished" }))?.length === 1,
+      "chunked task-1 finished",
+    );
+
+    const tasks = await project.tickets.listTasks(draft.ticket.id);
+    const task1 = tasks[0];
+    assert.ok(task1?.logPath);
+    assert.ok(typeof task1.lastOutputAt === "number" && task1.lastOutputAt > 0);
+
+    const viewBeforeOverlay = await project.tickets.get(draft.ticket.id);
+    const convId = viewBeforeOverlay.ticket.execution?.conversationId as ConversationId;
+    assert.ok(convId !== undefined);
+    const liveOverrideTs = (task1.lastOutputAt ?? 0) + 5_000;
+    const liveOverlayStub: RunningCommand = {
+      shell: "bash",
+      command: task1.command,
+      rewrittenNul: false,
+      settled: false,
+      ready: Promise.resolve(),
+      killed: false,
+      lastOutputAt: liveOverrideTs,
+      done: new Promise(() => {}),
+      output: () => ({ text: "", totalBytes: 0, droppedBytes: 0 }),
+      outputBytes: () => ({ bytes: Buffer.alloc(0), totalBytes: 0, droppedBytes: 0 }),
+      onOutput: () => () => {},
+      kill: () => {},
+      detachCancel: () => {},
+    };
+    project.tasks.attach(convId, "task-1", liveOverlayStub);
+    try {
+      const overlaidTicketTasks = await project.tickets.listTasks(draft.ticket.id);
+      assert.equal(overlaidTicketTasks[0]?.lastOutputAt, liveOverrideTs);
+      const overlaidProjectTasks = await project.tickets.listProjectTasks();
+      assert.equal(overlaidProjectTasks[0]?.lastOutputAt, liveOverrideTs);
+      const overlaidRead = await project.tickets.readTask(draft.ticket.id, "task-1");
+      assert.equal(overlaidRead.task.lastOutputAt, liveOverrideTs);
+      const overlaidView = await project.tickets.get(draft.ticket.id);
+      assert.equal(overlaidView.tasks[0]?.lastOutputAt, liveOverrideTs);
+      const overlaidState = await project.state();
+      const stateTicket = overlaidState.tickets.find((t) => t.ticket.id === draft.ticket.id);
+      assert.equal(stateTicket?.tasks[0]?.lastOutputAt, liveOverrideTs);
+    } finally {
+      project.tasks.delete(convId, "task-1", false);
+    }
+
+    const freshManager = new TaskManager();
+    const head1 = await readTicketTaskOutput(
+      project.harness,
+      freshManager,
+      draft.ticket.id,
+      "task-1",
+      { mode: "head", bytes: 256 },
+    );
+    assert.equal(head1.output.fromByte, 0);
+    assert.equal(head1.output.endByte, 256);
+    assert.ok(head1.output.text.startsWith("row-01-"), head1.output.text);
+
+    const head2 = await readTicketTaskOutput(
+      project.harness,
+      freshManager,
+      draft.ticket.id,
+      "task-1",
+      { mode: "head", sinceBytes: head1.output.endByte, bytes: 256 },
+    );
+    assert.equal(head2.output.fromByte, 256);
+    assert.equal(head2.output.endByte, 512);
+
+    const back = await readTicketTaskOutput(
+      project.harness,
+      freshManager,
+      draft.ticket.id,
+      "task-1",
+      { mode: "tail", bytes: 256, endByte: head2.output.endByte },
+    );
+    assert.equal(back.output.fromByte, 256);
+    assert.equal(back.output.endByte, 512);
+    assert.equal(back.output.text, head2.output.text);
+
+    await rm(task1.logPath, { force: true });
+
+    await assert.rejects(
+      readTicketTaskOutput(project.harness, freshManager, draft.ticket.id, "task-1"),
+      (err) => err instanceof ProjectError && err.code === "log_unavailable",
+    );
+    await assert.rejects(
+      subscribeTicketTaskStream(project.harness, freshManager, draft.ticket.id, "task-1"),
+      (err) => err instanceof ProjectError && err.code === "log_unavailable",
+    );
+    await freshManager.close();
   } finally {
     await project?.close();
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });

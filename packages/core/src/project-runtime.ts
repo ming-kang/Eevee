@@ -231,6 +231,7 @@ export class ProjectRuntime {
 
       this.#stateFeed = new ProjectStateFeed(harness, this.projectId, {
         context: this.#livingContext,
+        taskManager: this.tasks,
         ...(this.#deps.onPumpError === undefined ? {} : { onError: this.#deps.onPumpError }),
       });
       this.#pump = new ProjectPump(harness, {
