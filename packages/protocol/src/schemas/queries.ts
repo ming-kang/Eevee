@@ -11,11 +11,11 @@ export const EntriesQuerySchema = obj({
 });
 export type EntriesQuery = Static<typeof EntriesQuerySchema>;
 
-export const ListWorkerTasksQuerySchema = obj({
+export const ListTasksQuerySchema = obj({
   status: opt(TaskListStatusFilterSchema),
   limit: opt(int({ minimum: 1, maximum: 100 })),
 });
-export type ListWorkerTasksQuery = Static<typeof ListWorkerTasksQuerySchema>;
+export type ListTasksQuery = Static<typeof ListTasksQuerySchema>;
 
 const TASK_STREAM_QUERY_PROPERTIES = {
   mode: opt(TaskReadModeSchema),
@@ -23,16 +23,16 @@ const TASK_STREAM_QUERY_PROPERTIES = {
   sinceBytes: opt(int({ minimum: 0 })),
 } as const;
 
-export const StreamWorkerTaskQuerySchema = obj(TASK_STREAM_QUERY_PROPERTIES);
-export type StreamWorkerTaskQuery = Static<typeof StreamWorkerTaskQuerySchema>;
+export const StreamTaskQuerySchema = obj(TASK_STREAM_QUERY_PROPERTIES);
+export type StreamTaskQuery = Static<typeof StreamTaskQuerySchema>;
 
-export const ReadWorkerTaskQuerySchema = obj({
+export const ReadTaskQuerySchema = obj({
   ...TASK_STREAM_QUERY_PROPERTIES,
   endByte: opt(int({ minimum: 0 })),
   filter: opt(str({ minLength: 1 })),
   contextLines: opt(int({ minimum: 0, maximum: TASK_FILTER_MAX_CONTEXT_LINES })),
 });
-export type ReadWorkerTaskQuery = Static<typeof ReadWorkerTaskQuerySchema>;
+export type ReadTaskQuery = Static<typeof ReadTaskQuerySchema>;
 
 export const ModelsQuerySchema = obj({
   provider: opt(str({ minLength: 1 })),

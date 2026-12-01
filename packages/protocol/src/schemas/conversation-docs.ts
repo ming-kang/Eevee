@@ -15,14 +15,14 @@ import {
 } from "@earendil-works/pi-schema";
 import {
   BackgroundTaskStatusSchema,
-  QuestionIdSchema,
+  InboxIdSchema,
+  InboxKindSchema,
   TaskCancelReasonSchema,
   ThinkingLevelSchema,
   TicketIdSchema,
   type UsageStatePayload,
   UsageStateSchema,
   validateWithSchema,
-  WorkerIdSchema,
 } from "./common.ts";
 
 export const TextContentBlockSchema = obj(
@@ -157,7 +157,7 @@ export const LiveDocPayloadSchema = obj(
 );
 export type LiveDocPayload = Static<typeof LiveDocPayloadSchema>;
 
-export const InboxInputItemSchema = obj(
+export const ConversationInboxInputItemSchema = obj(
   {
     id: num(),
     mode: oneOf(["steer", "followUp"]),
@@ -167,15 +167,25 @@ export const InboxInputItemSchema = obj(
   },
   { open: true },
 );
-export const InboxWriteItemSchema = obj(
+export type ConversationInboxInputItem = Static<typeof ConversationInboxInputItemSchema>;
+
+export const ConversationInboxWriteItemSchema = obj(
   { id: num(), mode: lit("write"), entry: obj({}, { open: true }) },
   { open: true },
 );
-export const InboxItemSchema = union([InboxInputItemSchema, InboxWriteItemSchema]);
-export type InboxItem = Static<typeof InboxItemSchema>;
+export type ConversationInboxWriteItem = Static<typeof ConversationInboxWriteItemSchema>;
 
-export const InboxDocPayloadSchema = obj({ items: opt(arr(InboxItemSchema)) }, { open: true });
-export type InboxDocPayload = Static<typeof InboxDocPayloadSchema>;
+export const ConversationInboxItemSchema = union([
+  ConversationInboxInputItemSchema,
+  ConversationInboxWriteItemSchema,
+]);
+export type ConversationInboxItem = Static<typeof ConversationInboxItemSchema>;
+
+export const ConversationInboxDocPayloadSchema = obj(
+  { items: opt(arr(ConversationInboxItemSchema)) },
+  { open: true },
+);
+export type ConversationInboxDocPayload = Static<typeof ConversationInboxDocPayloadSchema>;
 
 export const AgentDocPayloadSchema = obj(
   {
@@ -197,53 +207,74 @@ export const AgentDocPayloadSchema = obj(
 );
 export type AgentDocPayload = Static<typeof AgentDocPayloadSchema>;
 
-export const WorkerFailedNoticeDataSchema = obj(
+export const HandoffNoticeDataSchema = obj(
   {
-    type: lit("worker_failed"),
-    workerId: WorkerIdSchema,
-    workerName: str(),
-    ticketId: opt(TicketIdSchema),
-    taskId: opt(num()),
+    type: lit("handoff"),
+    ticketId: TicketIdSchema,
+    ticketTitle: str(),
+    epoch: int({ minimum: 1 }),
+    conversationId: int({ minimum: 1 }),
+    answerEntryId: int({ minimum: 1 }),
+  },
+  { open: true },
+);
+export type HandoffNoticeData = Static<typeof HandoffNoticeDataSchema>;
+
+export const ExecutionFailedNoticeDataSchema = obj(
+  {
+    type: lit("execution_failed"),
+    ticketId: TicketIdSchema,
+    ticketTitle: str(),
+    epoch: int({ minimum: 1 }),
+    taskId: opt(int({ minimum: 1 })),
     reason: str(),
     detail: opt(str()),
   },
   { open: true },
 );
-
-export const HandoffNoticeDataSchema = obj(
-  {
-    type: lit("handoff"),
-    workerId: WorkerIdSchema,
-    workerName: str(),
-    ticketId: opt(TicketIdSchema),
-    answerEntryId: opt(num()),
-  },
-  { open: true },
-);
+export type ExecutionFailedNoticeData = Static<typeof ExecutionFailedNoticeDataSchema>;
 
 export const TicketUpdatedNoticeDataSchema = obj(
   {
     type: lit("ticket_updated"),
     ticketId: TicketIdSchema,
     title: str(),
+    revision: int({ minimum: 1 }),
   },
   { open: true },
 );
+export type TicketUpdatedNoticeData = Static<typeof TicketUpdatedNoticeDataSchema>;
 
-export const QuestionAnsweredNoticeDataSchema = obj(
+export const InboxAnsweredNoticeDataSchema = obj(
   {
-    type: lit("question_answered"),
-    questionId: QuestionIdSchema,
-    answers: arr(str()),
+    type: lit("inbox_answered"),
+    inboxId: InboxIdSchema,
+    ticketId: opt(TicketIdSchema),
+    kind: InboxKindSchema,
+    answers: opt(arr(str())),
+    response: opt(str()),
   },
   { open: true },
 );
+export type InboxAnsweredNoticeData = Static<typeof InboxAnsweredNoticeDataSchema>;
+
+export const InboxDismissedNoticeDataSchema = obj(
+  {
+    type: lit("inbox_dismissed"),
+    inboxId: InboxIdSchema,
+    ticketId: opt(TicketIdSchema),
+    kind: InboxKindSchema,
+  },
+  { open: true },
+);
+export type InboxDismissedNoticeData = Static<typeof InboxDismissedNoticeDataSchema>;
 
 export const NoticeDataSchema = union([
-  WorkerFailedNoticeDataSchema,
   HandoffNoticeDataSchema,
+  ExecutionFailedNoticeDataSchema,
   TicketUpdatedNoticeDataSchema,
-  QuestionAnsweredNoticeDataSchema,
+  InboxAnsweredNoticeDataSchema,
+  InboxDismissedNoticeDataSchema,
 ]);
 export type NoticeData = Static<typeof NoticeDataSchema>;
 
@@ -272,8 +303,10 @@ export function parseLiveDocPayload(raw: unknown): LiveDocPayload | undefined {
   return parseOptionalWithSchema(LiveDocPayloadSchema, raw);
 }
 
-export function parseInboxDocPayload(raw: unknown): InboxDocPayload | undefined {
-  return parseOptionalWithSchema(InboxDocPayloadSchema, raw);
+export function parseConversationInboxDocPayload(
+  raw: unknown,
+): ConversationInboxDocPayload | undefined {
+  return parseOptionalWithSchema(ConversationInboxDocPayloadSchema, raw);
 }
 
 export function parseAgentDocPayload(raw: unknown): AgentDocPayload | undefined {

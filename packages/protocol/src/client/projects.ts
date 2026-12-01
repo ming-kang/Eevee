@@ -1,111 +1,69 @@
+import { type ProjectId, type StreamEndEvent, StreamEndEventSchema } from "../schemas/common.ts";
 import {
-  type QuestionId,
-  type StreamEndEvent,
-  StreamEndEventSchema,
-  type TaskListStatusFilter,
-  type TaskReadMode,
-  type TicketId,
-  type WorkerId,
-} from "../schemas/common.ts";
-import {
-  AllBoardsRemovedEventSchema,
-  AllBoardsSnapshotEventSchema,
-  AllBoardsUpdateEventSchema,
-  type AnswerQuestionRequest,
-  type AnswerQuestionResponse,
-  AnswerQuestionResponseSchema,
-  type BackgroundTaskRecordPayload,
-  type BoardViewPayload,
-  BoardViewSchema,
   type CreateProjectRequest,
   type CreateProjectResponse,
   CreateProjectResponseSchema,
-  type CreateTicketRequest,
   type DeleteProjectResponse,
   DeleteProjectResponseSchema,
-  type DeleteTicketResponse,
-  DeleteTicketResponseSchema,
   type GetProjectResponse,
   GetProjectResponseSchema,
-  type KillWorkerTaskResponse,
-  KillWorkerTaskResponseSchema,
   type ListProjectFilesResponse,
   ListProjectFilesResponseSchema,
   type ListProjectsResponse,
   ListProjectsResponseSchema,
   type ListProjectTasksResponse,
   ListProjectTasksResponseSchema,
-  type ListWorkerTasksResponse,
-  ListWorkerTasksResponseSchema,
   type MemoryForestResponse,
   MemoryForestResponseSchema,
   type MemorySearchResponse,
   MemorySearchResponseSchema,
   type MemorySpanZoomResponse,
   MemorySpanZoomResponseSchema,
-  type OutputSlice,
+  type ProjectActivitySummary,
   type ProjectMemoryResponse,
   ProjectMemoryResponseSchema,
+  type ProjectState,
+  ProjectStateRemovedEventSchema,
+  ProjectStateSchema,
+  ProjectSummariesSnapshotEventSchema,
+  ProjectSummaryRemovedEventSchema,
+  ProjectSummaryUpdateEventSchema,
   type ProjectUsageResponse,
   ProjectUsageResponseSchema,
   type PutProjectMemoryRequest,
-  type ReadWorkerTaskResponse,
-  ReadWorkerTaskResponseSchema,
-  type SpawnWorkerRequest,
-  type SpawnWorkerResponse,
-  SpawnWorkerResponseSchema,
-  TaskStreamChunkEventSchema,
-  TaskStreamSnapshotEventSchema,
-  TaskStreamStatusEventSchema,
-  type TicketResponse,
-  TicketResponseSchema,
   type UpdateProjectRequest,
-  type UpdateTicketRequest,
-  type UpdateWorkerRequest,
-  type WorkerResponse,
-  WorkerResponseSchema,
 } from "../schemas/project.ts";
+import type { ListTasksOptions } from "./tickets.ts";
 import { buildQuery, type HttpTransport } from "./transport.ts";
 
-export type BoardStreamEvent =
-  | { readonly type: "board"; readonly board: BoardViewPayload }
+export type ProjectStateStreamEvent =
+  | { readonly type: "state"; readonly state: ProjectState }
+  | { readonly type: "removed"; readonly projectId: ProjectId }
   | {
       readonly type: "end";
       readonly reason: StreamEndEvent["reason"];
       readonly message?: string;
     };
 
-export type AllBoardsStreamEvent =
-  | { readonly type: "snapshot"; readonly boards: Record<string, BoardViewPayload> }
+export type ProjectSummariesStreamEvent =
   | {
-      readonly type: "board";
-      readonly projectId: string;
-      readonly board: BoardViewPayload;
+      readonly type: "snapshot";
+      readonly summaries: Record<string, ProjectActivitySummary>;
     }
-  | { readonly type: "removed"; readonly projectId: string }
+  | {
+      readonly type: "summary";
+      readonly projectId: ProjectId;
+      readonly summary: ProjectActivitySummary;
+    }
+  | { readonly type: "removed"; readonly projectId: ProjectId }
   | {
       readonly type: "end";
       readonly reason: StreamEndEvent["reason"];
       readonly message?: string;
     };
 
-export type StreamBoardOptions = { readonly signal?: AbortSignal };
-
-export type ReadWorkerTaskOptions = {
-  readonly mode?: TaskReadMode;
-  readonly bytes?: number;
-  readonly sinceBytes?: number;
-  readonly endByte?: number;
-  readonly filter?: string;
-  readonly contextLines?: number;
-  readonly signal?: AbortSignal;
-};
-
-export type ListWorkerTasksOptions = {
-  readonly status?: TaskListStatusFilter;
-  readonly limit?: number;
-  readonly signal?: AbortSignal;
-};
+export type StreamProjectStateOptions = { readonly signal?: AbortSignal };
+export type StreamProjectSummariesOptions = { readonly signal?: AbortSignal };
 
 export type ListProjectFilesOptions = {
   readonly q?: string;
@@ -113,44 +71,17 @@ export type ListProjectFilesOptions = {
   readonly signal?: AbortSignal;
 };
 
-export type StreamWorkerTaskOptions = {
-  readonly mode?: TaskReadMode;
-  readonly bytes?: number;
-  readonly sinceBytes?: number;
-  readonly signal?: AbortSignal;
-};
-
-export type TaskStreamEvent =
-  | {
-      readonly type: "snapshot";
-      readonly task: BackgroundTaskRecordPayload;
-      readonly output: OutputSlice;
-    }
-  | {
-      readonly type: "chunk";
-      readonly text: string;
-      readonly fromByte: number;
-      readonly endByte: number;
-      readonly totalBytes: number;
-    }
-  | { readonly type: "status"; readonly task: BackgroundTaskRecordPayload }
-  | {
-      readonly type: "end";
-      readonly reason: StreamEndEvent["reason"];
-      readonly message?: string;
-    };
-
 export function createProjectsClient(transport: HttpTransport) {
   return {
+    listProjects(signal?: AbortSignal): Promise<ListProjectsResponse> {
+      return transport.get("/projects", ListProjectsResponseSchema, signal);
+    },
+
     createProject(
       input: CreateProjectRequest,
       signal?: AbortSignal,
     ): Promise<CreateProjectResponse> {
       return transport.post("/projects", CreateProjectResponseSchema, input, signal);
-    },
-
-    listProjects(signal?: AbortSignal): Promise<ListProjectsResponse> {
-      return transport.get("/projects", ListProjectsResponseSchema, signal);
     },
 
     getProject(id: string, signal?: AbortSignal): Promise<GetProjectResponse> {
@@ -175,6 +106,108 @@ export function createProjectsClient(transport: HttpTransport) {
         `/projects/${encodeURIComponent(id)}`,
         DeleteProjectResponseSchema,
         signal,
+      );
+    },
+
+    getProjectState(projectId: string, signal?: AbortSignal): Promise<ProjectState> {
+      return transport.get(
+        `/projects/${encodeURIComponent(projectId)}/state`,
+        ProjectStateSchema,
+        signal,
+      );
+    },
+
+    streamProjectState(
+      projectId: string,
+      opts?: StreamProjectStateOptions,
+    ): AsyncGenerator<ProjectStateStreamEvent> {
+      const path = `/projects/${encodeURIComponent(projectId)}/state/stream`;
+      return transport.streamDecodedSse<ProjectStateStreamEvent>(
+        path,
+        {
+          signal: opts?.signal,
+          isTerminal: (event) => event.type === "end" || event.type === "removed",
+        },
+        (sse) => {
+          if (sse.event === "state") {
+            const state = transport.decodeSseEvent(
+              sse,
+              ProjectStateSchema,
+              "project state SSE payload",
+            );
+            return { type: "state", state };
+          }
+          if (sse.event === "removed") {
+            const parsed = transport.decodeSseEvent(
+              sse,
+              ProjectStateRemovedEventSchema,
+              "project state removed SSE payload",
+            );
+            return { type: "removed", projectId: parsed.projectId };
+          }
+          if (sse.event === "end") {
+            const end = transport.decodeSseEvent(
+              sse,
+              StreamEndEventSchema,
+              "project state end SSE payload",
+            );
+            return {
+              type: "end",
+              reason: end.reason,
+              ...(end.message === undefined ? {} : { message: end.message }),
+            };
+          }
+          return undefined;
+        },
+      );
+    },
+
+    streamProjectSummaries(
+      opts?: StreamProjectSummariesOptions,
+    ): AsyncGenerator<ProjectSummariesStreamEvent> {
+      const path = "/projects/summary/stream";
+      return transport.streamDecodedSse<ProjectSummariesStreamEvent>(
+        path,
+        { signal: opts?.signal, isTerminal: (event) => event.type === "end" },
+        (sse) => {
+          if (sse.event === "snapshot") {
+            const parsed = transport.decodeSseEvent(
+              sse,
+              ProjectSummariesSnapshotEventSchema,
+              "project summaries snapshot SSE payload",
+            );
+            return { type: "snapshot", summaries: parsed.summaries };
+          }
+          if (sse.event === "summary") {
+            const parsed = transport.decodeSseEvent(
+              sse,
+              ProjectSummaryUpdateEventSchema,
+              "project summary update SSE payload",
+            );
+            return { type: "summary", projectId: parsed.projectId, summary: parsed.summary };
+          }
+          if (sse.event === "removed") {
+            const parsed = transport.decodeSseEvent(
+              sse,
+              ProjectSummaryRemovedEventSchema,
+              "project summary removed SSE payload",
+            );
+            return { type: "removed", projectId: parsed.projectId };
+          }
+          if (sse.event === "end") {
+            const end = transport.decodeSseEvent(
+              sse,
+              StreamEndEventSchema,
+              "project summaries end SSE payload",
+            );
+            return {
+              type: "end",
+              reason: end.reason,
+              ...(end.message === undefined ? {} : { message: end.message }),
+            };
+          }
+          return undefined;
+        },
       );
     },
 
@@ -243,59 +276,6 @@ export function createProjectsClient(transport: HttpTransport) {
       );
     },
 
-    answerQuestion(
-      projectId: string,
-      questionId: QuestionId,
-      input: AnswerQuestionRequest,
-      signal?: AbortSignal,
-    ): Promise<AnswerQuestionResponse> {
-      return transport.post(
-        `/projects/${encodeURIComponent(projectId)}/questions/${encodeURIComponent(questionId)}/answer`,
-        AnswerQuestionResponseSchema,
-        input,
-        signal,
-      );
-    },
-
-    createTicket(
-      projectId: string,
-      input: CreateTicketRequest,
-      signal?: AbortSignal,
-    ): Promise<TicketResponse> {
-      return transport.post(
-        `/projects/${encodeURIComponent(projectId)}/tickets`,
-        TicketResponseSchema,
-        input,
-        signal,
-      );
-    },
-
-    updateTicket(
-      projectId: string,
-      ticketId: TicketId,
-      input: UpdateTicketRequest,
-      signal?: AbortSignal,
-    ): Promise<TicketResponse> {
-      return transport.patch(
-        `/projects/${encodeURIComponent(projectId)}/tickets/${encodeURIComponent(ticketId)}`,
-        TicketResponseSchema,
-        input,
-        signal,
-      );
-    },
-
-    deleteTicket(
-      projectId: string,
-      ticketId: TicketId,
-      signal?: AbortSignal,
-    ): Promise<DeleteTicketResponse> {
-      return transport.del(
-        `/projects/${encodeURIComponent(projectId)}/tickets/${encodeURIComponent(ticketId)}`,
-        DeleteTicketResponseSchema,
-        signal,
-      );
-    },
-
     listProjectFiles(
       projectId: string,
       opts?: ListProjectFilesOptions,
@@ -310,233 +290,13 @@ export function createProjectsClient(transport: HttpTransport) {
 
     listProjectTasks(
       projectId: string,
-      opts?: ListWorkerTasksOptions,
+      opts?: ListTasksOptions,
     ): Promise<ListProjectTasksResponse> {
       const query = buildQuery({ status: opts?.status, limit: opts?.limit });
       return transport.get(
         `/projects/${encodeURIComponent(projectId)}/tasks${query}`,
         ListProjectTasksResponseSchema,
         opts?.signal,
-      );
-    },
-
-    listWorkerTasks(
-      projectId: string,
-      workerId: WorkerId,
-      opts?: ListWorkerTasksOptions,
-    ): Promise<ListWorkerTasksResponse> {
-      const query = buildQuery({ status: opts?.status, limit: opts?.limit });
-      return transport.get(
-        `/projects/${encodeURIComponent(projectId)}/workers/${encodeURIComponent(workerId)}/tasks${query}`,
-        ListWorkerTasksResponseSchema,
-        opts?.signal,
-      );
-    },
-
-    readWorkerTask(
-      projectId: string,
-      workerId: WorkerId,
-      taskId: string,
-      opts?: ReadWorkerTaskOptions,
-    ): Promise<ReadWorkerTaskResponse> {
-      const query = buildQuery({
-        mode: opts?.mode,
-        bytes: opts?.bytes,
-        sinceBytes: opts?.sinceBytes,
-        endByte: opts?.endByte,
-        filter: opts?.filter,
-        contextLines: opts?.contextLines,
-      });
-      return transport.get(
-        `/projects/${encodeURIComponent(projectId)}/workers/${encodeURIComponent(workerId)}/tasks/${encodeURIComponent(taskId)}${query}`,
-        ReadWorkerTaskResponseSchema,
-        opts?.signal,
-      );
-    },
-
-    streamWorkerTask(
-      projectId: string,
-      workerId: WorkerId,
-      taskId: string,
-      opts?: StreamWorkerTaskOptions,
-    ): AsyncGenerator<TaskStreamEvent> {
-      const query = buildQuery({
-        mode: opts?.mode,
-        bytes: opts?.bytes,
-        sinceBytes: opts?.sinceBytes,
-      });
-      const path = `/projects/${encodeURIComponent(projectId)}/workers/${encodeURIComponent(workerId)}/tasks/${encodeURIComponent(taskId)}/stream${query}`;
-      return transport.streamDecodedSse<TaskStreamEvent>(
-        path,
-        { signal: opts?.signal, isTerminal: (event) => event.type === "end" },
-        (sse) => {
-          if (sse.event === "snapshot") {
-            const parsed = transport.decodeSseEvent(
-              sse,
-              TaskStreamSnapshotEventSchema,
-              "task snapshot SSE payload",
-            );
-            return { type: "snapshot", task: parsed.task, output: parsed.output };
-          }
-          if (sse.event === "chunk") {
-            const parsed = transport.decodeSseEvent(
-              sse,
-              TaskStreamChunkEventSchema,
-              "task chunk SSE payload",
-            );
-            return {
-              type: "chunk",
-              text: parsed.text,
-              fromByte: parsed.fromByte,
-              endByte: parsed.endByte,
-              totalBytes: parsed.totalBytes,
-            };
-          }
-          if (sse.event === "status") {
-            const parsed = transport.decodeSseEvent(
-              sse,
-              TaskStreamStatusEventSchema,
-              "task status SSE payload",
-            );
-            return { type: "status", task: parsed.task };
-          }
-          if (sse.event === "end") {
-            const parsed = transport.decodeSseEvent(
-              sse,
-              StreamEndEventSchema,
-              "task end SSE payload",
-            );
-            return {
-              type: "end",
-              reason: parsed.reason,
-              ...(parsed.message === undefined ? {} : { message: parsed.message }),
-            };
-          }
-          return undefined;
-        },
-      );
-    },
-
-    killWorkerTask(
-      projectId: string,
-      workerId: WorkerId,
-      taskId: string,
-      signal?: AbortSignal,
-    ): Promise<KillWorkerTaskResponse> {
-      return transport.post(
-        `/projects/${encodeURIComponent(projectId)}/workers/${encodeURIComponent(workerId)}/tasks/${encodeURIComponent(taskId)}/kill`,
-        KillWorkerTaskResponseSchema,
-        undefined,
-        signal,
-      );
-    },
-
-    getBoard(projectId: string, signal?: AbortSignal): Promise<BoardViewPayload> {
-      return transport.get(
-        `/projects/${encodeURIComponent(projectId)}/board`,
-        BoardViewSchema,
-        signal,
-      );
-    },
-
-    streamBoard(projectId: string, opts?: StreamBoardOptions): AsyncGenerator<BoardStreamEvent> {
-      const path = `/projects/${encodeURIComponent(projectId)}/board/stream`;
-      return transport.streamDecodedSse<BoardStreamEvent>(
-        path,
-        { signal: opts?.signal, isTerminal: (event) => event.type === "end" },
-        (sse) => {
-          if (sse.event === "board") {
-            const board = transport.decodeSseEvent(sse, BoardViewSchema, "board SSE payload");
-            return { type: "board", board };
-          }
-          if (sse.event === "end") {
-            const end = transport.decodeSseEvent(
-              sse,
-              StreamEndEventSchema,
-              "board end SSE payload",
-            );
-            return {
-              type: "end",
-              reason: end.reason,
-              ...(end.message === undefined ? {} : { message: end.message }),
-            };
-          }
-          return undefined;
-        },
-      );
-    },
-
-    spawnWorker(
-      projectId: string,
-      input: SpawnWorkerRequest,
-      signal?: AbortSignal,
-    ): Promise<SpawnWorkerResponse> {
-      return transport.post(
-        `/projects/${encodeURIComponent(projectId)}/workers`,
-        SpawnWorkerResponseSchema,
-        input,
-        signal,
-      );
-    },
-
-    updateWorker(
-      projectId: string,
-      workerId: WorkerId,
-      input: UpdateWorkerRequest,
-      signal?: AbortSignal,
-    ): Promise<WorkerResponse> {
-      return transport.patch(
-        `/projects/${encodeURIComponent(projectId)}/workers/${encodeURIComponent(workerId)}`,
-        WorkerResponseSchema,
-        input,
-        signal,
-      );
-    },
-
-    streamAllBoards(opts?: StreamBoardOptions): AsyncGenerator<AllBoardsStreamEvent> {
-      const path = "/boards/stream";
-      return transport.streamDecodedSse<AllBoardsStreamEvent>(
-        path,
-        { signal: opts?.signal, isTerminal: (event) => event.type === "end" },
-        (sse) => {
-          if (sse.event === "snapshot") {
-            const parsed = transport.decodeSseEvent(
-              sse,
-              AllBoardsSnapshotEventSchema,
-              "boards snapshot SSE payload",
-            );
-            return { type: "snapshot", boards: parsed.boards };
-          }
-          if (sse.event === "board") {
-            const parsed = transport.decodeSseEvent(
-              sse,
-              AllBoardsUpdateEventSchema,
-              "boards update SSE payload",
-            );
-            return { type: "board", projectId: parsed.projectId, board: parsed.board };
-          }
-          if (sse.event === "removed") {
-            const parsed = transport.decodeSseEvent(
-              sse,
-              AllBoardsRemovedEventSchema,
-              "boards removed SSE payload",
-            );
-            return { type: "removed", projectId: parsed.projectId };
-          }
-          if (sse.event === "end") {
-            const end = transport.decodeSseEvent(
-              sse,
-              StreamEndEventSchema,
-              "boards end SSE payload",
-            );
-            return {
-              type: "end",
-              reason: end.reason,
-              ...(end.message === undefined ? {} : { message: end.message }),
-            };
-          }
-          return undefined;
-        },
       );
     },
   };

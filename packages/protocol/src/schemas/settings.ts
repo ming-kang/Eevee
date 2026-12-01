@@ -18,12 +18,6 @@ import { McpServerConfigSchema } from "./mcp.ts";
 import { ModelProfilesDocumentSchema } from "./providers.ts";
 import { SkillPolicyMapSchema } from "./skills.ts";
 
-export const PromptTemplateSchema = obj({
-  name: str({ minLength: 1 }),
-  content: str({ minLength: 1 }),
-});
-export type PromptTemplate = Static<typeof PromptTemplateSchema>;
-
 const CONTEXT_RATIO_SCHEMA = num({ minimum: MIN_CONTEXT_RATIO, maximum: MAX_CONTEXT_RATIO });
 
 export const EngineSettingsSchema = obj({
@@ -37,7 +31,6 @@ export const EngineSettingsSchema = obj({
   models: opt(ModelSlotsOverrideSchema),
   tools: opt(ToolsSettingsSchema),
   routerInstructions: opt(str()),
-  promptTemplates: opt(arr(PromptTemplateSchema)),
 });
 export type EngineSettings = Static<typeof EngineSettingsSchema>;
 
@@ -53,7 +46,6 @@ export const EngineSettingsPatchSchema = obj({
   tools: opt(nullable(ToolsSettingsSchema)),
   merge: opt(bool()),
   routerInstructions: opt(nullable(str())),
-  promptTemplates: opt(nullable(arr(PromptTemplateSchema))),
 });
 export type EngineSettingsPatch = Static<typeof EngineSettingsPatchSchema>;
 
@@ -113,8 +105,9 @@ export const ProjectDiagnosticSchema = obj({
   id: str({ minLength: 1 }),
   title: str({ minLength: 1 }),
   state: oneOf(["active", "hibernated"]),
-  activeWorkers: opt(int({ minimum: 0 })),
-  totalWorkers: opt(int({ minimum: 0 })),
+  activeTickets: opt(int({ minimum: 0 })),
+  totalTickets: opt(int({ minimum: 0 })),
+  pendingInbox: opt(int({ minimum: 0 })),
   dreamerRunning: bool(),
 });
 export type ProjectDiagnostic = Static<typeof ProjectDiagnosticSchema>;

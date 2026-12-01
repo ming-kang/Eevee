@@ -138,3 +138,31 @@ export const ListEntriesResponseSchema = obj({
   nextCursor: opt(str({ minLength: 1 })),
 });
 export type ListEntriesResponse = Static<typeof ListEntriesResponseSchema>;
+
+export const InlineMessageAttachmentSchema = obj({
+  kind: lit("inline"),
+  name: opt(str({ minLength: 1 })),
+  mimeType: str({ minLength: 1 }),
+  data: str({ minLength: 1 }),
+});
+export type InlineMessageAttachment = Static<typeof InlineMessageAttachmentSchema>;
+
+export const WorkspaceMessageAttachmentSchema = obj({
+  kind: lit("workspace"),
+  workspace: int({ minimum: 0 }),
+  path: str({ minLength: 1 }),
+  name: opt(str({ minLength: 1 })),
+  mimeType: opt(str({ minLength: 1 })),
+});
+export type WorkspaceMessageAttachment = Static<typeof WorkspaceMessageAttachmentSchema>;
+
+export const MessageAttachmentSchema = union([
+  InlineMessageAttachmentSchema,
+  WorkspaceMessageAttachmentSchema,
+]);
+export type MessageAttachment = Static<typeof MessageAttachmentSchema>;
+
+export const CompactConversationRequestSchema = obj({
+  instructions: opt(str()),
+});
+export type CompactConversationRequest = Static<typeof CompactConversationRequestSchema>;

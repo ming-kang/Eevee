@@ -1,8 +1,8 @@
 import type { Schema, Static } from "@earendil-works/pi-schema";
 import {
   API_PREFIX,
-  type Problem,
-  ProblemSchema,
+  type ApiError,
+  ApiErrorSchema,
   parseWithSchema,
   validateWithSchema,
 } from "../schemas/common.ts";
@@ -10,13 +10,13 @@ import { parseSseStream, type SseEvent } from "../sse.ts";
 
 export class EeveeApiError extends Error {
   readonly status: number;
-  readonly problem: Problem;
+  readonly error: ApiError;
 
-  constructor(status: number, problem: Problem) {
-    super(problem.detail ? `${problem.message}: ${problem.detail}` : problem.message);
+  constructor(status: number, error: ApiError) {
+    super(error.detail ? `${error.message}: ${error.detail}` : error.message);
     this.name = "EeveeApiError";
     this.status = status;
-    this.problem = problem;
+    this.error = error;
   }
 }
 
@@ -194,7 +194,7 @@ export class HttpTransport {
     if (text.length > 0) {
       try {
         const parsed: unknown = JSON.parse(text);
-        const checked = validateWithSchema(ProblemSchema, parsed);
+        const checked = validateWithSchema(ApiErrorSchema, parsed);
         if (checked.ok) return new EeveeApiError(response.status, checked.value);
       } catch {}
     }

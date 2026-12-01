@@ -3,6 +3,8 @@ import {
   HealthResponseSchema,
   type OkResponse,
   OkResponseSchema,
+  type ReadinessReport,
+  ReadinessReportSchema,
 } from "../schemas/common.ts";
 import type { ListDirectoriesQuery } from "../schemas/queries.ts";
 import {
@@ -51,8 +53,8 @@ export function createSettingsClient(transport: HttpTransport) {
       return transport.get("/health", HealthResponseSchema, signal);
     },
 
-    shutdown(signal?: AbortSignal): Promise<OkResponse> {
-      return transport.post("/shutdown", OkResponseSchema, undefined, signal);
+    ready(signal?: AbortSignal): Promise<ReadinessReport> {
+      return transport.get("/ready", ReadinessReportSchema, signal);
     },
 
     getSettings(signal?: AbortSignal): Promise<EngineSettings> {

@@ -11,31 +11,23 @@ import {
   opt,
   type Static,
   str,
-  union,
   unsafe,
 } from "@earendil-works/pi-schema";
 import { ENV_VAR_NAME_PATTERN } from "../context-budget.ts";
-import { MAX_MESSAGE_ATTACHMENTS } from "../file-parts.ts";
 import {
-  BackgroundTaskStatusSchema,
   ModelChoiceSchema,
   ProjectIdSchema,
-  QuestionIdSchema,
-  SubmissionStatusSchema,
-  TaskCancelReasonSchema,
-  TaskShellSchema,
-  TicketIdSchema,
-  TicketStatusSchema,
-  TicketTodoItemSchema,
+  RouterActivitySchema,
+  RunFailureSummarySchema,
   ToolsSettingsSchema,
   UsageMetricsSchema,
   UsageStateSchema,
-  WhenBusySchema,
-  WorkerIdSchema,
-  WorkerStatusSchema,
 } from "./common.ts";
+import { InboxItemSchema } from "./inbox.ts";
+import { TicketViewSchema } from "./ticket.ts";
 
 export * from "./conversation.ts";
+export * from "./ticket.ts";
 
 export const ProjectEnvSchema = unsafe<Record<string, string>>({
   ...map(str()),
@@ -88,6 +80,53 @@ export type UpdateProjectRequest = Static<typeof UpdateProjectRequestSchema>;
 
 export const DeleteProjectResponseSchema = obj({ ok: lit(true), id: ProjectIdSchema });
 export type DeleteProjectResponse = Static<typeof DeleteProjectResponseSchema>;
+
+export const RouterSummarySchema = obj({
+  activity: RouterActivitySchema,
+  model: opt(ModelChoiceSchema),
+  runFailure: opt(RunFailureSummarySchema),
+});
+export type RouterSummary = Static<typeof RouterSummarySchema>;
+
+export const ProjectStateSchema = obj({
+  projectId: ProjectIdSchema,
+  version: int({ minimum: 0 }),
+  router: RouterSummarySchema,
+  tickets: arr(TicketViewSchema),
+  inbox: arr(InboxItemSchema),
+});
+export type ProjectState = Static<typeof ProjectStateSchema>;
+
+export const ProjectStateRemovedEventSchema = obj({
+  projectId: ProjectIdSchema,
+});
+export type ProjectStateRemovedEvent = Static<typeof ProjectStateRemovedEventSchema>;
+
+export const ProjectActivitySummarySchema = obj({
+  projectId: ProjectIdSchema,
+  routerActivity: RouterActivitySchema,
+  activeTicketCount: int({ minimum: 0 }),
+  runningTicketCount: int({ minimum: 0 }),
+  pendingInboxCount: int({ minimum: 0 }),
+  failedCount: int({ minimum: 0 }),
+});
+export type ProjectActivitySummary = Static<typeof ProjectActivitySummarySchema>;
+
+export const ProjectSummariesSnapshotEventSchema = obj({
+  summaries: map(ProjectActivitySummarySchema),
+});
+export type ProjectSummariesSnapshotEvent = Static<typeof ProjectSummariesSnapshotEventSchema>;
+
+export const ProjectSummaryUpdateEventSchema = obj({
+  projectId: ProjectIdSchema,
+  summary: ProjectActivitySummarySchema,
+});
+export type ProjectSummaryUpdateEvent = Static<typeof ProjectSummaryUpdateEventSchema>;
+
+export const ProjectSummaryRemovedEventSchema = obj({
+  projectId: ProjectIdSchema,
+});
+export type ProjectSummaryRemovedEvent = Static<typeof ProjectSummaryRemovedEventSchema>;
 
 export const ProjectMemoryResponseSchema = obj({
   projectId: ProjectIdSchema,
@@ -192,29 +231,6 @@ export const MemorySpanZoomResponseSchema = obj({
 });
 export type MemorySpanZoomResponse = Static<typeof MemorySpanZoomResponseSchema>;
 
-export const InlineMessageAttachmentSchema = obj({
-  kind: lit("inline"),
-  name: opt(str({ minLength: 1 })),
-  mimeType: str({ minLength: 1 }),
-  data: str({ minLength: 1 }),
-});
-export type InlineMessageAttachment = Static<typeof InlineMessageAttachmentSchema>;
-
-export const WorkspaceMessageAttachmentSchema = obj({
-  kind: lit("workspace"),
-  workspace: int({ minimum: 0 }),
-  path: str({ minLength: 1 }),
-  name: opt(str({ minLength: 1 })),
-  mimeType: opt(str({ minLength: 1 })),
-});
-export type WorkspaceMessageAttachment = Static<typeof WorkspaceMessageAttachmentSchema>;
-
-export const MessageAttachmentSchema = union([
-  InlineMessageAttachmentSchema,
-  WorkspaceMessageAttachmentSchema,
-]);
-export type MessageAttachment = Static<typeof MessageAttachmentSchema>;
-
 export const WorkspaceFileSchema = obj({
   workspace: int({ minimum: 0 }),
   path: str({ minLength: 1 }),
@@ -230,255 +246,3 @@ export const ListProjectFilesResponseSchema = obj({
   files: arr(WorkspaceFileSchema),
 });
 export type ListProjectFilesResponse = Static<typeof ListProjectFilesResponseSchema>;
-
-export const SendMessageRequestSchema = union([
-  obj({
-    text: str({ minLength: 1 }),
-    whenBusy: opt(WhenBusySchema),
-    attachments: opt(arr(MessageAttachmentSchema, { maxItems: MAX_MESSAGE_ATTACHMENTS })),
-  }),
-  obj({
-    text: opt(str()),
-    whenBusy: opt(WhenBusySchema),
-    attachments: arr(MessageAttachmentSchema, {
-      minItems: 1,
-      maxItems: MAX_MESSAGE_ATTACHMENTS,
-    }),
-  }),
-]);
-export type SendMessageRequest = Static<typeof SendMessageRequestSchema>;
-
-export const SendMessageResponseSchema = obj({
-  submissionId: int({ minimum: 1 }),
-  status: SubmissionStatusSchema,
-});
-export type SendMessageResponse = Static<typeof SendMessageResponseSchema>;
-
-const BACKGROUND_TASK_RECORD_PROPERTIES = {
-  id: str({ minLength: 1 }),
-  durableTaskId: opt(int({ minimum: 1 })),
-  shell: opt(TaskShellSchema),
-  command: str(),
-  cwd: opt(str()),
-  status: BackgroundTaskStatusSchema,
-  exitCode: opt(int()),
-  error: opt(str()),
-  logPath: opt(str()),
-  logTruncated: opt(bool()),
-  logError: opt(str()),
-  cancelReason: opt(TaskCancelReasonSchema),
-  startedAt: num(),
-  endedAt: opt(num()),
-} as const;
-
-export const BackgroundTaskRecordSchema = obj(BACKGROUND_TASK_RECORD_PROPERTIES);
-export type BackgroundTaskRecordPayload = Static<typeof BackgroundTaskRecordSchema>;
-export type BackgroundTaskRecord = BackgroundTaskRecordPayload;
-
-export const ProjectTaskItemSchema = obj({
-  ...BACKGROUND_TASK_RECORD_PROPERTIES,
-  workerId: WorkerIdSchema,
-});
-export type ProjectTaskItemPayload = Static<typeof ProjectTaskItemSchema>;
-export type ProjectTaskItem = ProjectTaskItemPayload;
-
-export const ListProjectTasksResponseSchema = obj({ tasks: arr(ProjectTaskItemSchema) });
-export type ListProjectTasksResponse = Static<typeof ListProjectTasksResponseSchema>;
-
-export const WorkerBoardItemSchema = obj({
-  id: WorkerIdSchema,
-  ticketId: TicketIdSchema,
-  name: str({ minLength: 1 }),
-  cwd: str({ minLength: 1 }),
-  conversationId: int({ minimum: 1 }),
-  profile: opt(str({ minLength: 1 })),
-  model: opt(ModelChoiceSchema),
-  reportedFailure: opt(int({ minimum: 1 })),
-  createdAt: num(),
-  closedAt: opt(num()),
-  status: WorkerStatusSchema,
-  activeTaskCount: int({ minimum: 0 }),
-  tasks: arr(BackgroundTaskRecordSchema),
-});
-export type WorkerBoardItemPayload = Static<typeof WorkerBoardItemSchema>;
-
-export const TicketRecordSchema = obj({
-  id: TicketIdSchema,
-  title: str({ minLength: 1 }),
-  body: str(),
-  todos: arr(TicketTodoItemSchema),
-  status: TicketStatusSchema,
-  workerId: opt(WorkerIdSchema),
-  note: opt(str()),
-  createdAt: num(),
-  updatedAt: num(),
-  closedAt: opt(num()),
-});
-export type TicketRecordPayload = Static<typeof TicketRecordSchema>;
-export type TicketRecord = TicketRecordPayload;
-
-export const CreateTicketRequestSchema = obj({
-  title: str({ minLength: 1 }),
-  body: opt(str()),
-  todos: opt(arr(TicketTodoItemSchema)),
-});
-export type CreateTicketRequest = Static<typeof CreateTicketRequestSchema>;
-
-export const UpdateTicketRequestSchema = obj({
-  title: opt(str({ minLength: 1 })),
-  body: opt(str()),
-  todos: opt(arr(TicketTodoItemSchema)),
-  status: opt(oneOf(["done", "cancelled"])),
-  note: opt(nullable(str())),
-});
-export type UpdateTicketRequest = Static<typeof UpdateTicketRequestSchema>;
-
-export const TicketResponseSchema = obj({ ticket: TicketRecordSchema });
-export type TicketResponse = Static<typeof TicketResponseSchema>;
-
-export const DeleteTicketResponseSchema = obj({ ok: lit(true), id: TicketIdSchema });
-export type DeleteTicketResponse = Static<typeof DeleteTicketResponseSchema>;
-
-export const QuestionItemSchema = obj({
-  question: str({ minLength: 1 }),
-  options: opt(arr(str({ minLength: 1 }))),
-  recommended: opt(str()),
-});
-export type QuestionItemPayload = Static<typeof QuestionItemSchema>;
-export type QuestionItem = QuestionItemPayload;
-
-export const QuestionRecordSchema = obj({
-  id: QuestionIdSchema,
-  items: arr(QuestionItemSchema),
-  answers: opt(arr(str())),
-  askedAt: num(),
-  answeredAt: opt(num()),
-  withdrawnAt: opt(num()),
-});
-export type QuestionRecordPayload = Static<typeof QuestionRecordSchema>;
-export type QuestionRecord = QuestionRecordPayload;
-
-export const BoardViewSchema = obj({
-  workers: arr(WorkerBoardItemSchema),
-  tickets: arr(TicketRecordSchema),
-  questions: arr(QuestionRecordSchema),
-});
-export type BoardViewPayload = Static<typeof BoardViewSchema>;
-
-export const AllBoardsSnapshotEventSchema = obj({
-  boards: map(BoardViewSchema),
-});
-export type AllBoardsSnapshotEvent = Static<typeof AllBoardsSnapshotEventSchema>;
-
-export const AllBoardsUpdateEventSchema = obj({
-  projectId: ProjectIdSchema,
-  board: BoardViewSchema,
-});
-export type AllBoardsUpdateEvent = Static<typeof AllBoardsUpdateEventSchema>;
-
-export const AllBoardsRemovedEventSchema = obj({
-  projectId: ProjectIdSchema,
-});
-export type AllBoardsRemovedEvent = Static<typeof AllBoardsRemovedEventSchema>;
-
-export const AnswerQuestionRequestSchema = obj({
-  answers: arr(str(), { minItems: 1 }),
-});
-export type AnswerQuestionRequest = Static<typeof AnswerQuestionRequestSchema>;
-
-export const AnswerQuestionResponseSchema = obj({ question: QuestionRecordSchema });
-export type AnswerQuestionResponse = Static<typeof AnswerQuestionResponseSchema>;
-
-export const TaskOutputSliceSchema = obj({
-  text: str(),
-  totalBytes: int({ minimum: 0 }),
-  truncated: bool(),
-  fromByte: int({ minimum: 0 }),
-  endByte: int({ minimum: 0 }),
-  matchedLines: opt(int({ minimum: 0 })),
-  totalMatchedLines: opt(int({ minimum: 0 })),
-  scanTruncated: opt(bool()),
-});
-export type TaskOutputSlice = Static<typeof TaskOutputSliceSchema>;
-export const OutputSliceSchema = TaskOutputSliceSchema;
-export type OutputSlice = TaskOutputSlice;
-
-export const ListWorkerTasksResponseSchema = obj({ tasks: arr(BackgroundTaskRecordSchema) });
-export type ListWorkerTasksResponse = Static<typeof ListWorkerTasksResponseSchema>;
-
-export const ReadWorkerTaskResponseSchema = obj({
-  task: BackgroundTaskRecordSchema,
-  output: TaskOutputSliceSchema,
-});
-export type ReadWorkerTaskResponse = Static<typeof ReadWorkerTaskResponseSchema>;
-
-export const KillWorkerTaskResponseSchema = obj({ task: BackgroundTaskRecordSchema });
-export type KillWorkerTaskResponse = Static<typeof KillWorkerTaskResponseSchema>;
-
-export const TaskStreamSnapshotEventSchema = obj({
-  task: BackgroundTaskRecordSchema,
-  output: OutputSliceSchema,
-});
-export type TaskStreamSnapshotEvent = Static<typeof TaskStreamSnapshotEventSchema>;
-
-export const TaskStreamChunkEventSchema = obj({
-  text: str(),
-  fromByte: int({ minimum: 0 }),
-  endByte: int({ minimum: 0 }),
-  totalBytes: int({ minimum: 0 }),
-});
-export type TaskStreamChunkEvent = Static<typeof TaskStreamChunkEventSchema>;
-
-export const CompactConversationRequestSchema = obj({
-  instructions: opt(str()),
-});
-export type CompactConversationRequest = Static<typeof CompactConversationRequestSchema>;
-
-export const SpawnWorkerRequestSchema = obj({
-  ticketId: opt(str({ minLength: 1 })),
-  title: opt(str({ minLength: 1 })),
-  body: opt(str()),
-  todos: opt(arr(TicketTodoItemSchema)),
-  name: opt(str({ minLength: 1 })),
-  prompt: opt(str()),
-  cwd: opt(str({ minLength: 1 })),
-  profile: opt(str({ minLength: 1 })),
-});
-export type SpawnWorkerRequest = Static<typeof SpawnWorkerRequestSchema>;
-
-export const SpawnWorkerResponseSchema = obj({
-  workerId: WorkerIdSchema,
-  ticketId: TicketIdSchema,
-  conversationId: int({ minimum: 1 }),
-  name: str({ minLength: 1 }),
-  cwd: str({ minLength: 1 }),
-  profile: opt(str({ minLength: 1 })),
-  status: lit("queued"),
-});
-export type SpawnWorkerResponse = Static<typeof SpawnWorkerResponseSchema>;
-
-export const UpdateWorkerRequestSchema = obj({
-  model: opt(nullable(ModelChoiceSchema)),
-});
-export type UpdateWorkerRequest = Static<typeof UpdateWorkerRequestSchema>;
-
-export const WorkerRecordSchema = obj({
-  id: WorkerIdSchema,
-  ticketId: TicketIdSchema,
-  name: str({ minLength: 1 }),
-  cwd: str({ minLength: 1 }),
-  conversationId: int({ minimum: 1 }),
-  profile: opt(str({ minLength: 1 })),
-  model: opt(ModelChoiceSchema),
-  reportedFailure: opt(int({ minimum: 1 })),
-  createdAt: num(),
-  closedAt: opt(num()),
-  status: WorkerStatusSchema,
-});
-export type WorkerRecordPayload = Static<typeof WorkerRecordSchema>;
-
-export const WorkerResponseSchema = obj({ worker: WorkerRecordSchema });
-export type WorkerResponse = Static<typeof WorkerResponseSchema>;
-
-export const TaskStreamStatusEventSchema = obj({ task: BackgroundTaskRecordSchema });
-export type TaskStreamStatusEvent = Static<typeof TaskStreamStatusEventSchema>;

@@ -4,37 +4,35 @@ import {
   type ProjectMcpStateResponse,
   ProjectMcpStateResponseSchema,
 } from "../schemas/mcp.ts";
-import { type ConversationsClient, createConversationsClient } from "./conversations.ts";
+import { createInboxClient, type InboxClient } from "./inbox.ts";
 import { createScopedMcpClient, type ScopedMcpClient } from "./mcp.ts";
 import { createProjectsClient, type ProjectsClient } from "./projects.ts";
 import { createProvidersClient, type ProvidersClient } from "./providers.ts";
+import { createRouterClient, type RouterClient } from "./router.ts";
 import { createSettingsClient, type SettingsClient } from "./settings.ts";
 import { createScopedSkillsClient, type ScopedSkillsClient } from "./skills.ts";
+import { createTicketsClient, type TicketsClient } from "./tickets.ts";
 import { type EeveeClientOptions, HttpTransport } from "./transport.ts";
 
-export {
-  type ConversationStreamEvent,
-  type ConversationsClient,
-  createConversationsClient,
-  type ListEntriesOptions,
-  type StreamConversationOptions,
-} from "./conversations.ts";
+export type {
+  ConversationStreamEvent,
+  ListEntriesOptions,
+  StreamConversationOptions,
+} from "./conversation-stream.ts";
+export { createInboxClient, type InboxClient } from "./inbox.ts";
 export {
   createScopedMcpClient,
   type ScopedMcpClient,
   type StreamMcpOAuthOptions,
 } from "./mcp.ts";
 export {
-  type AllBoardsStreamEvent,
-  type BoardStreamEvent,
   createProjectsClient,
   type ListProjectFilesOptions,
-  type ListWorkerTasksOptions,
+  type ProjectStateStreamEvent,
+  type ProjectSummariesStreamEvent,
   type ProjectsClient,
-  type ReadWorkerTaskOptions,
-  type StreamBoardOptions,
-  type StreamWorkerTaskOptions,
-  type TaskStreamEvent,
+  type StreamProjectStateOptions,
+  type StreamProjectSummariesOptions,
 } from "./projects.ts";
 export {
   createProvidersClient,
@@ -43,8 +41,17 @@ export {
   type ProvidersClient,
   type StreamLoginOptions,
 } from "./providers.ts";
+export { createRouterClient, type RouterClient } from "./router.ts";
 export { createSettingsClient, type SettingsClient } from "./settings.ts";
 export { createScopedSkillsClient, type ScopedSkillsClient } from "./skills.ts";
+export {
+  createTicketsClient,
+  type ListTasksOptions,
+  type ReadTaskOptions,
+  type StreamTaskOptions,
+  type TaskStreamEvent,
+  type TicketsClient,
+} from "./tickets.ts";
 export {
   buildQuery,
   EeveeApiError,
@@ -82,13 +89,17 @@ export type ScopedMcpAccessor = {
 
 export type EeveeClient = SettingsClient &
   ProjectsClient &
-  ConversationsClient &
+  RouterClient &
+  TicketsClient &
+  InboxClient &
   ProvidersClient &
   GlobalSkillsFlatMethods &
   GlobalMcpFlatMethods & {
     readonly settings: SettingsClient;
     readonly projects: ProjectsClient;
-    readonly conversations: ConversationsClient;
+    readonly router: RouterClient;
+    readonly tickets: TicketsClient;
+    readonly inbox: InboxClient;
     readonly providers: ProvidersClient;
     readonly mcp: ScopedMcpAccessor;
     readonly skills: (projectId?: string) => ScopedSkillsClient;
@@ -99,7 +110,9 @@ export type EeveeClientConstructor = new (options: EeveeClientOptions) => EeveeC
 class EeveeClientImpl {
   readonly settings: SettingsClient;
   readonly projects: ProjectsClient;
-  readonly conversations: ConversationsClient;
+  readonly router: RouterClient;
+  readonly tickets: TicketsClient;
+  readonly inbox: InboxClient;
   readonly providers: ProvidersClient;
   readonly mcp: ScopedMcpAccessor;
   readonly skills: (projectId?: string) => ScopedSkillsClient;
@@ -108,14 +121,18 @@ class EeveeClientImpl {
     const transport = new HttpTransport(options);
     const settings = createSettingsClient(transport);
     const projects = createProjectsClient(transport);
-    const conversations = createConversationsClient(transport);
+    const router = createRouterClient(transport);
+    const tickets = createTicketsClient(transport);
+    const inbox = createInboxClient(transport);
     const providers = createProvidersClient(transport);
     const globalMcp = createScopedMcpClient<McpStateResponse>(transport, McpStateResponseSchema);
     const globalSkills = createScopedSkillsClient(transport);
 
     this.settings = settings;
     this.projects = projects;
-    this.conversations = conversations;
+    this.router = router;
+    this.tickets = tickets;
+    this.inbox = inbox;
     this.providers = providers;
 
     function mcp(): ScopedMcpClient<McpStateResponse>;
@@ -153,8 +170,8 @@ class EeveeClientImpl {
       logoutMcpOAuth: globalMcp.logoutOAuth,
     };
 
-    const merged = Object.assign(this, settings, projects, conversations);
-    Object.assign(merged, providers, flatSkills, flatMcp);
+    const merged = Object.assign(this, settings, projects, router);
+    Object.assign(merged, tickets, inbox, providers, flatSkills, flatMcp);
   }
 }
 
