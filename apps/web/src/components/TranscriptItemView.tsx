@@ -6,7 +6,7 @@ import { formatBytes, formatClock, shortPath } from "../lib/format.ts";
 import { type LocaleKey, useI18n } from "../lib/i18n.ts";
 import { copyToClipboard } from "../lib/markdown-utils.ts";
 import { showToast } from "../lib/toasts.ts";
-import type { DisplayItem } from "../lib/transcript.ts";
+import type { DisplayItem, ToolDiagnosticItem } from "../lib/transcript.ts";
 import { AttachmentLightbox, type LightboxImage } from "./AttachmentLightbox.tsx";
 import { EvTooltip } from "./EvTooltip.tsx";
 import { Markdown } from "./Markdown.tsx";
@@ -31,6 +31,42 @@ type ItemRenderContext = {
 function mergeClasses(...names: Array<string | undefined>): string | undefined {
   const joined = names.filter(Boolean).join(" ");
   return joined.length > 0 ? joined : undefined;
+}
+
+function diagnosticTone(severity: string): "negative" | "warning" | "info" | "muted" {
+  const normalized = severity.toLowerCase();
+  if (normalized === "error") return "negative";
+  if (normalized === "warning" || normalized === "warn") return "warning";
+  if (normalized === "info") return "info";
+  return "muted";
+}
+
+function ToolDiagnosticsList({
+  diagnostics,
+}: {
+  readonly diagnostics: readonly ToolDiagnosticItem[] | undefined;
+}) {
+  if (!diagnostics || diagnostics.length === 0) return null;
+  const seen = new Map<string, number>();
+  return (
+    <div className="ev-diagnostic-list ev-tool-diagnostics">
+      {diagnostics.map((diag) => {
+        const baseKey = `${diag.severity}:${diag.code ?? ""}:${diag.message}`;
+        const count = seen.get(baseKey) ?? 0;
+        seen.set(baseKey, count + 1);
+        const key = count === 0 ? baseKey : `${baseKey}#${count}`;
+        return (
+          <div key={key} className="ev-diagnostic-item">
+            <span className="eevee-badge" data-tone={diagnosticTone(diag.severity)}>
+              {diag.severity}
+            </span>
+            {diag.code && <span className="ev-chip-id">{diag.code}</span>}
+            <span>{diag.message}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 function EditDisclosure({
@@ -105,7 +141,7 @@ function EditDisclosure({
         </>
       }
     >
-      <div className="ev-proc-body">
+      <div className="ev-proc-body ev-proc-step-stack">
         {item.error ? (
           <div className="ev-error-banner">{item.error}</div>
         ) : item.diff.length > 0 ? (
@@ -118,6 +154,7 @@ function EditDisclosure({
             ))}
           </div>
         ) : null}
+        <ToolDiagnosticsList diagnostics={item.diagnostics} />
       </div>
     </DisclosureLine>
   );
@@ -462,9 +499,10 @@ function renderDisplayItem(item: DisplayItem, ctx: ItemRenderContext): ReactNode
             </>
           }
         >
-          {item.output && (
-            <div className="ev-proc-body">
-              <pre className="ev-pre">{item.output}</pre>
+          {(item.output || (item.diagnostics && item.diagnostics.length > 0)) && (
+            <div className="ev-proc-body ev-proc-step-stack">
+              {item.output && <pre className="ev-pre">{item.output}</pre>}
+              <ToolDiagnosticsList diagnostics={item.diagnostics} />
             </div>
           )}
         </DisclosureLine>
@@ -573,6 +611,7 @@ function renderDisplayItem(item: DisplayItem, ctx: ItemRenderContext): ReactNode
                   {(step.outputText ?? step.streamingOutput) && (
                     <pre className="ev-pre">{step.outputText ?? step.streamingOutput}</pre>
                   )}
+                  <ToolDiagnosticsList diagnostics={step.diagnostics} />
                 </div>
               </DisclosureLine>
             ))}

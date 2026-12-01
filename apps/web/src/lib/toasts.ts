@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 
+export type ToastTone = "default" | "warning" | "danger";
+
 export type ToastItem = {
   readonly id: number;
   readonly message: string;
-  readonly tone: "default" | "danger";
+  readonly tone: ToastTone;
 };
 
 type Listener = (items: readonly ToastItem[]) => void;
@@ -30,7 +32,7 @@ export function dismissToast(id: number): void {
   emit();
 }
 
-export function showToast(message: string, tone: "default" | "danger" = "default"): void {
+export function showToast(message: string, tone: ToastTone = "default"): void {
   const id = nextId++;
   const overflow = items.slice(0, Math.max(0, items.length - 3));
   for (const dropped of overflow) {
@@ -42,11 +44,12 @@ export function showToast(message: string, tone: "default" | "danger" = "default
   }
   items = [...items.slice(-3), { id, message, tone }];
   emit();
+  const durationMs = tone === "warning" ? 6000 : 3600;
   const timer = window.setTimeout(() => {
     timers.delete(id);
     items = items.filter((item) => item.id !== id);
     emit();
-  }, 3600);
+  }, durationMs);
   timers.set(id, timer);
 }
 

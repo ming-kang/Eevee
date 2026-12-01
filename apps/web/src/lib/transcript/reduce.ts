@@ -1,10 +1,12 @@
 import {
   type EntryModelMessagePayload,
   type EntryRecordPayload,
+  type LiveToolDiagnostic,
   type LiveToolSlot,
   type ParsedConversationLive,
   parseNoticeData,
   parseTaskNotificationData,
+  parseToolResultDiagnostics,
 } from "@eevee/protocol";
 import { isRecord } from "../object.ts";
 import {
@@ -16,7 +18,14 @@ import {
   formatToolLabel,
 } from "./content.ts";
 import { buildToolCallItems, type ToolResultRecord } from "./tools.ts";
-import type { AssistantMeta, ContextUsage, DisplayItem, NoticeInfo, ToolStep } from "./types.ts";
+import type {
+  AssistantMeta,
+  ContextUsage,
+  DisplayItem,
+  NoticeInfo,
+  ToolDiagnosticItem,
+  ToolStep,
+} from "./types.ts";
 
 export { activitySummary, formatToolLabel, toolActivity } from "./tools.ts";
 
@@ -78,17 +87,30 @@ function extractTimestamp(
   return fallback;
 }
 
+function toToolDiagnosticItems(
+  raw: readonly LiveToolDiagnostic[] | undefined,
+): readonly ToolDiagnosticItem[] | undefined {
+  if (!raw || raw.length === 0) return undefined;
+  return raw.map((d) => ({
+    severity: d.severity,
+    message: d.message,
+    ...(d.code !== undefined ? { code: d.code } : {}),
+  }));
+}
+
 function collectToolResults(entries: readonly EntryRecordPayload[]): Map<string, ToolResultRecord> {
   const results = new Map<string, ToolResultRecord>();
   for (const entry of entries) {
     if (entry.kind !== "pi.tool-result" && !entry.model?.some((m) => m.role === "toolResult")) {
       continue;
     }
+    const diagnostics = toToolDiagnosticItems(parseToolResultDiagnostics(entry.data));
     for (const msg of entry.model ?? []) {
       if (msg.role !== "toolResult" || typeof msg.toolCallId !== "string") continue;
       results.set(msg.toolCallId, {
         text: extractText(msg.content),
         isError: msg.isError === true,
+        ...(diagnostics ? { diagnostics } : {}),
       });
     }
   }
@@ -117,6 +139,7 @@ function parseNoticeInfo(entry: EntryRecordPayload): NoticeInfo {
 }
 
 function liveSlotToToolStep(slot: LiveToolSlot): ToolStep {
+  const diagnostics = toToolDiagnosticItems(slot.diagnostics);
   return {
     id: slot.callId,
     name: slot.name,
@@ -124,14 +147,7 @@ function liveSlotToToolStep(slot: LiveToolSlot): ToolStep {
     arguments: {},
     status: slot.status,
     ...(slot.output !== undefined ? { streamingOutput: slot.output } : {}),
-    ...(slot.diagnostics !== undefined
-      ? {
-          diagnostics: slot.diagnostics.map((d) => ({
-            severity: d.severity,
-            message: d.message,
-          })),
-        }
-      : {}),
+    ...(diagnostics ? { diagnostics } : {}),
   };
 }
 

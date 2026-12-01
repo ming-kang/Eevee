@@ -45,11 +45,14 @@ export function registerModelsCommands(program: Command, env: NodeJS.ProcessEnv)
       runEngineCommand(
         env,
         options,
-        (client) =>
-          client.refreshModels({
+        async (client) => {
+          const result = await client.refreshModels({
             ...(options.provider === undefined ? {} : { providers: options.provider }),
             ...(options.force ? { force: true } : {}),
-          }),
+          });
+          if (Object.keys(result.errors).length > 0) process.exitCode = 1;
+          return result;
+        },
         formatRefreshModels,
       ),
     );
@@ -59,7 +62,16 @@ export function registerModelsCommands(program: Command, env: NodeJS.ProcessEnv)
     .description("Reload models.json and report diagnostics")
     .option("--json", "Output JSON")
     .action((options: { json?: boolean }) =>
-      runEngineCommand(env, options, (client) => client.reloadModels(), formatReloadModels),
+      runEngineCommand(
+        env,
+        options,
+        async (client) => {
+          const result = await client.reloadModels();
+          if (result.diagnostics.length > 0) process.exitCode = 1;
+          return result;
+        },
+        formatReloadModels,
+      ),
     );
 
   const profilesCommand = modelsCommand

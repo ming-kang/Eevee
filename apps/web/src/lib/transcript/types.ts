@@ -6,6 +6,12 @@ export type DiffLine = {
   readonly text: string;
 };
 
+export type ToolDiagnosticItem = {
+  readonly severity: string;
+  readonly message: string;
+  readonly code?: string;
+};
+
 export type ToolStep = {
   readonly id: string;
   readonly name: string;
@@ -15,7 +21,7 @@ export type ToolStep = {
   readonly outputText?: string;
   readonly streamingOutput?: string;
   readonly isError?: boolean;
-  readonly diagnostics?: readonly { readonly severity: string; readonly message: string }[];
+  readonly diagnostics?: readonly ToolDiagnosticItem[];
 };
 
 export type DispatchAction = {
@@ -104,6 +110,7 @@ export type DisplayItem =
       readonly command: string;
       readonly status: "run" | "ok" | "err";
       readonly output: string;
+      readonly diagnostics?: readonly ToolDiagnosticItem[];
       readonly at?: number;
     }
   | {
@@ -116,6 +123,7 @@ export type DisplayItem =
       readonly added: number;
       readonly removed: number;
       readonly error?: string;
+      readonly diagnostics?: readonly ToolDiagnosticItem[];
       readonly at?: number;
     }
   | {

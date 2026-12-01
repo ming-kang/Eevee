@@ -474,6 +474,14 @@
   gap: 4px;
 }
 
+.ev-tool-diagnostics {
+  margin-top: 2px;
+}
+
+.ev-tool-diagnostics .ev-diagnostic-item {
+  align-items: center;
+}
+
 .ev-step-name {
   flex: none;
   white-space: nowrap;

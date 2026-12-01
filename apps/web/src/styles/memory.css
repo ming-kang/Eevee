@@ -177,6 +177,25 @@
   color: var(--ev-fg-subtle);
 }
 
+.ev-memory-dreamer-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.78125rem;
+  line-height: 1.45;
+  color: var(--ev-fg-muted);
+  word-break: break-word;
+}
+
+.ev-memory-dreamer-detail[data-tone="negative"],
+.ev-memory-dreamer-error {
+  color: var(--ev-danger);
+}
+
+.ev-memory-dreamer-detail[data-tone="muted"] {
+  color: var(--ev-fg-subtle);
+}
+
 .ev-memory-pill {
   display: inline-flex;
   align-items: center;

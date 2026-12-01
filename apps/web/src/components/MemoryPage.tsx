@@ -431,6 +431,11 @@ export function MemoryPage({
   }, [forest, viewMode]);
 
   const pendingTotal = (forest?.pendingLeaves ?? 0) + (forest?.pendingMerges ?? 0);
+  const dreamerReason = forest?.dreamer.reason?.trim() || undefined;
+  const dreamerLastError = forest?.dreamer.lastError?.trim() || undefined;
+  const showDistinctDreamerLastError =
+    dreamerLastError !== undefined &&
+    (dreamerReason === undefined || !dreamerReason.includes(dreamerLastError));
   const budgetCapped =
     forest !== undefined &&
     forest.budget.contextWindow !== undefined &&
@@ -586,6 +591,25 @@ export function MemoryPage({
                     )}
                   </div>
                 </div>
+                {(dreamerReason || showDistinctDreamerLastError) && (
+                  <div
+                    className="ev-memory-dreamer-detail"
+                    data-tone={
+                      forest.dreamer.failing
+                        ? "negative"
+                        : !forest.dreamer.active
+                          ? "muted"
+                          : undefined
+                    }
+                  >
+                    {dreamerReason && <span>{dreamerReason}</span>}
+                    {showDistinctDreamerLastError && (
+                      <span className="ev-memory-dreamer-error">
+                        {t("memory.dreamer.lastError", { error: dreamerLastError })}
+                      </span>
+                    )}
+                  </div>
+                )}
                 <div className="ev-memory-budget-line">
                   <span className="ev-mono ev-num">
                     {t("memory.budget.summary", {

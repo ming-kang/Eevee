@@ -21,6 +21,7 @@ export type {
   NoticeInfo,
   OutlineEntry,
   OutlineSection,
+  ToolDiagnosticItem,
   ToolStep,
   UserFilePart,
   UserImagePart,

@@ -149,13 +149,16 @@ export function registerConfigCommands(program: Command, env: NodeJS.ProcessEnv)
     .command("export")
     .description("Export Engine settings, profiles, MCP servers, and models.json")
     .option("--file <path>", "Write exported config bundle to a file")
+    .option("--include-secrets", "Include unredacted secrets in exported config bundle")
     .option("--json", "Output JSON")
-    .action((options: { file?: string; json?: boolean }) =>
+    .action((options: { file?: string; includeSecrets?: boolean; json?: boolean }) =>
       runEngineCommand(
         env,
         options,
         async (client) => {
-          const bundle = await client.exportConfig();
+          const bundle = await client.exportConfig(
+            options.includeSecrets ? { includeSecrets: true } : undefined,
+          );
           if (options.file !== undefined) {
             await writeFile(resolve(options.file), `${JSON.stringify(bundle, null, 2)}\n`, "utf8");
           }

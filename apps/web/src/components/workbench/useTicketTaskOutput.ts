@@ -1,4 +1,5 @@
 import type { BackgroundTaskRecord, ProjectId, TaskReadMode, TicketId } from "@eevee/protocol";
+import { EeveeApiError } from "@eevee/protocol/client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../lib/api.ts";
 import { t } from "../../lib/i18n.ts";
@@ -42,11 +43,20 @@ function clampDisplayTail(text: string): { readonly text: string; readonly clipp
   return { text: clean, clipped: true };
 }
 
-function formatTaskError(err: unknown): string {
+export function isLogUnavailableError(err: unknown): boolean {
+  return (
+    err instanceof EeveeApiError && (err.error.code === "log_unavailable" || err.status === 410)
+  );
+}
+
+export function formatTaskError(err: unknown, translate: typeof t = t): string {
+  if (isLogUnavailableError(err)) {
+    return translate("tasks.logUnavailable");
+  }
   const msg = err instanceof Error ? err.message : String(err);
   if (msg.startsWith("Invalid filter regular expression:")) {
     const detail = msg.slice("Invalid filter regular expression:".length).trim();
-    return t("tasks.invalidRegex", { detail });
+    return translate("tasks.invalidRegex", { detail });
   }
   return msg;
 }
@@ -71,6 +81,7 @@ export function useTicketTaskOutput({
   const [loading, setLoading] = useState(true);
   const [streaming, setStreaming] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
+  const [logUnavailable, setLogUnavailable] = useState(false);
   const [confirmKill, setConfirmKill] = useState(false);
   const [killing, setKilling] = useState(false);
   const [refreshNonce, setRefreshNonce] = useState(0);
@@ -105,6 +116,7 @@ export function useTicketTaskOutput({
     const controller = new AbortController();
     const { signal } = controller;
     setError(undefined);
+    setLogUnavailable(false);
 
     if (useStream) {
       setLoading(true);
@@ -160,6 +172,11 @@ export function useTicketTaskOutput({
           if (signal.aborted) return;
           setStreaming(false);
           setLoading(false);
+          const unavailable = isLogUnavailableError(err);
+          setLogUnavailable(unavailable);
+          if (unavailable) {
+            setOutput(EMPTY_LOG_OUTPUT);
+          }
           setError(formatTaskError(err));
         }
       };
@@ -196,8 +213,10 @@ export function useTicketTaskOutput({
         });
       } catch (err) {
         if (signal.aborted) return;
+        const unavailable = isLogUnavailableError(err);
+        setLogUnavailable(unavailable);
         setError(formatTaskError(err));
-        if (activeFilter !== "") {
+        if (unavailable || activeFilter !== "") {
           setOutput(EMPTY_LOG_OUTPUT);
         } else {
           setOutput((prev) => ({ ...prev, matchInfo: undefined }));
@@ -290,6 +309,7 @@ export function useTicketTaskOutput({
     loading,
     streaming,
     error,
+    logUnavailable,
     confirmKill,
     setConfirmKill,
     killing,

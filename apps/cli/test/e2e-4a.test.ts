@@ -248,7 +248,7 @@ test("Step 4a E2E: auth, doctor, setup, send --wait (ok/not_ready/error/abort), 
     assert.ok(doctorAfter.stdout.includes("activeTickets="), doctorAfter.stdout);
     assert.ok(doctorAfter.stdout.includes("totalTickets="), doctorAfter.stdout);
     assert.ok(doctorAfter.stdout.includes("pendingInbox="), doctorAfter.stdout);
-    assert.ok(doctorAfter.stdout.includes("dreamerRunning="), doctorAfter.stdout);
+    assert.ok(doctorAfter.stdout.includes("dreamer: "), doctorAfter.stdout);
 
     const listRes = await fixture.runCli(["project", "list", "--json"]);
     assert.equal(listRes.code, 0, listRes.stderr);

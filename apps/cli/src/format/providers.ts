@@ -1,4 +1,5 @@
 import type {
+  AffectedModelReference,
   ConnectionNote,
   ListModelsResponse,
   ListProvidersResponse,
@@ -234,7 +235,31 @@ export function formatProbeResult(result: ProbeProviderResponse): string {
   return lines.join("\n");
 }
 
-export function formatSmokeTestResult(result: SmokeTestModelResponse): string {
+export function formatAffectedRoles(roles: readonly AffectedModelReference[] | undefined): string {
+  if (roles === undefined || roles.length === 0) return "";
+  return ["Affected roles:", ...roles.map((entry) => `  - ${entry.role}: ${entry.message}`)].join(
+    "\n",
+  );
+}
+
+export function appendAffectedRoles(
+  text: string,
+  roles: readonly AffectedModelReference[] | undefined,
+): string {
+  const warning = formatAffectedRoles(roles);
+  return warning.length === 0 ? text : `${text}\n\n${warning}`;
+}
+
+export type FormatSmokeTestOptions = {
+  readonly expectToolCall?: boolean;
+};
+
+export function formatSmokeTestResult(
+  result: SmokeTestModelResponse,
+  options?: FormatSmokeTestOptions,
+): string {
+  const toolCheckFailed = result.ok && options?.expectToolCall === true && !result.sawToolCall;
+  const passed = result.ok && !toolCheckFailed;
   const parts = defined([
     `total=${result.totalMs}ms`,
     result.ttftMs !== undefined && `ttft=${result.ttftMs}ms`,
@@ -243,8 +268,11 @@ export function formatSmokeTestResult(result: SmokeTestModelResponse): string {
     result.usage !== undefined &&
       `tokens in=${result.usage.input} out=${result.usage.output} total=${result.usage.totalTokens}`,
   ]);
-  const lines = [`Smoke test ${result.ok ? "passed" : "failed"} (${parts.join(", ")})`];
+  const lines = [`Smoke test ${passed ? "passed" : "failed"} (${parts.join(", ")})`];
   if (result.error !== undefined) lines.push(`Error: ${result.error}`);
+  if (toolCheckFailed) {
+    lines.push("Tool check: requested (--tools), but no tool call was observed.");
+  }
   if (result.replyPreview.length > 0) lines.push(`Reply: ${result.replyPreview}`);
   return lines.join("\n");
 }

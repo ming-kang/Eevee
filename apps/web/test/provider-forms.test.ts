@@ -21,6 +21,7 @@ import {
   buildSecretInputAttrs,
   defaultThinkingLevels,
   describeConnectionUrl,
+  formatAffectedRolesWarning,
   sortProvidersForSidebar,
   toImportModelPayload,
   validateBaseUrl,
@@ -35,6 +36,7 @@ import {
   buildProviderPatch,
   createProviderConfigDraft,
 } from "../src/components/settings/providers/provider-config.ts";
+import { translateFor } from "../src/lib/i18n.ts";
 
 function makeProviderDetail(overrides: Partial<ProviderDetail> = {}): ProviderDetail {
   return {
@@ -631,4 +633,38 @@ test("buildSecretInputAttrs avoids type=password to suppress password managers a
   const filledRevealed = buildSecretInputAttrs(true, "sk-test-123");
   assert.equal(filledRevealed.type, "text");
   assert.equal(filledRevealed.className, undefined);
+});
+
+test("formatAffectedRolesWarning summarizes affected role references for toast warnings", () => {
+  const en = (
+    key: Parameters<typeof translateFor>[1],
+    params?: Parameters<typeof translateFor>[2],
+  ) => translateFor("en", key, params);
+
+  assert.equal(formatAffectedRolesWarning(undefined, en), undefined);
+  assert.equal(formatAffectedRolesWarning([], en), undefined);
+
+  const msg = formatAffectedRolesWarning(
+    [
+      {
+        role: "router",
+        target: "settings.models.router",
+        provider: "custom",
+        modelId: "m1",
+        message: "Router model uses updated model custom/m1",
+      },
+      {
+        role: "dreamer",
+        target: "settings.models.dreamer",
+        provider: "custom",
+        modelId: "m1",
+        message: "Dreamer model references custom/m1, which is no longer available",
+      },
+    ],
+    en,
+  );
+  assert.equal(
+    msg,
+    "Affected model roles (2): Router model uses updated model custom/m1; Dreamer model references custom/m1, which is no longer available",
+  );
 });

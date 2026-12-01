@@ -270,6 +270,8 @@ export const ZH_CN = {
   "tasks.resumeFollow": "跟随输出",
   "tasks.stopping": "停止中…",
   "tasks.logWriteError": "日志写入错误：{error}",
+  "tasks.logUnavailable": "该任务的输出日志已不可用（可能已被清理或删除）。",
+  "tasks.lastOutput": "最后输出 {time}",
   "tasks.noMatchOutput": "无匹配输出",
   "tasks.noOutput": "暂无输出",
   "tasks.matchedLines": "匹配 {total} 行",
@@ -486,6 +488,7 @@ export const ZH_CN = {
   "memory.dreamer.idle": "空闲",
   "memory.dreamer.disabled": "未启用",
   "memory.dreamer.failing": "重试中",
+  "memory.dreamer.lastError": "最近错误：{error}",
   "memory.stats.leaves": "{count} 条原始消息",
   "memory.stats.nodes": "{count} 个摘要节点",
   "memory.stats.pending": "{count} 项待摘要",
@@ -637,6 +640,12 @@ export const ZH_CN = {
   "system.diagnostics.logs": "Engine 日志",
   "system.diagnostics.ticketsCount": "{active}/{total} Tickets",
   "system.diagnostics.inboxCount": "{count} 待处理",
+  "system.diagnostics.dreamerState": "Dreamer：{state}",
+  "system.diagnostics.dreamer.running": "运行中",
+  "system.diagnostics.dreamer.idle": "空闲",
+  "system.diagnostics.dreamer.disabled": "未启用",
+  "system.diagnostics.dreamer.failing": "异常",
+  "system.diagnostics.dreamer.hibernated": "已休眠",
 } as const;
 
 export type LocaleKey = keyof typeof ZH_CN;

@@ -6,6 +6,7 @@ export const EN_SETTINGS_B: Readonly<Record<keyof typeof ZH_CN_SETTINGS_B, strin
   "providers.reloadModels": "Reload models.json",
   "providers.reloadNotice": "Reloaded ({providers} providers / {models} models)",
   "providers.toast.refreshFailed": "Refresh failed: {error}",
+  "providers.toast.affectedRoles": "Affected model roles ({count}): {details}",
   "providers.diagnosticsHeading": "models.json diagnostics ({count})",
   "providers.selectPrompt": "Select a provider",
   "providers.loadingDetail": "Loading…",

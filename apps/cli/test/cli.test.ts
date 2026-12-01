@@ -39,7 +39,9 @@ import { mergeMcpAddConfig } from "../src/commands/mcp.ts";
 import { sendAndWait } from "../src/commands/send.ts";
 import { runSetup } from "../src/commands/setup.ts";
 import {
+  appendAffectedRoles,
   ConversationWatchRenderer,
+  formatAffectedRoles,
   formatInboxAnswered,
   formatInboxDismissed,
   formatInboxList,
@@ -4553,4 +4555,400 @@ test("runSetup drives interactive TTY setup end-to-end", async () => {
   } finally {
     await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
   }
+});
+
+test("CLI hardening: provider probe/test and models refresh/reload exit non-zero on partial or full failures", async () => {
+  let probeOk = false;
+  let smokeResult = {
+    ok: true,
+    ttftMs: 50,
+    totalMs: 120,
+    sawReasoning: false,
+    sawToolCall: false,
+    replyPreview: "hello without tool",
+  };
+  let refreshErrors: Record<string, string> = {};
+  let reloadDiagnostics: Array<{ path: string; message: string; line?: number }> = [];
+
+  const server = createServer(async (req, res) => {
+    const method = req.method ?? "GET";
+    const url = (req.url ?? "/").slice(4);
+
+    if (method === "POST" && url === "/providers/custom/probe") {
+      await readHttpJson(req);
+      writeHttpJson(res, 200, {
+        ok: probeOk,
+        catalogUrl: "http://127.0.0.1:8000/v1/models",
+        truncated: false,
+        models: probeOk ? [{ id: "m1", exists: false }] : [],
+        ...(probeOk ? {} : { error: "Connection refused" }),
+      });
+      return;
+    }
+    if (method === "POST" && url === "/providers/custom/models/m1/test") {
+      await readHttpJson(req);
+      writeHttpJson(res, 200, smokeResult);
+      return;
+    }
+    if (method === "POST" && url === "/models/refresh") {
+      await readHttpJson(req);
+      writeHttpJson(res, 200, { refreshed: true, errors: refreshErrors });
+      return;
+    }
+    if (method === "POST" && url === "/models/reload") {
+      writeHttpJson(res, 200, {
+        reloaded: true,
+        providerCount: 1,
+        modelCount: 2,
+        diagnostics: reloadDiagnostics,
+      });
+      return;
+    }
+    writeHttpJson(res, 404, { code: "not_found", message: `Unhandled ${method} ${url}` });
+  });
+
+  await new Promise<void>((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const env: NodeJS.ProcessEnv = {
+    EEVEE_HOME: "/tmp/eevee-cli-hardening-exit-codes",
+    EEVEE_URL: `http://127.0.0.1:${address.port}`,
+    EEVEE_TOKEN: "test-token",
+  };
+
+  try {
+    probeOk = false;
+    const probeFail = await runCliSubprocess(["provider", "probe", "custom"], env);
+    assert.equal(probeFail.code, 1);
+    assert.ok(probeFail.stdout.includes("Probe failed: Connection refused"));
+
+    probeOk = true;
+    const probePass = await runCliSubprocess(["provider", "probe", "custom"], env);
+    assert.equal(probePass.code, 0, probePass.stderr);
+    assert.ok(probePass.stdout.includes("Probe succeeded: 1 model(s) discovered"));
+
+    smokeResult = {
+      ok: true,
+      ttftMs: 50,
+      totalMs: 120,
+      sawReasoning: false,
+      sawToolCall: false,
+      replyPreview: "hello without tool",
+    };
+    const smokeNoToolsFlag = await runCliSubprocess(["provider", "test", "custom", "m1"], env);
+    assert.equal(smokeNoToolsFlag.code, 0, smokeNoToolsFlag.stderr);
+    assert.ok(smokeNoToolsFlag.stdout.includes("Smoke test passed"));
+
+    const smokeToolsPartialFail = await runCliSubprocess(
+      ["provider", "test", "custom", "m1", "--tools"],
+      env,
+    );
+    assert.equal(smokeToolsPartialFail.code, 1);
+    assert.ok(smokeToolsPartialFail.stdout.includes("Smoke test failed"));
+    assert.ok(smokeToolsPartialFail.stdout.includes("Tool check: requested (--tools)"));
+
+    smokeResult = { ...smokeResult, sawToolCall: true };
+    const smokeToolsPass = await runCliSubprocess(
+      ["provider", "test", "custom", "m1", "--tools"],
+      env,
+    );
+    assert.equal(smokeToolsPass.code, 0, smokeToolsPass.stderr);
+    assert.ok(smokeToolsPass.stdout.includes("Smoke test passed"));
+
+    refreshErrors = { openai: "HTTP 502" };
+    const refreshPartialFail = await runCliSubprocess(["models", "refresh"], env);
+    assert.equal(refreshPartialFail.code, 1);
+    assert.ok(refreshPartialFail.stdout.includes("- openai: HTTP 502"));
+
+    refreshErrors = {};
+    const refreshOk = await runCliSubprocess(["models", "refresh"], env);
+    assert.equal(refreshOk.code, 0, refreshOk.stderr);
+    assert.ok(refreshOk.stdout.includes("Refreshed models."));
+
+    reloadDiagnostics = [{ path: "providers.broken.api", message: "unsupported api", line: 7 }];
+    const reloadPartialFail = await runCliSubprocess(["models", "reload"], env);
+    assert.equal(reloadPartialFail.code, 1);
+    assert.ok(reloadPartialFail.stdout.includes("- providers.broken.api:7: unsupported api"));
+
+    reloadDiagnostics = [];
+    const reloadOk = await runCliSubprocess(["models", "reload"], env);
+    assert.equal(reloadOk.code, 0, reloadOk.stderr);
+    assert.ok(reloadOk.stdout.includes("Reloaded models.json: 1 provider(s), 2 model(s)"));
+  } finally {
+    await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+  }
+});
+
+test("CLI hardening: config export defaults to redacted and supports --include-secrets", async () => {
+  const seenUrls: string[] = [];
+  const server = createServer((req, res) => {
+    const method = req.method ?? "GET";
+    const rawUrl = req.url ?? "/";
+    if (method === "GET" && rawUrl.startsWith("/api/config/export")) {
+      seenUrls.push(rawUrl);
+      const includeSecrets = new URL(rawUrl, "http://127.0.0.1").searchParams.get("includeSecrets");
+      writeHttpJson(res, 200, {
+        version: 1,
+        settings: {},
+        modelProfiles: { profiles: [] },
+        mcpServers: {},
+        modelsConfig: {
+          providers: {
+            custom: {
+              apiKey: includeSecrets === "true" ? "sk-real-secret" : "[REDACTED]",
+            },
+          },
+        },
+      });
+      return;
+    }
+    writeHttpJson(res, 404, { code: "not_found", message: `Unhandled ${method} ${rawUrl}` });
+  });
+
+  await new Promise<void>((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const env: NodeJS.ProcessEnv = {
+    EEVEE_HOME: "/tmp/eevee-cli-hardening-config-export",
+    EEVEE_URL: `http://127.0.0.1:${address.port}`,
+    EEVEE_TOKEN: "test-token",
+  };
+
+  try {
+    const redactedRes = await runCliSubprocess(["config", "export"], env);
+    assert.equal(redactedRes.code, 0, redactedRes.stderr);
+    assert.equal(seenUrls.at(-1), "/api/config/export");
+    const redactedBundle = JSON.parse(redactedRes.stdout) as {
+      modelsConfig: { providers: { custom: { apiKey: string } } };
+    };
+    assert.equal(redactedBundle.modelsConfig.providers.custom.apiKey, "[REDACTED]");
+
+    const secretsRes = await runCliSubprocess(["config", "export", "--include-secrets"], env);
+    assert.equal(secretsRes.code, 0, secretsRes.stderr);
+    assert.equal(seenUrls.at(-1), "/api/config/export?includeSecrets=true");
+    const secretsBundle = JSON.parse(secretsRes.stdout) as {
+      modelsConfig: { providers: { custom: { apiKey: string } } };
+    };
+    assert.equal(secretsBundle.modelsConfig.providers.custom.apiKey, "sk-real-secret");
+  } finally {
+    await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+  }
+});
+
+test("CLI hardening: provider update and remove surface affectedRoles warnings", async () => {
+  assert.equal(formatAffectedRoles(undefined), "");
+  assert.equal(formatAffectedRoles([]), "");
+  assert.equal(appendAffectedRoles("Base output", []), "Base output");
+  const sampleAffected = [
+    {
+      role: "router" as const,
+      target: "settings.models.router",
+      provider: "custom",
+      modelId: "m1",
+      message: 'Router model uses updated provider "custom" (custom/m1)',
+    },
+    {
+      role: "profile" as const,
+      target: "profile:fast",
+      provider: "custom",
+      modelId: "m1",
+      message: 'Profile "fast" references custom/m1, which is no longer available',
+    },
+  ];
+  assert.equal(
+    formatAffectedRoles(sampleAffected),
+    [
+      "Affected roles:",
+      '  - router: Router model uses updated provider "custom" (custom/m1)',
+      '  - profile: Profile "fast" references custom/m1, which is no longer available',
+    ].join("\n"),
+  );
+
+  const server = createServer(async (req, res) => {
+    const method = req.method ?? "GET";
+    const url = (req.url ?? "/").slice(4);
+    if (method === "PATCH" && url === "/providers/custom") {
+      await readHttpJson(req);
+      writeHttpJson(res, 200, {
+        provider: {
+          id: "custom",
+          name: "Custom Updated",
+          kind: "custom",
+          api: "openai-completions",
+          baseUrl: "http://127.0.0.1:9000/v1",
+          authMethods: { apiKey: true, apiKeyLogin: false, oauth: false },
+          configured: true,
+          modelCount: 0,
+          models: [],
+        },
+        affectedRoles: [sampleAffected[0]],
+      });
+      return;
+    }
+    if (method === "DELETE" && url === "/providers/custom") {
+      writeHttpJson(res, 200, {
+        ok: true,
+        affectedRoles: [sampleAffected[1]],
+      });
+      return;
+    }
+    writeHttpJson(res, 404, { code: "not_found", message: `Unhandled ${method} ${url}` });
+  });
+
+  await new Promise<void>((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const env: NodeJS.ProcessEnv = {
+    EEVEE_HOME: "/tmp/eevee-cli-hardening-affected-roles",
+    EEVEE_URL: `http://127.0.0.1:${address.port}`,
+    EEVEE_TOKEN: "test-token",
+  };
+
+  try {
+    const updateRes = await runCliSubprocess(
+      ["provider", "update", "custom", "--name", "Custom Updated"],
+      env,
+    );
+    assert.equal(updateRes.code, 0, updateRes.stderr);
+    assert.ok(updateRes.stdout.includes("custom\tCustom Updated"));
+    assert.ok(updateRes.stdout.includes("Affected roles:"));
+    assert.ok(
+      updateRes.stdout.includes(
+        '  - router: Router model uses updated provider "custom" (custom/m1)',
+      ),
+    );
+
+    const removeRes = await runCliSubprocess(["provider", "remove", "custom"], env);
+    assert.equal(removeRes.code, 0, removeRes.stderr);
+    assert.ok(removeRes.stdout.includes("Removed provider custom"));
+    assert.ok(removeRes.stdout.includes("Affected roles:"));
+    assert.ok(
+      removeRes.stdout.includes(
+        '  - profile: Profile "fast" references custom/m1, which is no longer available',
+      ),
+    );
+  } finally {
+    await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+  }
+});
+
+test("CLI hardening: ev doctor renders Dreamer activation state and reason with fallback", () => {
+  const report = formatDoctorReport({
+    ready: true,
+    reachable: true,
+    daemon: { status: "running", enginePid: 42, url: "http://127.0.0.1:7788", restartCount: 0 },
+    issues: [],
+    diagnostics: {
+      uptimeMs: 12_000,
+      dataDir: "/tmp/eevee",
+      projects: [
+        {
+          id: "alpha",
+          title: "Alpha",
+          state: "active",
+          activeTickets: 1,
+          totalTickets: 3,
+          pendingInbox: 0,
+          dreamerRunning: false,
+          dreamer: {
+            active: false,
+            running: false,
+            state: "disabled",
+            reason: "No dreamer model configured",
+          },
+        },
+        {
+          id: "beta",
+          title: "Beta",
+          state: "active",
+          activeTickets: 0,
+          totalTickets: 1,
+          pendingInbox: 0,
+          dreamerRunning: true,
+          dreamer: {
+            active: true,
+            running: true,
+            state: "running",
+            reason: "Dreamer processing 1 in-flight, 2 queued",
+            modelKey: "mock/dreamer-model",
+            inFlight: 1,
+            queued: 2,
+            retrying: 0,
+          },
+        },
+        {
+          id: "legacy",
+          title: "Legacy",
+          state: "hibernated",
+          dreamerRunning: false,
+        },
+      ],
+      recentLogs: [],
+    },
+  });
+
+  assert.ok(
+    report.includes(
+      "alpha (Alpha) [active] — activeTickets=1, totalTickets=3, pendingInbox=0, dreamer: disabled (No dreamer model configured)",
+    ),
+  );
+  assert.ok(
+    report.includes(
+      "beta (Beta) [active] — activeTickets=0, totalTickets=1, pendingInbox=0, dreamer: running (Dreamer processing 1 in-flight, 2 queued)",
+    ),
+  );
+  assert.ok(
+    report.includes(
+      "legacy (Legacy) [hibernated] — activeTickets=0, totalTickets=0, pendingInbox=0, dreamerRunning=false",
+    ),
+  );
+});
+
+test("CLI hardening: ConversationWatchRenderer renders pi.tool-result entry.data.diagnostics without double-printing", () => {
+  const out: string[] = [];
+  const renderer = new ConversationWatchRenderer((chunk) => out.push(chunk));
+
+  renderer.onSnapshot({
+    conversation: { id: 1 },
+    entries: [
+      {
+        id: 1,
+        conversationId: 1,
+        kind: "pi.tool-result",
+        model: [{ role: "toolResult", toolName: "ls", content: "a.ts\nb.ts" }],
+        data: {
+          diagnostics: [
+            { severity: "warn", message: "Output truncated to 500 entries", code: "truncated" },
+            { severity: "info", message: "Skipped hidden symlink" },
+          ],
+        },
+      },
+      {
+        id: 2,
+        conversationId: 1,
+        kind: "pi.tool-result",
+        model: [{ role: "toolResult", toolName: "read", content: "plain output" }],
+        data: { diagnostics: [] },
+      },
+      {
+        id: 3,
+        conversationId: 1,
+        kind: "pi.tool-result",
+        model: [{ role: "toolResult", toolName: "bash", content: "no data field" }],
+      },
+    ],
+    docs: { "pi.live": {} },
+  });
+
+  assert.equal(
+    out.join(""),
+    [
+      "[toolResult:ls] a.ts\nb.ts",
+      "[diagnostic:warn] Output truncated to 500 entries",
+      "[diagnostic:info] Skipped hidden symlink",
+      "[toolResult:read] plain output",
+      "[toolResult:bash] no data field",
+      "",
+    ].join("\n"),
+  );
 });

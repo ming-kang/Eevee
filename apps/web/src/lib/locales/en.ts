@@ -273,6 +273,9 @@ export const EN: Readonly<Record<LocaleKey, string>> = {
   "tasks.resumeFollow": "Follow output",
   "tasks.stopping": "Stopping…",
   "tasks.logWriteError": "Log write error: {error}",
+  "tasks.logUnavailable":
+    "Task output log is no longer available (it may have been evicted or deleted).",
+  "tasks.lastOutput": "Last output {time}",
   "tasks.noMatchOutput": "No matching output",
   "tasks.noOutput": "No output",
   "tasks.matchedLines": "{total} matches",
@@ -490,6 +493,7 @@ export const EN: Readonly<Record<LocaleKey, string>> = {
   "memory.dreamer.idle": "Idle",
   "memory.dreamer.disabled": "Disabled",
   "memory.dreamer.failing": "Retrying",
+  "memory.dreamer.lastError": "Last error: {error}",
   "memory.stats.leaves": "{count} conversation leaves",
   "memory.stats.nodes": "{count} summarized nodes",
   "memory.stats.pending": "{count} pending",
@@ -645,4 +649,10 @@ export const EN: Readonly<Record<LocaleKey, string>> = {
   "system.diagnostics.logs": "Engine logs",
   "system.diagnostics.ticketsCount": "{active}/{total} tickets",
   "system.diagnostics.inboxCount": "{count} pending",
+  "system.diagnostics.dreamerState": "Dreamer: {state}",
+  "system.diagnostics.dreamer.running": "running",
+  "system.diagnostics.dreamer.idle": "idle",
+  "system.diagnostics.dreamer.disabled": "disabled",
+  "system.diagnostics.dreamer.failing": "failing",
+  "system.diagnostics.dreamer.hibernated": "hibernated",
 };

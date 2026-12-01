@@ -12,6 +12,7 @@ import {
   formatBytes,
   formatClock,
   formatDurationMs,
+  formatTime,
   isTaskActive,
   taskStatusLabel,
   taskStatusPhase,
@@ -143,17 +144,29 @@ function TaskLogViewer({
       {task.logError && (
         <div className="ev-error-banner">{t("tasks.logWriteError", { error: task.logError })}</div>
       )}
-      {state.error && <div className="ev-error-banner">{state.error}</div>}
+      {state.logUnavailable ? (
+        <div className="ev-warning-banner" role="status">
+          {state.error ?? t("tasks.logUnavailable")}
+        </div>
+      ) : (
+        <>
+          {state.error && <div className="ev-error-banner">{state.error}</div>}
 
-      <pre ref={state.preRef} className="ev-pre ev-task-log-pre" onScroll={state.handlePreScroll}>
-        {state.loading && state.output.text.length === 0
-          ? t("common.loading")
-          : state.output.text.length > 0
-            ? state.output.text
-            : state.activeFilter
-              ? t("tasks.noMatchOutput")
-              : t("tasks.noOutput")}
-      </pre>
+          <pre
+            ref={state.preRef}
+            className="ev-pre ev-task-log-pre"
+            onScroll={state.handlePreScroll}
+          >
+            {state.loading && state.output.text.length === 0
+              ? t("common.loading")
+              : state.output.text.length > 0
+                ? state.output.text
+                : state.activeFilter
+                  ? t("tasks.noMatchOutput")
+                  : t("tasks.noOutput")}
+          </pre>
+        </>
+      )}
 
       <div className="ev-task-log-foot ev-mono">
         <span>
@@ -275,8 +288,15 @@ export function TicketTasksPanel({
 
                 <div className="ev-task-card-meta ev-mono">
                   <span>{task.id}</span>
-                  <span>{formatClock(task.startedAt)}</span>
+                  <span>
+                    {task.endedAt !== undefined
+                      ? `${formatClock(task.startedAt)}–${formatClock(task.endedAt)}`
+                      : formatClock(task.startedAt)}
+                  </span>
                   {duration && <span>{duration}</span>}
+                  {task.lastOutputAt !== undefined && (
+                    <span>{t("tasks.lastOutput", { time: formatTime(task.lastOutputAt) })}</span>
+                  )}
                   {isTaskActive(task.status) && (
                     <span className="eevee-badge" data-tone="info">
                       {t("tasks.streaming")}

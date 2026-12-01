@@ -25,6 +25,9 @@ export {
   formatScopedMcpState,
 } from "./format/mcp.ts";
 export {
+  appendAffectedRoles,
+  type FormatSmokeTestOptions,
+  formatAffectedRoles,
   formatModelProfiles,
   formatModels,
   formatProbeResult,

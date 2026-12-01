@@ -635,6 +635,35 @@ input.ev-secret-masked {
   gap: 12px 20px;
 }
 
+.ev-system-project-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.ev-system-project-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.ev-system-dreamer-reason {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.78125rem;
+  line-height: 1.4;
+  color: var(--ev-fg-subtle);
+  word-break: break-word;
+}
+
+.ev-system-dreamer-reason[data-tone="negative"],
+.ev-system-dreamer-error {
+  color: var(--ev-danger);
+}
+
 @media (max-width: 640px) {
   .ev-mode-card-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));

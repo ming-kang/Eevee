@@ -4,6 +4,7 @@ export const ZH_CN_SETTINGS_B = {
   "providers.reloadModels": "重载 models.json",
   "providers.reloadNotice": "已重载（{providers} Provider / {models} 模型）",
   "providers.toast.refreshFailed": "刷新失败：{error}",
+  "providers.toast.affectedRoles": "受影响的模型角色（{count}）：{details}",
   "providers.diagnosticsHeading": "models.json 诊断（{count}）",
   "providers.selectPrompt": "选择一个 Provider",
   "providers.loadingDetail": "加载中…",

@@ -232,6 +232,12 @@
   background: rgb(255 255 255 / 0.14);
 }
 
+.ev-toast[data-tone="warning"] {
+  background: color-mix(in oklab, var(--ev-warning) 18%, var(--ev-surface));
+  color: var(--ev-warning-fg);
+  border: var(--ev-hairline) solid color-mix(in oklab, var(--ev-warning) 55%, var(--ev-border));
+}
+
 .ev-toast[data-tone="danger"] {
   background: var(--ev-danger);
   color: var(--ev-danger-fg);

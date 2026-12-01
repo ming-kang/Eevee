@@ -1,5 +1,9 @@
 import { Button, Field, Heading, Input, Switch } from "@earendil-works/elanor-react";
-import { type ProviderDetail, providerBaseUrlPlaceholder } from "@eevee/protocol";
+import {
+  type AffectedModelReference,
+  type ProviderDetail,
+  providerBaseUrlPlaceholder,
+} from "@eevee/protocol";
 import { type FormEvent, useEffect, useState } from "react";
 import { api } from "../../../lib/api.ts";
 import { useI18n } from "../../../lib/i18n.ts";
@@ -7,6 +11,7 @@ import { showToast } from "../../../lib/toasts.ts";
 import { EvDropdown } from "../../EvDropdown.tsx";
 import { BaseUrlField } from "../BaseUrlField.tsx";
 import { HeadersEditor } from "../HeadersEditor.tsx";
+import { notifyAffectedRoles } from "../provider-utils.ts";
 import { SecretRevealInput } from "../SecretRevealInput.tsx";
 import {
   buildProviderPatch,
@@ -67,11 +72,14 @@ export function ProviderConfigForm({
     setSaveError(undefined);
     try {
       const patch = buildProviderPatch(detail, draft);
+      let affectedRoles: readonly AffectedModelReference[] | undefined;
       if (Object.keys(patch).length > 0) {
         const res = await api.updateProvider(detail.id, patch);
+        affectedRoles = res.affectedRoles;
         await onSaved(res.provider);
       }
       showToast(t("common.saved"));
+      notifyAffectedRoles(affectedRoles, t);
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : String(err));
     } finally {

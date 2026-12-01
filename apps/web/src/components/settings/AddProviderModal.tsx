@@ -5,6 +5,7 @@ import { type FormEvent, useEffect, useReducer, useRef, useState } from "react";
 import { api } from "../../lib/api.ts";
 import { useI18n } from "../../lib/i18n.ts";
 import { headersToRows } from "./header-rows.ts";
+import { notifyAffectedRoles } from "./provider-utils.ts";
 import { AddBuiltinProviderForm } from "./providers/AddBuiltinProviderForm.tsx";
 import { AddCustomProviderForm } from "./providers/AddCustomProviderForm.tsx";
 import {
@@ -104,6 +105,7 @@ export function AddProviderModal({
     const patch = buildBuiltinOverrideRequest(state.builtin);
     if (!patch) return undefined;
     const response = await api.updateProvider(providerId, patch);
+    notifyAffectedRoles(response.affectedRoles, t);
     return response.provider;
   };
 
@@ -118,9 +120,12 @@ export function AddProviderModal({
       if (!key && !overridePatch) {
         throw new Error(t("providers.addModal.builtinValidation"));
       }
-      let detail = overridePatch
-        ? (await api.updateProvider(selectedBuiltin.id, overridePatch)).provider
-        : undefined;
+      let detail: ProviderDetail | undefined;
+      if (overridePatch) {
+        const res = await api.updateProvider(selectedBuiltin.id, overridePatch);
+        notifyAffectedRoles(res.affectedRoles, t);
+        detail = res.provider;
+      }
       if (key) {
         await api.setProviderApiKey(selectedBuiltin.id, { key });
       }

@@ -4,6 +4,7 @@ import {
   extractContentText,
   extractContentToolCalls,
   parseConversationView,
+  parseToolResultDiagnostics,
   type RunFailureSummary,
 } from "@eevee/protocol";
 
@@ -187,6 +188,7 @@ export class ConversationWatchRenderer {
     if (entry.kind === "pi.reset") {
       lines.push("[reset]");
     }
+    let isToolResultEntry = entry.kind === "pi.tool-result" || entry.kind === "pi.toolResult";
     if (Array.isArray(entry.model)) {
       for (const message of entry.model) {
         if (message.role === "user") {
@@ -196,10 +198,19 @@ export class ConversationWatchRenderer {
           if (!isNotice && !this.#showUserMessages) continue;
           lines.push(`[${isNotice ? "notice" : "user"}] ${text}`);
         } else if (message.role === "toolResult") {
+          isToolResultEntry = true;
           const toolName = message.toolName ?? "tool";
           const errTag = message.isError === true ? " error" : "";
           const text = extractContentText(message.content).trim();
           lines.push(`[toolResult:${toolName}${errTag}] ${text}`);
+        }
+      }
+    }
+    if (isToolResultEntry) {
+      const diagnostics = parseToolResultDiagnostics(entry.data);
+      if (diagnostics !== undefined) {
+        for (const diagnostic of diagnostics) {
+          lines.push(`[diagnostic:${diagnostic.severity}] ${diagnostic.message}`);
         }
       }
     }

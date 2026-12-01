@@ -17,6 +17,7 @@ import {
 } from "../args.ts";
 import { runAbortableEngineCommand, runEngineCommand } from "../command-helpers.ts";
 import {
+  appendAffectedRoles,
   formatProbeResult,
   formatProviderCatalog,
   formatProviderDetail,
@@ -168,7 +169,7 @@ export function registerProviderCommands(program: Command, env: NodeJS.ProcessEn
         env,
         options,
         (c) => c.updateProvider(providerId, patch),
-        (r) => formatProviderDetail(r.provider),
+        (r) => appendAffectedRoles(formatProviderDetail(r.provider), r.affectedRoles),
       );
     });
 
@@ -183,7 +184,7 @@ export function registerProviderCommands(program: Command, env: NodeJS.ProcessEn
         env,
         options,
         (c) => c.deleteProvider(providerId),
-        () => `Removed provider ${providerId}`,
+        (r) => appendAffectedRoles(`Removed provider ${providerId}`, r.affectedRoles),
       );
     });
 
@@ -219,6 +220,7 @@ export function registerProviderCommands(program: Command, env: NodeJS.ProcessEn
           options,
           async (client, signal) => {
             const probe = await client.probeProvider(providerId, input, signal);
+            if (!probe.ok) process.exitCode = 1;
             if (options.import && probe.ok) {
               const newModels = probe.models
                 .filter((model) => !model.exists)
@@ -287,10 +289,12 @@ export function registerProviderCommands(program: Command, env: NodeJS.ProcessEn
           options,
           async (client, signal) => {
             const result = await client.testProviderModel(providerId, modelId, input, signal);
-            if (!result.ok) process.exitCode = 1;
+            if (!result.ok || (options.tools === true && !result.sawToolCall)) {
+              process.exitCode = 1;
+            }
             return result;
           },
-          formatSmokeTestResult,
+          (result) => formatSmokeTestResult(result, { expectToolCall: options.tools === true }),
         );
       },
     );

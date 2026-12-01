@@ -329,3 +329,127 @@ test("buildDisplayItems separates user images and <file> parts cleanly and forma
     },
   ]);
 });
+
+test("buildDisplayItems surfaces pi.tool-result entry.data.diagnostics on completed generic, bash, and edit items", () => {
+  const entries: EntryRecordPayload[] = [
+    {
+      id: 20,
+      conversationId: 1,
+      kind: "pi.assistant",
+      model: [
+        {
+          role: "assistant",
+          timestamp: 1000,
+          content: [
+            { type: "toolCall", id: "g1", name: "grep", arguments: { pattern: "TODO" } },
+            { type: "toolCall", id: "l1", name: "ls", arguments: { path: "." } },
+            { type: "toolCall", id: "b1", name: "bash", arguments: { command: "npm test" } },
+            {
+              type: "toolCall",
+              id: "e1",
+              name: "edit",
+              arguments: { path: "src/app.ts", oldText: "a", newText: "b" },
+            },
+          ],
+        },
+      ],
+    },
+    {
+      id: 21,
+      conversationId: 1,
+      kind: "pi.tool-result",
+      data: {
+        diagnostics: [{ severity: "warning", code: "truncated", message: "Match limit reached" }],
+      },
+      model: [
+        { role: "toolResult", toolCallId: "g1", content: "src/a.ts:1: TODO", isError: false },
+      ],
+    },
+    {
+      id: 22,
+      conversationId: 1,
+      kind: "pi.tool-result",
+      data: {
+        diagnostics: [{ severity: "info", message: "Hidden entries omitted" }],
+      },
+      model: [
+        { role: "toolResult", toolCallId: "l1", content: "src/\npackage.json", isError: false },
+      ],
+    },
+    {
+      id: 23,
+      conversationId: 1,
+      kind: "pi.tool-result",
+      data: {
+        diagnostics: [{ severity: "warning", code: "backgrounded", message: "Promoted to task-1" }],
+      },
+      model: [{ role: "toolResult", toolCallId: "b1", content: "running", isError: false }],
+    },
+    {
+      id: 24,
+      conversationId: 1,
+      kind: "pi.tool-result",
+      data: {
+        diagnostics: [{ severity: "error", code: "lint", message: "Trailing newline missing" }],
+      },
+      model: [{ role: "toolResult", toolCallId: "e1", content: "ok", isError: false }],
+    },
+  ];
+
+  const idleLive = parseConversationView(undefined).live;
+  assert.equal(idleLive.activeTools.length, 0);
+
+  const items = buildDisplayItems(entries, idleLive);
+  assert.deepEqual(
+    items.map((item) => item.kind),
+    ["tools", "bash", "edit"],
+  );
+
+  const toolsItem = items[0];
+  assert.ok(toolsItem && toolsItem.kind === "tools");
+  assert.deepEqual(toolsItem.steps[0]?.diagnostics, [
+    { severity: "warning", code: "truncated", message: "Match limit reached" },
+  ]);
+  assert.deepEqual(toolsItem.steps[1]?.diagnostics, [
+    { severity: "info", message: "Hidden entries omitted" },
+  ]);
+
+  const bashItem = items[1];
+  assert.ok(bashItem && bashItem.kind === "bash");
+  assert.deepEqual(bashItem.diagnostics, [
+    { severity: "warning", code: "backgrounded", message: "Promoted to task-1" },
+  ]);
+
+  const editItem = items[2];
+  assert.ok(editItem && editItem.kind === "edit");
+  assert.deepEqual(editItem.diagnostics, [
+    { severity: "error", code: "lint", message: "Trailing newline missing" },
+  ]);
+});
+
+test("buildDisplayItems preserves diagnostic codes on live tool slots", () => {
+  const parsed = parseConversationView(
+    makeView({
+      "pi.live": {
+        run: { turns: 1 },
+        tools: [
+          {
+            callId: "live-1",
+            name: "bash",
+            status: "running",
+            output: "building…",
+            diagnostics: [{ severity: "warning", code: "slow_cmd", message: "Running slowly" }],
+          },
+        ],
+      },
+    }),
+  );
+
+  const items = buildDisplayItems([], parsed.live);
+  assert.equal(items.length, 1);
+  const bashItem = items[0];
+  assert.ok(bashItem && bashItem.kind === "bash");
+  assert.deepEqual(bashItem.diagnostics, [
+    { severity: "warning", code: "slow_cmd", message: "Running slowly" },
+  ]);
+});

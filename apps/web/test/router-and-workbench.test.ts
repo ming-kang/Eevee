@@ -9,6 +9,12 @@ import type {
   TicketId,
   TicketView,
 } from "@eevee/protocol";
+import { EeveeApiError } from "@eevee/protocol/client";
+import {
+  formatTaskError,
+  isLogUnavailableError,
+} from "../src/components/workbench/useTicketTaskOutput.ts";
+import { translateFor } from "../src/lib/i18n.ts";
 import {
   LAST_PROJECT_STORAGE_KEY,
   parseRoute,
@@ -351,4 +357,37 @@ test("buildWorkbenchPaletteItems includes Router, Inbox, Tickets, Projects, and 
   assert.ok(ids.includes("ticket:ticket-abc123"));
   assert.ok(ids.includes("project:p1"));
   assert.ok(ids.includes("act:new-draft"));
+});
+
+test("isLogUnavailableError and formatTaskError surface friendly message for HTTP 410 log_unavailable", () => {
+  const en = (
+    key: Parameters<typeof translateFor>[1],
+    params?: Parameters<typeof translateFor>[2],
+  ) => translateFor("en", key, params);
+
+  const codeErr = new EeveeApiError(410, {
+    code: "log_unavailable",
+    message: "ENOENT: no such file or directory",
+  });
+  const statusOnlyErr = new EeveeApiError(410, {
+    code: "http_error",
+    message: "Gone",
+  });
+  const otherApiErr = new EeveeApiError(404, {
+    code: "not_found",
+    message: "Task not found",
+  });
+
+  assert.equal(isLogUnavailableError(codeErr), true);
+  assert.equal(isLogUnavailableError(statusOnlyErr), true);
+  assert.equal(isLogUnavailableError(otherApiErr), false);
+  assert.equal(isLogUnavailableError(new Error("boom")), false);
+
+  assert.equal(formatTaskError(codeErr, en), translateFor("en", "tasks.logUnavailable"));
+  assert.equal(formatTaskError(statusOnlyErr, en), translateFor("en", "tasks.logUnavailable"));
+  assert.equal(formatTaskError(otherApiErr, en), "Task not found");
+  assert.equal(
+    formatTaskError(new Error("Invalid filter regular expression: unterminated group"), en),
+    "Invalid regex: unterminated group",
+  );
 });

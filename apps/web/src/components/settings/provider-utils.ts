@@ -1,4 +1,5 @@
 import {
+  type AffectedModelReference,
   type ConnectionNote,
   describeProviderConnectionNote,
   type ImportProviderModelsRequest,
@@ -12,6 +13,7 @@ import {
 } from "@eevee/protocol";
 import { type LocaleKey, t } from "../../lib/i18n.ts";
 import { isRecord } from "../../lib/object.ts";
+import { showToast } from "../../lib/toasts.ts";
 
 const BASE_URL_ERROR_KEYS: Readonly<Record<string, LocaleKey>> = {
   "Base URL is required": "baseUrl.error.required",
@@ -207,6 +209,26 @@ export function sortProvidersForSidebar(providers: readonly ProviderSummary[]): 
     if (diff !== 0) return diff;
     return a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
   });
+}
+
+export function formatAffectedRolesWarning(
+  affectedRoles: readonly AffectedModelReference[] | undefined,
+  translate: typeof t = t,
+): string | undefined {
+  if (!affectedRoles || affectedRoles.length === 0) return undefined;
+  const details = affectedRoles.map((item) => item.message || item.target).join("; ");
+  return translate("providers.toast.affectedRoles", {
+    count: affectedRoles.length,
+    details,
+  });
+}
+
+export function notifyAffectedRoles(
+  affectedRoles: readonly AffectedModelReference[] | undefined,
+  translate: typeof t = t,
+): void {
+  const warning = formatAffectedRolesWarning(affectedRoles, translate);
+  if (warning) showToast(warning, "warning");
 }
 
 export function buildSecretInputAttrs(isRevealed: boolean, value: string) {

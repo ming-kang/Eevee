@@ -77,8 +77,12 @@ export function formatDoctorReport(report: DoctorReport): string {
         const activeTickets = project.activeTickets ?? 0;
         const totalTickets = project.totalTickets ?? 0;
         const pendingInbox = project.pendingInbox ?? 0;
+        const dreamerSummary =
+          project.dreamer !== undefined
+            ? `dreamer: ${project.dreamer.state} (${project.dreamer.reason})`
+            : `dreamerRunning=${project.dreamerRunning}`;
         lines.push(
-          `    - ${project.id} (${project.title}) [${project.state}] — activeTickets=${activeTickets}, totalTickets=${totalTickets}, pendingInbox=${pendingInbox}, dreamerRunning=${project.dreamerRunning}`,
+          `    - ${project.id} (${project.title}) [${project.state}] — activeTickets=${activeTickets}, totalTickets=${totalTickets}, pendingInbox=${pendingInbox}, ${dreamerSummary}`,
         );
       }
     }

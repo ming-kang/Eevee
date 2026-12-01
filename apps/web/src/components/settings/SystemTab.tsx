@@ -7,6 +7,7 @@ import {
 import { Button, PageHeader, Section, TextArea } from "@earendil-works/elanor-react";
 import {
   ConfigBundleSchema,
+  type ProjectDreamerState,
   parseWithSchema,
   type ReadinessReport,
   type SystemDiagnosticsResponse,
@@ -26,6 +27,20 @@ function formatUptime(ms: number): string {
   if (h > 0) return `${h}h ${m}m`;
   if (m > 0) return `${m}m ${s}s`;
   return `${s}s`;
+}
+
+function dreamerStateTone(state: ProjectDreamerState): "info" | "positive" | "negative" | "muted" {
+  switch (state) {
+    case "running":
+      return "info";
+    case "idle":
+      return "positive";
+    case "failing":
+      return "negative";
+    case "disabled":
+    case "hibernated":
+      return "muted";
+  }
 }
 
 export function SystemTab() {
@@ -244,37 +259,65 @@ export function SystemTab() {
 
             {diag.projects.length > 0 && (
               <div className="ev-prompt-template-list">
-                {diag.projects.map((p) => (
-                  <div key={p.id} className="ev-prompt-template-row">
-                    <div className="ev-prompt-template-main" style={{ cursor: "default" }}>
-                      <span className="ev-truncate">{p.title}</span>
-                      <span
-                        className="eevee-badge"
-                        data-tone={p.state === "active" ? "info" : undefined}
-                      >
-                        {p.state}
-                      </span>
-                      {p.activeTickets !== undefined && p.totalTickets !== undefined && (
-                        <span className="ev-mono ev-prompt-template-preview">
-                          {t("system.diagnostics.ticketsCount", {
-                            active: p.activeTickets,
-                            total: p.totalTickets,
-                          })}
+                {diag.projects.map((p) => {
+                  const dreamer = p.dreamer;
+                  const distinctLastError =
+                    dreamer?.lastError && !dreamer.reason.includes(dreamer.lastError)
+                      ? dreamer.lastError
+                      : undefined;
+                  return (
+                    <div key={p.id} className="ev-prompt-template-row ev-system-project-row">
+                      <div className="ev-system-project-head">
+                        <span className="ev-truncate">{p.title}</span>
+                        <span
+                          className="eevee-badge"
+                          data-tone={p.state === "active" ? "info" : undefined}
+                        >
+                          {p.state}
                         </span>
-                      )}
-                      {p.pendingInbox !== undefined && p.pendingInbox > 0 && (
-                        <span className="eevee-badge" data-tone="warning">
-                          {t("system.diagnostics.inboxCount", { count: p.pendingInbox })}
-                        </span>
-                      )}
-                      {p.dreamerRunning && (
-                        <span className="eevee-badge" data-tone="info">
-                          Dreamer
-                        </span>
+                        {p.activeTickets !== undefined && p.totalTickets !== undefined && (
+                          <span className="ev-mono ev-prompt-template-preview">
+                            {t("system.diagnostics.ticketsCount", {
+                              active: p.activeTickets,
+                              total: p.totalTickets,
+                            })}
+                          </span>
+                        )}
+                        {p.pendingInbox !== undefined && p.pendingInbox > 0 && (
+                          <span className="eevee-badge" data-tone="warning">
+                            {t("system.diagnostics.inboxCount", { count: p.pendingInbox })}
+                          </span>
+                        )}
+                        {dreamer !== undefined ? (
+                          <span className="eevee-badge" data-tone={dreamerStateTone(dreamer.state)}>
+                            {t("system.diagnostics.dreamerState", {
+                              state: t(`system.diagnostics.dreamer.${dreamer.state}`),
+                            })}
+                          </span>
+                        ) : (
+                          p.dreamerRunning && (
+                            <span className="eevee-badge" data-tone="info">
+                              Dreamer
+                            </span>
+                          )
+                        )}
+                      </div>
+                      {dreamer !== undefined && (
+                        <div
+                          className="ev-system-dreamer-reason"
+                          data-tone={dreamer.state === "failing" ? "negative" : undefined}
+                        >
+                          <span>{dreamer.reason}</span>
+                          {distinctLastError && (
+                            <span className="ev-system-dreamer-error">
+                              {t("memory.dreamer.lastError", { error: distinctLastError })}
+                            </span>
+                          )}
+                        </div>
                       )}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
 

@@ -16,6 +16,7 @@ import {
   type ModelEditorTarget,
   modelEditorReducer,
 } from "./model-editor/state.ts";
+import { notifyAffectedRoles } from "./provider-utils.ts";
 import { ThinkingLevelsEditor } from "./ThinkingLevelsEditor.tsx";
 import { modelSmokeKey, useModelSmokeTests } from "./useModelSmokeTests.ts";
 
@@ -80,6 +81,7 @@ export function ModelEditorModal({
       const response = isCreate
         ? await api.createProviderModel(target.providerId, request)
         : await api.updateProviderModel(target.providerId, model.id, request);
+      notifyAffectedRoles(response.affectedRoles, t);
       onProviderChanged(response.provider);
       onClose();
     } catch (err) {
@@ -95,6 +97,7 @@ export function ModelEditorModal({
     setConfirmError(undefined);
     try {
       const response = await api.deleteProviderModel(target.providerId, model.id);
+      notifyAffectedRoles(response.affectedRoles, t);
       onProviderChanged(response.provider);
       setConfirmOpen(false);
       onClose();

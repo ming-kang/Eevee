@@ -431,13 +431,44 @@ test("Slice 4C E2E: auth, profiles, memory, live stdio MCP propagation, config e
     assert.ok((usageJson?.usage.models["mock/test-model"]?.totalTokens ?? 0) > 0);
     assert.ok((usageJson?.usage.models["mock/dreamer-model"]?.cost.total ?? 0) > 0);
 
+    const redactedExportPath = join(fixture.rootDir, "exported-bundle-redacted.json");
+    const redactedExportRes = await fixture.runCli([
+      "config",
+      "export",
+      "--file",
+      redactedExportPath,
+    ]);
+    assert.equal(redactedExportRes.code, 0, redactedExportRes.stderr);
+    const redactedBundle = parseWithSchema(
+      ConfigBundleSchema,
+      JSON.parse(await readFile(redactedExportPath, "utf8")),
+    );
+    const redactedMockProvider = (
+      (redactedBundle.modelsConfig as Record<string, unknown> | undefined)?.providers as
+        | Record<string, { apiKey?: string }>
+        | undefined
+    )?.mock;
+    assert.equal(redactedMockProvider?.apiKey, "[REDACTED]");
+
     const exportPath = join(fixture.rootDir, "exported-bundle.json");
-    const exportRes = await fixture.runCli(["config", "export", "--file", exportPath]);
+    const exportRes = await fixture.runCli([
+      "config",
+      "export",
+      "--include-secrets",
+      "--file",
+      exportPath,
+    ]);
     assert.equal(exportRes.code, 0, exportRes.stderr);
     const exportedBundle = parseWithSchema(
       ConfigBundleSchema,
       JSON.parse(await readFile(exportPath, "utf8")),
     );
+    const unredactedMockProvider = (
+      (exportedBundle.modelsConfig as Record<string, unknown> | undefined)?.providers as
+        | Record<string, { apiKey?: string }>
+        | undefined
+    )?.mock;
+    assert.equal(unredactedMockProvider?.apiKey, "test-key");
 
     const secondHome = await mkdtemp(join(tmpdir(), "eevee-e2e-4c-second-"));
     extraDirs.push(secondHome);
@@ -473,8 +504,9 @@ test("Slice 4C E2E: auth, profiles, memory, live stdio MCP propagation, config e
       });
       assert.equal(importRes.code, 0, importRes.stderr);
       const importedBundle = parseWithSchema(ConfigBundleSchema, JSON.parse(importRes.stdout));
-      assert.deepEqual(importedBundle, exportedBundle);
-      assert.deepEqual(await secondClient.exportConfig(), exportedBundle);
+      assert.deepEqual(importedBundle, redactedBundle);
+      assert.deepEqual(await secondClient.exportConfig(), redactedBundle);
+      assert.deepEqual(await secondClient.exportConfig({ includeSecrets: true }), exportedBundle);
       assert.equal(
         (await secondClient.getMcpState()).status.find((s) => s.name === "echomcp")?.status,
         "connected",

@@ -7,7 +7,7 @@ import { formatTime } from "../../../lib/format.ts";
 import { useI18n } from "../../../lib/i18n.ts";
 import { ConfirmModal } from "../../ConfirmModal.tsx";
 import { EvDropdown } from "../../EvDropdown.tsx";
-import { formatAuthMeta } from "../provider-utils.ts";
+import { formatAuthMeta, notifyAffectedRoles } from "../provider-utils.ts";
 import { SecretRevealInput } from "../SecretRevealInput.tsx";
 import type { UseProviderOAuthResult } from "./useProviderOAuth.ts";
 
@@ -151,8 +151,9 @@ export function ProviderAuthCard({
     setConfirmError(undefined);
     onDetailError(undefined);
     try {
-      await api.deleteProvider(detail.id);
+      const res = await api.deleteProvider(detail.id);
       setConfirmOpen(false);
+      notifyAffectedRoles(res.affectedRoles, t);
       await onRefresh(isCustom ? undefined : detail.id);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);

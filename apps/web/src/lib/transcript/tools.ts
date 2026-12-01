@@ -8,6 +8,7 @@ import type {
   DiffLine,
   DispatchAction,
   DisplayItem,
+  ToolDiagnosticItem,
   ToolStep,
 } from "./types.ts";
 
@@ -16,6 +17,7 @@ export { formatToolLabel } from "./content.ts";
 export type ToolResultRecord = {
   readonly text: string;
   readonly isError: boolean;
+  readonly diagnostics?: readonly ToolDiagnosticItem[];
 };
 
 const DISPATCH_TOOLS = new Set(["ticket", "ask_user", "request_review", "inbox"]);
@@ -269,6 +271,7 @@ export function buildToolCallItems(
   for (const call of calls) {
     const result = resultsByCallId.get(call.id);
     const slot = liveToolsById.get(call.id);
+    const diagnostics = result?.diagnostics ?? slot?.diagnostics;
     const status: ToolStep["status"] = result
       ? result.isError
         ? "error"
@@ -294,6 +297,7 @@ export function buildToolCallItems(
         command,
         status: status === "done" ? "ok" : status === "error" ? "err" : "run",
         output: result?.text ?? slot?.streamingOutput ?? "",
+        ...(diagnostics && diagnostics.length > 0 ? { diagnostics } : {}),
         ...(at ? { at } : {}),
       });
       continue;
@@ -320,6 +324,7 @@ export function buildToolCallItems(
         added,
         removed,
         ...(result?.isError ? { error: result.text } : {}),
+        ...(diagnostics && diagnostics.length > 0 ? { diagnostics } : {}),
         ...(at ? { at } : {}),
       });
       continue;
@@ -346,7 +351,7 @@ export function buildToolCallItems(
       status,
       ...(result ? { outputText: result.text, isError: result.isError } : {}),
       ...(slot?.streamingOutput !== undefined ? { streamingOutput: slot.streamingOutput } : {}),
-      ...(slot?.diagnostics ? { diagnostics: slot.diagnostics } : {}),
+      ...(diagnostics && diagnostics.length > 0 ? { diagnostics } : {}),
     });
   }
 
