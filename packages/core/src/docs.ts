@@ -6,142 +6,77 @@ import {
   type DocumentReader,
   defineDoc,
   defineDocFamily,
-  type TaskId,
   type Tx,
 } from "@earendil-works/pi-durable";
-import type { ModelChoice } from "@eevee/agent";
 import type {
-  QuestionItem as ProtocolQuestionItem,
-  TicketTodoItem as ProtocolTicketTodoItem,
-  QuestionRecord as QuestionDocState,
-  QuestionId,
-  TicketRecord as TicketDocState,
+  CreateTicketTodoItem,
+  EntryRef,
+  InboxId,
+  InboxItem,
+  InboxKind,
+  InboxPayload,
+  InboxStatus,
+  ProjectId,
+  QuestionItem,
+  TicketAction,
+  TicketActivity,
+  TicketDisplayStatus,
+  TicketExecution,
   TicketId,
+  TicketRecord,
   TicketStatus,
+  TicketTodoItem,
+  TicketTodoOp,
   TicketTodoStatus,
-  WorkerId,
-  WorkerStatus,
+  TodoId,
 } from "@eevee/protocol";
 
 export const NOTICE_ENTRY_KIND = "eevee.notice";
 
 export type {
-  QuestionDocState,
-  QuestionId,
-  TicketDocState,
+  CreateTicketTodoItem,
+  EntryRef,
+  InboxId,
+  InboxItem,
+  InboxKind,
+  InboxPayload,
+  InboxStatus,
+  ProjectId,
+  QuestionItem,
+  TicketAction,
+  TicketActivity,
+  TicketDisplayStatus,
+  TicketExecution,
   TicketId,
+  TicketRecord,
   TicketStatus,
+  TicketTodoItem,
+  TicketTodoOp,
   TicketTodoStatus,
-  WorkerId,
-  WorkerStatus,
+  TodoId,
 };
 
-export type TicketTodoItem = Readonly<ProtocolTicketTodoItem>;
-export type QuestionItem = Readonly<ProtocolQuestionItem>;
-
-export type PendingStart = {
-  workerId: WorkerId;
-  requestId: string;
-};
-
-export type ProjectBoardState = {
-  nextQuestionSeq: number;
-  workerOrder: WorkerId[];
+export type ProjectIndexState = {
   ticketOrder: TicketId[];
-  questionOrder: QuestionId[];
-  pendingStarts: PendingStart[];
-  workerByConversation?: Record<string, WorkerId>;
+  inboxOrder: InboxId[];
+  ticketByConversation: Record<string, TicketId>;
+  pendingStarts: TicketId[];
+  nextInboxSeq: number;
 };
 
-export type WorkerDocState = {
-  id: WorkerId;
-  ticketId: TicketId;
-  name: string;
-  cwd: string;
-  conversationId: ConversationId;
-  profile?: string;
-  model?: ModelChoice;
-  reportedFailure?: TaskId;
-  createdAt: number;
-  closedAt?: number;
-};
+export type TicketDocState = TicketRecord;
+export type InboxItemDocState = InboxItem;
 
-export type WorkerRecord = WorkerDocState & {
-  readonly status: WorkerStatus;
-};
-export type TicketRecord = TicketDocState;
-export type QuestionRecord = QuestionDocState;
-
-const ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
-
-function randomBase36Suffix(): string {
-  const bytes = new Uint8Array(6);
-  globalThis.crypto.getRandomValues(bytes);
-  let out = "";
-  for (const byte of bytes) {
-    out += ID_ALPHABET[byte % ID_ALPHABET.length];
-  }
-  return out;
-}
-
-function toIdSet(
-  existingIds?: ReadonlySet<string> | readonly string[],
-): ReadonlySet<string> | undefined {
-  if (existingIds === undefined) return undefined;
-  return "has" in existingIds ? existingIds : new Set(existingIds);
-}
-
-export function generateWorkerId(existingIds?: ReadonlySet<string> | readonly string[]): WorkerId {
-  const existing = toIdSet(existingIds);
-  for (;;) {
-    const candidate = `worker-${randomBase36Suffix()}` as WorkerId;
-    if (existing === undefined || !existing.has(candidate)) return candidate;
-  }
-}
-
-export function generateTicketId(existingIds?: ReadonlySet<string> | readonly string[]): TicketId {
-  const existing = toIdSet(existingIds);
-  for (;;) {
-    const candidate = `ticket-${randomBase36Suffix()}` as TicketId;
-    if (existing === undefined || !existing.has(candidate)) return candidate;
-  }
-}
-
-export {
-  type IdResolution,
-  resolveTicketId,
-  resolveWorkerId,
-  resolveWorkerOrTicketTarget,
-  type WorkerOrTicketResolution,
-} from "./id-resolution.ts";
-
-export const ProjectBoardDoc = defineDoc<ProjectBoardState>({
-  kind: "eevee.project-board",
+export const ProjectIndexDoc = defineDoc<ProjectIndexState>({
+  kind: "eevee.project-index",
   version: 1,
   scope: "session",
   initial: () => ({
-    nextQuestionSeq: 1,
-    workerOrder: [],
     ticketOrder: [],
-    questionOrder: [],
+    inboxOrder: [],
+    ticketByConversation: {},
     pendingStarts: [],
-    workerByConversation: {},
-  }),
-  checkpointWhen: () => true,
-});
-
-export const WorkerDoc = defineDocFamily<WorkerDocState, null>({
-  kind: "eevee.worker",
-  version: 1,
-  scope: "session",
-  family: true,
-  initial: () => ({
-    id: "worker-000000" as WorkerId,
-    ticketId: "ticket-000000" as TicketId,
-    name: "",
-    cwd: "",
-    conversationId: 0 as ConversationId,
-    createdAt: 0,
+    nextInboxSeq: 1,
   }),
   checkpointWhen: () => true,
 });
@@ -157,21 +92,25 @@ export const TicketDoc = defineDocFamily<TicketDocState, null>({
     body: "",
     todos: [],
     status: "draft",
+    revision: 1,
     createdAt: 0,
     updatedAt: 0,
   }),
   checkpointWhen: () => true,
 });
 
-export const QuestionDoc = defineDocFamily<QuestionDocState, null>({
-  kind: "eevee.question",
+export const InboxItemDoc = defineDocFamily<InboxItemDocState, null>({
+  kind: "eevee.inbox",
   version: 1,
   scope: "session",
   family: true,
   initial: () => ({
-    id: "q0" as QuestionId,
-    items: [],
-    askedAt: 0,
+    id: "inb-1" as InboxId,
+    kind: "question",
+    status: "pending",
+    payload: { kind: "question", items: [] },
+    createdAt: 0,
+    updatedAt: 0,
   }),
   checkpointWhen: () => true,
 });
@@ -211,33 +150,199 @@ export const DailyUsageDoc = defineDoc<DailyUsageState>({
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 20,
 });
 
-export async function readBoard(
-  reader: DocumentReader,
-  context: Context,
-): Promise<ProjectBoardState | undefined> {
-  const board = await reader.snapshot(ProjectBoardDoc, context);
-  return board === undefined ? undefined : { ...board };
+const ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
+
+function randomBase36Suffix(): string {
+  const bytes = new Uint8Array(6);
+  globalThis.crypto.getRandomValues(bytes);
+  let out = "";
+  for (const byte of bytes) {
+    out += ID_ALPHABET[byte % ID_ALPHABET.length];
+  }
+  return out;
 }
 
-export async function readWorker(
-  reader: DocumentReader,
-  workerId: WorkerId,
-  context: Context,
-): Promise<WorkerDocState | undefined> {
-  const worker = await reader.snapshot(WorkerDoc, workerId, context);
-  return worker === undefined ? undefined : { ...worker };
+function toIdSet(
+  existingIds?: ReadonlySet<string> | readonly string[],
+): ReadonlySet<string> | undefined {
+  if (existingIds === undefined) return undefined;
+  return "has" in existingIds ? existingIds : new Set(existingIds);
 }
 
-export async function readWorkers(
+export function generateTicketId(existingIds?: ReadonlySet<string> | readonly string[]): TicketId {
+  const existing = toIdSet(existingIds);
+  for (;;) {
+    const candidate = `ticket-${randomBase36Suffix()}` as TicketId;
+    if (existing === undefined || !existing.has(candidate)) return candidate;
+  }
+}
+
+export function generateTodoId(existingIds?: ReadonlySet<string> | readonly string[]): TodoId {
+  const existing = toIdSet(existingIds);
+  for (;;) {
+    const candidate = `todo-${randomBase36Suffix()}` as TodoId;
+    if (existing === undefined || !existing.has(candidate)) return candidate;
+  }
+}
+
+export type IdResolution<T> =
+  | { readonly kind: "match"; readonly item: T }
+  | { readonly kind: "ambiguous"; readonly matches: readonly T[] }
+  | { readonly kind: "not_found" };
+
+function idOf<T extends string | { readonly id: string }>(item: T): string {
+  return typeof item === "string" ? item : item.id;
+}
+
+export function resolveTicketId<T extends TicketId | { readonly id: TicketId }>(
+  items: readonly T[],
+  rawId: string,
+): IdResolution<T> {
+  const needle = rawId.trim().replace(/^@/, "");
+  if (needle === "") return { kind: "not_found" };
+
+  const exact = items.find((item) => idOf(item) === needle);
+  if (exact !== undefined) return { kind: "match", item: exact };
+
+  const lower = needle.toLowerCase();
+  const exactInsensitive = items.filter((item) => idOf(item).toLowerCase() === lower);
+  if (exactInsensitive.length === 1 && exactInsensitive[0] !== undefined) {
+    return { kind: "match", item: exactInsensitive[0] };
+  }
+
+  const prefixMatches = items.filter((item) => {
+    const idLower = idOf(item).toLowerCase();
+    if (idLower.startsWith(lower)) return true;
+    if (idLower.startsWith("ticket-")) {
+      return idLower.slice("ticket-".length).startsWith(lower);
+    }
+    return false;
+  });
+  if (prefixMatches.length === 1 && prefixMatches[0] !== undefined) {
+    return { kind: "match", item: prefixMatches[0] };
+  }
+  if (prefixMatches.length > 1) {
+    return { kind: "ambiguous", matches: prefixMatches };
+  }
+
+  const suffixMatches = items.filter((item) => idOf(item).toLowerCase().endsWith(lower));
+  if (suffixMatches.length === 1 && suffixMatches[0] !== undefined) {
+    return { kind: "match", item: suffixMatches[0] };
+  }
+  if (suffixMatches.length > 1) {
+    return { kind: "ambiguous", matches: suffixMatches };
+  }
+
+  return { kind: "not_found" };
+}
+
+export function cloneTicketDoc(ticket: Readonly<TicketDocState>): TicketRecord {
+  return {
+    id: ticket.id,
+    title: ticket.title,
+    body: ticket.body,
+    todos: ticket.todos.map((item) => ({
+      id: item.id,
+      content: item.content,
+      status: item.status,
+    })),
+    status: ticket.status,
+    revision: ticket.revision,
+    ...(ticket.note === undefined ? {} : { note: ticket.note }),
+    ...(ticket.sourceTicketId === undefined ? {} : { sourceTicketId: ticket.sourceTicketId }),
+    ...(ticket.execution === undefined
+      ? {}
+      : {
+          execution: {
+            conversationId: ticket.execution.conversationId,
+            cwd: ticket.execution.cwd,
+            ...(ticket.execution.profile === undefined
+              ? {}
+              : { profile: ticket.execution.profile }),
+            ...(ticket.execution.model === undefined
+              ? {}
+              : {
+                  model: {
+                    provider: ticket.execution.model.provider,
+                    modelId: ticket.execution.model.modelId,
+                    ...(ticket.execution.model.thinkingLevel === undefined
+                      ? {}
+                      : { thinkingLevel: ticket.execution.model.thinkingLevel }),
+                  },
+                }),
+            epoch: ticket.execution.epoch,
+            ...(ticket.execution.reportedFailure === undefined
+              ? {}
+              : { reportedFailure: ticket.execution.reportedFailure }),
+            ...(ticket.execution.closedAt === undefined
+              ? {}
+              : { closedAt: ticket.execution.closedAt }),
+          },
+        }),
+    createdAt: ticket.createdAt,
+    updatedAt: ticket.updatedAt,
+    ...(ticket.closedAt === undefined ? {} : { closedAt: ticket.closedAt }),
+  };
+}
+
+export function cloneInboxItemDoc(item: Readonly<InboxItemDocState>): InboxItem {
+  let payload: InboxPayload;
+  if (item.payload.kind === "question") {
+    payload = {
+      kind: "question",
+      items: item.payload.items.map((q) => ({
+        question: q.question,
+        ...(q.options === undefined ? {} : { options: [...q.options] }),
+        ...(q.recommended === undefined ? {} : { recommended: q.recommended }),
+      })),
+      ...(item.payload.answers === undefined ? {} : { answers: [...item.payload.answers] }),
+    };
+  } else if (item.payload.kind === "review") {
+    payload = {
+      kind: "review",
+      summary: item.payload.summary,
+      ...(item.payload.answerRef === undefined
+        ? {}
+        : {
+            answerRef: {
+              conversationId: item.payload.answerRef.conversationId,
+              entryId: item.payload.answerRef.entryId,
+            },
+          }),
+      ...(item.payload.response === undefined ? {} : { response: item.payload.response }),
+    };
+  } else {
+    payload = {
+      kind: "failure",
+      message: item.payload.message,
+      ...(item.payload.detail === undefined ? {} : { detail: item.payload.detail }),
+      ...(item.payload.response === undefined ? {} : { response: item.payload.response }),
+    };
+  }
+  return {
+    id: item.id,
+    ...(item.ticketId === undefined ? {} : { ticketId: item.ticketId }),
+    kind: item.kind,
+    status: item.status,
+    payload,
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt,
+  };
+}
+
+export async function readProjectIndex(
   reader: DocumentReader,
   context: Context,
-  board?: ProjectBoardState,
-): Promise<WorkerDocState[]> {
-  const resolved = board ?? (await readBoard(reader, context));
-  const order = resolved?.workerOrder;
-  if (order === undefined || order.length === 0) return [];
-  const workers = await Promise.all(order.map((workerId) => readWorker(reader, workerId, context)));
-  return workers.filter((worker): worker is WorkerDocState => worker !== undefined);
+): Promise<ProjectIndexState | undefined> {
+  const index = await reader.snapshot(ProjectIndexDoc, context);
+  if (index === undefined) return undefined;
+  return {
+    ticketOrder: [...index.ticketOrder],
+    inboxOrder: [...index.inboxOrder],
+    ticketByConversation: { ...index.ticketByConversation },
+    pendingStarts: [...index.pendingStarts],
+    nextInboxSeq: index.nextInboxSeq,
+  };
 }
 
 export async function readTicket(
@@ -246,82 +351,80 @@ export async function readTicket(
   context: Context,
 ): Promise<TicketDocState | undefined> {
   const ticket = await reader.snapshot(TicketDoc, ticketId, context);
-  return ticket === undefined ? undefined : { ...ticket };
+  return ticket === undefined ? undefined : cloneTicketDoc(ticket);
 }
 
 export async function readTickets(
   reader: DocumentReader,
   context: Context,
-  board?: ProjectBoardState,
+  index?: ProjectIndexState,
 ): Promise<TicketDocState[]> {
-  const resolved = board ?? (await readBoard(reader, context));
+  const resolved = index ?? (await readProjectIndex(reader, context));
   const order = resolved?.ticketOrder;
   if (order === undefined || order.length === 0) return [];
   const tickets = await Promise.all(order.map((ticketId) => readTicket(reader, ticketId, context)));
   return tickets.filter((ticket): ticket is TicketDocState => ticket !== undefined);
 }
 
-export async function readQuestion(
+export async function readInboxItem(
   reader: DocumentReader,
-  questionId: QuestionId,
+  inboxId: InboxId,
   context: Context,
-): Promise<QuestionDocState | undefined> {
-  const question = await reader.snapshot(QuestionDoc, questionId, context);
-  return question === undefined ? undefined : { ...question };
+): Promise<InboxItemDocState | undefined> {
+  const item = await reader.snapshot(InboxItemDoc, inboxId, context);
+  return item === undefined ? undefined : cloneInboxItemDoc(item);
 }
 
-export async function readQuestions(
+export async function readInboxItems(
   reader: DocumentReader,
   context: Context,
-  board?: ProjectBoardState,
-): Promise<QuestionDocState[]> {
-  const resolved = board ?? (await readBoard(reader, context));
-  const order = resolved?.questionOrder;
+  index?: ProjectIndexState,
+): Promise<InboxItemDocState[]> {
+  const resolved = index ?? (await readProjectIndex(reader, context));
+  const order = resolved?.inboxOrder;
   if (order === undefined || order.length === 0) return [];
-  const questions = await Promise.all(
-    order.map((questionId) => readQuestion(reader, questionId, context)),
-  );
-  return questions.filter((question): question is QuestionDocState => question !== undefined);
+  const items = await Promise.all(order.map((inboxId) => readInboxItem(reader, inboxId, context)));
+  return items.filter((item): item is InboxItemDocState => item !== undefined);
 }
 
-export async function findWorkerByConversation(
+export async function findTicketByConversation(
   reader: DocumentReader,
   conversationId: ConversationId,
   context: Context,
-): Promise<WorkerDocState | undefined> {
-  const board = await readBoard(reader, context);
-  if (board === undefined) return undefined;
+): Promise<TicketDocState | undefined> {
+  const index = await readProjectIndex(reader, context);
+  if (index === undefined) return undefined;
   const convKey = String(conversationId);
-  const indexedId =
-    board.workerByConversation !== undefined && Object.hasOwn(board.workerByConversation, convKey)
-      ? board.workerByConversation[convKey]
-      : undefined;
+  const indexedId = Object.hasOwn(index.ticketByConversation, convKey)
+    ? index.ticketByConversation[convKey]
+    : undefined;
   if (indexedId !== undefined) {
-    const indexed = await readWorker(reader, indexedId, context);
-    if (indexed !== undefined && indexed.conversationId === conversationId) return indexed;
+    const indexed = await readTicket(reader, indexedId, context);
+    if (indexed !== undefined && indexed.execution?.conversationId === conversationId) {
+      return indexed;
+    }
   }
-  const workers = await readWorkers(reader, context, board);
-  return workers.find((worker) => worker.conversationId === conversationId);
+  const tickets = await readTickets(reader, context, index);
+  return tickets.find((ticket) => ticket.execution?.conversationId === conversationId);
 }
 
-export async function findWorkerByConversationInTx(
+export async function findTicketByConversationInTx(
   tx: Tx,
   conversationId: ConversationId,
-): Promise<WorkerDocState | undefined> {
-  const board = await tx.doc(ProjectBoardDoc);
+): Promise<TicketDocState | undefined> {
+  const index = await tx.doc(ProjectIndexDoc);
   const convKey = String(conversationId);
-  const indexedId =
-    board.workerByConversation !== undefined && Object.hasOwn(board.workerByConversation, convKey)
-      ? board.workerByConversation[convKey]
-      : undefined;
-  if (indexedId !== undefined && board.workerOrder.includes(indexedId)) {
-    const indexed = await tx.doc(WorkerDoc, indexedId, null);
-    if (indexed.conversationId === conversationId) return { ...indexed };
+  const indexedId = Object.hasOwn(index.ticketByConversation, convKey)
+    ? index.ticketByConversation[convKey]
+    : undefined;
+  if (indexedId !== undefined && index.ticketOrder.includes(indexedId)) {
+    const indexed = await tx.doc(TicketDoc, indexedId, null);
+    if (indexed.execution?.conversationId === conversationId) return cloneTicketDoc(indexed);
   }
-  for (const workerId of board.workerOrder) {
-    const candidate = await tx.doc(WorkerDoc, workerId, null);
-    if (candidate.conversationId === conversationId) {
-      return { ...candidate };
+  for (const ticketId of index.ticketOrder) {
+    const candidate = await tx.doc(TicketDoc, ticketId, null);
+    if (candidate.execution?.conversationId === conversationId) {
+      return cloneTicketDoc(candidate);
     }
   }
   return undefined;

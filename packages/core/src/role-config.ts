@@ -6,6 +6,7 @@ import {
   type AgentState,
   type CompactionSettings,
   type Conversation,
+  type ConversationId,
   type Extension,
   type Harness,
   type Registry,
@@ -20,7 +21,7 @@ import {
   type RecallBudget,
   recallBudget,
 } from "@eevee/memory";
-import { readWorkers } from "./docs.ts";
+import { readTickets } from "./docs.ts";
 import {
   buildRouterAgent,
   resolveRoleExtensions,
@@ -124,12 +125,19 @@ export async function reconfigureRoles(
 ): Promise<void> {
   await Promise.all([
     configureRoleConversation(harness, root, "router", snapshot, policy, context),
-    readWorkers(harness, context).then((workers) =>
+    readTickets(harness, context).then((tickets) =>
       Promise.all(
-        workers
-          .filter((worker) => worker.closedAt === undefined)
-          .map(async (worker) => {
-            const conversation = await harness.conversation(worker.conversationId, context);
+        tickets
+          .filter(
+            (ticket) =>
+              ticket.status === "open" &&
+              ticket.execution !== undefined &&
+              ticket.execution.closedAt === undefined,
+          )
+          .map(async (ticket) => {
+            const convId = ticket.execution?.conversationId as ConversationId | undefined;
+            if (convId === undefined) return;
+            const conversation = await harness.conversation(convId, context);
             if (conversation !== undefined) {
               await configureRoleConversation(
                 harness,
@@ -225,19 +233,27 @@ export async function reconfigureWorkerCompactions(options: {
   readonly context: Context;
 }): Promise<void> {
   if (options.settingsCompaction !== undefined) return;
-  const workers = await readWorkers(options.harness, options.context);
+  const tickets = await readTickets(options.harness, options.context);
   await Promise.all(
-    workers
-      .filter((worker) => worker.closedAt === undefined)
-      .map(async (worker) => {
+    tickets
+      .filter(
+        (ticket) =>
+          ticket.status === "open" &&
+          ticket.execution !== undefined &&
+          ticket.execution.closedAt === undefined,
+      )
+      .map(async (ticket) => {
+        const execution = ticket.execution;
+        if (execution === undefined) return;
+        const convId = execution.conversationId as ConversationId;
         const [conversation, state] = await Promise.all([
-          options.harness.conversation(worker.conversationId, options.context),
-          options.harness.snapshot(AgentDoc, worker.conversationId, options.context),
+          options.harness.conversation(convId, options.context),
+          options.harness.snapshot(AgentDoc, convId, options.context),
         ]);
         if (conversation === undefined) return;
         const compaction = resolveWorkerCompactionSettings({
           models: options.models,
-          model: worker.model ?? options.defaultWorkerModel,
+          model: execution.model ?? options.defaultWorkerModel,
           workerContextTokens: options.workerContextTokens,
           workerKeepRecentRatio: options.workerKeepRecentRatio,
         });

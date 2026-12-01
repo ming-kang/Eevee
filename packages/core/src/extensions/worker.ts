@@ -14,20 +14,20 @@ import {
   type ToolExecutionResult,
   wrapSection,
 } from "@earendil-works/pi-durable";
-import { arr, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
+import { arr, obj, oneOf, opt } from "@earendil-works/pi-schema";
 import { isTaskActiveStatus, TaskRecordDoc, TasksBoardDoc, withToolPromptMeta } from "@eevee/agent";
-import { TicketRecordSchema } from "@eevee/protocol";
+import { TicketRecordSchema, TicketTodoOpSchema } from "@eevee/protocol";
 import {
-  findWorkerByConversation,
-  findWorkerByConversationInTx,
-  NOTICE_ENTRY_KIND,
-  ProjectBoardDoc,
-  readTicket,
+  cloneTicketDoc,
+  findTicketByConversation,
+  findTicketByConversationInTx,
   TicketDoc,
   type TicketDocState,
 } from "../docs.ts";
+import { ProjectError } from "../errors.ts";
+import { admitNotice } from "../notice.ts";
 import { DEFAULT_WORKER_INSTRUCTIONS, WORKER_EXTENSION, WORKER_PREAMBLE } from "../roles.ts";
-import { cloneTicketDoc } from "../ticket-ops.ts";
+import { applyTodoOps } from "../todo-ops.ts";
 import { formatTicketMarkdown, formatTodoCheckbox } from "../views.ts";
 
 export const HANDOFF_TASK_NAME = "eevee.worker-handoff";
@@ -88,30 +88,33 @@ export function createWorkerHandoffTask() {
             return terminal;
           }
 
-          const worker = await findWorkerByConversationInTx(tx, runtime.conversationId);
-          if (worker === undefined || worker.closedAt !== undefined) return terminal;
+          const ticket = await findTicketByConversationInTx(tx, runtime.conversationId);
+          if (
+            ticket === undefined ||
+            ticket.status !== "open" ||
+            ticket.execution === undefined ||
+            ticket.execution.closedAt !== undefined
+          ) {
+            return terminal;
+          }
 
-          const ticketId = worker.ticketId;
           const truncationHint = truncated
-            ? `\n\n[Answer truncated to ${HANDOFF_MAX_CHARS} characters. Use worker({ action: "inspect", target: "${worker.id}", include: "transcript" }) to read the full reply.]`
+            ? `\n\n[Answer truncated to ${HANDOFF_MAX_CHARS} characters. Use ticket({ action: "logs", ticketId: "${ticket.id}" }) to read the full reply.]`
             : "";
           const text = answer.length === 0 ? "(empty final reply)" : answer;
-          await root.admit(tx, {
-            type: "input",
-            content: `Worker ${worker.name} (${worker.id}) finished:\n\n${text}${truncationHint}`,
+          await admitNotice(tx, root, {
+            content: `Ticket ${ticket.id} ("${ticket.title}") finished:\n\n${text}${truncationHint}`,
+            data: {
+              type: "handoff",
+              ticketId: ticket.id,
+              ticketTitle: ticket.title,
+              epoch: ticket.execution.epoch,
+              conversationId: runtime.conversationId,
+              answerEntryId: task.input.answer,
+            },
+            requestId: `eevee.handoff:${task.input.answer}`,
             whenBusy: "followUp",
             onAbort: "keep",
-            requestId: `eevee.handoff:${task.input.answer}`,
-            entry: {
-              kind: NOTICE_ENTRY_KIND,
-              data: {
-                type: "handoff",
-                workerId: worker.id,
-                workerName: worker.name,
-                ticketId,
-                answerEntryId: task.input.answer,
-              },
-            },
           });
           return terminal;
         }, context);
@@ -141,22 +144,18 @@ export function createWorkerExtension(deps: WorkerExtensionDeps = {}) {
     defineTool({
       name: "ticket",
       description:
-        "Read your assigned Ticket specification or update its structured TODO checklist.",
+        "Read your assigned Ticket specification or apply item-level TODO updates (add, update, remove, move).",
       parameters: obj({
         action: oneOf(["read", "todos"], {
           description:
-            "read returns the full Ticket specification; todos replaces the Ticket's TODO checklist",
+            "read returns the full Ticket specification with TODO IDs; todos applies item-level TODO operations",
         }),
-        todos: opt(
-          arr(
-            obj({
-              content: str({ minLength: 1, description: "Step description" }),
-              status: oneOf(["pending", "in_progress", "completed"], {
-                description: "Current step status",
-              }),
-            }),
-            { description: "Complete updated TODO list when action='todos'" },
-          ),
+        ops: opt(
+          arr(TicketTodoOpSchema, {
+            minItems: 1,
+            description:
+              "Item-level TODO operations (add, update, remove, move) when action='todos'",
+          }),
         ),
       }),
       structuredOutputSchema: obj(
@@ -168,13 +167,9 @@ export function createWorkerExtension(deps: WorkerExtensionDeps = {}) {
       ),
       execute: async (args, api, context): Promise<ToolExecutionResult> => {
         if (args.action === "read") {
-          const worker = await findWorkerByConversation(api, api.conversationId, context);
-          if (worker === undefined) {
-            return errorResult("This conversation is not registered as a Worker.");
-          }
-          const ticket = await readTicket(api, worker.ticketId, context);
+          const ticket = await findTicketByConversation(api, api.conversationId, context);
           if (ticket === undefined) {
-            return errorResult(`Assigned ticket ${worker.ticketId} was not found.`);
+            return errorResult("This conversation is not bound to a Ticket.");
           }
           return {
             output: [{ type: "text", text: formatTicketMarkdown(ticket) }],
@@ -185,39 +180,39 @@ export function createWorkerExtension(deps: WorkerExtensionDeps = {}) {
           };
         }
 
-        if (args.todos === undefined) {
-          return errorResult("todos array is required when action='todos'.");
+        if (args.ops === undefined || args.ops.length === 0) {
+          return errorResult("ops array is required when action='todos'.");
         }
-        const nextTodos = args.todos.map((item) => ({
-          content: item.content,
-          status: item.status,
-        }));
+        const ops = args.ops;
 
         type TodosOutcome = { readonly error: string } | { readonly ticket: TicketDocState };
 
         const outcome = await api.commit(async (tx): Promise<TodosOutcome> => {
-          const worker = await findWorkerByConversationInTx(tx, api.conversationId);
-          if (worker === undefined) {
-            return { error: "This conversation is not registered as a Worker." };
+          const found = await findTicketByConversationInTx(tx, api.conversationId);
+          if (found === undefined) {
+            return { error: "This conversation is not bound to a Ticket." };
           }
-          if (worker.closedAt !== undefined) {
-            return { error: `Worker ${worker.id} is closed.` };
+          if (found.status !== "open" || found.execution?.closedAt !== undefined) {
+            return { error: `Ticket ${found.id} is closed.` };
           }
-          const board = await tx.doc(ProjectBoardDoc);
-          if (!board.ticketOrder.includes(worker.ticketId)) {
-            return { error: `Assigned ticket ${worker.ticketId} was not found.` };
+          const ticket = await tx.doc(TicketDoc, found.id, null);
+          try {
+            ticket.todos = applyTodoOps(ticket.todos, ops);
+          } catch (error) {
+            if (error instanceof ProjectError) return { error: error.message };
+            throw error;
           }
-          const ticket = await tx.doc(TicketDoc, worker.ticketId, null);
-          ticket.todos = nextTodos;
+          ticket.revision += 1;
           ticket.updatedAt = api.now();
           return { ticket: cloneTicketDoc(ticket) };
         }, context);
 
         if ("error" in outcome) return errorResult(outcome.error);
         const completed = outcome.ticket.todos.filter((t) => t.status === "completed").length;
-        const header = `Updated TODOs on ${outcome.ticket.id} (${completed}/${outcome.ticket.todos.length} completed).`;
+        const header = `Updated TODOs on ${outcome.ticket.id} (${completed}/${outcome.ticket.todos.length} completed, rev ${outcome.ticket.revision}).`;
         const todoLines = outcome.ticket.todos.map(
-          (todo) => `- ${formatTodoCheckbox(todo.status)} ${todo.content} (${todo.status})`,
+          (todo) =>
+            `- ${formatTodoCheckbox(todo.status)} \`${todo.id}\` ${todo.content} (${todo.status})`,
         );
         const text = todoLines.length === 0 ? header : `${header}\n${todoLines.join("\n")}`;
         return {
@@ -230,9 +225,10 @@ export function createWorkerExtension(deps: WorkerExtensionDeps = {}) {
       },
     }),
     {
-      promptSnippet: "Read your assigned Ticket specification or update its TODO checklist",
+      promptSnippet:
+        "Read your assigned Ticket specification or apply item-level TODO updates by todoId",
       promptGuidelines: [
-        "Call ticket(read) after context compaction or a ticket_updated notice to reload the full Ticket specification, and keep ticket(todos) updated as steps progress.",
+        "Call ticket(read) after context compaction or a ticket_updated notice to reload the full Ticket specification, and update individual TODO items via ticket(todos) with item-level ops (add, update, remove, move).",
       ],
     },
   );

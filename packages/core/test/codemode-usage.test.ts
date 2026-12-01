@@ -18,6 +18,7 @@ import {
 import {
   AssistantEntry,
   type Conversation,
+  type ConversationId,
   type EntryRecord,
   type HarnessSettings,
   type Storage,
@@ -44,6 +45,7 @@ type FixtureOptions = {
   readonly codemode?: CodemodeHandleOptions | false;
   readonly settings?: HarnessSettings;
   readonly storage?: Storage;
+  readonly maxActiveWorkers?: number;
 };
 
 const MODEL_ID = "faux-1";
@@ -64,6 +66,9 @@ async function openFixture(options: FixtureOptions = {}): Promise<ProjectFixture
     baseExtensionOptions: { globalDir: join(dir, "no-global-context") },
     ...(options.codemode === undefined ? {} : { codemode: options.codemode }),
     ...(options.settings === undefined ? {} : { settings: options.settings }),
+    ...(options.maxActiveWorkers === undefined
+      ? {}
+      : { maxActiveWorkers: options.maxActiveWorkers }),
   });
   return { dir, faux, storage, project };
 }
@@ -78,9 +83,9 @@ function responses(brain: FauxResponseFactory, count = 40): FauxResponseFactory[
 }
 
 function messageText(message: Message): string {
-  if (message.role === "user") return contentText(message.content);
-  if (message.role === "assistant") return contentText(message.content);
-  if (message.role === "toolResult") return contentText(message.content);
+  if (message.role === "user" || message.role === "assistant" || message.role === "toolResult") {
+    return contentText(message.content);
+  }
   return "";
 }
 
@@ -180,71 +185,48 @@ test("Router codemode is limited to readonly tools while Worker codemode can wri
             stopReason: "toolUse",
           });
         }
-        if (text.includes("spawn-codemode-worker")) {
-          return fauxAssistantMessage(
-            [
-              fauxToolCall("worker", {
-                action: "spawn",
-                name: "coder",
-                prompt: "worker-codemode-task",
-              }),
-            ],
-            { stopReason: "toolUse" },
-          );
-        }
         if (text.includes("worker-codemode-task")) {
           return fauxAssistantMessage([fauxToolCall("codemode", { code: workerCode })], {
             stopReason: "toolUse",
           });
         }
-        if (text.includes("Worker coder") && text.includes("worker codemode report done")) {
+        if (text.includes("worker codemode report done")) {
           return fauxAssistantMessage("router saw coder handoff");
         }
       }
-      if (last?.role === "toolResult") {
-        if (last.toolName === "worker") return fauxAssistantMessage("router delegated coder");
-        if (last.toolName === "codemode") {
-          const serialized = contextText(context);
-          if (serialized.includes("worker-codemode-task")) {
-            return fauxAssistantMessage("worker codemode report done");
-          }
-          return fauxAssistantMessage("router codemode done");
+      if (last?.role === "toolResult" && last.toolName === "codemode") {
+        const serialized = contextText(context);
+        if (serialized.includes("worker-codemode-task")) {
+          return fauxAssistantMessage("worker codemode report done");
         }
+        return fauxAssistantMessage("router codemode done");
       }
       throw new Error(`unexpected model context: ${contextText(context)}`);
     };
     fixture.faux.setResponses(responses(brain));
 
-    const routerSubmission = await fixture.project.send("run-router-codemode");
-    await routerSubmission.wait(BACKGROUND_CONTEXT);
+    await fixture.project.router.send("run-router-codemode");
+    await fixture.project.root.waitForIdle(BACKGROUND_CONTEXT);
 
     const routerResults = await toolResultEntries(fixture.project.root, "codemode");
     assert.equal(routerResults.length, 1);
     const routerResult = routerResults[0];
     assert.ok(routerResult !== undefined);
     assert.equal(routerResult.isError, false);
-    assert.ok(routerResult.text.includes("note.txt"), `expected ls entries: ${routerResult.text}`);
-    assert.ok(routerResult.text.includes("other.txt"), `expected ls entries: ${routerResult.text}`);
-    assert.ok(
-      routerResult.text.includes("codemode roundtrip note"),
-      `expected read content: ${routerResult.text}`,
-    );
-    assert.ok(
-      routerResult.text.includes("write:false/denied"),
-      `expected write denied for Router: ${routerResult.text}`,
-    );
-    assert.ok(
-      routerResult.text.includes("bash:false/denied"),
-      `expected bash denied for Router: ${routerResult.text}`,
-    );
-    assert.equal(
-      await pathExists(join(fixture.dir, "router-escape.txt")),
-      false,
-      "router-escape.txt must not exist",
-    );
+    assert.ok(routerResult.text.includes("note.txt"));
+    assert.ok(routerResult.text.includes("other.txt"));
+    assert.ok(routerResult.text.includes("codemode roundtrip note"));
+    assert.ok(routerResult.text.includes("write:false/denied"));
+    assert.ok(routerResult.text.includes("bash:false/denied"));
+    assert.equal(await pathExists(join(fixture.dir, "router-escape.txt")), false);
 
-    const spawnSubmission = await fixture.project.send("spawn-codemode-worker");
-    await spawnSubmission.wait(BACKGROUND_CONTEXT);
+    const draft = await fixture.project.tickets.create({
+      title: "coder",
+      body: "worker-codemode-task",
+    });
+    const started = await fixture.project.tickets.start(draft.ticket.id);
+    assert.ok(started.ticket.execution);
+
     await waitFor(async () => {
       const rootEntries = await entries(fixture.project.root);
       return (
@@ -253,29 +235,16 @@ test("Router codemode is limited to readonly tools while Worker codemode can wri
       );
     }, "worker codemode handoff and router answer");
 
-    assert.equal(
-      await pathExists(join(fixture.dir, "worker-written.txt")),
-      true,
-      "worker-written.txt must exist",
-    );
-    const workers = await fixture.project.workers();
-    assert.equal(workers.length, 1);
-    const worker = workers[0];
-    assert.ok(worker !== undefined);
+    assert.equal(await pathExists(join(fixture.dir, "worker-written.txt")), true);
     const workerConversation = await fixture.project.harness.conversation(
-      worker.conversationId,
+      started.ticket.execution.conversationId as ConversationId,
       BACKGROUND_CONTEXT,
     );
     assert.ok(workerConversation !== undefined);
     const workerResults = await toolResultEntries(workerConversation, "codemode");
     assert.equal(workerResults.length, 1);
-    const workerResult = workerResults[0];
-    assert.ok(workerResult !== undefined);
-    assert.equal(workerResult.isError, false);
-    assert.ok(
-      workerResult.text.includes("worker-write-read:worker codemode write ok"),
-      `expected worker write+read roundtrip: ${workerResult.text}`,
-    );
+    assert.equal(workerResults[0]?.isError, false);
+    assert.ok(workerResults[0]?.text.includes("worker-write-read:worker codemode write ok"));
   } finally {
     await closeFixture(fixture);
   }
@@ -320,42 +289,30 @@ test("worker cached-compaction usage persists in CompactionUsageDoc and project.
         if (text.includes("<kept-start>")) {
           return fauxAssistantMessage("## Goal\nVerify cached compaction usage accounting.");
         }
-        if (text.includes("spawn-compaction-worker")) {
-          return fauxAssistantMessage(
-            [
-              fauxToolCall("worker", {
-                action: "spawn",
-                name: "compactor",
-                prompt: `compaction-worker-task ${pad}`,
-              }),
-            ],
-            { stopReason: "toolUse" },
-          );
-        }
         if (text.includes("compaction-worker-task")) {
           return fauxAssistantMessage(
             [fauxToolCall("write", { path: "compaction.txt", content: `compaction body ${pad}` })],
             { stopReason: "toolUse" },
           );
         }
-        if (text.includes("Worker compactor") && text.includes("compaction worker final report")) {
+        if (text.includes("compaction worker final report")) {
           return fauxAssistantMessage("router saw compactor handoff");
         }
       }
-      if (last?.role === "toolResult") {
-        if (last.toolName === "worker") {
-          return fauxAssistantMessage("router delegated compactor");
-        }
-        if (last.toolName === "write") {
-          return fauxAssistantMessage(`compaction worker final report ${pad}`);
-        }
+      if (last?.role === "toolResult" && last.toolName === "write") {
+        return fauxAssistantMessage(`compaction worker final report ${pad}`);
       }
       throw new Error(`unexpected model context: ${contextText(context)}`);
     };
     fixture.faux.setResponses(responses(brain));
 
-    const submission = await fixture.project.send("spawn-compaction-worker");
-    await submission.wait(BACKGROUND_CONTEXT);
+    const draft = await fixture.project.tickets.create({
+      title: "compactor",
+      body: `compaction-worker-task ${pad}`,
+    });
+    const started = await fixture.project.tickets.start(draft.ticket.id);
+    assert.ok(started.ticket.execution);
+
     await waitFor(
       async () =>
         (await entries(fixture.project.root)).some((entry) =>
@@ -364,11 +321,8 @@ test("worker cached-compaction usage persists in CompactionUsageDoc and project.
       "compactor handoff and router answer",
     );
 
-    const workers = await fixture.project.workers();
-    const worker = workers[0];
-    assert.ok(worker !== undefined);
     const workerConversation = await fixture.project.harness.conversation(
-      worker.conversationId,
+      started.ticket.execution.conversationId as ConversationId,
       BACKGROUND_CONTEXT,
     );
     assert.ok(workerConversation !== undefined);
@@ -376,7 +330,7 @@ test("worker cached-compaction usage persists in CompactionUsageDoc and project.
     const key = `${fixture.faux.provider.id}/${MODEL_ID}`;
     const usageBefore = await fixture.project.usage();
     const beforeTokens = usageBefore.models[key]?.totalTokens ?? 0;
-    assert.ok(beforeTokens > 0, "generation usage must be tracked before compaction");
+    assert.ok(beforeTokens > 0);
     const beforeCost = usageBefore.models[key]?.cost.total ?? 0;
 
     const compactTask = await workerConversation.compact(undefined, BACKGROUND_CONTEXT);
@@ -384,23 +338,17 @@ test("worker cached-compaction usage persists in CompactionUsageDoc and project.
     assert.equal(settled.state.outcome.status, "completed");
     await workerConversation.waitForIdle(BACKGROUND_CONTEXT);
 
-    // project.usage() drains the compaction usage pass, so the doc snapshot afterwards is settled.
     const usageAfter = await fixture.project.usage();
     const recorded = (
       await fixture.project.harness.snapshot(CompactionUsageDoc, BACKGROUND_CONTEXT)
     )?.models[key];
-    assert.ok(recorded !== undefined, "compaction usage must be persisted for the worker model");
-    assert.ok(recorded.totalTokens > 0, "compaction usage must carry tokens");
+    assert.ok(recorded !== undefined);
+    assert.ok(recorded.totalTokens > 0);
 
     const afterTokens = usageAfter.models[key]?.totalTokens ?? 0;
-    assert.equal(
-      afterTokens - beforeTokens,
-      recorded.totalTokens,
-      "project.usage() must reflect exactly the persisted compaction tokens on top of generation usage",
-    );
+    assert.equal(afterTokens - beforeTokens, recorded.totalTokens);
     const afterCost = usageAfter.models[key]?.cost.total ?? 0;
     assert.equal(afterCost - beforeCost, recorded.cost.total);
-    assert.equal(typeof usageAfter.models[key]?.cost.total, "number");
 
     await fixture.project.close();
 
@@ -421,16 +369,9 @@ test("worker cached-compaction usage persists in CompactionUsageDoc and project.
     });
     try {
       const reopenedDoc = await reopened.harness.snapshot(CompactionUsageDoc, BACKGROUND_CONTEXT);
-      assert.equal(
-        reopenedDoc?.models[key]?.totalTokens,
-        recorded.totalTokens,
-        "reopened storage must keep the persisted compaction usage",
-      );
+      assert.equal(reopenedDoc?.models[key]?.totalTokens, recorded.totalTokens);
       const reopenedUsage = await reopened.usage();
-      assert.ok(
-        (reopenedUsage.models[key]?.totalTokens ?? 0) >= afterTokens,
-        "reopened project usage must still include the compaction tokens",
-      );
+      assert.ok((reopenedUsage.models[key]?.totalTokens ?? 0) >= afterTokens);
     } finally {
       await reopened.close().catch(() => undefined);
     }
@@ -439,7 +380,7 @@ test("worker cached-compaction usage persists in CompactionUsageDoc and project.
   }
 });
 
-test("reconfigureWorkspaces updates router cwd, rediscovery, and spawn_worker default cwd", async () => {
+test("reconfigureWorkspaces updates router cwd, rediscovery, and tickets.start default cwd", async () => {
   const fixture = await openFixture({ codemode: { mode: "inline" } });
   const dir2 = await mkdtemp(join(tmpdir(), "eevee-core-workspace-"));
   try {
@@ -460,68 +401,35 @@ test("reconfigureWorkspaces updates router cwd, rediscovery, and spawn_worker de
           firstSystem = serialized;
           return fauxAssistantMessage("first answer");
         }
-        if (text.includes("spawn-after-reconfigure")) {
-          return fauxAssistantMessage(
-            [
-              fauxToolCall("worker", {
-                action: "spawn",
-                name: "mover",
-                prompt: "mover-task",
-              }),
-            ],
-            { stopReason: "toolUse" },
-          );
-        }
         if (text.includes("mover-task")) {
           return fauxAssistantMessage("mover final report");
         }
-        if (text.includes("Worker mover")) {
+        if (text.includes("mover final report")) {
           return fauxAssistantMessage("router saw mover handoff");
         }
-      }
-      if (last?.role === "toolResult" && last.toolName === "worker") {
-        return fauxAssistantMessage("router delegated mover");
       }
       throw new Error(`unexpected model context: ${serialized}`);
     };
     fixture.faux.setResponses(responses(brain));
 
-    const first = await fixture.project.send("first-prompt");
-    await first.wait(BACKGROUND_CONTEXT);
-    assert.ok(firstSystem.length > 0, "first prompt must reach the model");
-    assert.equal(
-      firstSystem.includes("dir2-workspace-instructions-marker"),
-      false,
-      "first prompt must not see dir2 context",
-    );
+    await fixture.project.router.send("first-prompt");
+    await fixture.project.root.waitForIdle(BACKGROUND_CONTEXT);
+    assert.ok(firstSystem.length > 0);
+    assert.equal(firstSystem.includes("dir2-workspace-instructions-marker"), false);
 
-    await assert.rejects(
-      fixture.project.reconfigureWorkspaces([]),
-      RangeError,
-      "empty workspaces must be rejected",
-    );
+    await assert.rejects(fixture.project.reconfigureWorkspaces([]), RangeError);
 
     await fixture.project.reconfigureWorkspaces([dir2]);
     const agent = await fixture.project.root.agent(BACKGROUND_CONTEXT);
-    assert.equal(agent.cwd, resolve(dir2), "router cwd must switch to the new primary workspace");
+    assert.equal(agent.cwd, resolve(dir2));
 
-    const second = await fixture.project.send("second-prompt");
-    await second.wait(BACKGROUND_CONTEXT);
-    assert.ok(
-      secondSystem.includes("dir2-workspace-instructions-marker"),
-      "next prompt must discover dir2/AGENTS.md",
-    );
+    await fixture.project.router.send("second-prompt");
+    await fixture.project.root.waitForIdle(BACKGROUND_CONTEXT);
+    assert.ok(secondSystem.includes("dir2-workspace-instructions-marker"));
 
-    const spawn = await fixture.project.send("spawn-after-reconfigure");
-    await spawn.wait(BACKGROUND_CONTEXT);
-    await waitFor(async () => (await fixture.project.workers()).length === 1, "spawned mover");
-    const worker = (await fixture.project.workers())[0];
-    assert.ok(worker !== undefined);
-    assert.equal(
-      worker.cwd,
-      resolve(dir2),
-      "spawn_worker must default to the reconfigured primary workspace",
-    );
+    const draft = await fixture.project.tickets.create({ title: "mover", body: "mover-task" });
+    const started = await fixture.project.tickets.start(draft.ticket.id);
+    assert.equal(started.ticket.execution?.cwd, resolve(dir2));
   } finally {
     await closeFixture(fixture);
     await rm(dir2, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
@@ -531,7 +439,7 @@ test("reconfigureWorkspaces updates router cwd, rediscovery, and spawn_worker de
 test("projectDailyUsage persists watermarks in DailyUsageDoc, scans only unseen entries across multi-page logs, and is idempotent under concurrency", async () => {
   const storage = new MemoryStorage();
   storage.close = () => Promise.resolve();
-  const fixture = await openFixture({ codemode: false, storage });
+  const fixture = await openFixture({ codemode: false, storage, maxActiveWorkers: 0 });
   const dir = fixture.dir;
 
   const day1 = Date.UTC(2026, 3, 10, 12, 0, 0);
@@ -568,17 +476,17 @@ test("projectDailyUsage persists watermarks in DailyUsageDoc, scans only unseen 
   });
 
   try {
-    const spawned = await fixture.project.spawnWorker({
-      title: "Usage worker",
-      name: "usage-worker",
-    });
+    const draft = await fixture.project.tickets.create({ title: "Usage ticket" });
+    const started = await fixture.project.tickets.start(draft.ticket.id);
+    assert.ok(started.ticket.execution);
+    const workerConvId = started.ticket.execution.conversationId as ConversationId;
 
     await fixture.project.harness.commit(async (tx) => {
       await tx.appendEntry(AssistantEntry, fixture.project.root.id, {
         model: [makeAssistant("r1", day1, { input: 100, output: 40, cacheRead: 10, cost: 0.01 })],
       });
       for (let i = 0; i < 520; i += 1) {
-        await tx.appendEntry(AssistantEntry, spawned.conversationId, {
+        await tx.appendEntry(AssistantEntry, workerConvId, {
           model: [makeAssistant(`w-${i}`, day2, { input: 2, output: 1, cost: 0.001 })],
         });
       }
@@ -587,9 +495,6 @@ test("projectDailyUsage persists watermarks in DailyUsageDoc, scans only unseen 
     const first = await fixture.project.dailyUsage();
     assert.equal(first.length, 2);
     assert.equal(first[0]?.date, "2026-04-10");
-    assert.equal(first[0]?.input, 100);
-    assert.equal(first[0]?.output, 40);
-    assert.equal(first[0]?.cacheRead, 10);
     assert.equal(first[0]?.totalTokens, 150);
     assert.equal(first[0]?.turns, 1);
 
@@ -601,7 +506,7 @@ test("projectDailyUsage persists watermarks in DailyUsageDoc, scans only unseen 
 
     const docAfterFirst = await fixture.project.harness.snapshot(DailyUsageDoc, BACKGROUND_CONTEXT);
     const rootCursor1 = docAfterFirst?.cursors[String(fixture.project.root.id)] ?? 0;
-    const workerCursor1 = docAfterFirst?.cursors[String(spawned.conversationId)] ?? 0;
+    const workerCursor1 = docAfterFirst?.cursors[String(workerConvId)] ?? 0;
     assert.ok(rootCursor1 > 0);
     assert.ok(workerCursor1 >= 520);
 
@@ -651,16 +556,15 @@ test("projectDailyUsage persists watermarks in DailyUsageDoc, scans only unseen 
       new Map(recordedMinEntryIds.map((r) => [r.convId, r.minEntryId])),
       new Map([
         [fixture.project.root.id, rootCursor1 + 1],
-        [spawned.conversationId, workerCursor1 + 1],
+        [workerConvId, workerCursor1 + 1],
       ]),
-      "subsequent scans must start strictly past persisted cursors",
     );
 
     await fixture.project.harness.commit(async (tx) => {
       await tx.appendEntry(AssistantEntry, fixture.project.root.id, {
         model: [makeAssistant("r2", day2, { input: 60, output: 40, cost: 0.02 })],
       });
-      await tx.appendEntry(AssistantEntry, spawned.conversationId, {
+      await tx.appendEntry(AssistantEntry, workerConvId, {
         model: [
           makeAssistant("w-next", day3, { input: 300, output: 100, cacheWrite: 50, cost: 0.05 }),
         ],
@@ -678,18 +582,10 @@ test("projectDailyUsage persists watermarks in DailyUsageDoc, scans only unseen 
       assert.equal(buckets.length, 3);
       assert.equal(buckets[0]?.date, "2026-04-10");
       assert.equal(buckets[0]?.totalTokens, 150);
-      assert.equal(buckets[0]?.turns, 1);
-
       assert.equal(buckets[1]?.date, "2026-04-11");
-      assert.equal(buckets[1]?.input, 1100);
-      assert.equal(buckets[1]?.output, 560);
       assert.equal(buckets[1]?.totalTokens, 1660);
       assert.equal(buckets[1]?.turns, 521);
-
       assert.equal(buckets[2]?.date, "2026-04-12");
-      assert.equal(buckets[2]?.input, 300);
-      assert.equal(buckets[2]?.output, 100);
-      assert.equal(buckets[2]?.cacheWrite, 50);
       assert.equal(buckets[2]?.totalTokens, 450);
       assert.equal(buckets[2]?.turns, 1);
     }

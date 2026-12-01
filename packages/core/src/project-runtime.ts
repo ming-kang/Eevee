@@ -3,12 +3,16 @@ import { BACKGROUND_CONTEXT, type Context, withAbortSignal } from "@earendil-wor
 import type { Models } from "@earendil-works/pi-ai";
 import {
   type Conversation,
+  ConversationBusy,
+  type ConversationId,
   createRegistry,
   Harness,
   type HarnessSettings,
+  LiveDoc,
   type Registry,
   type Storage,
   type UsageState,
+  type UserInput,
 } from "@earendil-works/pi-durable";
 import type { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import {
@@ -26,13 +30,18 @@ import {
   MemoryStore,
 } from "@eevee/memory";
 import {
+  type CloseTicketRequest,
   DEFAULT_ROUTER_CONTEXT_TOKENS,
   DEFAULT_ROUTER_MEMORY_VIEW_RATIO,
   DEFAULT_WORKER_CONTEXT_TOKENS,
   DEFAULT_WORKER_KEEP_RECENT_RATIO,
+  type ProjectId,
+  type ProjectState,
+  type RouterSummary,
+  type StartTicketRequest,
+  type TicketView,
 } from "@eevee/protocol";
-import { BoardFeed } from "./board-feed.ts";
-import type { WorkerId, WorkerRecord } from "./docs.ts";
+import { ProjectError } from "./errors.ts";
 import type { OpenProjectDeps, ProjectMemoryHandle } from "./project.ts";
 import {
   type CompactionUsageTracker,
@@ -51,18 +60,29 @@ import {
 } from "./role-config.ts";
 import type { ModelSlots, ToolPolicy } from "./roles.ts";
 import { SerialPass } from "./serial-pass.ts";
-import { type BoardView, type DailyUsageBucket, projectDailyUsage, projectUsage } from "./views.ts";
-import { updateProjectWorkerModel } from "./worker-ops.ts";
+import { ProjectStateFeed } from "./state-feed.ts";
 import {
-  type SpawnWorkerInput,
-  type SpawnWorkerResult,
-  spawnProjectWorker,
-} from "./worker-spawn.ts";
+  acceptProjectTicket,
+  cancelProjectTicket,
+  resolveTicketDoc,
+  type SendTicketInput,
+  sendTicketMessage,
+  startProjectTicket,
+  validateUserInput,
+} from "./ticket-ops.ts";
+import {
+  type DailyUsageBucket,
+  deriveRouterActivity,
+  projectDailyUsage,
+  projectUsage,
+  readRouterSummary,
+} from "./views.ts";
 
 export { DEFAULT_ROUTER_CONTEXT_TOKENS, DEFAULT_WORKER_CONTEXT_TOKENS };
 
 export class ProjectRuntime {
   readonly tasks: TaskManager;
+  readonly projectId: ProjectId;
   readonly #deps: OpenProjectDeps;
   readonly #living = new AbortController();
   readonly #livingContext: Context;
@@ -80,7 +100,7 @@ export class ProjectRuntime {
   #memoryBinding: MemoryBinding | undefined;
   #unbindMcp: (() => void) | undefined;
   #unsubscribeMcp: (() => void) | undefined;
-  #boardFeed: BoardFeed | undefined;
+  #stateFeed: ProjectStateFeed | undefined;
   #pump: ProjectPump | undefined;
   #dreamer: Dreamer | undefined;
   #mcpSyncPass: SerialPass | undefined;
@@ -88,6 +108,7 @@ export class ProjectRuntime {
 
   constructor(deps: OpenProjectDeps) {
     this.#deps = deps;
+    this.projectId = deps.projectId ?? ("project" as ProjectId);
     this.#livingContext = withAbortSignal(this.#living.signal, BACKGROUND_CONTEXT);
     this.#projectRoot = resolve(deps.cwd);
     const initialWorkspaces =
@@ -116,6 +137,7 @@ export class ProjectRuntime {
   }> {
     try {
       installProjectExtensions({
+        projectId: this.projectId,
         registry: this.#registry,
         deps: this.#deps,
         title: this.#title,
@@ -129,6 +151,7 @@ export class ProjectRuntime {
         getToolPolicy: () => this.#getToolPolicy(),
         getMemoryBinding: () => this.#memoryBinding,
         getHarness: () => this.#requireHarness(),
+        requestPump: () => this.requestPump(),
       });
       this.#unbindMcp = this.#deps.mcpHub?.bindRegistry(this.#registry);
 
@@ -206,7 +229,7 @@ export class ProjectRuntime {
         sync: (context) => dreamer.sync(context),
       };
 
-      this.#boardFeed = new BoardFeed(harness, {
+      this.#stateFeed = new ProjectStateFeed(harness, this.projectId, {
         context: this.#livingContext,
         ...(this.#deps.onPumpError === undefined ? {} : { onError: this.#deps.onPumpError }),
       });
@@ -250,19 +273,64 @@ export class ProjectRuntime {
     }
   }
 
-  subscribeBoard(listener: (view: BoardView) => void): () => void {
-    if (this.#boardFeed === undefined) throw new Error("Project board feed is not open");
-    return this.#boardFeed.subscribe(listener);
+  state(context: Context): Promise<ProjectState> {
+    if (this.#stateFeed === undefined) throw new Error("Project state feed is not open");
+    return this.#stateFeed.read(context);
+  }
+
+  subscribeState(listener: (state: ProjectState) => void): () => void {
+    if (this.#stateFeed === undefined) throw new Error("Project state feed is not open");
+    return this.#stateFeed.subscribe(listener);
   }
 
   requestPump(): void {
     this.#pump?.request();
   }
 
-  spawnWorker(input: SpawnWorkerInput, context: Context): Promise<SpawnWorkerResult> {
+  async sendRouterMessage(content: UserInput, context: Context): Promise<RouterSummary> {
+    validateUserInput(content);
+    await this.#deps.assertReady?.("router");
+    await this.#requireRoot().submit({ type: "input", content, whenBusy: "steer" }, context);
+    return readRouterSummary(this.#requireHarness(), context);
+  }
+
+  async pauseRouter(context: Context): Promise<RouterSummary> {
+    await this.#requireRoot().abort(context);
+    return readRouterSummary(this.#requireHarness(), context);
+  }
+
+  async retryRouter(context: Context): Promise<RouterSummary> {
+    const harness = this.#requireHarness();
+    const root = this.#requireRoot();
+    await harness.commit(async (tx) => {
+      const live = await tx.doc(LiveDoc, root.id);
+      const activity = deriveRouterActivity(live);
+      if (activity !== "failed") {
+        throw new ProjectError(
+          "invalid_action",
+          `Router cannot be retried (activity: ${activity}).`,
+        );
+      }
+      try {
+        await root.admit(tx, { type: "continue" });
+      } catch (error) {
+        if (error instanceof ConversationBusy) {
+          throw new ProjectError("invalid_action", "Router is currently running.");
+        }
+        throw error;
+      }
+    }, context);
+    return readRouterSummary(harness, context);
+  }
+
+  startTicket(
+    ticketId: string,
+    input: StartTicketRequest | undefined,
+    context: Context,
+  ): Promise<TicketView> {
     const slots = this.#getModelSlots();
     const defaultModel = slots.worker ?? slots.router;
-    return spawnProjectWorker(
+    return startProjectTicket(
       this.#requireHarness(),
       {
         cwd: this.#primaryWorkspace(),
@@ -277,30 +345,112 @@ export class ProjectRuntime {
         ...(this.#deps.resolveModelProfile === undefined
           ? {}
           : { resolveModelProfile: this.#deps.resolveModelProfile }),
+        ...(this.#deps.assertReady === undefined ? {} : { assertReady: this.#deps.assertReady }),
+        requestPump: () => this.requestPump(),
       },
+      ticketId,
       input,
       context,
     );
   }
 
-  updateWorkerModel(
-    workerId: WorkerId,
-    model: ModelChoice | undefined,
+  sendTicketMessage(
+    ticketId: string,
+    input: SendTicketInput,
     context: Context,
-  ): Promise<WorkerRecord> {
-    const slots = this.#getModelSlots();
-    const defaultModel = slots.worker ?? slots.router;
-    return updateProjectWorkerModel(
+  ): Promise<TicketView> {
+    return sendTicketMessage(
       this.#requireHarness(),
-      workerId,
-      model,
       {
         models: this.#getModels(),
-        ...(defaultModel === undefined ? {} : { defaultModel }),
-        workerCompaction: (nextModel) => this.#resolveWorkerCompaction(nextModel),
+        workerCompaction: (model) => this.#resolveWorkerCompaction(model),
+        ...(this.#deps.modelProfileList === undefined
+          ? {}
+          : { modelProfileList: this.#deps.modelProfileList }),
+        ...(this.#deps.resolveModelProfile === undefined
+          ? {}
+          : { resolveModelProfile: this.#deps.resolveModelProfile }),
       },
+      ticketId,
+      input,
       context,
     );
+  }
+
+  acceptTicket(
+    ticketId: string,
+    input: CloseTicketRequest | undefined,
+    context: Context,
+  ): Promise<TicketView> {
+    return acceptProjectTicket(
+      this.#requireHarness(),
+      ticketId,
+      input,
+      { requestPump: () => this.requestPump() },
+      context,
+    );
+  }
+
+  cancelTicket(
+    ticketId: string,
+    input: CloseTicketRequest | undefined,
+    context: Context,
+  ): Promise<TicketView> {
+    return cancelProjectTicket(
+      this.#requireHarness(),
+      ticketId,
+      input,
+      { requestPump: () => this.requestPump() },
+      context,
+    );
+  }
+
+  async resolveTicketConversation(ticketId: string, context: Context): Promise<Conversation> {
+    const harness = this.#requireHarness();
+    const ticket = await resolveTicketDoc(harness, ticketId, context);
+    if (ticket.execution === undefined) {
+      throw new ProjectError(
+        "invalid_action",
+        `Ticket ${ticket.id} is a draft and has no execution conversation yet.`,
+      );
+    }
+    const conversation = await harness.conversation(
+      ticket.execution.conversationId as ConversationId,
+      context,
+    );
+    if (conversation === undefined) {
+      throw new ProjectError(
+        "ticket_not_found",
+        `Ticket ${ticket.id} execution conversation is unavailable.`,
+      );
+    }
+    return conversation;
+  }
+
+  async compactTicket(
+    ticketId: string,
+    instructions: string | undefined,
+    context: Context,
+  ): Promise<void> {
+    const harness = this.#requireHarness();
+    const ticket = await resolveTicketDoc(harness, ticketId, context);
+    if (ticket.status !== "open" || ticket.execution === undefined) {
+      throw new ProjectError(
+        "invalid_action",
+        `Ticket ${ticket.id} cannot be compacted (status: ${ticket.status}).`,
+      );
+    }
+    const conversation = await harness.conversation(
+      ticket.execution.conversationId as ConversationId,
+      context,
+    );
+    if (conversation === undefined) {
+      throw new ProjectError(
+        "ticket_not_found",
+        `Ticket ${ticket.id} execution conversation is unavailable.`,
+      );
+    }
+    await conversation.compact(instructions, context);
   }
 
   async usage(context: Context): Promise<UsageState> {
@@ -483,7 +633,7 @@ export class ProjectRuntime {
     this.#unsubscribeMcp?.();
     this.#mcpSyncPass?.close();
     await this.#mcpSyncPass?.idle();
-    await this.#boardFeed?.close();
+    await this.#stateFeed?.close();
     this.#pump?.close();
     await this.#pump?.idle();
     await this.#dreamer?.close();

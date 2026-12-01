@@ -1,35 +1,20 @@
-import type { Context } from "@earendil-works/chord/context";
-import {
-  defineTool,
-  type Harness,
-  ROOT_CONVERSATION_ID,
-  type ToolExecutionResult,
-} from "@earendil-works/pi-durable";
-import { arr, int, lit, obj, opt, str } from "@earendil-works/pi-schema";
+import { defineTool, type ToolExecutionResult } from "@earendil-works/pi-durable";
+import { arr, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
 import {
-  NOTICE_ENTRY_KIND,
-  ProjectBoardDoc,
-  QuestionDoc,
-  type QuestionDocState,
-  type QuestionId,
-  type QuestionItem,
-  type QuestionRecord,
-  readQuestion,
-} from "../docs.ts";
+  EntryRefSchema,
+  InboxItemSchema,
+  InboxKindSchema,
+  InboxStatusSchema,
+} from "@eevee/protocol";
 import { ProjectError } from "../errors.ts";
+import { type CreateInboxItemInput, createInboxItem } from "../inbox-ops.ts";
 
-export function formatQuestionAnswerNotice(
-  question: QuestionDocState,
-  answers: readonly string[],
-): string {
-  const lines = [`User answered question ${question.id}:`];
-  for (let i = 0; i < question.items.length; i++) {
-    const item = question.items[i];
-    if (item === undefined) continue;
-    lines.push(`${i + 1}. ${item.question}\n   Answer: ${answers[i] ?? ""}`);
-  }
-  return lines.join("\n");
+function errorResult(message: string): ToolExecutionResult {
+  return {
+    output: [{ type: "text", text: message }],
+    isError: true,
+  };
 }
 
 export function createAskUserTool() {
@@ -37,152 +22,120 @@ export function createAskUserTool() {
     defineTool({
       name: "ask_user",
       description:
-        "Ask the user one or more structured questions without blocking. Returns immediately so you can keep coordinating work; the user's answers will arrive as a notice once submitted.",
+        "Create a non-blocking Inbox item for the user: ask structured questions, request review of a Ticket, or escalate an execution failure. Returns immediately; the user's answer or dismissal arrives as a notice.",
       parameters: obj({
-        questions: arr(
-          obj({
-            question: str({ minLength: 1, description: "Clear question for the user" }),
-            options: opt(
-              arr(str({ minLength: 1 }), {
-                minItems: 1,
-                description: "Optional suggested choices",
-              }),
-            ),
-            recommended: opt(str({ minLength: 1, description: "Optional recommended choice" })),
+        kind: opt(
+          oneOf(["question", "review", "failure"], {
+            description: "Inbox item kind: 'question' (default), 'review', or 'failure'",
           }),
-          { minItems: 1, maxItems: 6, description: "Structured questions for the user" },
         ),
+        ticketId: opt(
+          str({
+            minLength: 1,
+            description:
+              "Optional Ticket id (or unique prefix/suffix) tied to this Inbox item; marks an open Ticket as needs_you while pending",
+          }),
+        ),
+        questions: opt(
+          arr(
+            obj({
+              question: str({ minLength: 1, description: "Clear question for the user" }),
+              options: opt(
+                arr(str({ minLength: 1 }), {
+                  minItems: 1,
+                  description: "Optional suggested choices",
+                }),
+              ),
+              recommended: opt(str({ minLength: 1, description: "Optional recommended choice" })),
+            }),
+            { minItems: 1, maxItems: 6, description: "Structured questions when kind='question'" },
+          ),
+        ),
+        summary: opt(
+          str({ minLength: 1, description: "Work summary for user review when kind='review'" }),
+        ),
+        answerRef: opt(EntryRefSchema),
+        message: opt(
+          str({ minLength: 1, description: "Failure message to escalate when kind='failure'" }),
+        ),
+        detail: opt(str({ description: "Optional failure detail when kind='failure'" })),
       }),
-      structuredOutputSchema: obj({
-        questionId: str(),
-        count: int({ minimum: 1 }),
-        status: lit("pending"),
-      }),
+      structuredOutputSchema: obj(
+        {
+          inboxId: str(),
+          kind: InboxKindSchema,
+          status: InboxStatusSchema,
+          ticketId: opt(str()),
+          item: InboxItemSchema,
+        },
+        { open: true },
+      ),
       execute: async (args, api, context): Promise<ToolExecutionResult> => {
-        const items: QuestionItem[] = args.questions.map((item) => ({
-          question: item.question,
-          ...(item.options === undefined ? {} : { options: [...item.options] }),
-          ...(item.recommended === undefined ? {} : { recommended: item.recommended }),
-        }));
+        const kind = args.kind ?? "question";
+        let input: CreateInboxItemInput;
+        if (kind === "question") {
+          if (args.questions === undefined || args.questions.length === 0) {
+            return errorResult("questions array is required when kind='question'.");
+          }
+          input = {
+            kind: "question",
+            ...(args.ticketId === undefined ? {} : { ticketId: args.ticketId }),
+            items: args.questions,
+          };
+        } else if (kind === "review") {
+          if (args.summary === undefined || args.summary.trim() === "") {
+            return errorResult("summary is required when kind='review'.");
+          }
+          input = {
+            kind: "review",
+            ...(args.ticketId === undefined ? {} : { ticketId: args.ticketId }),
+            summary: args.summary,
+            ...(args.answerRef === undefined ? {} : { answerRef: args.answerRef }),
+          };
+        } else {
+          if (args.message === undefined || args.message.trim() === "") {
+            return errorResult("message is required when kind='failure'.");
+          }
+          input = {
+            kind: "failure",
+            ...(args.ticketId === undefined ? {} : { ticketId: args.ticketId }),
+            message: args.message,
+            ...(args.detail === undefined ? {} : { detail: args.detail }),
+          };
+        }
 
-        const questionId = await api.commit(async (tx) => {
-          const board = await tx.doc(ProjectBoardDoc);
-          const id = `q${board.nextQuestionSeq}` as QuestionId;
-          board.nextQuestionSeq += 1;
-          board.questionOrder.push(id);
-          const doc = await tx.doc(QuestionDoc, id, null);
-          doc.id = id;
-          doc.items = items;
-          doc.askedAt = api.now();
-          return id;
-        }, context);
-
-        return {
-          output: [
-            {
-              type: "text",
-              text: `Recorded user question ${questionId} (${items.length} item${items.length === 1 ? "" : "s"}). You do not need to wait; the user's answer will arrive automatically when submitted.`,
+        try {
+          const item = await createInboxItem(api, input, context);
+          const ticketSuffix = item.ticketId === undefined ? "" : ` for ${item.ticketId}`;
+          return {
+            output: [
+              {
+                type: "text",
+                text: `Created ${item.kind} inbox item ${item.id}${ticketSuffix}. You do not need to wait; the user's response will arrive automatically when submitted.`,
+              },
+            ],
+            structuredOutput: {
+              inboxId: item.id,
+              kind: item.kind,
+              status: item.status,
+              ...(item.ticketId === undefined ? {} : { ticketId: item.ticketId }),
+              item,
             },
-          ],
-          structuredOutput: {
-            questionId,
-            count: items.length,
-            status: "pending",
-          },
-        };
+          };
+        } catch (error) {
+          if (error instanceof ProjectError) return errorResult(error.message);
+          throw error;
+        }
       },
     }),
     {
-      promptSnippet: "Ask the user non-blocking structured questions",
+      promptSnippet:
+        "Create a non-blocking Inbox item (question, review, or failure escalation) for the user",
       promptGuidelines: [
-        "Use ask_user only for decisions you cannot resolve from the request, the code, or sensible defaults (direction, preference, permissions, destructive choices); otherwise pick a reasonable default and state it.",
-        "Batch related decisions into one ask_user call (1-6 questions); it returns immediately so you can keep coordinating until the answer arrives.",
+        "Use ask_user only for decisions, review requests, or failure escalations you cannot resolve from the request, the code, or sensible defaults; otherwise pick a reasonable default and state it.",
+        "Batch related questions into one ask_user call (1-6 questions) and pass ticketId when tied to an active Ticket; it returns immediately so you can keep coordinating until the response arrives.",
         "Treat ask_user answers as final decisions: act on them without re-litigating, and do not re-ask unless circumstances change.",
       ],
     },
   );
-}
-
-export async function answerQuestion(
-  harness: Harness,
-  questionId: QuestionId,
-  answers: readonly string[],
-  context: Context,
-): Promise<QuestionRecord> {
-  const existing = await readQuestion(harness, questionId, context);
-  if (existing === undefined)
-    throw new ProjectError("question_not_found", `Unknown question ${questionId}`);
-  if (existing.withdrawnAt !== undefined) {
-    throw new ProjectError("question_closed", `Question ${questionId} was withdrawn`);
-  }
-  if (existing.answeredAt !== undefined) {
-    throw new ProjectError("question_closed", `Question ${questionId} is already answered`);
-  }
-  if (answers.length !== existing.items.length) {
-    throw new ProjectError(
-      "invalid_answer",
-      `Question ${questionId} expects ${existing.items.length} answer(s), received ${answers.length}`,
-    );
-  }
-
-  const router = await harness.conversation(ROOT_CONVERSATION_ID, context);
-  if (router === undefined) throw new Error("Router conversation is unavailable");
-
-  return harness.commit(async (tx) => {
-    const board = await tx.doc(ProjectBoardDoc);
-    if (!board.questionOrder.includes(questionId)) {
-      throw new ProjectError("question_not_found", `Unknown question ${questionId}`);
-    }
-    const doc = await tx.doc(QuestionDoc, questionId, null);
-    if (doc.withdrawnAt !== undefined)
-      throw new ProjectError("question_closed", `Question ${questionId} was withdrawn`);
-    if (doc.answeredAt !== undefined)
-      throw new ProjectError("question_closed", `Question ${questionId} is already answered`);
-    if (answers.length !== doc.items.length) {
-      throw new ProjectError(
-        "invalid_answer",
-        `Question ${questionId} expects ${doc.items.length} answer(s), received ${answers.length}`,
-      );
-    }
-
-    const answerList = [...answers];
-    const items = doc.items.map((item) => ({
-      question: item.question,
-      ...(item.options === undefined ? {} : { options: [...item.options] }),
-      ...(item.recommended === undefined ? {} : { recommended: item.recommended }),
-    }));
-    const answeredAt = Date.now();
-    const content = formatQuestionAnswerNotice(
-      {
-        id: doc.id,
-        items,
-        askedAt: doc.askedAt,
-      },
-      answerList,
-    );
-    await router.admit(tx, {
-      type: "input",
-      content,
-      whenBusy: "followUp",
-      onAbort: "keep",
-      requestId: `eevee.answer:${questionId}`,
-      entry: {
-        kind: NOTICE_ENTRY_KIND,
-        data: {
-          type: "question_answered",
-          questionId,
-          answers: answerList,
-        },
-      },
-    });
-    doc.answers = answerList;
-    doc.answeredAt = answeredAt;
-    return {
-      id: doc.id,
-      items,
-      answers: [...answerList],
-      askedAt: doc.askedAt,
-      answeredAt,
-    };
-  }, context);
 }

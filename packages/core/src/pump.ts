@@ -2,23 +2,25 @@ import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context"
 import {
   type CommitObservation,
   ConversationBusy,
+  type ConversationId,
   type Harness,
   LiveDoc,
   ROOT_CONVERSATION_ID,
   type RunFailure,
 } from "@earendil-works/pi-durable";
 import {
-  NOTICE_ENTRY_KIND,
-  ProjectBoardDoc,
-  type ProjectBoardState,
-  readBoard,
-  readWorker,
-  readWorkers,
-  WorkerDoc,
-  type WorkerDocState,
-  type WorkerId,
+  ProjectIndexDoc,
+  type ProjectIndexState,
+  readProjectIndex,
+  readTicket,
+  readTickets,
+  TicketDoc,
+  type TicketDocState,
+  type TicketId,
 } from "./docs.ts";
+import { admitNotice } from "./notice.ts";
 import { SerialPass } from "./serial-pass.ts";
+import { DELIBERATE_FAILURE_REASONS } from "./views.ts";
 
 export type ProjectPumpOptions = {
   readonly maxActiveWorkers?: number | (() => number);
@@ -28,11 +30,9 @@ export type ProjectPumpOptions = {
 
 const WATCHED_DOCUMENT_KINDS = new Set([
   LiveDoc.definition.kind,
-  ProjectBoardDoc.definition.kind,
-  WorkerDoc.definition.kind,
+  ProjectIndexDoc.definition.kind,
+  TicketDoc.definition.kind,
 ]);
-
-const DELIBERATE_FAILURE_REASONS = new Set(["aborted", "reset"]);
 
 function describeFailure(failure: RunFailure): string {
   return failure.detail === undefined ? failure.reason : `${failure.reason}: ${failure.detail}`;
@@ -85,54 +85,66 @@ export class ProjectPump {
 
   async pumpPendingStarts(): Promise<void> {
     for (;;) {
-      const board = await readBoard(this.#harness, this.#context);
-      if (board === undefined || board.pendingStarts.length === 0) return;
+      const index = await readProjectIndex(this.#harness, this.#context);
+      if (index === undefined || index.pendingStarts.length === 0) return;
 
-      const workers = await this.#workersById(board);
-      const invalid = new Set<WorkerId>();
-      for (const start of board.pendingStarts) {
-        const worker = workers.get(start.workerId);
-        if (worker === undefined || worker.closedAt !== undefined) invalid.add(start.workerId);
+      const tickets = await this.#ticketsById(index);
+      const invalid = new Set<TicketId>();
+      for (const ticketId of index.pendingStarts) {
+        const ticket = tickets.get(ticketId);
+        if (
+          ticket === undefined ||
+          ticket.status !== "open" ||
+          ticket.execution === undefined ||
+          ticket.execution.closedAt !== undefined
+        ) {
+          invalid.add(ticketId);
+        }
       }
       if (invalid.size > 0) {
         await this.#removePendingStarts(invalid);
         continue;
       }
 
-      const active = await this.#activeRunCount(workers);
+      const active = await this.#activeRunCount(tickets);
       if (active >= this.#maxActiveWorkers()) return;
 
-      for (const start of board.pendingStarts) {
-        const worker = workers.get(start.workerId);
-        if (worker === undefined) {
-          await this.#removePendingStarts(new Set([start.workerId]));
+      for (const ticketId of index.pendingStarts) {
+        const ticket = tickets.get(ticketId);
+        const execution = ticket?.execution;
+        if (ticket === undefined || execution === undefined) {
+          await this.#removePendingStarts(new Set([ticketId]));
           break;
         }
-        const live = await this.#harness.snapshot(LiveDoc, worker.conversationId, this.#context);
+        const convId = execution.conversationId as ConversationId;
+        const live = await this.#harness.snapshot(LiveDoc, convId, this.#context);
         if (live?.run !== undefined) continue;
-        const conversation = await this.#harness.conversation(worker.conversationId, this.#context);
+        const conversation = await this.#harness.conversation(convId, this.#context);
         if (conversation === undefined) {
-          await this.#removePendingStarts(new Set([start.workerId]));
+          await this.#removePendingStarts(new Set([ticketId]));
           break;
         }
 
         try {
           const started = await this.#harness.commit(async (tx) => {
-            const draft = await tx.doc(ProjectBoardDoc);
-            const index = draft.pendingStarts.findIndex(
-              (candidate) => candidate.requestId === start.requestId,
-            );
-            if (index < 0) return false;
-            const current = await tx.doc(WorkerDoc, start.workerId, null);
+            const draft = await tx.doc(ProjectIndexDoc);
+            const pos = draft.pendingStarts.indexOf(ticketId);
+            if (pos < 0) return false;
+            const current = await tx.doc(TicketDoc, ticketId, null);
             if (
-              current.closedAt !== undefined ||
-              current.conversationId !== worker.conversationId
+              current.status !== "open" ||
+              current.execution === undefined ||
+              current.execution.closedAt !== undefined ||
+              current.execution.conversationId !== convId
             ) {
-              draft.pendingStarts.splice(index, 1);
+              draft.pendingStarts.splice(pos, 1);
               return false;
             }
-            await conversation.admit(tx, { type: "continue", requestId: start.requestId });
-            draft.pendingStarts.splice(index, 1);
+            await conversation.admit(tx, {
+              type: "continue",
+              requestId: `eevee.ticket.start:${ticketId}`,
+            });
+            draft.pendingStarts.splice(pos, 1);
             return true;
           }, this.#context);
           if (started) break;
@@ -141,13 +153,12 @@ export class ProjectPump {
           throw error;
         }
       }
-      const after = await readBoard(this.#harness, this.#context);
+
+      const after = await readProjectIndex(this.#harness, this.#context);
       if (
         after === undefined ||
-        (after.pendingStarts.length === board.pendingStarts.length &&
-          after.pendingStarts.every(
-            (item, idx) => item.requestId === board.pendingStarts[idx]?.requestId,
-          ))
+        (after.pendingStarts.length === index.pendingStarts.length &&
+          after.pendingStarts.every((id, idx) => id === index.pendingStarts[idx]))
       ) {
         return;
       }
@@ -155,81 +166,106 @@ export class ProjectPump {
   }
 
   async reportRunFailures(): Promise<void> {
-    const board = await readBoard(this.#harness, this.#context);
-    if (board === undefined || board.workerOrder.length === 0) return;
-    const workers = await readWorkers(this.#harness, this.#context, board);
-    const snapshots = await Promise.all(
-      workers
-        .filter((worker) => worker.closedAt === undefined)
-        .map(async (worker) => ({
-          worker,
-          live: await this.#harness.snapshot(LiveDoc, worker.conversationId, this.#context),
-        })),
+    const index = await readProjectIndex(this.#harness, this.#context);
+    if (index === undefined || index.ticketOrder.length === 0) return;
+    const tickets = await readTickets(this.#harness, this.#context, index);
+    const openWithExec = tickets.filter(
+      (ticket) =>
+        ticket.status === "open" &&
+        ticket.execution !== undefined &&
+        ticket.execution.closedAt === undefined,
     );
-    const due: { worker: WorkerDocState; failure: RunFailure }[] = [];
+    const snapshots = await Promise.all(
+      openWithExec.map(async (ticket) => ({
+        ticket,
+        live: await this.#harness.snapshot(
+          LiveDoc,
+          ticket.execution?.conversationId as ConversationId,
+          this.#context,
+        ),
+      })),
+    );
+    const due: { ticket: TicketDocState; failure: RunFailure }[] = [];
 
-    for (const { worker, live } of snapshots) {
+    for (const { ticket, live } of snapshots) {
       if (live?.run !== undefined || live?.runFailure === undefined) continue;
       const failure = live.runFailure;
       if (DELIBERATE_FAILURE_REASONS.has(failure.reason)) continue;
-      if (worker.reportedFailure === failure.taskId) continue;
-      due.push({ worker, failure });
+      if (ticket.execution?.reportedFailure === failure.taskId) continue;
+      due.push({ ticket, failure });
     }
     if (due.length === 0) return;
 
     const router = await this.#harness.conversation(ROOT_CONVERSATION_ID, this.#context);
     if (router === undefined) return;
 
-    for (const { worker, failure } of due) {
+    for (const { ticket, failure } of due) {
       const description = describeFailure(failure);
       await this.#harness.commit(async (tx) => {
-        const currentBoard = await tx.doc(ProjectBoardDoc);
-        if (!currentBoard.workerOrder.includes(worker.id)) return;
-        const current = await tx.doc(WorkerDoc, worker.id, null);
-        if (current.closedAt !== undefined || current.reportedFailure === failure.taskId) return;
-        const ticketId = current.ticketId;
-        await router.admit(tx, {
-          type: "input",
-          content: `Worker ${current.name} (${current.id}) run failed: ${description}`,
+        const currentIndex = await tx.doc(ProjectIndexDoc);
+        if (!currentIndex.ticketOrder.includes(ticket.id)) return;
+        const current = await tx.doc(TicketDoc, ticket.id, null);
+        if (
+          current.status !== "open" ||
+          current.execution === undefined ||
+          current.execution.closedAt !== undefined ||
+          current.execution.reportedFailure === failure.taskId
+        ) {
+          return;
+        }
+        const convId = current.execution.conversationId as ConversationId;
+        const live = await tx.doc(LiveDoc, convId);
+        if (live.run !== undefined || live.runFailure?.taskId !== failure.taskId) return;
+
+        await admitNotice(tx, router, {
+          content: `Ticket ${current.id} ("${current.title}") execution failed: ${description}`,
+          data: {
+            type: "execution_failed",
+            ticketId: current.id,
+            ticketTitle: current.title,
+            epoch: current.execution.epoch,
+            taskId: failure.taskId,
+            reason: failure.reason,
+            ...(failure.detail === undefined ? {} : { detail: failure.detail }),
+          },
+          requestId: `eevee.ticket.failed:${failure.taskId}`,
           whenBusy: "followUp",
           onAbort: "keep",
-          requestId: `eevee.worker.failed:${failure.taskId}`,
-          entry: {
-            kind: NOTICE_ENTRY_KIND,
-            data: {
-              type: "worker_failed",
-              workerId: current.id,
-              workerName: current.name,
-              ticketId,
-              taskId: failure.taskId,
-              reason: failure.reason,
-              ...(failure.detail === undefined ? {} : { detail: failure.detail }),
-            },
-          },
         });
-        current.reportedFailure = failure.taskId;
+        current.execution.reportedFailure = failure.taskId;
       }, this.#context);
     }
   }
 
-  async #workersById(board: ProjectBoardState): Promise<Map<WorkerId, WorkerDocState>> {
-    const workers = new Map<WorkerId, WorkerDocState>();
-    for (const worker of await readWorkers(this.#harness, this.#context, board)) {
-      workers.set(worker.id, worker);
+  async #ticketsById(index: ProjectIndexState): Promise<Map<TicketId, TicketDocState>> {
+    const tickets = new Map<TicketId, TicketDocState>();
+    for (const ticket of await readTickets(this.#harness, this.#context, index)) {
+      tickets.set(ticket.id, ticket);
     }
-    for (const start of board.pendingStarts) {
-      if (workers.has(start.workerId)) continue;
-      const worker = await readWorker(this.#harness, start.workerId, this.#context);
-      if (worker !== undefined) workers.set(worker.id, worker);
+    for (const ticketId of index.pendingStarts) {
+      if (tickets.has(ticketId)) continue;
+      const ticket = await readTicket(this.#harness, ticketId, this.#context);
+      if (ticket !== undefined) tickets.set(ticket.id, ticket);
     }
-    return workers;
+    return tickets;
   }
 
-  async #activeRunCount(workers: ReadonlyMap<WorkerId, WorkerDocState>): Promise<number> {
+  async #activeRunCount(tickets: ReadonlyMap<TicketId, TicketDocState>): Promise<number> {
     const snapshots = await Promise.all(
-      [...workers.values()]
-        .filter((worker) => worker.closedAt === undefined)
-        .map((worker) => this.#harness.snapshot(LiveDoc, worker.conversationId, this.#context)),
+      [...tickets.values()]
+        .filter(
+          (ticket) =>
+            ticket.status === "open" &&
+            ticket.execution !== undefined &&
+            ticket.execution.closedAt === undefined,
+        )
+        .map((ticket) =>
+          this.#harness.snapshot(
+            LiveDoc,
+            ticket.execution?.conversationId as ConversationId,
+            this.#context,
+          ),
+        ),
     );
     let active = 0;
     for (const live of snapshots) {
@@ -238,11 +274,11 @@ export class ProjectPump {
     return active;
   }
 
-  async #removePendingStarts(workerIds: ReadonlySet<WorkerId>): Promise<void> {
+  async #removePendingStarts(ticketIds: ReadonlySet<TicketId>): Promise<void> {
     await this.#harness.commit(async (tx) => {
-      const board = await tx.doc(ProjectBoardDoc);
-      const kept = board.pendingStarts.filter((start) => !workerIds.has(start.workerId));
-      board.pendingStarts.splice(0, board.pendingStarts.length, ...kept);
+      const index = await tx.doc(ProjectIndexDoc);
+      const kept = index.pendingStarts.filter((id) => !ticketIds.has(id));
+      index.pendingStarts.splice(0, index.pendingStarts.length, ...kept);
     }, this.#context);
   }
 }

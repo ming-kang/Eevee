@@ -75,7 +75,7 @@ test("Router uses readonly tools and binary-forest memory in prompt-cache extens
   assert.equal(router.has(AGENT_EXTENSIONS.codingTools), false);
   assert.equal(router.has(AGENT_EXTENSIONS.tasks), false);
   assert.equal(router.has(AGENT_EXTENSIONS.cachedCompaction), false);
-  assert.deepEqual(ROUTER_COLLAB_TOOLS, ["ticket", "worker", "ask_user"]);
+  assert.deepEqual(ROUTER_COLLAB_TOOLS, ["ticket", "ask_user"]);
 });
 
 test("Worker uses coding tools, tasks, cached compaction, and ticket with mcp last", () => {
@@ -100,9 +100,10 @@ test("role preambles define identity concisely and default instructions omit red
   assert.ok(WORKER_PREAMBLE.startsWith("You are a Worker,"));
   assert.equal(DEFAULT_ROUTER_INSTRUCTIONS.includes("You are"), false);
   assert.equal(DEFAULT_WORKER_INSTRUCTIONS.includes("You are"), false);
-  assert.ok(DEFAULT_ROUTER_INSTRUCTIONS.includes("worker"));
-  assert.ok(DEFAULT_ROUTER_INSTRUCTIONS.includes("ticket"));
-  assert.ok(DEFAULT_WORKER_INSTRUCTIONS.includes("ticket"));
+  assert.equal(DEFAULT_ROUTER_INSTRUCTIONS.includes("worker("), false);
+  assert.ok(DEFAULT_ROUTER_INSTRUCTIONS.includes("ticket("));
+  assert.ok(DEFAULT_ROUTER_INSTRUCTIONS.includes("ask_user"));
+  assert.ok(DEFAULT_WORKER_INSTRUCTIONS.includes("Ticket"));
   assert.equal(DEFAULT_WORKER_INSTRUCTIONS.includes("message_router"), false);
 });
 

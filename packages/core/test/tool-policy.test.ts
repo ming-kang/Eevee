@@ -4,45 +4,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { createModels, fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
 import {
-  contentText,
-  createModels,
-  type FauxResponseFactory,
-  fauxAssistantMessage,
-  fauxProvider,
-  fauxToolCall,
-  type Message,
-  type TranscriptContext,
-} from "@earendil-works/pi-ai";
-import { type Agent, AgentDoc, type Conversation } from "@earendil-works/pi-durable";
+  type Agent,
+  AgentDoc,
+  type Conversation,
+  type ConversationId,
+} from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import { openProject, type ProjectHandle, type ToolPolicy } from "../src/index.ts";
 
 const MODEL_ID = "faux-1";
-
-function lastMessage(context: TranscriptContext): Message | undefined {
-  return context.messages.findLast((message) => message.role !== "system");
-}
-
-function messageText(message: Message): string {
-  if (message.role === "user" || message.role === "assistant" || message.role === "toolResult") {
-    return contentText(message.content);
-  }
-  return "";
-}
-
-async function waitFor(
-  check: () => Promise<boolean> | boolean,
-  description: string,
-  timeoutMs = 15_000,
-): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    if (await check()) return;
-    assert.ok(Date.now() < deadline, `timed out waiting for ${description}`);
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-}
 
 async function renderAgentSections(project: ProjectHandle, conversation: Conversation) {
   const agent = await conversation.agent(BACKGROUND_CONTEXT);
@@ -67,7 +39,7 @@ function toolNames(agent: Agent): string[] {
   return agent.tools.map((tool) => tool.name);
 }
 
-test("live tool policy reconfigures Workers, prompts, codemode modes, and newly spawned Workers", async () => {
+test("live tool policy reconfigures open Tickets, prompts, codemode modes, and newly started Tickets", async () => {
   const dir = await mkdtemp(join(tmpdir(), "eevee-core-tool-policy-"));
   await mkdir(join(dir, ".agents", "skills", "demo"), { recursive: true });
   await writeFile(
@@ -78,27 +50,7 @@ test("live tool policy reconfigures Workers, prompts, codemode modes, and newly 
   const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
   const models = createModels();
   models.setProvider(faux.provider);
-  const brain: FauxResponseFactory = (context) => {
-    const last = lastMessage(context);
-    if (last?.role === "user") {
-      const text = messageText(last);
-      if (text.includes("spawn-first") || text.includes("spawn-second")) {
-        const second = text.includes("spawn-second");
-        return fauxAssistantMessage(
-          [
-            fauxToolCall("worker", {
-              action: "spawn",
-              name: second ? "second" : "first",
-              prompt: second ? "second-worker" : "first-worker",
-            }),
-          ],
-          { stopReason: "toolUse" },
-        );
-      }
-    }
-    return fauxAssistantMessage("ack");
-  };
-  faux.setResponses(Array.from({ length: 40 }, () => brain));
+  faux.setResponses(Array.from({ length: 40 }, () => () => fauxAssistantMessage("ack")));
 
   let policy: ToolPolicy | undefined;
   let project: ProjectHandle | undefined;
@@ -116,16 +68,15 @@ test("live tool policy reconfigures Workers, prompts, codemode modes, and newly 
     });
     const p = project;
 
-    const firstSubmission = await p.send("spawn-first");
-    await firstSubmission.wait(BACKGROUND_CONTEXT);
-    await waitFor(async () => (await p.workers()).length === 1, "first Worker");
-    const firstWorker = (await p.workers())[0];
-    assert.ok(firstWorker);
+    const draft1 = await p.tickets.create({ title: "first", body: "first-worker" });
+    const started1 = await p.tickets.start(draft1.ticket.id);
+    assert.ok(started1.ticket.execution);
     const firstConversation = await p.harness.conversation(
-      firstWorker.conversationId,
+      started1.ticket.execution.conversationId as ConversationId,
       BACKGROUND_CONTEXT,
     );
     assert.ok(firstConversation);
+    await firstConversation.waitForIdle(BACKGROUND_CONTEXT);
 
     const initial = await renderAgentSections(p, firstConversation);
     for (const name of ["read", "write", "edit", "bash", "codemode"]) {
@@ -218,13 +169,11 @@ test("live tool policy reconfigures Workers, prompts, codemode modes, and newly 
       undefined,
     );
 
-    const secondSubmission = await p.send("spawn-second");
-    await secondSubmission.wait(BACKGROUND_CONTEXT);
-    await waitFor(async () => (await p.workers()).length === 2, "second Worker");
-    const secondWorker = (await p.workers()).find((worker) => worker.id !== firstWorker.id);
-    assert.ok(secondWorker);
+    const draft2 = await p.tickets.create({ title: "second", body: "second-worker" });
+    const started2 = await p.tickets.start(draft2.ticket.id);
+    assert.ok(started2.ticket.execution);
     const secondConversation = await p.harness.conversation(
-      secondWorker.conversationId,
+      started2.ticket.execution.conversationId as ConversationId,
       BACKGROUND_CONTEXT,
     );
     assert.ok(secondConversation);

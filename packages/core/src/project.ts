@@ -17,7 +17,6 @@ import type {
   Page,
   Report,
   Storage,
-  Submission,
   UsageState,
   UserInput,
 } from "@earendil-works/pi-durable";
@@ -34,52 +33,54 @@ import type {
   TaskStream,
 } from "@eevee/agent";
 import type { Dreamer, MemoryStore, RecallBudget, Summarize } from "@eevee/memory";
-import {
-  type QuestionId,
-  type QuestionRecord,
-  readBoard,
-  readQuestions,
-  readTickets,
-  type TicketId,
-  type TicketRecord,
-  type WorkerId,
-  type WorkerRecord,
-} from "./docs.ts";
-import { ProjectError } from "./errors.ts";
-import { answerQuestion as submitQuestionAnswer } from "./extensions/ask-user.ts";
+import type {
+  AnswerInboxRequest,
+  CloseTicketRequest,
+  CreateTicketRequest,
+  EditTicketRequest,
+  InboxId,
+  InboxItem,
+  ProjectId,
+  ProjectState,
+  ProjectTaskItem,
+  RouterSummary,
+  StartTicketRequest,
+  TicketId,
+  TicketView,
+} from "@eevee/protocol";
+import { readInboxItems } from "./docs.ts";
 import type { RouterProjectInfo } from "./extensions/router.ts";
+import {
+  answerInboxItem,
+  type CreateInboxItemInput,
+  createInboxItem,
+  dismissInboxItem,
+} from "./inbox-ops.ts";
 import {
   DEFAULT_ROUTER_CONTEXT_TOKENS,
   DEFAULT_WORKER_CONTEXT_TOKENS,
   ProjectRuntime,
 } from "./project-runtime.ts";
 import type { ModelProfileEntry, ModelSlots, ToolPolicy } from "./roles.ts";
-import { type BoardView, type DailyUsageBucket, readBoardView } from "./views.ts";
 import {
-  buildWorkerMessageSubmission,
-  type CreateTicketInput,
-  commitWorkerSubmission,
+  killTicketTask,
+  type ListTicketTasksOptions,
+  listProjectTasks,
+  listTicketTasks,
+  readTicketTaskOutput,
+  subscribeTicketTaskStream,
+} from "./task-ops.ts";
+import {
+  type AssertReadyFn,
   createProjectTicket,
   deleteProjectTicket,
-  interruptProjectWorker,
-  listProjectWorkers,
-  type ProjectTarget,
-  resolveTargetConversation,
-  type SpawnWorkerInput,
-  type SpawnWorkerResult,
-  type UpdateTicketInput,
-  updateProjectTicket,
-} from "./worker-ops.ts";
-import {
-  killWorkerTask,
-  type ListWorkerTasksOptions,
-  listWorkerTasks,
-  type ResolvedWorkerTask,
-  readWorkerTaskOutput,
-  resolveWorkerTask,
-  subscribeWorkerTaskOutput,
-  subscribeWorkerTaskStream,
-} from "./worker-task-ops.ts";
+  editProjectTicket,
+  forkProjectTicket,
+  pauseProjectTicket,
+  readTicketViewByRawId,
+  retryProjectTicket,
+} from "./ticket-ops.ts";
+import { type DailyUsageBucket, readProjectState } from "./views.ts";
 
 export type {
   Cursor,
@@ -98,17 +99,13 @@ export type {
   TaskStreamCallbacks,
   TaskStreamSnapshot,
 } from "@eevee/agent";
-export type {
-  CreateTicketInput,
-  ProjectTarget,
-  SpawnWorkerInput,
-  SpawnWorkerResult,
-  UpdateTicketInput,
-} from "./worker-ops.ts";
-export type { ListWorkerTasksOptions, ResolvedWorkerTask } from "./worker-task-ops.ts";
+export type { CreateInboxItemInput } from "./inbox-ops.ts";
+export type { ListTicketTasksOptions, ResolvedTicketTask } from "./task-ops.ts";
+export type { AssertReadyFn, SendTicketInput } from "./ticket-ops.ts";
 export { DEFAULT_ROUTER_CONTEXT_TOKENS, DEFAULT_WORKER_CONTEXT_TOKENS };
 
 export type OpenProjectDeps = {
+  readonly projectId?: ProjectId;
   readonly cwd: string;
   readonly title?: string;
   readonly workspaces?: readonly string[];
@@ -133,6 +130,7 @@ export type OpenProjectDeps = {
   readonly resolveModelProfile?: (
     profileId: string,
   ) => ModelChoice | undefined | Promise<ModelChoice | undefined>;
+  readonly assertReady?: AssertReadyFn;
   readonly memorySummarizer?: () => Summarize | undefined;
   readonly memoryBudget?: () => RecallBudget;
   readonly codemode?: CodemodeHandleOptions | CodemodeHandle | false;
@@ -146,18 +144,95 @@ export type OpenProjectDeps = {
   readonly onPumpError?: (error: unknown) => void;
 };
 
-export type ProjectSendOptions = {
-  readonly whenBusy?: "steer" | "followUp" | "reject";
-};
-
-export type ProjectSend = {
-  (content: UserInput, options?: ProjectSendOptions): Promise<Submission>;
-  (target: ProjectTarget, content: UserInput, options?: ProjectSendOptions): Promise<Submission>;
-};
-
 export type ProjectMemoryHandle = {
   readonly store: MemoryStore;
   readonly dreamer: Dreamer;
+};
+
+export type ProjectRouterHandle = {
+  send(content: UserInput, context?: Context): Promise<RouterSummary>;
+  pause(context?: Context): Promise<RouterSummary>;
+  retry(context?: Context): Promise<RouterSummary>;
+  compact(instructions?: string, context?: Context): Promise<void>;
+  entries(
+    query: Omit<EntryQuery, "conversationId">,
+    limit: number,
+    cursor?: Cursor,
+    context?: Context,
+  ): Promise<Page<EntryRecord, Cursor>>;
+  watch(context?: Context, window?: ConversationWindow): Promise<ConversationWatch>;
+  observe(
+    observer: Observer<ConversationView>,
+    context?: Context,
+    window?: ConversationWindow,
+  ): Promise<Observation<ConversationView>>;
+};
+
+export type ProjectTicketsHandle = {
+  create(input: CreateTicketRequest, context?: Context): Promise<TicketView>;
+  edit(ticketId: string, input: EditTicketRequest, context?: Context): Promise<TicketView>;
+  delete(ticketId: string, context?: Context): Promise<TicketId>;
+  start(ticketId: string, input?: StartTicketRequest, context?: Context): Promise<TicketView>;
+  send(
+    ticketId: string,
+    input: { readonly content: UserInput; readonly profile?: string; readonly model?: ModelChoice },
+    context?: Context,
+  ): Promise<TicketView>;
+  pause(ticketId: string, context?: Context): Promise<TicketView>;
+  retry(ticketId: string, context?: Context): Promise<TicketView>;
+  accept(ticketId: string, input?: CloseTicketRequest, context?: Context): Promise<TicketView>;
+  cancel(ticketId: string, input?: CloseTicketRequest, context?: Context): Promise<TicketView>;
+  fork(ticketId: string, context?: Context): Promise<TicketView>;
+  compact(ticketId: string, instructions?: string, context?: Context): Promise<void>;
+  get(ticketId: string, context?: Context): Promise<TicketView>;
+  list(context?: Context): Promise<TicketView[]>;
+  entries(
+    ticketId: string,
+    query: Omit<EntryQuery, "conversationId">,
+    limit: number,
+    cursor?: Cursor,
+    context?: Context,
+  ): Promise<Page<EntryRecord, Cursor>>;
+  watch(
+    ticketId: string,
+    context?: Context,
+    window?: ConversationWindow,
+  ): Promise<ConversationWatch>;
+  observe(
+    ticketId: string,
+    observer: Observer<ConversationView>,
+    context?: Context,
+    window?: ConversationWindow,
+  ): Promise<Observation<ConversationView>>;
+  listTasks(
+    ticketId: string,
+    options?: ListTicketTasksOptions,
+    context?: Context,
+  ): Promise<readonly BackgroundTaskRecord[]>;
+  listProjectTasks(
+    options?: ListTicketTasksOptions,
+    context?: Context,
+  ): Promise<readonly ProjectTaskItem[]>;
+  readTask(
+    ticketId: string,
+    taskId: string,
+    options?: OutputReadOptions,
+    context?: Context,
+  ): Promise<{ readonly task: BackgroundTaskRecord; readonly output: OutputSlice }>;
+  subscribeTaskStream(
+    ticketId: string,
+    taskId: string,
+    options?: OutputReadOptions,
+    context?: Context,
+  ): Promise<TaskStream>;
+  killTask(ticketId: string, taskId: string, context?: Context): Promise<BackgroundTaskRecord>;
+};
+
+export type ProjectInboxHandle = {
+  list(context?: Context): Promise<InboxItem[]>;
+  create(input: CreateInboxItemInput, context?: Context): Promise<InboxItem>;
+  answer(inboxId: InboxId, input: AnswerInboxRequest, context?: Context): Promise<InboxItem>;
+  dismiss(inboxId: InboxId, context?: Context): Promise<InboxItem>;
 };
 
 export type ProjectHandle = {
@@ -165,84 +240,11 @@ export type ProjectHandle = {
   readonly root: Conversation;
   readonly tasks: TaskManager;
   readonly memory: ProjectMemoryHandle;
-  readonly send: ProjectSend;
-  watchConversation(
-    target: ProjectTarget,
-    context?: Context,
-    window?: ConversationWindow,
-  ): Promise<ConversationWatch>;
-  observeConversation(
-    target: ProjectTarget,
-    observer: Observer<ConversationView>,
-    context?: Context,
-    window?: ConversationWindow,
-  ): Promise<Observation<ConversationView>>;
-  listEntries(
-    target: ProjectTarget,
-    query: Omit<EntryQuery, "conversationId">,
-    limit: number,
-    cursor?: Cursor,
-    context?: Context,
-  ): Promise<Page<EntryRecord, Cursor>>;
-  interrupt(target: ProjectTarget, context?: Context): Promise<void>;
-  retry(target: ProjectTarget, context?: Context): Promise<Submission>;
-  compact(target: ProjectTarget, instructions?: string, context?: Context): Promise<void>;
-  answerQuestion(
-    questionId: QuestionId,
-    answers: readonly string[],
-    context?: Context,
-  ): Promise<QuestionRecord>;
-  spawnWorker(input: SpawnWorkerInput, context?: Context): Promise<SpawnWorkerResult>;
-  updateWorkerModel(
-    workerId: WorkerId,
-    model: ModelChoice | undefined,
-    context?: Context,
-  ): Promise<WorkerRecord>;
-  createTicket(input: CreateTicketInput, context?: Context): Promise<TicketRecord>;
-  updateTicket(
-    ticketId: string,
-    input: UpdateTicketInput,
-    context?: Context,
-  ): Promise<TicketRecord>;
-  deleteTicket(ticketId: string, context?: Context): Promise<TicketId>;
-  resolveWorkerTask(
-    workerId: WorkerId,
-    taskId: string,
-    context?: Context,
-  ): Promise<ResolvedWorkerTask>;
-  listWorkerTasks(
-    workerId: WorkerId,
-    options?: ListWorkerTasksOptions,
-    context?: Context,
-  ): Promise<readonly BackgroundTaskRecord[]>;
-  readWorkerTaskOutput(
-    workerId: WorkerId,
-    taskId: string,
-    options?: OutputReadOptions,
-    context?: Context,
-  ): Promise<{ readonly task: BackgroundTaskRecord; readonly output: OutputSlice }>;
-  subscribeWorkerTaskOutput(
-    workerId: WorkerId,
-    taskId: string,
-    listener: (chunk: string) => void,
-    context?: Context,
-  ): Promise<(() => void) | undefined>;
-  subscribeWorkerTaskStream(
-    workerId: WorkerId,
-    taskId: string,
-    options?: OutputReadOptions,
-    context?: Context,
-  ): Promise<TaskStream>;
-  killWorkerTask(
-    workerId: WorkerId,
-    taskId: string,
-    context?: Context,
-  ): Promise<BackgroundTaskRecord>;
-  board(context?: Context): Promise<BoardView>;
-  subscribeBoard(listener: (view: BoardView) => void): () => void;
-  workers(context?: Context): Promise<WorkerRecord[]>;
-  tickets(context?: Context): Promise<TicketRecord[]>;
-  questions(context?: Context): Promise<QuestionRecord[]>;
+  readonly router: ProjectRouterHandle;
+  readonly tickets: ProjectTicketsHandle;
+  readonly inbox: ProjectInboxHandle;
+  state(context?: Context): Promise<ProjectState>;
+  subscribeState(listener: (state: ProjectState) => void): () => void;
   usage(context?: Context): Promise<UsageState>;
   dailyUsage(context?: Context): Promise<DailyUsageBucket[]>;
   syncMcpExtensions(context?: Context): Promise<void>;
@@ -258,104 +260,88 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
   const runtime = new ProjectRuntime(deps);
   const { harness, root, memory } = await runtime.start(storage);
 
-  const send = (async (
-    first: ProjectTarget | UserInput,
-    second?: UserInput | ProjectSendOptions,
-    third?: ProjectSendOptions,
-  ) => {
-    const targeted = typeof second === "string" || Array.isArray(second);
-    const target = (targeted ? first : "router") as ProjectTarget;
-    const content = (targeted ? second : first) as UserInput;
-    const options = targeted ? third : (second as ProjectSendOptions | undefined);
-    if (target === "router") {
-      return root.submit(
-        {
-          type: "input",
-          content,
-          whenBusy: options?.whenBusy ?? "followUp",
-        },
-        BACKGROUND_CONTEXT,
-      );
-    }
-    return commitWorkerSubmission(harness, target, BACKGROUND_CONTEXT, ({ queued }) =>
-      buildWorkerMessageSubmission({
-        queued,
-        content,
-        ...(options?.whenBusy === undefined ? {} : { whenBusy: options.whenBusy }),
-      }),
-    );
-  }) as ProjectSend;
+  const router: ProjectRouterHandle = {
+    send: (content, context = BACKGROUND_CONTEXT) => runtime.sendRouterMessage(content, context),
+    pause: (context = BACKGROUND_CONTEXT) => runtime.pauseRouter(context),
+    retry: (context = BACKGROUND_CONTEXT) => runtime.retryRouter(context),
+    compact: async (instructions, context = BACKGROUND_CONTEXT) => {
+      await root.compact(instructions, context);
+    },
+    entries: (query, limit, cursor, context = BACKGROUND_CONTEXT) =>
+      root.entries(query, limit, cursor, context),
+    watch: (context = BACKGROUND_CONTEXT, window) => root.watch(context, window),
+    observe: (observer, context = BACKGROUND_CONTEXT, window) =>
+      harness.observeConversation(root.id, observer, context, window),
+  };
+
+  const tickets: ProjectTicketsHandle = {
+    create: (input, context = BACKGROUND_CONTEXT) => createProjectTicket(harness, input, context),
+    edit: (ticketId, input, context = BACKGROUND_CONTEXT) =>
+      editProjectTicket(harness, ticketId, input, context),
+    delete: (ticketId, context = BACKGROUND_CONTEXT) =>
+      deleteProjectTicket(harness, ticketId, context),
+    start: (ticketId, input, context = BACKGROUND_CONTEXT) =>
+      runtime.startTicket(ticketId, input, context),
+    send: (ticketId, input, context = BACKGROUND_CONTEXT) =>
+      runtime.sendTicketMessage(ticketId, input, context),
+    pause: (ticketId, context = BACKGROUND_CONTEXT) =>
+      pauseProjectTicket(harness, ticketId, context),
+    retry: (ticketId, context = BACKGROUND_CONTEXT) =>
+      retryProjectTicket(harness, ticketId, context),
+    accept: (ticketId, input, context = BACKGROUND_CONTEXT) =>
+      runtime.acceptTicket(ticketId, input, context),
+    cancel: (ticketId, input, context = BACKGROUND_CONTEXT) =>
+      runtime.cancelTicket(ticketId, input, context),
+    fork: (ticketId, context = BACKGROUND_CONTEXT) => forkProjectTicket(harness, ticketId, context),
+    compact: (ticketId, instructions, context = BACKGROUND_CONTEXT) =>
+      runtime.compactTicket(ticketId, instructions, context),
+    get: (ticketId, context = BACKGROUND_CONTEXT) =>
+      readTicketViewByRawId(harness, ticketId, context),
+    list: async (context = BACKGROUND_CONTEXT) =>
+      (await readProjectState(harness, runtime.projectId, 0, context)).tickets,
+    entries: async (ticketId, query, limit, cursor, context = BACKGROUND_CONTEXT) =>
+      (await runtime.resolveTicketConversation(ticketId, context)).entries(
+        query,
+        limit,
+        cursor,
+        context,
+      ),
+    watch: async (ticketId, context = BACKGROUND_CONTEXT, window) =>
+      (await runtime.resolveTicketConversation(ticketId, context)).watch(context, window),
+    observe: async (ticketId, observer, context = BACKGROUND_CONTEXT, window) => {
+      const conversation = await runtime.resolveTicketConversation(ticketId, context);
+      return harness.observeConversation(conversation.id, observer, context, window);
+    },
+    listTasks: (ticketId, options, context = BACKGROUND_CONTEXT) =>
+      listTicketTasks(harness, ticketId, options, context),
+    listProjectTasks: (options, context = BACKGROUND_CONTEXT) =>
+      listProjectTasks(harness, options, context),
+    readTask: (ticketId, taskId, options, context = BACKGROUND_CONTEXT) =>
+      readTicketTaskOutput(harness, runtime.tasks, ticketId, taskId, options, context),
+    subscribeTaskStream: (ticketId, taskId, options, context = BACKGROUND_CONTEXT) =>
+      subscribeTicketTaskStream(harness, runtime.tasks, ticketId, taskId, options, context),
+    killTask: (ticketId, taskId, context = BACKGROUND_CONTEXT) =>
+      killTicketTask(harness, runtime.tasks, ticketId, taskId, context),
+  };
+
+  const inbox: ProjectInboxHandle = {
+    list: (context = BACKGROUND_CONTEXT) => readInboxItems(harness, context),
+    create: (input, context = BACKGROUND_CONTEXT) => createInboxItem(harness, input, context),
+    answer: (inboxId, input, context = BACKGROUND_CONTEXT) =>
+      answerInboxItem(harness, inboxId, input, context),
+    dismiss: (inboxId, context = BACKGROUND_CONTEXT) => dismissInboxItem(harness, inboxId, context),
+  };
 
   return {
     harness,
     root,
     tasks: runtime.tasks,
     memory,
-    send,
-    watchConversation: async (target, context = BACKGROUND_CONTEXT, window) =>
-      (await resolveTargetConversation(harness, root, target, context)).watch(context, window),
-    observeConversation: async (target, observer, context = BACKGROUND_CONTEXT, window) => {
-      const conversation = await resolveTargetConversation(harness, root, target, context);
-      return harness.observeConversation(conversation.id, observer, context, window);
-    },
-    listEntries: async (target, query, limit, cursor, context = BACKGROUND_CONTEXT) =>
-      (await resolveTargetConversation(harness, root, target, context)).entries(
-        query,
-        limit,
-        cursor,
-        context,
-      ),
-    interrupt: async (target, context = BACKGROUND_CONTEXT) => {
-      if (target === "router") {
-        await root.abort(context);
-        return;
-      }
-      await interruptProjectWorker(harness, target, context);
-    },
-    retry: async (target, context = BACKGROUND_CONTEXT) => {
-      if (target === "router") return root.submit({ type: "continue" }, context);
-      return commitWorkerSubmission(harness, target, context, ({ queued }) => {
-        if (queued) throw new ProjectError("worker_queued", `Worker ${target} is queued`);
-        return { type: "continue" };
-      });
-    },
-    compact: async (target, instructions, context = BACKGROUND_CONTEXT) => {
-      const conversation = await resolveTargetConversation(harness, root, target, context);
-      await conversation.compact(instructions, context);
-    },
-    answerQuestion: (questionId, answers, context = BACKGROUND_CONTEXT) =>
-      submitQuestionAnswer(harness, questionId, answers, context),
-    spawnWorker: (input, context = BACKGROUND_CONTEXT) => runtime.spawnWorker(input, context),
-    updateWorkerModel: (workerId, model, context = BACKGROUND_CONTEXT) =>
-      runtime.updateWorkerModel(workerId, model, context),
-    createTicket: (input, context = BACKGROUND_CONTEXT) =>
-      createProjectTicket(harness, input, context),
-    updateTicket: async (ticketId, input, context = BACKGROUND_CONTEXT) => {
-      const outcome = await updateProjectTicket(harness, ticketId, input, context);
-      if (outcome.workerClosed) runtime.requestPump();
-      return outcome.ticket;
-    },
-    deleteTicket: (ticketId, context = BACKGROUND_CONTEXT) =>
-      deleteProjectTicket(harness, ticketId, context),
-    resolveWorkerTask: (workerId, taskId, context = BACKGROUND_CONTEXT) =>
-      resolveWorkerTask(harness, workerId, taskId, context),
-    listWorkerTasks: (workerId, options, context = BACKGROUND_CONTEXT) =>
-      listWorkerTasks(harness, workerId, options, context),
-    readWorkerTaskOutput: (workerId, taskId, options, context = BACKGROUND_CONTEXT) =>
-      readWorkerTaskOutput(harness, runtime.tasks, workerId, taskId, options, context),
-    subscribeWorkerTaskOutput: (workerId, taskId, listener, context = BACKGROUND_CONTEXT) =>
-      subscribeWorkerTaskOutput(harness, runtime.tasks, workerId, taskId, listener, context),
-    subscribeWorkerTaskStream: (workerId, taskId, options, context = BACKGROUND_CONTEXT) =>
-      subscribeWorkerTaskStream(harness, runtime.tasks, workerId, taskId, options, context),
-    killWorkerTask: (workerId, taskId, context = BACKGROUND_CONTEXT) =>
-      killWorkerTask(harness, runtime.tasks, workerId, taskId, context),
-    board: (context = BACKGROUND_CONTEXT) => readBoardView(harness, context),
-    subscribeBoard: (listener) => runtime.subscribeBoard(listener),
-    workers: (context = BACKGROUND_CONTEXT) => listProjectWorkers(harness, context),
-    tickets: async (context = BACKGROUND_CONTEXT) =>
-      readTickets(harness, context, await readBoard(harness, context)),
-    questions: async (context = BACKGROUND_CONTEXT) =>
-      readQuestions(harness, context, await readBoard(harness, context)),
+    router,
+    tickets,
+    inbox,
+    state: (context = BACKGROUND_CONTEXT) => runtime.state(context),
+    subscribeState: (listener) => runtime.subscribeState(listener),
     usage: (context = BACKGROUND_CONTEXT) => runtime.usage(context),
     dailyUsage: (context = BACKGROUND_CONTEXT) => runtime.dailyUsage(context),
     syncMcpExtensions: (context = BACKGROUND_CONTEXT) => runtime.syncMcpExtensions(context),

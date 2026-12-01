@@ -23,6 +23,7 @@ import {
   type TaskManager,
 } from "@eevee/agent";
 import { accumulateUsage, createMemoryExtension, type MemoryBinding } from "@eevee/memory";
+import type { ProjectId } from "@eevee/protocol";
 import { CompactionUsageDoc } from "./docs.ts";
 import { createRouterExtension } from "./extensions/router.ts";
 import { createWorkerExtension } from "./extensions/worker.ts";
@@ -102,6 +103,7 @@ export function createCompactionUsageTracker(
 }
 
 export function installProjectExtensions(options: {
+  readonly projectId: ProjectId;
   readonly registry: Registry;
   readonly deps: OpenProjectDeps;
   readonly title: string;
@@ -117,6 +119,7 @@ export function installProjectExtensions(options: {
   readonly getToolPolicy: () => ToolPolicy | undefined;
   readonly getMemoryBinding: () => MemoryBinding | undefined;
   readonly getHarness: () => Harness;
+  readonly requestPump: () => void;
 }): void {
   const { deps } = options;
   const extensions: Extension[] = [
@@ -142,6 +145,7 @@ export function installProjectExtensions(options: {
         conversationId === ROOT_CONVERSATION_ID ? options.getMemoryBinding() : undefined,
     }),
     createRouterExtension({
+      projectId: options.projectId,
       cwd: options.getPrimaryWorkspace,
       workerModel: () => {
         const slots = options.getModelSlots();
@@ -160,6 +164,8 @@ export function installProjectExtensions(options: {
       ...(deps.resolveModelProfile === undefined
         ? {}
         : { resolveModelProfile: deps.resolveModelProfile }),
+      ...(deps.assertReady === undefined ? {} : { assertReady: deps.assertReady }),
+      requestPump: options.requestPump,
       tasks: options.taskManager,
       readEntries: async (conversationId, limit, context) => {
         const conversation = await options.getHarness().conversation(conversationId, context);

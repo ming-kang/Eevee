@@ -2,70 +2,228 @@ import type { Context } from "@earendil-works/chord/context";
 import type { JsonRepresentation } from "@earendil-works/chord/json";
 import type { Usage } from "@earendil-works/pi-ai";
 import {
+  AgentDoc,
   type ConversationId,
   type Cursor,
   type DocumentReader,
   type EntryId,
   type Harness,
   LiveDoc,
+  type LiveState,
   ReadOnlySession,
+  ROOT_CONVERSATION_ID,
   type UsageState,
 } from "@earendil-works/pi-durable";
-import { type BackgroundTaskRecord, isTaskActiveStatus, listConversationTasks } from "@eevee/agent";
+import { isTaskActiveStatus, listConversationTasks, type ModelChoice } from "@eevee/agent";
 import { accumulateUsage, addUsage, MemoryMetaDoc } from "@eevee/memory";
-import type { DailyUsageBucket as ProtocolDailyUsageBucket } from "@eevee/protocol";
+import {
+  deriveTicketDisplayStatus,
+  type ProjectActivitySummary,
+  type ProjectId,
+  type ProjectState,
+  type DailyUsageBucket as ProtocolDailyUsageBucket,
+  type RouterActivity,
+  type RouterSummary,
+  type RunFailureSummary,
+  type TicketActivity,
+  type TicketId,
+  type TicketView,
+} from "@eevee/protocol";
 import {
   CompactionUsageDoc,
   type DailyUsageBucketStats,
   DailyUsageDoc,
-  type QuestionRecord,
-  readBoard,
-  readQuestions,
+  type InboxItemDocState,
+  readInboxItems,
+  readProjectIndex,
+  readTicket,
   readTickets,
-  readWorkers,
   type TicketDocState,
-  type TicketRecord,
   type TicketTodoStatus,
-  type WorkerRecord,
 } from "./docs.ts";
-import { deriveWorkerStatus } from "./status.ts";
+import { ProjectError } from "./errors.ts";
 
-export type WorkerBoardItem = WorkerRecord & {
+export const DELIBERATE_FAILURE_REASONS = new Set(["aborted", "reset"]);
+
+function extractRunFailure(live: Readonly<LiveState> | undefined): RunFailureSummary | undefined {
+  const failure = live?.runFailure;
+  if (live?.run !== undefined || failure === undefined) return undefined;
+  if (DELIBERATE_FAILURE_REASONS.has(failure.reason)) return undefined;
+  return {
+    reason: failure.reason,
+    ...(failure.detail === undefined ? {} : { detail: failure.detail }),
+  };
+}
+
+export function deriveRouterActivity(live: Readonly<LiveState> | undefined): RouterActivity {
+  if (live?.run !== undefined) return "running";
+  if (live?.runFailure !== undefined && !DELIBERATE_FAILURE_REASONS.has(live.runFailure.reason)) {
+    return "failed";
+  }
+  return "idle";
+}
+
+export function deriveTicketActivity(input: {
+  readonly ticket: Pick<TicketDocState, "id" | "status" | "execution">;
+  readonly pendingStarts: ReadonlySet<TicketId> | readonly TicketId[];
+  readonly live?: Readonly<LiveState>;
   readonly activeTaskCount: number;
-  readonly tasks: readonly BackgroundTaskRecord[];
-};
+}): TicketActivity | undefined {
+  if (input.ticket.status !== "open") return undefined;
+  const isPending = Array.isArray(input.pendingStarts)
+    ? input.pendingStarts.includes(input.ticket.id)
+    : (input.pendingStarts as ReadonlySet<TicketId>).has(input.ticket.id);
+  if (isPending) return "queued";
+  if (input.live?.run !== undefined || input.activeTaskCount > 0) return "running";
+  if (
+    input.live?.runFailure !== undefined &&
+    !DELIBERATE_FAILURE_REASONS.has(input.live.runFailure.reason)
+  ) {
+    return "failed";
+  }
+  return "idle";
+}
 
-export type BoardView = {
-  readonly workers: readonly WorkerBoardItem[];
-  readonly tickets: readonly TicketRecord[];
-  readonly questions: readonly QuestionRecord[];
-};
+async function assembleTicketView(
+  reader: DocumentReader,
+  ticket: TicketDocState,
+  pendingStarts: ReadonlySet<TicketId>,
+  pendingInboxCount: number,
+  context: Context,
+): Promise<TicketView> {
+  const conversationId = ticket.execution?.conversationId as ConversationId | undefined;
+  const [live, tasks] =
+    conversationId === undefined
+      ? [undefined, []]
+      : await Promise.all([
+          reader.snapshot(LiveDoc, conversationId, context),
+          listConversationTasks(reader, conversationId, context),
+        ]);
+  const activeTaskCount = tasks.filter((task) => isTaskActiveStatus(task.status)).length;
+  const activity = deriveTicketActivity({ ticket, pendingStarts, live, activeTaskCount });
+  const displayStatus = deriveTicketDisplayStatus(ticket.status, pendingInboxCount);
+  const runFailure = activity === "failed" ? extractRunFailure(live) : undefined;
+  return {
+    ticket,
+    displayStatus,
+    ...(activity === undefined ? {} : { activity }),
+    activeTaskCount,
+    tasks: [...tasks],
+    pendingInboxCount,
+    ...(runFailure === undefined ? {} : { runFailure }),
+  };
+}
 
-export async function readBoardView(reader: DocumentReader, context: Context): Promise<BoardView> {
-  const board = await readBoard(reader, context);
-  const [rawWorkers, tickets, questions] = await Promise.all([
-    readWorkers(reader, context, board),
-    readTickets(reader, context, board),
-    readQuestions(reader, context, board),
+export async function readTicketView(
+  reader: DocumentReader,
+  ticketId: TicketId,
+  context: Context,
+): Promise<TicketView> {
+  const [index, ticket] = await Promise.all([
+    readProjectIndex(reader, context),
+    readTicket(reader, ticketId, context),
   ]);
-  const pendingIds = new Set(board?.pendingStarts.map((start) => start.workerId) ?? []);
-  const workers = await Promise.all(
-    rawWorkers.map(async (worker): Promise<WorkerBoardItem> => {
-      const [live, tasks] = await Promise.all([
-        reader.snapshot(LiveDoc, worker.conversationId, context),
-        listConversationTasks(reader, worker.conversationId, context),
-      ]);
-      const activeTaskCount = tasks.filter((task) => isTaskActiveStatus(task.status)).length;
-      const status = deriveWorkerStatus({
-        worker,
-        pendingWorkerIds: pendingIds,
-        hasActiveRun: live?.run !== undefined,
-        hasRunningTasks: activeTaskCount > 0,
-      });
-      return { ...worker, status, activeTaskCount, tasks };
-    }),
+  if (ticket === undefined) {
+    throw new ProjectError("ticket_not_found", `Unknown ticket ${ticketId}`);
+  }
+  const inboxItems = await readInboxItems(reader, context, index);
+  const pendingStarts = new Set(index?.pendingStarts ?? []);
+  const pendingInboxCount = inboxItems.filter(
+    (item) => item.status === "pending" && item.ticketId === ticket.id,
+  ).length;
+  return assembleTicketView(reader, ticket, pendingStarts, pendingInboxCount, context);
+}
+
+export async function readRouterSummary(
+  reader: DocumentReader,
+  context: Context,
+): Promise<RouterSummary> {
+  const [live, agentState] = await Promise.all([
+    reader.snapshot(LiveDoc, ROOT_CONVERSATION_ID, context),
+    reader.snapshot(AgentDoc, ROOT_CONVERSATION_ID, context),
+  ]);
+  const activity = deriveRouterActivity(live);
+  const runFailure = activity === "failed" ? extractRunFailure(live) : undefined;
+  const model: ModelChoice | undefined =
+    agentState?.model === undefined
+      ? undefined
+      : {
+          provider: agentState.model.provider,
+          modelId: agentState.model.modelId,
+          ...(agentState.thinkingLevel === undefined
+            ? {}
+            : { thinkingLevel: agentState.thinkingLevel }),
+        };
+  return {
+    activity,
+    ...(model === undefined ? {} : { model }),
+    ...(runFailure === undefined ? {} : { runFailure }),
+  };
+}
+
+export async function readProjectState(
+  reader: DocumentReader,
+  projectId: ProjectId,
+  version: number,
+  context: Context,
+): Promise<ProjectState> {
+  const [index, router] = await Promise.all([
+    readProjectIndex(reader, context),
+    readRouterSummary(reader, context),
+  ]);
+  const [rawTickets, inbox] = await Promise.all([
+    readTickets(reader, context, index),
+    readInboxItems(reader, context, index),
+  ]);
+  const pendingStarts = new Set(index?.pendingStarts ?? []);
+  const pendingByTicket = new Map<TicketId, number>();
+  for (const item of inbox) {
+    if (item.status === "pending" && item.ticketId !== undefined) {
+      pendingByTicket.set(item.ticketId, (pendingByTicket.get(item.ticketId) ?? 0) + 1);
+    }
+  }
+  const tickets = await Promise.all(
+    rawTickets.map((ticket) =>
+      assembleTicketView(
+        reader,
+        ticket,
+        pendingStarts,
+        pendingByTicket.get(ticket.id) ?? 0,
+        context,
+      ),
+    ),
   );
-  return { workers, tickets, questions };
+  return {
+    projectId,
+    version,
+    router,
+    tickets,
+    inbox,
+  };
+}
+
+export function deriveProjectActivitySummary(state: ProjectState): ProjectActivitySummary {
+  let activeTicketCount = 0;
+  let runningTicketCount = 0;
+  let failedCount = state.router.activity === "failed" ? 1 : 0;
+  for (const view of state.tickets) {
+    if (view.ticket.status !== "open") continue;
+    activeTicketCount += 1;
+    if (view.activity === "running") runningTicketCount += 1;
+    if (view.activity === "failed") failedCount += 1;
+  }
+  let pendingInboxCount = 0;
+  for (const item of state.inbox) {
+    if (item.status === "pending") pendingInboxCount += 1;
+  }
+  return {
+    projectId: state.projectId,
+    routerActivity: state.router.activity,
+    activeTicketCount,
+    runningTicketCount,
+    pendingInboxCount,
+    failedCount,
+  };
 }
 
 export function formatTodoCheckbox(status: TicketTodoStatus): string {
@@ -82,8 +240,11 @@ export function formatTodoCheckbox(status: TicketTodoStatus): string {
 export function formatTicketMarkdown(ticket: TicketDocState): string {
   const headerLines = [
     `# Ticket ${ticket.id}: ${ticket.title}`,
-    `Status: ${ticket.status}${ticket.workerId === undefined ? "" : ` (worker: ${ticket.workerId})`}`,
+    `Status: ${ticket.status} (revision ${ticket.revision})`,
   ];
+  if (ticket.sourceTicketId !== undefined) {
+    headerLines.push(`Forked from: ${ticket.sourceTicketId}`);
+  }
   if (ticket.note !== undefined && ticket.note.trim() !== "") {
     headerLines.push(`Note: ${ticket.note}`);
   }
@@ -95,7 +256,8 @@ export function formatTicketMarkdown(ticket: TicketDocState): string {
   if (ticket.todos.length > 0) {
     const completed = ticket.todos.filter((t) => t.status === "completed").length;
     const todoLines = ticket.todos.map(
-      (todo) => `- ${formatTodoCheckbox(todo.status)} ${todo.content} (${todo.status})`,
+      (todo) =>
+        `- ${formatTodoCheckbox(todo.status)} \`${todo.id}\` ${todo.content} (${todo.status})`,
     );
     sections.push(`## TODOs (${completed}/${ticket.todos.length})\n${todoLines.join("\n")}`);
   } else {
@@ -115,7 +277,7 @@ export function formatWorkerBriefing(input: {
   }
   if (input.ticket.todos.length > 0) {
     const todoLines = input.ticket.todos.map(
-      (todo) => `- ${formatTodoCheckbox(todo.status)} ${todo.content}`,
+      (todo) => `- ${formatTodoCheckbox(todo.status)} \`${todo.id}\` ${todo.content}`,
     );
     sections.push(`## Initial TODOs\n${todoLines.join("\n")}`);
   }
@@ -128,61 +290,73 @@ export function formatWorkerBriefing(input: {
   return sections.join("\n\n");
 }
 
-export function formatBoardOverview(view: BoardView): string {
-  const lines: string[] = [];
-  const activeWorkers = view.workers.filter((worker) => worker.status !== "closed");
-  const closedCount = view.workers.length - activeWorkers.length;
+function summarizeInboxItem(item: InboxItemDocState): string {
+  const ticketSuffix = item.ticketId === undefined ? "" : ` (${item.ticketId})`;
+  if (item.payload.kind === "question") {
+    const summary = item.payload.items.map((q) => q.question).join("; ");
+    return `- ${item.id} [question]${ticketSuffix}: ${summary}`;
+  }
+  if (item.payload.kind === "review") {
+    return `- ${item.id} [review]${ticketSuffix}: ${item.payload.summary}`;
+  }
+  return `- ${item.id} [failure]${ticketSuffix}: ${item.payload.message}`;
+}
 
-  if (activeWorkers.length === 0) {
+export function formatProjectOverview(state: ProjectState): string {
+  const lines: string[] = [];
+  const openTickets = state.tickets.filter((view) => view.ticket.status === "open");
+  const draftTickets = state.tickets.filter((view) => view.ticket.status === "draft");
+  const closedCount = state.tickets.length - openTickets.length - draftTickets.length;
+
+  if (openTickets.length === 0) {
     lines.push(
-      closedCount === 0
-        ? "Workers: none yet."
-        : `Workers: no active workers (${closedCount} closed).`,
+      closedCount === 0 ? "Open tickets: none." : `Open tickets: none (${closedCount} closed).`,
     );
   } else {
-    const ticketById = new Map(view.tickets.map((ticket) => [ticket.id, ticket]));
-    lines.push("Active workers:");
-    for (const worker of activeWorkers) {
-      const ticket = ticketById.get(worker.ticketId);
-      let ticketText: string;
-      if (ticket === undefined) {
-        ticketText = `ticket ${worker.ticketId}`;
-      } else {
-        const completedTodos = ticket.todos.filter((t) => t.status === "completed").length;
-        const todosSuffix =
-          ticket.todos.length > 0 ? ` (${completedTodos}/${ticket.todos.length} todos)` : "";
-        ticketText = `${ticket.id} "${ticket.title}"${todosSuffix}`;
+    lines.push("Open tickets:");
+    for (const view of openTickets) {
+      const { ticket } = view;
+      const completed = ticket.todos.filter((t) => t.status === "completed").length;
+      const todosSuffix =
+        ticket.todos.length > 0 ? ` (${completed}/${ticket.todos.length} todos)` : "";
+      const activitySuffix = view.activity === undefined ? "" : `/${view.activity}`;
+      const details: string[] = [];
+      if (view.activeTaskCount > 0) {
+        details.push(`${view.activeTaskCount} running background task(s)`);
       }
-      const tasksText =
-        worker.activeTaskCount === 0
-          ? ""
-          : `, ${worker.activeTaskCount} running background task(s)`;
-      lines.push(`- ${worker.id} "${worker.name}" [${worker.status}] — ${ticketText}${tasksText}`);
+      if (view.pendingInboxCount > 0) {
+        details.push(`${view.pendingInboxCount} pending inbox item(s)`);
+      }
+      if (view.runFailure !== undefined) {
+        details.push(`failed: ${view.runFailure.reason}`);
+      }
+      const detailText = details.length === 0 ? "" : ` — ${details.join(", ")}`;
+      lines.push(
+        `- ${ticket.id} "${ticket.title}" [${view.displayStatus}${activitySuffix}]${todosSuffix}${detailText}`,
+      );
     }
-    if (closedCount > 0) lines.push(`(${closedCount} closed worker(s))`);
+    if (closedCount > 0) lines.push(`(${closedCount} closed ticket(s))`);
   }
 
-  const draftTickets = view.tickets.filter((ticket) => ticket.status === "draft");
   if (draftTickets.length > 0) {
     lines.push("", "Draft tickets:");
-    for (const ticket of draftTickets) {
-      const completedTodos = ticket.todos.filter((t) => t.status === "completed").length;
+    for (const view of draftTickets) {
+      const { ticket } = view;
+      const completed = ticket.todos.filter((t) => t.status === "completed").length;
       const todosSuffix =
-        ticket.todos.length > 0 ? ` (${completedTodos}/${ticket.todos.length} todos)` : "";
+        ticket.todos.length > 0 ? ` (${completed}/${ticket.todos.length} todos)` : "";
       lines.push(`- ${ticket.id} "${ticket.title}"${todosSuffix}`);
     }
   }
 
-  const pendingQuestions = view.questions.filter(
-    (question) => question.answeredAt === undefined && question.withdrawnAt === undefined,
-  );
-  if (pendingQuestions.length > 0) {
-    lines.push("", "Unanswered user questions:");
-    for (const question of pendingQuestions) {
-      const summary = question.items.map((item) => item.question).join("; ");
-      lines.push(`- ${question.id}: ${summary}`);
+  const pendingInbox = state.inbox.filter((item) => item.status === "pending");
+  if (pendingInbox.length > 0) {
+    lines.push("", "Pending inbox items:");
+    for (const item of pendingInbox) {
+      lines.push(summarizeInboxItem(item));
     }
   }
+
   return lines.join("\n");
 }
 
@@ -273,13 +447,17 @@ export async function projectDailyUsage(
   routerConversationId: ConversationId,
   context: Context,
 ): Promise<DailyUsageBucket[]> {
-  const [dailySnapshot, board] = await Promise.all([
+  const [dailySnapshot, index] = await Promise.all([
     harness.snapshot(DailyUsageDoc, context),
-    readBoard(harness, context),
+    readProjectIndex(harness, context),
   ]);
-  const workers = await readWorkers(harness, context, board);
+  const tickets = await readTickets(harness, context, index);
   const convIds = new Set<ConversationId>([routerConversationId]);
-  for (const worker of workers) convIds.add(worker.conversationId);
+  for (const ticket of tickets) {
+    if (ticket.execution !== undefined) {
+      convIds.add(ticket.execution.conversationId as ConversationId);
+    }
+  }
 
   const initialCursors = dailySnapshot?.cursors ?? {};
   const scannedDeltas = await Promise.all(
