@@ -16,33 +16,36 @@
 
 Eevee 是一个基于 `pi-durable` 构建的 Proactive Agent，Router 与 Worker 拥有不同工具与压缩策略：
 
-- **`Router` / 调度者**：用户主对话入口，拥有只读工具、协作工具与提问能力，额外挂载二叉森林会话记忆。
-- **`Worker` / 执行者**：与对应 `Ticket` 绑定的后台 Agent 会话，拥有读写工具、任务管理工具，可以读取需求并更新待办清单。
-- **`Ticket` / 工作项**：包含标题、Markdown 正文与结构化 TODO 清单的工单，可在 `draft` 阶段与 Router 讨论打磨。
-- **用户可观测、可介入**：用户通常只与 Router 对话，但随时可以起草/编辑 Ticket、观察并管理任意 Worker 的完整对话与后台任务日志。
+- **`Router` / 调度者**：用户主对话入口，拥有只读工具、协作工具（面向 `Ticket`）与提问能力，额外挂载二叉森林会话记忆。
+- **`Ticket` / 工作项**：集需求规范（标题、Markdown 正文、条目级 TODO）、执行会话与后台任务于一体的唯一协作对象，可在 `draft` 阶段与 Router 讨论打磨。
+- **`Worker` / 执行角色**：`Ticket` 启动后在后台运行该工作项的 Agent 角色（非独立实体），拥有读写工具、任务管理工具与条目级 TODO 更新能力。
+- **`Inbox` / 待办收件箱**：统一承载所有需要用户决策或关注的事项（`question`、`review`、`failure`），作答或忽略后自动回流 Router。
+- **用户可观测、可介入**：用户通常只与 Router 对话，但随时可以通过 `Router` / `Tickets` / `Inbox` 三个入口起草/编辑 Ticket、直接观察/引导/暂停任意 Ticket 的执行会话与后台任务日志。
 
 ### 原则
 
 1. **占用人尽量少的注意力，产出尽量多的价值**：只在用户必须拍板、或有成果值得展示时主动打扰；其余时间保持安静。
-2. **可观测、可控制**：每个 Worker、关联 Ticket 和后台任务都可实时观察、引导或中止。
+2. **可观测、可控制**：每个 Ticket 的规范、执行会话和后台任务都可实时观察、引导、暂停、重试或终止。
 
 ## 核心概念
 
 | 概念 | 代码名 | 定义 |
 |:-:|:-:|---|
 | 项目 | `Project` | 工作项目，可绑定多个工作目录，拥有独立的项目记忆与持久会话库 |
-| 调度者 | `Router` | 用户对话主入口，使用只读工具、协作工具（`ticket` / `worker`）与二叉森林记忆 |
-| 执行者 | `Worker` | 与对应 Ticket 绑定的持久后台 Agent 会话（`queued` / `running` / `idle` / `closed`） |
-| 工作项 | `Ticket` | 含 Markdown 正文与结构化 TODO 的任务单（`draft` / `open` / `done` / `cancelled`） |
+| 调度者 | `Router` | 用户对话主入口，使用只读工具、面向 `Ticket` 的协作工具与二叉森林记忆 |
+| 工作项 | `Ticket` | 需求、执行与后台任务合一的核心对象（状态 `draft` / `open` / `done` / `cancelled`，含版本乐观锁与条目级 TODO） |
+| 执行者 | `Worker` | 执行 `Ticket` 的后台 Agent 运行角色（无独立数据库实体或公开 ID） |
+| 待办收件箱 | `Inbox` | 统一承载需要用户响应的 `question` / `review` / `failure` 事项 |
 | 忆者 | `Dreamer` | 独立静默运行，在后台将 Router 会话整理为可逐层展开的二叉森林 |
 
 ## 协作与流转
 
-- **草稿共创与派发**：用户或 Router 可创建 `draft` 状态的 Ticket，通过 `@ticket-xxxxxx` 引用并修订方案；就绪后由 `worker` 工具派发启动唯一绑定的 Worker，并将 Ticket 内容组装为首条 Briefing 消息。
-- **需求同步与进度追踪**：Worker 可随时调用 `ticket` 工具读取任务单（`read`）或更新 TODO 进度（`todos`）；运行期间若 Ticket 正文被更新，系统自动通知 Worker 重新读取，保持 System Prompt 静态以保护缓存。
-- **自然交棒**：Worker 回合结束且无活跃后台 `tasks` 进入 `idle` 时，系统自动把最终回复转交 Router；回合异常失败同样自动通知 Router。
-- **后台静默**：只要 Worker 仍有运行中的后台 `tasks`，其状态保持 `running`，不打扰 Router 与用户；后台任务结束后自动唤醒该 Worker 继续处理。
-- **用户提问**：只有 Router 持有 `ask_user`，可以发起提问。
+- **草稿共创与启动**：用户或 Router 可创建 `draft` 状态的 Ticket，通过 `@ticket-xxxxxx` 引用并修订方案；就绪后直接启动该 Ticket（`start`），将 Ticket 内容组装为首条 Briefing 消息并分配执行会话。
+- **需求同步与并发安全**：用户编辑正文/标题带 `expectedRevision` 乐观锁，Worker 仅做条目级 TODO 更新（`add` / `update` / `remove` / `move`），避免相互覆盖；运行期间正文变更会自动通知执行会话重新读取，保持 System Prompt 静态以保护缓存。
+- **自然交棒**：Worker 回合结束且无活跃后台 `tasks` 进入 `idle` 时，系统自动把最终回复转交 Router；回合异常失败则记录失败状态、通知 Router 并写入 `failure` Inbox。
+- **原子失效**：用户或 Router 对 Ticket 执行 `cancel` / `accept` / `retry` 时，在事务内原子撤回 Router 收件队列中尚未消费的陈旧通知，并将关联待处理 Inbox 置为 `expired`。
+- **后台静默**：只要 Ticket 仍有运行中的后台 `tasks`，其执行保持 `running`，不打扰 Router 与用户；后台任务结束后自动唤醒同一会话继续处理。
+- **用户提问**：只有 Router 持有 `ask_user`，发起提问后写入 `Inbox` 并向用户展示。
 
 ## 记忆与压缩
 

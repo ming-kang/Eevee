@@ -13,13 +13,13 @@
 
 | 包 | 路径 | 职责 | 内部依赖 |
 |:-:|:-:|---|:-:|
-| `@eevee/protocol` | `packages/protocol` | 运行时无关的领域契约、Schema 与编解码器（基于 `pi-schema`）；HTTP/SSE 客户端单独导出为 `@eevee/protocol/client` | 无 |
+| `@eevee/protocol` | `packages/protocol` | 运行时无关的领域契约、Schema、共享纯函数（`availableTicketActions`、`parseConversationView`）与编解码器（基于 `pi-schema`）；HTTP/SSE 客户端单独导出为 `@eevee/protocol/client` | 无 |
 | `@eevee/agent` | `packages/agent` | 基于 `pi-durable` 的 Agent 底座：模型/凭据、上下文发现与内置扩展 | `protocol` |
 | `@eevee/memory` | `packages/memory` | 会话级二叉森林记忆与 Dreamer | 无 |
-| `@eevee/core` | `packages/core` | 存储无关的编排逻辑：Project、Router、Worker、Ticket、Question | `protocol`, `agent`, `memory` |
-| `@eevee/engine` | `packages/engine` | 本地 Engine 与 Supervisor：`engine.sqlite`、多项目托管、共享与项目级 MCP Hub（含 MCP OAuth）、HTTP/SSE、Web 鉴权与静态托管、崩溃重启与优雅退出 | `agent`, `memory`, `core`, `protocol` |
-| `@eevee/cli` | `apps/cli` | 命令行客户端 | `protocol`, `engine` |
-| `@eevee/web` | `apps/web` | 浏览器端工作台，构建后由 Engine 同源托管 | `protocol` |
+| `@eevee/core` | `packages/core` | 存储无关的编排逻辑：Project、Router、Ticket、Inbox 与原子通知投递/失效 | `protocol`, `agent`, `memory` |
+| `@eevee/engine` | `packages/engine` | 本地 Engine 与 Supervisor：`engine.sqlite`、多项目托管、就绪校验（`assertReady` / `/api/ready`）、共享与项目级 MCP Hub（含 MCP OAuth）、HTTP/SSE、Web 鉴权与静态托管、崩溃重启与优雅退出 | `agent`, `memory`, `core`, `protocol` |
+| `@eevee/cli` | `apps/cli` | 命令行客户端（`setup`、`doctor`、`chat`、`send`、`ticket`、`inbox`、`logs` 等） | `protocol`, `engine` |
+| `@eevee/web` | `apps/web` | 基于 Elanor 的四栏浏览器工作台（`Router` / `Inbox` / `Tickets` + 独立右栏），构建后由 Engine 同源托管 | `protocol` |
 
 ### `@eevee/agent` 内部模块
 
