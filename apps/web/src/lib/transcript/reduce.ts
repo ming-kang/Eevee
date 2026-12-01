@@ -1,6 +1,8 @@
 import {
   type EntryModelMessagePayload,
   type EntryRecordPayload,
+  type LiveToolSlot,
+  type ParsedConversationLive,
   parseNoticeData,
   parseTaskNotificationData,
 } from "@eevee/protocol";
@@ -11,9 +13,10 @@ import {
   extractThinking,
   extractToolCalls,
   extractUserParts,
+  formatToolLabel,
 } from "./content.ts";
 import { buildToolCallItems, type ToolResultRecord } from "./tools.ts";
-import type { AssistantMeta, DisplayItem, LiveDocView, NoticeInfo, ToolStep } from "./types.ts";
+import type { AssistantMeta, ContextUsage, DisplayItem, NoticeInfo, ToolStep } from "./types.ts";
 
 export { activitySummary, formatToolLabel, toolActivity } from "./tools.ts";
 
@@ -113,6 +116,35 @@ function parseNoticeInfo(entry: EntryRecordPayload): NoticeInfo {
   };
 }
 
+function liveSlotToToolStep(slot: LiveToolSlot): ToolStep {
+  return {
+    id: slot.callId,
+    name: slot.name,
+    label: slot.name,
+    arguments: {},
+    status: slot.status,
+    ...(slot.output !== undefined ? { streamingOutput: slot.output } : {}),
+    ...(slot.diagnostics !== undefined
+      ? {
+          diagnostics: slot.diagnostics.map((d) => ({
+            severity: d.severity,
+            message: d.message,
+          })),
+        }
+      : {}),
+  };
+}
+
+function partialCallToToolStep(call: ExtractedToolCall): ToolStep {
+  return {
+    id: call.id,
+    name: call.name,
+    label: formatToolLabel(call.name, call.arguments),
+    arguments: call.arguments,
+    status: "running",
+  };
+}
+
 function buildAssistantItems(
   entry: EntryRecordPayload,
   msg: EntryModelMessagePayload | undefined,
@@ -190,12 +222,32 @@ function mergeLiveToolSteps(
   return merged;
 }
 
+export function lastContextUsage(entries: readonly EntryRecordPayload[]): ContextUsage | undefined {
+  for (let i = entries.length - 1; i >= 0; i -= 1) {
+    const entry = entries[i];
+    if (!entry) continue;
+    for (const msg of entry.model ?? []) {
+      if (msg.role !== "assistant" || !msg.usage) continue;
+      const input = finiteNumber(msg.usage.input) ?? 0;
+      const cacheRead = finiteNumber(msg.usage.cacheRead) ?? 0;
+      const cacheWrite = finiteNumber(msg.usage.cacheWrite) ?? 0;
+      const used = input + cacheRead + cacheWrite;
+      if (used > 0) {
+        return { used, cached: cacheRead };
+      }
+    }
+  }
+  return undefined;
+}
+
 export function buildDisplayItems(
   entries: readonly EntryRecordPayload[],
-  live: LiveDocView,
+  live: ParsedConversationLive,
 ): DisplayItem[] {
   const resultsByCallId = collectToolResults(entries);
-  const liveToolsById = new Map(live.activeTools.map((slot) => [slot.id, slot]));
+  const activeToolSteps = live.activeTools.map(liveSlotToToolStep);
+  const partialToolSteps = live.partialToolCalls.map(partialCallToToolStep);
+  const liveToolsById = new Map(activeToolSteps.map((slot) => [slot.id, slot]));
   const renderedToolCallIds = new Set<string>();
   const items: DisplayItem[] = [];
   let turnStartAt: number | undefined;
@@ -270,7 +322,7 @@ export function buildDisplayItems(
         streaming: true,
       });
     }
-    const liveTools = mergeLiveToolSteps(live.partialTools, live.activeTools, renderedToolCallIds);
+    const liveTools = mergeLiveToolSteps(partialToolSteps, activeToolSteps, renderedToolCallIds);
     if (liveTools.length > 0) {
       const liveById = new Map(liveTools.map((step) => [step.id, step]));
       items.push(...buildToolCallItems("live", liveTools, resultsByCallId, liveById, undefined));

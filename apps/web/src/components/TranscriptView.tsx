@@ -1,15 +1,9 @@
 import { ArrowDownwardIcon } from "@earendil-works/elanor-icons-react";
 import { Button } from "@earendil-works/elanor-react";
-import type { ConversationRef, EntryRecordPayload, WorkerId } from "@eevee/protocol";
+import type { EntryRecordPayload, ParsedConversationLive, TicketId } from "@eevee/protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../lib/i18n.ts";
-import {
-  buildDisplayItems,
-  findMatches,
-  foldTurns,
-  type LiveDocView,
-  outlineEntries,
-} from "../lib/transcript.ts";
+import { buildDisplayItems, findMatches, foldTurns, outlineEntries } from "../lib/transcript.ts";
 import { ConversationOutline } from "./ConversationOutline.tsx";
 import { EvTooltip } from "./EvTooltip.tsx";
 import { FindBar } from "./FindBar.tsx";
@@ -21,27 +15,29 @@ import {
 } from "./transcript/scroll-state.ts";
 
 export type TranscriptViewProps = {
-  readonly activeRef: ConversationRef;
+  readonly targetKey: string;
   readonly entries: readonly EntryRecordPayload[];
-  readonly live: LiveDocView;
+  readonly live: ParsedConversationLive;
   readonly hasMoreOlder: boolean;
   readonly loadingOlder: boolean;
   readonly onLoadOlder: () => void;
-  readonly onOpenWorker?: (workerId: WorkerId) => void;
+  readonly onInspectTicket?: (ticketId: TicketId) => void;
   readonly findOpen?: boolean;
   readonly onCloseFind?: () => void;
+  readonly emptyState?: React.ReactNode;
 };
 
 export function TranscriptView({
-  activeRef,
+  targetKey,
   entries,
   live,
   hasMoreOlder,
   loadingOlder,
   onLoadOlder,
-  onOpenWorker,
+  onInspectTicket,
   findOpen = false,
   onCloseFind,
+  emptyState,
 }: TranscriptViewProps) {
   const { t } = useI18n();
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -176,17 +172,17 @@ export function TranscriptView({
     setShowScrollBottom(false);
   }, []);
 
-  const prevActiveRef = useRef<ConversationRef | undefined>(undefined);
+  const prevTargetRef = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (!didConversationTargetChange(prevActiveRef.current, activeRef)) return;
-    prevActiveRef.current = activeRef;
+    if (!didConversationTargetChange(prevTargetRef.current, targetKey)) return;
+    prevTargetRef.current = targetKey;
     stickRef.current = true;
     const el = scrollRef.current;
     if (el) {
       el.scrollTop = el.scrollHeight;
       syncScrollIndicators();
     }
-  }, [activeRef, syncScrollIndicators]);
+  }, [targetKey, syncScrollIndicators]);
 
   useEffect(() => {
     const scrollEl = scrollRef.current;
@@ -216,7 +212,7 @@ export function TranscriptView({
     };
   }, [syncScrollIndicators]);
 
-  const scrollSignal = `${activeRef}:${displayItems.length}:${live.partialText.length}:${live.partialThinking.length}:${live.activeTools.length}`;
+  const scrollSignal = `${targetKey}:${displayItems.length}:${live.partialText.length}:${live.partialThinking.length}:${live.activeTools.length}`;
   useEffect(() => {
     void scrollSignal;
     const el = scrollRef.current;
@@ -226,6 +222,8 @@ export function TranscriptView({
     }
     syncScrollIndicators();
   }, [scrollSignal, syncScrollIndicators]);
+
+  const isEmpty = displayItems.length === 0 && !live.busy && !hasMoreOlder;
 
   return (
     <div
@@ -286,11 +284,13 @@ export function TranscriptView({
             </div>
           )}
 
+          {isEmpty && emptyState}
+
           {displayItems.map((item) => (
             <TranscriptItemView
               key={item.key}
               item={item}
-              onOpenWorker={onOpenWorker}
+              onInspectTicket={onInspectTicket}
               highlightKey={activeMatchKey}
               registerItemNode={registerItemNode}
             />
@@ -299,7 +299,8 @@ export function TranscriptView({
           {live.busy &&
             !live.partialText &&
             !live.partialThinking &&
-            live.partialTools.length === 0 && (
+            live.partialToolCalls.length === 0 &&
+            live.activeTools.length === 0 && (
               <div className="ev-live-status">
                 <span className="ev-dot" data-stage="working" />
                 <span>

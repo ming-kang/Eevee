@@ -1,4 +1,9 @@
-import { type BackgroundTaskStatus, isActiveTaskStatus } from "@eevee/protocol";
+import {
+  type BackgroundTaskStatus,
+  isActiveTaskStatus,
+  type TicketActivity,
+  type TicketDisplayStatus,
+} from "@eevee/protocol";
 import { t } from "./i18n.ts";
 
 export function formatTime(ms: number | undefined): string {
@@ -58,18 +63,48 @@ export function shortPath(path: string): string {
   return `…/${parts.slice(-2).join("/")}`;
 }
 
-export function workerStatusLabel(status: string): string {
+export function projectInitials(title: string): string {
+  const clean = title.trim();
+  if (!clean) return "P";
+  const words = clean.split(/[\s._/-]+/).filter(Boolean);
+  if (words.length >= 2) {
+    const a = words[0]?.[0] ?? "";
+    const b = words[1]?.[0] ?? "";
+    if (/^[a-zA-Z0-9]$/.test(a) && /^[a-zA-Z0-9]$/.test(b)) {
+      return `${a}${b}`.toUpperCase();
+    }
+  }
+  const chars = Array.from(clean);
+  const first = chars[0] ?? "P";
+  if (/[^\x20-\x7e]/.test(first)) return first;
+  return chars.slice(0, 2).join("").toUpperCase();
+}
+
+export function ticketDisplayStatusLabel(status: TicketDisplayStatus): string {
   switch (status) {
+    case "draft":
+      return t("ticket.status.draft");
+    case "active":
+      return t("ticket.status.active");
+    case "needs_you":
+      return t("ticket.status.needsYou");
+    case "done":
+      return t("ticket.status.done");
+    case "cancelled":
+      return t("ticket.status.cancelled");
+  }
+}
+
+export function ticketActivityLabel(activity: TicketActivity): string {
+  switch (activity) {
     case "running":
-      return t("status.worker.running");
+      return t("ticket.activity.running");
     case "queued":
-      return t("status.worker.queued");
+      return t("ticket.activity.queued");
+    case "failed":
+      return t("ticket.activity.failed");
     case "idle":
-      return t("status.worker.idle");
-    case "closed":
-      return t("status.worker.closed");
-    default:
-      return status;
+      return t("ticket.activity.idle");
   }
 }
 

@@ -1,21 +1,25 @@
-import type { ConversationRef, EntryRecordPayload } from "@eevee/protocol";
+import { type EntryRecordPayload, parseConversationView } from "@eevee/protocol";
 import { api } from "./api.ts";
-import { buildDisplayItems, parseLiveDoc } from "./transcript.ts";
+import { buildDisplayItems } from "./transcript.ts";
+import type { ConversationTarget } from "./useConversationStream.ts";
 
 export async function fetchAllConversationEntries(
-  projectId: string,
-  ref: ConversationRef,
+  target: ConversationTarget,
   signal?: AbortSignal,
 ): Promise<EntryRecordPayload[]> {
   const all: EntryRecordPayload[] = [];
   let cursor: string | undefined;
   do {
-    const page = await api.listEntries(projectId, ref, {
-      order: "ascending",
+    const opts = {
+      order: "ascending" as const,
       limit: 500,
       ...(cursor === undefined ? {} : { cursor }),
       ...(signal === undefined ? {} : { signal }),
-    });
+    };
+    const page =
+      target.kind === "router"
+        ? await api.listRouterEntries(target.projectId, opts)
+        : await api.listTicketEntries(target.projectId, target.ticketId, opts);
     all.push(...page.entries);
     cursor = page.nextCursor;
   } while (cursor !== undefined);
@@ -26,7 +30,7 @@ export function formatTranscriptMarkdown(
   entries: readonly EntryRecordPayload[],
   title: string,
 ): string {
-  const items = buildDisplayItems(entries, parseLiveDoc(undefined));
+  const items = buildDisplayItems(entries, parseConversationView(undefined).live);
   const lines: string[] = [`# ${title}`, ""];
 
   for (const item of items) {

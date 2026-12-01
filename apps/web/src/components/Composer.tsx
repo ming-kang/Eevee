@@ -12,17 +12,16 @@ import {
   Stack,
 } from "@earendil-works/elanor-react";
 import {
-  type BoardViewPayload,
-  type ConversationRef,
+  type ConversationUsageSummary,
   MAX_MESSAGE_ATTACHMENTS,
   type MessageAttachment,
   type ModelChoice,
-  type WhenBusy,
+  type ProjectId,
+  type QueuedConversationInput,
+  type TicketView,
 } from "@eevee/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "../lib/api.ts";
 import { toProtocolAttachments } from "../lib/attachments.ts";
-import { useBusyDeliveryMode } from "../lib/composer-prefs.ts";
 import {
   isMessageEmpty,
   type MessageChip,
@@ -32,10 +31,11 @@ import {
 import { formatBytes } from "../lib/format.ts";
 import { useI18n } from "../lib/i18n.ts";
 import { showToast } from "../lib/toasts.ts";
-import type { ContextUsage, SessionUsageSummary } from "../lib/transcript.ts";
+import type { ContextUsage } from "../lib/transcript.ts";
 import { updateGlobalRouterModel, useEngineSettingsAndModels } from "../lib/useEngineSettings.ts";
 import { AttachmentLightbox, type LightboxImage } from "./AttachmentLightbox.tsx";
 import { AttachmentPills } from "./AttachmentPills.tsx";
+import { ComposerDockStats } from "./composer/ComposerDockStats.tsx";
 import { ComposerSuggestions } from "./composer/ComposerSuggestions.tsx";
 import { MessagePrompt } from "./composer/MessagePrompt.tsx";
 import { renderMessageChip } from "./composer/messageChips.tsx";
@@ -47,43 +47,47 @@ const CHIP_DELETION: ComposerChipDeletion = "revert";
 
 export type ComposerProps = {
   readonly draftKey: string;
-  readonly projectId?: string;
-  readonly board?: BoardViewPayload;
-  readonly activeRef: ConversationRef;
+  readonly projectId?: ProjectId;
+  readonly tickets?: readonly TicketView[];
+  readonly mode: "router" | "ticket";
   readonly busy: boolean;
-  readonly hasRunFailure: boolean;
+  readonly canRetry?: boolean;
   readonly disabled?: boolean;
-  readonly contextUsage?: ContextUsage;
-  readonly sessionUsage?: SessionUsageSummary;
+  readonly modelChoice?: ModelChoice;
   readonly modelLabel?: string;
+  readonly queuedInputs?: readonly QueuedConversationInput[];
+  readonly contextUsage?: ContextUsage;
+  readonly usage?: ConversationUsageSummary;
   readonly onSend: (
     text: string,
-    whenBusy: WhenBusy,
     attachments?: readonly MessageAttachment[],
+    modelOverride?: ModelChoice,
   ) => Promise<void>;
-  readonly onInterrupt: () => Promise<void>;
-  readonly onRetry: () => Promise<void>;
+  readonly onPause?: () => Promise<void>;
+  readonly onRetry?: () => Promise<void>;
+  readonly onCompact?: (instructions?: string) => Promise<void>;
 };
-
-function hasModifier(event: Event | undefined): boolean {
-  return event instanceof KeyboardEvent && (event.metaKey || event.ctrlKey);
-}
 
 export function Composer({
   draftKey,
   projectId,
-  board,
-  activeRef,
+  tickets,
+  mode,
   busy,
-  hasRunFailure,
+  canRetry = false,
   disabled = false,
+  modelChoice,
   modelLabel,
+  queuedInputs = [],
+  contextUsage,
+  usage,
   onSend,
-  onInterrupt,
+  onPause,
   onRetry,
+  onCompact,
 }: ComposerProps) {
   const { t } = useI18n();
-  const isRouterComposer = activeRef === "router";
+  const isRouter = mode === "router";
   const {
     settings: globalSettings,
     availableModels,
@@ -92,15 +96,18 @@ export function Composer({
 
   const draft = useComposerDraft(draftKey, disabled);
   const actionsRef = useRef<ComposerActions<MessageChip> | null>(null);
-  const { mode: whenBusy } = useBusyDeliveryMode();
   const [submitting, setSubmitting] = useState(false);
   const [switchingModel, setSwitchingModel] = useState(false);
+  const [ticketModelOverride, setTicketModelOverride] = useState<ModelChoice | undefined>(
+    undefined,
+  );
   const [error, setError] = useState<string | undefined>(undefined);
   const [lightboxImage, setLightboxImage] = useState<LightboxImage | undefined>(undefined);
 
   useEffect(() => {
     void draftKey;
     setError(undefined);
+    setTicketModelOverride(undefined);
   }, [draftKey]);
 
   const describeChip = useCallback(
@@ -108,8 +115,6 @@ export function Composer({
       switch (chip.kind) {
         case "file":
           return `${t("composer.chip.file")}, ${chip.ref}`;
-        case "worker":
-          return t("composer.chip.worker");
         case "ticket":
           return t("composer.chip.ticket");
         case "skill":
@@ -130,13 +135,29 @@ export function Composer({
     [t, describeChip],
   );
 
-  const submit = async (value: MessageValue, event: Event | undefined) => {
+  const submit = async (value: MessageValue) => {
     const text = messageText(value).trim();
     const pendingAttachments = draft.attachmentsRef.current;
     if ((text.length === 0 && pendingAttachments.length === 0) || submitting || disabled) return;
-    const mode: WhenBusy =
-      busy && hasModifier(event) ? (whenBusy === "steer" ? "followUp" : "steer") : whenBusy;
     const submittedDraftKey = draftKey;
+
+    if (onCompact && pendingAttachments.length === 0 && /^\/compact(?:\s|$)/.test(text)) {
+      const instructions = text.slice("/compact".length).trim();
+      setSubmitting(true);
+      setError(undefined);
+      actionsRef.current?.clearHistory();
+      draft.updateValue([]);
+      try {
+        await onCompact(instructions.length > 0 ? instructions : undefined);
+      } catch (err) {
+        if (draft.restoreSubmitted(submittedDraftKey, value, [])) {
+          setError(err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        if (draft.mountedRef.current) setSubmitting(false);
+      }
+      return;
+    }
 
     setSubmitting(true);
     setError(undefined);
@@ -147,8 +168,8 @@ export function Composer({
     try {
       await onSend(
         text,
-        mode,
         pendingAttachments.length > 0 ? toProtocolAttachments(pendingAttachments) : undefined,
+        !isRouter ? ticketModelOverride : undefined,
       );
       if (value.length > 0) draft.recordSent(submittedDraftKey, value);
     } catch (err) {
@@ -169,7 +190,8 @@ export function Composer({
     draft.updateAttachments(draft.attachmentsRef.current.filter((item) => item.id !== id));
   };
 
-  const runAction = async (fn: () => Promise<void>) => {
+  const runAction = async (fn: (() => Promise<void>) | undefined) => {
+    if (!fn) return;
     setError(undefined);
     try {
       await fn();
@@ -191,153 +213,167 @@ export function Composer({
     }
   };
 
-  const activeWorker = isRouterComposer
-    ? undefined
-    : board?.workers.find((worker) => worker.id === activeRef);
-
-  const handleWorkerModelChange = async (next: ModelChoice | undefined) => {
-    if (!projectId || isRouterComposer) return;
-    setSwitchingModel(true);
-    try {
-      await api.updateWorker(projectId, activeRef, { model: next ?? null });
-      showToast(t("modelMenu.updated"));
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err), "danger");
-    } finally {
-      if (draft.mountedRef.current) setSwitchingModel(false);
-    }
-  };
-
-  const placeholder =
-    activeRef === "router"
-      ? busy
-        ? t("composer.placeholder.routerBusy")
-        : t("composer.placeholder.router")
-      : t("composer.placeholder.worker", { ref: activeRef });
+  const placeholder = isRouter
+    ? busy
+      ? t("composer.placeholder.routerBusy")
+      : t("composer.placeholder.router")
+    : busy
+      ? t("composer.placeholder.ticketBusy")
+      : t("composer.placeholder.ticket");
 
   const canSend =
     (!isMessageEmpty(draft.value) || draft.attachments.length > 0) && !submitting && !disabled;
 
+  const effectiveTicketModel = ticketModelOverride ?? modelChoice;
+
   return (
-    <>
-      <ElanorComposer.Root
-        value={draft.value}
-        onValueChange={draft.updateValue}
-        historyKey={draftKey}
-        toText={messageText}
-        renderChip={renderMessageChip}
-        chipDeletion={CHIP_DELETION}
-        getChipDescription={describeChip}
-        getChipRemovedMessage={chipRemovedMessage}
-        getChipSelectedMessage={chipSelectedMessage}
-        onSubmit={(value, details) => void submit(value, details.event)}
-        onAttach={(files) => void draft.appendFiles(files)}
-        getPastedValue={draft.pastedValue}
-        disabled={disabled}
-        actionsRef={actionsRef}
-      >
-        <ElanorComposer.Panel className="ev-composer-form">
-          {error && (
-            <ElanorComposer.Header className="ev-composer-header">
-              <div className="ev-error-banner">{error}</div>
-            </ElanorComposer.Header>
-          )}
+    <div className="ev-dock">
+      <div className="ev-dock-inner">
+        {queuedInputs.length > 0 && (
+          <div className="ev-queued-bar">
+            <span className="eevee-badge" data-tone="info">
+              {t("chat.queued", { count: queuedInputs.length })}
+            </span>
+            <span className="ev-truncate ev-inline-muted">
+              {queuedInputs.map((item) => item.text).join(" · ")}
+            </span>
+          </div>
+        )}
 
-          <ElanorComposer.InputGroup className="ev-composer-frame">
-            <div className="ev-composer-drop-overlay">{t("composer.dropHint")}</div>
-            <AttachmentPills
-              attachments={draft.attachments}
-              onPreview={(att) =>
-                att.previewUrl
-                  ? setLightboxImage({
-                      src: att.previewUrl,
-                      alt: att.name,
-                      caption: `${att.name} (${formatBytes(att.size)})`,
-                    })
-                  : undefined
-              }
-              onExpandToText={expandAttachmentToText}
-              onRemove={(id) =>
-                draft.updateAttachments(draft.attachments.filter((item) => item.id !== id))
-              }
-            />
-
-            <MessagePrompt placeholder={placeholder} sentMessages={draft.sentHistory} />
-
-            <ElanorComposer.Controls className="ev-composer-bar">
-              <Stack direction="row" gap="xSmall" align="center" className="ev-composer-bar-group">
-                <EvTooltip content={t("composer.attach")} side="top">
-                  <ElanorComposer.Attach
-                    aria-label={t("composer.attach")}
-                    disabled={draft.attachments.length >= MAX_MESSAGE_ATTACHMENTS}
-                  >
-                    <AttachFileIcon width={16} height={16} />
-                  </ElanorComposer.Attach>
-                </EvTooltip>
-
-                {isRouterComposer ? (
-                  <ModelChoiceMenu
-                    value={globalSettings?.models?.router}
-                    models={availableModels}
-                    placeholder={modelLabel ?? t("modelMenu.choose")}
-                    placement="up"
-                    variant="inline"
-                    disabled={disabled}
-                    busy={switchingModel}
-                    ariaLabel={t("config.routerModel")}
-                    onOpen={() => void refreshModels(false)}
-                    onChange={(next) => void handleRouterModelChange(next)}
-                  />
-                ) : (
-                  <ModelChoiceMenu
-                    value={activeWorker?.model}
-                    models={availableModels}
-                    placeholder={modelLabel ?? t("modelMenu.followRouter")}
-                    clearLabel={t("modelMenu.followRouter")}
-                    placement="up"
-                    variant="inline"
-                    disabled={disabled}
-                    busy={switchingModel}
-                    ariaLabel={t("config.workerModel")}
-                    onOpen={() => void refreshModels(false)}
-                    onChange={(next) => void handleWorkerModelChange(next)}
-                  />
+        <div className="ev-composer-outer">
+          <div className="ev-composer-stack">
+            <ElanorComposer.Root
+              value={draft.value}
+              onValueChange={draft.updateValue}
+              historyKey={draftKey}
+              toText={messageText}
+              renderChip={renderMessageChip}
+              chipDeletion={CHIP_DELETION}
+              getChipDescription={describeChip}
+              getChipRemovedMessage={chipRemovedMessage}
+              getChipSelectedMessage={chipSelectedMessage}
+              onSubmit={(value) => void submit(value)}
+              onAttach={(files) => void draft.appendFiles(files)}
+              getPastedValue={draft.pastedValue}
+              disabled={disabled}
+              actionsRef={actionsRef}
+            >
+              <ElanorComposer.Panel className="ev-composer-form">
+                {error && (
+                  <ElanorComposer.Header className="ev-composer-header">
+                    <div className="ev-error-banner">{error}</div>
+                  </ElanorComposer.Header>
                 )}
-              </Stack>
 
-              <Stack direction="row" gap="xSmall" align="center" className="ev-push-end">
-                {hasRunFailure && !busy && (
-                  <Button
-                    type="button"
-                    hierarchy="secondary"
-                    density="compact"
-                    iconStart={<RefreshIcon width={15} height={15} />}
-                    onClick={() => void runAction(onRetry)}
-                  >
-                    {t("common.retry")}
-                  </Button>
-                )}
-                {busy && (
-                  <EvTooltip content={t("composer.interruptTitle")} side="top">
-                    <ElanorComposer.Stop
-                      aria-label={t("composer.interrupt")}
-                      onClick={() => void runAction(onInterrupt)}
+                <ElanorComposer.InputGroup className="ev-composer-frame">
+                  <div className="ev-composer-drop-overlay">{t("composer.dropHint")}</div>
+                  <AttachmentPills
+                    attachments={draft.attachments}
+                    onPreview={(att) =>
+                      att.previewUrl
+                        ? setLightboxImage({
+                            src: att.previewUrl,
+                            alt: att.name,
+                            caption: `${att.name} (${formatBytes(att.size)})`,
+                          })
+                        : undefined
+                    }
+                    onExpandToText={expandAttachmentToText}
+                    onRemove={(id) =>
+                      draft.updateAttachments(draft.attachments.filter((item) => item.id !== id))
+                    }
+                  />
+
+                  <MessagePrompt placeholder={placeholder} sentMessages={draft.sentHistory} />
+
+                  <ElanorComposer.Controls className="ev-composer-bar">
+                    <Stack
+                      direction="row"
+                      gap="xSmall"
+                      align="center"
+                      className="ev-composer-bar-group"
                     >
-                      <StopIcon />
-                    </ElanorComposer.Stop>
-                  </EvTooltip>
-                )}
-                <ElanorComposer.Submit aria-label={t("composer.send")} disabled={!canSend}>
-                  <SendIcon />
-                </ElanorComposer.Submit>
-              </Stack>
-            </ElanorComposer.Controls>
-          </ElanorComposer.InputGroup>
-        </ElanorComposer.Panel>
-        <ComposerSuggestions projectId={projectId} board={board} isRouter={isRouterComposer} />
-      </ElanorComposer.Root>
+                      <EvTooltip content={t("composer.attach")} side="top">
+                        <ElanorComposer.Attach
+                          aria-label={t("composer.attach")}
+                          disabled={draft.attachments.length >= MAX_MESSAGE_ATTACHMENTS}
+                        >
+                          <AttachFileIcon width={16} height={16} />
+                        </ElanorComposer.Attach>
+                      </EvTooltip>
+
+                      {isRouter ? (
+                        <ModelChoiceMenu
+                          value={globalSettings?.models?.router}
+                          models={availableModels}
+                          placeholder={modelLabel ?? t("modelMenu.choose")}
+                          placement="up"
+                          variant="inline"
+                          disabled={disabled}
+                          busy={switchingModel}
+                          ariaLabel={t("config.routerModel")}
+                          onOpen={() => void refreshModels(false)}
+                          onChange={(next) => void handleRouterModelChange(next)}
+                        />
+                      ) : (
+                        <ModelChoiceMenu
+                          value={effectiveTicketModel}
+                          models={availableModels}
+                          placeholder={modelLabel ?? t("modelMenu.followRouter")}
+                          clearLabel={t("modelMenu.followRouter")}
+                          placement="up"
+                          variant="inline"
+                          disabled={disabled}
+                          ariaLabel={t("config.workerModel")}
+                          onOpen={() => void refreshModels(false)}
+                          onChange={setTicketModelOverride}
+                        />
+                      )}
+                    </Stack>
+
+                    <Stack direction="row" gap="xSmall" align="center" className="ev-push-end">
+                      {canRetry && !busy && onRetry && (
+                        <Button
+                          type="button"
+                          hierarchy="secondary"
+                          density="compact"
+                          iconStart={<RefreshIcon width={15} height={15} />}
+                          onClick={() => void runAction(onRetry)}
+                        >
+                          {t("common.retry")}
+                        </Button>
+                      )}
+                      {busy && onPause && (
+                        <EvTooltip content={t("composer.pauseTitle")} side="top">
+                          <ElanorComposer.Stop
+                            aria-label={t("composer.pause")}
+                            onClick={() => void runAction(onPause)}
+                          >
+                            <StopIcon />
+                          </ElanorComposer.Stop>
+                        </EvTooltip>
+                      )}
+                      <ElanorComposer.Submit aria-label={t("composer.send")} disabled={!canSend}>
+                        <SendIcon />
+                      </ElanorComposer.Submit>
+                    </Stack>
+                  </ElanorComposer.Controls>
+                </ElanorComposer.InputGroup>
+              </ElanorComposer.Panel>
+              <ComposerSuggestions projectId={projectId} tickets={tickets} />
+            </ElanorComposer.Root>
+          </div>
+
+          <ComposerDockStats
+            mode={mode}
+            modelChoice={isRouter ? globalSettings?.models?.router : effectiveTicketModel}
+            contextUsage={contextUsage}
+            usage={usage}
+          />
+        </div>
+      </div>
 
       <AttachmentLightbox image={lightboxImage} onClose={() => setLightboxImage(undefined)} />
-    </>
+    </div>
   );
 }

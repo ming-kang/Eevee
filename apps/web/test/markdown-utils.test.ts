@@ -1,22 +1,15 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { parseConversationView } from "@eevee/protocol";
 import {
   classifyColumn,
   slugifyHeading,
   tableToCsv,
   tableToMarkdown,
 } from "../src/lib/markdown-utils.ts";
-import { buildDisplayItems, type LiveDocView } from "../src/lib/transcript.ts";
+import { buildDisplayItems } from "../src/lib/transcript.ts";
 
-const IDLE_LIVE: LiveDocView = {
-  busy: false,
-  turns: 0,
-  partialText: "",
-  partialThinking: "",
-  partialTools: [],
-  activeTools: [],
-  compacting: false,
-};
+const IDLE_LIVE = parseConversationView(undefined).live;
 
 describe("markdown-utils", () => {
   it("classifies numeric, code, short, and prose columns", () => {
@@ -50,11 +43,13 @@ describe("assistant metadata extraction", () => {
       [
         {
           id: 1,
+          conversationId: 1,
           kind: "pi.user",
           model: [{ role: "user", content: "hello", timestamp: 1_000 }],
         },
         {
           id: 2,
+          conversationId: 1,
           kind: "pi.assistant",
           model: [
             {

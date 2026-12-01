@@ -2,7 +2,6 @@ import {
   AutoAwesomeIcon,
   ConfirmationNumberIcon,
   DescriptionIcon,
-  EngineeringIcon,
 } from "@earendil-works/elanor-icons-react";
 import { Chip } from "@earendil-works/elanor-react";
 import type { ReactNode } from "react";
@@ -12,8 +11,6 @@ function chipIcon(chip: MessageChip): ReactNode {
   switch (chip.kind) {
     case "file":
       return <DescriptionIcon />;
-    case "worker":
-      return <EngineeringIcon />;
     case "ticket":
       return <ConfirmationNumberIcon />;
     case "skill":
@@ -32,13 +29,6 @@ function chipLabels(chip: MessageChip): ReactNode {
         </>
       ) : (
         <Chip.Label>{chip.name}</Chip.Label>
-      );
-    case "worker":
-      return (
-        <>
-          <Chip.Label>{chip.ref}</Chip.Label>
-          <Chip.Label>{chip.name}</Chip.Label>
-        </>
       );
     case "ticket":
       return (

@@ -23,7 +23,6 @@ import { SHORTCUT_PRIORITY, useShortcutLayer } from "../lib/shortcut-stack.ts";
 import { showToast } from "../lib/toasts.ts";
 import { useAbortableAsync } from "../lib/useAbortableAsync.ts";
 import { Markdown } from "./Markdown.tsx";
-import { ProjectHeader } from "./ProjectHeader.tsx";
 
 type MemoryTab = "forest" | "notes";
 type ForestViewMode = "active" | "roots";
@@ -145,14 +144,12 @@ function ForestNodeRow({
 
 export function MemoryPage({
   project,
-  onSelectView,
-  onEditProject,
+  onBackToRouter,
   onProjectUpdated,
   onOpenMemorySettings,
 }: {
   readonly project: ProjectSummary;
-  readonly onSelectView: (view: "chat" | "memory" | "usage") => void;
-  readonly onEditProject: () => void;
+  readonly onBackToRouter: () => void;
   readonly onProjectUpdated: (project: ProjectSummary) => void;
   readonly onOpenMemorySettings: () => void;
 }) {
@@ -441,37 +438,40 @@ export function MemoryPage({
 
   return (
     <section className="ev-page">
-      <ProjectHeader
-        project={project}
-        view="memory"
-        onSelectView={onSelectView}
-        onEditProject={onEditProject}
-        actions={
-          tab === "notes" ? (
-            <div className="ev-inline-actions">
-              {dirty && (
-                <Button
-                  hierarchy="tertiary"
-                  density="compact"
-                  disabled={saving}
-                  onClick={() => setText(savedText)}
-                >
-                  {t("memory.discard")}
-                </Button>
-              )}
+      <header className="ev-stage-header">
+        <div className="ev-stage-header-lead">
+          <Button hierarchy="tertiary" density="compact" onClick={onBackToRouter}>
+            {t("nav.router")}
+          </Button>
+          <span className="ev-breadcrumb-sep" aria-hidden="true">
+            /
+          </span>
+          <h1 className="ev-page-title">{t("project.tab.memory")}</h1>
+        </div>
+        {tab === "notes" && (
+          <div className="ev-stage-header-actions">
+            {dirty && (
               <Button
-                hierarchy="primary"
+                hierarchy="tertiary"
                 density="compact"
-                disabled={!dirty}
-                pending={saving}
-                onClick={() => void save()}
+                disabled={saving}
+                onClick={() => setText(savedText)}
               >
-                {t("common.save")}
+                {t("memory.discard")}
               </Button>
-            </div>
-          ) : undefined
-        }
-      />
+            )}
+            <Button
+              hierarchy="primary"
+              density="compact"
+              disabled={!dirty}
+              pending={saving}
+              onClick={() => void save()}
+            >
+              {t("common.save")}
+            </Button>
+          </div>
+        )}
+      </header>
 
       {error && (
         <div className="ev-page-banner">

@@ -1,6 +1,6 @@
 import { DescriptionIcon } from "@earendil-works/elanor-icons-react";
 import { Composer } from "@earendil-works/elanor-react";
-import type { BoardViewPayload } from "@eevee/protocol";
+import type { TicketView } from "@eevee/protocol";
 import type { ReactNode } from "react";
 import {
   chipForItem,
@@ -21,16 +21,7 @@ function SuggestionContent({ item }: { readonly item: SuggestionItem }) {
       return (
         <div className="ev-skill-ac-row">
           <span className="ev-mono ev-skill-ac-name">/{item.name}</span>
-          <span className="ev-skill-ac-desc ev-truncate">
-            {item.name === "compact" ? t("chat.action.compact") : t("chat.action.clear")}
-          </span>
-        </div>
-      );
-    case "template":
-      return (
-        <div className="ev-skill-ac-row">
-          <span className="ev-mono ev-skill-ac-name">/{item.template.name}</span>
-          <span className="ev-skill-ac-desc ev-truncate">{item.template.content}</span>
+          <span className="ev-skill-ac-desc ev-truncate">{t("chat.action.compact")}</span>
         </div>
       );
     case "skill": {
@@ -70,14 +61,6 @@ function SuggestionContent({ item }: { readonly item: SuggestionItem }) {
           </span>
         </div>
       );
-    case "worker":
-      return (
-        <div className="ev-skill-ac-row">
-          <span className="ev-chip-id">@{item.worker.id}</span>
-          <span className="ev-truncate ev-skill-ac-name">{item.worker.name}</span>
-          <span className="eevee-badge ev-push-end">{t("composer.mention.group.workers")}</span>
-        </div>
-      );
     case "ticket":
       return (
         <div className="ev-skill-ac-row">
@@ -102,19 +85,17 @@ function emptyMessage(state: SuggestionState, t: ReturnType<typeof useI18n>["t"]
 
 export function ComposerSuggestions({
   projectId,
-  board,
-  isRouter = true,
+  tickets,
 }: {
   readonly projectId: string | undefined;
-  readonly board: BoardViewPayload | undefined;
-  readonly isRouter?: boolean;
+  readonly tickets: readonly TicketView[] | undefined;
 }) {
   const { t } = useI18n();
   const { insert } = Composer.useActions<MessageChip>();
   const value = Composer.useValue(selectValue);
   const match = Composer.useSuggestionMatch(SUGGESTION_TRIGGERS);
   const activeMatch = match && !isInsideCode(value, match.range) ? match : null;
-  const state = useSuggestionResults(projectId, board, activeMatch, isRouter);
+  const state = useSuggestionResults(projectId, tickets, activeMatch);
   const empty = emptyMessage(state, t);
 
   return (
@@ -124,15 +105,6 @@ export function ComposerSuggestions({
       onItemPick={(item, picked, { event }) => {
         if (item.kind === "command") {
           insert(`/${item.name}`, { at: picked.range, reason: "item-press", event, space: true });
-          return;
-        }
-        if (item.kind === "template") {
-          insert(item.template.content, {
-            at: picked.range,
-            reason: "item-press",
-            event,
-            space: true,
-          });
           return;
         }
         insert(chipForItem(item), { at: picked.range, reason: "item-press", event, space: true });

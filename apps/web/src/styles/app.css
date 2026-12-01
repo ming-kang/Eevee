@@ -1,12 +1,8 @@
 @import "./tokens.css";
-@import "./shell.css";
-@import "./sidebar.css";
-@import "./project-header.css";
+@import "./workbench.css";
 @import "./transcript.css";
 @import "./markdown.css";
 @import "./composer.css";
-@import "./chat-docks.css";
-@import "./rail.css";
 @import "./page-layout.css";
 @import "./settings.css";
 @import "./settings-config.css";

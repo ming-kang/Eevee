@@ -1,43 +1,44 @@
 import {
-  type BoardViewPayload,
-  type ConversationRef,
+  type ConversationUsageSummary,
   DEFAULT_ROUTER_CONTEXT_TOKENS,
   DEFAULT_ROUTER_MEMORY_VIEW_RATIO,
   DEFAULT_WORKER_CONTEXT_TOKENS,
   DEFAULT_WORKER_KEEP_RECENT_RATIO,
   effectiveContextTokens,
+  type ModelChoice,
 } from "@eevee/protocol";
 import { formatCost, formatTokens } from "../../lib/format.ts";
 import { useI18n } from "../../lib/i18n.ts";
 import { findModelInfo } from "../../lib/model-choice.ts";
-import type { ContextUsage, SessionUsageSummary } from "../../lib/transcript.ts";
+import type { ContextUsage } from "../../lib/transcript.ts";
 import { useEngineSettingsAndModels } from "../../lib/useEngineSettings.ts";
 
 const RING_RADIUS = 5.5;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 export function ComposerDockStats({
-  activeRef,
-  board,
+  mode,
+  modelChoice,
   contextUsage,
-  sessionUsage,
+  usage,
 }: {
-  readonly activeRef: ConversationRef;
-  readonly board?: BoardViewPayload;
+  readonly mode: "router" | "ticket";
+  readonly modelChoice?: ModelChoice;
   readonly contextUsage?: ContextUsage;
-  readonly sessionUsage?: SessionUsageSummary;
+  readonly usage?: ConversationUsageSummary;
 }) {
   const { t } = useI18n();
   const { settings: globalSettings, availableModels } = useEngineSettingsAndModels(true);
 
-  if (!contextUsage && !sessionUsage) return null;
+  if (!contextUsage && !usage) return null;
 
-  const isRouter = activeRef === "router";
-  const activeWorker = !isRouter ? board?.workers.find((w) => w.id === activeRef) : undefined;
-  const activeModelChoice = isRouter
-    ? globalSettings?.models?.router
-    : (activeWorker?.model ?? globalSettings?.models?.worker ?? globalSettings?.models?.router);
-  const activeModelInfo = findModelInfo(availableModels, activeModelChoice);
+  const isRouter = mode === "router";
+  const resolvedChoice =
+    modelChoice ??
+    (isRouter
+      ? globalSettings?.models?.router
+      : (globalSettings?.models?.worker ?? globalSettings?.models?.router));
+  const activeModelInfo = findModelInfo(availableModels, resolvedChoice);
 
   const targetContextTokens = isRouter
     ? (globalSettings?.routerContextTokens ?? DEFAULT_ROUTER_CONTEXT_TOKENS)
@@ -63,10 +64,10 @@ export function ComposerDockStats({
   const ctxTone = ctxPct >= 90 ? "danger" : ctxPct >= 75 ? "warning" : "normal";
   const dashOffset = RING_CIRCUMFERENCE * (1 - ctxPct / 100);
 
-  const totalInputForCache = sessionUsage ? sessionUsage.input + sessionUsage.cacheRead : 0;
+  const totalInputForCache = usage ? usage.input + usage.cacheRead : 0;
   const cacheHitPct =
-    sessionUsage && totalInputForCache > 0
-      ? Math.round((sessionUsage.cacheRead / totalInputForCache) * 100)
+    usage && totalInputForCache > 0
+      ? Math.round((usage.cacheRead / totalInputForCache) * 100)
       : undefined;
 
   return (
@@ -106,7 +107,7 @@ export function ComposerDockStats({
             <div className="ev-dock-stat-popover" data-align="left">
               <div className="ev-dock-pop-title">
                 <span>
-                  {isRouter ? t("composer.dock.ctxTitleRouter") : t("composer.dock.ctxTitleWorker")}
+                  {isRouter ? t("composer.dock.ctxTitleRouter") : t("composer.dock.ctxTitleTicket")}
                 </span>
                 <span className="ev-mono ev-num">{ctxPct}%</span>
               </div>
@@ -162,14 +163,14 @@ export function ComposerDockStats({
       </div>
 
       <div className="ev-dock-stat-wrap">
-        {sessionUsage && (
+        {usage && (
           <>
             <button type="button" className="ev-dock-stat-trigger">
-              <span>{formatTokens(sessionUsage.totalTokens)} tokens</span>
-              {sessionUsage.cost > 0 && (
+              <span>{formatTokens(usage.totalTokens)} tokens</span>
+              {usage.cost > 0 && (
                 <>
                   <span>·</span>
-                  <span>{formatCost(sessionUsage.cost)}</span>
+                  <span>{formatCost(usage.cost)}</span>
                 </>
               )}
             </button>
@@ -177,30 +178,28 @@ export function ComposerDockStats({
             <div className="ev-dock-stat-popover" data-align="right">
               <div className="ev-dock-pop-title">
                 <span>{t("composer.dock.usageTitle")}</span>
-                {sessionUsage.cost > 0 && (
-                  <span className="ev-mono ev-num">{formatCost(sessionUsage.cost)}</span>
-                )}
+                {usage.cost > 0 && <span className="ev-mono ev-num">{formatCost(usage.cost)}</span>}
               </div>
               <div className="ev-dock-pop-kv">
                 <span>{t("composer.dock.inputTokens")}</span>
-                <strong className="ev-mono ev-num">{formatTokens(sessionUsage.input)}</strong>
+                <strong className="ev-mono ev-num">{formatTokens(usage.input)}</strong>
               </div>
               <div className="ev-dock-pop-kv">
                 <span>{t("composer.dock.outputTokens")}</span>
-                <strong className="ev-mono ev-num">{formatTokens(sessionUsage.output)}</strong>
+                <strong className="ev-mono ev-num">{formatTokens(usage.output)}</strong>
               </div>
               {cacheHitPct !== undefined && (
                 <div className="ev-dock-pop-kv">
                   <span>{t("composer.dock.cacheHit")}</span>
                   <strong className="ev-mono ev-num ev-plus">
-                    {cacheHitPct}% ({formatTokens(sessionUsage.cacheRead)})
+                    {cacheHitPct}% ({formatTokens(usage.cacheRead)})
                   </strong>
                 </div>
               )}
-              {sessionUsage.cost > 0 && (
+              {usage.cost > 0 && (
                 <div className="ev-dock-pop-kv">
                   <span>{t("composer.dock.cost")}</span>
-                  <strong className="ev-mono ev-num">{formatCost(sessionUsage.cost)}</strong>
+                  <strong className="ev-mono ev-num">{formatCost(usage.cost)}</strong>
                 </div>
               )}
             </div>

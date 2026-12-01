@@ -17,7 +17,7 @@ import {
   promotePrimaryWorkspace,
   splitPathBreadcrumbs,
   workspaceFolderName,
-} from "../lib/workspace-nav.ts";
+} from "../lib/workspace-paths.ts";
 import { EvTooltip } from "./EvTooltip.tsx";
 
 export {
@@ -149,11 +149,11 @@ export function WorkspacesField({
         addDirectory(res.path);
       }
     } catch (err) {
-      if (err instanceof EeveeApiError && err.problem.code === "picker_unavailable") {
+      if (err instanceof EeveeApiError && err.error.code === "picker_unavailable") {
         setNotice(t("project.workspace.pickerUnavailable"));
         setBrowserOpen(true);
         inputWrapRef.current?.querySelector("input")?.focus();
-      } else if (err instanceof EeveeApiError && err.problem.code === "picker_busy") {
+      } else if (err instanceof EeveeApiError && err.error.code === "picker_busy") {
         setNotice(t("project.workspace.pickerBusy"));
       } else {
         setNotice(err instanceof Error ? err.message : String(err));

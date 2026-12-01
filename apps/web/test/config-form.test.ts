@@ -47,7 +47,6 @@ test("runPolicy and memoryBudget forms produce disjoint settings patches without
     workerKeepRecentRatio: 0.1,
     idleHibernateMs: 900_000,
     routerInstructions: "Global rule",
-    promptTemplates: [{ name: "review", content: "Review diff" }],
     models: {
       router: { provider: "anthropic", modelId: "claude-sonnet-4" },
       dreamer: { provider: "anthropic", modelId: "claude-haiku-4-5" },

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { EntryRecordPayload } from "@eevee/protocol";
-import { promptTemplateItems, slashCommandItems } from "../src/lib/composer-suggestions.ts";
+import { slashCommandItems } from "../src/lib/composer-suggestions.ts";
 import { formatEnvText, parseEnvText } from "../src/lib/env-vars.ts";
 import { formatTranscriptMarkdown } from "../src/lib/transcript-export.ts";
 
@@ -27,36 +27,16 @@ describe("Phase 1–3 controls", () => {
     assert.ok(invalid.error);
   });
 
-  it("filters prompt template shortcuts for inline / suggestions", () => {
-    const items = promptTemplateItems(
-      [
-        { name: "review", content: "Review this diff for bugs" },
-        { name: "test", content: "Write unit tests" },
-      ],
-      "rev",
-    );
-    assert.equal(items.length, 1);
-    assert.equal(items[0]?.kind, "template");
-    if (items[0]?.kind === "template") {
-      assert.equal(items[0].template.name, "review");
-    }
-  });
+  it("exposes /compact slash command for conversations", () => {
+    const cmds = slashCommandItems("").map((item) => (item.kind === "command" ? item.name : ""));
+    assert.deepEqual(cmds, ["compact"]);
 
-  it("shows only /clear for router, and only /compact for worker", () => {
-    const routerCmds = slashCommandItems("", true).map((item) =>
+    const filtered = slashCommandItems("com").map((item) =>
       item.kind === "command" ? item.name : "",
     );
-    assert.deepEqual(routerCmds, ["clear"]);
+    assert.deepEqual(filtered, ["compact"]);
 
-    const workerCmds = slashCommandItems("", false).map((item) =>
-      item.kind === "command" ? item.name : "",
-    );
-    assert.deepEqual(workerCmds, ["compact"]);
-
-    const filtered = slashCommandItems("cl", true).map((item) =>
-      item.kind === "command" ? item.name : "",
-    );
-    assert.deepEqual(filtered, ["clear"]);
+    assert.deepEqual(slashCommandItems("zzz"), []);
   });
 
   it("exports transcript entries to Markdown", () => {

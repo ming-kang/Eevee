@@ -1,273 +1,318 @@
-import {
-  LeftPanelCloseIcon,
-  LeftPanelOpenIcon,
-  RightPanelCloseIcon,
-  RightPanelOpenIcon,
-} from "@earendil-works/elanor-icons-react";
-import { Button, IconButton, Tooltip } from "@earendil-works/elanor-react";
-import type { ProjectId, ProjectSummary, WorkerId } from "@eevee/protocol";
-import {
-  type CSSProperties,
-  lazy,
-  Suspense,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { AddIcon, MenuIcon } from "@earendil-works/elanor-icons-react";
+import { Button, Heading, IconButton } from "@earendil-works/elanor-react";
+import type { ProjectId, ProjectSummary, TicketId, TicketView } from "@eevee/protocol";
+import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BrandLogo } from "./components/BrandLogo.tsx";
-import { ChatPage } from "./components/ChatPage.tsx";
 import { CommandPalette } from "./components/CommandPalette.tsx";
-import { CompactSidebarRail } from "./components/CompactSidebarRail.tsx";
+import { ConfirmModal } from "./components/ConfirmModal.tsx";
 import { EvTooltip } from "./components/EvTooltip.tsx";
 import { LoginView } from "./components/LoginView.tsx";
 import { MemoryPage } from "./components/MemoryPage.tsx";
-import { OverviewPage } from "./components/OverviewPage.tsx";
 import { ProjectModal } from "./components/ProjectModal.tsx";
-import { RightRail } from "./components/RightRail.tsx";
 import { Sash } from "./components/Sash.tsx";
-
-const SettingsView = lazy(() =>
-  import("./components/SettingsView.tsx").then((m) => ({ default: m.SettingsView })),
-);
-const EditProjectModal = lazy(() =>
-  import("./components/ProjectDialogs.tsx").then((m) => ({ default: m.EditProjectModal })),
-);
-const DeleteProjectModal = lazy(() =>
-  import("./components/ProjectDialogs.tsx").then((m) => ({ default: m.DeleteProjectModal })),
-);
-
+import { SettingsView } from "./components/SettingsView.tsx";
 import { ShortcutSheet } from "./components/ShortcutSheet.tsx";
-import { Sidebar } from "./components/Sidebar.tsx";
 import { ToastHost } from "./components/ToastHost.tsx";
 import { UsagePage } from "./components/UsagePage.tsx";
-import { useProjectBoards } from "./lib/hooks.ts";
+import { CreateDraftModal } from "./components/workbench/CreateDraftModal.tsx";
+import { InboxStage } from "./components/workbench/InboxStage.tsx";
+import { ProjectEditModal } from "./components/workbench/ProjectEditModal.tsx";
+import { ProjectNav } from "./components/workbench/ProjectNav.tsx";
+import { ProjectRail } from "./components/workbench/ProjectRail.tsx";
+import { ReadinessBanner } from "./components/workbench/ReadinessBanner.tsx";
+import { RightInspector } from "./components/workbench/RightInspector.tsx";
+import { RouterStage } from "./components/workbench/RouterStage.tsx";
+import { TicketStage } from "./components/workbench/TicketStage.tsx";
+import { api } from "./lib/api.ts";
 import { useI18n } from "./lib/i18n.ts";
-import { useShellLayout } from "./lib/layout.ts";
-import { buildPaletteItems } from "./lib/palette-items.ts";
 import {
-  navigate,
-  type ProjectSubView,
-  parseRoute,
+  INSPECTOR_MAX,
+  INSPECTOR_MIN,
+  NAV_MAX,
+  NAV_MIN,
+  useWorkbenchLayout,
+} from "./lib/layout.ts";
+import {
+  type ProjectSection,
   type Route,
+  readLastProjectId,
+  resolveFallbackProjectId,
   type SettingsSection,
+  useRoute,
+  writeLastProjectId,
 } from "./lib/router.ts";
 import { SHORTCUT_PRIORITY, useShortcutLayer } from "./lib/shortcut-stack.ts";
 import { modLabel } from "./lib/shortcuts.ts";
 import { useTheme } from "./lib/theme.ts";
-import { deriveBoardSummary } from "./lib/transcript.ts";
+import { showToast } from "./lib/toasts.ts";
 import { useAuthSession } from "./lib/useAuthSession.ts";
-import { useProjectsStore } from "./lib/useProjectsStore.ts";
+import { useProjectState } from "./lib/useProjectState.ts";
+import { useProjectSummaries } from "./lib/useProjectSummaries.ts";
+import { useReadiness } from "./lib/useReadiness.ts";
+import { buildWorkbenchPaletteItems } from "./lib/workbench-palette.ts";
+import {
+  closeInspector,
+  INITIAL_INSPECTOR_STATE,
+  type InspectorState,
+  inspectTicketInPanel,
+  reconcileInspectorWithTickets,
+  setInspectorTab,
+  syncInspectorWithRoute,
+  toggleInspector,
+} from "./lib/workbench-state.ts";
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  return target.closest("input, textarea, select, [contenteditable='true']") !== null;
+}
 
 export function App() {
   const { t } = useI18n();
   const theme = useTheme();
   const { auth, login, logout } = useAuthSession();
   const authenticated = auth.kind === "authenticated";
-  const projectsStore = useProjectsStore(authenticated);
-  const { projects } = projectsStore;
-  const boards = useProjectBoards(authenticated);
 
-  const [route, setRoute] = useState<Route>(() =>
-    typeof window !== "undefined" ? parseRoute(window.location.hash) : { name: "overview" },
-  );
-  const bgRouteRef = useRef<Exclude<Route, { name: "control" }>>({ name: "overview" });
+  const { route, navigate } = useRoute();
+  const projectsStore = useProjectSummaries(authenticated);
+  const readiness = useReadiness(authenticated);
 
-  const [paletteOpen, setPaletteOpen] = useState(false);
-  const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const [findOpen, setFindOpen] = useState(false);
-  const [questionFocusNonce, setQuestionFocusNonce] = useState(0);
-  const [createOpen, setCreateOpen] = useState(false);
+  const [readinessDismissed, setReadinessDismissed] = useState(false);
+  const [inspector, setInspector] = useState<InspectorState>(INITIAL_INSPECTOR_STATE);
+  const [newProjectOpen, setNewProjectOpen] = useState(false);
+  const [createDraftOpen, setCreateDraftOpen] = useState(false);
   const [editingProject, setEditingProject] = useState<ProjectSummary | undefined>(undefined);
   const [deletingProject, setDeletingProject] = useState<ProjectSummary | undefined>(undefined);
-  const [flyoutOpen, setFlyoutOpen] = useState(false);
-  const flyoutTimerRef = useRef<number | undefined>(undefined);
+  const [deletingBusy, setDeletingBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | undefined>(undefined);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
-  useEffect(() => {
-    const sync = () => {
-      const next = parseRoute(window.location.hash);
-      if (next.name !== "control") bgRouteRef.current = next;
-      setRoute(next);
-    };
-    sync();
-    window.addEventListener("hashchange", sync);
-    return () => window.removeEventListener("hashchange", sync);
-  }, []);
+  const lastSurfaceRouteRef = useRef<Exclude<Route, { readonly name: "settings" }>>({
+    name: "root",
+  });
+  if (route.name !== "settings") {
+    lastSurfaceRouteRef.current = route;
+  }
 
-  const surfaceRoute: Exclude<Route, { name: "control" }> =
-    route.name === "control" ? bgRouteRef.current : route;
+  const surfaceRoute = route.name === "settings" ? lastSurfaceRouteRef.current : route;
+  const routeProjectId = surfaceRoute.name === "project" ? surfaceRoute.projectId : undefined;
 
   const activeProject = useMemo(
     () =>
-      surfaceRoute.name === "project" ? projects.find((p) => p.id === surfaceRoute.pid) : undefined,
-    [projects, surfaceRoute],
+      routeProjectId
+        ? projectsStore.projects.find((item) => item.id === routeProjectId)
+        : undefined,
+    [projectsStore.projects, routeProjectId],
   );
 
-  const activeWorkerId = surfaceRoute.name === "project" ? surfaceRoute.workerId : undefined;
-  const withRail = surfaceRoute.name === "project" && activeProject !== undefined;
-  const layout = useShellLayout(withRail);
-  const showCompactRail = !layout.sideDrawerMode && layout.sideCollapsed;
+  const projectState = useProjectState(authenticated ? activeProject?.id : undefined);
 
   useEffect(() => {
-    if (!showCompactRail) {
-      setFlyoutOpen(false);
+    if (!authenticated || !projectsStore.loaded) return;
+    if (route.name === "root") {
+      const fallbackId = resolveFallbackProjectId(projectsStore.projects, readLastProjectId());
+      if (fallbackId) {
+        navigate({ name: "project", projectId: fallbackId, section: { kind: "router" } }, true);
+      }
+      return;
     }
-  }, [showCompactRail]);
+    if (route.name === "project" && !activeProject) {
+      const fallbackId = resolveFallbackProjectId(projectsStore.projects, undefined);
+      if (fallbackId) {
+        navigate({ name: "project", projectId: fallbackId, section: { kind: "router" } }, true);
+      } else {
+        navigate({ name: "root" }, true);
+      }
+    }
+  }, [authenticated, projectsStore.loaded, projectsStore.projects, route, activeProject, navigate]);
 
-  const scheduleCloseFlyout = useCallback(() => {
-    if (flyoutTimerRef.current !== undefined) {
-      window.clearTimeout(flyoutTimerRef.current);
+  useEffect(() => {
+    if (activeProject) {
+      writeLastProjectId(activeProject.id);
     }
-    flyoutTimerRef.current = window.setTimeout(() => {
-      flyoutTimerRef.current = undefined;
-      setFlyoutOpen(false);
-    }, 180);
+  }, [activeProject]);
+
+  useEffect(() => {
+    if (!projectState.removed || !activeProject) return;
+    projectsStore.removeProject(activeProject.id);
+  }, [projectState.removed, activeProject, projectsStore]);
+
+  const prevProjectIdRef = useRef<ProjectId | undefined>(undefined);
+  useEffect(() => {
+    if (prevProjectIdRef.current !== activeProject?.id) {
+      prevProjectIdRef.current = activeProject?.id;
+      setInspector((prev) => ({
+        ...prev,
+        ticketId:
+          surfaceRoute.name === "project" && surfaceRoute.section.kind === "ticket"
+            ? surfaceRoute.section.ticketId
+            : null,
+      }));
+    }
+  }, [activeProject?.id, surfaceRoute]);
+
+  useEffect(() => {
+    setInspector((prev) => syncInspectorWithRoute(prev, surfaceRoute));
+  }, [surfaceRoute]);
+
+  useEffect(() => {
+    if (!projectState.state) return;
+    setInspector((prev) => reconcileInspectorWithTickets(prev, projectState.state?.tickets ?? []));
+  }, [projectState.state]);
+
+  const layout = useWorkbenchLayout(inspector.open && activeProject !== undefined);
+
+  const selectProject = useCallback(
+    (projectId: ProjectId) => {
+      navigate({ name: "project", projectId, section: { kind: "router" } });
+      layout.closeNavDrawer();
+    },
+    [navigate, layout],
+  );
+
+  const selectSection = useCallback(
+    (section: ProjectSection) => {
+      if (!activeProject) return;
+      navigate({ name: "project", projectId: activeProject.id, section });
+      layout.closeNavDrawer();
+    },
+    [activeProject, navigate, layout],
+  );
+
+  const openTicketInStage = useCallback(
+    (ticketId: TicketId) => {
+      if (!activeProject) return;
+      navigate({
+        name: "project",
+        projectId: activeProject.id,
+        section: { kind: "ticket", ticketId },
+      });
+      layout.closeNavDrawer();
+    },
+    [activeProject, navigate, layout],
+  );
+
+  const handleInspectTicket = useCallback((ticketId: TicketId) => {
+    setInspector((prev) => inspectTicketInPanel(prev, ticketId, "spec"));
   }, []);
 
-  const openFlyout = useCallback(() => {
-    if (flyoutTimerRef.current !== undefined) {
-      window.clearTimeout(flyoutTimerRef.current);
-      flyoutTimerRef.current = undefined;
-    }
-    setFlyoutOpen(true);
+  const handleFocusInspector = useCallback((ticketId: TicketId) => {
+    setInspector((prev) =>
+      prev.open && prev.ticketId === ticketId
+        ? closeInspector(prev)
+        : inspectTicketInPanel(prev, ticketId),
+    );
   }, []);
 
-  useEffect(
-    () => () => {
-      if (flyoutTimerRef.current !== undefined) {
-        window.clearTimeout(flyoutTimerRef.current);
+  const handleToggleInspector = useCallback(() => {
+    const stageTicketId =
+      surfaceRoute.name === "project" && surfaceRoute.section.kind === "ticket"
+        ? surfaceRoute.section.ticketId
+        : null;
+    setInspector((prev) => toggleInspector(prev, stageTicketId));
+  }, [surfaceRoute]);
+
+  const openSettings = useCallback(
+    (section: SettingsSection = "general") => {
+      navigate({ name: "settings", section });
+    },
+    [navigate],
+  );
+
+  const closeSettings = useCallback(() => {
+    setReadinessDismissed(false);
+    void readiness.refresh();
+    const target = lastSurfaceRouteRef.current;
+    if (target.name === "project") {
+      navigate(target);
+      return;
+    }
+    const fallbackId = resolveFallbackProjectId(projectsStore.projects, readLastProjectId());
+    if (fallbackId) {
+      navigate({ name: "project", projectId: fallbackId, section: { kind: "router" } });
+    } else {
+      navigate({ name: "root" });
+    }
+  }, [navigate, projectsStore.projects, readiness]);
+
+  const handleDraftCreated = useCallback(
+    (created: TicketView) => {
+      projectState.applyTicketView(created);
+      openTicketInStage(created.ticket.id);
+    },
+    [projectState, openTicketInStage],
+  );
+
+  const handleTicketDeleted = useCallback(
+    (ticketId: TicketId) => {
+      projectState.removeTicket(ticketId);
+      if (activeProject) {
+        navigate({
+          name: "project",
+          projectId: activeProject.id,
+          section: { kind: "router" },
+        });
       }
     },
-    [],
+    [projectState, activeProject, navigate],
   );
 
-  const routeKey =
-    surfaceRoute.name === "project"
-      ? `${surfaceRoute.pid}:${surfaceRoute.view}:${surfaceRoute.workerId ?? "router"}`
-      : "overview";
-  useEffect(() => {
-    void routeKey;
-    setFindOpen(false);
-  }, [routeKey]);
-
-  const openOverview = useCallback(() => {
-    layout.closeDrawer();
-    navigate({ name: "overview" });
-  }, [layout]);
-
-  const openProject = useCallback(
-    (pid: ProjectId, view: ProjectSubView = "chat", workerId?: WorkerId) => {
-      layout.closeDrawer();
-      navigate({ name: "project", pid, view, ...(workerId ? { workerId } : {}) });
-    },
-    [layout],
-  );
-
-  const openQuestion = useCallback(
-    (pid: ProjectId) => {
-      layout.closeDrawer();
-      setQuestionFocusNonce((prev) => prev + 1);
-      navigate({ name: "project", pid, view: "chat" });
-    },
-    [layout],
-  );
-
-  const openControl = useCallback(
-    (section: SettingsSection = "general") => {
-      layout.closeDrawer();
-      navigate({ name: "control", section });
-    },
-    [layout],
-  );
-
-  const closeControl = useCallback(() => {
-    navigate(bgRouteRef.current);
-  }, []);
-
-  const modalOpen =
-    paletteOpen ||
-    shortcutsOpen ||
-    createOpen ||
-    editingProject !== undefined ||
-    deletingProject !== undefined;
+  const handleConfirmDeleteProject = async () => {
+    if (!deletingProject) return;
+    setDeletingBusy(true);
+    setDeleteError(undefined);
+    try {
+      await api.deleteProject(deletingProject.id);
+      const removedId = deletingProject.id;
+      const removedTitle = deletingProject.title;
+      projectsStore.removeProject(removedId);
+      setDeletingProject(undefined);
+      showToast(t("project.delete.deleted", { title: removedTitle }));
+      if (activeProject?.id === removedId) {
+        const remaining = projectsStore.projects.filter((p) => p.id !== removedId);
+        const nextId = remaining[0]?.id;
+        if (nextId) {
+          navigate({ name: "project", projectId: nextId, section: { kind: "router" } }, true);
+        } else {
+          navigate({ name: "root" }, true);
+        }
+      }
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDeletingBusy(false);
+    }
+  };
 
   useShortcutLayer({
-    id: "app-global-shortcuts",
-    active:
-      authenticated &&
-      !shortcutsOpen &&
-      !createOpen &&
-      editingProject === undefined &&
-      deletingProject === undefined,
+    id: "workbench-global",
+    active: authenticated && route.name !== "settings",
     priority: SHORTCUT_PRIORITY.GLOBAL,
     onKeyDown: (event) => {
       const mod = event.metaKey || event.ctrlKey;
-      if (mod && !event.altKey && event.key.toLowerCase() === "k") {
+      const key = event.key.toLowerCase();
+      if (mod && key === "k") {
         event.preventDefault();
         setPaletteOpen((prev) => !prev);
         return true;
       }
-      if (mod && !event.altKey && event.key === ",") {
+      if (mod && event.key === ",") {
         event.preventDefault();
-        setPaletteOpen(false);
-        if (route.name === "control") closeControl();
-        else openControl("general");
+        openSettings("general");
         return true;
       }
-      return false;
-    },
-  });
-
-  useShortcutLayer({
-    id: "app-drawer-escape",
-    active: authenticated && layout.drawer !== null && !modalOpen && route.name !== "control",
-    priority: SHORTCUT_PRIORITY.OVERLAY,
-    onKeyDown: (event) => {
-      if (event.key !== "Escape") return false;
-      event.preventDefault();
-      layout.closeDrawer();
-      return true;
-    },
-  });
-
-  useShortcutLayer({
-    id: "app-modal-blocker",
-    active: authenticated && modalOpen,
-    priority: SHORTCUT_PRIORITY.MODAL,
-    blocksLower: true,
-  });
-
-  useShortcutLayer({
-    id: "app-background-nav",
-    active: authenticated && route.name !== "control" && !modalOpen,
-    priority: SHORTCUT_PRIORITY.BACKGROUND,
-    onKeyDown: (event) => {
-      const mod = event.metaKey || event.ctrlKey;
-      const lower = event.key.toLowerCase();
-      if (mod && !event.altKey && lower === "b") {
+      if (mod && key === "b" && event.altKey) {
         event.preventDefault();
-        layout.toggleSide();
+        handleToggleInspector();
         return true;
       }
-      if (mod && event.altKey && lower === "b" && withRail) {
+      if (mod && key === "b" && !event.altKey) {
         event.preventDefault();
-        layout.toggleRail();
+        layout.toggleNav();
         return true;
       }
-      if (mod && lower === "f" && surfaceRoute.name === "project" && surfaceRoute.view === "chat") {
-        event.preventDefault();
-        setFindOpen(true);
-        return true;
-      }
-      if (!mod && !event.altKey && event.key === "?") {
-        const target = event.target;
-        if (
-          target instanceof HTMLElement &&
-          target.closest("input, textarea, select, [contenteditable]")
-        ) {
-          return false;
-        }
+      if (event.key === "?" && !mod && !event.altKey && !isEditableTarget(event.target)) {
         event.preventDefault();
         setShortcutsOpen((prev) => !prev);
         return true;
@@ -276,37 +321,41 @@ export function App() {
     },
   });
 
-  const themeLabel = t(`sidebar.theme.${theme.preference}` as const);
-
   const paletteItems = useMemo(
     () =>
-      buildPaletteItems({
-        projects,
-        boards,
+      buildWorkbenchPaletteItems({
+        projects: projectsStore.projects,
+        summaries: projectsStore.summaries,
         activeProject,
-        themeLabel,
-        t,
-        onOpenOverview: openOverview,
-        onOpenProject: openProject,
-        onNewProject: () => setCreateOpen(true),
-        onOpenControl: openControl,
+        activeState: projectState.state,
+        themePreference: theme.preference,
+        onSelectProject: selectProject,
+        onSelectRouter: () => selectSection({ kind: "router" }),
+        onSelectInbox: () => selectSection({ kind: "inbox" }),
+        onSelectTicket: openTicketInStage,
+        onSelectMemory: () => selectSection({ kind: "memory" }),
+        onSelectUsage: () => selectSection({ kind: "usage" }),
+        onCreateDraft: () => setCreateDraftOpen(true),
+        onNewProject: () => setNewProjectOpen(true),
+        onOpenSettings: () => openSettings("general"),
         onCycleTheme: theme.cycle,
         onOpenShortcuts: () => setShortcutsOpen(true),
-        onToggleSide: layout.toggleSide,
-        onToggleRail: layout.toggleRail,
+        onToggleNav: layout.toggleNav,
+        onToggleInspector: handleToggleInspector,
       }),
     [
-      projects,
-      boards,
+      projectsStore.projects,
+      projectsStore.summaries,
       activeProject,
-      themeLabel,
-      t,
-      openOverview,
-      openProject,
-      openControl,
+      projectState.state,
+      theme.preference,
       theme.cycle,
-      layout.toggleSide,
-      layout.toggleRail,
+      selectProject,
+      selectSection,
+      openTicketInStage,
+      openSettings,
+      layout.toggleNav,
+      handleToggleInspector,
     ],
   );
 
@@ -314,9 +363,7 @@ export function App() {
     return (
       <div className="ev-login-page">
         <div className="ev-connecting">
-          <div className="ev-landing-logo">
-            <BrandLogo size={22} />
-          </div>
+          <BrandLogo size={32} />
           <span className="ev-inline-muted">{t("app.connecting")}</span>
         </div>
       </div>
@@ -325,312 +372,301 @@ export function App() {
 
   if (auth.kind === "login" || auth.kind === "error") {
     return (
-      <LoginView
-        initialError={auth.kind === "error" ? auth.error : undefined}
-        onAuthenticated={() => void login()}
-      />
+      <>
+        <LoginView
+          initialError={auth.kind === "error" ? auth.error : undefined}
+          onAuthenticated={() => void login()}
+        />
+        <ToastHost />
+      </>
     );
   }
 
-  const activeBoard = activeProject ? boards[activeProject.id] : undefined;
-  const activeSummary = deriveBoardSummary(activeBoard);
-  const collapsedRailStage =
-    activeSummary.runningTasks > 0
-      ? ("working" as const)
-      : activeSummary.openTickets > 0
-        ? ("queued" as const)
-        : undefined;
+  const showNav = activeProject !== undefined;
+  const showInspector = activeProject !== undefined && inspector.open;
+  const activeSection: ProjectSection =
+    surfaceRoute.name === "project" ? surfaceRoute.section : { kind: "router" };
+  const activeStageTicketId = activeSection.kind === "ticket" ? activeSection.ticketId : undefined;
+  const showNavToggle = showNav && (layout.navDrawerMode || layout.navCollapsed);
+  const backdropOn =
+    (layout.navDrawerMode && layout.navDrawerOpen) || (layout.inspectorDrawerMode && showInspector);
 
-  const frameStyle = {
-    "--ev-side-w": `${layout.effectiveSideWidth}px`,
-    "--ev-rail-w": `${layout.effectiveRailWidth}px`,
+  const shellStyle = {
+    "--ev-nav-w": `${layout.effectiveNavWidth}px`,
+    "--ev-inspector-w": `${layout.effectiveInspectorWidth}px`,
   } as CSSProperties;
 
-  const renderSidebar = (flyout: boolean) => {
-    const withDismiss = <Args extends unknown[]>(fn: (...args: Args) => void) =>
-      flyout
-        ? (...args: Args) => {
-            setFlyoutOpen(false);
-            fn(...args);
-          }
-        : fn;
-    return (
-      <Sidebar
-        showBrand={!flyout}
-        projects={projects}
-        boards={boards}
-        activeProject={activeProject}
-        route={surfaceRoute}
-        themePreference={theme.preference}
-        themeScheme={theme.scheme}
-        onOpenOverview={withDismiss(openOverview)}
-        onOpenProject={withDismiss(openProject)}
-        onOpenQuestion={withDismiss(openQuestion)}
-        onNewProject={withDismiss(() => setCreateOpen(true))}
-        onEditProject={withDismiss(setEditingProject)}
-        onDeleteProject={withDismiss(setDeletingProject)}
-        onOpenPalette={withDismiss(() => setPaletteOpen(true))}
-        onOpenControl={withDismiss(() => openControl("general"))}
-        onOpenShortcuts={withDismiss(() => setShortcutsOpen(true))}
-        onCycleTheme={theme.cycle}
-        onLogout={() => void logout()}
-      />
-    );
-  };
+  const shellClassName = [
+    "ev-workbench",
+    showNav ? "has-nav" : "no-nav",
+    showNav && layout.navCollapsed ? "nav-collapsed" : "",
+    showInspector ? "inspector-open" : "inspector-closed",
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   return (
-    <Tooltip.Provider delay={320} closeDelay={80}>
-      <div className="ev-viewport">
-        {!showCompactRail && (
-          <div className="ev-side-trigger-anchor">
-            <EvTooltip content={t("app.toggleSide", { shortcut: `${modLabel()} B` })} side="bottom">
-              <IconButton
-                aria-label={layout.sideVisible ? t("app.collapseSide") : t("app.expandSide")}
-                onClick={layout.toggleSide}
-              >
-                {layout.sideVisible ? (
-                  <LeftPanelCloseIcon width={18} height={18} />
-                ) : (
-                  <LeftPanelOpenIcon width={18} height={18} />
-                )}
-              </IconButton>
-            </EvTooltip>
-          </div>
+    <div className="ev-viewport">
+      <div className={shellClassName} style={shellStyle}>
+        <ProjectRail
+          projects={projectsStore.projects}
+          summaries={projectsStore.summaries}
+          activeProjectId={activeProject?.id}
+          themePreference={theme.preference}
+          onSelectProject={selectProject}
+          onNewProject={() => setNewProjectOpen(true)}
+          onCycleTheme={theme.cycle}
+          onOpenShortcuts={() => setShortcutsOpen(true)}
+          onOpenSettings={() => openSettings("general")}
+          onLogout={() => void logout()}
+          onBrandClick={() => setPaletteOpen(true)}
+        />
+
+        {showNav && (
+          <aside
+            className={`ev-nav-col${layout.navDrawerOpen ? " drawer-open" : ""}`}
+            aria-label={t("app.mainNav")}
+          >
+            <ProjectNav
+              project={activeProject}
+              projectState={projectState.state}
+              section={activeSection}
+              onSelectSection={selectSection}
+              onCreateDraft={() => setCreateDraftOpen(true)}
+              onEditProject={() => setEditingProject(activeProject)}
+              onDeleteProject={() => {
+                setDeleteError(undefined);
+                setDeletingProject(activeProject);
+              }}
+            />
+          </aside>
         )}
 
-        {withRail && (
-          <div className="ev-rail-trigger-anchor">
-            <div className="ev-rail-toggle-wrap">
-              {!layout.railVisible && collapsedRailStage && (
-                <span className="ev-dot" data-stage={collapsedRailStage} />
-              )}
-              <EvTooltip
-                content={t("app.toggleRail", { shortcut: `${modLabel()} Alt B` })}
-                side="bottom"
-              >
-                <IconButton
-                  aria-label={layout.railVisible ? t("app.collapseRail") : t("app.expandRail")}
-                  onClick={layout.toggleRail}
-                >
-                  {layout.railVisible ? (
-                    <RightPanelCloseIcon width={18} height={18} />
-                  ) : (
-                    <RightPanelOpenIcon width={18} height={18} />
-                  )}
+        {showNav && !layout.navCollapsed && !layout.navDrawerMode && (
+          <Sash
+            side="left"
+            label={t("app.resizeSide")}
+            min={NAV_MIN}
+            max={NAV_MAX}
+            now={layout.effectiveNavWidth}
+            onResize={layout.setNavWidth}
+            onReset={layout.resetNavWidth}
+          />
+        )}
+
+        <main className="ev-stage-col">
+          {showNavToggle && (
+            <div className="ev-nav-toggle-float">
+              <EvTooltip content={t("app.toggleNav", { shortcut: `${modLabel()}B` })} side="bottom">
+                <IconButton aria-label={t("app.expandSide")} onClick={layout.toggleNav}>
+                  <MenuIcon width={17} height={17} />
                 </IconButton>
               </EvTooltip>
             </div>
-          </div>
-        )}
-
-        <div
-          className={`ev-frame${withRail ? " with-rail" : ""}${layout.sideCollapsed ? " side-collapsed" : ""}${layout.railCollapsed ? " rail-collapsed" : ""}`}
-          style={frameStyle}
-        >
-          <nav
-            className={`ev-sidebar${layout.drawer === "side" ? " drawer-open" : ""}${showCompactRail ? " compact-rail" : ""}`}
-            aria-label={t("app.mainNav")}
-            onMouseEnter={showCompactRail ? openFlyout : undefined}
-            onMouseLeave={showCompactRail ? scheduleCloseFlyout : undefined}
-          >
-            {showCompactRail ? (
-              <CompactSidebarRail
-                projects={projects}
-                boards={boards}
-                activeProject={activeProject}
-                route={surfaceRoute}
-                themePreference={theme.preference}
-                themeScheme={theme.scheme}
-                onOpenOverview={openOverview}
-                onOpenProject={(pid, view, wid) => openProject(pid, view, wid)}
-                onNewProject={() => setCreateOpen(true)}
-                onOpenPalette={() => setPaletteOpen(true)}
-                onOpenControl={() => openControl("general")}
-                onOpenShortcuts={() => setShortcutsOpen(true)}
-                onCycleTheme={theme.cycle}
-                onExpandSide={layout.toggleSide}
-              />
-            ) : (
-              <div className="ev-sidebar-inner">{renderSidebar(false)}</div>
-            )}
-          </nav>
-
-          {showCompactRail && flyoutOpen && (
-            <nav
-              className="ev-sidebar-flyout"
-              aria-label={t("app.mainNav")}
-              onMouseEnter={openFlyout}
-              onMouseLeave={scheduleCloseFlyout}
-            >
-              {renderSidebar(true)}
-            </nav>
           )}
 
-          <main className="ev-main">
-            {surfaceRoute.name === "overview" || !activeProject ? (
-              <OverviewPage
-                projects={projects}
-                boards={boards}
-                projectsError={projectsStore.error}
-                projectsLoading={projectsStore.loading}
-                onRetryProjects={() => void projectsStore.reload()}
-                onNewProject={() => setCreateOpen(true)}
-                onOpenProject={(pid, wid) => openProject(pid, "chat", wid)}
-                onOpenQuestion={openQuestion}
-              />
-            ) : surfaceRoute.view === "memory" ? (
-              <MemoryPage
-                key={activeProject.id}
-                project={activeProject}
-                onSelectView={(v) => openProject(activeProject.id, v)}
-                onEditProject={() => setEditingProject(activeProject)}
-                onProjectUpdated={projectsStore.upsertProject}
-                onOpenMemorySettings={() => openControl("memory")}
-              />
-            ) : surfaceRoute.view === "usage" ? (
-              <UsagePage
-                key={activeProject.id}
-                project={activeProject}
-                onSelectView={(v) => openProject(activeProject.id, v)}
-                onEditProject={() => setEditingProject(activeProject)}
-              />
-            ) : (
-              <ChatPage
-                project={activeProject}
-                board={activeBoard}
-                activeWorkerId={activeWorkerId}
-                questionFocusNonce={questionFocusNonce}
-                findOpen={findOpen}
-                onOpenFind={() => setFindOpen(true)}
-                onCloseFind={() => setFindOpen(false)}
-                onSelectView={(v) => openProject(activeProject.id, v)}
-                onEditProject={() => setEditingProject(activeProject)}
-                onOpenWorker={(wid) => openProject(activeProject.id, "chat", wid)}
-                onOpenRouter={() => openProject(activeProject.id, "chat")}
-                onOpenQuestion={() => openQuestion(activeProject.id)}
-              />
-            )}
-            {projectsStore.error && surfaceRoute.name === "project" && activeProject && (
-              <div className="ev-page-banner">
-                <div className="ev-error-banner ev-error-row" role="alert">
-                  <span className="ev-flex-1">
-                    {t("app.projectsRefreshError", { error: projectsStore.error })}
-                  </span>
+          {readiness.report && !readiness.report.ready && !readinessDismissed && (
+            <ReadinessBanner
+              report={readiness.report}
+              loading={readiness.loading}
+              onOpenSettings={openSettings}
+              onRefresh={() => void readiness.refresh()}
+              onDismiss={() => setReadinessDismissed(true)}
+            />
+          )}
+
+          {projectsStore.error && (
+            <div className="ev-page-banner">
+              <div className="ev-error-banner">
+                {t("app.projectsRefreshError", { error: projectsStore.error })}
+              </div>
+            </div>
+          )}
+
+          {!activeProject ? (
+            <div className="ev-stage-empty ev-empty-welcome">
+              <BrandLogo size={44} />
+              {!projectsStore.loaded && projectsStore.loading ? (
+                <span className="ev-inline-muted">{t("common.loading")}</span>
+              ) : (
+                <>
+                  <Heading level={1} size={4} className="ev-stage-empty-title">
+                    {t("workbench.emptyTitle")}
+                  </Heading>
+                  <p className="ev-inline-muted">{t("workbench.emptyHint")}</p>
                   <Button
-                    type="button"
-                    hierarchy="secondary"
-                    density="compact"
-                    pending={projectsStore.loading}
-                    onClick={() => void projectsStore.reload()}
+                    hierarchy="primary"
+                    iconStart={<AddIcon width={16} height={16} />}
+                    onClick={() => setNewProjectOpen(true)}
                   >
-                    {t("common.retry")}
+                    {t("sidebar.newProject")}
                   </Button>
-                </div>
-              </div>
-            )}
-          </main>
-
-          {withRail && activeProject && (
-            <aside
-              className={`ev-rail${layout.drawer === "rail" ? " drawer-open" : ""}`}
-              aria-label={t("app.railLabel")}
-            >
-              <div className="ev-rail-inner">
-                <RightRail
-                  projectId={activeProject.id}
-                  board={activeBoard}
-                  activeWorkerId={activeWorkerId}
-                  onOpenWorker={(wid) => openProject(activeProject.id, "chat", wid)}
-                />
-              </div>
-            </aside>
-          )}
-
-          {!layout.sideDrawerMode && !layout.sideCollapsed && (
-            <Sash
-              side="left"
-              label={t("app.resizeSide")}
-              min={210}
-              max={400}
-              now={layout.effectiveSideWidth}
-              onResize={layout.setSideWidth}
-              onReset={layout.resetSideWidth}
+                </>
+              )}
+            </div>
+          ) : activeSection.kind === "router" ? (
+            <RouterStage
+              project={activeProject}
+              projectState={projectState.state}
+              inspectorOpen={inspector.open}
+              onInspectTicket={handleInspectTicket}
+              onToggleInspector={handleToggleInspector}
+              onOpenInbox={() => selectSection({ kind: "inbox" })}
+            />
+          ) : activeSection.kind === "inbox" ? (
+            <InboxStage
+              projectId={activeProject.id}
+              projectState={projectState.state}
+              inspectorOpen={inspector.open}
+              onToggleInspector={handleToggleInspector}
+              onInboxUpdated={projectState.applyInboxItem}
+              onTicketUpdated={projectState.applyTicketView}
+              onOpenTicket={openTicketInStage}
+              onInspectTicket={handleInspectTicket}
+            />
+          ) : activeSection.kind === "ticket" ? (
+            <TicketStage
+              project={activeProject}
+              projectState={projectState.state}
+              ticketId={activeSection.ticketId}
+              loadingState={projectState.loading}
+              inspectorOpen={inspector.open}
+              onInspectTicket={handleInspectTicket}
+              onFocusInspector={handleFocusInspector}
+              onToggleInspector={handleToggleInspector}
+              onTicketUpdated={projectState.applyTicketView}
+              onTicketDeleted={handleTicketDeleted}
+              onForked={handleDraftCreated}
+              onOpenRouter={() => selectSection({ kind: "router" })}
+              onOpenInbox={() => selectSection({ kind: "inbox" })}
+              onRequestRefresh={projectState.refresh}
+              onOpenSettings={openSettings}
+            />
+          ) : activeSection.kind === "memory" ? (
+            <MemoryPage
+              project={activeProject}
+              onBackToRouter={() => selectSection({ kind: "router" })}
+              onProjectUpdated={projectsStore.upsertProject}
+              onOpenMemorySettings={() => openSettings("memory")}
+            />
+          ) : (
+            <UsagePage
+              project={activeProject}
+              onBackToRouter={() => selectSection({ kind: "router" })}
             />
           )}
+        </main>
 
-          {withRail && !layout.railDrawerMode && !layout.railCollapsed && (
-            <Sash
-              side="right"
-              label={t("app.resizeRail")}
-              min={300}
-              max={640}
-              now={layout.effectiveRailWidth}
-              onResize={layout.setRailWidth}
-              onReset={layout.resetRailWidth}
-            />
-          )}
-        </div>
-
-        <div
-          className={`ev-drawer-backdrop${layout.drawer !== null ? " on" : ""}`}
-          aria-hidden="true"
-          onClick={layout.closeDrawer}
-        />
-
-        {route.name === "control" && (
-          <Suspense fallback={null}>
-            <SettingsView
-              section={route.section}
-              onSelectSection={(sec) => openControl(sec)}
-              onClose={closeControl}
-            />
-          </Suspense>
+        {showInspector && !layout.inspectorDrawerMode && (
+          <Sash
+            side="right"
+            label={t("app.resizeRail")}
+            min={INSPECTOR_MIN}
+            max={INSPECTOR_MAX}
+            now={layout.effectiveInspectorWidth}
+            onResize={layout.setInspectorWidth}
+            onReset={layout.resetInspectorWidth}
+          />
         )}
 
-        <CommandPalette
-          open={paletteOpen}
-          items={paletteItems}
-          onClose={() => setPaletteOpen(false)}
-        />
+        {activeProject && (
+          <aside
+            className={`ev-inspector-col${showInspector && layout.inspectorDrawerMode ? " drawer-open" : ""}`}
+            aria-label={t("inspector.title")}
+            aria-hidden={!showInspector || undefined}
+          >
+            {showInspector && (
+              <RightInspector
+                projectId={activeProject.id}
+                tickets={projectState.state?.tickets ?? []}
+                inspectedTicketId={inspector.ticketId}
+                activeStageTicketId={activeStageTicketId}
+                tab={inspector.tab}
+                onTabChange={(nextTab) => setInspector((prev) => setInspectorTab(prev, nextTab))}
+                onSelectInspectedTicket={(tid) =>
+                  setInspector((prev) => inspectTicketInPanel(prev, tid))
+                }
+                onOpenTicketInStage={openTicketInStage}
+                onTicketUpdated={projectState.applyTicketView}
+                onForked={handleDraftCreated}
+                onRequestRefresh={projectState.refresh}
+                onClose={() => setInspector(closeInspector)}
+              />
+            )}
+          </aside>
+        )}
 
-        <ShortcutSheet open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
-
-        <ProjectModal
-          open={createOpen}
-          onOpenChange={setCreateOpen}
-          onCreated={(created) => {
-            projectsStore.upsertProject(created);
-            openProject(created.id, "chat");
+        <button
+          type="button"
+          className={`ev-drawer-backdrop${backdropOn ? " on" : ""}`}
+          aria-label={t("common.close")}
+          tabIndex={backdropOn ? 0 : -1}
+          onClick={() => {
+            layout.closeNavDrawer();
+            if (layout.inspectorDrawerMode) setInspector(closeInspector);
           }}
         />
-
-        {editingProject && (
-          <Suspense fallback={null}>
-            <EditProjectModal
-              project={editingProject}
-              onClose={() => setEditingProject(undefined)}
-              onUpdated={projectsStore.upsertProject}
-            />
-          </Suspense>
-        )}
-
-        {deletingProject && (
-          <Suspense fallback={null}>
-            <DeleteProjectModal
-              project={deletingProject}
-              onClose={() => setDeletingProject(undefined)}
-              onDeleted={(id) => {
-                projectsStore.removeProject(id);
-                if (surfaceRoute.name === "project" && surfaceRoute.pid === id) {
-                  navigate({ name: "overview" });
-                }
-              }}
-            />
-          </Suspense>
-        )}
-
-        <ToastHost />
       </div>
-    </Tooltip.Provider>
+
+      {route.name === "settings" && (
+        <SettingsView
+          section={route.section}
+          onSelectSection={(next) => navigate({ name: "settings", section: next })}
+          onClose={closeSettings}
+        />
+      )}
+
+      <ProjectModal
+        open={newProjectOpen}
+        onOpenChange={setNewProjectOpen}
+        onCreated={(created) => {
+          projectsStore.upsertProject(created);
+          selectProject(created.id);
+        }}
+      />
+
+      <ProjectEditModal
+        project={editingProject}
+        onClose={() => setEditingProject(undefined)}
+        onUpdated={projectsStore.upsertProject}
+      />
+
+      <CreateDraftModal
+        open={createDraftOpen}
+        projectId={activeProject?.id}
+        onOpenChange={setCreateDraftOpen}
+        onCreated={handleDraftCreated}
+      />
+
+      <ConfirmModal
+        open={deletingProject !== undefined}
+        onOpenChange={(next) => {
+          if (!next) setDeletingProject(undefined);
+        }}
+        title={t("project.delete.title", { title: deletingProject?.title ?? "" })}
+        description={
+          <span>
+            {t("project.delete.bodyPrefix")}
+            <strong>{t("project.delete.bodyStrong")}</strong>
+            {t("project.delete.bodySuffix")}
+          </span>
+        }
+        confirmLabel={t("project.delete.confirm")}
+        tone="danger"
+        pending={deletingBusy}
+        error={deleteError}
+        onConfirm={handleConfirmDeleteProject}
+      />
+
+      <CommandPalette
+        open={paletteOpen}
+        items={paletteItems}
+        onClose={() => setPaletteOpen(false)}
+      />
+
+      <ShortcutSheet open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+
+      <ToastHost />
+    </div>
   );
 }

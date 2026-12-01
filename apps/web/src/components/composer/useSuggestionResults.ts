@@ -2,12 +2,11 @@ import type {
   ComposerSuggestionMatch,
   ComposerSuggestionResults,
 } from "@earendil-works/elanor-react";
-import type { BoardViewPayload, SkillEntry, WorkspaceFile } from "@eevee/protocol";
+import type { SkillEntry, TicketView, WorkspaceFile } from "@eevee/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../lib/api.ts";
 import {
   mentionItems,
-  promptTemplateItems,
   type SuggestionItem,
   type SuggestionTarget,
   searchesFiles,
@@ -15,7 +14,6 @@ import {
   slashCommandItems,
   suggestionTarget,
 } from "../../lib/composer-suggestions.ts";
-import { useEngineSettingsAndModels } from "../../lib/useEngineSettings.ts";
 
 const SKILLS_CACHE_TTL_MS = 4000;
 const FILE_SEARCH_DEBOUNCE_MS = 120;
@@ -133,14 +131,12 @@ export type SuggestionState = {
 
 export function useSuggestionResults(
   projectId: string | undefined,
-  board: BoardViewPayload | undefined,
+  tickets: readonly TicketView[] | undefined,
   match: ComposerSuggestionMatch | null,
-  isRouter = true,
 ): SuggestionState {
   const target = match ? suggestionTarget(match) : undefined;
   const catalog = useSkillCatalog(projectId, target?.kind === "skill" ? target.query : undefined);
   const fileSearch = useFileSearch(projectId, match, target);
-  const { settings } = useEngineSettingsAndModels(true);
 
   if (!match || !target) {
     return {
@@ -153,19 +149,12 @@ export function useSuggestionResults(
   }
 
   if (target.kind === "skill") {
-    const commands = target.explicit ? [] : slashCommandItems(target.query, isRouter);
-    const templates = target.explicit
-      ? []
-      : promptTemplateItems(settings?.promptTemplates ?? [], target.query);
+    const commands = target.explicit ? [] : slashCommandItems(target.query);
     const skills = catalog.skills ? skillItems(catalog.skills, target.query) : [];
     return {
       target,
-      results: { match, items: [...commands, ...templates, ...skills] },
-      loading:
-        catalog.skills === undefined &&
-        catalog.error === undefined &&
-        commands.length === 0 &&
-        templates.length === 0,
+      results: { match, items: [...commands, ...skills] },
+      loading: catalog.skills === undefined && catalog.error === undefined && commands.length === 0,
       error: catalog.skills === undefined ? catalog.error : undefined,
       cancel: fileSearch.cancel,
     };
@@ -174,7 +163,7 @@ export function useSuggestionResults(
   if (!fileSearch.searching) {
     return {
       target,
-      results: { match, items: mentionItems([], board, target.query, target.scope) },
+      results: { match, items: mentionItems([], tickets, target.query, target.scope) },
       loading: false,
       error: undefined,
       cancel: fileSearch.cancel,
@@ -189,7 +178,12 @@ export function useSuggestionResults(
       answered && answeredTarget?.kind === "mention"
         ? {
             match: answered.match,
-            items: mentionItems(answered.files, board, answeredTarget.query, answeredTarget.scope),
+            items: mentionItems(
+              answered.files,
+              tickets,
+              answeredTarget.query,
+              answeredTarget.scope,
+            ),
           }
         : undefined,
     loading: answered?.match !== match,

@@ -4,24 +4,24 @@ import {
   Input,
   Modal,
   SegmentedControl,
-  Text,
   TextArea,
 } from "@earendil-works/elanor-react";
 import type { ProjectSummary, ToolsSettings } from "@eevee/protocol";
 import { useEffect, useId, useState } from "react";
-import { api } from "../lib/api.ts";
-import { formatEnvText, parseEnvText } from "../lib/env-vars.ts";
-import { useI18n } from "../lib/i18n.ts";
-import { showToast } from "../lib/toasts.ts";
-import { useAbortableAsync } from "../lib/useAbortableAsync.ts";
-import { McpTab } from "./settings/McpTab.tsx";
-import { SkillsTab } from "./settings/SkillsTab.tsx";
+import { api } from "../../lib/api.ts";
+import { formatEnvText, parseEnvText } from "../../lib/env-vars.ts";
+import { useI18n } from "../../lib/i18n.ts";
+import { showToast } from "../../lib/toasts.ts";
+import { useAbortableAsync } from "../../lib/useAbortableAsync.ts";
+import { mergeWorkspacePaths } from "../../lib/workspace-paths.ts";
+import { McpTab } from "../settings/McpTab.tsx";
+import { SkillsTab } from "../settings/SkillsTab.tsx";
 import {
   hasToolsOverrides,
   resolveToolsSettings,
   ToolsSettingsEditor,
-} from "./settings/ToolsSettingsEditor.tsx";
-import { mergeWorkspacePaths, WorkspacesField } from "./WorkspacesField.tsx";
+} from "../settings/ToolsSettingsEditor.tsx";
+import { WorkspacesField } from "../WorkspacesField.tsx";
 
 type EditProjectTab = "general" | "env" | "tools" | "skills" | "mcp";
 
@@ -47,7 +47,7 @@ const EMPTY_DRAFT: ProjectDraft = {
   dirty: false,
 };
 
-export function EditProjectModal({
+export function ProjectEditModal({
   project,
   onClose,
   onUpdated,
@@ -313,69 +313,6 @@ export function EditProjectModal({
                   />
                 </>
               )}
-            </Modal.Actions>
-          </Modal.Popup>
-        </Modal.Viewport>
-      </Modal.Portal>
-    </Modal.Root>
-  );
-}
-
-export function DeleteProjectModal({
-  project,
-  onClose,
-  onDeleted,
-}: {
-  readonly project: ProjectSummary | undefined;
-  readonly onClose: () => void;
-  readonly onDeleted: (id: string) => void;
-}) {
-  const { t } = useI18n();
-  const [deleting, setDeleting] = useState(false);
-  const [error, setError] = useState<string | undefined>(undefined);
-
-  const confirm = async () => {
-    if (!project) return;
-    setDeleting(true);
-    setError(undefined);
-    try {
-      await api.deleteProject(project.id);
-      showToast(t("project.delete.deleted", { title: project.title }));
-      onDeleted(project.id);
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-      setDeleting(false);
-    }
-  };
-
-  return (
-    <Modal.Root open={project !== undefined} onOpenChange={(o) => !o && onClose()}>
-      <Modal.Portal>
-        <Modal.Backdrop />
-        <Modal.Viewport>
-          <Modal.Popup>
-            <Modal.Title>{t("project.delete.title", { title: project?.title ?? "" })}</Modal.Title>
-            <Modal.Body>
-              <div className="ev-form-stack">
-                {error && <div className="ev-error-banner">{error}</div>}
-                <Text style={{ margin: 0 }}>
-                  {t("project.delete.bodyPrefix")}
-                  <strong>{t("project.delete.bodyStrong")}</strong>
-                  {t("project.delete.bodySuffix")}
-                </Text>
-              </div>
-            </Modal.Body>
-            <Modal.Actions>
-              <Modal.Close render={<Button hierarchy="secondary">{t("common.cancel")}</Button>} />
-              <Button
-                hierarchy="primary"
-                semantic="negative"
-                pending={deleting}
-                onClick={() => void confirm()}
-              >
-                {t("project.delete.confirm")}
-              </Button>
             </Modal.Actions>
           </Modal.Popup>
         </Modal.Viewport>

@@ -8,6 +8,7 @@ import { Button, PageHeader, Section, TextArea } from "@earendil-works/elanor-re
 import {
   ConfigBundleSchema,
   parseWithSchema,
+  type ReadinessReport,
   type SystemDiagnosticsResponse,
 } from "@eevee/protocol";
 import { useCallback, useEffect, useState } from "react";
@@ -35,6 +36,7 @@ export function SystemTab() {
   const [transferError, setTransferError] = useState<string | undefined>(undefined);
 
   const [diag, setDiag] = useState<SystemDiagnosticsResponse | undefined>(undefined);
+  const [readiness, setReadiness] = useState<ReadinessReport | undefined>(undefined);
   const [loadingDiag, setLoadingDiag] = useState(false);
   const [diagError, setDiagError] = useState<string | undefined>(undefined);
 
@@ -59,7 +61,9 @@ export function SystemTab() {
     setLoadingDiag(true);
     setDiagError(undefined);
     try {
-      setDiag(await api.getDiagnostics());
+      const [nextDiag, nextReady] = await Promise.all([api.getDiagnostics(), api.ready()]);
+      setDiag(nextDiag);
+      setReadiness(nextReady);
     } catch (err) {
       setDiagError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -95,6 +99,7 @@ export function SystemTab() {
       const parsed = parseWithSchema(ConfigBundleSchema, JSON.parse(bundleJson), "ConfigBundle");
       await api.importConfig(parsed);
       await refreshEngineSettingsAndModels(true);
+      await loadDiagnostics();
       showToast(t("config.importedNotice"));
     } catch (err) {
       setTransferError(err instanceof Error ? err.message : String(err));
@@ -170,7 +175,7 @@ export function SystemTab() {
         <PageHeader.Root className="ev-section-header">
           <PageHeader.Row>
             <PageHeader.Title level={2} className="ev-section-title">
-              {t("system.diagnostics.title")}
+              {t("system.readiness.title")}
             </PageHeader.Title>
             <PageHeader.Actions>
               <Button
@@ -183,6 +188,42 @@ export function SystemTab() {
                 {t("common.refresh")}
               </Button>
             </PageHeader.Actions>
+          </PageHeader.Row>
+        </PageHeader.Root>
+
+        {readiness && (
+          <div className="ev-settings-card ev-form-stack">
+            <div className="ev-inline-actions">
+              <span className="eevee-badge" data-tone={readiness.ready ? "positive" : "warning"}>
+                {readiness.ready ? t("system.readiness.ready") : t("system.readiness.notReady")}
+              </span>
+              {readiness.ready && (
+                <span className="ev-inline-muted">{t("system.readiness.allChecksPassed")}</span>
+              )}
+            </div>
+            {readiness.issues.length > 0 && (
+              <div className="ev-diagnostic-list">
+                {readiness.issues.map((issue) => (
+                  <div key={`${issue.area}:${issue.code}`} className="ev-diagnostic-item">
+                    <span className="eevee-badge" data-tone="warning">
+                      {issue.area}
+                    </span>
+                    <span className="ev-chip-id">{issue.code}</span>
+                    <span>{issue.message}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </Section.Root>
+
+      <Section.Root className="ev-settings-section">
+        <PageHeader.Root className="ev-section-header">
+          <PageHeader.Row>
+            <PageHeader.Title level={2} className="ev-section-title">
+              {t("system.diagnostics.title")}
+            </PageHeader.Title>
           </PageHeader.Row>
         </PageHeader.Root>
 
@@ -213,13 +254,21 @@ export function SystemTab() {
                       >
                         {p.state}
                       </span>
-                      {p.activeWorkers !== undefined && p.totalWorkers !== undefined && (
+                      {p.activeTickets !== undefined && p.totalTickets !== undefined && (
                         <span className="ev-mono ev-prompt-template-preview">
-                          {p.activeWorkers}/{p.totalWorkers} W
+                          {t("system.diagnostics.ticketsCount", {
+                            active: p.activeTickets,
+                            total: p.totalTickets,
+                          })}
+                        </span>
+                      )}
+                      {p.pendingInbox !== undefined && p.pendingInbox > 0 && (
+                        <span className="eevee-badge" data-tone="warning">
+                          {t("system.diagnostics.inboxCount", { count: p.pendingInbox })}
                         </span>
                       )}
                       {p.dreamerRunning && (
-                        <span className="eevee-badge" data-tone="warning">
+                        <span className="eevee-badge" data-tone="info">
                           Dreamer
                         </span>
                       )}

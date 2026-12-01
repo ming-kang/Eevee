@@ -1,7 +1,6 @@
-import type { BoardViewPayload } from "@eevee/protocol";
 import { marked } from "marked";
 import { slugifyHeading } from "../markdown-utils.ts";
-import type { DisplayItem, FindMatch, OutlineEntry, OutlineSection, VisualStage } from "./types.ts";
+import type { DisplayItem, FindMatch, OutlineEntry, OutlineSection } from "./types.ts";
 
 function extractReplyHeadings(text: string, assistantKey: string): OutlineSection[] {
   const prefix = assistantKey.replace(/[^a-zA-Z0-9_-]/g, "-");
@@ -125,33 +124,4 @@ export function findMatches(items: readonly DisplayItem[], query: string): FindM
     if (hits > 0) matches.push({ key: item.key, hits });
   }
   return matches;
-}
-
-export function deriveBoardSummary(board: BoardViewPayload | undefined): {
-  readonly stage: VisualStage;
-  readonly pendingQuestions: number;
-  readonly activeWorkers: number;
-  readonly runningTasks: number;
-  readonly openTickets: number;
-} {
-  if (!board) {
-    return {
-      stage: "idle",
-      pendingQuestions: 0,
-      activeWorkers: 0,
-      runningTasks: 0,
-      openTickets: 0,
-    };
-  }
-  const pendingQuestions = board.questions.filter(
-    (q) => q.answeredAt === undefined && q.withdrawnAt === undefined,
-  ).length;
-  const activeWorkers = board.workers.filter(
-    (w) => w.status === "running" || w.status === "queued",
-  ).length;
-  const runningTasks = board.workers.reduce((sum, w) => sum + w.activeTaskCount, 0);
-  const openTickets = board.tickets.filter((t) => t.status === "open").length;
-  const stage: VisualStage =
-    pendingQuestions > 0 ? "answer" : activeWorkers > 0 || runningTasks > 0 ? "working" : "idle";
-  return { stage, pendingQuestions, activeWorkers, runningTasks, openTickets };
 }

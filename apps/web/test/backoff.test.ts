@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { runBackoffStream } from "../src/lib/hooks.ts";
+import { runBackoffStream } from "../src/lib/backoff.ts";
 
 test("runBackoffStream retries with backoff, resets on activity, and stops cleanly on stop() or abort", async () => {
   const controller = new AbortController();

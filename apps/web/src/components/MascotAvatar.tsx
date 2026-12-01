@@ -34,6 +34,18 @@ export function RouterAvatar({
   return <MascotImg src={MASCOT_AVATARS[mascot]} size={size} />;
 }
 
+export function TicketAvatar({
+  ticketId,
+  mascot,
+  size = 16,
+}: {
+  readonly ticketId: string;
+  readonly mascot: MascotId;
+  readonly size?: number;
+}) {
+  return <MascotImg src={workerAvatarUrl(ticketId, mascot)} size={size} />;
+}
+
 export function WorkerAvatar({
   workerId,
   mascot,

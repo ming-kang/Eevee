@@ -1,6 +1,6 @@
-import type { ProjectId, WorkerId } from "@eevee/protocol";
+import type { ProjectId, TicketId } from "@eevee/protocol";
+import { useCallback, useEffect, useState } from "react";
 
-export type ProjectSubView = "chat" | "memory" | "usage";
 export type SettingsSection =
   | "general"
   | "memory"
@@ -12,70 +12,166 @@ export type SettingsSection =
   | "config"
   | "system";
 
+export type ProjectSection =
+  | { readonly kind: "router" }
+  | { readonly kind: "inbox" }
+  | { readonly kind: "ticket"; readonly ticketId: TicketId }
+  | { readonly kind: "memory" }
+  | { readonly kind: "usage" };
+
 export type Route =
-  | { readonly name: "overview" }
+  | { readonly name: "root" }
   | {
       readonly name: "project";
-      readonly pid: ProjectId;
-      readonly view: ProjectSubView;
-      readonly workerId?: WorkerId;
+      readonly projectId: ProjectId;
+      readonly section: ProjectSection;
     }
-  | { readonly name: "control"; readonly section: SettingsSection };
+  | { readonly name: "settings"; readonly section: SettingsSection };
 
-export function parseRoute(hash: string): Route {
-  const raw = hash.replace(/^#\/?/, "").split("?")[0] ?? "";
-  if (raw === "" || raw === "overview") return { name: "overview" };
-  const parts = raw
-    .split("/")
-    .filter(Boolean)
-    .map((p) => {
-      try {
-        return decodeURIComponent(p);
-      } catch {
-        return p;
-      }
-    });
-  if (parts[0] === "control") {
-    const sec = parts[1];
-    const section: SettingsSection =
-      sec === "general" ||
-      sec === "memory" ||
-      sec === "providers" ||
-      sec === "models" ||
-      sec === "mcp" ||
-      sec === "skills" ||
-      sec === "prompts" ||
-      sec === "config" ||
-      sec === "system"
-        ? sec
-        : "general";
-    return { name: "control", section };
+const SETTINGS_SECTIONS: ReadonlySet<string> = new Set<SettingsSection>([
+  "general",
+  "memory",
+  "providers",
+  "models",
+  "mcp",
+  "skills",
+  "prompts",
+  "config",
+  "system",
+]);
+
+const TICKET_ID_RE = /^ticket-[a-z0-9]{6}$/;
+
+export const LAST_PROJECT_STORAGE_KEY = "eevee.lastProjectId";
+
+function safeDecode(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
   }
-  if (parts[0] === "p" && parts[1]) {
-    const pid = parts[1] as ProjectId;
-    if (parts[2] === "memory") return { name: "project", pid, view: "memory" };
-    if (parts[2] === "usage") return { name: "project", pid, view: "usage" };
-    if (parts[2] === "w" && parts[3]) {
-      return { name: "project", pid, view: "chat", workerId: parts[3] as WorkerId };
-    }
-    return { name: "project", pid, view: "chat" };
-  }
-  return { name: "overview" };
 }
 
-export function formatRoute(route: Route): string {
-  if (route.name === "overview") return "#/overview";
-  if (route.name === "control") return `#/control/${route.section}`;
-  const pid = encodeURIComponent(route.pid);
-  if (route.view === "memory") return `#/p/${pid}/memory`;
-  if (route.view === "usage") return `#/p/${pid}/usage`;
-  if (route.workerId) return `#/p/${pid}/w/${encodeURIComponent(route.workerId)}`;
-  return `#/p/${pid}`;
+export function parseRoute(pathname: string, hash?: string): Route {
+  const raw = hash?.startsWith("#/") ? hash.slice(1) : pathname;
+  const clean = raw.replace(/[?#].*$/, "");
+  const parts = clean.split("/").filter(Boolean).map(safeDecode);
+
+  if (parts.length === 0) return { name: "root" };
+
+  if (parts[0] === "settings") {
+    const rawSection = parts[1] ?? "general";
+    const section: SettingsSection = SETTINGS_SECTIONS.has(rawSection)
+      ? (rawSection as SettingsSection)
+      : "general";
+    return { name: "settings", section };
+  }
+
+  if (parts[0] === "projects" && parts[1]) {
+    const projectId = parts[1] as ProjectId;
+    const sub = parts[2];
+    if (!sub || sub === "router") {
+      return { name: "project", projectId, section: { kind: "router" } };
+    }
+    if (sub === "inbox") {
+      return { name: "project", projectId, section: { kind: "inbox" } };
+    }
+    if (sub === "memory") {
+      return { name: "project", projectId, section: { kind: "memory" } };
+    }
+    if (sub === "usage") {
+      return { name: "project", projectId, section: { kind: "usage" } };
+    }
+    if (sub === "tickets" && parts[3] && TICKET_ID_RE.test(parts[3])) {
+      return {
+        name: "project",
+        projectId,
+        section: { kind: "ticket", ticketId: parts[3] as TicketId },
+      };
+    }
+    return { name: "project", projectId, section: { kind: "router" } };
+  }
+
+  return { name: "root" };
 }
 
-export function navigate(route: Route): void {
-  const target = formatRoute(route);
-  if (window.location.hash !== target) {
-    window.location.hash = target;
+export function routeToPath(route: Route): string {
+  if (route.name === "root") return "/";
+  if (route.name === "settings") return `/settings/${route.section}`;
+  const base = `/projects/${encodeURIComponent(route.projectId)}`;
+  switch (route.section.kind) {
+    case "router":
+      return `${base}/router`;
+    case "inbox":
+      return `${base}/inbox`;
+    case "ticket":
+      return `${base}/tickets/${encodeURIComponent(route.section.ticketId)}`;
+    case "memory":
+      return `${base}/memory`;
+    case "usage":
+      return `${base}/usage`;
   }
+}
+
+export function readLastProjectId(storage?: Pick<Storage, "getItem">): ProjectId | undefined {
+  const store = storage ?? (typeof window !== "undefined" ? window.localStorage : undefined);
+  try {
+    const raw = store?.getItem(LAST_PROJECT_STORAGE_KEY)?.trim();
+    return raw ? (raw as ProjectId) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function writeLastProjectId(
+  projectId: ProjectId | undefined,
+  storage?: Pick<Storage, "setItem" | "removeItem">,
+): void {
+  const store = storage ?? (typeof window !== "undefined" ? window.localStorage : undefined);
+  try {
+    if (projectId) store?.setItem(LAST_PROJECT_STORAGE_KEY, projectId);
+    else store?.removeItem(LAST_PROJECT_STORAGE_KEY);
+  } catch {}
+}
+
+export function resolveFallbackProjectId(
+  projects: readonly { readonly id: ProjectId }[],
+  lastProjectId: ProjectId | undefined,
+): ProjectId | undefined {
+  if (projects.length === 0) return undefined;
+  if (lastProjectId && projects.some((p) => p.id === lastProjectId)) {
+    return lastProjectId;
+  }
+  return projects[0]?.id;
+}
+
+export function useRoute() {
+  const [route, setRoute] = useState<Route>(() =>
+    typeof window !== "undefined"
+      ? parseRoute(window.location.pathname, window.location.hash)
+      : { name: "root" },
+  );
+
+  useEffect(() => {
+    const onPop = () => {
+      setRoute(parseRoute(window.location.pathname, window.location.hash));
+    };
+    window.addEventListener("popstate", onPop);
+    window.addEventListener("hashchange", onPop);
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      window.removeEventListener("hashchange", onPop);
+    };
+  }, []);
+
+  const navigate = useCallback((next: Route, replace = false) => {
+    const path = routeToPath(next);
+    if (window.location.pathname !== path || window.location.hash.startsWith("#/")) {
+      if (replace) window.history.replaceState(null, "", path);
+      else window.history.pushState(null, "", path);
+    }
+    setRoute(next);
+  }, []);
+
+  return { route, navigate };
 }

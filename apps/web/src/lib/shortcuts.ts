@@ -19,8 +19,8 @@ export function shortcutGroups(): readonly ShortcutGroup[] {
       rows: [
         { keys: [mod, "K"], desc: t("shortcuts.palette") },
         { keys: [mod, ","], desc: t("shortcuts.settings") },
-        { keys: [mod, "B"], desc: t("shortcuts.toggleSide") },
-        { keys: [mod, "Alt", "B"], desc: t("shortcuts.toggleRail") },
+        { keys: [mod, "B"], desc: t("shortcuts.toggleNav") },
+        { keys: [mod, "Alt", "B"], desc: t("shortcuts.toggleInspector") },
         { keys: ["?"], desc: t("shortcuts.sheet") },
       ],
     },
@@ -30,16 +30,14 @@ export function shortcutGroups(): readonly ShortcutGroup[] {
         { keys: [mod, "F"], desc: t("shortcuts.find") },
         { keys: ["Enter"], desc: t("shortcuts.sendOrNext") },
         { keys: ["Shift", "Enter"], desc: t("shortcuts.newlineOrPrev") },
-        { keys: [mod, "Enter"], desc: t("shortcuts.altSend") },
-        { keys: ["Esc", "Esc"], desc: t("shortcuts.interrupt") },
+        { keys: ["Esc", "Esc"], desc: t("shortcuts.pause") },
       ],
     },
     {
       group: t("shortcuts.group.panel"),
       rows: [
-        { keys: ["1–9"], desc: t("shortcuts.questionDigit") },
         { keys: ["Esc"], desc: t("shortcuts.closeOverlay") },
-        { keys: [mod, "S"], desc: t("shortcuts.saveMemory") },
+        { keys: [mod, "S"], desc: t("shortcuts.saveEdits") },
       ],
     },
   ];

@@ -1,6 +1,6 @@
 import { CheckIcon, ContentCopyIcon, DescriptionIcon } from "@earendil-works/elanor-icons-react";
-import { Button, Chip } from "@earendil-works/elanor-react";
-import type { WorkerId } from "@eevee/protocol";
+import { Chip } from "@earendil-works/elanor-react";
+import type { TicketId } from "@eevee/protocol";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { formatBytes, formatClock, shortPath } from "../lib/format.ts";
 import { type LocaleKey, useI18n } from "../lib/i18n.ts";
@@ -19,7 +19,7 @@ type TranslateFn = (key: LocaleKey, params?: Readonly<Record<string, string | nu
 
 type ItemRenderContext = {
   readonly t: TranslateFn;
-  readonly onOpenWorker?: (workerId: WorkerId) => void;
+  readonly onInspectTicket?: (ticketId: TicketId) => void;
   readonly onPreviewImage: (image: LightboxImage) => void;
   readonly highlightKey?: string;
   readonly wrapClass?: string;
@@ -130,11 +130,13 @@ function UserMessageItem({
   wrapClass,
   setRootRef,
   onPreviewImage,
+  onInspectTicket,
 }: {
   readonly item: Extract<DisplayItem, { kind: "user" }>;
   readonly wrapClass?: string;
   readonly setRootRef: (el: HTMLElement | null) => void;
   readonly onPreviewImage: (image: LightboxImage) => void;
+  readonly onInspectTicket?: (ticketId: TicketId) => void;
 }) {
   const { t } = useI18n();
   const [expandedFileKey, setExpandedFileKey] = useState<string | undefined>(undefined);
@@ -240,7 +242,7 @@ function UserMessageItem({
 
         {item.text && (
           <div ref={bodyRef} className="ev-msg-user-body" data-collapsed={collapsed || undefined}>
-            <Markdown text={item.text} />
+            <Markdown text={item.text} onInspectTicket={onInspectTicket} />
           </div>
         )}
 
@@ -354,7 +356,7 @@ function CompactionItemView({
 function renderDisplayItem(item: DisplayItem, ctx: ItemRenderContext): ReactNode {
   const {
     t,
-    onOpenWorker,
+    onInspectTicket,
     onPreviewImage,
     highlightKey,
     wrapClass,
@@ -371,12 +373,13 @@ function renderDisplayItem(item: DisplayItem, ctx: ItemRenderContext): ReactNode
           wrapClass={wrapClass}
           setRootRef={setRootRef}
           onPreviewImage={onPreviewImage}
+          onInspectTicket={onInspectTicket}
         />
       );
 
     case "notice": {
       const label = noticeMetaLabel(item.meta);
-      const { workerId, ticketId } = label;
+      const { ticketId } = label;
       return (
         <div
           ref={setRootRef}
@@ -393,15 +396,21 @@ function renderDisplayItem(item: DisplayItem, ctx: ItemRenderContext): ReactNode
                   {label.badge.text}
                 </span>
               )}
-              {ticketId && <span className="ev-chip-id">{ticketId}</span>}
+              {ticketId &&
+                (onInspectTicket ? (
+                  <button
+                    type="button"
+                    className="ev-ticket-mention-pill"
+                    onClick={() => onInspectTicket(ticketId)}
+                  >
+                    @{ticketId}
+                  </button>
+                ) : (
+                  <span className="ev-chip-id">{ticketId}</span>
+                ))}
             </div>
-            {workerId && onOpenWorker && (
-              <Button hierarchy="tertiary" density="compact" onClick={() => onOpenWorker(workerId)}>
-                {t("transcript.observeWorker", { workerId })}
-              </Button>
-            )}
           </div>
-          <Markdown text={item.text} />
+          {item.text && <Markdown text={item.text} onInspectTicket={onInspectTicket} />}
         </div>
       );
     }
@@ -491,20 +500,21 @@ function renderDisplayItem(item: DisplayItem, ctx: ItemRenderContext): ReactNode
         >
           <div className="ev-proc-body ev-proc-stack">
             {item.actions.map((act) => {
-              const workerId = act.workerId;
+              const ticketId = act.ticketId;
               return (
                 <div key={act.id} className="ev-dispatch-card">
                   <div className="ev-dispatch-head">
                     <span className="ev-dispatch-verb">{act.verb}</span>
-                    {act.target && <span className="ev-chip-id">{act.target}</span>}
-                    {workerId && onOpenWorker && (
+                    {ticketId && onInspectTicket ? (
                       <button
                         type="button"
-                        className="ev-chip-id ev-dispatch-link"
-                        onClick={() => onOpenWorker(workerId)}
+                        className="ev-ticket-mention-pill"
+                        onClick={() => onInspectTicket(ticketId)}
                       >
-                        {t("transcript.openWorker", { workerId })}
+                        @{ticketId}
                       </button>
+                    ) : (
+                      act.target && <span className="ev-chip-id">{act.target}</span>
                     )}
                   </div>
                   {act.detail && <span className="ev-dispatch-detail">{act.detail}</span>}
@@ -591,7 +601,7 @@ function renderDisplayItem(item: DisplayItem, ctx: ItemRenderContext): ReactNode
             <TranscriptItemView
               key={child.key}
               item={child}
-              onOpenWorker={onOpenWorker}
+              onInspectTicket={onInspectTicket}
               highlightKey={highlightKey}
               revealedEditKey={childRevealedEditKey}
               flashEditKey={childFlashEditKey}
@@ -613,6 +623,7 @@ function renderDisplayItem(item: DisplayItem, ctx: ItemRenderContext): ReactNode
               text={item.text}
               streaming={item.streaming === true}
               headingPrefix={headingPrefix}
+              onInspectTicket={onInspectTicket}
             />
           )}
           {item.error && (
@@ -631,14 +642,14 @@ function renderDisplayItem(item: DisplayItem, ctx: ItemRenderContext): ReactNode
 
 export function TranscriptItemView({
   item,
-  onOpenWorker,
+  onInspectTicket,
   highlightKey,
   registerItemNode,
   revealedEditKey,
   flashEditKey,
 }: {
   readonly item: DisplayItem;
-  readonly onOpenWorker?: (workerId: WorkerId) => void;
+  readonly onInspectTicket?: (ticketId: TicketId) => void;
   readonly highlightKey?: string;
   readonly registerItemNode?: (key: string, el: HTMLElement | null) => void;
   readonly revealedEditKey?: string;
@@ -658,7 +669,7 @@ export function TranscriptItemView({
     <>
       {renderDisplayItem(item, {
         t,
-        onOpenWorker,
+        onInspectTicket,
         onPreviewImage: setLightboxImage,
         highlightKey,
         wrapClass: highlightKey === item.key ? "ev-find-current" : undefined,

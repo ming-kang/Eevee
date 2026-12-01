@@ -1,4 +1,4 @@
-import type { NoticeData, TaskNotificationData, WorkerId } from "@eevee/protocol";
+import type { NoticeData, TaskNotificationData, TicketId } from "@eevee/protocol";
 
 export type DiffLine = {
   readonly id: number;
@@ -23,7 +23,7 @@ export type DispatchAction = {
   readonly tool: string;
   readonly verb: string;
   readonly target?: string;
-  readonly workerId?: WorkerId;
+  readonly ticketId?: TicketId;
   readonly detail?: string;
   readonly status: "run" | "ok" | "err";
 };
@@ -156,36 +156,9 @@ export type DisplayItem =
       readonly activity: readonly ActivityCount[];
     };
 
-export type LiveDocView = {
-  readonly busy: boolean;
-  readonly turns: number;
-  readonly partialText: string;
-  readonly partialThinking: string;
-  readonly partialTools: readonly ToolStep[];
-  readonly activeTools: readonly ToolStep[];
-  readonly compacting: boolean;
-  readonly runFailure?: { readonly reason: string; readonly detail?: string };
-  readonly retryError?: string;
-};
-
-export type InboxPreview = {
-  readonly id: number;
-  readonly mode: "steer" | "followUp";
-  readonly text: string;
-};
-
 export type ContextUsage = {
   readonly used: number;
   readonly cached: number;
-};
-
-export type SessionUsageSummary = {
-  readonly input: number;
-  readonly output: number;
-  readonly cacheRead: number;
-  readonly cacheWrite: number;
-  readonly totalTokens: number;
-  readonly cost: number;
 };
 
 export type OutlineSection = {

@@ -3,12 +3,7 @@ import type {
   ComposerTextRange,
   ComposerValue,
 } from "@earendil-works/elanor-react";
-import type {
-  SkillEntry,
-  TicketRecordPayload,
-  WorkerBoardItemPayload,
-  WorkspaceFile,
-} from "@eevee/protocol";
+import type { SkillEntry, TicketRecord, WorkspaceFile } from "@eevee/protocol";
 import { findCodeRanges, overlapsCodeRange } from "./skill-autocomplete.ts";
 
 export type FileChip = {
@@ -18,14 +13,6 @@ export type FileChip = {
   readonly ref: string;
   readonly name: string;
   readonly dir: string;
-};
-
-export type WorkerChip = {
-  readonly kind: "worker";
-  readonly id: string;
-  readonly label: string;
-  readonly ref: string;
-  readonly name: string;
 };
 
 export type TicketChip = {
@@ -43,7 +30,7 @@ export type SkillChip = {
   readonly name: string;
 };
 
-export type MessageChip = FileChip | WorkerChip | TicketChip | SkillChip;
+export type MessageChip = FileChip | TicketChip | SkillChip;
 export type MessageSegment = ComposerSegment<MessageChip>;
 export type MessageValue = ComposerValue<MessageChip>;
 
@@ -72,17 +59,7 @@ export function fileChip(file: WorkspaceFile): FileChip {
   };
 }
 
-export function workerChip(worker: WorkerBoardItemPayload): WorkerChip {
-  return {
-    kind: "worker",
-    id: chipId("worker"),
-    label: `${worker.id} ${worker.name}`,
-    ref: worker.id,
-    name: worker.name,
-  };
-}
-
-export function ticketChip(ticket: TicketRecordPayload): TicketChip {
+export function ticketChip(ticket: Pick<TicketRecord, "id" | "title">): TicketChip {
   return {
     kind: "ticket",
     id: chipId("ticket"),
@@ -101,10 +78,6 @@ export function chipText(chip: MessageChip): string {
   return /\s/.test(chip.ref) ? `@"${chip.ref}"` : `@${chip.ref}`;
 }
 
-/**
- * The engine only recognizes `@mentions` and `/skill:` invocations bounded by whitespace, so each
- * chip is kept apart from the text beside it.
- */
 export function messageText(value: MessageValue): string {
   let text = "";
   let afterChip = false;

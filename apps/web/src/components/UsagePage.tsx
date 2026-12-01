@@ -1,5 +1,6 @@
 import { RefreshIcon } from "@earendil-works/elanor-icons-react";
 import {
+  Button,
   Heading,
   IconButton,
   Meter,
@@ -23,7 +24,6 @@ import {
 } from "../lib/usage-charts.ts";
 import { useAbortableAsync } from "../lib/useAbortableAsync.ts";
 import { EvTooltip } from "./EvTooltip.tsx";
-import { ProjectHeader } from "./ProjectHeader.tsx";
 import { ProviderIcon } from "./ProviderIcon.tsx";
 
 function UsageStackedBarChart({
@@ -234,12 +234,10 @@ function UsageActivityHeatmap({ cells }: { readonly cells: readonly HeatmapCell[
 
 export function UsagePage({
   project,
-  onSelectView,
-  onEditProject,
+  onBackToRouter,
 }: {
   readonly project: ProjectSummary;
-  readonly onSelectView: (view: "chat" | "memory" | "usage") => void;
-  readonly onEditProject: () => void;
+  readonly onBackToRouter: () => void;
 }) {
   const { t } = useI18n();
   const [usage, setUsage] = useState<ProjectUsageResponse | undefined>(undefined);
@@ -302,12 +300,17 @@ export function UsagePage({
 
   return (
     <section className="ev-page">
-      <ProjectHeader
-        project={project}
-        view="usage"
-        onSelectView={onSelectView}
-        onEditProject={onEditProject}
-        actions={
+      <header className="ev-stage-header">
+        <div className="ev-stage-header-lead">
+          <Button hierarchy="tertiary" density="compact" onClick={onBackToRouter}>
+            {t("nav.router")}
+          </Button>
+          <span className="ev-breadcrumb-sep" aria-hidden="true">
+            /
+          </span>
+          <h1 className="ev-page-title">{t("project.tab.usage")}</h1>
+        </div>
+        <div className="ev-stage-header-actions">
           <EvTooltip content={t("usage.refresh")} side="bottom">
             <IconButton
               aria-label={t("usage.refresh")}
@@ -317,8 +320,8 @@ export function UsagePage({
               <RefreshIcon width={16} height={16} />
             </IconButton>
           </EvTooltip>
-        }
-      />
+        </div>
+      </header>
 
       <div className="ev-page-scroll">
         <div className="ev-page-narrow">

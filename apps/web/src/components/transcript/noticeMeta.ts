@@ -3,7 +3,6 @@ import type {
   NoticeData,
   TaskNotificationData,
   TicketId,
-  WorkerId,
 } from "@eevee/protocol";
 import { taskStatusLabel, taskStatusStage, taskStatusTone } from "../../lib/format.ts";
 import { type LocaleKey, t } from "../../lib/i18n.ts";
@@ -13,7 +12,6 @@ export type NoticeLabelInfo = {
   readonly title: string;
   readonly tone: "default" | "danger";
   readonly stage: VisualStage;
-  readonly workerId?: WorkerId;
   readonly ticketId?: TicketId;
   readonly badge?: {
     readonly text: string;
@@ -53,11 +51,18 @@ function noticeDataLabel(data: NoticeData): NoticeLabelInfo {
   switch (data.type) {
     case "handoff":
       return {
-        title: t("transcript.notice.handoff", { name: data.workerName || data.workerId }),
+        title: t("transcript.notice.handoff", { title: data.ticketTitle || data.ticketId }),
         tone: "default",
         stage: "done",
-        workerId: data.workerId,
-        ...(data.ticketId !== undefined ? { ticketId: data.ticketId } : {}),
+        ticketId: data.ticketId,
+      };
+    case "execution_failed":
+      return {
+        title: t("transcript.notice.executionFailed", { title: data.ticketTitle || data.ticketId }),
+        tone: "danger",
+        stage: "blocked",
+        ticketId: data.ticketId,
+        badge: { text: data.reason, tone: "negative" },
       };
     case "ticket_updated":
       return {
@@ -68,20 +73,23 @@ function noticeDataLabel(data: NoticeData): NoticeLabelInfo {
         tone: "default",
         stage: "done",
         ticketId: data.ticketId,
+        badge: { text: `r${data.revision}`, tone: "info" },
       };
-    case "worker_failed":
+    case "inbox_answered":
       return {
-        title: t("transcript.notice.workerFailed", { name: data.workerName || data.workerId }),
-        tone: "danger",
-        stage: "blocked",
-        workerId: data.workerId,
-        ...(data.ticketId !== undefined ? { ticketId: data.ticketId } : {}),
-      };
-    case "question_answered":
-      return {
-        title: t("transcript.notice.questionAnswered", { questionId: data.questionId }),
+        title: t("transcript.notice.inboxAnswered", { inboxId: data.inboxId }),
         tone: "default",
         stage: "done",
+        ...(data.ticketId !== undefined ? { ticketId: data.ticketId } : {}),
+        badge: { text: data.kind, tone: "positive" },
+      };
+    case "inbox_dismissed":
+      return {
+        title: t("transcript.notice.inboxDismissed", { inboxId: data.inboxId }),
+        tone: "default",
+        stage: "idle",
+        ...(data.ticketId !== undefined ? { ticketId: data.ticketId } : {}),
+        badge: { text: data.kind, tone: "warning" },
       };
   }
 }

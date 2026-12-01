@@ -1,12 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type {
-  BoardViewPayload,
-  SkillEntry,
-  TicketRecordPayload,
-  WorkerBoardItemPayload,
-  WorkspaceFile,
-} from "@eevee/protocol";
+import type { SkillEntry, TicketView, WorkspaceFile } from "@eevee/protocol";
 import {
   chipForItem,
   mentionItems,
@@ -24,7 +18,6 @@ import {
   normalizeMessageValue,
   skillChip,
   ticketChip,
-  workerChip,
 } from "../src/lib/composer-value.ts";
 
 const file = (path: string): WorkspaceFile => {
@@ -51,30 +44,23 @@ const skill = (name: string, description = ""): SkillEntry => ({
   effectiveMode: "model",
 });
 
-const worker: WorkerBoardItemPayload = {
-  id: "worker-111111",
-  ticketId: "ticket-111111",
-  name: "backend",
-  cwd: "/repo",
-  conversationId: 2,
-  createdAt: 1,
-  status: "running",
+const ticketView: TicketView = {
+  ticket: {
+    id: "ticket-111111",
+    title: "Fix login",
+    body: "",
+    todos: [],
+    status: "open",
+    revision: 1,
+    createdAt: 1,
+    updatedAt: 1,
+  },
+  displayStatus: "active",
+  activity: "running",
   activeTaskCount: 0,
   tasks: [],
+  pendingInboxCount: 0,
 };
-
-const ticket: TicketRecordPayload = {
-  id: "ticket-111111",
-  workerId: "worker-111111",
-  title: "Fix login",
-  body: "",
-  todos: [],
-  status: "open",
-  createdAt: 1,
-  updatedAt: 1,
-};
-
-const board: BoardViewPayload = { workers: [worker], tickets: [ticket], questions: [] };
 
 test("messageText writes chips in the form the engine resolves", () => {
   const value: MessageValue = [
@@ -83,15 +69,13 @@ test("messageText writes chips in the form the engine resolves", () => {
     " with ",
     fileChip(file("docs/my notes.md")),
     " for ",
-    workerChip(worker),
-    " and ",
-    ticketChip(ticket),
+    ticketChip(ticketView.ticket),
     " using ",
     skillChip(skill("review")),
   ];
   assert.equal(
     messageText(value),
-    'Compare @src/app.ts with @"docs/my notes.md" for @worker-111111 and @ticket-111111 using /skill:review',
+    'Compare @src/app.ts with @"docs/my notes.md" for @ticket-111111 using /skill:review',
   );
 });
 
@@ -126,6 +110,7 @@ test("isInsideCode counts a chip as one character and detects code spans and fen
 test("suggestionTarget maps triggers to mention scopes and skill lookups", () => {
   const characters = SUGGESTION_TRIGGERS.map((trigger) => trigger.character);
   assert.ok(characters.includes("@files:"));
+  assert.ok(characters.includes("@tickets:"));
   assert.ok(characters.includes("/skill:"));
 
   const range = { start: 0, end: 1 };
@@ -134,10 +119,10 @@ test("suggestionTarget maps triggers to mention scopes and skill lookups", () =>
     scope: "all",
     query: "src",
   });
-  assert.deepEqual(suggestionTarget({ character: "@workers:", query: "w", range }), {
+  assert.deepEqual(suggestionTarget({ character: "@tickets:", query: "fix", range }), {
     kind: "mention",
-    scope: "workers",
-    query: "w",
+    scope: "tickets",
+    query: "fix",
   });
   assert.deepEqual(suggestionTarget({ character: "/skill:", query: "rev", range }), {
     kind: "skill",
@@ -158,15 +143,15 @@ test("searchesFiles only searches the workspace for unscoped and file mentions",
   assert.equal(searchesFiles({ kind: "skill", explicit: true, query: "" }), false);
 });
 
-test("suggestion items list files before board entries and become matching chips", () => {
-  const items = mentionItems([file("src/app.ts")], board, "", "all");
+test("suggestion items list files before tickets and become matching chips", () => {
+  const items = mentionItems([file("src/app.ts")], [ticketView], "", "all");
   assert.deepEqual(
     items.map((item) => item.key),
-    ["file:0:src/app.ts", "worker:worker-111111", "ticket:ticket-111111"],
+    ["file:0:src/app.ts", "ticket:ticket-111111"],
   );
   assert.deepEqual(
     items.map((item) => messageText([chipForItem(item)])),
-    ["@src/app.ts", "@worker-111111", "@ticket-111111"],
+    ["@src/app.ts", "@ticket-111111"],
   );
 
   const skills = skillItems([skill("review"), skill("deploy", "ship a review build")], "rev");

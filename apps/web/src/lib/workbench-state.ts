@@ -1,0 +1,212 @@
+import type {
+  InboxItem,
+  ProjectActivitySummary,
+  ProjectState,
+  TicketActivity,
+  TicketDisplayStatus,
+  TicketId,
+  TicketView,
+} from "@eevee/protocol";
+import type { ProjectSummariesStreamEvent } from "@eevee/protocol/client";
+import type { Route } from "./router.ts";
+import type { VisualStage } from "./transcript/types.ts";
+
+export type InspectorTab = "spec" | "tasks";
+
+export type InspectorState = {
+  readonly open: boolean;
+  readonly ticketId: TicketId | null;
+  readonly tab: InspectorTab;
+};
+
+export const INITIAL_INSPECTOR_STATE: InspectorState = {
+  open: false,
+  ticketId: null,
+  tab: "spec",
+};
+
+export function inspectTicketInPanel(
+  state: InspectorState,
+  ticketId: TicketId,
+  tab?: InspectorTab,
+): InspectorState {
+  return {
+    open: true,
+    ticketId,
+    tab: tab ?? state.tab,
+  };
+}
+
+export function setInspectorTab(state: InspectorState, tab: InspectorTab): InspectorState {
+  if (state.tab === tab) return state;
+  return { ...state, tab };
+}
+
+export function closeInspector(state: InspectorState): InspectorState {
+  if (!state.open) return state;
+  return { ...state, open: false };
+}
+
+export function toggleInspector(
+  state: InspectorState,
+  fallbackTicketId?: TicketId | null,
+): InspectorState {
+  if (state.open) return { ...state, open: false };
+  return {
+    ...state,
+    open: true,
+    ticketId: state.ticketId ?? fallbackTicketId ?? null,
+  };
+}
+
+export function syncInspectorWithRoute(state: InspectorState, route: Route): InspectorState {
+  if (route.name === "project" && route.section.kind === "ticket") {
+    if (state.ticketId === route.section.ticketId) return state;
+    return { ...state, ticketId: route.section.ticketId };
+  }
+  return state;
+}
+
+export function reconcileInspectorWithTickets(
+  state: InspectorState,
+  tickets: readonly TicketView[],
+): InspectorState {
+  if (state.ticketId === null) return state;
+  if (tickets.some((item) => item.ticket.id === state.ticketId)) return state;
+  return { ...state, ticketId: null };
+}
+
+const DISPLAY_STATUS_RANK: Readonly<Record<TicketDisplayStatus, number>> = {
+  needs_you: 0,
+  active: 1,
+  draft: 2,
+  done: 3,
+  cancelled: 4,
+};
+
+const ACTIVITY_RANK: Readonly<Record<TicketActivity, number>> = {
+  running: 0,
+  failed: 1,
+  queued: 2,
+  idle: 3,
+};
+
+export function sortTicketsByPriority(tickets: readonly TicketView[]): TicketView[] {
+  return [...tickets].sort((a, b) => {
+    const statusDiff = DISPLAY_STATUS_RANK[a.displayStatus] - DISPLAY_STATUS_RANK[b.displayStatus];
+    if (statusDiff !== 0) return statusDiff;
+    if (a.displayStatus === "active") {
+      const actA = a.activity ? ACTIVITY_RANK[a.activity] : 4;
+      const actB = b.activity ? ACTIVITY_RANK[b.activity] : 4;
+      if (actA !== actB) return actA - actB;
+    }
+    const timeA = a.ticket.closedAt ?? a.ticket.updatedAt;
+    const timeB = b.ticket.closedAt ?? b.ticket.updatedAt;
+    if (timeB !== timeA) return timeB - timeA;
+    return a.ticket.id.localeCompare(b.ticket.id);
+  });
+}
+
+export function partitionInboxItems(items: readonly InboxItem[]): {
+  readonly pending: InboxItem[];
+  readonly resolved: InboxItem[];
+} {
+  const pending: InboxItem[] = [];
+  const resolved: InboxItem[] = [];
+  for (const item of items) {
+    if (item.status === "pending") pending.push(item);
+    else resolved.push(item);
+  }
+  pending.sort((a, b) => b.createdAt - a.createdAt);
+  resolved.sort((a, b) => b.updatedAt - a.updatedAt);
+  return { pending, resolved };
+}
+
+export function applyProjectSummariesEvent(
+  prev: Readonly<Record<string, ProjectActivitySummary>>,
+  event: ProjectSummariesStreamEvent,
+): Record<string, ProjectActivitySummary> {
+  switch (event.type) {
+    case "snapshot":
+      return { ...event.summaries };
+    case "summary":
+      return { ...prev, [event.projectId]: event.summary };
+    case "removed": {
+      if (!Object.hasOwn(prev, event.projectId)) return { ...prev };
+      const next = { ...prev };
+      delete next[event.projectId];
+      return next;
+    }
+    case "end":
+      return { ...prev };
+  }
+}
+
+export function applyProjectStateVersionGuard(
+  prev: ProjectState | undefined,
+  next: ProjectState,
+): ProjectState {
+  if (prev === undefined || prev.projectId !== next.projectId) return next;
+  return next.version >= prev.version ? next : prev;
+}
+
+export function upsertTicketInProjectState(
+  prev: ProjectState | undefined,
+  updated: TicketView,
+): ProjectState | undefined {
+  if (!prev) return prev;
+  const idx = prev.tickets.findIndex((item) => item.ticket.id === updated.ticket.id);
+  const tickets =
+    idx === -1
+      ? [updated, ...prev.tickets]
+      : prev.tickets.map((item, i) => (i === idx ? updated : item));
+  return { ...prev, tickets };
+}
+
+export function removeTicketFromProjectState(
+  prev: ProjectState | undefined,
+  ticketId: TicketId,
+): ProjectState | undefined {
+  if (!prev) return prev;
+  return { ...prev, tickets: prev.tickets.filter((item) => item.ticket.id !== ticketId) };
+}
+
+export function upsertInboxInProjectState(
+  prev: ProjectState | undefined,
+  updated: InboxItem,
+): ProjectState | undefined {
+  if (!prev) return prev;
+  const idx = prev.inbox.findIndex((item) => item.id === updated.id);
+  const inbox =
+    idx === -1
+      ? [updated, ...prev.inbox]
+      : prev.inbox.map((item, i) => (i === idx ? updated : item));
+  return { ...prev, inbox };
+}
+
+export function projectRailStage(summary: ProjectActivitySummary | undefined): VisualStage {
+  if (!summary) return "idle";
+  if (summary.failedCount > 0 || summary.routerActivity === "failed") return "blocked";
+  if (summary.pendingInboxCount > 0) return "answer";
+  if (summary.runningTicketCount > 0 || summary.routerActivity === "running") return "working";
+  return "idle";
+}
+
+export function routerActivityStage(
+  activity: ProjectState["router"]["activity"] | undefined,
+): VisualStage {
+  if (activity === "running") return "working";
+  if (activity === "failed") return "blocked";
+  return "idle";
+}
+
+export function ticketVisualStage(view: TicketView): VisualStage {
+  if (view.displayStatus === "needs_you") return "answer";
+  if (view.displayStatus === "done") return "done";
+  if (view.displayStatus === "cancelled") return "idle";
+  if (view.displayStatus === "draft") return "idle";
+  if (view.activity === "running") return "working";
+  if (view.activity === "failed") return "blocked";
+  if (view.activity === "queued") return "queued";
+  return "idle";
+}

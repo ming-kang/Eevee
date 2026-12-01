@@ -1,12 +1,14 @@
-import { filePartInner, parseFilePart } from "@eevee/protocol";
+import {
+  type ExtractedToolCall,
+  extractContentThinking,
+  extractContentToolCalls,
+  filePartInner,
+  parseFilePart,
+} from "@eevee/protocol";
 import { isRecord } from "../object.ts";
 import type { UserFilePart, UserImagePart } from "./types.ts";
 
-export type ExtractedToolCall = {
-  readonly id: string;
-  readonly name: string;
-  readonly arguments: Record<string, unknown>;
-};
+export type { ExtractedToolCall };
 
 export function extractText(content: unknown): string {
   if (typeof content === "string") return content;
@@ -65,34 +67,11 @@ export function extractUserParts(content: unknown): {
 }
 
 export function extractThinking(content: unknown): string {
-  if (!Array.isArray(content)) return "";
-  const parts: string[] = [];
-  for (const block of content) {
-    if (isRecord(block) && block.type === "thinking" && typeof block.thinking === "string") {
-      parts.push(block.thinking);
-    }
-  }
-  return parts.join("\n\n");
+  return extractContentThinking(content);
 }
 
 export function extractToolCalls(content: unknown): ExtractedToolCall[] {
-  if (!Array.isArray(content)) return [];
-  const calls: ExtractedToolCall[] = [];
-  for (const block of content) {
-    if (
-      isRecord(block) &&
-      block.type === "toolCall" &&
-      typeof block.id === "string" &&
-      typeof block.name === "string"
-    ) {
-      calls.push({
-        id: block.id,
-        name: block.name,
-        arguments: isRecord(block.arguments) ? block.arguments : {},
-      });
-    }
-  }
-  return calls;
+  return extractContentToolCalls(content);
 }
 
 const DETAIL_KEYS = [
@@ -106,7 +85,6 @@ const DETAIL_KEYS = [
   "title",
   "prompt",
   "message",
-  "workerId",
   "ticketId",
   "taskId",
 ];
@@ -121,18 +99,15 @@ export function formatToolLabel(name: string, args: Record<string, unknown>): st
     const offset = typeof args.offset === "number" ? `:${args.offset}` : "";
     return `${args.path}${offset}`;
   }
-  if (name === "bash" && typeof args.command === "string") return args.command;
+  if ((name === "bash" || name === "powershell") && typeof args.command === "string") {
+    return args.command;
+  }
   if ((name === "edit" || name === "write") && typeof args.path === "string") return args.path;
   if (name === "ticket" && typeof args.action === "string") {
     const action = args.action.trim();
     if (action === "todos") {
       const count = Array.isArray(args.todos) ? args.todos.length : undefined;
       return count !== undefined ? `ticket todos (${count})` : "ticket todos";
-    }
-    if (action === "read") {
-      return typeof args.ticketId === "string" && args.ticketId.trim()
-        ? `ticket read ${args.ticketId.trim()}`
-        : "ticket read";
     }
     const target =
       typeof args.ticketId === "string" && args.ticketId.trim()
@@ -141,23 +116,6 @@ export function formatToolLabel(name: string, args: Record<string, unknown>): st
           ? flatSnippet(args.title)
           : undefined;
     return target ? `ticket ${action} ${target}` : `ticket ${action}`;
-  }
-  if (name === "worker" && typeof args.action === "string") {
-    const action = args.action.trim();
-    const target =
-      typeof args.target === "string" && args.target.trim()
-        ? args.target.trim()
-        : typeof args.workerId === "string" && args.workerId.trim()
-          ? args.workerId.trim()
-          : typeof args.name === "string" && args.name.trim()
-            ? flatSnippet(args.name)
-            : typeof args.title === "string" && args.title.trim()
-              ? flatSnippet(args.title)
-              : typeof args.ticketId === "string" && args.ticketId.trim()
-                ? args.ticketId.trim()
-                : undefined;
-    const suffix = action === "send" && args.whenBusy === "steer" ? " (steer)" : "";
-    return target ? `worker ${action} ${target}${suffix}` : `worker ${action}${suffix}`;
   }
   for (const key of DETAIL_KEYS) {
     const val = args[key];

@@ -8,7 +8,6 @@ import {
   Separator,
 } from "@earendil-works/elanor-react";
 import { useEffect, useId, useRef, useState } from "react";
-import { useBusyDeliveryMode } from "../../lib/composer-prefs.ts";
 import { type Locale, useI18n } from "../../lib/i18n.ts";
 import { EEVEELUTIONS, type MascotId, useMascot } from "../../lib/mascot.ts";
 import {
@@ -236,7 +235,6 @@ export function GeneralTab() {
   const theme = useTheme();
   const typography = useTypography();
   const mascotSetting = useMascot();
-  const busyDelivery = useBusyDeliveryMode();
 
   const isDefaultTypography =
     typography.uiSize === UI_SIZE_BOUNDS.default &&
@@ -393,27 +391,6 @@ export function GeneralTab() {
                 </SegmentedControl.Item>
                 <SegmentedControl.Item value="mono">
                   {t("general.proseFont.mono")}
-                </SegmentedControl.Item>
-              </SegmentedControl.Root>
-            </div>
-            <Separator />
-            <div className="ev-pref-row">
-              <div className="ev-pref-label">{t("general.whenBusy")}</div>
-              <SegmentedControl.Root
-                density="compact"
-                value={[busyDelivery.mode]}
-                onValueChange={(vals) => {
-                  const next = vals[0];
-                  if (next === "followUp" || next === "steer") {
-                    busyDelivery.setMode(next);
-                  }
-                }}
-              >
-                <SegmentedControl.Item value="followUp">
-                  {t("composer.mode.followUp")}
-                </SegmentedControl.Item>
-                <SegmentedControl.Item value="steer">
-                  {t("composer.mode.steer")}
                 </SegmentedControl.Item>
               </SegmentedControl.Root>
             </div>

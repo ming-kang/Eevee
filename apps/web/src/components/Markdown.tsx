@@ -19,6 +19,7 @@ import {
   Table,
   Text,
 } from "@earendil-works/elanor-react";
+import type { TicketId } from "@eevee/protocol";
 import { common, createLowlight } from "lowlight";
 import { type MarkedToken, marked, type Token, type Tokens } from "marked";
 import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -163,7 +164,51 @@ function CopyableInlineCode({ text }: { readonly text: string }) {
   );
 }
 
-function renderInline(tokens: readonly Token[] | undefined, prefix: string): ReactNode {
+const TICKET_MENTION_RE = /(^|[^\w/:-])(@?ticket-[a-z0-9]{6})\b/g;
+const EXACT_TICKET_MENTION_RE = /^@?(ticket-[a-z0-9]{6})$/;
+
+function renderTicketMentionsInText(
+  text: string,
+  prefix: string,
+  onInspectTicket: ((ticketId: TicketId) => void) | undefined,
+): ReactNode {
+  if (!onInspectTicket || !text.includes("ticket-")) return text;
+  const parts: ReactNode[] = [];
+  let lastIndex = 0;
+  let matchIdx = 0;
+  TICKET_MENTION_RE.lastIndex = 0;
+  let match = TICKET_MENTION_RE.exec(text);
+  while (match !== null) {
+    const lead = match[1] ?? "";
+    const token = match[2] ?? "";
+    const tokenStart = match.index + lead.length;
+    if (tokenStart > lastIndex) {
+      parts.push(text.slice(lastIndex, tokenStart));
+    }
+    const ticketId = (token.startsWith("@") ? token.slice(1) : token) as TicketId;
+    parts.push(
+      <button
+        key={`${prefix}.t.${matchIdx++}.${ticketId}`}
+        type="button"
+        className="ev-ticket-mention-pill"
+        onClick={() => onInspectTicket(ticketId)}
+      >
+        @{ticketId}
+      </button>,
+    );
+    lastIndex = tokenStart + token.length;
+    match = TICKET_MENTION_RE.exec(text);
+  }
+  if (parts.length === 0) return text;
+  if (lastIndex < text.length) parts.push(text.slice(lastIndex));
+  return parts;
+}
+
+function renderInline(
+  tokens: readonly Token[] | undefined,
+  prefix: string,
+  onInspectTicket?: (ticketId: TicketId) => void,
+): ReactNode {
   if (!tokens || tokens.length === 0) return null;
   return tokens.map((token, index) => {
     const key = `${prefix}.${index}`;
@@ -171,28 +216,48 @@ function renderInline(tokens: readonly Token[] | undefined, prefix: string): Rea
     switch (token.type) {
       case "text":
         return token.tokens ? (
-          <Fragment key={key}>{renderInline(token.tokens, key)}</Fragment>
+          <Fragment key={key}>{renderInline(token.tokens, key, onInspectTicket)}</Fragment>
         ) : (
-          token.text
+          <Fragment key={key}>
+            {renderTicketMentionsInText(token.text, key, onInspectTicket)}
+          </Fragment>
         );
       case "escape":
         return token.text;
       case "strong":
-        return <Strong key={key}>{renderInline(token.tokens, key)}</Strong>;
+        return <Strong key={key}>{renderInline(token.tokens, key, onInspectTicket)}</Strong>;
       case "em":
-        return <Emphasis key={key}>{renderInline(token.tokens, key)}</Emphasis>;
+        return <Emphasis key={key}>{renderInline(token.tokens, key, onInspectTicket)}</Emphasis>;
       case "del":
-        return <del key={key}>{renderInline(token.tokens, key)}</del>;
-      case "codespan":
+        return <del key={key}>{renderInline(token.tokens, key, onInspectTicket)}</del>;
+      case "codespan": {
+        const exactTicket = onInspectTicket
+          ? EXACT_TICKET_MENTION_RE.exec(token.text.trim())
+          : null;
+        if (exactTicket?.[1] && onInspectTicket) {
+          const ticketId = exactTicket[1] as TicketId;
+          return (
+            <button
+              key={key}
+              type="button"
+              className="ev-ticket-mention-pill"
+              onClick={() => onInspectTicket(ticketId)}
+            >
+              @{ticketId}
+            </button>
+          );
+        }
         return <CopyableInlineCode key={key} text={token.text} />;
+      }
       case "br":
         return <br key={key} />;
       case "link": {
         const href = safeHref(token.href);
-        if (!href) return <Fragment key={key}>{renderInline(token.tokens, key)}</Fragment>;
+        if (!href)
+          return <Fragment key={key}>{renderInline(token.tokens, key, onInspectTicket)}</Fragment>;
         return (
           <Link key={key} href={href} target="_blank" rel="noreferrer noopener">
-            {renderInline(token.tokens, key)}
+            {renderInline(token.tokens, key, onInspectTicket)}
           </Link>
         );
       }
@@ -318,9 +383,11 @@ function CodeBlock({
 function EditorialTable({
   token,
   tableKey,
+  onInspectTicket,
 }: {
   readonly token: Tokens.Table;
   readonly tableKey: string;
+  readonly onInspectTicket?: (ticketId: TicketId) => void;
 }) {
   const { t } = useI18n();
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -414,7 +481,7 @@ function EditorialTable({
                       align={cellAlign(cellIdx)}
                       data-col-kind={kind}
                     >
-                      {renderInline(cell.tokens, cellKey)}
+                      {renderInline(cell.tokens, cellKey, onInspectTicket)}
                     </Table.HeaderCell>
                   );
                 })}
@@ -435,7 +502,7 @@ function EditorialTable({
                           className={kind === "number" ? "ev-num" : undefined}
                           data-col-kind={kind}
                         >
-                          {renderInline(cell.tokens, cellKey)}
+                          {renderInline(cell.tokens, cellKey, onInspectTicket)}
                         </Table.Cell>
                       );
                     })}
@@ -454,6 +521,7 @@ type RenderBlocksContext = {
   readonly streaming: boolean;
   readonly headingPrefix?: string;
   readonly onPreviewArtifact?: (artifact: PreviewArtifact) => void;
+  readonly onInspectTicket?: (ticketId: TicketId) => void;
   headingCounter: number;
 };
 
@@ -477,14 +545,20 @@ function renderBlocks(
             : undefined;
         return (
           <Heading key={key} id={id} level={level} variant="app" size={level <= 4 ? 5 : 6}>
-            {renderInline(token.tokens, key)}
+            {renderInline(token.tokens, key, ctx.onInspectTicket)}
           </Heading>
         );
       }
       case "paragraph":
-        return <Text key={key}>{renderInline(token.tokens, key)}</Text>;
+        return <Text key={key}>{renderInline(token.tokens, key, ctx.onInspectTicket)}</Text>;
       case "text":
-        return <Text key={key}>{token.tokens ? renderInline(token.tokens, key) : token.text}</Text>;
+        return (
+          <Text key={key}>
+            {token.tokens
+              ? renderInline(token.tokens, key, ctx.onInspectTicket)
+              : renderTicketMentionsInText(token.text, key, ctx.onInspectTicket)}
+          </Text>
+        );
       case "code":
         return (
           <CodeBlock
@@ -519,7 +593,14 @@ function renderBlocks(
         );
       }
       case "table":
-        return <EditorialTable key={key} token={token} tableKey={key} />;
+        return (
+          <EditorialTable
+            key={key}
+            token={token}
+            tableKey={key}
+            onInspectTicket={ctx.onInspectTicket}
+          />
+        );
       case "html":
         return (
           <pre key={key} className="ev-pre">
@@ -536,10 +617,12 @@ export function Markdown({
   text,
   streaming = false,
   headingPrefix,
+  onInspectTicket,
 }: {
   readonly text: string;
   readonly streaming?: boolean;
   readonly headingPrefix?: string;
+  readonly onInspectTicket?: (ticketId: TicketId) => void;
 }) {
   const { t } = useI18n();
   const [previewArtifact, setPreviewArtifact] = useState<PreviewArtifact | undefined>(undefined);
@@ -548,6 +631,7 @@ export function Markdown({
     streaming,
     headingPrefix,
     onPreviewArtifact: setPreviewArtifact,
+    onInspectTicket,
     headingCounter: 0,
   };
   return (

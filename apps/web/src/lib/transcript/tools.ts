@@ -1,4 +1,4 @@
-import type { WorkerId } from "@eevee/protocol";
+import type { TicketId } from "@eevee/protocol";
 import { t } from "../i18n.ts";
 import { isRecord } from "../object.ts";
 import { type ExtractedToolCall, formatToolLabel } from "./content.ts";
@@ -18,20 +18,9 @@ export type ToolResultRecord = {
   readonly isError: boolean;
 };
 
-const DISPATCH_TOOLS = new Set([
-  "worker",
-  "ticket",
-  "spawn_worker",
-  "message_worker",
-  "stop_worker",
-  "close_ticket",
-  "inspect_worker",
-  "ask_user",
-  "message_router",
-]);
-
-const WORKER_ID_PATTERN = /^(?:worker-[a-z0-9]{6}|w\d+)$/;
-const WORKER_ID_IN_TEXT_PATTERN = /\b(worker-[a-z0-9]{6}|w\d+)\b/;
+const DISPATCH_TOOLS = new Set(["ticket", "ask_user", "request_review", "inbox"]);
+const TICKET_ID_PATTERN = /^ticket-[a-z0-9]{6}$/;
+const TICKET_ID_IN_TEXT_PATTERN = /\b(ticket-[a-z0-9]{6})\b/;
 
 function nonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
@@ -121,23 +110,6 @@ function buildEditDiff(
 
 function dispatchVerb(call: ExtractedToolCall, running: boolean): string {
   const action = nonEmptyString(call.arguments.action);
-  if (call.name === "worker") {
-    switch (action) {
-      case "spawn":
-        return t(running ? "transcript.dispatch.spawn.run" : "transcript.dispatch.spawn.done");
-      case "send":
-        if (nonEmptyString(call.arguments.whenBusy) === "steer") {
-          return t(running ? "transcript.dispatch.steer.run" : "transcript.dispatch.steer.done");
-        }
-        return t(running ? "transcript.dispatch.message.run" : "transcript.dispatch.message.done");
-      case "interrupt":
-        return t(running ? "transcript.dispatch.stop.run" : "transcript.dispatch.stop.done");
-      case "inspect":
-        return t(running ? "transcript.dispatch.inspect.run" : "transcript.dispatch.inspect.done");
-      default:
-        return call.name;
-    }
-  }
   if (call.name === "ticket") {
     switch (action) {
       case "create":
@@ -146,12 +118,32 @@ function dispatchVerb(call: ExtractedToolCall, running: boolean): string {
             ? "transcript.dispatch.createTicket.run"
             : "transcript.dispatch.createTicket.done",
         );
+      case "edit":
       case "update":
         return t(
           running
             ? "transcript.dispatch.updateTicket.run"
             : "transcript.dispatch.updateTicket.done",
         );
+      case "start":
+        return t(
+          running ? "transcript.dispatch.startTicket.run" : "transcript.dispatch.startTicket.done",
+        );
+      case "send":
+        return t(
+          running ? "transcript.dispatch.sendTicket.run" : "transcript.dispatch.sendTicket.done",
+        );
+      case "pause":
+        return t(
+          running ? "transcript.dispatch.pauseTicket.run" : "transcript.dispatch.pauseTicket.done",
+        );
+      case "accept":
+        return t(
+          running
+            ? "transcript.dispatch.acceptTicket.run"
+            : "transcript.dispatch.acceptTicket.done",
+        );
+      case "cancel":
       case "close":
         return t(
           running ? "transcript.dispatch.closeTicket.run" : "transcript.dispatch.closeTicket.done",
@@ -163,6 +155,7 @@ function dispatchVerb(call: ExtractedToolCall, running: boolean): string {
             : "transcript.dispatch.deleteTicket.done",
         );
       case "read":
+      case "inspect":
         return t(
           running ? "transcript.dispatch.readTicket.run" : "transcript.dispatch.readTicket.done",
         );
@@ -175,22 +168,14 @@ function dispatchVerb(call: ExtractedToolCall, running: boolean): string {
     }
   }
   switch (call.name) {
-    case "spawn_worker":
-      return t(running ? "transcript.dispatch.spawn.run" : "transcript.dispatch.spawn.done");
-    case "message_worker":
-      return t(running ? "transcript.dispatch.message.run" : "transcript.dispatch.message.done");
-    case "stop_worker":
-      return t(running ? "transcript.dispatch.stop.run" : "transcript.dispatch.stop.done");
-    case "close_ticket":
-      return t(
-        running ? "transcript.dispatch.closeTicket.run" : "transcript.dispatch.closeTicket.done",
-      );
-    case "inspect_worker":
-      return t(running ? "transcript.dispatch.inspect.run" : "transcript.dispatch.inspect.done");
     case "ask_user":
       return t(running ? "transcript.dispatch.askUser.run" : "transcript.dispatch.askUser.done");
-    case "message_router":
-      return t(running ? "transcript.dispatch.report.run" : "transcript.dispatch.report.done");
+    case "request_review":
+      return t(
+        running
+          ? "transcript.dispatch.requestReview.run"
+          : "transcript.dispatch.requestReview.done",
+      );
     default:
       return call.name;
   }
@@ -233,41 +218,21 @@ function makeDispatchItem(
 }
 
 function resolveDispatchTarget(call: ExtractedToolCall): string | undefined {
-  const action = nonEmptyString(call.arguments.action);
-  if (call.name === "worker") {
-    if (action === "spawn") {
-      return (
-        nonEmptyString(call.arguments.name) ??
-        nonEmptyString(call.arguments.title) ??
-        nonEmptyString(call.arguments.ticketId)
-      );
-    }
-    return (
-      nonEmptyString(call.arguments.target) ??
-      nonEmptyString(call.arguments.workerId) ??
-      nonEmptyString(call.arguments.ticketId)
-    );
-  }
-  if (call.name === "ticket") {
-    return nonEmptyString(call.arguments.ticketId) ?? nonEmptyString(call.arguments.title);
-  }
   return (
-    nonEmptyString(call.arguments.name) ??
-    nonEmptyString(call.arguments.workerId) ??
-    nonEmptyString(call.arguments.ticketId)
+    nonEmptyString(call.arguments.ticketId) ??
+    nonEmptyString(call.arguments.title) ??
+    nonEmptyString(call.arguments.summary)
   );
 }
 
-function resolveDispatchWorkerId(
+function resolveDispatchTicketId(
   call: ExtractedToolCall,
   result: ToolResultRecord | undefined,
-): WorkerId | undefined {
-  const explicitWorkerId = nonEmptyString(call.arguments.workerId);
-  if (explicitWorkerId) return explicitWorkerId as WorkerId;
-  const target = nonEmptyString(call.arguments.target);
-  if (target && WORKER_ID_PATTERN.test(target)) return target as WorkerId;
-  const fromResult = result?.text.match(WORKER_ID_IN_TEXT_PATTERN)?.[1];
-  return fromResult ? (fromResult as WorkerId) : undefined;
+): TicketId | undefined {
+  const explicit = nonEmptyString(call.arguments.ticketId);
+  if (explicit && TICKET_ID_PATTERN.test(explicit)) return explicit as TicketId;
+  const fromResult = result?.text.match(TICKET_ID_IN_TEXT_PATTERN)?.[1];
+  return fromResult ? (fromResult as TicketId) : undefined;
 }
 
 function buildDispatchAction(
@@ -276,14 +241,14 @@ function buildDispatchAction(
   result: ToolResultRecord | undefined,
 ): DispatchAction {
   const target = resolveDispatchTarget(call);
-  const workerId = resolveDispatchWorkerId(call, result);
+  const ticketId = resolveDispatchTicketId(call, result);
   const running = isStepLive(status);
   return {
     id: call.id,
     tool: call.name,
     verb: dispatchVerb(call, running),
     ...(target ? { target } : {}),
-    ...(workerId ? { workerId } : {}),
+    ...(ticketId ? { ticketId } : {}),
     ...(result?.text ? { detail: result.text.slice(0, 260) } : {}),
     status: running ? "run" : status === "error" ? "err" : "ok",
   };

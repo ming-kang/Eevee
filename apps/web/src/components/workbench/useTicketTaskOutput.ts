@@ -1,9 +1,4 @@
-import type {
-  BackgroundTaskRecordPayload,
-  ProjectId,
-  TaskReadMode,
-  WorkerId,
-} from "@eevee/protocol";
+import type { BackgroundTaskRecord, ProjectId, TaskReadMode, TicketId } from "@eevee/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../lib/api.ts";
 import { t } from "../../lib/i18n.ts";
@@ -51,23 +46,21 @@ function formatTaskError(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err);
   if (msg.startsWith("Invalid filter regular expression:")) {
     const detail = msg.slice("Invalid filter regular expression:".length).trim();
-    return t("rail.tasks.invalidRegex", { detail });
+    return t("tasks.invalidRegex", { detail });
   }
   return msg;
 }
 
-export function useTaskOutput({
+export function useTicketTaskOutput({
   projectId,
-  workerId,
-  taskKey,
+  ticketId,
   task,
   onTaskUpdate,
 }: {
   readonly projectId: ProjectId;
-  readonly workerId: WorkerId;
-  readonly taskKey: string;
-  readonly task: BackgroundTaskRecordPayload;
-  readonly onTaskUpdate: (taskKey: string, task: BackgroundTaskRecordPayload) => void;
+  readonly ticketId: TicketId;
+  readonly task: BackgroundTaskRecord;
+  readonly onTaskUpdate: (task: BackgroundTaskRecord) => void;
 }) {
   const taskId = task.id;
   const [readMode, setReadModeState] = useState<TaskReadMode>("tail");
@@ -119,14 +112,14 @@ export function useTaskOutput({
 
       const runStream = async () => {
         try {
-          for await (const event of api.streamWorkerTask(projectId, workerId, taskId, {
+          for await (const event of api.streamTicketTask(projectId, ticketId, taskId, {
             mode: "tail",
             bytes: TASK_READ_WINDOW_BYTES,
             signal,
           })) {
             if (signal.aborted) return;
             if (event.type === "snapshot") {
-              onTaskUpdate(taskKey, event.task);
+              onTaskUpdate(event.task);
               const capped = clampDisplayTail(event.output.text);
               setOutput({
                 text: capped.text,
@@ -146,14 +139,12 @@ export function useTaskOutput({
                 };
               });
             } else if (event.type === "status") {
-              onTaskUpdate(taskKey, event.task);
+              onTaskUpdate(event.task);
             } else if (event.type === "end") {
               if (event.reason === "failed" || event.reason === "closed") {
                 setError(
                   event.message ??
-                    (event.reason === "failed"
-                      ? t("rail.tasks.streamFailed")
-                      : t("rail.tasks.streamClosed")),
+                    (event.reason === "failed" ? t("tasks.streamFailed") : t("tasks.streamClosed")),
                 );
               }
               setStreaming(false);
@@ -174,9 +165,7 @@ export function useTaskOutput({
       };
 
       void runStream();
-      return () => {
-        controller.abort();
-      };
+      return () => controller.abort();
     }
 
     setStreaming(false);
@@ -184,14 +173,14 @@ export function useTaskOutput({
 
     const runRead = async () => {
       try {
-        const res = await api.readWorkerTask(projectId, workerId, taskId, {
+        const res = await api.readTicketTask(projectId, ticketId, taskId, {
           mode: readMode,
           bytes: TASK_READ_WINDOW_BYTES,
           ...(activeFilter !== "" ? { filter: activeFilter, contextLines: 1 } : {}),
           signal,
         });
         if (signal.aborted) return;
-        onTaskUpdate(taskKey, res.task);
+        onTaskUpdate(res.task);
         setOutput({
           text: res.output.text,
           truncated: res.output.truncated,
@@ -219,20 +208,8 @@ export function useTaskOutput({
     };
 
     void runRead();
-    return () => {
-      controller.abort();
-    };
-  }, [
-    projectId,
-    workerId,
-    taskId,
-    taskKey,
-    readMode,
-    activeFilter,
-    useStream,
-    refreshNonce,
-    onTaskUpdate,
-  ]);
+    return () => controller.abort();
+  }, [projectId, ticketId, taskId, readMode, activeFilter, useStream, refreshNonce, onTaskUpdate]);
 
   const scrollToBottom = useCallback(() => {
     const el = preRef.current;
@@ -284,10 +261,10 @@ export function useTaskOutput({
     setConfirmKill(false);
     setError(undefined);
     try {
-      const res = await api.killWorkerTask(projectId, workerId, task.id);
+      const res = await api.killTicketTask(projectId, ticketId, task.id);
       if (!mountedRef.current) return;
-      onTaskUpdate(taskKey, res.task);
-      showToast(t("rail.tasks.terminated", { taskId: task.id }));
+      onTaskUpdate(res.task);
+      showToast(t("tasks.terminated", { taskId: task.id }));
       if (!useStream) {
         setRefreshNonce((n) => n + 1);
       }
