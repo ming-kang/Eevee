@@ -36,13 +36,18 @@ import {
   Dreamer,
   ENTRY_PAGE,
   type EntryPager,
+  ingestEntries,
   leafOf,
+  leafPreview,
   leafSpan,
   MEMORY_EXTENSION,
   type MemoryBinding,
   MemoryBucketDoc,
   MemoryMetaDoc,
+  type MemorySearchToolDetails,
   MemoryStore,
+  type MemoryZoomToolDetails,
+  PENDING_LINE,
   type RecallBudget,
   type Summarize,
   type SummaryTask,
@@ -815,6 +820,247 @@ test("large toolResult preserves middle content for leafOf, search, and zoom(id,
     assert.ok(zoomedUser.text.includes(userMiddleToken));
   } finally {
     await dreamer?.close();
+    await harness.close(BACKGROUND_CONTEXT);
+  }
+});
+
+test("zoom and search populate structured UI details for leaves, branches with pending children, and empty or paginated hits", async () => {
+  const bindings = new Map<ConversationId, MemoryBinding>();
+  const captured: {
+    zoomLeaf?: NestedToolExecutionResult;
+    zoomBranchLeafChildren?: NestedToolExecutionResult;
+    zoomBranchSubtreeChildren?: NestedToolExecutionResult;
+    searchEmpty?: NestedToolExecutionResult;
+    searchPaginated?: NestedToolExecutionResult;
+    searchAll?: NestedToolExecutionResult;
+  } = {};
+
+  const probeExt = defineExtension({
+    name: "test.details-probe",
+    tools: [
+      defineTool({
+        name: "probe_details",
+        description: "Invoke zoom and search tools and capture their UI details.",
+        parameters: obj({}),
+        async execute(_args, api, context) {
+          captured.zoomLeaf = await api.executeTool("zoom", { id: 0 }, context);
+          captured.zoomBranchLeafChildren = await api.executeTool("zoom", { id: 0, n: 2 }, context);
+          captured.zoomBranchSubtreeChildren = await api.executeTool(
+            "zoom",
+            { id: 0, n: 4 },
+            context,
+          );
+          captured.searchEmpty = await api.executeTool(
+            "search",
+            { query: "ABSENT_QUERY_999" },
+            context,
+          );
+          captured.searchPaginated = await api.executeTool(
+            "search",
+            { query: "ALPHA_KEY", limit: 1 },
+            context,
+          );
+          captured.searchAll = await api.executeTool(
+            "search",
+            { query: "ALPHA_KEY", limit: 10 },
+            context,
+          );
+          return { output: [{ type: "text", text: "ok" }] };
+        },
+      }),
+    ],
+  });
+
+  const { harness, faux, memoryExt } = await createMemoryHarness({
+    bindings,
+    extraExtensions: [probeExt],
+  });
+
+  try {
+    const conv = await harness.createConversation(
+      {
+        ownership: { kind: "ownerless" },
+        agent: {
+          model: { provider: faux.provider.id, modelId: "faux-1" },
+          extensions: [memoryExt, probeExt],
+        },
+      },
+      BACKGROUND_CONTEXT,
+    );
+    const store = await MemoryStore.open(harness, conv.id, BACKGROUND_CONTEXT);
+    bindings.set(conv.id, {
+      store,
+      budget: () => ({ compaction: null, view: { min: 100, max: 200 } }),
+    });
+
+    faux.setResponses([
+      fauxAssistantMessage("Assistant reply zero referencing ALPHA_KEY."),
+      fauxAssistantMessage("Assistant reply one referencing ALPHA_KEY again."),
+    ]);
+    await submitAndWait(conv, "User turn zero about ALPHA_KEY.");
+    await submitAndWait(conv, "User turn one with extra context.");
+
+    await ingestEntries(store, pagerFor(conv), BACKGROUND_CONTEXT);
+    assert.equal(store.leafCount(), 4);
+
+    await store.putNode(leafSpan(0), "summary of leaf 0", BACKGROUND_CONTEXT);
+    await store.putNode({ start: 0, size: 2 }, "summary of branch 0+2", BACKGROUND_CONTEXT);
+
+    const leaf0 = store.leaf(0);
+    const leaf1 = store.leaf(1);
+    const leaf3 = store.leaf(3);
+    assert.ok(leaf0 && leaf1 && leaf3);
+
+    const expectedHits = store.search("ALPHA_KEY", 10);
+    assert.equal(expectedHits.length, 3);
+
+    faux.setResponses([
+      fauxAssistantMessage([fauxToolCall("probe_details", {})], { stopReason: "toolUse" }),
+      fauxAssistantMessage("Probed details."),
+    ]);
+    await submitAndWait(conv, "Run details probe.");
+
+    const {
+      zoomLeaf,
+      zoomBranchLeafChildren,
+      zoomBranchSubtreeChildren,
+      searchEmpty,
+      searchPaginated,
+      searchAll,
+    } = captured;
+    assert.ok(
+      zoomLeaf &&
+        zoomBranchLeafChildren &&
+        zoomBranchSubtreeChildren &&
+        searchEmpty &&
+        searchPaginated &&
+        searchAll,
+    );
+
+    assert.equal(zoomLeaf.isError, false);
+    const leafDetails: MemoryZoomToolDetails = {
+      kind: "memory_zoom",
+      mode: "leaf",
+      span: "0+1",
+      start: 0,
+      size: 1,
+      leafKind: leaf0.kind,
+      at: leaf0.at,
+      text: leaf0.text,
+    };
+    assert.deepEqual(zoomLeaf.details, leafDetails);
+
+    assert.equal(zoomBranchLeafChildren.isError, false);
+    const branchLeafDetails: MemoryZoomToolDetails = {
+      kind: "memory_zoom",
+      mode: "branch",
+      span: "0+2",
+      start: 0,
+      size: 2,
+      rows: [
+        {
+          start: 0,
+          size: 1,
+          span: "0+1",
+          kind: leaf0.kind,
+          at: leaf0.at,
+          text: "summary of leaf 0",
+        },
+        {
+          start: 1,
+          size: 1,
+          span: "1+1",
+          kind: leaf1.kind,
+          at: leaf1.at,
+          pending: true,
+          text: `${PENDING_LINE} ${leafPreview(leaf1)}`,
+        },
+      ],
+    };
+    assert.deepEqual(zoomBranchLeafChildren.details, branchLeafDetails);
+    const leafBranchRows = (
+      zoomBranchLeafChildren.details as Extract<MemoryZoomToolDetails, { mode: "branch" }>
+    ).rows;
+    assert.equal("pending" in (leafBranchRows[0] ?? {}), false);
+    assert.equal(leafBranchRows[1]?.pending, true);
+
+    assert.equal(zoomBranchSubtreeChildren.isError, false);
+    const branchSubtreeDetails: MemoryZoomToolDetails = {
+      kind: "memory_zoom",
+      mode: "branch",
+      span: "0+4",
+      start: 0,
+      size: 4,
+      rows: [
+        {
+          start: 0,
+          size: 2,
+          span: "0+2",
+          text: "summary of branch 0+2",
+        },
+        {
+          start: 2,
+          size: 2,
+          span: "2+2",
+          pending: true,
+          text: PENDING_LINE,
+        },
+      ],
+    };
+    assert.deepEqual(zoomBranchSubtreeChildren.details, branchSubtreeDetails);
+    const subtreeRows = (
+      zoomBranchSubtreeChildren.details as Extract<MemoryZoomToolDetails, { mode: "branch" }>
+    ).rows;
+    assert.equal("kind" in (subtreeRows[0] ?? {}), false);
+    assert.equal("at" in (subtreeRows[0] ?? {}), false);
+    assert.equal("pending" in (subtreeRows[0] ?? {}), false);
+    assert.equal(subtreeRows[1]?.pending, true);
+
+    assert.equal(searchEmpty.isError, false);
+    const emptySearchDetails: MemorySearchToolDetails = {
+      kind: "memory_search",
+      query: "ABSENT_QUERY_999",
+      hits: [],
+    };
+    assert.deepEqual(searchEmpty.details, emptySearchDetails);
+    assert.equal("nextBefore" in (searchEmpty.details as Record<string, unknown>), false);
+
+    assert.equal(searchPaginated.isError, false);
+    const newestHit = expectedHits[0];
+    assert.ok(newestHit);
+    const paginatedDetails: MemorySearchToolDetails = {
+      kind: "memory_search",
+      query: "ALPHA_KEY",
+      hits: [
+        {
+          start: newestHit.index,
+          size: 1,
+          span: `${newestHit.index}+1`,
+          kind: newestHit.kind,
+          at: newestHit.at,
+          text: newestHit.snippet,
+        },
+      ],
+      nextBefore: newestHit.index,
+    };
+    assert.deepEqual(searchPaginated.details, paginatedDetails);
+
+    assert.equal(searchAll.isError, false);
+    const allSearchDetails: MemorySearchToolDetails = {
+      kind: "memory_search",
+      query: "ALPHA_KEY",
+      hits: expectedHits.map((hit) => ({
+        start: hit.index,
+        size: 1,
+        span: `${hit.index}+1`,
+        kind: hit.kind,
+        at: hit.at,
+        text: hit.snippet,
+      })),
+    };
+    assert.deepEqual(searchAll.details, allSearchDetails);
+    assert.equal("nextBefore" in (searchAll.details as Record<string, unknown>), false);
+  } finally {
     await harness.close(BACKGROUND_CONTEXT);
   }
 });

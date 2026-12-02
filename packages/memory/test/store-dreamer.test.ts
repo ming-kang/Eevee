@@ -855,3 +855,191 @@ test("Dreamer.status() tracks store and ingest failures and clears on #settle re
     await harness.close(BACKGROUND_CONTEXT);
   }
 });
+
+test("MemoryStore.putNode does not double-count usage on concurrent or already-persisted writes", async () => {
+  const storage = new MemoryStorage();
+  const { harness } = await openHarness(storage);
+  try {
+    const conv = await harness.createConversation(
+      { ownership: { kind: "ownerless" } },
+      BACKGROUND_CONTEXT,
+    );
+    const store = await MemoryStore.open(harness, conv.id, BACKGROUND_CONTEXT);
+    const staleStore = await MemoryStore.open(harness, conv.id, BACKGROUND_CONTEXT);
+
+    await Promise.all([
+      store.putNode(leafSpan(0), "first-writer", BACKGROUND_CONTEXT, {
+        modelKey: "mock/model",
+        usage: makeUsage(100, 20),
+      }),
+      store.putNode(leafSpan(0), "second-writer", BACKGROUND_CONTEXT, {
+        modelKey: "mock/model",
+        usage: makeUsage(100, 20),
+      }),
+    ]);
+
+    assert.equal(store.node(leafSpan(0)), "first-writer");
+    assert.equal(store.usage()["mock/model"]?.input, 100);
+    assert.equal(store.usage()["mock/model"]?.output, 20);
+    assert.equal(store.usage()["mock/model"]?.totalTokens, 120);
+
+    await store.putNode(leafSpan(1), "persisted-first", BACKGROUND_CONTEXT, {
+      modelKey: "mock/model",
+      usage: makeUsage(50, 10),
+    });
+    await staleStore.putNode(leafSpan(1), "stale-duplicate", BACKGROUND_CONTEXT, {
+      modelKey: "mock/model",
+      usage: makeUsage(75, 15),
+    });
+
+    assert.equal(staleStore.node(leafSpan(1)), "persisted-first");
+    assert.equal(staleStore.usage()["mock/model"], undefined);
+
+    const meta = await harness.snapshot(MemoryMetaDoc, conv.id, BACKGROUND_CONTEXT);
+    assert.equal(meta?.usage["mock/model"]?.input, 150);
+    assert.equal(meta?.usage["mock/model"]?.output, 30);
+    assert.equal(meta?.usage["mock/model"]?.totalTokens, 180);
+    assert.deepEqual(store.usage(), meta?.usage);
+  } finally {
+    await harness.close(BACKGROUND_CONTEXT);
+  }
+});
+
+test("Dreamer.status() keeps failing and active lastError while another span is still retrying", async () => {
+  const storage = new MemoryStorage();
+  const { harness } = await openHarness(storage);
+  const leaf0RecoverGate = deferred();
+  const leaf1SucceedGate = deferred();
+  const leaf2FailGate = deferred();
+  const leaf2RecoverGate = deferred();
+  let leaf0Attempts = 0;
+  let leaf2Attempts = 0;
+
+  const summarize: Summarize = async (task) => {
+    const input = task.input[0] ?? "";
+    if (task.input.length === 2) {
+      return { text: "merged" };
+    }
+    if (input.includes("SPAN_ZERO")) {
+      leaf0Attempts++;
+      if (leaf0Attempts === 1) {
+        throw new Error("span 0 failed");
+      }
+      await leaf0RecoverGate.promise;
+      return { text: "summary-0" };
+    }
+    if (input.includes("SPAN_ONE")) {
+      await leaf1SucceedGate.promise;
+      return { text: "summary-1" };
+    }
+    if (input.includes("SPAN_TWO")) {
+      leaf2Attempts++;
+      if (leaf2Attempts === 1) {
+        await leaf2FailGate.promise;
+        throw new Error("span 2 failed");
+      }
+      await leaf2RecoverGate.promise;
+      return { text: "summary-2" };
+    }
+    return { text: "other" };
+  };
+
+  try {
+    const conv = await harness.createConversation(
+      { ownership: { kind: "ownerless" } },
+      BACKGROUND_CONTEXT,
+    );
+    await writeUserEntry(conv, `SPAN_ZERO ${"alpha ".repeat(220)}`);
+    await writeUserEntry(conv, `SPAN_ONE ${"beta ".repeat(220)}`);
+    await writeUserEntry(conv, `SPAN_TWO ${"gamma ".repeat(220)}`);
+
+    const store = await MemoryStore.open(harness, conv.id, BACKGROUND_CONTEXT);
+    const dreamer = new Dreamer({
+      store,
+      pager: pagerFor(conv),
+      summarizer: () => summarize,
+      concurrency: 3,
+      context: BACKGROUND_CONTEXT,
+      retryBaseMs: 20,
+      retryMaxMs: 40,
+      onError: () => {},
+    });
+
+    try {
+      dreamer.wake();
+
+      await waitUntil(
+        () => dreamer.status().failing && dreamer.status().lastError === "span 0 failed",
+      );
+      assert.equal(dreamer.status().retrying, 1);
+
+      leaf1SucceedGate.resolve();
+      await waitUntil(() => store.node(leafSpan(1)) === "summary-1");
+      const afterLeaf1Success = dreamer.status();
+      assert.equal(afterLeaf1Success.failing, true);
+      assert.equal(afterLeaf1Success.lastError, "span 0 failed");
+      assert.equal(afterLeaf1Success.retrying, 1);
+
+      leaf2FailGate.resolve();
+      await waitUntil(
+        () => dreamer.status().retrying === 2 && dreamer.status().lastError === "span 2 failed",
+      );
+      assert.equal(dreamer.status().failing, true);
+
+      leaf2RecoverGate.resolve();
+      await waitUntil(() => store.node(leafSpan(2)) === "summary-2");
+      const afterLeaf2Recovery = dreamer.status();
+      assert.equal(afterLeaf2Recovery.failing, true);
+      assert.equal(afterLeaf2Recovery.retrying, 1);
+      assert.equal(afterLeaf2Recovery.lastError, "span 0 failed");
+
+      leaf0RecoverGate.resolve();
+      await waitUntil(
+        () => store.node(leafSpan(0)) === "summary-0" && dreamer.status().retrying === 0,
+      );
+      const allRecovered = dreamer.status();
+      assert.equal(allRecovered.failing, false);
+      assert.equal(allRecovered.lastError, undefined);
+      assert.equal("lastError" in allRecovered, false);
+    } finally {
+      leaf0RecoverGate.resolve();
+      leaf1SucceedGate.resolve();
+      leaf2FailGate.resolve();
+      leaf2RecoverGate.resolve();
+      await dreamer.close();
+    }
+  } finally {
+    await harness.close(BACKGROUND_CONTEXT);
+  }
+});
+
+test("Dreamer.status() prunes nodes already present in store", async () => {
+  const storage = new MemoryStorage();
+  const { harness } = await openHarness(storage);
+  try {
+    const conv = await harness.createConversation(
+      { ownership: { kind: "ownerless" } },
+      BACKGROUND_CONTEXT,
+    );
+    await writeUserEntry(conv, `Long leaf needing model ${"word ".repeat(220)}`);
+    const store = await MemoryStore.open(harness, conv.id, BACKGROUND_CONTEXT);
+    const dreamer = new Dreamer({
+      store,
+      pager: pagerFor(conv),
+      summarizer: () => undefined,
+      context: BACKGROUND_CONTEXT,
+    });
+    try {
+      await dreamer.sync();
+      await dreamer.idle();
+      assert.equal(dreamer.status().queuedLeaves, 1);
+
+      await store.putNode(leafSpan(0), "stored externally", BACKGROUND_CONTEXT);
+      assert.equal(dreamer.status().queuedLeaves, 0);
+    } finally {
+      await dreamer.close();
+    }
+  } finally {
+    await harness.close(BACKGROUND_CONTEXT);
+  }
+});

@@ -211,16 +211,21 @@ export class MemoryStore {
     const label = labelOf(span);
     if (this.#nodes.has(label)) return;
     const key = bucketKey(span);
-    const storedText = await this.#harness.commit(async (tx) => {
+    const result = await this.#harness.commit(async (tx) => {
       const bucket = await tx.doc(MemoryBucketDoc, this.conversationId, key, null);
-      if (bucket.nodes[label] === undefined) bucket.nodes[label] = text;
-      const meta = await tx.doc(MemoryMetaDoc, this.conversationId);
-      if (!meta.buckets.includes(key)) meta.buckets.push(key);
-      if (usage !== undefined) accumulateUsage(meta.usage, usage.modelKey, usage.usage);
-      return bucket.nodes[label] as string;
+      const inserted = bucket.nodes[label] === undefined;
+      if (inserted) {
+        bucket.nodes[label] = text;
+        const meta = await tx.doc(MemoryMetaDoc, this.conversationId);
+        if (!meta.buckets.includes(key)) meta.buckets.push(key);
+        if (usage !== undefined) accumulateUsage(meta.usage, usage.modelKey, usage.usage);
+      }
+      return { text: bucket.nodes[label] as string, inserted };
     }, context);
-    this.#nodes.set(label, storedText);
-    if (usage !== undefined) accumulateUsage(this.#usage, usage.modelKey, usage.usage);
+    this.#nodes.set(label, result.text);
+    if (result.inserted && usage !== undefined) {
+      accumulateUsage(this.#usage, usage.modelKey, usage.usage);
+    }
   }
 
   pendingLeaves(): number[] {

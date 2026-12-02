@@ -12,8 +12,8 @@ import {
 } from "@earendil-works/pi-durable";
 import { arr, int, lit, num, obj, opt, str, union } from "@earendil-works/pi-schema";
 import { ENTRY_PAGE, ingestEntries } from "./dreamer.ts";
-import { MEMORY_TOOLS, SEARCH_TOOL, ZOOM_TOOL } from "./leaf.ts";
-import { endOf, spanAt, splitSpan } from "./span.ts";
+import { type LeafKind, MEMORY_TOOLS, SEARCH_TOOL, ZOOM_TOOL } from "./leaf.ts";
+import { endOf, labelOf, spanAt, splitSpan } from "./span.ts";
 import type { MemoryStore } from "./store.ts";
 import {
   composeView,
@@ -116,6 +116,43 @@ export type MemoryExtensionOptions = {
   resolve(conversationId: ConversationId): MemoryBinding | undefined;
 };
 
+export type MemoryRowDetail = {
+  readonly start: number;
+  readonly size: number;
+  readonly span: string;
+  readonly kind?: LeafKind;
+  readonly at?: number;
+  readonly pending?: boolean;
+  readonly text: string;
+};
+
+export type MemoryZoomToolDetails =
+  | {
+      readonly kind: "memory_zoom";
+      readonly mode: "leaf";
+      readonly span: string;
+      readonly start: number;
+      readonly size: 1;
+      readonly leafKind: LeafKind;
+      readonly at: number;
+      readonly text: string;
+    }
+  | {
+      readonly kind: "memory_zoom";
+      readonly mode: "branch";
+      readonly span: string;
+      readonly start: number;
+      readonly size: number;
+      readonly rows: MemoryRowDetail[];
+    };
+
+export type MemorySearchToolDetails = {
+  readonly kind: "memory_search";
+  readonly query: string;
+  readonly hits: MemoryRowDetail[];
+  readonly nextBefore?: number;
+};
+
 const SEARCH_LIMIT = 10;
 const MAX_SEARCH_LIMIT = 50;
 const OVERFLOW = 2;
@@ -184,7 +221,7 @@ export function createMemoryExtension(options: MemoryExtensionOptions): Extensio
     }),
     structuredOutputSchema: ZOOM_OUTPUT_SCHEMA,
     replay: "safe",
-    async execute(args, api, context): Promise<ToolExecutionResult> {
+    async execute(args, api, context): Promise<ToolExecutionResult<MemoryZoomToolDetails>> {
       const binding = options.resolve(api.conversationId);
       if (binding === undefined) {
         return errorResult("Memory is not attached to this conversation.");
@@ -224,17 +261,41 @@ export function createMemoryExtension(options: MemoryExtensionOptions): Extensio
             at: leaf.at,
             text: leaf.text,
           },
+          details: {
+            kind: "memory_zoom",
+            mode: "leaf",
+            span: `${span.start}+1`,
+            start: span.start,
+            size: 1,
+            leafKind: leaf.kind,
+            at: leaf.at,
+            text: leaf.text,
+          },
         };
       }
-      const children = splitSpan(span).map((child) => {
+      const entries = splitSpan(span).map((child) => {
+        const pending = binding.store.node(child) === undefined;
+        const childLeaf = child.size === 1 ? binding.store.leaf(child.start) : undefined;
         const text = spanText(binding.store, child) ?? PENDING_LINE;
         return {
-          id: child.start,
-          n: child.size,
-          line: lineOf(binding.store, child),
-          text,
+          child: {
+            id: child.start,
+            n: child.size,
+            line: lineOf(binding.store, child),
+            text,
+          },
+          row: {
+            start: child.start,
+            size: child.size,
+            span: labelOf(child),
+            ...(childLeaf === undefined ? {} : { kind: childLeaf.kind, at: childLeaf.at }),
+            ...(pending ? { pending: true } : {}),
+            text,
+          } satisfies MemoryRowDetail,
         };
       });
+      const children = entries.map((entry) => entry.child);
+      const rows = entries.map((entry) => entry.row);
       return {
         output: [{ type: "text", text: children.map((child) => child.line).join("\n") }],
         structuredOutput: {
@@ -242,6 +303,14 @@ export function createMemoryExtension(options: MemoryExtensionOptions): Extensio
           id: span.start,
           n: span.size,
           children,
+        },
+        details: {
+          kind: "memory_zoom",
+          mode: "branch",
+          span: labelOf(span),
+          start: span.start,
+          size: span.size,
+          rows,
         },
       };
     },
@@ -260,7 +329,7 @@ export function createMemoryExtension(options: MemoryExtensionOptions): Extensio
     }),
     structuredOutputSchema: SEARCH_OUTPUT_SCHEMA,
     replay: "safe",
-    async execute(args, api, context): Promise<ToolExecutionResult> {
+    async execute(args, api, context): Promise<ToolExecutionResult<MemorySearchToolDetails>> {
       const binding = options.resolve(api.conversationId);
       if (binding === undefined) {
         return errorResult("Memory is not attached to this conversation.");
@@ -274,6 +343,7 @@ export function createMemoryExtension(options: MemoryExtensionOptions): Extensio
         return {
           output: [{ type: "text", text: `No message holds every word of “${args.query}”.` }],
           structuredOutput: { query: args.query, hits: [] },
+          details: { kind: "memory_search", query: args.query, hits: [] },
         };
       }
       const lines = hits.map(
@@ -293,6 +363,19 @@ export function createMemoryExtension(options: MemoryExtensionOptions): Extensio
             kind: hit.kind,
             at: hit.at,
             snippet: hit.snippet,
+          })),
+          ...(nextBefore === undefined ? {} : { nextBefore }),
+        },
+        details: {
+          kind: "memory_search",
+          query: args.query,
+          hits: hits.map((hit) => ({
+            start: hit.index,
+            size: 1,
+            span: `${hit.index}+1`,
+            kind: hit.kind,
+            at: hit.at,
+            text: hit.snippet,
           })),
           ...(nextBefore === undefined ? {} : { nextBefore }),
         },

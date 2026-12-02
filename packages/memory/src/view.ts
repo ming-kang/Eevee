@@ -90,13 +90,18 @@ export function parseMemorySpans(entry: EntryRecord | undefined): Span[] | undef
   return spans.length > 0 ? spans : undefined;
 }
 
+function fitContextWindow(
+  window: number | undefined,
+  threshold: number,
+): { readonly reserve: number; readonly usable: number } | undefined {
+  if (window === undefined) return undefined;
+  const reserve = Math.max(DEFAULT_COMPACTION_POLICY.reserveTokens, window - threshold);
+  if (!(window > reserve)) return undefined;
+  return { reserve, usable: window - reserve };
+}
+
 export function effectiveContextTokens(window: number | undefined, threshold: number): number {
-  const reserve =
-    window === undefined
-      ? 0
-      : Math.max(DEFAULT_COMPACTION_POLICY.reserveTokens, window - threshold);
-  const fits = window !== undefined && window > reserve;
-  return fits ? window - reserve : threshold;
+  return fitContextWindow(window, threshold)?.usable ?? threshold;
 }
 
 export function compactionBudget(
@@ -104,16 +109,11 @@ export function compactionBudget(
   threshold: number,
   keepRecentRatio = DEFAULT_WORKER_KEEP_RECENT_RATIO,
 ): CompactionSettings | null {
-  const reserve =
-    window === undefined
-      ? 0
-      : Math.max(DEFAULT_COMPACTION_POLICY.reserveTokens, window - threshold);
-  const fits = window !== undefined && window > reserve;
-  if (!fits) return null;
-  const usable = window - reserve;
+  const fitted = fitContextWindow(window, threshold);
+  if (fitted === undefined) return null;
   return {
-    reserveTokens: reserve,
-    keepRecentTokens: Math.round(usable * keepRecentRatio),
+    reserveTokens: fitted.reserve,
+    keepRecentTokens: Math.round(fitted.usable * keepRecentRatio),
   };
 }
 
