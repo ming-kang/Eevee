@@ -3,6 +3,10 @@ import { test } from "node:test";
 import type { SkillEntry, TicketView, WorkspaceFile } from "@eevee/protocol";
 import {
   chipForItem,
+  compactMiddlePath,
+  fileIconTone,
+  filterWorkspaceFiles,
+  highlightMatchSegments,
   mentionItems,
   SUGGESTION_TRIGGERS,
   searchesFiles,
@@ -165,4 +169,63 @@ test("chips get distinct ids", () => {
   const first = fileChip(file("src/app.ts"));
   const second = fileChip(file("src/app.ts"));
   assert.notEqual(first.id, second.id);
+});
+
+test("filterWorkspaceFiles ranks prefix, substring, path, multi-token, and subsequence matches", () => {
+  const files = [
+    file("packages/engine/src/workspace-files.ts"),
+    file("apps/web/src/components/composer/ComposerSuggestions.tsx"),
+    file("src/my-router-helper.ts"),
+    file("src/router.ts"),
+  ];
+
+  assert.deepEqual(
+    filterWorkspaceFiles(files, "router").map((f) => f.path),
+    ["src/router.ts", "src/my-router-helper.ts"],
+  );
+  assert.deepEqual(
+    filterWorkspaceFiles(files, "wsf").map((f) => f.path),
+    ["packages/engine/src/workspace-files.ts"],
+  );
+  assert.deepEqual(
+    filterWorkspaceFiles(files, "web comp").map((f) => f.path),
+    ["apps/web/src/components/composer/ComposerSuggestions.tsx"],
+  );
+});
+
+test("compactMiddlePath preserves first and trailing segments on long directories", () => {
+  assert.equal(compactMiddlePath("kimi_quota", 34), "kimi_quota");
+  assert.equal(
+    compactMiddlePath("apps/web/src/components/workbench/settings", 32),
+    "apps/…/workbench/settings",
+  );
+  assert.equal(compactMiddlePath("a/b/c/very-long-leaf-directory-name", 24).startsWith("…"), true);
+});
+
+test("highlightMatchSegments highlights contiguous substrings, multi-token, and subsequence matches", () => {
+  assert.deepEqual(highlightMatchSegments("ComposerSuggestions.tsx", "suggest"), [
+    { start: 0, text: "Composer", match: false },
+    { start: 8, text: "Suggest", match: true },
+    { start: 15, text: "ions.tsx", match: false },
+  ]);
+  assert.deepEqual(highlightMatchSegments("workspace-files.ts", "wsf"), [
+    { start: 0, text: "w", match: true },
+    { start: 1, text: "ork", match: false },
+    { start: 4, text: "s", match: true },
+    { start: 5, text: "pace-", match: false },
+    { start: 10, text: "f", match: true },
+    { start: 11, text: "iles.ts", match: false },
+  ]);
+  assert.deepEqual(highlightMatchSegments("README.md", ""), [
+    { start: 0, text: "README.md", match: false },
+  ]);
+});
+
+test("fileIconTone maps common extensions to semantic icon tones", () => {
+  assert.equal(fileIconTone("cli.py"), "code");
+  assert.equal(fileIconTone("rates.yaml"), "config");
+  assert.equal(fileIconTone("composer.css"), "style");
+  assert.equal(fileIconTone("README.md"), "doc");
+  assert.equal(fileIconTone("shot.png"), "media");
+  assert.equal(fileIconTone("LICENSE"), "default");
 });

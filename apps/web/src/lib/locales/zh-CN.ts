@@ -306,6 +306,7 @@ export const ZH_CN = {
   "composer.mention.title": "引用",
   "composer.mention.loading": "搜索中…",
   "composer.mention.empty": "无匹配项",
+  "composer.mention.group.files": "文件",
   "composer.mention.group.tickets": "Ticket",
   "composer.chip.file": "文件",
   "composer.chip.ticket": "Ticket",

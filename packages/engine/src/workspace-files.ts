@@ -1,5 +1,5 @@
-import type { Dirent } from "node:fs";
-import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import type { Dirent, Stats } from "node:fs";
+import { access, constants, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import { createIgnoreRule, errorCode, type IgnoreRule, isIgnoredByRules } from "@eevee/agent";
@@ -32,6 +32,9 @@ const SKIP_DIRS = new Set([
 ]);
 const MAX_DEPTH = 10;
 const MAX_SCAN = 15_000;
+const SCAN_CONCURRENCY = 12;
+const WORKSPACE_INDEX_TTL_MS = 10_000;
+const MAX_CACHED_WORKSPACES = 32;
 const DEFAULT_SEARCH_LIMIT = 30;
 const MAX_SEARCH_LIMIT = 100;
 
@@ -147,12 +150,37 @@ export async function resolveInsideWorkspace(root: string, relPath: string): Pro
   return realCandidate;
 }
 
-type SearchHit = {
-  readonly file: WorkspaceFile;
-  readonly rank: number;
+type IndexedWorkspaceFile = {
+  readonly relPath: string;
+  readonly lowerRelPath: string;
+  readonly name: string;
+  readonly lowerName: string;
+  readonly relDir: string;
   readonly depth: number;
   readonly absPath: string;
+  readonly mimeType: string;
+  size: number | undefined;
 };
+
+type WorkspaceIndex = {
+  readonly root: string;
+  readonly rootName: string;
+  readonly rootMtimeMs: number;
+  readonly rootCtimeMs: number;
+  readonly builtAt: number;
+  readonly files: readonly IndexedWorkspaceFile[];
+};
+
+type SearchHit = {
+  readonly entry: IndexedWorkspaceFile;
+  readonly workspace: number;
+  readonly dir: string;
+  readonly label: string;
+  readonly rank: number;
+};
+
+const workspaceIndexCache = new Map<string, WorkspaceIndex>();
+const inflightWorkspaceScans = new Map<string, Promise<WorkspaceIndex>>();
 
 async function readIgnoreRule(dir: string, relBase: string): Promise<IgnoreRule | undefined> {
   try {
@@ -163,88 +191,190 @@ async function readIgnoreRule(dir: string, relBase: string): Promise<IgnoreRule 
   }
 }
 
-function rankOf(name: string, relPath: string, needle: string): number | undefined {
-  if (needle === "") return 1;
-  if (name.startsWith(needle)) return 0;
-  if (name.includes(needle)) return 1;
-  return relPath.includes(needle) ? 2 : undefined;
+function isSubsequence(needle: string, haystack: string): boolean {
+  let ni = 0;
+  for (let hi = 0; hi < haystack.length && ni < needle.length; hi += 1) {
+    if (haystack.charCodeAt(hi) === needle.charCodeAt(ni)) ni += 1;
+  }
+  return ni === needle.length;
 }
 
-async function scanWorkspace(
-  root: string,
-  workspace: number,
-  prefixed: boolean,
-  needle: string,
-  limit: number,
-  hits: SearchHit[],
-): Promise<void> {
-  const resolvedRoot = resolve(root);
+function rankOf(lowerName: string, lowerLabel: string, needle: string): number | undefined {
+  if (needle === "") return 1;
+  if (lowerName.startsWith(needle)) return 0;
+  if (lowerName.includes(needle)) return 1;
+  if (lowerLabel.includes(needle)) return 2;
+  if (needle.length >= 2) {
+    if (needle.includes(" ")) {
+      const tokens = needle.split(/\s+/).filter(Boolean);
+      return tokens.length > 0 && tokens.every((tok) => lowerLabel.includes(tok)) ? 3 : undefined;
+    }
+    if (isSubsequence(needle, lowerName)) return 3;
+    if (isSubsequence(needle, lowerLabel)) return 4;
+  }
+  return undefined;
+}
+
+function putCachedWorkspaceIndex(key: string, index: WorkspaceIndex): void {
+  workspaceIndexCache.delete(key);
+  workspaceIndexCache.set(key, index);
+  while (workspaceIndexCache.size > MAX_CACHED_WORKSPACES) {
+    const oldest = workspaceIndexCache.keys().next().value;
+    if (oldest === undefined) break;
+    workspaceIndexCache.delete(oldest);
+  }
+}
+
+async function verifyReadableRoot(resolvedRoot: string): Promise<Stats> {
+  let rootStat: Stats;
+  try {
+    rootStat = await stat(resolvedRoot);
+  } catch (error) {
+    workspaceIndexCache.delete(resolvedRoot);
+    throw workspaceUnreadableError(resolvedRoot, error);
+  }
+  if (!rootStat.isDirectory()) {
+    workspaceIndexCache.delete(resolvedRoot);
+    throw workspaceUnreadableError(resolvedRoot, new Error("ENOTDIR: not a directory"));
+  }
+  try {
+    await access(resolvedRoot, constants.R_OK);
+  } catch (error) {
+    workspaceIndexCache.delete(resolvedRoot);
+    throw workspaceUnreadableError(resolvedRoot, error);
+  }
+  return rootStat;
+}
+
+async function buildWorkspaceIndex(resolvedRoot: string, rootStat: Stats): Promise<WorkspaceIndex> {
   const rootName = basename(resolvedRoot);
-  const rootIgnore = await readIgnoreRule(resolvedRoot, "");
-  const initialRules: readonly IgnoreRule[] = rootIgnore ? [rootIgnore] : [];
-  const queue: { dir: string; relDir: string; depth: number; rules: readonly IgnoreRule[] }[] = [
-    { dir: resolvedRoot, relDir: "", depth: 0, rules: initialRules },
+  let rootEntries: Dirent[];
+  try {
+    rootEntries = await readdir(resolvedRoot, { withFileTypes: true });
+  } catch (error) {
+    throw workspaceUnreadableError(resolvedRoot, error);
+  }
+
+  const files: IndexedWorkspaceFile[] = [];
+  type PendingDir = {
+    readonly dir: string;
+    readonly relDir: string;
+    readonly depth: number;
+    readonly rules: readonly IgnoreRule[];
+    readonly preloadedEntries?: readonly Dirent[];
+  };
+  let frontier: PendingDir[] = [
+    { dir: resolvedRoot, relDir: "", depth: 0, rules: [], preloadedEntries: rootEntries },
   ];
   let scanned = 0;
 
-  while (scanned < MAX_SCAN && hits.length < limit * 4) {
-    const current = queue.shift();
-    if (current === undefined) break;
-    if (current.depth > MAX_DEPTH) continue;
-    let entries: Dirent[];
-    if (current.depth === 0) {
-      try {
-        entries = await readdir(current.dir, { withFileTypes: true });
-      } catch (error) {
-        throw workspaceUnreadableError(resolvedRoot, error);
-      }
-    } else {
-      const nested = await readdir(current.dir, { withFileTypes: true }).catch(() => undefined);
-      if (nested === undefined) continue;
-      entries = nested;
-    }
-    scanned += entries.length;
+  while (frontier.length > 0 && scanned < MAX_SCAN) {
+    const batch = frontier;
+    frontier = [];
+    const nextLevels: PendingDir[][] = new Array(batch.length);
 
-    for (const entry of entries) {
-      if (entry.name.startsWith(".")) continue;
-      const relPath = current.relDir === "" ? entry.name : `${current.relDir}/${entry.name}`;
-      if (entry.isDirectory()) {
-        if (SKIP_DIRS.has(entry.name)) continue;
-        if (isIgnoredByRules(current.rules, relPath, true)) continue;
-        const childDir = join(current.dir, entry.name);
-        const childIgnore = await readIgnoreRule(childDir, relPath);
-        const nextRules = childIgnore ? [...current.rules, childIgnore] : current.rules;
-        queue.push({ dir: childDir, relDir: relPath, depth: current.depth + 1, rules: nextRules });
-        continue;
-      }
-      if (!entry.isFile()) continue;
-      if (isIgnoredByRules(current.rules, relPath, false)) continue;
+    let cursor = 0;
+    const workerCount = Math.min(SCAN_CONCURRENCY, batch.length);
+    const workers = Array.from({ length: workerCount }, async () => {
+      while (true) {
+        const index = cursor;
+        cursor += 1;
+        if (index >= batch.length || scanned >= MAX_SCAN) break;
+        const current = batch[index];
+        if (current === undefined || current.depth > MAX_DEPTH) continue;
 
-      const label = prefixed ? `${rootName}/${relPath}` : relPath;
-      const rank = rankOf(entry.name.toLowerCase(), label.toLowerCase(), needle);
-      if (rank === undefined) continue;
-      const dir = prefixed
-        ? current.relDir === ""
-          ? rootName
-          : `${rootName}/${current.relDir}`
-        : current.relDir;
-      hits.push({
-        rank,
-        depth: current.depth,
-        absPath: join(current.dir, entry.name),
-        file: {
-          workspace,
-          path: relPath,
-          name: entry.name,
-          dir,
-          label,
-          mimeType: mimeForPath(entry.name),
-          size: 0,
-        },
-      });
-      if (hits.length >= limit * 4) break;
+        const entries =
+          current.preloadedEntries ??
+          (await readdir(current.dir, { withFileTypes: true }).catch(() => undefined));
+        if (entries === undefined) continue;
+        scanned += entries.length;
+
+        const hasGitignore = entries.some((entry) => entry.name === ".gitignore" && entry.isFile());
+        const dirIgnore = hasGitignore
+          ? await readIgnoreRule(current.dir, current.relDir)
+          : undefined;
+        const rules = dirIgnore ? [...current.rules, dirIgnore] : current.rules;
+
+        const subdirs: PendingDir[] = [];
+        for (const entry of entries) {
+          if (entry.name.startsWith(".")) continue;
+          const relPath = current.relDir === "" ? entry.name : `${current.relDir}/${entry.name}`;
+          if (entry.isDirectory()) {
+            if (SKIP_DIRS.has(entry.name)) continue;
+            if (isIgnoredByRules(rules, relPath, true)) continue;
+            if (current.depth + 1 <= MAX_DEPTH) {
+              subdirs.push({
+                dir: join(current.dir, entry.name),
+                relDir: relPath,
+                depth: current.depth + 1,
+                rules,
+              });
+            }
+            continue;
+          }
+          if (!entry.isFile()) continue;
+          if (isIgnoredByRules(rules, relPath, false)) continue;
+
+          files.push({
+            relPath,
+            lowerRelPath: relPath.toLowerCase(),
+            name: entry.name,
+            lowerName: entry.name.toLowerCase(),
+            relDir: current.relDir,
+            depth: current.depth,
+            absPath: join(current.dir, entry.name),
+            mimeType: mimeForPath(entry.name),
+            size: undefined,
+          });
+        }
+        nextLevels[index] = subdirs;
+      }
+    });
+
+    await Promise.all(workers);
+    for (const subdirs of nextLevels) {
+      if (subdirs && subdirs.length > 0) frontier.push(...subdirs);
     }
   }
+
+  return {
+    root: resolvedRoot,
+    rootName,
+    rootMtimeMs: rootStat.mtimeMs,
+    rootCtimeMs: rootStat.ctimeMs,
+    builtAt: Date.now(),
+    files,
+  };
+}
+
+async function getWorkspaceIndex(root: string): Promise<WorkspaceIndex> {
+  const resolvedRoot = resolve(root);
+  const rootStat = await verifyReadableRoot(resolvedRoot);
+  const cached = workspaceIndexCache.get(resolvedRoot);
+  if (
+    cached !== undefined &&
+    Date.now() - cached.builtAt < WORKSPACE_INDEX_TTL_MS &&
+    cached.rootMtimeMs === rootStat.mtimeMs &&
+    cached.rootCtimeMs === rootStat.ctimeMs
+  ) {
+    return cached;
+  }
+
+  const inflight = inflightWorkspaceScans.get(resolvedRoot);
+  if (inflight !== undefined) return inflight;
+
+  const task = buildWorkspaceIndex(resolvedRoot, rootStat)
+    .then((index) => {
+      putCachedWorkspaceIndex(resolvedRoot, index);
+      return index;
+    })
+    .finally(() => {
+      if (inflightWorkspaceScans.get(resolvedRoot) === task) {
+        inflightWorkspaceScans.delete(resolvedRoot);
+      }
+    });
+  inflightWorkspaceScans.set(resolvedRoot, task);
+  return task;
 }
 
 export async function searchWorkspaceFiles(
@@ -258,26 +388,54 @@ export async function searchWorkspaceFiles(
     .toLowerCase()
     .replace(/^[./\\]+/, "")
     .replaceAll("\\", "/");
+  const prefixed = workspaces.length > 1;
+  const indexes = await Promise.all(workspaces.map((root) => getWorkspaceIndex(root)));
   const hits: SearchHit[] = [];
-  await Promise.all(
-    workspaces.map((root, index) =>
-      scanWorkspace(root, index, workspaces.length > 1, needle, clampedLimit, hits),
-    ),
-  );
+
+  for (let workspace = 0; workspace < indexes.length; workspace += 1) {
+    const index = indexes[workspace];
+    if (index === undefined) continue;
+    const lowerRootPrefix = prefixed ? `${index.rootName.toLowerCase()}/` : "";
+    for (const entry of index.files) {
+      const label = prefixed ? `${index.rootName}/${entry.relPath}` : entry.relPath;
+      const lowerLabel = prefixed ? `${lowerRootPrefix}${entry.lowerRelPath}` : entry.lowerRelPath;
+      const rank = rankOf(entry.lowerName, lowerLabel, needle);
+      if (rank === undefined) continue;
+      const dir = prefixed
+        ? entry.relDir === ""
+          ? index.rootName
+          : `${index.rootName}/${entry.relDir}`
+        : entry.relDir;
+      hits.push({ entry, workspace, dir, label, rank });
+    }
+  }
+
   hits.sort(
     (a, b) =>
       a.rank - b.rank ||
-      a.depth - b.depth ||
-      a.file.name.length - b.file.name.length ||
-      a.file.label.localeCompare(b.file.label),
+      a.entry.depth - b.entry.depth ||
+      a.entry.name.length - b.entry.name.length ||
+      a.label.localeCompare(b.label),
   );
   const selected = hits.slice(0, clampedLimit);
   return Promise.all(
     selected.map(async (hit) => {
-      const size = await stat(hit.absPath)
-        .then((info) => info.size)
-        .catch(() => 0);
-      return { ...hit.file, size };
+      let size = hit.entry.size;
+      if (size === undefined) {
+        size = await stat(hit.entry.absPath)
+          .then((info) => info.size)
+          .catch(() => 0);
+        hit.entry.size = size;
+      }
+      return {
+        workspace: hit.workspace,
+        path: hit.entry.relPath,
+        name: hit.entry.name,
+        dir: hit.dir,
+        label: hit.label,
+        mimeType: hit.entry.mimeType,
+        size,
+      };
     }),
   );
 }

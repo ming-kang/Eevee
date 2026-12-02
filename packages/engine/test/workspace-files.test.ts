@@ -60,6 +60,12 @@ test("searchWorkspaceFiles respects ignore rules, skips vendor dirs, and ranks m
     assert.ok(labels.includes("app/src/router.ts"));
     assert.ok(labels.includes("lib/src/utils.ts"));
     assert.ok(!labels.some((label) => label.includes("secret") || label.includes("ignored-dir")));
+
+    const fuzzy = await searchWorkspaceFiles([ws1], "mrh", 10);
+    assert.equal(fuzzy[0]?.path, "src/my-router-helper.ts");
+
+    const multiToken = await searchWorkspaceFiles([ws1, ws2], "lib ut", 10);
+    assert.equal(multiToken[0]?.label, "lib/src/utils.ts");
   });
 });
 

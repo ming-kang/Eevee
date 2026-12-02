@@ -23,12 +23,18 @@
 }
 
 .ev-model-menu-trigger.inline {
-  min-height: 32px;
-  padding: 2px 8px 2px 10px;
+  height: var(--semantic-dimension-size-medium);
+  padding: 0 8px;
+  gap: 6px;
   border: 0;
+  border-radius: 8px;
   background: transparent;
   font-size: 0.8125rem;
   color: var(--ev-fg-muted);
+}
+
+.ev-model-menu-trigger.inline .ev-provider-icon {
+  color: inherit;
 }
 
 .ev-model-menu-trigger.inline:hover:not(:disabled),

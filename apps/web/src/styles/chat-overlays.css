@@ -231,28 +231,43 @@
 }
 
 .ev-suggest-popup {
-  width: min(460px, calc(100vw - 32px));
-  padding: 6px;
+  width: min(500px, calc(100vw - 32px));
+  padding: 5px;
   border: 0;
   border-radius: 12px;
-  background: var(--ev-popover-bg);
-  backdrop-filter: blur(22px) saturate(145%);
+  background: var(--ev-surface);
   box-shadow: var(--ev-shadow-prominent);
 }
 
 .ev-suggest-list {
-  gap: 2px;
-  max-height: min(280px, calc(100dvh - 220px));
+  gap: 1px;
+  max-height: min(320px, calc(100dvh - 200px));
   overflow-y: auto;
+}
+
+.ev-suggest-group-label {
+  padding: 5px 8px 3px;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  color: var(--ev-fg-subtle);
+  user-select: none;
+}
+
+.ev-suggest-group-label[data-divided="true"] {
+  margin-top: 4px;
+  padding-top: 7px;
+  border-top: var(--ev-hairline) solid var(--ev-separator);
 }
 
 .ev-suggest-item {
   flex-direction: column;
   align-items: stretch;
-  gap: 3px;
-  min-height: 36px;
-  padding: 8px 10px;
-  border-radius: 8px;
+  justify-content: center;
+  gap: 2px;
+  min-height: 32px;
+  padding: 5px 8px;
+  border-radius: 7px;
   color: var(--ev-fg);
   cursor: pointer;
   transition: background-color var(--ev-dur-fast) var(--ev-ease-out);
@@ -262,23 +277,98 @@
   background: var(--ev-selected);
 }
 
-.ev-skill-ac-row {
+.ev-suggest-row {
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+
+.ev-suggest-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   min-width: 0;
 }
 
-.ev-skill-ac-name {
-  font-size: 0.875rem;
+.ev-suggest-item-icon,
+.ev-suggest-file-icon {
+  flex: none;
+  color: var(--ev-fg-subtle);
+}
+
+.ev-suggest-file-icon[data-tone="code"] {
+  color: var(--ev-accent);
+  opacity: 0.82;
+}
+
+.ev-suggest-file-icon[data-tone="config"] {
+  color: var(--ev-warning-fg);
+  opacity: 0.82;
+}
+
+.ev-suggest-file-icon[data-tone="style"] {
+  color: var(--ev-success);
+  opacity: 0.85;
+}
+
+.ev-suggest-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 0.8125rem;
   font-weight: 500;
+  line-height: 1.35;
   color: var(--ev-fg);
 }
 
-.ev-skill-ac-desc {
+.ev-suggest-ticket-title {
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--ev-fg);
+}
+
+.ev-suggest-path {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: auto;
+  padding-left: 8px;
+  font-size: 0.75rem;
+  line-height: 1.35;
+  color: var(--ev-fg-subtle);
+  text-align: right;
+}
+
+.ev-suggest-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 0.75rem;
   color: var(--ev-fg-muted);
+}
+
+.ev-suggest-sub {
+  padding-left: 22px;
+  font-size: 0.75rem;
+  line-height: 1.35;
+  color: var(--ev-fg-muted);
+}
+
+.ev-suggest-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.ev-suggest-hl {
+  background: var(--ev-accent-soft);
+  color: var(--ev-accent);
+  border-radius: 3px;
+  padding: 0 1px;
+  font-weight: 500;
 }
 
 .ev-skill-ac-empty {

@@ -309,6 +309,7 @@ export const EN: Readonly<Record<LocaleKey, string>> = {
   "composer.mention.title": "Mentions",
   "composer.mention.loading": "Searching…",
   "composer.mention.empty": "No matches",
+  "composer.mention.group.files": "Files",
   "composer.mention.group.tickets": "Ticket",
   "composer.chip.file": "file",
   "composer.chip.ticket": "ticket",

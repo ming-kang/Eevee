@@ -292,6 +292,25 @@
   flex-wrap: wrap;
 }
 
+.ev-composer-bar [data-icon-button] > svg {
+  inline-size: 16px;
+  block-size: 16px;
+}
+
+.ev-composer-bar [data-icon-button][data-density="default"]::before {
+  border-radius: 8px;
+}
+
+.ev-composer-bar .ev-composer-attach {
+  color: var(--ev-fg-muted);
+  border-radius: 8px;
+  transition: color var(--ev-dur-fast) var(--ev-ease-out);
+}
+
+.ev-composer-bar .ev-composer-attach:hover:not(:disabled) {
+  color: var(--ev-fg);
+}
+
 .ev-composer-meta {
   display: inline-flex;
   align-items: center;

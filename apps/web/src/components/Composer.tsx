@@ -297,6 +297,7 @@ export function Composer({
                     >
                       <EvTooltip content={t("composer.attach")} side="top">
                         <ElanorComposer.Attach
+                          className="ev-composer-attach"
                           aria-label={t("composer.attach")}
                           disabled={draft.attachments.length >= MAX_MESSAGE_ATTACHMENTS}
                         >

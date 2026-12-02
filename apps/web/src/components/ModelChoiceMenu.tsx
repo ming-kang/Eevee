@@ -541,7 +541,9 @@ export function ModelChoiceMenu({
           disabled={disabled || busy}
           onClick={handleToggleOpen}
         >
-          {value && <ProviderIcon provider={value.provider} size={14} />}
+          {value && (
+            <ProviderIcon provider={value.provider} size={variant === "inline" ? 16 : 15} />
+          )}
           <span className="ev-truncate">{displayName}</span>
           {displayThinking && (
             <>
@@ -556,7 +558,7 @@ export function ModelChoiceMenu({
               {t("modelMenu.unavailable")}
             </span>
           )}
-          <ExpandMoreIcon width={16} height={16} className="ev-model-menu-caret" />
+          <ExpandMoreIcon width={15} height={15} className="ev-model-menu-caret" />
         </button>
       </EvTooltip>
 

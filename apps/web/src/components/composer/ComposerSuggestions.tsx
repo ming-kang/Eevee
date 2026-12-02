@@ -1,72 +1,122 @@
-import { DescriptionIcon } from "@earendil-works/elanor-icons-react";
+import {
+  AutoAwesomeIcon,
+  ConfirmationNumberIcon,
+  DescriptionIcon,
+} from "@earendil-works/elanor-icons-react";
 import { Composer } from "@earendil-works/elanor-react";
 import type { TicketView } from "@eevee/protocol";
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode, useCallback, useMemo } from "react";
 import {
   chipForItem,
+  compactMiddlePath,
+  fileIconTone,
+  highlightMatchSegments,
   SUGGESTION_TRIGGERS,
   type SuggestionItem,
 } from "../../lib/composer-suggestions.ts";
 import { isInsideCode, type MessageChip, type MessageValue } from "../../lib/composer-value.ts";
-import { formatBytes } from "../../lib/format.ts";
 import { useI18n } from "../../lib/i18n.ts";
 import { type SuggestionState, useSuggestionResults } from "./useSuggestionResults.ts";
 
-const selectValue = (value: MessageValue) => value;
+function HighlightText({ text, query }: { readonly text: string; readonly query: string }) {
+  const segments = highlightMatchSegments(text, query);
+  if (segments.length === 1 && !segments[0]?.match) return text;
+  return (
+    <>
+      {segments.map((seg) =>
+        seg.match ? (
+          <mark key={seg.start} className="ev-suggest-hl">
+            {seg.text}
+          </mark>
+        ) : (
+          <Fragment key={seg.start}>{seg.text}</Fragment>
+        ),
+      )}
+    </>
+  );
+}
 
-function SuggestionContent({ item }: { readonly item: SuggestionItem }) {
+function SuggestionContent({
+  item,
+  query,
+}: {
+  readonly item: SuggestionItem;
+  readonly query: string;
+}) {
   const { t } = useI18n();
   switch (item.kind) {
     case "command":
       return (
-        <div className="ev-skill-ac-row">
-          <span className="ev-mono ev-skill-ac-name">/{item.name}</span>
-          <span className="ev-skill-ac-desc ev-truncate">{t("chat.action.compact")}</span>
+        <div className="ev-suggest-row">
+          <span className="ev-mono ev-suggest-name">
+            /<HighlightText text={item.name} query={query} />
+          </span>
+          <span className="ev-suggest-meta ev-truncate">{t("chat.action.compact")}</span>
         </div>
       );
     case "skill": {
       const { skill } = item;
       return (
-        <>
-          <div className="ev-skill-ac-row">
-            <span className="ev-mono ev-skill-ac-name">/skill:{skill.name}</span>
-            {skill.effectiveMode === "user" && (
-              <span className="eevee-badge" data-tone="warning">
-                {t("composer.skill.userOnly")}
+        <div className="ev-suggest-stack">
+          <div className="ev-suggest-row">
+            <AutoAwesomeIcon width={14} height={14} className="ev-suggest-item-icon" />
+            <span className="ev-mono ev-suggest-name ev-truncate">
+              /skill:
+              <HighlightText text={skill.name} query={query} />
+            </span>
+            <span className="ev-suggest-badges ev-push-end">
+              {skill.effectiveMode === "user" && (
+                <span className="eevee-badge" data-tone="warning">
+                  {t("composer.skill.userOnly")}
+                </span>
+              )}
+              <span
+                className="eevee-badge"
+                data-tone={skill.source === "workspace" ? "info" : undefined}
+              >
+                {skill.source === "workspace"
+                  ? t("composer.skill.workspace")
+                  : t("composer.skill.global")}
               </span>
-            )}
-            <span
-              className="eevee-badge"
-              data-tone={skill.source === "workspace" ? "info" : undefined}
-            >
-              {skill.source === "workspace"
-                ? t("composer.skill.workspace")
-                : t("composer.skill.global")}
             </span>
           </div>
           {skill.description && (
-            <div className="ev-skill-ac-desc ev-truncate">{skill.description}</div>
+            <div className="ev-suggest-sub ev-truncate">{skill.description}</div>
           )}
-        </>
-      );
-    }
-    case "file":
-      return (
-        <div className="ev-skill-ac-row">
-          <DescriptionIcon width={13} height={13} className="ev-attachment-icon" />
-          <span className="ev-mono ev-skill-ac-name ev-truncate">{item.file.name}</span>
-          {item.file.dir && <span className="ev-skill-ac-desc ev-truncate">{item.file.dir}</span>}
-          <span className="ev-attachment-size ev-num ev-push-end">
-            {formatBytes(item.file.size)}
-          </span>
         </div>
       );
+    }
+    case "file": {
+      const compactDir = item.file.dir ? compactMiddlePath(item.file.dir) : "";
+      return (
+        <div className="ev-suggest-row">
+          <DescriptionIcon
+            width={14}
+            height={14}
+            className="ev-suggest-file-icon"
+            data-tone={fileIconTone(item.file.name)}
+          />
+          <span className="ev-mono ev-suggest-name ev-truncate">
+            <HighlightText text={item.file.name} query={query} />
+          </span>
+          {compactDir && (
+            <span className="ev-mono ev-suggest-path ev-truncate">
+              <HighlightText text={compactDir} query={query} />
+            </span>
+          )}
+        </div>
+      );
+    }
     case "ticket":
       return (
-        <div className="ev-skill-ac-row">
-          <span className="ev-chip-id">@{item.ticket.id}</span>
-          <span className="ev-truncate ev-skill-ac-name">{item.ticket.title}</span>
-          <span className="eevee-badge ev-push-end">{t("composer.mention.group.tickets")}</span>
+        <div className="ev-suggest-row">
+          <ConfirmationNumberIcon width={14} height={14} className="ev-suggest-item-icon" />
+          <span className="ev-suggest-ticket-title ev-truncate">
+            <HighlightText text={item.ticket.title} query={query} />
+          </span>
+          <span className="ev-mono ev-suggest-path">
+            @<HighlightText text={item.ticket.id} query={query} />
+          </span>
         </div>
       );
   }
@@ -92,11 +142,29 @@ export function ComposerSuggestions({
 }) {
   const { t } = useI18n();
   const { insert } = Composer.useActions<MessageChip>();
-  const value = Composer.useValue(selectValue);
   const match = Composer.useSuggestionMatch(SUGGESTION_TRIGGERS);
-  const activeMatch = match && !isInsideCode(value, match.range) ? match : null;
+  const selectInsideCode = useCallback(
+    (value: MessageValue) => (match !== null ? isInsideCode(value, match.range) : false),
+    [match],
+  );
+  const insideCode = Composer.useValue(selectInsideCode);
+  const activeMatch = match && !insideCode ? match : null;
   const state = useSuggestionResults(projectId, tickets, activeMatch);
   const empty = emptyMessage(state, t);
+  const query = state.target?.query ?? "";
+
+  const showMentionGroups = useMemo(() => {
+    const items = state.results?.items;
+    if (!items || items.length === 0) return false;
+    let hasFile = false;
+    let hasTicket = false;
+    for (const item of items) {
+      if (item.kind === "file") hasFile = true;
+      else if (item.kind === "ticket") hasTicket = true;
+      if (hasFile && hasTicket) return true;
+    }
+    return false;
+  }, [state.results]);
 
   return (
     <Composer.Suggestions
@@ -133,11 +201,34 @@ export function ComposerSuggestions({
                   : t("composer.mention.title")
               }
             >
-              {state.results?.items.map((item, index) => (
-                <Composer.SuggestionItem key={item.key} index={index} className="ev-suggest-item">
-                  <SuggestionContent item={item} />
-                </Composer.SuggestionItem>
-              ))}
+              {state.results?.items.map((item, index, list) => {
+                const prev = index > 0 ? list[index - 1] : undefined;
+                const groupLabel =
+                  showMentionGroups && (prev === undefined || prev.kind !== item.kind)
+                    ? item.kind === "file"
+                      ? t("composer.mention.group.files")
+                      : item.kind === "ticket"
+                        ? t("composer.mention.group.tickets")
+                        : null
+                    : null;
+
+                return (
+                  <Fragment key={item.key}>
+                    {groupLabel && (
+                      <div
+                        className="ev-suggest-group-label"
+                        data-divided={index > 0 || undefined}
+                        role="presentation"
+                      >
+                        {groupLabel}
+                      </div>
+                    )}
+                    <Composer.SuggestionItem index={index} className="ev-suggest-item">
+                      <SuggestionContent item={item} query={query} />
+                    </Composer.SuggestionItem>
+                  </Fragment>
+                );
+              })}
             </Composer.SuggestionList>
             {empty !== null && (
               <Composer.SuggestionEmpty className="ev-skill-ac-empty">
