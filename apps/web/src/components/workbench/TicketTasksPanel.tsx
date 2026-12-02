@@ -254,22 +254,32 @@ export function TicketTasksPanel({
             const statusText = taskStatusLabel(task.status, task.exitCode);
             return (
               <div key={task.id} className="ev-task-card" data-expanded={expanded || undefined}>
-                <button
-                  type="button"
-                  className="ev-task-card-head"
-                  aria-expanded={expanded}
-                  title={`${task.command} · ${statusText}`}
-                  onClick={() => setExpandedTaskId((prev) => (prev === task.id ? null : task.id))}
+                <EvTooltip
+                  side="top"
+                  align="start"
+                  content={
+                    <span className="ev-tooltip-stack">
+                      <span className="ev-tooltip-title ev-mono">{task.command}</span>
+                      <span className="ev-tooltip-sub">{statusText}</span>
+                    </span>
+                  }
                 >
-                  <ChevronRightIcon
-                    width={14}
-                    height={14}
-                    className={`ev-task-chev${expanded ? " open" : ""}`}
-                  />
-                  <span className="ev-dot" data-stage={taskStatusStage(task.status)} />
-                  <span className="ev-mono ev-truncate ev-task-cmd">{task.command}</span>
-                  <span className="ev-task-status ev-mono ev-num">{duration || statusText}</span>
-                </button>
+                  <button
+                    type="button"
+                    className="ev-task-card-head"
+                    aria-expanded={expanded}
+                    onClick={() => setExpandedTaskId((prev) => (prev === task.id ? null : task.id))}
+                  >
+                    <ChevronRightIcon
+                      width={14}
+                      height={14}
+                      className={`ev-task-chev${expanded ? " open" : ""}`}
+                    />
+                    <span className="ev-dot" data-stage={taskStatusStage(task.status)} />
+                    <span className="ev-mono ev-truncate ev-task-cmd">{task.command}</span>
+                    <span className="ev-task-status ev-mono ev-num">{duration || statusText}</span>
+                  </button>
+                </EvTooltip>
 
                 <div className="ev-task-card-meta ev-mono">
                   <span>{statusText}</span>

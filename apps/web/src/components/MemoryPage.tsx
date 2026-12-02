@@ -19,13 +19,14 @@ import {
 } from "@eevee/protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/api.ts";
+import { createSerialSaver, type SerialSaver, type SyncStatus } from "../lib/auto-save.ts";
 import { formatTokens } from "../lib/format.ts";
 import { useI18n } from "../lib/i18n.ts";
 import { SHORTCUT_PRIORITY, useShortcutLayer } from "../lib/shortcut-stack.ts";
-import { showToast } from "../lib/toasts.ts";
 import { useAbortableAsync } from "../lib/useAbortableAsync.ts";
 import { EvTooltip } from "./EvTooltip.tsx";
 import { Markdown } from "./Markdown.tsx";
+import { SyncStatusBadge } from "./SyncStatusBadge.tsx";
 
 type MemoryTab = "forest" | "notes";
 type ForestViewMode = "active" | "roots";
@@ -159,10 +160,9 @@ export function MemoryPage({
   const { t } = useI18n();
   const [tab, setTab] = useState<MemoryTab>("forest");
 
-  const [savedText, setSavedText] = useState(project.memory ?? "");
   const [text, setText] = useState(project.memory ?? "");
   const [notesMode, setNotesMode] = useState<NotesMode>("edit");
-  const [saving, setSaving] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>("idle");
 
   const [forest, setForest] = useState<MemoryForestResponse | undefined>(undefined);
   const [forestLoading, setForestLoading] = useState(false);
@@ -185,8 +185,22 @@ export function MemoryPage({
   const { run: runLoadMemory } = useAbortableAsync();
   const { run: runLoadForest } = useAbortableAsync();
   const projectAbortRef = useRef<AbortController | null>(null);
-  const projectMemorySeedRef = useRef(project.memory ?? "");
-  projectMemorySeedRef.current = project.memory ?? "";
+  const projectRef = useRef(project);
+  projectRef.current = project;
+  const onProjectUpdatedRef = useRef(onProjectUpdated);
+  onProjectUpdatedRef.current = onProjectUpdated;
+  const savedTextRef = useRef(project.memory ?? "");
+  const textRef = useRef(project.memory ?? "");
+  const dirtyRef = useRef(false);
+  const mountedRef = useRef(true);
+  const saverRef = useRef<SerialSaver<string> | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const loadForest = useCallback(
     async (options?: { readonly invalidateCache?: boolean }) => {
@@ -221,10 +235,13 @@ export function MemoryPage({
     const controller = new AbortController();
     projectAbortRef.current = controller;
 
-    const initialNotes = projectMemorySeedRef.current;
-    setSavedText(initialNotes);
+    const initialNotes = projectRef.current.memory ?? "";
+    const targetProjectId = project.id;
+    savedTextRef.current = initialNotes;
+    textRef.current = initialNotes;
+    dirtyRef.current = false;
     setText(initialNotes);
-    setSaving(false);
+    setSyncStatus("idle");
     setForest(undefined);
     setSearching(false);
     setError(undefined);
@@ -238,54 +255,70 @@ export function MemoryPage({
     setSearchNextBefore(undefined);
     setInspectedHit(undefined);
 
-    void runLoadMemory((signal) => api.getProjectMemory(project.id, signal))
+    let stale = false;
+    const saver = createSerialSaver<string, string>({
+      merge: (_prev, next) => next,
+      save: async (nextText) => {
+        const res = await api.putProjectMemory(targetProjectId, {
+          memory: nextText.trim().length > 0 ? nextText : null,
+        });
+        return res.memory ?? "";
+      },
+      onSuccess: (persisted) => {
+        const latestProject = projectRef.current;
+        if (latestProject.id === targetProjectId) {
+          onProjectUpdatedRef.current({
+            ...latestProject,
+            ...(persisted ? { memory: persisted } : { memory: undefined }),
+          });
+        }
+        if (stale || !mountedRef.current) return;
+        savedTextRef.current = persisted;
+        setError(undefined);
+        if (!saver.hasPending()) dirtyRef.current = false;
+      },
+      onError: (err) => {
+        if (stale || !mountedRef.current) return;
+        setError(err instanceof Error ? err.message : String(err));
+      },
+      onStatusChange: (next) => {
+        if (!stale && mountedRef.current) setSyncStatus(next);
+      },
+    });
+    saverRef.current = saver;
+
+    void runLoadMemory((signal) => api.getProjectMemory(targetProjectId, signal))
       .then((res) => {
-        if (!res) return;
+        if (!res || stale || dirtyRef.current) return;
         const val = res.memory ?? "";
-        setSavedText(val);
+        savedTextRef.current = val;
+        textRef.current = val;
         setText(val);
       })
       .catch((err) => {
-        setError(err instanceof Error ? err.message : String(err));
+        if (!stale) setError(err instanceof Error ? err.message : String(err));
       });
     void loadForest();
 
     return () => {
+      stale = true;
       controller.abort();
+      void saver.flush();
     };
   }, [project.id, runLoadMemory, loadForest]);
 
-  const dirty = text !== savedText;
   const estimatedNotesTokens = useMemo(
     () => (text.trim().length > 0 ? estimateTokens(text) : 0),
     [text],
   );
 
-  const save = useCallback(async () => {
-    if (!dirty || saving) return;
-    const signal = projectAbortRef.current?.signal;
-    setSaving(true);
-    setError(undefined);
-    try {
-      const res = await api.putProjectMemory(project.id, {
-        memory: text.trim().length > 0 ? text : null,
-      });
-      if (signal?.aborted) return;
-      const next = res.memory ?? "";
-      setSavedText(next);
-      setText(next);
-      onProjectUpdated({
-        ...project,
-        ...(res.memory ? { memory: res.memory } : { memory: undefined }),
-      });
-      showToast(t("memory.saved"));
-    } catch (err) {
-      if (signal?.aborted) return;
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      if (!signal?.aborted) setSaving(false);
+  const flushNotes = useCallback(() => {
+    if (textRef.current !== savedTextRef.current) {
+      saverRef.current?.enqueue(textRef.current);
+    } else {
+      void saverRef.current?.flush();
     }
-  }, [dirty, saving, project, text, onProjectUpdated, t]);
+  }, []);
 
   useShortcutLayer({
     id: "memory-save",
@@ -294,7 +327,7 @@ export function MemoryPage({
     onKeyDown: (event) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
         event.preventDefault();
-        void save();
+        flushNotes();
         return true;
       }
       return false;
@@ -461,7 +494,10 @@ export function MemoryPage({
             value={[tab]}
             onValueChange={(values) => {
               const next = values[0];
-              if (next === "forest" || next === "notes") setTab(next);
+              if (next === "forest" || next === "notes") {
+                if (tab === "notes" && next !== "notes") flushNotes();
+                setTab(next);
+              }
             }}
           >
             <SegmentedControl.Item value="forest">{t("memory.tab.forest")}</SegmentedControl.Item>
@@ -506,6 +542,7 @@ export function MemoryPage({
             </>
           ) : (
             <>
+              <SyncStatusBadge status={syncStatus} />
               <span className="ev-inline-muted ev-mono ev-num">
                 {t("memory.notes.tokens", { count: formatTokens(estimatedNotesTokens) })}
               </span>
@@ -517,7 +554,10 @@ export function MemoryPage({
                   aria-label={t(
                     notesMode === "edit" ? "memory.notes.preview" : "memory.notes.edit",
                   )}
-                  onClick={() => setNotesMode((prev) => (prev === "edit" ? "preview" : "edit"))}
+                  onClick={() => {
+                    if (notesMode === "edit") flushNotes();
+                    setNotesMode((prev) => (prev === "edit" ? "preview" : "edit"));
+                  }}
                 >
                   {notesMode === "edit" ? (
                     <VisibilityIcon width={16} height={16} />
@@ -526,25 +566,6 @@ export function MemoryPage({
                   )}
                 </IconButton>
               </EvTooltip>
-              {dirty && (
-                <Button
-                  hierarchy="tertiary"
-                  density="compact"
-                  disabled={saving}
-                  onClick={() => setText(savedText)}
-                >
-                  {t("memory.discard")}
-                </Button>
-              )}
-              <Button
-                hierarchy="primary"
-                density="compact"
-                disabled={!dirty}
-                pending={saving}
-                onClick={() => void save()}
-              >
-                {t("common.save")}
-              </Button>
             </>
           )}
         </div>
@@ -757,7 +778,15 @@ export function MemoryPage({
                 className="ev-note-editor"
                 aria-label={t("memory.tab.notes")}
                 value={text}
-                onChange={(event) => setText(event.target.value)}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  textRef.current = next;
+                  setText(next);
+                  const changed = next !== savedTextRef.current;
+                  dirtyRef.current = changed;
+                  if (changed) saverRef.current?.schedule(next, 800);
+                }}
+                onBlur={flushNotes}
                 placeholder={t("memory.placeholder")}
               />
             ) : (

@@ -10,7 +10,7 @@
 }
 
 .ev-workbench {
-  --ev-nav-col-w: min(var(--ev-nav-w, 252px), 34cqi);
+  --ev-nav-col-w: var(--ev-nav-w, 252px);
   --ev-inspector-col-w: min(var(--ev-inspector-w, 380px), 42cqi);
   --layout-nav-col: var(--ev-nav-col-w);
   --layout-inspector-col: var(--ev-inspector-col-w);
@@ -65,23 +65,24 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
-  padding: 0 8px 0 8px;
+  gap: 12px;
+  padding: 0 8px;
   border-bottom: var(--ev-hairline) solid var(--ev-separator);
 }
 
-.ev-nav-header-more {
+.ev-nav-header-collapse {
   flex: none;
   color: var(--ev-fg-subtle);
 }
 
 .ev-switcher-trigger {
-  flex: 1;
+  position: relative;
+  flex: 0 1 auto;
   min-width: 0;
   height: 32px;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   padding: 0 8px;
   border: 0;
   border-radius: 8px;
@@ -101,8 +102,26 @@
 }
 
 .ev-switcher-name {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
+}
+
+.ev-switcher-name-measure {
+  position: absolute;
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  pointer-events: none;
+  white-space: nowrap;
+  height: 0;
+  overflow: hidden;
+}
+
+.ev-switcher-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
 }
 
 .ev-switcher-other-dot {
@@ -116,8 +135,8 @@
 }
 
 .ev-switcher-popup {
-  width: 268px;
-  max-width: calc(100vw - 24px);
+  min-width: max(208px, var(--anchor-width, 208px));
+  max-width: min(300px, calc(100vw - 24px));
   border: 0;
   border-radius: 12px;
   background: var(--ev-popover-bg);
@@ -164,7 +183,6 @@
 .ev-switcher-list {
   max-height: 296px;
   overflow-y: auto;
-  scrollbar-gutter: stable;
   display: flex;
   flex-direction: column;
   gap: 1px;
@@ -179,10 +197,12 @@
 
 .ev-switcher-item {
   width: 100%;
+  min-height: 32px;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 10px;
-  padding: 7px 9px;
+  padding: 6px 9px;
   border: 0;
   border-radius: 8px;
   background: transparent;
@@ -205,15 +225,9 @@
   color: var(--ev-fg);
 }
 
-.ev-switcher-item-main {
+.ev-switcher-item-title {
   flex: 1;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.ev-switcher-item-title {
   font-size: 0.875rem;
   font-weight: 450;
   line-height: 1.3;
@@ -221,12 +235,6 @@
 
 .ev-switcher-item[data-active="true"] .ev-switcher-item-title {
   font-weight: 500;
-}
-
-.ev-switcher-item-path {
-  font-size: 0.72rem;
-  color: var(--ev-fg-subtle);
-  line-height: 1.3;
 }
 
 .ev-switcher-item-meta {
@@ -528,10 +536,22 @@
   color: var(--ev-fg-subtle);
 }
 
+.ev-stage-surface {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .ev-nav-toggle-float {
   position: absolute;
-  top: 7px;
+  top: 0;
   left: 10px;
+  height: var(--ev-header-h);
+  border-bottom: var(--ev-hairline) solid transparent;
+  display: flex;
+  align-items: center;
   z-index: 20;
 }
 

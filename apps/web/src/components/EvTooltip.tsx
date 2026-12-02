@@ -18,20 +18,22 @@ export function EvTooltip({
   disabled = false,
   children,
 }: EvTooltipProps) {
-  if (!content || disabled) return children;
+  const inactive = disabled || !content;
   return (
-    <Tooltip.Root>
+    <Tooltip.Root disabled={inactive}>
       <Tooltip.Trigger render={children} />
-      <Tooltip.Portal>
-        <Tooltip.Positioner
-          className="ev-tooltip-positioner"
-          side={side}
-          align={align}
-          sideOffset={sideOffset}
-        >
-          <Tooltip.Popup className="ev-tooltip-popup">{content}</Tooltip.Popup>
-        </Tooltip.Positioner>
-      </Tooltip.Portal>
+      {!inactive && (
+        <Tooltip.Portal>
+          <Tooltip.Positioner
+            className="ev-tooltip-positioner"
+            side={side}
+            align={align}
+            sideOffset={sideOffset}
+          >
+            <Tooltip.Popup className="ev-tooltip-popup">{content}</Tooltip.Popup>
+          </Tooltip.Positioner>
+        </Tooltip.Portal>
+      )}
     </Tooltip.Root>
   );
 }

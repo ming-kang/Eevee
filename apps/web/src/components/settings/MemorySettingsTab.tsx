@@ -1,4 +1,4 @@
-import { RestartAltIcon, UndoIcon } from "@earendil-works/elanor-icons-react";
+import { RestartAltIcon } from "@earendil-works/elanor-icons-react";
 import { Button, Field, Input, PageHeader, Section } from "@earendil-works/elanor-react";
 import {
   DEFAULT_ROUTER_CONTEXT_TOKENS,
@@ -12,6 +12,7 @@ import { formatTokens } from "../../lib/format.ts";
 import { useI18n } from "../../lib/i18n.ts";
 import { findModelInfo } from "../../lib/model-choice.ts";
 import { ModelChoiceMenu } from "../ModelChoiceMenu.tsx";
+import { SyncStatusBadge } from "../SyncStatusBadge.tsx";
 import {
   buildMemoryBudgetSettingsPatch,
   formatTokenShorthand,
@@ -91,15 +92,12 @@ export function MemorySettingsTab() {
     availableModels,
     refreshSharedModels,
     form,
-    setForm,
+    setFormImmediate,
     patchForm,
+    flushNow,
     fieldErrors,
-    invalid,
-    dirty,
-    saving,
+    syncStatus,
     error,
-    saveSettings,
-    discardChanges,
   } = useSettingsSliceForm({
     shortcutId: "memory-settings-tab-save",
     initial: INITIAL_MEMORY_BUDGET_FORM,
@@ -109,14 +107,14 @@ export function MemorySettingsTab() {
   });
 
   const resetDefaults = useCallback(() => {
-    setForm((prev) => ({
+    setFormImmediate((prev) => ({
       ...prev,
       routerContextTokens: String(DEFAULT_ROUTER_CONTEXT_TOKENS),
       routerMemoryViewPct: ratioToPercentText(DEFAULT_ROUTER_MEMORY_VIEW_RATIO),
       workerContextTokens: String(DEFAULT_WORKER_CONTEXT_TOKENS),
       workerKeepRecentPct: ratioToPercentText(DEFAULT_WORKER_KEEP_RECENT_RATIO),
     }));
-  }, [setForm]);
+  }, [setFormImmediate]);
 
   const routerChoice = settings?.models?.router;
   const workerChoice = settings?.models?.worker ?? routerChoice;
@@ -151,34 +149,14 @@ export function MemorySettingsTab() {
               {t("memorySettings.dreamerTitle")}
             </PageHeader.Title>
             <PageHeader.Actions>
+              <SyncStatusBadge status={syncStatus} />
               <Button
                 hierarchy="tertiary"
                 density="compact"
                 iconStart={<RestartAltIcon width={14} height={14} />}
-                disabled={saving}
                 onClick={resetDefaults}
               >
                 {t("memorySettings.resetDefaults")}
-              </Button>
-              {dirty && (
-                <Button
-                  hierarchy="tertiary"
-                  density="compact"
-                  iconStart={<UndoIcon width={14} height={14} />}
-                  disabled={saving}
-                  onClick={discardChanges}
-                >
-                  {t("config.discard")}
-                </Button>
-              )}
-              <Button
-                hierarchy="primary"
-                density="compact"
-                disabled={!dirty || invalid}
-                pending={saving}
-                onClick={() => void saveSettings()}
-              >
-                {t("common.save")}
               </Button>
             </PageHeader.Actions>
           </PageHeader.Row>
@@ -197,7 +175,7 @@ export function MemorySettingsTab() {
               variant="field"
               ariaLabel={t("config.dreamerModel")}
               onOpen={() => void refreshSharedModels(false)}
-              onChange={(dreamerModel) => patchForm({ dreamerModel })}
+              onChange={(dreamerModel) => patchForm({ dreamerModel }, { immediate: true })}
             />
           </Field.Root>
         </div>
@@ -231,6 +209,7 @@ export function MemorySettingsTab() {
                   aria-invalid={fieldErrors.routerContextTokens ? true : undefined}
                   value={form.routerContextTokens}
                   onValueChange={(routerContextTokens) => patchForm({ routerContextTokens })}
+                  onBlur={flushNow}
                 />
                 <span className="ev-unit-suffix ev-mono" aria-hidden="true">
                   tokens
@@ -251,6 +230,7 @@ export function MemorySettingsTab() {
                   aria-invalid={fieldErrors.routerMemoryViewPct ? true : undefined}
                   value={form.routerMemoryViewPct}
                   onValueChange={(routerMemoryViewPct) => patchForm({ routerMemoryViewPct })}
+                  onBlur={flushNow}
                 />
                 <span className="ev-unit-suffix ev-mono" aria-hidden="true">
                   %
@@ -312,6 +292,7 @@ export function MemorySettingsTab() {
                   aria-invalid={fieldErrors.workerContextTokens ? true : undefined}
                   value={form.workerContextTokens}
                   onValueChange={(workerContextTokens) => patchForm({ workerContextTokens })}
+                  onBlur={flushNow}
                 />
                 <span className="ev-unit-suffix ev-mono" aria-hidden="true">
                   tokens
@@ -332,6 +313,7 @@ export function MemorySettingsTab() {
                   aria-invalid={fieldErrors.workerKeepRecentPct ? true : undefined}
                   value={form.workerKeepRecentPct}
                   onValueChange={(workerKeepRecentPct) => patchForm({ workerKeepRecentPct })}
+                  onBlur={flushNow}
                 />
                 <span className="ev-unit-suffix ev-mono" aria-hidden="true">
                   %

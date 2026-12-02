@@ -250,6 +250,20 @@
   color: var(--ev-fg-subtle);
 }
 
+.ev-sync-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.75rem;
+  color: var(--ev-fg-subtle);
+  white-space: nowrap;
+  animation: ev-fade var(--ev-dur-fast) var(--ev-ease-out);
+}
+
+.ev-sync-status[data-status="saved"] svg {
+  color: var(--ev-success);
+}
+
 .ev-inline-actions {
   display: flex;
   align-items: center;
@@ -416,8 +430,8 @@
 }
 
 .ev-tooltip-popup {
-  max-width: min(320px, calc(100vw - 24px));
-  padding: 5px 9px;
+  max-width: min(360px, calc(100vw - 24px));
+  padding: 6px 10px;
   border-radius: 8px;
   border: 0;
   background: var(--ev-popover-bg);
@@ -427,6 +441,23 @@
   line-height: 1.4;
   word-break: break-word;
   box-shadow: var(--ev-shadow-panel);
+}
+
+.ev-tooltip-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ev-tooltip-title {
+  font-weight: 500;
+  color: var(--ev-fg);
+}
+
+.ev-tooltip-sub {
+  font-size: 0.6875rem;
+  color: var(--ev-fg-muted);
+  overflow-wrap: anywhere;
 }
 
 .ev-dropdown-positioner {

@@ -2,9 +2,9 @@ import {
   AddIcon,
   ContrastIcon,
   DarkModeIcon,
+  LeftPanelOpenIcon,
   LightModeIcon,
   LogoutIcon,
-  MenuIcon,
   SettingsIcon,
 } from "@earendil-works/elanor-icons-react";
 import { Button, Heading, IconButton } from "@earendil-works/elanor-react";
@@ -32,13 +32,7 @@ import { RouterStage } from "./components/workbench/RouterStage.tsx";
 import { TicketStage } from "./components/workbench/TicketStage.tsx";
 import { api } from "./lib/api.ts";
 import { useI18n } from "./lib/i18n.ts";
-import {
-  INSPECTOR_MAX,
-  INSPECTOR_MIN,
-  NAV_MAX,
-  NAV_MIN,
-  useWorkbenchLayout,
-} from "./lib/layout.ts";
+import { INSPECTOR_MAX, INSPECTOR_MIN, NAV_MAX, useWorkbenchLayout } from "./lib/layout.ts";
 import {
   type ProjectSection,
   type Route,
@@ -94,6 +88,7 @@ export function App() {
   const [deleteError, setDeleteError] = useState<string | undefined>(undefined);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [navTitleWidth, setNavTitleWidth] = useState<number | undefined>(undefined);
 
   const lastSurfaceRouteRef = useRef<Exclude<Route, { readonly name: "settings" }>>({
     name: "root",
@@ -168,7 +163,7 @@ export function App() {
     setInspector((prev) => reconcileInspectorWithTickets(prev, projectState.state?.tickets ?? []));
   }, [projectState.state]);
 
-  const layout = useWorkbenchLayout(inspector.open && activeProject !== undefined);
+  const layout = useWorkbenchLayout(inspector.open && activeProject !== undefined, navTitleWidth);
 
   const selectProject = useCallback(
     (projectId: ProjectId) => {
@@ -342,6 +337,7 @@ export function App() {
         onSelectTicket: openTicketInStage,
         onSelectMemory: () => selectSection({ kind: "memory" }),
         onSelectUsage: () => selectSection({ kind: "usage" }),
+        onEditProject: activeProject ? () => setEditingProject(activeProject) : undefined,
         onCreateDraft: () => setCreateDraftOpen(true),
         onNewProject: () => setNewProjectOpen(true),
         onOpenSettings: () => openSettings("general"),
@@ -441,11 +437,12 @@ export function App() {
               onNewProject={() => setNewProjectOpen(true)}
               onSelectSection={selectSection}
               onCreateDraft={() => setCreateDraftOpen(true)}
-              onEditProject={() => setEditingProject(activeProject)}
-              onDeleteProject={() => {
-                setDeleteError(undefined);
-                setDeletingProject(activeProject);
+              onEditProject={() => {
+                setEditingProject(activeProject);
+                layout.closeNavDrawer();
               }}
+              onToggleNav={layout.toggleNav}
+              onTitleWidthChange={setNavTitleWidth}
               onCycleTheme={theme.cycle}
               onOpenShortcuts={() => setShortcutsOpen(true)}
               onOpenSettings={() => openSettings("general")}
@@ -458,7 +455,7 @@ export function App() {
           <Sash
             side="left"
             label={t("app.resizeSide")}
-            min={NAV_MIN}
+            min={layout.effectiveNavMin}
             max={NAV_MAX}
             now={layout.effectiveNavWidth}
             onResize={layout.setNavWidth}
@@ -467,16 +464,6 @@ export function App() {
         )}
 
         <main className="ev-stage-col">
-          {showNavToggle && (
-            <div className="ev-nav-toggle-float">
-              <EvTooltip content={t("app.toggleNav", { shortcut: `${modLabel()}B` })} side="bottom">
-                <IconButton aria-label={t("app.expandSide")} onClick={layout.toggleNav}>
-                  <MenuIcon width={17} height={17} />
-                </IconButton>
-              </EvTooltip>
-            </div>
-          )}
-
           {readiness.report && !readiness.report.ready && !readinessDismissed && (
             <ReadinessBanner
               report={readiness.report}
@@ -495,101 +482,116 @@ export function App() {
             </div>
           )}
 
-          {!activeProject ? (
-            <div className="ev-welcome-surface">
-              <div className="ev-welcome-topbar">
-                <EvTooltip content={t("sidebar.theme", { theme: themeName })} side="bottom">
-                  <IconButton
-                    aria-label={t("sidebar.theme", { theme: themeName })}
-                    onClick={theme.cycle}
-                  >
-                    {welcomeThemeIcon}
-                  </IconButton>
-                </EvTooltip>
-                <EvTooltip content={t("sidebar.settings")} side="bottom">
-                  <IconButton
-                    aria-label={t("sidebar.settings")}
-                    onClick={() => openSettings("general")}
-                  >
-                    <SettingsIcon width={16} height={16} />
-                  </IconButton>
-                </EvTooltip>
-                <EvTooltip content={t("sidebar.logout")} side="bottom">
-                  <IconButton aria-label={t("sidebar.logout")} onClick={() => void logout()}>
-                    <LogoutIcon width={16} height={16} />
+          <div className="ev-stage-surface">
+            {showNavToggle && (
+              <div className="ev-nav-toggle-float">
+                <EvTooltip
+                  content={t("app.toggleNav", { shortcut: `${modLabel()}B` })}
+                  side="bottom"
+                >
+                  <IconButton aria-label={t("app.expandSide")} onClick={layout.toggleNav}>
+                    <LeftPanelOpenIcon width={16} height={16} />
                   </IconButton>
                 </EvTooltip>
               </div>
-              <div className="ev-stage-empty ev-empty-welcome">
-                <BrandLogo size={40} />
-                {!projectsStore.loaded && projectsStore.loading ? (
-                  <span className="ev-inline-muted">{t("common.loading")}</span>
-                ) : (
-                  <>
-                    <Heading level={1} size={4} className="ev-stage-empty-title">
-                      Eevee
-                    </Heading>
-                    <Button
-                      hierarchy="primary"
-                      iconStart={<AddIcon width={16} height={16} />}
-                      onClick={() => setNewProjectOpen(true)}
+            )}
+
+            {!activeProject ? (
+              <div className="ev-welcome-surface">
+                <div className="ev-welcome-topbar">
+                  <EvTooltip content={t("sidebar.theme", { theme: themeName })} side="bottom">
+                    <IconButton
+                      aria-label={t("sidebar.theme", { theme: themeName })}
+                      onClick={theme.cycle}
                     >
-                      {t("sidebar.newProject")}
-                    </Button>
-                  </>
-                )}
+                      {welcomeThemeIcon}
+                    </IconButton>
+                  </EvTooltip>
+                  <EvTooltip content={t("sidebar.settings")} side="bottom">
+                    <IconButton
+                      aria-label={t("sidebar.settings")}
+                      onClick={() => openSettings("general")}
+                    >
+                      <SettingsIcon width={16} height={16} />
+                    </IconButton>
+                  </EvTooltip>
+                  <EvTooltip content={t("sidebar.logout")} side="bottom">
+                    <IconButton aria-label={t("sidebar.logout")} onClick={() => void logout()}>
+                      <LogoutIcon width={16} height={16} />
+                    </IconButton>
+                  </EvTooltip>
+                </div>
+                <div className="ev-stage-empty ev-empty-welcome">
+                  <BrandLogo size={40} />
+                  {!projectsStore.loaded && projectsStore.loading ? (
+                    <span className="ev-inline-muted">{t("common.loading")}</span>
+                  ) : (
+                    <>
+                      <Heading level={1} size={4} className="ev-stage-empty-title">
+                        Eevee
+                      </Heading>
+                      <Button
+                        hierarchy="primary"
+                        iconStart={<AddIcon width={16} height={16} />}
+                        onClick={() => setNewProjectOpen(true)}
+                      >
+                        {t("sidebar.newProject")}
+                      </Button>
+                    </>
+                  )}
+                </div>
               </div>
-            </div>
-          ) : activeSection.kind === "router" ? (
-            <RouterStage
-              project={activeProject}
-              projectState={projectState.state}
-              inspectorOpen={inspector.open}
-              onInspectTicket={handleInspectTicket}
-              onToggleInspector={handleToggleInspector}
-            />
-          ) : activeSection.kind === "inbox" ? (
-            <InboxStage
-              projectId={activeProject.id}
-              projectState={projectState.state}
-              inspectorOpen={inspector.open}
-              onToggleInspector={handleToggleInspector}
-              onInboxUpdated={projectState.applyInboxItem}
-              onTicketUpdated={projectState.applyTicketView}
-              onOpenTicket={openTicketInStage}
-              onInspectTicket={handleInspectTicket}
-            />
-          ) : activeSection.kind === "ticket" ? (
-            <TicketStage
-              project={activeProject}
-              projectState={projectState.state}
-              ticketId={activeSection.ticketId}
-              loadingState={projectState.loading}
-              inspectorOpen={inspector.open}
-              onInspectTicket={handleInspectTicket}
-              onFocusInspector={handleFocusInspector}
-              onToggleInspector={handleToggleInspector}
-              onTicketUpdated={projectState.applyTicketView}
-              onTicketDeleted={handleTicketDeleted}
-              onForked={handleDraftCreated}
-              onOpenRouter={() => selectSection({ kind: "router" })}
-              onOpenInbox={() => selectSection({ kind: "inbox" })}
-              onRequestRefresh={projectState.refresh}
-              onOpenSettings={openSettings}
-            />
-          ) : activeSection.kind === "memory" ? (
-            <MemoryPage
-              project={activeProject}
-              onBackToRouter={() => selectSection({ kind: "router" })}
-              onProjectUpdated={projectsStore.upsertProject}
-              onOpenMemorySettings={() => openSettings("memory")}
-            />
-          ) : (
-            <UsagePage
-              project={activeProject}
-              onBackToRouter={() => selectSection({ kind: "router" })}
-            />
-          )}
+            ) : activeSection.kind === "router" ? (
+              <RouterStage
+                project={activeProject}
+                projectState={projectState.state}
+                inspectorOpen={inspector.open}
+                onInspectTicket={handleInspectTicket}
+                onToggleInspector={handleToggleInspector}
+              />
+            ) : activeSection.kind === "inbox" ? (
+              <InboxStage
+                projectId={activeProject.id}
+                projectState={projectState.state}
+                inspectorOpen={inspector.open}
+                onToggleInspector={handleToggleInspector}
+                onInboxUpdated={projectState.applyInboxItem}
+                onTicketUpdated={projectState.applyTicketView}
+                onOpenTicket={openTicketInStage}
+                onInspectTicket={handleInspectTicket}
+              />
+            ) : activeSection.kind === "ticket" ? (
+              <TicketStage
+                project={activeProject}
+                projectState={projectState.state}
+                ticketId={activeSection.ticketId}
+                loadingState={projectState.loading}
+                inspectorOpen={inspector.open}
+                onInspectTicket={handleInspectTicket}
+                onFocusInspector={handleFocusInspector}
+                onToggleInspector={handleToggleInspector}
+                onTicketUpdated={projectState.applyTicketView}
+                onTicketDeleted={handleTicketDeleted}
+                onForked={handleDraftCreated}
+                onOpenRouter={() => selectSection({ kind: "router" })}
+                onOpenInbox={() => selectSection({ kind: "inbox" })}
+                onRequestRefresh={projectState.refresh}
+                onOpenSettings={openSettings}
+              />
+            ) : activeSection.kind === "memory" ? (
+              <MemoryPage
+                project={activeProject}
+                onBackToRouter={() => selectSection({ kind: "router" })}
+                onProjectUpdated={projectsStore.upsertProject}
+                onOpenMemorySettings={() => openSettings("memory")}
+              />
+            ) : (
+              <UsagePage
+                project={activeProject}
+                onBackToRouter={() => selectSection({ kind: "router" })}
+              />
+            )}
+          </div>
         </main>
 
         {showInspector && !layout.inspectorDrawerMode && (
@@ -662,7 +664,15 @@ export function App() {
       <ProjectEditModal
         project={editingProject}
         onClose={() => setEditingProject(undefined)}
-        onUpdated={projectsStore.upsertProject}
+        onUpdated={(updated) => {
+          projectsStore.upsertProject(updated);
+          setEditingProject((prev) => (prev?.id === updated.id ? updated : prev));
+        }}
+        onRequestDelete={(target) => {
+          setEditingProject(undefined);
+          setDeleteError(undefined);
+          setDeletingProject(target);
+        }}
       />
 
       <CreateDraftModal

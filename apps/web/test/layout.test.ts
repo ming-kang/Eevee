@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  clampSide,
+  computeNavMinWidth,
   isRailDrawerViewport,
   isSideDrawerViewport,
   MAIN_MIN_WIDTH,
+  NAV_HEADER_CHROME_PX,
+  NAV_MAX,
+  NAV_MIN,
   RAIL_DRAWER_BP,
   resolveEffectivePanelWidths,
   SIDE_DRAWER_BP,
@@ -44,4 +49,27 @@ test("resolveEffectivePanelWidths restores full preferred widths on wide viewpor
   });
   assert.equal(resolved.effectiveSideWidth, 320);
   assert.equal(resolved.effectiveRailWidth, 460);
+});
+
+test("computeNavMinWidth expands minimum sidebar width to fit active project title within viewport cap", () => {
+  assert.equal(computeNavMinWidth(undefined, 1440), NAV_MIN);
+  assert.equal(computeNavMinWidth(40, 1440), NAV_MIN);
+  assert.equal(computeNavMinWidth(160, 1440), 160 + NAV_HEADER_CHROME_PX);
+  assert.equal(computeNavMinWidth(500, 1440), NAV_MAX);
+  assert.equal(computeNavMinWidth(500, 900), Math.floor(900 * 0.34));
+
+  const titleMin = computeNavMinWidth(170, 1440);
+  assert.equal(clampSide(220, 1440, titleMin), titleMin);
+
+  const resolved = resolveEffectivePanelWidths({
+    sideWidth: 252,
+    railWidth: 380,
+    sideCollapsed: false,
+    railCollapsed: true,
+    withRail: false,
+    viewportWidth: 1440,
+    minSideWidth: titleMin,
+  });
+  assert.equal(resolved.effectiveSideMin, titleMin);
+  assert.equal(resolved.effectiveSideWidth, titleMin);
 });

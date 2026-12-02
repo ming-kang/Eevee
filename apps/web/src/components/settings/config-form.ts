@@ -12,10 +12,10 @@ import {
 } from "@eevee/protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../lib/api.ts";
+import { createSerialSaver, type SerialSaver, type SyncStatus } from "../../lib/auto-save.ts";
 import { t } from "../../lib/i18n.ts";
 import { deepEqualJson } from "../../lib/object.ts";
 import { SHORTCUT_PRIORITY, useShortcutLayer } from "../../lib/shortcut-stack.ts";
-import { showToast } from "../../lib/toasts.ts";
 import { useAbortableAsync } from "../../lib/useAbortableAsync.ts";
 import {
   setCachedEngineSettings,
@@ -302,14 +302,53 @@ export function useSettingsSliceForm<
     refresh: refreshSharedModels,
   } = useEngineSettingsAndModels(true);
   const [form, setForm] = useState<TForm>(initial);
-  const [savedForm, setSavedForm] = useState<TForm>(initial);
-  const [saving, setSaving] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>("idle");
   const [error, setError] = useState<string | undefined>(undefined);
-  const dirtyRef = useRef(false);
   const { run: runLoad } = useAbortableAsync();
+
+  const formRef = useRef<TForm>(initial);
+  const savedFormRef = useRef<TForm>(initial);
+  const dirtyRef = useRef(false);
+  const mountedRef = useRef(true);
+  const saverRef = useRef<SerialSaver<TForm> | null>(null);
 
   const fromSettingsRef = useRef(fromSettings);
   fromSettingsRef.current = fromSettings;
+  const validateRef = useRef(validate);
+  validateRef.current = validate;
+  const buildPatchRef = useRef(buildPatch);
+  buildPatchRef.current = buildPatch;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const saver = createSerialSaver<TForm, EngineSettings>({
+      merge: (_prev, next) => next,
+      save: (nextForm) => api.patchSettings(buildPatchRef.current(nextForm)),
+      onSuccess: (updated) => {
+        setCachedEngineSettings(updated);
+        const nextSaved = fromSettingsRef.current(updated);
+        savedFormRef.current = nextSaved;
+        if (!mountedRef.current) return;
+        setError(undefined);
+        if (!saver.hasPending()) {
+          dirtyRef.current = false;
+        }
+      },
+      onError: (err) => {
+        if (!mountedRef.current) return;
+        setError(err instanceof Error ? err.message : String(err));
+      },
+      onStatusChange: (next) => {
+        if (mountedRef.current) setSyncStatus(next);
+      },
+    });
+    saverRef.current = saver;
+
+    return () => {
+      mountedRef.current = false;
+      void saver.flush();
+    };
+  }, []);
 
   useEffect(() => {
     setError(undefined);
@@ -318,8 +357,11 @@ export function useSettingsSliceForm<
         if (!loadedSettings) return;
         setCachedEngineSettings(loadedSettings);
         const loaded = fromSettingsRef.current(loadedSettings);
-        setSavedForm(loaded);
-        if (!dirtyRef.current) setForm(loaded);
+        savedFormRef.current = loaded;
+        if (!dirtyRef.current) {
+          formRef.current = loaded;
+          setForm(loaded);
+        }
       })
       .catch((err) => {
         setError(err instanceof Error ? err.message : String(err));
@@ -329,44 +371,56 @@ export function useSettingsSliceForm<
   useEffect(() => {
     if (!settings || dirtyRef.current) return;
     const next = fromSettingsRef.current(settings);
-    setSavedForm(next);
+    savedFormRef.current = next;
+    formRef.current = next;
     setForm(next);
   }, [settings]);
 
-  const dirty = useMemo(() => isFormDirty(form, savedForm), [form, savedForm]);
-  dirtyRef.current = dirty;
-
   const fieldErrors = useMemo(() => validate(form), [form, validate]);
-  const invalid = hasFormErrors(fieldErrors);
 
-  const patchForm = useCallback((patch: Partial<TForm>) => {
-    setForm((prev) => ({ ...prev, ...patch }));
+  const commitCandidate = useCallback((next: TForm, immediate: boolean) => {
+    formRef.current = next;
+    setForm(next);
+    const hasChanges = isFormDirty(next, savedFormRef.current);
+    dirtyRef.current = hasChanges;
+    if (!hasChanges) {
+      return;
+    }
+    if (hasFormErrors(validateRef.current(next))) {
+      return;
+    }
+    if (immediate) {
+      saverRef.current?.enqueue(next);
+    } else {
+      saverRef.current?.schedule(next, 500);
+    }
   }, []);
 
-  const saveSettings = useCallback(async () => {
-    if (saving || !dirty || invalid) return;
-    setSaving(true);
-    setError(undefined);
-    try {
-      const updated = await api.patchSettings(buildPatch(form));
-      setCachedEngineSettings(updated);
-      const nextSaved = fromSettingsRef.current(updated);
-      dirtyRef.current = false;
-      setForm(nextSaved);
-      setSavedForm(nextSaved);
-      showToast(t("common.saved"));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSaving(false);
-    }
-  }, [buildPatch, dirty, form, invalid, saving]);
+  const patchForm = useCallback(
+    (patch: Partial<TForm>, opts?: { readonly immediate?: boolean }) => {
+      commitCandidate({ ...formRef.current, ...patch }, opts?.immediate === true);
+    },
+    [commitCandidate],
+  );
 
-  const discardChanges = useCallback(() => {
-    dirtyRef.current = false;
-    setForm(savedForm);
-    setError(undefined);
-  }, [savedForm]);
+  const setFormImmediate = useCallback(
+    (updater: (prev: TForm) => TForm) => {
+      commitCandidate(updater(formRef.current), true);
+    },
+    [commitCandidate],
+  );
+
+  const flushNow = useCallback(() => {
+    const current = formRef.current;
+    if (
+      isFormDirty(current, savedFormRef.current) &&
+      !hasFormErrors(validateRef.current(current))
+    ) {
+      saverRef.current?.enqueue(current);
+      return;
+    }
+    void saverRef.current?.flush();
+  }, []);
 
   useShortcutLayer({
     id: shortcutId,
@@ -375,7 +429,7 @@ export function useSettingsSliceForm<
     onKeyDown: (event) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
         event.preventDefault();
-        void saveSettings();
+        flushNow();
         return true;
       }
       return false;
@@ -387,14 +441,11 @@ export function useSettingsSliceForm<
     availableModels,
     refreshSharedModels,
     form,
-    setForm,
+    setFormImmediate,
     patchForm,
+    flushNow,
     fieldErrors,
-    invalid,
-    dirty,
-    saving,
+    syncStatus,
     error,
-    saveSettings,
-    discardChanges,
   };
 }

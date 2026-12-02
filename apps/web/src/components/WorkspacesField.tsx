@@ -46,6 +46,7 @@ export type WorkspacesFieldProps = {
   readonly onPendingPathChange: (next: string) => void;
   readonly disabled?: boolean;
   readonly defaultOpenBrowser?: boolean;
+  readonly minItems?: number;
 };
 
 export function WorkspacesField({
@@ -55,6 +56,7 @@ export function WorkspacesField({
   onPendingPathChange,
   disabled = false,
   defaultOpenBrowser = false,
+  minItems = 0,
 }: WorkspacesFieldProps) {
   const { t } = useI18n();
   const [picking, setPicking] = useState(false);
@@ -164,6 +166,10 @@ export function WorkspacesField({
   };
 
   const handleRemove = (target: string) => {
+    if (value.length <= minItems) {
+      setNotice(t("project.workspace.atLeastOne"));
+      return;
+    }
     onChange(value.filter((item) => item !== target));
     setNotice(undefined);
   };
@@ -241,16 +247,18 @@ export function WorkspacesField({
                         {t("project.workspace.makePrimary")}
                       </button>
                     )}
-                    <EvTooltip content={t("project.workspace.remove")} side="top">
-                      <IconButton
-                        type="button"
-                        aria-label={t("project.workspace.remove")}
-                        disabled={disabled}
-                        onClick={() => handleRemove(dir)}
-                      >
-                        <CloseIcon width={14} height={14} />
-                      </IconButton>
-                    </EvTooltip>
+                    {value.length > minItems && (
+                      <EvTooltip content={t("project.workspace.remove")} side="top">
+                        <IconButton
+                          type="button"
+                          aria-label={t("project.workspace.remove")}
+                          disabled={disabled}
+                          onClick={() => handleRemove(dir)}
+                        >
+                          <CloseIcon width={14} height={14} />
+                        </IconButton>
+                      </EvTooltip>
+                    )}
                   </div>
                 </div>
               );
@@ -350,19 +358,20 @@ export function WorkspacesField({
                     const showSep = !isLast && crumb.label !== "/";
                     return (
                       <span key={crumb.path} className="ev-dir-browser-crumb-item">
-                        <button
-                          type="button"
-                          className="ev-dir-browser-crumb"
-                          data-current={isLast || undefined}
-                          disabled={disabled}
-                          title={crumb.path}
-                          onClick={() => {
-                            setBrowsePath(crumb.path);
-                            onPendingPathChange("");
-                          }}
-                        >
-                          {crumb.label}
-                        </button>
+                        <EvTooltip content={crumb.path} side="top">
+                          <button
+                            type="button"
+                            className="ev-dir-browser-crumb"
+                            data-current={isLast || undefined}
+                            disabled={disabled}
+                            onClick={() => {
+                              setBrowsePath(crumb.path);
+                              onPendingPathChange("");
+                            }}
+                          >
+                            {crumb.label}
+                          </button>
+                        </EvTooltip>
                         {showSep && (
                           <span className="ev-dir-browser-crumb-sep" aria-hidden="true">
                             {sep}

@@ -345,6 +345,7 @@ test("buildWorkbenchPaletteItems includes Router, Inbox, Tickets, Projects, and 
     onSelectTicket: () => {},
     onSelectMemory: () => {},
     onSelectUsage: () => {},
+    onEditProject: () => {},
     onCreateDraft: () => {},
     onNewProject: () => {},
     onOpenSettings: () => {},
@@ -359,6 +360,7 @@ test("buildWorkbenchPaletteItems includes Router, Inbox, Tickets, Projects, and 
   assert.ok(ids.includes("ticket:ticket-abc123"));
   assert.ok(ids.includes("project:p1"));
   assert.ok(ids.includes("act:new-draft"));
+  assert.ok(ids.includes("act:edit-project"));
 });
 
 test("isLogUnavailableError and formatTaskError surface friendly message for HTTP 410 log_unavailable", () => {

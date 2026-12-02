@@ -29,6 +29,7 @@ export function buildWorkbenchPaletteItems({
   onSelectTicket,
   onSelectMemory,
   onSelectUsage,
+  onEditProject,
   onCreateDraft,
   onNewProject,
   onOpenSettings,
@@ -48,6 +49,7 @@ export function buildWorkbenchPaletteItems({
   readonly onSelectTicket: (ticketId: TicketId) => void;
   readonly onSelectMemory: () => void;
   readonly onSelectUsage: () => void;
+  readonly onEditProject?: () => void;
   readonly onCreateDraft: () => void;
   readonly onNewProject: () => void;
   readonly onOpenSettings: () => void;
@@ -130,6 +132,17 @@ export function buildWorkbenchPaletteItems({
             label: t("ticket.newDraft"),
             run: onCreateDraft,
           },
+          ...(onEditProject
+            ? [
+                {
+                  id: "act:edit-project",
+                  group: t("palette.group.actions"),
+                  label: t("sidebar.editProject"),
+                  meta: activeProject.title,
+                  run: onEditProject,
+                },
+              ]
+            : []),
         ]
       : []),
     {

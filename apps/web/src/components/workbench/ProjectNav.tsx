@@ -5,16 +5,16 @@ import {
   CheckCircleIcon,
   ContrastIcon,
   DarkModeIcon,
-  DeleteIcon,
-  EditIcon,
   ErrorIcon,
   InboxIcon,
   KeyboardIcon,
+  LeftPanelCloseIcon,
   LightModeIcon,
   LogoutIcon,
   MemoryIcon,
   MoreHorizIcon,
   SettingsIcon,
+  TuneIcon,
 } from "@earendil-works/elanor-icons-react";
 import { IconButton, Menu } from "@earendil-works/elanor-react";
 import type {
@@ -30,6 +30,7 @@ import { ticketDisplayStatusLabel } from "../../lib/format.ts";
 import { useI18n } from "../../lib/i18n.ts";
 import { useMascot } from "../../lib/mascot.ts";
 import type { ProjectSection } from "../../lib/router.ts";
+import { modLabel } from "../../lib/shortcuts.ts";
 import type { ThemePreference } from "../../lib/theme.ts";
 import { routerActivityStage, sortTicketsByPriority } from "../../lib/workbench-state.ts";
 import { EvTooltip } from "../EvTooltip.tsx";
@@ -95,7 +96,8 @@ export function ProjectNav({
   onSelectSection,
   onCreateDraft,
   onEditProject,
-  onDeleteProject,
+  onToggleNav,
+  onTitleWidthChange,
   onCycleTheme,
   onOpenShortcuts,
   onOpenSettings,
@@ -112,7 +114,8 @@ export function ProjectNav({
   readonly onSelectSection: (section: ProjectSection) => void;
   readonly onCreateDraft: () => void;
   readonly onEditProject: () => void;
-  readonly onDeleteProject: () => void;
+  readonly onToggleNav: () => void;
+  readonly onTitleWidthChange: (widthPx: number) => void;
   readonly onCycleTheme: () => void;
   readonly onOpenShortcuts: () => void;
   readonly onOpenSettings: () => void;
@@ -142,46 +145,18 @@ export function ProjectNav({
           activeProject={project}
           onSelectProject={onSelectProject}
           onNewProject={onNewProject}
+          onTitleWidthChange={onTitleWidthChange}
         />
 
-        <Menu.Root>
-          <Menu.Trigger
-            render={
-              <IconButton aria-label={t("nav.projectMenu")} className="ev-nav-header-more">
-                <MoreHorizIcon width={16} height={16} />
-              </IconButton>
-            }
-          />
-          <Menu.Portal>
-            <Menu.Positioner align="end" sideOffset={4} className="ev-dropdown-positioner">
-              <Menu.Popup className="ev-dropdown-popup">
-                <Menu.Item className="ev-dropdown-item" onClick={onEditProject}>
-                  <EditIcon width={15} height={15} />
-                  <span>{t("sidebar.editProject")}</span>
-                </Menu.Item>
-                <Menu.Item
-                  className="ev-dropdown-item"
-                  onClick={() => onSelectSection({ kind: "memory" })}
-                >
-                  <MemoryIcon width={15} height={15} />
-                  <span>{t("project.tab.memory")}</span>
-                </Menu.Item>
-                <Menu.Item
-                  className="ev-dropdown-item"
-                  onClick={() => onSelectSection({ kind: "usage" })}
-                >
-                  <BarChartIcon width={15} height={15} />
-                  <span>{t("project.tab.usage")}</span>
-                </Menu.Item>
-                <Menu.Separator />
-                <Menu.Item className="ev-dropdown-item ev-menu-danger" onClick={onDeleteProject}>
-                  <DeleteIcon width={15} height={15} />
-                  <span>{t("sidebar.deleteProject")}</span>
-                </Menu.Item>
-              </Menu.Popup>
-            </Menu.Positioner>
-          </Menu.Portal>
-        </Menu.Root>
+        <EvTooltip content={t("app.toggleNav", { shortcut: `${modLabel()}B` })} side="bottom">
+          <IconButton
+            aria-label={t("app.collapseSide")}
+            className="ev-nav-header-collapse"
+            onClick={onToggleNav}
+          >
+            <LeftPanelCloseIcon width={16} height={16} />
+          </IconButton>
+        </EvTooltip>
       </div>
 
       <div className="ev-nav-primary">
@@ -211,6 +186,31 @@ export function ProjectNav({
               {pendingInboxCount}
             </span>
           )}
+        </button>
+
+        <button
+          type="button"
+          className="ev-nav-row"
+          data-active={section.kind === "memory" || undefined}
+          onClick={() => onSelectSection({ kind: "memory" })}
+        >
+          <MemoryIcon width={16} height={16} className="ev-nav-row-icon" />
+          <span className="ev-nav-row-label">{t("project.tab.memory")}</span>
+        </button>
+
+        <button
+          type="button"
+          className="ev-nav-row"
+          data-active={section.kind === "usage" || undefined}
+          onClick={() => onSelectSection({ kind: "usage" })}
+        >
+          <BarChartIcon width={16} height={16} className="ev-nav-row-icon" />
+          <span className="ev-nav-row-label">{t("project.tab.usage")}</span>
+        </button>
+
+        <button type="button" className="ev-nav-row" onClick={onEditProject}>
+          <TuneIcon width={16} height={16} className="ev-nav-row-icon" />
+          <span className="ev-nav-row-label">{t("sidebar.editProject")}</span>
         </button>
       </div>
 
@@ -247,23 +247,34 @@ export function ProjectNav({
 
             return (
               <li key={ticketId}>
-                <button
-                  type="button"
-                  className="ev-nav-ticket-row"
-                  data-active={active || undefined}
-                  data-ended={ended || undefined}
-                  data-status={tv.displayStatus}
-                  title={`${tv.ticket.title} · ${ticketId} · ${ticketDisplayStatusLabel(tv.displayStatus)}`}
-                  onClick={() => onSelectSection({ kind: "ticket", ticketId })}
-                >
-                  <TicketStatusGlyph view={tv} />
-                  <span className="ev-nav-ticket-title ev-truncate">{tv.ticket.title}</span>
-                  {tv.pendingInboxCount > 0 && (
-                    <span className="ev-nav-count-badge" data-tone="warning">
-                      {tv.pendingInboxCount}
+                <EvTooltip
+                  side="right"
+                  content={
+                    <span className="ev-tooltip-stack">
+                      <span className="ev-tooltip-title">{tv.ticket.title}</span>
+                      <span className="ev-tooltip-sub ev-mono">
+                        {ticketDisplayStatusLabel(tv.displayStatus)} · {ticketId}
+                      </span>
                     </span>
-                  )}
-                </button>
+                  }
+                >
+                  <button
+                    type="button"
+                    className="ev-nav-ticket-row"
+                    data-active={active || undefined}
+                    data-ended={ended || undefined}
+                    data-status={tv.displayStatus}
+                    onClick={() => onSelectSection({ kind: "ticket", ticketId })}
+                  >
+                    <TicketStatusGlyph view={tv} />
+                    <span className="ev-nav-ticket-title ev-truncate">{tv.ticket.title}</span>
+                    {tv.pendingInboxCount > 0 && (
+                      <span className="ev-nav-count-badge" data-tone="warning">
+                        {tv.pendingInboxCount}
+                      </span>
+                    )}
+                  </button>
+                </EvTooltip>
               </li>
             );
           })}

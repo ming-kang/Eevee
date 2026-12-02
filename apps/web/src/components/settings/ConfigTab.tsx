@@ -1,8 +1,7 @@
-import { UndoIcon } from "@earendil-works/elanor-icons-react";
-import { Button, Field, Input, PageHeader, Section } from "@earendil-works/elanor-react";
+import { Field, Input, PageHeader, Section } from "@earendil-works/elanor-react";
 import { useI18n } from "../../lib/i18n.ts";
-import { isMacPlatform } from "../../lib/shortcuts.ts";
 import { ModelChoiceMenu } from "../ModelChoiceMenu.tsx";
+import { SyncStatusBadge } from "../SyncStatusBadge.tsx";
 import {
   buildRunPolicySettingsPatch,
   INITIAL_RUN_POLICY_FORM,
@@ -19,13 +18,10 @@ export function ConfigTab() {
     refreshSharedModels,
     form,
     patchForm,
+    flushNow,
     fieldErrors,
-    invalid,
-    dirty,
-    saving,
+    syncStatus,
     error,
-    saveSettings,
-    discardChanges,
   } = useSettingsSliceForm({
     shortcutId: "config-tab-save",
     initial: INITIAL_RUN_POLICY_FORM,
@@ -43,26 +39,7 @@ export function ConfigTab() {
               {t("config.modelsTitle")}
             </PageHeader.Title>
             <PageHeader.Actions>
-              {dirty && (
-                <Button
-                  hierarchy="tertiary"
-                  density="compact"
-                  iconStart={<UndoIcon width={14} height={14} />}
-                  disabled={saving}
-                  onClick={discardChanges}
-                >
-                  {t("config.discard")}
-                </Button>
-              )}
-              <Button
-                hierarchy="primary"
-                density="compact"
-                disabled={!dirty || invalid}
-                pending={saving}
-                onClick={() => void saveSettings()}
-              >
-                {t("common.save")}
-              </Button>
+              <SyncStatusBadge status={syncStatus} />
             </PageHeader.Actions>
           </PageHeader.Row>
         </PageHeader.Root>
@@ -80,7 +57,7 @@ export function ConfigTab() {
                 variant="field"
                 ariaLabel={t("config.routerModel")}
                 onOpen={() => void refreshSharedModels(false)}
-                onChange={(routerModel) => patchForm({ routerModel })}
+                onChange={(routerModel) => patchForm({ routerModel }, { immediate: true })}
               />
             </Field.Root>
             <Field.Root>
@@ -94,7 +71,7 @@ export function ConfigTab() {
                 align="end"
                 ariaLabel={t("config.workerModel")}
                 onOpen={() => void refreshSharedModels(false)}
-                onChange={(workerModel) => patchForm({ workerModel })}
+                onChange={(workerModel) => patchForm({ workerModel }, { immediate: true })}
               />
             </Field.Root>
           </div>
@@ -122,6 +99,7 @@ export function ConfigTab() {
                   aria-invalid={fieldErrors.maxActiveWorkers ? true : undefined}
                   value={form.maxActiveWorkers}
                   onValueChange={(maxActiveWorkers) => patchForm({ maxActiveWorkers })}
+                  onBlur={flushNow}
                 />
                 <span className="ev-unit-suffix" aria-hidden="true">
                   {t("config.unit.workers")}
@@ -142,6 +120,7 @@ export function ConfigTab() {
                   aria-invalid={fieldErrors.backgroundAfterSec ? true : undefined}
                   value={form.backgroundAfterSec}
                   onValueChange={(backgroundAfterSec) => patchForm({ backgroundAfterSec })}
+                  onBlur={flushNow}
                 />
                 <span className="ev-unit-suffix ev-mono" aria-hidden="true">
                   s
@@ -162,6 +141,7 @@ export function ConfigTab() {
                   aria-invalid={fieldErrors.idleHibernateMin ? true : undefined}
                   value={form.idleHibernateMin}
                   onValueChange={(idleHibernateMin) => patchForm({ idleHibernateMin })}
+                  onBlur={flushNow}
                 />
                 <span className="ev-unit-suffix ev-mono" aria-hidden="true">
                   min
@@ -188,42 +168,15 @@ export function ConfigTab() {
             <ToolsSettingsEditor
               variant="global"
               value={form.tools}
-              onChange={(tools) => patchForm({ tools })}
+              onChange={(tools) => patchForm({ tools }, { immediate: true })}
               inlineBudget={form.inlineBudget}
               onInlineBudgetChange={(inlineBudget) => patchForm({ inlineBudget })}
+              onInlineBudgetBlur={flushNow}
               inlineBudgetError={fieldErrors.inlineBudget}
             />
           </div>
         </Section.Content>
       </Section.Root>
-
-      {dirty && (
-        <div className="ev-sticky-save-bar" role="status" aria-live="polite">
-          <div className="ev-sticky-save-status">
-            <span className="ev-sticky-save-dot" aria-hidden="true" />
-            <span>{t("config.unsavedChanges")}</span>
-          </div>
-          <div className="ev-inline-actions">
-            <Button
-              hierarchy="tertiary"
-              density="compact"
-              disabled={saving}
-              onClick={discardChanges}
-            >
-              {t("config.discard")}
-            </Button>
-            <Button
-              hierarchy="primary"
-              density="compact"
-              disabled={invalid}
-              pending={saving}
-              onClick={() => void saveSettings()}
-            >
-              {t("config.saveWithShortcut", { shortcut: isMacPlatform() ? "⌘S" : "Ctrl+S" })}
-            </Button>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

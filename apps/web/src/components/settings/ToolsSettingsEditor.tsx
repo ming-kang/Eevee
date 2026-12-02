@@ -30,6 +30,7 @@ type ToolsSettingsEditorProps = {
   readonly inheritedTools?: ToolsSettings | undefined;
   readonly inlineBudget: string;
   readonly onInlineBudgetChange: (value: string) => void;
+  readonly onInlineBudgetBlur?: () => void;
   readonly inlineBudgetError?: string;
   readonly disabled?: boolean;
 };
@@ -127,6 +128,7 @@ export function ToolsSettingsEditor({
   inheritedTools,
   inlineBudget,
   onInlineBudgetChange,
+  onInlineBudgetBlur,
   inlineBudgetError,
   disabled = false,
 }: ToolsSettingsEditorProps) {
@@ -229,6 +231,7 @@ export function ToolsSettingsEditor({
                 placeholder={budgetPlaceholder}
                 disabled={disabled}
                 onValueChange={onInlineBudgetChange}
+                onBlur={onInlineBudgetBlur}
               />
               <span className="ev-unit-suffix ev-mono" aria-hidden="true">
                 tokens
