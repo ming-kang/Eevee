@@ -1,0 +1,278 @@
+import type { Context } from "@earendil-works/chord/context";
+import type { JsonRepresentation } from "@earendil-works/chord/json";
+import type { Usage } from "@earendil-works/pi-ai";
+import {
+  type ConversationId,
+  type Cursor,
+  type DocumentReader,
+  type EntryId,
+  type Harness,
+  ReadOnlySession,
+  type UsageState,
+} from "@earendil-works/pi-durable";
+import { accumulateUsage, addUsage, MemoryMetaDoc } from "@eevee/memory";
+import type { DailyUsageBucket as ProtocolDailyUsageBucket } from "@eevee/protocol";
+import {
+  CompactionUsageDoc,
+  type DailyUsageBucketStats,
+  DailyUsageDoc,
+  type DailyUsageState,
+  readProjectIndex,
+  readTickets,
+} from "./docs.ts";
+
+export { addUsage };
+
+export type DailyUsageBucket = Readonly<ProtocolDailyUsageBucket>;
+
+export type ScannedUsageTurn = DailyUsageBucketStats & {
+  readonly entryId: number;
+  readonly date: string;
+};
+
+export type ConversationUsageDelta = {
+  readonly convKey: string;
+  readonly maxEntryId: number;
+  readonly items: readonly ScannedUsageTurn[];
+};
+
+export type DailyUsageScan = {
+  readonly snapshot: Readonly<DailyUsageState> | undefined;
+  readonly deltas: readonly ConversationUsageDelta[];
+};
+
+export type DailyUsageReader = DocumentReader & Pick<Harness, "conversation">;
+export type DailyUsageWriter = Pick<Harness, "commit">;
+
+const DAILY_ENTRY_PAGE_LIMIT = 500;
+
+function mergeModelUsage(
+  models: Record<string, JsonRepresentation<Usage>>,
+  extra: Readonly<Record<string, JsonRepresentation<Usage>>>,
+): void {
+  for (const [modelKey, usage] of Object.entries(extra)) {
+    accumulateUsage(models, modelKey, usage);
+  }
+}
+
+function toUtcDateKey(timestampMs: number): string {
+  const d = new Date(timestampMs);
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(d.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function asNonNegNumber(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
+}
+
+function accumulateDailyBucket(
+  buckets: Record<string, DailyUsageBucketStats>,
+  date: string,
+  stats: DailyUsageBucketStats,
+): void {
+  const existing = Object.hasOwn(buckets, date) ? buckets[date] : undefined;
+  if (existing === undefined) {
+    buckets[date] = {
+      input: stats.input,
+      output: stats.output,
+      cacheRead: stats.cacheRead,
+      cacheWrite: stats.cacheWrite,
+      totalTokens: stats.totalTokens,
+      cost: stats.cost,
+      turns: stats.turns,
+    };
+    return;
+  }
+  existing.input += stats.input;
+  existing.output += stats.output;
+  existing.cacheRead += stats.cacheRead;
+  existing.cacheWrite += stats.cacheWrite;
+  existing.totalTokens += stats.totalTokens;
+  existing.cost += stats.cost;
+  existing.turns += stats.turns;
+}
+
+function formatDailyUsageBuckets(
+  buckets: Readonly<Record<string, Readonly<DailyUsageBucketStats>>>,
+): DailyUsageBucket[] {
+  return Object.entries(buckets)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([date, stats]) => ({
+      date,
+      input: stats.input,
+      output: stats.output,
+      cacheRead: stats.cacheRead,
+      cacheWrite: stats.cacheWrite,
+      totalTokens: stats.totalTokens,
+      cost: stats.cost,
+      turns: stats.turns,
+    }));
+}
+
+export async function scanDailyUsageDeltas(
+  reader: DailyUsageReader,
+  routerConversationId: ConversationId,
+  context: Context,
+): Promise<DailyUsageScan> {
+  const [snapshot, index] = await Promise.all([
+    reader.snapshot(DailyUsageDoc, context),
+    readProjectIndex(reader, context),
+  ]);
+  const tickets = await readTickets(reader, context, index);
+  const convIds = new Set<ConversationId>([routerConversationId]);
+  for (const ticket of tickets) {
+    if (ticket.execution !== undefined) {
+      convIds.add(ticket.execution.conversationId as ConversationId);
+    }
+  }
+
+  const initialCursors = snapshot?.cursors ?? {};
+  const scannedDeltas = await Promise.all(
+    [...convIds].map(async (convId): Promise<ConversationUsageDelta | undefined> => {
+      const conv = await reader.conversation(convId, context);
+      if (!conv) return undefined;
+      const convKey = String(convId);
+      const lastCursor = Object.hasOwn(initialCursors, convKey)
+        ? (initialCursors[convKey] ?? 0)
+        : 0;
+      const minEntryId = lastCursor > 0 ? ((lastCursor + 1) as EntryId) : undefined;
+      let maxEntryId = lastCursor;
+      const items: ScannedUsageTurn[] = [];
+      let pageCursor: Cursor | undefined;
+      do {
+        const page = await conv.entries(
+          { ...(minEntryId === undefined ? {} : { minEntryId }), order: "ascending" },
+          DAILY_ENTRY_PAGE_LIMIT,
+          pageCursor,
+          context,
+        );
+        for (const entry of page.items) {
+          if (entry.id <= lastCursor) continue;
+          if (entry.id > maxEntryId) maxEntryId = entry.id;
+          if (entry.kind !== "pi.assistant") continue;
+          for (const msg of entry.model ?? []) {
+            if (msg.role !== "assistant") continue;
+            const ts = asNonNegNumber(msg.timestamp);
+            if (ts <= 0) continue;
+            const usage = msg.usage;
+            if (!usage || typeof usage !== "object") continue;
+            const input = asNonNegNumber(usage.input);
+            const output = asNonNegNumber(usage.output);
+            const cacheRead = asNonNegNumber(usage.cacheRead);
+            const cacheWrite = asNonNegNumber(usage.cacheWrite);
+            const totalTokens =
+              asNonNegNumber(usage.totalTokens) || input + output + cacheRead + cacheWrite;
+            const cost =
+              usage.cost && typeof usage.cost === "object" ? asNonNegNumber(usage.cost.total) : 0;
+            items.push({
+              entryId: entry.id,
+              date: toUtcDateKey(ts),
+              input,
+              output,
+              cacheRead,
+              cacheWrite,
+              totalTokens,
+              cost,
+              turns: 1,
+            });
+          }
+        }
+        pageCursor = page.next;
+      } while (pageCursor !== undefined);
+      if (maxEntryId <= lastCursor) return undefined;
+      return { convKey, maxEntryId, items };
+    }),
+  );
+
+  const deltas = scannedDeltas.filter(
+    (delta): delta is ConversationUsageDelta => delta !== undefined,
+  );
+  return { snapshot, deltas };
+}
+
+export function mergeDailyUsageBuckets(scan: DailyUsageScan): DailyUsageBucket[] {
+  const merged: Record<string, DailyUsageBucketStats> = {};
+  for (const [date, stats] of Object.entries(scan.snapshot?.buckets ?? {})) {
+    merged[date] = { ...stats };
+  }
+  const initialCursors = scan.snapshot?.cursors ?? {};
+  for (const delta of scan.deltas) {
+    const prevCursor = Object.hasOwn(initialCursors, delta.convKey)
+      ? (initialCursors[delta.convKey] ?? 0)
+      : 0;
+    for (const item of delta.items) {
+      if (item.entryId <= prevCursor) continue;
+      accumulateDailyBucket(merged, item.date, item);
+    }
+  }
+  return formatDailyUsageBuckets(merged);
+}
+
+export async function readDailyUsage(
+  reader: DailyUsageReader,
+  routerConversationId: ConversationId,
+  context: Context,
+): Promise<DailyUsageBucket[]> {
+  const scan = await scanDailyUsageDeltas(reader, routerConversationId, context);
+  return mergeDailyUsageBuckets(scan);
+}
+
+export async function persistDailyUsageDeltas(
+  writer: DailyUsageWriter,
+  deltas: readonly ConversationUsageDelta[],
+  context: Context,
+): Promise<DailyUsageBucket[]> {
+  return writer.commit(async (tx) => {
+    const doc = await tx.doc(DailyUsageDoc);
+    for (const delta of deltas) {
+      const prevCursor = Object.hasOwn(doc.cursors, delta.convKey)
+        ? (doc.cursors[delta.convKey] ?? 0)
+        : 0;
+      if (delta.maxEntryId <= prevCursor) continue;
+      for (const item of delta.items) {
+        if (item.entryId <= prevCursor) continue;
+        accumulateDailyBucket(doc.buckets, item.date, item);
+      }
+      doc.cursors[delta.convKey] = delta.maxEntryId;
+    }
+    return formatDailyUsageBuckets(doc.buckets);
+  }, context);
+}
+
+export async function projectDailyUsage(
+  harness: Harness,
+  routerConversationId: ConversationId,
+  context: Context,
+): Promise<DailyUsageBucket[]> {
+  const scan = await scanDailyUsageDeltas(harness, routerConversationId, context);
+  if (scan.deltas.length === 0) {
+    return formatDailyUsageBuckets(scan.snapshot?.buckets ?? {});
+  }
+  try {
+    return await persistDailyUsageDeltas(harness, scan.deltas, context);
+  } catch (error) {
+    if (!(error instanceof ReadOnlySession)) throw error;
+    return mergeDailyUsageBuckets(scan);
+  }
+}
+
+export async function projectUsage(
+  harness: Harness,
+  routerConversationId: ConversationId,
+  context: Context,
+): Promise<UsageState> {
+  const [total, memoryMeta, compactionUsage] = await Promise.all([
+    harness.usage(context),
+    harness.snapshot(MemoryMetaDoc, routerConversationId, context),
+    harness.snapshot(CompactionUsageDoc, context),
+  ]);
+  const combined: UsageState = {
+    models: structuredClone(total.models),
+    tools: structuredClone(total.tools),
+  };
+  mergeModelUsage(combined.models, memoryMeta?.usage ?? {});
+  mergeModelUsage(combined.models, compactionUsage?.models ?? {});
+  return combined;
+}

@@ -4,6 +4,8 @@ import {
   type InboxItem as DurableInboxItem,
   InboxDoc,
   type JsonObject,
+  LiveDoc,
+  ROOT_CONVERSATION_ID,
   type SubmissionId,
   type Tx,
 } from "@earendil-works/pi-durable";
@@ -188,4 +190,60 @@ export async function admitNoticeWrite(
       model: [{ role: "user", content: input.content, timestamp: input.timestamp }],
     },
   });
+}
+
+export async function notifyTicketUpdatedInTx(
+  tx: Tx,
+  workerConv: ConversationHandle,
+  ticket: { readonly id: TicketId; readonly title: string; readonly revision: number },
+  convId: ConversationId,
+  now: number,
+): Promise<void> {
+  // Remove old ticket_updated from InboxDoc before admit(), then settle after admit().
+  const supersededIds = await collectAndRemoveInboxNotices(
+    tx,
+    convId,
+    (data) => isTicketUpdatedNotice(data, ticket.id),
+    { includeWrites: true },
+  );
+  const live = await tx.doc(LiveDoc, convId);
+  const content = `Ticket ${ticket.id} ("${ticket.title}", rev ${ticket.revision}) specification was updated. Call ticket({ action: "read" }) to review the latest requirements.`;
+  const data: TicketUpdatedNoticeData = {
+    type: "ticket_updated",
+    ticketId: ticket.id,
+    title: ticket.title,
+    revision: ticket.revision,
+  };
+  const requestId = `eevee.ticket.updated:${ticket.id}:${ticket.revision}`;
+  if (live.run !== undefined) {
+    await admitNotice(tx, workerConv, {
+      content,
+      data,
+      requestId,
+      whenBusy: "followUp",
+      onAbort: "keep",
+    });
+  } else {
+    await admitNoticeWrite(tx, workerConv, {
+      content,
+      data,
+      requestId,
+      timestamp: now,
+    });
+  }
+  settleRemovedNotices(tx, supersededIds, "superseded");
+}
+
+export async function invalidateTicketNoticesInTx(
+  tx: Tx,
+  ticketId: TicketId,
+  workerConvId?: ConversationId,
+): Promise<void> {
+  const match = (data: Record<string, unknown>) => isNoticeForTicket(data, ticketId);
+  await invalidateNoticesInTx(tx, ROOT_CONVERSATION_ID, match, "invalidated", {
+    includeWrites: true,
+  });
+  if (workerConvId !== undefined) {
+    await invalidateNoticesInTx(tx, workerConvId, match, "invalidated", { includeWrites: true });
+  }
 }

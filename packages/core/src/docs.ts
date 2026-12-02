@@ -1,4 +1,4 @@
-import type { Context } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { JsonRepresentation } from "@earendil-works/chord/json";
 import type { Usage } from "@earendil-works/pi-ai";
 import {
@@ -30,6 +30,7 @@ import type {
   TicketTodoStatus,
   TodoId,
 } from "@eevee/protocol";
+import { ProjectError } from "./errors.ts";
 
 export const NOTICE_ENTRY_KIND = "eevee.notice";
 
@@ -352,6 +353,30 @@ export async function readTicket(
 ): Promise<TicketDocState | undefined> {
   const ticket = await reader.snapshot(TicketDoc, ticketId, context);
   return ticket === undefined ? undefined : cloneTicketDoc(ticket);
+}
+
+export async function resolveTicketDoc(
+  reader: DocumentReader,
+  rawTicketId: string,
+  context: Context = BACKGROUND_CONTEXT,
+): Promise<TicketDocState> {
+  const direct = await readTicket(reader, rawTicketId as TicketId, context);
+  if (direct !== undefined && direct.createdAt > 0) return direct;
+  const index = await readProjectIndex(reader, context);
+  if (index !== undefined) {
+    const res = resolveTicketId(index.ticketOrder, rawTicketId);
+    if (res.kind === "ambiguous") {
+      throw new ProjectError(
+        "ticket_ambiguous",
+        `Ambiguous ticket id "${rawTicketId}"; matches: ${res.matches.join(", ")}.`,
+      );
+    }
+    if (res.kind === "match") {
+      const matched = await readTicket(reader, res.item, context);
+      if (matched !== undefined) return matched;
+    }
+  }
+  throw new ProjectError("ticket_not_found", `Unknown ticket ${rawTicketId}`);
 }
 
 export async function readTickets(

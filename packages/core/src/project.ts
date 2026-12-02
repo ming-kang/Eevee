@@ -70,17 +70,16 @@ import {
   readTicketTaskOutput,
   subscribeTicketTaskStream,
 } from "./task-ops.ts";
+import { type AssertReadyFn, pauseProjectTicket, retryProjectTicket } from "./ticket-execution.ts";
 import {
-  type AssertReadyFn,
   createProjectTicket,
   deleteProjectTicket,
   editProjectTicket,
   forkProjectTicket,
-  pauseProjectTicket,
   readTicketViewByRawId,
-  retryProjectTicket,
 } from "./ticket-ops.ts";
-import { type DailyUsageBucket, readProjectState } from "./views.ts";
+import type { DailyUsageBucket } from "./usage.ts";
+import { readProjectState } from "./views.ts";
 
 export type {
   Cursor,
@@ -101,7 +100,7 @@ export type {
 } from "@eevee/agent";
 export type { CreateInboxItemInput } from "./inbox-ops.ts";
 export type { ListTicketTasksOptions, ResolvedTicketTask } from "./task-ops.ts";
-export type { AssertReadyFn, SendTicketInput } from "./ticket-ops.ts";
+export type { AssertReadyFn, SendTicketInput } from "./ticket-execution.ts";
 export { DEFAULT_ROUTER_CONTEXT_TOKENS, DEFAULT_WORKER_CONTEXT_TOKENS };
 
 export type OpenProjectDeps = {

@@ -1,5 +1,11 @@
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
-import type { ConversationId, DocumentReader, Harness, Session } from "@earendil-works/pi-durable";
+import type {
+  ConversationId,
+  DocumentReader,
+  Harness,
+  Session,
+  Tx,
+} from "@earendil-works/pi-durable";
 import {
   type BackgroundTaskRecord,
   getConversationTask,
@@ -13,17 +19,12 @@ import {
   resolveTaskId,
   TaskLogUnavailableError,
   type TaskManager,
+  TaskRecordDoc,
   type TaskStream,
+  TasksBoardDoc,
 } from "@eevee/agent";
 import type { ProjectTaskItem, TaskListStatusFilter } from "@eevee/protocol";
-import {
-  readProjectIndex,
-  readTicket,
-  readTickets,
-  resolveTicketId,
-  type TicketDocState,
-  type TicketId,
-} from "./docs.ts";
+import { readTickets, resolveTicketDoc, type TicketDocState } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 
 export type ListTicketTasksOptions = {
@@ -39,28 +40,17 @@ export type ResolvedTicketTask = {
 
 export type TaskCommitSource = DocumentReader & Pick<Session, "observeCommits">;
 
-async function resolveTicketForTasks(
-  reader: DocumentReader,
-  rawTicketId: string,
-  context: Context,
-): Promise<TicketDocState> {
-  const direct = await readTicket(reader, rawTicketId as TicketId, context);
-  if (direct !== undefined && direct.createdAt > 0) return direct;
-  const index = await readProjectIndex(reader, context);
-  if (index !== undefined) {
-    const res = resolveTicketId(index.ticketOrder, rawTicketId);
-    if (res.kind === "ambiguous") {
-      throw new ProjectError(
-        "ticket_ambiguous",
-        `Ambiguous ticket id "${rawTicketId}"; matches: ${res.matches.join(", ")}.`,
-      );
-    }
-    if (res.kind === "match") {
-      const matched = await readTicket(reader, res.item, context);
-      if (matched !== undefined) return matched;
-    }
+export async function countActiveTasksInTx(
+  tx: Tx,
+  conversationId: ConversationId,
+): Promise<number> {
+  const tasksBoard = await tx.doc(TasksBoardDoc, conversationId);
+  let active = 0;
+  for (const taskId of tasksBoard.order) {
+    const record = await tx.doc(TaskRecordDoc, conversationId, taskId, null);
+    if (isTaskActiveStatus(record.status)) active += 1;
   }
-  throw new ProjectError("ticket_not_found", `Unknown ticket ${rawTicketId}`);
+  return active;
 }
 
 function filterAndLimitTasks<T extends BackgroundTaskRecord>(
@@ -88,7 +78,7 @@ export async function resolveTicketTask(
   taskId: string,
   context: Context = BACKGROUND_CONTEXT,
 ): Promise<ResolvedTicketTask> {
-  const ticket = await resolveTicketForTasks(reader, rawTicketId, context);
+  const ticket = await resolveTicketDoc(reader, rawTicketId, context);
   if (ticket.execution === undefined) {
     throw new ProjectError("task_not_found", `Ticket ${ticket.id} has no tasks.`);
   }
@@ -114,7 +104,7 @@ export async function listTicketTasks(
   context: Context = BACKGROUND_CONTEXT,
   taskManager?: TaskManager,
 ): Promise<readonly BackgroundTaskRecord[]> {
-  const ticket = await resolveTicketForTasks(reader, rawTicketId, context);
+  const ticket = await resolveTicketDoc(reader, rawTicketId, context);
   if (ticket.execution === undefined) return [];
   const conversationId = ticket.execution.conversationId as ConversationId;
   const rawTasks = await listConversationTasks(reader, conversationId, context);

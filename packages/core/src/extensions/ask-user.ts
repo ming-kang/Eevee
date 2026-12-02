@@ -2,6 +2,7 @@ import { defineTool, type ToolExecutionResult } from "@earendil-works/pi-durable
 import { arr, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
 import {
+  type AskUserToolDetails,
   EntryRefSchema,
   InboxItemSchema,
   InboxKindSchema,
@@ -9,13 +10,7 @@ import {
 } from "@eevee/protocol";
 import { ProjectError } from "../errors.ts";
 import { type CreateInboxItemInput, createInboxItem } from "../inbox-ops.ts";
-
-function errorResult(message: string): ToolExecutionResult {
-  return {
-    output: [{ type: "text", text: message }],
-    isError: true,
-  };
-}
+import { toolErrorResult } from "./tool-result.ts";
 
 export function createAskUserTool() {
   return withToolPromptMeta(
@@ -70,12 +65,12 @@ export function createAskUserTool() {
         },
         { open: true },
       ),
-      execute: async (args, api, context): Promise<ToolExecutionResult> => {
+      execute: async (args, api, context): Promise<ToolExecutionResult<AskUserToolDetails>> => {
         const kind = args.kind ?? "question";
         let input: CreateInboxItemInput;
         if (kind === "question") {
           if (args.questions === undefined || args.questions.length === 0) {
-            return errorResult("questions array is required when kind='question'.");
+            return toolErrorResult("questions array is required when kind='question'.");
           }
           input = {
             kind: "question",
@@ -84,7 +79,7 @@ export function createAskUserTool() {
           };
         } else if (kind === "review") {
           if (args.summary === undefined || args.summary.trim() === "") {
-            return errorResult("summary is required when kind='review'.");
+            return toolErrorResult("summary is required when kind='review'.");
           }
           input = {
             kind: "review",
@@ -94,7 +89,7 @@ export function createAskUserTool() {
           };
         } else {
           if (args.message === undefined || args.message.trim() === "") {
-            return errorResult("message is required when kind='failure'.");
+            return toolErrorResult("message is required when kind='failure'.");
           }
           input = {
             kind: "failure",
@@ -107,6 +102,7 @@ export function createAskUserTool() {
         try {
           const item = await createInboxItem(api, input, context);
           const ticketSuffix = item.ticketId === undefined ? "" : ` for ${item.ticketId}`;
+          const details: AskUserToolDetails = { kind: "ask_user", item };
           return {
             output: [
               {
@@ -121,9 +117,10 @@ export function createAskUserTool() {
               ...(item.ticketId === undefined ? {} : { ticketId: item.ticketId }),
               item,
             },
+            details,
           };
         } catch (error) {
-          if (error instanceof ProjectError) return errorResult(error.message);
+          if (error instanceof ProjectError) return toolErrorResult(error.message);
           throw error;
         }
       },

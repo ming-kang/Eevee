@@ -12,13 +12,13 @@ import {
   type InboxId,
   type InboxItem,
   InboxItemDoc,
+  type InboxKind,
   type InboxPayload,
   ProjectIndexDoc,
+  type ProjectIndexState,
   type QuestionItem,
   readInboxItem,
-  readProjectIndex,
-  readTicket,
-  resolveTicketId,
+  resolveTicketDoc,
   type TicketId,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
@@ -49,26 +49,24 @@ export type CreateInboxItemInput =
       readonly detail?: string;
     };
 
-async function resolveOptionalTicketId(
-  reader: DocumentReader,
-  rawTicketId: string | undefined,
-  context: Context,
-): Promise<TicketId | undefined> {
-  if (rawTicketId === undefined || rawTicketId.trim() === "") return undefined;
-  const direct = await readTicket(reader, rawTicketId as TicketId, context);
-  if (direct !== undefined && direct.createdAt > 0) return direct.id;
-  const index = await readProjectIndex(reader, context);
-  if (index !== undefined) {
-    const res = resolveTicketId(index.ticketOrder, rawTicketId);
-    if (res.kind === "ambiguous") {
-      throw new ProjectError(
-        "ticket_ambiguous",
-        `Ambiguous ticket id "${rawTicketId}"; matches: ${res.matches.join(", ")}.`,
-      );
+export async function expirePendingInboxInTx(
+  tx: Tx,
+  index: ProjectIndexState,
+  ticketId: TicketId,
+  now: number,
+  kind?: InboxKind,
+): Promise<void> {
+  for (const inboxId of index.inboxOrder) {
+    const item = await tx.doc(InboxItemDoc, inboxId, null);
+    if (
+      item.status === "pending" &&
+      item.ticketId === ticketId &&
+      (kind === undefined || item.kind === kind)
+    ) {
+      item.status = "expired";
+      item.updatedAt = now;
     }
-    if (res.kind === "match") return res.item;
   }
-  throw new ProjectError("ticket_not_found", `Unknown ticket ${rawTicketId}`);
 }
 
 export function formatInboxAnsweredNotice(item: InboxItem): string {
@@ -107,7 +105,10 @@ export async function createInboxItem(
   input: CreateInboxItemInput,
   context: Context = BACKGROUND_CONTEXT,
 ): Promise<InboxItem> {
-  const ticketId = await resolveOptionalTicketId(host, input.ticketId, context);
+  const ticketId =
+    input.ticketId === undefined || input.ticketId.trim() === ""
+      ? undefined
+      : (await resolveTicketDoc(host, input.ticketId, context)).id;
 
   let payload: InboxPayload;
   if (input.kind === "question") {

@@ -41,6 +41,7 @@ import {
   type StartTicketRequest,
   type TicketView,
 } from "@eevee/protocol";
+import { resolveTicketDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import type { OpenProjectDeps, ProjectMemoryHandle } from "./project.ts";
 import {
@@ -64,19 +65,13 @@ import { ProjectStateFeed } from "./state-feed.ts";
 import {
   acceptProjectTicket,
   cancelProjectTicket,
-  resolveTicketDoc,
   type SendTicketInput,
   sendTicketMessage,
   startProjectTicket,
-  validateUserInput,
-} from "./ticket-ops.ts";
-import {
-  type DailyUsageBucket,
-  deriveRouterActivity,
-  projectDailyUsage,
-  projectUsage,
-  readRouterSummary,
-} from "./views.ts";
+} from "./ticket-execution.ts";
+import { validateUserInput } from "./ticket-ops.ts";
+import { type DailyUsageBucket, projectDailyUsage, projectUsage } from "./usage.ts";
+import { deriveRouterActivity, readRouterSummary } from "./views.ts";
 
 export { DEFAULT_ROUTER_CONTEXT_TOKENS, DEFAULT_WORKER_CONTEXT_TOKENS };
 

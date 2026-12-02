@@ -16,7 +16,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { arr, obj, oneOf, opt } from "@earendil-works/pi-schema";
 import { isTaskActiveStatus, TaskRecordDoc, TasksBoardDoc, withToolPromptMeta } from "@eevee/agent";
-import { TicketRecordSchema, TicketTodoOpSchema } from "@eevee/protocol";
+import { TicketRecordSchema, TicketTodoOpSchema, type TicketToolDetails } from "@eevee/protocol";
 import {
   cloneTicketDoc,
   findTicketByConversation,
@@ -25,10 +25,11 @@ import {
   type TicketDocState,
 } from "../docs.ts";
 import { ProjectError } from "../errors.ts";
+import { formatTicketMarkdown, formatTodoCheckbox } from "../format.ts";
 import { admitNotice } from "../notice.ts";
 import { DEFAULT_WORKER_INSTRUCTIONS, WORKER_EXTENSION, WORKER_PREAMBLE } from "../roles.ts";
 import { applyTodoOps } from "../todo-ops.ts";
-import { formatTicketMarkdown, formatTodoCheckbox } from "../views.ts";
+import { toolErrorResult } from "./tool-result.ts";
 
 export const HANDOFF_TASK_NAME = "eevee.worker-handoff";
 export const HANDOFF_MAX_CHARS = 4000;
@@ -48,13 +49,6 @@ function answerTextOf(entry: EntryRecord | undefined): string {
   const message = entry?.model?.[0];
   if (message?.role !== "assistant") return "";
   return contentText(message.content).trim();
-}
-
-function errorResult(message: string): ToolExecutionResult {
-  return {
-    output: [{ type: "text", text: message }],
-    isError: true,
-  };
 }
 
 export function createWorkerHandoffTask() {
@@ -165,23 +159,25 @@ export function createWorkerExtension(deps: WorkerExtensionDeps = {}) {
         },
         { open: true },
       ),
-      execute: async (args, api, context): Promise<ToolExecutionResult> => {
+      execute: async (args, api, context): Promise<ToolExecutionResult<TicketToolDetails>> => {
         if (args.action === "read") {
           const ticket = await findTicketByConversation(api, api.conversationId, context);
           if (ticket === undefined) {
-            return errorResult("This conversation is not bound to a Ticket.");
+            return toolErrorResult("This conversation is not bound to a Ticket.");
           }
+          const details: TicketToolDetails = { kind: "ticket", action: "read", ticket };
           return {
             output: [{ type: "text", text: formatTicketMarkdown(ticket) }],
             structuredOutput: {
               action: "read",
               ticket,
             },
+            details,
           };
         }
 
         if (args.ops === undefined || args.ops.length === 0) {
-          return errorResult("ops array is required when action='todos'.");
+          return toolErrorResult("ops array is required when action='todos'.");
         }
         const ops = args.ops;
 
@@ -207,7 +203,7 @@ export function createWorkerExtension(deps: WorkerExtensionDeps = {}) {
           return { ticket: cloneTicketDoc(ticket) };
         }, context);
 
-        if ("error" in outcome) return errorResult(outcome.error);
+        if ("error" in outcome) return toolErrorResult(outcome.error);
         const completed = outcome.ticket.todos.filter((t) => t.status === "completed").length;
         const header = `Updated TODOs on ${outcome.ticket.id} (${completed}/${outcome.ticket.todos.length} completed, rev ${outcome.ticket.revision}).`;
         const todoLines = outcome.ticket.todos.map(
@@ -215,12 +211,18 @@ export function createWorkerExtension(deps: WorkerExtensionDeps = {}) {
             `- ${formatTodoCheckbox(todo.status)} \`${todo.id}\` ${todo.content} (${todo.status})`,
         );
         const text = todoLines.length === 0 ? header : `${header}\n${todoLines.join("\n")}`;
+        const details: TicketToolDetails = {
+          kind: "ticket",
+          action: "todos",
+          ticket: outcome.ticket,
+        };
         return {
           output: [{ type: "text", text }],
           structuredOutput: {
             action: "todos",
             ticket: outcome.ticket,
           },
+          details,
         };
       },
     }),
