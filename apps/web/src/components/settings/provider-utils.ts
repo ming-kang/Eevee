@@ -4,24 +4,26 @@ import {
   describeProviderConnectionNote,
   type ImportProviderModelsRequest,
   type ProbedModel,
+  type ProviderBaseUrlErrorCode,
   type ProviderSummary,
   THINKING_LEVELS,
   type ThinkingLevel,
   type ThinkingLevelConfig,
   type ThinkingLevelRule,
-  validateProviderBaseUrl,
+  validateProviderBaseUrlCode,
 } from "@eevee/protocol";
-import { type LocaleKey, t } from "../../lib/i18n.ts";
+import { type LocaleKey, type TranslateFn, t } from "../../lib/i18n.ts";
+import { formatKeyValueText, parseKeyValueText } from "../../lib/key-value.ts";
 import { isRecord } from "../../lib/object.ts";
 import { showToast } from "../../lib/toasts.ts";
 
-const BASE_URL_ERROR_KEYS: Readonly<Record<string, LocaleKey>> = {
-  "Base URL is required": "baseUrl.error.required",
-  "Base URL must not have leading or trailing whitespace": "baseUrl.error.whitespace",
-  "Base URL must be an absolute URL": "baseUrl.error.absolute",
-  "Base URL must use http or https": "baseUrl.error.protocol",
-  "Base URL must not contain credentials": "baseUrl.error.credentials",
-  "Base URL must not contain a query string or fragment": "baseUrl.error.queryOrFragment",
+export const BASE_URL_ERROR_KEYS: Readonly<Record<ProviderBaseUrlErrorCode, LocaleKey>> = {
+  required: "baseUrl.error.required",
+  whitespace: "baseUrl.error.whitespace",
+  absolute: "baseUrl.error.absolute",
+  protocol: "baseUrl.error.protocol",
+  credentials: "baseUrl.error.credentials",
+  query_or_fragment: "baseUrl.error.queryOrFragment",
 };
 
 export function defaultThinkingLevels(): ThinkingLevelConfig {
@@ -97,29 +99,26 @@ export function parseJsonObject(text: string, label: string): Record<string, unk
 
 export function formatKeyValueLines(value: unknown): string {
   if (!isRecord(value)) return "";
-  return Object.entries(value)
-    .map(([key, entry]) => `${key}=${typeof entry === "string" ? entry : JSON.stringify(entry)}`)
-    .join("\n");
+  const stringMap: Record<string, string> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    stringMap[key] = typeof entry === "string" ? entry : JSON.stringify(entry);
+  }
+  return formatKeyValueText(stringMap);
 }
 
 export function parseKeyValueLines(
   text: string,
   label: string,
+  translate: TranslateFn = t,
 ): Record<string, string> | undefined {
-  const result: Record<string, string> = {};
-  const lines = text.split(/\r?\n/);
-  for (let index = 0; index < lines.length; index++) {
-    const line = lines[index]?.trim() ?? "";
-    if (!line) continue;
-    const equals = line.indexOf("=");
-    if (equals <= 0) {
-      throw new Error(t("providers.error.kvLineFormat", { label, row: index + 1 }));
+  const parsed = parseKeyValueText(text);
+  if (!parsed.ok) {
+    if (parsed.error.code === "missing_key") {
+      throw new Error(translate("providers.error.kvMissingKey", { label, row: parsed.error.line }));
     }
-    const key = line.slice(0, equals).trim();
-    if (!key) throw new Error(t("providers.error.kvMissingKey", { label, row: index + 1 }));
-    result[key] = line.slice(equals + 1).trim();
+    throw new Error(translate("providers.error.kvLineFormat", { label, row: parsed.error.line }));
   }
-  return Object.keys(result).length > 0 ? result : undefined;
+  return Object.keys(parsed.value).length > 0 ? parsed.value : undefined;
 }
 
 export function parseFiniteNumber(text: string, label: string): number {
@@ -130,11 +129,9 @@ export function parseFiniteNumber(text: string, label: string): number {
   return value;
 }
 
-export function validateBaseUrl(value: string): string | undefined {
-  const err = validateProviderBaseUrl(value);
-  if (err === undefined) return undefined;
-  const key = BASE_URL_ERROR_KEYS[err];
-  return key ? t(key) : err;
+export function validateBaseUrl(value: string, translate: TranslateFn = t): string | undefined {
+  const code = validateProviderBaseUrlCode(value);
+  return code === undefined ? undefined : translate(BASE_URL_ERROR_KEYS[code]);
 }
 
 export function describeConnectionUrl(

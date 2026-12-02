@@ -1,15 +1,16 @@
 import { CloseIcon, DownloadIcon, UploadIcon } from "@earendil-works/elanor-icons-react";
 import { Button, Heading, IconButton, TextArea } from "@earendil-works/elanor-react";
+import type { McpServerConfigPayload, McpServerEntryInput } from "@eevee/protocol";
 import { useState } from "react";
 import { useI18n } from "../../../lib/i18n.ts";
 import { parseImportJson } from "./codec.ts";
 
 export type McpJsonPanelProps = {
   readonly isProject: boolean;
-  readonly globalServers: Readonly<Record<string, Record<string, unknown>>>;
-  readonly projectServers: Readonly<Record<string, Record<string, unknown>>>;
-  readonly effectiveServers: Readonly<Record<string, Record<string, unknown>>>;
-  readonly onImport: (servers: Record<string, Record<string, unknown>>) => Promise<void>;
+  readonly globalServers: Readonly<Record<string, McpServerConfigPayload>>;
+  readonly projectServers: Readonly<Record<string, McpServerEntryInput>>;
+  readonly effectiveServers: Readonly<Record<string, McpServerConfigPayload>>;
+  readonly onImport: (servers: Readonly<Record<string, McpServerEntryInput>>) => Promise<void>;
   readonly onClose: () => void;
 };
 
@@ -33,7 +34,7 @@ export function McpJsonPanel({
     setImporting(true);
     setError(undefined);
     try {
-      const servers = parseImportJson(jsonText);
+      const servers = parseImportJson(jsonText, isProject ? "project" : "global", t);
       await onImport(servers);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));

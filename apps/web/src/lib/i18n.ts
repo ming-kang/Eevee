@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
-import { EN } from "./locales/en.ts";
-import { type LocaleKey, ZH_CN } from "./locales/zh-CN.ts";
+import { EN } from "./locales/en/index.ts";
+import { type LocaleKey, ZH_CN } from "./locales/zh-CN/index.ts";
 
 export type Locale = "zh-CN" | "en";
 export type { LocaleKey };
+export type TranslateFn = (
+  key: LocaleKey,
+  params?: Readonly<Record<string, string | number>>,
+) => string;
 
 export const LOCALE_STORAGE_KEY = "eevee-locale";
 

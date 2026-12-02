@@ -6,12 +6,11 @@ import {
   ViewSidebarIcon,
 } from "@earendil-works/elanor-icons-react";
 import { Button, IconButton, TextArea } from "@earendil-works/elanor-react";
-import type { ModelChoice, ModelProfile, ProjectSummary, TicketView } from "@eevee/protocol";
+import type { ModelChoice, ModelProfile, TicketView } from "@eevee/protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../lib/api.ts";
 import { shortPath } from "../../lib/format.ts";
 import { useI18n } from "../../lib/i18n.ts";
-import type { SettingsSection } from "../../lib/router.ts";
 import { isNotReadyError } from "../../lib/ticket-editor.ts";
 import { showToast } from "../../lib/toasts.ts";
 import { useEngineSettingsAndModels } from "../../lib/useEngineSettings.ts";
@@ -21,27 +20,19 @@ import { EvTooltip } from "../EvTooltip.tsx";
 import { InlineRename } from "../InlineRename.tsx";
 import { ModelChoiceMenu } from "../ModelChoiceMenu.tsx";
 import { TicketSpecEditor } from "./TicketSpecEditor.tsx";
+import { useWorkbench } from "./WorkbenchContext.tsx";
 
-export function DraftTicketView({
-  project,
-  ticketView,
-  inspectorOpen,
-  onToggleInspector,
-  onTicketUpdated,
-  onDeleted,
-  onRequestRefresh,
-  onOpenSettings,
-}: {
-  readonly project: ProjectSummary;
-  readonly ticketView: TicketView;
-  readonly inspectorOpen: boolean;
-  readonly onToggleInspector: () => void;
-  readonly onTicketUpdated: (updated: TicketView) => void;
-  readonly onDeleted: () => void;
-  readonly onRequestRefresh: () => Promise<void>;
-  readonly onOpenSettings: (section: SettingsSection) => void;
-}) {
+export function DraftTicketView({ ticketView }: { readonly ticketView: TicketView }) {
   const { t } = useI18n();
+  const {
+    project,
+    inspector,
+    toggleInspector,
+    applyTicketView,
+    deleteTicket,
+    refreshProjectState,
+    openSettings,
+  } = useWorkbench();
   const { ticket } = ticketView;
   const { availableModels, refresh: refreshModels } = useEngineSettingsAndModels(true);
 
@@ -143,7 +134,7 @@ export function DraftTicketView({
         ...(profile ? { profile } : {}),
         ...(model ? { model } : {}),
       });
-      onTicketUpdated(res.ticket);
+      applyTicketView(res.ticket);
       showToast(t("ticket.startedToast", { ticketId: ticket.id }));
     } catch (err) {
       setStartError({
@@ -162,15 +153,15 @@ export function DraftTicketView({
           expectedRevision: ticket.revision,
           title: nextTitle,
         });
-        onTicketUpdated(res.ticket);
+        applyTicketView(res.ticket);
         return true;
       } catch (err) {
         showToast(err instanceof Error ? err.message : String(err), "danger");
-        void onRequestRefresh();
+        void refreshProjectState();
         return false;
       }
     },
-    [onRequestRefresh, onTicketUpdated, project.id, ticket.id, ticket.revision],
+    [refreshProjectState, applyTicketView, project.id, ticket.id, ticket.revision],
   );
 
   const handleDelete = async () => {
@@ -180,7 +171,7 @@ export function DraftTicketView({
       await api.deleteTicket(project.id, ticket.id);
       showToast(t("ticket.deletedToast", { ticketId: ticket.id }));
       setConfirmDelete(false);
-      onDeleted();
+      deleteTicket(ticket.id);
     } catch (err) {
       setDeleteError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -208,14 +199,14 @@ export function DraftTicketView({
             </IconButton>
           </EvTooltip>
           <EvTooltip
-            content={inspectorOpen ? t("app.collapseInspector") : t("app.expandInspector")}
+            content={inspector.open ? t("app.collapseInspector") : t("app.expandInspector")}
             side="bottom"
           >
             <IconButton
-              aria-label={inspectorOpen ? t("app.collapseInspector") : t("app.expandInspector")}
-              aria-pressed={inspectorOpen}
-              className={inspectorOpen ? "ev-icon-btn-active" : undefined}
-              onClick={onToggleInspector}
+              aria-label={inspector.open ? t("app.collapseInspector") : t("app.expandInspector")}
+              aria-pressed={inspector.open}
+              className={inspector.open ? "ev-icon-btn-active" : undefined}
+              onClick={toggleInspector}
             >
               <ViewSidebarIcon width={17} height={17} />
             </IconButton>
@@ -226,10 +217,11 @@ export function DraftTicketView({
       <div className="ev-page-scroll">
         <div className="ev-draft-doc">
           <TicketSpecEditor
+            key={`${project.id}:${ticket.id}`}
             projectId={project.id}
             ticketView={ticketView}
-            onTicketUpdated={onTicketUpdated}
-            onRequestRefresh={onRequestRefresh}
+            onTicketUpdated={applyTicketView}
+            onRequestRefresh={refreshProjectState}
             onSaveStatusChange={handleSaveStatusChange}
             shortcutId={`draft-spec-save:${ticket.id}`}
           />
@@ -243,7 +235,7 @@ export function DraftTicketView({
                     hierarchy="secondary"
                     density="compact"
                     iconStart={<SettingsIcon width={14} height={14} />}
-                    onClick={() => onOpenSettings("config")}
+                    onClick={() => openSettings("config")}
                   >
                     {t("readiness.openSettings")}
                   </Button>

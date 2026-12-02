@@ -1,43 +1,21 @@
-import {
-  AddIcon,
-  CheckIcon,
-  CloseIcon,
-  FolderIcon,
-  FolderOpenIcon,
-} from "@earendil-works/elanor-icons-react";
+import { AddIcon, CloseIcon, FolderIcon, FolderOpenIcon } from "@earendil-works/elanor-icons-react";
 import { Button, Field, IconButton, Input } from "@earendil-works/elanor-react";
 import type { ListDirectoriesResponse } from "@eevee/protocol";
 import { EeveeApiError } from "@eevee/protocol/client";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { api } from "../lib/api.ts";
 import { useI18n } from "../lib/i18n.ts";
+import { useAbortableAsync } from "../lib/useAbortableAsync.ts";
 import {
-  inferProjectNameFromWorkspaces,
+  ABSOLUTE_OR_HOME_PATH,
   mergeWorkspacePaths,
   promotePrimaryWorkspace,
-  splitPathBreadcrumbs,
+  resolveQueryPath,
+  sameWorkspacePath,
   workspaceFolderName,
 } from "../lib/workspace-paths.ts";
+import { DirectoryBrowser } from "./DirectoryBrowser.tsx";
 import { EvTooltip } from "./EvTooltip.tsx";
-
-export {
-  inferProjectNameFromWorkspaces,
-  mergeWorkspacePaths,
-  promotePrimaryWorkspace,
-  splitPathBreadcrumbs,
-  workspaceFolderName,
-};
-
-const ABSOLUTE_OR_HOME_PATH = /^(?:~|[a-zA-Z]:|[\\/])/;
-
-function resolveQueryPath(pendingPath: string, baseDir: string | undefined): string | undefined {
-  const trimmed = pendingPath.trim();
-  if (!trimmed) return baseDir;
-  if (ABSOLUTE_OR_HOME_PATH.test(trimmed) || !baseDir) return trimmed;
-  const sep = baseDir.includes("\\") ? "\\" : "/";
-  const cleanBase = baseDir.replace(/[\\/]+$/, "");
-  return `${cleanBase}${sep}${trimmed}`;
-}
 
 export type WorkspacesFieldProps = {
   readonly value: readonly string[];
@@ -65,42 +43,49 @@ export function WorkspacesField({
   const [browsePath, setBrowsePath] = useState<string | undefined>(undefined);
   const [listing, setListing] = useState<ListDirectoriesResponse | null>(null);
   const [loadingDirs, setLoadingDirs] = useState(false);
+  const [listError, setListError] = useState<string | undefined>(undefined);
   const [activeIndex, setActiveIndex] = useState(-1);
   const hasLoadedRef = useRef(false);
   const inputWrapRef = useRef<HTMLDivElement | null>(null);
+  const { run: runListDirs, abort: abortListDirs } = useAbortableAsync();
 
   const effectiveQueryPath = resolveQueryPath(pendingPath, browsePath);
 
   useEffect(() => {
-    if (!browserOpen || disabled) return;
-    const controller = new AbortController();
+    if (!browserOpen || disabled) {
+      abortListDirs();
+      return;
+    }
     const delay = hasLoadedRef.current ? 100 : 0;
     const timer = window.setTimeout(() => {
       setLoadingDirs(true);
-      void api
-        .listDirectories(
-          effectiveQueryPath ? { path: effectiveQueryPath } : undefined,
-          controller.signal,
-        )
+      setListError(undefined);
+      void runListDirs((signal) =>
+        api.listDirectories(effectiveQueryPath ? { path: effectiveQueryPath } : undefined, signal),
+      )
         .then((res) => {
-          if (controller.signal.aborted) return;
+          if (!res) return;
           hasLoadedRef.current = true;
           setListing(res);
           setBrowsePath((prev) => prev ?? res.resolvedDir);
           setActiveIndex(-1);
+          setLoadingDirs(false);
         })
-        .catch(() => {})
-        .finally(() => {
-          if (!controller.signal.aborted) {
-            setLoadingDirs(false);
-          }
+        .catch((err) => {
+          setListError(err instanceof Error ? err.message : String(err));
+          setLoadingDirs(false);
         });
     }, delay);
     return () => {
       window.clearTimeout(timer);
-      controller.abort();
+      abortListDirs();
     };
-  }, [browserOpen, disabled, effectiveQueryPath]);
+  }, [browserOpen, disabled, effectiveQueryPath, runListDirs, abortListDirs]);
+
+  const navigateDirectory = (dirPath: string) => {
+    setBrowsePath(dirPath);
+    onPendingPathChange("");
+  };
 
   const addDirectory = (dirPath: string) => {
     const merged = mergeWorkspacePaths(value, dirPath);
@@ -170,7 +155,7 @@ export function WorkspacesField({
       setNotice(t("project.workspace.atLeastOne"));
       return;
     }
-    onChange(value.filter((item) => item !== target));
+    onChange(value.filter((item) => !sameWorkspacePath(item, target)));
     setNotice(undefined);
   };
 
@@ -196,8 +181,7 @@ export function WorkspacesField({
       const target = entries[Math.max(activeIndex, 0)];
       if (target) {
         event.preventDefault();
-        setBrowsePath(target.path);
-        onPendingPathChange("");
+        navigateDirectory(target.path);
       }
       return;
     }
@@ -310,144 +294,17 @@ export function WorkspacesField({
           </EvTooltip>
         </div>
 
-        {browserOpen && listing !== null && (
-          <div className="ev-dir-browser">
-            <div className="ev-dir-browser-header">
-              <div className="ev-dir-browser-nav">
-                {listing.roots.map((root) => {
-                  const isActive = listing.resolvedDir === root.path;
-                  return (
-                    <button
-                      key={root.path}
-                      type="button"
-                      className="ev-dir-browser-pill"
-                      data-active={isActive || undefined}
-                      disabled={disabled}
-                      onClick={() => {
-                        setBrowsePath(root.path);
-                        onPendingPathChange("");
-                      }}
-                    >
-                      {root.name}
-                    </button>
-                  );
-                })}
-                {listing.parentDir !== null && (
-                  <EvTooltip content={t("project.workspace.parentDir")} side="top">
-                    <button
-                      type="button"
-                      className="ev-dir-browser-pill"
-                      disabled={disabled}
-                      onClick={() => {
-                        if (listing.parentDir) {
-                          setBrowsePath(listing.parentDir);
-                          onPendingPathChange("");
-                        }
-                      }}
-                    >
-                      ..
-                    </button>
-                  </EvTooltip>
-                )}
-              </div>
-              <div className="ev-dir-browser-current">
-                <div className="ev-mono ev-dir-browser-breadcrumbs">
-                  {splitPathBreadcrumbs(listing.resolvedDir).map((crumb, idx, all) => {
-                    const isLast = idx === all.length - 1;
-                    const sep = listing.resolvedDir.includes("\\") ? "\\" : "/";
-                    const showSep = !isLast && crumb.label !== "/";
-                    return (
-                      <span key={crumb.path} className="ev-dir-browser-crumb-item">
-                        <EvTooltip content={crumb.path} side="top">
-                          <button
-                            type="button"
-                            className="ev-dir-browser-crumb"
-                            data-current={isLast || undefined}
-                            disabled={disabled}
-                            onClick={() => {
-                              setBrowsePath(crumb.path);
-                              onPendingPathChange("");
-                            }}
-                          >
-                            {crumb.label}
-                          </button>
-                        </EvTooltip>
-                        {showSep && (
-                          <span className="ev-dir-browser-crumb-sep" aria-hidden="true">
-                            {sep}
-                          </span>
-                        )}
-                      </span>
-                    );
-                  })}
-                </div>
-                {value.includes(listing.resolvedDir) ? (
-                  <span className="ev-dir-browser-added-badge">
-                    <CheckIcon width={12} height={12} />
-                    {t("project.workspace.added")}
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    className="ev-dir-browser-add-btn"
-                    disabled={disabled}
-                    onClick={() => addDirectory(listing.resolvedDir)}
-                  >
-                    <AddIcon width={12} height={12} />
-                    {t("project.workspace.addCurrent")}
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div className="ev-dir-browser-list">
-              {listing.entries.length === 0 ? (
-                <div className="ev-dir-browser-empty">
-                  {loadingDirs ? t("common.loading") : t("project.workspace.emptySubdirs")}
-                </div>
-              ) : (
-                listing.entries.map((entry, index) => {
-                  const alreadyAdded = value.includes(entry.path);
-                  return (
-                    <div
-                      key={entry.path}
-                      className="ev-dir-browser-row"
-                      data-highlighted={index === activeIndex || undefined}
-                    >
-                      <button
-                        type="button"
-                        className="ev-dir-browser-open"
-                        disabled={disabled}
-                        onClick={() => {
-                          setBrowsePath(entry.path);
-                          onPendingPathChange("");
-                        }}
-                      >
-                        <FolderIcon width={14} height={14} className="ev-dir-browser-folder-icon" />
-                        <span className="ev-truncate ev-dir-browser-name">{entry.name}</span>
-                      </button>
-                      {alreadyAdded ? (
-                        <span className="ev-dir-browser-added-badge">
-                          <CheckIcon width={12} height={12} />
-                          {t("project.workspace.added")}
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          className="ev-dir-browser-add-btn"
-                          disabled={disabled}
-                          onClick={() => addDirectory(entry.path)}
-                        >
-                          <AddIcon width={12} height={12} />
-                          {t("project.workspace.addPath")}
-                        </button>
-                      )}
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </div>
+        {browserOpen && (
+          <DirectoryBrowser
+            listing={listing}
+            loading={loadingDirs}
+            error={listError}
+            selectedWorkspaces={value}
+            activeIndex={activeIndex}
+            disabled={disabled}
+            onNavigate={navigateDirectory}
+            onAddDirectory={addDirectory}
+          />
         )}
 
         {notice && <p className="ev-inline-error">{notice}</p>}

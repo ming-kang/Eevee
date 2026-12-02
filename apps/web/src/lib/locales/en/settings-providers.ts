@@ -1,6 +1,46 @@
-import type { ZH_CN_SETTINGS_B } from "./zh-CN.settings-b.ts";
+import type { ZH_CN_SETTINGS_PROVIDERS } from "../zh-CN/settings-providers.ts";
 
-export const EN_SETTINGS_B: Readonly<Record<keyof typeof ZH_CN_SETTINGS_B, string>> = {
+export const EN_SETTINGS_PROVIDERS = {
+  "smoke.connected": "Connected",
+  "smoke.failed": "Failed",
+  "smoke.totalTime": "{duration}",
+  "smoke.usageDetail": "Input {input} · Output {output} · Total {total}",
+  "models.catalogTitle": "Model catalog",
+  "models.filterPlaceholder": "Filter models…",
+  "models.onlyAvailable": "Available",
+  "models.all": "All",
+  "models.col.model": "Model",
+  "models.col.thinking": "Thinking",
+  "models.col.context": "Context",
+  "models.col.output": "Max Out",
+  "models.col.status": "Status",
+  "models.emptyAvailable": "No available models",
+  "models.emptyMatch": "No matching models",
+  "models.badge.custom": "Custom",
+  "models.badge.overridden": "Overridden",
+  "models.status.available": "Available",
+  "models.status.unauthenticated": "Unauthenticated",
+  "models.showingAll": "{count} models",
+  "models.showingLimited": "{limit} of {count} models",
+  "models.collapseToLimit": "Collapse",
+  "models.showAll": "Show all {count}",
+  "models.defaultProfileDescription": "Best suited tasks and cost profile…",
+  "models.profilesTitle": "Model profiles",
+  "models.addPresets": "Add presets",
+  "models.preset.Balanced.desc":
+    "Standard feature implementation, general refactoring, and test authoring.",
+  "models.preset.Precise.desc":
+    "Complex architecture design, deep bug diagnosis, and high-risk core changes.",
+  "models.preset.Fast.desc":
+    "Quick code exploration, simple mechanical edits, and documentation cleanup.",
+  "models.profileId": "ID",
+  "models.test": "Test",
+  "models.deleteProfile": "Delete profile",
+  "models.thinkingUnsupportedHint": "“{level}” is unsupported ({supported}).",
+  "models.profileDescription": "Description",
+  "models.collapseResult": "Hide",
+  "models.notesLabel": "Notes",
+  "models.notesPlaceholder": "Usage notes and priority…",
   "providers.title": "Providers",
   "providers.add": "Add",
   "providers.reloadModels": "Reload models.json",
@@ -101,7 +141,6 @@ export const EN_SETTINGS_B: Readonly<Record<keyof typeof ZH_CN_SETTINGS_B, strin
   "providers.error.requiredField": "{label} is required",
   "providers.error.numberRequired": "{label} must be a number",
   "providers.error.stringRequired": "{label}.{key} must be a string",
-
   "modelEditor.titleCreate": "Add model",
   "modelEditor.titleEdit": "{id}",
   "modelEditor.basicSection": "Basics",
@@ -168,29 +207,6 @@ export const EN_SETTINGS_B: Readonly<Record<keyof typeof ZH_CN_SETTINGS_B, strin
   "modelEditor.error.costOutput": "Output price",
   "modelEditor.error.costCacheRead": "Cache read price",
   "modelEditor.error.costCacheWrite": "Cache write price",
-
-  "headers.defaultLabel": "Headers",
-  "headers.missingKey": "{label} row {row} is missing a header name",
-  "headers.missingValue": "{label} “{key}” is missing a value",
-  "headers.itemLabel": "Header",
-  "headers.add": "Add header",
-  "headers.valuePlaceholder": "$ENV_VAR or !cmd",
-  "headers.keyAria": "{label} {index} name",
-  "headers.valueAria": "{label} {index} value",
-  "headers.deleteAria": "Delete {label} {target}",
-
-  "baseUrl.error.required": "Base URL is required",
-  "baseUrl.error.whitespace": "Base URL must not have leading or trailing whitespace",
-  "baseUrl.error.absolute": "Base URL must be an absolute URL",
-  "baseUrl.error.protocol": "Base URL must use http or https",
-  "baseUrl.error.credentials": "Base URL must not contain credentials",
-  "baseUrl.error.queryOrFragment": "Base URL must not contain a query string or fragment",
-  "baseUrl.effectiveUrlPrefix": "URL: ",
-  "baseUrl.effectivePreviewPrefix": "Preview: ",
-  "baseUrl.previewPrefix": "Preview: ",
-  "baseUrl.duplicateV1Warning": " Possible duplicate /v1",
-  "baseUrl.duplicateV1ShortWarning": " Possible duplicate /v1",
-
   "thinking.col.level": "Level",
   "thinking.col.status": "Status",
   "thinking.col.mappedTo": "Mapped",
@@ -201,7 +217,6 @@ export const EN_SETTINGS_B: Readonly<Record<keyof typeof ZH_CN_SETTINGS_B, strin
   "thinking.originalLevelPlaceholder": "{level}",
   "thinking.protocolDefault": "Default",
   "thinking.mappedTargetAria": "{level} mapped",
-
   "probe.modalTitle": "Probe · {providerId}",
   "probe.filterPlaceholder": "Filter…",
   "probe.empty": "No models to import",
@@ -215,7 +230,4 @@ export const EN_SETTINGS_B: Readonly<Record<keyof typeof ZH_CN_SETTINGS_B, strin
   "probe.catalogUrlLabel": "Catalog: ",
   "probe.truncatedWarning": "Truncated; filter to locate models",
   "probe.importSelected": "Import ({count})",
-
-  "secret.hide": "Hide",
-  "secret.show": "Show",
-};
+} as const satisfies Record<keyof typeof ZH_CN_SETTINGS_PROVIDERS, string>;

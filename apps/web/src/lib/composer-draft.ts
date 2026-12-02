@@ -5,6 +5,7 @@ import {
   messageText,
   normalizeMessageValue,
 } from "./composer-value.ts";
+import { isRecord } from "./object.ts";
 
 export const SENT_HISTORY_LIMIT = 50;
 
@@ -26,10 +27,6 @@ export function sentHistoryStorageKey(draftKey: string): string {
   return `eevee.sent.v1.${draftKey}`;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-
 function hasStrings(record: Record<string, unknown>, keys: readonly string[]): boolean {
   return keys.every((key) => typeof record[key] === "string");
 }
@@ -39,8 +36,6 @@ function isStoredChip(value: unknown): value is MessageChip {
   switch (value.kind) {
     case "file":
       return hasStrings(value, ["ref", "name", "dir"]);
-    case "worker":
-      return hasStrings(value, ["ref", "name"]);
     case "ticket":
       return hasStrings(value, ["ref", "title"]);
     case "skill":

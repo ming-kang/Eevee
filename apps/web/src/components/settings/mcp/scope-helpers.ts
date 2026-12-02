@@ -1,30 +1,62 @@
 import {
   isMcpOverrideEntry,
+  type McpServerConfigPayload,
+  type McpServerEntryInput,
+  type McpServerOverridePayload,
+  type McpServerRolesInput,
   type McpServerSnapshotPayload,
   type McpStateResponse,
   mcpConnectionFieldsMatch,
   normalizeMcpExposure,
   type ProjectMcpStateResponse,
 } from "@eevee/protocol";
-import { mergeProjectOverridePatch } from "../mcp-helpers.ts";
-import {
-  buildConfigFromForm,
-  getExplicitToolExposure,
-  normalizeServerMap,
-  type ServerFormState,
-} from "./codec.ts";
+import { buildConfigFromForm, getExplicitToolExposure, type ServerFormState } from "./codec.ts";
 
 export type NormalizedMcpState = {
   readonly statuses: readonly McpServerSnapshotPayload[];
-  readonly globalServers: Record<string, Record<string, unknown>>;
-  readonly projectServers: Record<string, Record<string, unknown>>;
-  readonly effectiveServers: Record<string, Record<string, unknown>>;
+  readonly globalServers: Readonly<Record<string, McpServerConfigPayload>>;
+  readonly projectServers: Readonly<Record<string, McpServerEntryInput>>;
+  readonly effectiveServers: Readonly<Record<string, McpServerConfigPayload>>;
 };
 
 export type ToolExposureUpdateResult =
-  | { readonly action: "upsert"; readonly config: Record<string, unknown> }
+  | { readonly action: "upsert"; readonly config: McpServerEntryInput }
   | { readonly action: "delete" }
   | { readonly action: "noop" };
+
+export function buildRoleTogglePatch(
+  srv: McpServerSnapshotPayload,
+  role: "router" | "worker",
+  checked: boolean,
+  isProjectOverride: boolean,
+): { readonly roles: McpServerRolesInput } {
+  if (isProjectOverride) {
+    return { roles: { [role]: checked } };
+  }
+  const currentRouter = srv.roles?.router !== false;
+  const currentWorker = srv.roles?.worker !== false;
+  return {
+    roles: {
+      router: role === "router" ? checked : currentRouter,
+      worker: role === "worker" ? checked : currentWorker,
+    },
+  };
+}
+
+export function mergeProjectOverridePatch(
+  existingOverride: McpServerEntryInput | undefined,
+  patch: McpServerOverridePayload,
+): McpServerEntryInput {
+  const base: McpServerEntryInput = existingOverride ?? {};
+  if (base.roles && patch.roles) {
+    return {
+      ...base,
+      ...patch,
+      roles: { ...base.roles, ...patch.roles },
+    };
+  }
+  return { ...base, ...patch };
+}
 
 export function normalizeMcpState(
   res: McpStateResponse | ProjectMcpStateResponse | undefined,
@@ -38,19 +70,18 @@ export function normalizeMcpState(
     };
   }
   if ("servers" in res) {
-    const servers = normalizeServerMap(res.servers);
     return {
       statuses: res.status,
-      globalServers: servers,
+      globalServers: res.servers,
       projectServers: {},
-      effectiveServers: servers,
+      effectiveServers: res.servers,
     };
   }
   return {
     statuses: res.status,
-    globalServers: normalizeServerMap(res.globalServers),
-    projectServers: normalizeServerMap(res.projectServers),
-    effectiveServers: normalizeServerMap(res.effectiveServers),
+    globalServers: res.globalServers,
+    projectServers: res.projectServers,
+    effectiveServers: res.effectiveServers,
   };
 }
 
@@ -58,10 +89,10 @@ export function buildScopedServerPayload(opts: {
   readonly isProject: boolean;
   readonly serverName: string;
   readonly form: ServerFormState;
-  readonly globalServers: Readonly<Record<string, Record<string, unknown>>>;
-  readonly projectServers: Readonly<Record<string, Record<string, unknown>>>;
-  readonly effectiveServers: Readonly<Record<string, Record<string, unknown>>>;
-}): Record<string, unknown> {
+  readonly globalServers: Readonly<Record<string, McpServerConfigPayload>>;
+  readonly projectServers: Readonly<Record<string, McpServerEntryInput>>;
+  readonly effectiveServers: Readonly<Record<string, McpServerConfigPayload>>;
+}): McpServerEntryInput {
   const { isProject, serverName, form, globalServers, projectServers, effectiveServers } = opts;
   const existingConfig =
     form.mode === "edit" ? (effectiveServers[serverName] ?? globalServers[serverName]) : undefined;
@@ -80,23 +111,20 @@ export function buildScopedServerPayload(opts: {
       const descriptionChanged = fullConfig.description !== globalEntry.description;
       const timeoutChanged =
         fullConfig.timeout !== undefined && fullConfig.timeout !== globalEntry.timeout;
-      return {
+      const override: McpServerOverridePayload = {
         enabled: form.enabled,
         exposure: form.exposure,
         roles: {
           router: form.roleRouter,
           worker: form.roleWorker,
         },
-        ...(descriptionChanged
-          ? {
-              description: typeof fullConfig.description === "string" ? fullConfig.description : "",
-            }
-          : {}),
+        ...(descriptionChanged ? { description: fullConfig.description ?? "" } : {}),
         ...(timeoutChanged ? { timeout: fullConfig.timeout } : {}),
         ...(Object.keys(overrideToolExposure).length > 0
           ? { toolExposure: overrideToolExposure }
           : {}),
       };
+      return override;
     }
   }
 
@@ -106,18 +134,19 @@ export function buildScopedServerPayload(opts: {
 export function buildPatchedServerConfig(opts: {
   readonly isProject: boolean;
   readonly server: McpServerSnapshotPayload;
-  readonly globalServers: Readonly<Record<string, Record<string, unknown>>>;
-  readonly projectServers: Readonly<Record<string, Record<string, unknown>>>;
-  readonly effectiveServers: Readonly<Record<string, Record<string, unknown>>>;
-  readonly patch: Record<string, unknown>;
-}): Record<string, unknown> {
+  readonly globalServers: Readonly<Record<string, McpServerConfigPayload>>;
+  readonly projectServers: Readonly<Record<string, McpServerEntryInput>>;
+  readonly effectiveServers: Readonly<Record<string, McpServerConfigPayload>>;
+  readonly patch: McpServerOverridePayload;
+}): McpServerEntryInput {
   const { isProject, server, globalServers, projectServers, effectiveServers, patch } = opts;
   if (!isProject) {
-    return { ...(globalServers[server.name] ?? {}), ...patch };
+    const base = globalServers[server.name];
+    return base ? { ...base, ...patch } : { ...patch };
   }
   if (server.scope === "project") {
-    const base = projectServers[server.name] ?? effectiveServers[server.name] ?? {};
-    return { ...base, ...patch };
+    const base = projectServers[server.name] ?? effectiveServers[server.name];
+    return base ? { ...base, ...patch } : { ...patch };
   }
   return mergeProjectOverridePatch(projectServers[server.name], patch);
 }
@@ -125,13 +154,15 @@ export function buildPatchedServerConfig(opts: {
 export function resolveToolExposureUpdate(opts: {
   readonly isProject: boolean;
   readonly server: McpServerSnapshotPayload;
-  readonly globalServers: Readonly<Record<string, Record<string, unknown>>>;
-  readonly projectServers: Readonly<Record<string, Record<string, unknown>>>;
+  readonly globalServers: Readonly<Record<string, McpServerConfigPayload>>;
+  readonly projectServers: Readonly<Record<string, McpServerEntryInput>>;
   readonly toolName: string;
   readonly nextValue: string;
 }): ToolExposureUpdateResult {
   const { isProject, server, globalServers, projectServers, toolName, nextValue } = opts;
-  const base = isProject ? (projectServers[server.name] ?? {}) : (globalServers[server.name] ?? {});
+  const base: McpServerEntryInput = isProject
+    ? (projectServers[server.name] ?? {})
+    : (globalServers[server.name] ?? {});
   const currentMap = { ...getExplicitToolExposure(base) };
   if (nextValue === "") {
     delete currentMap[toolName];
@@ -139,7 +170,7 @@ export function resolveToolExposureUpdate(opts: {
     currentMap[toolName] = normalizeMcpExposure(nextValue);
   }
 
-  const nextConfig = { ...base };
+  const nextConfig: McpServerEntryInput = { ...base };
   if (Object.keys(currentMap).length > 0) {
     nextConfig.toolExposure = currentMap;
   } else {

@@ -7,7 +7,7 @@ import type {
 } from "@eevee/protocol";
 import type { PaletteItem } from "../components/CommandPalette.tsx";
 import { ticketDisplayStatusLabel } from "./format.ts";
-import { t } from "./i18n.ts";
+import { t as defaultTranslate, type TranslateFn } from "./i18n.ts";
 import { modLabel } from "./shortcuts.ts";
 import type { ThemePreference } from "./theme.ts";
 import {
@@ -18,6 +18,7 @@ import {
 } from "./workbench-state.ts";
 
 export function buildWorkbenchPaletteItems({
+  t = defaultTranslate,
   projects,
   summaries,
   activeProject,
@@ -38,6 +39,7 @@ export function buildWorkbenchPaletteItems({
   onToggleNav,
   onToggleInspector,
 }: {
+  readonly t?: TranslateFn;
   readonly projects: readonly ProjectSummary[];
   readonly summaries: Readonly<Record<string, ProjectActivitySummary>>;
   readonly activeProject: ProjectSummary | undefined;
@@ -102,7 +104,7 @@ export function buildWorkbenchPaletteItems({
         id: `ticket:${tv.ticket.id}`,
         group: t("palette.group.tickets"),
         label: tv.ticket.title,
-        meta: `${tv.ticket.id} · ${ticketDisplayStatusLabel(tv.displayStatus)}`,
+        meta: `${tv.ticket.id} · ${ticketDisplayStatusLabel(tv.displayStatus, t)}`,
         stage: ticketVisualStage(tv),
         keywords: `${tv.ticket.id} ${tv.ticket.status} ${tv.displayStatus}`,
         run: () => onSelectTicket(tv.ticket.id),

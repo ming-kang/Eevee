@@ -3,20 +3,30 @@ import { test } from "node:test";
 import type { EngineSettings } from "@eevee/protocol";
 import {
   buildMemoryBudgetSettingsPatch,
+  buildPromptsSettingsPatch,
   buildRunPolicySettingsPatch,
   formatTokenShorthand,
   hasFormErrors,
   isFormDirty,
+  isPromptsFormDirty,
   memoryBudgetFormFromSettings,
   minutesTextToMs,
   msToMinutesText,
   msToSecondsText,
+  promptsFormFromSettings,
   runPolicyFormFromSettings,
   secondsTextToMs,
   validateMemoryBudgetForm,
   validateRunPolicyForm,
 } from "../src/components/settings/config-form.ts";
 import { cleanToolsSettings } from "../src/components/settings/tools-settings.ts";
+import {
+  commitSettingsSliceCandidate,
+  flushSettingsSliceCandidate,
+} from "../src/components/settings/useSettingsSliceForm.ts";
+import { createSerialSaver } from "../src/lib/auto-save.ts";
+import { computeContextBudgetBreakdown } from "../src/lib/context-budget.ts";
+import { type LocaleKey, translateFor } from "../src/lib/i18n.ts";
 
 test("duration helpers convert ms to human seconds and minutes without precision loss", () => {
   assert.equal(msToSecondsText(30_000), "30");
@@ -144,4 +154,120 @@ test("validateRunPolicyForm and validateMemoryBudgetForm report field errors cle
   assert.equal(formatTokenShorthand("1500000"), "1.5M");
   assert.equal(formatTokenShorthand("500"), undefined);
   assert.equal(formatTokenShorthand("invalid"), undefined);
+
+  const enT = (key: LocaleKey, params?: Readonly<Record<string, string | number>>) =>
+    translateFor("en", key, params);
+  const enErrors = validateRunPolicyForm(invalidRun, enT);
+  assert.match(enErrors.maxActiveWorkers ?? "", /integer/i);
+
+  const promptsForm = promptsFormFromSettings({ routerInstructions: "Stay concise" });
+  assert.equal(isPromptsFormDirty(promptsForm, { routerInstructions: "  Stay concise  " }), false);
+  assert.equal(isPromptsFormDirty(promptsForm, { routerInstructions: "Updated" }), true);
+  assert.deepEqual(buildPromptsSettingsPatch({ routerInstructions: "   " }), {
+    routerInstructions: null,
+  });
+});
+
+test("commitSettingsSliceCandidate cancels pending debounced save on revert-to-clean and invalid edit", async () => {
+  const savedPatches: string[] = [];
+  const saver = createSerialSaver<{ readonly maxActiveWorkers: string }>({
+    merge: (_prev, next) => next,
+    save: async (form) => {
+      savedPatches.push(form.maxActiveWorkers);
+    },
+    savedResetMs: 0,
+  });
+
+  const saved = { maxActiveWorkers: "3" };
+  const validate = (form: { readonly maxActiveWorkers: string }) =>
+    /^\d+$/.test(form.maxActiveWorkers) ? {} : { maxActiveWorkers: "invalid" };
+
+  commitSettingsSliceCandidate({
+    next: { maxActiveWorkers: "5" },
+    saved,
+    immediate: false,
+    debounceMs: 25,
+    isDirty: isFormDirty,
+    validate,
+    saver,
+  });
+  assert.equal(saver.hasPending(), true);
+
+  commitSettingsSliceCandidate({
+    next: { maxActiveWorkers: "3" },
+    saved,
+    immediate: false,
+    debounceMs: 25,
+    isDirty: isFormDirty,
+    validate,
+    saver,
+  });
+  assert.equal(saver.hasPending(), false);
+
+  await new Promise((resolve) => setTimeout(resolve, 45));
+  assert.deepEqual(savedPatches, []);
+
+  commitSettingsSliceCandidate({
+    next: { maxActiveWorkers: "7" },
+    saved,
+    immediate: false,
+    debounceMs: 25,
+    isDirty: isFormDirty,
+    validate,
+    saver,
+  });
+  assert.equal(saver.hasPending(), true);
+
+  commitSettingsSliceCandidate({
+    next: { maxActiveWorkers: "-2" },
+    saved,
+    immediate: false,
+    debounceMs: 25,
+    isDirty: isFormDirty,
+    validate,
+    saver,
+  });
+  assert.equal(saver.hasPending(), false);
+
+  await new Promise((resolve) => setTimeout(resolve, 45));
+  assert.deepEqual(savedPatches, []);
+
+  commitSettingsSliceCandidate({
+    next: { maxActiveWorkers: "6" },
+    saved,
+    immediate: false,
+    debounceMs: 100,
+    isDirty: isFormDirty,
+    validate,
+    saver,
+  });
+  await flushSettingsSliceCandidate({
+    current: { maxActiveWorkers: "6" },
+    saved,
+    isDirty: isFormDirty,
+    validate,
+    saver,
+  });
+  assert.deepEqual(savedPatches, ["6"]);
+});
+
+test("computeContextBudgetBreakdown computes capped effective tokens and segment allocations", () => {
+  const capped = computeContextBudgetBreakdown({
+    contextWindow: 200_000,
+    targetTokens: 400_000,
+    reservedRatio: 0.1,
+  });
+  assert.equal(capped.capped, true);
+  assert.equal(capped.effectiveTokens, 200_000 - 16_384);
+  assert.equal(capped.reservedTokens + capped.headroomTokens, capped.effectiveTokens);
+
+  const uncapped = computeContextBudgetBreakdown({
+    contextWindow: undefined,
+    targetTokens: 100_000,
+    reservedRatio: 0.25,
+  });
+  assert.equal(uncapped.capped, false);
+  assert.equal(uncapped.effectiveTokens, 100_000);
+  assert.equal(uncapped.reservedTokens, 25_000);
+  assert.equal(uncapped.headroomTokens, 75_000);
 });

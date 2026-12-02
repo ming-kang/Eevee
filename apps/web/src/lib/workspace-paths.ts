@@ -1,3 +1,45 @@
+export const ABSOLUTE_OR_HOME_PATH = /^(?:~|[a-zA-Z]:|[\\/])/;
+
+export function normalizeWorkspacePathKey(dirPath: string): string {
+  const trimmed = dirPath.trim();
+  if (!trimmed) return "";
+
+  const isWindowsDrive = /^[a-zA-Z]:/.test(trimmed);
+  const isUnc = /^\\\\/.test(trimmed);
+  if (isWindowsDrive) {
+    const unified = trimmed.replaceAll("/", "\\").replace(/\\+$/, "");
+    const normalizedDrive = `${unified[0]?.toLowerCase() ?? ""}${unified.slice(1)}`;
+    return /^[a-z]:$/.test(normalizedDrive) ? `${normalizedDrive}\\` : normalizedDrive;
+  }
+  if (isUnc) {
+    const rest = trimmed.slice(2).replaceAll("/", "\\").replace(/\\+$/, "");
+    return `\\\\${rest}`;
+  }
+  const stripped = trimmed.replace(/\/+$/, "");
+  return stripped || "/";
+}
+
+export function sameWorkspacePath(a: string, b: string): boolean {
+  return normalizeWorkspacePathKey(a) === normalizeWorkspacePathKey(b);
+}
+
+export function hasWorkspacePath(existing: readonly string[], candidate: string): boolean {
+  const key = normalizeWorkspacePathKey(candidate);
+  return existing.some((item) => normalizeWorkspacePathKey(item) === key);
+}
+
+export function resolveQueryPath(
+  pendingPath: string,
+  baseDir: string | undefined,
+): string | undefined {
+  const trimmed = pendingPath.trim();
+  if (!trimmed) return baseDir;
+  if (ABSOLUTE_OR_HOME_PATH.test(trimmed) || !baseDir) return trimmed;
+  const sep = baseDir.includes("\\") ? "\\" : "/";
+  const cleanBase = baseDir.replace(/[\\/]+$/, "");
+  return `${cleanBase}${sep}${trimmed}`;
+}
+
 export function mergeWorkspacePaths(
   existing: readonly string[],
   rawInput: string,
@@ -9,16 +51,17 @@ export function mergeWorkspacePaths(
   if (candidates.length === 0) {
     return { next: [...existing], added: 0, hadDuplicate: false };
   }
-  const seen = new Set(existing);
+  const seen = new Set(existing.map(normalizeWorkspacePathKey));
   const next = [...existing];
   let added = 0;
   let hadDuplicate = false;
   for (const item of candidates) {
-    if (seen.has(item)) {
+    const key = normalizeWorkspacePathKey(item);
+    if (seen.has(key)) {
       hadDuplicate = true;
       continue;
     }
-    seen.add(item);
+    seen.add(key);
     next.push(item);
     added += 1;
   }
@@ -35,8 +78,11 @@ export function workspaceFolderName(dirPath: string): string {
 }
 
 export function promotePrimaryWorkspace(existing: readonly string[], target: string): string[] {
-  if (!existing.includes(target)) return [...existing];
-  return [target, ...existing.filter((item) => item !== target)];
+  const index = existing.findIndex((item) => sameWorkspacePath(item, target));
+  if (index === -1) return [...existing];
+  const matched = existing[index];
+  if (matched === undefined) return [...existing];
+  return [matched, ...existing.filter((_, i) => i !== index)];
 }
 
 export function inferProjectNameFromWorkspaces(

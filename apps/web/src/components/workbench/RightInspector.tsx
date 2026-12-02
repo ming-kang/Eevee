@@ -7,13 +7,7 @@ import {
   RefreshIcon,
 } from "@earendil-works/elanor-icons-react";
 import { Button, IconButton } from "@earendil-works/elanor-react";
-import {
-  availableTicketActions,
-  type InboxItem,
-  type ProjectId,
-  type TicketId,
-  type TicketView,
-} from "@eevee/protocol";
+import { availableTicketActions, type InboxItem } from "@eevee/protocol";
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../../lib/api.ts";
 import { isTaskActive } from "../../lib/format.ts";
@@ -27,40 +21,30 @@ import { QuestionInboxCard, ReviewOrFailureInboxCard } from "./InboxItemCards.ts
 import { ProjectInspectorOverview } from "./ProjectInspectorOverview.tsx";
 import { TicketSpecEditor } from "./TicketSpecEditor.tsx";
 import { TicketTasksPanel } from "./TicketTasksPanel.tsx";
+import { useWorkbench } from "./WorkbenchContext.tsx";
 
-export function RightInspector({
-  projectId,
-  tickets,
-  inbox,
-  inspectedTicketId,
-  activeStageTicketId,
-  tab,
-  onTabChange,
-  onSelectInspectedTicket,
-  onBackToOverview,
-  onOpenTicketInStage,
-  onInboxUpdated,
-  onTicketUpdated,
-  onRequestRefresh,
-  onClose,
-}: {
-  readonly projectId: ProjectId;
-  readonly tickets: readonly TicketView[];
-  readonly inbox: readonly InboxItem[];
-  readonly inspectedTicketId: TicketId | null;
-  readonly activeStageTicketId: TicketId | undefined;
-  readonly tab: InspectorTab;
-  readonly onTabChange: (tab: InspectorTab) => void;
-  readonly onSelectInspectedTicket: (ticketId: TicketId) => void;
-  readonly onBackToOverview: () => void;
-  readonly onOpenTicketInStage: (ticketId: TicketId) => void;
-  readonly onInboxUpdated: (updated: InboxItem) => void;
-  readonly onTicketUpdated: (updated: TicketView) => void;
-  readonly onRequestRefresh: () => Promise<void>;
-  readonly onClose: () => void;
-}) {
+export function RightInspector() {
   const { t } = useI18n();
   const { mascot } = useMascot();
+  const {
+    project,
+    projectState,
+    inspector,
+    activeStageTicketId,
+    setInspectorTab,
+    inspectTicket,
+    clearInspectedTicket,
+    openTicketInStage,
+    applyInboxItem,
+    applyTicketView,
+    refreshProjectState,
+    closeInspector,
+  } = useWorkbench();
+
+  const projectId = project.id;
+  const tickets = projectState?.tickets ?? [];
+  const inbox = projectState?.inbox ?? [];
+  const { ticketId: inspectedTicketId, tab } = inspector;
   const [actionBusy, setActionBusy] = useState(false);
 
   const ticketView = useMemo(
@@ -78,9 +62,9 @@ export function RightInspector({
 
   useEffect(() => {
     if (tab === "inbox" && ticketPendingInbox.length === 0) {
-      onTabChange("spec");
+      setInspectorTab("spec");
     }
-  }, [tab, ticketPendingInbox.length, onTabChange]);
+  }, [tab, ticketPendingInbox.length, setInspectorTab]);
 
   const runQuickAction = async (action: "pause" | "retry") => {
     if (!ticketView || actionBusy) return;
@@ -91,7 +75,7 @@ export function RightInspector({
         action === "pause"
           ? await api.pauseTicket(projectId, tid)
           : await api.retryTicket(projectId, tid);
-      onTicketUpdated(res.ticket);
+      applyTicketView(res.ticket);
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), "danger");
     } finally {
@@ -104,9 +88,9 @@ export function RightInspector({
       <ProjectInspectorOverview
         projectId={projectId}
         tickets={tickets}
-        onSelectInspectedTicket={onSelectInspectedTicket}
-        onOpenTicketInStage={onOpenTicketInStage}
-        onClose={onClose}
+        onSelectInspectedTicket={(tid) => inspectTicket(tid)}
+        onOpenTicketInStage={openTicketInStage}
+        onClose={closeInspector}
       />
     );
   }
@@ -127,7 +111,7 @@ export function RightInspector({
               <IconButton
                 aria-label={t("inspector.backToOverview")}
                 className="ev-inspector-back-btn"
-                onClick={onBackToOverview}
+                onClick={clearInspectedTicket}
               >
                 <ArrowBackIcon width={15} height={15} />
               </IconButton>
@@ -139,7 +123,7 @@ export function RightInspector({
             aria-selected={effectiveTab === "spec"}
             className="ev-inspector-tab"
             data-active={effectiveTab === "spec" || undefined}
-            onClick={() => onTabChange("spec")}
+            onClick={() => setInspectorTab("spec")}
           >
             {t("inspector.tab.spec")}
           </button>
@@ -149,7 +133,7 @@ export function RightInspector({
             aria-selected={effectiveTab === "tasks"}
             className="ev-inspector-tab"
             data-active={effectiveTab === "tasks" || undefined}
-            onClick={() => onTabChange("tasks")}
+            onClick={() => setInspectorTab("tasks")}
           >
             {hasRunningTask && <span className="ev-dot" data-stage="working" />}
             <span>{t("inspector.tab.tasks")}</span>
@@ -162,7 +146,7 @@ export function RightInspector({
               aria-selected={effectiveTab === "inbox"}
               className="ev-inspector-tab"
               data-active={effectiveTab === "inbox" || undefined}
-              onClick={() => onTabChange("inbox")}
+              onClick={() => setInspectorTab("inbox")}
             >
               <span>{t("nav.inbox")}</span>
               <span className="ev-inspector-tab-pill ev-num" data-tone="warning">
@@ -177,14 +161,14 @@ export function RightInspector({
             <EvTooltip content={t("inspector.openInStage")} side="bottom">
               <IconButton
                 aria-label={t("inspector.openInStage")}
-                onClick={() => onOpenTicketInStage(ticketView.ticket.id)}
+                onClick={() => openTicketInStage(ticketView.ticket.id)}
               >
                 <OpenInNewIcon width={15} height={15} />
               </IconButton>
             </EvTooltip>
           )}
           <EvTooltip content={t("common.close")} side="bottom">
-            <IconButton aria-label={t("common.close")} onClick={onClose}>
+            <IconButton aria-label={t("common.close")} onClick={closeInspector}>
               <CloseIcon width={16} height={16} />
             </IconButton>
           </EvTooltip>
@@ -207,7 +191,7 @@ export function RightInspector({
                       hierarchy="primary"
                       density="compact"
                       iconStart={<PlayArrowIcon width={14} height={14} />}
-                      onClick={() => onOpenTicketInStage(ticketView.ticket.id)}
+                      onClick={() => openTicketInStage(ticketView.ticket.id)}
                     >
                       {t("ticket.start.openToStart")}
                     </Button>
@@ -239,12 +223,13 @@ export function RightInspector({
             )}
 
             <TicketSpecEditor
+              key={`${projectId}:${ticketView.ticket.id}`}
               projectId={projectId}
               ticketView={ticketView}
               compact
-              onTicketUpdated={onTicketUpdated}
-              onRequestRefresh={onRequestRefresh}
-              onInspectTicket={onSelectInspectedTicket}
+              onTicketUpdated={applyTicketView}
+              onRequestRefresh={refreshProjectState}
+              onInspectTicket={(tid) => inspectTicket(tid)}
               shortcutId={`inspector-spec-save:${ticketView.ticket.id}`}
             />
           </div>
@@ -258,8 +243,8 @@ export function RightInspector({
                   item={item as InboxItem & { readonly payload: { readonly kind: "question" } }}
                   ticketView={ticketView}
                   compact
-                  onInboxUpdated={onInboxUpdated}
-                  onInspectTicket={onSelectInspectedTicket}
+                  onInboxUpdated={applyInboxItem}
+                  onInspectTicket={(tid) => inspectTicket(tid)}
                 />
               ) : (
                 <ReviewOrFailureInboxCard
@@ -272,9 +257,9 @@ export function RightInspector({
                   }
                   ticketView={ticketView}
                   compact
-                  onInboxUpdated={onInboxUpdated}
-                  onTicketUpdated={onTicketUpdated}
-                  onInspectTicket={onSelectInspectedTicket}
+                  onInboxUpdated={applyInboxItem}
+                  onTicketUpdated={applyTicketView}
+                  onInspectTicket={(tid) => inspectTicket(tid)}
                 />
               ),
             )}

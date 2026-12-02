@@ -3,6 +3,7 @@ import {
   DEFAULT_ROUTER_MEMORY_VIEW_RATIO,
   DEFAULT_WORKER_CONTEXT_TOKENS,
   DEFAULT_WORKER_KEEP_RECENT_RATIO,
+  deepEqualJson,
   type EngineSettings,
   type EngineSettingsPatch,
   MAX_CONTEXT_RATIO,
@@ -10,17 +11,7 @@ import {
   type ModelChoice,
   type ToolsSettings,
 } from "@eevee/protocol";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api } from "../../lib/api.ts";
-import { createSerialSaver, type SerialSaver, type SyncStatus } from "../../lib/auto-save.ts";
-import { t } from "../../lib/i18n.ts";
-import { deepEqualJson } from "../../lib/object.ts";
-import { SHORTCUT_PRIORITY, useShortcutLayer } from "../../lib/shortcut-stack.ts";
-import { useAbortableAsync } from "../../lib/useAbortableAsync.ts";
-import {
-  setCachedEngineSettings,
-  useEngineSettingsAndModels,
-} from "../../lib/useEngineSettings.ts";
+import { type TranslateFn, t } from "../../lib/i18n.ts";
 import {
   cleanToolsSettings,
   resolveToolsSettings,
@@ -59,6 +50,10 @@ export type MemoryBudgetFormErrors = {
   readonly workerKeepRecentPct?: string;
 };
 
+export type PromptsFormState = {
+  readonly routerInstructions: string;
+};
+
 export const INITIAL_RUN_POLICY_FORM: RunPolicyFormState = {
   maxActiveWorkers: "3",
   backgroundAfterSec: "30",
@@ -75,6 +70,10 @@ export const INITIAL_MEMORY_BUDGET_FORM: MemoryBudgetFormState = {
   routerMemoryViewPct: String(Math.round(DEFAULT_ROUTER_MEMORY_VIEW_RATIO * 100)),
   workerContextTokens: String(DEFAULT_WORKER_CONTEXT_TOKENS),
   workerKeepRecentPct: String(Math.round(DEFAULT_WORKER_KEEP_RECENT_RATIO * 100)),
+};
+
+export const INITIAL_PROMPTS_FORM: PromptsFormState = {
+  routerInstructions: "",
 };
 
 function formatScaledValue(value: number, maxDecimals: number): string {
@@ -159,7 +158,10 @@ export function runPolicyFormFromSettings(settings: EngineSettings): RunPolicyFo
   };
 }
 
-export function validateRunPolicyForm(form: RunPolicyFormState): RunPolicyFormErrors {
+export function validateRunPolicyForm(
+  form: RunPolicyFormState,
+  translate: TranslateFn = t,
+): RunPolicyFormErrors {
   const errors: {
     maxActiveWorkers?: string;
     backgroundAfterSec?: string;
@@ -167,35 +169,44 @@ export function validateRunPolicyForm(form: RunPolicyFormState): RunPolicyFormEr
     inlineBudget?: string;
   } = {};
   if (parseNonNegativeInt(form.maxActiveWorkers) === undefined) {
-    errors.maxActiveWorkers = t("config.error.nonNegativeInt");
+    errors.maxActiveWorkers = translate("config.error.nonNegativeInt");
   }
   if (secondsTextToMs(form.backgroundAfterSec) === undefined) {
-    errors.backgroundAfterSec = t("config.error.nonNegativeNumber");
+    errors.backgroundAfterSec = translate("config.error.nonNegativeNumber");
   }
   if (minutesTextToMs(form.idleHibernateMin) === undefined) {
-    errors.idleHibernateMin = t("config.error.nonNegativeNumber");
+    errors.idleHibernateMin = translate("config.error.nonNegativeNumber");
   }
-  const inlineBudgetError = validateInlineBudgetInput(form.inlineBudget);
+  const inlineBudgetError = validateInlineBudgetInput(form.inlineBudget, translate);
   if (inlineBudgetError) {
     errors.inlineBudget = inlineBudgetError;
   }
   return errors;
 }
 
-export function buildRunPolicySettingsPatch(form: RunPolicyFormState): EngineSettingsPatch {
+export function buildRunPolicySettingsPatch(
+  form: RunPolicyFormState,
+  translate: TranslateFn = t,
+): EngineSettingsPatch {
   const maxActiveWorkers = parseNonNegativeInt(form.maxActiveWorkers);
   if (maxActiveWorkers === undefined) {
-    throw new Error(`${t("config.maxActiveWorkers")}: ${t("config.error.nonNegativeInt")}`);
+    throw new Error(
+      `${translate("config.maxActiveWorkers")}: ${translate("config.error.nonNegativeInt")}`,
+    );
   }
   const backgroundAfterMs = secondsTextToMs(form.backgroundAfterSec);
   if (backgroundAfterMs === undefined) {
-    throw new Error(`${t("config.backgroundAfter")}: ${t("config.error.nonNegativeNumber")}`);
+    throw new Error(
+      `${translate("config.backgroundAfter")}: ${translate("config.error.nonNegativeNumber")}`,
+    );
   }
   const idleHibernateMs = minutesTextToMs(form.idleHibernateMin);
   if (idleHibernateMs === undefined) {
-    throw new Error(`${t("config.idleHibernate")}: ${t("config.error.nonNegativeNumber")}`);
+    throw new Error(
+      `${translate("config.idleHibernate")}: ${translate("config.error.nonNegativeNumber")}`,
+    );
   }
-  const nextTools = resolveToolsSettings(form.tools, form.inlineBudget, "global");
+  const nextTools = resolveToolsSettings(form.tools, form.inlineBudget, "global", translate);
   return {
     maxActiveWorkers,
     backgroundAfterMs,
@@ -223,7 +234,10 @@ export function memoryBudgetFormFromSettings(settings: EngineSettings): MemoryBu
   };
 }
 
-export function validateMemoryBudgetForm(form: MemoryBudgetFormState): MemoryBudgetFormErrors {
+export function validateMemoryBudgetForm(
+  form: MemoryBudgetFormState,
+  translate: TranslateFn = t,
+): MemoryBudgetFormErrors {
   const errors: {
     routerContextTokens?: string;
     routerMemoryViewPct?: string;
@@ -231,39 +245,46 @@ export function validateMemoryBudgetForm(form: MemoryBudgetFormState): MemoryBud
     workerKeepRecentPct?: string;
   } = {};
   if (parsePositiveInt(form.routerContextTokens) === undefined) {
-    errors.routerContextTokens = t("config.error.positiveInt");
+    errors.routerContextTokens = translate("config.error.positiveInt");
   }
   if (percentTextToRatio(form.routerMemoryViewPct) === undefined) {
-    errors.routerMemoryViewPct = t("memorySettings.error.ratioRange");
+    errors.routerMemoryViewPct = translate("memorySettings.error.ratioRange");
   }
   if (parsePositiveInt(form.workerContextTokens) === undefined) {
-    errors.workerContextTokens = t("config.error.positiveInt");
+    errors.workerContextTokens = translate("config.error.positiveInt");
   }
   if (percentTextToRatio(form.workerKeepRecentPct) === undefined) {
-    errors.workerKeepRecentPct = t("memorySettings.error.ratioRange");
+    errors.workerKeepRecentPct = translate("memorySettings.error.ratioRange");
   }
   return errors;
 }
 
-export function buildMemoryBudgetSettingsPatch(form: MemoryBudgetFormState): EngineSettingsPatch {
+export function buildMemoryBudgetSettingsPatch(
+  form: MemoryBudgetFormState,
+  translate: TranslateFn = t,
+): EngineSettingsPatch {
   const routerContextTokens = parsePositiveInt(form.routerContextTokens);
   if (routerContextTokens === undefined) {
-    throw new Error(`${t("config.routerContextTokens")}: ${t("config.error.positiveInt")}`);
+    throw new Error(
+      `${translate("config.routerContextTokens")}: ${translate("config.error.positiveInt")}`,
+    );
   }
   const routerMemoryViewRatio = percentTextToRatio(form.routerMemoryViewPct);
   if (routerMemoryViewRatio === undefined) {
     throw new Error(
-      `${t("memorySettings.memoryViewRatio")}: ${t("memorySettings.error.ratioRange")}`,
+      `${translate("memorySettings.memoryViewRatio")}: ${translate("memorySettings.error.ratioRange")}`,
     );
   }
   const workerContextTokens = parsePositiveInt(form.workerContextTokens);
   if (workerContextTokens === undefined) {
-    throw new Error(`${t("memorySettings.contextTokens")}: ${t("config.error.positiveInt")}`);
+    throw new Error(
+      `${translate("memorySettings.contextTokens")}: ${translate("config.error.positiveInt")}`,
+    );
   }
   const workerKeepRecentRatio = percentTextToRatio(form.workerKeepRecentPct);
   if (workerKeepRecentRatio === undefined) {
     throw new Error(
-      `${t("memorySettings.keepRecentRatio")}: ${t("memorySettings.error.ratioRange")}`,
+      `${translate("memorySettings.keepRecentRatio")}: ${translate("memorySettings.error.ratioRange")}`,
     );
   }
   return {
@@ -277,175 +298,27 @@ export function buildMemoryBudgetSettingsPatch(form: MemoryBudgetFormState): Eng
   };
 }
 
+export function promptsFormFromSettings(settings: EngineSettings): PromptsFormState {
+  return {
+    routerInstructions: settings.routerInstructions ?? "",
+  };
+}
+
+export function isPromptsFormDirty(current: PromptsFormState, saved: PromptsFormState): boolean {
+  return current.routerInstructions.trim() !== saved.routerInstructions.trim();
+}
+
+export function buildPromptsSettingsPatch(form: PromptsFormState): EngineSettingsPatch {
+  const trimmed = form.routerInstructions.trim();
+  return {
+    routerInstructions: trimmed.length > 0 ? form.routerInstructions : null,
+  };
+}
+
 export function hasFormErrors(errors: Record<string, string | undefined>): boolean {
   return Object.values(errors).some((value) => value !== undefined);
 }
 
 export function isFormDirty<T>(current: T, saved: T): boolean {
   return !deepEqualJson(current, saved);
-}
-
-export function useSettingsSliceForm<
-  TForm extends Record<string, unknown>,
-  TErrors extends Record<string, string | undefined>,
->(options: {
-  readonly shortcutId: string;
-  readonly initial: TForm;
-  readonly fromSettings: (settings: EngineSettings) => TForm;
-  readonly validate: (form: TForm) => TErrors;
-  readonly buildPatch: (form: TForm) => EngineSettingsPatch;
-}) {
-  const { shortcutId, initial, fromSettings, validate, buildPatch } = options;
-  const {
-    settings,
-    availableModels,
-    refresh: refreshSharedModels,
-  } = useEngineSettingsAndModels(true);
-  const [form, setForm] = useState<TForm>(initial);
-  const [syncStatus, setSyncStatus] = useState<SyncStatus>("idle");
-  const [error, setError] = useState<string | undefined>(undefined);
-  const { run: runLoad } = useAbortableAsync();
-
-  const formRef = useRef<TForm>(initial);
-  const savedFormRef = useRef<TForm>(initial);
-  const dirtyRef = useRef(false);
-  const mountedRef = useRef(true);
-  const saverRef = useRef<SerialSaver<TForm> | null>(null);
-
-  const fromSettingsRef = useRef(fromSettings);
-  fromSettingsRef.current = fromSettings;
-  const validateRef = useRef(validate);
-  validateRef.current = validate;
-  const buildPatchRef = useRef(buildPatch);
-  buildPatchRef.current = buildPatch;
-
-  useEffect(() => {
-    mountedRef.current = true;
-    const saver = createSerialSaver<TForm, EngineSettings>({
-      merge: (_prev, next) => next,
-      save: (nextForm) => api.patchSettings(buildPatchRef.current(nextForm)),
-      onSuccess: (updated) => {
-        setCachedEngineSettings(updated);
-        const nextSaved = fromSettingsRef.current(updated);
-        savedFormRef.current = nextSaved;
-        if (!mountedRef.current) return;
-        setError(undefined);
-        if (!saver.hasPending()) {
-          dirtyRef.current = false;
-        }
-      },
-      onError: (err) => {
-        if (!mountedRef.current) return;
-        setError(err instanceof Error ? err.message : String(err));
-      },
-      onStatusChange: (next) => {
-        if (mountedRef.current) setSyncStatus(next);
-      },
-    });
-    saverRef.current = saver;
-
-    return () => {
-      mountedRef.current = false;
-      void saver.flush();
-    };
-  }, []);
-
-  useEffect(() => {
-    setError(undefined);
-    void runLoad((signal) => api.getSettings(signal))
-      .then((loadedSettings) => {
-        if (!loadedSettings) return;
-        setCachedEngineSettings(loadedSettings);
-        const loaded = fromSettingsRef.current(loadedSettings);
-        savedFormRef.current = loaded;
-        if (!dirtyRef.current) {
-          formRef.current = loaded;
-          setForm(loaded);
-        }
-      })
-      .catch((err) => {
-        setError(err instanceof Error ? err.message : String(err));
-      });
-  }, [runLoad]);
-
-  useEffect(() => {
-    if (!settings || dirtyRef.current) return;
-    const next = fromSettingsRef.current(settings);
-    savedFormRef.current = next;
-    formRef.current = next;
-    setForm(next);
-  }, [settings]);
-
-  const fieldErrors = useMemo(() => validate(form), [form, validate]);
-
-  const commitCandidate = useCallback((next: TForm, immediate: boolean) => {
-    formRef.current = next;
-    setForm(next);
-    const hasChanges = isFormDirty(next, savedFormRef.current);
-    dirtyRef.current = hasChanges;
-    if (!hasChanges) {
-      return;
-    }
-    if (hasFormErrors(validateRef.current(next))) {
-      return;
-    }
-    if (immediate) {
-      saverRef.current?.enqueue(next);
-    } else {
-      saverRef.current?.schedule(next, 500);
-    }
-  }, []);
-
-  const patchForm = useCallback(
-    (patch: Partial<TForm>, opts?: { readonly immediate?: boolean }) => {
-      commitCandidate({ ...formRef.current, ...patch }, opts?.immediate === true);
-    },
-    [commitCandidate],
-  );
-
-  const setFormImmediate = useCallback(
-    (updater: (prev: TForm) => TForm) => {
-      commitCandidate(updater(formRef.current), true);
-    },
-    [commitCandidate],
-  );
-
-  const flushNow = useCallback(() => {
-    const current = formRef.current;
-    if (
-      isFormDirty(current, savedFormRef.current) &&
-      !hasFormErrors(validateRef.current(current))
-    ) {
-      saverRef.current?.enqueue(current);
-      return;
-    }
-    void saverRef.current?.flush();
-  }, []);
-
-  useShortcutLayer({
-    id: shortcutId,
-    active: true,
-    priority: SHORTCUT_PRIORITY.OVERLAY,
-    onKeyDown: (event) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
-        event.preventDefault();
-        flushNow();
-        return true;
-      }
-      return false;
-    },
-  });
-
-  return {
-    settings,
-    availableModels,
-    refreshSharedModels,
-    form,
-    setFormImmediate,
-    patchForm,
-    flushNow,
-    fieldErrors,
-    syncStatus,
-    error,
-  };
 }

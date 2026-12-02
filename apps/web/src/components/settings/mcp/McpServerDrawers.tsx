@@ -1,14 +1,18 @@
 import { OpenInNewIcon, RefreshIcon } from "@earendil-works/elanor-icons-react";
 import { Button, Input, Link, Text } from "@earendil-works/elanor-react";
-import type { McpServerSnapshotPayload } from "@eevee/protocol";
+import type {
+  McpServerConfigPayload,
+  McpServerEntryInput,
+  McpServerSnapshotPayload,
+} from "@eevee/protocol";
 import { useI18n } from "../../../lib/i18n.ts";
 import { EvDropdown } from "../../EvDropdown.tsx";
 import type { OAuthUiSession } from "../useMcpOAuth.ts";
 import {
   DEFAULT_EXPOSURE,
-  EXPOSURE_OPTIONS,
   exposureDescKey,
   getExplicitToolExposure,
+  MCP_EXPOSURE_ORDER,
   type ServerLogsState,
 } from "./codec.ts";
 
@@ -100,8 +104,8 @@ export function ToolsDrawer({
   readonly server: McpServerSnapshotPayload;
   readonly isProject: boolean;
   readonly isBusy: boolean;
-  readonly ownConfig: Record<string, unknown> | undefined;
-  readonly globalConfig: Record<string, unknown> | undefined;
+  readonly ownConfig: McpServerEntryInput | undefined;
+  readonly globalConfig: McpServerConfigPayload | undefined;
   readonly onToolExposureChange: (
     server: McpServerSnapshotPayload,
     toolName: string,
@@ -167,10 +171,10 @@ export function ToolsDrawer({
                         value={explicit ?? ""}
                         options={[
                           { value: "", label: defaultLabel },
-                          ...EXPOSURE_OPTIONS.map((opt) => ({
-                            value: opt.value,
-                            label: opt.value,
-                            description: t(exposureDescKey(opt.value)),
+                          ...MCP_EXPOSURE_ORDER.map((value) => ({
+                            value,
+                            label: value,
+                            description: t(exposureDescKey(value)),
                           })),
                         ]}
                         onChange={(next) => onToolExposureChange(server, tool.name, next)}

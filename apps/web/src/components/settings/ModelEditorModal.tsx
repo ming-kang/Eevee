@@ -25,11 +25,13 @@ export type { ModelEditorTarget };
 export function ModelEditorModal({
   target,
   compatSchemas,
+  supportedApis,
   onClose,
   onProviderChanged,
 }: {
   readonly target: ModelEditorTarget;
   readonly compatSchemas: Record<string, CompatFieldInfo[]>;
+  readonly supportedApis: readonly string[];
   readonly onClose: () => void;
   readonly onProviderChanged: (provider: ProviderDetail) => void;
 }) {
@@ -38,9 +40,11 @@ export function ModelEditorModal({
   const isCreate = model === undefined;
   const isCustom = isCreate || model.isCustom;
 
-  const [draft, dispatch] = useReducer(modelEditorReducer, undefined, () =>
-    createModelEditorDraft(target, compatSchemas),
+  const initialDraft = useMemo(
+    () => createModelEditorDraft(target, compatSchemas),
+    [target, compatSchemas],
   );
+  const [draft, dispatch] = useReducer(modelEditorReducer, initialDraft);
   const smokeThinkingLevels = hasSelectableThinkingLevels(model)
     ? thinkingLevelsOfModel(model)
     : [];
@@ -68,8 +72,8 @@ export function ModelEditorModal({
   const smokeKey = model ? modelSmokeKey(target.providerId, model.id) : undefined;
   const smoke = smokeKey ? tests[smokeKey] : undefined;
   const hasUnsavedChanges = useMemo(
-    () => (model ? hasModelDraftChanges(target, draft, compatFields) : false),
-    [compatFields, draft, model, target],
+    () => (model ? hasModelDraftChanges(initialDraft, draft) : false),
+    [draft, initialDraft, model],
   );
 
   const save = async (event: FormEvent) => {
@@ -138,7 +142,7 @@ export function ModelEditorModal({
                     target={target}
                     isCreate={isCreate}
                     isCustom={isCustom}
-                    supportedApis={Object.keys(compatSchemas)}
+                    supportedApis={supportedApis}
                     draft={draft}
                     dispatch={dispatch}
                   />

@@ -48,6 +48,7 @@ export type DispatchAction = {
   readonly target?: string;
   readonly ticketId?: TicketId;
   readonly detail?: string;
+  readonly details?: unknown;
   readonly promptText?: string;
   readonly durationMs?: number;
   readonly diagnostics?: readonly ToolDiagnosticItem[];

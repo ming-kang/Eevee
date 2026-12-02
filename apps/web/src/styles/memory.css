@@ -589,3 +589,35 @@
 .ev-compaction-row-muted {
   color: var(--ev-fg-subtle);
 }
+
+.ev-note-surface {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  justify-content: center;
+  overflow-y: auto;
+  padding: clamp(20px, 4vh, 40px) clamp(18px, 4cqi, 40px);
+}
+
+.ev-note-content {
+  width: min(780px, 100%);
+  min-height: 100%;
+  display: flex;
+}
+
+.ev-note-editor {
+  width: min(780px, 100%);
+  min-height: 100%;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--ev-fg);
+  font-family: var(--primitive-font-family-sans-serif);
+  font-size: 1.03125rem;
+  line-height: 1.75;
+}
+
+.ev-note-editor::placeholder {
+  color: var(--ev-fg-subtle);
+}

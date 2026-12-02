@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { EntryRecordPayload } from "@eevee/protocol";
 import { slashCommandItems } from "../src/lib/composer-suggestions.ts";
-import { formatEnvText, parseEnvText } from "../src/lib/env-vars.ts";
+import { formatEnvText, formatEnvTextError, parseEnvText } from "../src/lib/env-vars.ts";
+import { type LocaleKey, translateFor } from "../src/lib/i18n.ts";
 import { formatTranscriptMarkdown } from "../src/lib/transcript-export.ts";
 
 describe("Phase 1–3 controls", () => {
@@ -24,7 +25,13 @@ describe("Phase 1–3 controls", () => {
     assert.deepEqual(reparsed.env, tricky);
 
     const invalid = parseEnvText("123BAD=nope");
-    assert.ok(invalid.error);
+    assert.deepEqual(invalid.error, { code: "invalid_key", line: 1, key: "123BAD" });
+    const enT = (key: LocaleKey, params?: Readonly<Record<string, string | number>>) =>
+      translateFor("en", key, params);
+    assert.match(formatEnvTextError(invalid.error, enT), /123BAD/);
+
+    const missingEq = parseEnvText("NO_EQUALS");
+    assert.deepEqual(missingEq.error, { code: "expected_pair", line: 1 });
   });
 
   it("exposes /compact slash command for conversations", () => {

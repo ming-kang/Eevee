@@ -8,17 +8,20 @@ import {
   UndoIcon,
 } from "@earendil-works/elanor-icons-react";
 import { Button, Checkbox, Switch } from "@earendil-works/elanor-react";
-import {
-  isMcpHttpConfig,
-  type McpLogsResponse,
-  type McpServerSnapshotPayload,
+import type {
+  McpLogsResponse,
+  McpServerConfigPayload,
+  McpServerEntryInput,
+  McpServerSnapshotPayload,
 } from "@eevee/protocol";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import { useI18n } from "../../../lib/i18n.ts";
+import { useAbortableAsync } from "../../../lib/useAbortableAsync.ts";
 import { EvTooltip } from "../../EvTooltip.tsx";
 import type { OAuthUiSession } from "../useMcpOAuth.ts";
 import {
   DEFAULT_EXPOSURE,
+  isHttpEntry,
   type ServerLogsState,
   scopeBadge,
   statusMeta,
@@ -31,9 +34,9 @@ export type McpServerRowProps = {
   readonly isProject: boolean;
   readonly isBusy: boolean;
   readonly isReconnecting: boolean;
-  readonly effectiveConfig: Record<string, unknown> | undefined;
-  readonly ownConfig: Record<string, unknown> | undefined;
-  readonly globalConfig: Record<string, unknown> | undefined;
+  readonly effectiveConfig: McpServerConfigPayload | undefined;
+  readonly ownConfig: McpServerEntryInput | undefined;
+  readonly globalConfig: McpServerConfigPayload | undefined;
   readonly activeOAuth: OAuthUiSession | undefined;
   readonly onToggleEnabled: (server: McpServerSnapshotPayload, enabled: boolean) => void;
   readonly onToggleRole: (
@@ -49,7 +52,7 @@ export type McpServerRowProps = {
   readonly onReconnect: (serverName: string) => void;
   readonly onEdit: (server: McpServerSnapshotPayload) => void;
   readonly onDelete: (server: McpServerSnapshotPayload) => void;
-  readonly onFetchLogs: (serverName: string) => Promise<McpLogsResponse>;
+  readonly onFetchLogs: (serverName: string, signal?: AbortSignal) => Promise<McpLogsResponse>;
   readonly onStartOAuth: (serverName: string) => void;
   readonly onLogoutOAuth: (serverName: string) => void;
   readonly onCancelOAuth: () => void;
@@ -84,29 +87,19 @@ export function McpServerRow({
   const [toolsExpanded, setToolsExpanded] = useState(false);
   const [logsExpanded, setLogsExpanded] = useState(false);
   const [logState, setLogState] = useState<ServerLogsState | undefined>(undefined);
-  const logReqIdRef = useRef(0);
-  const mountedRef = useRef(true);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
+  const { run: runFetchLogs, abort: abortFetchLogs } = useAbortableAsync();
 
   const fetchLogs = async () => {
-    const reqId = ++logReqIdRef.current;
     setLogState((prev) => ({
       loading: true,
       lines: prev?.lines ?? [],
       logPath: prev?.logPath,
     }));
     try {
-      const res = await onFetchLogs(server.name);
-      if (!mountedRef.current || logReqIdRef.current !== reqId) return;
+      const res = await runFetchLogs((signal) => onFetchLogs(server.name, signal));
+      if (!res) return;
       setLogState({ loading: false, lines: res.lines, logPath: res.logPath });
     } catch (err) {
-      if (!mountedRef.current || logReqIdRef.current !== reqId) return;
       setLogState((prev) => ({
         loading: false,
         lines: prev?.lines ?? [],
@@ -120,11 +113,12 @@ export function McpServerRow({
     const nextOpen = !logsExpanded;
     setLogsExpanded(nextOpen);
     if (nextOpen) void fetchLogs();
+    else abortFetchLogs();
   };
 
-  const meta = statusMeta(server.status);
-  const scope = scopeBadge(server.scope);
-  const transport = server.transport ?? (isMcpHttpConfig(effectiveConfig) ? "http" : "stdio");
+  const meta = statusMeta(server.status, t);
+  const scope = scopeBadge(server.scope, t);
+  const transport = server.transport ?? (isHttpEntry(effectiveConfig) ? "http" : "stdio");
   const exposure = server.exposure ?? DEFAULT_EXPOSURE;
   const roleRouter = server.roles?.router !== false;
   const roleWorker = server.roles?.worker !== false;

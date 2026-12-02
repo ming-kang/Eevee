@@ -1,22 +1,14 @@
 import { CloseIcon, RefreshIcon } from "@earendil-works/elanor-icons-react";
 import { CopyButton, Drawer, IconButton, Tabs } from "@earendil-works/elanor-react";
 import { useEffect, useMemo, useState } from "react";
-import {
-  buildArtifactSrcDoc,
-  type PreviewArtifact,
-  readHostThemeColors,
-} from "../lib/artifact-preview.ts";
+import { buildArtifactSrcDoc, readHostThemeColors } from "../lib/artifact-preview.ts";
+import { closeArtifactPreview, useArtifactPreview } from "../lib/artifact-preview-host.ts";
 import { useI18n } from "../lib/i18n.ts";
 import { EvTooltip } from "./EvTooltip.tsx";
 
-export function ArtifactPreviewDrawer({
-  artifact,
-  onClose,
-}: {
-  readonly artifact: PreviewArtifact | undefined;
-  readonly onClose: () => void;
-}) {
+export function ArtifactPreviewDrawer() {
   const { t } = useI18n();
+  const artifact = useArtifactPreview();
   const [tab, setTab] = useState<"preview" | "source">("preview");
   const [reloadNonce, setReloadNonce] = useState(0);
   const [themeRevision, setThemeRevision] = useState(0);
@@ -51,7 +43,7 @@ export function ArtifactPreviewDrawer({
     <Drawer.Root
       open={artifact !== undefined}
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open) closeArtifactPreview();
       }}
       swipeDirection="right"
     >
@@ -82,7 +74,7 @@ export function ArtifactPreviewDrawer({
                   <CopyButton value={artifact.code} aria-label={t("transcript.copyCode")} />
                 )}
                 <EvTooltip content={t("common.close")} side="bottom">
-                  <IconButton aria-label={t("common.close")} onClick={onClose}>
+                  <IconButton aria-label={t("common.close")} onClick={closeArtifactPreview}>
                     <CloseIcon width={18} height={18} />
                   </IconButton>
                 </EvTooltip>

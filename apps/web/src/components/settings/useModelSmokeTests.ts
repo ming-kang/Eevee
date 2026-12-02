@@ -1,6 +1,7 @@
 import type { SmokeTestModelRequest, SmokeTestModelResponse } from "@eevee/protocol";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import { api } from "../../lib/api.ts";
+import { useKeyedAbortableAsync } from "../../lib/useAbortableAsync.ts";
 
 export type ModelSmokeState = {
   readonly loading: boolean;
@@ -27,15 +28,7 @@ export type UseModelSmokeTestsResult = {
 
 export function useModelSmokeTests(): UseModelSmokeTestsResult {
   const [tests, setTests] = useState<Record<string, ModelSmokeState>>({});
-  const abortsRef = useRef<Map<string, AbortController>>(new Map());
-
-  useEffect(() => {
-    const aborts = abortsRef.current;
-    return () => {
-      for (const controller of aborts.values()) controller.abort();
-      aborts.clear();
-    };
-  }, []);
+  const { run, abort, abortAll } = useKeyedAbortableAsync();
 
   const runTest = useCallback(
     async (
@@ -45,53 +38,48 @@ export function useModelSmokeTests(): UseModelSmokeTestsResult {
       key?: string,
     ): Promise<void> => {
       const resolvedKey = key ?? modelSmokeKey(providerId, modelId);
-      abortsRef.current.get(resolvedKey)?.abort();
-      const controller = new AbortController();
-      abortsRef.current.set(resolvedKey, controller);
       const request = req ?? {};
       setTests((prev) => ({ ...prev, [resolvedKey]: { loading: true, request } }));
       try {
-        const result = await api.testProviderModel(providerId, modelId, request, controller.signal);
-        if (!controller.signal.aborted && abortsRef.current.get(resolvedKey) === controller) {
-          abortsRef.current.delete(resolvedKey);
-          setTests((prev) => ({
-            ...prev,
-            [resolvedKey]: { loading: false, request, result },
-          }));
-        }
+        const result = await run(resolvedKey, (signal) =>
+          api.testProviderModel(providerId, modelId, request, signal),
+        );
+        if (result === undefined) return;
+        setTests((prev) => ({
+          ...prev,
+          [resolvedKey]: { loading: false, request, result },
+        }));
       } catch (err) {
-        if (!controller.signal.aborted && abortsRef.current.get(resolvedKey) === controller) {
-          abortsRef.current.delete(resolvedKey);
-          setTests((prev) => ({
-            ...prev,
-            [resolvedKey]: {
-              loading: false,
-              request,
-              error: err instanceof Error ? err.message : String(err),
-            },
-          }));
-        }
+        setTests((prev) => ({
+          ...prev,
+          [resolvedKey]: {
+            loading: false,
+            request,
+            error: err instanceof Error ? err.message : String(err),
+          },
+        }));
       }
     },
-    [],
+    [run],
   );
 
-  const cancelTest = useCallback((key: string) => {
-    abortsRef.current.get(key)?.abort();
-    abortsRef.current.delete(key);
-    setTests((prev) => {
-      if (!Object.hasOwn(prev, key)) return prev;
-      const next = { ...prev };
-      delete next[key];
-      return next;
-    });
-  }, []);
+  const cancelTest = useCallback(
+    (key: string) => {
+      abort(key);
+      setTests((prev) => {
+        if (!Object.hasOwn(prev, key)) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    },
+    [abort],
+  );
 
   const reset = useCallback(() => {
-    for (const controller of abortsRef.current.values()) controller.abort();
-    abortsRef.current.clear();
+    abortAll();
     setTests({});
-  }, []);
+  }, [abortAll]);
 
   return { tests, runTest, cancelTest, reset };
 }

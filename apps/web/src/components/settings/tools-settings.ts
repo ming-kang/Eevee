@@ -4,7 +4,7 @@ import {
   WORKER_DEFAULT_DISABLED_TOOLS,
   WORKER_TOGGLEABLE_TOOLS,
 } from "@eevee/protocol";
-import { t } from "../../lib/i18n.ts";
+import { type TranslateFn, t } from "../../lib/i18n.ts";
 
 export type ToolsEditorVariant = "global" | "project";
 export type ToolRole = "router" | "worker";
@@ -60,12 +60,15 @@ export function hasToolsOverrides(value: ToolsSettings | undefined): boolean {
   );
 }
 
-export function validateInlineBudgetInput(rawInlineBudget: string): string | undefined {
+export function validateInlineBudgetInput(
+  rawInlineBudget: string,
+  translate: TranslateFn = t,
+): string | undefined {
   const trimmed = rawInlineBudget.trim();
   if (!trimmed) return undefined;
-  if (!/^\d+$/.test(trimmed)) return t("tools.invalidInlineBudget");
+  if (!/^\d+$/.test(trimmed)) return translate("tools.invalidInlineBudget");
   const parsed = Number(trimmed);
-  if (!Number.isSafeInteger(parsed)) return t("tools.invalidInlineBudget");
+  if (!Number.isSafeInteger(parsed)) return translate("tools.invalidInlineBudget");
   return undefined;
 }
 
@@ -73,8 +76,9 @@ export function resolveToolsSettings(
   value: ToolsSettings | undefined,
   rawInlineBudget: string,
   variant: ToolsEditorVariant,
+  translate: TranslateFn = t,
 ): ToolsSettings | undefined {
-  const error = validateInlineBudgetInput(rawInlineBudget);
+  const error = validateInlineBudgetInput(rawInlineBudget, translate);
   if (error) throw new Error(error);
   const trimmed = rawInlineBudget.trim();
   const inlineBudget = trimmed ? Number(trimmed) : undefined;

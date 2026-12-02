@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   isMcpOverrideEntry,
+  type McpServerConfigPayload,
   McpServerOverrideSchema,
   type McpServerSnapshotPayload,
   validateWithSchema,
@@ -11,8 +12,8 @@ import {
   connectionFieldsMatch,
   createBlankForm,
   formFromConfig,
+  MCP_EXPOSURE_ORDER,
   normalizeExposure,
-  normalizeServerMap,
   parseImportJson,
   scopeBadge,
   statusMeta,
@@ -48,7 +49,7 @@ test("formFromConfig populates stdio, http/oauth, legacy exposure, and snapshot 
       command: "npx",
       args: ["-y", "@modelcontextprotocol/server-filesystem", "."],
       cwd: "/repo",
-      env: { API_KEY: "$FS_KEY" },
+      env: { API_KEY: "$FS_KEY", EMPTY_VAR: "" },
       enabled: false,
       description: "File server",
       timeout: 15,
@@ -67,7 +68,10 @@ test("formFromConfig populates stdio, http/oauth, legacy exposure, and snapshot 
   assert.equal(stdioForm.cwd, "/repo");
   assert.deepEqual(
     stdioForm.envRows.map((r) => ({ key: r.key, value: r.value })),
-    [{ key: "API_KEY", value: "$FS_KEY" }],
+    [
+      { key: "API_KEY", value: "$FS_KEY" },
+      { key: "EMPTY_VAR", value: "" },
+    ],
   );
   assert.equal(stdioForm.timeoutText, "15");
   assert.equal(stdioForm.exposure, "codemode");
@@ -107,7 +111,7 @@ test("formFromConfig populates stdio, http/oauth, legacy exposure, and snapshot 
 
   const fallbackForm = formFromConfig(
     "remote",
-    { oauth: { clientRegistration: "invalid" } },
+    {},
     makeSnapshot({
       transport: "http",
       enabled: false,
@@ -125,7 +129,7 @@ test("formFromConfig populates stdio, http/oauth, legacy exposure, and snapshot 
   assert.equal(fallbackForm.oauthClientRegistration, "");
 });
 
-test("buildConfigFromForm builds valid stdio and http configs and preserves toolExposure", () => {
+test("buildConfigFromForm builds valid stdio and http configs, allows empty env values, and preserves toolExposure", () => {
   const stdioConfig = buildConfigFromForm(
     {
       ...createBlankForm(),
@@ -136,7 +140,11 @@ test("buildConfigFromForm builds valid stdio and http configs and preserves tool
       command: " uvx ",
       argsText: " mcp-server-git \n\n --repository \r\n . ",
       cwd: " /workspace ",
-      envRows: [{ uid: 1, key: "LOG_LEVEL", value: "info" }],
+      envRows: [
+        { uid: 1, key: "LOG_LEVEL", value: "info" },
+        { uid: 2, key: "EMPTY_FLAG", value: "" },
+        { uid: 3, key: "PADDED", value: " keep " },
+      ],
       timeoutText: "30",
       exposure: "deferred",
       roleRouter: false,
@@ -154,7 +162,7 @@ test("buildConfigFromForm builds valid stdio and http configs and preserves tool
     command: "uvx",
     args: ["mcp-server-git", "--repository", "."],
     cwd: "/workspace",
-    env: { LOG_LEVEL: "info" },
+    env: { LOG_LEVEL: "info", EMPTY_FLAG: "", PADDED: " keep " },
   });
 
   const httpConfig = buildConfigFromForm(
@@ -184,7 +192,7 @@ test("buildConfigFromForm builds valid stdio and http configs and preserves tool
   });
 });
 
-test("buildConfigFromForm and validateServerName enforce validation error paths", () => {
+test("buildConfigFromForm and validateServerName enforce env var and field validation", () => {
   assert.throws(() => validateServerName("   "), /请填写服务名称/);
   assert.throws(() => validateServerName("bad name!"), /只能包含字母、数字/);
   assert.equal(validateServerName(" my-mcp_1 "), "my-mcp_1");
@@ -211,7 +219,19 @@ test("buildConfigFromForm and validateServerName enforce validation error paths"
         },
         undefined,
       ),
-    /环境变量第 1 行缺少 Header 名称/,
+    /环境变量第 1 行缺少变量名/,
+  );
+  assert.throws(
+    () =>
+      buildConfigFromForm(
+        {
+          ...createBlankForm(),
+          command: "npx",
+          envRows: [{ uid: 1, key: "123BAD", value: "val" }],
+        },
+        undefined,
+      ),
+    /环境变量名「123BAD」无效/,
   );
   assert.throws(
     () => buildConfigFromForm({ ...createBlankForm(), transport: "http", url: "" }, undefined),
@@ -258,14 +278,19 @@ test("buildConfigFromForm and validateServerName enforce validation error paths"
   );
 });
 
-test("parseImportJson accepts wrapped and direct maps and rejects malformed JSON/shapes", () => {
+test("parseImportJson validates with protocol schemas for global and project scopes", () => {
   assert.deepEqual(
-    parseImportJson('{"mcpServers":{"github":{"command":"npx","args":["-y","gh"]}}}'),
+    parseImportJson('{"mcpServers":{"github":{"command":"npx","args":["-y","gh"]}}}', "global"),
     { github: { command: "npx", args: ["-y", "gh"] } },
   );
-  assert.deepEqual(parseImportJson('{"linear":{"url":"https://mcp.linear.app/mcp"}}'), {
+  assert.deepEqual(parseImportJson('{"linear":{"url":"https://mcp.linear.app/mcp"}}', "global"), {
     linear: { url: "https://mcp.linear.app/mcp" },
   });
+  assert.deepEqual(parseImportJson('{"gh":{"enabled":false}}', "project"), {
+    gh: { enabled: false },
+  });
+  assert.throws(() => parseImportJson('{"gh":{"enabled":false}}', "global"), /Invalid MCP config/);
+  assert.throws(() => parseImportJson('{"gh":{"command":""}}', "global"), /Invalid MCP config/);
 
   assert.throws(() => parseImportJson("{bad json"), /JSON 解析失败/);
   assert.throws(() => parseImportJson("[]"), /JSON 根节点必须是对象/);
@@ -318,8 +343,8 @@ test("connectionFieldsMatch compares transport and connection fields while ignor
   );
 });
 
-test("scoped payload, override patching, tool exposure updates, and state normalization", () => {
-  const globalServers = {
+test("scoped payload, override patching, tool exposure updates, and typed state normalization", () => {
+  const globalServers: Record<string, McpServerConfigPayload> = {
     gh: {
       command: "npx",
       args: ["-y", "gh"],
@@ -373,7 +398,7 @@ test("scoped payload, override patching, tool exposure updates, and state normal
   assert.equal(isMcpOverrideEntry(overrideWithDescAndTimeout), true);
   assert.equal(validateWithSchema(McpServerOverrideSchema, overrideWithDescAndTimeout).ok, true);
 
-  const globalWithMeta = {
+  const globalWithMeta: Record<string, McpServerConfigPayload> = {
     gh: {
       ...globalServers.gh,
       description: "Global GH",
@@ -426,7 +451,7 @@ test("scoped payload, override patching, tool exposure updates, and state normal
     projectServers: {},
     effectiveServers: globalWithMeta,
   });
-  assert.equal(clearedTimeoutShadow.command, "npx");
+  assert.equal("command" in clearedTimeoutShadow ? clearedTimeoutShadow.command : undefined, "npx");
   assert.equal(clearedTimeoutShadow.timeout, undefined);
 
   const editFullForm = { ...editOverrideForm, command: "gh-mcp" };
@@ -438,7 +463,7 @@ test("scoped payload, override patching, tool exposure updates, and state normal
     projectServers: {},
     effectiveServers: globalServers,
   });
-  assert.equal(fullPayload.command, "gh-mcp");
+  assert.equal("command" in fullPayload ? fullPayload.command : undefined, "gh-mcp");
 
   const globalSnap = makeSnapshot({ name: "gh", scope: "global" });
   assert.deepEqual(
@@ -473,10 +498,6 @@ test("scoped payload, override patching, tool exposure updates, and state normal
   assert.deepEqual(globalNormalized.projectServers, {});
   assert.deepEqual(globalNormalized.effectiveServers, { a: { command: "echo" } });
 
-  assert.deepEqual(normalizeServerMap({ a: { command: "echo" }, bad: "ignore" }), {
-    a: { command: "echo" },
-  });
-
   const projectNormalized = normalizeMcpState({
     globalServers: { a: { command: "echo" } },
     projectServers: { a: { enabled: false } },
@@ -486,9 +507,9 @@ test("scoped payload, override patching, tool exposure updates, and state normal
   assert.deepEqual(projectNormalized.projectServers, { a: { enabled: false } });
   assert.deepEqual(projectNormalized.effectiveServers, { a: { command: "echo", enabled: false } });
 
+  assert.deepEqual(MCP_EXPOSURE_ORDER, ["codemode", "deferred", "direct", "hidden"]);
   assert.equal(normalizeExposure("unknown"), "codemode");
   assert.equal(statusMeta("auth_required").tone, "warning");
   assert.equal(scopeBadge("override")?.label, "项目覆盖");
   assert.equal(targetSummary({ command: "npx", args: ["-y", "gh"] }), "npx -y gh");
-  assert.deepEqual(normalizeServerMap(undefined), {});
 });

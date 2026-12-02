@@ -62,6 +62,9 @@
   --ev-popover-bg: color-mix(in oklab, var(--ev-surface) 92%, transparent);
   --ev-scrollbar: color-mix(in oklab, var(--ev-fg) 16%, transparent);
   --ev-scrollbar-hover: color-mix(in oklab, var(--ev-fg) 28%, transparent);
+  --ev-backdrop: rgb(0 0 0 / 0.28);
+  --ev-danger-fg: #ffffff;
+  --ev-focus-ring: 0 0 0 2px var(--ev-accent-soft);
   --ev-shadow-strength: 0.78;
   --ev-radius-card: 11px;
   --ev-hairline: 1px;
@@ -84,8 +87,8 @@
   --ev-ui-size: 15px;
   --ev-code-size: 13px;
   --ev-header-h: 48px;
-  --ev-chat-max: 960px;
-  --ev-gutter: 24px;
+  --ev-chat-max: clamp(680px, 72cqi, 760px);
+  --ev-gutter: clamp(16px, 3cqi, 32px);
   --ev-control-inset: 12px;
   --ev-titlebar-clear: 48px;
   --semantic-typography-code-primary-font-size: var(--ev-code-size);
@@ -318,6 +321,10 @@
   --ev-accent-fg: oklch(20% 0.018 166);
 }
 
+:root[data-chat-width="wide"] {
+  --ev-chat-max: clamp(820px, 86cqi, 940px);
+}
+
 :root[data-prose-font="sans"] {
   --semantic-font-family-prose: var(--ev-font-system-sans);
 }
@@ -367,8 +374,7 @@
   }
 
   code,
-  pre,
-  .ev-mono {
+  pre {
     font-family: var(--primitive-font-family-mono);
     font-feature-settings: "calt";
     font-variant-numeric: tabular-nums;

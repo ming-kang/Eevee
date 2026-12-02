@@ -1,41 +1,71 @@
-import { t } from "../../lib/i18n.ts";
+import { isValidEnvVarName } from "@eevee/protocol";
+import { type TranslateFn, t } from "../../lib/i18n.ts";
+import {
+  createEmptyKeyValueRow,
+  type KeyValueRow,
+  parseKeyValueRows,
+  recordToKeyValueRows,
+} from "../../lib/key-value.ts";
 
-export type HeaderRow = {
-  readonly uid: number;
-  readonly key: string;
-  readonly value: string;
-};
-
-let nextHeaderUid = 1;
-
-export function createEmptyHeaderRow(): HeaderRow {
-  return { uid: nextHeaderUid++, key: "", value: "" };
-}
-
-export function headersToRows(headers: Readonly<Record<string, string>> | undefined): HeaderRow[] {
-  if (!headers) return [];
-  return Object.entries(headers).map(([key, value]) => ({
-    uid: nextHeaderUid++,
-    key,
-    value,
-  }));
-}
+export type HeaderRow = KeyValueRow;
+export { createEmptyKeyValueRow as createEmptyHeaderRow, recordToKeyValueRows as headersToRows };
 
 export function rowsToHeaders(
   rows: readonly HeaderRow[],
   label?: string,
+  translate: TranslateFn = t,
 ): Record<string, string> | undefined {
-  const resolvedLabel = label ?? t("headers.defaultLabel");
-  const result: Record<string, string> = {};
-  for (let index = 0; index < rows.length; index++) {
-    const row = rows[index];
-    if (!row) continue;
-    const key = row.key.trim();
-    const value = row.value.trim();
-    if (!key && !value) continue;
-    if (!key) throw new Error(t("headers.missingKey", { label: resolvedLabel, row: index + 1 }));
-    if (!value) throw new Error(t("headers.missingValue", { label: resolvedLabel, key }));
-    result[key] = value;
+  const resolvedLabel = label ?? translate("headers.defaultLabel");
+  const parsed = parseKeyValueRows(rows, { allowEmptyValue: false, trimValue: true });
+  if (parsed.ok) return parsed.value;
+  switch (parsed.error.code) {
+    case "missing_key":
+      throw new Error(
+        translate("headers.missingKey", { label: resolvedLabel, row: parsed.error.row }),
+      );
+    case "missing_value":
+      throw new Error(
+        translate("headers.missingValue", { label: resolvedLabel, key: parsed.error.key }),
+      );
+    case "invalid_key":
+      throw new Error(
+        translate("env.row.invalidName", {
+          label: resolvedLabel,
+          row: parsed.error.row,
+          key: parsed.error.key,
+        }),
+      );
   }
-  return Object.keys(result).length > 0 ? result : undefined;
+}
+
+export function rowsToEnvMap(
+  rows: readonly HeaderRow[],
+  label?: string,
+  translate: TranslateFn = t,
+): Record<string, string> | undefined {
+  const resolvedLabel = label ?? translate("mcp.label.env");
+  const parsed = parseKeyValueRows(rows, {
+    allowEmptyValue: true,
+    trimValue: false,
+    validateKey: isValidEnvVarName,
+  });
+  if (parsed.ok) return parsed.value;
+  switch (parsed.error.code) {
+    case "missing_key":
+      throw new Error(
+        translate("env.row.missingKey", { label: resolvedLabel, row: parsed.error.row }),
+      );
+    case "invalid_key":
+      throw new Error(
+        translate("env.row.invalidName", {
+          label: resolvedLabel,
+          row: parsed.error.row,
+          key: parsed.error.key,
+        }),
+      );
+    case "missing_value":
+      throw new Error(
+        translate("headers.missingValue", { label: resolvedLabel, key: parsed.error.key }),
+      );
+  }
 }

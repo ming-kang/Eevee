@@ -3,7 +3,7 @@ import type { LoginStreamEvent } from "@eevee/protocol/client";
 import { useCallback, useRef, useState } from "react";
 import { api } from "../../../lib/api.ts";
 import { t } from "../../../lib/i18n.ts";
-import { useAbortableSessionStream } from "../useAbortableStream.ts";
+import { useOAuthFlow } from "../useOAuthFlow.ts";
 
 export type IndexedAuthEvent = {
   readonly id: number;
@@ -81,17 +81,22 @@ export function useProviderOAuth({
   onError,
   onSelectProvider,
 }: UseProviderOAuthOptions): UseProviderOAuthResult {
-  const { abort, callbacksRef, runSession } = useAbortableSessionStream({
-    onComplete,
-    onError,
-    onSelectProvider,
+  const {
+    session: login,
+    sessionRef: loginRef,
+    setSession: setLogin,
+    updateSession,
+    callbacksRef,
+    startFlow,
+    cancelFlow,
+  } = useOAuthFlow<ActiveProviderLogin, UseProviderOAuthOptions>({
+    callbacks: { onComplete, onError, onSelectProvider },
+    isSessionTerminal: (active) => active.done !== undefined || active.error !== undefined,
+    cancelRemote: (active) => api.cancelLoginSession(active.providerId, active.sessionId),
   });
-  const [login, setLogin] = useState<ActiveProviderLogin | undefined>(undefined);
-  const [promptInput, setPromptInput] = useState("");
 
-  const loginRef = useRef(login);
+  const [promptInput, setPromptInput] = useState("");
   const promptInputRef = useRef(promptInput);
-  loginRef.current = login;
   promptInputRef.current = promptInput;
 
   const startOAuth = useCallback(
@@ -99,14 +104,13 @@ export function useProviderOAuth({
       callbacksRef.current.onError(undefined);
       callbacksRef.current.onSelectProvider?.(providerId);
 
-      await runSession<LoginStreamEvent>({
+      await startFlow<LoginStreamEvent>({
         open: async ({ signal, isCurrent }) => {
           const started = await api.startProviderLogin(providerId, { type: "oauth" }, signal);
           if (!isCurrent()) return undefined;
-          setLogin(createActiveProviderLogin(providerId, started.sessionId));
           setPromptInput("");
           return {
-            sessionId: started.sessionId,
+            session: createActiveProviderLogin(providerId, started.sessionId),
             stream: api.streamLoginSession(providerId, started.sessionId, { signal }),
           };
         },
@@ -130,7 +134,7 @@ export function useProviderOAuth({
         },
       });
     },
-    [callbacksRef, runSession],
+    [callbacksRef, setLogin, startFlow],
   );
 
   const submitPrompt = useCallback(async () => {
@@ -141,24 +145,12 @@ export function useProviderOAuth({
         promptId: active.prompt.promptId,
         value: promptInputRef.current,
       });
-      setLogin((prev) =>
-        prev && prev.sessionId === active.sessionId ? { ...prev, prompt: undefined } : prev,
-      );
+      updateSession(active.sessionId, (prev) => ({ ...prev, prompt: undefined }));
       setPromptInput("");
     } catch (err) {
       callbacksRef.current.onError(err instanceof Error ? err.message : String(err));
     }
-  }, [callbacksRef]);
-
-  const cancelLogin = useCallback(async () => {
-    const active = loginRef.current;
-    if (!active) return;
-    abort();
-    setLogin(undefined);
-    if (!active.done && !active.error) {
-      await api.cancelLoginSession(active.providerId, active.sessionId).catch(() => undefined);
-    }
-  }, [abort]);
+  }, [callbacksRef, loginRef, updateSession]);
 
   return {
     login,
@@ -166,6 +158,6 @@ export function useProviderOAuth({
     setPromptInput,
     startOAuth,
     submitPrompt,
-    cancelLogin,
+    cancelLogin: cancelFlow,
   };
 }

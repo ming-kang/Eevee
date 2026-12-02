@@ -6,7 +6,6 @@ import {
 } from "@earendil-works/elanor-icons-react";
 import type { ModelChoice, ModelInfo, ThinkingLevel } from "@eevee/protocol";
 import {
-  type CSSProperties,
   type KeyboardEvent,
   useCallback,
   useEffect,
@@ -17,7 +16,6 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { type ComputedPopoverPosition, computePopoverPosition } from "../lib/floating.ts";
 import { formatTokens } from "../lib/format.ts";
 import { useI18n } from "../lib/i18n.ts";
 import {
@@ -37,7 +35,7 @@ import {
   togglePinnedKey,
   writePinnedModelKeys,
 } from "../lib/model-choice.ts";
-import { SHORTCUT_PRIORITY, useShortcutLayer } from "../lib/shortcut-stack.ts";
+import { useFloatingPopover } from "../lib/useFloatingPopover.ts";
 import { EvTooltip } from "./EvTooltip.tsx";
 import { ProviderIcon } from "./ProviderIcon.tsx";
 
@@ -57,8 +55,16 @@ export type ModelChoiceMenuProps = {
 };
 
 type MenuRow =
-  | { readonly kind: "clear"; readonly key: string }
-  | { readonly kind: "model"; readonly key: string; readonly model: ModelInfo };
+  | { readonly kind: "clear"; readonly key: string; readonly index: number }
+  | {
+      readonly kind: "model";
+      readonly key: string;
+      readonly index: number;
+      readonly model: ModelInfo;
+      readonly header?:
+        | { readonly kind: "pinned" }
+        | { readonly kind: "provider"; readonly provider: string };
+    };
 
 const POPOVER_DESIRED_WIDTH = 360;
 const POPOVER_MAX_WIDTH = 440;
@@ -92,30 +98,41 @@ export function ModelChoiceMenu({
   const [activeIndex, setActiveIndex] = useState(0);
   const [thinkingFocusIndex, setThinkingFocusIndex] = useState<number | null>(null);
   const [pinnedKeys, setPinnedKeys] = useState<string[]>(() => readPinnedModelKeys());
-  const [position, setPosition] = useState<ComputedPopoverPosition | undefined>(undefined);
 
   const currentInfo = useMemo(() => findModelInfo(models, value), [models, value]);
   const groups = useMemo(() => groupModelsByProvider(models, query), [models, query]);
   const pinnedModels = useMemo(() => resolvePinnedModels(pinnedKeys, models), [pinnedKeys, models]);
 
-  const showClear = clearLabel !== undefined && query.trim() === "";
-  const showPinned = query.trim() === "" && pinnedModels.length > 0;
-
   const flatRows = useMemo<MenuRow[]>(() => {
     const out: MenuRow[] = [];
-    if (showClear) out.push({ kind: "clear", key: "__clear__" });
-    if (showPinned) {
-      for (const model of pinnedModels) {
-        out.push({ kind: "model", key: `pin:${modelInfoKey(model)}`, model });
-      }
+    const trimmed = query.trim();
+    if (clearLabel !== undefined && trimmed === "") {
+      out.push({ kind: "clear", key: "__clear__", index: out.length });
     }
-    for (const [, list] of groups) {
-      for (const model of list) {
-        out.push({ kind: "model", key: `grp:${modelInfoKey(model)}`, model });
-      }
+    if (trimmed === "" && pinnedModels.length > 0) {
+      pinnedModels.forEach((model, idx) => {
+        out.push({
+          kind: "model",
+          key: `pin:${modelInfoKey(model)}`,
+          index: out.length,
+          model,
+          ...(idx === 0 ? { header: { kind: "pinned" as const } } : {}),
+        });
+      });
+    }
+    for (const [provider, list] of groups) {
+      list.forEach((model, idx) => {
+        out.push({
+          kind: "model",
+          key: `grp:${modelInfoKey(model)}`,
+          index: out.length,
+          model,
+          ...(idx === 0 ? { header: { kind: "provider" as const, provider } } : {}),
+        });
+      });
     }
     return out;
-  }, [showClear, showPinned, pinnedModels, groups]);
+  }, [clearLabel, query, pinnedModels, groups]);
 
   const safeActiveIndex = flatRows.length === 0 ? 0 : Math.min(activeIndex, flatRows.length - 1);
   const activeRow = flatRows[safeActiveIndex];
@@ -129,85 +146,33 @@ export function ModelChoiceMenu({
     [activeModel, value, activeThinkingLevels],
   );
 
-  const closeMenu = useCallback((restoreFocus = false) => {
+  const resetMenuState = useCallback(() => {
     setOpen(false);
     setQuery("");
     setThinkingFocusIndex(null);
-    if (restoreFocus) {
-      window.requestAnimationFrame(() => triggerRef.current?.focus());
-    }
   }, []);
 
-  const updatePosition = useCallback(() => {
-    const trigger = triggerRef.current;
-    if (!trigger) return;
-    const rect = trigger.getBoundingClientRect();
-    if (rect.width === 0 && rect.height === 0) return;
-    if (rect.bottom <= 0 || rect.top >= window.innerHeight) {
-      closeMenu(false);
-      return;
-    }
-    setPosition(
-      computePopoverPosition({
-        anchor: rect,
-        viewport: { width: window.innerWidth, height: window.innerHeight },
-        preferredPlacement: placement,
-        preferredAlign: align,
-        popoverWidth: Math.min(
-          POPOVER_MAX_WIDTH,
-          Math.max(POPOVER_DESIRED_WIDTH, Math.round(rect.width)),
-        ),
-        estimatedHeight: POPOVER_ESTIMATED_HEIGHT,
-      }),
-    );
-  }, [placement, align, closeMenu]);
-
-  useLayoutEffect(() => {
-    if (!open) {
-      setPosition(undefined);
-      return;
-    }
-    updatePosition();
-    const onScroll = (event: Event) => {
-      const target = event.target;
-      if (target instanceof Node && popoverRef.current?.contains(target)) {
-        return;
-      }
-      updatePosition();
-    };
-    window.addEventListener("resize", updatePosition, { passive: true });
-    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
-    return () => {
-      window.removeEventListener("resize", updatePosition);
-      window.removeEventListener("scroll", onScroll, { capture: true });
-    };
-  }, [open, updatePosition]);
-
-  useShortcutLayer({
+  const { position, popoverStyle, restoreTriggerFocus } = useFloatingPopover({
     id: `model-choice-menu:${menuId}`,
-    active: open,
-    priority: SHORTCUT_PRIORITY.MODAL,
-    onKeyDown: (event) => {
-      if (event.key !== "Escape") return false;
-      event.preventDefault();
-      closeMenu(true);
-      return true;
-    },
+    open,
+    onClose: resetMenuState,
+    triggerRef,
+    popoverRef,
+    rootRef,
+    placement,
+    align,
+    desiredWidth: POPOVER_DESIRED_WIDTH,
+    maxWidth: POPOVER_MAX_WIDTH,
+    estimatedHeight: POPOVER_ESTIMATED_HEIGHT,
   });
 
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target;
-      if (!(target instanceof Node)) return;
-      if (rootRef.current?.contains(target) || popoverRef.current?.contains(target)) {
-        return;
-      }
-      closeMenu(false);
-    };
-    window.addEventListener("pointerdown", onPointerDown);
-    return () => window.removeEventListener("pointerdown", onPointerDown);
-  }, [open, closeMenu]);
+  const closeMenu = useCallback(
+    (restoreFocus = false) => {
+      resetMenuState();
+      if (restoreFocus) restoreTriggerFocus();
+    },
+    [resetMenuState, restoreTriggerFocus],
+  );
 
   const flatRowsRef = useRef(flatRows);
   flatRowsRef.current = flatRows;
@@ -355,66 +320,6 @@ export function ModelChoiceMenu({
   const isUnavailable = value !== undefined && models.length > 0 && currentInfo === undefined;
 
   rowRefs.current.length = flatRows.length;
-  let rowCursor = 0;
-
-  const renderModelRow = (model: ModelInfo, prefix: "pin" | "grp") => {
-    const idx = rowCursor++;
-    const key = `${prefix}:${modelInfoKey(model)}`;
-    const selected = sameModelChoice(model, value);
-    const pinned = pinnedKeys.includes(modelInfoKey(model));
-    const isActive = idx === safeActiveIndex;
-    return (
-      <div
-        key={key}
-        ref={(el) => {
-          rowRefs.current[idx] = el;
-        }}
-        role="option"
-        tabIndex={-1}
-        aria-selected={selected}
-        className={`ev-model-menu-row${isActive ? " active" : ""}${selected ? " selected" : ""}`}
-        onMouseEnter={() => activateRow(idx)}
-        onClick={() => handlePickModel(model)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" || event.key === " ") {
-            event.preventDefault();
-            handlePickModel(model);
-          }
-        }}
-      >
-        <span className="ev-truncate ev-model-menu-name">{model.name}</span>
-        <span className="ev-model-menu-meta ev-num">{formatTokens(model.contextWindow)}</span>
-        <EvTooltip content={pinned ? t("modelMenu.unpin") : t("modelMenu.pin")} side="top">
-          <button
-            type="button"
-            className={`ev-model-pin-btn${pinned ? " pinned" : ""}`}
-            aria-label={pinned ? t("modelMenu.unpin") : t("modelMenu.pin")}
-            tabIndex={-1}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={(event) => {
-              event.stopPropagation();
-              handleTogglePin(model);
-            }}
-          >
-            <StarIcon width={14} height={14} />
-          </button>
-        </EvTooltip>
-        <span className="ev-model-menu-check" aria-hidden="true">
-          {selected && <CheckIcon width={15} height={15} />}
-        </span>
-      </div>
-    );
-  };
-
-  const popoverStyle: CSSProperties | undefined = position
-    ? {
-        left: position.left,
-        width: position.width,
-        maxHeight: position.maxHeight,
-        ...(position.top !== undefined ? { top: position.top } : {}),
-        ...(position.bottom !== undefined ? { bottom: position.bottom } : {}),
-      }
-    : undefined;
 
   const popoverNode =
     open && position ? (
@@ -441,21 +346,20 @@ export function ModelChoiceMenu({
         </div>
 
         <div className="ev-model-menu-list" role="listbox" aria-label={t("modelMenu.model")}>
-          {showClear &&
-            (() => {
-              const idx = rowCursor++;
+          {flatRows.map((row) => {
+            if (row.kind === "clear") {
               const selected = value === undefined;
               return (
                 <div
-                  key="__clear__"
+                  key={row.key}
                   ref={(el) => {
-                    rowRefs.current[idx] = el;
+                    rowRefs.current[row.index] = el;
                   }}
                   role="option"
                   tabIndex={-1}
                   aria-selected={selected}
-                  className={`ev-model-menu-row${idx === safeActiveIndex ? " active" : ""}${selected ? " selected" : ""}`}
-                  onMouseEnter={() => activateRow(idx)}
+                  className={`ev-model-menu-row${row.index === safeActiveIndex ? " active" : ""}${selected ? " selected" : ""}`}
+                  onMouseEnter={() => activateRow(row.index)}
                   onClick={handleClear}
                   onKeyDown={(event) => {
                     if (event.key === "Enter" || event.key === " ") {
@@ -470,24 +374,70 @@ export function ModelChoiceMenu({
                   </span>
                 </div>
               );
-            })()}
+            }
 
-          {showPinned && (
-            <>
-              <div className="ev-model-menu-group">{t("modelMenu.pinned")}</div>
-              {pinnedModels.map((model) => renderModelRow(model, "pin"))}
-            </>
-          )}
+            const { model, index } = row;
+            const selected = sameModelChoice(model, value);
+            const pinned = pinnedKeys.includes(modelInfoKey(model));
+            const isActive = index === safeActiveIndex;
 
-          {groups.map(([provider, list]) => (
-            <div key={provider}>
-              <div className="ev-model-menu-group">
-                <ProviderIcon provider={provider} size={12} />
-                <span>{provider}</span>
+            return (
+              <div key={row.key}>
+                {row.header?.kind === "pinned" && (
+                  <div className="ev-model-menu-group">{t("modelMenu.pinned")}</div>
+                )}
+                {row.header?.kind === "provider" && (
+                  <div className="ev-model-menu-group">
+                    <ProviderIcon provider={row.header.provider} size={12} />
+                    <span>{row.header.provider}</span>
+                  </div>
+                )}
+                <div
+                  ref={(el) => {
+                    rowRefs.current[index] = el;
+                  }}
+                  role="option"
+                  tabIndex={-1}
+                  aria-selected={selected}
+                  className={`ev-model-menu-row${isActive ? " active" : ""}${selected ? " selected" : ""}`}
+                  onMouseEnter={() => activateRow(index)}
+                  onClick={() => handlePickModel(model)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      handlePickModel(model);
+                    }
+                  }}
+                >
+                  <span className="ev-truncate ev-model-menu-name">{model.name}</span>
+                  <span className="ev-model-menu-meta ev-num">
+                    {formatTokens(model.contextWindow)}
+                  </span>
+                  <EvTooltip
+                    content={pinned ? t("modelMenu.unpin") : t("modelMenu.pin")}
+                    side="top"
+                  >
+                    <button
+                      type="button"
+                      className={`ev-model-pin-btn${pinned ? " pinned" : ""}`}
+                      aria-label={pinned ? t("modelMenu.unpin") : t("modelMenu.pin")}
+                      tabIndex={-1}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        handleTogglePin(model);
+                      }}
+                    >
+                      <StarIcon width={14} height={14} />
+                    </button>
+                  </EvTooltip>
+                  <span className="ev-model-menu-check" aria-hidden="true">
+                    {selected && <CheckIcon width={15} height={15} />}
+                  </span>
+                </div>
               </div>
-              {list.map((model) => renderModelRow(model, "grp"))}
-            </div>
-          ))}
+            );
+          })}
 
           {flatRows.length === 0 && (
             <div className="ev-model-menu-empty">{t("modelMenu.empty")}</div>

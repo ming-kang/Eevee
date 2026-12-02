@@ -1,9 +1,10 @@
 import { CheckIcon, ContentCopyIcon, WrapTextIcon } from "@earendil-works/elanor-icons-react";
-import { type ReactNode, useCallback, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "../../../lib/i18n.ts";
 import { copyToClipboard } from "../../../lib/markdown-utils.ts";
 import { showToast } from "../../../lib/toasts.ts";
-import type { ToolDiagnosticItem } from "../../../lib/transcript.ts";
+import type { ToolDiagnosticItem, UserImagePart } from "../../../lib/transcript.ts";
+import type { LightboxImage } from "../../AttachmentLightbox.tsx";
 import { EvTooltip } from "../../EvTooltip.tsx";
 
 function diagnosticTone(severity: string): "negative" | "warning" | "info" | "muted" {
@@ -42,6 +43,40 @@ export function ToolDiagnosticsList({
   );
 }
 
+export function ToolImagesStrip({
+  images,
+  keyPrefix,
+  altForIndex,
+  onPreviewImage,
+}: {
+  readonly images: readonly UserImagePart[];
+  readonly keyPrefix: string;
+  readonly altForIndex: (index: number) => string;
+  readonly onPreviewImage?: (image: LightboxImage) => void;
+}) {
+  if (images.length === 0) return null;
+  return (
+    <div className="ev-tool-images">
+      {images.map((img, idx) => {
+        const src = `data:${img.mimeType};base64,${img.data}`;
+        const alt = altForIndex(idx);
+        const imgKey = `${keyPrefix}:${img.mimeType}:${img.data.slice(0, 24)}:${img.data.length}`;
+        return (
+          <button
+            key={imgKey}
+            type="button"
+            className="ev-tool-image-btn"
+            onClick={() => onPreviewImage?.({ src, alt })}
+          >
+            <img src={src} alt={alt} className="ev-tool-image-thumb" />
+            <span className="ev-tool-image-meta ev-mono">{img.mimeType}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export function ToolCopyIconButton({
   text,
   label,
@@ -51,13 +86,17 @@ export function ToolCopyIconButton({
 }) {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | undefined>(undefined);
+
+  useEffect(() => () => window.clearTimeout(timerRef.current), []);
 
   const handleCopy = useCallback(async () => {
     const ok = await copyToClipboard(text);
     if (!ok) return;
     setCopied(true);
     showToast(t("transcript.copied"));
-    window.setTimeout(() => setCopied(false), 1200);
+    window.clearTimeout(timerRef.current);
+    timerRef.current = window.setTimeout(() => setCopied(false), 1200);
   }, [text, t]);
 
   const title = label ?? t("transcript.copyCode");

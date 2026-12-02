@@ -4,7 +4,7 @@ import {
   type TicketActivity,
   type TicketDisplayStatus,
 } from "@eevee/protocol";
-import { t } from "./i18n.ts";
+import { type TranslateFn, t } from "./i18n.ts";
 
 export function formatTime(ms: number | undefined): string {
   if (ms === undefined || !Number.isFinite(ms)) return "";
@@ -63,18 +63,21 @@ export function shortPath(path: string): string {
   return `…/${parts.slice(-2).join("/")}`;
 }
 
-export function ticketDisplayStatusLabel(status: TicketDisplayStatus): string {
+export function ticketDisplayStatusLabel(
+  status: TicketDisplayStatus,
+  translate: TranslateFn = t,
+): string {
   switch (status) {
     case "draft":
-      return t("ticket.status.draft");
+      return translate("ticket.status.draft");
     case "active":
-      return t("ticket.status.active");
+      return translate("ticket.status.active");
     case "needs_you":
-      return t("ticket.status.needsYou");
+      return translate("ticket.status.needsYou");
     case "done":
-      return t("ticket.status.done");
+      return translate("ticket.status.done");
     case "cancelled":
-      return t("ticket.status.cancelled");
+      return translate("ticket.status.cancelled");
   }
 }
 

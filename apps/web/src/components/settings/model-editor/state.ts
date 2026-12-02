@@ -1,12 +1,13 @@
-import type {
-  BuiltinFieldDiff,
-  CompatFieldInfo,
-  ModelDetail,
-  ThinkingLevelConfig,
-  UpsertProviderModelRequest,
+import {
+  type BuiltinFieldDiff,
+  type CompatFieldInfo,
+  deepEqualJson,
+  type ModelDetail,
+  type ThinkingLevelConfig,
+  type UpsertProviderModelRequest,
 } from "@eevee/protocol";
 import { t } from "../../../lib/i18n.ts";
-import { deepEqualJson, isRecord } from "../../../lib/object.ts";
+import { isRecord } from "../../../lib/object.ts";
 import {
   cloneThinkingLevels,
   defaultThinkingLevels,
@@ -31,6 +32,16 @@ export const ADVANCED_KEYS = [
 export type AdvancedKey = (typeof ADVANCED_KEYS)[number];
 export type AdvancedTextState = Record<AdvancedKey, string>;
 
+export type CompatFieldDraft =
+  | { readonly kind: "boolean"; readonly value: boolean | undefined; readonly touched?: boolean }
+  | { readonly kind: "enum"; readonly value: string; readonly touched?: boolean }
+  | { readonly kind: "text"; readonly text: string; readonly touched?: boolean };
+
+export type ModelEditorCompatState = {
+  readonly fields: Record<string, CompatFieldDraft>;
+  readonly extras: Record<string, unknown>;
+};
+
 export type ModelEditorTarget = {
   readonly providerId: string;
   readonly providerApi?: string;
@@ -54,9 +65,7 @@ export type ModelEditorDraft = {
   readonly costCacheRead: string;
   readonly costCacheWrite: string;
   readonly thinkingLevels: ThinkingLevelConfig;
-  readonly compatValues: Record<string, unknown>;
-  readonly compatText: Record<string, string>;
-  readonly compatTouched: Record<string, boolean>;
+  readonly compat: ModelEditorCompatState;
   readonly advancedText: AdvancedTextState;
 };
 
@@ -107,22 +116,88 @@ export function serializeCompatField(field: CompatFieldInfo, value: unknown): st
   return "";
 }
 
+function buildCompatState(
+  rawCompat: Record<string, unknown> | undefined,
+  compatFields: readonly CompatFieldInfo[],
+): ModelEditorCompatState {
+  const fields: Record<string, CompatFieldDraft> = {};
+  const knownKeys = new Set<string>();
+  for (const field of compatFields) {
+    knownKeys.add(field.key);
+    const raw = rawCompat?.[field.key];
+    if (field.kind === "boolean") {
+      fields[field.key] = {
+        kind: "boolean",
+        value: typeof raw === "boolean" ? raw : undefined,
+      };
+    } else if (field.kind === "enum") {
+      fields[field.key] = {
+        kind: "enum",
+        value: typeof raw === "string" ? raw : "",
+      };
+    } else {
+      fields[field.key] = {
+        kind: "text",
+        text: serializeCompatField(field, raw),
+      };
+    }
+  }
+  const extras: Record<string, unknown> = {};
+  if (rawCompat) {
+    for (const [key, value] of Object.entries(rawCompat)) {
+      if (!knownKeys.has(key) && value !== undefined) {
+        extras[key] = value;
+      }
+    }
+  }
+  return { fields, extras };
+}
+
+export function getCompatFieldBoolean(
+  field: CompatFieldInfo,
+  compat: ModelEditorCompatState,
+): boolean | undefined {
+  const entry = compat.fields[field.key];
+  if (entry?.kind === "boolean") return entry.value;
+  const extra = compat.extras[field.key];
+  return typeof extra === "boolean" ? extra : undefined;
+}
+
+export function getCompatFieldEnum(field: CompatFieldInfo, compat: ModelEditorCompatState): string {
+  const entry = compat.fields[field.key];
+  if (entry?.kind === "enum") return entry.value;
+  const extra = compat.extras[field.key];
+  return typeof extra === "string" ? extra : "";
+}
+
+export function getCompatFieldText(field: CompatFieldInfo, compat: ModelEditorCompatState): string {
+  const entry = compat.fields[field.key];
+  if (entry?.kind === "text") return entry.text;
+  return serializeCompatField(field, compat.extras[field.key]);
+}
+
+export function isCompatFieldTouched(key: string, compat: ModelEditorCompatState): boolean {
+  return compat.fields[key]?.touched === true;
+}
+
 export function isCompatFieldConfigured(
   field: CompatFieldInfo,
-  draft: Pick<ModelEditorDraft, "compatValues" | "compatText">,
+  draft: Pick<ModelEditorDraft, "compat">,
 ): boolean {
-  const value = draft.compatValues[field.key];
-  if (field.kind === "boolean") return typeof value === "boolean";
-  if (field.kind === "enum") return typeof value === "string" && value.length > 0;
-  const text = draft.compatText[field.key] ?? serializeCompatField(field, value);
-  return text.trim().length > 0;
+  if (field.kind === "boolean") {
+    return typeof getCompatFieldBoolean(field, draft.compat) === "boolean";
+  }
+  if (field.kind === "enum") {
+    return getCompatFieldEnum(field, draft.compat).length > 0;
+  }
+  return getCompatFieldText(field, draft.compat).trim().length > 0;
 }
 
 export function filterCompatFields(
   fields: readonly CompatFieldInfo[],
   query: string,
   onlyConfigured: boolean,
-  draft: Pick<ModelEditorDraft, "compatValues" | "compatText">,
+  draft: Pick<ModelEditorDraft, "compat">,
 ): readonly CompatFieldInfo[] {
   const needle = query.trim().toLowerCase();
   return fields.filter((field) => {
@@ -145,25 +220,6 @@ function initialAdvancedText(model: ModelDetail | undefined): AdvancedTextState 
   };
 }
 
-function initialCompatText(
-  model: ModelDetail | undefined,
-  effectiveApi: string,
-  compatSchemas: Readonly<Record<string, readonly CompatFieldInfo[]>>,
-): Record<string, string> {
-  const result: Record<string, string> = {};
-  const compat = isRecord(model?.compat) ? model.compat : undefined;
-  for (const field of compatSchemas[effectiveApi] ?? []) {
-    result[field.key] = serializeCompatField(field, compat?.[field.key]);
-  }
-  return result;
-}
-
-function removeKey(value: Record<string, unknown>, key: string): Record<string, unknown> {
-  const next = { ...value };
-  delete next[key];
-  return next;
-}
-
 function costNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
@@ -180,6 +236,7 @@ export function createModelEditorDraft(
     model?.isCustom && model.baseUrl && model.baseUrl !== target.providerBaseUrl
       ? model.baseUrl
       : "";
+  const rawCompat = isRecord(model?.compat) ? model.compat : undefined;
   return {
     modelId: model?.id ?? "",
     name: model?.name ?? "",
@@ -196,9 +253,7 @@ export function createModelEditorDraft(
     costCacheRead: String(model?.cost.cacheRead ?? 0),
     costCacheWrite: String(model?.cost.cacheWrite ?? 0),
     thinkingLevels: model ? cloneThinkingLevels(model.thinkingLevels) : defaultThinkingLevels(),
-    compatValues: { ...(model?.compat ?? {}) },
-    compatText: initialCompatText(model, effectiveApi, compatSchemas),
-    compatTouched: {},
+    compat: buildCompatState(rawCompat, compatSchemas[effectiveApi] ?? []),
     advancedText: initialAdvancedText(model),
   };
 }
@@ -237,16 +292,10 @@ export function applyCandidateDiffs(
     } else if (diff.field === "thinkingLevelMap") {
       next = { ...next, thinkingLevels: thinkingLevelsFromMap(value) };
     } else if (diff.field === "compat") {
-      const nextCompat = isRecord(value) ? { ...value } : {};
-      const nextCompatText: Record<string, string> = {};
-      for (const field of compatFields) {
-        nextCompatText[field.key] = serializeCompatField(field, nextCompat[field.key]);
-      }
+      const nextCompat = isRecord(value) ? value : undefined;
       next = {
         ...next,
-        compatValues: nextCompat,
-        compatText: nextCompatText,
-        compatTouched: {},
+        compat: buildCompatState(nextCompat, compatFields),
       };
     } else if (
       diff.field === "inputLimits" ||
@@ -278,25 +327,35 @@ export function modelEditorReducer(
     case "setCompatBoolean":
       return {
         ...state,
-        compatTouched: { ...state.compatTouched, [action.key]: true },
-        compatValues:
-          action.enabled === undefined
-            ? removeKey(state.compatValues, action.key)
-            : { ...state.compatValues, [action.key]: action.enabled },
+        compat: {
+          ...state.compat,
+          fields: {
+            ...state.compat.fields,
+            [action.key]: { kind: "boolean", value: action.enabled, touched: true },
+          },
+        },
       };
     case "setCompatEnum":
       return {
         ...state,
-        compatTouched: { ...state.compatTouched, [action.key]: true },
-        compatValues: action.value
-          ? { ...state.compatValues, [action.key]: action.value }
-          : removeKey(state.compatValues, action.key),
+        compat: {
+          ...state.compat,
+          fields: {
+            ...state.compat.fields,
+            [action.key]: { kind: "enum", value: action.value, touched: true },
+          },
+        },
       };
     case "setCompatText":
       return {
         ...state,
-        compatTouched: { ...state.compatTouched, [action.key]: true },
-        compatText: { ...state.compatText, [action.key]: action.value },
+        compat: {
+          ...state.compat,
+          fields: {
+            ...state.compat.fields,
+            [action.key]: { kind: "text", text: action.value, touched: true },
+          },
+        },
       };
     case "setAdvancedText":
       return {
@@ -308,51 +367,83 @@ export function modelEditorReducer(
   }
 }
 
+function normalizeDraftForComparison(draft: ModelEditorDraft) {
+  const compatEntries: Record<string, unknown> = { ...draft.compat.extras };
+  for (const [key, entry] of Object.entries(draft.compat.fields)) {
+    if (entry.kind === "boolean") {
+      if (entry.value !== undefined) compatEntries[key] = entry.value;
+    } else if (entry.kind === "enum") {
+      if (entry.value !== "") compatEntries[key] = entry.value;
+    } else {
+      const trimmed = entry.text.trim();
+      if (trimmed !== "") compatEntries[key] = trimmed;
+    }
+  }
+  return {
+    modelId: draft.modelId.trim(),
+    name: draft.name.trim(),
+    apiValue: draft.apiValue.trim(),
+    baseUrlValue: draft.baseUrlValue.trim(),
+    contextWindow: draft.contextWindow.trim(),
+    maxTokens: draft.maxTokens.trim(),
+    reasoning: draft.reasoning,
+    imageInput: draft.imageInput,
+    costInput: draft.costInput.trim(),
+    costOutput: draft.costOutput.trim(),
+    costCacheRead: draft.costCacheRead.trim(),
+    costCacheWrite: draft.costCacheWrite.trim(),
+    thinkingLevels: draft.thinkingLevels,
+    compat: compatEntries,
+    advancedText: Object.fromEntries(
+      ADVANCED_KEYS.map((key) => [key, draft.advancedText[key].trim()]),
+    ),
+  };
+}
+
+export function hasModelDraftChanges(
+  initialDraft: ModelEditorDraft,
+  currentDraft: ModelEditorDraft,
+): boolean {
+  return !deepEqualJson(
+    normalizeDraftForComparison(initialDraft),
+    normalizeDraftForComparison(currentDraft),
+  );
+}
+
 type CostKey = "input" | "output" | "cacheRead" | "cacheWrite";
 
 function buildCompatPayload(
   draft: ModelEditorDraft,
   compatFields: readonly CompatFieldInfo[],
 ): Record<string, unknown> {
-  const next: Record<string, unknown> = { ...draft.compatValues };
+  const next: Record<string, unknown> = { ...draft.compat.extras };
   for (const field of compatFields) {
-    if (draft.compatTouched[field.key] !== true) continue;
-    const raw = draft.compatText[field.key] ?? serializeCompatField(field, next[field.key]);
     if (field.kind === "boolean") {
-      if (typeof next[field.key] === "boolean") continue;
-      delete next[field.key];
+      const val = getCompatFieldBoolean(field, draft.compat);
+      if (typeof val === "boolean") next[field.key] = val;
+      else delete next[field.key];
     } else if (field.kind === "enum") {
-      const value = next[field.key];
-      if (typeof value === "string" && value) continue;
-      delete next[field.key];
-    } else if (!raw.trim()) {
-      delete next[field.key];
-    } else if (field.kind === "number") {
-      next[field.key] = parseFiniteNumber(raw, `compat.${field.key}`);
-    } else if (field.kind === "stringMap") {
-      const parsed = parseKeyValueLines(raw, `compat.${field.key}`);
-      if (parsed) next[field.key] = parsed;
+      const val = getCompatFieldEnum(field, draft.compat);
+      if (val) next[field.key] = val;
       else delete next[field.key];
     } else {
-      const parsed = parseJsonObject(raw, `compat.${field.key}`);
-      if (parsed) next[field.key] = parsed;
-      else delete next[field.key];
+      const raw = getCompatFieldText(field, draft.compat);
+      if (!raw.trim()) {
+        delete next[field.key];
+      } else if (field.kind === "number") {
+        next[field.key] = parseFiniteNumber(raw, `compat.${field.key}`);
+      } else if (field.kind === "stringMap") {
+        const parsed = parseKeyValueLines(raw, `compat.${field.key}`);
+        if (parsed) next[field.key] = parsed;
+        else delete next[field.key];
+      } else {
+        const parsed = parseJsonObject(raw, `compat.${field.key}`);
+        if (parsed) next[field.key] = parsed;
+        else delete next[field.key];
+      }
     }
   }
   return next;
-}
-
-export function hasModelDraftChanges(
-  target: ModelEditorTarget,
-  draft: ModelEditorDraft,
-  compatFields: readonly CompatFieldInfo[],
-): boolean {
-  if (target.model === undefined) return true;
-  try {
-    return Object.keys(buildModelUpsertRequest(target, draft, compatFields)).length > 0;
-  } catch {
-    return true;
-  }
 }
 
 export function buildModelUpsertRequest(

@@ -3,11 +3,8 @@ import type { ProjectSummary } from "@eevee/protocol";
 import { type FormEvent, useState } from "react";
 import { api } from "../lib/api.ts";
 import { useI18n } from "../lib/i18n.ts";
-import {
-  inferProjectNameFromWorkspaces,
-  mergeWorkspacePaths,
-  WorkspacesField,
-} from "./WorkspacesField.tsx";
+import { inferProjectNameFromWorkspaces, mergeWorkspacePaths } from "../lib/workspace-paths.ts";
+import { WorkspacesField } from "./WorkspacesField.tsx";
 
 export type ProjectModalProps = {
   readonly open: boolean;

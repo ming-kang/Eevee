@@ -4,7 +4,7 @@ import { useI18n } from "../../../lib/i18n.ts";
 import {
   type DispatchAction,
   type DisplayItem,
-  parseTicketSnapshot,
+  ticketSnapshotFromDetails,
 } from "../../../lib/transcript.ts";
 import { Markdown } from "../../Markdown.tsx";
 import { DisclosureLine } from "../DisclosureLine.tsx";
@@ -45,7 +45,7 @@ function DispatchActionBody({
   readonly onInspectTicket?: (ticketId: TicketId) => void;
 }) {
   const isError = act.status === "err";
-  const snapshot = !isError && act.detail ? parseTicketSnapshot(act.detail) : undefined;
+  const snapshot = !isError ? ticketSnapshotFromDetails(act.details) : undefined;
   const isMultilineDetail = Boolean(act.detail?.includes("\n"));
 
   const headerLeft = showHeader ? (

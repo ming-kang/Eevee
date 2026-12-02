@@ -15,9 +15,9 @@ import { useI18n } from "../../../lib/i18n.ts";
 import { EvDropdown } from "../../EvDropdown.tsx";
 import { HeadersEditor } from "../HeadersEditor.tsx";
 import {
-  EXPOSURE_OPTIONS,
   exposureDescKey,
   exposureLabelKey,
+  MCP_EXPOSURE_ORDER,
   normalizeExposure,
   type ServerFormState,
 } from "./codec.ts";
@@ -124,10 +124,10 @@ export function McpServerForm({ initialForm, isProject, onSubmit, onCancel }: Mc
               ariaLabel={t("mcp.form.exposure")}
               disabled={saving}
               value={form.exposure}
-              options={EXPOSURE_OPTIONS.map((opt) => ({
-                value: opt.value,
-                label: t(exposureLabelKey(opt.value)),
-                description: t(exposureDescKey(opt.value)),
+              options={MCP_EXPOSURE_ORDER.map((value) => ({
+                value,
+                label: t(exposureLabelKey(value)),
+                description: t(exposureDescKey(value)),
               }))}
               onChange={(next) => patchForm({ exposure: normalizeExposure(next) })}
             />

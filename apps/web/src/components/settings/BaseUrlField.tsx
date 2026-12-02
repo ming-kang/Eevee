@@ -24,7 +24,7 @@ export function BaseUrlPreview({
   const resolvedPreviewPrefix = previewPrefix ?? t("baseUrl.effectiveUrlPrefix");
   const resolvedWarningText = warningText ?? t("baseUrl.duplicateV1Warning");
   const trimmed = baseUrl.trim();
-  const error = trimmed ? validateBaseUrl(trimmed) : undefined;
+  const error = trimmed ? validateBaseUrl(trimmed, t) : undefined;
   const effectiveUrl = previewBaseUrl !== undefined ? previewBaseUrl.trim() : trimmed;
   const note =
     describeConnectionUrl(api, effectiveUrl || undefined) ?? (trimmed ? undefined : fallbackNote);

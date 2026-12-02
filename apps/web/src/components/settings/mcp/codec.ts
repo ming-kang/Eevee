@@ -1,17 +1,24 @@
 import {
   DEFAULT_MCP_EXPOSURE,
-  isMcpHttpConfig,
   MCP_EXPOSURES,
   MCP_SERVER_NAME_RE,
   type McpExposure,
+  type McpHttpServerConfigPayload,
+  type McpOAuthConfigPayload,
+  type McpServerConfigPayload,
+  type McpServerEntryInput,
   type McpServerSnapshotPayload,
   type McpServerStatusPayload,
+  type McpStdioServerConfigPayload,
   mcpConnectionFieldsMatch,
   normalizeMcpExposure,
+  PutGlobalMcpConfigRequestSchema,
+  PutMcpConfigRequestSchema,
+  parseWithSchema,
 } from "@eevee/protocol";
-import { type LocaleKey, t } from "../../../lib/i18n.ts";
+import { type LocaleKey, type TranslateFn, t } from "../../../lib/i18n.ts";
 import { isRecord } from "../../../lib/object.ts";
-import { type HeaderRow, headersToRows, rowsToHeaders } from "../header-rows.ts";
+import { type HeaderRow, headersToRows, rowsToEnvMap, rowsToHeaders } from "../header-rows.ts";
 
 export {
   DEFAULT_MCP_EXPOSURE as DEFAULT_EXPOSURE,
@@ -48,10 +55,9 @@ const EXPOSURE_PRIORITY: Readonly<Record<McpExposure, number>> = {
   hidden: 3,
 };
 
-export const EXPOSURE_OPTIONS: readonly { readonly value: McpExposure; readonly label: string }[] =
-  [...MCP_EXPOSURES]
-    .sort((a, b) => EXPOSURE_PRIORITY[a] - EXPOSURE_PRIORITY[b])
-    .map((value) => ({ value, label: t(EXPOSURE_LABEL_KEYS[value]) }));
+export const MCP_EXPOSURE_ORDER: readonly McpExposure[] = [...MCP_EXPOSURES].sort(
+  (a, b) => EXPOSURE_PRIORITY[a] - EXPOSURE_PRIORITY[b],
+);
 
 export type TransportKind = "stdio" | "http";
 export type OAuthClientRegistration = "" | "auto" | "dcr" | "cimd";
@@ -91,73 +97,69 @@ export type ServerLogsState = {
   readonly error?: string;
 };
 
-function asString(value: unknown): string | undefined {
-  return typeof value === "string" ? value : undefined;
+export function isStdioEntry(
+  config: McpServerEntryInput | undefined,
+): config is McpStdioServerConfigPayload {
+  return config !== undefined && "command" in config;
 }
 
-function asNumber(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
-}
-
-function asStringArray(value: unknown): string[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  return value.filter((item): item is string => typeof item === "string");
-}
-
-function asStringMap(value: unknown): Record<string, string> | undefined {
-  if (!isRecord(value)) return undefined;
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(value)) {
-    if (typeof v === "string") out[k] = v;
-  }
-  return out;
+export function isHttpEntry(
+  config: McpServerEntryInput | undefined,
+): config is McpHttpServerConfigPayload {
+  return config !== undefined && "url" in config;
 }
 
 export function getExplicitToolExposure(
-  config: Record<string, unknown> | undefined,
+  config: McpServerEntryInput | undefined,
 ): Record<string, McpExposure> {
-  if (!config || !isRecord(config.toolExposure)) return {};
+  if (!config?.toolExposure) return {};
   const out: Record<string, McpExposure> = {};
   for (const [tool, raw] of Object.entries(config.toolExposure)) {
-    if (typeof raw === "string") out[tool] = normalizeMcpExposure(raw);
+    out[tool] = normalizeMcpExposure(raw);
   }
   return out;
 }
 
-export function statusMeta(status: McpServerStatusPayload): {
+export function statusMeta(
+  status: McpServerStatusPayload,
+  translate: TranslateFn = t,
+): {
   readonly label: string;
   readonly stage: "done" | "working" | "queued" | "answer" | "blocked" | "idle";
   readonly tone?: "positive" | "warning" | "negative" | "info" | "muted";
 } {
   switch (status) {
     case "connected":
-      return { label: t("mcp.status.connected"), stage: "done", tone: "positive" };
+      return { label: translate("mcp.status.connected"), stage: "done", tone: "positive" };
     case "connecting":
-      return { label: t("mcp.status.connecting"), stage: "working" };
+      return { label: translate("mcp.status.connecting"), stage: "working" };
     case "idle":
-      return { label: t("mcp.status.idle"), stage: "queued" };
+      return { label: translate("mcp.status.idle"), stage: "queued" };
     case "auth_required":
-      return { label: t("mcp.status.authRequired"), stage: "answer", tone: "warning" };
+      return { label: translate("mcp.status.authRequired"), stage: "answer", tone: "warning" };
     case "degraded":
-      return { label: t("mcp.status.degraded"), stage: "answer", tone: "warning" };
+      return { label: translate("mcp.status.degraded"), stage: "answer", tone: "warning" };
     case "disconnected":
-      return { label: t("mcp.status.disconnected"), stage: "idle", tone: "warning" };
+      return { label: translate("mcp.status.disconnected"), stage: "idle", tone: "warning" };
     case "failed":
-      return { label: t("mcp.status.failed"), stage: "blocked", tone: "negative" };
+      return { label: translate("mcp.status.failed"), stage: "blocked", tone: "negative" };
     case "disabled":
-      return { label: t("mcp.status.disabled"), stage: "idle", tone: "muted" };
+      return { label: translate("mcp.status.disabled"), stage: "idle", tone: "muted" };
     case "closed":
-      return { label: t("mcp.status.closed"), stage: "idle", tone: "muted" };
+      return { label: translate("mcp.status.closed"), stage: "idle", tone: "muted" };
   }
 }
 
-export function scopeBadge(scope: McpServerSnapshotPayload["scope"]): {
+export function scopeBadge(
+  scope: McpServerSnapshotPayload["scope"],
+  translate: TranslateFn = t,
+): {
   readonly label: string;
   readonly tone?: "info" | "warning";
 } | null {
-  if (scope === "project") return { label: t("mcp.scope.project"), tone: "info" };
-  if (scope === "override") return { label: t("mcp.scope.override"), tone: "warning" };
-  if (scope === "global") return { label: t("mcp.scope.global") };
+  if (scope === "project") return { label: translate("mcp.scope.project"), tone: "info" };
+  if (scope === "override") return { label: translate("mcp.scope.override"), tone: "warning" };
+  if (scope === "global") return { label: translate("mcp.scope.global") };
   return null;
 }
 
@@ -192,81 +194,75 @@ export function createBlankForm(): ServerFormState {
 
 export function formFromConfig(
   name: string,
-  config: Record<string, unknown> | undefined,
+  config: McpServerEntryInput | undefined,
   snapshot: McpServerSnapshotPayload | undefined,
 ): ServerFormState {
-  const isHttp =
-    isMcpHttpConfig(config) ||
-    (config?.command === undefined && config?.type === undefined && snapshot?.transport === "http");
-  const roles = isRecord(config?.roles) ? config.roles : undefined;
-  const oauth = isRecord(config?.oauth) ? config.oauth : undefined;
-  const reg = asString(oauth?.clientRegistration);
-  const clientRegistration: OAuthClientRegistration =
-    reg === "auto" || reg === "dcr" || reg === "cimd" ? reg : "";
+  const stdio = isStdioEntry(config) ? config : undefined;
+  const http = isHttpEntry(config) ? config : undefined;
+  const isHttp = http !== undefined || (stdio === undefined && snapshot?.transport === "http");
+  const oauth = http?.oauth;
 
   return {
     mode: "edit",
     originalName: name,
     name,
     transport: isHttp ? "http" : "stdio",
-    enabled: config?.enabled !== undefined ? config.enabled !== false : (snapshot?.enabled ?? true),
-    description: asString(config?.description) ?? snapshot?.description ?? "",
-    command: asString(config?.command) ?? "",
-    argsText: (asStringArray(config?.args) ?? []).join("\n"),
-    cwd: asString(config?.cwd) ?? "",
-    envRows: headersToRows(asStringMap(config?.env)),
-    url: asString(config?.url) ?? "",
-    headerRows: headersToRows(asStringMap(config?.headers)),
-    timeoutText: asNumber(config?.timeout) !== undefined ? String(config?.timeout) : "",
+    enabled: config?.enabled ?? snapshot?.enabled ?? true,
+    description: config?.description ?? snapshot?.description ?? "",
+    command: stdio?.command ?? "",
+    argsText: (stdio?.args ?? []).join("\n"),
+    cwd: stdio?.cwd ?? "",
+    envRows: headersToRows(stdio?.env),
+    url: http?.url ?? "",
+    headerRows: headersToRows(http?.headers),
+    timeoutText: config?.timeout !== undefined ? String(config.timeout) : "",
     exposure:
       config?.exposure !== undefined
         ? normalizeMcpExposure(config.exposure)
         : (snapshot?.exposure ?? DEFAULT_MCP_EXPOSURE),
-    roleRouter:
-      roles?.router !== undefined ? roles.router !== false : (snapshot?.roles?.router ?? true),
-    roleWorker:
-      roles?.worker !== undefined ? roles.worker !== false : (snapshot?.roles?.worker ?? true),
-    oauthClientId: asString(oauth?.clientId) ?? "",
-    oauthClientSecret: asString(oauth?.clientSecret) ?? "",
-    oauthScope: asString(oauth?.scope) ?? "",
-    oauthCallbackPort:
-      asNumber(oauth?.callbackPort) !== undefined ? String(oauth?.callbackPort) : "",
-    oauthCallbackUrl: asString(oauth?.callbackUrl) ?? "",
-    oauthClientName: asString(oauth?.clientName) ?? "",
-    oauthClientRegistration: clientRegistration,
-    oauthAuthServerMetadataUrl: asString(oauth?.authServerMetadataUrl) ?? "",
+    roleRouter: config?.roles?.router ?? snapshot?.roles?.router ?? true,
+    roleWorker: config?.roles?.worker ?? snapshot?.roles?.worker ?? true,
+    oauthClientId: oauth?.clientId ?? "",
+    oauthClientSecret: oauth?.clientSecret ?? "",
+    oauthScope: oauth?.scope ?? "",
+    oauthCallbackPort: oauth?.callbackPort !== undefined ? String(oauth.callbackPort) : "",
+    oauthCallbackUrl: oauth?.callbackUrl ?? "",
+    oauthClientName: oauth?.clientName ?? "",
+    oauthClientRegistration: oauth?.clientRegistration ?? "",
+    oauthAuthServerMetadataUrl: oauth?.authServerMetadataUrl ?? "",
     oauthAdvancedOpen: oauth !== undefined && Object.keys(oauth).length > 0,
   };
 }
 
-export function validateServerName(rawName: string): string {
+export function validateServerName(rawName: string, translate: TranslateFn = t): string {
   const serverName = rawName.trim();
   if (!serverName) {
-    throw new Error(t("mcp.error.nameRequired"));
+    throw new Error(translate("mcp.error.nameRequired"));
   }
   if (!MCP_SERVER_NAME_RE.test(serverName)) {
-    throw new Error(t("mcp.error.nameInvalid"));
+    throw new Error(translate("mcp.error.nameInvalid"));
   }
   return serverName;
 }
 
 export function buildConfigFromForm(
   form: ServerFormState,
-  existingConfig: Record<string, unknown> | undefined,
-): Record<string, unknown> {
+  existingConfig: McpServerEntryInput | undefined,
+  translate: TranslateFn = t,
+): McpServerConfigPayload {
   const timeoutRaw = form.timeoutText.trim();
   let timeout: number | undefined;
   if (timeoutRaw !== "") {
     const parsed = Number(timeoutRaw);
     if (!Number.isFinite(parsed) || parsed <= 0) {
-      throw new Error(t("mcp.error.invalidTimeout"));
+      throw new Error(translate("mcp.error.invalidTimeout"));
     }
     timeout = parsed;
   }
 
   const description = form.description.trim();
   const existingToolExposure = getExplicitToolExposure(existingConfig);
-  const base: Record<string, unknown> = {
+  const base = {
     enabled: form.enabled,
     ...(description ? { description } : {}),
     ...(timeout !== undefined ? { timeout } : {}),
@@ -280,43 +276,44 @@ export function buildConfigFromForm(
 
   if (form.transport === "stdio") {
     const command = form.command.trim();
-    if (!command) throw new Error(t("mcp.error.missingCommand"));
+    if (!command) throw new Error(translate("mcp.error.missingCommand"));
     const args = form.argsText
       .split(/\r?\n/)
       .map((line) => line.trim())
       .filter((line) => line.length > 0);
     const cwd = form.cwd.trim();
-    const env = rowsToHeaders(form.envRows, t("mcp.label.env"));
-    return {
+    const env = rowsToEnvMap(form.envRows, translate("mcp.label.env"), translate);
+    const config: McpStdioServerConfigPayload = {
       ...base,
       command,
       ...(args.length > 0 ? { args } : {}),
       ...(cwd ? { cwd } : {}),
       ...(env ? { env } : {}),
     };
+    return config;
   }
 
   const url = form.url.trim();
-  if (!url) throw new Error(t("mcp.error.missingUrl"));
+  if (!url) throw new Error(translate("mcp.error.missingUrl"));
   let parsedUrl: URL;
   try {
     parsedUrl = new URL(url);
   } catch {
-    throw new Error(t("mcp.error.invalidUrl"));
+    throw new Error(translate("mcp.error.invalidUrl"));
   }
   if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
-    throw new Error(t("mcp.error.invalidUrlScheme"));
+    throw new Error(translate("mcp.error.invalidUrlScheme"));
   }
-  const headers = rowsToHeaders(form.headerRows, t("mcp.label.headers"));
+  const headers = rowsToHeaders(form.headerRows, translate("mcp.label.headers"), translate);
 
-  const oauth: Record<string, unknown> = {};
+  const oauth: McpOAuthConfigPayload = {};
   if (form.oauthClientId.trim()) oauth.clientId = form.oauthClientId.trim();
   if (form.oauthClientSecret.trim()) oauth.clientSecret = form.oauthClientSecret.trim();
   if (form.oauthScope.trim()) oauth.scope = form.oauthScope.trim();
   if (form.oauthCallbackPort.trim()) {
     const port = Number(form.oauthCallbackPort.trim());
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
-      throw new Error(t("mcp.error.invalidCallbackPort"));
+      throw new Error(translate("mcp.error.invalidCallbackPort"));
     }
     oauth.callbackPort = port;
   }
@@ -329,57 +326,67 @@ export function buildConfigFromForm(
     oauth.authServerMetadataUrl = form.oauthAuthServerMetadataUrl.trim();
   }
 
-  return {
+  const config: McpHttpServerConfigPayload = {
     ...base,
     url,
     ...(headers ? { headers } : {}),
     ...(Object.keys(oauth).length > 0 ? { oauth } : {}),
   };
+  return config;
 }
 
-export function targetSummary(config: Record<string, unknown> | undefined): string | undefined {
-  if (!config) return undefined;
-  if (typeof config.url === "string") return config.url;
-  if (typeof config.command === "string") {
-    const args = asStringArray(config.args) ?? [];
+export function targetSummary(config: McpServerEntryInput | undefined): string | undefined {
+  if (isHttpEntry(config)) return config.url;
+  if (isStdioEntry(config)) {
+    const args = config.args ?? [];
     return args.length > 0 ? `${config.command} ${args.join(" ")}` : config.command;
   }
   return undefined;
 }
 
-export function normalizeServerMap(
-  raw: Readonly<Record<string, unknown>> | undefined,
-): Record<string, Record<string, unknown>> {
-  if (!raw) return {};
-  const out: Record<string, Record<string, unknown>> = {};
-  for (const [k, v] of Object.entries(raw)) {
-    if (isRecord(v)) out[k] = v;
-  }
-  return out;
-}
-
-export function parseImportJson(rawText: string): Record<string, Record<string, unknown>> {
+export function parseImportJson(
+  rawText: string,
+  scope: "global",
+  translate?: TranslateFn,
+): Record<string, McpServerConfigPayload>;
+export function parseImportJson(
+  rawText: string,
+  scope?: "project",
+  translate?: TranslateFn,
+): Record<string, McpServerEntryInput>;
+export function parseImportJson(
+  rawText: string,
+  scope: "global" | "project",
+  translate?: TranslateFn,
+): Record<string, McpServerEntryInput>;
+export function parseImportJson(
+  rawText: string,
+  scope: "global" | "project" = "project",
+  translate: TranslateFn = t,
+): Record<string, McpServerEntryInput> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawText);
   } catch (err) {
     throw new Error(
-      t("mcp.error.jsonParse", { error: err instanceof Error ? err.message : String(err) }),
+      translate("mcp.error.jsonParse", { error: err instanceof Error ? err.message : String(err) }),
     );
   }
   if (!isRecord(parsed)) {
-    throw new Error(t("mcp.error.jsonRootObject"));
+    throw new Error(translate("mcp.error.jsonRootObject"));
   }
   const source = "mcpServers" in parsed ? parsed.mcpServers : parsed;
   if (!isRecord(source)) {
-    throw new Error(t("mcp.error.jsonMcpServersObject"));
+    throw new Error(translate("mcp.error.jsonMcpServersObject"));
   }
-  const servers: Record<string, Record<string, unknown>> = {};
   for (const [name, entry] of Object.entries(source)) {
     if (!isRecord(entry)) {
-      throw new Error(t("mcp.error.jsonServerObject", { name }));
+      throw new Error(translate("mcp.error.jsonServerObject", { name }));
     }
-    servers[name] = entry;
   }
-  return servers;
+  if (scope === "global") {
+    return parseWithSchema(PutGlobalMcpConfigRequestSchema, { servers: source }, "MCP config")
+      .servers;
+  }
+  return parseWithSchema(PutMcpConfigRequestSchema, { servers: source }, "MCP config").servers;
 }

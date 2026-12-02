@@ -1,4 +1,4 @@
-import type { ProjectId, TicketId } from "@eevee/protocol";
+import { type ProjectId, TICKET_ID_RE, type TicketId } from "@eevee/protocol";
 import { useCallback, useEffect, useState } from "react";
 
 export type SettingsSection =
@@ -39,8 +39,6 @@ const SETTINGS_SECTIONS: ReadonlySet<string> = new Set<SettingsSection>([
   "config",
   "system",
 ]);
-
-const TICKET_ID_RE = /^ticket-[a-z0-9]{6}$/;
 
 export const LAST_PROJECT_STORAGE_KEY = "eevee.lastProjectId";
 

@@ -13,6 +13,7 @@ import {
   buildModelUpsertRequest,
   createModelEditorDraft,
   filterCompatFields,
+  getCompatFieldText,
   hasModelDraftChanges,
   isCompatFieldConfigured,
   modelEditorReducer,
@@ -84,12 +85,16 @@ function makeModelDetail(overrides: Partial<ModelDetail> = {}): ModelDetail {
   };
 }
 
+const COMPAT_DELAY_FIELD: CompatFieldInfo = { key: "customDelayMs", kind: "number" };
+const COMPAT_HEADERS_FIELD: CompatFieldInfo = { key: "extraHeaders", kind: "stringMap" };
+const COMPAT_RAW_FIELD: CompatFieldInfo = { key: "rawCompat", kind: "json" };
+
 const COMPAT_FIELDS: readonly CompatFieldInfo[] = [
   { key: "supportsStore", kind: "boolean" },
   { key: "maxTokensField", kind: "enum", options: ["max_tokens", "max_completion_tokens"] },
-  { key: "customDelayMs", kind: "number" },
-  { key: "extraHeaders", kind: "stringMap" },
-  { key: "rawCompat", kind: "json" },
+  COMPAT_DELAY_FIELD,
+  COMPAT_HEADERS_FIELD,
+  COMPAT_RAW_FIELD,
 ];
 
 const COMPAT_SCHEMAS: Record<string, CompatFieldInfo[]> = {
@@ -206,9 +211,9 @@ test("createModelEditorDraft initializes create and edit drafts including compat
   assert.equal(editDraft.modelId, "gpt-4o");
   assert.equal(editDraft.reasoning, true);
   assert.equal(editDraft.imageInput, true);
-  assert.equal(editDraft.compatText.customDelayMs, "50");
-  assert.equal(editDraft.compatText.extraHeaders, "X-Mode=fast");
-  assert.match(editDraft.compatText.rawCompat ?? "", /"nested": true/);
+  assert.equal(getCompatFieldText(COMPAT_DELAY_FIELD, editDraft.compat), "50");
+  assert.equal(getCompatFieldText(COMPAT_HEADERS_FIELD, editDraft.compat), "X-Mode=fast");
+  assert.match(getCompatFieldText(COMPAT_RAW_FIELD, editDraft.compat), /"nested": true/);
   assert.match(editDraft.advancedText.headers, /"Authorization": "Bearer \$TOKEN"/);
   assert.match(editDraft.advancedText.promptCache, /"enabled": true/);
 });
@@ -386,8 +391,13 @@ test("applyCandidateDiffs applies only applicable diffs and updates compat/think
   assert.equal(updated.costCacheWrite, "0.25");
   assert.equal(updated.thinkingLevels.high.mappedTo, "xhigh");
   assert.equal(updated.thinkingLevels.xhigh.enabled, true);
-  assert.deepEqual(updated.compatValues, { customDelayMs: 25 });
-  assert.equal(updated.compatText.customDelayMs, "25");
+  assert.equal(getCompatFieldText(COMPAT_DELAY_FIELD, updated.compat), "25");
+  assert.equal(
+    updated.compat.fields.supportsStore?.kind === "boolean"
+      ? updated.compat.fields.supportsStore.value
+      : null,
+    undefined,
+  );
   assert.match(updated.advancedText.samplingParams, /"temperature": 0\.7/);
 });
 
@@ -568,8 +578,9 @@ test("tri-state compat booleans distinguish default, true, and false and support
     model,
   };
 
-  let draft = createModelEditorDraft(target, schemas);
-  assert.equal(hasModelDraftChanges(target, draft, fields), false);
+  const initialDraft = createModelEditorDraft(target, schemas);
+  let draft = initialDraft;
+  assert.equal(hasModelDraftChanges(initialDraft, draft), false);
   assert.equal(isCompatFieldConfigured(tempField, draft), false);
   assert.equal(isCompatFieldConfigured(sigField, draft), true);
   assert.deepEqual(
@@ -590,7 +601,7 @@ test("tri-state compat booleans distinguish default, true, and false and support
     key: "supportsTemperature",
     enabled: false,
   });
-  assert.equal(hasModelDraftChanges(target, draft, fields), true);
+  assert.equal(hasModelDraftChanges(initialDraft, draft), true);
   assert.equal(isCompatFieldConfigured(tempField, draft), true);
   assert.deepEqual(buildModelUpsertRequest(target, draft, fields), {
     compat: { allowEmptySignature: true, supportsTemperature: false },
@@ -601,7 +612,7 @@ test("tri-state compat booleans distinguish default, true, and false and support
     key: "supportsTemperature",
     enabled: undefined,
   });
-  assert.equal(hasModelDraftChanges(target, draft, fields), false);
+  assert.equal(hasModelDraftChanges(initialDraft, draft), false);
   assert.equal(isCompatFieldConfigured(tempField, draft), false);
   assert.deepEqual(buildModelUpsertRequest(target, draft, fields), {});
 
@@ -613,6 +624,41 @@ test("tri-state compat booleans distinguish default, true, and false and support
   assert.deepEqual(buildModelUpsertRequest(target, draft, fields), {
     compat: null,
   });
+});
+
+test("hasModelDraftChanges compares snapshots structurally without throwing on invalid JSON drafts", () => {
+  const model = makeModelDetail({
+    headers: { Authorization: "Bearer $TOKEN" },
+    compat: { rawCompat: { ok: true } },
+  });
+  const target = {
+    providerId: "custom-openai",
+    providerApi: "openai-completions",
+    model,
+  };
+  const initialDraft = createModelEditorDraft(target, COMPAT_SCHEMAS);
+  assert.equal(hasModelDraftChanges(initialDraft, initialDraft), false);
+
+  const invalidJsonDraft = modelEditorReducer(initialDraft, {
+    type: "setAdvancedText",
+    key: "headers",
+    value: "{not-valid-json",
+  });
+  assert.equal(hasModelDraftChanges(initialDraft, invalidJsonDraft), true);
+
+  const invalidCompatDraft = modelEditorReducer(initialDraft, {
+    type: "setCompatText",
+    key: "rawCompat",
+    value: "{broken",
+  });
+  assert.equal(hasModelDraftChanges(initialDraft, invalidCompatDraft), true);
+
+  const revertedDraft = modelEditorReducer(invalidCompatDraft, {
+    type: "setCompatText",
+    key: "rawCompat",
+    value: getCompatFieldText(COMPAT_RAW_FIELD, initialDraft.compat),
+  });
+  assert.equal(hasModelDraftChanges(initialDraft, revertedDraft), false);
 });
 
 test("buildSecretInputAttrs avoids type=password to suppress password managers and masks only non-empty hidden values", () => {

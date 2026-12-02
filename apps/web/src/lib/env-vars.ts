@@ -1,57 +1,32 @@
 import { isValidEnvVarName } from "@eevee/protocol";
+import { type TranslateFn, t } from "./i18n.ts";
+import { formatKeyValueText, type KeyValueTextError, parseKeyValueText } from "./key-value.ts";
 
-function needsQuoting(value: string): boolean {
-  if (value.length === 0) return false;
-  if (value.trim() !== value) return true;
-  if (value.startsWith('"') || value.startsWith("'") || value.startsWith("#")) return true;
-  return /[\r\n\0]/.test(value);
-}
+export type EnvTextError = KeyValueTextError;
 
 export function formatEnvText(env: Readonly<Record<string, string>> | undefined): string {
-  if (!env) return "";
-  return Object.entries(env)
-    .map(([key, value]) => `${key}=${needsQuoting(value) ? JSON.stringify(value) : value}`)
-    .join("\n");
+  return formatKeyValueText(env, { quoteValues: true });
 }
 
 export function parseEnvText(text: string): {
   readonly env: Record<string, string>;
-  readonly error?: string;
+  readonly error?: EnvTextError;
 } {
-  const env: Record<string, string> = {};
-  const lines = text.split(/\r?\n/);
-  for (let i = 0; i < lines.length; i += 1) {
-    const rawLine = lines[i] ?? "";
-    const trimmed = rawLine.trim();
-    if (!trimmed || trimmed.startsWith("#")) continue;
-    const eq = rawLine.indexOf("=");
-    if (eq <= 0) {
-      return { env, error: `Line ${i + 1}: expected KEY=VALUE` };
-    }
-    const key = rawLine.slice(0, eq).trim();
-    if (!isValidEnvVarName(key)) {
-      return { env, error: `Line ${i + 1}: invalid variable name "${key}"` };
-    }
-    const rawValue = rawLine.slice(eq + 1);
-    const trimmedValue = rawValue.trim();
-    let value: string;
-    if (trimmedValue.startsWith('"') && trimmedValue.endsWith('"') && trimmedValue.length >= 2) {
-      try {
-        const parsed: unknown = JSON.parse(trimmedValue);
-        value = typeof parsed === "string" ? parsed : trimmedValue.slice(1, -1);
-      } catch {
-        value = trimmedValue.slice(1, -1);
-      }
-    } else if (
-      trimmedValue.startsWith("'") &&
-      trimmedValue.endsWith("'") &&
-      trimmedValue.length >= 2
-    ) {
-      value = trimmedValue.slice(1, -1);
-    } else {
-      value = trimmedValue;
-    }
-    env[key] = value;
+  const result = parseKeyValueText(text, {
+    allowComments: true,
+    unquoteValues: true,
+    validateKey: isValidEnvVarName,
+  });
+  return result.ok ? { env: result.value } : { env: result.value, error: result.error };
+}
+
+export function formatEnvTextError(error: EnvTextError, translate: TranslateFn = t): string {
+  switch (error.code) {
+    case "expected_pair":
+      return translate("env.error.expectedPair", { line: error.line });
+    case "missing_key":
+      return translate("env.error.missingKey", { line: error.line });
+    case "invalid_key":
+      return translate("env.error.invalidName", { line: error.line, key: error.key });
   }
-  return { env };
 }

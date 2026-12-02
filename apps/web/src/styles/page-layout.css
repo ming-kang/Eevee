@@ -312,3 +312,127 @@
   text-align: center;
   padding-block: 24px;
 }
+
+/* ── Retained Shared Header / Note / Link Utilities ─────────────────────────── */
+
+.ev-page-header {
+  min-height: var(--ev-header-h);
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px;
+  border-bottom: var(--ev-hairline) solid var(--ev-separator);
+  background: var(--ev-bg);
+}
+
+.ev-page-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex: none;
+}
+
+.ev-page-title {
+  font-size: 0.9375rem;
+  font-weight: 500;
+  color: var(--ev-fg);
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ev-breadcrumb-sep {
+  color: var(--ev-fg-subtle);
+  opacity: 0.6;
+  font-size: 0.875rem;
+  flex: none;
+}
+
+.ev-header-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--ev-separator);
+  flex: none;
+}
+
+.ev-header-tabs-root {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  align-self: stretch;
+}
+
+.ev-header-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  height: 100%;
+  border-block-end: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.ev-header-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.ev-header-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  min-inline-size: auto;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ev-fg-muted);
+  font-size: 0.875rem;
+  font-weight: 400;
+  white-space: nowrap;
+  flex: none;
+  cursor: pointer;
+}
+
+.ev-header-tab:hover:not([data-disabled]) {
+  background: var(--ev-hover);
+  color: var(--ev-fg);
+}
+
+.ev-header-tab[data-active] {
+  color: var(--ev-fg);
+  font-weight: 500;
+}
+
+.ev-header-tabs-indicator {
+  background: var(--ev-accent);
+  block-size: 2px;
+  border-radius: 999px;
+  inset-block-end: 0;
+}
+
+.ev-tab-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ev-fg-muted);
+  font-size: 0.875rem;
+  white-space: nowrap;
+  flex: none;
+  cursor: pointer;
+}
+
+.ev-tab-link:hover {
+  background: var(--ev-hover);
+  color: var(--ev-fg);
+}

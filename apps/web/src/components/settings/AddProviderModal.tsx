@@ -1,9 +1,10 @@
 import { AddIcon } from "@earendil-works/elanor-icons-react";
 import { Button, Modal, SegmentedControl } from "@earendil-works/elanor-react";
 import type { ProviderCatalogResponse, ProviderDetail } from "@eevee/protocol";
-import { type FormEvent, useEffect, useReducer, useRef, useState } from "react";
+import { type FormEvent, useEffect, useReducer, useState } from "react";
 import { api } from "../../lib/api.ts";
 import { useI18n } from "../../lib/i18n.ts";
+import { useAbortableAsync } from "../../lib/useAbortableAsync.ts";
 import { headersToRows } from "./header-rows.ts";
 import { notifyAffectedRoles } from "./provider-utils.ts";
 import { AddBuiltinProviderForm } from "./providers/AddBuiltinProviderForm.tsx";
@@ -32,49 +33,40 @@ export function AddProviderModal({
   const [loadingCatalog, setLoadingCatalog] = useState(initialCatalog === undefined);
   const [state, dispatch] = useReducer(addProviderReducer, initialCatalog, createAddProviderState);
 
-  const probeAbortRef = useRef<AbortController | undefined>(undefined);
-  const detailAbortRef = useRef<AbortController | undefined>(undefined);
+  const { run: runCatalog } = useAbortableAsync();
+  const { run: runDetail, abort: abortDetail } = useAbortableAsync();
+  const { run: runProbe } = useAbortableAsync();
 
   useEffect(() => {
-    const controller = new AbortController();
     setLoadingCatalog(true);
-    api
-      .getProviderCatalog(controller.signal)
+    void runCatalog((signal) => api.getProviderCatalog(signal))
       .then((res) => {
+        if (!res) return;
         setCatalog(res);
         dispatch({ type: "syncCatalog", catalog: res });
+        setLoadingCatalog(false);
       })
       .catch((err) => {
-        if (!controller.signal.aborted) {
-          dispatch({
-            type: "setError",
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoadingCatalog(false);
+        dispatch({
+          type: "setError",
+          error: err instanceof Error ? err.message : String(err),
+        });
+        setLoadingCatalog(false);
       });
-    return () => {
-      controller.abort();
-      probeAbortRef.current?.abort();
-      detailAbortRef.current?.abort();
-    };
-  }, []);
+  }, [runCatalog]);
 
   const selectedBuiltinId = state.builtin.selectedId;
   const selectedHasOverride =
     catalog?.providers.find((item) => item.id === selectedBuiltinId)?.hasConfigOverride === true;
 
   useEffect(() => {
-    detailAbortRef.current?.abort();
-    if (!selectedBuiltinId || !selectedHasOverride) return;
-    const controller = new AbortController();
-    detailAbortRef.current = controller;
-    api
-      .getProviderDetail(selectedBuiltinId, controller.signal)
+    if (!selectedBuiltinId || !selectedHasOverride) {
+      abortDetail();
+      return;
+    }
+    void runDetail((signal) => api.getProviderDetail(selectedBuiltinId, signal))
       .then((res) => {
-        if (controller.signal.aborted) return;
+        if (!res) return;
         dispatch({
           type: "patchBuiltin",
           patch: {
@@ -84,14 +76,12 @@ export function AddProviderModal({
         });
       })
       .catch((err) => {
-        if (!controller.signal.aborted) {
-          dispatch({
-            type: "setError",
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
+        dispatch({
+          type: "setError",
+          error: err instanceof Error ? err.message : String(err),
+        });
       });
-  }, [selectedBuiltinId, selectedHasOverride]);
+  }, [selectedBuiltinId, selectedHasOverride, runDetail, abortDetail]);
 
   const builtinProviders = catalog?.providers ?? [];
   const selectedBuiltin = builtinProviders.find((item) => item.id === selectedBuiltinId);
@@ -174,13 +164,10 @@ export function AddProviderModal({
       });
       return;
     }
-    probeAbortRef.current?.abort();
-    const controller = new AbortController();
-    probeAbortRef.current = controller;
     dispatch({ type: "startProbe" });
     try {
-      const response = await api.probeDraftProvider(request, controller.signal);
-      if (controller.signal.aborted) return;
+      const response = await runProbe((signal) => api.probeDraftProvider(request, signal));
+      if (!response) return;
       dispatch({
         type: "finishProbe",
         catalogUrl: response.catalogUrl,
@@ -189,12 +176,10 @@ export function AddProviderModal({
         error: response.error,
       });
     } catch (err) {
-      if (!controller.signal.aborted) {
-        dispatch({
-          type: "failProbe",
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
+      dispatch({
+        type: "failProbe",
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   };
 

@@ -1,0 +1,271 @@
+/* ── Tasks Master-Detail & Full-Height ANSI Terminal ──────────────────────── */
+
+.ev-tasks-panel {
+  display: flex;
+  flex-direction: column;
+}
+
+.ev-tasks-master-detail {
+  flex: 1;
+  min-height: 0;
+  gap: 10px;
+}
+
+.ev-task-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 156px;
+  overflow-y: auto;
+  flex: none;
+  padding-bottom: 8px;
+  border-bottom: var(--ev-hairline) solid var(--ev-separator);
+}
+
+.ev-task-select-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ev-fg-muted);
+  font: inherit;
+  font-size: 0.8125rem;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--ev-dur-fast) var(--ev-ease-out),
+    color var(--ev-dur-fast) var(--ev-ease-out);
+}
+
+.ev-task-select-row:hover {
+  background: var(--ev-hover);
+  color: var(--ev-fg);
+}
+
+.ev-task-select-row[data-selected="true"] {
+  background: var(--ev-selected);
+  color: var(--ev-fg);
+}
+
+.ev-task-cmd {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.78rem;
+}
+
+.ev-task-status {
+  flex: none;
+  font-size: 0.7rem;
+  color: var(--ev-fg-subtle);
+}
+
+.ev-term-pane {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ev-term-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.ev-term-controls .ev-search-field {
+  flex: 1;
+  min-width: 0;
+}
+
+.ev-term-viewport {
+  position: relative;
+  flex: 1;
+  min-height: 140px;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--ev-radius-card);
+  border: var(--ev-hairline) solid var(--ev-border);
+  background: var(--ev-code-bg);
+  overflow: hidden;
+}
+
+.ev-term-floating-bar {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ev-term-hover-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--ev-surface);
+  box-shadow: var(--ev-shadow-panel);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--ev-dur-fast) var(--ev-ease-out);
+}
+
+.ev-term-viewport:hover .ev-term-hover-tools,
+.ev-term-viewport:focus-within .ev-term-hover-tools {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: none) {
+  .ev-term-hover-tools {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+.ev-term-pinned-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--ev-surface);
+  box-shadow: var(--ev-shadow-panel);
+}
+
+.ev-term-tool-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ev-fg-muted);
+  cursor: pointer;
+  transition:
+    background-color var(--ev-dur-fast) var(--ev-ease-out),
+    color var(--ev-dur-fast) var(--ev-ease-out);
+}
+
+.ev-term-tool-btn:hover:not(:disabled) {
+  background: var(--ev-hover);
+  color: var(--ev-fg);
+}
+
+.ev-term-tool-btn[data-active="true"] {
+  color: var(--ev-accent);
+  background: var(--ev-accent-soft);
+}
+
+.ev-term-tool-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.ev-term-kill-btn {
+  color: var(--ev-danger);
+}
+
+.ev-term-pre {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  font-size: 0.76rem;
+  line-height: 1.56;
+  color: var(--ev-fg);
+  white-space: pre;
+}
+
+.ev-term-pre[data-wrap="true"] {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ev-term-footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.7rem;
+  color: var(--ev-fg-subtle);
+  padding: 0 2px;
+}
+
+.ev-term-footer-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ev-term-footer-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+/* ── ANSI SGR Classes ─────────────────────────────────────────────────────── */
+
+.ev-ansi-bold {
+  font-weight: 600;
+}
+.ev-ansi-dim {
+  opacity: 0.6;
+}
+.ev-ansi-italic {
+  font-style: italic;
+}
+.ev-ansi-underline {
+  text-decoration: underline;
+}
+.ev-ansi-strike {
+  text-decoration: line-through;
+}
+
+.ev-ansi-fg-black { color: var(--ev-ansi-black); }
+.ev-ansi-fg-red { color: var(--ev-ansi-red); }
+.ev-ansi-fg-green { color: var(--ev-ansi-green); }
+.ev-ansi-fg-yellow { color: var(--ev-ansi-yellow); }
+.ev-ansi-fg-blue { color: var(--ev-ansi-blue); }
+.ev-ansi-fg-magenta { color: var(--ev-ansi-magenta); }
+.ev-ansi-fg-cyan { color: var(--ev-ansi-cyan); }
+.ev-ansi-fg-white { color: var(--ev-ansi-white); }
+.ev-ansi-fg-bright-black { color: var(--ev-ansi-bright-black); }
+.ev-ansi-fg-bright-red { color: var(--ev-ansi-bright-red); }
+.ev-ansi-fg-bright-green { color: var(--ev-ansi-bright-green); }
+.ev-ansi-fg-bright-yellow { color: var(--ev-ansi-bright-yellow); }
+.ev-ansi-fg-bright-blue { color: var(--ev-ansi-bright-blue); }
+.ev-ansi-fg-bright-magenta { color: var(--ev-ansi-bright-magenta); }
+.ev-ansi-fg-bright-cyan { color: var(--ev-ansi-bright-cyan); }
+.ev-ansi-fg-bright-white { color: var(--ev-ansi-bright-white); }
+
+.ev-ansi-bg-black { background: color-mix(in oklab, var(--ev-ansi-black) 22%, transparent); }
+.ev-ansi-bg-red { background: color-mix(in oklab, var(--ev-ansi-red) 22%, transparent); }
+.ev-ansi-bg-green { background: color-mix(in oklab, var(--ev-ansi-green) 22%, transparent); }
+.ev-ansi-bg-yellow { background: color-mix(in oklab, var(--ev-ansi-yellow) 22%, transparent); }
+.ev-ansi-bg-blue { background: color-mix(in oklab, var(--ev-ansi-blue) 22%, transparent); }
+.ev-ansi-bg-magenta { background: color-mix(in oklab, var(--ev-ansi-magenta) 22%, transparent); }
+.ev-ansi-bg-cyan { background: color-mix(in oklab, var(--ev-ansi-cyan) 22%, transparent); }
+.ev-ansi-bg-white { background: color-mix(in oklab, var(--ev-ansi-white) 22%, transparent); }
+.ev-ansi-bg-bright-black { background: color-mix(in oklab, var(--ev-ansi-bright-black) 24%, transparent); }
+.ev-ansi-bg-bright-red { background: color-mix(in oklab, var(--ev-ansi-bright-red) 24%, transparent); }
+.ev-ansi-bg-bright-green { background: color-mix(in oklab, var(--ev-ansi-bright-green) 24%, transparent); }
+.ev-ansi-bg-bright-yellow { background: color-mix(in oklab, var(--ev-ansi-bright-yellow) 24%, transparent); }
+.ev-ansi-bg-bright-blue { background: color-mix(in oklab, var(--ev-ansi-bright-blue) 24%, transparent); }
+.ev-ansi-bg-bright-magenta { background: color-mix(in oklab, var(--ev-ansi-bright-magenta) 24%, transparent); }
+.ev-ansi-bg-bright-cyan { background: color-mix(in oklab, var(--ev-ansi-bright-cyan) 24%, transparent); }
+.ev-ansi-bg-bright-white { background: color-mix(in oklab, var(--ev-ansi-bright-white) 24%, transparent); }

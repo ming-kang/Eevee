@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { PROVIDER_BASE_URL_ERRORS, type ProviderBaseUrlErrorCode } from "@eevee/protocol";
+import { BASE_URL_ERROR_KEYS, validateBaseUrl } from "../src/components/settings/provider-utils.ts";
 import { detectDefaultLocale, readInitialLocale, translateFor } from "../src/lib/i18n.ts";
-import { EN } from "../src/lib/locales/en.ts";
-import { type LocaleKey, ZH_CN } from "../src/lib/locales/zh-CN.ts";
+import { EN } from "../src/lib/locales/en/index.ts";
+import { type LocaleKey, ZH_CN } from "../src/lib/locales/zh-CN/index.ts";
 
 test("zh-CN and en dictionaries contain identical key sets and matching interpolation params", () => {
   const zhKeys = Object.keys(ZH_CN).sort();
@@ -35,4 +37,21 @@ test("translateFor interpolates parameters and readInitialLocale respects saved 
     assert.equal(translateFor("zh-CN", `modelMenu.thinking.${level}`), level);
     assert.equal(translateFor("en", `modelMenu.thinking.${level}`), level);
   }
+});
+
+test("BASE_URL_ERROR_KEYS covers every ProviderBaseUrlErrorCode in both locales", () => {
+  const codes = Object.keys(PROVIDER_BASE_URL_ERRORS) as ProviderBaseUrlErrorCode[];
+  assert.deepEqual(Object.keys(BASE_URL_ERROR_KEYS).sort(), [...codes].sort());
+
+  for (const code of codes) {
+    const key = BASE_URL_ERROR_KEYS[code];
+    assert.ok(EN[key].length > 0);
+    assert.ok(ZH_CN[key].length > 0);
+  }
+
+  const enT = (key: LocaleKey, params?: Readonly<Record<string, string | number>>) =>
+    translateFor("en", key, params);
+  assert.equal(validateBaseUrl("", enT), EN["baseUrl.error.required"]);
+  assert.equal(validateBaseUrl("ftp://example.com", enT), EN["baseUrl.error.protocol"]);
+  assert.equal(validateBaseUrl("https://example.com/v1", enT), undefined);
 });

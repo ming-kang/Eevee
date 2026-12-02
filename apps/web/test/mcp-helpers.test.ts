@@ -4,7 +4,7 @@ import type { McpServerSnapshotPayload } from "@eevee/protocol";
 import {
   buildRoleTogglePatch,
   mergeProjectOverridePatch,
-} from "../src/components/settings/mcp-helpers.ts";
+} from "../src/components/settings/mcp/scope-helpers.ts";
 
 function makeServer(overrides: Partial<McpServerSnapshotPayload> = {}): McpServerSnapshotPayload {
   return {

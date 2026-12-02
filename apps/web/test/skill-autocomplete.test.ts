@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SkillEntry } from "@eevee/protocol";
-import { filterAutocompleteSkills, findCodeRanges } from "../src/lib/skill-autocomplete.ts";
+import { filterAutocompleteSkills } from "../src/lib/composer-suggestions.ts";
+import { findCodeRanges } from "../src/lib/markdown-utils.ts";
 
 function makeSkill(name: string, overrides: Partial<SkillEntry> = {}): SkillEntry {
   return {

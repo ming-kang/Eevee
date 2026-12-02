@@ -1,11 +1,8 @@
-import {
-  type McpLogsResponse,
-  type McpServerSnapshotPayload,
-  PutGlobalMcpConfigRequestSchema,
-  PutMcpConfigRequestSchema,
-  parseWithSchema,
-  UpsertGlobalMcpServerRequestSchema,
-  UpsertMcpServerRequestSchema,
+import type {
+  McpLogsResponse,
+  McpServerConfigPayload,
+  McpServerEntryInput,
+  McpServerSnapshotPayload,
 } from "@eevee/protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../../lib/api.ts";
@@ -14,18 +11,18 @@ import { type NormalizedMcpState, normalizeMcpState } from "./scope-helpers.ts";
 
 export type UseMcpScopeResult = {
   readonly statuses: readonly McpServerSnapshotPayload[];
-  readonly globalServers: Record<string, Record<string, unknown>>;
-  readonly projectServers: Record<string, Record<string, unknown>>;
-  readonly effectiveServers: Record<string, Record<string, unknown>>;
+  readonly globalServers: Readonly<Record<string, McpServerConfigPayload>>;
+  readonly projectServers: Readonly<Record<string, McpServerEntryInput>>;
+  readonly effectiveServers: Readonly<Record<string, McpServerConfigPayload>>;
   readonly loading: boolean;
   readonly error: string | undefined;
   readonly setError: (message: string | undefined) => void;
   readonly reload: () => Promise<void>;
-  readonly upsertServer: (serverName: string, config: Record<string, unknown>) => Promise<void>;
+  readonly upsertServer: (serverName: string, config: McpServerEntryInput) => Promise<void>;
   readonly deleteServer: (serverName: string) => Promise<void>;
-  readonly putConfig: (servers: Record<string, Record<string, unknown>>) => Promise<void>;
+  readonly putConfig: (servers: Readonly<Record<string, McpServerEntryInput>>) => Promise<void>;
   readonly reconnect: (server?: string) => Promise<void>;
-  readonly getLogs: (serverName: string) => Promise<McpLogsResponse>;
+  readonly getLogs: (serverName: string, signal?: AbortSignal) => Promise<McpLogsResponse>;
 };
 
 export function useMcpScope(projectId?: string): UseMcpScopeResult {
@@ -60,18 +57,13 @@ export function useMcpScope(projectId?: string): UseMcpScopeResult {
   }, [reload]);
 
   const upsertServer = useCallback(
-    async (serverName: string, config: Record<string, unknown>) => {
-      const input = parseWithSchema(
-        projectId === undefined ? UpsertGlobalMcpServerRequestSchema : UpsertMcpServerRequestSchema,
-        { config },
-        "MCP server config",
-      );
-      const next = await client.upsertServer(serverName, input);
+    async (serverName: string, config: McpServerEntryInput) => {
+      const next = await client.upsertServer(serverName, { config });
       if (activeClientRef.current === client) {
         setState(normalizeMcpState(next));
       }
     },
-    [client, projectId],
+    [client],
   );
 
   const deleteServer = useCallback(
@@ -85,18 +77,13 @@ export function useMcpScope(projectId?: string): UseMcpScopeResult {
   );
 
   const putConfig = useCallback(
-    async (servers: Record<string, Record<string, unknown>>) => {
-      const input = parseWithSchema(
-        projectId === undefined ? PutGlobalMcpConfigRequestSchema : PutMcpConfigRequestSchema,
-        { servers },
-        "MCP config",
-      );
-      const next = await client.putConfig(input);
+    async (servers: Readonly<Record<string, McpServerEntryInput>>) => {
+      const next = await client.putConfig({ servers: { ...servers } });
       if (activeClientRef.current === client) {
         setState(normalizeMcpState(next));
       }
     },
-    [client, projectId],
+    [client],
   );
 
   const reconnect = useCallback(
@@ -109,7 +96,10 @@ export function useMcpScope(projectId?: string): UseMcpScopeResult {
     [client, reload],
   );
 
-  const getLogs = useCallback((serverName: string) => client.getLogs(serverName), [client]);
+  const getLogs = useCallback(
+    (serverName: string, signal?: AbortSignal) => client.getLogs(serverName, signal),
+    [client],
+  );
 
   return {
     statuses: state.statuses,

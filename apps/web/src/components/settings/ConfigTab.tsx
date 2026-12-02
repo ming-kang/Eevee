@@ -6,10 +6,10 @@ import {
   buildRunPolicySettingsPatch,
   INITIAL_RUN_POLICY_FORM,
   runPolicyFormFromSettings,
-  useSettingsSliceForm,
   validateRunPolicyForm,
 } from "./config-form.ts";
 import { ToolsSettingsEditor } from "./ToolsSettingsEditor.tsx";
+import { useSettingsSliceForm } from "./useSettingsSliceForm.ts";
 
 export function ConfigTab() {
   const { t } = useI18n();

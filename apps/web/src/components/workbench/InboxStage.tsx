@@ -1,6 +1,6 @@
 import { InboxIcon, ViewSidebarIcon } from "@earendil-works/elanor-icons-react";
 import { IconButton, SegmentedControl } from "@earendil-works/elanor-react";
-import type { InboxItem, ProjectId, ProjectState, TicketId, TicketView } from "@eevee/protocol";
+import type { InboxItem } from "@eevee/protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../../lib/i18n.ts";
 import { SHORTCUT_PRIORITY, useShortcutLayer } from "../../lib/shortcut-stack.ts";
@@ -11,39 +11,27 @@ import {
   partitionInboxItems,
 } from "../../lib/workbench-state.ts";
 import { EvTooltip } from "../EvTooltip.tsx";
+import { isEditableTarget } from "./dom.ts";
 import {
   QuestionInboxCard,
   ResolvedInboxCard,
   ReviewOrFailureInboxCard,
 } from "./InboxItemCards.tsx";
+import { useWorkbench } from "./WorkbenchContext.tsx";
 
-function isEditableElement(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  const tag = target.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
-}
-
-export function InboxStage({
-  projectId,
-  projectState,
-  inspectorOpen,
-  onToggleInspector,
-  onInboxUpdated,
-  onTicketUpdated,
-  onOpenTicket,
-  onInspectTicket,
-}: {
-  readonly projectId: ProjectId;
-  readonly projectState: ProjectState | undefined;
-  readonly inspectorOpen: boolean;
-  readonly onToggleInspector: () => void;
-  readonly onInboxUpdated: (updated: InboxItem) => void;
-  readonly onTicketUpdated: (updated: TicketView) => void;
-  readonly onOpenTicket: (ticketId: TicketId) => void;
-  readonly onInspectTicket: (ticketId: TicketId) => void;
-}) {
+export function InboxStage() {
   const { t } = useI18n();
+  const {
+    project,
+    projectState,
+    inspector,
+    toggleInspector,
+    applyInboxItem,
+    applyTicketView,
+    openTicketInStage,
+    inspectTicket,
+  } = useWorkbench();
+  const projectId = project.id;
   const [tab, setTab] = useState<"pending" | "resolved">("pending");
   const [kindFilter, setKindFilter] = useState<InboxKindFilter>("all");
   const [focusedId, setFocusedId] = useState<string | null>(null);
@@ -114,9 +102,9 @@ export function InboxStage({
           requestAnimationFrame(() => scrollCardIntoView(nextItem.id));
         }
       }
-      onInboxUpdated(updated);
+      applyInboxItem(updated);
     },
-    [onInboxUpdated, scrollCardIntoView, visiblePending],
+    [applyInboxItem, scrollCardIntoView, visiblePending],
   );
 
   useShortcutLayer({
@@ -125,7 +113,7 @@ export function InboxStage({
     priority: SHORTCUT_PRIORITY.PAGE,
     onKeyDown: (event) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return false;
-      if (isEditableElement(event.target)) return false;
+      if (isEditableTarget(event.target)) return false;
       const key = event.key.toLowerCase();
       if (key === "j") {
         event.preventDefault();
@@ -175,14 +163,14 @@ export function InboxStage({
           </SegmentedControl.Root>
 
           <EvTooltip
-            content={inspectorOpen ? t("app.collapseInspector") : t("app.expandInspector")}
+            content={inspector.open ? t("app.collapseInspector") : t("app.expandInspector")}
             side="bottom"
           >
             <IconButton
-              aria-label={inspectorOpen ? t("app.collapseInspector") : t("app.expandInspector")}
-              aria-pressed={inspectorOpen}
-              className={inspectorOpen ? "ev-icon-btn-active" : undefined}
-              onClick={onToggleInspector}
+              aria-label={inspector.open ? t("app.collapseInspector") : t("app.expandInspector")}
+              aria-pressed={inspector.open}
+              className={inspector.open ? "ev-icon-btn-active" : undefined}
+              onClick={toggleInspector}
             >
               <ViewSidebarIcon width={17} height={17} />
             </IconButton>
@@ -247,8 +235,8 @@ export function InboxStage({
                         ticketView={tv}
                         focused={focused}
                         onInboxUpdated={handleInboxHandled}
-                        onOpenTicket={onOpenTicket}
-                        onInspectTicket={onInspectTicket}
+                        onOpenTicket={openTicketInStage}
+                        onInspectTicket={inspectTicket}
                       />
                     ) : (
                       <ReviewOrFailureInboxCard
@@ -263,9 +251,9 @@ export function InboxStage({
                         ticketView={tv}
                         focused={focused}
                         onInboxUpdated={handleInboxHandled}
-                        onTicketUpdated={onTicketUpdated}
-                        onOpenTicket={onOpenTicket}
-                        onInspectTicket={onInspectTicket}
+                        onTicketUpdated={applyTicketView}
+                        onOpenTicket={openTicketInStage}
+                        onInspectTicket={inspectTicket}
                       />
                     )}
                   </div>
@@ -280,8 +268,8 @@ export function InboxStage({
                 key={item.id}
                 item={item}
                 ticketView={item.ticketId ? ticketsById.get(item.ticketId) : undefined}
-                onOpenTicket={onOpenTicket}
-                onInspectTicket={onInspectTicket}
+                onOpenTicket={openTicketInStage}
+                onInspectTicket={inspectTicket}
               />
             ))
           )}

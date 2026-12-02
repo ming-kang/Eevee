@@ -4,9 +4,9 @@ import {
   DEFAULT_ROUTER_MEMORY_VIEW_RATIO,
   DEFAULT_WORKER_CONTEXT_TOKENS,
   DEFAULT_WORKER_KEEP_RECENT_RATIO,
-  effectiveContextTokens,
   type ModelChoice,
 } from "@eevee/protocol";
+import { computeContextBudgetBreakdown } from "../../lib/context-budget.ts";
 import { formatCost, formatTokens } from "../../lib/format.ts";
 import { useI18n } from "../../lib/i18n.ts";
 import { findModelInfo } from "../../lib/model-choice.ts";
@@ -43,19 +43,22 @@ export function ComposerDockStats({
   const targetContextTokens = isRouter
     ? (globalSettings?.routerContextTokens ?? DEFAULT_ROUTER_CONTEXT_TOKENS)
     : (globalSettings?.workerContextTokens ?? DEFAULT_WORKER_CONTEXT_TOKENS);
-  const effectiveCap = effectiveContextTokens(activeModelInfo?.contextWindow, targetContextTokens);
-
   const keepRatio = isRouter
     ? 0
     : (globalSettings?.workerKeepRecentRatio ?? DEFAULT_WORKER_KEEP_RECENT_RATIO);
   const forestRatio = isRouter
     ? (globalSettings?.routerMemoryViewRatio ?? DEFAULT_ROUTER_MEMORY_VIEW_RATIO)
     : 0;
-  const headroomRatio = Math.max(0, 1 - keepRatio - forestRatio);
-
-  const forestTokens = Math.round(effectiveCap * forestRatio);
-  const recentTokens = Math.round(effectiveCap * keepRatio);
-  const headroomTokens = Math.max(0, effectiveCap - forestTokens - recentTokens);
+  const budget = computeContextBudgetBreakdown({
+    contextWindow: activeModelInfo?.contextWindow,
+    targetTokens: targetContextTokens,
+    reservedRatio: isRouter ? forestRatio : keepRatio,
+  });
+  const effectiveCap = budget.effectiveTokens;
+  const headroomRatio = budget.headroomRatio;
+  const forestTokens = isRouter ? budget.reservedTokens : 0;
+  const recentTokens = isRouter ? 0 : budget.reservedTokens;
+  const headroomTokens = budget.headroomTokens;
 
   const ctxPct =
     contextUsage && effectiveCap > 0

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TicketView } from "@eevee/protocol";
-import { filterTicketMentions } from "../src/lib/mention-autocomplete.ts";
+import { filterTicketMentions } from "../src/lib/composer-suggestions.ts";
 
 function makeTicketView(
   id: TicketView["ticket"]["id"],

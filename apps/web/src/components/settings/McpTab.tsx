@@ -1,6 +1,10 @@
 import { AddIcon, CodeIcon, RefreshIcon } from "@earendil-works/elanor-icons-react";
 import { Button, PageHeader, Section, Skeleton, SkeletonText } from "@earendil-works/elanor-react";
-import type { McpServerSnapshotPayload } from "@eevee/protocol";
+import type {
+  McpServerEntryInput,
+  McpServerOverridePayload,
+  McpServerSnapshotPayload,
+} from "@eevee/protocol";
 import { useState } from "react";
 import { useI18n } from "../../lib/i18n.ts";
 import { showToast } from "../../lib/toasts.ts";
@@ -15,11 +19,11 @@ import { McpServerForm } from "./mcp/McpServerForm.tsx";
 import { McpServerRow } from "./mcp/McpServerRow.tsx";
 import {
   buildPatchedServerConfig,
+  buildRoleTogglePatch,
   buildScopedServerPayload,
   resolveToolExposureUpdate,
 } from "./mcp/scope-helpers.ts";
 import { useMcpScope } from "./mcp/useMcpScope.ts";
-import { buildRoleTogglePatch } from "./mcp-helpers.ts";
 import { useMcpOAuth } from "./useMcpOAuth.ts";
 
 export function McpTab({
@@ -85,10 +89,10 @@ function McpTabContent({
     }
   };
 
-  const upsertConfig = (serverName: string, config: Record<string, unknown>) =>
+  const upsertConfig = (serverName: string, config: McpServerEntryInput) =>
     withServerMutation(serverName, () => scope.upsertServer(serverName, config));
 
-  const patchServer = (srv: McpServerSnapshotPayload, patch: Record<string, unknown>) => {
+  const patchServer = (srv: McpServerSnapshotPayload, patch: McpServerOverridePayload) => {
     void upsertConfig(
       srv.name,
       buildPatchedServerConfig({
@@ -166,7 +170,7 @@ function McpTabContent({
     );
   };
 
-  const handleImportJson = async (servers: Record<string, Record<string, unknown>>) => {
+  const handleImportJson = async (servers: Readonly<Record<string, McpServerEntryInput>>) => {
     await scope.putConfig(servers);
     setJsonPanelOpen(false);
     showToast(t(isProject ? "mcp.toast.importedProject" : "mcp.toast.importedGlobal"));

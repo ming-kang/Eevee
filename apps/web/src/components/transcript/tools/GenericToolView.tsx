@@ -1,9 +1,9 @@
 import { useMemo } from "react";
 import { highlightCode } from "../../../lib/code-highlight.tsx";
 import { useI18n } from "../../../lib/i18n.ts";
-import { describeToolStep, type ToolStep } from "../../../lib/transcript.ts";
+import { describeToolStep, isStepLive, type ToolStep } from "../../../lib/transcript.ts";
 import type { LightboxImage } from "../../AttachmentLightbox.tsx";
-import { ToolBodyFrame } from "./ToolBodyFrame.tsx";
+import { ToolBodyFrame, ToolImagesStrip } from "./ToolBodyFrame.tsx";
 import { ToolRow } from "./ToolRow.tsx";
 
 function formatArgValue(value: unknown): { readonly inline: boolean; readonly text: string } {
@@ -70,11 +70,7 @@ export function GenericToolView({
 }) {
   const { t } = useI18n();
   const headline = useMemo(() => describeToolStep(step), [step]);
-  const live =
-    step.status === "running" ||
-    step.status === "pending" ||
-    step.status === "sleeping" ||
-    step.status === "waiting";
+  const live = isStepLive(step);
   const isError = step.status === "error";
   const output = step.outputText ?? step.streamingOutput ?? "";
   const formattedJson = useMemo(() => (output ? tryFormatJson(output) : undefined), [output]);
@@ -112,26 +108,12 @@ export function GenericToolView({
             </div>
           )}
           {hasArgs && <KeyValueArgs args={step.arguments} />}
-          {images.length > 0 && (
-            <div className="ev-tool-images">
-              {images.map((img, idx) => {
-                const src = `data:${img.mimeType};base64,${img.data}`;
-                const alt = `${step.name}-image-${idx + 1}`;
-                const imgKey = `${step.id}:gimg:${img.mimeType}:${img.data.slice(0, 24)}:${img.data.length}`;
-                return (
-                  <button
-                    key={imgKey}
-                    type="button"
-                    className="ev-tool-image-btn"
-                    onClick={() => onPreviewImage?.({ src, alt })}
-                  >
-                    <img src={src} alt={alt} className="ev-tool-image-thumb" />
-                    <span className="ev-tool-image-meta ev-mono">{img.mimeType}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
+          <ToolImagesStrip
+            images={images}
+            keyPrefix={`${step.id}:gimg`}
+            altForIndex={(idx) => `${step.name}-image-${idx + 1}`}
+            onPreviewImage={onPreviewImage}
+          />
           {output.length > 0 && (
             <div className="ev-tool-output-section">
               {isError ? (

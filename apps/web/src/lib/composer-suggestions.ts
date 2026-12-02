@@ -4,8 +4,58 @@ import type {
 } from "@earendil-works/elanor-react";
 import type { SkillEntry, TicketRecord, TicketView, WorkspaceFile } from "@eevee/protocol";
 import { fileChip, type MessageChip, skillChip, ticketChip } from "./composer-value.ts";
-import { filterTicketMentions, type MentionScope } from "./mention-autocomplete.ts";
-import { filterAutocompleteSkills } from "./skill-autocomplete.ts";
+
+export type MentionScope = "all" | "files" | "tickets";
+
+export function filterTicketMentions(
+  tickets: readonly TicketView[] | undefined,
+  query: string,
+  scope: MentionScope,
+): readonly TicketRecord[] {
+  if (!tickets || scope === "files") return [];
+  const needle = query.trim().toLowerCase();
+
+  return tickets
+    .map((item) => item.ticket)
+    .filter((ticket) => {
+      if (needle === "") return ticket.status === "draft" || ticket.status === "open";
+      return `${ticket.id} ${ticket.title}`.toLowerCase().includes(needle);
+    })
+    .sort((a, b) => {
+      const aActive = a.status === "draft" || a.status === "open" ? 0 : 1;
+      const bActive = b.status === "draft" || b.status === "open" ? 0 : 1;
+      return aActive - bActive || b.updatedAt - a.updatedAt;
+    })
+    .slice(0, 8);
+}
+
+export function filterAutocompleteSkills(
+  skills: readonly SkillEntry[],
+  query: string,
+): SkillEntry[] {
+  const enabled = skills.filter((skill) => skill.effectiveMode !== "disabled");
+  const q = query.trim().toLowerCase();
+  if (q === "") return enabled;
+
+  const scored: { readonly skill: SkillEntry; readonly rank: number; readonly index: number }[] =
+    [];
+  for (let index = 0; index < enabled.length; index++) {
+    const skill = enabled[index];
+    if (!skill) continue;
+    const nameLower = skill.name.toLowerCase();
+    const descLower = skill.description.toLowerCase();
+    let rank: number | undefined;
+    if (nameLower.startsWith(q)) rank = 0;
+    else if (nameLower.includes(q)) rank = 1;
+    else if (descLower.includes(q)) rank = 2;
+    if (rank !== undefined) {
+      scored.push({ skill, rank, index });
+    }
+  }
+
+  scored.sort((a, b) => a.rank - b.rank || a.index - b.index);
+  return scored.map((item) => item.skill);
+}
 
 const MENTION_TRIGGERS: ReadonlyMap<string, MentionScope> = new Map([
   ["@", "all"],

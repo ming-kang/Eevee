@@ -10,18 +10,11 @@ import type {
 } from "@eevee/protocol";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../../lib/api.ts";
-import {
-  formatDurationMs,
-  isTaskActive,
-  taskStatusLabel,
-  taskStatusPhase,
-  taskStatusStage,
-} from "../../lib/format.ts";
+import { isTaskActive, taskStatusPhase } from "../../lib/format.ts";
 import { useI18n } from "../../lib/i18n.ts";
 import { sortTicketsByPriority, ticketVisualStage } from "../../lib/workbench-state.ts";
 import { EvTooltip } from "../EvTooltip.tsx";
-import { ChatDuration } from "../transcript/ChatDuration.tsx";
-import { TaskTerminalPane } from "./TicketTasksPanel.tsx";
+import { TaskMasterDetail } from "./TaskMasterDetail.tsx";
 
 type OverviewTab = "tickets" | "tasks";
 
@@ -69,13 +62,14 @@ export function ProjectInspectorOverview({
   const [tab, setTab] = useState<OverviewTab>("tickets");
   const [fetchedTasks, setFetchedTasks] = useState<readonly ProjectTaskItem[]>([]);
   const [taskOverrides, setTaskOverrides] = useState<Record<string, BackgroundTaskRecord>>({});
-  const [selectedTaskKey, setSelectedTaskKey] = useState<string | null>(null);
   const [tasksLoading, setTasksLoading] = useState(false);
 
   const groups = useMemo(() => groupTickets(tickets), [tickets]);
-  const ticketsById = useMemo(() => new Map(tickets.map((tv) => [tv.ticket.id, tv])), [tickets]);
+  const ticketTitlesById = useMemo(
+    () => new Map(tickets.map((tv) => [tv.ticket.id, tv.ticket.title])),
+    [tickets],
+  );
 
-  // Combine tasks already carried on live TicketViews with fetched project tasks.
   const stateTasks = useMemo<ProjectTaskItem[]>(() => {
     const list: ProjectTaskItem[] = [];
     for (const tv of tickets) {
@@ -102,7 +96,6 @@ export function ProjectInspectorOverview({
     void projectId;
     setFetchedTasks([]);
     setTaskOverrides({});
-    setSelectedTaskKey(null);
   }, [projectId]);
 
   useEffect(() => {
@@ -112,12 +105,8 @@ export function ProjectInspectorOverview({
 
   const mergedTasks = useMemo(() => {
     const byKey = new Map<string, ProjectTaskItem>();
-    for (const item of fetchedTasks) {
-      byKey.set(`${item.ticketId}:${item.id}`, item);
-    }
-    for (const item of stateTasks) {
-      byKey.set(`${item.ticketId}:${item.id}`, item);
-    }
+    for (const item of fetchedTasks) byKey.set(`${item.ticketId}:${item.id}`, item);
+    for (const item of stateTasks) byKey.set(`${item.ticketId}:${item.id}`, item);
     for (const [key, rec] of Object.entries(taskOverrides)) {
       const existing = byKey.get(key);
       if (existing) byKey.set(key, { ...rec, ticketId: existing.ticketId });
@@ -132,14 +121,9 @@ export function ProjectInspectorOverview({
     [mergedTasks],
   );
 
-  const activeTask = useMemo(() => {
-    if (mergedTasks.length === 0) return undefined;
-    if (selectedTaskKey) {
-      const found = mergedTasks.find((item) => `${item.ticketId}:${item.id}` === selectedTaskKey);
-      if (found) return found;
-    }
-    return mergedTasks[0];
-  }, [mergedTasks, selectedTaskKey]);
+  const handleTaskUpdate = useCallback((tid: TicketId, updated: BackgroundTaskRecord) => {
+    setTaskOverrides((prev) => ({ ...prev, [`${tid}:${updated.id}`]: updated }));
+  }, []);
 
   const groupTitle = (id: TicketGroup["id"]): string => {
     switch (id) {
@@ -264,78 +248,16 @@ export function ProjectInspectorOverview({
               ))}
             </div>
           )
-        ) : mergedTasks.length === 0 ? (
-          <div className="ev-inspector-empty">
-            {tasksLoading ? t("common.loading") : t("tasks.empty")}
-          </div>
         ) : (
-          <div className="ev-tasks-panel ev-tasks-master-detail">
-            <div
-              className="ev-task-picker-list"
-              role="listbox"
-              aria-label={t("inspector.tab.tasks")}
-            >
-              {mergedTasks.map((task) => {
-                const taskKey = `${task.ticketId}:${task.id}`;
-                const selected =
-                  activeTask && `${activeTask.ticketId}:${activeTask.id}` === taskKey;
-                const tv = ticketsById.get(task.ticketId);
-                const statusText = taskStatusLabel(task.status, task.exitCode);
-                return (
-                  <EvTooltip
-                    key={taskKey}
-                    side="left"
-                    content={
-                      <span className="ev-tooltip-stack">
-                        <span className="ev-tooltip-title ev-mono">{task.command}</span>
-                        <span className="ev-tooltip-sub">
-                          @{task.ticketId}
-                          {tv ? ` · ${tv.ticket.title}` : ""} · {statusText}
-                        </span>
-                      </span>
-                    }
-                  >
-                    <button
-                      type="button"
-                      role="option"
-                      aria-selected={Boolean(selected)}
-                      className="ev-task-select-row"
-                      data-selected={selected || undefined}
-                      onClick={() => setSelectedTaskKey(taskKey)}
-                    >
-                      <span className="ev-dot" data-stage={taskStatusStage(task.status)} />
-                      <span className="ev-mono ev-truncate ev-task-cmd">{task.command}</span>
-                      <span className="ev-overview-meta-pill ev-mono">
-                        {task.ticketId.slice(-6)}
-                      </span>
-                      <span className="ev-task-status ev-mono ev-num">
-                        {task.endedAt !== undefined ? (
-                          formatDurationMs(task.endedAt - task.startedAt)
-                        ) : isTaskActive(task.status) ? (
-                          <ChatDuration startMs={task.startedAt} />
-                        ) : (
-                          statusText
-                        )}
-                      </span>
-                    </button>
-                  </EvTooltip>
-                );
-              })}
-            </div>
-
-            {activeTask && (
-              <TaskTerminalPane
-                key={`${activeTask.ticketId}:${activeTask.id}`}
-                projectId={projectId}
-                ticketId={activeTask.ticketId}
-                task={activeTask}
-                onTaskUpdate={(updated) => {
-                  const key = `${activeTask.ticketId}:${updated.id}`;
-                  setTaskOverrides((prev) => ({ ...prev, [key]: updated }));
-                }}
-              />
-            )}
-          </div>
+          <TaskMasterDetail
+            key={projectId}
+            projectId={projectId}
+            tasks={mergedTasks}
+            loading={tasksLoading}
+            showTicketBadge
+            ticketTitlesById={ticketTitlesById}
+            onTaskUpdate={handleTaskUpdate}
+          />
         )}
       </div>
     </div>

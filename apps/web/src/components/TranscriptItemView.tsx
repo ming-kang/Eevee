@@ -68,8 +68,11 @@ function UserMessageItem({
   const [isOverflowing, setIsOverflowing] = useState(false);
   const [copied, setCopied] = useState(false);
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  const copyTimerRef = useRef<number | undefined>(undefined);
   const images = item.images ?? [];
   const files = item.files ?? [];
+
+  useEffect(() => () => window.clearTimeout(copyTimerRef.current), []);
 
   useEffect(() => {
     const el = bodyRef.current;
@@ -93,7 +96,8 @@ function UserMessageItem({
     if (!ok) return;
     setCopied(true);
     showToast(t("transcript.copied"));
-    window.setTimeout(() => setCopied(false), 1400);
+    window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => setCopied(false), 1400);
   }, [item.text, t]);
 
   const collapsed = isOverflowing && !expandedText;

@@ -1,6 +1,12 @@
 @import "./tokens.css";
-@import "./workbench.css";
+@import "./workbench-shell.css";
+@import "./workbench-nav.css";
+@import "./ticket-spec.css";
+@import "./inbox.css";
+@import "./inspector.css";
+@import "./tasks-terminal.css";
 @import "./transcript.css";
+@import "./transcript-tools.css";
 @import "./markdown.css";
 @import "./composer.css";
 @import "./page-layout.css";

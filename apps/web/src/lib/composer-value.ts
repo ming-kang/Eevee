@@ -4,7 +4,7 @@ import type {
   ComposerValue,
 } from "@earendil-works/elanor-react";
 import type { SkillEntry, TicketRecord, WorkspaceFile } from "@eevee/protocol";
-import { findCodeRanges, overlapsCodeRange } from "./skill-autocomplete.ts";
+import { findCodeRanges, overlapsCodeRange } from "./markdown-utils.ts";
 
 export type FileChip = {
   readonly kind: "file";

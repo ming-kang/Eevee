@@ -17,8 +17,8 @@ import {
   extractToolCalls,
   extractToolResultParts,
   extractUserParts,
-  formatToolLabel,
 } from "./content.ts";
+import { formatToolLabel } from "./tool-presenters.ts";
 import { buildToolCallItems, type ToolResultRecord } from "./tools.ts";
 import type {
   AssistantMeta,

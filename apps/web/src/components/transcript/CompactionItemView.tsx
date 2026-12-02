@@ -4,11 +4,11 @@ import { type ReactNode, useMemo, useState } from "react";
 import { useI18n } from "../../lib/i18n.ts";
 import {
   type DisplayItem,
-  type MemoryRowKind,
   type ParsedMemoryRow,
   parseCompactionSummary,
 } from "../../lib/transcript.ts";
 import { Markdown } from "../Markdown.tsx";
+import { MemoryRoleBadge } from "../memory/MemoryRoleBadge.tsx";
 import { ToolCopyIconButton } from "./tools/ToolBodyFrame.tsx";
 
 function highlightQueryTerms(text: string, terms: readonly string[] | undefined): ReactNode {
@@ -34,7 +34,7 @@ function highlightQueryTerms(text: string, terms: readonly string[] | undefined)
     }
     const token = match[0];
     parts.push(
-      <mark key={`mh:${match.index}:${matchIndex++}`} className="ev-tool-grep-mark">
+      <mark key={`mh:${match.index}:${matchIndex++}`} className="ev-grep-mark">
         {token}
       </mark>,
     );
@@ -45,21 +45,6 @@ function highlightQueryTerms(text: string, terms: readonly string[] | undefined)
   if (parts.length === 0) return text;
   if (lastIndex < text.length) parts.push(text.slice(lastIndex));
   return parts;
-}
-
-export function MemoryRoleBadge({ kind }: { readonly kind: MemoryRowKind }) {
-  const { t } = useI18n();
-  const label =
-    kind === "user"
-      ? t("memory.forest.kind.user")
-      : kind === "assistant"
-        ? t("memory.forest.kind.assistant")
-        : t("memory.forest.kind.tool");
-  return (
-    <span className="ev-memory-kind-badge" data-kind={kind}>
-      {label}
-    </span>
-  );
 }
 
 function isRowExpandable(row: ParsedMemoryRow): boolean {

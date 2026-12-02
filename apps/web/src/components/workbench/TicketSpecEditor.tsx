@@ -12,37 +12,29 @@ import {
   WarningIcon,
 } from "@earendil-works/elanor-icons-react";
 import { Button, IconButton } from "@earendil-works/elanor-react";
-import {
-  availableTicketActions,
-  type ProjectId,
-  type TicketId,
-  type TicketRecord,
-  type TicketTodoStatus,
-  type TicketView,
+import type {
+  ProjectId,
+  TicketId,
+  TicketRecord,
+  TicketTodoStatus,
+  TicketView,
 } from "@eevee/protocol";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api } from "../../lib/api.ts";
-import { createSerialSaver, type SyncStatus } from "../../lib/auto-save.ts";
+import { useEffect, useRef, useState } from "react";
 import { compactMiddlePath } from "../../lib/composer-suggestions.ts";
 import { formatRelativeTime } from "../../lib/format.ts";
 import { useI18n } from "../../lib/i18n.ts";
 import { copyToClipboard } from "../../lib/markdown-utils.ts";
 import { SHORTCUT_PRIORITY, useShortcutLayer } from "../../lib/shortcut-stack.ts";
 import {
-  buildEditTicketRequest,
   createNewEditableTodo,
-  draftFromTicket,
-  isRevisionConflictError,
   moveEditableTodo,
   nextTodoStatus,
-  type TicketEditDraft,
 } from "../../lib/ticket-editor.ts";
 import { showToast } from "../../lib/toasts.ts";
 import { EvTooltip } from "../EvTooltip.tsx";
 import { Markdown } from "../Markdown.tsx";
 import { SyncStatusBadge } from "../SyncStatusBadge.tsx";
-
-const TEXT_AUTOSAVE_DELAY_MS = 650;
+import { useTicketSpecDraft } from "./useTicketSpecDraft.ts";
 
 function TodoStatusButton({
   status,
@@ -91,6 +83,9 @@ function TicketPropertiesSection({
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [copiedCwd, setCopiedCwd] = useState(false);
+  const copyTimerRef = useRef<number | undefined>(undefined);
+
+  useEffect(() => () => window.clearTimeout(copyTimerRef.current), []);
 
   const modelLabel = ticket.execution?.model
     ? `${ticket.execution.model.provider}/${ticket.execution.model.modelId}${
@@ -105,7 +100,8 @@ function TicketPropertiesSection({
     if (!ok) return;
     setCopiedCwd(true);
     showToast(t("transcript.copied"));
-    window.setTimeout(() => setCopiedCwd(false), 1200);
+    window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => setCopiedCwd(false), 1200);
   };
 
   return (
@@ -213,191 +209,25 @@ export function TicketSpecEditor({
 }) {
   const { t } = useI18n();
   const { ticket } = ticketView;
-  const canEdit = availableTicketActions(ticketView).includes("edit");
-
-  const defaultBodyMode = useCallback(
-    (rec: TicketRecord, editable: boolean): "edit" | "preview" => {
-      if (!editable) return "preview";
-      return rec.body.trim().length > 0 && compact ? "preview" : "edit";
-    },
-    [compact],
-  );
-
-  const [baseTicket, setBaseTicket] = useState(ticket);
-  const [draft, setDraft] = useState<TicketEditDraft>(() => draftFromTicket(ticket));
+  const spec = useTicketSpecDraft({
+    projectId,
+    ticketView,
+    onTicketUpdated,
+    onRequestRefresh,
+  });
   const [bodyMode, setBodyMode] = useState<"edit" | "preview">(() =>
-    defaultBodyMode(ticket, canEdit),
+    !spec.canEdit || (ticket.body.trim().length > 0 && compact) ? "preview" : "edit",
   );
   const [newTodoText, setNewTodoText] = useState("");
-  const [syncStatus, setSyncStatus] = useState<SyncStatus>("idle");
-  const [error, setError] = useState<string | undefined>(undefined);
-  const [conflictRevision, setConflictRevision] = useState<number | undefined>(undefined);
 
-  const pendingRequest = useMemo(
-    () => buildEditTicketRequest(baseTicket, draft, baseTicket.revision),
-    [baseTicket, draft],
-  );
-  const dirty = pendingRequest !== null;
-
-  const baseTicketRef = useRef(baseTicket);
-  baseTicketRef.current = baseTicket;
-  const draftRef = useRef(draft);
-  draftRef.current = draft;
-  const conflictRef = useRef(conflictRevision);
-  conflictRef.current = conflictRevision;
-  const canEditRef = useRef(canEdit);
-  canEditRef.current = canEdit;
-  const latestTicketRef = useRef(ticket);
-  latestTicketRef.current = ticket;
-  const onTicketUpdatedRef = useRef(onTicketUpdated);
-  onTicketUpdatedRef.current = onTicketUpdated;
-  const onRequestRefreshRef = useRef(onRequestRefresh);
-  onRequestRefreshRef.current = onRequestRefresh;
-  const dirtyRef = useRef(dirty);
-  dirtyRef.current = dirty;
-
-  const saverRef = useRef<ReturnType<
-    typeof createSerialSaver<TicketEditDraft, TicketView | null>
-  > | null>(null);
-  if (saverRef.current === null) {
-    saverRef.current = createSerialSaver<TicketEditDraft, TicketView | null>({
-      merge: (_prev, next) => next,
-      save: async (snapshot) => {
-        if (!canEditRef.current || conflictRef.current !== undefined) return null;
-        const base = baseTicketRef.current;
-        if (!snapshot.title.trim()) return null;
-        const req = buildEditTicketRequest(base, snapshot, base.revision);
-        if (!req) return null;
-        const res = await api.editTicket(projectId, base.id, req);
-        return res.ticket;
-      },
-      onSuccess: (updated, savedSnapshot) => {
-        if (!updated) return;
-        setError(undefined);
-        setConflictRevision(undefined);
-        setBaseTicket(updated.ticket);
-        baseTicketRef.current = updated.ticket;
-        // Preserve any newer edits typed while the save was in flight.
-        if (draftRef.current === savedSnapshot) {
-          const synced = draftFromTicket(updated.ticket);
-          setDraft(synced);
-          draftRef.current = synced;
-        }
-        onTicketUpdatedRef.current(updated);
-      },
-      onError: (err) => {
-        if (isRevisionConflictError(err)) {
-          const latest = latestTicketRef.current;
-          setConflictRevision(Math.max(latest.revision, baseTicketRef.current.revision + 1));
-          setError(t("ticket.revisionConflictBanner"));
-          void onRequestRefreshRef.current?.();
-        } else {
-          setError(err instanceof Error ? err.message : String(err));
-        }
-      },
-      onStatusChange: setSyncStatus,
-    });
-  }
-
-  useEffect(() => () => saverRef.current?.cancel(), []);
-
-  // Reset editor cleanly when switching tickets; sync silently on server updates if clean.
-  const prevTicketIdRef = useRef(ticket.id);
+  const { dirty, syncStatus, saveNow } = spec;
   useEffect(() => {
-    if (prevTicketIdRef.current !== ticket.id) {
-      prevTicketIdRef.current = ticket.id;
-      saverRef.current?.cancel();
-      const nextEditable = availableTicketActions(ticketView).includes("edit");
-      setBaseTicket(ticket);
-      setDraft(draftFromTicket(ticket));
-      setNewTodoText("");
-      setError(undefined);
-      setConflictRevision(undefined);
-      setSyncStatus("idle");
-      setBodyMode(defaultBodyMode(ticket, nextEditable));
-      return;
-    }
-
-    if (ticket.revision !== baseTicket.revision) {
-      if (!dirtyRef.current && !saverRef.current?.hasPending()) {
-        setBaseTicket(ticket);
-        setDraft(draftFromTicket(ticket));
-        setConflictRevision(undefined);
-      } else if (ticket.revision > baseTicket.revision) {
-        setConflictRevision(ticket.revision);
-        saverRef.current?.cancel();
-      }
-    }
-  }, [ticket, ticketView, baseTicket.revision, defaultBodyMode]);
-
-  const reloadLatest = useCallback(async () => {
-    saverRef.current?.cancel();
-    setError(undefined);
-    const current = latestTicketRef.current;
-    setBaseTicket(current);
-    setDraft(draftFromTicket(current));
-    setConflictRevision(undefined);
-    setSyncStatus("idle");
-    if (onRequestRefresh) {
-      await onRequestRefresh();
-    }
-    const latest = latestTicketRef.current;
-    setBaseTicket(latest);
-    setDraft(draftFromTicket(latest));
-    showToast(t("ticket.conflictReloaded"));
-  }, [onRequestRefresh, t]);
-
-  const rebaseOnLatest = useCallback(() => {
-    const latest = latestTicketRef.current;
-    setBaseTicket(latest);
-    baseTicketRef.current = latest;
-    setConflictRevision(undefined);
-    conflictRef.current = undefined;
-    setError(undefined);
-    saverRef.current?.enqueue(draftRef.current);
-  }, []);
-
-  const commitDraft = useCallback((nextDraft: TicketEditDraft, immediate: boolean) => {
-    setDraft(nextDraft);
-    draftRef.current = nextDraft;
-    if (!canEditRef.current || conflictRef.current !== undefined) return;
-    if (!nextDraft.title.trim()) return;
-    if (immediate) {
-      saverRef.current?.enqueue(nextDraft);
-    } else {
-      saverRef.current?.schedule(nextDraft, TEXT_AUTOSAVE_DELAY_MS);
-    }
-  }, []);
-
-  const saveNow = useCallback(async (): Promise<boolean> => {
-    if (!canEditRef.current || conflictRef.current !== undefined) return false;
-    const currentDraft = draftRef.current;
-    if (!currentDraft.title.trim()) return false;
-    const req = buildEditTicketRequest(
-      baseTicketRef.current,
-      currentDraft,
-      baseTicketRef.current.revision,
-    );
-    if (!req) {
-      await saverRef.current?.flush();
-      return conflictRef.current === undefined;
-    }
-    saverRef.current?.enqueue(currentDraft);
-    await saverRef.current?.flush();
-    return conflictRef.current === undefined;
-  }, []);
-
-  useEffect(() => {
-    onSaveStatusChange?.({
-      dirty,
-      saving: syncStatus === "saving",
-      save: saveNow,
-    });
+    onSaveStatusChange?.({ dirty, saving: syncStatus === "saving", save: saveNow });
   }, [dirty, syncStatus, saveNow, onSaveStatusChange]);
 
   useShortcutLayer({
     id: shortcutId ?? `ticket-spec-save:${ticket.id}`,
-    active: canEdit && dirty && conflictRevision === undefined,
+    active: spec.canEdit && dirty && spec.conflictRevision === undefined,
     priority: SHORTCUT_PRIORITY.PAGE,
     onKeyDown: (event) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
@@ -411,30 +241,31 @@ export function TicketSpecEditor({
 
   const addTodo = () => {
     const trimmed = newTodoText.trim();
-    if (!trimmed || !canEdit) return;
-    const next = {
-      ...draft,
-      todos: [...draft.todos, createNewEditableTodo(trimmed)],
-    };
+    if (!trimmed || !spec.canEdit) return;
     setNewTodoText("");
-    commitDraft(next, true);
+    spec.commitDraft(
+      { ...spec.draft, todos: [...spec.draft.todos, createNewEditableTodo(trimmed)] },
+      true,
+    );
   };
 
   const updateTodoContent = (localId: string, content: string) => {
-    commitDraft(
+    spec.commitDraft(
       {
-        ...draft,
-        todos: draft.todos.map((item) => (item.localId === localId ? { ...item, content } : item)),
+        ...spec.draft,
+        todos: spec.draft.todos.map((item) =>
+          item.localId === localId ? { ...item, content } : item,
+        ),
       },
       false,
     );
   };
 
   const toggleTodoStatus = (localId: string) => {
-    commitDraft(
+    spec.commitDraft(
       {
-        ...draft,
-        todos: draft.todos.map((item) =>
+        ...spec.draft,
+        todos: spec.draft.todos.map((item) =>
           item.localId === localId ? { ...item, status: nextTodoStatus(item.status) } : item,
         ),
       },
@@ -443,39 +274,33 @@ export function TicketSpecEditor({
   };
 
   const removeTodo = (localId: string) => {
-    commitDraft(
-      {
-        ...draft,
-        todos: draft.todos.filter((item) => item.localId !== localId),
-      },
+    spec.commitDraft(
+      { ...spec.draft, todos: spec.draft.todos.filter((item) => item.localId !== localId) },
       true,
     );
   };
 
   const moveTodo = (index: number, direction: -1 | 1) => {
-    commitDraft(
-      {
-        ...draft,
-        todos: moveEditableTodo(draft.todos, index, direction),
-      },
+    spec.commitDraft(
+      { ...spec.draft, todos: moveEditableTodo(spec.draft.todos, index, direction) },
       true,
     );
   };
 
-  const completedTodos = draft.todos.filter((item) => item.status === "completed").length;
+  const completedTodos = spec.draft.todos.filter((item) => item.status === "completed").length;
   const todoPct =
-    draft.todos.length > 0 ? Math.round((completedTodos / draft.todos.length) * 100) : 0;
+    spec.draft.todos.length > 0 ? Math.round((completedTodos / spec.draft.todos.length) * 100) : 0;
 
   return (
     <div className={`ev-ticket-spec${compact ? " compact" : ""}`}>
-      {conflictRevision !== undefined && (
+      {spec.conflictRevision !== undefined && (
         <div className="ev-warning-banner" role="alert">
           <div className="ev-warning-banner-head">
             <WarningIcon width={15} height={15} />
             <strong>
               {t("ticket.revisionConflictTitle", {
-                serverRev: conflictRevision,
-                baseRev: baseTicket.revision,
+                serverRev: spec.conflictRevision,
+                baseRev: spec.baseTicket.revision,
               })}
             </strong>
           </div>
@@ -485,12 +310,12 @@ export function TicketSpecEditor({
               hierarchy="primary"
               density="compact"
               iconStart={<RefreshIcon width={14} height={14} />}
-              onClick={() => void reloadLatest()}
+              onClick={() => void spec.reloadLatest()}
             >
               {t("ticket.reloadLatest")}
             </Button>
-            {ticket.revision > baseTicket.revision && (
-              <Button hierarchy="secondary" density="compact" onClick={rebaseOnLatest}>
+            {ticket.revision > spec.baseTicket.revision && (
+              <Button hierarchy="secondary" density="compact" onClick={spec.rebaseOnLatest}>
                 {t("ticket.keepMyDraft")}
               </Button>
             )}
@@ -498,30 +323,32 @@ export function TicketSpecEditor({
         </div>
       )}
 
-      {error && conflictRevision === undefined && (
+      {spec.error && spec.conflictRevision === undefined && (
         <div className="ev-error-banner" role="alert">
-          {error}
+          {spec.error}
         </div>
       )}
 
       <div className="ev-spec-title-row">
-        {canEdit ? (
+        {spec.canEdit ? (
           <input
             type="text"
             className="ev-raw-input ev-spec-title-input"
-            value={draft.title}
+            value={spec.draft.title}
             aria-label={t("ticket.field.title")}
             placeholder={t("ticket.field.titlePlaceholder")}
-            onChange={(event) => commitDraft({ ...draft, title: event.target.value }, false)}
+            onChange={(event) =>
+              spec.commitDraft({ ...spec.draft, title: event.target.value }, false)
+            }
             onBlur={() => {
-              if (dirtyRef.current) void saveNow();
+              if (dirty) void saveNow();
             }}
           />
         ) : (
           <div className="ev-spec-readonly-title">{ticket.title}</div>
         )}
         <SyncStatusBadge status={syncStatus} />
-        {canEdit && (
+        {spec.canEdit && (
           <EvTooltip
             content={bodyMode === "edit" ? t("memory.notes.preview") : t("memory.notes.edit")}
             side="left"
@@ -542,22 +369,24 @@ export function TicketSpecEditor({
       </div>
 
       <div className="ev-spec-body-wrap">
-        {canEdit && bodyMode === "edit" ? (
+        {spec.canEdit && bodyMode === "edit" ? (
           <textarea
             rows={compact ? 8 : 11}
             className="ev-raw-input ev-spec-body-input"
-            value={draft.body}
+            value={spec.draft.body}
             aria-label={t("ticket.field.body")}
             placeholder={t("ticket.field.bodyPlaceholder")}
-            onChange={(event) => commitDraft({ ...draft, body: event.target.value }, false)}
+            onChange={(event) =>
+              spec.commitDraft({ ...spec.draft, body: event.target.value }, false)
+            }
             onBlur={() => {
-              if (dirtyRef.current) void saveNow();
+              if (dirty) void saveNow();
             }}
           />
         ) : (
           <div className="ev-spec-markdown-preview">
-            {draft.body.trim().length > 0 ? (
-              <Markdown text={draft.body} onInspectTicket={onInspectTicket} />
+            {spec.draft.body.trim().length > 0 ? (
+              <Markdown text={spec.draft.body} onInspectTicket={onInspectTicket} />
             ) : (
               <span className="ev-inline-muted">{t("ticket.field.emptyBody")}</span>
             )}
@@ -565,46 +394,46 @@ export function TicketSpecEditor({
         )}
       </div>
 
-      {(draft.todos.length > 0 || canEdit) && (
+      {(spec.draft.todos.length > 0 || spec.canEdit) && (
         <div className="ev-todo-section">
           <div className="ev-spec-field-head">
             <span className="ev-nav-section-title">
               {t("ticket.todos.title")}
-              {draft.todos.length > 0 && (
+              {spec.draft.todos.length > 0 && (
                 <span className="ev-nav-section-count ev-num">
-                  {completedTodos}/{draft.todos.length}
+                  {completedTodos}/{spec.draft.todos.length}
                 </span>
               )}
             </span>
           </div>
 
-          {draft.todos.length > 0 && (
+          {spec.draft.todos.length > 0 && (
             <div
               className="ev-todo-progress"
               role="progressbar"
               aria-label={t("ticket.todos.title")}
               aria-valuemin={0}
-              aria-valuemax={draft.todos.length}
+              aria-valuemax={spec.draft.todos.length}
               aria-valuenow={completedTodos}
             >
               <div
                 className="ev-todo-progress-fill"
-                data-complete={completedTodos === draft.todos.length || undefined}
+                data-complete={completedTodos === spec.draft.todos.length || undefined}
                 style={{ width: `${todoPct}%` }}
               />
             </div>
           )}
 
-          {draft.todos.length > 0 && (
+          {spec.draft.todos.length > 0 && (
             <div className="ev-todo-list">
-              {draft.todos.map((item, idx) => (
+              {spec.draft.todos.map((item, idx) => (
                 <div key={item.localId} className="ev-todo-row" data-status={item.status}>
                   <TodoStatusButton
                     status={item.status}
-                    disabled={!canEdit}
+                    disabled={!spec.canEdit}
                     onClick={() => toggleTodoStatus(item.localId)}
                   />
-                  {canEdit ? (
+                  {spec.canEdit ? (
                     <input
                       type="text"
                       className="ev-raw-input ev-todo-input"
@@ -612,13 +441,13 @@ export function TicketSpecEditor({
                       aria-label={t("ticket.todos.itemLabel")}
                       onChange={(event) => updateTodoContent(item.localId, event.target.value)}
                       onBlur={() => {
-                        if (dirtyRef.current) void saveNow();
+                        if (dirty) void saveNow();
                       }}
                     />
                   ) : (
                     <span className="ev-todo-text">{item.content}</span>
                   )}
-                  {canEdit && (
+                  {spec.canEdit && (
                     <div className="ev-todo-row-actions">
                       <IconButton
                         aria-label={t("ticket.todos.moveUp")}
@@ -629,7 +458,7 @@ export function TicketSpecEditor({
                       </IconButton>
                       <IconButton
                         aria-label={t("ticket.todos.moveDown")}
-                        disabled={idx === draft.todos.length - 1}
+                        disabled={idx === spec.draft.todos.length - 1}
                         onClick={() => moveTodo(idx, 1)}
                       >
                         <ArrowDownwardIcon width={13} height={13} />
@@ -647,7 +476,7 @@ export function TicketSpecEditor({
             </div>
           )}
 
-          {canEdit && (
+          {spec.canEdit && (
             <div className="ev-todo-add-row">
               <AddIcon width={15} height={15} className="ev-todo-add-icon" aria-hidden="true" />
               <input

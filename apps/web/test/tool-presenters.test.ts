@@ -1,22 +1,65 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type EntryRecordPayload, parseConversationView } from "@eevee/protocol";
+import {
+  type AskUserToolDetails,
+  type EntryRecordPayload,
+  type GrepToolDetails,
+  type MemorySearchToolDetails,
+  type MemoryZoomToolDetails,
+  parseConversationView,
+  type ShellToolDetails,
+  type TicketRecord,
+  type TicketToolDetails,
+  type TicketView,
+} from "@eevee/protocol";
 import { getLocale, setGlobalLocale } from "../src/lib/i18n.ts";
 import {
   buildDisplayItems,
   classifyTool,
   describeToolStep,
   extractToolResultParts,
+  formatToolLabel,
+  groupGrepMatches,
+  isStepLive,
+  memoryViewFromDetails,
   parseCodemodeOutput,
   parseCompactionSummary,
-  parseGrepOutput,
   parseMcpToolName,
-  parseMemoryToolOutput,
-  parseTicketSnapshot,
-  parseTodoChecklist,
   parseUnifiedPatch,
+  resolveToolPresenter,
   stripHarnessDiagnosticsBlock,
+  ticketSnapshotFromDetails,
+  todoEntriesFromStep,
+  toolActivity,
 } from "../src/lib/transcript.ts";
+
+function makeTicketRecord(overrides: Partial<TicketRecord> = {}): TicketRecord {
+  return {
+    id: "ticket-hi0mqv",
+    title: "Analyze Kimi quota changes",
+    body: "## Goal\nReview raw probe logs.",
+    todos: [
+      { id: "todo-000001", content: "Ship Phase A", status: "completed" },
+      { id: "todo-000002", content: "Build Phase B", status: "in_progress" },
+    ],
+    status: "open",
+    revision: 2,
+    createdAt: 1000,
+    updatedAt: 2000,
+    ...overrides,
+  };
+}
+
+function makeTicketView(overrides: Partial<TicketRecord> = {}): TicketView {
+  return {
+    ticket: makeTicketRecord(overrides),
+    displayStatus: "active",
+    activity: "running",
+    activeTaskCount: 0,
+    tasks: [],
+    pendingInboxCount: 0,
+  };
+}
 
 test("stripHarnessDiagnosticsBlock and extractToolResultParts retain images and drop duplicate harness diagnostics", () => {
   const raw = "line 1\nline 2\n<harness>\n[info] 10 more lines\n</harness>";
@@ -34,7 +77,17 @@ test("stripHarnessDiagnosticsBlock and extractToolResultParts retain images and 
   assert.deepEqual(parts.images, [{ data: "Zm9v", mimeType: "image/png" }]);
 });
 
-test("buildDisplayItems preserves exact toolResult durationMs, details patch, shell exitCode/bgTask, images, and codemode nestedTools", () => {
+test("buildDisplayItems reads typed shell, edit, read, and codemode details directly", () => {
+  const shellDetails: ShellToolDetails = {
+    kind: "shell",
+    shell: "bash",
+    command: "npm test",
+    exitCode: 2,
+    backgrounded: true,
+    taskId: "t-abc123",
+    spillPath: "/tmp/out.log",
+  };
+
   const entries: EntryRecordPayload[] = [
     {
       id: 1,
@@ -65,7 +118,6 @@ test("buildDisplayItems preserves exact toolResult durationMs, details patch, sh
       data: {
         diagnostics: [
           { severity: "error", code: "exit_code", message: "Command exited with code 2" },
-          { severity: "info", code: "full_output", message: "Full output: /tmp/out.log" },
         ],
       },
       model: [
@@ -76,10 +128,11 @@ test("buildDisplayItems preserves exact toolResult durationMs, details patch, sh
           isError: true,
           durationMs: 3450,
           timestamp: 9000,
+          details: shellDetails,
           content: [
             {
               type: "text",
-              text: "Started background task t-abc123.\n<harness>\n[error] Command exited with code 2\n</harness>",
+              text: "output line\n<harness>\n[error] Command exited with code 2\n</harness>",
             },
           ],
         },
@@ -149,7 +202,7 @@ test("buildDisplayItems preserves exact toolResult durationMs, details patch, sh
     assert.equal(bash.exitCode, 2);
     assert.equal(bash.backgroundTaskId, "t-abc123");
     assert.equal(bash.fullOutputPath, "/tmp/out.log");
-    assert.equal(bash.output, "Started background task t-abc123.");
+    assert.equal(bash.output, "output line");
   }
 
   const edit = items.find((i) => i.kind === "edit");
@@ -173,7 +226,51 @@ test("buildDisplayItems preserves exact toolResult durationMs, details patch, sh
   }
 });
 
-test("describeToolStep generates natural-language headlines across tool categories", () => {
+test("unified tool presenter registry routes activity, category, view, bucket, labels, and isStepLive", () => {
+  assert.equal(toolActivity("read"), "read");
+  assert.equal(toolActivity("edit"), "edit");
+  assert.equal(toolActivity("powershell"), "commands");
+  assert.equal(toolActivity("zoom"), "memory");
+  assert.equal(toolActivity("tool_search"), "search");
+  assert.equal(toolActivity("codemode"), "scripts");
+  assert.equal(toolActivity("custom_tool"), "tools");
+
+  assert.equal(resolveToolPresenter("bash").bucket({}), "shell");
+  assert.equal(resolveToolPresenter("write").bucket({}), "edit");
+  assert.equal(resolveToolPresenter("ask_user").bucket({}), "dispatch");
+  assert.equal(resolveToolPresenter("ticket").bucket({ action: "create" }), "dispatch");
+  assert.equal(resolveToolPresenter("ticket").bucket({ action: "todos" }), "step");
+  assert.equal(resolveToolPresenter("ticket").bucket({ action: "read" }), "step");
+  assert.equal(
+    resolveToolPresenter("ticket").bucket({ action: "read", ticketId: "ticket-abc123" }),
+    "dispatch",
+  );
+
+  assert.equal(resolveToolPresenter("read").view, "read");
+  assert.equal(resolveToolPresenter("grep").view, "grep");
+  assert.equal(resolveToolPresenter("find").view, "list");
+  assert.equal(resolveToolPresenter("ls").view, "list");
+  assert.equal(resolveToolPresenter("tool_search").view, "generic");
+  assert.equal(resolveToolPresenter("codemode").view, "codemode");
+  assert.equal(resolveToolPresenter("tasks").view, "tasks");
+  assert.equal(resolveToolPresenter("ticket").view, "ticket");
+  assert.equal(resolveToolPresenter("zoom").view, "memory");
+  assert.equal(resolveToolPresenter("search").view, "memory");
+  assert.equal(resolveToolPresenter("deepwiki__question").view, "generic");
+
+  assert.equal(formatToolLabel("read", { path: "src/a.ts", offset: 12 }), "src/a.ts:12");
+  assert.equal(formatToolLabel("bash", { command: "git status" }), "git status");
+  assert.equal(formatToolLabel("ticket", { action: "todos", todos: [{}, {}] }), "ticket todos (2)");
+
+  assert.equal(isStepLive("pending"), true);
+  assert.equal(isStepLive("running"), true);
+  assert.equal(isStepLive("sleeping"), true);
+  assert.equal(isStepLive("waiting"), true);
+  assert.equal(isStepLive("done"), false);
+  assert.equal(isStepLive("error"), false);
+});
+
+test("describeToolStep generates headlines using typed grep, ticket, memory, codemode, and MCP details", () => {
   const prevLocale = getLocale();
   setGlobalLocale("en");
   try {
@@ -191,13 +288,21 @@ test("describeToolStep generates natural-language headlines across tool categori
     assert.equal(readHeadline.secondary, ":10-29");
     assert.equal(readHeadline.meta?.text, "3 lines");
 
+    const grepDetails: GrepToolDetails = {
+      kind: "grep",
+      matches: [
+        { file: "src/a.ts", line: 12, text: "foldTurns()" },
+        { file: "src/a.ts", line: 13, text: "bar()", context: true },
+        { file: "src/b.ts", line: 4, text: "export function foldTurns" },
+      ],
+    };
     const grepHeadline = describeToolStep({
       id: "2",
       name: "grep",
       label: "foldTurns",
       arguments: { pattern: "foldTurns", path: "apps/web/src", glob: "*.ts" },
       status: "done",
-      outputText: "a.ts:1:foldTurns()\na.ts:5:export function foldTurns",
+      details: grepDetails,
     });
     assert.equal(grepHeadline.category, "search");
     assert.equal(grepHeadline.verb, "Searched");
@@ -205,8 +310,57 @@ test("describeToolStep generates natural-language headlines across tool categori
     assert.equal(grepHeadline.secondary, "…/web/src · *.ts");
     assert.equal(grepHeadline.meta?.text, "2 matches");
 
-    const codemodeHeadline = describeToolStep({
+    const grouped = groupGrepMatches(grepDetails);
+    assert.equal(grouped.length, 2);
+    assert.equal(grouped[0]?.matches.length, 2);
+    assert.equal(grouped[0]?.matches[1]?.context, true);
+
+    const todosDetails: TicketToolDetails = {
+      kind: "ticket",
+      action: "todos",
+      ticket: makeTicketRecord(),
+    };
+    const todosHeadline = describeToolStep({
       id: "3",
+      name: "ticket",
+      label: "ticket todos",
+      arguments: { action: "todos" },
+      status: "done",
+      details: todosDetails,
+    });
+    assert.equal(todosHeadline.meta?.text, "1/2");
+    assert.equal(todosHeadline.meta?.tone, "info");
+
+    const searchDetails: MemorySearchToolDetails = {
+      kind: "memory_search",
+      query: "Kimi quota",
+      hits: [
+        {
+          start: 12,
+          size: 1,
+          span: "12+1",
+          kind: "assistant",
+          at: 1_700_000_000_000,
+          text: "hit 1",
+        },
+        { start: 8, size: 1, span: "8+1", kind: "user", at: 1_700_000_000_000, text: "hit 2" },
+      ],
+      nextBefore: 8,
+    };
+    const memSearchHeadline = describeToolStep({
+      id: "4",
+      name: "search",
+      label: "Kimi quota",
+      arguments: { query: "Kimi quota" },
+      status: "done",
+      details: searchDetails,
+    });
+    assert.equal(memSearchHeadline.category, "memory");
+    assert.equal(memSearchHeadline.target, "Kimi quota");
+    assert.equal(memSearchHeadline.meta?.text, "2 matches");
+
+    const codemodeHeadline = describeToolStep({
+      id: "5",
       name: "codemode",
       label: "codemode",
       arguments: { code: "return 1;" },
@@ -222,7 +376,7 @@ test("describeToolStep generates natural-language headlines across tool categori
     assert.equal(codemodeHeadline.meta?.tone, "danger");
 
     const mcpHeadline = describeToolStep({
-      id: "4",
+      id: "6",
       name: "deepwiki__question",
       label: "How does routing work?",
       arguments: { question: "How does routing work?" },
@@ -240,7 +394,204 @@ test("describeToolStep generates natural-language headlines across tool categori
   }
 });
 
-test("parseUnifiedPatch, parseGrepOutput, parseCodemodeOutput, and parseTodoChecklist parse structured tool outputs", () => {
+test("typed ticket, ask_user, memory_zoom, and memory_search details drive snapshots, todos, and dispatch items", () => {
+  const ticketView = makeTicketView({
+    sourceTicketId: "ticket-zzz999",
+    note: "ready for review",
+  });
+  const ticketDetails: TicketToolDetails = {
+    kind: "ticket",
+    action: "create",
+    view: ticketView,
+  };
+  const snap = ticketSnapshotFromDetails(ticketDetails);
+  assert.ok(snap);
+  assert.equal(snap.ticketId, "ticket-hi0mqv");
+  assert.equal(snap.title, "Analyze Kimi quota changes");
+  assert.equal(snap.status, "active");
+  assert.deepEqual(snap.metaLines, ["@ticket-zzz999", "ready for review"]);
+  assert.equal(snap.bodyMarkdown, "## Goal\nReview raw probe logs.");
+
+  assert.deepEqual(
+    todoEntriesFromStep({ details: ticketDetails, arguments: { action: "todos" } }),
+    [
+      { id: "todo-000001", content: "Ship Phase A", status: "completed" },
+      { id: "todo-000002", content: "Build Phase B", status: "in_progress" },
+    ],
+  );
+  assert.deepEqual(
+    todoEntriesFromStep({
+      arguments: {
+        action: "todos",
+        ops: [
+          { op: "add", content: "Write tests", status: "pending" },
+          { op: "remove", id: "todo-000001" },
+        ],
+      },
+    }),
+    [
+      { content: "Write tests", status: "pending" },
+      { id: "todo-000001", content: "todo-000001", status: "removed" },
+    ],
+  );
+
+  const askDetails: AskUserToolDetails = {
+    kind: "ask_user",
+    item: {
+      id: "inb-1",
+      ticketId: "ticket-abc123",
+      kind: "question",
+      status: "pending",
+      payload: {
+        kind: "question",
+        items: [{ question: "A?", options: ["Yes", "No"] }, { question: "B?" }],
+      },
+      createdAt: 1000,
+      updatedAt: 1000,
+    },
+  };
+
+  const items = buildDisplayItems(
+    [
+      {
+        id: 1,
+        conversationId: 1,
+        kind: "pi.assistant",
+        model: [
+          {
+            role: "assistant",
+            content: [
+              { type: "toolCall", id: "c-create", name: "ticket", arguments: { action: "create" } },
+              {
+                type: "toolCall",
+                id: "c-ask",
+                name: "ask_user",
+                arguments: { kind: "question" },
+              },
+              {
+                type: "toolCall",
+                id: "c-send",
+                name: "ticket",
+                arguments: { action: "send", ticketId: "ticket-hi0mqv", message: "Add a table" },
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: 2,
+        conversationId: 1,
+        kind: "pi.tool-result",
+        model: [
+          {
+            role: "toolResult",
+            toolCallId: "c-create",
+            details: ticketDetails,
+            content: "Created ticket",
+            isError: false,
+          },
+          {
+            role: "toolResult",
+            toolCallId: "c-ask",
+            details: askDetails,
+            content: "Waiting for answer",
+            isError: false,
+          },
+          {
+            role: "toolResult",
+            toolCallId: "c-send",
+            content: "Delivered",
+            isError: false,
+          },
+        ],
+      },
+    ],
+    parseConversationView(undefined).live,
+  );
+
+  const dispatch = items.find((i) => i.kind === "dispatch");
+  assert.equal(dispatch?.kind, "dispatch");
+  if (dispatch?.kind === "dispatch") {
+    assert.equal(dispatch.actions.length, 3);
+    assert.equal(dispatch.actions[0]?.ticketId, "ticket-hi0mqv");
+    assert.equal(dispatch.actions[0]?.target, "Analyze Kimi quota changes");
+    assert.equal(dispatch.actions[0]?.details, ticketDetails);
+
+    assert.equal(dispatch.actions[1]?.ticketId, "ticket-abc123");
+    assert.ok(dispatch.actions[1]?.target?.includes("2"));
+    assert.ok(dispatch.actions[1]?.promptText?.includes("- A?"));
+    assert.ok(dispatch.actions[1]?.promptText?.includes("`Yes` · `No`"));
+
+    assert.equal(dispatch.actions[2]?.ticketId, "ticket-hi0mqv");
+    assert.equal(dispatch.actions[2]?.target, undefined);
+    assert.equal(dispatch.actions[2]?.promptText, "Add a table");
+  }
+
+  const leafZoom: MemoryZoomToolDetails = {
+    kind: "memory_zoom",
+    mode: "leaf",
+    span: "12+1",
+    start: 12,
+    size: 1,
+    leafKind: "assistant",
+    at: 1_700_000_000_000,
+    text: "Line A\nLine B",
+  };
+  const leafView = memoryViewFromDetails(leafZoom);
+  assert.equal(leafView?.mode, "leaf");
+  if (leafView?.mode === "leaf") {
+    assert.equal(leafView.span, "12+1");
+    assert.equal(leafView.kind, "assistant");
+    assert.equal(leafView.body, "Line A\nLine B");
+    assert.ok(leafView.timestamp);
+  }
+
+  const branchZoom: MemoryZoomToolDetails = {
+    kind: "memory_zoom",
+    mode: "branch",
+    span: "8+4",
+    start: 8,
+    size: 4,
+    rows: [
+      { start: 8, size: 2, span: "8+2", text: "First half" },
+      { start: 10, size: 2, span: "10+2", pending: true, text: "Pending half" },
+    ],
+  };
+  const branchView = memoryViewFromDetails(branchZoom);
+  assert.equal(branchView?.mode, "rows");
+  if (branchView?.mode === "rows") {
+    assert.equal(branchView.rows.length, 2);
+    assert.equal(branchView.rows[0]?.span, "8+2");
+    assert.equal(branchView.rows[1]?.pending, true);
+  }
+
+  const searchDetails: MemorySearchToolDetails = {
+    kind: "memory_search",
+    query: "Kimi",
+    hits: [
+      {
+        start: 12,
+        size: 1,
+        span: "12+1",
+        kind: "assistant",
+        at: 1_700_000_000_000,
+        text: "matched",
+      },
+    ],
+    nextBefore: 8,
+  };
+  const searchView = memoryViewFromDetails(searchDetails);
+  assert.equal(searchView?.mode, "rows");
+  if (searchView?.mode === "rows") {
+    assert.equal(searchView.rows.length, 1);
+    assert.equal(searchView.rows[0]?.span, "12+1");
+    assert.equal(searchView.rows[0]?.kind, "assistant");
+    assert.equal(searchView.rows[0]?.summaryText, "matched");
+    assert.equal(searchView.nextBefore, 8);
+  }
+});
+
+test("parseUnifiedPatch and parseCodemodeOutput parse structured diff and codemode outputs", () => {
   const rows = parseUnifiedPatch(
     [
       "--- a/src/a.ts",
@@ -260,13 +611,6 @@ test("parseUnifiedPatch, parseGrepOutput, parseCodemodeOutput, and parseTodoChec
   assert.deepEqual(rows[4], { kind: "add", newLine: 6, text: "const z = 4;" });
   assert.deepEqual(rows[5], { kind: "ctx", oldLine: 6, newLine: 7, text: "return x;" });
 
-  const grepGroups = parseGrepOutput(
-    ["src/a.ts:12:foo()", "src/a.ts-13-bar()", "--", "src/b.ts:4:foo(1)"].join("\n"),
-  );
-  assert.equal(grepGroups.length, 2);
-  assert.equal(grepGroups[0]?.matches.length, 2);
-  assert.equal(grepGroups[0]?.matches[1]?.context, true);
-
   const sections = parseCodemodeOutput(
     [
       "==> text 1/2 <==",
@@ -283,180 +627,9 @@ test("parseUnifiedPatch, parseGrepOutput, parseCodemodeOutput, and parseTodoChec
     { kind: "text", title: "text 2/2", content: "second body" },
     { kind: "console", content: "debug log" },
   ]);
-
-  const todos = parseTodoChecklist(
-    [
-      "Updated TODOs on ticket-abc123 (1/2 completed, rev 3).",
-      "- [x] `td-1` Ship Phase A (completed)",
-      "- [~] `td-2` Build Phase B (in_progress)",
-    ].join("\n"),
-    {},
-  );
-  assert.deepEqual(todos, [
-    { id: "td-1", content: "Ship Phase A", status: "completed" },
-    { id: "td-2", content: "Build Phase B", status: "in_progress" },
-  ]);
-
-  const askItems = buildDisplayItems(
-    [
-      {
-        id: 1,
-        conversationId: 1,
-        kind: "pi.assistant",
-        model: [
-          {
-            role: "assistant",
-            content: [
-              {
-                type: "toolCall",
-                id: "c-ask",
-                name: "ask_user",
-                arguments: {
-                  kind: "question",
-                  ticketId: "ticket-abc123",
-                  questions: [{ question: "A?" }, { question: "B?" }],
-                },
-              },
-              {
-                type: "toolCall",
-                id: "c-fail",
-                name: "ask_user",
-                arguments: { kind: "failure", message: "Build broke" },
-              },
-            ],
-          },
-        ],
-      },
-    ],
-    parseConversationView(undefined).live,
-  );
-  const dispatch = askItems.find((i) => i.kind === "dispatch");
-  assert.equal(dispatch?.kind, "dispatch");
-  if (dispatch?.kind === "dispatch") {
-    assert.equal(dispatch.actions.length, 2);
-    assert.equal(dispatch.actions[0]?.ticketId, "ticket-abc123");
-    assert.ok(dispatch.actions[0]?.target?.includes("2"));
-    assert.equal(dispatch.actions[1]?.target, "Build broke");
-  }
 });
 
-test("parseTicketSnapshot strips redundant headers and dispatch keeps full untruncated detail without duplicating ticketId", () => {
-  const legacyText = [
-    'Created draft ticket ticket-hi0mqv ("分析历史探测记录中的 Kimi 额度变化").',
-    "",
-    "# Ticket ticket-hi0mqv: 分析历史探测记录中的 Kimi 额度变化",
-    "",
-    "Status: draft",
-    "",
-    "## 目标",
-    "全面梳理原始探测日志与报告。",
-    "",
-    "## 已知信息",
-    `- ${"A".repeat(320)}`,
-  ].join("\n");
-
-  const snap = parseTicketSnapshot(legacyText);
-  assert.ok(snap);
-  assert.equal(snap.ticketId, "ticket-hi0mqv");
-  assert.equal(snap.title, "分析历史探测记录中的 Kimi 额度变化");
-  assert.equal(snap.status, "draft");
-  assert.ok(snap.bodyMarkdown.startsWith("## 目标"));
-  assert.ok(snap.bodyMarkdown.includes("A".repeat(320)));
-
-  const currentText = [
-    'Updated ticket ticket-abc123 ("Ship UI", rev 2).',
-    "",
-    "# Ticket ticket-abc123: Ship UI",
-    "Status: open (revision 2)",
-    "Forked from: ticket-zzz999",
-    "",
-    "Body details here.",
-  ].join("\n");
-  const snap2 = parseTicketSnapshot(currentText);
-  assert.ok(snap2);
-  assert.equal(snap2.status, "open (revision 2)");
-  assert.deepEqual(snap2.metaLines, ["Forked from: ticket-zzz999"]);
-  assert.equal(snap2.bodyMarkdown, "Body details here.");
-
-  assert.equal(
-    parseTicketSnapshot("Closed ticket ticket-hi0mqv as done and closed worker worker-ontw6u."),
-    undefined,
-  );
-
-  const items = buildDisplayItems(
-    [
-      {
-        id: 1,
-        conversationId: 1,
-        kind: "pi.assistant",
-        model: [
-          {
-            role: "assistant",
-            content: [
-              {
-                type: "toolCall",
-                id: "c-create",
-                name: "ticket",
-                arguments: { action: "create", title: "分析历史探测记录中的 Kimi 额度变化" },
-              },
-              {
-                type: "toolCall",
-                id: "c-close",
-                name: "ticket",
-                arguments: { action: "close", ticketId: "ticket-hi0mqv" },
-              },
-              {
-                type: "toolCall",
-                id: "c-send",
-                name: "ticket",
-                arguments: { action: "send", ticketId: "ticket-hi0mqv", message: "请补充表格" },
-              },
-            ],
-          },
-        ],
-      },
-      {
-        id: 2,
-        conversationId: 1,
-        kind: "pi.tool-result",
-        model: [
-          { role: "toolResult", toolCallId: "c-create", content: legacyText, isError: false },
-          {
-            role: "toolResult",
-            toolCallId: "c-close",
-            content: "Closed ticket ticket-hi0mqv as done and closed worker worker-ontw6u.",
-            isError: false,
-          },
-          {
-            role: "toolResult",
-            toolCallId: "c-send",
-            content: "Delivered message to ticket ticket-hi0mqv (activity: running).",
-            isError: false,
-          },
-        ],
-      },
-    ],
-    parseConversationView(undefined).live,
-  );
-
-  const dispatch = items.find((i) => i.kind === "dispatch");
-  assert.equal(dispatch?.kind, "dispatch");
-  if (dispatch?.kind === "dispatch") {
-    assert.equal(dispatch.actions.length, 3);
-    assert.equal(dispatch.actions[0]?.ticketId, "ticket-hi0mqv");
-    assert.equal(dispatch.actions[0]?.target, "分析历史探测记录中的 Kimi 额度变化");
-    assert.equal(dispatch.actions[0]?.detail, legacyText);
-
-    assert.equal(dispatch.actions[1]?.ticketId, "ticket-hi0mqv");
-    assert.equal(dispatch.actions[1]?.target, undefined);
-
-    assert.equal(dispatch.actions[2]?.ticketId, "ticket-hi0mqv");
-    assert.equal(dispatch.actions[2]?.target, undefined);
-    assert.equal(dispatch.actions[2]?.promptText, "请补充表格");
-  }
-});
-
-test("parseCompactionSummary and parseMemoryToolOutput parse pipe-delimited memory spans, roles, tool calls, and zoom/search outputs", () => {
+test("parseCompactionSummary parses <memory> spans, roles, tool calls, and plain markdown fallback", () => {
   const compactionText = [
     "The conversation history before this point was compacted into the following summary:",
     "",
@@ -514,30 +687,4 @@ test("parseCompactionSummary and parseMemoryToolOutput parse pipe-delimited memo
   assert.equal(r20?.pending, true);
   assert.equal(r20?.kind, "user");
   assert.equal(r20?.summaryText, "补充一句");
-
-  const leafZoom = parseMemoryToolOutput("12+1|assistant · 2026-11-28 20:07\nLine A\nLine B");
-  assert.deepEqual(leafZoom, {
-    mode: "leaf",
-    span: "12+1",
-    kind: "assistant",
-    timestamp: "2026-11-28 20:07",
-    body: "Line A\nLine B",
-  });
-
-  const searchOut = parseMemoryToolOutput(
-    [
-      "12+1|assistant · 2026-11-28 20:07|matched Kimi rates.yaml",
-      "8+1|user · 2026-11-28 19:55|ask about Kimi quota",
-      "Older hits may remain: search again with before=8.",
-    ].join("\n"),
-  );
-  assert.equal(searchOut?.mode, "rows");
-  if (searchOut?.mode === "rows") {
-    assert.equal(searchOut.rows.length, 2);
-    assert.equal(searchOut.rows[0]?.span, "12+1");
-    assert.equal(searchOut.rows[0]?.kind, "assistant");
-    assert.equal(searchOut.rows[0]?.timestamp, "2026-11-28 20:07");
-    assert.equal(searchOut.rows[0]?.summaryText, "matched Kimi rates.yaml");
-    assert.equal(searchOut.footer, "Older hits may remain: search again with before=8.");
-  }
 });

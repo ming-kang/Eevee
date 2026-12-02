@@ -5,9 +5,9 @@ import {
   DEFAULT_ROUTER_MEMORY_VIEW_RATIO,
   DEFAULT_WORKER_CONTEXT_TOKENS,
   DEFAULT_WORKER_KEEP_RECENT_RATIO,
-  effectiveContextTokens,
 } from "@eevee/protocol";
 import { useCallback } from "react";
+import { computeContextBudgetBreakdown } from "../../lib/context-budget.ts";
 import { formatTokens } from "../../lib/format.ts";
 import { useI18n } from "../../lib/i18n.ts";
 import { findModelInfo } from "../../lib/model-choice.ts";
@@ -21,9 +21,9 @@ import {
   parsePositiveInt,
   percentTextToRatio,
   ratioToPercentText,
-  useSettingsSliceForm,
   validateMemoryBudgetForm,
 } from "./config-form.ts";
+import { useSettingsSliceForm } from "./useSettingsSliceForm.ts";
 
 type BudgetSegment = {
   readonly id: "forest" | "recent" | "headroom";
@@ -124,18 +124,20 @@ export function MemorySettingsTab() {
   const routerTarget = parsePositiveInt(form.routerContextTokens) ?? DEFAULT_ROUTER_CONTEXT_TOKENS;
   const routerViewRatio =
     percentTextToRatio(form.routerMemoryViewPct) ?? DEFAULT_ROUTER_MEMORY_VIEW_RATIO;
-  const routerHeadroomRatio = Math.max(0, 1 - routerViewRatio);
-  const routerEffective = effectiveContextTokens(routerModelInfo?.contextWindow, routerTarget);
-  const routerViewTokens = Math.round(routerEffective * routerViewRatio);
-  const routerHeadroomTokens = Math.max(0, routerEffective - routerViewTokens);
+  const routerBudget = computeContextBudgetBreakdown({
+    contextWindow: routerModelInfo?.contextWindow,
+    targetTokens: routerTarget,
+    reservedRatio: routerViewRatio,
+  });
 
   const workerTarget = parsePositiveInt(form.workerContextTokens) ?? DEFAULT_WORKER_CONTEXT_TOKENS;
   const workerKeepRatio =
     percentTextToRatio(form.workerKeepRecentPct) ?? DEFAULT_WORKER_KEEP_RECENT_RATIO;
-  const workerHeadroomRatio = Math.max(0, 1 - workerKeepRatio);
-  const workerEffective = effectiveContextTokens(workerModelInfo?.contextWindow, workerTarget);
-  const workerRecentTokens = Math.round(workerEffective * workerKeepRatio);
-  const workerHeadroomTokens = Math.max(0, workerEffective - workerRecentTokens);
+  const workerBudget = computeContextBudgetBreakdown({
+    contextWindow: workerModelInfo?.contextWindow,
+    targetTokens: workerTarget,
+    reservedRatio: workerKeepRatio,
+  });
 
   const routerShorthand = formatTokenShorthand(form.routerContextTokens);
   const workerShorthand = formatTokenShorthand(form.workerContextTokens);
@@ -243,21 +245,21 @@ export function MemorySettingsTab() {
           </div>
 
           <BudgetBreakdownBar
-            effectiveTokens={routerEffective}
-            targetTokens={routerTarget}
+            effectiveTokens={routerBudget.effectiveTokens}
+            targetTokens={routerBudget.targetTokens}
             contextWindow={routerModelInfo?.contextWindow}
             segments={[
               {
                 id: "forest",
                 label: t("memorySettings.segment.forest"),
-                ratio: routerViewRatio,
-                tokens: routerViewTokens,
+                ratio: routerBudget.reservedRatio,
+                tokens: routerBudget.reservedTokens,
               },
               {
                 id: "headroom",
                 label: t("memorySettings.segment.headroom"),
-                ratio: routerHeadroomRatio,
-                tokens: routerHeadroomTokens,
+                ratio: routerBudget.headroomRatio,
+                tokens: routerBudget.headroomTokens,
               },
             ]}
           />
@@ -326,21 +328,21 @@ export function MemorySettingsTab() {
           </div>
 
           <BudgetBreakdownBar
-            effectiveTokens={workerEffective}
-            targetTokens={workerTarget}
+            effectiveTokens={workerBudget.effectiveTokens}
+            targetTokens={workerBudget.targetTokens}
             contextWindow={workerModelInfo?.contextWindow}
             segments={[
               {
                 id: "recent",
                 label: t("memorySettings.segment.recent"),
-                ratio: workerKeepRatio,
-                tokens: workerRecentTokens,
+                ratio: workerBudget.reservedRatio,
+                tokens: workerBudget.reservedTokens,
               },
               {
                 id: "headroom",
                 label: t("memorySettings.segment.headroom"),
-                ratio: workerHeadroomRatio,
-                tokens: workerHeadroomTokens,
+                ratio: workerBudget.headroomRatio,
+                tokens: workerBudget.headroomTokens,
               },
             ]}
           />

@@ -1,10 +1,23 @@
-import type { TicketId } from "@eevee/protocol";
+import {
+  type AskUserToolDetails,
+  parseAskUserToolDetails,
+  parseShellToolDetails,
+  parseTicketToolDetails,
+  TICKET_ID_RE,
+  type TicketId,
+} from "@eevee/protocol";
 import { t } from "../i18n.ts";
 import { isRecord } from "../object.ts";
-import { type ExtractedToolCall, formatToolLabel } from "./content.ts";
+import type { ExtractedToolCall } from "./content.ts";
+import { ticketRecordFromDetails } from "./tool-parsers.ts";
+import {
+  formatToolLabel,
+  isStepLive,
+  resolveToolPresenter,
+  toolActivity,
+} from "./tool-presenters.ts";
 import type {
   ActivityCount,
-  ActivityKind,
   DiffLine,
   DispatchAction,
   DisplayItem,
@@ -14,7 +27,7 @@ import type {
   UserImagePart,
 } from "./types.ts";
 
-export { formatToolLabel } from "./content.ts";
+export { formatToolLabel, toolActivity };
 
 export type ToolResultRecord = {
   readonly text: string;
@@ -26,56 +39,38 @@ export type ToolResultRecord = {
   readonly at?: number;
 };
 
-const DISPATCH_TOOLS = new Set(["ticket", "ask_user", "request_review", "inbox"]);
-const TICKET_ID_PATTERN = /^ticket-[a-z0-9]{6}$/;
-const TICKET_ID_IN_TEXT_PATTERN = /\b(ticket-[a-z0-9]{6})\b/;
-
 function nonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 }
 
-function isDispatchCall(call: ExtractedToolCall): boolean {
-  if (!DISPATCH_TOOLS.has(call.name)) return false;
-  if (call.name === "ticket") {
-    const action = nonEmptyString(call.arguments.action);
-    if (action === "todos") return false;
-    if (action === "read" && nonEmptyString(call.arguments.ticketId) === undefined) return false;
-  }
-  return true;
-}
-
-export function toolActivity(name: string): ActivityKind {
-  const n = name.toLowerCase();
-  if (n === "read" || n === "ls" || n === "find" || n === "grep") return "read";
-  if (n === "edit" || n === "write") return "edit";
-  if (n === "bash" || n === "powershell") return "commands";
-  if (n === "zoom" || n === "search") return "memory";
-  if (n === "tool_search") return "search";
-  if (n === "codemode") return "scripts";
-  return "tools";
+function clipSingleLine(text: string, max = 96): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
 export function activitySummary(counts: readonly ActivityCount[]): string {
   const sorted = [...counts].sort((a, b) => b.count - a.count);
-  const parts = sorted.slice(0, 3).map((c) => {
-    switch (c.kind) {
-      case "read":
-        return t("transcript.activity.read", { count: c.count });
-      case "edit":
-        return t("transcript.activity.edit", { count: c.count });
-      case "commands":
-        return t("transcript.activity.commands", { count: c.count });
-      case "memory":
-        return t("transcript.activity.memory", { count: c.count });
-      case "search":
-        return t("transcript.activity.search", { count: c.count });
-      case "scripts":
-        return t("transcript.activity.scripts", { count: c.count });
-      default:
-        return t("transcript.activity.tools", { count: c.count });
-    }
-  });
-  return parts.join(" · ");
+  return sorted
+    .slice(0, 3)
+    .map((c) => {
+      switch (c.kind) {
+        case "read":
+          return t("transcript.activity.read", { count: c.count });
+        case "edit":
+          return t("transcript.activity.edit", { count: c.count });
+        case "commands":
+          return t("transcript.activity.commands", { count: c.count });
+        case "memory":
+          return t("transcript.activity.memory", { count: c.count });
+        case "search":
+          return t("transcript.activity.search", { count: c.count });
+        case "scripts":
+          return t("transcript.activity.scripts", { count: c.count });
+        default:
+          return t("transcript.activity.tools", { count: c.count });
+      }
+    })
+    .join(" · ");
 }
 
 function buildEditDiff(
@@ -175,40 +170,30 @@ function dispatchVerb(call: ExtractedToolCall, running: boolean): string {
         return call.name;
     }
   }
-  switch (call.name) {
-    case "ask_user": {
-      const kind = nonEmptyString(call.arguments.kind);
-      if (kind === "review") {
-        return t(
-          running
-            ? "transcript.dispatch.requestReview.run"
-            : "transcript.dispatch.requestReview.done",
-        );
-      }
-      if (kind === "failure") {
-        return t(
-          running
-            ? "transcript.dispatch.reportFailure.run"
-            : "transcript.dispatch.reportFailure.done",
-        );
-      }
-      return t(running ? "transcript.dispatch.askUser.run" : "transcript.dispatch.askUser.done");
-    }
-    case "request_review":
+  if (call.name === "ask_user") {
+    const kind = nonEmptyString(call.arguments.kind);
+    if (kind === "review") {
       return t(
         running
           ? "transcript.dispatch.requestReview.run"
           : "transcript.dispatch.requestReview.done",
       );
-    default:
-      return call.name;
+    }
+    if (kind === "failure") {
+      return t(
+        running
+          ? "transcript.dispatch.reportFailure.run"
+          : "transcript.dispatch.reportFailure.done",
+      );
+    }
+    return t(running ? "transcript.dispatch.askUser.run" : "transcript.dispatch.askUser.done");
   }
-}
-
-function isStepLive(status: ToolStep["status"]): boolean {
-  return (
-    status === "pending" || status === "running" || status === "sleeping" || status === "waiting"
-  );
+  if (call.name === "request_review") {
+    return t(
+      running ? "transcript.dispatch.requestReview.run" : "transcript.dispatch.requestReview.done",
+    );
+  }
+  return call.name;
 }
 
 function makeToolsItem(
@@ -221,7 +206,7 @@ function makeToolsItem(
     kind: "tools",
     key: `${keyPrefix}:tools:${suffix}`,
     steps,
-    live: steps.some((s) => isStepLive(s.status)),
+    live: steps.some((s) => isStepLive(s)),
     ...(at ? { at } : {}),
   };
 }
@@ -241,28 +226,53 @@ function makeDispatchItem(
   };
 }
 
-const TICKET_QUOTED_TITLE_RE = /\bticket-[a-z0-9]{6}\s+\("([^"\n]+)"/;
-const TICKET_HEADING_TITLE_RE = /^#\s+Ticket\s+ticket-[a-z0-9]{6}\s*:\s*([^\n]+)$/m;
-
-function extractTitleFromTicketResult(text: string | undefined): string | undefined {
-  if (!text) return undefined;
-  const quoted = text.match(TICKET_QUOTED_TITLE_RE)?.[1]?.trim();
-  if (quoted) return quoted;
-  const heading = text.match(TICKET_HEADING_TITLE_RE)?.[1]?.trim();
-  return heading || undefined;
+function formatQuestionPrompt(
+  questions: readonly { readonly question: string; readonly options?: readonly string[] }[],
+): string | undefined {
+  const lines: string[] = [];
+  for (const q of questions) {
+    const text = q.question.trim();
+    if (!text) continue;
+    lines.push(`- ${text}`);
+    if (q.options && q.options.length > 0) {
+      const opts = q.options.map((o) => `\`${o.trim()}\``).filter((o) => o.length > 2);
+      if (opts.length > 0) lines.push(`  ${opts.join(" · ")}`);
+    }
+  }
+  return lines.length > 0 ? lines.join("\n") : undefined;
 }
 
-function clipSingleLine(text: string, max = 96): string {
-  const flat = text.replace(/\s+/g, " ").trim();
-  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+function resolveDispatchTicketId(call: ExtractedToolCall, details: unknown): TicketId | undefined {
+  const explicit = nonEmptyString(call.arguments.ticketId);
+  if (explicit && TICKET_ID_RE.test(explicit)) return explicit as TicketId;
+
+  const ticketDetails = parseTicketToolDetails(details);
+  const fromTicket =
+    ticketRecordFromDetails(ticketDetails)?.id ??
+    ticketDetails?.ticketId ??
+    ticketDetails?.deletedTicketId;
+  if (fromTicket) return fromTicket;
+
+  return parseAskUserToolDetails(details)?.item.ticketId;
 }
 
 function resolveDispatchTarget(
   call: ExtractedToolCall,
-  result: ToolResultRecord | undefined,
+  details: unknown,
   ticketId: TicketId | undefined,
 ): string | undefined {
   if (call.name === "ask_user") {
+    const askDetails = parseAskUserToolDetails(details);
+    if (askDetails) {
+      const { payload } = askDetails.item;
+      if (payload.kind === "question") {
+        if (payload.items.length === 1 && payload.items[0]) {
+          return clipSingleLine(payload.items[0].question);
+        }
+        return t("transcript.dispatch.questionCount", { count: payload.items.length });
+      }
+      return clipSingleLine(payload.kind === "review" ? payload.summary : payload.message);
+    }
     const questions = Array.isArray(call.arguments.questions)
       ? call.arguments.questions
       : undefined;
@@ -278,43 +288,43 @@ function resolveDispatchTarget(
     const fallback = raw ? clipSingleLine(raw) : undefined;
     return fallback && fallback !== ticketId ? fallback : undefined;
   }
+
+  const ticketTitle = ticketRecordFromDetails(parseTicketToolDetails(details))?.title;
   const candidate =
     nonEmptyString(call.arguments.title) ??
-    extractTitleFromTicketResult(result?.text) ??
+    ticketTitle ??
     nonEmptyString(call.arguments.summary) ??
     nonEmptyString(call.arguments.ticketId);
-  if (!candidate) return undefined;
-  if (ticketId && candidate === ticketId) return undefined;
+  if (!candidate || (ticketId && candidate === ticketId)) return undefined;
   return candidate;
 }
 
-function extractDispatchPromptText(call: ExtractedToolCall): string | undefined {
+function extractDispatchPromptText(
+  call: ExtractedToolCall,
+  askDetails: AskUserToolDetails | undefined,
+): string | undefined {
   if (call.name === "ask_user") {
-    const questions = Array.isArray(call.arguments.questions)
-      ? call.arguments.questions
-      : undefined;
-    if (questions && questions.length > 0) {
-      const lines: string[] = [];
-      for (const q of questions) {
-        if (!isRecord(q)) continue;
-        const text = nonEmptyString(q.question);
-        if (!text) continue;
-        lines.push(`- ${text}`);
-        if (Array.isArray(q.options) && q.options.length > 0) {
-          const opts = q.options
-            .filter((o): o is string => typeof o === "string" && o.trim().length > 0)
-            .map((o) => `\`${o.trim()}\``);
-          if (opts.length > 0) lines.push(`  ${opts.join(" · ")}`);
-        }
-      }
-      if (lines.length > 0) return lines.join("\n");
+    if (askDetails) {
+      const { payload } = askDetails.item;
+      if (payload.kind === "question") return formatQuestionPrompt(payload.items);
+      if (payload.kind === "review") return payload.summary;
+      return payload.detail ? `${payload.message}\n\n${payload.detail}` : payload.message;
     }
+    const questions = Array.isArray(call.arguments.questions)
+      ? call.arguments.questions.filter(isRecord).map((q) => ({
+          question: nonEmptyString(q.question) ?? "",
+          options: Array.isArray(q.options)
+            ? q.options.filter((o): o is string => typeof o === "string")
+            : undefined,
+        }))
+      : undefined;
+    const fromQuestions = questions ? formatQuestionPrompt(questions) : undefined;
+    if (fromQuestions) return fromQuestions;
     const summary = nonEmptyString(call.arguments.summary);
     if (summary) return summary;
     const message = nonEmptyString(call.arguments.message);
     const detail = nonEmptyString(call.arguments.detail);
-    if (message && detail) return `${message}\n\n${detail}`;
-    return message ?? detail;
+    return message && detail ? `${message}\n\n${detail}` : (message ?? detail);
   }
   if (call.name === "ticket") {
     const action = nonEmptyString(call.arguments.action);
@@ -327,24 +337,16 @@ function extractDispatchPromptText(call: ExtractedToolCall): string | undefined 
   return undefined;
 }
 
-function resolveDispatchTicketId(
-  call: ExtractedToolCall,
-  result: ToolResultRecord | undefined,
-): TicketId | undefined {
-  const explicit = nonEmptyString(call.arguments.ticketId);
-  if (explicit && TICKET_ID_PATTERN.test(explicit)) return explicit as TicketId;
-  const fromResult = result?.text.match(TICKET_ID_IN_TEXT_PATTERN)?.[1];
-  return fromResult ? (fromResult as TicketId) : undefined;
-}
-
 function buildDispatchAction(
   call: ExtractedToolCall,
   status: ToolStep["status"],
   result: ToolResultRecord | undefined,
+  details: unknown,
 ): DispatchAction {
-  const ticketId = resolveDispatchTicketId(call, result);
-  const target = resolveDispatchTarget(call, result, ticketId);
-  const promptText = extractDispatchPromptText(call);
+  const askDetails = parseAskUserToolDetails(details);
+  const ticketId = resolveDispatchTicketId(call, details);
+  const target = resolveDispatchTarget(call, details, ticketId);
+  const promptText = extractDispatchPromptText(call, askDetails);
   const action = nonEmptyString(call.arguments.action);
   const running = isStepLive(status);
   return {
@@ -355,48 +357,13 @@ function buildDispatchAction(
     ...(target ? { target } : {}),
     ...(ticketId ? { ticketId } : {}),
     ...(result?.text ? { detail: result.text } : {}),
+    ...(details !== undefined ? { details } : {}),
     ...(promptText ? { promptText } : {}),
     ...(result?.durationMs !== undefined ? { durationMs: result.durationMs } : {}),
     ...(result?.diagnostics && result.diagnostics.length > 0
       ? { diagnostics: result.diagnostics }
       : {}),
     status: running ? "run" : status === "error" ? "err" : "ok",
-  };
-}
-
-const EXIT_CODE_RE = /exited with code (-?\d+)/i;
-const FULL_OUTPUT_RE = /^Full output:\s*(.+)$/i;
-const BG_TASK_ID_RE = /(?:Started|Queued|moved to) background task ([A-Za-z0-9_-]+)/i;
-
-function extractShellMetadata(
-  output: string,
-  diagnostics: readonly ToolDiagnosticItem[] | undefined,
-): {
-  readonly exitCode?: number;
-  readonly backgroundTaskId?: string;
-  readonly fullOutputPath?: string;
-} {
-  let exitCode: number | undefined;
-  let fullOutputPath: string | undefined;
-  for (const diag of diagnostics ?? []) {
-    if (diag.code === "exit_code" || EXIT_CODE_RE.test(diag.message)) {
-      const m = diag.message.match(EXIT_CODE_RE);
-      if (m?.[1] !== undefined) {
-        const parsed = Number.parseInt(m[1], 10);
-        if (Number.isFinite(parsed)) exitCode = parsed;
-      }
-    }
-    if (diag.code === "full_output") {
-      const m = diag.message.match(FULL_OUTPUT_RE);
-      if (m?.[1]) fullOutputPath = m[1].trim();
-    }
-  }
-  const bgMatch = output.match(BG_TASK_ID_RE);
-  const backgroundTaskId = bgMatch?.[1];
-  return {
-    ...(exitCode !== undefined ? { exitCode } : {}),
-    ...(backgroundTaskId !== undefined ? { backgroundTaskId } : {}),
-    ...(fullOutputPath !== undefined ? { fullOutputPath } : {}),
   };
 }
 
@@ -431,7 +398,7 @@ function extractCodemodeDetailsCalls(details: unknown): readonly NestedToolCallV
       entry.status === "running"
         ? entry.status
         : "ok";
-    const idVal =
+    const id =
       typeof entry.id === "number" || typeof entry.id === "string"
         ? String(entry.id)
         : String(out.length + 1);
@@ -446,7 +413,7 @@ function extractCodemodeDetailsCalls(details: unknown): readonly NestedToolCallV
       }
     }
     out.push({
-      id: idVal,
+      id,
       name: entry.name,
       ...(parsedArgs ? { arguments: parsedArgs } : {}),
       ...(argsText ? { argsText } : {}),
@@ -472,6 +439,17 @@ export function buildToolCallItems(
   let genericSteps: ToolStep[] = [];
   let dispatchActions: DispatchAction[] = [];
 
+  const flushGeneric = (suffix: string) => {
+    if (genericSteps.length === 0) return;
+    items.push(makeToolsItem(keyPrefix, suffix, genericSteps, at));
+    genericSteps = [];
+  };
+  const flushDispatch = (suffix: string) => {
+    if (dispatchActions.length === 0) return;
+    items.push(makeDispatchItem(keyPrefix, suffix, dispatchActions, at));
+    dispatchActions = [];
+  };
+
   for (const call of calls) {
     const result = resultsByCallId.get(call.id);
     const slot = liveToolsById.get(call.id);
@@ -491,27 +469,28 @@ export function buildToolCallItems(
         ? slot.status
         : "pending";
 
-    if (call.name === "bash" || call.name === "powershell") {
-      if (genericSteps.length > 0) {
-        items.push(makeToolsItem(keyPrefix, call.id, genericSteps, at));
-        genericSteps = [];
-      }
-      if (dispatchActions.length > 0) {
-        items.push(makeDispatchItem(keyPrefix, call.id, dispatchActions, at));
-        dispatchActions = [];
-      }
+    const bucket = resolveToolPresenter(call.name, call.namespace).bucket(call.arguments);
+
+    if (bucket === "shell") {
+      flushGeneric(call.id);
+      flushDispatch(call.id);
+      const shellDetails = parseShellToolDetails(details);
       const command =
-        typeof call.arguments.command === "string" ? call.arguments.command : call.name;
+        shellDetails?.command ??
+        (typeof call.arguments.command === "string" ? call.arguments.command : call.name);
       const output = result?.text ?? slot?.streamingOutput ?? "";
-      const shellMeta = extractShellMetadata(output, diagnostics);
       items.push({
         kind: "bash",
         key: `${keyPrefix}:bash:${call.id}`,
-        shell: call.name === "powershell" ? "powershell" : "bash",
+        shell: shellDetails?.shell ?? (call.name === "powershell" ? "powershell" : "bash"),
         command,
         status: status === "done" ? "ok" : status === "error" ? "err" : "run",
         output,
-        ...shellMeta,
+        ...(shellDetails?.exitCode !== undefined ? { exitCode: shellDetails.exitCode } : {}),
+        ...(shellDetails?.taskId !== undefined ? { backgroundTaskId: shellDetails.taskId } : {}),
+        ...(shellDetails?.spillPath !== undefined
+          ? { fullOutputPath: shellDetails.spillPath }
+          : {}),
         ...(diagnostics && diagnostics.length > 0 ? { diagnostics } : {}),
         ...(durationMs !== undefined ? { durationMs } : {}),
         ...(at ? { at } : {}),
@@ -519,26 +498,21 @@ export function buildToolCallItems(
       continue;
     }
 
-    if (call.name === "edit" || call.name === "write") {
-      if (genericSteps.length > 0) {
-        items.push(makeToolsItem(keyPrefix, call.id, genericSteps, at));
-        genericSteps = [];
-      }
-      if (dispatchActions.length > 0) {
-        items.push(makeDispatchItem(keyPrefix, call.id, dispatchActions, at));
-        dispatchActions = [];
-      }
+    if (bucket === "edit") {
+      flushGeneric(call.id);
+      flushDispatch(call.id);
+      const action: "edit" | "write" = call.name === "write" ? "write" : "edit";
       const path = typeof call.arguments.path === "string" ? call.arguments.path : call.name;
-      const { diff, added, removed } = buildEditDiff(call.name, call.arguments);
-      const patchDetails = call.name === "edit" ? extractEditPatchDetails(details) : {};
+      const { diff, added, removed } = buildEditDiff(action, call.arguments);
+      const patchDetails = action === "edit" ? extractEditPatchDetails(details) : {};
       const writeContent =
-        call.name === "write" && typeof call.arguments.content === "string"
+        action === "write" && typeof call.arguments.content === "string"
           ? call.arguments.content
           : undefined;
       items.push({
         kind: "edit",
         key: `${keyPrefix}:edit:${call.id}`,
-        action: call.name,
+        action,
         path,
         status: status === "done" ? "ok" : status === "error" ? "err" : "run",
         diff,
@@ -554,19 +528,13 @@ export function buildToolCallItems(
       continue;
     }
 
-    if (isDispatchCall(call)) {
-      if (genericSteps.length > 0) {
-        items.push(makeToolsItem(keyPrefix, call.id, genericSteps, at));
-        genericSteps = [];
-      }
-      dispatchActions.push(buildDispatchAction(call, status, result));
+    if (bucket === "dispatch") {
+      flushGeneric(call.id);
+      dispatchActions.push(buildDispatchAction(call, status, result, details));
       continue;
     }
 
-    if (dispatchActions.length > 0) {
-      items.push(makeDispatchItem(keyPrefix, call.id, dispatchActions, at));
-      dispatchActions = [];
-    }
+    flushDispatch(call.id);
     const detailNestedCalls =
       call.name === "codemode" ? extractCodemodeDetailsCalls(details) : undefined;
     const nestedCalls = detailNestedCalls ?? slot?.nestedCalls;
@@ -588,9 +556,7 @@ export function buildToolCallItems(
     });
   }
 
-  if (genericSteps.length > 0) items.push(makeToolsItem(keyPrefix, "end", genericSteps, at));
-  if (dispatchActions.length > 0) {
-    items.push(makeDispatchItem(keyPrefix, "end", dispatchActions, at));
-  }
+  flushGeneric("end");
+  flushDispatch("end");
   return items;
 }

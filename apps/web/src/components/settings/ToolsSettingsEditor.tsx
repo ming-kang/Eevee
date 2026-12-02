@@ -140,7 +140,8 @@ export function ToolsSettingsEditor({
   const selectedMode: ProjectCodemodeMode = project ? (ownMode ?? "inherit") : (ownMode ?? "on");
   const effectiveMode = ownMode ?? globalTools.codemode?.mode ?? "on";
   const budgetPlaceholder = String(project ? (globalTools.codemode?.inlineBudget ?? 3000) : 3000);
-  const effectiveBudgetError = inlineBudgetError ?? validateInlineBudgetInput(inlineBudget);
+  const effectiveBudgetError =
+    inlineBudgetError ?? validateInlineBudgetInput(inlineBudget, translate);
   const hasOverrides = hasToolsOverrides(value) || inlineBudget.trim().length > 0;
   const hasCodemodeOverride = ownMode !== undefined || inlineBudget.trim().length > 0;
 

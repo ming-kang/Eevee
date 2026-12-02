@@ -16,10 +16,13 @@ import { SearchField } from "../../SearchField.tsx";
 import {
   ADVANCED_KEYS,
   filterCompatFields,
+  getCompatFieldBoolean,
+  getCompatFieldEnum,
+  getCompatFieldText,
   isCompatFieldConfigured,
+  isCompatFieldTouched,
   type ModelEditorAction,
   type ModelEditorDraft,
-  serializeCompatField,
 } from "./state.ts";
 
 export type ModelCompatSectionProps = {
@@ -38,8 +41,9 @@ function CompatFieldRow({
   readonly dispatch: Dispatch<ModelEditorAction>;
 }) {
   const { t } = useI18n();
-  const value = draft.compatValues[field.key];
-  const text = draft.compatText[field.key] ?? serializeCompatField(field, value);
+  const boolValue = getCompatFieldBoolean(field, draft.compat);
+  const enumValue = getCompatFieldEnum(field, draft.compat);
+  const text = getCompatFieldText(field, draft.compat);
   const configured = isCompatFieldConfigured(field, draft);
   const isWide = field.kind === "stringMap" || field.kind === "json";
 
@@ -63,7 +67,7 @@ function CompatFieldRow({
                 density="compact"
                 className="ev-compat-tristate"
                 aria-label={field.key}
-                value={[value === true ? "true" : value === false ? "false" : "default"]}
+                value={[boolValue === true ? "true" : boolValue === false ? "false" : "default"]}
                 onValueChange={(values) => {
                   const next = values[0];
                   if (next === "true") {
@@ -91,7 +95,7 @@ function CompatFieldRow({
                 density="compact"
                 className="ev-compat-select"
                 ariaLabel={field.key}
-                value={typeof value === "string" ? value : ""}
+                value={enumValue}
                 options={[
                   { value: "", label: t("modelEditor.compat.protocolDefault") },
                   ...(field.options ?? []).map((option) => ({ value: option, label: option })),
@@ -155,7 +159,8 @@ export function ModelCompatSection({ compatFields, draft, dispatch }: ModelCompa
   const summaryFields = useMemo(
     () =>
       compatFields.filter(
-        (field) => isCompatFieldConfigured(field, draft) || draft.compatTouched[field.key] === true,
+        (field) =>
+          isCompatFieldConfigured(field, draft) || isCompatFieldTouched(field.key, draft.compat),
       ),
     [compatFields, draft],
   );

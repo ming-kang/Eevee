@@ -341,6 +341,7 @@ export function ProvidersTab() {
         <ModelEditorModal
           target={editorTarget}
           compatSchemas={catalog?.compatSchemas ?? {}}
+          supportedApis={catalog?.supportedApis ?? []}
           onClose={() => setEditorTarget(undefined)}
           onProviderChanged={(next) => {
             void applyDetailChanged(next);
