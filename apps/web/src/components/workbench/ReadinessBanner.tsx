@@ -43,7 +43,7 @@ export function ReadinessBanner({
 
   return (
     <div className="ev-readiness-banner" role="status">
-      <WarningIcon width={16} height={16} className="ev-readiness-icon" />
+      <WarningIcon width={14} height={14} className="ev-readiness-icon" />
       <div className="ev-readiness-copy">
         <strong className="ev-readiness-title">{t("readiness.bannerTitle")}</strong>
         <span className="ev-readiness-msg">
@@ -55,16 +55,16 @@ export function ReadinessBanner({
         <Button
           hierarchy="secondary"
           density="compact"
-          iconStart={<SettingsIcon width={14} height={14} />}
+          iconStart={<SettingsIcon width={13} height={13} />}
           onClick={() => onOpenSettings(targetSection)}
         >
           {t("readiness.openSettings")}
         </Button>
         <IconButton aria-label={t("common.refresh")} disabled={loading} onClick={onRefresh}>
-          <RefreshIcon width={15} height={15} />
+          <RefreshIcon width={14} height={14} />
         </IconButton>
         <IconButton aria-label={t("common.close")} onClick={onDismiss}>
-          <CloseIcon width={15} height={15} />
+          <CloseIcon width={14} height={14} />
         </IconButton>
       </div>
     </div>

@@ -344,8 +344,27 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 0.875rem;
-  color: var(--ev-fg-subtle);
+  min-height: 24px;
+  margin-top: 6px;
+  font-size: 0.8125rem;
+  color: var(--ev-fg-muted);
+}
+
+.ev-activity-dots {
+  width: 24px;
+  height: 7px;
+  overflow: visible;
+  flex: none;
+  color: var(--ev-fg-muted);
+}
+
+.ev-activity-dots[data-compact="true"] {
+  width: 18px;
+  height: 6px;
+}
+
+.ev-live-status-dots {
+  color: var(--ev-accent);
 }
 
 .ev-proc {
@@ -373,6 +392,58 @@
   transition:
     color var(--ev-dur-fast) var(--ev-ease-out),
     background-color var(--ev-dur-fast) var(--ev-ease-out);
+}
+
+.ev-proc-trigger[data-has-trailing="true"] {
+  width: 100%;
+}
+
+.ev-proc-trigger[data-chevron-end="true"] {
+  padding-left: 4px;
+  gap: 4px;
+}
+
+.ev-proc-chev-end {
+  flex: none;
+  color: var(--ev-fg-subtle);
+  opacity: 0.5;
+  transition:
+    transform var(--ev-dur-fast) var(--ev-ease-out),
+    opacity var(--ev-dur-fast) var(--ev-ease-out),
+    color var(--ev-dur-fast) var(--ev-ease-out);
+}
+
+.ev-proc-trigger:hover .ev-proc-chev-end,
+.ev-proc-trigger[aria-expanded="true"] .ev-proc-chev-end,
+.ev-proc-trigger[data-panel-open] .ev-proc-chev-end {
+  opacity: 1;
+  color: var(--ev-fg);
+}
+
+.ev-proc-trigger[aria-expanded="true"] .ev-proc-chev-end,
+.ev-proc-trigger[data-panel-open] .ev-proc-chev-end {
+  transform: rotate(90deg);
+}
+
+.ev-proc-trailing {
+  margin-left: auto;
+  padding-left: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.ev-proc-duration {
+  font-size: 0.72rem;
+  color: var(--ev-fg-subtle);
+  white-space: nowrap;
+}
+
+.ev-tools-flat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .ev-proc-trigger:hover {
@@ -541,11 +612,9 @@
   font-size: 0.78rem;
 }
 
-.ev-proc-trigger:not(:hover, [aria-expanded="true"], [data-panel-open]) .ev-diff-counts .ev-plus,
-.ev-proc-trigger:not(:hover, [aria-expanded="true"], [data-panel-open]) .ev-diff-counts .ev-minus,
-.ev-diffstat:not(:hover, [aria-expanded="true"]) .ev-plus,
-.ev-diffstat:not(:hover, [aria-expanded="true"]) .ev-minus {
-  color: var(--ev-fg-subtle);
+.ev-proc-trigger:not(:hover, [aria-expanded="true"], [data-panel-open]) .ev-diff-counts,
+.ev-diffstat:not(:hover, [aria-expanded="true"]) {
+  opacity: 0.86;
 }
 
 .ev-dispatch-card {
@@ -593,6 +662,7 @@
 }
 
 .ev-worked-head {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -601,12 +671,18 @@
   border-bottom: var(--ev-hairline) solid color-mix(in oklab, var(--ev-separator) 55%, transparent);
 }
 
+.ev-worked[data-open="true"] .ev-worked-head {
+  border-bottom-color: transparent;
+  padding-bottom: 0;
+}
+
 .ev-worked-toggle {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   min-height: 26px;
-  max-width: 100%;
+  min-width: 0;
+  flex: 0 1 auto;
   border: 0;
   background: transparent;
   padding: 0;
@@ -620,6 +696,91 @@
 .ev-worked-toggle:hover,
 .ev-worked-toggle[aria-expanded="true"] {
   color: var(--ev-fg-muted);
+}
+
+.ev-worked-timer {
+  font-variant-numeric: tabular-nums;
+}
+
+.ev-worked-time {
+  margin-left: auto;
+  padding-left: 12px;
+  font-size: 0.72rem;
+  color: var(--ev-fg-subtle);
+  opacity: 0.7;
+  white-space: nowrap;
+  flex: none;
+  background: linear-gradient(to right, transparent, var(--ev-bg) 32%);
+}
+
+@container main (max-width: 560px) {
+  .ev-worked-time {
+    display: none;
+  }
+}
+
+.ev-worked-body {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 2px;
+}
+
+.ev-collapse-rail-btn {
+  display: flex;
+  justify-content: center;
+  width: 16px;
+  flex: none;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.ev-collapse-rail-line {
+  width: 1px;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--ev-separator);
+  transition:
+    background-color var(--ev-dur-fast) var(--ev-ease-out),
+    width var(--ev-dur-fast) var(--ev-ease-out);
+}
+
+.ev-collapse-rail-btn:hover .ev-collapse-rail-line,
+.ev-collapse-rail-btn:focus-visible .ev-collapse-rail-line {
+  background: var(--ev-fg-muted);
+  width: 1.5px;
+}
+
+.ev-collapse-rail-btn[data-tone="danger"] .ev-collapse-rail-line {
+  width: 2px;
+  background: color-mix(in oklab, var(--ev-danger) 72%, transparent);
+}
+
+.ev-collapse-rail-btn[data-tone="danger"]:hover .ev-collapse-rail-line {
+  background: var(--ev-danger);
+}
+
+.ev-worked-children-scroll {
+  flex: 1;
+  min-width: 0;
+  max-height: 400px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.ev-worked-children-scroll[data-top-fade="true"] {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 36px);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 36px);
+}
+
+.ev-worked-children-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 1px 0 4px;
 }
 
 .ev-worked-toggle .ev-proc-chev {
@@ -728,6 +889,15 @@
   color: var(--ev-fg-muted);
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.ev-thinking-body.nested {
+  margin: 3px 0 6px 4px;
+  padding-left: 0;
+  border-left: 0;
+  font-size: 0.8125rem;
+  line-height: 1.55;
+  opacity: 0.88;
 }
 
 .ev-thinking-body.streaming {

@@ -417,8 +417,25 @@
   transform: scale(0.95);
 }
 
-.ev-scroll-bottom-btn[data-streaming="true"] {
-  padding: 0 11px 0 9px;
+.ev-scroll-bottom-btn[data-streaming="true"],
+.ev-scroll-bottom-btn[data-tone="accent"] {
+  padding: 0 11px 0 10px;
+}
+
+.ev-scroll-bottom-btn[data-tone="accent"] {
+  background: var(--ev-accent);
+  color: var(--ev-accent-fg);
+}
+
+.ev-scroll-bottom-btn[data-tone="accent"]:hover {
+  background: color-mix(in oklab, var(--ev-accent) 90%, var(--ev-fg));
+  color: var(--ev-accent-fg);
+}
+
+.ev-scroll-bottom-label {
+  font-size: 0.75rem;
+  font-weight: 500;
+  white-space: nowrap;
 }
 
 .ev-compact-wrap {

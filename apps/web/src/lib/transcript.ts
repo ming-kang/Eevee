@@ -1,5 +1,13 @@
 export { extractText } from "./transcript/content.ts";
-export { closedWorkedItems, countWork, editSummary, foldTurns } from "./transcript/fold.ts";
+export {
+  closedWorkedItems,
+  countWork,
+  editSummary,
+  foldTurns,
+  hasWorkError,
+  isWorkItem,
+  workedWorkItems,
+} from "./transcript/fold.ts";
 export {
   activitySummary,
   buildDisplayItems,

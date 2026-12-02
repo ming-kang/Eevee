@@ -13,7 +13,7 @@ import type { ProjectSummariesStreamEvent } from "@eevee/protocol/client";
 import type { Route } from "./router.ts";
 import type { VisualStage } from "./transcript/types.ts";
 
-export type InspectorTab = "spec" | "tasks";
+export type InspectorTab = "spec" | "tasks" | "inbox";
 
 export type InspectorState = {
   readonly open: boolean;
@@ -37,6 +37,11 @@ export function inspectTicketInPanel(
     ticketId,
     tab: tab ?? state.tab,
   };
+}
+
+export function clearInspectedTicket(state: InspectorState): InspectorState {
+  if (state.ticketId === null) return state;
+  return { ...state, ticketId: null };
 }
 
 export function setInspectorTab(state: InspectorState, tab: InspectorTab): InspectorState {
@@ -109,6 +114,8 @@ export function sortTicketsByPriority(tickets: readonly TicketView[]): TicketVie
   });
 }
 
+export type InboxKindFilter = "all" | "question" | "review" | "failure";
+
 export function partitionInboxItems(items: readonly InboxItem[]): {
   readonly pending: InboxItem[];
   readonly resolved: InboxItem[];
@@ -122,6 +129,32 @@ export function partitionInboxItems(items: readonly InboxItem[]): {
   pending.sort((a, b) => b.createdAt - a.createdAt);
   resolved.sort((a, b) => b.updatedAt - a.updatedAt);
   return { pending, resolved };
+}
+
+export function filterInboxItemsByKind(
+  items: readonly InboxItem[],
+  kind: InboxKindFilter,
+): readonly InboxItem[] {
+  if (kind === "all") return items;
+  return items.filter((item) => item.payload.kind === kind);
+}
+
+export function countInboxKinds(items: readonly InboxItem[]): {
+  readonly question: number;
+  readonly review: number;
+  readonly failure: number;
+  readonly distinctKinds: number;
+} {
+  let question = 0;
+  let review = 0;
+  let failure = 0;
+  for (const item of items) {
+    if (item.payload.kind === "question") question += 1;
+    else if (item.payload.kind === "review") review += 1;
+    else failure += 1;
+  }
+  const distinctKinds = (question > 0 ? 1 : 0) + (review > 0 ? 1 : 0) + (failure > 0 ? 1 : 0);
+  return { question, review, failure, distinctKinds };
 }
 
 export function applyProjectSummariesEvent(

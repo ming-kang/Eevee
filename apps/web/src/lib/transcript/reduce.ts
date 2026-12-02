@@ -107,10 +107,12 @@ function collectToolResults(entries: readonly EntryRecordPayload[]): Map<string,
     const diagnostics = toToolDiagnosticItems(parseToolResultDiagnostics(entry.data));
     for (const msg of entry.model ?? []) {
       if (msg.role !== "toolResult" || typeof msg.toolCallId !== "string") continue;
+      const resultAt = extractTimestamp(msg);
       results.set(msg.toolCallId, {
         text: extractText(msg.content),
         isError: msg.isError === true,
         ...(diagnostics ? { diagnostics } : {}),
+        ...(resultAt !== undefined ? { at: resultAt } : {}),
       });
     }
   }

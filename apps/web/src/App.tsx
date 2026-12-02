@@ -52,9 +52,11 @@ import { useProjectSummaries } from "./lib/useProjectSummaries.ts";
 import { useReadiness } from "./lib/useReadiness.ts";
 import { buildWorkbenchPaletteItems } from "./lib/workbench-palette.ts";
 import {
+  clearInspectedTicket,
   closeInspector,
   INITIAL_INSPECTOR_STATE,
   type InspectorState,
+  type InspectorTab,
   inspectTicketInPanel,
   reconcileInspectorWithTickets,
   setInspectorTab,
@@ -195,8 +197,8 @@ export function App() {
     [activeProject, navigate, layout],
   );
 
-  const handleInspectTicket = useCallback((ticketId: TicketId) => {
-    setInspector((prev) => inspectTicketInPanel(prev, ticketId, "spec"));
+  const handleInspectTicket = useCallback((ticketId: TicketId, tab: InspectorTab = "spec") => {
+    setInspector((prev) => inspectTicketInPanel(prev, ticketId, tab));
   }, []);
 
   const handleFocusInspector = useCallback((ticketId: TicketId) => {
@@ -616,6 +618,7 @@ export function App() {
               <RightInspector
                 projectId={activeProject.id}
                 tickets={projectState.state?.tickets ?? []}
+                inbox={projectState.state?.inbox ?? []}
                 inspectedTicketId={inspector.ticketId}
                 activeStageTicketId={activeStageTicketId}
                 tab={inspector.tab}
@@ -623,7 +626,9 @@ export function App() {
                 onSelectInspectedTicket={(tid) =>
                   setInspector((prev) => inspectTicketInPanel(prev, tid))
                 }
+                onBackToOverview={() => setInspector(clearInspectedTicket)}
                 onOpenTicketInStage={openTicketInStage}
+                onInboxUpdated={projectState.applyInboxItem}
                 onTicketUpdated={projectState.applyTicketView}
                 onRequestRefresh={projectState.refresh}
                 onClose={() => setInspector(closeInspector)}

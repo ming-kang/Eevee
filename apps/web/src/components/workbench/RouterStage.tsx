@@ -209,6 +209,8 @@ export function RouterStage({
           >
             <IconButton
               aria-label={inspectorOpen ? t("app.collapseInspector") : t("app.expandInspector")}
+              aria-pressed={inspectorOpen}
+              className={inspectorOpen ? "ev-icon-btn-active" : undefined}
               onClick={onToggleInspector}
             >
               <ViewSidebarIcon width={17} height={17} />

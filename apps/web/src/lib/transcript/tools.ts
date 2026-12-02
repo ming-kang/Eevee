@@ -18,6 +18,7 @@ export type ToolResultRecord = {
   readonly text: string;
   readonly isError: boolean;
   readonly diagnostics?: readonly ToolDiagnosticItem[];
+  readonly at?: number;
 };
 
 const DISPATCH_TOOLS = new Set(["ticket", "ask_user", "request_review", "inbox"]);
@@ -272,6 +273,8 @@ export function buildToolCallItems(
     const result = resultsByCallId.get(call.id);
     const slot = liveToolsById.get(call.id);
     const diagnostics = result?.diagnostics ?? slot?.diagnostics;
+    const durationMs =
+      at !== undefined && result?.at !== undefined && result.at > at ? result.at - at : undefined;
     const status: ToolStep["status"] = result
       ? result.isError
         ? "error"
@@ -298,6 +301,7 @@ export function buildToolCallItems(
         status: status === "done" ? "ok" : status === "error" ? "err" : "run",
         output: result?.text ?? slot?.streamingOutput ?? "",
         ...(diagnostics && diagnostics.length > 0 ? { diagnostics } : {}),
+        ...(durationMs !== undefined ? { durationMs } : {}),
         ...(at ? { at } : {}),
       });
       continue;
@@ -325,6 +329,7 @@ export function buildToolCallItems(
         removed,
         ...(result?.isError ? { error: result.text } : {}),
         ...(diagnostics && diagnostics.length > 0 ? { diagnostics } : {}),
+        ...(durationMs !== undefined ? { durationMs } : {}),
         ...(at ? { at } : {}),
       });
       continue;
@@ -352,6 +357,7 @@ export function buildToolCallItems(
       ...(result ? { outputText: result.text, isError: result.isError } : {}),
       ...(slot?.streamingOutput !== undefined ? { streamingOutput: slot.streamingOutput } : {}),
       ...(diagnostics && diagnostics.length > 0 ? { diagnostics } : {}),
+      ...(durationMs !== undefined ? { durationMs } : {}),
     });
   }
 

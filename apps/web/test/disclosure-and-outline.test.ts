@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  deriveLiveActivity,
+  poseForToolName,
+} from "../src/components/transcript/activity-state.ts";
+import {
   computeScrollIndicators,
   didConversationTargetChange,
   nextScrollTopForContentUpdate,
@@ -10,7 +14,7 @@ import {
   stepDisclosureOnLiveChange,
   stepDisclosureOnUserToggle,
 } from "../src/components/transcript/useAutoExpandDisclosure.ts";
-import { outlineEntries } from "../src/lib/transcript.ts";
+import { foldTurns, outlineEntries, workedWorkItems } from "../src/lib/transcript.ts";
 
 describe("useAutoExpandDisclosure state machine", () => {
   it("opens while streaming and auto-collapses on completion when user never toggled", () => {
@@ -117,6 +121,63 @@ describe("transcript streaming scroll state", () => {
         scrollHeight: 2500,
       }),
       2500,
+    );
+  });
+});
+
+describe("live worklog grouping and activity pose derivation", () => {
+  it("groups live turn work items while keeping trailing streaming assistant reply outside", () => {
+    const folded = foldTurns(
+      [
+        { kind: "user", key: "u1", id: 1, text: "Check logs", at: 1000 },
+        { kind: "thinking", key: "t1", text: "planning", at: 1200 },
+        { kind: "bash", key: "b1", command: "npm test", status: "err", output: "fail", at: 2000 },
+        { kind: "assistant", key: "live:text", text: "Found an error", streaming: true },
+      ],
+      true,
+    );
+
+    assert.deepEqual(
+      folded.map((i) => i.kind),
+      ["user", "worked", "assistant"],
+    );
+    const worked = folded[1];
+    assert.ok(worked && worked.kind === "worked");
+    assert.equal(worked.live, true);
+    assert.equal(worked.startedAt, 1000);
+    assert.equal(worked.hasError, true);
+    assert.deepEqual(
+      workedWorkItems(worked).map((i) => i.kind),
+      ["thinking", "bash"],
+    );
+  });
+
+  it("maps live tool names and conversation state to ActivityDots poses", () => {
+    assert.equal(poseForToolName("read"), "searching");
+    assert.equal(poseForToolName("grep"), "searching");
+    assert.equal(poseForToolName("edit"), "writing");
+    assert.equal(poseForToolName("write"), "writing");
+    assert.equal(poseForToolName("bash"), "running");
+
+    const baseLive = {
+      busy: true,
+      turns: 1,
+      partialText: "",
+      partialThinking: "",
+      partialToolCalls: [],
+      activeTools: [],
+      compacting: false,
+    };
+
+    assert.equal(deriveLiveActivity({ ...baseLive, compacting: true }).pose, "thinking");
+    assert.equal(deriveLiveActivity({ ...baseLive, retryError: "503" }).pose, "waiting");
+    assert.equal(deriveLiveActivity({ ...baseLive, partialText: "Hello" }).pose, "writing");
+    assert.equal(
+      deriveLiveActivity({
+        ...baseLive,
+        activeTools: [{ callId: "1", name: "grep", status: "running" }],
+      }).pose,
+      "searching",
     );
   });
 });

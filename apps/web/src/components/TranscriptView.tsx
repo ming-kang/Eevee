@@ -8,6 +8,8 @@ import { ConversationOutline } from "./ConversationOutline.tsx";
 import { EvTooltip } from "./EvTooltip.tsx";
 import { FindBar } from "./FindBar.tsx";
 import { TranscriptItemView } from "./TranscriptItemView.tsx";
+import { ActivityDots } from "./transcript/ActivityDots.tsx";
+import { deriveLiveActivity } from "./transcript/activity-state.ts";
 import {
   computeScrollIndicators,
   didConversationTargetChange,
@@ -24,6 +26,7 @@ export type TranscriptViewProps = {
   readonly onInspectTicket?: (ticketId: TicketId) => void;
   readonly findOpen?: boolean;
   readonly onCloseFind?: () => void;
+  readonly needsAttention?: boolean;
   readonly emptyState?: React.ReactNode;
 };
 
@@ -37,6 +40,7 @@ export function TranscriptView({
   onInspectTicket,
   findOpen = false,
   onCloseFind,
+  needsAttention = false,
   emptyState,
 }: TranscriptViewProps) {
   const { t } = useI18n();
@@ -188,6 +192,7 @@ export function TranscriptView({
   }, [scrollSignal, syncScrollIndicators]);
 
   const isEmpty = displayItems.length === 0 && !live.busy && !hasMoreOlder;
+  const liveActivity = useMemo(() => (live.busy ? deriveLiveActivity(live) : undefined), [live]);
 
   return (
     <div
@@ -244,22 +249,12 @@ export function TranscriptView({
             />
           ))}
 
-          {live.busy &&
-            !live.partialText &&
-            !live.partialThinking &&
-            live.partialToolCalls.length === 0 &&
-            live.activeTools.length === 0 && (
-              <div className="ev-live-status">
-                <span className="ev-dot" data-stage="working" />
-                <span>
-                  {live.compacting
-                    ? t("transcript.compacting")
-                    : live.retryError
-                      ? t("transcript.retrying", { error: live.retryError })
-                      : t("transcript.running")}
-                </span>
-              </div>
-            )}
+          {liveActivity && (
+            <div className="ev-live-status" role="status" aria-live="polite">
+              <ActivityDots pose={liveActivity.pose} className="ev-live-status-dots" />
+              <span className="ev-shiny ev-truncate">{liveActivity.label}</span>
+            </div>
+          )}
 
           {live.runFailure && !live.busy && (
             <div className="ev-error-banner">
@@ -274,7 +269,11 @@ export function TranscriptView({
         <div className="ev-scroll-bottom-wrap">
           <EvTooltip
             content={
-              live.busy ? t("transcript.scrollToBottomStreaming") : t("transcript.scrollToBottom")
+              needsAttention
+                ? t("transcript.scrollToBottomNeedsYou")
+                : live.busy
+                  ? t("transcript.scrollToBottomStreaming")
+                  : t("transcript.scrollToBottom")
             }
             side="left"
           >
@@ -282,13 +281,29 @@ export function TranscriptView({
               type="button"
               className="ev-scroll-bottom-btn"
               data-streaming={live.busy || undefined}
+              data-tone={needsAttention ? "accent" : undefined}
               aria-label={
-                live.busy ? t("transcript.scrollToBottomStreaming") : t("transcript.scrollToBottom")
+                needsAttention
+                  ? t("transcript.scrollToBottomNeedsYou")
+                  : live.busy
+                    ? t("transcript.scrollToBottomStreaming")
+                    : t("transcript.scrollToBottom")
               }
               onClick={() => scrollToBottom("smooth")}
             >
-              {live.busy && <span className="ev-dot" data-stage="working" />}
-              <ArrowDownwardIcon width={16} height={16} />
+              {needsAttention ? (
+                <span className="ev-scroll-bottom-label">
+                  {t("transcript.scrollToBottomNeedsYou")}
+                </span>
+              ) : liveActivity ? (
+                <>
+                  <ActivityDots pose={liveActivity.pose} compact />
+                  <span className="ev-scroll-bottom-label">
+                    {t("transcript.scrollToBottomLive")}
+                  </span>
+                </>
+              ) : null}
+              <ArrowDownwardIcon width={15} height={15} />
             </button>
           </EvTooltip>
         </div>

@@ -18,6 +18,7 @@ import { useEngineSettingsAndModels } from "../../lib/useEngineSettings.ts";
 import { ConfirmModal } from "../ConfirmModal.tsx";
 import { type DropdownOption, EvDropdown } from "../EvDropdown.tsx";
 import { EvTooltip } from "../EvTooltip.tsx";
+import { InlineRename } from "../InlineRename.tsx";
 import { ModelChoiceMenu } from "../ModelChoiceMenu.tsx";
 import { TicketSpecEditor } from "./TicketSpecEditor.tsx";
 
@@ -154,6 +155,24 @@ export function DraftTicketView({
     }
   };
 
+  const handleRenameTitle = useCallback(
+    async (nextTitle: string): Promise<boolean> => {
+      try {
+        const res = await api.editTicket(project.id, ticket.id, {
+          expectedRevision: ticket.revision,
+          title: nextTitle,
+        });
+        onTicketUpdated(res.ticket);
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : String(err), "danger");
+        void onRequestRefresh();
+        return false;
+      }
+    },
+    [onRequestRefresh, onTicketUpdated, project.id, ticket.id, ticket.revision],
+  );
+
   const handleDelete = async () => {
     setDeleting(true);
     setDeleteError(undefined);
@@ -174,7 +193,12 @@ export function DraftTicketView({
       <header className="ev-stage-header">
         <div className="ev-stage-header-lead">
           <span className="ev-ticket-draft-ring" aria-hidden="true" />
-          <h1 className="ev-page-title">{ticket.title}</h1>
+          <InlineRename
+            value={ticket.title}
+            ariaLabel={t("ticket.field.title")}
+            editHint={t("ticket.renameHint")}
+            onSave={handleRenameTitle}
+          />
           <span className="ev-stage-id ev-mono">{ticket.id}</span>
         </div>
         <div className="ev-stage-header-actions">
@@ -189,6 +213,8 @@ export function DraftTicketView({
           >
             <IconButton
               aria-label={inspectorOpen ? t("app.collapseInspector") : t("app.expandInspector")}
+              aria-pressed={inspectorOpen}
+              className={inspectorOpen ? "ev-icon-btn-active" : undefined}
               onClick={onToggleInspector}
             >
               <ViewSidebarIcon width={17} height={17} />

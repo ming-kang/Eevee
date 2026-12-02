@@ -1,6 +1,7 @@
 import {
   CancelIcon,
   CheckCircleIcon,
+  ChecklistIcon,
   CompressIcon,
   DownloadIcon,
   ForkRightIcon,
@@ -9,6 +10,7 @@ import {
   PauseIcon,
   RefreshIcon,
   SearchIcon,
+  TerminalIcon,
   ViewSidebarIcon,
 } from "@earendil-works/elanor-icons-react";
 import { Button, Field, IconButton, Input, Menu } from "@earendil-works/elanor-react";
@@ -40,10 +42,11 @@ import {
   conversationTargetKey,
   useConversationStream,
 } from "../../lib/useConversationStream.ts";
-import { ticketVisualStage } from "../../lib/workbench-state.ts";
+import { type InspectorTab, ticketVisualStage } from "../../lib/workbench-state.ts";
 import { Composer } from "../Composer.tsx";
 import { ConfirmModal } from "../ConfirmModal.tsx";
 import { EvTooltip } from "../EvTooltip.tsx";
+import { InlineRename } from "../InlineRename.tsx";
 import { TicketAvatar } from "../MascotAvatar.tsx";
 import { TranscriptView } from "../TranscriptView.tsx";
 import { DraftTicketView } from "./DraftTicketView.tsx";
@@ -73,6 +76,7 @@ function TicketExecutionView({
   onInspectTicket,
   onFocusInspector,
   onTicketUpdated,
+  onRequestRefresh,
   onForked,
   onOpenInbox,
 }: {
@@ -80,9 +84,10 @@ function TicketExecutionView({
   readonly projectState: ProjectState | undefined;
   readonly ticketView: TicketView;
   readonly inspectorOpen: boolean;
-  readonly onInspectTicket: (ticketId: TicketId) => void;
+  readonly onInspectTicket: (ticketId: TicketId, tab?: InspectorTab) => void;
   readonly onFocusInspector: (ticketId: TicketId) => void;
   readonly onTicketUpdated: (updated: TicketView) => void;
+  readonly onRequestRefresh: () => Promise<void>;
   readonly onForked: (forked: TicketView) => void;
   readonly onOpenInbox: () => void;
 }) {
@@ -210,6 +215,24 @@ function TicketExecutionView({
     }
   };
 
+  const handleRenameTitle = useCallback(
+    async (nextTitle: string): Promise<boolean> => {
+      try {
+        const res = await api.editTicket(project.id, ticket.id, {
+          expectedRevision: ticket.revision,
+          title: nextTitle,
+        });
+        onTicketUpdated(res.ticket);
+        return true;
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : String(err), "danger");
+        void onRequestRefresh();
+        return false;
+      }
+    },
+    [onRequestRefresh, onTicketUpdated, project.id, ticket.id, ticket.revision],
+  );
+
   const handleExport = useCallback(async () => {
     if (exporting) return;
     setExporting(true);
@@ -261,6 +284,10 @@ function TicketExecutionView({
       ? `${ticketDisplayStatusLabel(ticketView.displayStatus)} · ${ticketActivityLabel(ticketView.activity)}`
       : ticketDisplayStatusLabel(ticketView.displayStatus);
 
+  const todoTotal = ticket.todos.length;
+  const todoDone = ticket.todos.filter((item) => item.status === "completed").length;
+  const todoComplete = todoTotal > 0 && todoDone === todoTotal;
+
   const primaryAction = canPause
     ? "pause"
     : canRetry
@@ -276,7 +303,13 @@ function TicketExecutionView({
       <header className="ev-stage-header">
         <div className="ev-stage-header-lead">
           <TicketAvatar ticketId={ticket.id} mascot={mascot} size={18} />
-          <h1 className="ev-page-title">{ticket.title}</h1>
+          <InlineRename
+            value={ticket.title}
+            disabled={!isOpen}
+            ariaLabel={t("ticket.field.title")}
+            editHint={t("ticket.renameHint")}
+            onSave={handleRenameTitle}
+          />
           <EvTooltip content={statusTooltip} side="bottom">
             <span className="ev-dot" data-stage={ticketVisualStage(ticketView)} />
           </EvTooltip>
@@ -284,6 +317,35 @@ function TicketExecutionView({
         </div>
 
         <div className="ev-stage-header-actions">
+          {todoTotal > 0 && (
+            <EvTooltip content={t("ticket.header.openSpecTodos")} side="bottom">
+              <button
+                type="button"
+                className="ev-stage-link-pill"
+                data-complete={todoComplete || undefined}
+                onClick={() => onInspectTicket(ticket.id, "spec")}
+              >
+                <ChecklistIcon width={13} height={13} aria-hidden="true" />
+                <span className="ev-num">
+                  {todoDone}/{todoTotal}
+                </span>
+              </button>
+            </EvTooltip>
+          )}
+          {ticketView.activeTaskCount > 0 && (
+            <EvTooltip content={t("ticket.header.openActiveTasks")} side="bottom">
+              <button
+                type="button"
+                className="ev-stage-link-pill"
+                data-tone="info"
+                onClick={() => onInspectTicket(ticket.id, "tasks")}
+              >
+                <span className="ev-dot" data-stage="working" />
+                <TerminalIcon width={13} height={13} aria-hidden="true" />
+                <span className="ev-num">{ticketView.activeTaskCount}</span>
+              </button>
+            </EvTooltip>
+          )}
           {primaryAction === "pause" && (
             <Button
               hierarchy="secondary"
@@ -349,6 +411,8 @@ function TicketExecutionView({
           >
             <IconButton
               aria-label={inspectorOpen ? t("app.collapseInspector") : t("app.expandInspector")}
+              aria-pressed={inspectorOpen}
+              className={inspectorOpen ? "ev-icon-btn-active" : undefined}
               onClick={() => onFocusInspector(ticket.id)}
             >
               <ViewSidebarIcon width={17} height={17} />
@@ -432,17 +496,22 @@ function TicketExecutionView({
       </header>
 
       {ticketView.pendingInboxCount > 0 && (
-        <div className="ev-page-banner">
-          <div className="ev-warning-banner">
-            <div className="ev-error-row">
-              <InboxIcon width={15} height={15} />
-              <span className="ev-flex-1">
-                {t("ticket.needsInboxBanner", { count: ticketView.pendingInboxCount })}
-              </span>
-              <Button hierarchy="secondary" density="compact" onClick={onOpenInbox}>
-                {t("ticket.openInbox")}
-              </Button>
-            </div>
+        <div className="ev-compact-banner" data-tone="warning" role="status">
+          <InboxIcon width={14} height={14} className="ev-compact-banner-icon" />
+          <span className="ev-compact-banner-text">
+            {t("ticket.needsInboxBanner", { count: ticketView.pendingInboxCount })}
+          </span>
+          <div className="ev-compact-banner-actions">
+            <Button
+              hierarchy="primary"
+              density="compact"
+              onClick={() => onInspectTicket(ticket.id, "inbox")}
+            >
+              {t("ticket.handleInInspector")}
+            </Button>
+            <Button hierarchy="tertiary" density="compact" onClick={onOpenInbox}>
+              {t("ticket.openInbox")}
+            </Button>
           </div>
         </div>
       )}
@@ -486,6 +555,7 @@ function TicketExecutionView({
           onInspectTicket={onInspectTicket}
           findOpen={findOpen}
           onCloseFind={() => setFindOpen(false)}
+          needsAttention={ticketView.pendingInboxCount > 0}
         />
 
         {canSend ? (
@@ -583,7 +653,7 @@ export function TicketStage({
   readonly ticketId: TicketId;
   readonly loadingState: boolean;
   readonly inspectorOpen: boolean;
-  readonly onInspectTicket: (ticketId: TicketId) => void;
+  readonly onInspectTicket: (ticketId: TicketId, tab?: InspectorTab) => void;
   readonly onFocusInspector: (ticketId: TicketId) => void;
   readonly onToggleInspector: () => void;
   readonly onTicketUpdated: (updated: TicketView) => void;
@@ -641,6 +711,7 @@ export function TicketStage({
       onInspectTicket={onInspectTicket}
       onFocusInspector={onFocusInspector}
       onTicketUpdated={onTicketUpdated}
+      onRequestRefresh={onRequestRefresh}
       onForked={onForked}
       onOpenInbox={onOpenInbox}
     />

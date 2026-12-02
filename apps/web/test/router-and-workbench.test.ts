@@ -27,12 +27,16 @@ import { buildWorkbenchPaletteItems } from "../src/lib/workbench-palette.ts";
 import {
   applyProjectStateVersionGuard,
   applyProjectSummariesEvent,
+  clearInspectedTicket,
   closeInspector,
+  countInboxKinds,
+  filterInboxItemsByKind,
   filterSwitcherProjects,
   INITIAL_INSPECTOR_STATE,
   inspectTicketInPanel,
   partitionInboxItems,
   reconcileInspectorWithTickets,
+  setInspectorTab,
   sortTicketsByPriority,
   summarizeOtherProjectsActivity,
   syncInspectorWithRoute,
@@ -173,7 +177,15 @@ test("Right Inspector state is independent of Center Stage and reconciles deleti
   assert.equal(inspector.open, true);
   assert.equal(inspector.ticketId, "ticket-aaa111");
 
+  // Supports switching to ticket inline inbox tab and returning to project overview
+  inspector = setInspectorTab(inspector, "inbox");
+  assert.equal(inspector.tab, "inbox");
+  inspector = clearInspectedTicket(inspector);
+  assert.equal(inspector.ticketId, null);
+  assert.equal(inspector.open, true);
+
   // Reconcile clears ticketId when deleted from project
+  inspector = inspectTicketInPanel(inspector, "ticket-ddd444" as TicketId, "tasks");
   inspector = reconcileInspectorWithTickets(inspector, []);
   assert.equal(inspector.ticketId, null);
 });
@@ -271,6 +283,22 @@ test("partitionInboxItems separates pending from resolved items newest first", (
     resolved.map((i) => i.id),
     ["inb-2"],
   );
+
+  const counts = countInboxKinds(pending);
+  assert.deepEqual(counts, { question: 1, review: 0, failure: 1, distinctKinds: 2 });
+  assert.deepEqual(
+    filterInboxItemsByKind(pending, "all").map((i) => i.id),
+    ["inb-3", "inb-1"],
+  );
+  assert.deepEqual(
+    filterInboxItemsByKind(pending, "question").map((i) => i.id),
+    ["inb-1"],
+  );
+  assert.deepEqual(
+    filterInboxItemsByKind(pending, "failure").map((i) => i.id),
+    ["inb-3"],
+  );
+  assert.deepEqual(filterInboxItemsByKind(pending, "review"), []);
 });
 
 test("applyProjectSummariesEvent and applyProjectStateVersionGuard enforce monotonic updates", () => {

@@ -11,7 +11,7 @@ import {
 import { Chip } from "@earendil-works/elanor-react";
 import type { TicketId } from "@eevee/protocol";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { formatBytes, formatClock, shortPath } from "../lib/format.ts";
+import { formatBytes, formatClock, formatDurationMs, shortPath } from "../lib/format.ts";
 import { type LocaleKey, useI18n } from "../lib/i18n.ts";
 import { copyToClipboard } from "../lib/markdown-utils.ts";
 import { showToast } from "../lib/toasts.ts";
@@ -22,12 +22,14 @@ import { Markdown } from "./Markdown.tsx";
 import { AssistantFooter } from "./transcript/AssistantFooter.tsx";
 import { DisclosureLine } from "./transcript/DisclosureLine.tsx";
 import { noticeMetaLabel } from "./transcript/noticeMeta.ts";
+import { useInsideWorked } from "./transcript/WorkedContext.ts";
 import { WorkedGroupView } from "./transcript/WorkedGroupView.tsx";
 
 type TranslateFn = (key: LocaleKey, params?: Readonly<Record<string, string | number>>) => string;
 
 type ItemRenderContext = {
   readonly t: TranslateFn;
+  readonly insideWorked: boolean;
   readonly onInspectTicket?: (ticketId: TicketId) => void;
   readonly onPreviewImage: (image: LightboxImage) => void;
   readonly highlightKey?: string;
@@ -36,6 +38,11 @@ type ItemRenderContext = {
   readonly revealedEditKey?: string;
   readonly flashEditKey?: string;
 };
+
+function RowDuration({ ms }: { readonly ms: number | undefined }) {
+  if (ms === undefined || ms < 1000) return null;
+  return <span className="ev-proc-duration ev-mono ev-num">{formatDurationMs(ms)}</span>;
+}
 
 function mergeClasses(...names: Array<string | undefined>): string | undefined {
   const joined = names.filter(Boolean).join(" ");
@@ -150,6 +157,7 @@ function EditDisclosure({
           )}
         </>
       }
+      trailing={<RowDuration ms={item.durationMs} />}
     >
       <div className="ev-proc-body ev-proc-step-stack">
         {item.error ? (
@@ -403,6 +411,7 @@ function CompactionItemView({
 function renderDisplayItem(item: DisplayItem, ctx: ItemRenderContext): ReactNode {
   const {
     t,
+    insideWorked,
     onInspectTicket,
     onPreviewImage,
     highlightKey,
@@ -471,7 +480,8 @@ function renderDisplayItem(item: DisplayItem, ctx: ItemRenderContext): ReactNode
           itemKey={item.key}
           wrapClass={wrapClass}
           live={item.streaming === true}
-          icon={<AutoAwesomeIcon width={13} height={13} />}
+          chevronPosition={insideWorked ? "end" : "start"}
+          icon={insideWorked ? undefined : <AutoAwesomeIcon width={13} height={13} />}
           summary={
             <>
               <span
@@ -487,7 +497,11 @@ function renderDisplayItem(item: DisplayItem, ctx: ItemRenderContext): ReactNode
             </>
           }
         >
-          <div className={`ev-thinking-body${item.streaming ? " streaming" : ""}`}>{item.text}</div>
+          <div
+            className={`ev-thinking-body${item.streaming ? " streaming" : ""}${insideWorked ? " nested" : ""}`}
+          >
+            {item.text}
+          </div>
         </DisclosureLine>
       );
     }
@@ -510,6 +524,7 @@ function renderDisplayItem(item: DisplayItem, ctx: ItemRenderContext): ReactNode
               {item.status === "err" && <span className="ev-minus">{t("transcript.failed")}</span>}
             </>
           }
+          trailing={<RowDuration ms={item.durationMs} />}
         >
           {(item.output || (item.diagnostics && item.diagnostics.length > 0)) && (
             <div className="ev-proc-body ev-proc-step-stack">
@@ -578,16 +593,76 @@ function renderDisplayItem(item: DisplayItem, ctx: ItemRenderContext): ReactNode
     }
 
     case "tools": {
-      const label =
-        item.steps.length === 1
-          ? `${item.steps[0]?.name} · ${item.steps[0]?.label}`
-          : t("transcript.tools.multi", {
-              count: item.steps.length,
-              names: item.steps
-                .map((s) => s.name)
-                .slice(0, 3)
-                .join(", "),
-            });
+      const renderStepRow = (step: (typeof item.steps)[number]) => {
+        const stepLive =
+          step.status === "running" ||
+          step.status === "pending" ||
+          step.status === "sleeping" ||
+          step.status === "waiting";
+        const hasDetail =
+          Object.keys(step.arguments).length > 0 ||
+          Boolean(step.outputText ?? step.streamingOutput) ||
+          Boolean(step.diagnostics && step.diagnostics.length > 0);
+        const stepLabel = step.label !== step.name ? step.label : "";
+        return (
+          <DisclosureLine
+            key={step.id}
+            iconSize={14}
+            live={stepLive}
+            forceOpen={step.status === "error"}
+            icon={insideWorked ? undefined : <BuildIcon width={13} height={13} />}
+            summary={
+              <>
+                <span
+                  className={mergeClasses(
+                    "ev-mono ev-step-name",
+                    stepLive ? "ev-shimmer" : undefined,
+                  )}
+                >
+                  {step.name}
+                </span>
+                {stepLabel && <span className="ev-truncate ev-proc-summary-mono">{stepLabel}</span>}
+                {step.status === "error" && (
+                  <span className="ev-minus">{t("transcript.errorSuffix")}</span>
+                )}
+              </>
+            }
+            trailing={<RowDuration ms={step.durationMs} />}
+          >
+            {hasDetail && (
+              <div className="ev-proc-body ev-proc-step-stack">
+                {Object.keys(step.arguments).length > 0 && (
+                  <pre className="ev-pre">{JSON.stringify(step.arguments, null, 2)}</pre>
+                )}
+                {(step.outputText ?? step.streamingOutput) && (
+                  <pre className="ev-pre">{step.outputText ?? step.streamingOutput}</pre>
+                )}
+                <ToolDiagnosticsList diagnostics={step.diagnostics} />
+              </div>
+            )}
+          </DisclosureLine>
+        );
+      };
+
+      if (insideWorked || item.steps.length === 1) {
+        return (
+          <div
+            ref={setRootRef}
+            className={mergeClasses("ev-tools-flat", wrapClass)}
+            data-item-key={item.key}
+          >
+            {item.steps.map(renderStepRow)}
+          </div>
+        );
+      }
+
+      const label = t("transcript.tools.multi", {
+        count: item.steps.length,
+        names: item.steps
+          .map((s) => s.name)
+          .slice(0, 3)
+          .join(", "),
+      });
       const hasErr = item.steps.some((s) => s.status === "error");
       return (
         <DisclosureLine
@@ -604,32 +679,7 @@ function renderDisplayItem(item: DisplayItem, ctx: ItemRenderContext): ReactNode
             </>
           }
         >
-          <div className="ev-proc-body ev-proc-stack">
-            {item.steps.map((step) => (
-              <DisclosureLine
-                key={step.id}
-                iconSize={14}
-                live={step.status === "running" || step.status === "pending"}
-                forceOpen={step.status === "error"}
-                summary={
-                  <>
-                    <span className="ev-mono ev-step-name">{step.name}</span>
-                    <span className="ev-truncate ev-proc-summary-mono">{step.label}</span>
-                  </>
-                }
-              >
-                <div className="ev-proc-body ev-proc-step-stack">
-                  {Object.keys(step.arguments).length > 0 && (
-                    <pre className="ev-pre">{JSON.stringify(step.arguments, null, 2)}</pre>
-                  )}
-                  {(step.outputText ?? step.streamingOutput) && (
-                    <pre className="ev-pre">{step.outputText ?? step.streamingOutput}</pre>
-                  )}
-                  <ToolDiagnosticsList diagnostics={step.diagnostics} />
-                </div>
-              </DisclosureLine>
-            ))}
-          </div>
+          <div className="ev-proc-body ev-proc-stack">{item.steps.map(renderStepRow)}</div>
         </DisclosureLine>
       );
     }
@@ -709,6 +759,7 @@ export function TranscriptItemView({
   readonly flashEditKey?: string;
 }) {
   const { t } = useI18n();
+  const insideWorked = useInsideWorked();
   const [lightboxImage, setLightboxImage] = useState<LightboxImage | undefined>(undefined);
 
   const setRootRef = useCallback(
@@ -722,6 +773,7 @@ export function TranscriptItemView({
     <>
       {renderDisplayItem(item, {
         t,
+        insideWorked,
         onInspectTicket,
         onPreviewImage: setLightboxImage,
         highlightKey,

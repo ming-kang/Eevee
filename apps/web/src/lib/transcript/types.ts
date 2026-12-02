@@ -22,6 +22,7 @@ export type ToolStep = {
   readonly streamingOutput?: string;
   readonly isError?: boolean;
   readonly diagnostics?: readonly ToolDiagnosticItem[];
+  readonly durationMs?: number;
 };
 
 export type DispatchAction = {
@@ -111,6 +112,7 @@ export type DisplayItem =
       readonly status: "run" | "ok" | "err";
       readonly output: string;
       readonly diagnostics?: readonly ToolDiagnosticItem[];
+      readonly durationMs?: number;
       readonly at?: number;
     }
   | {
@@ -124,6 +126,7 @@ export type DisplayItem =
       readonly removed: number;
       readonly error?: string;
       readonly diagnostics?: readonly ToolDiagnosticItem[];
+      readonly durationMs?: number;
       readonly at?: number;
     }
   | {
@@ -160,6 +163,9 @@ export type DisplayItem =
       readonly kind: "worked";
       readonly key: string;
       readonly items: readonly DisplayItem[];
+      readonly live?: boolean;
+      readonly startedAt?: number;
+      readonly hasError?: boolean;
       readonly ms?: number;
       readonly activity: readonly ActivityCount[];
     };

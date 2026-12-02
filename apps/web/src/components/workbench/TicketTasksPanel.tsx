@@ -1,28 +1,35 @@
 import {
   ArrowDownwardIcon,
-  ChevronRightIcon,
+  CheckIcon,
+  ContentCopyIcon,
   RefreshIcon,
   StopIcon,
+  WrapTextIcon,
 } from "@earendil-works/elanor-icons-react";
 import { Button, IconButton, SegmentedControl } from "@earendil-works/elanor-react";
 import type { BackgroundTaskRecord, ProjectId, TicketId } from "@eevee/protocol";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { stripAnsi } from "../../lib/ansi.ts";
 import { api } from "../../lib/api.ts";
 import {
   formatBytes,
   formatClock,
   formatDurationMs,
-  formatTime,
+  isTaskActive,
   taskStatusLabel,
   taskStatusPhase,
   taskStatusStage,
 } from "../../lib/format.ts";
 import { useI18n } from "../../lib/i18n.ts";
+import { copyToClipboard } from "../../lib/markdown-utils.ts";
+import { showToast } from "../../lib/toasts.ts";
+import { AnsiText } from "../AnsiText.tsx";
 import { EvTooltip } from "../EvTooltip.tsx";
 import { SearchField } from "../SearchField.tsx";
+import { ChatDuration } from "../transcript/ChatDuration.tsx";
 import { useTicketTaskOutput } from "./useTicketTaskOutput.ts";
 
-function TaskLogViewer({
+export function TaskTerminalPane({
   projectId,
   ticketId,
   task,
@@ -35,12 +42,41 @@ function TaskLogViewer({
 }) {
   const { t } = useI18n();
   const state = useTicketTaskOutput({ projectId, ticketId, task, onTaskUpdate });
+  const [wrapLines, setWrapLines] = useState(true);
+  const [copied, setCopied] = useState(false);
+
   const canKill = task.status === "queued" || task.status === "running";
   const isStopping = task.status === "stopping";
+  const statusText = taskStatusLabel(task.status, task.exitCode);
+
+  const handleCopyOutput = async () => {
+    const clean = stripAnsi(state.output.text);
+    if (!clean) return;
+    const ok = await copyToClipboard(clean);
+    if (!ok) return;
+    setCopied(true);
+    showToast(t("transcript.copied"));
+    window.setTimeout(() => setCopied(false), 1200);
+  };
 
   return (
-    <div className="ev-task-log">
-      <div className="ev-task-log-toolbar">
+    <div className="ev-term-pane">
+      <div className="ev-term-controls">
+        <SearchField
+          size="compact"
+          clearOnEscape
+          value={state.filter}
+          onChange={state.setFilter}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              state.applyFilterImmediate();
+            }
+          }}
+          placeholder={t("tasks.filterPlaceholder")}
+          ariaLabel={t("tasks.filterLabel")}
+        />
+
         <SegmentedControl.Root
           density="compact"
           value={[state.readMode]}
@@ -52,96 +88,12 @@ function TaskLogViewer({
           <SegmentedControl.Item value="tail">{t("tasks.modeTail")}</SegmentedControl.Item>
           <SegmentedControl.Item value="head">{t("tasks.modeHead")}</SegmentedControl.Item>
         </SegmentedControl.Root>
-
-        <EvTooltip
-          content={
-            state.readMode !== "tail"
-              ? t("tasks.followOnlyTail")
-              : state.follow
-                ? t("tasks.pauseFollow")
-                : t("tasks.resumeFollow")
-          }
-          side="top"
-        >
-          <IconButton
-            aria-label={t("tasks.follow")}
-            aria-pressed={state.readMode === "tail" && state.follow}
-            disabled={state.readMode !== "tail"}
-            onClick={() => state.setFollow((prev) => !prev)}
-          >
-            <ArrowDownwardIcon width={14} height={14} />
-          </IconButton>
-        </EvTooltip>
-
-        <EvTooltip content={t("tasks.refresh")} side="top">
-          <IconButton aria-label={t("tasks.refresh")} onClick={state.refresh}>
-            <RefreshIcon width={14} height={14} />
-          </IconButton>
-        </EvTooltip>
-
-        <div className="ev-push-end ev-inline-actions">
-          {state.streaming && (
-            <span className="eevee-badge" data-tone="info">
-              {t("tasks.streaming")}
-            </span>
-          )}
-          {canKill &&
-            (state.confirmKill ? (
-              <>
-                <Button
-                  hierarchy="primary"
-                  semantic="negative"
-                  density="compact"
-                  pending={state.killing}
-                  onClick={() => void state.killSelected()}
-                >
-                  {t("tasks.confirmKill")}
-                </Button>
-                <Button
-                  hierarchy="tertiary"
-                  density="compact"
-                  onClick={() => state.setConfirmKill(false)}
-                >
-                  {t("common.cancel")}
-                </Button>
-              </>
-            ) : (
-              <Button
-                hierarchy="secondary"
-                semantic="negative"
-                density="compact"
-                iconStart={<StopIcon width={14} height={14} />}
-                onClick={() => state.setConfirmKill(true)}
-              >
-                {t("tasks.kill")}
-              </Button>
-            ))}
-          {isStopping && (
-            <span className="eevee-badge" data-tone="warning">
-              {t("tasks.stopping")}
-            </span>
-          )}
-        </div>
       </div>
-
-      <SearchField
-        size="compact"
-        clearOnEscape
-        value={state.filter}
-        onChange={state.setFilter}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            state.applyFilterImmediate();
-          }
-        }}
-        placeholder={t("tasks.filterPlaceholder")}
-        ariaLabel={t("tasks.filterLabel")}
-      />
 
       {task.logError && (
         <div className="ev-error-banner">{t("tasks.logWriteError", { error: task.logError })}</div>
       )}
+
       {state.logUnavailable ? (
         <div className="ev-warning-banner" role="status">
           {state.error ?? t("tasks.logUnavailable")}
@@ -150,44 +102,177 @@ function TaskLogViewer({
         <>
           {state.error && <div className="ev-error-banner">{state.error}</div>}
 
-          <pre
-            ref={state.preRef}
-            className="ev-pre ev-task-log-pre"
-            onScroll={state.handlePreScroll}
-          >
-            {state.loading && state.output.text.length === 0
-              ? t("common.loading")
-              : state.output.text.length > 0
-                ? state.output.text
-                : state.activeFilter
-                  ? t("tasks.noMatchOutput")
-                  : t("tasks.noOutput")}
-          </pre>
+          <div className="ev-term-viewport" data-wrap={wrapLines || undefined}>
+            <div className="ev-term-floating-bar">
+              <div className="ev-term-hover-tools">
+                <EvTooltip
+                  content={wrapLines ? t("tasks.unwrapLines") : t("tasks.wrapLines")}
+                  side="bottom"
+                >
+                  <button
+                    type="button"
+                    className="ev-term-tool-btn"
+                    data-active={wrapLines || undefined}
+                    aria-label={wrapLines ? t("tasks.unwrapLines") : t("tasks.wrapLines")}
+                    onClick={() => setWrapLines((prev) => !prev)}
+                  >
+                    <WrapTextIcon width={14} height={14} />
+                  </button>
+                </EvTooltip>
+
+                <EvTooltip
+                  content={copied ? t("transcript.copied") : t("tasks.copyLog")}
+                  side="bottom"
+                >
+                  <button
+                    type="button"
+                    className="ev-term-tool-btn"
+                    aria-label={t("tasks.copyLog")}
+                    disabled={state.output.text.length === 0}
+                    onClick={() => void handleCopyOutput()}
+                  >
+                    {copied ? (
+                      <CheckIcon width={14} height={14} />
+                    ) : (
+                      <ContentCopyIcon width={14} height={14} />
+                    )}
+                  </button>
+                </EvTooltip>
+
+                <EvTooltip
+                  content={
+                    state.readMode !== "tail"
+                      ? t("tasks.followOnlyTail")
+                      : state.follow
+                        ? t("tasks.pauseFollow")
+                        : t("tasks.resumeFollow")
+                  }
+                  side="bottom"
+                >
+                  <button
+                    type="button"
+                    className="ev-term-tool-btn"
+                    data-active={(state.readMode === "tail" && state.follow) || undefined}
+                    aria-label={t("tasks.follow")}
+                    disabled={state.readMode !== "tail"}
+                    onClick={() => state.setFollow((prev) => !prev)}
+                  >
+                    <ArrowDownwardIcon width={14} height={14} />
+                  </button>
+                </EvTooltip>
+
+                <EvTooltip content={t("tasks.refresh")} side="bottom">
+                  <button
+                    type="button"
+                    className="ev-term-tool-btn"
+                    aria-label={t("tasks.refresh")}
+                    onClick={state.refresh}
+                  >
+                    <RefreshIcon width={14} height={14} />
+                  </button>
+                </EvTooltip>
+              </div>
+
+              {(canKill || isStopping) && (
+                <div className="ev-term-pinned-tools">
+                  {canKill &&
+                    (state.confirmKill ? (
+                      <>
+                        <Button
+                          hierarchy="primary"
+                          semantic="negative"
+                          density="compact"
+                          pending={state.killing}
+                          onClick={() => void state.killSelected()}
+                        >
+                          {t("tasks.confirmKill")}
+                        </Button>
+                        <Button
+                          hierarchy="tertiary"
+                          density="compact"
+                          onClick={() => state.setConfirmKill(false)}
+                        >
+                          {t("common.cancel")}
+                        </Button>
+                      </>
+                    ) : (
+                      <EvTooltip content={t("tasks.kill")} side="bottom">
+                        <IconButton
+                          aria-label={t("tasks.kill")}
+                          className="ev-term-kill-btn"
+                          onClick={() => state.setConfirmKill(true)}
+                        >
+                          <StopIcon width={14} height={14} />
+                        </IconButton>
+                      </EvTooltip>
+                    ))}
+                  {isStopping && (
+                    <span className="eevee-badge" data-tone="warning">
+                      {t("tasks.stopping")}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <pre
+              ref={state.preRef}
+              className="ev-term-pre ev-mono"
+              data-wrap={wrapLines || undefined}
+              onScroll={state.handlePreScroll}
+            >
+              {state.loading && state.output.text.length === 0 ? (
+                <span className="ev-inline-muted">{t("common.loading")}</span>
+              ) : state.output.text.length > 0 ? (
+                <AnsiText text={state.output.text} />
+              ) : (
+                <span className="ev-inline-muted">
+                  {state.activeFilter ? t("tasks.noMatchOutput") : t("tasks.noOutput")}
+                </span>
+              )}
+            </pre>
+          </div>
         </>
       )}
 
-      <div className="ev-task-log-foot ev-mono">
-        <span>
-          {state.output.matchInfo
-            ? `${t("tasks.matchedLines", { total: state.output.matchInfo.totalMatchedLines })}${
-                state.output.matchInfo.matchedLines < state.output.matchInfo.totalMatchedLines
-                  ? t("tasks.matchedShown", { shown: state.output.matchInfo.matchedLines })
-                  : ""
-              }`
-            : state.readMode === "head"
-              ? t("tasks.headWindow")
-              : state.follow
-                ? t("tasks.following")
-                : t("tasks.paused")}
+      <div className="ev-term-footer ev-mono">
+        <span className="ev-term-footer-status">
+          {state.streaming && <span className="ev-dot" data-stage="working" />}
+          <span>
+            {state.output.matchInfo
+              ? `${t("tasks.matchedLines", { total: state.output.matchInfo.totalMatchedLines })}${
+                  state.output.matchInfo.matchedLines < state.output.matchInfo.totalMatchedLines
+                    ? t("tasks.matchedShown", { shown: state.output.matchInfo.matchedLines })
+                    : ""
+                }`
+              : state.readMode === "head"
+                ? t("tasks.headWindow")
+                : state.streaming
+                  ? state.follow
+                    ? `${t("tasks.streaming")} · ${t("tasks.following")}`
+                    : `${t("tasks.streaming")} · ${t("tasks.paused")}`
+                  : statusText}
+          </span>
         </span>
         {state.output.matchInfo?.scanTruncated && (
           <span className="eevee-badge" data-tone="warning">
             {t("tasks.scanTruncated")}
           </span>
         )}
-        {state.output.totalBytes !== undefined && (
-          <span className="ev-push-end">{formatBytes(state.output.totalBytes)}</span>
-        )}
+        <span className="ev-push-end ev-term-footer-meta">
+          {state.output.totalBytes !== undefined && (
+            <span>{formatBytes(state.output.totalBytes)}</span>
+          )}
+          <span>
+            {task.endedAt !== undefined ? (
+              formatDurationMs(task.endedAt - task.startedAt)
+            ) : isTaskActive(task.status) ? (
+              <ChatDuration startMs={task.startedAt} />
+            ) : (
+              formatClock(task.startedAt)
+            )}
+          </span>
+        </span>
       </div>
     </div>
   );
@@ -205,7 +290,7 @@ export function TicketTasksPanel({
   const { t } = useI18n();
   const [fetchedTasks, setFetchedTasks] = useState<readonly BackgroundTaskRecord[]>([]);
   const [overrides, setOverrides] = useState<Record<string, BackgroundTaskRecord>>({});
-  const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   const loadTasks = useCallback(async () => {
@@ -223,7 +308,7 @@ export function TicketTasksPanel({
   useEffect(() => {
     setFetchedTasks([]);
     setOverrides({});
-    setExpandedTaskId(null);
+    setSelectedTaskId(null);
     void loadTasks();
   }, [loadTasks]);
 
@@ -241,70 +326,71 @@ export function TicketTasksPanel({
     );
   }, [fetchedTasks, stateTasks, overrides]);
 
+  const activeTask = useMemo(() => {
+    if (mergedTasks.length === 0) return undefined;
+    if (selectedTaskId) {
+      const found = mergedTasks.find((item) => item.id === selectedTaskId);
+      if (found) return found;
+    }
+    return mergedTasks[0];
+  }, [mergedTasks, selectedTaskId]);
+
+  if (mergedTasks.length === 0) {
+    return (
+      <div className="ev-inspector-empty">{loading ? t("common.loading") : t("tasks.empty")}</div>
+    );
+  }
+
   return (
-    <div className="ev-tasks-panel">
-      {mergedTasks.length === 0 ? (
-        <div className="ev-inspector-empty">{loading ? t("common.loading") : t("tasks.empty")}</div>
-      ) : (
-        <div className="ev-task-list">
-          {mergedTasks.map((task) => {
-            const expanded = expandedTaskId === task.id;
-            const duration =
-              task.endedAt !== undefined ? formatDurationMs(task.endedAt - task.startedAt) : "";
-            const statusText = taskStatusLabel(task.status, task.exitCode);
-            return (
-              <div key={task.id} className="ev-task-card" data-expanded={expanded || undefined}>
-                <EvTooltip
-                  side="top"
-                  align="start"
-                  content={
-                    <span className="ev-tooltip-stack">
-                      <span className="ev-tooltip-title ev-mono">{task.command}</span>
-                      <span className="ev-tooltip-sub">{statusText}</span>
-                    </span>
-                  }
-                >
-                  <button
-                    type="button"
-                    className="ev-task-card-head"
-                    aria-expanded={expanded}
-                    onClick={() => setExpandedTaskId((prev) => (prev === task.id ? null : task.id))}
-                  >
-                    <ChevronRightIcon
-                      width={14}
-                      height={14}
-                      className={`ev-task-chev${expanded ? " open" : ""}`}
-                    />
-                    <span className="ev-dot" data-stage={taskStatusStage(task.status)} />
-                    <span className="ev-mono ev-truncate ev-task-cmd">{task.command}</span>
-                    <span className="ev-task-status ev-mono ev-num">{duration || statusText}</span>
-                  </button>
-                </EvTooltip>
-
-                <div className="ev-task-card-meta ev-mono">
-                  <span>{statusText}</span>
-                  <span>
-                    {task.endedAt !== undefined
-                      ? `${formatClock(task.startedAt)}–${formatClock(task.endedAt)}`
-                      : formatClock(task.startedAt)}
-                  </span>
-                  {task.lastOutputAt !== undefined && (
-                    <span>{t("tasks.lastOutput", { time: formatTime(task.lastOutputAt) })}</span>
+    <div className="ev-tasks-panel ev-tasks-master-detail">
+      <div className="ev-task-picker-list" role="listbox" aria-label={t("inspector.tab.tasks")}>
+        {mergedTasks.map((task) => {
+          const selected = activeTask?.id === task.id;
+          const statusText = taskStatusLabel(task.status, task.exitCode);
+          return (
+            <EvTooltip
+              key={task.id}
+              side="left"
+              content={
+                <span className="ev-tooltip-stack">
+                  <span className="ev-tooltip-title ev-mono">{task.command}</span>
+                  <span className="ev-tooltip-sub">{statusText}</span>
+                </span>
+              }
+            >
+              <button
+                type="button"
+                role="option"
+                aria-selected={selected}
+                className="ev-task-select-row"
+                data-selected={selected || undefined}
+                onClick={() => setSelectedTaskId(task.id)}
+              >
+                <span className="ev-dot" data-stage={taskStatusStage(task.status)} />
+                <span className="ev-mono ev-truncate ev-task-cmd">{task.command}</span>
+                <span className="ev-task-status ev-mono ev-num">
+                  {task.endedAt !== undefined ? (
+                    formatDurationMs(task.endedAt - task.startedAt)
+                  ) : isTaskActive(task.status) ? (
+                    <ChatDuration startMs={task.startedAt} />
+                  ) : (
+                    statusText
                   )}
-                </div>
+                </span>
+              </button>
+            </EvTooltip>
+          );
+        })}
+      </div>
 
-                {expanded && (
-                  <TaskLogViewer
-                    projectId={projectId}
-                    ticketId={ticketId}
-                    task={task}
-                    onTaskUpdate={handleTaskUpdate}
-                  />
-                )}
-              </div>
-            );
-          })}
-        </div>
+      {activeTask && (
+        <TaskTerminalPane
+          key={activeTask.id}
+          projectId={projectId}
+          ticketId={ticketId}
+          task={activeTask}
+          onTaskUpdate={handleTaskUpdate}
+        />
       )}
     </div>
   );
