@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { McpOAuthCredentialStore } from "@eevee/agent";
+import { McpOAuthCredentialStore, mcpOAuthStoreKey } from "@eevee/mcp";
 import type { McpOAuthEvent } from "@eevee/protocol";
 import { EngineError } from "../src/engine-error.ts";
 import { McpOAuthSessionManager } from "../src/mcp-oauth-sessions.ts";
@@ -408,6 +408,7 @@ test("McpOAuthSessionManager waits for onComplete before completing stream or st
     });
 
     const first = await manager.start({
+      storeKey: mcpOAuthStoreKey("srv", serverUrl),
       serverName: "srv",
       serverUrl,
       store,
@@ -420,7 +421,7 @@ test("McpOAuthSessionManager waits for onComplete before completing stream or st
     });
 
     const firstEvents: McpOAuthEvent[] = [];
-    manager.subscribe("srv", first.sessionId, (evt) => {
+    manager.subscribe(mcpOAuthStoreKey("srv", serverUrl), first.sessionId, (evt) => {
       firstEvents.push(evt);
       timeline.push(`event:1:${evt.type}`);
       if (evt.type === "auth_url") {
@@ -435,6 +436,7 @@ test("McpOAuthSessionManager waits for onComplete before completing stream or st
     );
 
     const secondPromise = manager.start({
+      storeKey: mcpOAuthStoreKey("srv", serverUrl),
       serverName: "srv",
       serverUrl,
       store,
@@ -460,7 +462,9 @@ test("McpOAuthSessionManager waits for onComplete before completing stream or st
     assert.ok(idxComplete < idxBefore2);
 
     const secondEvents: McpOAuthEvent[] = [];
-    manager.subscribe("srv", second.sessionId, (evt) => secondEvents.push(evt));
+    manager.subscribe(mcpOAuthStoreKey("srv", serverUrl), second.sessionId, (evt) =>
+      secondEvents.push(evt),
+    );
     await waitForTerminal(secondEvents);
     assert.deepEqual(secondEvents, [
       { type: "progress", message: "Reconnecting MCP server..." },
@@ -469,6 +473,7 @@ test("McpOAuthSessionManager waits for onComplete before completing stream or st
 
     await store.remove("srv", serverUrl);
     const cancelledSess = await manager.start({
+      storeKey: mcpOAuthStoreKey("srv", serverUrl),
       serverName: "srv",
       serverUrl,
       store,
@@ -477,10 +482,10 @@ test("McpOAuthSessionManager waits for onComplete before completing stream or st
       },
     });
     const cancelledEvents: McpOAuthEvent[] = [];
-    manager.subscribe("srv", cancelledSess.sessionId, (evt) => {
+    manager.subscribe(mcpOAuthStoreKey("srv", serverUrl), cancelledSess.sessionId, (evt) => {
       cancelledEvents.push(evt);
       if (evt.type === "auth_url") {
-        manager.cancel("srv", cancelledSess.sessionId);
+        manager.cancel(mcpOAuthStoreKey("srv", serverUrl), cancelledSess.sessionId);
       }
     });
     await waitForTerminal(cancelledEvents);
@@ -500,6 +505,7 @@ test("McpOAuthSessionManager waits for onComplete before completing stream or st
       enteredThirdComplete = resolve;
     });
     const third = await manager.start({
+      storeKey: mcpOAuthStoreKey("srv", serverUrl),
       serverName: "srv",
       serverUrl,
       store,
@@ -509,14 +515,14 @@ test("McpOAuthSessionManager waits for onComplete before completing stream or st
       },
     });
     const thirdEvents: McpOAuthEvent[] = [];
-    manager.subscribe("srv", third.sessionId, (evt) => {
+    manager.subscribe(mcpOAuthStoreKey("srv", serverUrl), third.sessionId, (evt) => {
       thirdEvents.push(evt);
       if (evt.type === "auth_url") {
         void fetch(evt.url, { redirect: "follow" });
       }
     });
     await thirdEntered;
-    manager.cancel("srv", third.sessionId);
+    manager.cancel(mcpOAuthStoreKey("srv", serverUrl), third.sessionId);
     releaseCancelDuringComplete();
     await waitForTerminal(thirdEvents);
     assert.deepEqual(thirdEvents.at(-1), { type: "complete" });
@@ -610,6 +616,7 @@ test("McpOAuthSessionManager emits error when credentials are missing or onCompl
     missingStore.hasTokens = async () => false;
     let onCompleteCalled = false;
     const s1 = await manager.start({
+      storeKey: mcpOAuthStoreKey("srv-missing", serverUrl),
       serverName: "srv-missing",
       serverUrl,
       store: missingStore,
@@ -618,7 +625,7 @@ test("McpOAuthSessionManager emits error when credentials are missing or onCompl
       },
     });
     const events1: McpOAuthEvent[] = [];
-    manager.subscribe("srv-missing", s1.sessionId, (evt) => {
+    manager.subscribe(mcpOAuthStoreKey("srv-missing", serverUrl), s1.sessionId, (evt) => {
       events1.push(evt);
       if (evt.type === "auth_url") void fetch(evt.url, { redirect: "follow" });
     });
@@ -632,6 +639,7 @@ test("McpOAuthSessionManager emits error when credentials are missing or onCompl
 
     const realStore = new McpOAuthCredentialStore(dir);
     const s2 = await manager.start({
+      storeKey: mcpOAuthStoreKey("srv-fail", serverUrl),
       serverName: "srv-fail",
       serverUrl,
       store: realStore,
@@ -640,7 +648,7 @@ test("McpOAuthSessionManager emits error when credentials are missing or onCompl
       },
     });
     const events2: McpOAuthEvent[] = [];
-    manager.subscribe("srv-fail", s2.sessionId, (evt) => {
+    manager.subscribe(mcpOAuthStoreKey("srv-fail", serverUrl), s2.sessionId, (evt) => {
       events2.push(evt);
       if (evt.type === "auth_url") void fetch(evt.url, { redirect: "follow" });
     });

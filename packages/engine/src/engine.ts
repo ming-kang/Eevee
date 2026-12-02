@@ -1,7 +1,8 @@
 import type { Models } from "@earendil-works/pi-ai";
-import { type McpHub, type McpOAuthCredentialStore, readOutputFileSlice } from "@eevee/agent";
+import { readOutputFileSlice } from "@eevee/agent";
 import type { ModelRuntime } from "@eevee/agent/models";
 import type { ProjectHandle } from "@eevee/core";
+import type { McpOAuthCredentialStore } from "@eevee/mcp";
 import type {
   ProjectActivitySummary,
   ProjectDiagnostic,
@@ -23,6 +24,7 @@ import { describeProjectDreamer } from "./engine-memory.ts";
 import type { ProjectsHandle } from "./engine-projects.ts";
 import type { ProvidersHandle } from "./engine-providers-manage.ts";
 import type { SkillsHandle } from "./engine-skills.ts";
+import type { EngineMcpRuntime } from "./mcp-runtime.ts";
 import type { PoolStateEvent } from "./project-pool.ts";
 import { computeReadinessReport, type EngineRecoveryState } from "./readiness.ts";
 import type { EngineStore } from "./store.ts";
@@ -67,7 +69,7 @@ export class Engine {
   readonly layout: DataDirLayout;
   readonly store: EngineStore;
   readonly modelRuntime: ModelRuntime;
-  readonly mcpHub: McpHub;
+  readonly mcpRuntime: EngineMcpRuntime;
   readonly oauthStore: McpOAuthCredentialStore;
   readonly providers: ProvidersHandle;
   readonly settings: SettingsHandle;
@@ -89,7 +91,7 @@ export class Engine {
     this.layout = ctx.layout;
     this.store = ctx.store;
     this.modelRuntime = ctx.modelRuntime;
-    this.mcpHub = ctx.mcpHub;
+    this.mcpRuntime = ctx.mcpRuntime;
     this.oauthStore = ctx.oauthStore;
     this.providers = ctx.providers;
     this.settings = ctx.settings;

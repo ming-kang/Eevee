@@ -28,8 +28,8 @@ import {
   PipeTransport,
 } from "@earendil-works/pi-mcp";
 import { int, obj } from "@earendil-works/pi-schema";
-import type { McpServerEntry } from "@eevee/agent";
 import { AuthStorage } from "@eevee/agent/models";
+import type { McpServerEntry } from "@eevee/mcp";
 import { MemoryMetaDoc } from "@eevee/memory";
 import {
   ApiErrorSchema,
@@ -736,7 +736,7 @@ test("tool settings merge with project overrides, propagate live, and persist ac
   });
 });
 
-test("shared McpHub propagates live MCP reloads to multiple open projects and supports reconnect", async () => {
+test("global MCP config changes propagate live to multiple open projects and support reconnect", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
     const ws1 = join(dir, "ws1");
@@ -1973,7 +1973,7 @@ test("memory settings defaults, ratio validation, forest inspection, and memory 
   });
 });
 
-test("project.env propagates to dedicated project MCP hub and hot-reloads on project update", async () => {
+test("project.env reaches project stdio MCP servers and restarts them on project update", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
     const ws = join(dir, "workspace");

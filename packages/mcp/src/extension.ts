@@ -12,20 +12,13 @@ import {
   mcpNamespace,
   mcpServerSummary,
 } from "@earendil-works/pi-mcp";
-import {
-  DEFAULT_MCP_EXPOSURE,
-  type McpServerEntry,
-  type ResolvedMcpServerRoles,
-  resolveMcpServerRoles,
-} from "./config.ts";
+import { DEFAULT_MCP_EXPOSURE, type McpServerEntry } from "./config.ts";
 import { createMcpResourceTools, type McpResourceHost } from "./resources.ts";
 import type { McpServerStatus } from "./snapshot.ts";
 import { adaptMcpTools } from "./tools.ts";
 
 export const MCP_EXTENSION = "eevee.mcp";
 export const MCP_SERVER_EXTENSION_PREFIX = "eevee.mcp.";
-
-export type { ResolvedMcpServerRoles };
 
 export function mcpServerExtensionName(server: string): string {
   return `${MCP_SERVER_EXTENSION_PREFIX}${server}`;
@@ -34,38 +27,7 @@ export function mcpServerExtensionName(server: string): string {
 export type McpServerExtensionEntry = {
   readonly server: string;
   readonly extension: Extension;
-  readonly roles: ResolvedMcpServerRoles;
 };
-
-const MCP_SERVER_ROLES = Symbol("eevee.mcp.serverRoles");
-
-function attachServerRoles(extension: Extension, roles: ResolvedMcpServerRoles): Extension {
-  Object.defineProperty(extension, MCP_SERVER_ROLES, {
-    value: roles,
-    enumerable: false,
-    configurable: false,
-    writable: false,
-  });
-  return extension;
-}
-
-export function getMcpServerExtensionRoles(
-  extension: Extension,
-): ResolvedMcpServerRoles | undefined {
-  const descriptor = Object.getOwnPropertyDescriptor(extension, MCP_SERVER_ROLES);
-  const value: unknown = descriptor?.value;
-  if (
-    typeof value === "object" &&
-    value !== null &&
-    "router" in value &&
-    typeof value.router === "boolean" &&
-    "worker" in value &&
-    typeof value.worker === "boolean"
-  ) {
-    return { router: value.router, worker: value.worker };
-  }
-  return undefined;
-}
 
 export type McpServerExtensionSource = {
   readonly name: string;
@@ -155,7 +117,7 @@ export function renderMcpServersSection(
   return [...guidance, ...lines].join("\n");
 }
 
-export function createMcpHubExtension(options: {
+export function createMcpExtension(options: {
   readonly getConnections: () => readonly McpServerExtensionSource[];
   readonly host: McpResourceHost;
   readonly saveOutput: McpOutputSaver;
@@ -193,27 +155,23 @@ export function createMcpServerExtensionEntry(options: {
   const entry = connection.configEntry;
   const summary = mcpServerSummary(entry.config.description, connection.instructions);
   const instructions = connection.instructions;
-  const roles = resolveMcpServerRoles(entry.config);
-  const extension = attachServerRoles(
-    defineExtension({
-      name: mcpServerExtensionName(entry.name),
-      namespace: {
-        name: mcpNamespace(entry.name),
-        description: summary || `MCP server ${entry.name}`,
-        ...(instructions === undefined ? {} : { instructions }),
-      },
-      tools: adaptMcpTools({
-        server: entry.name,
-        tools: connection.tools,
-        config: entry.config,
-        timeoutMs: connection.timeoutMs(),
-        callTool: (tool, args, reqOptions) => connection.callTool(tool, args, reqOptions),
-        saveOutput,
-      }),
+  const extension = defineExtension({
+    name: mcpServerExtensionName(entry.name),
+    namespace: {
+      name: mcpNamespace(entry.name),
+      description: summary || `MCP server ${entry.name}`,
+      ...(instructions === undefined ? {} : { instructions }),
+    },
+    tools: adaptMcpTools({
+      server: entry.name,
+      tools: connection.tools,
+      config: entry.config,
+      timeoutMs: connection.timeoutMs(),
+      callTool: (tool, args, reqOptions) => connection.callTool(tool, args, reqOptions),
+      saveOutput,
     }),
-    roles,
-  );
-  return { server: entry.name, extension, roles };
+  });
+  return { server: entry.name, extension };
 }
 
 type RegistryBinding = {

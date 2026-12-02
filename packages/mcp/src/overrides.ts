@@ -1,5 +1,5 @@
+import { isRecord } from "@eevee/agent";
 import { isMcpOverrideEntry } from "@eevee/protocol";
-import { isRecord } from "../../shared/guards.ts";
 import {
   collectUniqueMcpNamespaces,
   type McpServerConfig,

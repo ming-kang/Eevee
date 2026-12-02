@@ -16,12 +16,7 @@ import {
   type UserInput,
 } from "@earendil-works/pi-durable";
 import type { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import {
-  type CodemodeHandle,
-  createManagedExecutionEnv,
-  type McpHub,
-  TaskManager,
-} from "@eevee/agent";
+import { type CodemodeHandle, createManagedExecutionEnv, TaskManager } from "@eevee/agent";
 import {
   createSummarizer,
   Dreamer,
@@ -133,6 +128,7 @@ export class ProjectRuntime {
     this.#launcher = new TicketLauncher({
       models: deps.models,
       registry: this.#registry,
+      ...(deps.mcp === undefined ? {} : { mcp: deps.mcp }),
       config: () => this.#config(),
       ...(deps.settings?.compaction === undefined
         ? {}
@@ -171,7 +167,7 @@ export class ProjectRuntime {
         getMemoryBinding: () => this.#memoryBinding,
         getHarness: () => this.#requireHarness(),
       });
-      this.#unbindMcp = this.#deps.mcpHub?.bindRegistry(this.#registry);
+      this.#unbindMcp = this.#deps.mcp?.bindRegistry(this.#registry);
 
       const settings: HarnessSettings = {
         ...(this.#deps.settings ?? {}),
@@ -199,6 +195,7 @@ export class ProjectRuntime {
         routerModel: config.modelSlots?.router,
         compaction: this.#routerCompaction(config),
         toolPolicy: config.toolPolicy,
+        mcp: this.#deps.mcp,
         context: BACKGROUND_CONTEXT,
       });
       this.#root = root;
@@ -258,8 +255,8 @@ export class ProjectRuntime {
       this.#mcpSyncPass = new SerialPass(async () => {
         if (!this.#living.signal.aborted) await this.#reconfigureTools(this.#livingContext);
       }, onError);
-      if (this.#deps.mcpHub !== undefined) {
-        this.#unsubscribeMcp = this.#deps.mcpHub.subscribe(() => {
+      if (this.#deps.mcp !== undefined) {
+        this.#unsubscribeMcp = this.#deps.mcp.subscribe(() => {
           this.#mcpSyncPass?.request();
         });
         this.#mcpSyncPass.request();
@@ -301,6 +298,7 @@ export class ProjectRuntime {
     if (pass === undefined) throw new Error("Project config is not open");
     pass.request();
     await pass.idle();
+    await this.#mcpSyncPass?.idle();
     context.abortSignal?.throwIfAborted();
     if (this.#configError !== undefined) throw this.#configError;
   }
@@ -430,32 +428,6 @@ export class ProjectRuntime {
     return projectDailyUsage(this.#requireHarness(), this.#requireRoot().id, context);
   }
 
-  async syncMcpExtensions(context: Context): Promise<void> {
-    context.abortSignal?.throwIfAborted();
-    this.#mcpSyncPass?.request();
-    await this.#mcpSyncPass?.idle();
-    context.abortSignal?.throwIfAborted();
-  }
-
-  async rebindMcpHub(nextHub: McpHub | undefined, context: Context): Promise<void> {
-    context.abortSignal?.throwIfAborted();
-    this.#unsubscribeMcp?.();
-    this.#unsubscribeMcp = undefined;
-    await this.#mcpSyncPass?.idle();
-    context.abortSignal?.throwIfAborted();
-    this.#unbindMcp?.();
-    this.#unbindMcp = undefined;
-    if (nextHub !== undefined) {
-      this.#unbindMcp = nextHub.bindRegistry(this.#registry);
-      this.#unsubscribeMcp = nextHub.subscribe(() => {
-        this.#mcpSyncPass?.request();
-      });
-    }
-    this.#mcpSyncPass?.request();
-    await this.#mcpSyncPass?.idle();
-    context.abortSignal?.throwIfAborted();
-  }
-
   close(): Promise<void> {
     this.#closePromise ??= this.#dispose();
     return this.#closePromise;
@@ -550,8 +522,11 @@ export class ProjectRuntime {
     return reconfigureRoles(
       this.#requireHarness(),
       this.#requireRoot(),
-      this.#registry.snapshot(),
-      this.#config().toolPolicy,
+      {
+        snapshot: this.#registry.snapshot(),
+        toolPolicy: this.#config().toolPolicy,
+        mcp: this.#deps.mcp,
+      },
       context,
     );
   }

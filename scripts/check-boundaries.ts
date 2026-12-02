@@ -7,8 +7,15 @@ export const ALLOWED_WORKSPACE_DEPS: Readonly<Record<string, readonly string[]>>
   "@eevee/protocol": [],
   "@eevee/agent": ["@eevee/protocol"],
   "@eevee/memory": [],
+  "@eevee/mcp": ["@eevee/protocol", "@eevee/agent"],
   "@eevee/core": ["@eevee/protocol", "@eevee/agent", "@eevee/memory"],
-  "@eevee/engine": ["@eevee/agent", "@eevee/memory", "@eevee/core", "@eevee/protocol"],
+  "@eevee/engine": [
+    "@eevee/agent",
+    "@eevee/memory",
+    "@eevee/mcp",
+    "@eevee/core",
+    "@eevee/protocol",
+  ],
   "@eevee/cli": ["@eevee/protocol", "@eevee/engine"],
   "@eevee/web": ["@eevee/protocol"],
 };

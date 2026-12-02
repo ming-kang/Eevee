@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import type { Models } from "@earendil-works/pi-ai";
 import type { AgentChange, CompactionSettings, Registry } from "@earendil-works/pi-durable";
 import type { ModelChoice } from "@eevee/agent";
+import type { McpToolSource } from "./mcp-source.ts";
 import { defaultWorkerModel, type ResolvedProjectConfig } from "./project-config.ts";
 import { resolveWorkerCompactionSettings } from "./role-config.ts";
 import { buildWorkerAgent } from "./roles.ts";
@@ -37,6 +38,7 @@ export type WorkerModelSwitch = {
 export type TicketLauncherDeps = {
   readonly models: () => Models;
   readonly registry: Registry;
+  readonly mcp?: McpToolSource;
   readonly config: () => ResolvedProjectConfig;
   readonly settingsCompaction?: CompactionSettings;
   readonly assertReady?: AssertReadyFn;
@@ -84,6 +86,7 @@ export class TicketLauncher {
       ...(choice.model === undefined ? {} : { model: choice.model }),
       agent: buildWorkerAgent({
         snapshot: this.#deps.registry.snapshot(),
+        mcp: this.#deps.mcp,
         ...(choice.model === undefined ? {} : { model: choice.model }),
         ...(compaction == null ? {} : { compaction }),
         cwd,

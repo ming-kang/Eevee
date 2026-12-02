@@ -4,6 +4,7 @@ import type {
 } from "@eevee/protocol";
 import {
   DEFAULT_MCP_EXPOSURE,
+  getMcpToolExposure,
   type McpExposure,
   type McpServerEntry,
   type ResolvedMcpServerRoles,
@@ -42,5 +43,43 @@ export function buildOfflineMcpSnapshot(entry: McpServerEntry): McpServerSnapsho
     roles: resolveMcpServerRoles(entry.config),
     exposure: entry.config.exposure ?? DEFAULT_MCP_EXPOSURE,
     hasResources: false,
+  };
+}
+
+export type McpConnectionState = {
+  readonly status: McpServerStatus;
+  readonly tools: readonly { readonly name: string; readonly description?: string }[];
+  readonly instructions?: string;
+  readonly error?: string;
+  readonly hasResources: boolean;
+};
+
+export function buildMcpServerSnapshot(
+  entry: McpServerEntry,
+  connection: McpConnectionState | undefined,
+  recentLogs: readonly string[] = [],
+): McpServerSnapshot {
+  const base = buildOfflineMcpSnapshot(entry);
+  const logs = recentLogs.length > 0 ? { recentLogs } : {};
+  if (connection === undefined) return { ...base, ...logs };
+  const { status, tools, instructions, error } = connection;
+  return {
+    ...base,
+    status,
+    ...(instructions === undefined ? {} : { instructions }),
+    toolCount: tools.length,
+    ...(error === undefined ? {} : { error }),
+    hasResources: connection.hasResources,
+    ...(status === "auth_required" ? { authRequired: true } : {}),
+    ...(tools.length > 0 || status === "connected" || status === "degraded"
+      ? {
+          tools: tools.map((tool) => ({
+            name: tool.name,
+            ...(tool.description === undefined ? {} : { description: tool.description }),
+            exposure: getMcpToolExposure(entry.config, tool.name),
+          })),
+        }
+      : {}),
+    ...logs,
   };
 }

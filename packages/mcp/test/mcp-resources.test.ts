@@ -22,17 +22,17 @@ import {
   PipeTransport,
   type ReadResourceResult,
 } from "@earendil-works/pi-mcp";
-import { createCodemodeExtension } from "../src/extensions/codemode/index.ts";
+import { createCodemodeExtension } from "@eevee/agent";
 import {
-  createMcpHub,
-  getMcpServerExtensionRoles,
+  createMcpView,
   LIST_MCP_RESOURCE_TEMPLATES_TOOL_NAME,
   LIST_MCP_RESOURCES_TOOL_NAME,
   MCP_EXTENSION,
-  type McpHub,
+  type McpRole,
   type McpServerEntry,
+  type McpView,
   READ_MCP_RESOURCE_TOOL_NAME,
-} from "../src/extensions/mcp/index.ts";
+} from "../src/index.ts";
 import { createTestHarness, extractText } from "./harness.ts";
 
 class FakeResourceMcpServer {
@@ -172,12 +172,12 @@ function captureExtension(captured: Map<string, ToolExecutionResult[]>): Extensi
   };
 }
 
-function createResourceHub(
+function createResourceView(
   servers: Readonly<Record<string, FakeResourceMcpServer>>,
   entries: readonly McpServerEntry[],
   saveDir?: string,
-): McpHub {
-  return createMcpHub({
+): McpView {
+  return createMcpView({
     servers: entries,
     createTransport: (entry) => {
       const server = servers[entry.name];
@@ -250,19 +250,23 @@ test("resource tools paginate, filter ui:// and profile=mcp-app, save binary blo
     ],
   }));
 
-  const hub = createResourceHub({ docs }, [{ name: "docs", config: { command: "fake" } }], saveDir);
+  const view = createResourceView({ docs }, [], saveDir);
   const captured = new Map<string, ToolExecutionResult[]>();
   const sandbox = new InlineCodemodeSandbox({ wasm: loadQuickJSWasm() });
   const th = await createTestHarness({
     extensions: [captureExtension(captured), createCodemodeExtension({ sandbox, models: false })],
   });
-  const unbind = hub.bindRegistry(th.registry);
+  const unbind = view.bindRegistry(th.registry);
 
   try {
     assert.equal(th.registry.snapshot().extension(MCP_EXTENSION)?.tools, undefined);
 
-    await hub.start();
-    assert.equal(hub.status()[0]?.hasResources, true);
+    await view.apply([{ name: "docs", config: { command: "fake" } }], {
+      scope: "local",
+      cwd: process.cwd(),
+      env: process.env,
+    });
+    assert.equal(view.status()[0]?.hasResources, true);
     const mcpTools = th.registry.snapshot().extension(MCP_EXTENSION)?.tools ?? [];
     assert.deepEqual(mcpTools.map((t) => t.name).sort(), [
       LIST_MCP_RESOURCE_TEMPLATES_TOOL_NAME,
@@ -351,7 +355,7 @@ test("resource tools paginate, filter ui:// and profile=mcp-app, save binary blo
     assert.equal(payload.guide.contents[0]?.text, "# Welcome Guide");
   } finally {
     unbind();
-    await hub.close();
+    await view.close();
     await th.cleanup();
     await sandbox.close();
     await rm(saveDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
@@ -371,32 +375,27 @@ test("resource tools enforce conversation-scoped server visibility (Router canno
     contents: [{ uri: "priv://secret", text: "worker secret" }],
   }));
 
-  const hub = createResourceHub({ pub, priv }, [
+  const view = createResourceView({ pub, priv }, [
     { name: "pub", config: { command: "fake" } },
     { name: "priv", config: { command: "fake", roles: { router: false, worker: true } } },
   ]);
 
   const captured = new Map<string, ToolExecutionResult[]>();
   const th = await createTestHarness({ extensions: [captureExtension(captured)] });
-  const unbind = hub.bindRegistry(th.registry);
+  const unbind = view.bindRegistry(th.registry);
 
   try {
-    await hub.start();
+    await view.ready();
 
-    const routerExts = th.registry
-      .snapshot()
-      .installed()
-      .filter((ext) => {
-        const roles = getMcpServerExtensionRoles(ext);
-        return roles === undefined || roles.router;
-      });
-    const workerExts = th.registry
-      .snapshot()
-      .installed()
-      .filter((ext) => {
-        const roles = getMcpServerExtensionRoles(ext);
-        return roles === undefined || roles.worker;
-      });
+    const extensionsFor = (role: McpRole) => {
+      const mcpNames = new Set(view.extensionNamesFor(role));
+      return th.registry
+        .snapshot()
+        .installed()
+        .filter((ext) => !ext.name.startsWith(MCP_EXTENSION) || mcpNames.has(ext.name));
+    };
+    const routerExts = extensionsFor("router");
+    const workerExts = extensionsFor("worker");
 
     th.faux.setResponses([
       fauxAssistantMessage([fauxToolCall(LIST_MCP_RESOURCES_TOOL_NAME, {})], {
@@ -447,7 +446,7 @@ test("resource tools enforce conversation-scoped server visibility (Router canno
     assert.ok(extractText(workerPrivRead?.output).includes("worker secret"));
   } finally {
     unbind();
-    await hub.close();
+    await view.close();
     await th.cleanup();
   }
 });
@@ -510,21 +509,21 @@ test("read-only resource calls retry once on transient HTTP 5xx error", async ()
   if (addr === null || typeof addr === "string") throw new Error("Expected TCP address");
   baseUrl = `http://127.0.0.1:${addr.port}/mcp`;
 
-  const hub = createMcpHub({
+  const view = createMcpView({
     servers: [{ name: "httpres", config: { type: "http", url: baseUrl } }],
     transientRetryDelayMs: 10,
   });
 
   try {
-    await hub.start();
-    const res = await hub.readResource("httpres", "http://doc");
+    await view.ready();
+    const res = await view.readResource("httpres", "http://doc");
     assert.equal(readAttempts, 2);
     assert.equal(
       "text" in (res.contents[0] ?? {}) ? (res.contents[0] as { text: string }).text : "",
       "recovered after 503",
     );
   } finally {
-    await hub.close();
+    await view.close();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });

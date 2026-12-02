@@ -24,7 +24,7 @@ import {
   type McpTransport,
   PipeTransport,
 } from "@earendil-works/pi-mcp";
-import type { McpServerEntry } from "@eevee/agent";
+import type { McpServerEntry } from "@eevee/mcp";
 import {
   ConfigBundleSchema,
   McpLogsResponseSchema,
@@ -42,7 +42,7 @@ import {
   readModelProfiles,
 } from "../src/engine-config.ts";
 import { Engine, EngineError, EngineStore, startForegroundEngine } from "../src/index.ts";
-import { getMcpServersRecord, KV_MCP_SERVERS } from "../src/mcp-coordinator.ts";
+import { getMcpServersRecord, KV_MCP_SERVERS } from "../src/mcp-config.ts";
 
 const MODEL_ID = "faux-1";
 
@@ -805,6 +805,9 @@ test("MCP OAuth SSE sign-in, manual redirect input, cancellation, and logout", a
       const snap = added.status.find((s) => s.name === "authed");
       assert.equal(snap?.status, "auth_required");
       assert.equal(snap?.authRequired, true);
+      const projectAuthed = async () =>
+        (await client.mcp(projectId).getState()).status.find((s) => s.name === "authed")?.status;
+      assert.equal(await projectAuthed(), "auth_required");
 
       const started = await client.startMcpOAuth("authed");
       assert.equal(started.server, "authed");
@@ -824,6 +827,7 @@ test("MCP OAuth SSE sign-in, manual redirect input, cancellation, and logout", a
       const connectedSnap = stateAfter.status.find((s) => s.name === "authed");
       assert.equal(connectedSnap?.status, "connected");
       assert.equal(connectedSnap?.toolCount, 1);
+      assert.equal(await projectAuthed(), "connected");
       const routerAgent = await handle.root.agent(BACKGROUND_CONTEXT);
       assert.equal(
         routerAgent.tools.some((t) => t.name === "mcp__authed__whoami"),
@@ -833,6 +837,7 @@ test("MCP OAuth SSE sign-in, manual redirect input, cancellation, and logout", a
       assert.deepEqual(await client.logoutMcpOAuth("authed"), { ok: true });
       const afterLogout = await client.getMcpState();
       assert.equal(afterLogout.status.find((s) => s.name === "authed")?.status, "auth_required");
+      assert.equal(await projectAuthed(), "auth_required");
 
       const started2 = await client.startMcpOAuth("authed");
       const events2: McpOAuthEvent[] = [];
@@ -956,7 +961,11 @@ test("project-level MCP overrides, project-only server with multi-workspace root
         },
       });
       parseWithSchema(ProjectMcpStateResponseSchema, projState);
-      assert.ok(sharedSrv.openCount > openCountBefore, "created dedicated project McpHub");
+      assert.equal(
+        sharedSrv.openCount,
+        openCountBefore,
+        "roles-only override keeps the connection",
+      );
       assert.equal(projState.status.find((s) => s.name === "todisable")?.scope, "override");
       assert.equal(projState.status.find((s) => s.name === "todisable")?.status, "disabled");
       assert.equal(projState.status.find((s) => s.name === "shared")?.scope, "override");
@@ -974,11 +983,13 @@ test("project-level MCP overrides, project-only server with multi-workspace root
         { uri: pathToFileURL(ws2).href, name: basename(ws2) },
       ]);
 
-      await client.updateProject(projectId, { workspaces: [ws2, ws3] });
+      const opensBeforeRoots = projOnlySrv.openCount;
+      await client.updateProject(projectId, { workspaces: [ws1, ws3] });
       await waitFor(() => projOnlySrv.rootsChangedCount === 1, "project roots list_changed");
+      assert.equal(projOnlySrv.openCount, opensBeforeRoots);
       const roots2 = await projOnlySrv.requestRoots();
       assert.deepEqual(roots2.roots, [
-        { uri: pathToFileURL(ws2).href, name: basename(ws2) },
+        { uri: pathToFileURL(ws1).href, name: basename(ws1) },
         { uri: pathToFileURL(ws3).href, name: basename(ws3) },
       ]);
 
@@ -994,7 +1005,7 @@ test("project-level MCP overrides, project-only server with multi-workspace root
       assert.equal(foreground.engine.isProjectOpen(projectId), false);
       await waitFor(
         () => projOnlySrv.closeCount > closeCountBeforeHibernate,
-        "project McpHub transport closed on hibernation",
+        "project MCP transport closed on hibernation",
       );
 
       const offlineState = await client.mcp(projectId).getState();
@@ -1026,7 +1037,7 @@ test("project-level MCP overrides, project-only server with multi-workspace root
       assert.ok(Object.hasOwn(reopenedState.projectServers, "todisable"));
 
       const reopenedHandle = await foreground.engine.openProject(projectId);
-      await waitFor(() => projOnlySrv.openCount > prevOpens, "reopened project hub connected");
+      await waitFor(() => projOnlySrv.openCount > prevOpens, "reopened project server connected");
       await waitFor(async () => {
         const names = (await reopenedHandle.root.agent(BACKGROUND_CONTEXT)).tools.map(
           (t) => t.name,
@@ -1052,7 +1063,7 @@ test("project-level MCP overrides, project-only server with multi-workspace root
           names.includes("mcp__todisable__disabled_tool") &&
           !names.includes("mcp__projonly__local_tool")
         );
-      }, "switched back to global shared McpHub");
+      }, "switched back to global MCP config");
     } finally {
       await foreground.close();
     }
@@ -1085,7 +1096,7 @@ test("Engine.open starts background connections without blocking on slow server 
   });
 });
 
-test("concurrent project MCP mutations serialize per project without leaking hubs or transports", async () => {
+test("concurrent project MCP mutations serialize per project without leaking transports", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
     const ws = join(dir, "ws");
@@ -1130,10 +1141,10 @@ test("concurrent project MCP mutations serialize per project without leaking hub
         }),
       ]);
 
-      assert.equal(srvA.openCount, 1, "srvA should open only once without duplicate hub");
+      assert.equal(srvA.openCount, 1, "srvA should open only once");
       assert.equal(srvB.openCount, 1, "srvB should open only once");
-      assert.equal(srvA.closeCount, 0, "srvA should remain open on the project hub");
-      assert.equal(srvB.closeCount, 0, "srvB should remain open on the project hub");
+      assert.equal(srvA.closeCount, 0, "srvA should remain open");
+      assert.equal(srvB.closeCount, 0, "srvB should remain open");
 
       const agentTools = (await handle.root.agent(BACKGROUND_CONTEXT)).tools.map((t) => t.name);
       assert.equal(agentTools.includes("mcp__srva__tool_a"), true);
@@ -1233,12 +1244,15 @@ test("global MCP delete, putMcpConfig, and importConfig prune orphan project par
       });
       const stateAfterPut = await client.mcp(projectId).getState();
       assert.deepEqual(stateAfterPut.projectServers, {});
-      assert.ok(s2.closeCount > s2ClosesBefore, "project hub torn down on last override prune");
+      assert.ok(
+        s2.closeCount > s2ClosesBefore,
+        "project s2 connection closed on last override prune",
+      );
 
       await waitFor(async () => {
         const names = (await handle.root.agent(BACKGROUND_CONTEXT)).tools.map((t) => t.name);
         return names.includes("mcp__s3__t3") && !names.includes("mcp__s2__t2");
-      }, "open project rebound to global hub with s3 after last override pruned");
+      }, "open project picks up global s3 after last override pruned");
 
       await client.mcp(projectId).upsertServer("s3", {
         config: { roles: { router: false } },
@@ -1833,7 +1847,7 @@ test("project-scoped MCP OAuth error paths, cross-scope session isolation, and s
   });
 });
 
-test("replaceMcpServers rolls back global KV and pruned project overrides when mcpHub.reload fails", async () => {
+test("deleting a global MCP server prunes project overrides and drops it from live views", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
     const ws = join(dir, "ws");
@@ -1864,36 +1878,33 @@ test("replaceMcpServers rolls back global KV and pruned project overrides when m
         },
       });
 
-      const originalReload = engine.mcpHub.reload.bind(engine.mcpHub);
-      let failReload = true;
-      engine.mcpHub.reload = async (servers) => {
-        if (failReload) {
-          failReload = false;
-          throw new Error("simulated reload failure");
-        }
-        return originalReload(servers);
-      };
+      await engine.openProject(project.id);
+      await waitFor(() => projOnly.openCount === 1, "project-only server connects");
+      assert.equal(g1.openCount, 1);
 
-      await assert.rejects(engine.mcp().deleteServer("g1"), /simulated reload failure/);
+      await engine.mcp().deleteServer("g1");
 
-      assert.deepEqual(getMcpServersRecord(engine.store), {
-        g1: { command: "g1-cmd", exposure: "direct" },
-      });
+      assert.deepEqual(getMcpServersRecord(engine.store), {});
       assert.deepEqual(engine.store.getProjectMcpServers(project.id), {
-        g1: { enabled: false },
         projonly: { command: "proj-cmd", exposure: "direct" },
       });
-      assert.equal(
-        engine.mcpHub.status().some((snap) => snap.name === "g1"),
-        true,
+      assert.deepEqual(engine.mcpRuntime.global.status(), []);
+      assert.deepEqual(
+        engine.mcpRuntime
+          .projectView(project.id)
+          ?.status()
+          .map((snap) => snap.name),
+        ["projonly"],
       );
+      await waitFor(() => g1.closeCount === 1, "global g1 connection closes");
+      assert.equal(projOnly.closeCount, 0);
     } finally {
       await engine.close();
     }
   });
 });
 
-test("concurrent global MCP mutations serialize cleanly without diverging SQLite, mcpHub, or rollback", async () => {
+test("concurrent global MCP mutations serialize cleanly without diverging SQLite and the live view", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
 
@@ -1919,15 +1930,6 @@ test("concurrent global MCP mutations serialize cleanly without diverging SQLite
     });
 
     try {
-      const originalReload = engine.mcpHub.reload.bind(engine.mcpHub);
-      engine.mcpHub.reload = async (entries) => {
-        await new Promise((resolve) => setTimeout(resolve, 25));
-        if (entries.some((entry) => entry.name === "bad_fail")) {
-          throw new Error("simulated bad_fail reload error");
-        }
-        return originalReload(entries);
-      };
-
       await Promise.all([
         engine.mcp().upsertServer("s1", { config: { command: "cmd-1", exposure: "direct" } }),
         engine.mcp().upsertServer("s2", { config: { command: "cmd-2", exposure: "direct" } }),
@@ -1936,7 +1938,7 @@ test("concurrent global MCP mutations serialize cleanly without diverging SQLite
 
       assert.deepEqual(Object.keys(getMcpServersRecord(engine.store)).sort(), ["s1", "s2", "s3"]);
       assert.deepEqual(
-        engine.mcpHub
+        engine.mcpRuntime.global
           .status()
           .map((snap) => snap.name)
           .sort(),
@@ -1948,7 +1950,7 @@ test("concurrent global MCP mutations serialize cleanly without diverging SQLite
         engine.mcp().upsertServer("s4", { config: { command: "cmd-4", exposure: "direct" } }),
         engine
           .mcp()
-          .upsertServer("bad_fail", { config: { command: "cmd-bad", exposure: "direct" } }),
+          .upsertServer("bad_fail", { config: { command: "cmd-bad", exposure: "bogus" as never } }),
       ]);
       assert.equal(results[0].status, "fulfilled");
       assert.equal(results[1].status, "fulfilled");
@@ -1956,7 +1958,7 @@ test("concurrent global MCP mutations serialize cleanly without diverging SQLite
 
       assert.deepEqual(Object.keys(getMcpServersRecord(engine.store)).sort(), ["s1", "s3", "s4"]);
       assert.deepEqual(
-        engine.mcpHub
+        engine.mcpRuntime.global
           .status()
           .map((snap) => snap.name)
           .sort(),
@@ -1968,7 +1970,7 @@ test("concurrent global MCP mutations serialize cleanly without diverging SQLite
   });
 });
 
-test("importConfig rolls back SQLite KV, pruned project overrides, models.json, and modelRuntime on mcpHub.reload failure without deleting OAuth credentials", async () => {
+test("importConfig rolls back SQLite KV, pruned project overrides, models.json, and modelRuntime when applying config fails without deleting OAuth credentials", async () => {
   await withTempDir(async (dir) => {
     const homeWithModels = join(dir, "home-with-models");
     const homeWithoutModels = join(dir, "home-without-models");
@@ -2034,14 +2036,15 @@ test("importConfig rolls back SQLite KV, pruned project overrides, models.json, 
         },
       });
 
-      const originalReload = engineA.mcpHub.reload.bind(engineA.mcpHub);
+      const handle = await engineA.openProject(project.id);
+      const originalConfigApplied = handle.configApplied.bind(handle);
       let failOnce = true;
-      engineA.mcpHub.reload = async (entries) => {
+      handle.configApplied = async () => {
         if (failOnce) {
           failOnce = false;
-          throw new Error("simulated import reload failure");
+          throw new Error("simulated import apply failure");
         }
-        return originalReload(entries);
+        return originalConfigApplied();
       };
 
       await assert.rejects(
@@ -2061,7 +2064,7 @@ test("importConfig rolls back SQLite KV, pruned project overrides, models.json, 
             },
           },
         }),
-        /simulated import reload failure/,
+        /simulated import apply failure/,
       );
 
       assert.deepEqual(readEngineSettings(engineA.store), { maxActiveWorkers: 4 });
@@ -2095,7 +2098,9 @@ test("importConfig rolls back SQLite KV, pruned project overrides, models.json, 
 
     const engineB = await Engine.open({ dataDir: homeWithoutModels, userHomeDir: null });
     try {
-      engineB.mcpHub.reload = async () => {
+      const freshProject = await engineB.projects.create({ workspaces: [ws], title: "Fresh" });
+      const freshHandle = await engineB.openProject(freshProject.id);
+      freshHandle.configApplied = async () => {
         throw new Error("simulated fresh import failure");
       };
 
@@ -2626,7 +2631,7 @@ test("PATCH /mcp/servers/:name (global + project) preserves untouched/redacted s
   });
 });
 
-test("getProjectMcpLogs resolves dedicated project log path for project.env-only hubs", async () => {
+test("getProjectMcpLogs uses the project log for stdio servers and the global log for HTTP servers", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
     const ws = join(dir, "ws");
@@ -2642,27 +2647,20 @@ test("getProjectMcpLogs resolves dedicated project log path for project.env-only
 
     try {
       const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
-      await client.mcp().upsertServer("shared", {
-        config: { command: "shared-cmd", exposure: "direct" },
+      await client.mcp().upsertServer("local", {
+        config: { command: "local-cmd", exposure: "direct" },
       });
+      await client.mcp().upsertServer("remote", {
+        config: { type: "http", url: "http://127.0.0.1:9/mcp", exposure: "direct" },
+      });
+      const project = (await client.createProject({ workspaces: [ws], title: "Logs" })).project;
 
-      const plainProject = (await client.createProject({ workspaces: [ws], title: "Plain" }))
-        .project;
-      const envProject = (
-        await client.createProject({
-          workspaces: [ws],
-          title: "EnvOnly",
-          env: { PROJECT_SECRET: "abc" },
-        })
-      ).project;
-
-      const globalLogs = await client.mcp().getLogs("shared");
-      const plainLogs = await client.mcp(plainProject.id).getLogs("shared");
-      const envLogs = await client.mcp(envProject.id).getLogs("shared");
-
-      assert.equal(plainLogs.logPath, globalLogs.logPath);
-      assert.notEqual(envLogs.logPath, globalLogs.logPath);
-      assert.equal(envLogs.logPath, join(home, "projects", envProject.id, "logs", "mcp.log"));
+      const globalLogs = await client.mcp().getLogs("local");
+      assert.equal(globalLogs.logPath, join(home, "logs", "mcp.log"));
+      const stdioLogs = await client.mcp(project.id).getLogs("local");
+      assert.equal(stdioLogs.logPath, join(home, "projects", project.id, "logs", "mcp.log"));
+      const httpLogs = await client.mcp(project.id).getLogs("remote");
+      assert.equal(httpLogs.logPath, globalLogs.logPath);
     } finally {
       await foreground.close();
     }

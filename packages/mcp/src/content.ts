@@ -5,8 +5,7 @@ import type {
   McpOutputSaver,
   TextResourceContents,
 } from "@earendil-works/pi-mcp";
-import { errorMessage } from "../../shared/guards.ts";
-import { formatSize } from "../../shared/truncate.ts";
+import { errorMessage, formatSize } from "@eevee/agent";
 
 export type ResourceContentItem = TextResourceContents | BlobResourceContents;
 

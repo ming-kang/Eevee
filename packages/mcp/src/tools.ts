@@ -12,7 +12,7 @@ import {
   normalizeMcpInputSchema,
   toMcpModelContent,
 } from "@earendil-works/pi-mcp";
-import { errorMessage, isRecord } from "../../shared/guards.ts";
+import { errorMessage, isRecord } from "@eevee/agent";
 import { getMcpToolExposure, type McpServerConfig } from "./config.ts";
 import { READ_MCP_RESOURCE_TOOL_NAME } from "./resources.ts";
 

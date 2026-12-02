@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -412,24 +412,29 @@ test("global mutation queue serializes provider, model profile, and global skill
     });
     await engine.skills.putPolicy({ policy: { baseSkill: "disabled" } });
 
-    let resolveReloadEntered = () => {};
-    const reloadEntered = new Promise<void>((resolve) => {
-      resolveReloadEntered = resolve;
+    const workspace = join(dir, "workspace");
+    await mkdir(workspace, { recursive: true });
+    const project = await engine.projects.create({ workspaces: [workspace], title: "Apply" });
+    const handle = await engine.openProject(project.id);
+
+    let resolveApplyEntered = () => {};
+    const applyEntered = new Promise<void>((resolve) => {
+      resolveApplyEntered = resolve;
     });
-    let rejectReload: (error: Error) => void = () => {};
-    const reloadGate = new Promise<void>((_, reject) => {
-      rejectReload = reject;
+    let rejectApply: (error: Error) => void = () => {};
+    const applyGate = new Promise<void>((_, reject) => {
+      rejectApply = reject;
     });
 
-    const originalReload = engine.mcpHub.reload.bind(engine.mcpHub);
+    const originalConfigApplied = handle.configApplied.bind(handle);
     let blockNext = true;
-    engine.mcpHub.reload = async (entries) => {
+    handle.configApplied = async () => {
       if (blockNext) {
         blockNext = false;
-        resolveReloadEntered();
-        await reloadGate;
+        resolveApplyEntered();
+        await applyGate;
       }
-      return originalReload(entries);
+      return originalConfigApplied();
     };
 
     const importPromise = engine.settings.importConfig({
@@ -450,7 +455,7 @@ test("global mutation queue serializes provider, model profile, and global skill
       },
     });
 
-    await Promise.race([reloadEntered, importPromise]);
+    await Promise.race([applyEntered, importPromise]);
 
     const createProviderPromise = engine.providers.create({
       id: "concurrent-p",
@@ -473,9 +478,9 @@ test("global mutation queue serializes provider, model profile, and global skill
       policy: { concurrentSkill: "user" },
     });
 
-    rejectReload(new Error("simulated reload failure"));
+    rejectApply(new Error("simulated apply failure"));
 
-    await assert.rejects(importPromise, /simulated reload failure/);
+    await assert.rejects(importPromise, /simulated apply failure/);
     const [createdProvider, updatedProfiles, updatedSkills] = await Promise.all([
       createProviderPromise,
       putProfilesPromise,

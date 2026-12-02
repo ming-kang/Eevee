@@ -62,6 +62,7 @@ import {
   parseQueryParams,
   toEngineError,
 } from "./engine-error.ts";
+import { cancelUnreferencedOAuthSessions } from "./engine-mcp-deps.ts";
 import {
   getProjectMemory,
   getProjectMemoryForest,
@@ -308,27 +309,18 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       if (openHandle !== undefined) {
         deps.pool.touch(projectId);
         await openHandle.configApplied();
-        if (patch.workspaces !== undefined) {
-          await deps.mcp.updateProjectRoots(projectId, updated.workspaces);
-        }
-        if (patch.env !== undefined) {
-          await deps.mcp.syncProject(projectId, true);
-        }
       }
       return { project: updated };
     }),
 
     delete: guardAsync(assertOpen, async (projectId) => {
       deps.requireProject(projectId);
-      await deps.pool.deleteOpenProject(
-        projectId,
-        async () => {
-          deps.store.deleteProject(projectId);
-          const paths = projectPaths(deps.layout, projectId);
-          await rm(paths.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-        },
-        () => deps.mcp.cancelProjectOAuth(projectId),
-      );
+      await deps.pool.deleteOpenProject(projectId, async () => {
+        deps.store.deleteProject(projectId);
+        await cancelUnreferencedOAuthSessions(deps.mcp);
+        const paths = projectPaths(deps.layout, projectId);
+        await rm(paths.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      });
       return { ok: true, id: projectId };
     }),
 

@@ -6,6 +6,13 @@ import {
   validateMcpServerConfig as validateSharedMcpServerConfig,
 } from "@earendil-works/pi-mcp";
 import {
+  type ConfigValueFailure,
+  errorMessage,
+  isRecord,
+  parseJsonc,
+  resolveConfigRecordStrict,
+} from "@eevee/agent";
+import {
   DEFAULT_MCP_EXPOSURE,
   MCP_EXPOSURES,
   type McpExposure,
@@ -15,9 +22,6 @@ import {
   parseMcpExposure,
   validateWithSchema,
 } from "@eevee/protocol";
-import { type ConfigValueFailure, resolveConfigRecordStrict } from "../../shared/config-value.ts";
-import { errorMessage, isRecord } from "../../shared/guards.ts";
-import { parseJsonc } from "../../shared/json.ts";
 
 export { DEFAULT_MCP_EXPOSURE, MCP_EXPOSURES, type McpExposure };
 export type McpOAuthConfig = PiMcpOAuthConfig;

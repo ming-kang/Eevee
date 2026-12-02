@@ -6,19 +6,14 @@ import type {
   RegistrySnapshot,
   ToolRegistration,
 } from "@earendil-works/pi-durable";
-import {
-  AGENT_EXTENSIONS,
-  BASE_EXTENSION,
-  getMcpServerExtensionRoles,
-  MCP_SERVER_EXTENSION_PREFIX,
-  type ModelChoice,
-} from "@eevee/agent";
+import { AGENT_EXTENSIONS, BASE_EXTENSION, type ModelChoice } from "@eevee/agent";
 import { MEMORY_EXTENSION } from "@eevee/memory";
 import {
   type CodemodeMode,
   type ModelProfile,
   WORKER_DEFAULT_DISABLED_TOOLS,
 } from "@eevee/protocol";
+import type { McpToolSource } from "./mcp-source.ts";
 
 export const ROUTER_EXTENSION = "eevee.router";
 export const WORKER_EXTENSION = "eevee.worker";
@@ -29,7 +24,6 @@ export const ROUTER_EXTENSIONS = [
   AGENT_EXTENSIONS.codemode,
   AGENT_EXTENSIONS.toolSearch,
   MEMORY_EXTENSION,
-  AGENT_EXTENSIONS.mcp,
   ROUTER_EXTENSION,
 ] as const;
 
@@ -41,7 +35,6 @@ export const WORKER_EXTENSIONS = [
   AGENT_EXTENSIONS.toolSearch,
   AGENT_EXTENSIONS.cachedCompaction,
   WORKER_EXTENSION,
-  AGENT_EXTENSIONS.mcp,
 ] as const;
 
 export const ROUTER_COLLAB_TOOLS = ["ticket", "ask_user"] as const;
@@ -64,13 +57,17 @@ export type ToolPolicy = {
 
 export { WORKER_DEFAULT_DISABLED_TOOLS };
 
-export type RoleAgentOptions = {
+export type RoleSelection = {
   readonly snapshot: RegistrySnapshot;
+  readonly toolPolicy?: ToolPolicy;
+  readonly mcp?: Pick<McpToolSource, "extensionNamesFor">;
+};
+
+export type RoleAgentOptions = RoleSelection & {
   readonly model?: ModelChoice;
   readonly thinkingLevel?: ModelThinkingLevel;
   readonly cwd?: string;
   readonly compaction?: CompactionSettings;
-  readonly toolPolicy?: ToolPolicy;
 };
 
 export const ROUTER_PREAMBLE =
@@ -103,11 +100,8 @@ export function parseModelSpec(spec: string, models: Models): ModelChoice | unde
   return { provider, modelId };
 }
 
-export function resolveRoleExtensions(
-  role: WorkerRole,
-  snapshot: RegistrySnapshot,
-  policy?: ToolPolicy,
-): Extension[] {
+export function resolveRoleExtensions(role: WorkerRole, selection: RoleSelection): Extension[] {
+  const { snapshot, toolPolicy: policy } = selection;
   const selected: Extension[] = [];
   const seen = new Set<string>();
   const add = (name: string) => {
@@ -123,14 +117,7 @@ export function resolveRoleExtensions(
     if (name === AGENT_EXTENSIONS.codemode && policy?.codemode?.mode === "off") continue;
     add(name);
   }
-  if (snapshot.extension(AGENT_EXTENSIONS.mcp) !== undefined) {
-    for (const extension of snapshot.installed()) {
-      if (!extension.name.startsWith(MCP_SERVER_EXTENSION_PREFIX)) continue;
-      const roles = getMcpServerExtensionRoles(extension);
-      if (roles !== undefined && roles[role] === false) continue;
-      add(extension.name);
-    }
-  }
+  for (const name of selection.mcp?.extensionNamesFor(role) ?? []) add(name);
   return selected;
 }
 
@@ -178,7 +165,7 @@ export function buildWorkerAgent(options: RoleAgentOptions): AgentChange {
 
 function buildRoleAgent(role: WorkerRole, options: RoleAgentOptions): AgentChange {
   const thinkingLevel = options.thinkingLevel ?? options.model?.thinkingLevel;
-  const extensions = resolveRoleExtensions(role, options.snapshot, options.toolPolicy);
+  const extensions = resolveRoleExtensions(role, options);
   const filters = resolveRoleToolFilters(role, extensions, options.toolPolicy);
   return {
     extensions,

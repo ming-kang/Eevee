@@ -4,8 +4,8 @@ import type { ProjectSummary } from "@eevee/protocol";
 import type { DataDirLayout } from "./data-dir.ts";
 import type { EngineKnobs } from "./engine-config.ts";
 import { toEngineError } from "./engine-error.ts";
+import type { EngineMcpDeps } from "./engine-mcp-deps.ts";
 import type { SkillsDeps } from "./engine-skills.ts";
-import type { McpCoordinator } from "./mcp-coordinator.ts";
 import type { ProjectPool } from "./project-pool.ts";
 import type { EngineStore } from "./store.ts";
 import type { WorkspaceFileIndex } from "./workspace-files.ts";
@@ -14,7 +14,7 @@ export type ProjectOpsDeps = {
   readonly layout: DataDirLayout;
   readonly store: EngineStore;
   readonly pool: ProjectPool;
-  readonly mcp: McpCoordinator;
+  readonly mcp: EngineMcpDeps;
   readonly knobs: EngineKnobs;
   readonly models: () => Models;
   readonly skills: SkillsDeps;

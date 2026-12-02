@@ -2,15 +2,9 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { CredentialStore, Models } from "@earendil-works/pi-ai";
 import type { Report } from "@earendil-works/pi-durable";
-import {
-  createMcpHub,
-  type McpHub,
-  type McpHubOptions,
-  McpOAuthCredentialStore,
-  parseMcpConfig,
-} from "@eevee/agent";
 import { MODELS_FILE, ModelRuntime } from "@eevee/agent/models";
 import type { ModelSlots } from "@eevee/core";
+import { McpOAuthCredentialStore, type McpTransportFactory } from "@eevee/mcp";
 import type { ProjectSummary } from "@eevee/protocol";
 import { type DataDirLayout, dataDirLayout, resolveDataDir } from "./data-dir.ts";
 import {
@@ -21,13 +15,14 @@ import {
 } from "./engine-config.ts";
 import { EngineError } from "./engine-error.ts";
 import { createEngineMcpAccessor, type EngineMcpAccessor } from "./engine-mcp.ts";
+import type { EngineMcpDeps } from "./engine-mcp-deps.ts";
 import { createProjectsHandle, type ProjectsHandle } from "./engine-projects.ts";
 import type { ProviderDeps } from "./engine-providers.ts";
 import { createProvidersHandle, type ProvidersHandle } from "./engine-providers-manage.ts";
 import { createSkillsHandle, type SkillsDeps, type SkillsHandle } from "./engine-skills.ts";
 import { LoginSessionManager } from "./login-sessions.ts";
-import { getMcpServersRecord, McpCoordinator } from "./mcp-coordinator.ts";
 import { McpOAuthSessionManager } from "./mcp-oauth-sessions.ts";
+import { EngineMcpRuntime } from "./mcp-runtime.ts";
 import { type OpenProjectStorage, ProjectPool } from "./project-pool.ts";
 import { KeyedSerialQueue } from "./serial-queue.ts";
 import { EngineStore } from "./store.ts";
@@ -40,7 +35,7 @@ export type EngineOptions = {
   readonly models?: Models | (() => Models);
   readonly credentials?: CredentialStore;
   readonly openProjectStorage?: OpenProjectStorage;
-  readonly createMcpTransport?: McpHubOptions["createTransport"];
+  readonly createMcpTransport?: McpTransportFactory;
   readonly defaultModelSlots?: ModelSlots;
   readonly maxActiveWorkers?: number;
   readonly backgroundAfterMs?: number;
@@ -62,9 +57,8 @@ export type EngineContext = {
   readonly layout: DataDirLayout;
   readonly store: EngineStore;
   readonly modelRuntime: ModelRuntime;
-  readonly mcpHub: McpHub;
+  readonly mcpRuntime: EngineMcpRuntime;
   readonly oauthStore: McpOAuthCredentialStore;
-  readonly mcpCoordinator: McpCoordinator;
   readonly pool: ProjectPool;
   readonly workspaceIndex: WorkspaceFileIndex;
   readonly loginSessions: LoginSessionManager;
@@ -86,8 +80,7 @@ export async function disposeEngineContext(ctx: EngineContext): Promise<void> {
   await ctx.mcpOAuthSessions.close().catch(() => undefined);
   await ctx.mutationQueue.drainAll().catch(() => undefined);
   await ctx.pool.closeAll();
-  await ctx.mcpCoordinator.drainAll().catch(() => undefined);
-  await ctx.mcpHub.close().catch(() => undefined);
+  await ctx.mcpRuntime.close().catch(() => undefined);
   ctx.store.close();
 }
 
@@ -101,22 +94,20 @@ export async function openEngineContext(
   await mkdir(layout.projectsDir, { recursive: true });
 
   const store = EngineStore.open(layout.engineDb);
-  let mcpHub: McpHub | undefined;
+  let mcpRuntime: EngineMcpRuntime | undefined;
   try {
     const modelRuntime = await ModelRuntime.open({ dir: layout.root, env: options.env });
     const oauthStore = new McpOAuthCredentialStore(layout.root);
-    const mcpLogPath = join(layout.root, "logs", "mcp.log");
-    const parsedMcp = parseMcpConfig({ mcpServers: getMcpServersRecord(store) });
-    mcpHub = createMcpHub({
-      servers: parsedMcp.servers,
-      env: options.env,
+    mcpRuntime = new EngineMcpRuntime({
+      layout,
+      store,
       oauthStore,
-      logPath: mcpLogPath,
+      ...(options.env === undefined ? {} : { env: options.env }),
       ...(options.createMcpTransport === undefined
         ? {}
         : { createTransport: options.createMcpTransport }),
     });
-    mcpHub.startBackground();
+    const mcpRuntimeRef = mcpRuntime;
 
     const models = (): Models => {
       const override = options.models;
@@ -161,24 +152,10 @@ export async function openEngineContext(
       return project;
     };
 
-    const mcpCoordinator = new McpCoordinator({
-      layout,
-      store,
-      mcpHub,
-      oauthStore,
-      oauthSessions: mcpOAuthSessions,
-      globalLogPath: mcpLogPath,
-      env: options.env,
-      createMcpTransport: options.createMcpTransport,
-      isClosed,
-      assertOpen,
-      requireProject,
-    });
-
     const pool = new ProjectPool({
       layout,
       store,
-      mcp: mcpCoordinator,
+      mcp: mcpRuntimeRef,
       models,
       knobs,
       userHomeDir: options.userHomeDir,
@@ -187,6 +164,22 @@ export async function openEngineContext(
       onPumpError: options.onPumpError,
     });
     poolRef = pool;
+
+    const mcpDeps: EngineMcpDeps = {
+      store,
+      runtime: mcpRuntimeRef,
+      oauthSessions: mcpOAuthSessions,
+      mutationQueue,
+      assertOpen,
+      isClosed,
+      requireProject,
+      isDeletingProject: (projectId) => pool.isDeleting(projectId),
+      openProject: (projectId) => pool.openProject(projectId),
+      configApplied: async (projectId) => {
+        await mcpRuntimeRef.ready(projectId);
+        await pool.configApplied(projectId);
+      },
+    };
 
     const providerDeps: ProviderDeps = {
       models,
@@ -219,7 +212,7 @@ export async function openEngineContext(
       layout,
       store,
       modelRuntime,
-      mcp: mcpCoordinator,
+      mcp: mcpDeps,
       mutationQueue,
       assertOpen,
       env: options.env,
@@ -228,16 +221,13 @@ export async function openEngineContext(
 
     const skills = createSkillsHandle({ ...skillsDeps, mutationQueue, assertOpen });
 
-    const mcp = createEngineMcpAccessor({
-      mcp: mcpCoordinator,
-      mutationQueue,
-    });
+    const mcp = createEngineMcpAccessor(mcpDeps);
 
     const projects = createProjectsHandle({
       layout,
       store,
       pool,
-      mcp: mcpCoordinator,
+      mcp: mcpDeps,
       knobs,
       models,
       skills: skillsDeps,
@@ -250,9 +240,8 @@ export async function openEngineContext(
       layout,
       store,
       modelRuntime,
-      mcpHub,
+      mcpRuntime: mcpRuntimeRef,
       oauthStore,
-      mcpCoordinator,
       pool,
       workspaceIndex,
       loginSessions,
@@ -268,7 +257,7 @@ export async function openEngineContext(
       projects,
     };
   } catch (error) {
-    await mcpHub?.close().catch(() => undefined);
+    await mcpRuntime?.close().catch(() => undefined);
     store.close();
     throw error;
   }

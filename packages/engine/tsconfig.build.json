@@ -17,6 +17,9 @@
       "path": "../memory/tsconfig.build.json"
     },
     {
+      "path": "../mcp/tsconfig.build.json"
+    },
+    {
       "path": "../core/tsconfig.build.json"
     },
     {

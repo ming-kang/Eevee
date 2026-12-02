@@ -5,10 +5,12 @@
 ## 包划分与依赖
 
 ```text
-                  ┌──▶ @eevee/agent ──▶ @eevee/core ──┐
-@eevee/protocol ──┤                 ▲                 ├──▶ @eevee/engine ──▶ @eevee/cli
-                  │   @eevee/memory ┘                 │
-                  └───────────────────────────────────┴──▶ @eevee/web (+ @eevee/cli)
+                                          @eevee/memory
+                                                ▼
+                  ┌──▶ @eevee/agent ──┬──▶ @eevee/core ──┐
+                  │                   └──▶ @eevee/mcp ───┤
+@eevee/protocol ──┤                                      ├──▶ @eevee/engine ──▶ @eevee/cli
+                  └──────────────────────────────────────┴──▶ @eevee/web (+ @eevee/cli)
 ```
 
 | 包 | 路径 | 职责 | 内部依赖 |
@@ -16,8 +18,9 @@
 | `@eevee/protocol` | `packages/protocol` | 运行时无关的领域契约、Schema、共享纯函数（`availableTicketActions`、`parseConversationView`）与编解码器（基于 `pi-schema`）；HTTP/SSE 客户端单独导出为 `@eevee/protocol/client` | 无 |
 | `@eevee/agent` | `packages/agent` | 基于 `pi-durable` 的 Agent 底座：模型/凭据、上下文发现与内置扩展 | `protocol` |
 | `@eevee/memory` | `packages/memory` | 会话级二叉森林记忆与 Dreamer | 无 |
+| `@eevee/mcp` | `packages/mcp` | MCP 连接：按连接身份复用的连接池、按作用域的视图、MCP OAuth 凭据与登录、`pi-durable` 工具扩展 | `protocol`, `agent` |
 | `@eevee/core` | `packages/core` | 存储无关的编排逻辑：Project、Router、Ticket、Inbox 与原子通知投递/失效 | `protocol`, `agent`, `memory` |
-| `@eevee/engine` | `packages/engine` | 本地 Engine 与 Supervisor：`engine.sqlite`、多项目托管、就绪校验（`assertReady` / `/api/ready`）、共享与项目级 MCP Hub（含 MCP OAuth）、HTTP/SSE、Web 鉴权与静态托管、崩溃重启与优雅退出 | `agent`, `memory`, `core`, `protocol` |
+| `@eevee/engine` | `packages/engine` | 本地 Engine 与 Supervisor：`engine.sqlite`、多项目托管、就绪校验（`assertReady` / `/api/ready`）、MCP 运行时（全局与项目视图、OAuth 登录会话）、HTTP/SSE、Web 鉴权与静态托管、崩溃重启与优雅退出 | `agent`, `memory`, `mcp`, `core`, `protocol` |
 | `@eevee/cli` | `apps/cli` | 命令行客户端（`setup`、`doctor`、`chat`、`send`、`ticket`、`inbox`、`logs` 等） | `protocol`, `engine` |
 | `@eevee/web` | `apps/web` | 基于 Elanor 的四栏浏览器工作台（`Router` / `Inbox` / `Tickets` + 独立右栏），构建后由 Engine 同源托管 | `protocol` |
 
@@ -25,7 +28,7 @@
 
 - `models/`：管理 `auth.json`、`models.json`、`models-store.json` 与 `ModelRuntime`。
 - `context/`：`AGENTS.md` / `SKILL.md` 发现与基础提示词段落。
-- `extensions/`：独立 `pi-durable` 扩展，`coding-tools`（提供 `readonly-tools` 与 `coding-tools`）、`shell-paths`、`tasks`、`codemode`、`tool-search`、`mcp`、`cached-compaction`。
+- `extensions/`：独立 `pi-durable` 扩展，`coding-tools`（提供 `readonly-tools` 与 `coding-tools`）、`shell-paths`、`tasks`、`codemode`、`tool-search`、`cached-compaction`。
 
 ## 硬性边界
 
@@ -44,17 +47,26 @@ Router 与 Worker 共享同一 Agent 底座，差异体现在挂载的扩展：
 |:-:|:---:|:---:|
 | `eevee.readonly-tools`（`read` / `ls` / `find` / `grep`） | ✓ | — |
 | `eevee.coding-tools`（`read` / `write` / `edit` / `bash`，可选 `powershell`；工具支持全局与项目级开关） | — | ✓ |
-| `eevee.shell-paths` / `codemode` / `tool-search` / `mcp` | ✓ | ✓ |
+| `eevee.shell-paths` / `codemode` / `tool-search` | ✓ | ✓ |
 | `eevee.tasks`（显式后台 + 超时转后台） | — | ✓ |
 | `eevee.cached-compaction` | — | ✓ |
 | `eevee.memory`（二叉森林记忆） | ✓ | — |
 | 编排扩展 | `eevee.router` | `eevee.worker` |
+| `eevee.mcp` 与各服务器的 `eevee.mcp.<name>`（按 `roles` 过滤，排在最后） | ✓ | ✓ |
 
 ## 项目配置
 
 - **单一来源**：core 只通过 `ProjectConfigSource`（`current` / `subscribe`）读取项目配置。Engine 用 `engine.sqlite` 中的项目行和全局设置组装它，`EngineStore` 在每次写事务结束后发出变更通知。
 - **按差异应用**：提示词段落、工作区和 Worker 启动（`TicketLauncher`）在使用时读取当前快照。`ProjectRuntime` 串行比较"已应用"与"最新"两份快照，只有 Router 模型或压缩、主工作区、工具策略、Worker 压缩、并发上限发生变化时才重配会话。
 - **生效语义**：写配置的 Engine API 在返回前等待 `configApplied()`；配置无效时请求报错，上一次已应用的配置继续生效。
+
+## MCP
+
+- **连接身份**：连接池按传输配置与所用环境的哈希复用连接。`enabled`、`description`、`timeout`、`exposure`、`toolExposure`、`roles` 是展示字段，修改它们只重建工具扩展，不重连。
+- **stdio**：全局与每个项目各起一个进程。项目内 cwd 为主工作区，环境为 Engine 环境叠加 `project.env`，roots 为全部工作区；只改附加工作区时原地发送 `roots/list_changed`，主工作区或环境变化时重启。日志写入项目 `logs/mcp.log`。
+- **HTTP**：URL、headers 及其引用的环境变量相同的服务器在全局与各项目间共用一条连接，不声明 roots，日志写入全局 `logs/mcp.log`。OAuth 凭据按 `(name, url)` 存储，登录成功后重连所有使用该凭据的连接。
+- **生命周期**：`EngineMcpRuntime` 持有连接池与全局视图，项目打开时创建项目视图，关闭或休眠时释放；没有租约的连接立即关闭。视图订阅 `EngineStore` 变更并重新应用配置，MCP 写接口在返回前等待连接尝试结束和 `configApplied()`。
+- **角色装配**：core 只依赖 `McpToolSource`（`bindRegistry` / `extensionNamesFor` / `subscribe`），不感知连接细节。
 
 ## 源码运行与构建
 

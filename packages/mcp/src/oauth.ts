@@ -19,10 +19,13 @@ import {
   startMcpSignIn,
   waitForLoopbackSignIn,
 } from "@earendil-works/pi-mcp/oauth";
-import { resolveConfigValue } from "../../shared/config-value.ts";
-import { withFileLock } from "../../shared/file-lock.ts";
-import { errorMessage, isRecord } from "../../shared/guards.ts";
-import { LockedJsonMapStore } from "../../shared/json-map-store.ts";
+import {
+  errorMessage,
+  isRecord,
+  LockedJsonMapStore,
+  resolveConfigValue,
+  withFileLock,
+} from "@eevee/agent";
 
 export {
   McpOAuthAuthorizationRequiredError,

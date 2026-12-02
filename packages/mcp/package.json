@@ -1,0 +1,30 @@
+{
+  "name": "@eevee/mcp",
+  "version": "0.0.1",
+  "private": true,
+  "description": "MCP connections for Eevee: shared connection pool, per-scope views, OAuth credentials, and Pi-Durable tool extensions.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "eevee-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b tsconfig.build.json",
+    "test": "node ../../scripts/test.ts packages/mcp"
+  },
+  "dependencies": {
+    "@earendil-works/chord": "1.7.0",
+    "@earendil-works/pi-durable": "1.7.0",
+    "@earendil-works/pi-mcp": "1.7.0",
+    "@earendil-works/pi-schema": "1.7.0",
+    "@eevee/agent": "0.0.1",
+    "@eevee/protocol": "0.0.1"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-ai": "1.7.0",
+    "@earendil-works/pi-codemode": "1.7.0"
+  }
+}

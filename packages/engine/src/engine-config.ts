@@ -1,11 +1,5 @@
 import { readFile, rm } from "node:fs/promises";
-import {
-  isEnoent,
-  normalizeMcpServerMap,
-  parseMcpConfig,
-  withFileLock,
-  writeFileAtomic,
-} from "@eevee/agent";
+import { isEnoent, withFileLock, writeFileAtomic } from "@eevee/agent";
 import {
   composeProviders,
   type ModelRuntime,
@@ -14,6 +8,7 @@ import {
   writeModelsJsonFile,
 } from "@eevee/agent/models";
 import { DEFAULT_PROJECT_LIMITS, type ModelSlots } from "@eevee/core";
+import { normalizeMcpServerMap, parseMcpConfig } from "@eevee/mcp";
 import {
   type ConfigBundle,
   ConfigBundleSchema,
@@ -44,15 +39,14 @@ import {
 } from "./config-redaction.ts";
 import type { DataDirLayout } from "./data-dir.ts";
 import { EngineError, guardAsync, guardSync } from "./engine-error.ts";
+import { type EngineMcpDeps, releaseUnreferencedOAuth } from "./engine-mcp-deps.ts";
 import {
-  collectGlobalMcpOAuthCancellations,
-  findRemovedHttpMcpServers,
+  collectReferencedOAuthKeys,
   getMcpServersRecord,
   KV_MCP_SERVERS,
-  type McpCoordinator,
   McpServersMapSchema,
   pruneOrphanProjectMcpOverrides,
-} from "./mcp-coordinator.ts";
+} from "./mcp-config.ts";
 import type { KeyedSerialQueue } from "./serial-queue.ts";
 import { type EngineStore, mergeModelSlots, mergeToolsSettings } from "./store.ts";
 
@@ -301,7 +295,7 @@ async function readOptionalFileText(filePath: string): Promise<string | undefine
 
 export type ImportConfigDeps = ExportConfigDeps & {
   readonly modelRuntime: ModelRuntime;
-  readonly mcp: McpCoordinator;
+  readonly mcp: Pick<EngineMcpDeps, "store" | "runtime" | "oauthSessions">;
   readonly mutationQueue: KeyedSerialQueue;
   readonly assertOpen: () => void;
   readonly env: Readonly<Record<string, string | undefined>> | undefined;
@@ -314,167 +308,144 @@ export async function importEngineConfig(
 ): Promise<ConfigBundle> {
   const bundle = parseWithSchema(ConfigBundleSchema, input, "ConfigBundle");
 
-  return deps.mutationQueue.enqueue("global", () =>
-    deps.mcp.withGlobalExclusive(async () => {
-      deps.assertOpen();
+  return deps.mutationQueue.enqueue("global", async () => {
+    deps.assertOpen();
 
-      const previousGlobalMcp = getMcpServersRecord(deps.store);
-      const previousMcpEntries = parseMcpConfig({ mcpServers: previousGlobalMcp }).servers;
-      const restoredMcpServers = restoreMcpServerMap(bundle.mcpServers, previousGlobalMcp);
-      const parsedMcp = parseMcpConfig({ mcpServers: restoredMcpServers });
-      if (parsedMcp.errors.length > 0) {
-        throw new EngineError(400, "invalid_mcp_config", parsedMcp.errors.join("; "));
-      }
+    const previousGlobalMcp = getMcpServersRecord(deps.store);
+    const restoredMcpServers = restoreMcpServerMap(bundle.mcpServers, previousGlobalMcp);
+    const parsedMcp = parseMcpConfig({ mcpServers: restoredMcpServers });
+    if (parsedMcp.errors.length > 0) {
+      throw new EngineError(400, "invalid_mcp_config", parsedMcp.errors.join("; "));
+    }
 
-      let previousModelsRaw: string | undefined;
-      let restoredModelsConfig: ModelsConfig | undefined;
-      if (bundle.modelsConfig !== undefined) {
-        previousModelsRaw = await withFileLock(deps.layout.modelsFile, () =>
-          readOptionalFileText(deps.layout.modelsFile),
-        );
-        let existingModelsConfig: ModelsConfig | undefined;
-        if (previousModelsRaw !== undefined) {
-          try {
-            existingModelsConfig = parseModelsConfig(previousModelsRaw);
-          } catch {
-            existingModelsConfig = undefined;
-          }
-        }
-        restoredModelsConfig = restoreModelsConfig(bundle.modelsConfig, existingModelsConfig);
+    let previousModelsRaw: string | undefined;
+    let restoredModelsConfig: ModelsConfig | undefined;
+    if (bundle.modelsConfig !== undefined) {
+      previousModelsRaw = await withFileLock(deps.layout.modelsFile, () =>
+        readOptionalFileText(deps.layout.modelsFile),
+      );
+      let existingModelsConfig: ModelsConfig | undefined;
+      if (previousModelsRaw !== undefined) {
         try {
-          composeProviders(restoredModelsConfig, { env: deps.env });
-        } catch (error) {
-          if (error instanceof ModelsConfigError || error instanceof Error) {
-            throw new EngineError(400, "invalid_models_config", error.message);
-          }
-          throw error;
+          existingModelsConfig = parseModelsConfig(previousModelsRaw);
+        } catch {
+          existingModelsConfig = undefined;
         }
       }
-
-      let modelsWritten = false;
-      let mcpReloaded = false;
-
-      const rollbackStaged = async (): Promise<void> => {
-        if (mcpReloaded) {
-          await deps.mcp.reloadGlobalHub(previousMcpEntries).catch(() => undefined);
-        }
-        if (modelsWritten) {
-          await withFileLock(deps.layout.modelsFile, async () => {
-            if (previousModelsRaw !== undefined) {
-              await writeFileAtomic(deps.layout.modelsFile, previousModelsRaw, 0o600);
-            } else {
-              await rm(deps.layout.modelsFile, { force: true });
-            }
-          });
-          await deps.modelRuntime.reload();
-        }
-      };
-
+      restoredModelsConfig = restoreModelsConfig(bundle.modelsConfig, existingModelsConfig);
       try {
-        if (restoredModelsConfig !== undefined) {
-          await writeModelsJsonFile(deps.layout.modelsFile, restoredModelsConfig);
-          modelsWritten = true;
-          await deps.modelRuntime.reload();
-        }
-        await deps.mcp.reloadGlobalHub(parsedMcp.servers);
-        mcpReloaded = true;
+        composeProviders(restoredModelsConfig, { env: deps.env });
       } catch (error) {
-        await rollbackStaged().catch(() => undefined);
+        if (error instanceof ModelsConfigError || error instanceof Error) {
+          throw new EngineError(400, "invalid_models_config", error.message);
+        }
         throw error;
       }
+    }
 
-      const nextGlobalMcp = normalizeMcpServerMap(parsedMcp.servers);
-      let kvSnapshots: readonly {
-        readonly key: string;
-        readonly present: boolean;
-        readonly value: unknown;
-      }[];
-      let previousProjects: ReturnType<EngineStore["listProjectMcpEntries"]>;
-      let removedHttp: ReturnType<typeof findRemovedHttpMcpServers>;
-      let cancellations: ReturnType<typeof collectGlobalMcpOAuthCancellations>;
+    let modelsWritten = false;
+    const rollbackModels = async (): Promise<void> => {
+      if (!modelsWritten) return;
+      await withFileLock(deps.layout.modelsFile, async () => {
+        if (previousModelsRaw !== undefined) {
+          await writeFileAtomic(deps.layout.modelsFile, previousModelsRaw, 0o600);
+        } else {
+          await rm(deps.layout.modelsFile, { force: true });
+        }
+      });
+      await deps.modelRuntime.reload();
+    };
 
-      try {
-        ({ kvSnapshots, previousProjects, removedHttp, cancellations } = deps.store.transaction(
-          () => {
-            const snapshots = [
-              {
-                key: KV_SETTINGS,
-                present: deps.store.hasKv(KV_SETTINGS),
-                value: deps.store.getKvParsed(KV_SETTINGS, EngineSettingsSchema),
-              },
-              {
-                key: KV_MODEL_PROFILES,
-                present: deps.store.hasKv(KV_MODEL_PROFILES),
-                value: deps.store.getKvParsed(KV_MODEL_PROFILES, ModelProfilesDocumentSchema),
-              },
-              {
-                key: KV_SKILLS_POLICY,
-                present: deps.store.hasKv(KV_SKILLS_POLICY),
-                value: deps.store.getKvParsed(KV_SKILLS_POLICY, SkillPolicyMapSchema),
-              },
-              {
-                key: KV_MCP_SERVERS,
-                present: deps.store.hasKv(KV_MCP_SERVERS),
-                value: deps.store.getKvParsed(KV_MCP_SERVERS, McpServersMapSchema),
-              },
-            ];
-            const prevGlobal = getMcpServersRecord(deps.store);
-            const prevProjects = deps.store.listProjectMcpEntries();
-            const removed = findRemovedHttpMcpServers(prevGlobal, nextGlobalMcp);
-            const scopes = collectGlobalMcpOAuthCancellations(deps.store, removed);
+    try {
+      if (restoredModelsConfig !== undefined) {
+        await writeModelsJsonFile(deps.layout.modelsFile, restoredModelsConfig);
+        modelsWritten = true;
+        await deps.modelRuntime.reload();
+      }
+    } catch (error) {
+      await rollbackModels().catch(() => undefined);
+      throw error;
+    }
 
-            deps.store.setKv(KV_SETTINGS, bundle.settings);
-            deps.store.setKv(KV_MODEL_PROFILES, bundle.modelProfiles);
-            if (bundle.skillsPolicy !== undefined) {
-              deps.store.setKv(KV_SKILLS_POLICY, bundle.skillsPolicy);
-            } else {
-              deps.store.deleteKv(KV_SKILLS_POLICY);
-            }
-            deps.store.setKv(KV_MCP_SERVERS, nextGlobalMcp);
-            pruneOrphanProjectMcpOverrides(deps.store, nextGlobalMcp);
+    const nextGlobalMcp = normalizeMcpServerMap(parsedMcp.servers);
+    const previousCredentials = collectReferencedOAuthKeys(deps.store);
+    let kvSnapshots: readonly {
+      readonly key: string;
+      readonly present: boolean;
+      readonly value: unknown;
+    }[];
+    let previousProjects: ReturnType<EngineStore["listProjectMcpEntries"]>;
 
-            return {
-              kvSnapshots: snapshots,
-              previousProjects: prevProjects,
-              removedHttp: removed,
-              cancellations: scopes,
-            };
+    try {
+      ({ kvSnapshots, previousProjects } = deps.store.transaction(() => {
+        const snapshots = [
+          {
+            key: KV_SETTINGS,
+            present: deps.store.hasKv(KV_SETTINGS),
+            value: deps.store.getKvParsed(KV_SETTINGS, EngineSettingsSchema),
           },
-        ));
-      } catch (error) {
-        await rollbackStaged().catch(() => undefined);
-        throw error;
-      }
+          {
+            key: KV_MODEL_PROFILES,
+            present: deps.store.hasKv(KV_MODEL_PROFILES),
+            value: deps.store.getKvParsed(KV_MODEL_PROFILES, ModelProfilesDocumentSchema),
+          },
+          {
+            key: KV_SKILLS_POLICY,
+            present: deps.store.hasKv(KV_SKILLS_POLICY),
+            value: deps.store.getKvParsed(KV_SKILLS_POLICY, SkillPolicyMapSchema),
+          },
+          {
+            key: KV_MCP_SERVERS,
+            present: deps.store.hasKv(KV_MCP_SERVERS),
+            value: deps.store.getKvParsed(KV_MCP_SERVERS, McpServersMapSchema),
+          },
+        ];
+        const prevProjects = deps.store.listProjectMcpEntries();
 
-      try {
-        await deps.mcp.syncAllOpenProjectsUnlocked();
-        await deps.configApplied();
-      } catch (error) {
-        deps.store.transaction(() => {
-          for (const entry of kvSnapshots) {
-            if (!entry.present || entry.value === undefined) {
-              deps.store.deleteKv(entry.key);
-            } else {
-              deps.store.setKv(entry.key, entry.value);
-            }
-          }
-          for (const project of previousProjects) {
-            const current = deps.store.getProjectMcpServers(project.id);
-            if (!deepEqualJson(current, project.servers)) {
-              deps.store.setProjectMcpServers(project.id, project.servers ?? null);
-            }
-          }
-        });
-        await rollbackStaged().catch(() => undefined);
-        await deps.mcp.syncAllOpenProjectsUnlocked().catch(() => undefined);
-        await deps.configApplied().catch(() => undefined);
-        throw error;
-      }
+        deps.store.setKv(KV_SETTINGS, bundle.settings);
+        deps.store.setKv(KV_MODEL_PROFILES, bundle.modelProfiles);
+        if (bundle.skillsPolicy !== undefined) {
+          deps.store.setKv(KV_SKILLS_POLICY, bundle.skillsPolicy);
+        } else {
+          deps.store.deleteKv(KV_SKILLS_POLICY);
+        }
+        deps.store.setKv(KV_MCP_SERVERS, nextGlobalMcp);
+        pruneOrphanProjectMcpOverrides(deps.store, nextGlobalMcp);
 
-      await deps.mcp.cleanupRemovedOAuth(removedHttp, cancellations);
-      return exportEngineConfig(deps);
-    }),
-  );
+        return { kvSnapshots: snapshots, previousProjects: prevProjects };
+      }));
+    } catch (error) {
+      await rollbackModels().catch(() => undefined);
+      throw error;
+    }
+
+    try {
+      await deps.mcp.runtime.ready();
+      await deps.configApplied();
+    } catch (error) {
+      deps.store.transaction(() => {
+        for (const entry of kvSnapshots) {
+          if (!entry.present || entry.value === undefined) {
+            deps.store.deleteKv(entry.key);
+          } else {
+            deps.store.setKv(entry.key, entry.value);
+          }
+        }
+        for (const project of previousProjects) {
+          const current = deps.store.getProjectMcpServers(project.id);
+          if (!deepEqualJson(current, project.servers)) {
+            deps.store.setProjectMcpServers(project.id, project.servers ?? null);
+          }
+        }
+      });
+      await rollbackModels().catch(() => undefined);
+      await deps.configApplied().catch(() => undefined);
+      throw error;
+    }
+
+    await releaseUnreferencedOAuth(deps.mcp, previousCredentials);
+    return exportEngineConfig(deps);
+  });
 }
 
 export type SettingsHandle = {

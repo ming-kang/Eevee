@@ -1,11 +1,11 @@
+import { isRecord, isStringRecord } from "@eevee/agent";
 import {
-  isRecord,
-  isStringRecord,
   type McpServerSnapshot,
+  normalizeMcpServerMap,
   parseMcpConfig,
   synthesizeOfflineMcpSnapshots,
   validateMcpServerEntry,
-} from "@eevee/agent";
+} from "@eevee/mcp";
 import {
   type McpLogsResponse,
   type McpOAuthEvent,
@@ -35,19 +35,18 @@ import {
   restoreMcpServerMap,
 } from "./config-redaction.ts";
 import { EngineError, guardAsync, guardSync } from "./engine-error.ts";
+import { type EngineMcpDeps, releaseUnreferencedOAuth } from "./engine-mcp-deps.ts";
 import { GLOBAL_SCOPE, projectScope, scopedMcpOAuth } from "./engine-mcp-oauth.ts";
 import {
-  findRemovedHttpMcpServers,
-  type McpCoordinator,
+  collectReferencedOAuthKeys,
+  getMcpServersRecord,
+  KV_MCP_SERVERS,
+  projectMcpEntries,
+  pruneOrphanProjectMcpOverrides,
   resolveEffectiveProjectMcp,
-} from "./mcp-coordinator.ts";
-import { projectMcpOAuthScope } from "./mcp-oauth-sessions.ts";
-import type { KeyedSerialQueue } from "./serial-queue.ts";
+} from "./mcp-config.ts";
 
-export type EngineMcpDeps = {
-  readonly mcp: McpCoordinator;
-  readonly mutationQueue: KeyedSerialQueue;
-};
+export type { EngineMcpDeps };
 
 export type ScopedMcpHandle<
   TState extends McpStateResponse | ProjectMcpStateResponse =
@@ -351,57 +350,67 @@ function projectScopeOf(
   return "global";
 }
 
-function getMcpState(mcp: McpCoordinator): McpStateResponse {
+function getMcpState(deps: EngineMcpDeps): McpStateResponse {
   return {
-    servers: redactMcpServerMap(mcp.getGlobalServers()),
-    status: mcp.hub.status().map((snap) => toSnapshotPayload(snap, "global")),
+    servers: redactMcpServerMap(getMcpServersRecord(deps.store)),
+    status: deps.runtime.global.status().map((snap) => toSnapshotPayload(snap, "global")),
   };
 }
 
-function getMcpLogs(mcp: McpCoordinator, serverName: string): McpLogsResponse {
-  const configured = mcp.getGlobalServers();
-  const hasStatus = mcp.hub.status().some((snap) => snap.name === serverName);
-  if (!Object.hasOwn(configured, serverName) && !hasStatus) {
+function getMcpLogs(deps: EngineMcpDeps, serverName: string): McpLogsResponse {
+  const view = deps.runtime.global;
+  if (!Object.hasOwn(getMcpServersRecord(deps.store), serverName) && !view.has(serverName)) {
     throw new EngineError(404, "mcp_server_not_found", `Unknown MCP server "${serverName}"`);
   }
   return {
     server: serverName,
-    lines: [...mcp.hub.getServerLogs(serverName)],
-    logPath: mcp.logPathFor(),
+    lines: [...view.logs(serverName)],
+    logPath: deps.runtime.globalLogPath,
   };
 }
 
-async function replaceMcpServersUnlocked(
-  mcp: McpCoordinator,
+async function replaceMcpServers(
+  deps: EngineMcpDeps,
   servers: Record<string, unknown>,
 ): Promise<McpStateResponse> {
   const parsed = parseMcpConfig({ mcpServers: servers });
   if (parsed.errors.length > 0) {
     throw new EngineError(400, "invalid_mcp_config", parsed.errors.join("; "));
   }
-  await mcp.replaceGlobalServers(parsed.servers);
-  return getMcpState(mcp);
+  const previousCredentials = collectReferencedOAuthKeys(deps.store);
+  const nextServers = normalizeMcpServerMap(parsed.servers);
+  deps.store.transaction(() => {
+    deps.store.setKv(KV_MCP_SERVERS, nextServers);
+    pruneOrphanProjectMcpOverrides(deps.store, nextServers);
+  });
+  await releaseUnreferencedOAuth(deps, previousCredentials);
+  await deps.configApplied();
+  return getMcpState(deps);
 }
 
-async function putMcpConfig(
-  deps: EngineMcpDeps,
-  input: PutGlobalMcpConfigRequest,
-): Promise<McpStateResponse> {
+function enqueueGlobal<T>(deps: EngineMcpDeps, run: () => Promise<T>): Promise<T> {
   return deps.mutationQueue.enqueue("global", async () => {
-    deps.mcp.assertOpen();
-    const restored = restoreMcpServerMap(input.servers, deps.mcp.getGlobalServers());
-    return replaceMcpServersUnlocked(deps.mcp, restored);
+    deps.assertOpen();
+    return run();
   });
 }
 
-async function upsertMcpServer(
+function putMcpConfig(
+  deps: EngineMcpDeps,
+  input: PutGlobalMcpConfigRequest,
+): Promise<McpStateResponse> {
+  return enqueueGlobal(deps, () =>
+    replaceMcpServers(deps, restoreMcpServerMap(input.servers, getMcpServersRecord(deps.store))),
+  );
+}
+
+function upsertMcpServer(
   deps: EngineMcpDeps,
   name: string,
   input: UpsertGlobalMcpServerRequest,
 ): Promise<McpStateResponse> {
-  return deps.mutationQueue.enqueue("global", async () => {
-    deps.mcp.assertOpen();
-    const current = deps.mcp.getGlobalServers();
+  return enqueueGlobal(deps, () => {
+    const current = getMcpServersRecord(deps.store);
     const restored = restoreMcpServerEntry(
       input.config,
       Object.hasOwn(current, name) ? current[name] : undefined,
@@ -410,22 +419,18 @@ async function upsertMcpServer(
     if (typeof validated === "string") {
       throw new EngineError(400, "invalid_mcp_config", validated);
     }
-    return replaceMcpServersUnlocked(deps.mcp, {
-      ...current,
-      [name]: { ...validated },
-    });
+    return replaceMcpServers(deps, { ...current, [name]: { ...validated } });
   });
 }
 
-async function patchMcpServer(
+function patchMcpServer(
   deps: EngineMcpDeps,
   name: string,
   input: PatchMcpServerRequest,
 ): Promise<McpStateResponse> {
   const patch = parseWithSchema(PatchMcpServerRequestSchema, input, "PatchMcpServerRequest");
-  return deps.mutationQueue.enqueue("global", async () => {
-    deps.mcp.assertOpen();
-    const current = deps.mcp.getGlobalServers();
+  return enqueueGlobal(deps, () => {
+    const current = getMcpServersRecord(deps.store);
     const patched = applyMcpServerPatch(
       Object.hasOwn(current, name) ? current[name] : undefined,
       patch,
@@ -434,54 +439,57 @@ async function patchMcpServer(
     if (typeof validated === "string") {
       throw new EngineError(400, "invalid_mcp_config", validated);
     }
-    return replaceMcpServersUnlocked(deps.mcp, {
-      ...current,
-      [name]: { ...validated },
-    });
+    return replaceMcpServers(deps, { ...current, [name]: { ...validated } });
   });
 }
 
-async function deleteMcpServer(deps: EngineMcpDeps, name: string): Promise<McpStateResponse> {
-  return deps.mutationQueue.enqueue("global", async () => {
-    deps.mcp.assertOpen();
-    const current = { ...deps.mcp.getGlobalServers() };
+function deleteMcpServer(deps: EngineMcpDeps, name: string): Promise<McpStateResponse> {
+  return enqueueGlobal(deps, () => {
+    const current = { ...getMcpServersRecord(deps.store) };
     if (!Object.hasOwn(current, name)) {
       throw new EngineError(404, "mcp_server_not_found", `Unknown MCP server "${name}"`);
     }
     delete current[name];
-    return replaceMcpServersUnlocked(deps.mcp, current);
+    return replaceMcpServers(deps, current);
   });
 }
 
+function assertReconnectable(
+  snapshots: readonly McpServerSnapshot[],
+  serverName: string | undefined,
+): void {
+  if (serverName === undefined) return;
+  const server = snapshots.find((snapshot) => snapshot.name === serverName);
+  if (server === undefined) {
+    throw new EngineError(404, "mcp_server_not_found", `Unknown MCP server "${serverName}"`);
+  }
+  if (!server.enabled) {
+    throw new EngineError(409, "mcp_server_disabled", `MCP server "${serverName}" is disabled`);
+  }
+}
+
 async function reconnectMcp(
-  mcp: McpCoordinator,
+  deps: EngineMcpDeps,
   input: ReconnectMcpRequest = {},
 ): Promise<ReconnectMcpResponse> {
-  if (input.server !== undefined) {
-    const server = mcp.hub.status().find((snapshot) => snapshot.name === input.server);
-    if (server === undefined) {
-      throw new EngineError(404, "mcp_server_not_found", `Unknown MCP server "${input.server}"`);
-    }
-    if (!server.enabled) {
-      throw new EngineError(409, "mcp_server_disabled", `MCP server "${input.server}" is disabled`);
-    }
-  }
-  const status = await mcp.hub.reconnect(input.server);
-  await mcp.syncMcpExtensions();
+  const view = deps.runtime.global;
+  assertReconnectable(view.status(), input.server);
+  const status = await view.reconnect(input.server);
+  await deps.configApplied();
   return { status: status.map((snap) => toSnapshotPayload(snap, "global")) };
 }
 
-function getProjectMcpState(mcp: McpCoordinator, projectId: string): ProjectMcpStateResponse {
-  mcp.requireProject(projectId);
-  const globalServers = mcp.getGlobalServers();
-  const projectServers = mcp.store.getProjectMcpServers(projectId) ?? {};
+function getProjectMcpState(deps: EngineMcpDeps, projectId: string): ProjectMcpStateResponse {
+  deps.requireProject(projectId);
+  const globalServers = getMcpServersRecord(deps.store);
+  const projectServers = deps.store.getProjectMcpServers(projectId) ?? {};
   const { entries, effectiveServers } = resolveEffectiveProjectMcp(
     globalServers,
     projectServers,
     false,
   );
-  const hub = mcp.getProjectHub(projectId);
-  const snapshots = hub !== undefined ? hub.status() : synthesizeOfflineMcpSnapshots(entries);
+  const view = deps.runtime.projectView(projectId);
+  const snapshots = view !== undefined ? view.status() : synthesizeOfflineMcpSnapshots(entries);
   const status = snapshots.map((snap) =>
     toSnapshotPayload(snap, projectScopeOf(snap.name, globalServers, projectServers)),
   );
@@ -494,81 +502,56 @@ function getProjectMcpState(mcp: McpCoordinator, projectId: string): ProjectMcpS
   };
 }
 
-async function mutateProjectMcpServers(
-  mcp: McpCoordinator,
+function mutateProjectMcpServers(
+  deps: EngineMcpDeps,
   projectId: string,
   buildNextServers: (
     current: Readonly<Record<string, McpServerEntryInput>>,
     globalServers: Readonly<Record<string, McpServerEntryInput>>,
   ) => Readonly<Record<string, unknown>>,
 ): Promise<ProjectMcpStateResponse> {
-  return mcp.runProjectMutation(projectId, async () => {
-    const globalServers = mcp.getGlobalServers();
-    const previousProjectServers = mcp.store.getProjectMcpServers(projectId) ?? {};
-    const nextProjectServers = buildNextServers(previousProjectServers, globalServers);
-    const { effectiveServers: previousEffective } = resolveEffectiveProjectMcp(
-      globalServers,
-      previousProjectServers,
-      false,
-    );
-    const { effectiveServers: nextEffective, normalizedProjectServers } =
-      resolveEffectiveProjectMcp(globalServers, nextProjectServers, true);
-    const removedHttp = findRemovedHttpMcpServers(previousProjectServers, normalizedProjectServers);
-    const effectiveRemovedHttp = findRemovedHttpMcpServers(previousEffective, nextEffective);
-    const cancelServerNames = [
-      ...new Set([
-        ...removedHttp.map((entry) => entry.name),
-        ...effectiveRemovedHttp.map((entry) => entry.name),
-      ]),
-    ];
-
-    mcp.store.setProjectMcpServers(
-      projectId,
-      Object.keys(normalizedProjectServers).length === 0 ? null : normalizedProjectServers,
-    );
-    try {
-      await mcp.syncProjectUnlocked(projectId);
-    } catch (error) {
-      mcp.store.setProjectMcpServers(
-        projectId,
-        Object.keys(previousProjectServers).length === 0 ? null : previousProjectServers,
+  deps.requireProject(projectId);
+  return deps.mutationQueue.enqueue(`project-mcp:${projectId}`, async () => {
+    deps.assertOpen();
+    deps.requireProject(projectId);
+    const previousCredentials = collectReferencedOAuthKeys(deps.store);
+    deps.store.transaction(() => {
+      const globalServers = getMcpServersRecord(deps.store);
+      const current = deps.store.getProjectMcpServers(projectId) ?? {};
+      const { normalizedProjectServers } = resolveEffectiveProjectMcp(
+        globalServers,
+        buildNextServers(current, globalServers),
+        true,
       );
-      throw error;
-    }
-
-    await mcp.cleanupRemovedOAuth(
-      removedHttp,
-      cancelServerNames.length === 0
-        ? []
-        : [{ scopeKey: projectMcpOAuthScope(projectId), serverNames: cancelServerNames }],
-    );
-    return getProjectMcpState(mcp, projectId);
+      deps.store.setProjectMcpServers(
+        projectId,
+        Object.keys(normalizedProjectServers).length === 0 ? null : normalizedProjectServers,
+      );
+    });
+    await releaseUnreferencedOAuth(deps, previousCredentials);
+    await deps.configApplied(projectId);
+    return getProjectMcpState(deps, projectId);
   });
 }
 
 async function reconnectProjectMcp(
-  mcp: McpCoordinator,
+  deps: EngineMcpDeps,
   projectId: string,
   input: ReconnectMcpRequest = {},
 ): Promise<ReconnectMcpResponse> {
-  mcp.requireProject(projectId);
-  const globalServers = mcp.getGlobalServers();
-  const projectServers = mcp.store.getProjectMcpServers(projectId) ?? {};
+  deps.requireProject(projectId);
+  const globalServers = getMcpServersRecord(deps.store);
+  const projectServers = deps.store.getProjectMcpServers(projectId) ?? {};
   const { entries } = resolveEffectiveProjectMcp(globalServers, projectServers, false);
+  assertReconnectable(synthesizeOfflineMcpSnapshots(entries), input.server);
 
-  if (input.server !== undefined) {
-    const target = entries.find((entry) => entry.name === input.server);
-    if (target === undefined) {
-      throw new EngineError(404, "mcp_server_not_found", `Unknown MCP server "${input.server}"`);
-    }
-    if (target.config.enabled === false) {
-      throw new EngineError(409, "mcp_server_disabled", `MCP server "${input.server}" is disabled`);
-    }
+  await deps.openProject(projectId);
+  const view = deps.runtime.projectView(projectId);
+  if (view === undefined) {
+    throw new EngineError(404, "project_not_found", `Unknown project ${projectId}`);
   }
-
-  const hub = mcp.getProjectHub(projectId) ?? (await mcp.openProjectHub(projectId));
-  const snapshots = await hub.reconnect(input.server);
-  await mcp.syncMcpExtensions();
+  const snapshots = await view.reconnect(input.server);
+  await deps.configApplied(projectId);
   return {
     status: snapshots.map((snap) =>
       toSnapshotPayload(snap, projectScopeOf(snap.name, globalServers, projectServers)),
@@ -577,33 +560,29 @@ async function reconnectProjectMcp(
 }
 
 function getProjectMcpLogs(
-  mcp: McpCoordinator,
+  deps: EngineMcpDeps,
   projectId: string,
   serverName: string,
 ): McpLogsResponse {
-  mcp.requireProject(projectId);
-  const globalServers = mcp.getGlobalServers();
-  const projectServers = mcp.store.getProjectMcpServers(projectId) ?? {};
-  const { effectiveServers } = resolveEffectiveProjectMcp(globalServers, projectServers, false);
-  const hub = mcp.getProjectHub(projectId);
-  const inEffective = Object.hasOwn(effectiveServers, serverName);
-  const inHub = hub?.status().some((snap) => snap.name === serverName) ?? false;
-  if (!inEffective && !inHub) {
+  deps.requireProject(projectId);
+  const view = deps.runtime.projectView(projectId);
+  const entry = projectMcpEntries(deps.store, projectId).find((item) => item.name === serverName);
+  if (entry === undefined && !(view?.has(serverName) ?? false)) {
     throw new EngineError(404, "mcp_server_not_found", `Unknown MCP server "${serverName}"`);
   }
+  const usesSharedLog = entry !== undefined && "url" in entry.config;
   return {
     server: serverName,
-    lines: hub === undefined ? [] : [...hub.getServerLogs(serverName)],
-    logPath: mcp.logPathFor(projectId),
+    lines: view === undefined ? [] : [...view.logs(serverName)],
+    logPath: usesSharedLog ? deps.runtime.globalLogPath : deps.runtime.projectLogPath(projectId),
   };
 }
 
 function buildGlobalMcpHandle(deps: EngineMcpDeps): GlobalMcpHandle {
-  const { mcp } = deps;
-  const assertOpen = () => mcp.assertOpen();
-  const oauth = scopedMcpOAuth(mcp, GLOBAL_SCOPE);
+  const { assertOpen } = deps;
+  const oauth = scopedMcpOAuth(deps, GLOBAL_SCOPE);
   return {
-    getState: guardSync(assertOpen, () => getMcpState(mcp)),
+    getState: guardSync(assertOpen, () => getMcpState(deps)),
     putConfig: guardAsync(assertOpen, (input) => putMcpConfig(deps, input)),
     upsertServer: guardAsync(assertOpen, (serverName, input) =>
       upsertMcpServer(deps, serverName, input),
@@ -612,8 +591,8 @@ function buildGlobalMcpHandle(deps: EngineMcpDeps): GlobalMcpHandle {
       patchMcpServer(deps, serverName, input),
     ),
     deleteServer: guardAsync(assertOpen, (serverName) => deleteMcpServer(deps, serverName)),
-    reconnect: guardAsync(assertOpen, (input = {}) => reconnectMcp(mcp, input)),
-    getLogs: guardSync(assertOpen, (serverName) => getMcpLogs(mcp, serverName)),
+    reconnect: guardAsync(assertOpen, (input = {}) => reconnectMcp(deps, input)),
+    getLogs: guardSync(assertOpen, (serverName) => getMcpLogs(deps, serverName)),
     startOAuth: guardAsync(assertOpen, oauth.start),
     subscribeOAuth: guardSync(assertOpen, oauth.subscribe),
     submitOAuthInput: guardSync(assertOpen, oauth.submitInput),
@@ -622,24 +601,24 @@ function buildGlobalMcpHandle(deps: EngineMcpDeps): GlobalMcpHandle {
   };
 }
 
-function buildProjectMcpHandle(mcp: McpCoordinator, projectId: string): ProjectMcpHandle {
-  const assertOpen = () => mcp.assertOpen();
-  const oauth = scopedMcpOAuth(mcp, projectScope(projectId));
+function buildProjectMcpHandle(deps: EngineMcpDeps, projectId: string): ProjectMcpHandle {
+  const { assertOpen } = deps;
+  const oauth = scopedMcpOAuth(deps, projectScope(projectId));
   return {
-    getState: guardSync(assertOpen, () => getProjectMcpState(mcp, projectId)),
+    getState: guardSync(assertOpen, () => getProjectMcpState(deps, projectId)),
     putConfig: guardAsync(assertOpen, (input) =>
-      mutateProjectMcpServers(mcp, projectId, (current, globalServers) =>
+      mutateProjectMcpServers(deps, projectId, (current, globalServers) =>
         restoreMcpServerMap(input.servers, current, globalServers),
       ),
     ),
     upsertServer: guardAsync(assertOpen, (serverName, input) =>
-      mutateProjectMcpServers(mcp, projectId, (current, globalServers) =>
+      mutateProjectMcpServers(deps, projectId, (current, globalServers) =>
         restoreMcpServerMap({ ...current, [serverName]: input.config }, current, globalServers),
       ),
     ),
     patchServer: guardAsync(assertOpen, (serverName, input) => {
       const patch = parseWithSchema(PatchMcpServerRequestSchema, input, "PatchMcpServerRequest");
-      return mutateProjectMcpServers(mcp, projectId, (current, globalServers) => {
+      return mutateProjectMcpServers(deps, projectId, (current, globalServers) => {
         const existing = Object.hasOwn(current, serverName) ? current[serverName] : undefined;
         const fallback = Object.hasOwn(globalServers, serverName)
           ? globalServers[serverName]
@@ -651,7 +630,7 @@ function buildProjectMcpHandle(mcp: McpCoordinator, projectId: string): ProjectM
       });
     }),
     deleteServer: guardAsync(assertOpen, (serverName) =>
-      mutateProjectMcpServers(mcp, projectId, (current) => {
+      mutateProjectMcpServers(deps, projectId, (current) => {
         if (!Object.hasOwn(current, serverName)) {
           throw new EngineError(
             404,
@@ -664,8 +643,8 @@ function buildProjectMcpHandle(mcp: McpCoordinator, projectId: string): ProjectM
         return next;
       }),
     ),
-    reconnect: guardAsync(assertOpen, (input = {}) => reconnectProjectMcp(mcp, projectId, input)),
-    getLogs: guardSync(assertOpen, (serverName) => getProjectMcpLogs(mcp, projectId, serverName)),
+    reconnect: guardAsync(assertOpen, (input = {}) => reconnectProjectMcp(deps, projectId, input)),
+    getLogs: guardSync(assertOpen, (serverName) => getProjectMcpLogs(deps, projectId, serverName)),
     startOAuth: guardAsync(assertOpen, oauth.start),
     subscribeOAuth: guardSync(assertOpen, oauth.subscribe),
     submitOAuthInput: guardSync(assertOpen, oauth.submitInput),
@@ -681,7 +660,7 @@ export function createEngineMcpAccessor(deps: EngineMcpDeps): EngineMcpAccessor 
   function mcp(projectId: string): ProjectMcpHandle;
   function mcp(projectId?: string): GlobalMcpHandle | ProjectMcpHandle;
   function mcp(projectId?: string): GlobalMcpHandle | ProjectMcpHandle {
-    return projectId === undefined ? globalHandle : buildProjectMcpHandle(deps.mcp, projectId);
+    return projectId === undefined ? globalHandle : buildProjectMcpHandle(deps, projectId);
   }
 
   return mcp;

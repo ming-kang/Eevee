@@ -26,20 +26,19 @@ import {
   type McpTransport,
   PipeTransport,
 } from "@earendil-works/pi-mcp";
+import { createCodemodeExtension, createToolSearchExtension } from "@eevee/agent";
 import {
   adaptMcpTools,
+  type CreateMcpViewOptions,
   convertMcpResult,
-  createCodemodeExtension,
-  createMcpExtension,
-  createMcpHub,
   createMcpResultSchema,
-  createToolSearchExtension,
+  createMcpView,
   getMcpToolExposure,
   MCP_EXTENSION,
-  type McpHub,
-  type McpHubOptions,
+  type McpScopeContext,
   type McpServerEntry,
   type McpStdioServerConfig,
+  type McpView,
   mcpServerExtensionName,
   mergeMcpServerOverride,
   parseMcpConfig,
@@ -244,12 +243,14 @@ function stdioEntry(name: string, config: Partial<McpStdioServerConfig> = {}): M
   };
 }
 
-function createPipeHub(
+const LOCAL_SCOPE: McpScopeContext = { scope: "local", cwd: process.cwd(), env: process.env };
+
+function createPipeView(
   servers: Readonly<Record<string, FakeMcpServer>>,
   entries: readonly McpServerEntry[],
-  options: Omit<McpHubOptions, "servers" | "createTransport"> = {},
-): McpHub {
-  return createMcpHub({
+  options: Omit<CreateMcpViewOptions, "servers" | "createTransport"> = {},
+): McpView {
+  return createMcpView({
     ...options,
     servers: entries,
     createTransport: (entry) => {
@@ -706,17 +707,14 @@ test("adaptMcpTools marks deferred and codemode exposures for discovery paths", 
   assert.equal(byName.has("mcp__modes__gone"), false);
 });
 
-test("McpHub renders no section without enabled servers and createMcpExtension exposes its hub", async () => {
-  const hub = createMcpHub({ servers: [stdioEntry("off", { enabled: false })] });
-  const extension = hub.extension();
+test("McpView renders no section without enabled servers", async () => {
+  const view = createMcpView({ servers: [stdioEntry("off", { enabled: false })] });
+  const extension = view.extension();
   assert.equal(extension.name, MCP_EXTENSION);
   const section = extension.sections?.find((candidate) => candidate.key === "mcp_servers");
   assert.equal(await section?.render({} as never, BACKGROUND_CONTEXT), undefined);
-
-  const wrapped = createMcpExtension(hub);
-  assert.equal(wrapped.name, MCP_EXTENSION);
-  assert.equal(wrapped.hub, hub);
-  await hub.close();
+  assert.deepEqual(view.extensionNamesFor("router"), [MCP_EXTENSION]);
+  await view.close();
 });
 
 test("deferred MCP tools are discovered with tool_search, called by the model, and keep structuredOutput", async () => {
@@ -743,15 +741,15 @@ test("deferred MCP tools are discovered with tool_search, called by the model, a
     description: "Pineapple documentation",
     exposure: "deferred",
   });
-  const hub = createPipeHub({ docs: server }, [entry]);
+  const view = createPipeView({ docs: server }, [entry]);
   const captured = new Map<string, ToolExecutionResult[]>();
   const th = await createTestHarness({
     extensions: [createToolSearchExtension(), captureToolExecutionExtension(captured)],
   });
-  const unbind = hub.bindRegistry(th.registry);
+  const unbind = view.bindRegistry(th.registry);
   try {
-    await hub.start();
-    assert.equal(hub.status()[0]?.status, "connected");
+    await view.ready();
+    assert.equal(view.status()[0]?.status, "connected");
     const observations: { prompt: string; tools: string[] }[] = [];
     th.faux.setResponses([
       (context) => {
@@ -811,7 +809,7 @@ test("deferred MCP tools are discovered with tool_search, called by the model, a
     assert.ok(after.tools.some((candidate) => candidate.name === "mcp__docs__lookup"));
   } finally {
     unbind();
-    await hub.close();
+    await view.close();
     await th.cleanup();
   }
 });
@@ -839,14 +837,14 @@ test("codemode MCP tools are hidden from tool_search but visible to scripts thro
     description: "Arithmetic namespace",
     exposure: "codemode",
   });
-  const hub = createPipeHub({ scripts: server }, [entry]);
+  const view = createPipeView({ scripts: server }, [entry]);
   const sandbox = new InlineCodemodeSandbox({ wasm: loadQuickJSWasm() });
   const th = await createTestHarness({
     extensions: [createToolSearchExtension(), createCodemodeExtension({ sandbox, models: false })],
   });
-  const unbind = hub.bindRegistry(th.registry);
+  const unbind = view.bindRegistry(th.registry);
   try {
-    await hub.start();
+    await view.ready();
     const observations: { prompt: string; tools: string[] }[] = [];
     const code = [
       'const namespace = await describeNamespace("mcp__scripts");',
@@ -908,7 +906,7 @@ test("codemode MCP tools are hidden from tool_search but visible to scripts thro
     assert.equal(payload.result._meta, undefined);
   } finally {
     unbind();
-    await hub.close();
+    await view.close();
     await th.cleanup();
     await sandbox.close();
   }
@@ -929,11 +927,11 @@ test("direct, deferred, codemode, and hidden exposures resolve distinctly in a l
       hidden_tool: "hidden",
     },
   });
-  const hub = createPipeHub({ modes: server }, [entry]);
+  const view = createPipeView({ modes: server }, [entry]);
   const th = await createTestHarness();
-  const unbind = hub.bindRegistry(th.registry);
+  const unbind = view.bindRegistry(th.registry);
   try {
-    await hub.start();
+    await view.ready();
     const conversation = await th.createConversation({ extensions: null });
     const agent = await conversation.agent(BACKGROUND_CONTEXT);
     const names = {
@@ -953,7 +951,7 @@ test("direct, deferred, codemode, and hidden exposures resolve distinctly in a l
     assert.ok(!names.callable.includes("mcp__modes__hidden_tool"));
   } finally {
     unbind();
-    await hub.close();
+    await view.close();
     await th.cleanup();
   }
 });
@@ -973,7 +971,7 @@ test("MCP isError results reach the model as errors and still resolve for codemo
     isError: true,
   });
   const entry = stdioEntry("bad", { exposure: "direct" });
-  const hub = createPipeHub({ bad: server }, [entry]);
+  const view = createPipeView({ bad: server }, [entry]);
   const captured = new Map<string, ToolExecutionResult[]>();
   const sandbox = new InlineCodemodeSandbox({ wasm: loadQuickJSWasm() });
   const th = await createTestHarness({
@@ -982,9 +980,9 @@ test("MCP isError results reach the model as errors and still resolve for codemo
       createCodemodeExtension({ sandbox, models: false }),
     ],
   });
-  const unbind = hub.bindRegistry(th.registry);
+  const unbind = view.bindRegistry(th.registry);
   try {
-    await hub.start();
+    await view.ready();
     const code = [
       "const result = await tools.mcp__bad__fail({});",
       "return { resolved: true, result };",
@@ -1023,7 +1021,7 @@ test("MCP isError results reach the model as errors and still resolve for codemo
     assert.deepEqual(payload.result.structuredContent, { code: "bad" });
   } finally {
     unbind();
-    await hub.close();
+    await view.close();
     await th.cleanup();
     await sandbox.close();
   }
@@ -1044,7 +1042,7 @@ test("large MCP output is middle-truncated for the model and saved in full", asy
   const th = await createTestHarness({ extensions: [captureToolExecutionExtension(captured)] });
   const fullOutputPath = join(th.dir, "mcp-full-output.txt");
   let savedCalls = 0;
-  const hub = createPipeHub({ "large-server": server }, [entry], {
+  const view = createPipeView({ "large-server": server }, [entry], {
     saveOutput: async (data, extension) => {
       savedCalls += 1;
       assert.equal(extension, ".txt");
@@ -1052,9 +1050,9 @@ test("large MCP output is middle-truncated for the model and saved in full", asy
       return fullOutputPath;
     },
   });
-  const unbind = hub.bindRegistry(th.registry);
+  const unbind = view.bindRegistry(th.registry);
   try {
-    await hub.start();
+    await view.ready();
     th.faux.setResponses([
       fauxAssistantMessage([fauxToolCall("mcp__large_server__large", {})], {
         stopReason: "toolUse",
@@ -1091,7 +1089,7 @@ test("large MCP output is middle-truncated for the model and saved in full", asy
     assert.equal(structured.structuredContent.text, fullText);
   } finally {
     unbind();
-    await hub.close();
+    await view.close();
     await th.cleanup();
   }
 });
@@ -1102,16 +1100,16 @@ test("one failing server does not prevent a healthy server from connecting and s
   const healthy = new FakeMcpServer([tool("healthy_tool", "Healthy")]);
   healthy.callHandler = () => ({ content: [{ type: "text", text: "healthy answer" }] });
   const entries = [stdioEntry("broken"), stdioEntry("healthy")];
-  const hub = createPipeHub({ broken, healthy }, entries);
+  const view = createPipeView({ broken, healthy }, entries);
   try {
-    await hub.start();
-    const statuses = new Map(hub.status().map((status) => [status.name, status]));
+    await view.ready();
+    const statuses = new Map(view.status().map((status) => [status.name, status]));
     assert.equal(statuses.get("broken")?.status, "failed");
     assert.match(statuses.get("broken")?.error ?? "", /initialize failed/);
     assert.equal(statuses.get("healthy")?.status, "connected");
     assert.equal(statuses.get("healthy")?.toolCount, 1);
 
-    const extension = hub
+    const extension = view
       .serverExtensions()
       .find((candidate) => candidate.name === mcpServerExtensionName("healthy"));
     const registration = extension?.tools?.find(
@@ -1122,7 +1120,7 @@ test("one failing server does not prevent a healthy server from connecting and s
     assert.equal(result.isError, undefined);
     assert.equal(outputText(result), "healthy answer");
   } finally {
-    await hub.close();
+    await view.close();
   }
 });
 
@@ -1131,14 +1129,14 @@ test("a dropped connection becomes disconnected and the next tool call lazily re
   server.callHandler = (_name, args) => ({
     content: [{ type: "text", text: `echo ${String(args.value ?? "")}` }],
   });
-  const hub = createPipeHub({ echoer: server }, [stdioEntry("echoer")]);
+  const view = createPipeView({ echoer: server }, [stdioEntry("echoer")]);
   try {
-    await hub.start();
+    await view.ready();
     assert.equal(server.connectCount, 1);
     server.drop();
-    await waitFor(() => hub.status()[0]?.status === "disconnected", "server to disconnect");
+    await waitFor(() => view.status()[0]?.status === "disconnected", "server to disconnect");
 
-    const extension = hub
+    const extension = view
       .serverExtensions()
       .find((candidate) => candidate.name === mcpServerExtensionName("echoer"));
     const registration = extension?.tools?.find(
@@ -1149,9 +1147,9 @@ test("a dropped connection becomes disconnected and the next tool call lazily re
     assert.equal(result.isError, undefined);
     assert.equal(outputText(result), "echo again");
     assert.equal(server.connectCount, 2);
-    assert.equal(hub.status()[0]?.status, "connected");
+    assert.equal(view.status()[0]?.status, "connected");
   } finally {
-    await hub.close();
+    await view.close();
   }
 });
 
@@ -1162,11 +1160,11 @@ test("tool list notifications and reload update bound registries live, and close
   const beta = new FakeMcpServer([tool("beta_tool", "Beta tool")]);
   const alphaEntry = stdioEntry("alpha");
   const betaEntry = stdioEntry("beta");
-  const hub = createPipeHub({ alpha, beta }, [alphaEntry]);
+  const view = createPipeView({ alpha, beta }, [alphaEntry]);
   const th = await createTestHarness();
-  const unbind = hub.bindRegistry(th.registry);
+  const unbind = view.bindRegistry(th.registry);
   try {
-    await hub.start();
+    await view.ready();
     const alphaExtension = mcpServerExtensionName("alpha");
     const betaExtension = mcpServerExtensionName("beta");
     const alphaTools = () =>
@@ -1182,7 +1180,7 @@ test("tool list notifications and reload update bound registries live, and close
     assert.deepEqual(alphaTools(), ["mcp__alpha__first", "mcp__alpha__second"]);
 
     const alphaConnections = alpha.connectCount;
-    await hub.reload([alphaEntry, betaEntry]);
+    await view.apply([alphaEntry, betaEntry], LOCAL_SCOPE);
     assert.equal(alpha.connectCount, alphaConnections);
     assert.equal(beta.connectCount, 1);
     assert.ok(
@@ -1192,57 +1190,63 @@ test("tool list notifications and reload update bound registries live, and close
         ?.tools?.some((candidate) => candidate.name === "mcp__beta__beta_tool"),
     );
 
-    const changedAlpha = stdioEntry("alpha", { description: "Changed alpha" });
-    await hub.reload([changedAlpha, betaEntry]);
-    assert.equal(alpha.connectCount, alphaConnections + 1);
-    assert.equal(hub.status().find((status) => status.name === "alpha")?.status, "connected");
+    const describedAlpha = stdioEntry("alpha", { description: "Changed alpha" });
+    await view.apply([describedAlpha, betaEntry], LOCAL_SCOPE);
+    assert.equal(alpha.connectCount, alphaConnections);
+    assert.equal(
+      view.status().find((status) => status.name === "alpha")?.description,
+      "Changed alpha",
+    );
 
-    await hub.reload([betaEntry]);
+    const relaunchedAlpha = stdioEntry("alpha", { args: ["--changed"] });
+    await view.apply([relaunchedAlpha, betaEntry], LOCAL_SCOPE);
+    assert.equal(alpha.connectCount, alphaConnections + 1);
+    assert.equal(view.status().find((status) => status.name === "alpha")?.status, "connected");
+
+    await view.apply([betaEntry], LOCAL_SCOPE);
     assert.deepEqual(
-      hub.status().map((status) => status.name),
+      view.status().map((status) => status.name),
       ["beta"],
     );
     assert.equal(th.registry.snapshot().extension(alphaExtension), undefined);
     assert.notEqual(th.registry.snapshot().extension(betaExtension), undefined);
 
-    await Promise.all([hub.close(), hub.close()]);
-    assert.deepEqual(
-      hub.status().map((status) => status.status),
-      ["closed"],
-    );
+    await Promise.all([view.close(), view.close()]);
+    assert.deepEqual(view.status(), []);
+    assert.equal(beta.connectCount, 1);
     unbind();
     assert.equal(th.registry.snapshot().extension(betaExtension), undefined);
     assert.equal(th.registry.snapshot().extension(MCP_EXTENSION), undefined);
   } finally {
-    await hub.close();
+    await view.close();
     await th.cleanup();
   }
 });
 
-test("McpHub.reconnect reconnects failed or connected servers, skips disabled, and rejects unknown or disabled targets", async () => {
+test("McpView.reconnect reconnects failed or connected servers, skips disabled, and rejects unknown or disabled targets", async () => {
   const alpha = new FakeMcpServer([tool("alpha_v1", "Alpha v1")]);
   const flaky = new FakeMcpServer([tool("recovered", "Recovered tool")]);
   flaky.failInitialize = true;
   const disabled = new FakeMcpServer([tool("off_tool", "Off")]);
 
-  const hub = createPipeHub({ alpha, flaky, disabled }, [
+  const view = createPipeView({ alpha, flaky, disabled }, [
     stdioEntry("alpha"),
     stdioEntry("flaky"),
     stdioEntry("disabled", { enabled: false }),
   ]);
   const th = await createTestHarness();
-  const unbind = hub.bindRegistry(th.registry);
+  const unbind = view.bindRegistry(th.registry);
   try {
-    await hub.start();
+    await view.ready();
     assert.equal(alpha.connectCount, 1);
     assert.equal(flaky.connectCount, 1);
     assert.equal(disabled.connectCount, 0);
 
-    await assert.rejects(hub.reconnect("missing"), /Unknown MCP server "missing"/);
-    await assert.rejects(hub.reconnect("disabled"), /MCP server "disabled" is disabled/);
+    await assert.rejects(view.reconnect("missing"), /Unknown MCP server "missing"/);
+    await assert.rejects(view.reconnect("disabled"), /MCP server "disabled" is disabled/);
 
     flaky.failInitialize = false;
-    const afterFlaky = await hub.reconnect("flaky");
+    const afterFlaky = await view.reconnect("flaky");
     const flakySnap = afterFlaky.find((s) => s.name === "flaky");
     assert.equal(flakySnap?.status, "connected");
     assert.equal(flakySnap?.toolCount, 1);
@@ -1257,13 +1261,13 @@ test("McpHub.reconnect reconnects failed or connected servers, skips disabled, a
 
     alpha.setTools([tool("alpha_v2", "Alpha v2")]);
     alpha.failInitialize = true;
-    const failedSnap = (await hub.reconnect("alpha")).find((s) => s.name === "alpha");
+    const failedSnap = (await view.reconnect("alpha")).find((s) => s.name === "alpha");
     assert.equal(failedSnap?.status, "failed");
     assert.equal(failedSnap?.toolCount, 0);
     assert.match(failedSnap?.error ?? "", /initialize failed/);
 
     alpha.failInitialize = false;
-    const allSnaps = await hub.reconnect();
+    const allSnaps = await view.reconnect();
     assert.equal(allSnaps.find((s) => s.name === "alpha")?.status, "connected");
     assert.equal(allSnaps.find((s) => s.name === "flaky")?.status, "connected");
     assert.equal(allSnaps.find((s) => s.name === "disabled")?.status, "disabled");
@@ -1275,11 +1279,11 @@ test("McpHub.reconnect reconnects failed or connected servers, skips disabled, a
         ?.tools?.some((t) => t.name === "mcp__alpha__alpha_v2"),
     );
 
-    await hub.close();
-    await assert.rejects(hub.reconnect(), /MCP hub is closed/);
+    await view.close();
+    await assert.rejects(view.reconnect(), /MCP view is closed/);
   } finally {
     unbind();
-    await hub.close();
+    await view.close();
     await th.cleanup();
   }
 });
@@ -1382,7 +1386,7 @@ test("resolveEffectiveMcpServers resolves overrides, standalone entries, and rep
   );
 });
 
-test("synthesizeOfflineMcpSnapshots produces snapshots matching idle/disabled McpHub.status()", async () => {
+test("synthesizeOfflineMcpSnapshots matches snapshots of unconnected and disabled servers", async () => {
   const entries: McpServerEntry[] = [
     {
       name: "stdio-srv",
@@ -1403,10 +1407,15 @@ test("synthesizeOfflineMcpSnapshots produces snapshots matching idle/disabled Mc
       },
     },
   ];
-  const hub = createMcpHub({ servers: entries });
+  const offline = synthesizeOfflineMcpSnapshots(entries);
+  assert.deepEqual(
+    offline.map((snapshot) => snapshot.status),
+    ["idle", "disabled"],
+  );
+  const view = createMcpView({ servers: [entries[1] as McpServerEntry] });
   try {
-    assert.deepEqual(synthesizeOfflineMcpSnapshots(entries), hub.status());
+    assert.deepEqual(view.status(), offline.slice(1));
   } finally {
-    await hub.close();
+    await view.close();
   }
 });

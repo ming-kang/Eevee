@@ -18,13 +18,14 @@ import {
 import {
   type Conversation,
   type ConversationId,
+  defineExtension,
   type EntryRecord,
   SystemEntry,
 } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
-import { createMcpHub } from "@eevee/agent";
 import {
   createProjectConfigCell,
+  type McpToolSource,
   openProject,
   type ProjectHandle,
   ROUTER_PREAMBLE,
@@ -81,14 +82,18 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     "---\nname: demo\ndescription: Demo skill\n---\n",
   );
 
-  const mcpHub = createMcpHub({
-    servers: [
-      {
-        name: "docs",
-        config: { command: "echo", description: "Demo MCP docs", exposure: "deferred" },
-      },
-    ],
+  const mcpExtension = defineExtension({
+    name: "eevee.mcp",
+    sections: [{ key: "mcp_servers", render: () => "- mcp__docs (deferred; idle): Demo MCP docs" }],
   });
+  const mcp: McpToolSource = {
+    bindRegistry: (registry) => {
+      registry.install(mcpExtension);
+      return () => registry.uninstall({ name: mcpExtension.name });
+    },
+    extensionNamesFor: () => [mcpExtension.name],
+    subscribe: () => () => {},
+  };
 
   let createdTicketId = "";
 
@@ -107,7 +112,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     project = await openProject(storage, {
       config,
       models: () => models,
-      mcpHub,
+      mcp,
       codemode: { mode: "inline", models: false },
       contextDirs: { globalDir: join(dir, "no-global"), userHomeDir: null },
     });
@@ -176,14 +181,13 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
       "skills",
       "codemode",
       "memory",
-      "mcp_servers",
       "project",
       "router-role",
       "model-profiles",
       "project-memory",
       "project-overview",
+      "mcp_servers",
     ]);
-    assert.equal(routerKeys.at(-1), "project-overview");
     assert.equal(routerBaseline.sections?.preamble, ROUTER_PREAMBLE);
     assert.equal(routerBaseline.sections?.instructions, undefined);
     assert.equal(routerBaseline.sections?.tools?.includes("- worker:"), false);
@@ -241,7 +245,6 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     assert.deepEqual(Object.keys(workerMemDelta.sections ?? {}), ["project-memory"]);
   } finally {
     await project?.close();
-    await mcpHub.close();
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

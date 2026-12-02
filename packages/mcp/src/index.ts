@@ -19,24 +19,16 @@ export {
   validateMcpServerEntry,
 } from "./config.ts";
 export {
+  type McpAuthProviderSource,
   McpServerConnection,
   type McpServerConnectionOptions,
 } from "./connection.ts";
 export {
-  getMcpServerExtensionRoles,
   MCP_EXTENSION,
   MCP_SERVER_EXTENSION_PREFIX,
   type McpServerExtensionEntry,
   mcpServerExtensionName,
 } from "./extension.ts";
-export {
-  createMcpExtension,
-  createMcpHub,
-  type McpExtension,
-  McpHub,
-  type McpHubOptions,
-  type McpHubStartOptions,
-} from "./hub.ts";
 export {
   DEFAULT_MCP_LOG_MAX_FILE_BYTES,
   DEFAULT_MCP_RING_BYTES,
@@ -76,6 +68,11 @@ export {
   synthesizeOfflineMcpSnapshots,
 } from "./overrides.ts";
 export {
+  McpConnectionPool,
+  type McpConnectionPoolOptions,
+  type McpLease,
+} from "./pool.ts";
+export {
   type CreateMcpResourceToolsOptions,
   createMcpResourceTools,
   isMcpUiResource,
@@ -87,7 +84,9 @@ export {
   READ_MCP_RESOURCE_TOOL_NAME,
 } from "./resources.ts";
 export {
+  buildMcpServerSnapshot,
   buildOfflineMcpSnapshot,
+  type McpConnectionState,
   type McpServerSnapshot,
   type McpServerStatus,
   type McpServerToolSummary,
@@ -101,3 +100,24 @@ export {
   type McpToolCaller,
   type McpToolDetails,
 } from "./tools.ts";
+export {
+  DEFAULT_TIMEOUT_MS as DEFAULT_MCP_TIMEOUT_MS,
+  type McpTransportFactory,
+} from "./transport.ts";
+export {
+  type ConnectionKey,
+  connectionKey,
+  type HttpTransportSpec,
+  type McpEnv,
+  type McpScopeContext,
+  resolveTransportSpec,
+  type StdioTransportSpec,
+  type TransportSpec,
+} from "./transport-spec.ts";
+export {
+  type CreateMcpViewOptions,
+  createMcpView,
+  type McpRole,
+  McpView,
+  type McpViewOptions,
+} from "./view.ts";

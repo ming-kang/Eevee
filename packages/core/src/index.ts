@@ -5,6 +5,7 @@ export * from "./extensions/router.ts";
 export * from "./extensions/worker.ts";
 export * from "./format.ts";
 export * from "./inbox-ops.ts";
+export * from "./mcp-source.ts";
 export * from "./notice.ts";
 export * from "./project.ts";
 export * from "./project-config.ts";

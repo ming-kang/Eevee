@@ -3,13 +3,7 @@ import { test } from "node:test";
 import { createModels, fauxProvider } from "@earendil-works/pi-ai";
 import { createRegistry, defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { obj } from "@earendil-works/pi-schema";
-import {
-  AGENT_EXTENSIONS,
-  BASE_EXTENSION,
-  createMcpHub,
-  MCP_SERVER_EXTENSION_PREFIX,
-  mcpServerExtensionName,
-} from "@eevee/agent";
+import { AGENT_EXTENSIONS, BASE_EXTENSION } from "@eevee/agent";
 import { MEMORY_EXTENSION } from "@eevee/memory";
 import {
   DEFAULT_ROUTER_INSTRUCTIONS,
@@ -68,7 +62,6 @@ test("Router uses readonly tools and binary-forest memory in prompt-cache extens
     AGENT_EXTENSIONS.codemode,
     AGENT_EXTENSIONS.toolSearch,
     MEMORY_EXTENSION,
-    AGENT_EXTENSIONS.mcp,
     ROUTER_EXTENSION,
   ]);
   const router = new Set<string>(ROUTER_EXTENSIONS);
@@ -78,7 +71,7 @@ test("Router uses readonly tools and binary-forest memory in prompt-cache extens
   assert.deepEqual(ROUTER_COLLAB_TOOLS, ["ticket", "ask_user"]);
 });
 
-test("Worker uses coding tools, tasks, cached compaction, and ticket with mcp last", () => {
+test("Worker uses coding tools, tasks, cached compaction, and ticket", () => {
   assert.deepEqual(WORKER_EXTENSIONS, [
     AGENT_EXTENSIONS.codingTools,
     AGENT_EXTENSIONS.shellPaths,
@@ -87,7 +80,6 @@ test("Worker uses coding tools, tasks, cached compaction, and ticket with mcp la
     AGENT_EXTENSIONS.toolSearch,
     AGENT_EXTENSIONS.cachedCompaction,
     WORKER_EXTENSION,
-    AGENT_EXTENSIONS.mcp,
   ]);
   const worker = new Set<string>(WORKER_EXTENSIONS);
   assert.equal(worker.has(AGENT_EXTENSIONS.readonlyTools), false);
@@ -121,48 +113,46 @@ test("parseModelSpec splits provider from model id and validates the catalog", (
   assert.equal(parseModelSpec("missing/faux-1", models), undefined);
 });
 
-test("resolveRoleExtensions uses installed base, role, and MCP server extensions", () => {
+test("resolveRoleExtensions appends installed MCP extensions named by the MCP source", () => {
   const registry = createRegistry();
-  for (const name of [
-    BASE_EXTENSION,
-    ...ROUTER_EXTENSIONS,
-    `${MCP_SERVER_EXTENSION_PREFIX}alpha`,
-  ]) {
+  for (const name of [BASE_EXTENSION, ...ROUTER_EXTENSIONS, "eevee.mcp", "eevee.mcp.alpha"]) {
     registry.install(defineExtension({ name }));
   }
+  const mcp = { extensionNamesFor: () => ["eevee.mcp", "eevee.mcp.alpha", "eevee.mcp.missing"] };
 
   assert.deepEqual(
-    resolveRoleExtensions("router", registry.snapshot()).map((extension) => extension.name),
-    [BASE_EXTENSION, ...ROUTER_EXTENSIONS, `${MCP_SERVER_EXTENSION_PREFIX}alpha`],
+    resolveRoleExtensions("router", { snapshot: registry.snapshot(), mcp }).map(
+      (extension) => extension.name,
+    ),
+    [BASE_EXTENSION, ...ROUTER_EXTENSIONS, "eevee.mcp", "eevee.mcp.alpha"],
   );
-
-  const withoutMcpHub = createRegistry();
-  for (const name of [BASE_EXTENSION, ROUTER_EXTENSION, `${MCP_SERVER_EXTENSION_PREFIX}alpha`]) {
-    withoutMcpHub.install(defineExtension({ name }));
-  }
   assert.deepEqual(
-    resolveRoleExtensions("router", withoutMcpHub.snapshot()).map((extension) => extension.name),
-    [BASE_EXTENSION, ROUTER_EXTENSION],
+    resolveRoleExtensions("router", { snapshot: registry.snapshot() }).map(
+      (extension) => extension.name,
+    ),
+    [BASE_EXTENSION, ...ROUTER_EXTENSIONS],
   );
 });
 
 test("resolveRoleExtensions omits codemode only when policy mode is off", () => {
   const registry = policyRegistry();
-  const withoutCodemode = resolveRoleExtensions("worker", registry.snapshot(), {
-    codemode: { mode: "off" },
+  const withoutCodemode = resolveRoleExtensions("worker", {
+    snapshot: registry.snapshot(),
+    toolPolicy: { codemode: { mode: "off" } },
   });
   assert.equal(
     withoutCodemode.some((extension) => extension.name === AGENT_EXTENSIONS.codemode),
     false,
   );
   assert.equal(
-    resolveRoleExtensions("worker", registry.snapshot(), {
-      codemode: { mode: "on" },
+    resolveRoleExtensions("worker", {
+      snapshot: registry.snapshot(),
+      toolPolicy: { codemode: { mode: "on" } },
     }).some((extension) => extension.name === AGENT_EXTENSIONS.codemode),
     true,
   );
   assert.equal(
-    resolveRoleExtensions("worker", registry.snapshot()).some(
+    resolveRoleExtensions("worker", { snapshot: registry.snapshot() }).some(
       (extension) => extension.name === AGENT_EXTENSIONS.codemode,
     ),
     true,
@@ -171,7 +161,7 @@ test("resolveRoleExtensions omits codemode only when policy mode is off", () => 
 
 test("resolveRoleToolFilters applies Worker defaults and per-tool overrides", () => {
   const registry = policyRegistry();
-  const extensions = resolveRoleExtensions("worker", registry.snapshot());
+  const extensions = resolveRoleExtensions("worker", { snapshot: registry.snapshot() });
   const defaults = resolveRoleToolFilters("worker", extensions);
   assert.deepEqual(removedToolNames(defaults.tools), ["powershell", "ls", "find", "grep"]);
   assert.equal(defaults.modelTools, null);
@@ -189,15 +179,16 @@ test("resolveRoleToolFilters applies Worker defaults and per-tool overrides", ()
 
 test("resolveRoleToolFilters applies Router overrides and codemode-only model filtering", () => {
   const registry = policyRegistry();
-  const routerExtensions = resolveRoleExtensions("router", registry.snapshot());
+  const routerExtensions = resolveRoleExtensions("router", { snapshot: registry.snapshot() });
   const router = resolveRoleToolFilters("router", routerExtensions, {
     router: { ls: false },
   });
   assert.deepEqual(removedToolNames(router.tools), ["ls"]);
   assert.equal(router.modelTools, null);
 
-  const workerExtensions = resolveRoleExtensions("worker", registry.snapshot(), {
-    codemode: { mode: "only" },
+  const workerExtensions = resolveRoleExtensions("worker", {
+    snapshot: registry.snapshot(),
+    toolPolicy: { codemode: { mode: "only" } },
   });
   const only = resolveRoleToolFilters("worker", workerExtensions, {
     codemode: { mode: "only" },
@@ -205,8 +196,9 @@ test("resolveRoleToolFilters applies Router overrides and codemode-only model fi
   assert.deepEqual(removedToolNames(only.modelTools), ["read", "write", "edit", "bash"]);
   assert.deepEqual(removedToolNames(only.tools), ["powershell", "ls", "find", "grep"]);
 
-  const offExtensions = resolveRoleExtensions("worker", registry.snapshot(), {
-    codemode: { mode: "off" },
+  const offExtensions = resolveRoleExtensions("worker", {
+    snapshot: registry.snapshot(),
+    toolPolicy: { codemode: { mode: "off" } },
   });
   assert.equal(
     resolveRoleToolFilters("worker", offExtensions, { codemode: { mode: "off" } }).modelTools,
@@ -214,54 +206,25 @@ test("resolveRoleToolFilters applies Router overrides and codemode-only model fi
   );
 });
 
-test("resolveRoleExtensions filters MCP server extensions by roles while keeping eevee.mcp", async () => {
-  const hub = createMcpHub({
-    servers: [
-      {
-        name: "router-only",
-        config: { command: "echo", roles: { router: true, worker: false } },
-      },
-      {
-        name: "worker-only",
-        config: { command: "echo", roles: { router: false, worker: true } },
-      },
-      {
-        name: "both",
-        config: { command: "echo", roles: { router: true, worker: true } },
-      },
-      {
-        name: "neither",
-        config: { command: "echo", roles: { router: false, worker: false } },
-      },
-      {
-        name: "defaulted",
-        config: { command: "echo" },
-      },
-    ],
-  });
+test("resolveRoleExtensions asks the MCP source for each role separately", () => {
   const registry = createRegistry();
-  registry.install(defineExtension({ name: BASE_EXTENSION }));
-  const unbind = hub.bindRegistry(registry);
-  try {
-    const snapshot = registry.snapshot();
-    const routerNames = resolveRoleExtensions("router", snapshot).map((ext) => ext.name);
-    const workerNames = resolveRoleExtensions("worker", snapshot).map((ext) => ext.name);
-
-    assert.equal(routerNames.includes(AGENT_EXTENSIONS.mcp), true);
-    assert.equal(routerNames.includes(mcpServerExtensionName("router-only")), true);
-    assert.equal(routerNames.includes(mcpServerExtensionName("worker-only")), false);
-    assert.equal(routerNames.includes(mcpServerExtensionName("both")), true);
-    assert.equal(routerNames.includes(mcpServerExtensionName("neither")), false);
-    assert.equal(routerNames.includes(mcpServerExtensionName("defaulted")), true);
-
-    assert.equal(workerNames.includes(AGENT_EXTENSIONS.mcp), true);
-    assert.equal(workerNames.includes(mcpServerExtensionName("router-only")), false);
-    assert.equal(workerNames.includes(mcpServerExtensionName("worker-only")), true);
-    assert.equal(workerNames.includes(mcpServerExtensionName("both")), true);
-    assert.equal(workerNames.includes(mcpServerExtensionName("neither")), false);
-    assert.equal(workerNames.includes(mcpServerExtensionName("defaulted")), true);
-  } finally {
-    unbind();
-    await hub.close();
+  for (const name of [
+    BASE_EXTENSION,
+    "eevee.mcp",
+    "eevee.mcp.router-only",
+    "eevee.mcp.worker-only",
+  ]) {
+    registry.install(defineExtension({ name }));
   }
+  const mcp = {
+    extensionNamesFor: (role: "router" | "worker") => [
+      "eevee.mcp",
+      role === "router" ? "eevee.mcp.router-only" : "eevee.mcp.worker-only",
+    ],
+  };
+  const names = (role: "router" | "worker") =>
+    resolveRoleExtensions(role, { snapshot: registry.snapshot(), mcp }).map((ext) => ext.name);
+
+  assert.deepEqual(names("router"), [BASE_EXTENSION, "eevee.mcp", "eevee.mcp.router-only"]);
+  assert.deepEqual(names("worker"), [BASE_EXTENSION, "eevee.mcp", "eevee.mcp.worker-only"]);
 });

@@ -24,7 +24,6 @@ import type {
   BackgroundTaskRecord,
   CodemodeHandle,
   CodemodeHandleOptions,
-  McpHub,
   ModelChoice,
   OutputReadOptions,
   OutputSlice,
@@ -54,6 +53,7 @@ import {
   createInboxItem,
   dismissInboxItem,
 } from "./inbox-ops.ts";
+import type { McpToolSource } from "./mcp-source.ts";
 import type { ProjectConfigSource } from "./project-config.ts";
 import { ProjectRuntime } from "./project-runtime.ts";
 import {
@@ -106,7 +106,7 @@ export type OpenProjectDeps = {
   readonly projectId?: ProjectId;
   readonly config: ProjectConfigSource;
   readonly models: () => Models;
-  readonly mcpHub?: McpHub;
+  readonly mcp?: McpToolSource;
   readonly taskManager?: TaskManager;
   readonly taskLogPath?: (conversationId: ConversationId, taskId: string) => string;
   readonly assertReady?: AssertReadyFn;
@@ -224,8 +224,6 @@ export type ProjectHandle = {
   usage(context?: Context): Promise<UsageState>;
   dailyUsage(context?: Context): Promise<DailyUsageBucket[]>;
   configApplied(context?: Context): Promise<void>;
-  syncMcpExtensions(context?: Context): Promise<void>;
-  rebindMcpHub(mcpHub: McpHub | undefined, context?: Context): Promise<void>;
   close(): Promise<void>;
 };
 
@@ -318,8 +316,6 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     usage: (context = BACKGROUND_CONTEXT) => runtime.usage(context),
     dailyUsage: (context = BACKGROUND_CONTEXT) => runtime.dailyUsage(context),
     configApplied: (context = BACKGROUND_CONTEXT) => runtime.configApplied(context),
-    syncMcpExtensions: (context = BACKGROUND_CONTEXT) => runtime.syncMcpExtensions(context),
-    rebindMcpHub: (nextHub, context = BACKGROUND_CONTEXT) => runtime.rebindMcpHub(nextHub, context),
     close: () => runtime.close(),
   };
 }

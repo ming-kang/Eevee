@@ -5,7 +5,6 @@ export const AGENT_EXTENSIONS = {
   tasks: "eevee.tasks",
   codemode: "eevee.codemode",
   toolSearch: "eevee.tool-search",
-  mcp: "eevee.mcp",
   cachedCompaction: "eevee.cached-compaction",
 } as const;
 

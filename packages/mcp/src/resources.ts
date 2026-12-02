@@ -18,9 +18,7 @@ import {
   type ResourceTemplate,
 } from "@earendil-works/pi-mcp";
 import { obj, opt, str } from "@earendil-works/pi-schema";
-import { withToolPromptMeta } from "../../context/tool-meta.ts";
-import { errorMessage } from "../../shared/guards.ts";
-import { formatSize } from "../../shared/truncate.ts";
+import { errorMessage, formatSize, withToolPromptMeta } from "@eevee/agent";
 import { resourceContentToLlm } from "./content.ts";
 
 export const LIST_MCP_RESOURCES_TOOL_NAME = "list_mcp_resources";

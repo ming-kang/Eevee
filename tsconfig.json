@@ -21,6 +21,9 @@
       "@eevee/memory": [
         "./packages/memory/src/index.ts"
       ],
+      "@eevee/mcp": [
+        "./packages/mcp/src/index.ts"
+      ],
       "@eevee/core": [
         "./packages/core/src/index.ts"
       ],

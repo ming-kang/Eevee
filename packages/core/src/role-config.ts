@@ -10,7 +10,6 @@ import {
   type Extension,
   type Harness,
   type Registry,
-  type RegistrySnapshot,
   ROOT_CONVERSATION_ID,
 } from "@earendil-works/pi-durable";
 import type { ModelChoice } from "@eevee/agent";
@@ -22,8 +21,10 @@ import {
   recallBudget,
 } from "@eevee/memory";
 import { readTickets } from "./docs.ts";
+import type { McpToolSource } from "./mcp-source.ts";
 import {
   buildRouterAgent,
+  type RoleSelection,
   resolveRoleExtensions,
   resolveRoleToolFilters,
   type ToolPolicy,
@@ -99,16 +100,15 @@ export async function configureRoleConversation(
   harness: Harness,
   conversation: Conversation,
   role: WorkerRole,
-  snapshot: RegistrySnapshot,
-  policy: ToolPolicy | undefined,
+  selection: RoleSelection,
   context: Context,
 ): Promise<void> {
-  const extensions = resolveRoleExtensions(role, snapshot, policy);
+  const extensions = resolveRoleExtensions(role, selection);
   const [current, state] = await Promise.all([
     conversation.agent(context),
     harness.snapshot(AgentDoc, conversation.id, context),
   ]);
-  const filters = roleToolFilterChanges(role, extensions, state, policy);
+  const filters = roleToolFilterChanges(role, extensions, state, selection.toolPolicy);
   const change: AgentChange = {
     ...(sameExtensionOrder(current.extensions, extensions) ? {} : { extensions }),
     ...(filters.tools === undefined ? {} : { tools: filters.tools }),
@@ -120,12 +120,11 @@ export async function configureRoleConversation(
 export async function reconfigureRoles(
   harness: Harness,
   root: Conversation,
-  snapshot: RegistrySnapshot,
-  policy: ToolPolicy | undefined,
+  selection: RoleSelection,
   context: Context,
 ): Promise<void> {
   await Promise.all([
-    configureRoleConversation(harness, root, "router", snapshot, policy, context),
+    configureRoleConversation(harness, root, "router", selection, context),
     readTickets(harness, context).then((tickets) =>
       Promise.all(
         tickets
@@ -140,14 +139,7 @@ export async function reconfigureRoles(
             if (convId === undefined) return;
             const conversation = await harness.conversation(convId, context);
             if (conversation !== undefined) {
-              await configureRoleConversation(
-                harness,
-                conversation,
-                "worker",
-                snapshot,
-                policy,
-                context,
-              );
+              await configureRoleConversation(harness, conversation, "worker", selection, context);
             }
           }),
       ),
@@ -266,16 +258,20 @@ export async function openRootConversation(options: {
   readonly routerModel: ModelChoice | undefined;
   readonly compaction: CompactionSettings | null | undefined;
   readonly toolPolicy: ToolPolicy | undefined;
+  readonly mcp: McpToolSource | undefined;
   readonly context: Context;
 }): Promise<Conversation> {
   const { compaction } = options;
-  const snapshot = options.registry.snapshot();
+  const selection: RoleSelection = {
+    snapshot: options.registry.snapshot(),
+    toolPolicy: options.toolPolicy,
+    mcp: options.mcp,
+  };
   const routerAgent = buildRouterAgent({
-    snapshot,
+    ...selection,
     ...(options.routerModel === undefined ? {} : { model: options.routerModel }),
     cwd: options.cwd,
     ...(compaction == null ? {} : { compaction }),
-    toolPolicy: options.toolPolicy,
   });
 
   const rootExisted =
@@ -289,7 +285,7 @@ export async function openRootConversation(options: {
         : options.routerModel.thinkingLevel === undefined
           ? ({ thinkingLevel: null } as const)
           : {};
-    const routerExtensions = resolveRoleExtensions("router", snapshot, options.toolPolicy);
+    const routerExtensions = resolveRoleExtensions("router", selection);
     const routerState = await options.harness.snapshot(AgentDoc, root.id, options.context);
     const filters = roleToolFilterChanges(
       "router",

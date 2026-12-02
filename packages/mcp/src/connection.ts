@@ -5,33 +5,30 @@ import {
   McpClient,
   type McpRequestOptions,
   type Tool as McpTool,
-  type McpTransport,
 } from "@earendil-works/pi-mcp";
 import {
   McpOAuthAuthorizationRequiredError,
   type OAuthChallenge,
 } from "@earendil-works/pi-mcp/oauth";
-import { errorMessage } from "../../shared/guards.ts";
-import { getMcpToolExposure, type McpServerEntry } from "./config.ts";
+import { errorMessage } from "@eevee/agent";
+import { deepEqualJson } from "@eevee/protocol";
+import type { McpServerEntry } from "./config.ts";
 import type { McpServerLog } from "./log.ts";
 import { createEeveeMcpAuthProvider, type McpOAuthCredentialStore } from "./oauth.ts";
-import {
-  buildOfflineMcpSnapshot,
-  type McpServerSnapshot,
-  type McpServerStatus,
-} from "./snapshot.ts";
+import type { McpServerStatus } from "./snapshot.ts";
 import {
   createDefaultTransport,
   hasSettledMethod,
   isAuthRequiredError,
   isTransientError,
+  type McpTransportFactory,
   raceTimeout,
   toMcpRoots,
 } from "./transport.ts";
+import type { TransportSpec } from "./transport-spec.ts";
 
 type ConnectionState =
   | { readonly kind: "idle"; readonly tools: readonly McpTool[]; readonly instructions?: string }
-  | { readonly kind: "disabled" }
   | {
       readonly kind: "connecting";
       readonly promise: Promise<McpClient>;
@@ -66,30 +63,23 @@ type ConnectionState =
       readonly closePromise: Promise<void>;
     };
 
+export type McpAuthProviderSource =
+  | AuthProvider
+  | ((entry: McpServerEntry) => AuthProvider | undefined);
+
 export type McpServerConnectionOptions = {
-  readonly entry: McpServerEntry;
-  readonly cwd: string;
-  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly spec: TransportSpec;
   readonly clientInfo: { readonly name: string; readonly version: string };
   readonly defaultTimeoutMs: number;
   readonly readyTimeoutMs: number;
   readonly transientRetryDelayMs: number;
-  readonly getRoots?: () => readonly string[] | undefined;
   readonly log: McpServerLog;
   readonly oauthStore?: McpOAuthCredentialStore;
   readonly onAuthChallenge?: (serverName: string, challenge: OAuthChallenge) => void;
-  readonly authProvider?: AuthProvider | ((entry: McpServerEntry) => AuthProvider | undefined);
-  readonly createTransport?: (
-    entry: McpServerEntry,
-    cwd: string,
-    env: Readonly<Record<string, string | undefined>>,
-  ) => McpTransport;
+  readonly authProvider?: McpAuthProviderSource;
+  readonly createTransport?: McpTransportFactory;
   readonly onStateChange: () => void;
 };
-
-function initialState(entry: McpServerEntry): ConnectionState {
-  return entry.config.enabled !== false ? { kind: "idle", tools: [] } : { kind: "disabled" };
-}
 
 function collectClients(state: ConnectionState): McpClient[] {
   if (state.kind === "connected" || state.kind === "degraded") return [state.client];
@@ -106,33 +96,34 @@ function isLiveState(
 }
 
 export class McpServerConnection {
-  private entry: McpServerEntry;
-  private state: ConnectionState;
+  private readonly entry: McpServerEntry;
+  private state: ConnectionState = { kind: "idle", tools: [] };
   private epoch = 0;
+  private roots: readonly string[] | undefined;
   private lastChallenge?: OAuthChallenge;
   private activeReconnect?: Promise<void>;
   private readonly options: McpServerConnectionOptions;
 
   constructor(options: McpServerConnectionOptions) {
     this.options = options;
-    this.entry = options.entry;
-    this.state = initialState(options.entry);
+    this.entry = options.spec.entry;
+    this.roots = options.spec.transport === "stdio" ? options.spec.roots : undefined;
   }
 
   get name(): string {
     return this.entry.name;
   }
 
-  get configEntry(): McpServerEntry {
-    return this.entry;
+  get spec(): TransportSpec {
+    return this.options.spec;
+  }
+
+  get log(): McpServerLog {
+    return this.options.log;
   }
 
   get status(): McpServerStatus {
     return this.state.kind;
-  }
-
-  get enabled(): boolean {
-    return this.entry.config.enabled !== false;
   }
 
   get currentEpoch(): number {
@@ -159,39 +150,10 @@ export class McpServerConnection {
     return this.lastChallenge;
   }
 
-  updateEntry(entry: McpServerEntry): void {
-    this.entry = entry;
-  }
-
-  timeoutMs(): number {
-    return this.entry.config.timeout !== undefined
-      ? this.entry.config.timeout * 1000
-      : this.options.defaultTimeoutMs;
-  }
-
-  snapshot(recentLogs: readonly string[] = []): McpServerSnapshot {
-    const base = buildOfflineMcpSnapshot(this.entry);
-    const { tools, instructions, error } = this;
-    const status = this.state.kind;
-    return {
-      ...base,
-      status,
-      ...(instructions === undefined ? {} : { instructions }),
-      toolCount: tools.length,
-      ...(error === undefined ? {} : { error }),
-      hasResources: this.hasResources,
-      ...(status === "auth_required" ? { authRequired: true } : {}),
-      ...(tools.length > 0 || status === "connected" || status === "degraded"
-        ? {
-            tools: tools.map((tool) => ({
-              name: tool.name,
-              ...(tool.description === undefined ? {} : { description: tool.description }),
-              exposure: getMcpToolExposure(this.entry.config, tool.name),
-            })),
-          }
-        : {}),
-      ...(recentLogs.length > 0 ? { recentLogs } : {}),
-    };
+  async updateRoots(roots: readonly string[] | undefined): Promise<void> {
+    if (this.options.spec.transport !== "stdio" || deepEqualJson(this.roots, roots)) return;
+    this.roots = roots === undefined ? undefined : [...roots];
+    await this.notifyRootsChanged();
   }
 
   async notifyRootsChanged(): Promise<void> {
@@ -203,9 +165,6 @@ export class McpServerConnection {
   connect(force: boolean): Promise<McpClient> {
     if (this.state.kind === "closed") {
       return Promise.reject(new Error(`MCP server "${this.entry.name}" is closed`));
-    }
-    if (this.state.kind === "disabled") {
-      return Promise.reject(new Error(`MCP server "${this.entry.name}" is disabled`));
     }
     if (isLiveState(this.state)) {
       if (this.state.client.connectionState === "connected") {
@@ -226,7 +185,7 @@ export class McpServerConnection {
   }
 
   reconnect(): Promise<void> {
-    if (this.state.kind === "closed" || !this.enabled) return Promise.resolve();
+    if (this.state.kind === "closed") return Promise.resolve();
     if (this.activeReconnect !== undefined) return this.activeReconnect;
     const prev = this.state;
     if (prev.kind === "connecting") prev.abortRetry.abort();
@@ -247,9 +206,6 @@ export class McpServerConnection {
   }
 
   ensureReady(timeoutMs: number, signal?: AbortSignal): Promise<McpClient> {
-    if (!this.enabled) {
-      return Promise.reject(new Error(`MCP server "${this.entry.name}" is disabled`));
-    }
     if (this.state.kind === "closed") {
       return Promise.reject(new Error(`MCP server "${this.entry.name}" is closed`));
     }
@@ -272,7 +228,10 @@ export class McpServerConnection {
     args: Record<string, unknown>,
     options: McpRequestOptions,
   ): Promise<CallToolResult> {
-    const waitMs = Math.min(options.timeoutMs ?? this.timeoutMs(), this.options.readyTimeoutMs);
+    const waitMs = Math.min(
+      options.timeoutMs ?? this.options.defaultTimeoutMs,
+      this.options.readyTimeoutMs,
+    );
     const client = await this.ensureReady(waitMs, options.signal);
     try {
       return await client.callTool(tool, args, options);
@@ -286,7 +245,7 @@ export class McpServerConnection {
     options: McpRequestOptions,
     fn: (client: McpClient, reqOptions: McpRequestOptions) => Promise<T>,
   ): Promise<T> {
-    const timeoutMs = options.timeoutMs ?? this.timeoutMs();
+    const timeoutMs = options.timeoutMs ?? this.options.defaultTimeoutMs;
     const waitMs = Math.min(timeoutMs, this.options.readyTimeoutMs);
     const client = await this.ensureReady(waitMs, options.signal);
     if (!client.serverCapabilities?.resources) {
@@ -420,15 +379,15 @@ export class McpServerConnection {
   private async openOnce(epoch: number): Promise<McpClient> {
     if (this.epoch !== epoch) throw new Error(`MCP server "${this.entry.name}" is closed`);
     const entry = this.entry;
-    const timeoutMs = this.timeoutMs();
-    const hasRoots = this.options.getRoots?.() !== undefined;
+    const { spec } = this.options;
+    const timeoutMs = this.options.defaultTimeoutMs;
     const client = new McpClient({
       ...this.options.clientInfo,
       requestTimeoutMs: timeoutMs,
-      ...(hasRoots
+      ...(this.roots !== undefined
         ? {
             capabilities: { roots: { listChanged: true } },
-            roots: () => toMcpRoots(this.options.getRoots?.() ?? [], this.options.cwd),
+            roots: () => toMcpRoots(this.roots ?? [], spec.cwd),
           }
         : {}),
     });
@@ -457,16 +416,10 @@ export class McpServerConnection {
       client.onClose(() => this.handleClientClose(epoch, client));
 
       const transport = this.options.createTransport
-        ? this.options.createTransport(entry, this.options.cwd, this.options.env)
-        : createDefaultTransport(
-            entry,
-            this.options.cwd,
-            this.options.env,
-            authProvider,
-            (chunk) => {
-              this.options.log.recordStderr(entry.name, chunk);
-            },
-          );
+        ? this.options.createTransport(entry, spec.cwd, spec.env)
+        : createDefaultTransport(spec, authProvider, (chunk) => {
+            this.options.log.recordStderr(entry.name, chunk);
+          });
 
       await client.connect(transport);
       if (this.epoch !== epoch) throw new Error(`MCP server "${entry.name}" is closed`);
@@ -505,8 +458,8 @@ export class McpServerConnection {
         name: entry.name,
         serverUrl: entry.config.url,
         store: this.options.oauthStore,
-        settings: () => ("url" in this.entry.config ? this.entry.config.oauth : undefined),
-        env: this.options.env,
+        settings: entry.config.oauth,
+        env: this.options.spec.env,
         onChallenge: (challenge) => {
           if (this.epoch === epoch) {
             this.lastChallenge = challenge;
@@ -521,7 +474,7 @@ export class McpServerConnection {
   private async refreshTools(epoch: number, client: McpClient): Promise<void> {
     if (this.epoch !== epoch || !isLiveState(this.state) || this.state.client !== client) return;
     try {
-      const tools = await client.listTools({ timeoutMs: this.timeoutMs() });
+      const tools = await client.listTools({ timeoutMs: this.options.defaultTimeoutMs });
       if (this.epoch !== epoch || !isLiveState(this.state) || this.state.client !== client) return;
       this.state = {
         kind: "connected",

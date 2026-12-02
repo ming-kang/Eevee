@@ -1,8 +1,9 @@
 import { readFile, rm } from "node:fs/promises";
 import type { CredentialStore, Models } from "@earendil-works/pi-ai";
 import type { Report } from "@earendil-works/pi-durable";
-import { isEnoent, type McpHubOptions } from "@eevee/agent";
+import { isEnoent } from "@eevee/agent";
 import type { ModelSlots } from "@eevee/core";
+import type { McpTransportFactory } from "@eevee/mcp";
 import {
   type EngineRuntimeState,
   ensureAuthToken,
@@ -29,7 +30,7 @@ export type StartForegroundEngineOptions = {
   readonly models?: Models | (() => Models);
   readonly credentials?: CredentialStore;
   readonly openProjectStorage?: OpenProjectStorage;
-  readonly createMcpTransport?: McpHubOptions["createTransport"];
+  readonly createMcpTransport?: McpTransportFactory;
   readonly defaultModelSlots?: ModelSlots;
   readonly maxActiveWorkers?: number;
   readonly backgroundAfterMs?: number;

@@ -10,6 +10,7 @@ import {
   openProject as openCoreProject,
   type ProjectHandle,
 } from "@eevee/core";
+import type { McpView } from "@eevee/mcp";
 import type {
   ProjectActivitySummary,
   ProjectId,
@@ -23,7 +24,7 @@ import {
   MIN_HIBERNATE_SWEEP_MS,
 } from "./engine-config.ts";
 import { EngineError } from "./engine-error.ts";
-import type { McpCoordinator, ProjectPoolMcpHost } from "./mcp-coordinator.ts";
+import type { EngineMcpRuntime } from "./mcp-runtime.ts";
 import {
   createProjectConfigSource,
   type EngineProjectConfigSource,
@@ -91,7 +92,7 @@ export type OpenProjectStorage = (
 export type ProjectPoolDeps = {
   readonly layout: DataDirLayout;
   readonly store: EngineStore;
-  readonly mcp: McpCoordinator;
+  readonly mcp: EngineMcpRuntime;
   readonly models: () => Models;
   readonly knobs: EngineKnobs;
   readonly userHomeDir?: string | null;
@@ -103,11 +104,12 @@ export type ProjectPoolDeps = {
 type OpenProjectEntry = {
   readonly handle: ProjectHandle;
   readonly config: EngineProjectConfigSource;
+  readonly mcp: McpView;
   readonly observation: CommitObservation;
   lastActivityAt: number;
 };
 
-export class ProjectPool implements ProjectPoolMcpHost {
+export class ProjectPool {
   readonly #deps: ProjectPoolDeps;
   readonly #assertReady: AssertReadyFn;
   readonly #projects = new Map<string, OpenProjectEntry>();
@@ -132,7 +134,6 @@ export class ProjectPool implements ProjectPoolMcpHost {
       models: deps.models,
       knobs: deps.knobs,
     });
-    deps.mcp.attachPool(this);
     this.#unsubscribeStore = deps.store.subscribe((change) => {
       if (change.scope === "global") this.#syncHibernateSweeper();
     });
@@ -178,17 +179,6 @@ export class ProjectPool implements ProjectPoolMcpHost {
 
   isDeleting(projectId: string): boolean {
     return this.#deletingProjects.has(projectId);
-  }
-
-  async waitForOpening(projectId: string): Promise<void> {
-    const opening = this.#opening.get(projectId);
-    if (opening !== undefined) {
-      await opening.catch(() => undefined);
-    }
-  }
-
-  openingProjectIds(): Iterable<string> {
-    return this.#opening.keys();
   }
 
   getOpenHandle(projectId: string): ProjectHandle | undefined {
@@ -412,11 +402,9 @@ export class ProjectPool implements ProjectPoolMcpHost {
     await Promise.allSettled([...this.#closingProjects.values()]);
     const entries = [...this.#projects.entries()];
     this.#projects.clear();
-    for (const [, entry] of entries) {
-      entry.observation.detach();
-      entry.config.close();
-    }
-    await this.#deps.mcp.closeAllProjects((handle) => handle.close());
+    await Promise.allSettled(
+      entries.map(([projectId, entry]) => this.#disposeEntry(projectId, entry)),
+    );
   }
 
   #requireProject(projectId: string): ProjectSummary {
@@ -453,21 +441,26 @@ export class ProjectPool implements ProjectPoolMcpHost {
     if (entry === undefined) {
       const existingClosing = this.#closingProjects.get(projectId);
       if (existingClosing !== undefined) await existingClosing;
-      await this.#deps.mcp.drainAndCloseProject(projectId, async () => {});
       return;
     }
     this.#projects.delete(projectId);
-    entry.observation.detach();
-    entry.config.close();
-    const closing = this.#deps.mcp
-      .drainAndCloseProject(projectId, () => entry.handle.close())
-      .finally(() => {
-        if (this.#closingProjects.get(projectId) === closing) {
-          this.#closingProjects.delete(projectId);
-        }
-      });
+    const closing = this.#disposeEntry(projectId, entry).finally(() => {
+      if (this.#closingProjects.get(projectId) === closing) {
+        this.#closingProjects.delete(projectId);
+      }
+    });
     this.#closingProjects.set(projectId, closing);
     await closing;
+  }
+
+  async #disposeEntry(projectId: string, entry: OpenProjectEntry): Promise<void> {
+    entry.observation.detach();
+    entry.config.close();
+    try {
+      await entry.handle.close();
+    } finally {
+      await this.#deps.mcp.closeProjectView(projectId, entry.mcp);
+    }
   }
 
   async #openProjectNow(project: ProjectSummary): Promise<ProjectHandle> {
@@ -485,15 +478,15 @@ export class ProjectPool implements ProjectPoolMcpHost {
       throw new EngineError(500, "invalid_project", `Project ${project.id} has no workspaces`);
     }
 
-    const preparedHub = mcp.prepareProjectHub(project);
     const config = createProjectConfigSource(store, knobs, project.id);
+    const mcpView = mcp.openProjectView(project.id);
     try {
       const handle = await openCoreProject(storage, {
         projectId: project.id,
         config,
         models: this.#deps.models,
         assertReady: this.#assertReady,
-        mcpHub: preparedHub.hub,
+        mcp: mcpView,
         contextDirs: {
           globalDir: layout.root,
           ...(this.#deps.userHomeDir === undefined ? {} : { userHomeDir: this.#deps.userHomeDir }),
@@ -510,7 +503,6 @@ export class ProjectPool implements ProjectPoolMcpHost {
 
       if (this.#closed || this.#deletingProjects.has(project.id)) {
         await handle.close().catch(() => undefined);
-        await preparedHub.cleanup();
         throw new EngineError(
           this.#closed ? 503 : 404,
           this.#closed ? "engine_closed" : "project_not_found",
@@ -528,19 +520,19 @@ export class ProjectPool implements ProjectPoolMcpHost {
       const entry: OpenProjectEntry = {
         handle,
         config,
+        mcp: mcpView,
         observation,
         lastActivityAt: Date.now(),
       };
       entryRef = entry;
       this.#projects.set(project.id, entry);
-      mcp.registerOpenProject(project.id, handle, preparedHub.dedicatedHub);
       if (this.#stateListeners.size > 0) {
         this.#attachStateFeed(project.id, handle);
       }
       return handle;
     } catch (error) {
       config.close();
-      await preparedHub.cleanup();
+      await mcp.closeProjectView(project.id, mcpView);
       await storage.close(BACKGROUND_CONTEXT).catch(() => undefined);
       throw error;
     }

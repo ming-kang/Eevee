@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { LATEST_PROTOCOL_VERSION } from "@earendil-works/pi-mcp";
 import {
   createEeveeMcpAuthProvider,
-  createMcpHub,
+  createMcpView,
   McpOAuthCredentialStore,
   type McpOAuthNotifyEvent,
   McpOAuthSessionError,
@@ -16,7 +16,7 @@ import {
   McpSignInCancelledError,
   mcpOAuthStoreKey,
   startMcpOAuthSignIn,
-} from "../src/extensions/mcp/index.ts";
+} from "../src/index.ts";
 
 function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -377,12 +377,12 @@ test("McpOAuthCredentialStore.withRefreshLock serializes concurrent in-process r
   }
 });
 
-test("McpHub transitions to auth_required on 401 and connects after interactive PKCE loopback sign-in", async () => {
+test("McpView transitions to auth_required on 401 and connects after interactive PKCE loopback sign-in", async () => {
   const dir = await mkdtemp(join(tmpdir(), "eevee-mcp-oauth-loopback-"));
   const mock = await startMockOAuthMcpServer();
   const store = new McpOAuthCredentialStore(dir);
   const challenges: string[] = [];
-  const hub = createMcpHub({
+  const view = createMcpView({
     servers: [
       {
         name: "authed",
@@ -394,12 +394,12 @@ test("McpHub transitions to auth_required on 401 and connects after interactive 
   });
 
   try {
-    await hub.start();
-    const initialSnap = hub.status()[0];
+    await view.ready();
+    const initialSnap = view.status()[0];
     assert.equal(initialSnap?.status, "auth_required");
     assert.equal(initialSnap?.authRequired, true);
     assert.equal(challenges.includes("authed"), true);
-    assert.equal(hub.getAuthChallenge("authed")?.scope, "mcp:read");
+    assert.equal(view.authChallenge("authed")?.scope, "mcp:read");
 
     const events: McpOAuthNotifyEvent[] = [];
     let resolveAuthUrl!: (url: string) => void;
@@ -410,7 +410,7 @@ test("McpHub transitions to auth_required on 401 and connects after interactive 
       name: "authed",
       serverUrl: mock.mcpUrl,
       store,
-      challenge: hub.getAuthChallenge("authed"),
+      challenge: view.authChallenge("authed"),
       onEvent: (evt) => {
         events.push(evt);
         if (evt.type === "auth_url") resolveAuthUrl(evt.url);
@@ -437,19 +437,19 @@ test("McpHub transitions to auth_required on 401 and connects after interactive 
     assert.equal(mock.registeredClients[0]?.client_name, "eevee");
     assert.equal(await store.hasTokens("authed", mock.mcpUrl), true);
 
-    const after = await hub.reconnect("authed");
+    const after = await view.reconnect("authed");
     const connected = after.find((s) => s.name === "authed");
     assert.equal(connected?.status, "connected");
     assert.equal(connected?.authRequired, undefined);
     assert.equal(connected?.toolCount, 1);
 
-    const ext = hub.serverExtensions()[0];
+    const ext = view.serverExtensions()[0];
     const whoami = ext?.tools?.find((t) => t.name === "mcp__authed__whoami");
     assert.ok(whoami);
     const result = await whoami.execute({}, {} as never, {} as never);
     assert.equal("isError" in result ? result.isError : undefined, undefined);
   } finally {
-    await hub.close();
+    await view.close();
     await mock.close();
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }

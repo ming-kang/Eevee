@@ -1,5 +1,5 @@
+import { errorMessage } from "@eevee/agent";
 import {
-  errorMessage,
   type McpOAuthConfig,
   type McpOAuthCredentialStore,
   type McpOAuthNotifyEvent,
@@ -8,20 +8,14 @@ import {
   McpSignInCancelledError,
   type OAuthChallenge,
   startMcpOAuthSignIn,
-} from "@eevee/agent";
+} from "@eevee/mcp";
 import type { McpOAuthEvent, StartMcpOAuthResponse } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
 import { KeyedSessionRegistry } from "./session-registry.ts";
 import type { BufferedSessionStream } from "./session-stream.ts";
 
-export const GLOBAL_MCP_OAUTH_SCOPE = "global";
-
-export function projectMcpOAuthScope(projectId: string): string {
-  return `project:${projectId}`;
-}
-
 export type StartMcpOAuthSessionOptions = {
-  readonly scopeKey?: string;
+  readonly storeKey: string;
   readonly serverName: string;
   readonly serverUrl: string;
   readonly store: McpOAuthCredentialStore;
@@ -34,7 +28,7 @@ export type StartMcpOAuthSessionOptions = {
 
 type ManagedOAuthSession = {
   readonly sessionId: string;
-  readonly scopeKey: string;
+  readonly storeKey: string;
   readonly serverName: string;
   readonly raw: McpOAuthSession;
   readonly stream: BufferedSessionStream<McpOAuthEvent>;
@@ -64,10 +58,9 @@ export class McpOAuthSessionManager {
   readonly #registry = new KeyedSessionRegistry<ManagedOAuthSession, McpOAuthEvent>();
 
   async start(options: StartMcpOAuthSessionOptions): Promise<StartMcpOAuthResponse> {
-    const scopeKey = options.scopeKey ?? GLOBAL_MCP_OAUTH_SCOPE;
-    const chainKey = `${scopeKey}:${options.serverName}`;
-    const managed = await this.#registry.start(chainKey, async () => {
-      await this.cancelForServer(options.serverName, scopeKey);
+    const { storeKey } = options;
+    const managed = await this.#registry.start(storeKey, async () => {
+      await this.cancelWhere((key) => key === storeKey);
       this.#registry.assertOpen();
       options.beforeStart?.();
 
@@ -89,7 +82,7 @@ export class McpOAuthSessionManager {
       sessionId = raw.id;
       const entry: ManagedOAuthSession = {
         sessionId,
-        scopeKey,
+        storeKey,
         serverName: options.serverName,
         raw,
         stream,
@@ -141,21 +134,15 @@ export class McpOAuthSessionManager {
   }
 
   subscribe(
-    serverName: string,
+    storeKey: string,
     sessionId: string,
     onEvent: (event: McpOAuthEvent) => void,
-    scopeKey = GLOBAL_MCP_OAUTH_SCOPE,
   ): () => void {
-    return this.#requireSession(serverName, sessionId, scopeKey).stream.subscribe(onEvent);
+    return this.#requireSession(storeKey, sessionId).stream.subscribe(onEvent);
   }
 
-  submitInput(
-    serverName: string,
-    sessionId: string,
-    redirectUrl: string,
-    scopeKey = GLOBAL_MCP_OAUTH_SCOPE,
-  ): void {
-    const session = this.#requireSession(serverName, sessionId, scopeKey);
+  submitInput(storeKey: string, sessionId: string, redirectUrl: string): void {
+    const session = this.#requireSession(storeKey, sessionId);
     if (session.stream.terminal) {
       throw new EngineError(
         409,
@@ -180,46 +167,24 @@ export class McpOAuthSessionManager {
     }
   }
 
-  cancel(serverName: string, sessionId: string, scopeKey = GLOBAL_MCP_OAUTH_SCOPE): void {
-    const session = this.#requireSession(serverName, sessionId, scopeKey);
+  cancel(storeKey: string, sessionId: string): void {
+    const session = this.#requireSession(storeKey, sessionId);
     if (session.stream.terminal) return;
     cancelOAuthSession(session);
   }
 
-  async cancelForServer(serverName: string, scopeKey?: string): Promise<void> {
-    await this.cancelAllForServers([serverName], scopeKey);
-  }
-
-  async cancelAllForServers(serverNames: Iterable<string>, scopeKey?: string): Promise<void> {
-    const targets = new Set(serverNames);
-    if (targets.size === 0) return;
-    await this.#registry.cancelWhere(
-      (session) =>
-        targets.has(session.serverName) &&
-        (scopeKey === undefined || session.scopeKey === scopeKey),
-      cancelOAuthSession,
-    );
-  }
-
-  async cancelForScope(scopeKey: string): Promise<void> {
-    await this.#registry.cancelWhere(
-      (session) => session.scopeKey === scopeKey,
-      cancelOAuthSession,
-    );
+  async cancelWhere(match: (storeKey: string) => boolean): Promise<void> {
+    await this.#registry.cancelWhere((session) => match(session.storeKey), cancelOAuthSession);
   }
 
   close(): Promise<void> {
     return this.#registry.close(cancelOAuthSession);
   }
 
-  #requireSession(
-    serverName: string,
-    sessionId: string,
-    scopeKey = GLOBAL_MCP_OAUTH_SCOPE,
-  ): ManagedOAuthSession {
+  #requireSession(storeKey: string, sessionId: string): ManagedOAuthSession {
     return this.#registry.require(
       sessionId,
-      (session) => session.serverName === serverName && session.scopeKey === scopeKey,
+      (session) => session.storeKey === storeKey,
       () =>
         new EngineError(
           404,
