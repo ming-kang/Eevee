@@ -26,6 +26,7 @@ import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import { TaskManager } from "@eevee/agent";
 import { parseAskUserToolDetails, parseTicketToolDetails, type TicketId } from "@eevee/protocol";
 import {
+  createProjectConfigCell,
   DailyUsageDoc,
   openProject,
   type ProjectHandle,
@@ -112,17 +113,19 @@ test("Router ticket actions, Worker ticket actions, and ask_user emit protocol-v
 
   try {
     const handle = await openProject(new MemoryStorage(), {
-      cwd: dir,
-      models,
-      modelSlots: {
-        router: { provider: faux.provider.id, modelId: MODEL_ID },
-        worker: { provider: faux.provider.id, modelId: MODEL_ID },
-      },
+      config: createProjectConfigCell({
+        workspaces: [dir],
+        modelSlots: {
+          router: { provider: faux.provider.id, modelId: MODEL_ID },
+          worker: { provider: faux.provider.id, modelId: MODEL_ID },
+        },
+        limits: { backgroundAfterMs: 0 },
+      }),
+      models: () => models,
       settings: { retry: { enabled: false } },
       taskManager,
-      backgroundAfterMs: 0,
       codemode: false,
-      baseExtensionOptions: { globalDir: join(dir, "no-global") },
+      contextDirs: { globalDir: join(dir, "no-global") },
     });
     project = handle;
 
@@ -483,15 +486,17 @@ test("readDailyUsage and scanDailyUsageDeltas are pure reads while persistDailyU
   let project: ProjectHandle | undefined;
   try {
     const handle = await openProject(new MemoryStorage(), {
-      cwd: dir,
-      models,
-      modelSlots: {
-        router: { provider: faux.provider.id, modelId: MODEL_ID },
-        worker: { provider: faux.provider.id, modelId: MODEL_ID },
-      },
-      maxActiveWorkers: 0,
+      config: createProjectConfigCell({
+        workspaces: [dir],
+        modelSlots: {
+          router: { provider: faux.provider.id, modelId: MODEL_ID },
+          worker: { provider: faux.provider.id, modelId: MODEL_ID },
+        },
+        limits: { maxActiveWorkers: 0 },
+      }),
+      models: () => models,
       codemode: false,
-      baseExtensionOptions: { globalDir: join(dir, "no-global") },
+      contextDirs: { globalDir: join(dir, "no-global") },
     });
     project = handle;
 

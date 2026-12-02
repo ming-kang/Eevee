@@ -223,7 +223,7 @@ export async function openEngineContext(
       mutationQueue,
       assertOpen,
       env: options.env,
-      applySettings: () => pool.applySettingsLive(),
+      configApplied: () => pool.configApplied(),
     });
 
     const skills = createSkillsHandle({ ...skillsDeps, mutationQueue, assertOpen });

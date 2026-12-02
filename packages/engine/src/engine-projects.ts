@@ -307,12 +307,9 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       const openHandle = deps.pool.getOpenHandle(projectId);
       if (openHandle !== undefined) {
         deps.pool.touch(projectId);
+        await openHandle.configApplied();
         if (patch.workspaces !== undefined) {
-          await openHandle.reconfigureWorkspaces(updated.workspaces);
           await deps.mcp.updateProjectRoots(projectId, updated.workspaces);
-        }
-        if (patch.tools !== undefined) {
-          await openHandle.reconfigureTools();
         }
         if (patch.env !== undefined) {
           await deps.mcp.syncProject(projectId, true);

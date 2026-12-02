@@ -1,7 +1,6 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Usage } from "@earendil-works/pi-ai";
 import {
-  type CompactionSettings,
   type Extension,
   type Harness,
   type Registry,
@@ -19,7 +18,6 @@ import {
   createShellPathsExtension,
   createTasksExtension,
   createToolSearchExtension,
-  type ModelChoice,
   type TaskManager,
 } from "@eevee/agent";
 import { accumulateUsage, createMemoryExtension, type MemoryBinding } from "@eevee/memory";
@@ -28,8 +26,10 @@ import { CompactionUsageDoc } from "./docs.ts";
 import { createRouterExtension } from "./extensions/router.ts";
 import { createWorkerExtension } from "./extensions/worker.ts";
 import type { OpenProjectDeps } from "./project.ts";
-import type { ModelSlots, ToolPolicy } from "./roles.ts";
+import type { ResolvedProjectConfig } from "./project-config.ts";
+import type { ToolPolicy } from "./roles.ts";
 import { SerialPass } from "./serial-pass.ts";
+import type { TicketLauncher } from "./ticket-launcher.ts";
 
 export type CompactionUsageTracker = {
   record(event: CachedCompactionEvent): void;
@@ -62,7 +62,7 @@ export function resolveCodemode(
 export function createCompactionUsageTracker(
   getHarness: () => Harness,
   signal: AbortSignal,
-  onPumpError: OpenProjectDeps["onPumpError"],
+  onError: OpenProjectDeps["onError"],
 ): CompactionUsageTracker {
   const pending: { modelKey: string; usage: Usage }[] = [];
   const pass = new SerialPass(
@@ -77,11 +77,11 @@ export function createCompactionUsageTracker(
         }, BACKGROUND_CONTEXT);
       }
     },
-    onPumpError === undefined
+    onError === undefined
       ? {}
       : {
           onError: (error) => {
-            if (!signal.aborted) onPumpError(error);
+            if (!signal.aborted) onError(error);
           },
         },
   );
@@ -102,40 +102,35 @@ export function createCompactionUsageTracker(
   };
 }
 
-export function installProjectExtensions(options: {
+export type ProjectExtensionsOptions = {
   readonly projectId: ProjectId;
   readonly registry: Registry;
-  readonly deps: OpenProjectDeps;
-  readonly title: string;
+  readonly config: () => ResolvedProjectConfig;
+  readonly launcher: TicketLauncher;
+  readonly contextDirs: OpenProjectDeps["contextDirs"];
+  readonly extensions: OpenProjectDeps["extensions"];
   readonly taskManager: TaskManager;
   readonly codemode: CodemodeHandle | undefined;
   readonly onCompact: (event: CachedCompactionEvent) => void;
-  readonly getWorkspaces: () => readonly string[];
-  readonly getPrimaryWorkspace: () => string;
-  readonly getModelSlots: () => ModelSlots;
-  readonly getWorkerCompaction: (
-    model: ModelChoice | undefined,
-  ) => CompactionSettings | null | undefined;
-  readonly getToolPolicy: () => ToolPolicy | undefined;
   readonly getMemoryBinding: () => MemoryBinding | undefined;
   readonly getHarness: () => Harness;
-  readonly requestPump: () => void;
-}): void {
-  const { deps } = options;
+};
+
+export function installProjectExtensions(options: ProjectExtensionsOptions): void {
+  const { config } = options;
   const extensions: Extension[] = [
     createBaseExtension({
-      ...deps.baseExtensionOptions,
-      workspaces: deps.baseExtensionOptions?.workspaces ?? options.getWorkspaces,
+      ...options.contextDirs,
+      workspaces: () => config().workspaces,
+      skillPolicy: () => config().skillPolicy,
     }),
     createReadonlyToolsExtension(),
     createCodingToolsExtension({ powerShell: true, searchTools: true }),
     createShellPathsExtension(),
     createTasksExtension({
       manager: options.taskManager,
-      ...(deps.backgroundAfterMs === undefined
-        ? {}
-        : { backgroundAfterMs: deps.backgroundAfterMs }),
-      ...(deps.projectEnv === undefined ? {} : { env: deps.projectEnv }),
+      backgroundAfterMs: () => config().limits.backgroundAfterMs,
+      env: () => config().env,
     }),
     createToolSearchExtension(),
     createCachedCompactionExtension({ onCompact: options.onCompact }),
@@ -146,26 +141,8 @@ export function installProjectExtensions(options: {
     }),
     createRouterExtension({
       projectId: options.projectId,
-      cwd: options.getPrimaryWorkspace,
-      workerModel: () => {
-        const slots = options.getModelSlots();
-        return slots.worker ?? slots.router;
-      },
-      workerCompaction: options.getWorkerCompaction,
-      ...(deps.routerInstructions === undefined
-        ? {}
-        : { routerInstructions: deps.routerInstructions }),
-      toolPolicy: options.getToolPolicy,
-      project: () =>
-        deps.projectMeta?.() ?? { title: options.title, workspaces: options.getWorkspaces() },
-      ...(deps.projectMemory === undefined ? {} : { projectMemory: deps.projectMemory }),
-      ...(deps.modelProfiles === undefined ? {} : { modelProfiles: deps.modelProfiles }),
-      ...(deps.modelProfileList === undefined ? {} : { modelProfileList: deps.modelProfileList }),
-      ...(deps.resolveModelProfile === undefined
-        ? {}
-        : { resolveModelProfile: deps.resolveModelProfile }),
-      ...(deps.assertReady === undefined ? {} : { assertReady: deps.assertReady }),
-      requestPump: options.requestPump,
+      config,
+      launcher: options.launcher,
       tasks: options.taskManager,
       readEntries: async (conversationId, limit, context) => {
         const conversation = await options.getHarness().conversation(conversationId, context);
@@ -174,13 +151,8 @@ export function installProjectExtensions(options: {
         return [...page.items].reverse();
       },
     }),
-    createWorkerExtension({
-      ...(deps.projectMemory === undefined ? {} : { projectMemory: deps.projectMemory }),
-      ...(deps.workerInstructions === undefined
-        ? {}
-        : { workerInstructions: deps.workerInstructions }),
-    }),
-    ...(deps.extensions ?? []),
+    createWorkerExtension({ config }),
+    ...(options.extensions ?? []),
   ];
   for (const extension of extensions) options.registry.install(extension);
 }

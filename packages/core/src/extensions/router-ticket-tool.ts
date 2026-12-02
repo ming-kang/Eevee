@@ -1,7 +1,6 @@
 import type { Context } from "@earendil-works/chord/context";
 import { contentText } from "@earendil-works/pi-ai";
 import {
-  type CompactionSettings,
   type ConversationId,
   defineTool,
   type EntryRecord,
@@ -26,7 +25,6 @@ import {
   formatSize,
   listConversationTasks,
   MAX_FILTER_SCAN_BYTES,
-  type ModelChoice,
   type TaskManager,
   withToolPromptMeta,
 } from "@eevee/agent";
@@ -47,10 +45,8 @@ import {
 import { resolveTicketDoc } from "../docs.ts";
 import { ProjectError } from "../errors.ts";
 import { formatTicketMarkdown } from "../format.ts";
-import type { ToolPolicy } from "../roles.ts";
 import { readTicketTaskOutput } from "../task-ops.ts";
 import {
-  type AssertReadyFn,
   acceptProjectTicket,
   cancelProjectTicket,
   pauseProjectTicket,
@@ -58,13 +54,13 @@ import {
   sendTicketMessage,
   startProjectTicket,
 } from "../ticket-execution.ts";
+import type { TicketLauncher } from "../ticket-launcher.ts";
 import {
   createProjectTicket,
   deleteProjectTicket,
   editProjectTicket,
   readTicketViewByRawId,
 } from "../ticket-ops.ts";
-import type { ModelProfileResolver } from "../ticket-profile.ts";
 import { readProjectState } from "../views.ts";
 import { toolErrorResult } from "./tool-result.ts";
 
@@ -92,15 +88,7 @@ type TicketViewAction = Exclude<RouterTicketAction, "list" | "delete" | "logs">;
 
 export type RouterTicketToolDeps = {
   readonly projectId: ProjectId;
-  readonly resolveCwd: () => string;
-  readonly workerModel?: ModelChoice | (() => ModelChoice | undefined);
-  readonly workerCompaction?: (
-    model: ModelChoice | undefined,
-  ) => CompactionSettings | null | undefined;
-  readonly getToolPolicy: () => ToolPolicy | undefined;
-  readonly profileResolver: ModelProfileResolver;
-  readonly assertReady?: AssertReadyFn;
-  readonly requestPump?: () => void;
+  readonly launcher: TicketLauncher;
   readonly taskManager: TaskManager;
   readonly readEntries: (
     conversationId: ConversationId,
@@ -339,8 +327,6 @@ function requireTicketId(args: RouterTicketArgs): string {
 }
 
 export function createRouterTicketTool(deps: RouterTicketToolDeps) {
-  const closeDeps = deps.requestPump === undefined ? {} : { requestPump: deps.requestPump };
-
   const handlers: Record<RouterTicketAction, ActionHandler> = {
     create: async (args, api, context) => {
       if (args.title === undefined || args.title.trim() === "") {
@@ -447,23 +433,9 @@ export function createRouterTicketTool(deps: RouterTicketToolDeps) {
 
     start: async (args, api, context) => {
       const rawTicketId = requireTicketId(args);
-      const defaultModel =
-        typeof deps.workerModel === "function" ? deps.workerModel() : deps.workerModel;
       const view = await startProjectTicket(
         api,
-        {
-          ...deps.profileResolver,
-          cwd: deps.resolveCwd(),
-          models: api.models,
-          registry: api.registry,
-          ...(defaultModel === undefined ? {} : { defaultModel }),
-          ...(deps.workerCompaction === undefined
-            ? {}
-            : { workerCompaction: deps.workerCompaction }),
-          toolPolicy: deps.getToolPolicy(),
-          ...(deps.assertReady === undefined ? {} : { assertReady: deps.assertReady }),
-          ...closeDeps,
-        },
+        deps.launcher,
         rawTicketId,
         {
           ...(args.prompt === undefined ? {} : { prompt: args.prompt }),
@@ -487,13 +459,7 @@ export function createRouterTicketTool(deps: RouterTicketToolDeps) {
       }
       const view = await sendTicketMessage(
         api,
-        {
-          ...deps.profileResolver,
-          models: api.models,
-          ...(deps.workerCompaction === undefined
-            ? {}
-            : { workerCompaction: deps.workerCompaction }),
-        },
+        deps.launcher,
         rawTicketId,
         {
           content: args.message,
@@ -536,7 +502,6 @@ export function createRouterTicketTool(deps: RouterTicketToolDeps) {
         api,
         requireTicketId(args),
         args.note == null ? {} : { note: args.note },
-        closeDeps,
         context,
       );
       return ticketViewResult("accept", view, `Accepted ticket ${view.ticket.id} as done.`);
@@ -547,7 +512,6 @@ export function createRouterTicketTool(deps: RouterTicketToolDeps) {
         api,
         requireTicketId(args),
         args.note == null ? {} : { note: args.note },
-        closeDeps,
         context,
       );
       return ticketViewResult("cancel", view, `Cancelled ticket ${view.ticket.id}.`);

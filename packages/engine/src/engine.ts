@@ -28,10 +28,9 @@ import { computeReadinessReport, type EngineRecoveryState } from "./readiness.ts
 import type { EngineStore } from "./store.ts";
 import type { WorkspaceFileIndex } from "./workspace-files.ts";
 
-export {
-  type ExportConfigOptions,
-  formatModelProfiles,
-  type SettingsHandle,
+export type {
+  ExportConfigOptions,
+  SettingsHandle,
 } from "./engine-config.ts";
 export type { EngineOptions } from "./engine-context.ts";
 export { EngineError, type EngineErrorOptions, StoreValidationError } from "./engine-error.ts";

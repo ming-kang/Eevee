@@ -1,7 +1,8 @@
-import { basename, resolve } from "node:path";
+import { resolve } from "node:path";
 import { BACKGROUND_CONTEXT, type Context, withAbortSignal } from "@earendil-works/chord/context";
-import type { Models } from "@earendil-works/pi-ai";
 import {
+  type AgentChange,
+  type CompactionSettings,
   type Conversation,
   ConversationBusy,
   type ConversationId,
@@ -19,7 +20,6 @@ import {
   type CodemodeHandle,
   createManagedExecutionEnv,
   type McpHub,
-  type ModelChoice,
   TaskManager,
 } from "@eevee/agent";
 import {
@@ -31,10 +31,7 @@ import {
 } from "@eevee/memory";
 import {
   type CloseTicketRequest,
-  DEFAULT_ROUTER_CONTEXT_TOKENS,
-  DEFAULT_ROUTER_MEMORY_VIEW_RATIO,
-  DEFAULT_WORKER_CONTEXT_TOKENS,
-  DEFAULT_WORKER_KEEP_RECENT_RATIO,
+  deepEqualJson,
   type ProjectId,
   type ProjectState,
   type RouterSummary,
@@ -44,6 +41,12 @@ import {
 import { resolveTicketDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import type { OpenProjectDeps, ProjectMemoryHandle } from "./project.ts";
+import {
+  defaultWorkerModel,
+  type ProjectConfig,
+  type ResolvedProjectConfig,
+  resolveProjectConfig,
+} from "./project-config.ts";
 import {
   type CompactionUsageTracker,
   createCompactionUsageTracker,
@@ -57,9 +60,7 @@ import {
   reconfigureWorkerCompactions,
   resolveRouterCompactionSettings,
   resolveRouterMemoryBudget,
-  resolveWorkerCompactionSettings,
 } from "./role-config.ts";
-import type { ModelSlots, ToolPolicy } from "./roles.ts";
 import { SerialPass } from "./serial-pass.ts";
 import { ProjectStateFeed } from "./state-feed.ts";
 import {
@@ -69,11 +70,29 @@ import {
   sendTicketMessage,
   startProjectTicket,
 } from "./ticket-execution.ts";
+import { TicketLauncher } from "./ticket-launcher.ts";
 import { validateUserInput } from "./ticket-ops.ts";
 import { type DailyUsageBucket, projectDailyUsage, projectUsage } from "./usage.ts";
 import { deriveRouterActivity, readRouterSummary } from "./views.ts";
 
-export { DEFAULT_ROUTER_CONTEXT_TOKENS, DEFAULT_WORKER_CONTEXT_TOKENS };
+function routerModelChanged(previous: ResolvedProjectConfig, next: ResolvedProjectConfig): boolean {
+  return (
+    !deepEqualJson(previous.modelSlots?.router, next.modelSlots?.router) ||
+    previous.limits.routerContextTokens !== next.limits.routerContextTokens ||
+    previous.limits.routerMemoryViewRatio !== next.limits.routerMemoryViewRatio
+  );
+}
+
+function workerCompactionChanged(
+  previous: ResolvedProjectConfig,
+  next: ResolvedProjectConfig,
+): boolean {
+  return (
+    !deepEqualJson(defaultWorkerModel(previous), defaultWorkerModel(next)) ||
+    previous.limits.workerContextTokens !== next.limits.workerContextTokens ||
+    previous.limits.workerKeepRecentRatio !== next.limits.workerKeepRecentRatio
+  );
+}
 
 export class ProjectRuntime {
   readonly tasks: TaskManager;
@@ -81,15 +100,20 @@ export class ProjectRuntime {
   readonly #deps: OpenProjectDeps;
   readonly #living = new AbortController();
   readonly #livingContext: Context;
-  readonly #projectRoot: string;
-  readonly #title: string;
   readonly #registry: Registry;
+  readonly #launcher: TicketLauncher;
   readonly #ownsTaskManager: boolean;
   readonly #codemode: { readonly handle: CodemodeHandle | undefined; readonly owned: boolean };
   readonly #environments = new Map<string, NodeExecutionEnv>();
   readonly #compactionUsage: CompactionUsageTracker;
 
-  #workspaces: readonly string[];
+  #resolvedFrom: ProjectConfig | undefined;
+  #resolved: ResolvedProjectConfig | undefined;
+  #rejectedConfig: unknown;
+  #applied: ResolvedProjectConfig | undefined;
+  #configError: unknown;
+  #configPass: SerialPass | undefined;
+  #unsubscribeConfig: (() => void) | undefined;
   #harness: Harness | undefined;
   #root: Conversation | undefined;
   #memoryBinding: MemoryBinding | undefined;
@@ -105,23 +129,25 @@ export class ProjectRuntime {
     this.#deps = deps;
     this.projectId = deps.projectId ?? ("project" as ProjectId);
     this.#livingContext = withAbortSignal(this.#living.signal, BACKGROUND_CONTEXT);
-    this.#projectRoot = resolve(deps.cwd);
-    const initialWorkspaces =
-      deps.workspaces !== undefined && deps.workspaces.length > 0
-        ? deps.workspaces
-        : [this.#projectRoot];
-    this.#workspaces = initialWorkspaces.map((dir) => resolve(this.#projectRoot, dir));
-    this.#title = deps.title ?? (basename(this.#projectRoot) || this.#projectRoot);
     this.#registry = createRegistry();
+    this.#launcher = new TicketLauncher({
+      models: deps.models,
+      registry: this.#registry,
+      config: () => this.#config(),
+      ...(deps.settings?.compaction === undefined
+        ? {}
+        : { settingsCompaction: deps.settings.compaction }),
+      ...(deps.assertReady === undefined ? {} : { assertReady: deps.assertReady }),
+    });
     this.#ownsTaskManager = deps.taskManager === undefined;
     this.tasks =
       deps.taskManager ??
       new TaskManager(deps.taskLogPath === undefined ? {} : { logPath: deps.taskLogPath });
-    this.#codemode = resolveCodemode(deps.codemode, () => this.#getToolPolicy());
+    this.#codemode = resolveCodemode(deps.codemode, () => this.#config().toolPolicy);
     this.#compactionUsage = createCompactionUsageTracker(
       () => this.#requireHarness(),
       this.#living.signal,
-      deps.onPumpError,
+      deps.onError,
     );
   }
 
@@ -131,22 +157,19 @@ export class ProjectRuntime {
     readonly memory: ProjectMemoryHandle;
   }> {
     try {
+      const config = this.#config();
       installProjectExtensions({
         projectId: this.projectId,
         registry: this.#registry,
-        deps: this.#deps,
-        title: this.#title,
+        config: () => this.#config(),
+        launcher: this.#launcher,
+        contextDirs: this.#deps.contextDirs,
+        extensions: this.#deps.extensions,
         taskManager: this.tasks,
         codemode: this.#codemode.handle,
         onCompact: this.#compactionUsage.record,
-        getWorkspaces: () => this.#workspaces,
-        getPrimaryWorkspace: () => this.#primaryWorkspace(),
-        getModelSlots: () => this.#getModelSlots(),
-        getWorkerCompaction: (model) => this.#resolveWorkerCompaction(model),
-        getToolPolicy: () => this.#getToolPolicy(),
         getMemoryBinding: () => this.#memoryBinding,
         getHarness: () => this.#requireHarness(),
-        requestPump: () => this.requestPump(),
       });
       this.#unbindMcp = this.#deps.mcpHub?.bindRegistry(this.#registry);
 
@@ -158,7 +181,7 @@ export class ProjectRuntime {
       const harness = await Harness.open(
         storage,
         {
-          models: () => this.#getModels(),
+          models: this.#deps.models,
           registry: this.#registry,
           settings,
           ...(this.#deps.onReport === undefined ? {} : { onReport: this.#deps.onReport }),
@@ -171,17 +194,11 @@ export class ProjectRuntime {
       const root = await openRootConversation({
         harness,
         registry: this.#registry,
-        projectRoot: this.#projectRoot,
-        models: this.#getModels(),
-        hasModelSlots: this.#deps.modelSlots !== undefined,
-        routerModel: this.#getModelSlots().router,
-        routerContextTokens: this.#getRouterContextTokens(),
-        routerMemoryViewRatio: this.#getRouterMemoryViewRatio(),
-        toolPolicy: this.#getToolPolicy(),
-        ...(this.#deps.memoryBudget === undefined ? {} : { memoryBudget: this.#deps.memoryBudget }),
-        ...(this.#deps.settings?.compaction === undefined
-          ? {}
-          : { settingsCompaction: this.#deps.settings.compaction }),
+        cwd: config.workspaces[0],
+        hasModelSlots: config.modelSlots !== undefined,
+        routerModel: config.modelSlots?.router,
+        compaction: this.#routerCompaction(config),
+        toolPolicy: config.toolPolicy,
         context: BACKGROUND_CONTEXT,
       });
       this.#root = root;
@@ -198,57 +215,49 @@ export class ProjectRuntime {
           ),
         summarizer: () => {
           if (this.#deps.memorySummarizer !== undefined) return this.#deps.memorySummarizer();
-          const choice = this.#getModelSlots().dreamer;
-          return choice === undefined ? undefined : createSummarizer(this.#getModels(), choice);
+          const choice = this.#config().modelSlots?.dreamer;
+          return choice === undefined ? undefined : createSummarizer(this.#deps.models(), choice);
         },
         harness,
         context: this.#livingContext,
-        label: this.#title,
-        ...(this.#deps.onPumpError === undefined
+        label: config.title,
+        ...(this.#deps.onError === undefined
           ? {}
-          : { onError: (error) => this.#deps.onPumpError?.(error) }),
+          : { onError: (error) => this.#deps.onError?.(error) }),
       });
       this.#dreamer = dreamer;
       this.#memoryBinding = {
         store: memoryStore,
-        budget: () =>
-          resolveRouterMemoryBudget({
-            models: this.#getModels(),
-            model: this.#getModelSlots().router,
-            routerContextTokens: this.#getRouterContextTokens(),
-            routerMemoryViewRatio: this.#getRouterMemoryViewRatio(),
+        budget: () => {
+          const current = this.#config();
+          return resolveRouterMemoryBudget({
+            models: this.#deps.models(),
+            model: current.modelSlots?.router,
+            routerContextTokens: current.limits.routerContextTokens,
+            routerMemoryViewRatio: current.limits.routerMemoryViewRatio,
             ...(this.#deps.memoryBudget === undefined
               ? {}
               : { memoryBudget: this.#deps.memoryBudget }),
-          }),
+          });
+        },
         sync: (context) => dreamer.sync(context),
       };
 
+      const onError = this.#reportUnlessClosed();
       this.#stateFeed = new ProjectStateFeed(harness, this.projectId, {
         context: this.#livingContext,
         taskManager: this.tasks,
-        ...(this.#deps.onPumpError === undefined ? {} : { onError: this.#deps.onPumpError }),
+        ...(this.#deps.onError === undefined ? {} : { onError: this.#deps.onError }),
       });
       this.#pump = new ProjectPump(harness, {
-        ...(this.#deps.maxActiveWorkers === undefined
-          ? {}
-          : { maxActiveWorkers: this.#deps.maxActiveWorkers }),
+        maxActiveWorkers: () => this.#config().limits.maxActiveWorkers,
         context: this.#livingContext,
-        ...(this.#deps.onPumpError === undefined ? {} : { onError: this.#deps.onPumpError }),
+        ...(this.#deps.onError === undefined ? {} : { onError: this.#deps.onError }),
       });
 
-      this.#mcpSyncPass = new SerialPass(
-        async () => {
-          if (!this.#living.signal.aborted) await this.reconfigureTools(this.#livingContext);
-        },
-        this.#deps.onPumpError === undefined
-          ? {}
-          : {
-              onError: (error) => {
-                if (!this.#living.signal.aborted) this.#deps.onPumpError?.(error);
-              },
-            },
-      );
+      this.#mcpSyncPass = new SerialPass(async () => {
+        if (!this.#living.signal.aborted) await this.#reconfigureTools(this.#livingContext);
+      }, onError);
       if (this.#deps.mcpHub !== undefined) {
         this.#unsubscribeMcp = this.#deps.mcpHub.subscribe(() => {
           this.#mcpSyncPass?.request();
@@ -256,12 +265,19 @@ export class ProjectRuntime {
         this.#mcpSyncPass.request();
       }
 
-      await this.reconfigureTools(this.#livingContext);
-      await this.#reconfigureOpenWorkerCompactions(this.#livingContext);
+      this.#applied = config;
+      this.#configPass = new SerialPass(() => this.#applyConfigChanges(), onError);
+      this.#unsubscribeConfig = this.#deps.config.subscribe(() => {
+        this.#configPass?.request();
+      });
+
+      await this.#reconfigureTools(this.#livingContext);
+      await reconfigureWorkerCompactions(harness, this.#launcher, this.#livingContext);
       await dreamer.sync(this.#livingContext);
       dreamer.wake();
       this.#pump.request();
       harness.resume();
+      this.#configPass.request();
       return { harness, root, memory: { store: memoryStore, dreamer } };
     } catch (error) {
       await this.close().catch(() => undefined);
@@ -279,8 +295,14 @@ export class ProjectRuntime {
     return this.#stateFeed.subscribe(listener);
   }
 
-  requestPump(): void {
-    this.#pump?.request();
+  async configApplied(context: Context): Promise<void> {
+    context.abortSignal?.throwIfAborted();
+    const pass = this.#configPass;
+    if (pass === undefined) throw new Error("Project config is not open");
+    pass.request();
+    await pass.idle();
+    context.abortSignal?.throwIfAborted();
+    if (this.#configError !== undefined) throw this.#configError;
   }
 
   async sendRouterMessage(content: UserInput, context: Context): Promise<RouterSummary> {
@@ -324,30 +346,7 @@ export class ProjectRuntime {
     input: StartTicketRequest | undefined,
     context: Context,
   ): Promise<TicketView> {
-    const slots = this.#getModelSlots();
-    const defaultModel = slots.worker ?? slots.router;
-    return startProjectTicket(
-      this.#requireHarness(),
-      {
-        cwd: this.#primaryWorkspace(),
-        models: this.#getModels(),
-        registry: this.#registry.snapshot(),
-        ...(defaultModel === undefined ? {} : { defaultModel }),
-        workerCompaction: (model) => this.#resolveWorkerCompaction(model),
-        toolPolicy: this.#getToolPolicy(),
-        ...(this.#deps.modelProfileList === undefined
-          ? {}
-          : { modelProfileList: this.#deps.modelProfileList }),
-        ...(this.#deps.resolveModelProfile === undefined
-          ? {}
-          : { resolveModelProfile: this.#deps.resolveModelProfile }),
-        ...(this.#deps.assertReady === undefined ? {} : { assertReady: this.#deps.assertReady }),
-        requestPump: () => this.requestPump(),
-      },
-      ticketId,
-      input,
-      context,
-    );
+    return startProjectTicket(this.#requireHarness(), this.#launcher, ticketId, input, context);
   }
 
   sendTicketMessage(
@@ -355,22 +354,7 @@ export class ProjectRuntime {
     input: SendTicketInput,
     context: Context,
   ): Promise<TicketView> {
-    return sendTicketMessage(
-      this.#requireHarness(),
-      {
-        models: this.#getModels(),
-        workerCompaction: (model) => this.#resolveWorkerCompaction(model),
-        ...(this.#deps.modelProfileList === undefined
-          ? {}
-          : { modelProfileList: this.#deps.modelProfileList }),
-        ...(this.#deps.resolveModelProfile === undefined
-          ? {}
-          : { resolveModelProfile: this.#deps.resolveModelProfile }),
-      },
-      ticketId,
-      input,
-      context,
-    );
+    return sendTicketMessage(this.#requireHarness(), this.#launcher, ticketId, input, context);
   }
 
   acceptTicket(
@@ -378,13 +362,7 @@ export class ProjectRuntime {
     input: CloseTicketRequest | undefined,
     context: Context,
   ): Promise<TicketView> {
-    return acceptProjectTicket(
-      this.#requireHarness(),
-      ticketId,
-      input,
-      { requestPump: () => this.requestPump() },
-      context,
-    );
+    return acceptProjectTicket(this.#requireHarness(), ticketId, input, context);
   }
 
   cancelTicket(
@@ -392,13 +370,7 @@ export class ProjectRuntime {
     input: CloseTicketRequest | undefined,
     context: Context,
   ): Promise<TicketView> {
-    return cancelProjectTicket(
-      this.#requireHarness(),
-      ticketId,
-      input,
-      { requestPump: () => this.requestPump() },
-      context,
-    );
+    return cancelProjectTicket(this.#requireHarness(), ticketId, input, context);
   }
 
   async resolveTicketConversation(ticketId: string, context: Context): Promise<Conversation> {
@@ -484,123 +456,114 @@ export class ProjectRuntime {
     context.abortSignal?.throwIfAborted();
   }
 
-  reconfigureTools(context: Context): Promise<void> {
-    return reconfigureRoles(
-      this.#requireHarness(),
-      this.#requireRoot(),
-      this.#registry.snapshot(),
-      this.#getToolPolicy(),
-      context,
-    );
-  }
-
-  async reconfigureRouterModel(model: ModelChoice | undefined, context: Context): Promise<void> {
-    const compaction = resolveRouterCompactionSettings({
-      models: this.#getModels(),
-      model,
-      routerContextTokens: this.#getRouterContextTokens(),
-      routerMemoryViewRatio: this.#getRouterMemoryViewRatio(),
-      ...(this.#deps.memoryBudget === undefined ? {} : { memoryBudget: this.#deps.memoryBudget }),
-      ...(this.#deps.settings?.compaction === undefined
-        ? {}
-        : { settingsCompaction: this.#deps.settings.compaction }),
-    });
-    await Promise.all([
-      this.#requireRoot().configure(
-        {
-          model: model === undefined ? null : { provider: model.provider, modelId: model.modelId },
-          thinkingLevel: model?.thinkingLevel ?? null,
-          ...(compaction === undefined ? {} : { compaction }),
-        },
-        context,
-      ),
-      this.#reconfigureOpenWorkerCompactions(context),
-    ]);
-    this.#dreamer?.wake();
-  }
-
-  async reconfigureWorkspaces(workspaces: readonly string[], context: Context): Promise<void> {
-    if (workspaces.length === 0) {
-      throw new RangeError("reconfigureWorkspaces requires at least one workspace");
-    }
-    const previousPrimary = this.#primaryWorkspace();
-    const next = workspaces.map((dir) => resolve(previousPrimary, dir));
-    this.#workspaces = next;
-    const nextPrimary = next[0] ?? this.#projectRoot;
-    if (nextPrimary !== previousPrimary) {
-      await this.#requireRoot().configure({ cwd: nextPrimary }, context);
-    }
-  }
-
   close(): Promise<void> {
     this.#closePromise ??= this.#dispose();
     return this.#closePromise;
   }
 
-  #getModels(): Models {
-    return typeof this.#deps.models === "function" ? this.#deps.models() : this.#deps.models;
+  #config(): ResolvedProjectConfig {
+    const raw = this.#deps.config.current();
+    if (this.#resolved === undefined || raw !== this.#resolvedFrom) {
+      this.#resolvedFrom = raw;
+      try {
+        this.#resolved = resolveProjectConfig(raw);
+        this.#rejectedConfig = undefined;
+      } catch (error) {
+        if (this.#resolved === undefined) throw error;
+        this.#rejectedConfig = error;
+      }
+    }
+    return this.#resolved;
   }
 
-  #getModelSlots(): ModelSlots {
-    const option = this.#deps.modelSlots;
-    return typeof option === "function" ? option() : (option ?? {});
+  async #applyConfigChanges(): Promise<void> {
+    if (this.#living.signal.aborted) return;
+    const previous = this.#applied;
+    const next = this.#config();
+    try {
+      if (this.#rejectedConfig !== undefined) throw this.#rejectedConfig;
+      if (previous !== undefined && previous !== next) {
+        await this.#reconcileConfig(previous, next, this.#livingContext);
+      }
+      this.#applied = next;
+      this.#configError = undefined;
+    } catch (error) {
+      this.#configError = error;
+      throw error;
+    }
   }
 
-  #getRouterContextTokens(): number {
-    const option = this.#deps.routerContextTokens;
-    return typeof option === "function" ? option() : (option ?? DEFAULT_ROUTER_CONTEXT_TOKENS);
+  async #reconcileConfig(
+    previous: ResolvedProjectConfig,
+    next: ResolvedProjectConfig,
+    context: Context,
+  ): Promise<void> {
+    const cwdChanged = previous.workspaces[0] !== next.workspaces[0];
+    const routerChanged = routerModelChanged(previous, next);
+    if (cwdChanged || routerChanged) {
+      await this.#requireRoot().configure(
+        {
+          ...(cwdChanged ? { cwd: next.workspaces[0] } : {}),
+          ...(routerChanged ? this.#routerModelChange(next) : {}),
+        },
+        context,
+      );
+    }
+    if (!deepEqualJson(previous.toolPolicy, next.toolPolicy)) {
+      await this.#reconfigureTools(context);
+    }
+    if (workerCompactionChanged(previous, next)) {
+      await reconfigureWorkerCompactions(this.#requireHarness(), this.#launcher, context);
+    }
+    if (previous.limits.maxActiveWorkers !== next.limits.maxActiveWorkers) {
+      this.#pump?.request();
+    }
+    if (routerChanged || !deepEqualJson(previous.modelSlots?.dreamer, next.modelSlots?.dreamer)) {
+      this.#dreamer?.wake();
+    }
   }
 
-  #getRouterMemoryViewRatio(): number {
-    const option = this.#deps.routerMemoryViewRatio;
-    return typeof option === "function" ? option() : (option ?? DEFAULT_ROUTER_MEMORY_VIEW_RATIO);
+  #routerModelChange(config: ResolvedProjectConfig): AgentChange {
+    const model = config.modelSlots?.router;
+    const compaction = this.#routerCompaction(config);
+    return {
+      model: model === undefined ? null : { provider: model.provider, modelId: model.modelId },
+      thinkingLevel: model?.thinkingLevel ?? null,
+      ...(compaction === undefined ? {} : { compaction }),
+    };
   }
 
-  #getWorkerContextTokens(): number {
-    const option = this.#deps.workerContextTokens;
-    return typeof option === "function" ? option() : (option ?? DEFAULT_WORKER_CONTEXT_TOKENS);
-  }
-
-  #getWorkerKeepRecentRatio(): number {
-    const option = this.#deps.workerKeepRecentRatio;
-    return typeof option === "function" ? option() : (option ?? DEFAULT_WORKER_KEEP_RECENT_RATIO);
-  }
-
-  #resolveWorkerCompaction(model: ModelChoice | undefined) {
-    return resolveWorkerCompactionSettings({
-      models: this.#getModels(),
-      model,
-      workerContextTokens: this.#getWorkerContextTokens(),
-      workerKeepRecentRatio: this.#getWorkerKeepRecentRatio(),
+  #routerCompaction(config: ResolvedProjectConfig): CompactionSettings | null | undefined {
+    return resolveRouterCompactionSettings({
+      models: this.#deps.models(),
+      model: config.modelSlots?.router,
+      routerContextTokens: config.limits.routerContextTokens,
+      routerMemoryViewRatio: config.limits.routerMemoryViewRatio,
+      ...(this.#deps.memoryBudget === undefined ? {} : { memoryBudget: this.#deps.memoryBudget }),
       ...(this.#deps.settings?.compaction === undefined
         ? {}
         : { settingsCompaction: this.#deps.settings.compaction }),
     });
   }
 
-  #reconfigureOpenWorkerCompactions(context: Context): Promise<void> {
-    const slots = this.#getModelSlots();
-    return reconfigureWorkerCompactions({
-      harness: this.#requireHarness(),
-      models: this.#getModels(),
-      defaultWorkerModel: slots.worker ?? slots.router,
-      workerContextTokens: this.#getWorkerContextTokens(),
-      workerKeepRecentRatio: this.#getWorkerKeepRecentRatio(),
-      ...(this.#deps.settings?.compaction === undefined
-        ? {}
-        : { settingsCompaction: this.#deps.settings.compaction }),
+  #reconfigureTools(context: Context): Promise<void> {
+    return reconfigureRoles(
+      this.#requireHarness(),
+      this.#requireRoot(),
+      this.#registry.snapshot(),
+      this.#config().toolPolicy,
       context,
-    });
+    );
   }
 
-  #getToolPolicy(): ToolPolicy | undefined {
-    return typeof this.#deps.toolPolicy === "function"
-      ? this.#deps.toolPolicy()
-      : this.#deps.toolPolicy;
-  }
-
-  #primaryWorkspace(): string {
-    return this.#workspaces[0] ?? this.#projectRoot;
+  #reportUnlessClosed(): { readonly onError?: (error: unknown) => void } {
+    const report = this.#deps.onError;
+    if (report === undefined) return {};
+    return {
+      onError: (error) => {
+        if (!this.#living.signal.aborted) report(error);
+      },
+    };
   }
 
   #requireHarness(): Harness {
@@ -614,7 +577,7 @@ export class ProjectRuntime {
   }
 
   #envForTarget(targetCwd: string | undefined): NodeExecutionEnv {
-    const primary = this.#primaryWorkspace();
+    const primary = this.#config().workspaces[0];
     const cwd = targetCwd === undefined ? primary : resolve(primary, targetCwd);
     let environment = this.#environments.get(cwd);
     if (environment === undefined) {
@@ -626,6 +589,9 @@ export class ProjectRuntime {
 
   async #dispose(): Promise<void> {
     this.#living.abort();
+    this.#unsubscribeConfig?.();
+    this.#configPass?.close();
+    await this.#configPass?.idle();
     this.#unsubscribeMcp?.();
     this.#mcpSyncPass?.close();
     await this.#mcpSyncPass?.idle();

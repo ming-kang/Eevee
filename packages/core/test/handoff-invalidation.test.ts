@@ -23,6 +23,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import {
+  createProjectConfigCell,
   HANDOFF_MAX_CHARS,
   NOTICE_ENTRY_KIND,
   openProject,
@@ -84,15 +85,17 @@ test("Natural Handoff: no worker collab tools, silent while bg task running, del
   let project: ProjectHandle | undefined;
   try {
     project = await openProject(new MemoryStorage(), {
-      cwd: dir,
-      models,
-      modelSlots: {
-        router: { provider: faux.provider.id, modelId: MODEL_ID },
-        worker: { provider: faux.provider.id, modelId: MODEL_ID },
-      },
-      backgroundAfterMs: 120,
+      config: createProjectConfigCell({
+        workspaces: [dir],
+        modelSlots: {
+          router: { provider: faux.provider.id, modelId: MODEL_ID },
+          worker: { provider: faux.provider.id, modelId: MODEL_ID },
+        },
+        limits: { backgroundAfterMs: 120 },
+      }),
+      models: () => models,
       codemode: false,
-      baseExtensionOptions: { globalDir: join(dir, "no-global") },
+      contextDirs: { globalDir: join(dir, "no-global") },
     });
 
     const brain: FauxResponseFactory = (context) => {
@@ -175,14 +178,16 @@ test("Natural Handoff truncates overly long answers and points to ticket(logs)",
   let project: ProjectHandle | undefined;
   try {
     project = await openProject(new MemoryStorage(), {
-      cwd: dir,
-      models,
-      modelSlots: {
-        router: { provider: faux.provider.id, modelId: MODEL_ID },
-        worker: { provider: faux.provider.id, modelId: MODEL_ID },
-      },
+      config: createProjectConfigCell({
+        workspaces: [dir],
+        modelSlots: {
+          router: { provider: faux.provider.id, modelId: MODEL_ID },
+          worker: { provider: faux.provider.id, modelId: MODEL_ID },
+        },
+      }),
+      models: () => models,
       codemode: false,
-      baseExtensionOptions: { globalDir: join(dir, "no-global") },
+      contextDirs: { globalDir: join(dir, "no-global") },
     });
 
     faux.setResponses(
@@ -231,14 +236,16 @@ test("cancel and accept atomically invalidate queued Handoff in Router InboxDoc 
 
     try {
       project = await openProject(new MemoryStorage(), {
-        cwd: dir,
-        models,
-        modelSlots: {
-          router: { provider: faux.provider.id, modelId: MODEL_ID },
-          worker: { provider: faux.provider.id, modelId: MODEL_ID },
-        },
+        config: createProjectConfigCell({
+          workspaces: [dir],
+          modelSlots: {
+            router: { provider: faux.provider.id, modelId: MODEL_ID },
+            worker: { provider: faux.provider.id, modelId: MODEL_ID },
+          },
+        }),
+        models: () => models,
         codemode: false,
-        baseExtensionOptions: { globalDir: join(dir, "no-global") },
+        contextDirs: { globalDir: join(dir, "no-global") },
       });
 
       const brain: FauxResponseFactory = async (context) => {
@@ -367,15 +374,17 @@ test("cancel kills background tasks silently, pause spares background tasks, and
 
   try {
     project = await openProject(new MemoryStorage(), {
-      cwd: dir,
-      models,
-      modelSlots: {
-        router: { provider: faux.provider.id, modelId: MODEL_ID },
-        worker: { provider: faux.provider.id, modelId: MODEL_ID },
-      },
-      backgroundAfterMs: 120,
+      config: createProjectConfigCell({
+        workspaces: [dir],
+        modelSlots: {
+          router: { provider: faux.provider.id, modelId: MODEL_ID },
+          worker: { provider: faux.provider.id, modelId: MODEL_ID },
+        },
+        limits: { backgroundAfterMs: 120 },
+      }),
+      models: () => models,
       codemode: false,
-      baseExtensionOptions: { globalDir: join(dir, "no-global") },
+      contextDirs: { globalDir: join(dir, "no-global") },
     });
 
     const brain: FauxResponseFactory = async (context, options) => {
@@ -481,14 +490,16 @@ test("multiple concurrent handoffs batch into one Router run and router.pause pr
 
   try {
     project = await openProject(new MemoryStorage(), {
-      cwd: dir,
-      models,
-      modelSlots: {
-        router: { provider: faux.provider.id, modelId: MODEL_ID },
-        worker: { provider: faux.provider.id, modelId: MODEL_ID },
-      },
+      config: createProjectConfigCell({
+        workspaces: [dir],
+        modelSlots: {
+          router: { provider: faux.provider.id, modelId: MODEL_ID },
+          worker: { provider: faux.provider.id, modelId: MODEL_ID },
+        },
+      }),
+      models: () => models,
       codemode: false,
-      baseExtensionOptions: { globalDir: join(dir, "no-global") },
+      contextDirs: { globalDir: join(dir, "no-global") },
     });
 
     const brain: FauxResponseFactory = async (context, options) => {

@@ -15,7 +15,7 @@ import {
 } from "@earendil-works/pi-ai";
 import type { ConversationWatch } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
-import { openProject, type ProjectHandle } from "@eevee/core";
+import { createProjectConfigCell, openProject, type ProjectHandle } from "@eevee/core";
 import {
   ConversationPatchEventSchema,
   type ConversationViewPayload,
@@ -108,12 +108,14 @@ test("Harness conversation views and patches satisfy the protocol schemas client
   const patches: unknown[] = [];
   try {
     project = await openProject(new MemoryStorage(), {
-      cwd: dir,
-      models,
-      modelSlots: { router: { provider: faux.provider.id, modelId: MODEL_ID } },
+      config: createProjectConfigCell({
+        workspaces: [dir],
+        modelSlots: { router: { provider: faux.provider.id, modelId: MODEL_ID } },
+      }),
+      models: () => models,
       settings: { retry: { enabled: false } },
       codemode: false,
-      baseExtensionOptions: { globalDir: join(dir, "no-global") },
+      contextDirs: { globalDir: join(dir, "no-global") },
     });
     const opened = project;
 

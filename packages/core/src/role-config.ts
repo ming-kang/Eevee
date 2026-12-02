@@ -29,6 +29,7 @@ import {
   type ToolPolicy,
   type WorkerRole,
 } from "./roles.ts";
+import type { TicketLauncher } from "./ticket-launcher.ts";
 
 export function sameExtensionOrder(
   current: readonly Extension[],
@@ -223,17 +224,12 @@ function sameCompactionSettings(
   );
 }
 
-export async function reconfigureWorkerCompactions(options: {
-  readonly harness: Harness;
-  readonly models: Models;
-  readonly defaultWorkerModel: ModelChoice | undefined;
-  readonly workerContextTokens: number;
-  readonly workerKeepRecentRatio: number;
-  readonly settingsCompaction?: CompactionSettings;
-  readonly context: Context;
-}): Promise<void> {
-  if (options.settingsCompaction !== undefined) return;
-  const tickets = await readTickets(options.harness, options.context);
+export async function reconfigureWorkerCompactions(
+  harness: Harness,
+  launcher: TicketLauncher,
+  context: Context,
+): Promise<void> {
+  const tickets = await readTickets(harness, context);
   await Promise.all(
     tickets
       .filter(
@@ -245,20 +241,18 @@ export async function reconfigureWorkerCompactions(options: {
       .map(async (ticket) => {
         const execution = ticket.execution;
         if (execution === undefined) return;
+        const compaction = launcher.workerCompaction(
+          execution.model ?? launcher.defaultWorkerModel(),
+        );
+        if (compaction === undefined) return;
         const convId = execution.conversationId as ConversationId;
         const [conversation, state] = await Promise.all([
-          options.harness.conversation(convId, options.context),
-          options.harness.snapshot(AgentDoc, convId, options.context),
+          harness.conversation(convId, context),
+          harness.snapshot(AgentDoc, convId, context),
         ]);
         if (conversation === undefined) return;
-        const compaction = resolveWorkerCompactionSettings({
-          models: options.models,
-          model: execution.model ?? options.defaultWorkerModel,
-          workerContextTokens: options.workerContextTokens,
-          workerKeepRecentRatio: options.workerKeepRecentRatio,
-        });
-        if (compaction !== undefined && !sameCompactionSettings(state?.compaction, compaction)) {
-          await conversation.configure({ compaction }, options.context);
+        if (!sameCompactionSettings(state?.compaction, compaction)) {
+          await conversation.configure({ compaction }, context);
         }
       }),
   );
@@ -267,35 +261,20 @@ export async function reconfigureWorkerCompactions(options: {
 export async function openRootConversation(options: {
   readonly harness: Harness;
   readonly registry: Registry;
-  readonly projectRoot: string;
-  readonly models: Models;
+  readonly cwd: string;
   readonly hasModelSlots: boolean;
   readonly routerModel: ModelChoice | undefined;
-  readonly routerContextTokens: number;
-  readonly routerMemoryViewRatio?: number;
+  readonly compaction: CompactionSettings | null | undefined;
   readonly toolPolicy: ToolPolicy | undefined;
-  readonly memoryBudget?: () => RecallBudget;
-  readonly settingsCompaction?: CompactionSettings;
   readonly context: Context;
 }): Promise<Conversation> {
-  const initialCompaction = resolveRouterCompactionSettings({
-    models: options.models,
-    model: options.routerModel,
-    routerContextTokens: options.routerContextTokens,
-    ...(options.routerMemoryViewRatio === undefined
-      ? {}
-      : { routerMemoryViewRatio: options.routerMemoryViewRatio }),
-    ...(options.memoryBudget === undefined ? {} : { memoryBudget: options.memoryBudget }),
-    ...(options.settingsCompaction === undefined
-      ? {}
-      : { settingsCompaction: options.settingsCompaction }),
-  });
+  const { compaction } = options;
   const snapshot = options.registry.snapshot();
   const routerAgent = buildRouterAgent({
     snapshot,
     ...(options.routerModel === undefined ? {} : { model: options.routerModel }),
-    cwd: options.projectRoot,
-    ...(initialCompaction == null ? {} : { compaction: initialCompaction }),
+    cwd: options.cwd,
+    ...(compaction == null ? {} : { compaction }),
     toolPolicy: options.toolPolicy,
   });
 
@@ -321,7 +300,7 @@ export async function openRootConversation(options: {
     await root.configure(
       {
         ...routerAgent,
-        ...(initialCompaction === undefined ? {} : { compaction: initialCompaction }),
+        ...(compaction === undefined ? {} : { compaction }),
         tools: filters.tools,
         modelTools: filters.modelTools,
         ...clearModelFields,

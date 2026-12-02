@@ -1,15 +1,11 @@
-import { resolve } from "node:path";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
-import type { Models, ModelThinkingLevel } from "@earendil-works/pi-ai";
 import {
-  type CompactionSettings,
   ConversationBusy,
   type ConversationHandle,
   type ConversationId,
   configure,
   type InputSubmissionDraft,
   LiveDoc,
-  type RegistrySnapshot,
   ROOT_CONVERSATION_ID,
   UserEntry,
   type UserInput,
@@ -31,8 +27,8 @@ import { ProjectError } from "./errors.ts";
 import { formatWorkerBriefing } from "./format.ts";
 import { expirePendingInboxInTx } from "./inbox-ops.ts";
 import { invalidateTicketNoticesInTx, isStaleExecutionNotice } from "./notice.ts";
-import { buildWorkerAgent, type ToolPolicy } from "./roles.ts";
 import { settleWithdrawnNotices, withdrawQueuedNotices } from "./submission-queue.ts";
+import type { TicketLauncher } from "./ticket-launcher.ts";
 import {
   assertDraftTicket,
   mutateTicketInTx,
@@ -40,37 +36,7 @@ import {
   readTicketViewByRawId,
   validateUserInput,
 } from "./ticket-ops.ts";
-import { type ModelProfileResolver, resolveTicketModelChoice } from "./ticket-profile.ts";
 import { deriveTicketActivity, readTicketView } from "./views.ts";
-
-export type AssertReadyFn = (
-  target: "router" | "worker",
-  options?: {
-    readonly cwd?: string;
-    readonly profile?: string;
-    readonly model?: ModelChoice;
-  },
-) => void | Promise<void>;
-
-export type StartTicketDeps = ModelProfileResolver & {
-  readonly cwd: string;
-  readonly models: Models;
-  readonly registry: RegistrySnapshot;
-  readonly defaultModel?: ModelChoice;
-  readonly workerCompaction?: (
-    model: ModelChoice | undefined,
-  ) => CompactionSettings | null | undefined;
-  readonly toolPolicy?: ToolPolicy;
-  readonly assertReady?: AssertReadyFn;
-  readonly requestPump?: () => void;
-};
-
-export type SendTicketDeps = ModelProfileResolver & {
-  readonly models?: Models;
-  readonly workerCompaction?: (
-    model: ModelChoice | undefined,
-  ) => CompactionSettings | null | undefined;
-};
 
 export type SendTicketInput = {
   readonly content: UserInput;
@@ -78,10 +44,6 @@ export type SendTicketInput = {
   readonly model?: ModelChoice;
   readonly requestId?: string;
   readonly onAbort?: InputSubmissionDraft["onAbort"];
-};
-
-export type CloseTicketDeps = {
-  readonly requestPump?: () => void;
 };
 
 async function requireTicketConversation(
@@ -148,7 +110,7 @@ function assertOpenForClose(
 
 export async function startProjectTicket(
   host: ProjectMutationHost,
-  deps: StartTicketDeps,
+  launcher: TicketLauncher,
   rawTicketId: string,
   input: StartTicketRequest = {},
   context: Context = BACKGROUND_CONTEXT,
@@ -156,22 +118,11 @@ export async function startProjectTicket(
   const existing = await resolveTicketDoc(host, rawTicketId, context);
   assertDraftTicket(existing, "start");
 
-  const resolved = await resolveTicketModelChoice({
-    resolver: deps,
-    models: deps.models,
+  const plan = await launcher.planStart({
+    ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
     ...(input.profile === undefined ? {} : { profile: input.profile }),
     ...(input.model === undefined ? {} : { model: input.model }),
-    ...(deps.defaultModel === undefined ? {} : { defaultModel: deps.defaultModel }),
   });
-
-  const cwd = resolve(deps.cwd, input.cwd ?? ".");
-  await deps.assertReady?.("worker", {
-    cwd,
-    ...(resolved.profileId === undefined ? {} : { profile: resolved.profileId }),
-    ...(resolved.model === undefined ? {} : { model: resolved.model }),
-  });
-
-  const thinkingLevel: ModelThinkingLevel | undefined = resolved.model?.thinkingLevel;
 
   await mutateTicketInTx(
     host,
@@ -184,16 +135,7 @@ export async function startProjectTicket(
       });
 
       const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
-      const compaction = deps.workerCompaction?.(resolved.model);
-      const workerAgent = buildWorkerAgent({
-        snapshot: deps.registry,
-        ...(resolved.model === undefined ? {} : { model: resolved.model }),
-        ...(thinkingLevel === undefined ? {} : { thinkingLevel }),
-        ...(compaction == null ? {} : { compaction }),
-        cwd,
-        toolPolicy: deps.toolPolicy,
-      });
-      await configure(tx, conversation.id, workerAgent);
+      await configure(tx, conversation.id, plan.agent);
       await tx.appendEntry(UserEntry, conversation.id, {
         model: [{ role: "user", content: briefing, timestamp: now }],
       });
@@ -203,9 +145,9 @@ export async function startProjectTicket(
       ticket.updatedAt = now;
       ticket.execution = {
         conversationId: conversation.id,
-        cwd,
-        ...(resolved.profileId === undefined ? {} : { profile: resolved.profileId }),
-        ...(resolved.model === undefined ? {} : { model: resolved.model }),
+        cwd: plan.cwd,
+        ...(plan.profileId === undefined ? {} : { profile: plan.profileId }),
+        ...(plan.model === undefined ? {} : { model: plan.model }),
         epoch: 1,
       };
       index.ticketByConversation[String(conversation.id)] = ticket.id;
@@ -214,13 +156,12 @@ export async function startProjectTicket(
     context,
   );
 
-  deps.requestPump?.();
   return readTicketView(host, existing.id, context);
 }
 
 export async function sendTicketMessage(
   host: ProjectMutationHost,
-  deps: SendTicketDeps,
+  launcher: TicketLauncher,
   rawTicketId: string,
   input: SendTicketInput,
   context: Context = BACKGROUND_CONTEXT,
@@ -232,9 +173,7 @@ export async function sendTicketMessage(
     `Ticket ${existing.id} is ${existing.status} and cannot receive messages.`,
   );
 
-  const resolved = await resolveTicketModelChoice({
-    resolver: deps,
-    ...(deps.models === undefined ? {} : { models: deps.models }),
+  const modelSwitch = launcher.resolveSwitch({
     ...(input.profile === undefined ? {} : { profile: input.profile }),
     ...(input.model === undefined ? {} : { model: input.model }),
   });
@@ -252,14 +191,14 @@ export async function sendTicketMessage(
         convId,
       );
 
-      if (resolved.hasChange && resolved.model !== undefined) {
-        execution.model = resolved.model;
-        if (resolved.profileId !== undefined) execution.profile = resolved.profileId;
+      if (modelSwitch !== undefined) {
+        const { model, profileId, compaction } = modelSwitch;
+        execution.model = model;
+        if (profileId !== undefined) execution.profile = profileId;
         else delete execution.profile;
-        const compaction = deps.workerCompaction?.(resolved.model);
         await configure(tx, convId, {
-          model: { provider: resolved.model.provider, modelId: resolved.model.modelId },
-          thinkingLevel: resolved.model.thinkingLevel ?? null,
+          model: { provider: model.provider, modelId: model.modelId },
+          thinkingLevel: model.thinkingLevel ?? null,
           ...(compaction === undefined ? {} : { compaction }),
         });
       }
@@ -375,7 +314,6 @@ async function closeProjectTicket(
   rawTicketId: string,
   targetStatus: "done" | "cancelled",
   input: CloseTicketRequest = {},
-  deps: CloseTicketDeps = {},
   context: Context = BACKGROUND_CONTEXT,
 ): Promise<TicketView> {
   const existing = await resolveTicketDoc(host, rawTicketId, context);
@@ -420,7 +358,6 @@ async function closeProjectTicket(
         : await host.conversation(committed.convId, context));
     await conv?.abort(context, { background: true });
   }
-  deps.requestPump?.();
   return readTicketView(host, existing.id, context);
 }
 
@@ -428,18 +365,16 @@ export function acceptProjectTicket(
   host: ProjectMutationHost,
   rawTicketId: string,
   input?: CloseTicketRequest,
-  deps?: CloseTicketDeps,
   context: Context = BACKGROUND_CONTEXT,
 ): Promise<TicketView> {
-  return closeProjectTicket(host, rawTicketId, "done", input, deps, context);
+  return closeProjectTicket(host, rawTicketId, "done", input, context);
 }
 
 export function cancelProjectTicket(
   host: ProjectMutationHost,
   rawTicketId: string,
   input?: CloseTicketRequest,
-  deps?: CloseTicketDeps,
   context: Context = BACKGROUND_CONTEXT,
 ): Promise<TicketView> {
-  return closeProjectTicket(host, rawTicketId, "cancelled", input, deps, context);
+  return closeProjectTicket(host, rawTicketId, "cancelled", input, context);
 }

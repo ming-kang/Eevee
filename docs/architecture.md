@@ -50,6 +50,12 @@ Router 与 Worker 共享同一 Agent 底座，差异体现在挂载的扩展：
 | `eevee.memory`（二叉森林记忆） | ✓ | — |
 | 编排扩展 | `eevee.router` | `eevee.worker` |
 
+## 项目配置
+
+- **单一来源**：core 只通过 `ProjectConfigSource`（`current` / `subscribe`）读取项目配置。Engine 用 `engine.sqlite` 中的项目行和全局设置组装它，`EngineStore` 在每次写事务结束后发出变更通知。
+- **按差异应用**：提示词段落、工作区和 Worker 启动（`TicketLauncher`）在使用时读取当前快照。`ProjectRuntime` 串行比较"已应用"与"最新"两份快照，只有 Router 模型或压缩、主工作区、工具策略、Worker 压缩、并发上限发生变化时才重配会话。
+- **生效语义**：写配置的 Engine API 在返回前等待 `configApplied()`；配置无效时请求报错，上一次已应用的配置继续生效。
+
 ## 源码运行与构建
 
 - **开发与测试**：内部包通过自定义导出条件 `"eevee-source"` 指向 `./src/*.ts`（避免与 `@earendil-works/*` 发布包内的 `"source"` 字段冲突），`node --conditions=eevee-source` 直接执行 TypeScript 源码，无需预编译。

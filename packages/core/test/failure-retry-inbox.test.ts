@@ -24,6 +24,7 @@ import {
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import { type RunningCommand, TaskManager } from "@eevee/agent";
 import {
+  createProjectConfigCell,
   NOTICE_ENTRY_KIND,
   openProject,
   ProjectError,
@@ -86,15 +87,17 @@ test("failure and retry: only legal when failed, bumps epoch, invalidates stale 
 
   try {
     project = await openProject(new MemoryStorage(), {
-      cwd: dir,
-      models,
-      modelSlots: {
-        router: { provider: faux.provider.id, modelId: MODEL_ID },
-        worker: { provider: faux.provider.id, modelId: MODEL_ID },
-      },
+      config: createProjectConfigCell({
+        workspaces: [dir],
+        modelSlots: {
+          router: { provider: faux.provider.id, modelId: MODEL_ID },
+          worker: { provider: faux.provider.id, modelId: MODEL_ID },
+        },
+      }),
+      models: () => models,
       settings: { retry: { enabled: false } },
       codemode: false,
-      baseExtensionOptions: { globalDir: join(dir, "no-global") },
+      contextDirs: { globalDir: join(dir, "no-global") },
     });
 
     const brain: FauxResponseFactory = async (context) => {
@@ -254,15 +257,17 @@ test("retry rejects after pause (aborted is not failed) and router.retry works s
 
   try {
     project = await openProject(new MemoryStorage(), {
-      cwd: dir,
-      models,
-      modelSlots: {
-        router: { provider: faux.provider.id, modelId: MODEL_ID },
-        worker: { provider: faux.provider.id, modelId: MODEL_ID },
-      },
+      config: createProjectConfigCell({
+        workspaces: [dir],
+        modelSlots: {
+          router: { provider: faux.provider.id, modelId: MODEL_ID },
+          worker: { provider: faux.provider.id, modelId: MODEL_ID },
+        },
+      }),
+      models: () => models,
       settings: { retry: { enabled: false } },
       codemode: false,
-      baseExtensionOptions: { globalDir: join(dir, "no-global") },
+      contextDirs: { globalDir: join(dir, "no-global") },
     });
 
     const brain: FauxResponseFactory = async (context, options) => {
@@ -347,15 +352,17 @@ test("Inbox question, review, and failure items drive needs_you <-> active and d
   let project: ProjectHandle | undefined;
   try {
     project = await openProject(new MemoryStorage(), {
-      cwd: dir,
-      models,
-      modelSlots: {
-        router: { provider: faux.provider.id, modelId: MODEL_ID },
-        worker: { provider: faux.provider.id, modelId: MODEL_ID },
-      },
-      maxActiveWorkers: 0,
+      config: createProjectConfigCell({
+        workspaces: [dir],
+        modelSlots: {
+          router: { provider: faux.provider.id, modelId: MODEL_ID },
+          worker: { provider: faux.provider.id, modelId: MODEL_ID },
+        },
+        limits: { maxActiveWorkers: 0 },
+      }),
+      models: () => models,
       codemode: false,
-      baseExtensionOptions: { globalDir: join(dir, "no-global") },
+      contextDirs: { globalDir: join(dir, "no-global") },
     });
 
     faux.setResponses(
@@ -470,15 +477,17 @@ test("ticket task ops (listTasks, listProjectTasks, readTask, subscribeTaskStrea
   let project: ProjectHandle | undefined;
   try {
     project = await openProject(new MemoryStorage(), {
-      cwd: dir,
-      models,
-      modelSlots: {
-        router: { provider: faux.provider.id, modelId: MODEL_ID },
-        worker: { provider: faux.provider.id, modelId: MODEL_ID },
-      },
-      backgroundAfterMs: 80,
+      config: createProjectConfigCell({
+        workspaces: [dir],
+        modelSlots: {
+          router: { provider: faux.provider.id, modelId: MODEL_ID },
+          worker: { provider: faux.provider.id, modelId: MODEL_ID },
+        },
+        limits: { backgroundAfterMs: 80 },
+      }),
+      models: () => models,
       codemode: false,
-      baseExtensionOptions: { globalDir: join(dir, "no-global") },
+      contextDirs: { globalDir: join(dir, "no-global") },
     });
 
     const brain: FauxResponseFactory = (context) => {
@@ -600,15 +609,17 @@ test("readTicketTaskOutput reads byte ranges post-restart from disk and throws l
   let project: ProjectHandle | undefined;
   try {
     project = await openProject(new MemoryStorage(), {
-      cwd: dir,
-      models,
-      modelSlots: {
-        router: { provider: faux.provider.id, modelId: MODEL_ID },
-        worker: { provider: faux.provider.id, modelId: MODEL_ID },
-      },
+      config: createProjectConfigCell({
+        workspaces: [dir],
+        modelSlots: {
+          router: { provider: faux.provider.id, modelId: MODEL_ID },
+          worker: { provider: faux.provider.id, modelId: MODEL_ID },
+        },
+      }),
+      models: () => models,
       taskLogPath: (convId, taskId) => join(logDir, `${convId}-${taskId}.log`),
       codemode: false,
-      baseExtensionOptions: { globalDir: join(dir, "no-global") },
+      contextDirs: { globalDir: join(dir, "no-global") },
     });
 
     const draft = await project.tickets.create({

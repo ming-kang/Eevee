@@ -23,7 +23,13 @@ import {
 } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import { createMcpHub } from "@eevee/agent";
-import { openProject, type ProjectHandle, ROUTER_PREAMBLE, WORKER_PREAMBLE } from "../src/index.ts";
+import {
+  createProjectConfigCell,
+  openProject,
+  type ProjectHandle,
+  ROUTER_PREAMBLE,
+  WORKER_PREAMBLE,
+} from "../src/index.ts";
 
 const MODEL_ID = "faux-1";
 
@@ -84,26 +90,26 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     ],
   });
 
-  let projectMemory = "Initial memory fact.";
-  const modelProfiles = "fast: faux-1";
   let createdTicketId = "";
 
   let project: ProjectHandle | undefined;
   try {
-    project = await openProject(storage, {
-      cwd: dir,
-      title: "Prompt Cache Project",
+    const config = createProjectConfigCell({
       workspaces: [dir],
-      models,
+      title: "Prompt Cache Project",
       modelSlots: {
         router: { provider: faux.provider.id, modelId: MODEL_ID },
         worker: { provider: faux.provider.id, modelId: MODEL_ID },
       },
+      memory: "Initial memory fact.",
+      modelProfiles: { profiles: [], notes: "fast: faux-1" },
+    });
+    project = await openProject(storage, {
+      config,
+      models: () => models,
       mcpHub,
       codemode: { mode: "inline", models: false },
-      projectMemory: () => projectMemory,
-      modelProfiles: () => modelProfiles,
-      baseExtensionOptions: { globalDir: join(dir, "no-global"), userHomeDir: null },
+      contextDirs: { globalDir: join(dir, "no-global"), userHomeDir: null },
     });
 
     const brain: FauxResponseFactory = (context) => {
@@ -218,7 +224,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
 
     const routerSysCountBefore = (await systemEntries(project.root)).length;
     const workerSysCountBefore = (await systemEntries(workerConv)).length;
-    projectMemory = "Updated memory fact.";
+    config.update((current) => ({ ...current, memory: "Updated memory fact." }));
 
     await project.router.send("router-turn-2");
     await project.root.waitForIdle(BACKGROUND_CONTEXT);
@@ -250,16 +256,18 @@ test("custom routerInstructions and workerInstructions render inside router-role
   let project: ProjectHandle | undefined;
   try {
     project = await openProject(storage, {
-      cwd: dir,
-      models,
-      modelSlots: {
-        router: { provider: faux.provider.id, modelId: MODEL_ID },
-        worker: { provider: faux.provider.id, modelId: MODEL_ID },
-      },
-      routerInstructions: "Custom Router directive.",
-      workerInstructions: "Custom Worker directive.",
+      config: createProjectConfigCell({
+        workspaces: [dir],
+        modelSlots: {
+          router: { provider: faux.provider.id, modelId: MODEL_ID },
+          worker: { provider: faux.provider.id, modelId: MODEL_ID },
+        },
+        routerInstructions: "Custom Router directive.",
+        workerInstructions: "Custom Worker directive.",
+      }),
+      models: () => models,
       codemode: false,
-      baseExtensionOptions: { globalDir: join(dir, "no-global"), userHomeDir: null },
+      contextDirs: { globalDir: join(dir, "no-global"), userHomeDir: null },
     });
 
     faux.setResponses(

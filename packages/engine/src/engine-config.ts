@@ -13,7 +13,7 @@ import {
   parseModelsConfig,
   writeModelsJsonFile,
 } from "@eevee/agent/models";
-import type { ModelSlots } from "@eevee/core";
+import { DEFAULT_PROJECT_LIMITS, type ModelSlots } from "@eevee/core";
 import {
   type ConfigBundle,
   ConfigBundleSchema,
@@ -67,8 +67,6 @@ export const KV_SETTINGS = "settings";
 export const KV_MODEL_PROFILES = "model_profiles";
 export const KV_SKILLS_POLICY = "skills_policy";
 
-export const DEFAULT_MAX_ACTIVE_WORKERS = 3;
-export const DEFAULT_BACKGROUND_AFTER_MS = 30_000;
 export const DEFAULT_IDLE_HIBERNATE_MS = 10 * 60_000;
 export const MAX_HIBERNATE_SWEEP_MS = 30_000;
 export const MIN_HIBERNATE_SWEEP_MS = 25;
@@ -83,25 +81,6 @@ export type EngineDefaults = {
   readonly workerKeepRecentRatio?: number;
   readonly idleHibernateMs?: number;
 };
-
-export function formatModelProfiles(doc: ModelProfilesDocument): string | undefined {
-  const notes = doc.notes?.trim();
-  if (doc.profiles.length === 0 && !notes) return undefined;
-  const lines: string[] = [];
-  if (doc.profiles.length > 0) {
-    lines.push(
-      "Configured Worker model profiles (pass `profile` name to `ticket` `start` or `send`):",
-    );
-    for (const profile of doc.profiles) {
-      lines.push(`- ${profile.id}: ${profile.description}`);
-    }
-  }
-  if (notes) {
-    if (lines.length > 0) lines.push("");
-    lines.push(notes);
-  }
-  return lines.join("\n");
-}
 
 export function readEngineSettings(store: EngineStore): EngineSettings {
   return store.getKvParsed(KV_SETTINGS, EngineSettingsSchema) ?? {};
@@ -197,23 +176,23 @@ export function putModelProfiles(
 export async function patchEngineSettings(
   store: EngineStore,
   patch: EngineSettingsPatch,
-  applySettings: () => Promise<void>,
+  configApplied: () => Promise<void>,
 ): Promise<EngineSettings> {
   const validated = parseWithSchema(EngineSettingsPatchSchema, patch, "EngineSettingsPatch");
   const next = mergeEngineSettings(readEngineSettings(store), validated);
   store.setKv(KV_SETTINGS, next);
-  await applySettings();
+  await configApplied();
   return next;
 }
 
 export async function putEngineSettings(
   store: EngineStore,
   next: EngineSettings,
-  applySettings: () => Promise<void>,
+  configApplied: () => Promise<void>,
 ): Promise<EngineSettings> {
   const validated = parseWithSchema(EngineSettingsSchema, next, "EngineSettings");
   store.setKv(KV_SETTINGS, validated);
-  await applySettings();
+  await configApplied();
   return validated;
 }
 
@@ -248,11 +227,11 @@ export function engineKnobs(store: EngineStore, defaults: EngineDefaults): Engin
     maxActiveWorkers: () =>
       readEngineSettings(store).maxActiveWorkers ??
       defaults.maxActiveWorkers ??
-      DEFAULT_MAX_ACTIVE_WORKERS,
+      DEFAULT_PROJECT_LIMITS.maxActiveWorkers,
     backgroundAfterMs: () =>
       readEngineSettings(store).backgroundAfterMs ??
       defaults.backgroundAfterMs ??
-      DEFAULT_BACKGROUND_AFTER_MS,
+      DEFAULT_PROJECT_LIMITS.backgroundAfterMs,
     routerContextTokens: () =>
       readEngineSettings(store).routerContextTokens ??
       defaults.routerContextTokens ??
@@ -326,7 +305,7 @@ export type ImportConfigDeps = ExportConfigDeps & {
   readonly mutationQueue: KeyedSerialQueue;
   readonly assertOpen: () => void;
   readonly env: Readonly<Record<string, string | undefined>> | undefined;
-  readonly applySettings: () => Promise<void>;
+  readonly configApplied: () => Promise<void>;
 };
 
 export async function importEngineConfig(
@@ -469,7 +448,7 @@ export async function importEngineConfig(
 
       try {
         await deps.mcp.syncAllOpenProjectsUnlocked();
-        await deps.applySettings();
+        await deps.configApplied();
       } catch (error) {
         deps.store.transaction(() => {
           for (const entry of kvSnapshots) {
@@ -488,7 +467,7 @@ export async function importEngineConfig(
         });
         await rollbackStaged().catch(() => undefined);
         await deps.mcp.syncAllOpenProjectsUnlocked().catch(() => undefined);
-        await deps.applySettings().catch(() => undefined);
+        await deps.configApplied().catch(() => undefined);
         throw error;
       }
 
@@ -514,13 +493,13 @@ export function createSettingsHandle(deps: ImportConfigDeps): SettingsHandle {
     patch: guardAsync(deps.assertOpen, (patch) =>
       deps.mutationQueue.enqueue("global", async () => {
         deps.assertOpen();
-        return patchEngineSettings(deps.store, patch, deps.applySettings);
+        return patchEngineSettings(deps.store, patch, deps.configApplied);
       }),
     ),
     put: guardAsync(deps.assertOpen, (next) =>
       deps.mutationQueue.enqueue("global", async () => {
         deps.assertOpen();
-        return putEngineSettings(deps.store, next, deps.applySettings);
+        return putEngineSettings(deps.store, next, deps.configApplied);
       }),
     ),
     getModelProfiles: guardSync(deps.assertOpen, () => readModelProfiles(deps.store)),

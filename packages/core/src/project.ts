@@ -22,7 +22,6 @@ import type {
 } from "@earendil-works/pi-durable";
 import type {
   BackgroundTaskRecord,
-  BaseExtensionOptions,
   CodemodeHandle,
   CodemodeHandleOptions,
   McpHub,
@@ -49,19 +48,14 @@ import type {
   TicketView,
 } from "@eevee/protocol";
 import { readInboxItems } from "./docs.ts";
-import type { RouterProjectInfo } from "./extensions/router.ts";
 import {
   answerInboxItem,
   type CreateInboxItemInput,
   createInboxItem,
   dismissInboxItem,
 } from "./inbox-ops.ts";
-import {
-  DEFAULT_ROUTER_CONTEXT_TOKENS,
-  DEFAULT_WORKER_CONTEXT_TOKENS,
-  ProjectRuntime,
-} from "./project-runtime.ts";
-import type { ModelProfileEntry, ModelSlots, ToolPolicy } from "./roles.ts";
+import type { ProjectConfigSource } from "./project-config.ts";
+import { ProjectRuntime } from "./project-runtime.ts";
 import {
   killTicketTask,
   type ListTicketTasksOptions,
@@ -70,7 +64,8 @@ import {
   readTicketTaskOutput,
   subscribeTicketTaskStream,
 } from "./task-ops.ts";
-import { type AssertReadyFn, pauseProjectTicket, retryProjectTicket } from "./ticket-execution.ts";
+import { pauseProjectTicket, retryProjectTicket } from "./ticket-execution.ts";
+import type { AssertReadyFn } from "./ticket-launcher.ts";
 import {
   createProjectTicket,
   deleteProjectTicket,
@@ -100,47 +95,29 @@ export type {
 } from "@eevee/agent";
 export type { CreateInboxItemInput } from "./inbox-ops.ts";
 export type { ListTicketTasksOptions, ResolvedTicketTask } from "./task-ops.ts";
-export type { AssertReadyFn, SendTicketInput } from "./ticket-execution.ts";
-export { DEFAULT_ROUTER_CONTEXT_TOKENS, DEFAULT_WORKER_CONTEXT_TOKENS };
+export type { SendTicketInput } from "./ticket-execution.ts";
+
+export type ProjectContextDirs = {
+  readonly globalDir?: string;
+  readonly userHomeDir?: string | null;
+};
 
 export type OpenProjectDeps = {
   readonly projectId?: ProjectId;
-  readonly cwd: string;
-  readonly title?: string;
-  readonly workspaces?: readonly string[];
-  readonly models: Models | (() => Models);
-  readonly modelSlots?: ModelSlots | (() => ModelSlots);
-  readonly settings?: HarnessSettings;
-  readonly extensions?: readonly Extension[];
-  readonly baseExtensionOptions?: BaseExtensionOptions;
-  readonly maxActiveWorkers?: number | (() => number);
-  readonly backgroundAfterMs?: number | (() => number);
-  readonly routerContextTokens?: number | (() => number);
-  readonly routerMemoryViewRatio?: number | (() => number);
-  readonly workerContextTokens?: number | (() => number);
-  readonly workerKeepRecentRatio?: number | (() => number);
-  readonly toolPolicy?: ToolPolicy | (() => ToolPolicy | undefined);
-  readonly projectMeta?: () => RouterProjectInfo;
-  readonly projectMemory?: () => string | undefined;
-  readonly modelProfiles?: () => string | undefined | Promise<string | undefined>;
-  readonly modelProfileList?: () =>
-    | readonly ModelProfileEntry[]
-    | Promise<readonly ModelProfileEntry[]>;
-  readonly resolveModelProfile?: (
-    profileId: string,
-  ) => ModelChoice | undefined | Promise<ModelChoice | undefined>;
-  readonly assertReady?: AssertReadyFn;
-  readonly memorySummarizer?: () => Summarize | undefined;
-  readonly memoryBudget?: () => RecallBudget;
-  readonly codemode?: CodemodeHandleOptions | CodemodeHandle | false;
+  readonly config: ProjectConfigSource;
+  readonly models: () => Models;
   readonly mcpHub?: McpHub;
   readonly taskManager?: TaskManager;
   readonly taskLogPath?: (conversationId: ConversationId, taskId: string) => string;
-  readonly routerInstructions?: string | (() => string | undefined);
-  readonly workerInstructions?: string;
-  readonly projectEnv?: () => Record<string, string> | undefined;
+  readonly assertReady?: AssertReadyFn;
+  readonly codemode?: CodemodeHandleOptions | CodemodeHandle | false;
+  readonly contextDirs?: ProjectContextDirs;
+  readonly settings?: HarnessSettings;
+  readonly memorySummarizer?: () => Summarize | undefined;
+  readonly memoryBudget?: () => RecallBudget;
+  readonly extensions?: readonly Extension[];
   readonly onReport?: (report: Report) => void;
-  readonly onPumpError?: (error: unknown) => void;
+  readonly onError?: (error: unknown) => void;
 };
 
 export type ProjectMemoryHandle = {
@@ -246,12 +223,9 @@ export type ProjectHandle = {
   subscribeState(listener: (state: ProjectState) => void): () => void;
   usage(context?: Context): Promise<UsageState>;
   dailyUsage(context?: Context): Promise<DailyUsageBucket[]>;
+  configApplied(context?: Context): Promise<void>;
   syncMcpExtensions(context?: Context): Promise<void>;
   rebindMcpHub(mcpHub: McpHub | undefined, context?: Context): Promise<void>;
-  reconfigureTools(context?: Context): Promise<void>;
-  reconfigureRouterModel(model: ModelChoice | undefined, context?: Context): Promise<void>;
-  reconfigureWorkspaces(workspaces: readonly string[], context?: Context): Promise<void>;
-  requestPump(): void;
   close(): Promise<void>;
 };
 
@@ -343,14 +317,9 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     subscribeState: (listener) => runtime.subscribeState(listener),
     usage: (context = BACKGROUND_CONTEXT) => runtime.usage(context),
     dailyUsage: (context = BACKGROUND_CONTEXT) => runtime.dailyUsage(context),
+    configApplied: (context = BACKGROUND_CONTEXT) => runtime.configApplied(context),
     syncMcpExtensions: (context = BACKGROUND_CONTEXT) => runtime.syncMcpExtensions(context),
     rebindMcpHub: (nextHub, context = BACKGROUND_CONTEXT) => runtime.rebindMcpHub(nextHub, context),
-    reconfigureTools: (context = BACKGROUND_CONTEXT) => runtime.reconfigureTools(context),
-    reconfigureRouterModel: (model, context = BACKGROUND_CONTEXT) =>
-      runtime.reconfigureRouterModel(model, context),
-    reconfigureWorkspaces: (workspaces, context = BACKGROUND_CONTEXT) =>
-      runtime.reconfigureWorkspaces(workspaces, context),
-    requestPump: () => runtime.requestPump(),
     close: () => runtime.close(),
   };
 }

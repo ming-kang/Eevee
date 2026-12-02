@@ -27,9 +27,11 @@ import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import { AGENT_EXTENSIONS, type CodemodeHandleOptions } from "@eevee/agent";
 import {
   CompactionUsageDoc,
+  createProjectConfigCell,
   DailyUsageDoc,
   NOTICE_ENTRY_KIND,
   openProject,
+  type ProjectConfigCell,
   type ProjectHandle,
   projectDailyUsage,
 } from "../src/index.ts";
@@ -38,6 +40,7 @@ type ProjectFixture = {
   readonly dir: string;
   readonly faux: FauxProviderHandle;
   readonly storage: Storage;
+  readonly config: ProjectConfigCell;
   readonly project: ProjectHandle;
 };
 
@@ -56,21 +59,24 @@ async function openFixture(options: FixtureOptions = {}): Promise<ProjectFixture
   const models = createModels();
   models.setProvider(faux.provider);
   const storage = options.storage ?? new MemoryStorage();
-  const project = await openProject(storage, {
-    cwd: dir,
-    models,
+  const config = createProjectConfigCell({
+    workspaces: [dir],
     modelSlots: {
       router: { provider: faux.provider.id, modelId: MODEL_ID },
       worker: { provider: faux.provider.id, modelId: MODEL_ID },
     },
-    baseExtensionOptions: { globalDir: join(dir, "no-global-context") },
-    ...(options.codemode === undefined ? {} : { codemode: options.codemode }),
-    ...(options.settings === undefined ? {} : { settings: options.settings }),
     ...(options.maxActiveWorkers === undefined
       ? {}
-      : { maxActiveWorkers: options.maxActiveWorkers }),
+      : { limits: { maxActiveWorkers: options.maxActiveWorkers } }),
   });
-  return { dir, faux, storage, project };
+  const project = await openProject(storage, {
+    config,
+    models: () => models,
+    contextDirs: { globalDir: join(dir, "no-global-context") },
+    ...(options.codemode === undefined ? {} : { codemode: options.codemode }),
+    ...(options.settings === undefined ? {} : { settings: options.settings }),
+  });
+  return { dir, faux, storage, config, project };
 }
 
 async function closeFixture(fixture: ProjectFixture): Promise<void> {
@@ -357,13 +363,15 @@ test("worker cached-compaction usage persists in CompactionUsageDoc and project.
     models.setProvider(faux.provider);
     faux.setResponses(responses(() => fauxAssistantMessage("idle")));
     const reopened = await openProject(storage, {
-      cwd: dir,
-      models,
-      modelSlots: {
-        router: { provider: faux.provider.id, modelId: MODEL_ID },
-        worker: { provider: faux.provider.id, modelId: MODEL_ID },
-      },
-      baseExtensionOptions: { globalDir: join(dir, "no-global-context") },
+      config: createProjectConfigCell({
+        workspaces: [dir],
+        modelSlots: {
+          router: { provider: faux.provider.id, modelId: MODEL_ID },
+          worker: { provider: faux.provider.id, modelId: MODEL_ID },
+        },
+      }),
+      models: () => models,
+      contextDirs: { globalDir: join(dir, "no-global-context") },
       codemode: { mode: "inline" },
       settings,
     });
@@ -380,7 +388,7 @@ test("worker cached-compaction usage persists in CompactionUsageDoc and project.
   }
 });
 
-test("reconfigureWorkspaces updates router cwd, rediscovery, and tickets.start default cwd", async () => {
+test("changing workspaces in project config updates router cwd, rediscovery, and tickets.start default cwd", async () => {
   const fixture = await openFixture({ codemode: { mode: "inline" } });
   const dir2 = await mkdtemp(join(tmpdir(), "eevee-core-workspace-"));
   try {
@@ -417,9 +425,11 @@ test("reconfigureWorkspaces updates router cwd, rediscovery, and tickets.start d
     assert.ok(firstSystem.length > 0);
     assert.equal(firstSystem.includes("dir2-workspace-instructions-marker"), false);
 
-    await assert.rejects(fixture.project.reconfigureWorkspaces([]), RangeError);
+    fixture.config.update((current) => ({ ...current, workspaces: [] }));
+    await assert.rejects(fixture.project.configApplied(), RangeError);
 
-    await fixture.project.reconfigureWorkspaces([dir2]);
+    fixture.config.update((current) => ({ ...current, workspaces: [dir2] }));
+    await fixture.project.configApplied();
     const agent = await fixture.project.root.agent(BACKGROUND_CONTEXT);
     assert.equal(agent.cwd, resolve(dir2));
 
@@ -596,15 +606,17 @@ test("projectDailyUsage persists watermarks in DailyUsageDoc, scans only unseen 
     models2.setProvider(faux2.provider);
     faux2.setResponses(responses(() => fauxAssistantMessage("idle")));
     const reopened = await openProject(storage, {
-      cwd: dir,
-      models: models2,
-      modelSlots: {
-        router: { provider: faux2.provider.id, modelId: MODEL_ID },
-        worker: { provider: faux2.provider.id, modelId: MODEL_ID },
-      },
-      maxActiveWorkers: 0,
+      config: createProjectConfigCell({
+        workspaces: [dir],
+        modelSlots: {
+          router: { provider: faux2.provider.id, modelId: MODEL_ID },
+          worker: { provider: faux2.provider.id, modelId: MODEL_ID },
+        },
+        limits: { maxActiveWorkers: 0 },
+      }),
+      models: () => models2,
       codemode: false,
-      baseExtensionOptions: { globalDir: join(dir, "no-global-context") },
+      contextDirs: { globalDir: join(dir, "no-global-context") },
     });
     try {
       const afterReopen = await reopened.dailyUsage();

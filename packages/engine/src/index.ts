@@ -51,7 +51,6 @@ export {
   type EngineMcpAccessor,
   type EngineOptions,
   type ExportConfigOptions,
-  formatModelProfiles,
   type GlobalMcpHandle,
   type ListEntriesParams,
   type LoginSseFrame,

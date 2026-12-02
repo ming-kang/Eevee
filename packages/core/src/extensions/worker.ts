@@ -26,6 +26,7 @@ import {
 import { ProjectError } from "../errors.ts";
 import { formatTicketMarkdown, formatTodoCheckbox } from "../format.ts";
 import { admitNotice } from "../notice.ts";
+import type { ResolvedProjectConfig } from "../project-config.ts";
 import { DEFAULT_WORKER_INSTRUCTIONS, WORKER_EXTENSION, WORKER_PREAMBLE } from "../roles.ts";
 import { hasQueuedInput } from "../submission-queue.ts";
 import { applyTodoOps } from "../todo-ops.ts";
@@ -120,11 +121,10 @@ export function createWorkerHandoffTask() {
 }
 
 export type WorkerExtensionDeps = {
-  readonly projectMemory?: () => string | undefined;
-  readonly workerInstructions?: string;
+  readonly config: () => ResolvedProjectConfig;
 };
 
-export function createWorkerExtension(deps: WorkerExtensionDeps = {}) {
+export function createWorkerExtension(deps: WorkerExtensionDeps) {
   const handoffTask = createWorkerHandoffTask();
   const ticketTool = withToolPromptMeta(
     defineTool({
@@ -228,12 +228,12 @@ export function createWorkerExtension(deps: WorkerExtensionDeps = {}) {
   );
 
   const workerRoleSection = section("worker-role", () => {
-    const text = (deps.workerInstructions ?? DEFAULT_WORKER_INSTRUCTIONS).trim();
+    const text = (deps.config().workerInstructions ?? DEFAULT_WORKER_INSTRUCTIONS).trim();
     return text ? text : undefined;
   });
 
   const projectMemorySection = section("project-memory", () => {
-    const text = deps.projectMemory?.()?.trim();
+    const text = deps.config().memory?.trim();
     return text ? text : undefined;
   });
 

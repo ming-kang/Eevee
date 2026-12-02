@@ -19,15 +19,15 @@ import type {
 import { type DataDirLayout, projectPaths } from "./data-dir.ts";
 import {
   type EngineKnobs,
-  effectiveSkillsPolicy,
-  formatModelProfiles,
   MAX_HIBERNATE_SWEEP_MS,
   MIN_HIBERNATE_SWEEP_MS,
-  readEngineSettings,
-  readModelProfiles,
 } from "./engine-config.ts";
 import { EngineError } from "./engine-error.ts";
 import type { McpCoordinator, ProjectPoolMcpHost } from "./mcp-coordinator.ts";
+import {
+  createProjectConfigSource,
+  type EngineProjectConfigSource,
+} from "./project-config-source.ts";
 import { createProjectAssertReady } from "./readiness.ts";
 import type { EngineStore } from "./store.ts";
 
@@ -102,6 +102,7 @@ export type ProjectPoolDeps = {
 
 type OpenProjectEntry = {
   readonly handle: ProjectHandle;
+  readonly config: EngineProjectConfigSource;
   readonly observation: CommitObservation;
   lastActivityAt: number;
 };
@@ -120,7 +121,9 @@ export class ProjectPool implements ProjectPoolMcpHost {
     { readonly state: ProjectState; readonly signature: string }
   >();
   readonly #stateUnsubs = new Map<string, () => void>();
+  readonly #unsubscribeStore: () => void;
   #hibernateTimer: ReturnType<typeof setInterval> | undefined;
+  #hibernateIdleMs = 0;
   #closed = false;
 
   constructor(deps: ProjectPoolDeps) {
@@ -130,7 +133,10 @@ export class ProjectPool implements ProjectPoolMcpHost {
       knobs: deps.knobs,
     });
     deps.mcp.attachPool(this);
-    this.#rescheduleHibernateSweeper();
+    this.#unsubscribeStore = deps.store.subscribe((change) => {
+      if (change.scope === "global") this.#syncHibernateSweeper();
+    });
+    this.#syncHibernateSweeper();
   }
 
   getCachedState(projectId: string): ProjectState | undefined {
@@ -386,35 +392,29 @@ export class ProjectPool implements ProjectPoolMcpHost {
     );
   }
 
-  async applySettingsLive(): Promise<void> {
-    this.#rescheduleHibernateSweeper();
-    await Promise.all(
-      [...this.#projects.values()].map(async (entry) => {
-        await entry.handle.reconfigureRouterModel(this.#deps.knobs.modelSlots().router);
-        await entry.handle.reconfigureTools();
-        entry.handle.requestPump();
-      }),
-    );
+  async configApplied(projectId?: string): Promise<void> {
+    const entries =
+      projectId === undefined ? [...this.#projects.values()] : [this.#projects.get(projectId)];
+    await Promise.all(entries.map((entry) => entry?.handle.configApplied()));
   }
 
   async closeAll(): Promise<void> {
     this.#closed = true;
+    this.#unsubscribeStore();
     for (const unsub of this.#stateUnsubs.values()) {
       unsub();
     }
     this.#stateUnsubs.clear();
     this.#stateListeners.clear();
     this.#stateCache.clear();
-    if (this.#hibernateTimer !== undefined) {
-      clearInterval(this.#hibernateTimer);
-      this.#hibernateTimer = undefined;
-    }
+    this.#syncHibernateSweeper();
     await Promise.allSettled([...this.#opening.values()]);
     await Promise.allSettled([...this.#closingProjects.values()]);
     const entries = [...this.#projects.entries()];
     this.#projects.clear();
     for (const [, entry] of entries) {
       entry.observation.detach();
+      entry.config.close();
     }
     await this.#deps.mcp.closeAllProjects((handle) => handle.close());
   }
@@ -430,13 +430,14 @@ export class ProjectPool implements ProjectPoolMcpHost {
     return project;
   }
 
-  #rescheduleHibernateSweeper(): void {
+  #syncHibernateSweeper(): void {
+    const idleMs = this.#closed ? 0 : this.#deps.knobs.idleHibernateMs();
+    if (idleMs === this.#hibernateIdleMs) return;
+    this.#hibernateIdleMs = idleMs;
     if (this.#hibernateTimer !== undefined) {
       clearInterval(this.#hibernateTimer);
       this.#hibernateTimer = undefined;
     }
-    if (this.#closed) return;
-    const idleMs = this.#deps.knobs.idleHibernateMs();
     if (idleMs <= 0) return;
     const intervalMs = Math.max(MIN_HIBERNATE_SWEEP_MS, Math.min(idleMs, MAX_HIBERNATE_SWEEP_MS));
     this.#hibernateTimer = setInterval(() => {
@@ -457,6 +458,7 @@ export class ProjectPool implements ProjectPoolMcpHost {
     }
     this.#projects.delete(projectId);
     entry.observation.detach();
+    entry.config.close();
     const closing = this.#deps.mcp
       .drainAndCloseProject(projectId, () => entry.handle.close())
       .finally(() => {
@@ -478,47 +480,24 @@ export class ProjectPool implements ProjectPoolMcpHost {
       this.#deps.openProjectStorage ?? ((sessionDbPath) => openNodeSqliteStorage(sessionDbPath));
 
     const storage = await openStorage(paths.sessionDb, project);
-    const primaryWorkspace = project.workspaces[0];
-    if (primaryWorkspace === undefined) {
+    if (project.workspaces.length === 0) {
       await storage.close(BACKGROUND_CONTEXT).catch(() => undefined);
       throw new EngineError(500, "invalid_project", `Project ${project.id} has no workspaces`);
     }
 
     const preparedHub = mcp.prepareProjectHub(project);
+    const config = createProjectConfigSource(store, knobs, project.id);
     try {
       const handle = await openCoreProject(storage, {
         projectId: project.id,
-        cwd: primaryWorkspace,
-        title: project.title,
-        workspaces: project.workspaces,
-        models: () => this.#deps.models(),
-        modelSlots: () => knobs.modelSlots(),
+        config,
+        models: this.#deps.models,
         assertReady: this.#assertReady,
         mcpHub: preparedHub.hub,
-        baseExtensionOptions: {
+        contextDirs: {
           globalDir: layout.root,
           ...(this.#deps.userHomeDir === undefined ? {} : { userHomeDir: this.#deps.userHomeDir }),
-          skillPolicy: () => effectiveSkillsPolicy(store, project.id),
         },
-        projectMeta: () => {
-          const current = store.getProject(project.id) ?? project;
-          return { title: current.title, workspaces: current.workspaces };
-        },
-        projectMemory: () => store.getProject(project.id)?.memory,
-        projectEnv: () => store.getProject(project.id)?.env,
-        routerInstructions: () =>
-          store.getProject(project.id)?.instructions?.trim() ||
-          readEngineSettings(store).routerInstructions?.trim() ||
-          undefined,
-        modelProfiles: () => formatModelProfiles(readModelProfiles(store)),
-        modelProfileList: () => readModelProfiles(store).profiles,
-        maxActiveWorkers: () => knobs.maxActiveWorkers(),
-        backgroundAfterMs: () => knobs.backgroundAfterMs(),
-        routerContextTokens: () => knobs.routerContextTokens(),
-        routerMemoryViewRatio: () => knobs.routerMemoryViewRatio(),
-        workerContextTokens: () => knobs.workerContextTokens(),
-        workerKeepRecentRatio: () => knobs.workerKeepRecentRatio(),
-        toolPolicy: () => knobs.toolPolicy(project.id),
         taskLogPath: (conversationId, taskId) =>
           join(paths.logsDir, `${conversationId}-${taskId}.log`),
         ...(this.#deps.onReport === undefined
@@ -526,7 +505,7 @@ export class ProjectPool implements ProjectPoolMcpHost {
           : { onReport: (report) => this.#deps.onReport?.(project.id, report) }),
         ...(this.#deps.onPumpError === undefined
           ? {}
-          : { onPumpError: (error) => this.#deps.onPumpError?.(project.id, error) }),
+          : { onError: (error) => this.#deps.onPumpError?.(project.id, error) }),
       });
 
       if (this.#closed || this.#deletingProjects.has(project.id)) {
@@ -548,6 +527,7 @@ export class ProjectPool implements ProjectPoolMcpHost {
       });
       const entry: OpenProjectEntry = {
         handle,
+        config,
         observation,
         lastActivityAt: Date.now(),
       };
@@ -559,6 +539,7 @@ export class ProjectPool implements ProjectPoolMcpHost {
       }
       return handle;
     } catch (error) {
+      config.close();
       await preparedHub.cleanup();
       await storage.close(BACKGROUND_CONTEXT).catch(() => undefined);
       throw error;

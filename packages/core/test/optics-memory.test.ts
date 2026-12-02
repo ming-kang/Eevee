@@ -25,7 +25,12 @@ import {
 } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import type { ProjectState } from "@eevee/protocol";
-import { NOTICE_ENTRY_KIND, openProject, type ProjectHandle } from "../src/index.ts";
+import {
+  createProjectConfigCell,
+  NOTICE_ENTRY_KIND,
+  openProject,
+  type ProjectHandle,
+} from "../src/index.ts";
 
 const MODEL_ID = "faux-1";
 
@@ -101,14 +106,16 @@ test("full optics scenario: ask_user Inbox, background simulation, ticket logs, 
   try {
     project = await openProject(storage, {
       projectId: "optics-demo",
-      cwd: dir,
-      models,
-      modelSlots: {
-        router: { provider: faux.provider.id, modelId: MODEL_ID },
-        worker: { provider: faux.provider.id, modelId: MODEL_ID },
-      },
-      backgroundAfterMs: 120,
-      baseExtensionOptions: { globalDir: join(dir, "no-global") },
+      config: createProjectConfigCell({
+        workspaces: [dir],
+        modelSlots: {
+          router: { provider: faux.provider.id, modelId: MODEL_ID },
+          worker: { provider: faux.provider.id, modelId: MODEL_ID },
+        },
+        limits: { backgroundAfterMs: 120 },
+      }),
+      models: () => models,
+      contextDirs: { globalDir: join(dir, "no-global") },
     });
 
     const unsubState = project.subscribeState((state) => stateSnapshots.push(state));
@@ -314,19 +321,21 @@ test("updating projectMemory appends only one incremental pi.system entry on the
   models.setProvider(faux.provider);
   const storage = new MemoryStorage();
 
-  let memory = "Use SI units everywhere.";
+  const config = createProjectConfigCell({
+    workspaces: [dir],
+    modelSlots: {
+      router: { provider: faux.provider.id, modelId: MODEL_ID },
+      worker: { provider: faux.provider.id, modelId: MODEL_ID },
+    },
+    memory: "Use SI units everywhere.",
+  });
   const capturedWorkerContexts: TranscriptContext[] = [];
   let project: ProjectHandle | undefined;
   try {
     project = await openProject(storage, {
-      cwd: dir,
-      models,
-      modelSlots: {
-        router: { provider: faux.provider.id, modelId: MODEL_ID },
-        worker: { provider: faux.provider.id, modelId: MODEL_ID },
-      },
-      projectMemory: () => memory,
-      baseExtensionOptions: { globalDir: join(dir, "no-global") },
+      config,
+      models: () => models,
+      contextDirs: { globalDir: join(dir, "no-global") },
     });
 
     const brain: FauxResponseFactory = (context) => {
@@ -375,7 +384,7 @@ test("updating projectMemory appends only one incremental pi.system entry on the
     const routerSysBefore = (await entries(project.root)).filter((e) => SystemEntry.is(e)).length;
     const workerSysBefore = (await entries(workerConv)).filter((e) => SystemEntry.is(e)).length;
 
-    memory = "Use SI units and 1550nm baseline.";
+    config.update((current) => ({ ...current, memory: "Use SI units and 1550nm baseline." }));
     await project.router.send("router-turn-2");
     await project.root.waitForIdle(BACKGROUND_CONTEXT);
 
@@ -408,13 +417,15 @@ test("Router compaction replaces history with <memory> forest view and usage() i
   try {
     const pad = "detailed optics analysis context ".repeat(14);
     project = await openProject(storage, {
-      cwd: dir,
-      models,
-      modelSlots: {
-        router: { provider: faux.provider.id, modelId: MODEL_ID },
-        worker: { provider: faux.provider.id, modelId: MODEL_ID },
-      },
-      baseExtensionOptions: { globalDir: join(dir, "no-global") },
+      config: createProjectConfigCell({
+        workspaces: [dir],
+        modelSlots: {
+          router: { provider: faux.provider.id, modelId: MODEL_ID },
+          worker: { provider: faux.provider.id, modelId: MODEL_ID },
+        },
+      }),
+      models: () => models,
+      contextDirs: { globalDir: join(dir, "no-global") },
       settings: {
         compaction: {
           enabled: true,
@@ -477,14 +488,16 @@ test("reopening Storage preserves Tickets and pending Inbox items and starts que
 
   const p1 = await openProject(storage, {
     projectId: "reopen-demo",
-    cwd: dir,
-    models: models1,
-    modelSlots: {
-      router: { provider: faux1.provider.id, modelId: MODEL_ID },
-      worker: { provider: faux1.provider.id, modelId: MODEL_ID },
-    },
-    maxActiveWorkers: 0,
-    baseExtensionOptions: { globalDir: join(dir, "no-global") },
+    config: createProjectConfigCell({
+      workspaces: [dir],
+      modelSlots: {
+        router: { provider: faux1.provider.id, modelId: MODEL_ID },
+        worker: { provider: faux1.provider.id, modelId: MODEL_ID },
+      },
+      limits: { maxActiveWorkers: 0 },
+    }),
+    models: () => models1,
+    contextDirs: { globalDir: join(dir, "no-global") },
   });
 
   try {
@@ -513,14 +526,16 @@ test("reopening Storage preserves Tickets and pending Inbox items and starts que
     models2.setProvider(faux2.provider);
     const p2 = await openProject(storage, {
       projectId: "reopen-demo",
-      cwd: dir,
-      models: models2,
-      modelSlots: {
-        router: { provider: faux2.provider.id, modelId: MODEL_ID },
-        worker: { provider: faux2.provider.id, modelId: MODEL_ID },
-      },
-      maxActiveWorkers: 1,
-      baseExtensionOptions: { globalDir: join(dir, "no-global") },
+      config: createProjectConfigCell({
+        workspaces: [dir],
+        modelSlots: {
+          router: { provider: faux2.provider.id, modelId: MODEL_ID },
+          worker: { provider: faux2.provider.id, modelId: MODEL_ID },
+        },
+        limits: { maxActiveWorkers: 1 },
+      }),
+      models: () => models2,
+      contextDirs: { globalDir: join(dir, "no-global") },
     });
 
     try {

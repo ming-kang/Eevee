@@ -291,16 +291,46 @@ export function normalizeWorkspaces(workspaces: readonly string[]): string[] {
   return resolved;
 }
 
+export type StoreChange =
+  | { readonly scope: "global" }
+  | { readonly scope: "project"; readonly projectId: string };
+
 export class EngineStore {
   readonly #db: DatabaseSync;
   readonly #kvCache = new Map<string, KvCacheEntry>();
   readonly #projectCache = new Map<string, CachedProjectEntry>();
+  readonly #changeListeners = new Set<(change: StoreChange) => void>();
+  readonly #pendingChanges = new Map<string, StoreChange>();
   #projectOrderCache: readonly string[] | undefined;
   #closed = false;
   #transactionDepth = 0;
 
   private constructor(db: DatabaseSync) {
     this.#db = db;
+  }
+
+  subscribe(listener: (change: StoreChange) => void): () => void {
+    this.#changeListeners.add(listener);
+    return () => {
+      this.#changeListeners.delete(listener);
+    };
+  }
+
+  #recordChange(change: StoreChange): void {
+    this.#pendingChanges.set(change.scope === "global" ? "" : change.projectId, change);
+    if (this.#transactionDepth === 0) this.#flushChanges();
+  }
+
+  #flushChanges(): void {
+    const changes = [...this.#pendingChanges.values()];
+    this.#pendingChanges.clear();
+    for (const change of changes) {
+      for (const listener of [...this.#changeListeners]) {
+        try {
+          listener(change);
+        } catch {}
+      }
+    }
   }
 
   transaction<T>(fn: () => T): T {
@@ -326,6 +356,7 @@ export class EngineStore {
       throw error;
     } finally {
       this.#transactionDepth = depth;
+      if (depth === 0) this.#flushChanges();
     }
   }
 
@@ -410,6 +441,7 @@ export class EngineStore {
         updatedAt,
       };
       this.#projectCache.set(id, updated);
+      this.#recordChange({ scope: "project", projectId: id });
       return updated;
     });
   }
@@ -481,6 +513,7 @@ export class EngineStore {
       };
       this.#projectCache.set(id, entry);
       this.#projectOrderCache = undefined;
+      this.#recordChange({ scope: "project", projectId: id });
       return toProjectSummary(entry);
     });
   }
@@ -582,6 +615,7 @@ export class EngineStore {
     if (this.#projectOrderCache !== undefined) {
       this.#projectOrderCache = this.#projectOrderCache.filter((item) => item !== id);
     }
+    this.#recordChange({ scope: "project", projectId: id });
     return Number(result.changes) > 0;
   }
 
@@ -677,11 +711,13 @@ export class EngineStore {
            updated_at = excluded.updated_at`,
       )
       .run(key, JSON.stringify(value), now);
+    this.#recordChange({ scope: "global" });
   }
 
   deleteKv(key: string): boolean {
     this.#kvCache.delete(key);
     const result = this.#db.prepare("DELETE FROM kv WHERE key = ?").run(key);
+    this.#recordChange({ scope: "global" });
     return Number(result.changes) > 0;
   }
 

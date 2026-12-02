@@ -12,7 +12,12 @@ import {
   type ConversationId,
 } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
-import { openProject, type ProjectHandle, type ToolPolicy } from "../src/index.ts";
+import {
+  createProjectConfigCell,
+  openProject,
+  type ProjectHandle,
+  type ToolPolicy,
+} from "../src/index.ts";
 
 const MODEL_ID = "faux-1";
 
@@ -52,19 +57,21 @@ test("live tool policy reconfigures open Tickets, prompts, codemode modes, and n
   models.setProvider(faux.provider);
   faux.setResponses(Array.from({ length: 40 }, () => () => fauxAssistantMessage("ack")));
 
-  let policy: ToolPolicy | undefined;
+  let policy: ToolPolicy = {};
+  const config = createProjectConfigCell({
+    workspaces: [dir],
+    modelSlots: {
+      router: { provider: faux.provider.id, modelId: MODEL_ID },
+      worker: { provider: faux.provider.id, modelId: MODEL_ID },
+    },
+  });
   let project: ProjectHandle | undefined;
   try {
     project = await openProject(new MemoryStorage(), {
-      cwd: dir,
-      models,
-      modelSlots: {
-        router: { provider: faux.provider.id, modelId: MODEL_ID },
-        worker: { provider: faux.provider.id, modelId: MODEL_ID },
-      },
+      config,
+      models: () => models,
       codemode: { mode: "inline", models: false },
-      toolPolicy: () => policy,
-      baseExtensionOptions: { globalDir: join(dir, "no-global"), userHomeDir: null },
+      contextDirs: { globalDir: join(dir, "no-global"), userHomeDir: null },
     });
     const p = project;
 
@@ -98,7 +105,8 @@ test("live tool policy reconfigures open Tickets, prompts, codemode modes, and n
       router: { ls: false },
       worker: { bash: false, powershell: true, grep: true },
     };
-    await p.reconfigureTools();
+    config.update((current) => ({ ...current, toolPolicy: policy }));
+    await p.configApplied();
     const toggled = await renderAgentSections(p, firstConversation);
     assert.equal(toolNames(toggled.agent).includes("bash"), false);
     assert.ok(toolNames(toggled.agent).includes("powershell"));
@@ -120,7 +128,8 @@ test("live tool policy reconfigures open Tickets, prompts, codemode modes, and n
     assert.equal(router.sections.tools?.includes("- ls:"), false);
 
     policy = { ...policy, codemode: { mode: "off" } };
-    await p.reconfigureTools();
+    config.update((current) => ({ ...current, toolPolicy: policy }));
+    await p.configApplied();
     const off = await renderAgentSections(p, firstConversation);
     assert.equal(toolNames(off.agent).includes("codemode"), false);
     assert.equal(off.sections.codemode, undefined);
@@ -131,14 +140,17 @@ test("live tool policy reconfigures open Tickets, prompts, codemode modes, and n
     const toolSearch = off.agent.tools.find((tool) => tool.name === "tool_search");
     assert.ok(toolSearch);
     await firstConversation.configure({ modelTools: { add: [toolSearch] } }, BACKGROUND_CONTEXT);
-    await p.reconfigureTools();
+    policy = { ...policy, router: { ls: false, find: false } };
+    config.update((current) => ({ ...current, toolPolicy: policy }));
+    await p.configApplied();
     assert.deepEqual(
       (await p.harness.snapshot(AgentDoc, firstConversation.id, BACKGROUND_CONTEXT))?.modelTools,
       { add: ["tool_search"] },
     );
 
     policy = { ...policy, codemode: { mode: "only", inlineBudget: 12_000 } };
-    await p.reconfigureTools();
+    config.update((current) => ({ ...current, toolPolicy: policy }));
+    await p.configApplied();
     const only = await renderAgentSections(p, firstConversation);
     assert.deepEqual(toolNames(only.agent), ["codemode"]);
     assert.ok(only.agent.callable.some((tool) => tool.name === "read"));
@@ -152,13 +164,15 @@ test("live tool policy reconfigures open Tickets, prompts, codemode modes, and n
     assert.ok(only.sections.codemode?.includes("### `grep`"));
 
     policy = { ...policy, codemode: { mode: "only", inlineBudget: 0 } };
-    await p.reconfigureTools();
+    config.update((current) => ({ ...current, toolPolicy: policy }));
+    await p.configApplied();
     const zeroBudget = await renderAgentSections(p, firstConversation);
     assert.ok(zeroBudget.sections.codemode?.includes("Some tools are not listed"));
     assert.equal(zeroBudget.sections.codemode?.includes("### `read`"), false);
 
     policy = { ...policy, codemode: { mode: "on", inlineBudget: 12_000 } };
-    await p.reconfigureTools();
+    config.update((current) => ({ ...current, toolPolicy: policy }));
+    await p.configApplied();
     const on = await renderAgentSections(p, firstConversation);
     assert.ok(toolNames(on.agent).includes("read"));
     assert.ok(toolNames(on.agent).includes("codemode"));

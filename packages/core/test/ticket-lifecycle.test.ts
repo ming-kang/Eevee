@@ -25,6 +25,7 @@ import type { ProjectState, TicketId } from "@eevee/protocol";
 import {
   applyTodoOps,
   createInitialTodos,
+  createProjectConfigCell,
   deriveProjectActivitySummary,
   generateTicketId,
   generateTodoId,
@@ -159,14 +160,16 @@ test("assertReady gate blocks router.send and tickets.start while allowing draft
   let project: ProjectHandle | undefined;
   try {
     project = await openProject(new MemoryStorage(), {
-      cwd: dir,
-      models,
-      modelSlots: {
-        router: { provider: faux.provider.id, modelId: MODEL_ID },
-        worker: { provider: faux.provider.id, modelId: MODEL_ID },
-      },
+      config: createProjectConfigCell({
+        workspaces: [dir],
+        modelSlots: {
+          router: { provider: faux.provider.id, modelId: MODEL_ID },
+          worker: { provider: faux.provider.id, modelId: MODEL_ID },
+        },
+      }),
+      models: () => models,
       codemode: false,
-      baseExtensionOptions: { globalDir: join(dir, "no-global") },
+      contextDirs: { globalDir: join(dir, "no-global") },
       assertReady: (target) => {
         readyChecks.push(target);
         if (!ready) {
@@ -239,14 +242,16 @@ test("concurrent body edit (expectedRevision) + Worker item-level ticket(todos) 
   let project: ProjectHandle | undefined;
   try {
     project = await openProject(new MemoryStorage(), {
-      cwd: dir,
-      models,
-      modelSlots: {
-        router: { provider: faux.provider.id, modelId: MODEL_ID },
-        worker: { provider: faux.provider.id, modelId: MODEL_ID },
-      },
+      config: createProjectConfigCell({
+        workspaces: [dir],
+        modelSlots: {
+          router: { provider: faux.provider.id, modelId: MODEL_ID },
+          worker: { provider: faux.provider.id, modelId: MODEL_ID },
+        },
+      }),
+      models: () => models,
       codemode: false,
-      baseExtensionOptions: { globalDir: join(dir, "no-global") },
+      contextDirs: { globalDir: join(dir, "no-global") },
     });
 
     const brain: FauxResponseFactory = async (context) => {
@@ -397,15 +402,17 @@ test("fork creates fresh draft with sourceTicketId and reset todos without resur
   let project: ProjectHandle | undefined;
   try {
     project = await openProject(new MemoryStorage(), {
-      cwd: dir,
-      models,
-      modelSlots: {
-        router: { provider: faux.provider.id, modelId: MODEL_ID },
-        worker: { provider: faux.provider.id, modelId: MODEL_ID },
-      },
-      maxActiveWorkers: 0,
+      config: createProjectConfigCell({
+        workspaces: [dir],
+        modelSlots: {
+          router: { provider: faux.provider.id, modelId: MODEL_ID },
+          worker: { provider: faux.provider.id, modelId: MODEL_ID },
+        },
+        limits: { maxActiveWorkers: 0 },
+      }),
+      models: () => models,
       codemode: false,
-      baseExtensionOptions: { globalDir: join(dir, "no-global") },
+      contextDirs: { globalDir: join(dir, "no-global") },
     });
 
     const draft = await project.tickets.create({
@@ -469,23 +476,26 @@ test("maxActiveWorkers queueing, passive send while queued, profiles/models, Pro
   try {
     project = await openProject(storage, {
       projectId: "queue-demo",
-      cwd: dir,
-      models,
-      modelSlots: {
-        router: { provider: faux.provider.id, modelId: MODEL_ID },
-        worker: { provider: faux.provider.id, modelId: MODEL_ID },
-      },
-      modelProfileList: () => [
-        {
-          id: "fast",
-          label: "Fast",
-          description: "Quick model",
-          model: { provider: faux.provider.id, modelId: "faux-fast", thinkingLevel: "low" },
+      config: createProjectConfigCell({
+        workspaces: [dir],
+        modelSlots: {
+          router: { provider: faux.provider.id, modelId: MODEL_ID },
+          worker: { provider: faux.provider.id, modelId: MODEL_ID },
         },
-      ],
-      maxActiveWorkers: 1,
+        modelProfiles: {
+          profiles: [
+            {
+              id: "fast",
+              description: "Quick model",
+              model: { provider: faux.provider.id, modelId: "faux-fast", thinkingLevel: "low" },
+            },
+          ],
+        },
+        limits: { maxActiveWorkers: 1 },
+      }),
+      models: () => models,
       codemode: false,
-      baseExtensionOptions: { globalDir: join(dir, "no-global") },
+      contextDirs: { globalDir: join(dir, "no-global") },
     });
 
     const unsub = project.subscribeState((state) => states.push(state));
@@ -569,15 +579,17 @@ test("maxActiveWorkers queueing, passive send while queued, profiles/models, Pro
 
     const reopened = await openProject(storage, {
       projectId: "queue-demo",
-      cwd: dir,
-      models,
-      modelSlots: {
-        router: { provider: faux.provider.id, modelId: MODEL_ID },
-        worker: { provider: faux.provider.id, modelId: MODEL_ID },
-      },
-      workerContextTokens: 40_000,
+      config: createProjectConfigCell({
+        workspaces: [dir],
+        modelSlots: {
+          router: { provider: faux.provider.id, modelId: MODEL_ID },
+          worker: { provider: faux.provider.id, modelId: MODEL_ID },
+        },
+        limits: { workerContextTokens: 40_000 },
+      }),
+      models: () => models,
       codemode: false,
-      baseExtensionOptions: { globalDir: join(dir, "no-global") },
+      contextDirs: { globalDir: join(dir, "no-global") },
     });
     try {
       const openCompactionAfter = (

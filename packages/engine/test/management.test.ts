@@ -1214,6 +1214,34 @@ test("EngineStore.transaction commits nested savepoints and rolls back cleanly o
   });
 });
 
+test("EngineStore.subscribe reports each changed scope once, after the outermost transaction ends", async () => {
+  await withTempDir(async (dir) => {
+    const store = EngineStore.open(join(dir, "engine.db"));
+    const changes: unknown[] = [];
+    const unsubscribe = store.subscribe((change) => changes.push(change));
+    try {
+      const project = store.createProject({ workspaces: [dir] });
+      assert.deepEqual(changes, [{ scope: "project", projectId: project.id }]);
+
+      changes.length = 0;
+      store.transaction(() => {
+        store.setKv("k1", { v: 1 });
+        store.setKv("k2", { v: 2 });
+        store.updateProject(project.id, { title: "Renamed" });
+        assert.deepEqual(changes, []);
+      });
+      assert.deepEqual(changes, [{ scope: "global" }, { scope: "project", projectId: project.id }]);
+
+      changes.length = 0;
+      unsubscribe();
+      store.setKv("k1", { v: 3 });
+      assert.deepEqual(changes, []);
+    } finally {
+      store.close();
+    }
+  });
+});
+
 test("project usage sums conversation pi.usage and Dreamer MemoryMetaDoc.usage", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
