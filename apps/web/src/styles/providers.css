@@ -1,7 +1,7 @@
 .ev-provider-workspace {
   display: grid;
-  grid-template-columns: minmax(260px, 310px) minmax(0, 1fr);
-  gap: 18px;
+  grid-template-columns: minmax(250px, 290px) minmax(0, 1fr);
+  gap: 24px;
   align-items: start;
   width: 100%;
 }
@@ -11,10 +11,8 @@
   flex-direction: column;
   gap: 10px;
   min-width: 0;
-  border-radius: 10px;
-  background: var(--ev-surface);
-  box-shadow: var(--ev-shadow-stroke);
-  padding: 10px;
+  padding-right: 18px;
+  border-right: var(--ev-hairline) solid var(--ev-separator);
 }
 
 .ev-provider-filter-stack {
@@ -107,6 +105,25 @@
   width: 100%;
 }
 
+.ev-provider-detail-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  width: 100%;
+}
+
+.ev-provider-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+}
+
+.ev-provider-detail-stack > .ev-provider-section + .ev-provider-section {
+  padding-top: 20px;
+  border-top: var(--ev-hairline) solid var(--ev-separator);
+}
+
 .ev-provider-detail-head {
   display: flex;
   align-items: flex-start;
@@ -139,22 +156,15 @@
 .ev-provider-model-list {
   display: flex;
   flex-direction: column;
-  border-radius: 8px;
-  border: var(--ev-hairline) solid var(--ev-border);
-  background: var(--ev-bg);
-  overflow: hidden;
+  border-top: var(--ev-hairline) solid var(--ev-separator);
 }
 
 .ev-provider-model-row {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 11px 13px;
-  border-top: var(--ev-hairline) solid var(--ev-separator);
-}
-
-.ev-provider-model-row:first-child {
-  border-top: 0;
+  padding: 11px 2px;
+  border-bottom: var(--ev-hairline) solid var(--ev-separator);
 }
 
 .ev-provider-model-top {
@@ -760,7 +770,6 @@
 .ev-catalog-item[data-active="true"] {
   background: var(--ev-surface);
   border-color: var(--ev-border);
-  box-shadow: var(--ev-shadow-stroke);
 }
 
 .ev-catalog-config {
@@ -841,6 +850,14 @@
   white-space: nowrap;
 }
 
+.ev-profile-item {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 0;
+  border-top: var(--ev-hairline) solid var(--ev-separator);
+}
+
 .ev-profile-row {
   display: flex;
   align-items: flex-end;
@@ -900,6 +917,12 @@
 @media (max-width: 900px) {
   .ev-provider-workspace {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .ev-provider-list-pane {
+    padding-right: 0;
+    padding-bottom: 16px;
+    border-right: 0;
+    border-bottom: var(--ev-hairline) solid var(--ev-separator);
   }
   .ev-provider-list {
     max-height: 260px;

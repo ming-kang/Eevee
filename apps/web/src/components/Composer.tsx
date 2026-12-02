@@ -229,18 +229,20 @@ export function Composer({
   return (
     <div className="ev-dock">
       <div className="ev-dock-inner">
-        {queuedInputs.length > 0 && (
-          <div className="ev-queued-bar">
-            <span className="eevee-badge" data-tone="info">
-              {t("chat.queued", { count: queuedInputs.length })}
-            </span>
-            <span className="ev-truncate ev-inline-muted">
-              {queuedInputs.map((item) => item.text).join(" · ")}
-            </span>
-          </div>
-        )}
-
         <div className="ev-composer-outer">
+          {queuedInputs.length > 0 && (
+            <div
+              className="ev-queued-tray"
+              role="status"
+              aria-label={t("chat.queued", { count: queuedInputs.length })}
+            >
+              <span className="ev-queued-count ev-mono ev-num">{queuedInputs.length}</span>
+              <span className="ev-truncate ev-queued-text">
+                {queuedInputs.map((item) => item.text).join(" · ")}
+              </span>
+            </div>
+          )}
+
           <div className="ev-composer-stack">
             <ElanorComposer.Root
               value={draft.value}

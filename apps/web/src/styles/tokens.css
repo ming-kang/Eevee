@@ -327,8 +327,6 @@
   align-items: center;
   justify-content: center;
   padding: 28px 16px;
-  border-radius: var(--ev-radius-card, 11px);
-  background: color-mix(in oklab, var(--ev-surface-2) 55%, transparent);
   font-size: 0.875rem;
   color: var(--ev-fg-subtle);
 }
@@ -420,9 +418,10 @@
 .ev-tooltip-popup {
   max-width: min(320px, calc(100vw - 24px));
   padding: 5px 9px;
-  border-radius: 7px;
-  border: var(--ev-hairline) solid var(--ev-border);
-  background: var(--ev-surface);
+  border-radius: 8px;
+  border: 0;
+  background: var(--ev-popover-bg);
+  backdrop-filter: blur(18px) saturate(140%);
   color: var(--ev-fg);
   font-size: 0.75rem;
   line-height: 1.4;
@@ -480,9 +479,10 @@
   max-width: min(360px, calc(100vw - 24px));
   max-height: 280px;
   overflow-y: auto;
-  border-radius: 10px;
-  border: var(--ev-hairline) solid var(--ev-border);
-  background: var(--ev-surface);
+  border-radius: 11px;
+  border: 0;
+  background: var(--ev-popover-bg);
+  backdrop-filter: blur(22px) saturate(145%);
   box-shadow: var(--ev-shadow-prominent);
   padding: 4px;
 }
@@ -583,8 +583,8 @@
 }
 
 .ev-section-title {
-  font-size: 1.0625rem;
-  font-weight: 560;
+  font-size: 0.9375rem;
+  font-weight: 500;
   letter-spacing: -0.01em;
   line-height: 1.35;
   margin: 0;
@@ -684,8 +684,8 @@
 :where([role="group"][data-density] > button[data-pressed]) {
   background: var(--ev-segment-active);
   color: var(--ev-fg);
-  font-weight: 550;
+  font-weight: 500;
   box-shadow:
     var(--ev-shadow-stroke),
-    0 1px 2px oklch(20% 0.008 72 / calc(0.08 * var(--ev-shadow-strength)));
+    0 1px 2px oklch(20% 0.008 72 / calc(0.06 * var(--ev-shadow-strength)));
 }

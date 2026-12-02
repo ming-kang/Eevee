@@ -175,7 +175,7 @@ export function SystemTab() {
 
         {transferError && <div className="ev-error-banner">{transferError}</div>}
 
-        <div className="ev-settings-card">
+        <div className="ev-settings-body">
           <TextArea
             monospace
             rows={10}
@@ -207,14 +207,11 @@ export function SystemTab() {
         </PageHeader.Root>
 
         {readiness && (
-          <div className="ev-settings-card ev-form-stack">
+          <div className="ev-settings-body">
             <div className="ev-inline-actions">
               <span className="eevee-badge" data-tone={readiness.ready ? "positive" : "warning"}>
                 {readiness.ready ? t("system.readiness.ready") : t("system.readiness.notReady")}
               </span>
-              {readiness.ready && (
-                <span className="ev-inline-muted">{t("system.readiness.allChecksPassed")}</span>
-              )}
             </div>
             {readiness.issues.length > 0 && (
               <div className="ev-diagnostic-list">
@@ -245,7 +242,7 @@ export function SystemTab() {
         {diagError && <div className="ev-error-banner">{diagError}</div>}
 
         {diag && (
-          <div className="ev-settings-card ev-form-stack">
+          <div className="ev-settings-body">
             <div className="ev-system-kv-grid">
               <div>
                 <div className="ev-field-label">{t("system.diagnostics.uptime")}</div>
@@ -258,7 +255,7 @@ export function SystemTab() {
             </div>
 
             {diag.projects.length > 0 && (
-              <div className="ev-prompt-template-list">
+              <div className="ev-system-project-list">
                 {diag.projects.map((p) => {
                   const dreamer = p.dreamer;
                   const distinctLastError =
@@ -266,7 +263,7 @@ export function SystemTab() {
                       ? dreamer.lastError
                       : undefined;
                   return (
-                    <div key={p.id} className="ev-prompt-template-row ev-system-project-row">
+                    <div key={p.id} className="ev-system-project-row">
                       <div className="ev-system-project-head">
                         <span className="ev-truncate">{p.title}</span>
                         <span
@@ -276,7 +273,7 @@ export function SystemTab() {
                           {p.state}
                         </span>
                         {p.activeTickets !== undefined && p.totalTickets !== undefined && (
-                          <span className="ev-mono ev-prompt-template-preview">
+                          <span className="ev-mono ev-inline-muted">
                             {t("system.diagnostics.ticketsCount", {
                               active: p.activeTickets,
                               total: p.totalTickets,

@@ -266,21 +266,21 @@ export function ProvidersTab() {
 
         <div className="ev-provider-detail-pane">
           {!selectedId && loading ? (
-            <div className="ev-settings-card ev-skeleton-stack" aria-busy="true">
+            <div className="ev-settings-body ev-skeleton-stack" aria-busy="true">
               <Skeleton className="ev-skeleton-title" />
               <SkeletonText lines={4} />
             </div>
           ) : !selectedId ? (
-            <div className="ev-settings-card">
+            <div className="ev-empty-box">
               <Text className="ev-inline-hint">{t("providers.selectPrompt")}</Text>
             </div>
           ) : loadingDetail && (!detail || detail.id !== selectedId) ? (
-            <div className="ev-settings-card ev-skeleton-stack" aria-busy="true">
+            <div className="ev-settings-body ev-skeleton-stack" aria-busy="true">
               <Skeleton className="ev-skeleton-title" />
               <SkeletonText lines={4} />
             </div>
           ) : detail && detail.id === selectedId ? (
-            <div className="ev-form-stack">
+            <div className="ev-provider-detail-stack">
               {detailError && <div className="ev-error-banner">{detailError}</div>}
 
               <ProviderAuthCard

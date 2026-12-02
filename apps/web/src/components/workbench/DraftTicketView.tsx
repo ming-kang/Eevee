@@ -1,10 +1,11 @@
 import {
   DeleteIcon,
+  NotesIcon,
   PlayArrowIcon,
   SettingsIcon,
   ViewSidebarIcon,
 } from "@earendil-works/elanor-icons-react";
-import { Button, Field, IconButton, TextArea } from "@earendil-works/elanor-react";
+import { Button, IconButton, TextArea } from "@earendil-works/elanor-react";
 import type { ModelChoice, ModelProfile, ProjectSummary, TicketView } from "@eevee/protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../lib/api.ts";
@@ -44,6 +45,7 @@ export function DraftTicketView({
   const { availableModels, refresh: refreshModels } = useEngineSettingsAndModels(true);
 
   const [prompt, setPrompt] = useState("");
+  const [promptOpen, setPromptOpen] = useState(false);
   const [cwd, setCwd] = useState(project.workspaces[0] ?? "");
   const [profiles, setProfiles] = useState<readonly ModelProfile[]>([]);
   const [profile, setProfile] = useState<string>("");
@@ -80,6 +82,7 @@ export function DraftTicketView({
   useEffect(() => {
     void ticket.id;
     setPrompt("");
+    setPromptOpen(false);
     setProfile("");
     setModel(undefined);
     setStartError(undefined);
@@ -170,20 +173,16 @@ export function DraftTicketView({
     <section className="ev-page">
       <header className="ev-stage-header">
         <div className="ev-stage-header-lead">
-          <span className="ev-chip-id">{ticket.id}</span>
-          <span className="eevee-badge">{t("ticket.status.draft")}</span>
+          <span className="ev-ticket-draft-ring" aria-hidden="true" />
           <h1 className="ev-page-title">{ticket.title}</h1>
+          <span className="ev-stage-id ev-mono">{ticket.id}</span>
         </div>
         <div className="ev-stage-header-actions">
-          <Button
-            hierarchy="tertiary"
-            semantic="negative"
-            density="compact"
-            iconStart={<DeleteIcon width={15} height={15} />}
-            onClick={() => setConfirmDelete(true)}
-          >
-            {t("ticket.deleteDraft")}
-          </Button>
+          <EvTooltip content={t("ticket.deleteDraft")} side="bottom">
+            <IconButton aria-label={t("ticket.deleteDraft")} onClick={() => setConfirmDelete(true)}>
+              <DeleteIcon width={16} height={16} />
+            </IconButton>
+          </EvTooltip>
           <EvTooltip
             content={inspectorOpen ? t("app.collapseInspector") : t("app.expandInspector")}
             side="bottom"
@@ -199,28 +198,17 @@ export function DraftTicketView({
       </header>
 
       <div className="ev-page-scroll">
-        <div className="ev-draft-layout">
-          <div className="ev-draft-card">
-            <div className="ev-draft-card-head">
-              <h2 className="ev-section-title">{t("ticket.draft.specHeading")}</h2>
-              <span className="ev-inline-muted">{t("ticket.draft.specHint")}</span>
-            </div>
-            <TicketSpecEditor
-              projectId={project.id}
-              ticketView={ticketView}
-              onTicketUpdated={onTicketUpdated}
-              onRequestRefresh={onRequestRefresh}
-              onSaveStatusChange={handleSaveStatusChange}
-              shortcutId={`draft-spec-save:${ticket.id}`}
-            />
-          </div>
+        <div className="ev-draft-doc">
+          <TicketSpecEditor
+            projectId={project.id}
+            ticketView={ticketView}
+            onTicketUpdated={onTicketUpdated}
+            onRequestRefresh={onRequestRefresh}
+            onSaveStatusChange={handleSaveStatusChange}
+            shortcutId={`draft-spec-save:${ticket.id}`}
+          />
 
-          <div className="ev-draft-card ev-draft-start-card">
-            <div className="ev-draft-card-head">
-              <h2 className="ev-section-title">{t("ticket.start.heading")}</h2>
-              <span className="ev-inline-muted">{t("ticket.start.hint")}</span>
-            </div>
-
+          <div className="ev-draft-launch">
             {startError && (
               <div className="ev-error-banner ev-error-row" role="alert">
                 <span className="ev-flex-1">{startError.message}</span>
@@ -237,70 +225,78 @@ export function DraftTicketView({
               </div>
             )}
 
-            <div className="ev-form-stack">
-              <Field.Root>
-                <Field.Label>{t("ticket.start.promptLabel")}</Field.Label>
-                <TextArea
-                  rows={3}
-                  value={prompt}
-                  disabled={starting}
-                  onValueChange={setPrompt}
-                  placeholder={t("ticket.start.promptPlaceholder")}
-                />
-              </Field.Root>
+            {(promptOpen || prompt.trim().length > 0) && (
+              <TextArea
+                rows={3}
+                value={prompt}
+                disabled={starting}
+                onValueChange={setPrompt}
+                placeholder={t("ticket.start.promptPlaceholder")}
+              />
+            )}
 
-              <div className="ev-draft-start-grid">
-                <Field.Root>
-                  <Field.Label>{t("ticket.start.cwdLabel")}</Field.Label>
+            <div className="ev-draft-launch-bar">
+              <div className="ev-draft-launch-controls">
+                {workspaceOptions.length > 1 && (
                   <EvDropdown
                     value={cwd}
                     options={workspaceOptions}
-                    disabled={starting || workspaceOptions.length <= 1}
+                    density="compact"
+                    disabled={starting}
                     ariaLabel={t("ticket.start.cwdLabel")}
+                    className="ev-draft-launch-select"
                     onChange={setCwd}
                   />
-                </Field.Root>
+                )}
 
-                <Field.Root>
-                  <Field.Label>{t("ticket.start.profileLabel")}</Field.Label>
+                {profiles.length > 0 && (
                   <EvDropdown
                     value={profile}
                     options={profileOptions}
+                    density="compact"
                     disabled={starting}
                     ariaLabel={t("ticket.start.profileLabel")}
+                    className="ev-draft-launch-select"
                     onChange={(next) => {
                       setProfile(next);
                       if (next) setModel(undefined);
                     }}
                   />
-                </Field.Root>
+                )}
 
-                <Field.Root>
-                  <Field.Label>{t("ticket.start.modelLabel")}</Field.Label>
-                  <ModelChoiceMenu
-                    value={model}
-                    models={availableModels}
-                    placeholder={t("ticket.start.defaultWorkerModel")}
-                    clearLabel={t("ticket.start.defaultWorkerModel")}
-                    variant="field"
-                    disabled={starting || profile !== ""}
-                    ariaLabel={t("ticket.start.modelLabel")}
-                    onOpen={() => void refreshModels(false)}
-                    onChange={setModel}
-                  />
-                </Field.Root>
+                <ModelChoiceMenu
+                  value={model}
+                  models={availableModels}
+                  placeholder={t("ticket.start.defaultWorkerModel")}
+                  clearLabel={t("ticket.start.defaultWorkerModel")}
+                  variant="inline"
+                  placement="up"
+                  disabled={starting || profile !== ""}
+                  ariaLabel={t("ticket.start.modelLabel")}
+                  onOpen={() => void refreshModels(false)}
+                  onChange={setModel}
+                />
+
+                <EvTooltip content={t("ticket.start.promptLabel")} side="top">
+                  <IconButton
+                    aria-label={t("ticket.start.promptLabel")}
+                    aria-pressed={promptOpen || prompt.trim().length > 0}
+                    onClick={() => setPromptOpen((prev) => !prev)}
+                  >
+                    <NotesIcon width={15} height={15} />
+                  </IconButton>
+                </EvTooltip>
               </div>
 
-              <div className="ev-draft-start-actions">
-                <Button
-                  hierarchy="primary"
-                  iconStart={<PlayArrowIcon width={16} height={16} />}
-                  pending={starting}
-                  onClick={() => void handleStart()}
-                >
-                  {t("ticket.start.submit")}
-                </Button>
-              </div>
+              <Button
+                hierarchy="primary"
+                density="compact"
+                iconStart={<PlayArrowIcon width={15} height={15} />}
+                pending={starting}
+                onClick={() => void handleStart()}
+              >
+                {t("ticket.start.submit")}
+              </Button>
             </div>
           </div>
         </div>

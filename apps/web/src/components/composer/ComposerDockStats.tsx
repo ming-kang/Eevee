@@ -99,9 +99,7 @@ export function ComposerDockStats({
                   strokeLinecap="round"
                 />
               </svg>
-              <span>
-                {ctxPct}% · {formatTokens(contextUsage.used)} / {formatTokens(effectiveCap)}
-              </span>
+              <span>{ctxPct}%</span>
             </button>
 
             <div className="ev-dock-stat-popover" data-align="left">
@@ -166,12 +164,10 @@ export function ComposerDockStats({
         {usage && (
           <>
             <button type="button" className="ev-dock-stat-trigger">
-              <span>{formatTokens(usage.totalTokens)} tokens</span>
-              {usage.cost > 0 && (
-                <>
-                  <span>·</span>
-                  <span>{formatCost(usage.cost)}</span>
-                </>
+              {usage.cost > 0 ? (
+                <span>{formatCost(usage.cost)}</span>
+              ) : (
+                <span>{formatTokens(usage.totalTokens)}</span>
               )}
             </button>
 

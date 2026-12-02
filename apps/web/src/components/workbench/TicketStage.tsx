@@ -5,12 +5,13 @@ import {
   DownloadIcon,
   ForkRightIcon,
   InboxIcon,
+  MoreHorizIcon,
   PauseIcon,
   RefreshIcon,
   SearchIcon,
   ViewSidebarIcon,
 } from "@earendil-works/elanor-icons-react";
-import { Button, Field, IconButton, Input } from "@earendil-works/elanor-react";
+import { Button, Field, IconButton, Input, Menu } from "@earendil-works/elanor-react";
 import {
   availableTicketActions,
   type MessageAttachment,
@@ -255,26 +256,35 @@ function TicketExecutionView({
       ? `${ticket.execution.model.provider}/${ticket.execution.model.modelId}`
       : undefined);
 
+  const statusTooltip =
+    ticketView.activity && isOpen
+      ? `${ticketDisplayStatusLabel(ticketView.displayStatus)} · ${ticketActivityLabel(ticketView.activity)}`
+      : ticketDisplayStatusLabel(ticketView.displayStatus);
+
+  const primaryAction = canPause
+    ? "pause"
+    : canRetry
+      ? "retry"
+      : canAccept
+        ? "accept"
+        : canFork
+          ? "fork"
+          : null;
+
   return (
     <section className="ev-page">
       <header className="ev-stage-header">
         <div className="ev-stage-header-lead">
-          <TicketAvatar ticketId={ticket.id} mascot={mascot} size={20} />
+          <TicketAvatar ticketId={ticket.id} mascot={mascot} size={18} />
           <h1 className="ev-page-title">{ticket.title}</h1>
-          <span className="ev-chip-id">{ticket.id}</span>
-          <span className="eevee-badge" data-tone={displayStatusTone(ticketView.displayStatus)}>
+          <EvTooltip content={statusTooltip} side="bottom">
             <span className="ev-dot" data-stage={ticketVisualStage(ticketView)} />
-            <span>{ticketDisplayStatusLabel(ticketView.displayStatus)}</span>
-          </span>
-          {ticketView.activity && isOpen && (
-            <span className="ev-inline-muted ev-stage-activity-label">
-              {ticketActivityLabel(ticketView.activity)}
-            </span>
-          )}
+          </EvTooltip>
+          <span className="ev-stage-id ev-mono">{ticket.id}</span>
         </div>
 
         <div className="ev-stage-header-actions">
-          {canPause && (
+          {primaryAction === "pause" && (
             <Button
               hierarchy="secondary"
               density="compact"
@@ -285,7 +295,7 @@ function TicketExecutionView({
               {t("ticket.action.pause")}
             </Button>
           )}
-          {canRetry && (
+          {primaryAction === "retry" && (
             <Button
               hierarchy="primary"
               density="compact"
@@ -296,7 +306,7 @@ function TicketExecutionView({
               {t("ticket.action.retry")}
             </Button>
           )}
-          {canAccept && (
+          {primaryAction === "accept" && (
             <Button
               hierarchy="primary"
               density="compact"
@@ -311,23 +321,7 @@ function TicketExecutionView({
               {t("ticket.action.accept")}
             </Button>
           )}
-          {canCancel && (
-            <Button
-              hierarchy="tertiary"
-              semantic="negative"
-              density="compact"
-              iconStart={<CancelIcon width={14} height={14} />}
-              disabled={actionBusy}
-              onClick={() => {
-                setCloseNote("");
-                setCloseError(undefined);
-                setCloseMode("cancel");
-              }}
-            >
-              {t("ticket.action.cancel")}
-            </Button>
-          )}
-          {canFork && (
+          {primaryAction === "fork" && (
             <Button
               hierarchy="secondary"
               density="compact"
@@ -338,26 +332,6 @@ function TicketExecutionView({
               {t("ticket.action.fork")}
             </Button>
           )}
-          {isOpen && (
-            <EvTooltip content={t("chat.action.compact")} side="bottom">
-              <IconButton
-                aria-label={t("chat.action.compact")}
-                disabled={actionBusy}
-                onClick={() => void handleCompact()}
-              >
-                <CompressIcon width={16} height={16} />
-              </IconButton>
-            </EvTooltip>
-          )}
-          <EvTooltip content={t("chat.action.exportMarkdown")} side="bottom">
-            <IconButton
-              aria-label={t("chat.action.exportMarkdown")}
-              disabled={exporting}
-              onClick={() => void handleExport()}
-            >
-              <DownloadIcon width={16} height={16} />
-            </IconButton>
-          </EvTooltip>
           <EvTooltip
             content={t("project.findInChatTitle", { shortcut: `${modLabel()}F` })}
             side="bottom"
@@ -369,16 +343,91 @@ function TicketExecutionView({
               <SearchIcon width={16} height={16} />
             </IconButton>
           </EvTooltip>
-          <EvTooltip content={t("inspector.focusTicket")} side="bottom">
-            <Button
-              hierarchy={inspectorOpen ? "tertiary" : "secondary"}
-              density="compact"
-              iconStart={<ViewSidebarIcon width={15} height={15} />}
+          <EvTooltip
+            content={inspectorOpen ? t("app.collapseInspector") : t("app.expandInspector")}
+            side="bottom"
+          >
+            <IconButton
+              aria-label={inspectorOpen ? t("app.collapseInspector") : t("app.expandInspector")}
               onClick={() => onFocusInspector(ticket.id)}
             >
-              {t("inspector.specAndTasks")}
-            </Button>
+              <ViewSidebarIcon width={17} height={17} />
+            </IconButton>
           </EvTooltip>
+          <Menu.Root>
+            <Menu.Trigger
+              render={
+                <IconButton aria-label={t("nav.moreActions")}>
+                  <MoreHorizIcon width={16} height={16} />
+                </IconButton>
+              }
+            />
+            <Menu.Portal>
+              <Menu.Positioner align="end" sideOffset={4} className="ev-dropdown-positioner">
+                <Menu.Popup className="ev-dropdown-popup">
+                  {canAccept && primaryAction !== "accept" && (
+                    <Menu.Item
+                      className="ev-dropdown-item"
+                      disabled={actionBusy}
+                      onClick={() => {
+                        setCloseNote("");
+                        setCloseError(undefined);
+                        setCloseMode("accept");
+                      }}
+                    >
+                      <CheckCircleIcon width={15} height={15} />
+                      <span>{t("ticket.action.accept")}</span>
+                    </Menu.Item>
+                  )}
+                  {canFork && primaryAction !== "fork" && (
+                    <Menu.Item
+                      className="ev-dropdown-item"
+                      disabled={actionBusy}
+                      onClick={() => void handleFork()}
+                    >
+                      <ForkRightIcon width={15} height={15} />
+                      <span>{t("ticket.action.fork")}</span>
+                    </Menu.Item>
+                  )}
+                  {isOpen && (
+                    <Menu.Item
+                      className="ev-dropdown-item"
+                      disabled={actionBusy}
+                      onClick={() => void handleCompact()}
+                    >
+                      <CompressIcon width={15} height={15} />
+                      <span>{t("chat.action.compact")}</span>
+                    </Menu.Item>
+                  )}
+                  <Menu.Item
+                    className="ev-dropdown-item"
+                    disabled={exporting}
+                    onClick={() => void handleExport()}
+                  >
+                    <DownloadIcon width={15} height={15} />
+                    <span>{t("chat.action.exportMarkdown")}</span>
+                  </Menu.Item>
+                  {canCancel && (
+                    <>
+                      <Menu.Separator />
+                      <Menu.Item
+                        className="ev-dropdown-item ev-menu-danger"
+                        disabled={actionBusy}
+                        onClick={() => {
+                          setCloseNote("");
+                          setCloseError(undefined);
+                          setCloseMode("cancel");
+                        }}
+                      >
+                        <CancelIcon width={15} height={15} />
+                        <span>{t("ticket.action.cancel")}</span>
+                      </Menu.Item>
+                    </>
+                  )}
+                </Menu.Popup>
+              </Menu.Positioner>
+            </Menu.Portal>
+          </Menu.Root>
         </div>
       </header>
 
@@ -426,56 +475,58 @@ function TicketExecutionView({
         </div>
       )}
 
-      <TranscriptView
-        targetKey={conversationTargetKey(target)}
-        entries={conv.entries}
-        live={conv.live}
-        hasMoreOlder={conv.hasMoreOlder}
-        loadingOlder={conv.loadingOlder}
-        onLoadOlder={() => void conv.loadOlder()}
-        onInspectTicket={onInspectTicket}
-        findOpen={findOpen}
-        onCloseFind={() => setFindOpen(false)}
-      />
-
-      {canSend ? (
-        <Composer
-          draftKey={`ticket:${project.id}:${ticket.id}`}
-          projectId={project.id}
-          tickets={projectState?.tickets}
-          mode="ticket"
-          busy={isRunning}
-          canRetry={canRetry}
-          modelChoice={modelChoice}
-          modelLabel={modelLabel}
-          queuedInputs={conv.queuedInputs}
-          contextUsage={conv.contextUsage}
-          usage={conv.usage}
-          onSend={handleSend}
-          onPause={canPause ? handlePause : undefined}
-          onRetry={canRetry ? handleRetry : undefined}
-          onCompact={isOpen ? handleCompact : undefined}
+      <div className="ev-chat-shell">
+        <TranscriptView
+          targetKey={conversationTargetKey(target)}
+          entries={conv.entries}
+          live={conv.live}
+          hasMoreOlder={conv.hasMoreOlder}
+          loadingOlder={conv.loadingOlder}
+          onLoadOlder={() => void conv.loadOlder()}
+          onInspectTicket={onInspectTicket}
+          findOpen={findOpen}
+          onCloseFind={() => setFindOpen(false)}
         />
-      ) : (
-        <div className="ev-ticket-closed-bar">
-          <span className="eevee-badge" data-tone={displayStatusTone(ticketView.displayStatus)}>
-            {ticketDisplayStatusLabel(ticketView.displayStatus)}
-          </span>
-          {ticket.note && <span className="ev-truncate ev-inline-muted">{ticket.note}</span>}
-          {canFork && (
-            <Button
-              hierarchy="secondary"
-              density="compact"
-              iconStart={<ForkRightIcon width={14} height={14} />}
-              className="ev-push-end"
-              disabled={actionBusy}
-              onClick={() => void handleFork()}
-            >
-              {t("ticket.action.fork")}
-            </Button>
-          )}
-        </div>
-      )}
+
+        {canSend ? (
+          <Composer
+            draftKey={`ticket:${project.id}:${ticket.id}`}
+            projectId={project.id}
+            tickets={projectState?.tickets}
+            mode="ticket"
+            busy={isRunning}
+            canRetry={canRetry}
+            modelChoice={modelChoice}
+            modelLabel={modelLabel}
+            queuedInputs={conv.queuedInputs}
+            contextUsage={conv.contextUsage}
+            usage={conv.usage}
+            onSend={handleSend}
+            onPause={canPause ? handlePause : undefined}
+            onRetry={canRetry ? handleRetry : undefined}
+            onCompact={isOpen ? handleCompact : undefined}
+          />
+        ) : (
+          <div className="ev-ticket-closed-bar">
+            <span className="eevee-badge" data-tone={displayStatusTone(ticketView.displayStatus)}>
+              {ticketDisplayStatusLabel(ticketView.displayStatus)}
+            </span>
+            {ticket.note && <span className="ev-truncate ev-inline-muted">{ticket.note}</span>}
+            {canFork && (
+              <Button
+                hierarchy="secondary"
+                density="compact"
+                iconStart={<ForkRightIcon width={14} height={14} />}
+                className="ev-push-end"
+                disabled={actionBusy}
+                onClick={() => void handleFork()}
+              >
+                {t("ticket.action.fork")}
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
 
       <ConfirmModal
         open={closeMode !== null}

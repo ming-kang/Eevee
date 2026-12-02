@@ -63,23 +63,6 @@ export function shortPath(path: string): string {
   return `…/${parts.slice(-2).join("/")}`;
 }
 
-export function projectInitials(title: string): string {
-  const clean = title.trim();
-  if (!clean) return "P";
-  const words = clean.split(/[\s._/-]+/).filter(Boolean);
-  if (words.length >= 2) {
-    const a = words[0]?.[0] ?? "";
-    const b = words[1]?.[0] ?? "";
-    if (/^[a-zA-Z0-9]$/.test(a) && /^[a-zA-Z0-9]$/.test(b)) {
-      return `${a}${b}`.toUpperCase();
-    }
-  }
-  const chars = Array.from(clean);
-  const first = chars[0] ?? "P";
-  if (/[^\x20-\x7e]/.test(first)) return first;
-  return chars.slice(0, 2).join("").toUpperCase();
-}
-
 export function ticketDisplayStatusLabel(status: TicketDisplayStatus): string {
   switch (status) {
     case "draft":

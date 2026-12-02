@@ -115,7 +115,7 @@
 
 .ev-model-thinking-label {
   font-size: 0.72rem;
-  font-weight: 600;
+  font-weight: 500;
   letter-spacing: 0.02em;
   color: var(--ev-fg-subtle);
 }
@@ -158,7 +158,7 @@
   border-color: var(--ev-accent);
   background: var(--ev-accent-soft);
   color: var(--ev-accent);
-  font-weight: 550;
+  font-weight: 500;
 }
 
 .ev-model-menu-search {
@@ -204,7 +204,7 @@
   gap: 6px;
   padding: 8px 9px 4px;
   font-size: 0.72rem;
-  font-weight: 600;
+  font-weight: 500;
   letter-spacing: 0.03em;
   text-transform: uppercase;
   color: var(--ev-fg-subtle);

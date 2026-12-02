@@ -11,10 +11,6 @@ export const EN_SETTINGS_A: Readonly<Record<keyof typeof ZH_CN_SETTINGS_A, strin
   "tools.mode.off": "Off",
   "tools.mode.on": "On",
   "tools.mode.only": "Only",
-  "tools.modeHint.inherit": "Inherit global Codemode setting",
-  "tools.modeHint.off": "Disable Codemode sandbox and use standard tool calls only",
-  "tools.modeHint.on": "Keep standard tools and allow batching calls in Codemode scripts",
-  "tools.modeHint.only": "Hide individual tool schemas and invoke tools through Codemode scripts",
   "tools.inlineBudgetLabel": "Inline budget",
   "tools.inlineBudgetProjectTitle":
     "Token budget for tool schemas inlined into Codemode; blank inherits global",
@@ -85,7 +81,6 @@ export const EN_SETTINGS_A: Readonly<Record<keyof typeof ZH_CN_SETTINGS_A, strin
   "models.defaultProfileDescription": "Best suited tasks and cost profile…",
   "models.profilesTitle": "Model profiles",
   "models.addPresets": "Add presets",
-  "models.presetsHint": "Presets:",
   "models.preset.Balanced.desc":
     "Standard feature implementation, general refactoring, and test authoring.",
   "models.preset.Precise.desc":

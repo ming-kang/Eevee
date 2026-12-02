@@ -11,7 +11,8 @@ export function DisclosureLine({
   live,
   forceOpen,
   onOpenChange,
-  iconSize = 15,
+  icon,
+  iconSize = 14,
   summary,
   children,
 }: {
@@ -22,6 +23,7 @@ export function DisclosureLine({
   readonly live?: boolean;
   readonly forceOpen?: boolean;
   readonly onOpenChange?: (nextOpen: boolean) => void;
+  readonly icon?: ReactNode;
   readonly iconSize?: number;
   readonly summary: ReactNode;
   readonly children?: ReactNode;
@@ -50,8 +52,14 @@ export function DisclosureLine({
       onOpenChange={handleOpenChange}
       data-item-key={itemKey}
     >
-      <ProgressiveDisclosure.Trigger className="ev-proc-trigger">
-        <ChevronRightIcon width={iconSize} height={iconSize} className="ev-proc-chev" />
+      <ProgressiveDisclosure.Trigger
+        className="ev-proc-trigger"
+        data-has-icon={icon ? "true" : undefined}
+      >
+        <span className="ev-proc-icon-slot" aria-hidden="true">
+          {icon && <span className="ev-proc-glyph">{icon}</span>}
+          <ChevronRightIcon width={iconSize} height={iconSize} className="ev-proc-chev" />
+        </span>
         {summary}
       </ProgressiveDisclosure.Trigger>
       {children ? (

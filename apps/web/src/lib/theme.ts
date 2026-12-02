@@ -3,11 +3,9 @@ import { useCallback, useEffect, useState } from "react";
 export type ThemePreference = "system" | "light" | "dark";
 export type ThemeScheme = "light" | "dark";
 export type ThemePreset = "paper" | "slate" | "graphite" | "lagoon";
-export type ThemeTone = "warm" | "cool" | "neutral";
 
 export type ThemePresetMeta = {
   readonly id: ThemePreset;
-  readonly tone: ThemeTone;
   readonly swatches: {
     readonly light: readonly [string, string, string, string, string];
     readonly dark: readonly [string, string, string, string, string];
@@ -17,7 +15,6 @@ export type ThemePresetMeta = {
 export const THEME_PRESETS: readonly ThemePresetMeta[] = [
   {
     id: "paper",
-    tone: "warm",
     swatches: {
       light: [
         "oklch(97.4% 0.005 88)",
@@ -37,7 +34,6 @@ export const THEME_PRESETS: readonly ThemePresetMeta[] = [
   },
   {
     id: "slate",
-    tone: "cool",
     swatches: {
       light: [
         "oklch(95.6% 0.012 245)",
@@ -57,7 +53,6 @@ export const THEME_PRESETS: readonly ThemePresetMeta[] = [
   },
   {
     id: "graphite",
-    tone: "neutral",
     swatches: {
       light: [
         "oklch(97.2% 0 0)",
@@ -77,7 +72,6 @@ export const THEME_PRESETS: readonly ThemePresetMeta[] = [
   },
   {
     id: "lagoon",
-    tone: "cool",
     swatches: {
       light: [
         "oklch(95.6% 0.013 155)",

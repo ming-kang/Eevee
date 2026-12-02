@@ -167,10 +167,7 @@ function QuestionInboxCard({
   return (
     <article className="ev-inbox-card" data-kind="question">
       <div className="ev-inbox-card-head">
-        <span className="eevee-badge" data-tone="warning">
-          <HelpIcon width={13} height={13} />
-          <span>{t("inbox.kind.question")}</span>
-        </span>
+        <HelpIcon width={15} height={15} className="ev-inbox-kind-icon" data-kind="question" />
         {item.ticketId && (
           <button
             type="button"
@@ -392,14 +389,16 @@ function ReviewOrFailureInboxCard({
   return (
     <article className="ev-inbox-card" data-kind={item.payload.kind}>
       <div className="ev-inbox-card-head">
-        <span className="eevee-badge" data-tone={isReview ? "info" : "negative"}>
-          {isReview ? (
-            <RateReviewIcon width={13} height={13} />
-          ) : (
-            <ErrorIcon width={13} height={13} />
-          )}
-          <span>{isReview ? t("inbox.kind.review") : t("inbox.kind.failure")}</span>
-        </span>
+        {isReview ? (
+          <RateReviewIcon
+            width={15}
+            height={15}
+            className="ev-inbox-kind-icon"
+            data-kind="review"
+          />
+        ) : (
+          <ErrorIcon width={15} height={15} className="ev-inbox-kind-icon" data-kind="failure" />
+        )}
         {item.ticketId && (
           <button
             type="button"
@@ -412,14 +411,14 @@ function ReviewOrFailureInboxCard({
         )}
         <span className="ev-inline-muted ev-push-end">{formatRelativeTime(item.createdAt)}</span>
         {item.ticketId && (
-          <Button
-            hierarchy="tertiary"
-            density="compact"
-            iconStart={<OpenInNewIcon width={14} height={14} />}
-            onClick={() => onOpenTicket(item.ticketId as TicketId)}
-          >
-            {t("inbox.openTicket")}
-          </Button>
+          <EvTooltip content={t("inbox.openTicket")} side="top">
+            <IconButton
+              aria-label={t("inbox.openTicket")}
+              onClick={() => onOpenTicket(item.ticketId as TicketId)}
+            >
+              <OpenInNewIcon width={15} height={15} />
+            </IconButton>
+          </EvTooltip>
         )}
       </div>
 
@@ -527,7 +526,6 @@ function ResolvedInboxCard({
   return (
     <article className="ev-inbox-card ev-inbox-card-resolved">
       <div className="ev-inbox-card-head">
-        <span className="eevee-badge">{t(`inbox.kind.${item.kind}` as const)}</span>
         <span className="eevee-badge" data-tone={statusTone}>
           {t(`inbox.status.${item.status}` as const)}
         </span>
@@ -622,13 +620,8 @@ export function InboxStage({
     <section className="ev-page">
       <header className="ev-stage-header">
         <div className="ev-stage-header-lead">
-          <InboxIcon width={18} height={18} />
+          <InboxIcon width={17} height={17} />
           <h1 className="ev-page-title">{t("nav.inbox")}</h1>
-          {pending.length > 0 && (
-            <span className="eevee-badge" data-tone="warning">
-              {pending.length}
-            </span>
-          )}
         </div>
 
         <div className="ev-stage-header-actions">
@@ -667,9 +660,7 @@ export function InboxStage({
           {tab === "pending" ? (
             pending.length === 0 ? (
               <div className="ev-stage-empty">
-                <InboxIcon width={32} height={32} className="ev-inline-muted" />
-                <h2 className="ev-stage-empty-title">{t("inbox.emptyPendingTitle")}</h2>
-                <p className="ev-inline-muted">{t("inbox.emptyPendingHint")}</p>
+                <span className="ev-inline-muted">{t("inbox.emptyPendingTitle")}</span>
               </div>
             ) : (
               pending.map((item) => {

@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 
-export const PROJECT_RAIL_WIDTH = 56;
 export const SIDE_DRAWER_BP = 760;
 export const RAIL_DRAWER_BP = 1200;
 export const MAIN_MIN_WIDTH = 440;
 
-export const NAV_DEFAULT = 248;
-export const NAV_MIN = 200;
+export const NAV_DEFAULT = 252;
+export const NAV_MIN = 212;
 export const NAV_MAX = 360;
-export const INSPECTOR_DEFAULT = 388;
+export const INSPECTOR_DEFAULT = 380;
 export const INSPECTOR_MIN = 300;
 export const INSPECTOR_MAX = 620;
 
@@ -52,7 +51,7 @@ export function isRailDrawerViewport(viewportWidth: number): boolean {
 }
 
 export function clampSide(w: number, viewportWidth = currentViewportWidth()): number {
-  const usable = Math.max(NAV_MIN, viewportWidth - PROJECT_RAIL_WIDTH);
+  const usable = Math.max(NAV_MIN, viewportWidth);
   const maxByViewport = Math.max(NAV_MIN, Math.floor(usable * 0.34));
   return Math.max(NAV_MIN, Math.min(NAV_MAX, maxByViewport, Math.round(w)));
 }
@@ -62,7 +61,7 @@ export function clampRail(
   viewportWidth = currentViewportWidth(),
   dockedSideWidth = 0,
 ): number {
-  const usable = viewportWidth - PROJECT_RAIL_WIDTH;
+  const usable = viewportWidth;
   const maxByViewport = Math.max(
     INSPECTOR_MIN,
     Math.min(Math.floor(usable * 0.44), usable - dockedSideWidth - MAIN_MIN_WIDTH),
@@ -85,7 +84,7 @@ export function resolveEffectivePanelWidths({
   readonly withRail: boolean;
   readonly viewportWidth: number;
 }): { readonly effectiveSideWidth: number; readonly effectiveRailWidth: number } {
-  const usable = Math.max(MAIN_MIN_WIDTH, viewportWidth - PROJECT_RAIL_WIDTH);
+  const usable = Math.max(MAIN_MIN_WIDTH, viewportWidth);
   const sideDocked = !isSideDrawerViewport(viewportWidth) && !sideCollapsed;
   const railDocked = withRail && !isRailDrawerViewport(viewportWidth) && !railCollapsed;
 

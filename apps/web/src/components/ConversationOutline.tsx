@@ -1,11 +1,9 @@
-import { TocIcon } from "@earendil-works/elanor-icons-react";
 import { TableOfContents } from "@earendil-works/elanor-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { formatClock } from "../lib/format.ts";
 import { useI18n } from "../lib/i18n.ts";
 import { SHORTCUT_PRIORITY, useShortcutLayer } from "../lib/shortcut-stack.ts";
 import type { OutlineEntry } from "../lib/transcript.ts";
-import { EvTooltip } from "./EvTooltip.tsx";
 
 const HOVER_CLOSE_DELAY_MS = 220;
 
@@ -105,27 +103,6 @@ export function ConversationOutline({
       }}
     >
       <div className="ev-outline-rail">
-        <EvTooltip content={t("transcript.outlineLabel")} side="left">
-          <button
-            type="button"
-            className="ev-outline-toggle"
-            aria-label={t("transcript.outlineLabel")}
-            aria-expanded={open}
-            aria-controls={open ? listId : undefined}
-            data-pinned={pinned}
-            onClick={() => {
-              clearCloseTimer();
-              setPinned((prev) => {
-                const next = !prev;
-                if (!next) setHoverOpen(false);
-                return next;
-              });
-            }}
-          >
-            <TocIcon width={16} height={16} />
-          </button>
-        </EvTooltip>
-
         <div className="ev-outline-nav" style={{ height }}>
           {entries.map((entry, idx) => {
             const top = `${(entries.length > 1 ? idx / (entries.length - 1) : 0.5) * 100}%`;

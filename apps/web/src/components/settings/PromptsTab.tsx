@@ -1,4 +1,4 @@
-import { Button, Field, Heading, TextArea } from "@earendil-works/elanor-react";
+import { Button, Field, PageHeader, Section, TextArea } from "@earendil-works/elanor-react";
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api.ts";
 import { useI18n } from "../../lib/i18n.ts";
@@ -51,32 +51,40 @@ export function PromptsTab() {
     <div className="ev-settings-stack ev-settings-narrow">
       {error && <div className="ev-error-banner">{error}</div>}
 
-      <section className="ev-card">
-        <div className="ev-card-head">
-          <Heading level={3}>{t("prompts.instructions.title")}</Heading>
-          <Button
-            type="button"
-            hierarchy="primary"
-            density="compact"
-            disabled={!instructionsDirty}
-            pending={savingInstructions}
-            onClick={() => void saveInstructions()}
-          >
-            {t("common.save")}
-          </Button>
+      <Section.Root className="ev-settings-section">
+        <PageHeader.Root className="ev-section-header">
+          <PageHeader.Row>
+            <PageHeader.Title level={2} className="ev-section-title">
+              {t("prompts.instructions.title")}
+            </PageHeader.Title>
+            <PageHeader.Actions>
+              <Button
+                type="button"
+                hierarchy="primary"
+                density="compact"
+                disabled={!instructionsDirty}
+                pending={savingInstructions}
+                onClick={() => void saveInstructions()}
+              >
+                {t("common.save")}
+              </Button>
+            </PageHeader.Actions>
+          </PageHeader.Row>
+        </PageHeader.Root>
+        <div className="ev-settings-body">
+          <Field.Root>
+            <TextArea
+              rows={8}
+              value={instructions}
+              onValueChange={(value) => {
+                setInstructions(value);
+                setInstructionsDirty(true);
+              }}
+              placeholder={t("prompts.instructions.placeholder")}
+            />
+          </Field.Root>
         </div>
-        <Field.Root>
-          <TextArea
-            rows={8}
-            value={instructions}
-            onValueChange={(value) => {
-              setInstructions(value);
-              setInstructionsDirty(true);
-            }}
-            placeholder={t("prompts.instructions.placeholder")}
-          />
-        </Field.Root>
-      </section>
+      </Section.Root>
     </div>
   );
 }

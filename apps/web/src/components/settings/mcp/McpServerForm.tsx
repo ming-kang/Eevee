@@ -73,7 +73,7 @@ export function McpServerForm({ initialForm, isProject, onSubmit, onCancel }: Mc
   };
 
   return (
-    <div className="ev-settings-card">
+    <div className="ev-inline-panel">
       <div className="ev-settings-head">
         <Heading level={4} size={6}>
           {form.mode === "create"

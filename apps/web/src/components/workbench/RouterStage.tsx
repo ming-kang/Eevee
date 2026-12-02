@@ -1,12 +1,13 @@
 import {
   CompressIcon,
   DownloadIcon,
+  MoreHorizIcon,
   PauseIcon,
   RefreshIcon,
   SearchIcon,
   ViewSidebarIcon,
 } from "@earendil-works/elanor-icons-react";
-import { Button, IconButton } from "@earendil-works/elanor-react";
+import { Button, IconButton, Menu } from "@earendil-works/elanor-react";
 import type { MessageAttachment, ProjectState, ProjectSummary, TicketId } from "@eevee/protocol";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { api } from "../../lib/api.ts";
@@ -37,14 +38,12 @@ export function RouterStage({
   inspectorOpen,
   onInspectTicket,
   onToggleInspector,
-  onOpenInbox,
 }: {
   readonly project: ProjectSummary;
   readonly projectState: ProjectState | undefined;
   readonly inspectorOpen: boolean;
   readonly onInspectTicket: (ticketId: TicketId) => void;
   readonly onToggleInspector: () => void;
-  readonly onOpenInbox: () => void;
 }) {
   const { t } = useI18n();
   const { mascot } = useMascot();
@@ -63,10 +62,6 @@ export function RouterStage({
   const isRunning = routerActivity === "running" || conv.live.busy;
   const isFailed = routerActivity === "failed";
   const routerFailure = projectState?.router.runFailure ?? conv.runFailure;
-  const pendingInboxCount = useMemo(
-    () => projectState?.inbox.filter((item) => item.status === "pending").length ?? 0,
-    [projectState],
-  );
 
   const handleSend = useCallback(
     async (text: string, attachments?: readonly MessageAttachment[]) => {
@@ -160,22 +155,21 @@ export function RouterStage({
       ? `${projectState.router.model.provider}/${projectState.router.model.modelId}`
       : undefined);
 
+  const isLanding =
+    conv.entries.length === 0 && !isRunning && !conv.hasMoreOlder && !isFailed && !conv.error;
+
   return (
     <section className="ev-page">
-      <header className="ev-stage-header">
+      <header className="ev-stage-header" data-quiet={isLanding || undefined}>
         <div className="ev-stage-header-lead">
-          <RouterAvatar mascot={mascot} size={20} />
+          <RouterAvatar mascot={mascot} size={18} />
           <h1 className="ev-page-title">{t("nav.router")}</h1>
-          <span className="ev-dot" data-stage={routerActivityStage(routerActivity)} />
-          {modelLabel && <span className="ev-chip-id ev-stage-model-chip">{modelLabel}</span>}
+          {routerActivity !== "idle" && (
+            <span className="ev-dot" data-stage={routerActivityStage(routerActivity)} />
+          )}
         </div>
 
         <div className="ev-stage-header-actions">
-          {pendingInboxCount > 0 && (
-            <Button hierarchy="secondary" density="compact" onClick={onOpenInbox}>
-              {t("router.pendingInboxButton", { count: pendingInboxCount })}
-            </Button>
-          )}
           {isRunning && (
             <Button
               hierarchy="secondary"
@@ -198,24 +192,6 @@ export function RouterStage({
               {t("common.retry")}
             </Button>
           )}
-          <EvTooltip content={t("chat.action.compact")} side="bottom">
-            <IconButton
-              aria-label={t("chat.action.compact")}
-              disabled={actionBusy}
-              onClick={() => void handleCompact()}
-            >
-              <CompressIcon width={16} height={16} />
-            </IconButton>
-          </EvTooltip>
-          <EvTooltip content={t("chat.action.exportMarkdown")} side="bottom">
-            <IconButton
-              aria-label={t("chat.action.exportMarkdown")}
-              disabled={exporting}
-              onClick={() => void handleExport()}
-            >
-              <DownloadIcon width={16} height={16} />
-            </IconButton>
-          </EvTooltip>
           <EvTooltip
             content={t("project.findInChatTitle", { shortcut: `${modLabel()}F` })}
             side="bottom"
@@ -238,6 +214,37 @@ export function RouterStage({
               <ViewSidebarIcon width={17} height={17} />
             </IconButton>
           </EvTooltip>
+          <Menu.Root>
+            <Menu.Trigger
+              render={
+                <IconButton aria-label={t("nav.moreActions")}>
+                  <MoreHorizIcon width={16} height={16} />
+                </IconButton>
+              }
+            />
+            <Menu.Portal>
+              <Menu.Positioner align="end" sideOffset={4} className="ev-dropdown-positioner">
+                <Menu.Popup className="ev-dropdown-popup">
+                  <Menu.Item
+                    className="ev-dropdown-item"
+                    disabled={actionBusy}
+                    onClick={() => void handleCompact()}
+                  >
+                    <CompressIcon width={15} height={15} />
+                    <span>{t("chat.action.compact")}</span>
+                  </Menu.Item>
+                  <Menu.Item
+                    className="ev-dropdown-item"
+                    disabled={exporting}
+                    onClick={() => void handleExport()}
+                  >
+                    <DownloadIcon width={15} height={15} />
+                    <span>{t("chat.action.exportMarkdown")}</span>
+                  </Menu.Item>
+                </Menu.Popup>
+              </Menu.Positioner>
+            </Menu.Portal>
+          </Menu.Root>
         </div>
       </header>
 
@@ -267,41 +274,43 @@ export function RouterStage({
         </div>
       )}
 
-      <TranscriptView
-        targetKey={conversationTargetKey(target)}
-        entries={conv.entries}
-        live={conv.live}
-        hasMoreOlder={conv.hasMoreOlder}
-        loadingOlder={conv.loadingOlder}
-        onLoadOlder={() => void conv.loadOlder()}
-        onInspectTicket={onInspectTicket}
-        findOpen={findOpen}
-        onCloseFind={() => setFindOpen(false)}
-        emptyState={
-          <div className="ev-stage-empty">
-            <RouterAvatar mascot={mascot} size={42} />
-            <h2 className="ev-stage-empty-title">{t("router.emptyTitle")}</h2>
-            <p className="ev-inline-muted">{t("router.emptyHint")}</p>
+      <div className={`ev-chat-shell${isLanding ? " landing" : ""}`}>
+        {isLanding ? (
+          <div className="ev-landing-hero">
+            <RouterAvatar mascot={mascot} size={36} />
+            <h2 className="ev-landing-title">{project.title}</h2>
           </div>
-        }
-      />
+        ) : (
+          <TranscriptView
+            targetKey={conversationTargetKey(target)}
+            entries={conv.entries}
+            live={conv.live}
+            hasMoreOlder={conv.hasMoreOlder}
+            loadingOlder={conv.loadingOlder}
+            onLoadOlder={() => void conv.loadOlder()}
+            onInspectTicket={onInspectTicket}
+            findOpen={findOpen}
+            onCloseFind={() => setFindOpen(false)}
+          />
+        )}
 
-      <Composer
-        draftKey={`router:${project.id}`}
-        projectId={project.id}
-        tickets={projectState?.tickets}
-        mode="router"
-        busy={isRunning}
-        canRetry={isFailed}
-        modelLabel={modelLabel}
-        queuedInputs={conv.queuedInputs}
-        contextUsage={conv.contextUsage}
-        usage={conv.usage}
-        onSend={handleSend}
-        onPause={handlePause}
-        onRetry={handleRetry}
-        onCompact={handleCompact}
-      />
+        <Composer
+          draftKey={`router:${project.id}`}
+          projectId={project.id}
+          tickets={projectState?.tickets}
+          mode="router"
+          busy={isRunning}
+          canRetry={isFailed}
+          modelLabel={modelLabel}
+          queuedInputs={conv.queuedInputs}
+          contextUsage={conv.contextUsage}
+          usage={conv.usage}
+          onSend={handleSend}
+          onPause={handlePause}
+          onRetry={handleRetry}
+          onCompact={handleCompact}
+        />
+      </div>
     </section>
   );
 }

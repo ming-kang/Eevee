@@ -4,17 +4,12 @@ import {
   ArrowUpwardIcon,
   CheckIcon,
   DeleteIcon,
+  EditIcon,
   RefreshIcon,
+  VisibilityIcon,
   WarningIcon,
 } from "@earendil-works/elanor-icons-react";
-import {
-  Button,
-  Field,
-  IconButton,
-  Input,
-  SegmentedControl,
-  TextArea,
-} from "@earendil-works/elanor-react";
+import { Button, IconButton } from "@earendil-works/elanor-react";
 import {
   availableTicketActions,
   type ProjectId,
@@ -302,51 +297,50 @@ export function TicketSpecEditor({
         </div>
       )}
 
-      <Field.Root>
-        <div className="ev-spec-field-head">
-          <Field.Label>{t("ticket.field.title")}</Field.Label>
-          <span className="ev-mono ev-inline-muted">r{baseTicket.revision}</span>
-        </div>
+      <div className="ev-spec-title-row">
         {canEdit ? (
-          <Input
+          <input
             type="text"
+            className="ev-raw-input ev-spec-title-input"
             value={draft.title}
-            onValueChange={(title) => setDraft((prev) => ({ ...prev, title }))}
-            placeholder={t("ticket.field.titlePlaceholder")}
             disabled={saving}
+            aria-label={t("ticket.field.title")}
+            placeholder={t("ticket.field.titlePlaceholder")}
+            onChange={(event) => setDraft((prev) => ({ ...prev, title: event.target.value }))}
           />
         ) : (
           <div className="ev-spec-readonly-title">{ticket.title}</div>
         )}
-      </Field.Root>
-
-      <Field.Root>
-        <div className="ev-spec-field-head">
-          <Field.Label>{t("ticket.field.body")}</Field.Label>
-          {canEdit && (
-            <SegmentedControl.Root
-              density="compact"
-              value={[bodyMode]}
-              onValueChange={(vals) => {
-                const next = vals[0];
-                if (next === "edit" || next === "preview") setBodyMode(next);
-              }}
+        {canEdit && (
+          <EvTooltip
+            content={bodyMode === "edit" ? t("memory.notes.preview") : t("memory.notes.edit")}
+            side="left"
+          >
+            <IconButton
+              aria-label={bodyMode === "edit" ? t("memory.notes.preview") : t("memory.notes.edit")}
+              className="ev-spec-mode-btn"
+              onClick={() => setBodyMode((prev) => (prev === "edit" ? "preview" : "edit"))}
             >
-              <SegmentedControl.Item value="edit">{t("memory.notes.edit")}</SegmentedControl.Item>
-              <SegmentedControl.Item value="preview">
-                {t("memory.notes.preview")}
-              </SegmentedControl.Item>
-            </SegmentedControl.Root>
-          )}
-        </div>
+              {bodyMode === "edit" ? (
+                <VisibilityIcon width={15} height={15} />
+              ) : (
+                <EditIcon width={15} height={15} />
+              )}
+            </IconButton>
+          </EvTooltip>
+        )}
+      </div>
 
+      <div className="ev-spec-body-wrap">
         {canEdit && bodyMode === "edit" ? (
-          <TextArea
-            rows={compact ? 7 : 10}
+          <textarea
+            rows={compact ? 8 : 11}
+            className="ev-raw-input ev-spec-body-input"
             value={draft.body}
-            onValueChange={(body) => setDraft((prev) => ({ ...prev, body }))}
-            placeholder={t("ticket.field.bodyPlaceholder")}
             disabled={saving}
+            aria-label={t("ticket.field.body")}
+            placeholder={t("ticket.field.bodyPlaceholder")}
+            onChange={(event) => setDraft((prev) => ({ ...prev, body: event.target.value }))}
           />
         ) : (
           <div className="ev-spec-markdown-preview">
@@ -357,101 +351,105 @@ export function TicketSpecEditor({
             )}
           </div>
         )}
-      </Field.Root>
-
-      <div className="ev-todo-section">
-        <div className="ev-spec-field-head">
-          <span className="ev-field-label">
-            {t("ticket.todos.title")}
-            {draft.todos.length > 0 && (
-              <span className="ev-nav-section-count ev-num">
-                {completedTodos}/{draft.todos.length}
-              </span>
-            )}
-          </span>
-        </div>
-
-        {draft.todos.length === 0 ? (
-          <p className="ev-inline-muted">{t("ticket.todos.empty")}</p>
-        ) : (
-          <div className="ev-todo-list">
-            {draft.todos.map((item, idx) => (
-              <div key={item.localId} className="ev-todo-row" data-status={item.status}>
-                <TodoStatusButton
-                  status={item.status}
-                  disabled={!canEdit || saving}
-                  onClick={() => toggleTodoStatus(item.localId)}
-                />
-                {canEdit ? (
-                  <input
-                    type="text"
-                    className="ev-raw-input ev-todo-input"
-                    value={item.content}
-                    disabled={saving}
-                    aria-label={t("ticket.todos.itemLabel")}
-                    onChange={(event) => updateTodoContent(item.localId, event.target.value)}
-                  />
-                ) : (
-                  <span className="ev-todo-text">{item.content}</span>
-                )}
-                {canEdit && (
-                  <div className="ev-todo-row-actions">
-                    <IconButton
-                      aria-label={t("ticket.todos.moveUp")}
-                      disabled={saving || idx === 0}
-                      onClick={() => moveTodo(idx, -1)}
-                    >
-                      <ArrowUpwardIcon width={13} height={13} />
-                    </IconButton>
-                    <IconButton
-                      aria-label={t("ticket.todos.moveDown")}
-                      disabled={saving || idx === draft.todos.length - 1}
-                      onClick={() => moveTodo(idx, 1)}
-                    >
-                      <ArrowDownwardIcon width={13} height={13} />
-                    </IconButton>
-                    <IconButton
-                      aria-label={t("common.delete")}
-                      disabled={saving}
-                      onClick={() => removeTodo(item.localId)}
-                    >
-                      <DeleteIcon width={13} height={13} />
-                    </IconButton>
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-
-        {canEdit && (
-          <div className="ev-todo-add-row">
-            <Input
-              type="text"
-              value={newTodoText}
-              disabled={saving}
-              onValueChange={setNewTodoText}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                  event.preventDefault();
-                  addTodo();
-                }
-              }}
-              placeholder={t("ticket.todos.addPlaceholder")}
-            />
-            <Button
-              type="button"
-              hierarchy="secondary"
-              density="compact"
-              iconStart={<AddIcon width={14} height={14} />}
-              disabled={!newTodoText.trim() || saving}
-              onClick={addTodo}
-            >
-              {t("common.add")}
-            </Button>
-          </div>
-        )}
       </div>
+
+      {(draft.todos.length > 0 || canEdit) && (
+        <div className="ev-todo-section">
+          <div className="ev-spec-field-head">
+            <span className="ev-nav-section-title">
+              {t("ticket.todos.title")}
+              {draft.todos.length > 0 && (
+                <span className="ev-nav-section-count ev-num">
+                  {completedTodos}/{draft.todos.length}
+                </span>
+              )}
+            </span>
+          </div>
+
+          {draft.todos.length > 0 && (
+            <div className="ev-todo-list">
+              {draft.todos.map((item, idx) => (
+                <div key={item.localId} className="ev-todo-row" data-status={item.status}>
+                  <TodoStatusButton
+                    status={item.status}
+                    disabled={!canEdit || saving}
+                    onClick={() => toggleTodoStatus(item.localId)}
+                  />
+                  {canEdit ? (
+                    <input
+                      type="text"
+                      className="ev-raw-input ev-todo-input"
+                      value={item.content}
+                      disabled={saving}
+                      aria-label={t("ticket.todos.itemLabel")}
+                      onChange={(event) => updateTodoContent(item.localId, event.target.value)}
+                    />
+                  ) : (
+                    <span className="ev-todo-text">{item.content}</span>
+                  )}
+                  {canEdit && (
+                    <div className="ev-todo-row-actions">
+                      <IconButton
+                        aria-label={t("ticket.todos.moveUp")}
+                        disabled={saving || idx === 0}
+                        onClick={() => moveTodo(idx, -1)}
+                      >
+                        <ArrowUpwardIcon width={13} height={13} />
+                      </IconButton>
+                      <IconButton
+                        aria-label={t("ticket.todos.moveDown")}
+                        disabled={saving || idx === draft.todos.length - 1}
+                        onClick={() => moveTodo(idx, 1)}
+                      >
+                        <ArrowDownwardIcon width={13} height={13} />
+                      </IconButton>
+                      <IconButton
+                        aria-label={t("common.delete")}
+                        disabled={saving}
+                        onClick={() => removeTodo(item.localId)}
+                      >
+                        <DeleteIcon width={13} height={13} />
+                      </IconButton>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {canEdit && (
+            <div className="ev-todo-add-row">
+              <AddIcon width={15} height={15} className="ev-todo-add-icon" aria-hidden="true" />
+              <input
+                type="text"
+                className="ev-raw-input ev-todo-add-input"
+                value={newTodoText}
+                disabled={saving}
+                aria-label={t("ticket.todos.addPlaceholder")}
+                placeholder={t("ticket.todos.addPlaceholder")}
+                onChange={(event) => setNewTodoText(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    addTodo();
+                  }
+                }}
+              />
+              {newTodoText.trim().length > 0 && (
+                <Button
+                  type="button"
+                  hierarchy="tertiary"
+                  density="compact"
+                  disabled={saving}
+                  onClick={addTodo}
+                >
+                  {t("common.add")}
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {canEdit && (dirty || conflictRevision !== undefined) && (
         <div className="ev-spec-save-bar">

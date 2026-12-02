@@ -17,7 +17,7 @@ export function ProviderOAuthPanel({ oauth }: { readonly oauth: UseProviderOAuth
   if (!login) return null;
 
   return (
-    <div className="ev-settings-card">
+    <div className="ev-inline-panel">
       <div className="ev-settings-head">
         <Heading level={3} size={6}>
           {t("providers.oauth.panelTitle", { providerId: login.providerId })}
@@ -165,7 +165,7 @@ export function ProviderAuthCard({
   };
 
   return (
-    <div className="ev-settings-card">
+    <div className="ev-provider-section">
       <div className="ev-provider-detail-head">
         <div className="ev-provider-item-head">
           <span className="ev-dot" data-stage={detail.configured ? "done" : "idle"} />

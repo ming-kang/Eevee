@@ -76,24 +76,17 @@ export function AssistantFooter({
                 <span>{modelLabel}</span>
               </span>
             )}
-            {hasUsageTokens && (
-              <span className="ev-msg-meta-item ev-mono ev-num">
-                {meta.input !== undefined ? `↑${formatTokens(meta.input)}` : ""}
-                {meta.input !== undefined && meta.output !== undefined ? " " : ""}
-                {meta.output !== undefined ? `↓${formatTokens(meta.output)}` : ""}
-              </span>
-            )}
-            {cachePct !== undefined && (
-              <span className="ev-msg-meta-item ev-mono ev-num">Cache {cachePct}%</span>
-            )}
-            {meta.durationMs !== undefined && meta.durationMs >= 500 && (
+            {meta.costTotal !== undefined && meta.costTotal > 0 ? (
+              <span className="ev-msg-meta-item ev-mono ev-num">{formatCost(meta.costTotal)}</span>
+            ) : meta.durationMs !== undefined && meta.durationMs >= 500 ? (
               <span className="ev-msg-meta-item ev-mono ev-num">
                 {formatDurationMs(meta.durationMs)}
               </span>
-            )}
-            {meta.costTotal !== undefined && meta.costTotal > 0 && (
-              <span className="ev-msg-meta-item ev-mono ev-num">{formatCost(meta.costTotal)}</span>
-            )}
+            ) : hasUsageTokens ? (
+              <span className="ev-msg-meta-item ev-mono ev-num">
+                {formatTokens((meta.input ?? 0) + (meta.output ?? 0))}
+              </span>
+            ) : null}
           </Popover.Trigger>
           <Popover.Portal>
             <Popover.Positioner side="top" align="start" sideOffset={6} style={{ zIndex: 1300 }}>

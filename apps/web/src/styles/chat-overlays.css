@@ -63,60 +63,37 @@
 .ev-outline-rail {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 6px;
+  align-items: flex-start;
   padding: 6px 2px;
-  border-radius: 10px;
-}
-
-.ev-outline-toggle {
-  display: inline-grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--ev-fg-subtle);
-  cursor: pointer;
-  transition:
-    background-color var(--ev-dur-fast) var(--ev-ease-out),
-    color var(--ev-dur-fast) var(--ev-ease-out);
-}
-
-.ev-outline-toggle:hover,
-.ev-outline-toggle[data-pinned="true"] {
-  background: var(--ev-selected);
-  color: var(--ev-fg);
 }
 
 .ev-outline-nav {
   position: relative;
-  width: 28px;
+  width: 24px;
 }
 
 .ev-outline-tick {
   position: absolute;
-  left: 3px;
-  width: 22px;
+  left: 0;
+  width: 24px;
   height: 14px;
   transform: translateY(-50%);
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   border: 0;
   background: transparent;
-  padding: 0;
+  padding: 0 2px;
   cursor: pointer;
 }
 
 .ev-outline-tick::after {
   content: "";
   height: 2px;
-  width: 8px;
+  width: 7px;
   border-radius: 1px;
   background: var(--ev-fg-subtle);
-  opacity: 0.5;
+  opacity: 0.36;
   transition:
     width var(--ev-dur-fast) var(--ev-ease-out),
     background-color var(--ev-dur-fast) var(--ev-ease-out),
@@ -124,22 +101,22 @@
 }
 
 .ev-outline-tick[data-weight="md"]::after {
-  width: 12px;
-  opacity: 0.62;
+  width: 11px;
+  opacity: 0.5;
 }
 
 .ev-outline-tick[data-weight="lg"]::after {
-  width: 16px;
-  opacity: 0.72;
+  width: 14px;
+  opacity: 0.6;
 }
 
 .ev-outline-tick:hover::after {
-  width: 17px;
+  width: 18px;
   opacity: 0.92;
 }
 
 .ev-outline-tick[data-active="true"]::after {
-  width: 19px;
+  width: 18px;
   background: var(--ev-fg);
   opacity: 1;
 }
@@ -197,12 +174,14 @@
 .ev-outline-pop {
   list-style: none;
   margin: 0;
-  width: min(340px, calc(100vw - 80px));
+  width: min(300px, calc(100vw - 80px));
   max-height: min(60vh, 420px);
   overflow-y: auto;
-  padding: 6px;
+  padding: 5px;
+  border: 0;
   border-radius: 12px;
-  background: var(--ev-surface);
+  background: var(--ev-popover-bg);
+  backdrop-filter: blur(22px) saturate(145%);
   box-shadow: var(--ev-shadow-prominent);
   animation: ev-fade var(--ev-dur-fast) var(--ev-ease-out);
 }
@@ -254,9 +233,10 @@
 .ev-suggest-popup {
   width: min(460px, calc(100vw - 32px));
   padding: 6px;
-  border: var(--ev-hairline) solid var(--ev-border);
+  border: 0;
   border-radius: 12px;
-  background: var(--ev-surface);
+  background: var(--ev-popover-bg);
+  backdrop-filter: blur(22px) saturate(145%);
   box-shadow: var(--ev-shadow-prominent);
 }
 
@@ -322,12 +302,13 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-width: 34px;
-  height: 34px;
-  padding: 0 10px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 9px;
   border-radius: 999px;
-  border: var(--ev-hairline) solid var(--ev-border);
-  background: var(--ev-surface);
+  border: 0;
+  background: var(--ev-popover-bg);
+  backdrop-filter: blur(18px) saturate(140%);
   color: var(--ev-fg-muted);
   box-shadow: var(--ev-shadow-panel);
   cursor: pointer;
@@ -338,7 +319,7 @@
 }
 
 .ev-scroll-bottom-btn:hover {
-  background: var(--ev-surface-2);
+  background: var(--ev-surface);
   color: var(--ev-fg);
 }
 
@@ -347,74 +328,7 @@
 }
 
 .ev-scroll-bottom-btn[data-streaming="true"] {
-  padding: 0 12px 0 10px;
-  border-color: color-mix(in oklab, var(--ev-accent) 42%, var(--ev-border));
-}
-
-.ev-sticky-prompt-wrap {
-  position: absolute;
-  top: 10px;
-  left: 0;
-  right: 0;
-  z-index: 10;
-  display: flex;
-  justify-content: center;
-  padding: 0 var(--ev-gutter);
-  pointer-events: none;
-  animation: ev-rise var(--ev-dur-fast) var(--ev-ease-out);
-}
-
-.ev-sticky-prompt {
-  pointer-events: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  width: min(var(--ev-chat-max), 100%);
-  min-width: 0;
-  padding: 6px 12px 6px 9px;
-  border-radius: 999px;
-  border: var(--ev-hairline) solid var(--ev-border);
-  background: color-mix(in oklab, var(--ev-surface) 84%, transparent);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  box-shadow: var(--ev-shadow-soft);
-  color: var(--ev-fg-muted);
-  font-size: 0.78rem;
-  line-height: 1.3;
-  cursor: pointer;
-  transition:
-    border-color var(--ev-dur-fast) var(--ev-ease-out),
-    color var(--ev-dur-fast) var(--ev-ease-out),
-    background-color var(--ev-dur-fast) var(--ev-ease-out);
-}
-
-.ev-sticky-prompt:hover {
-  border-color: var(--ev-border-strong);
-  color: var(--ev-fg);
-}
-
-.ev-sticky-prompt-arrow {
-  display: inline-grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 999px;
-  background: var(--ev-surface-2);
-  color: var(--ev-fg-subtle);
-  flex: none;
-  transform: rotate(180deg);
-}
-
-.ev-sticky-prompt-text {
-  flex: 1;
-  min-width: 0;
-  text-align: left;
-}
-
-.ev-sticky-prompt-turn {
-  flex: none;
-  font-size: 0.7rem;
-  color: var(--ev-fg-subtle);
+  padding: 0 11px 0 9px;
 }
 
 .ev-compact-wrap {

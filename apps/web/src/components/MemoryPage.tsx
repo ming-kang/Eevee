@@ -1,12 +1,14 @@
 import {
   ChevronRightIcon,
   CloseIcon,
+  EditIcon,
   ExpandMoreIcon,
   RefreshIcon,
   SearchIcon,
   TuneIcon,
+  VisibilityIcon,
 } from "@earendil-works/elanor-icons-react";
-import { Button, Input, Section, SegmentedControl } from "@earendil-works/elanor-react";
+import { Button, IconButton, Input, Section, SegmentedControl } from "@earendil-works/elanor-react";
 import {
   estimateTokens,
   type MemoryForestNode,
@@ -22,6 +24,7 @@ import { useI18n } from "../lib/i18n.ts";
 import { SHORTCUT_PRIORITY, useShortcutLayer } from "../lib/shortcut-stack.ts";
 import { showToast } from "../lib/toasts.ts";
 import { useAbortableAsync } from "../lib/useAbortableAsync.ts";
+import { EvTooltip } from "./EvTooltip.tsx";
 import { Markdown } from "./Markdown.tsx";
 
 type MemoryTab = "forest" | "notes";
@@ -452,30 +455,99 @@ export function MemoryPage({
             /
           </span>
           <h1 className="ev-page-title">{t("project.tab.memory")}</h1>
+          <SegmentedControl.Root
+            className="ev-memory-header-tabs"
+            density="compact"
+            value={[tab]}
+            onValueChange={(values) => {
+              const next = values[0];
+              if (next === "forest" || next === "notes") setTab(next);
+            }}
+          >
+            <SegmentedControl.Item value="forest">{t("memory.tab.forest")}</SegmentedControl.Item>
+            <SegmentedControl.Item value="notes">{t("memory.tab.notes")}</SegmentedControl.Item>
+          </SegmentedControl.Root>
         </div>
-        {tab === "notes" && (
-          <div className="ev-stage-header-actions">
-            {dirty && (
-              <Button
-                hierarchy="tertiary"
-                density="compact"
-                disabled={saving}
-                onClick={() => setText(savedText)}
+
+        <div className="ev-stage-header-actions">
+          {tab === "forest" ? (
+            <>
+              {forest && forest.activeView.length > 0 && (
+                <SegmentedControl.Root
+                  density="compact"
+                  value={[viewMode]}
+                  onValueChange={(values) => {
+                    const next = values[0];
+                    if (next === "active" || next === "roots") setViewMode(next);
+                  }}
+                >
+                  <SegmentedControl.Item value="active">
+                    {t("memory.view.active")}
+                  </SegmentedControl.Item>
+                  <SegmentedControl.Item value="roots">
+                    {t("memory.view.roots")}
+                  </SegmentedControl.Item>
+                </SegmentedControl.Root>
+              )}
+              <EvTooltip content={t("memory.configure")} side="bottom">
+                <IconButton aria-label={t("memory.configure")} onClick={onOpenMemorySettings}>
+                  <TuneIcon width={16} height={16} />
+                </IconButton>
+              </EvTooltip>
+              <EvTooltip content={t("memory.refresh")} side="bottom">
+                <IconButton
+                  aria-label={t("memory.refresh")}
+                  disabled={forestLoading}
+                  onClick={() => void loadForest({ invalidateCache: true })}
+                >
+                  <RefreshIcon width={16} height={16} />
+                </IconButton>
+              </EvTooltip>
+            </>
+          ) : (
+            <>
+              <span className="ev-inline-muted ev-mono ev-num">
+                {t("memory.notes.tokens", { count: formatTokens(estimatedNotesTokens) })}
+              </span>
+              <EvTooltip
+                content={t(notesMode === "edit" ? "memory.notes.preview" : "memory.notes.edit")}
+                side="bottom"
               >
-                {t("memory.discard")}
+                <IconButton
+                  aria-label={t(
+                    notesMode === "edit" ? "memory.notes.preview" : "memory.notes.edit",
+                  )}
+                  onClick={() => setNotesMode((prev) => (prev === "edit" ? "preview" : "edit"))}
+                >
+                  {notesMode === "edit" ? (
+                    <VisibilityIcon width={16} height={16} />
+                  ) : (
+                    <EditIcon width={16} height={16} />
+                  )}
+                </IconButton>
+              </EvTooltip>
+              {dirty && (
+                <Button
+                  hierarchy="tertiary"
+                  density="compact"
+                  disabled={saving}
+                  onClick={() => setText(savedText)}
+                >
+                  {t("memory.discard")}
+                </Button>
+              )}
+              <Button
+                hierarchy="primary"
+                density="compact"
+                disabled={!dirty}
+                pending={saving}
+                onClick={() => void save()}
+              >
+                {t("common.save")}
               </Button>
-            )}
-            <Button
-              hierarchy="primary"
-              density="compact"
-              disabled={!dirty}
-              pending={saving}
-              onClick={() => void save()}
-            >
-              {t("common.save")}
-            </Button>
-          </div>
-        )}
+            </>
+          )}
+        </div>
       </header>
 
       {error && (
@@ -485,80 +557,6 @@ export function MemoryPage({
           </div>
         </div>
       )}
-
-      <div className="ev-memory-subbar">
-        <SegmentedControl.Root
-          density="compact"
-          value={[tab]}
-          onValueChange={(values) => {
-            const next = values[0];
-            if (next === "forest" || next === "notes") setTab(next);
-          }}
-        >
-          <SegmentedControl.Item value="forest">{t("memory.tab.forest")}</SegmentedControl.Item>
-          <SegmentedControl.Item value="notes">{t("memory.tab.notes")}</SegmentedControl.Item>
-        </SegmentedControl.Root>
-
-        {tab === "forest" && (
-          <div className="ev-memory-notes-meta">
-            {forest && forest.activeView.length > 0 && (
-              <SegmentedControl.Root
-                density="compact"
-                value={[viewMode]}
-                onValueChange={(values) => {
-                  const next = values[0];
-                  if (next === "active" || next === "roots") setViewMode(next);
-                }}
-              >
-                <SegmentedControl.Item value="active">
-                  {t("memory.view.active")}
-                </SegmentedControl.Item>
-                <SegmentedControl.Item value="roots">
-                  {t("memory.view.roots")}
-                </SegmentedControl.Item>
-              </SegmentedControl.Root>
-            )}
-            <Button
-              hierarchy="tertiary"
-              density="compact"
-              iconStart={<TuneIcon width={15} height={15} />}
-              onClick={onOpenMemorySettings}
-            >
-              {t("memory.configure")}
-            </Button>
-            <Button
-              hierarchy="secondary"
-              density="compact"
-              iconStart={<RefreshIcon width={15} height={15} />}
-              pending={forestLoading}
-              onClick={() => void loadForest({ invalidateCache: true })}
-            >
-              {t("memory.refresh")}
-            </Button>
-          </div>
-        )}
-
-        {tab === "notes" && (
-          <div className="ev-memory-notes-meta">
-            <span className="ev-memory-pill ev-mono">
-              {t("memory.notes.tokens", { count: formatTokens(estimatedNotesTokens) })}
-            </span>
-            <SegmentedControl.Root
-              density="compact"
-              value={[notesMode]}
-              onValueChange={(values) => {
-                const next = values[0];
-                if (next === "edit" || next === "preview") setNotesMode(next);
-              }}
-            >
-              <SegmentedControl.Item value="edit">{t("memory.notes.edit")}</SegmentedControl.Item>
-              <SegmentedControl.Item value="preview">
-                {t("memory.notes.preview")}
-              </SegmentedControl.Item>
-            </SegmentedControl.Root>
-          </div>
-        )}
-      </div>
 
       {tab === "forest" ? (
         <div className="ev-page-scroll">
@@ -753,7 +751,6 @@ export function MemoryPage({
         </div>
       ) : (
         <Section.Root className="ev-note-surface">
-          <div className="ev-memory-notes-banner">{t("memory.notes.hint")}</div>
           <Section.Content className="ev-note-content">
             {notesMode === "edit" ? (
               <textarea

@@ -11,7 +11,7 @@ import { t } from "./i18n.ts";
 import { modLabel } from "./shortcuts.ts";
 import type { ThemePreference } from "./theme.ts";
 import {
-  projectRailStage,
+  projectActivityStage,
   routerActivityStage,
   sortTicketsByPriority,
   ticketVisualStage,
@@ -115,7 +115,7 @@ export function buildWorkbenchPaletteItems({
       group: t("palette.group.projects"),
       label: project.title,
       meta: project.id,
-      stage: projectRailStage(summary),
+      stage: projectActivityStage(summary),
       keywords: project.workspaces.join(" "),
       run: () => onSelectProject(project.id),
     });

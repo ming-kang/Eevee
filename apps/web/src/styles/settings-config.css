@@ -205,9 +205,9 @@
   flex-wrap: wrap;
   padding: 10px 12px 10px 16px;
   border-radius: 12px;
-  border: var(--ev-hairline) solid var(--ev-border-strong);
-  background: var(--ev-glass);
-  backdrop-filter: blur(12px) saturate(1.1);
+  border: 0;
+  background: var(--ev-popover-bg);
+  backdrop-filter: blur(20px) saturate(140%);
   box-shadow: var(--ev-shadow-prominent);
   animation: ev-rise var(--ev-dur-fast) var(--ev-ease-out);
 }
@@ -238,8 +238,7 @@
 .ev-tool-disclosure {
   border-radius: 9px;
   border: var(--ev-hairline) solid var(--ev-border);
-  background: var(--ev-surface);
-  box-shadow: var(--ev-shadow-stroke);
+  background: color-mix(in oklab, var(--ev-surface) 60%, var(--ev-bg));
   overflow: hidden;
 }
 

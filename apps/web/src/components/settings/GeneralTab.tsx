@@ -125,7 +125,6 @@ function PresetCard({
     >
       <div className="ev-preset-card-head">
         <span className="ev-preset-card-name">{t(`general.preset.${preset.id}` as const)}</span>
-        <span className="ev-preset-card-tone">{t(`general.tone.${preset.tone}` as const)}</span>
       </div>
       <div className="ev-preset-swatches" aria-hidden="true">
         {(["bg", "side", "surface", "fg", "accent"] as const).map((slot, idx) => (
@@ -253,7 +252,7 @@ export function GeneralTab() {
           </PageHeader.Row>
         </PageHeader.Root>
         <Section.Content>
-          <div className="ev-settings-card">
+          <div className="ev-settings-body">
             <div className="ev-pref-row">
               <div className="ev-pref-label">{t("general.language")}</div>
               <SegmentedControl.Root
@@ -333,7 +332,7 @@ export function GeneralTab() {
           </PageHeader.Row>
         </PageHeader.Root>
         <Section.Content>
-          <div className="ev-settings-card">
+          <div className="ev-settings-body">
             <FontSizeStepper
               label={t("general.uiSize")}
               value={typography.uiSize}

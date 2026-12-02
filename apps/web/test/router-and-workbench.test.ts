@@ -28,11 +28,13 @@ import {
   applyProjectStateVersionGuard,
   applyProjectSummariesEvent,
   closeInspector,
+  filterSwitcherProjects,
   INITIAL_INSPECTOR_STATE,
   inspectTicketInPanel,
   partitionInboxItems,
   reconcileInspectorWithTickets,
   sortTicketsByPriority,
+  summarizeOtherProjectsActivity,
   syncInspectorWithRoute,
   toggleInspector,
 } from "../src/lib/workbench-state.ts";
@@ -389,5 +391,71 @@ test("isLogUnavailableError and formatTaskError surface friendly message for HTT
   assert.equal(
     formatTaskError(new Error("Invalid filter regular expression: unterminated group"), en),
     "Invalid regex: unterminated group",
+  );
+});
+
+test("summarizeOtherProjectsActivity ignores active project and prioritizes pending > failed > running", () => {
+  const projects: ProjectSummary[] = [
+    { id: "p1", title: "Eevee", workspaces: ["/work/eevee"], createdAt: 1, updatedAt: 1 },
+    { id: "p2", title: "Backend API", workspaces: ["/work/api"], createdAt: 1, updatedAt: 1 },
+    { id: "p3", title: "Docs Site", workspaces: ["/work/docs"], createdAt: 1, updatedAt: 1 },
+  ];
+  const base: ProjectActivitySummary = {
+    projectId: "p1",
+    routerActivity: "idle",
+    activeTicketCount: 0,
+    runningTicketCount: 0,
+    pendingInboxCount: 0,
+    failedCount: 0,
+  };
+
+  assert.equal(
+    summarizeOtherProjectsActivity(
+      projects,
+      { p1: { ...base, pendingInboxCount: 3, failedCount: 1 } },
+      "p1",
+    ).stage,
+    null,
+  );
+
+  assert.equal(
+    summarizeOtherProjectsActivity(
+      projects,
+      { p2: { ...base, projectId: "p2", runningTicketCount: 2 } },
+      "p1",
+    ).stage,
+    "working",
+  );
+
+  assert.equal(
+    summarizeOtherProjectsActivity(
+      projects,
+      {
+        p2: { ...base, projectId: "p2", runningTicketCount: 1 },
+        p3: { ...base, projectId: "p3", failedCount: 1 },
+      },
+      "p1",
+    ).stage,
+    "blocked",
+  );
+
+  const withPending = summarizeOtherProjectsActivity(
+    projects,
+    {
+      p2: { ...base, projectId: "p2", failedCount: 1 },
+      p3: { ...base, projectId: "p3", pendingInboxCount: 2 },
+    },
+    "p1",
+  );
+  assert.equal(withPending.stage, "answer");
+  assert.equal(withPending.pendingCount, 2);
+
+  assert.deepEqual(
+    filterSwitcherProjects(projects, "api").map((p) => p.id),
+    ["p2"],
+  );
+  assert.deepEqual(
+    filterSwitcherProjects(projects, "/work/docs").map((p) => p.id),
+    ["p3"],
   );
 });

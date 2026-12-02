@@ -1,7 +1,9 @@
 import type {
   InboxItem,
   ProjectActivitySummary,
+  ProjectId,
   ProjectState,
+  ProjectSummary,
   TicketActivity,
   TicketDisplayStatus,
   TicketId,
@@ -184,12 +186,53 @@ export function upsertInboxInProjectState(
   return { ...prev, inbox };
 }
 
-export function projectRailStage(summary: ProjectActivitySummary | undefined): VisualStage {
+export function projectActivityStage(summary: ProjectActivitySummary | undefined): VisualStage {
   if (!summary) return "idle";
   if (summary.failedCount > 0 || summary.routerActivity === "failed") return "blocked";
   if (summary.pendingInboxCount > 0) return "answer";
   if (summary.runningTicketCount > 0 || summary.routerActivity === "running") return "working";
   return "idle";
+}
+
+export type OtherProjectsActivity = {
+  readonly pendingCount: number;
+  readonly runningCount: number;
+  readonly failedCount: number;
+  readonly stage: VisualStage | null;
+};
+
+export function summarizeOtherProjectsActivity(
+  projects: readonly ProjectSummary[],
+  summaries: Readonly<Record<string, ProjectActivitySummary>>,
+  activeProjectId: ProjectId | undefined,
+): OtherProjectsActivity {
+  let pendingCount = 0;
+  let runningCount = 0;
+  let failedCount = 0;
+  for (const project of projects) {
+    if (project.id === activeProjectId) continue;
+    const summary = summaries[project.id];
+    if (!summary) continue;
+    pendingCount += summary.pendingInboxCount;
+    runningCount += summary.runningTicketCount + (summary.routerActivity === "running" ? 1 : 0);
+    failedCount += summary.failedCount + (summary.routerActivity === "failed" ? 1 : 0);
+  }
+  const stage: VisualStage | null =
+    pendingCount > 0 ? "answer" : failedCount > 0 ? "blocked" : runningCount > 0 ? "working" : null;
+  return { pendingCount, runningCount, failedCount, stage };
+}
+
+export function filterSwitcherProjects(
+  projects: readonly ProjectSummary[],
+  query: string,
+): readonly ProjectSummary[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return projects;
+  return projects.filter(
+    (project) =>
+      project.title.toLowerCase().includes(needle) ||
+      project.workspaces.some((ws) => ws.toLowerCase().includes(needle)),
+  );
 }
 
 export function routerActivityStage(

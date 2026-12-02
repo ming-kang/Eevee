@@ -3,43 +3,64 @@ import {
   BarChartIcon,
   CancelIcon,
   CheckCircleIcon,
+  ContrastIcon,
+  DarkModeIcon,
   DeleteIcon,
   EditIcon,
   ErrorIcon,
   InboxIcon,
+  KeyboardIcon,
+  LightModeIcon,
+  LogoutIcon,
   MemoryIcon,
   MoreHorizIcon,
+  SettingsIcon,
 } from "@earendil-works/elanor-icons-react";
 import { IconButton, Menu } from "@earendil-works/elanor-react";
-import type { ProjectState, ProjectSummary, TicketId, TicketView } from "@eevee/protocol";
+import type {
+  ProjectActivitySummary,
+  ProjectId,
+  ProjectState,
+  ProjectSummary,
+  TicketId,
+  TicketView,
+} from "@eevee/protocol";
 import { useMemo } from "react";
-import { shortPath, ticketDisplayStatusLabel } from "../../lib/format.ts";
+import { ticketDisplayStatusLabel } from "../../lib/format.ts";
 import { useI18n } from "../../lib/i18n.ts";
 import { useMascot } from "../../lib/mascot.ts";
 import type { ProjectSection } from "../../lib/router.ts";
+import type { ThemePreference } from "../../lib/theme.ts";
 import { routerActivityStage, sortTicketsByPriority } from "../../lib/workbench-state.ts";
 import { EvTooltip } from "../EvTooltip.tsx";
-import { RouterAvatar, TicketAvatar } from "../MascotAvatar.tsx";
+import { RouterAvatar } from "../MascotAvatar.tsx";
+import { ProjectSwitcher } from "./ProjectSwitcher.tsx";
+
+function ThemeIcon({ preference }: { readonly preference: ThemePreference }) {
+  if (preference === "dark") return <DarkModeIcon width={16} height={16} />;
+  if (preference === "light") return <LightModeIcon width={16} height={16} />;
+  return <ContrastIcon width={16} height={16} />;
+}
 
 function TicketStatusGlyph({ view }: { readonly view: TicketView }) {
   if (view.displayStatus === "needs_you") {
     return (
       <span className="ev-ticket-glyph" data-status="needs_you" aria-hidden="true">
-        <ErrorIcon width={14} height={14} />
+        <ErrorIcon width={13} height={13} />
       </span>
     );
   }
   if (view.displayStatus === "done") {
     return (
       <span className="ev-ticket-glyph" data-status="done" aria-hidden="true">
-        <CheckCircleIcon width={14} height={14} />
+        <CheckCircleIcon width={13} height={13} />
       </span>
     );
   }
   if (view.displayStatus === "cancelled") {
     return (
       <span className="ev-ticket-glyph" data-status="cancelled" aria-hidden="true">
-        <CancelIcon width={14} height={14} />
+        <CancelIcon width={13} height={13} />
       </span>
     );
   }
@@ -52,7 +73,7 @@ function TicketStatusGlyph({ view }: { readonly view: TicketView }) {
   if (view.activity === "failed") {
     return (
       <span className="ev-ticket-glyph" data-status="failed" aria-hidden="true">
-        <ErrorIcon width={14} height={14} />
+        <ErrorIcon width={13} height={13} />
       </span>
     );
   }
@@ -63,21 +84,39 @@ function TicketStatusGlyph({ view }: { readonly view: TicketView }) {
 }
 
 export function ProjectNav({
+  projects,
+  summaries,
   project,
   projectState,
   section,
+  themePreference,
+  onSelectProject,
+  onNewProject,
   onSelectSection,
   onCreateDraft,
   onEditProject,
   onDeleteProject,
+  onCycleTheme,
+  onOpenShortcuts,
+  onOpenSettings,
+  onLogout,
 }: {
+  readonly projects: readonly ProjectSummary[];
+  readonly summaries: Readonly<Record<string, ProjectActivitySummary>>;
   readonly project: ProjectSummary;
   readonly projectState: ProjectState | undefined;
   readonly section: ProjectSection;
+  readonly themePreference: ThemePreference;
+  readonly onSelectProject: (projectId: ProjectId) => void;
+  readonly onNewProject: () => void;
   readonly onSelectSection: (section: ProjectSection) => void;
   readonly onCreateDraft: () => void;
   readonly onEditProject: () => void;
   readonly onDeleteProject: () => void;
+  readonly onCycleTheme: () => void;
+  readonly onOpenShortcuts: () => void;
+  readonly onOpenSettings: () => void;
+  readonly onLogout: () => void;
 }) {
   const { t } = useI18n();
   const { mascot } = useMascot();
@@ -92,26 +131,23 @@ export function ProjectNav({
   );
 
   const routerStage = routerActivityStage(projectState?.router.activity);
-  const primaryWorkspace = project.workspaces[0];
+  const themeName = t(`sidebar.theme.${themePreference}` as const);
 
   return (
     <div className="ev-nav-inner">
       <div className="ev-nav-header">
-        <div className="ev-nav-project-meta">
-          <h2 className="ev-nav-project-title ev-truncate">{project.title}</h2>
-          {primaryWorkspace && (
-            <EvTooltip content={primaryWorkspace} side="bottom">
-              <span className="ev-nav-workspace ev-mono ev-truncate">
-                {shortPath(primaryWorkspace)}
-              </span>
-            </EvTooltip>
-          )}
-        </div>
+        <ProjectSwitcher
+          projects={projects}
+          summaries={summaries}
+          activeProject={project}
+          onSelectProject={onSelectProject}
+          onNewProject={onNewProject}
+        />
 
         <Menu.Root>
           <Menu.Trigger
             render={
-              <IconButton aria-label={t("nav.projectMenu")}>
+              <IconButton aria-label={t("nav.projectMenu")} className="ev-nav-header-more">
                 <MoreHorizIcon width={16} height={16} />
               </IconButton>
             }
@@ -155,9 +191,11 @@ export function ProjectNav({
           data-active={section.kind === "router" || undefined}
           onClick={() => onSelectSection({ kind: "router" })}
         >
-          <RouterAvatar mascot={mascot} size={18} />
+          <RouterAvatar mascot={mascot} size={17} />
           <span className="ev-nav-row-label">{t("nav.router")}</span>
-          <span className="ev-dot ev-push-end" data-stage={routerStage} />
+          {routerStage !== "idle" && (
+            <span className="ev-dot ev-push-end" data-stage={routerStage} />
+          )}
         </button>
 
         <button
@@ -166,7 +204,7 @@ export function ProjectNav({
           data-active={section.kind === "inbox" || undefined}
           onClick={() => onSelectSection({ kind: "inbox" })}
         >
-          <InboxIcon width={17} height={17} className="ev-nav-row-icon" />
+          <InboxIcon width={16} height={16} className="ev-nav-row-icon" />
           <span className="ev-nav-row-label">{t("nav.inbox")}</span>
           {pendingInboxCount > 0 && (
             <span className="ev-nav-count-badge" data-tone="warning">
@@ -198,13 +236,7 @@ export function ProjectNav({
 
       {sortedTickets.length === 0 ? (
         <div className="ev-nav-tickets">
-          <div className="ev-nav-empty">
-            <p className="ev-inline-muted">{t("nav.noTickets")}</p>
-            <button type="button" className="ev-nav-create-link" onClick={onCreateDraft}>
-              <AddIcon width={14} height={14} />
-              <span>{t("ticket.newDraft")}</span>
-            </button>
-          </div>
+          <div className="ev-nav-empty-line">{t("nav.noTickets")}</div>
         </div>
       ) : (
         <ul className="ev-nav-tickets" aria-label={t("nav.tickets")}>
@@ -221,11 +253,10 @@ export function ProjectNav({
                   data-active={active || undefined}
                   data-ended={ended || undefined}
                   data-status={tv.displayStatus}
-                  title={`${tv.ticket.title} (${ticketId} · ${ticketDisplayStatusLabel(tv.displayStatus)})`}
+                  title={`${tv.ticket.title} · ${ticketId} · ${ticketDisplayStatusLabel(tv.displayStatus)}`}
                   onClick={() => onSelectSection({ kind: "ticket", ticketId })}
                 >
                   <TicketStatusGlyph view={tv} />
-                  <TicketAvatar ticketId={ticketId} mascot={mascot} size={15} />
                   <span className="ev-nav-ticket-title ev-truncate">{tv.ticket.title}</span>
                   {tv.pendingInboxCount > 0 && (
                     <span className="ev-nav-count-badge" data-tone="warning">
@@ -238,6 +269,54 @@ export function ProjectNav({
           })}
         </ul>
       )}
+
+      <div className="ev-nav-footer">
+        <button type="button" className="ev-nav-footer-btn" onClick={onOpenSettings}>
+          <SettingsIcon width={15} height={15} className="ev-nav-row-icon" />
+          <span>{t("sidebar.settings")}</span>
+        </button>
+
+        <div className="ev-nav-footer-actions">
+          <EvTooltip content={t("sidebar.theme", { theme: themeName })} side="top">
+            <IconButton
+              aria-label={t("sidebar.theme", { theme: themeName })}
+              onClick={onCycleTheme}
+            >
+              <ThemeIcon preference={themePreference} />
+            </IconButton>
+          </EvTooltip>
+
+          <Menu.Root>
+            <Menu.Trigger
+              render={
+                <IconButton aria-label={t("nav.systemMenu")}>
+                  <MoreHorizIcon width={16} height={16} />
+                </IconButton>
+              }
+            />
+            <Menu.Portal>
+              <Menu.Positioner
+                side="top"
+                align="end"
+                sideOffset={6}
+                className="ev-dropdown-positioner"
+              >
+                <Menu.Popup className="ev-dropdown-popup">
+                  <Menu.Item className="ev-dropdown-item" onClick={onOpenShortcuts}>
+                    <KeyboardIcon width={15} height={15} />
+                    <span>{t("sidebar.shortcuts")}</span>
+                  </Menu.Item>
+                  <Menu.Separator />
+                  <Menu.Item className="ev-dropdown-item" onClick={onLogout}>
+                    <LogoutIcon width={15} height={15} />
+                    <span>{t("sidebar.logout")}</span>
+                  </Menu.Item>
+                </Menu.Popup>
+              </Menu.Positioner>
+            </Menu.Portal>
+          </Menu.Root>
+        </div>
+      </div>
     </div>
   );
 }

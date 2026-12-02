@@ -186,7 +186,7 @@ export function MemorySettingsTab() {
 
         {error && <div className="ev-error-banner">{error}</div>}
 
-        <div className="ev-settings-card">
+        <div className="ev-settings-body">
           <Field.Root>
             <Field.Label>{t("config.dreamerModel")}</Field.Label>
             <ModelChoiceMenu
@@ -210,10 +210,9 @@ export function MemorySettingsTab() {
               {t("memorySettings.routerTitle")}
             </PageHeader.Title>
           </PageHeader.Row>
-          <p className="ev-section-desc">{t("memorySettings.routerDesc")}</p>
         </PageHeader.Root>
 
-        <div className="ev-settings-card ev-memory-settings-card">
+        <div className="ev-settings-body ev-memory-settings-card">
           <div className="ev-settings-grid-2">
             <Field.Root>
               <Field.Label>
@@ -292,10 +291,9 @@ export function MemorySettingsTab() {
               {t("memorySettings.workerTitle")}
             </PageHeader.Title>
           </PageHeader.Row>
-          <p className="ev-section-desc">{t("memorySettings.workerDesc")}</p>
         </PageHeader.Root>
 
-        <div className="ev-settings-card ev-memory-settings-card">
+        <div className="ev-settings-body ev-memory-settings-card">
           <div className="ev-settings-grid-2">
             <Field.Root>
               <Field.Label>

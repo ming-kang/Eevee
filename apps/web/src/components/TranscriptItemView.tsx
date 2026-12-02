@@ -1,4 +1,13 @@
-import { CheckIcon, ContentCopyIcon, DescriptionIcon } from "@earendil-works/elanor-icons-react";
+import {
+  AutoAwesomeIcon,
+  BuildIcon,
+  CheckIcon,
+  ContentCopyIcon,
+  DescriptionIcon,
+  EditIcon,
+  HubIcon,
+  TerminalIcon,
+} from "@earendil-works/elanor-icons-react";
 import { Chip } from "@earendil-works/elanor-react";
 import type { TicketId } from "@eevee/protocol";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
@@ -115,6 +124,7 @@ function EditDisclosure({
       wrapClass={mergeClasses(wrapClass, flashing ? "flash" : undefined)}
       live={item.status === "run"}
       forceOpen={revealed}
+      icon={<EditIcon width={13} height={13} />}
       summary={
         <>
           <span
@@ -461,6 +471,7 @@ function renderDisplayItem(item: DisplayItem, ctx: ItemRenderContext): ReactNode
           itemKey={item.key}
           wrapClass={wrapClass}
           live={item.streaming === true}
+          icon={<AutoAwesomeIcon width={13} height={13} />}
           summary={
             <>
               <span
@@ -489,6 +500,7 @@ function renderDisplayItem(item: DisplayItem, ctx: ItemRenderContext): ReactNode
           wrapClass={wrapClass}
           live={item.status === "run"}
           forceOpen={item.status === "err"}
+          icon={<TerminalIcon width={13} height={13} />}
           summary={
             <>
               <span className={`ev-truncate${item.status === "run" ? " ev-shimmer" : ""}`}>
@@ -529,6 +541,7 @@ function renderDisplayItem(item: DisplayItem, ctx: ItemRenderContext): ReactNode
           ref={setRootRef}
           itemKey={item.key}
           wrapClass={wrapClass}
+          icon={<HubIcon width={13} height={13} />}
           summary={
             <>
               <span className={`ev-truncate${item.live ? " ev-shimmer" : ""}`}>{summaryText}</span>
@@ -583,6 +596,7 @@ function renderDisplayItem(item: DisplayItem, ctx: ItemRenderContext): ReactNode
           wrapClass={wrapClass}
           live={item.live}
           forceOpen={hasErr}
+          icon={<BuildIcon width={13} height={13} />}
           summary={
             <>
               <span className={`ev-truncate${item.live ? " ev-shimmer" : ""}`}>{label}</span>

@@ -69,7 +69,7 @@ export function ConfigTab() {
 
         {error && <div className="ev-error-banner">{error}</div>}
 
-        <div className="ev-settings-card">
+        <div className="ev-settings-body">
           <div className="ev-settings-grid-2">
             <Field.Root>
               <Field.Label>{t("config.routerModel")}</Field.Label>
@@ -110,7 +110,7 @@ export function ConfigTab() {
           </PageHeader.Row>
         </PageHeader.Root>
 
-        <div className="ev-settings-card">
+        <div className="ev-settings-body">
           <div className="ev-settings-grid-2">
             <Field.Root>
               <Field.Label>{t("config.maxActiveWorkers")}</Field.Label>
@@ -184,7 +184,7 @@ export function ConfigTab() {
           </PageHeader.Row>
         </PageHeader.Root>
         <Section.Content>
-          <div className="ev-settings-card">
+          <div className="ev-settings-body">
             <ToolsSettingsEditor
               variant="global"
               value={form.tools}

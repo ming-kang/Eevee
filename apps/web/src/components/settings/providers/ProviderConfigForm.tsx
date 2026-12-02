@@ -88,7 +88,7 @@ export function ProviderConfigForm({
   };
 
   return (
-    <div className="ev-settings-card">
+    <div className="ev-provider-section">
       <div className="ev-settings-head">
         <Heading level={3} size={6}>
           {t("providers.config.title")}

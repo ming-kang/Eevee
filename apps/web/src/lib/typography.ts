@@ -9,8 +9,8 @@ export type SizeBounds = {
 export type ChatWidth = "standard" | "wide";
 export type ProseFont = "wenkai" | "sans" | "mono";
 
-export const UI_SIZE_BOUNDS = { min: 12, max: 22, default: 17 } as const satisfies SizeBounds;
-export const CODE_SIZE_BOUNDS = { min: 10, max: 22, default: 15 } as const satisfies SizeBounds;
+export const UI_SIZE_BOUNDS = { min: 12, max: 22, default: 15 } as const satisfies SizeBounds;
+export const CODE_SIZE_BOUNDS = { min: 10, max: 22, default: 13 } as const satisfies SizeBounds;
 export const DEFAULT_CHAT_WIDTH: ChatWidth = "standard";
 export const DEFAULT_PROSE_FONT: ProseFont = "wenkai";
 

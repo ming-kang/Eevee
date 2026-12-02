@@ -43,7 +43,7 @@ export function McpJsonPanel({
   };
 
   return (
-    <div className="ev-settings-card">
+    <div className="ev-inline-panel">
       <div className="ev-settings-head">
         <Heading level={4} size={6}>
           {t(isProject ? "mcp.json.titleProject" : "mcp.json.titleGlobal")}

@@ -3,7 +3,6 @@ import { Button, SegmentedControl, Switch } from "@earendil-works/elanor-react";
 import type { ThinkingLevel } from "@eevee/protocol";
 import { useId } from "react";
 import { useI18n } from "../../../lib/i18n.ts";
-import { EvTooltip } from "../../EvTooltip.tsx";
 import { SmokeTestResult } from "../SmokeTestResult.tsx";
 import type { ModelSmokeState } from "../useModelSmokeTests.ts";
 
@@ -87,21 +86,19 @@ export function ModelSmokeSection({
             </SegmentedControl.Root>
           </div>
         )}
-        <EvTooltip content={t("modelEditor.smokeTestToolsHint")} side="top">
-          <div className="ev-smoke-switch-row">
-            <Switch.Root
-              id={toolsSwitchId}
-              checked={testTools}
-              disabled={loading}
-              onCheckedChange={onToggleTestTools}
-            >
-              <Switch.Thumb />
-            </Switch.Root>
-            <label htmlFor={toolsSwitchId} className="ev-smoke-switch-label">
-              {t("modelEditor.smokeTestTools")}
-            </label>
-          </div>
-        </EvTooltip>
+        <div className="ev-smoke-switch-row">
+          <Switch.Root
+            id={toolsSwitchId}
+            checked={testTools}
+            disabled={loading}
+            onCheckedChange={onToggleTestTools}
+          >
+            <Switch.Thumb />
+          </Switch.Root>
+          <label htmlFor={toolsSwitchId} className="ev-smoke-switch-label">
+            {t("modelEditor.smokeTestTools")}
+          </label>
+        </div>
       </div>
 
       {smoke?.error && <div className="ev-error-banner">{smoke.error}</div>}

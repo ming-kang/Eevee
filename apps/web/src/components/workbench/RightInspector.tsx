@@ -1,14 +1,11 @@
 import {
-  CancelIcon,
-  CheckCircleIcon,
   CloseIcon,
-  ForkRightIcon,
   OpenInNewIcon,
   PauseIcon,
   PlayArrowIcon,
   RefreshIcon,
 } from "@earendil-works/elanor-icons-react";
-import { Button, IconButton, SegmentedControl } from "@earendil-works/elanor-react";
+import { Button, IconButton } from "@earendil-works/elanor-react";
 import {
   availableTicketActions,
   type ProjectId,
@@ -17,7 +14,6 @@ import {
 } from "@eevee/protocol";
 import { useMemo, useState } from "react";
 import { api } from "../../lib/api.ts";
-import { ticketDisplayStatusLabel } from "../../lib/format.ts";
 import { useI18n } from "../../lib/i18n.ts";
 import { useMascot } from "../../lib/mascot.ts";
 import { showToast } from "../../lib/toasts.ts";
@@ -41,7 +37,6 @@ export function RightInspector({
   onSelectInspectedTicket,
   onOpenTicketInStage,
   onTicketUpdated,
-  onForked,
   onRequestRefresh,
   onClose,
 }: {
@@ -54,7 +49,6 @@ export function RightInspector({
   readonly onSelectInspectedTicket: (ticketId: TicketId) => void;
   readonly onOpenTicketInStage: (ticketId: TicketId) => void;
   readonly onTicketUpdated: (updated: TicketView) => void;
-  readonly onForked: (forked: TicketView) => void;
   readonly onRequestRefresh: () => Promise<void>;
   readonly onClose: () => void;
 }) {
@@ -69,30 +63,16 @@ export function RightInspector({
     [tickets, inspectedTicketId],
   );
 
-  const runQuickAction = async (action: "pause" | "retry" | "accept" | "cancel" | "fork") => {
+  const runQuickAction = async (action: "pause" | "retry") => {
     if (!ticketView || actionBusy) return;
     setActionBusy(true);
     try {
       const tid = ticketView.ticket.id;
-      if (action === "pause") {
-        const res = await api.pauseTicket(projectId, tid);
-        onTicketUpdated(res.ticket);
-      } else if (action === "retry") {
-        const res = await api.retryTicket(projectId, tid);
-        onTicketUpdated(res.ticket);
-      } else if (action === "accept") {
-        const res = await api.acceptTicket(projectId, tid);
-        onTicketUpdated(res.ticket);
-        showToast(t("ticket.acceptedToast", { ticketId: tid }));
-      } else if (action === "cancel") {
-        const res = await api.cancelTicket(projectId, tid);
-        onTicketUpdated(res.ticket);
-        showToast(t("ticket.cancelledToast", { ticketId: tid }));
-      } else if (action === "fork") {
-        const res = await api.forkTicket(projectId, tid);
-        showToast(t("ticket.forkedToast", { ticketId: res.ticket.ticket.id }));
-        onForked(res.ticket);
-      }
+      const res =
+        action === "pause"
+          ? await api.pauseTicket(projectId, tid)
+          : await api.retryTicket(projectId, tid);
+      onTicketUpdated(res.ticket);
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), "danger");
     } finally {
@@ -104,7 +84,7 @@ export function RightInspector({
     return (
       <div className="ev-inspector-inner">
         <header className="ev-inspector-header">
-          <span className="ev-page-title">{t("inspector.title")}</span>
+          <span className="ev-page-title">{t("nav.tickets")}</span>
           <div className="ev-stage-header-actions">
             <EvTooltip content={t("common.close")} side="bottom">
               <IconButton aria-label={t("common.close")} onClick={onClose}>
@@ -115,10 +95,9 @@ export function RightInspector({
         </header>
         <div className="ev-inspector-scroll">
           {sortedTickets.length === 0 ? (
-            <div className="ev-empty-box">{t("inspector.noTicketSelected")}</div>
+            <div className="ev-inspector-empty">{t("inspector.noTicketSelected")}</div>
           ) : (
             <div className="ev-inspector-picker">
-              <p className="ev-inline-hint">{t("inspector.pickTicketHint")}</p>
               {sortedTickets.map((item) => (
                 <button
                   key={item.ticket.id}
@@ -127,9 +106,8 @@ export function RightInspector({
                   onClick={() => onSelectInspectedTicket(item.ticket.id)}
                 >
                   <span className="ev-dot" data-stage={ticketVisualStage(item)} />
-                  <TicketAvatar ticketId={item.ticket.id} mascot={mascot} size={15} />
                   <span className="ev-truncate ev-flex-1">{item.ticket.title}</span>
-                  <span className="ev-chip-id">{item.ticket.id}</span>
+                  <span className="ev-stage-id ev-mono">{item.ticket.id}</span>
                 </button>
               ))}
             </div>
@@ -146,11 +124,30 @@ export function RightInspector({
   return (
     <div className="ev-inspector-inner">
       <header className="ev-inspector-header">
-        <div className="ev-inspector-title-row">
-          <TicketAvatar ticketId={ticketView.ticket.id} mascot={mascot} size={17} />
-          <span className="ev-chip-id">{ticketView.ticket.id}</span>
-          <span className="eevee-badge">{ticketDisplayStatusLabel(ticketView.displayStatus)}</span>
+        <div className="ev-inspector-tabs" role="tablist" aria-label={t("inspector.title")}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "spec"}
+            className="ev-inspector-tab"
+            data-active={tab === "spec" || undefined}
+            onClick={() => onTabChange("spec")}
+          >
+            {t("inspector.tab.spec")}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "tasks"}
+            className="ev-inspector-tab"
+            data-active={tab === "tasks" || undefined}
+            onClick={() => onTabChange("tasks")}
+          >
+            <span>{t("inspector.tab.tasks")}</span>
+            {taskCount > 0 && <span className="ev-inspector-tab-count ev-num">{taskCount}</span>}
+          </button>
         </div>
+
         <div className="ev-stage-header-actions">
           {isDifferentFromStage && (
             <EvTooltip content={t("inspector.openInStage")} side="bottom">
@@ -170,95 +167,50 @@ export function RightInspector({
         </div>
       </header>
 
-      <div className="ev-inspector-subbar">
-        <SegmentedControl.Root
-          density="compact"
-          value={[tab]}
-          onValueChange={(vals) => {
-            const next = vals[0];
-            if (next === "spec" || next === "tasks") onTabChange(next);
-          }}
-        >
-          <SegmentedControl.Item value="spec">{t("inspector.tab.spec")}</SegmentedControl.Item>
-          <SegmentedControl.Item value="tasks">
-            {taskCount > 0
-              ? t("inspector.tab.tasksCount", { count: taskCount })
-              : t("inspector.tab.tasks")}
-          </SegmentedControl.Item>
-        </SegmentedControl.Root>
-      </div>
-
       <div className="ev-inspector-scroll">
         {tab === "spec" ? (
           <div className="ev-inspector-spec-wrap">
-            <div className="ev-inspector-quick-actions">
-              {actions.includes("start") && (
-                <Button
-                  hierarchy="primary"
-                  density="compact"
-                  iconStart={<PlayArrowIcon width={14} height={14} />}
-                  onClick={() => onOpenTicketInStage(ticketView.ticket.id)}
-                >
-                  {t("ticket.start.openToStart")}
-                </Button>
-              )}
-              {actions.includes("pause") && (
-                <Button
-                  hierarchy="secondary"
-                  density="compact"
-                  iconStart={<PauseIcon width={14} height={14} />}
-                  disabled={actionBusy}
-                  onClick={() => void runQuickAction("pause")}
-                >
-                  {t("ticket.action.pause")}
-                </Button>
-              )}
-              {actions.includes("retry") && (
-                <Button
-                  hierarchy="primary"
-                  density="compact"
-                  iconStart={<RefreshIcon width={14} height={14} />}
-                  disabled={actionBusy}
-                  onClick={() => void runQuickAction("retry")}
-                >
-                  {t("ticket.action.retry")}
-                </Button>
-              )}
-              {actions.includes("accept") && (
-                <Button
-                  hierarchy="primary"
-                  density="compact"
-                  iconStart={<CheckCircleIcon width={14} height={14} />}
-                  disabled={actionBusy}
-                  onClick={() => void runQuickAction("accept")}
-                >
-                  {t("ticket.action.accept")}
-                </Button>
-              )}
-              {actions.includes("cancel") && (
-                <Button
-                  hierarchy="tertiary"
-                  semantic="negative"
-                  density="compact"
-                  iconStart={<CancelIcon width={14} height={14} />}
-                  disabled={actionBusy}
-                  onClick={() => void runQuickAction("cancel")}
-                >
-                  {t("ticket.action.cancel")}
-                </Button>
-              )}
-              {actions.includes("fork") && (
-                <Button
-                  hierarchy="secondary"
-                  density="compact"
-                  iconStart={<ForkRightIcon width={14} height={14} />}
-                  disabled={actionBusy}
-                  onClick={() => void runQuickAction("fork")}
-                >
-                  {t("ticket.action.fork")}
-                </Button>
-              )}
-            </div>
+            {isDifferentFromStage && (
+              <div className="ev-inspector-context">
+                <TicketAvatar ticketId={ticketView.ticket.id} mascot={mascot} size={16} />
+                <span className="ev-dot" data-stage={ticketVisualStage(ticketView)} />
+                <span className="ev-stage-id ev-mono ev-truncate">{ticketView.ticket.id}</span>
+                <div className="ev-push-end ev-inline-actions">
+                  {actions.includes("start") && (
+                    <Button
+                      hierarchy="primary"
+                      density="compact"
+                      iconStart={<PlayArrowIcon width={14} height={14} />}
+                      onClick={() => onOpenTicketInStage(ticketView.ticket.id)}
+                    >
+                      {t("ticket.start.openToStart")}
+                    </Button>
+                  )}
+                  {actions.includes("pause") && (
+                    <Button
+                      hierarchy="secondary"
+                      density="compact"
+                      iconStart={<PauseIcon width={14} height={14} />}
+                      disabled={actionBusy}
+                      onClick={() => void runQuickAction("pause")}
+                    >
+                      {t("ticket.action.pause")}
+                    </Button>
+                  )}
+                  {actions.includes("retry") && (
+                    <Button
+                      hierarchy="primary"
+                      density="compact"
+                      iconStart={<RefreshIcon width={14} height={14} />}
+                      disabled={actionBusy}
+                      onClick={() => void runQuickAction("retry")}
+                    >
+                      {t("ticket.action.retry")}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
 
             <TicketSpecEditor
               projectId={projectId}

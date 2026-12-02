@@ -42,25 +42,22 @@
   --ev-danger-soft: color-mix(in oklab, var(--ev-danger) 10%, transparent);
   --ev-success-soft: color-mix(in oklab, var(--ev-success) 10%, transparent);
   --ev-warning-soft: color-mix(in oklab, var(--ev-warning) 16%, transparent);
-  --ev-glass: color-mix(in oklab, var(--ev-surface) 90%, transparent);
-  --ev-scrollbar: color-mix(in oklab, var(--ev-fg) 18%, transparent);
-  --ev-scrollbar-hover: color-mix(in oklab, var(--ev-fg) 30%, transparent);
-  --ev-shadow-strength: 0.9;
+  --ev-glass: color-mix(in oklab, var(--ev-surface) 88%, transparent);
+  --ev-popover-bg: color-mix(in oklab, var(--ev-surface) 92%, transparent);
+  --ev-scrollbar: color-mix(in oklab, var(--ev-fg) 16%, transparent);
+  --ev-scrollbar-hover: color-mix(in oklab, var(--ev-fg) 28%, transparent);
+  --ev-shadow-strength: 0.78;
   --ev-radius-card: 11px;
   --ev-hairline: 1px;
   --ev-shadow-stroke: 0 0 0 var(--ev-hairline) var(--ev-border);
-  --ev-shadow-soft:
-    var(--ev-shadow-stroke),
-    0 1px 2px oklch(20% 0.008 72 / calc(0.03 * var(--ev-shadow-strength))),
-    0 8px 22px oklch(20% 0.008 72 / calc(0.045 * var(--ev-shadow-strength)));
   --ev-shadow-panel:
     var(--ev-shadow-stroke),
-    0 1px 2px oklch(20% 0.008 72 / calc(0.04 * var(--ev-shadow-strength))),
-    0 6px 16px oklch(20% 0.008 72 / calc(0.045 * var(--ev-shadow-strength)));
+    0 1px 2px oklch(20% 0.008 72 / calc(0.035 * var(--ev-shadow-strength))),
+    0 6px 16px oklch(20% 0.008 72 / calc(0.04 * var(--ev-shadow-strength)));
   --ev-shadow-prominent:
     var(--ev-shadow-stroke),
-    0 2px 8px oklch(20% 0.008 72 / calc(0.06 * var(--ev-shadow-strength))),
-    0 18px 36px -8px oklch(20% 0.008 72 / calc(0.09 * var(--ev-shadow-strength)));
+    0 2px 8px oklch(20% 0.008 72 / calc(0.055 * var(--ev-shadow-strength))),
+    0 16px 32px -8px oklch(20% 0.008 72 / calc(0.085 * var(--ev-shadow-strength)));
   --ev-shadow-focus: 0 0 0 2px var(--ev-accent);
   --ev-shadow-focus-inset: inset 0 0 0 2px var(--ev-accent);
   --ev-dur-fast: 120ms;
@@ -68,8 +65,8 @@
   --ev-dur-slow: 300ms;
   --ev-ease-out: cubic-bezier(0.165, 0.84, 0.44, 1);
 
-  --ev-ui-size: 17px;
-  --ev-code-size: 15px;
+  --ev-ui-size: 15px;
+  --ev-code-size: 13px;
   --ev-header-h: 48px;
   --ev-chat-max: 960px;
   --ev-gutter: 24px;
@@ -305,7 +302,7 @@
   }
 
   html {
-    font-size: var(--ev-ui-size, 17px);
+    font-size: var(--ev-ui-size, 15px);
   }
 
   html,
@@ -361,8 +358,8 @@
   }
 
   *::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
+    width: 5px;
+    height: 5px;
   }
 
   *::-webkit-scrollbar-track {
@@ -402,7 +399,7 @@
     user-select: none;
   }
 
-  @media (min-resolution: 2dppx) {
+  @media (min-resolution: 1.5dppx) {
     :root {
       --ev-hairline: 0.5px;
     }

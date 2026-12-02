@@ -176,7 +176,6 @@ export function ModelProfilesSection({
 
       {onAddPresets && missingPresets.length > 0 && (
         <Stack direction="row" gap="xSmall" align="center" className="ev-wrap-row">
-          <Text className="ev-inline-muted">{translate("models.presetsHint")}</Text>
           {missingPresets.map((preset) => (
             <Button
               key={preset.id}
@@ -205,7 +204,7 @@ export function ModelProfilesSection({
         const smoke = profileTests[String(uid)];
 
         return (
-          <div key={uid} className="ev-settings-card">
+          <div key={uid} className="ev-profile-item">
             <div className="ev-profile-row">
               <Field.Root className="ev-profile-field-id">
                 <Field.Label>{translate("models.profileId")}</Field.Label>

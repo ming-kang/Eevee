@@ -13,11 +13,9 @@ import {
   formatClock,
   formatDurationMs,
   formatTime,
-  isTaskActive,
   taskStatusLabel,
   taskStatusPhase,
   taskStatusStage,
-  taskStatusTone,
 } from "../../lib/format.ts";
 import { useI18n } from "../../lib/i18n.ts";
 import { EvTooltip } from "../EvTooltip.tsx";
@@ -245,62 +243,43 @@ export function TicketTasksPanel({
 
   return (
     <div className="ev-tasks-panel">
-      <div className="ev-tasks-panel-head">
-        <span className="ev-inline-muted">{t("tasks.count", { count: mergedTasks.length })}</span>
-        <EvTooltip content={t("common.refresh")} side="left">
-          <IconButton
-            aria-label={t("common.refresh")}
-            disabled={loading}
-            onClick={() => void loadTasks()}
-          >
-            <RefreshIcon width={15} height={15} />
-          </IconButton>
-        </EvTooltip>
-      </div>
-
       {mergedTasks.length === 0 ? (
-        <div className="ev-empty-box">{loading ? t("common.loading") : t("tasks.empty")}</div>
+        <div className="ev-inspector-empty">{loading ? t("common.loading") : t("tasks.empty")}</div>
       ) : (
         <div className="ev-task-list">
           {mergedTasks.map((task) => {
             const expanded = expandedTaskId === task.id;
             const duration =
               task.endedAt !== undefined ? formatDurationMs(task.endedAt - task.startedAt) : "";
+            const statusText = taskStatusLabel(task.status, task.exitCode);
             return (
               <div key={task.id} className="ev-task-card" data-expanded={expanded || undefined}>
                 <button
                   type="button"
                   className="ev-task-card-head"
                   aria-expanded={expanded}
+                  title={`${task.command} · ${statusText}`}
                   onClick={() => setExpandedTaskId((prev) => (prev === task.id ? null : task.id))}
                 >
                   <ChevronRightIcon
-                    width={15}
-                    height={15}
+                    width={14}
+                    height={14}
                     className={`ev-task-chev${expanded ? " open" : ""}`}
                   />
                   <span className="ev-dot" data-stage={taskStatusStage(task.status)} />
                   <span className="ev-mono ev-truncate ev-task-cmd">{task.command}</span>
-                  <span className="eevee-badge" data-tone={taskStatusTone(task.status)}>
-                    {taskStatusLabel(task.status, task.exitCode)}
-                  </span>
+                  <span className="ev-task-status ev-mono ev-num">{duration || statusText}</span>
                 </button>
 
                 <div className="ev-task-card-meta ev-mono">
-                  <span>{task.id}</span>
+                  <span>{statusText}</span>
                   <span>
                     {task.endedAt !== undefined
                       ? `${formatClock(task.startedAt)}–${formatClock(task.endedAt)}`
                       : formatClock(task.startedAt)}
                   </span>
-                  {duration && <span>{duration}</span>}
                   {task.lastOutputAt !== undefined && (
                     <span>{t("tasks.lastOutput", { time: formatTime(task.lastOutputAt) })}</span>
-                  )}
-                  {isTaskActive(task.status) && (
-                    <span className="eevee-badge" data-tone="info">
-                      {t("tasks.streaming")}
-                    </span>
                   )}
                 </div>
 
