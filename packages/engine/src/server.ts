@@ -1,6 +1,4 @@
-import { type FSWatcher, watch } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
-import { basename } from "node:path";
 import type { CredentialStore, Models } from "@earendil-works/pi-ai";
 import type { Report } from "@earendil-works/pi-durable";
 import { isEnoent, type McpHubOptions } from "@eevee/agent";
@@ -16,6 +14,7 @@ import { type DataDirLayout, dataDirLayout, resolveDataDir } from "./data-dir.ts
 import { Engine, type OpenProjectStorage } from "./engine.ts";
 import { type EngineHttpServer, startEngineHttpServer } from "./http.ts";
 import { acquireProcessLock } from "./process-lock.ts";
+import { watchStopFile } from "./stop-file.ts";
 
 export const DEFAULT_ENGINE_HOST = "127.0.0.1";
 export const DEFAULT_ENGINE_PORT = 4173;
@@ -84,67 +83,14 @@ function watchEngineStopFile(
   pid: number,
   onShutdown: () => void,
 ): () => void {
-  let triggered = false;
-  let checking = false;
-  let recheck = false;
-  let watcher: FSWatcher | undefined;
-  let fallbackTimer: ReturnType<typeof setInterval> | undefined;
-
-  const stop = () => {
-    triggered = true;
-    if (fallbackTimer !== undefined) {
-      clearInterval(fallbackTimer);
-      fallbackTimer = undefined;
-    }
-    if (watcher !== undefined) {
-      watcher.close();
-      watcher = undefined;
-    }
-  };
-
-  const check = () => {
-    if (triggered) return;
-    if (checking) {
-      recheck = true;
-      return;
-    }
-    checking = true;
-    void isEngineStopForProcess(layout.engineStopFile, pid)
-      .then((matched) => {
-        if (matched && !triggered) {
-          stop();
-          void rm(layout.engineStopFile, { force: true }).catch(() => undefined);
-          onShutdown();
-        }
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        checking = false;
-        if (recheck && !triggered) {
-          recheck = false;
-          check();
-        }
-      });
-  };
-
-  const stopFileName = basename(layout.engineStopFile);
-  try {
-    watcher = watch(layout.root, (_eventType, filename) => {
-      if (filename === null || filename === undefined || String(filename) === stopFileName) {
-        check();
-      }
-    });
-    watcher.on("error", () => {
-      watcher?.close();
-      watcher = undefined;
-    });
-  } catch {
-    watcher = undefined;
-  }
-  fallbackTimer = setInterval(check, 500);
-  fallbackTimer.unref?.();
-  check();
-  return stop;
+  return watchStopFile(
+    layout.engineStopFile,
+    () => isEngineStopForProcess(layout.engineStopFile, pid),
+    () => {
+      void rm(layout.engineStopFile, { force: true }).catch(() => undefined);
+      onShutdown();
+    },
+  );
 }
 
 export async function startForegroundEngine(

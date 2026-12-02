@@ -14,7 +14,7 @@ import { REDACTED_SECRET, type ThinkingLevelConfig } from "@eevee/protocol";
 import { EeveeApiError, EeveeClient } from "@eevee/protocol/client";
 import { Engine } from "../src/engine.ts";
 import type { ProviderDeps } from "../src/engine-providers.ts";
-import { getProviderDetail } from "../src/engine-providers-manage.ts";
+import { getProviderDetail } from "../src/engine-providers-read.ts";
 import { startEngineHttpServer } from "../src/http.ts";
 
 function thinkingLevels(overrides: Partial<ThinkingLevelConfig> = {}): ThinkingLevelConfig {
@@ -766,5 +766,81 @@ test("provider and model update/delete report affectedRoles across settings slot
         { role: "profile", target: "profile:fast" },
       ],
     );
+  });
+});
+
+test("updateProviderModel clears null optional fields on custom models without resurrecting old values", async () => {
+  const initial = JSON.stringify({
+    providers: {
+      customp: {
+        name: "Custom Provider",
+        baseUrl: "http://127.0.0.1:4100/v1",
+        api: "openai-completions",
+        apiKey: "sk-custom",
+        models: [
+          {
+            id: "m-clear",
+            name: "Friendly Name",
+            reasoning: true,
+            thinkingLevelMap: { high: "high", low: null },
+            cost: { input: 2.5, output: 5, cacheRead: 0.5, cacheWrite: 1 },
+            headers: { "X-Custom": "keep-me", "X-Api-Secret": "super-secret" },
+            compat: { supportsStore: false },
+            promptCache: { short: 300 },
+            samplingParams: { temperature: 0.2 },
+          },
+        ],
+      },
+    },
+  });
+
+  await withEngine(initial, async ({ client, dir }) => {
+    const before = (await client.getProviderDetail("customp")).provider.models.find(
+      (m) => m.id === "m-clear",
+    );
+    assert.ok(before);
+    assert.equal(before.name, "Friendly Name");
+    assert.equal(before.cost.input, 2.5);
+    assert.equal(before.headers?.["X-Custom"], "keep-me");
+    assert.equal(before.headers?.["X-Api-Secret"], REDACTED_SECRET);
+    assert.deepEqual(before.compat, { supportsStore: false });
+    assert.deepEqual(before.promptCache, { short: 300 });
+    assert.deepEqual(before.samplingParams, { temperature: 0.2 });
+
+    await client.updateProviderModel("customp", "m-clear", {
+      name: null,
+      headers: null,
+      thinkingLevels: null,
+      cost: null,
+      compat: null,
+      promptCache: null,
+      samplingParams: null,
+    });
+
+    const rawOnDisk = JSON.parse(await readFile(join(dir, "models.json"), "utf8")) as {
+      providers: Record<string, { models: Record<string, unknown>[] }>;
+    };
+    const storedModel = rawOnDisk.providers.customp?.models.find((m) => m.id === "m-clear");
+    assert.ok(storedModel);
+    assert.equal(Object.hasOwn(storedModel, "name"), false);
+    assert.equal(Object.hasOwn(storedModel, "headers"), false);
+    assert.equal(Object.hasOwn(storedModel, "thinkingLevelMap"), false);
+    assert.equal(Object.hasOwn(storedModel, "cost"), false);
+    assert.equal(Object.hasOwn(storedModel, "compat"), false);
+    assert.equal(Object.hasOwn(storedModel, "promptCache"), false);
+    assert.equal(Object.hasOwn(storedModel, "samplingParams"), false);
+
+    await client.reloadModels();
+    const after = (await client.getProviderDetail("customp")).provider.models.find(
+      (m) => m.id === "m-clear",
+    );
+    assert.ok(after);
+    assert.equal(after.name, "m-clear");
+    assert.equal(after.headers, undefined);
+    assert.equal(after.cost.input, 0);
+    assert.equal(after.cost.output, 0);
+    assert.equal(after.compat, undefined);
+    assert.equal(after.promptCache, undefined);
+    assert.equal(after.samplingParams, undefined);
   });
 });

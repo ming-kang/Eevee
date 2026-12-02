@@ -329,3 +329,38 @@ test("searchWorkspaceFiles, resolveInsideWorkspace, and GET /api/projects/:id/fi
     }
   });
 });
+
+test("WorkspaceFileIndex is scoped per Engine instance and cleared on close", async () => {
+  await withTempDir(async (dir) => {
+    const ws = join(dir, "repo");
+    await mkdir(join(ws, "src"), { recursive: true });
+    await writeFile(join(ws, "src", "one.ts"), "export const one = 1;\n", "utf8");
+
+    const engineA = await Engine.open({ dataDir: join(dir, "home-a"), userHomeDir: null });
+    const engineB = await Engine.open({ dataDir: join(dir, "home-b"), userHomeDir: null });
+    try {
+      assert.notEqual(engineA.workspaceIndex, engineB.workspaceIndex);
+      const projA = await engineA.projects.create({ title: "A", workspaces: [ws] });
+      const projB = await engineB.projects.create({ title: "B", workspaces: [ws] });
+
+      assert.equal(engineA.workspaceIndex.size, 0);
+      assert.equal(engineB.workspaceIndex.size, 0);
+
+      const filesA = await engineA.projects.listFiles(projA.id);
+      assert.equal(filesA.files.length, 1);
+      assert.equal(engineA.workspaceIndex.size, 1);
+      assert.equal(engineB.workspaceIndex.size, 0);
+
+      await engineA.close();
+      assert.equal(engineA.workspaceIndex.size, 0);
+
+      const filesB = await engineB.projects.listFiles(projB.id);
+      assert.equal(filesB.files.length, 1);
+      assert.equal(engineB.workspaceIndex.size, 1);
+    } finally {
+      await engineA.close();
+      await engineB.close();
+      assert.equal(engineB.workspaceIndex.size, 0);
+    }
+  });
+});

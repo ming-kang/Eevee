@@ -5,15 +5,6 @@ import type { Models } from "@earendil-works/pi-ai";
 import type { CommitObservation, Report, Storage } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import {
-  createMcpHub,
-  type McpHub,
-  type McpHubOptions,
-  type McpOAuthCredentialStore,
-  type McpServerEntry,
-  type McpServerSnapshot,
-  mcpOAuthStoreKey,
-} from "@eevee/agent";
-import {
   type AssertReadyFn,
   deriveProjectActivitySummary,
   openProject as openCoreProject,
@@ -30,16 +21,14 @@ import {
   type EngineKnobs,
   effectiveSkillsPolicy,
   formatModelProfiles,
-  hasDedicatedProjectMcpHub,
   MAX_HIBERNATE_SWEEP_MS,
   MIN_HIBERNATE_SWEEP_MS,
   readEngineSettings,
   readModelProfiles,
-  resolveEffectiveProjectMcpForStore,
 } from "./engine-config.ts";
 import { EngineError } from "./engine-error.ts";
+import type { McpCoordinator, ProjectPoolMcpHost } from "./mcp-coordinator.ts";
 import { createProjectAssertReady } from "./readiness.ts";
-import { KeyedSerialQueue } from "./serial-queue.ts";
 import type { EngineStore } from "./store.ts";
 
 export type PoolStateEvent =
@@ -102,13 +91,10 @@ export type OpenProjectStorage = (
 export type ProjectPoolDeps = {
   readonly layout: DataDirLayout;
   readonly store: EngineStore;
-  readonly mcpHub: McpHub;
-  readonly oauthStore: McpOAuthCredentialStore;
+  readonly mcp: McpCoordinator;
   readonly models: () => Models;
   readonly knobs: EngineKnobs;
-  readonly env?: Readonly<Record<string, string | undefined>>;
   readonly userHomeDir?: string | null;
-  readonly createMcpTransport?: McpHubOptions["createTransport"];
   readonly openProjectStorage?: OpenProjectStorage;
   readonly onReport?: (projectId: string, report: Report) => void;
   readonly onPumpError?: (projectId: string, error: unknown) => void;
@@ -117,17 +103,15 @@ export type ProjectPoolDeps = {
 type OpenProjectEntry = {
   readonly handle: ProjectHandle;
   readonly observation: CommitObservation;
-  projectMcpHub?: McpHub;
   lastActivityAt: number;
 };
 
-export class ProjectPool {
+export class ProjectPool implements ProjectPoolMcpHost {
   readonly #deps: ProjectPoolDeps;
   readonly #assertReady: AssertReadyFn;
   readonly #projects = new Map<string, OpenProjectEntry>();
   readonly #opening = new Map<string, Promise<ProjectHandle>>();
   readonly #closingProjects = new Map<string, Promise<void>>();
-  readonly #mcpQueue = new KeyedSerialQueue();
   readonly #deletingProjects = new Set<string>();
   readonly #streamCounts = new Map<string, number>();
   readonly #stateListeners = new Set<(event: PoolStateEvent) => void>();
@@ -145,6 +129,7 @@ export class ProjectPool {
       models: deps.models,
       knobs: deps.knobs,
     });
+    deps.mcp.attachPool(this);
     this.#rescheduleHibernateSweeper();
   }
 
@@ -189,24 +174,19 @@ export class ProjectPool {
     return this.#deletingProjects.has(projectId);
   }
 
+  async waitForOpening(projectId: string): Promise<void> {
+    const opening = this.#opening.get(projectId);
+    if (opening !== undefined) {
+      await opening.catch(() => undefined);
+    }
+  }
+
+  openingProjectIds(): Iterable<string> {
+    return this.#opening.keys();
+  }
+
   getOpenHandle(projectId: string): ProjectHandle | undefined {
     return this.#projects.get(projectId)?.handle;
-  }
-
-  getProjectMcpHub(projectId: string): McpHub | undefined {
-    const openEntry = this.#projects.get(projectId);
-    if (openEntry !== undefined) {
-      return openEntry.projectMcpHub ?? this.#deps.mcpHub;
-    }
-    if (!hasDedicatedProjectMcpHub(this.#deps.store, projectId)) {
-      return this.#deps.mcpHub;
-    }
-    return undefined;
-  }
-
-  async openProjectMcpHub(projectId: string): Promise<McpHub> {
-    await this.openProject(projectId);
-    return this.getProjectMcpHub(projectId) ?? this.#deps.mcpHub;
   }
 
   touch(projectId: string): void {
@@ -406,131 +386,6 @@ export class ProjectPool {
     );
   }
 
-  async syncMcpExtensions(): Promise<void> {
-    await Promise.all(
-      [...this.#projects.values()].map((entry) => entry.handle.syncMcpExtensions()),
-    );
-  }
-
-  async reloadGlobalMcpChanges(): Promise<void> {
-    const projectIds = [...new Set([...this.#projects.keys(), ...this.#opening.keys()])];
-    await Promise.all(projectIds.map((projectId) => this.syncProjectMcp(projectId)));
-  }
-
-  async syncProjectMcp(projectId: string, recreateHub = false): Promise<void> {
-    await this.#mcpQueue.enqueue(projectId, () => this.#syncProjectMcpNow(projectId, recreateHub));
-  }
-
-  async syncProjectMcpUnlocked(projectId: string): Promise<void> {
-    await this.#syncProjectMcpNow(projectId);
-  }
-
-  async runProjectMcpMutation<T>(projectId: string, fn: () => Promise<T>): Promise<T> {
-    if (this.#closed) {
-      throw new EngineError(503, "engine_closed", "Engine is closing");
-    }
-    this.#requireProject(projectId);
-    return this.#mcpQueue.enqueue(projectId, async () => {
-      if (this.#closed) {
-        throw new EngineError(503, "engine_closed", "Engine is closing");
-      }
-      this.#requireProject(projectId);
-      return fn();
-    });
-  }
-
-  async updateProjectMcpRoots(projectId: string, workspaces: readonly string[]): Promise<void> {
-    await this.#mcpQueue.enqueue(projectId, async () => {
-      if (this.#closed || this.#deletingProjects.has(projectId)) return;
-      const entry = this.#projects.get(projectId);
-      if (entry?.projectMcpHub !== undefined) {
-        await entry.projectMcpHub.updateRoots(workspaces);
-      }
-    });
-  }
-
-  async reconnectServerOnProject(
-    projectId: string,
-    serverName: string,
-    options?: { readonly ensureOpen?: boolean },
-  ): Promise<McpServerSnapshot[] | undefined> {
-    if (this.#closed || this.#deletingProjects.has(projectId)) return undefined;
-    if (
-      options?.ensureOpen === true &&
-      !this.#projects.has(projectId) &&
-      hasDedicatedProjectMcpHub(this.#deps.store, projectId)
-    ) {
-      await this.openProject(projectId);
-    }
-    return this.#mcpQueue.enqueue(projectId, async () => {
-      if (this.#closed || this.#deletingProjects.has(projectId)) return undefined;
-      const opening = this.#opening.get(projectId);
-      if (opening !== undefined) {
-        await opening.catch(() => undefined);
-      }
-      if (this.#closed || this.#deletingProjects.has(projectId)) return undefined;
-      const entry = this.#projects.get(projectId);
-      if (entry?.projectMcpHub !== undefined) {
-        if (
-          !entry.projectMcpHub.status().some((snap) => snap.name === serverName && snap.enabled)
-        ) {
-          return entry.projectMcpHub.status();
-        }
-        const snapshots = await entry.projectMcpHub.reconnect(serverName);
-        await entry.handle.syncMcpExtensions();
-        return snapshots;
-      }
-      if (!hasDedicatedProjectMcpHub(this.#deps.store, projectId)) {
-        const snapshots = await this.#deps.mcpHub.reconnect(serverName);
-        if (entry !== undefined) {
-          await entry.handle.syncMcpExtensions();
-        }
-        return snapshots;
-      }
-      return undefined;
-    });
-  }
-
-  async reconnectServerOnProjectHubs(
-    serverName: string,
-    storeKey?: string,
-    excludeProjectId?: string,
-  ): Promise<void> {
-    const projectIds = [...new Set([...this.#projects.keys(), ...this.#opening.keys()])].filter(
-      (id) => id !== excludeProjectId,
-    );
-    await Promise.all(
-      projectIds.map((projectId) =>
-        this.#mcpQueue.enqueue(projectId, async () => {
-          if (this.#closed || this.#deletingProjects.has(projectId)) return;
-          const opening = this.#opening.get(projectId);
-          if (opening !== undefined) {
-            await opening.catch(() => undefined);
-          }
-          if (this.#closed || this.#deletingProjects.has(projectId)) return;
-          const entry = this.#projects.get(projectId);
-          if (
-            entry?.projectMcpHub?.status().some((snap) => snap.name === serverName && snap.enabled)
-          ) {
-            if (storeKey !== undefined) {
-              const effective = resolveEffectiveProjectMcpForStore(this.#deps.store, projectId);
-              const server = effective.find((item) => item.name === serverName);
-              if (
-                server === undefined ||
-                !("url" in server.config) ||
-                mcpOAuthStoreKey(serverName, server.config.url) !== storeKey
-              ) {
-                return;
-              }
-            }
-            await entry.projectMcpHub.reconnect(serverName).catch(() => undefined);
-            await entry.handle.syncMcpExtensions();
-          }
-        }),
-      ),
-    );
-  }
-
   async applySettingsLive(): Promise<void> {
     this.#rescheduleHibernateSweeper();
     await Promise.all(
@@ -556,94 +411,12 @@ export class ProjectPool {
     }
     await Promise.allSettled([...this.#opening.values()]);
     await Promise.allSettled([...this.#closingProjects.values()]);
-    await this.#mcpQueue.drainAll();
     const entries = [...this.#projects.entries()];
     this.#projects.clear();
-    await Promise.allSettled(
-      entries.map(async ([, entry]) => {
-        entry.observation.detach();
-        try {
-          await entry.handle.close();
-        } finally {
-          await entry.projectMcpHub?.close().catch(() => undefined);
-        }
-      }),
-    );
-  }
-
-  async #syncProjectMcpNow(projectId: string, recreateHub = false): Promise<void> {
-    if (this.#closed || this.#deletingProjects.has(projectId)) return;
-    const opening = this.#opening.get(projectId);
-    if (opening !== undefined) {
-      await opening.catch(() => undefined);
+    for (const [, entry] of entries) {
+      entry.observation.detach();
     }
-    if (this.#closed || this.#deletingProjects.has(projectId)) return;
-    const entry = this.#projects.get(projectId);
-    if (entry === undefined) return;
-
-    const needsDedicated = hasDedicatedProjectMcpHub(this.#deps.store, projectId);
-    if (!needsDedicated) {
-      if (entry.projectMcpHub !== undefined) {
-        const oldHub = entry.projectMcpHub;
-        entry.projectMcpHub = undefined;
-        try {
-          await entry.handle.rebindMcpHub(this.#deps.mcpHub);
-        } finally {
-          await oldHub.close().catch(() => undefined);
-        }
-      } else {
-        await entry.handle.syncMcpExtensions();
-      }
-      return;
-    }
-
-    const servers = resolveEffectiveProjectMcpForStore(this.#deps.store, projectId);
-    if (entry.projectMcpHub !== undefined && !recreateHub) {
-      await entry.projectMcpHub.reload(servers);
-      await entry.handle.syncMcpExtensions();
-      return;
-    }
-
-    const project = this.#requireProject(projectId);
-    const prevHub = entry.projectMcpHub;
-    const nextHub = this.#createProjectMcpHub(project, servers);
-    try {
-      await nextHub.start();
-      if (
-        this.#closed ||
-        this.#deletingProjects.has(projectId) ||
-        this.#projects.get(projectId) !== entry
-      ) {
-        await nextHub.close().catch(() => undefined);
-        return;
-      }
-      entry.projectMcpHub = nextHub;
-      await entry.handle.rebindMcpHub(nextHub);
-      await prevHub?.close().catch(() => undefined);
-    } catch (error) {
-      if (entry.projectMcpHub === nextHub) {
-        entry.projectMcpHub = prevHub;
-      }
-      await nextHub.close().catch(() => undefined);
-      throw error;
-    }
-  }
-
-  #createProjectMcpHub(project: ProjectSummary, servers: readonly McpServerEntry[]): McpHub {
-    const paths = projectPaths(this.#deps.layout, project.id);
-    const mergedEnv =
-      project.env === undefined ? this.#deps.env : { ...(this.#deps.env ?? {}), ...project.env };
-    return createMcpHub({
-      servers,
-      cwd: project.workspaces[0],
-      env: mergedEnv,
-      roots: () => this.#deps.store.getProject(project.id)?.workspaces ?? project.workspaces,
-      oauthStore: this.#deps.oauthStore,
-      logPath: join(paths.logsDir, "mcp.log"),
-      ...(this.#deps.createMcpTransport === undefined
-        ? {}
-        : { createTransport: this.#deps.createMcpTransport }),
-    });
+    await this.#deps.mcp.closeAllProjects((handle) => handle.close());
   }
 
   #requireProject(projectId: string): ProjectSummary {
@@ -679,29 +452,24 @@ export class ProjectPool {
     if (entry === undefined) {
       const existingClosing = this.#closingProjects.get(projectId);
       if (existingClosing !== undefined) await existingClosing;
-      await this.#mcpQueue.drain(projectId);
+      await this.#deps.mcp.drainAndCloseProject(projectId, async () => {});
       return;
     }
     this.#projects.delete(projectId);
     entry.observation.detach();
-    const closing = (async () => {
-      await this.#mcpQueue.drain(projectId);
-      try {
-        await entry.handle.close();
-      } finally {
-        await entry.projectMcpHub?.close().catch(() => undefined);
-      }
-    })().finally(() => {
-      if (this.#closingProjects.get(projectId) === closing) {
-        this.#closingProjects.delete(projectId);
-      }
-    });
+    const closing = this.#deps.mcp
+      .drainAndCloseProject(projectId, () => entry.handle.close())
+      .finally(() => {
+        if (this.#closingProjects.get(projectId) === closing) {
+          this.#closingProjects.delete(projectId);
+        }
+      });
     this.#closingProjects.set(projectId, closing);
     await closing;
   }
 
   async #openProjectNow(project: ProjectSummary): Promise<ProjectHandle> {
-    const { layout, store, mcpHub, knobs } = this.#deps;
+    const { layout, store, mcp, knobs } = this.#deps;
     const paths = projectPaths(layout, project.id);
     await mkdir(paths.dir, { recursive: true });
     await mkdir(paths.logsDir, { recursive: true });
@@ -716,14 +484,8 @@ export class ProjectPool {
       throw new EngineError(500, "invalid_project", `Project ${project.id} has no workspaces`);
     }
 
-    let projectMcpHub: McpHub | undefined;
+    const preparedHub = mcp.prepareProjectHub(project);
     try {
-      if (hasDedicatedProjectMcpHub(store, project.id)) {
-        const servers = resolveEffectiveProjectMcpForStore(store, project.id);
-        projectMcpHub = this.#createProjectMcpHub(project, servers);
-        projectMcpHub.startBackground();
-      }
-
       const handle = await openCoreProject(storage, {
         projectId: project.id,
         cwd: primaryWorkspace,
@@ -732,7 +494,7 @@ export class ProjectPool {
         models: () => this.#deps.models(),
         modelSlots: () => knobs.modelSlots(),
         assertReady: this.#assertReady,
-        mcpHub: projectMcpHub ?? mcpHub,
+        mcpHub: preparedHub.hub,
         baseExtensionOptions: {
           globalDir: layout.root,
           ...(this.#deps.userHomeDir === undefined ? {} : { userHomeDir: this.#deps.userHomeDir }),
@@ -769,7 +531,7 @@ export class ProjectPool {
 
       if (this.#closed || this.#deletingProjects.has(project.id)) {
         await handle.close().catch(() => undefined);
-        await projectMcpHub?.close().catch(() => undefined);
+        await preparedHub.cleanup();
         throw new EngineError(
           this.#closed ? 503 : 404,
           this.#closed ? "engine_closed" : "project_not_found",
@@ -787,17 +549,17 @@ export class ProjectPool {
       const entry: OpenProjectEntry = {
         handle,
         observation,
-        ...(projectMcpHub === undefined ? {} : { projectMcpHub }),
         lastActivityAt: Date.now(),
       };
       entryRef = entry;
       this.#projects.set(project.id, entry);
+      mcp.registerOpenProject(project.id, handle, preparedHub.dedicatedHub);
       if (this.#stateListeners.size > 0) {
         this.#attachStateFeed(project.id, handle);
       }
       return handle;
     } catch (error) {
-      await projectMcpHub?.close().catch(() => undefined);
+      await preparedHub.cleanup();
       await storage.close(BACKGROUND_CONTEXT).catch(() => undefined);
       throw error;
     }

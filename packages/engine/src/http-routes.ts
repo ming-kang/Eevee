@@ -8,6 +8,7 @@ import {
   ConfigBundleSchema,
   CreateProjectRequestSchema,
   CreateTicketRequestSchema,
+  CreateWebSessionRequestSchema,
   EditTicketRequestSchema,
   EngineSettingsPatchSchema,
   EngineSettingsSchema,
@@ -16,6 +17,8 @@ import {
   McpOAuthInputRequestSchema,
   type McpStateResponse,
   ModelProfilesDocumentSchema,
+  PatchMcpServerRequestSchema,
+  PatchSkillsPolicyRequestSchema,
   PickDirectoryRequestSchema,
   ProbeProviderRequestSchema,
   type ProjectMcpStateResponse,
@@ -37,16 +40,19 @@ import {
   UpsertProviderModelRequestSchema,
   UpsertProviderRequestSchema,
 } from "@eevee/protocol";
+import { verifyBearerToken } from "./auth.ts";
 import { ENGINE_PROTOCOL_VERSION, ENGINE_VERSION } from "./constants.ts";
-import { type DirectoryPicker, listDirectories } from "./directory-picker.ts";
+import { listDirectories } from "./directory-list.ts";
+import type { DirectoryPicker } from "./directory-picker.ts";
 import type { Engine, ScopedMcpHandle } from "./engine.ts";
-import { EngineError } from "./engine-error.ts";
 import {
   MAX_MESSAGE_BODY_BYTES,
   type PathParamsFor,
   parseEntriesQuery,
+  parseExportConfigQuery,
   parseListDirectoriesQuery,
   parseListTasksQuery,
+  parseMemorySearchQuery,
   parseModelsQuery,
   parseProjectFilesQuery,
   parseReadTaskQuery,
@@ -58,10 +64,11 @@ import {
   readOptionalBody,
   readOptionalJsonBody,
   route,
+  sendApiError,
   sendJson,
 } from "./http-io.ts";
 import type { SseStreamHandlers } from "./http-sse.ts";
-import type { WebAuthManager } from "./web-auth.ts";
+import { isSameOriginRequest, type WebAuthManager } from "./web-auth.ts";
 
 async function withDisconnectSignal(
   req: IncomingMessage,
@@ -122,6 +129,10 @@ function createScopedMcpRoutes<
       const input = await readBody(req, schemas.upsertServer, schemas.upsertServerLabel);
       sendJson(res, 200, await getHandle(params.projectId).upsertServer(params.serverName, input));
     }),
+    mcpRoute("PATCH", "/servers/:serverName", async ({ req, res, params }) => {
+      const input = await readBody(req, PatchMcpServerRequestSchema, "PatchMcpServerRequest");
+      sendJson(res, 200, await getHandle(params.projectId).patchServer(params.serverName, input));
+    }),
     mcpRoute("DELETE", "/servers/:serverName", async ({ res, params }) => {
       sendJson(res, 200, await getHandle(params.projectId).deleteServer(params.serverName));
     }),
@@ -179,11 +190,69 @@ export type EngineRoutesOptions = {
   readonly streams: SseStreamHandlers;
   readonly webAuth: WebAuthManager;
   readonly directoryPicker: DirectoryPicker;
+  readonly token: string;
+  readonly getBoundPort: () => number;
+  readonly isAuthenticated: (req: IncomingMessage) => boolean;
 };
 
 export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions): readonly Route[] {
   const { streams } = options;
   const { providers, settings, skills, projects } = engine;
+
+  const publicAuthRoutes: readonly Route[] = [
+    route(
+      "GET",
+      "/auth/session",
+      ({ req, res }) => {
+        sendJson(res, 200, { authenticated: options.isAuthenticated(req) });
+      },
+      { public: true },
+    ),
+    route(
+      "POST",
+      "/auth/session",
+      async ({ req, res }) => {
+        if (!isSameOriginRequest(req, options.getBoundPort())) {
+          sendApiError(res, 403, {
+            code: "csrf_rejected",
+            message: "Cross-origin request rejected",
+          });
+          return;
+        }
+        const input = await readBody(req, CreateWebSessionRequestSchema, "CreateWebSessionRequest");
+        const valid =
+          (input.ticket !== undefined && options.webAuth.redeemTicket(input.ticket)) ||
+          (input.token !== undefined && verifyBearerToken(`Bearer ${input.token}`, options.token));
+        if (!valid) {
+          sendApiError(res, 401, {
+            code: "unauthorized",
+            message: "Invalid token or login ticket",
+          });
+          return;
+        }
+        const session = options.webAuth.createSession();
+        sendJson(res, 200, { authenticated: true }, { "Set-Cookie": session.cookieHeader });
+      },
+      { public: true },
+    ),
+    route(
+      "POST",
+      "/auth/logout",
+      async ({ req, res }) => {
+        if (!isSameOriginRequest(req, options.getBoundPort())) {
+          sendApiError(res, 403, {
+            code: "csrf_rejected",
+            message: "Cross-origin request rejected",
+          });
+          return;
+        }
+        await readOptionalJsonBody(req);
+        options.webAuth.revokeCookieHeader(req.headers.cookie);
+        sendJson(res, 200, { ok: true }, { "Set-Cookie": options.webAuth.clearCookieHeader() });
+      },
+      { public: true },
+    ),
+  ];
 
   const systemRoutes: readonly Route[] = [
     route("GET", "/health", ({ res }) => {
@@ -373,6 +442,10 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       const input = await readBody(req, PutSkillsPolicyRequestSchema, "PutSkillsPolicyRequest");
       sendJson(res, 200, await skills.putPolicy(input));
     }),
+    route("PATCH", "/skills/policy", async ({ req, res }) => {
+      const input = await readBody(req, PatchSkillsPolicyRequestSchema, "PatchSkillsPolicyRequest");
+      sendJson(res, 200, await skills.patchPolicy(input));
+    }),
   ];
 
   const mcpRoutes = createScopedMcpRoutes(
@@ -400,20 +473,7 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       sendJson(res, 200, await settings.put(input));
     }),
     route("GET", "/config/export", async ({ res, url }) => {
-      const includeSecretsRaw = url.searchParams.get("includeSecrets");
-      let includeSecrets = false;
-      if (includeSecretsRaw !== null) {
-        if (includeSecretsRaw === "true") {
-          includeSecrets = true;
-        } else if (includeSecretsRaw !== "false") {
-          throw new EngineError(
-            400,
-            "invalid_query",
-            "Query parameter includeSecrets must be true or false",
-          );
-        }
-      }
-      sendJson(res, 200, await settings.exportConfig({ includeSecrets }));
+      sendJson(res, 200, await settings.exportConfig(parseExportConfigQuery(url)));
     }),
     route("POST", "/config/import", async ({ req, res }) => {
       const input = await readBody(req, ConfigBundleSchema, "ConfigBundle");
@@ -465,11 +525,7 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       sendJson(res, 200, await projects.getMemorySpan(params.projectId, params.span));
     }),
     route("GET", "/projects/:projectId/memory/search", async ({ res, url, params }) => {
-      const q = url.searchParams.get("q") ?? "";
-      const rawBefore = url.searchParams.get("before");
-      const rawLimit = url.searchParams.get("limit");
-      const before = rawBefore !== null && /^\d+$/.test(rawBefore) ? Number(rawBefore) : undefined;
-      const limit = rawLimit !== null && /^\d+$/.test(rawLimit) ? Number(rawLimit) : undefined;
+      const { q, before, limit } = parseMemorySearchQuery(url);
       sendJson(
         res,
         200,
@@ -496,6 +552,10 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     route("PUT", "/projects/:projectId/skills/policy", async ({ req, res, params }) => {
       const input = await readBody(req, PutSkillsPolicyRequestSchema, "PutSkillsPolicyRequest");
       sendJson(res, 200, await skills.putPolicy(input, params.projectId));
+    }),
+    route("PATCH", "/projects/:projectId/skills/policy", async ({ req, res, params }) => {
+      const input = await readBody(req, PatchSkillsPolicyRequestSchema, "PatchSkillsPolicyRequest");
+      sendJson(res, 200, await skills.patchPolicy(input, params.projectId));
     }),
     ...createScopedMcpRoutes(
       "/projects/:projectId/mcp",
@@ -673,6 +733,7 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
   ];
 
   return [
+    ...publicAuthRoutes,
     ...systemRoutes,
     ...providerRoutes,
     ...modelRoutes,

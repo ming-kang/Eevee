@@ -1,13 +1,8 @@
 import { execFile } from "node:child_process";
-import { readdir, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
-import type {
-  DirectoryEntry,
-  ListDirectoriesResponse,
-  PickDirectoryRequest,
-  PickDirectoryResponse,
-} from "@eevee/protocol";
+import { resolve } from "node:path";
+import type { PickDirectoryRequest, PickDirectoryResponse } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
 
 export type PickerCommandResult = {
@@ -230,74 +225,34 @@ function normalizePickedPath(raw: string): string | null {
   return trimmed;
 }
 
-async function pickWindows(
-  runner: PickerCommandRunner,
-  env: NodeJS.ProcessEnv,
-  title: string,
-  initialPath: string,
-  signal?: AbortSignal,
-): Promise<PickDirectoryResponse> {
-  const encoded = Buffer.from(WINDOWS_PICKER_SCRIPT, "utf16le").toString("base64");
-  const result = await runner(
-    "powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-STA", "-EncodedCommand", encoded],
-    {
-      env: {
-        ...env,
-        EEVEE_PICKER_TITLE: title,
-        EEVEE_PICKER_INITIAL_PATH: initialPath,
-      },
-      ...(signal === undefined ? {} : { signal }),
-    },
-  );
-  if (result.errorCode === "ABORT_ERR") {
-    return { path: null, cancelled: true };
-  }
-  if (result.errorCode === "ENOENT") {
-    throw new EngineError(
-      501,
-      "picker_unavailable",
-      "Windows directory picker is unavailable (powershell.exe not found)",
-    );
-  }
-  if (result.code === 2) {
-    return { path: null, cancelled: true };
-  }
-  if (result.code !== 0) {
-    throw new EngineError(
-      500,
-      "picker_failed",
-      "Failed to open native directory picker",
-      result.stderr.trim() || undefined,
-    );
-  }
-  const picked = normalizePickedPath(result.stdout);
-  return picked === null ? { path: null, cancelled: true } : { path: picked, cancelled: false };
-}
+type PickerCommandSpec = {
+  readonly command: string;
+  readonly args: readonly string[];
+  readonly env: NodeJS.ProcessEnv;
+  readonly signal?: AbortSignal;
+  readonly unavailableMessage?: string;
+  readonly isCancelled: (result: PickerCommandResult) => boolean;
+};
 
-async function pickMacos(
+async function runPickerCommand(
   runner: PickerCommandRunner,
-  env: NodeJS.ProcessEnv,
-  title: string,
-  initialPath: string,
-  signal?: AbortSignal,
-): Promise<PickDirectoryResponse> {
-  const result = await runner("osascript", ["-e", MACOS_PICKER_SCRIPT, "--", title, initialPath], {
-    env,
-    ...(signal === undefined ? {} : { signal }),
+  spec: PickerCommandSpec,
+): Promise<PickDirectoryResponse | undefined> {
+  const result = await runner(spec.command, spec.args, {
+    env: spec.env,
+    ...(spec.signal === undefined ? {} : { signal: spec.signal }),
   });
   if (result.errorCode === "ABORT_ERR") {
     return { path: null, cancelled: true };
   }
   if (result.errorCode === "ENOENT") {
-    throw new EngineError(
-      501,
-      "picker_unavailable",
-      "macOS directory picker is unavailable (osascript not found)",
-    );
+    if (spec.unavailableMessage !== undefined) {
+      throw new EngineError(501, "picker_unavailable", spec.unavailableMessage);
+    }
+    return undefined;
   }
   if (result.code !== 0) {
-    if (result.stderr.includes("-128") || /user canceled/i.test(result.stderr)) {
+    if (spec.isCancelled(result)) {
       return { path: null, cancelled: true };
     }
     throw new EngineError(
@@ -311,13 +266,44 @@ async function pickMacos(
   return picked === null ? { path: null, cancelled: true } : { path: picked, cancelled: false };
 }
 
-async function pickLinux(
+async function pickDirectoryForPlatform(
+  platform: NodeJS.Platform,
   runner: PickerCommandRunner,
   env: NodeJS.ProcessEnv,
   title: string,
   initialPath: string,
   signal?: AbortSignal,
 ): Promise<PickDirectoryResponse> {
+  if (platform === "win32") {
+    const encoded = Buffer.from(WINDOWS_PICKER_SCRIPT, "utf16le").toString("base64");
+    const response = await runPickerCommand(runner, {
+      command: "powershell.exe",
+      args: ["-NoProfile", "-NonInteractive", "-STA", "-EncodedCommand", encoded],
+      env: {
+        ...env,
+        EEVEE_PICKER_TITLE: title,
+        EEVEE_PICKER_INITIAL_PATH: initialPath,
+      },
+      ...(signal === undefined ? {} : { signal }),
+      unavailableMessage: "Windows directory picker is unavailable (powershell.exe not found)",
+      isCancelled: (result) => result.code === 2,
+    });
+    return response ?? { path: null, cancelled: true };
+  }
+
+  if (platform === "darwin") {
+    const response = await runPickerCommand(runner, {
+      command: "osascript",
+      args: ["-e", MACOS_PICKER_SCRIPT, "--", title, initialPath],
+      env,
+      ...(signal === undefined ? {} : { signal }),
+      unavailableMessage: "macOS directory picker is unavailable (osascript not found)",
+      isCancelled: (result) =>
+        result.stderr.includes("-128") || /user canceled/i.test(result.stderr),
+    });
+    return response ?? { path: null, cancelled: true };
+  }
+
   if (!env.DISPLAY && !env.WAYLAND_DISPLAY) {
     throw new EngineError(
       501,
@@ -330,57 +316,25 @@ async function pickLinux(
   if (initialPath) {
     zenityArgs.push(`--filename=${initialPath.endsWith("/") ? initialPath : `${initialPath}/`}`);
   }
-  const zenity = await runner("zenity", zenityArgs, {
+  const zenity = await runPickerCommand(runner, {
+    command: "zenity",
+    args: zenityArgs,
     env,
     ...(signal === undefined ? {} : { signal }),
+    isCancelled: (result) => result.code === 1,
   });
-  if (zenity.errorCode === "ABORT_ERR") {
-    return { path: null, cancelled: true };
-  }
-  if (zenity.errorCode !== "ENOENT") {
-    if (zenity.code === 1) return { path: null, cancelled: true };
-    if (zenity.code !== 0) {
-      throw new EngineError(
-        500,
-        "picker_failed",
-        "Failed to open native directory picker",
-        zenity.stderr.trim() || undefined,
-      );
-    }
-    const picked = normalizePickedPath(zenity.stdout);
-    return picked === null ? { path: null, cancelled: true } : { path: picked, cancelled: false };
-  }
+  if (zenity !== undefined) return zenity;
 
-  const kdialogStart = initialPath || homedir();
-  const kdialog = await runner(
-    "kdialog",
-    ["--getexistingdirectory", kdialogStart, "--title", title],
-    {
-      env,
-      ...(signal === undefined ? {} : { signal }),
-    },
-  );
-  if (kdialog.errorCode === "ABORT_ERR") {
-    return { path: null, cancelled: true };
-  }
-  if (kdialog.errorCode === "ENOENT") {
-    throw new EngineError(
-      501,
-      "picker_unavailable",
+  const kdialog = await runPickerCommand(runner, {
+    command: "kdialog",
+    args: ["--getexistingdirectory", initialPath || homedir(), "--title", title],
+    env,
+    ...(signal === undefined ? {} : { signal }),
+    unavailableMessage:
       "Native directory picker is unavailable (neither zenity nor kdialog is installed)",
-    );
-  }
-  if (kdialog.code === 1) return { path: null, cancelled: true };
-  if (kdialog.code !== 0) {
-    throw new EngineError(
-      500,
-      "picker_failed",
-      "Failed to open native directory picker",
-      kdialog.stderr.trim() || undefined,
-    );
-  }
-  const picked = normalizePickedPath(kdialog.stdout);
-  return picked === null ? { path: null, cancelled: true } : { path: picked, cancelled: false };
+    isCancelled: (result) => result.code === 1,
+  });
+  return kdialog ?? { path: null, cancelled: true };
 }
 
 export function createDirectoryPicker(options: DirectoryPickerOptions = {}): DirectoryPicker {
@@ -398,146 +352,10 @@ export function createDirectoryPicker(options: DirectoryPickerOptions = {}): Dir
       try {
         const title = input?.title?.trim() || "Select Workspace Folder";
         const initialPath = await resolveInitialDirectory(input?.initialPath);
-        if (platform === "win32") {
-          return await pickWindows(runner, env, title, initialPath, signal);
-        }
-        if (platform === "darwin") {
-          return await pickMacos(runner, env, title, initialPath, signal);
-        }
-        return await pickLinux(runner, env, title, initialPath, signal);
+        return await pickDirectoryForPlatform(platform, runner, env, title, initialPath, signal);
       } finally {
         busy = false;
       }
     },
-  };
-}
-
-export type ListDirectoriesOptions = {
-  readonly path?: string;
-  readonly limit?: number;
-  readonly recentWorkspaces?: readonly string[];
-  readonly homeDir?: string;
-};
-
-async function isDirectoryPath(target: string): Promise<boolean> {
-  try {
-    const info = await stat(target);
-    return info.isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-function expandHomePath(rawPath: string, homeDir: string): string {
-  if (rawPath === "~") return homeDir;
-  if (rawPath.startsWith("~/") || rawPath.startsWith("~\\")) {
-    return join(homeDir, rawPath.slice(2));
-  }
-  return rawPath;
-}
-
-export async function listDirectories(
-  input?: ListDirectoriesOptions,
-): Promise<ListDirectoriesResponse> {
-  const homeDir = resolve(input?.homeDir?.trim() || homedir());
-  const homeExists = await isDirectoryPath(homeDir);
-  const limit = Math.min(Math.max(input?.limit ?? 80, 1), 200);
-
-  const roots: DirectoryEntry[] = [];
-  if (homeExists) {
-    roots.push({ name: "~", path: homeDir });
-  }
-
-  let firstRecentParent: string | undefined;
-  const seenParents = new Set<string>();
-  for (const ws of input?.recentWorkspaces ?? []) {
-    const trimmed = ws.trim();
-    if (trimmed.length === 0) continue;
-    const parent = dirname(resolve(trimmed));
-    if (seenParents.has(parent)) continue;
-    seenParents.add(parent);
-    if (!(await isDirectoryPath(parent))) continue;
-    if (firstRecentParent === undefined) {
-      firstRecentParent = parent;
-    }
-    if (parent !== homeDir && roots.length < (homeExists ? 3 : 2)) {
-      roots.push({ name: basename(parent) || parent, path: parent });
-    }
-  }
-
-  const defaultStartDir = firstRecentParent ?? homeDir;
-  const rawPath = input?.path?.trim() ?? "";
-
-  let resolvedDir = defaultStartDir;
-  let exactDirectory: string | null = null;
-  let filterPrefix = "";
-
-  if (rawPath.length === 0) {
-    if (await isDirectoryPath(defaultStartDir)) {
-      exactDirectory = defaultStartDir;
-    }
-  } else {
-    let expandedPath = expandHomePath(rawPath, homeDir);
-    if (/^[a-zA-Z]:$/.test(expandedPath)) {
-      expandedPath = `${expandedPath}\\`;
-    }
-    const candidate = resolve(expandedPath);
-    if (await isDirectoryPath(candidate)) {
-      exactDirectory = candidate;
-      resolvedDir = candidate;
-    } else {
-      const parentCandidate = dirname(candidate);
-      const base = basename(candidate);
-      if (await isDirectoryPath(parentCandidate)) {
-        resolvedDir = parentCandidate;
-        filterPrefix = base.toLowerCase();
-      } else {
-        resolvedDir = defaultStartDir;
-      }
-    }
-  }
-
-  const matchedNames: string[] = [];
-  try {
-    const dirents = await readdir(resolvedDir, { withFileTypes: true });
-    for (const dirent of dirents) {
-      const name = dirent.name;
-      if (name.startsWith(".") && !filterPrefix.startsWith(".")) continue;
-      if (name === "node_modules" && !filterPrefix.startsWith("node_modules")) continue;
-      if (filterPrefix.length > 0 && !name.toLowerCase().includes(filterPrefix)) continue;
-
-      let isDir = dirent.isDirectory();
-      if (!isDir && dirent.isSymbolicLink()) {
-        isDir = await isDirectoryPath(join(resolvedDir, name));
-      }
-      if (isDir) {
-        matchedNames.push(name);
-      }
-    }
-  } catch {}
-
-  matchedNames.sort((a, b) => {
-    if (filterPrefix.length > 0) {
-      const aStarts = a.toLowerCase().startsWith(filterPrefix);
-      const bStarts = b.toLowerCase().startsWith(filterPrefix);
-      if (aStarts !== bStarts) return aStarts ? -1 : 1;
-    }
-    return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
-  });
-
-  const entries: DirectoryEntry[] = matchedNames.slice(0, limit).map((name) => ({
-    name,
-    path: join(resolvedDir, name),
-  }));
-
-  const parent = dirname(resolvedDir);
-  const parentDir = parent !== resolvedDir ? parent : null;
-
-  return {
-    resolvedDir,
-    parentDir,
-    exactDirectory,
-    entries,
-    roots,
   };
 }

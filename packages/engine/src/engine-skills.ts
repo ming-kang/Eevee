@@ -4,12 +4,16 @@ import {
   resolveSkillTriggerMode,
 } from "@eevee/agent";
 import {
+  type PatchSkillsPolicyRequest,
+  PatchSkillsPolicyRequestSchema,
   type ProjectSummary,
   type PutSkillsPolicyRequest,
   PutSkillsPolicyRequestSchema,
   parseWithSchema,
   type SkillEntry,
+  type SkillPolicyMap,
   type SkillsListResponse,
+  type SkillTriggerMode,
 } from "@eevee/protocol";
 import {
   effectiveSkillsPolicy,
@@ -29,7 +33,23 @@ export type SkillsDeps = {
 export type SkillsHandle = {
   list(projectId?: string): Promise<SkillsListResponse>;
   putPolicy(input: PutSkillsPolicyRequest, projectId?: string): Promise<SkillsListResponse>;
+  patchPolicy(input: PatchSkillsPolicyRequest, projectId?: string): Promise<SkillsListResponse>;
 };
+
+function applySkillsPolicyPatch(
+  current: SkillPolicyMap,
+  entries: Readonly<Record<string, SkillTriggerMode | null>>,
+): SkillPolicyMap {
+  const next: Record<string, SkillTriggerMode> = { ...current };
+  for (const [name, mode] of Object.entries(entries)) {
+    if (mode === null) {
+      delete next[name];
+    } else {
+      next[name] = mode;
+    }
+  }
+  return next;
+}
 
 export function createSkillsHandle(
   deps: SkillsDeps & {
@@ -37,15 +57,30 @@ export function createSkillsHandle(
     readonly assertOpen: () => void;
   },
 ): SkillsHandle {
+  const enqueuePolicy = <T>(projectId: string | undefined, fn: () => Promise<T>): Promise<T> =>
+    deps.mutationQueue.enqueue(
+      projectId === undefined ? "global" : `project-skills:${projectId}`,
+      async () => {
+        deps.assertOpen();
+        return fn();
+      },
+    );
+
   return {
     list: guardAsync(deps.assertOpen, (projectId) => listSkills(deps, projectId)),
     putPolicy: guardAsync(deps.assertOpen, (input, projectId) =>
-      projectId !== undefined
-        ? putProjectSkillsPolicy(deps, projectId, input)
-        : deps.mutationQueue.enqueue("global", async () => {
-            deps.assertOpen();
-            return putGlobalSkillsPolicy(deps, input);
-          }),
+      enqueuePolicy(projectId, () =>
+        projectId === undefined
+          ? putGlobalSkillsPolicy(deps, input)
+          : putProjectSkillsPolicy(deps, projectId, input),
+      ),
+    ),
+    patchPolicy: guardAsync(deps.assertOpen, (input, projectId) =>
+      enqueuePolicy(projectId, () =>
+        projectId === undefined
+          ? patchGlobalSkillsPolicy(deps, input)
+          : patchProjectSkillsPolicy(deps, projectId, input),
+      ),
     ),
   };
 }
@@ -128,6 +163,41 @@ export async function putProjectSkillsPolicy(
     projectId,
     validated.policy === null ? null : { ...validated.policy },
   );
+  return listSkills(deps, projectId);
+}
+
+export async function patchGlobalSkillsPolicy(
+  deps: SkillsDeps,
+  input: PatchSkillsPolicyRequest,
+): Promise<SkillsListResponse> {
+  const validated = parseWithSchema(
+    PatchSkillsPolicyRequestSchema,
+    input,
+    "PatchSkillsPolicyRequest",
+  );
+  const next = applySkillsPolicyPatch(readGlobalSkillsPolicy(deps.store), validated.entries);
+  if (Object.keys(next).length === 0) {
+    deps.store.deleteKv(KV_SKILLS_POLICY);
+  } else {
+    deps.store.setKv(KV_SKILLS_POLICY, next);
+  }
+  return listSkills(deps);
+}
+
+export async function patchProjectSkillsPolicy(
+  deps: SkillsDeps,
+  projectId: string,
+  input: PatchSkillsPolicyRequest,
+): Promise<SkillsListResponse> {
+  deps.requireProject(projectId);
+  const validated = parseWithSchema(
+    PatchSkillsPolicyRequestSchema,
+    input,
+    "PatchSkillsPolicyRequest",
+  );
+  const current = deps.store.getProjectSkillsPolicy(projectId) ?? {};
+  const next = applySkillsPolicyPatch(current, validated.entries);
+  deps.store.setProjectSkillsPolicy(projectId, Object.keys(next).length === 0 ? null : next);
   return listSkills(deps, projectId);
 }
 

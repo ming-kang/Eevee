@@ -1,7 +1,5 @@
 import {
   type McpHttpServerConfig,
-  type McpHub,
-  type McpOAuthCredentialStore,
   type McpServerConfig,
   type McpServerSnapshot,
   mcpOAuthStoreKey,
@@ -11,17 +9,11 @@ import type {
   McpOAuthEvent,
   McpOAuthInputRequest,
   OkResponse,
-  ProjectSummary,
   StartMcpOAuthResponse,
 } from "@eevee/protocol";
-import { getMcpServersRecord, resolveEffectiveProjectMcp } from "./engine-config.ts";
 import { EngineError } from "./engine-error.ts";
-import {
-  GLOBAL_MCP_OAUTH_SCOPE,
-  type McpOAuthSessionManager,
-  projectMcpOAuthScope,
-} from "./mcp-oauth-sessions.ts";
-import type { EngineStore } from "./store.ts";
+import { type McpCoordinator, resolveEffectiveProjectMcp } from "./mcp-coordinator.ts";
+import { GLOBAL_MCP_OAUTH_SCOPE, projectMcpOAuthScope } from "./mcp-oauth-sessions.ts";
 
 export type McpScope =
   | { readonly kind: "global" }
@@ -45,49 +37,25 @@ export function projectScope(projectId: string): McpScope {
   return { kind: "project", projectId };
 }
 
-export type McpOAuthDeps = {
-  readonly store: EngineStore;
-  readonly mcpHub: McpHub;
-  readonly oauthStore: McpOAuthCredentialStore;
-  readonly sessions: McpOAuthSessionManager;
-  readonly env?: Readonly<Record<string, string | undefined>>;
-  readonly isClosed: () => boolean;
-  readonly assertOpen: () => void;
-  readonly requireProject: (projectId: string) => ProjectSummary;
-  readonly isDeletingProject: (projectId: string) => boolean;
-  readonly getProjectMcpHub: (projectId: string) => McpHub | undefined;
-  readonly reconnectServerOnProject: (
-    projectId: string,
-    serverName: string,
-    options?: { readonly ensureOpen?: boolean },
-  ) => Promise<readonly McpServerSnapshot[] | undefined>;
-  readonly reconnectServerOnProjectHubs: (
-    serverName: string,
-    storeKey?: string,
-    excludeProjectId?: string,
-  ) => Promise<void>;
-  readonly syncMcpExtensions: () => Promise<void>;
-};
-
 function scopeKeyOf(scope: McpScope): string {
   return scope.kind === "global" ? GLOBAL_MCP_OAUTH_SCOPE : projectMcpOAuthScope(scope.projectId);
 }
 
-function assertScopeExists(deps: McpOAuthDeps, scope: McpScope): void {
+function assertScopeExists(mcp: McpCoordinator, scope: McpScope): void {
   if (scope.kind === "project") {
-    deps.requireProject(scope.projectId);
+    mcp.requireProject(scope.projectId);
   }
 }
 
 function requireHttpMcpServer(
-  deps: McpOAuthDeps,
+  mcp: McpCoordinator,
   scope: McpScope,
   serverName: string,
   requireEnabled: boolean,
 ): McpHttpServerConfig {
   let config: McpServerConfig;
   if (scope.kind === "global") {
-    const servers = getMcpServersRecord(deps.store);
+    const servers = mcp.getGlobalServers();
     if (!Object.hasOwn(servers, serverName)) {
       throw new EngineError(404, "mcp_server_not_found", `Unknown MCP server "${serverName}"`);
     }
@@ -97,9 +65,9 @@ function requireHttpMcpServer(
     }
     config = validated;
   } else {
-    deps.requireProject(scope.projectId);
-    const globalServers = getMcpServersRecord(deps.store);
-    const projectServers = deps.store.getProjectMcpServers(scope.projectId) ?? {};
+    mcp.requireProject(scope.projectId);
+    const globalServers = mcp.getGlobalServers();
+    const projectServers = mcp.store.getProjectMcpServers(scope.projectId) ?? {};
     const { entries } = resolveEffectiveProjectMcp(globalServers, projectServers, false);
     const entry = entries.find((item) => item.name === serverName);
     if (entry === undefined) {
@@ -144,7 +112,7 @@ function assertServerConnected(
 }
 
 async function reconnectAfterMcpOAuth(
-  deps: McpOAuthDeps,
+  mcp: McpCoordinator,
   scope: McpScope,
   serverName: string,
   serverUrl: string,
@@ -155,30 +123,30 @@ async function reconnectAfterMcpOAuth(
   const storeKey = mcpOAuthStoreKey(serverName, serverUrl);
   if (scope.kind === "global") {
     if (requireConnected) {
-      const snapshots = await deps.mcpHub.reconnect(serverName);
+      const snapshots = await mcp.hub.reconnect(serverName);
       assertServerConnected(snapshots, serverName);
     } else {
-      await deps.mcpHub.reconnect(serverName).catch(() => undefined);
+      await mcp.hub.reconnect(serverName).catch(() => undefined);
     }
-    await deps.reconnectServerOnProjectHubs(serverName, storeKey);
-    await deps.syncMcpExtensions();
+    await mcp.reconnectServerOnProjectHubs(serverName, storeKey);
+    await mcp.syncMcpExtensions();
     return;
   }
 
   let usedGlobalHub = false;
   if (reconnectProject) {
     if (requireConnected) {
-      const snapshots = await deps.reconnectServerOnProject(scope.projectId, serverName, {
+      const snapshots = await mcp.reconnectServerOnProject(scope.projectId, serverName, {
         ensureOpen: true,
       });
       assertServerConnected(snapshots, serverName);
-      usedGlobalHub = deps.getProjectMcpHub(scope.projectId) === deps.mcpHub;
+      usedGlobalHub = mcp.getProjectHub(scope.projectId) === mcp.hub;
     } else {
-      usedGlobalHub = deps.getProjectMcpHub(scope.projectId) === deps.mcpHub;
-      await deps.reconnectServerOnProject(scope.projectId, serverName).catch(() => undefined);
+      usedGlobalHub = mcp.getProjectHub(scope.projectId) === mcp.hub;
+      await mcp.reconnectServerOnProject(scope.projectId, serverName).catch(() => undefined);
     }
   }
-  const globalServers = getMcpServersRecord(deps.store);
+  const globalServers = mcp.getGlobalServers();
   const globalRaw = Object.hasOwn(globalServers, serverName)
     ? globalServers[serverName]
     : undefined;
@@ -192,37 +160,37 @@ async function reconnectAfterMcpOAuth(
     mcpOAuthStoreKey(serverName, globalConfig.url) === storeKey;
 
   if (sharesGlobal && !usedGlobalHub) {
-    await deps.mcpHub.reconnect(serverName).catch(() => undefined);
+    await mcp.hub.reconnect(serverName).catch(() => undefined);
   }
-  await deps.reconnectServerOnProjectHubs(serverName, storeKey, scope.projectId);
+  await mcp.reconnectServerOnProjectHubs(serverName, storeKey, scope.projectId);
   if (sharesGlobal || usedGlobalHub) {
-    await deps.syncMcpExtensions();
+    await mcp.syncMcpExtensions();
   }
 }
 
-export function startMcpOAuth(
-  deps: McpOAuthDeps,
+function startMcpOAuth(
+  mcp: McpCoordinator,
   scope: McpScope,
   serverName: string,
 ): Promise<StartMcpOAuthResponse> {
-  const config = requireHttpMcpServer(deps, scope, serverName, true);
+  const config = requireHttpMcpServer(mcp, scope, serverName, true);
   const expectedStoreKey = mcpOAuthStoreKey(serverName, config.url);
   const challenge =
     scope.kind === "global"
-      ? deps.mcpHub.getAuthChallenge(serverName)
-      : deps.getProjectMcpHub(scope.projectId)?.getAuthChallenge(serverName);
+      ? mcp.hub.getAuthChallenge(serverName)
+      : mcp.getProjectHub(scope.projectId)?.getAuthChallenge(serverName);
 
-  return deps.sessions.start({
+  return mcp.oauthSessions.start({
     scopeKey: scopeKeyOf(scope),
     serverName,
     serverUrl: config.url,
-    store: deps.oauthStore,
+    store: mcp.oauthStore,
     ...(config.oauth === undefined ? {} : { settings: config.oauth }),
-    env: deps.env,
+    env: mcp.env,
     challenge,
     beforeStart: () => {
-      deps.assertOpen();
-      const current = requireHttpMcpServer(deps, scope, serverName, true);
+      mcp.assertOpen();
+      const current = requireHttpMcpServer(mcp, scope, serverName, true);
       if (mcpOAuthStoreKey(serverName, current.url) !== expectedStoreKey) {
         throw new EngineError(
           409,
@@ -233,11 +201,11 @@ export function startMcpOAuth(
     },
     onComplete: async (name) => {
       if (scope.kind === "project") {
-        if (deps.isClosed() || deps.isDeletingProject(scope.projectId)) return;
-        if (deps.store.getProject(scope.projectId) === undefined) return;
+        if (mcp.isClosed() || mcp.isDeletingProject(scope.projectId)) return;
+        if (mcp.store.getProject(scope.projectId) === undefined) return;
         const { entries } = resolveEffectiveProjectMcp(
-          getMcpServersRecord(deps.store),
-          deps.store.getProjectMcpServers(scope.projectId) ?? {},
+          mcp.getGlobalServers(),
+          mcp.store.getProjectMcpServers(scope.projectId) ?? {},
           false,
         );
         const current = entries.find((item) => item.name === name);
@@ -250,61 +218,27 @@ export function startMcpOAuth(
           return;
         }
       }
-      await reconnectAfterMcpOAuth(deps, scope, name, config.url);
+      await reconnectAfterMcpOAuth(mcp, scope, name, config.url);
     },
   });
 }
 
-export function subscribeMcpOAuthSession(
-  deps: McpOAuthDeps,
-  scope: McpScope,
-  serverName: string,
-  sessionId: string,
-  onEvent: (event: McpOAuthEvent) => void,
-): () => void {
-  assertScopeExists(deps, scope);
-  return deps.sessions.subscribe(serverName, sessionId, onEvent, scopeKeyOf(scope));
-}
-
-export function submitMcpOAuthInput(
-  deps: McpOAuthDeps,
-  scope: McpScope,
-  serverName: string,
-  sessionId: string,
-  input: McpOAuthInputRequest,
-): OkResponse {
-  assertScopeExists(deps, scope);
-  deps.sessions.submitInput(serverName, sessionId, input.redirectUrl, scopeKeyOf(scope));
-  return { ok: true };
-}
-
-export function cancelMcpOAuth(
-  deps: McpOAuthDeps,
-  scope: McpScope,
-  serverName: string,
-  sessionId: string,
-): OkResponse {
-  assertScopeExists(deps, scope);
-  deps.sessions.cancel(serverName, sessionId, scopeKeyOf(scope));
-  return { ok: true };
-}
-
-export async function logoutMcpOAuth(
-  deps: McpOAuthDeps,
+async function logoutMcpOAuth(
+  mcp: McpCoordinator,
   scope: McpScope,
   serverName: string,
 ): Promise<OkResponse> {
-  const config = requireHttpMcpServer(deps, scope, serverName, false);
-  await deps.sessions.cancelForServer(serverName, scopeKeyOf(scope));
-  await deps.oauthStore.remove(serverName, config.url);
+  const config = requireHttpMcpServer(mcp, scope, serverName, false);
+  await mcp.oauthSessions.cancelForServer(serverName, scopeKeyOf(scope));
+  await mcp.oauthStore.remove(serverName, config.url);
   if (scope.kind === "global") {
     if (config.enabled !== false) {
-      await reconnectAfterMcpOAuth(deps, scope, serverName, config.url, {
+      await reconnectAfterMcpOAuth(mcp, scope, serverName, config.url, {
         requireConnected: false,
       });
     }
   } else {
-    await reconnectAfterMcpOAuth(deps, scope, serverName, config.url, {
+    await reconnectAfterMcpOAuth(mcp, scope, serverName, config.url, {
       reconnectProject: config.enabled !== false,
       requireConnected: false,
     });
@@ -312,14 +246,24 @@ export async function logoutMcpOAuth(
   return { ok: true };
 }
 
-export function scopedMcpOAuth(deps: McpOAuthDeps, scope: McpScope): ScopedMcpOAuth {
+export function scopedMcpOAuth(mcp: McpCoordinator, scope: McpScope): ScopedMcpOAuth {
+  const scopeKey = scopeKeyOf(scope);
   return {
-    start: (serverName) => startMcpOAuth(deps, scope, serverName),
-    subscribe: (serverName, sessionId, onEvent) =>
-      subscribeMcpOAuthSession(deps, scope, serverName, sessionId, onEvent),
-    submitInput: (serverName, sessionId, input) =>
-      submitMcpOAuthInput(deps, scope, serverName, sessionId, input),
-    cancel: (serverName, sessionId) => cancelMcpOAuth(deps, scope, serverName, sessionId),
-    logout: (serverName) => logoutMcpOAuth(deps, scope, serverName),
+    start: (serverName) => startMcpOAuth(mcp, scope, serverName),
+    subscribe: (serverName, sessionId, onEvent) => {
+      assertScopeExists(mcp, scope);
+      return mcp.oauthSessions.subscribe(serverName, sessionId, onEvent, scopeKey);
+    },
+    submitInput: (serverName, sessionId, input) => {
+      assertScopeExists(mcp, scope);
+      mcp.oauthSessions.submitInput(serverName, sessionId, input.redirectUrl, scopeKey);
+      return { ok: true };
+    },
+    cancel: (serverName, sessionId) => {
+      assertScopeExists(mcp, scope);
+      mcp.oauthSessions.cancel(serverName, sessionId, scopeKey);
+      return { ok: true };
+    },
+    logout: (serverName) => logoutMcpOAuth(mcp, scope, serverName),
   };
 }

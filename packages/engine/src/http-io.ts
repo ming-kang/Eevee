@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ConversationWindow, EntryId } from "@earendil-works/pi-durable";
-import type { Schema, Static } from "@earendil-works/pi-schema";
+import { bool, int, obj, opt, type Schema, type Static, str } from "@earendil-works/pi-schema";
 import type { ListTicketTasksOptions, OutputReadOptions } from "@eevee/core";
 import {
   type ApiError,
@@ -254,6 +254,40 @@ export function parseListDirectoriesQuery(url: URL): ListDirectoriesQuery {
   });
 }
 
+const ExportConfigQuerySchema = obj({
+  includeSecrets: opt(bool()),
+});
+
+export function parseExportConfigQuery(url: URL): { readonly includeSecrets: boolean } {
+  const parsed = parseQueryWithSchema(url, ExportConfigQuerySchema, {
+    includeSecrets: queryBool,
+  });
+  return { includeSecrets: parsed.includeSecrets === true };
+}
+
+const MemorySearchQuerySchema = obj({
+  q: opt(str()),
+  before: opt(int({ minimum: 0 })),
+  limit: opt(int({ minimum: 1, maximum: 50 })),
+});
+
+export function parseMemorySearchQuery(url: URL): {
+  readonly q: string;
+  readonly before?: number;
+  readonly limit?: number;
+} {
+  const parsed = parseQueryWithSchema(url, MemorySearchQuerySchema, {
+    q: queryString,
+    before: queryInt,
+    limit: queryInt,
+  });
+  return {
+    q: parsed.q ?? "",
+    ...(parsed.before === undefined ? {} : { before: parsed.before }),
+    ...(parsed.limit === undefined ? {} : { limit: parsed.limit }),
+  };
+}
+
 export function parseWindowParams(url: URL, req: IncomingMessage): ConversationWindow | undefined {
   const query = parseQueryWithSchema(url, WindowQuerySchema, {
     from: queryInt,
@@ -353,6 +387,7 @@ type RouteContext<Path extends string> = {
 export type Route = {
   readonly method: string;
   readonly pattern: readonly string[];
+  readonly public?: boolean;
   readonly handle: (context: RouteContext<string>) => Promise<void> | void;
 };
 
@@ -360,10 +395,12 @@ export function route<Path extends string>(
   method: string,
   path: Path,
   handle: (context: RouteContext<Path>) => Promise<void> | void,
+  options?: { readonly public?: boolean },
 ): Route {
   return {
     method,
     pattern: path.split("/").filter((part) => part.length > 0),
+    ...(options?.public === true ? { public: true } : {}),
     handle: handle as Route["handle"],
   };
 }
@@ -386,6 +423,7 @@ type TrieNode = {
 export type RouteTrieMatch = {
   readonly methods: ReadonlyMap<string, Route>;
   readonly allowHeader: string;
+  readonly isPublic: boolean;
 };
 
 function createTrieNode(): TrieNode {
@@ -432,9 +470,11 @@ export class RouteTrie {
   matchPath(segments: readonly string[]): RouteTrieMatch | undefined {
     const node = this.#matchNode(this.#root, segments, 0);
     if (node === undefined || node.routes.size === 0) return undefined;
+    const routes = [...node.routes.values()];
     return {
       methods: node.routes,
       allowHeader: [...node.routes.keys()].join(", "),
+      isPublic: routes.every((entry) => entry.public === true),
     };
   }
 

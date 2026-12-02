@@ -1438,6 +1438,29 @@ test("HTTP controls: settings patch without promptTemplates, env validation, and
       assert.equal(p1Diag.totalTickets, 1);
       assert.equal(p1Diag.pendingInbox, 0);
       assert.equal(p1Diag.dreamerRunning, false);
+
+      const badExport = await fetch(`${foreground.url}/api/config/export?includeSecrets=maybe`, {
+        headers: { Authorization: `Bearer ${foreground.token}` },
+      });
+      assert.equal(badExport.status, 400);
+
+      const badMemBefore = await fetch(
+        `${foreground.url}/api/projects/${encodeURIComponent(projectId)}/memory/search?q=hi&before=abc`,
+        { headers: { Authorization: `Bearer ${foreground.token}` } },
+      );
+      assert.equal(badMemBefore.status, 400);
+
+      const badMemLimit = await fetch(
+        `${foreground.url}/api/projects/${encodeURIComponent(projectId)}/memory/search?q=hi&limit=0`,
+        { headers: { Authorization: `Bearer ${foreground.token}` } },
+      );
+      assert.equal(badMemLimit.status, 400);
+
+      const badAuthMethod = await fetch(`${foreground.url}/api/auth/session`, {
+        method: "DELETE",
+      });
+      assert.equal(badAuthMethod.status, 405);
+      assert.equal(badAuthMethod.headers.get("allow"), "GET, POST");
     } finally {
       await foreground.close();
     }

@@ -1,42 +1,42 @@
-import { isMcpServerOverride } from "@earendil-works/pi-mcp";
-import { isRecord } from "@eevee/agent";
 import {
+  isMcpOverrideEntry,
+  type McpServerEntryInput,
+  type ModelEntryConfig,
+  type ModelEntryConfigPayload,
+  type ModelOverrideConfig,
+  type ModelOverrideConfigPayload,
+  type ModelsConfig,
+  type ModelsConfigInput,
   mergeRedactedHeaders,
   mergeRedactedRecord,
+  type ProviderConfig,
+  type ProviderConfigPayload,
   redactEnvMap,
   redactHeaders,
   redactSecretValue,
   resolveRedactedSecret,
 } from "@eevee/protocol";
 
-function isStringRecord(value: unknown): value is Record<string, string> {
-  if (!isRecord(value)) return false;
-  for (const entry of Object.values(value)) {
-    if (typeof entry !== "string") return false;
-  }
-  return true;
-}
-
-export function redactMcpServerEntry<T>(entry: T): T {
+export function redactMcpServerEntry<T extends McpServerEntryInput>(entry: T): T {
   const clone = structuredClone(entry);
-  if (!isRecord(clone)) return clone;
-  const record: Record<string, unknown> = clone;
-  if (isStringRecord(record.headers)) {
-    record.headers = redactHeaders(record.headers);
+  if ("headers" in clone && clone.headers !== undefined) {
+    clone.headers = redactHeaders(clone.headers);
   }
-  if (isStringRecord(record.env)) {
-    record.env = redactEnvMap(record.env);
+  if ("env" in clone && clone.env !== undefined) {
+    clone.env = redactEnvMap(clone.env);
   }
-  if (isRecord(record.oauth) && typeof record.oauth.clientSecret === "string") {
-    record.oauth = {
-      ...record.oauth,
-      clientSecret: redactSecretValue(record.oauth.clientSecret),
+  if ("oauth" in clone && clone.oauth?.clientSecret !== undefined) {
+    clone.oauth = {
+      ...clone.oauth,
+      clientSecret: redactSecretValue(clone.oauth.clientSecret),
     };
   }
   return clone;
 }
 
-export function redactMcpServerMap<T>(servers: Readonly<Record<string, T>>): Record<string, T> {
+export function redactMcpServerMap<T extends McpServerEntryInput>(
+  servers: Readonly<Record<string, T>>,
+): Record<string, T> {
   const out: Record<string, T> = {};
   for (const [name, entry] of Object.entries(servers)) {
     out[name] = redactMcpServerEntry(entry);
@@ -44,64 +44,63 @@ export function redactMcpServerMap<T>(servers: Readonly<Record<string, T>>): Rec
   return out;
 }
 
-export function restoreMcpServerEntry<T>(incoming: T, existing?: unknown): T {
+export function restoreMcpServerEntry<T extends McpServerEntryInput>(
+  incoming: T,
+  existing?: McpServerEntryInput,
+): T {
   const clone = structuredClone(incoming);
-  if (!isRecord(clone)) return clone;
-  const record: Record<string, unknown> = clone;
-  const existingRec = isRecord(existing) ? existing : undefined;
 
-  if (isStringRecord(record.headers)) {
-    const existingHeaders = isStringRecord(existingRec?.headers) ? existingRec.headers : undefined;
-    const restored = mergeRedactedHeaders(record.headers, existingHeaders);
+  if ("headers" in clone && clone.headers !== undefined) {
+    const existingHeaders =
+      existing !== undefined && "headers" in existing ? existing.headers : undefined;
+    const restored = mergeRedactedHeaders(clone.headers, existingHeaders);
     if (restored === undefined || Object.keys(restored).length === 0) {
-      delete record.headers;
+      delete clone.headers;
     } else {
-      record.headers = restored;
+      clone.headers = restored;
     }
   }
 
-  if (isStringRecord(record.env)) {
-    const existingEnv = isStringRecord(existingRec?.env) ? existingRec.env : undefined;
-    const restored = mergeRedactedRecord(record.env, existingEnv);
+  if ("env" in clone && clone.env !== undefined) {
+    const existingEnv = existing !== undefined && "env" in existing ? existing.env : undefined;
+    const restored = mergeRedactedRecord(clone.env, existingEnv);
     if (restored === undefined || Object.keys(restored).length === 0) {
-      delete record.env;
+      delete clone.env;
     } else {
-      record.env = restored;
+      clone.env = restored;
     }
   }
 
-  if (isRecord(record.oauth) && typeof record.oauth.clientSecret === "string") {
-    const existingOAuth = isRecord(existingRec?.oauth) ? existingRec.oauth : undefined;
+  if ("oauth" in clone && clone.oauth?.clientSecret !== undefined) {
     const existingSecret =
-      typeof existingOAuth?.clientSecret === "string" ? existingOAuth.clientSecret : undefined;
-    const restoredSecret = resolveRedactedSecret(record.oauth.clientSecret, existingSecret);
-    const nextOAuth = { ...record.oauth };
+      existing !== undefined && "oauth" in existing ? existing.oauth?.clientSecret : undefined;
+    const restoredSecret = resolveRedactedSecret(clone.oauth.clientSecret, existingSecret);
+    const nextOAuth = { ...clone.oauth };
     if (restoredSecret === undefined) {
       delete nextOAuth.clientSecret;
     } else {
       nextOAuth.clientSecret = restoredSecret;
     }
     if (Object.keys(nextOAuth).length === 0) {
-      delete record.oauth;
+      delete clone.oauth;
     } else {
-      record.oauth = nextOAuth;
+      clone.oauth = nextOAuth;
     }
   }
 
   return clone;
 }
 
-export function restoreMcpServerMap(
-  incoming: Readonly<Record<string, unknown>>,
-  existing: Readonly<Record<string, unknown>>,
-  fallback?: Readonly<Record<string, unknown>>,
-): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
+export function restoreMcpServerMap<T extends McpServerEntryInput>(
+  incoming: Readonly<Record<string, T>>,
+  existing: Readonly<Record<string, McpServerEntryInput>>,
+  fallback?: Readonly<Record<string, McpServerEntryInput>>,
+): Record<string, T> {
+  const out: Record<string, T> = {};
   for (const [name, entry] of Object.entries(incoming)) {
     const existingEntry = Object.hasOwn(existing, name) ? existing[name] : undefined;
     const baseEntry =
-      existingEntry !== undefined &&
-      !(isRecord(existingEntry) && isMcpServerOverride(existingEntry))
+      existingEntry !== undefined && !isMcpOverrideEntry(existingEntry)
         ? existingEntry
         : fallback !== undefined && Object.hasOwn(fallback, name)
           ? fallback[name]
@@ -111,124 +110,132 @@ export function restoreMcpServerMap(
   return out;
 }
 
-export function redactModelsConfig<T extends Record<string, unknown>>(config: T): T {
-  const clone = structuredClone(config);
-  if (!isRecord(clone) || !isRecord(clone.providers)) return clone;
-  for (const rawProvider of Object.values(clone.providers)) {
-    if (!isRecord(rawProvider)) continue;
-    if (typeof rawProvider.apiKey === "string") {
-      rawProvider.apiKey = redactSecretValue(rawProvider.apiKey);
-    }
-    if (isStringRecord(rawProvider.headers)) {
-      rawProvider.headers = redactHeaders(rawProvider.headers);
-    }
-    if (Array.isArray(rawProvider.models)) {
-      for (const model of rawProvider.models) {
-        if (isRecord(model) && isStringRecord(model.headers)) {
-          model.headers = redactHeaders(model.headers);
-        }
-      }
-    }
-    if (isRecord(rawProvider.modelOverrides)) {
-      for (const override of Object.values(rawProvider.modelOverrides)) {
-        if (isRecord(override) && isStringRecord(override.headers)) {
-          override.headers = redactHeaders(override.headers);
-        }
-      }
-    }
+function toModelEntryPayload(model: ModelEntryConfig, redact: boolean): ModelEntryConfigPayload {
+  const { input, headers, ...rest } = structuredClone(model);
+  const nextHeaders =
+    headers === undefined ? undefined : redact ? redactHeaders(headers) : { ...headers };
+  return {
+    ...rest,
+    ...(input === undefined ? {} : { input: [...input] }),
+    ...(nextHeaders === undefined ? {} : { headers: nextHeaders }),
+  };
+}
+
+function toModelOverridePayload(
+  override: ModelOverrideConfig,
+  redact: boolean,
+): ModelOverrideConfigPayload {
+  const { input, headers, ...rest } = structuredClone(override);
+  const nextHeaders =
+    headers === undefined ? undefined : redact ? redactHeaders(headers) : { ...headers };
+  return {
+    ...rest,
+    ...(input === undefined ? {} : { input: [...input] }),
+    ...(nextHeaders === undefined ? {} : { headers: nextHeaders }),
+  };
+}
+
+function toProviderPayload(provider: ProviderConfig, redact: boolean): ProviderConfigPayload {
+  const { apiKey, headers, models, modelOverrides, ...rest } = structuredClone(provider);
+  const nextApiKey = apiKey === undefined ? undefined : redact ? redactSecretValue(apiKey) : apiKey;
+  const nextHeaders =
+    headers === undefined ? undefined : redact ? redactHeaders(headers) : { ...headers };
+  const nextModels = models?.map((model) => toModelEntryPayload(model, redact));
+  const nextOverrides =
+    modelOverrides === undefined
+      ? undefined
+      : Object.fromEntries(
+          Object.entries(modelOverrides).map(([modelId, override]) => [
+            modelId,
+            toModelOverridePayload(override, redact),
+          ]),
+        );
+
+  return {
+    ...rest,
+    ...(nextApiKey === undefined ? {} : { apiKey: nextApiKey }),
+    ...(nextHeaders === undefined ? {} : { headers: nextHeaders }),
+    ...(nextModels === undefined ? {} : { models: nextModels }),
+    ...(nextOverrides === undefined ? {} : { modelOverrides: nextOverrides }),
+  };
+}
+
+export function toModelsConfigInput(config: ModelsConfig): ModelsConfigInput {
+  const providers: Record<string, ProviderConfigPayload> = {};
+  for (const [providerId, provider] of Object.entries(config.providers)) {
+    providers[providerId] = toProviderPayload(provider, false);
   }
-  return clone;
+  return { providers };
+}
+
+export function redactModelsConfig(config: ModelsConfig): ModelsConfigInput {
+  const providers: Record<string, ProviderConfigPayload> = {};
+  for (const [providerId, provider] of Object.entries(config.providers)) {
+    providers[providerId] = toProviderPayload(provider, true);
+  }
+  return { providers };
+}
+
+function restoreHeadersField<T extends { headers?: Record<string, string> }>(
+  target: T,
+  existingHeaders: Readonly<Record<string, string>> | undefined,
+): void {
+  if (target.headers === undefined) return;
+  const restored = mergeRedactedHeaders(target.headers, existingHeaders);
+  if (restored === undefined || Object.keys(restored).length === 0) {
+    delete target.headers;
+  } else {
+    target.headers = restored;
+  }
 }
 
 export function restoreModelsConfig(
-  incoming: Record<string, unknown>,
-  existing?: Record<string, unknown>,
-): Record<string, unknown> {
-  const clone = structuredClone(incoming);
-  if (!isRecord(clone) || !isRecord(clone.providers)) return clone;
-  const existingProviders = isRecord(existing?.providers) ? existing.providers : undefined;
+  incoming: ModelsConfigInput,
+  existing?: ModelsConfig,
+): ModelsConfig {
+  const providers: Record<string, ProviderConfig> = {};
+  const existingProviders = existing?.providers;
 
-  for (const [providerId, rawProvider] of Object.entries(clone.providers)) {
-    if (!isRecord(rawProvider)) continue;
+  for (const [providerId, rawProvider] of Object.entries(incoming.providers ?? {})) {
+    const provider = structuredClone(rawProvider);
     const existingProvider =
-      existingProviders !== undefined &&
-      Object.hasOwn(existingProviders, providerId) &&
-      isRecord(existingProviders[providerId])
+      existingProviders !== undefined && Object.hasOwn(existingProviders, providerId)
         ? existingProviders[providerId]
         : undefined;
 
-    if (typeof rawProvider.apiKey === "string") {
-      const existingApiKey =
-        typeof existingProvider?.apiKey === "string" ? existingProvider.apiKey : undefined;
-      const restoredKey = resolveRedactedSecret(rawProvider.apiKey, existingApiKey);
+    if (provider.apiKey !== undefined) {
+      const restoredKey = resolveRedactedSecret(provider.apiKey, existingProvider?.apiKey);
       if (restoredKey === undefined) {
-        delete rawProvider.apiKey;
+        delete provider.apiKey;
       } else {
-        rawProvider.apiKey = restoredKey;
+        provider.apiKey = restoredKey;
       }
     }
 
-    if (isStringRecord(rawProvider.headers)) {
-      const existingHeaders = isStringRecord(existingProvider?.headers)
-        ? existingProvider.headers
-        : undefined;
-      const restoredHeaders = mergeRedactedHeaders(rawProvider.headers, existingHeaders);
-      if (restoredHeaders === undefined || Object.keys(restoredHeaders).length === 0) {
-        delete rawProvider.headers;
-      } else {
-        rawProvider.headers = restoredHeaders;
+    restoreHeadersField(provider, existingProvider?.headers);
+
+    if (provider.models !== undefined) {
+      const existingModelsById = new Map(
+        (existingProvider?.models ?? []).map((entry) => [entry.id, entry]),
+      );
+      for (const model of provider.models) {
+        restoreHeadersField(model, existingModelsById.get(model.id)?.headers);
       }
     }
 
-    if (Array.isArray(rawProvider.models)) {
-      const existingModelsById = new Map<string, Record<string, unknown>>();
-      if (Array.isArray(existingProvider?.models)) {
-        for (const entry of existingProvider.models) {
-          if (isRecord(entry) && typeof entry.id === "string") {
-            existingModelsById.set(entry.id, entry);
-          }
-        }
-      }
-      for (const model of rawProvider.models) {
-        if (!isRecord(model) || !isStringRecord(model.headers)) continue;
-        const existingModel =
-          typeof model.id === "string" ? existingModelsById.get(model.id) : undefined;
-        const existingHeaders = isStringRecord(existingModel?.headers)
-          ? existingModel.headers
-          : undefined;
-        const restoredHeaders = mergeRedactedHeaders(model.headers, existingHeaders);
-        if (restoredHeaders === undefined || Object.keys(restoredHeaders).length === 0) {
-          delete model.headers;
-        } else {
-          model.headers = restoredHeaders;
-        }
-      }
-    }
-
-    if (isRecord(rawProvider.modelOverrides)) {
-      const existingOverrides = isRecord(existingProvider?.modelOverrides)
-        ? existingProvider.modelOverrides
-        : undefined;
-      for (const [modelId, override] of Object.entries(rawProvider.modelOverrides)) {
-        if (!isRecord(override) || !isStringRecord(override.headers)) continue;
+    if (provider.modelOverrides !== undefined) {
+      const existingOverrides = existingProvider?.modelOverrides;
+      for (const [modelId, override] of Object.entries(provider.modelOverrides)) {
         const existingOverride =
-          existingOverrides !== undefined &&
-          Object.hasOwn(existingOverrides, modelId) &&
-          isRecord(existingOverrides[modelId])
+          existingOverrides !== undefined && Object.hasOwn(existingOverrides, modelId)
             ? existingOverrides[modelId]
             : undefined;
-        const existingHeaders = isStringRecord(existingOverride?.headers)
-          ? existingOverride.headers
-          : undefined;
-        const restoredHeaders = mergeRedactedHeaders(override.headers, existingHeaders);
-        if (restoredHeaders === undefined || Object.keys(restoredHeaders).length === 0) {
-          delete override.headers;
-        } else {
-          override.headers = restoredHeaders;
-        }
+        restoreHeadersField(override, existingOverride?.headers);
       }
     }
+
+    providers[providerId] = provider;
   }
 
-  return clone;
+  return { providers };
 }

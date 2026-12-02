@@ -26,6 +26,7 @@ import type { SkillsHandle } from "./engine-skills.ts";
 import type { PoolStateEvent } from "./project-pool.ts";
 import { computeReadinessReport, type EngineRecoveryState } from "./readiness.ts";
 import type { EngineStore } from "./store.ts";
+import type { WorkspaceFileIndex } from "./workspace-files.ts";
 
 export {
   type ExportConfigOptions,
@@ -74,6 +75,7 @@ export class Engine {
   readonly skills: SkillsHandle;
   readonly mcp: EngineMcpAccessor;
   readonly projects: ProjectsHandle;
+  readonly workspaceIndex: WorkspaceFileIndex;
 
   readonly #ctx: EngineContext;
   readonly #state: EngineLifecycleState;
@@ -95,6 +97,7 @@ export class Engine {
     this.skills = ctx.skills;
     this.mcp = ctx.mcp;
     this.projects = ctx.projects;
+    this.workspaceIndex = ctx.workspaceIndex;
   }
 
   static async open(options: EngineOptions = {}): Promise<Engine> {

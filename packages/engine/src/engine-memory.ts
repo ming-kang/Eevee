@@ -27,7 +27,7 @@ import type {
   PutProjectMemoryRequest,
 } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
-import { getProject, inProject, type ProjectOpsDeps } from "./engine-projects.ts";
+import { inProject, type ProjectOpsDeps } from "./project-ops-deps.ts";
 
 export type DescribeProjectDreamerInput = {
   readonly state: "active" | "hibernated";
@@ -140,7 +140,7 @@ export async function describeProjectDreamer(
 }
 
 export function getProjectMemory(deps: ProjectOpsDeps, projectId: string): ProjectMemoryResponse {
-  const project = getProject(deps, projectId);
+  const project = deps.requireProject(projectId);
   return { projectId: project.id, memory: project.memory ?? null };
 }
 
@@ -149,7 +149,7 @@ export function putProjectMemory(
   projectId: string,
   input: PutProjectMemoryRequest,
 ): ProjectMemoryResponse {
-  getProject(deps, projectId);
+  deps.requireProject(projectId);
   const updated = deps.store.updateProject(projectId, { memory: input.memory });
   if (updated === undefined) {
     throw new EngineError(404, "project_not_found", `Unknown project ${projectId}`);

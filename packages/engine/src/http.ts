@@ -1,18 +1,10 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { API_PREFIX, CreateWebSessionRequestSchema } from "@eevee/protocol";
+import { API_PREFIX } from "@eevee/protocol";
 import { verifyBearerToken } from "./auth.ts";
 import { createDirectoryPicker, type DirectoryPicker } from "./directory-picker.ts";
 import { type Engine, EngineError } from "./engine.ts";
 import { toEngineError } from "./engine-error.ts";
-import {
-  parsePathParams,
-  RouteTrie,
-  readBody,
-  readOptionalJsonBody,
-  sendApiError,
-  sendJson,
-  sendMethodNotAllowed,
-} from "./http-io.ts";
+import { parsePathParams, RouteTrie, sendApiError, sendMethodNotAllowed } from "./http-io.ts";
 import { createEngineRoutes } from "./http-routes.ts";
 import { createSseStreamHandlers } from "./http-sse.ts";
 import {
@@ -67,75 +59,22 @@ export async function startEngineHttpServer(
     },
   });
 
-  const routeTrie = new RouteTrie(
-    createEngineRoutes(engine, {
-      streams,
-      webAuth,
-      directoryPicker,
-    }),
-  );
-
   function isAuthenticatedRequest(req: IncomingMessage): "bearer" | "cookie" | undefined {
     if (verifyBearerToken(req.headers.authorization, options.token)) return "bearer";
     if (webAuth.verifyCookieHeader(req.headers.cookie) !== undefined) return "cookie";
     return undefined;
   }
 
-  async function handlePublicAuthRoute(
-    req: IncomingMessage,
-    res: ServerResponse,
-    method: string,
-    pathname: string,
-  ): Promise<boolean> {
-    if (pathname === "/auth/session") {
-      if (method === "GET") {
-        sendJson(res, 200, { authenticated: isAuthenticatedRequest(req) !== undefined });
-        return true;
-      }
-      if (method === "POST") {
-        if (!isSameOriginRequest(req, boundPort)) {
-          sendApiError(res, 403, {
-            code: "csrf_rejected",
-            message: "Cross-origin request rejected",
-          });
-          return true;
-        }
-        const input = await readBody(req, CreateWebSessionRequestSchema, "CreateWebSessionRequest");
-        const valid =
-          (input.ticket !== undefined && webAuth.redeemTicket(input.ticket)) ||
-          (input.token !== undefined && verifyBearerToken(`Bearer ${input.token}`, options.token));
-        if (!valid) {
-          sendApiError(res, 401, {
-            code: "unauthorized",
-            message: "Invalid token or login ticket",
-          });
-          return true;
-        }
-        const session = webAuth.createSession();
-        sendJson(res, 200, { authenticated: true }, { "Set-Cookie": session.cookieHeader });
-        return true;
-      }
-      sendMethodNotAllowed(res, method, "GET, POST");
-      return true;
-    }
-
-    if (pathname === "/auth/logout") {
-      if (method !== "POST") {
-        sendMethodNotAllowed(res, method, "POST");
-        return true;
-      }
-      if (!isSameOriginRequest(req, boundPort)) {
-        sendApiError(res, 403, { code: "csrf_rejected", message: "Cross-origin request rejected" });
-        return true;
-      }
-      await readOptionalJsonBody(req);
-      webAuth.revokeCookieHeader(req.headers.cookie);
-      sendJson(res, 200, { ok: true }, { "Set-Cookie": webAuth.clearCookieHeader() });
-      return true;
-    }
-
-    return false;
-  }
+  const routeTrie = new RouteTrie(
+    createEngineRoutes(engine, {
+      streams,
+      webAuth,
+      directoryPicker,
+      token: options.token,
+      getBoundPort: () => boundPort,
+      isAuthenticated: (req) => isAuthenticatedRequest(req) !== undefined,
+    }),
+  );
 
   async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (closing) {
@@ -182,9 +121,18 @@ export async function startEngineHttpServer(
         return;
       }
 
-      const apiPathname = url.pathname.slice(API_PREFIX.length) || "/";
       const apiSegments = segments.slice(1);
-      if (await handlePublicAuthRoute(req, res, method, apiPathname)) return;
+      const routeMatch = routeTrie.matchPath(apiSegments);
+      if (routeMatch?.isPublic) {
+        const matched = routeMatch.methods.get(method);
+        if (matched === undefined) {
+          sendMethodNotAllowed(res, method, routeMatch.allowHeader);
+          return;
+        }
+        const params = parsePathParams(matched.pattern, apiSegments);
+        await matched.handle({ req, res, url, params });
+        return;
+      }
 
       const authKind = isAuthenticatedRequest(req);
       if (authKind === undefined) {
@@ -206,7 +154,6 @@ export async function startEngineHttpServer(
         }
       }
 
-      const routeMatch = routeTrie.matchPath(apiSegments);
       if (routeMatch === undefined) {
         sendApiError(res, 404, { code: "not_found", message: "Route not found" });
         return;

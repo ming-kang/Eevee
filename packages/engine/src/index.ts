@@ -36,12 +36,11 @@ export {
   resolveDataDir,
   SUPERVISOR_STATE_FILE,
 } from "./data-dir.ts";
+export { type ListDirectoriesOptions, listDirectories } from "./directory-list.ts";
 export {
   createDirectoryPicker,
   type DirectoryPicker,
   type DirectoryPickerOptions,
-  type ListDirectoriesOptions,
-  listDirectories,
   type PickerCommandResult,
   type PickerCommandRunner,
 } from "./directory-picker.ts";
@@ -101,10 +100,14 @@ export {
 export { type RunSupervisorOptions, runSupervisor } from "./supervisor.ts";
 export {
   buildUserMessageContent,
-  mimeForPath,
+  type ReadWorkspaceFileResult,
   type ResolvedFileMention,
   readWorkspaceFile,
   resolveFileMentions,
+} from "./workspace-attachments.ts";
+export {
+  mimeForPath,
   resolveInsideWorkspace,
   searchWorkspaceFiles,
+  WorkspaceFileIndex,
 } from "./workspace-files.ts";

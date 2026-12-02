@@ -1,8 +1,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { type FSWatcher, watch } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import { mkdir, open, rm } from "node:fs/promises";
-import { basename, dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { removeEngineState } from "./auth.ts";
 import {
   isSupervisorStopRequested,
@@ -14,6 +13,7 @@ import {
 import { dataDirLayout, resolveDataDir } from "./data-dir.ts";
 import { acquireProcessLock } from "./process-lock.ts";
 import { DEFAULT_ENGINE_PORT } from "./server.ts";
+import { watchStopFile } from "./stop-file.ts";
 
 export type RunSupervisorOptions = {
   readonly dataDir?: string;
@@ -42,8 +42,7 @@ export async function runSupervisor(options: RunSupervisorOptions): Promise<void
   let child: ChildProcess | undefined;
   let restartTimer: ReturnType<typeof setTimeout> | undefined;
   let shutdownTimer: ReturnType<typeof setTimeout> | undefined;
-  let fallbackTimer: ReturnType<typeof setInterval> | undefined;
-  let stopWatcher: FSWatcher | undefined;
+  let stopWatcher: (() => void) | undefined;
   let finishing: Promise<void> | undefined;
   let finishRun: (() => void) | undefined;
   const runFinished = new Promise<void>((resolveRun) => {
@@ -65,14 +64,8 @@ export async function runSupervisor(options: RunSupervisorOptions): Promise<void
   };
 
   const stopWatching = () => {
-    if (fallbackTimer !== undefined) {
-      clearInterval(fallbackTimer);
-      fallbackTimer = undefined;
-    }
-    if (stopWatcher !== undefined) {
-      stopWatcher.close();
-      stopWatcher = undefined;
-    }
+    stopWatcher?.();
+    stopWatcher = undefined;
   };
 
   const finish = () => {
@@ -179,29 +172,6 @@ export async function runSupervisor(options: RunSupervisorOptions): Promise<void
     });
   };
 
-  let checkingStop = false;
-  let recheckStop = false;
-  const checkStopFile = () => {
-    if (state.stopping) return;
-    if (checkingStop) {
-      recheckStop = true;
-      return;
-    }
-    checkingStop = true;
-    void isSupervisorStopRequested(layout)
-      .then((requested) => {
-        if (requested) requestStop();
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        checkingStop = false;
-        if (recheckStop && !state.stopping) {
-          recheckStop = false;
-          checkStopFile();
-        }
-      });
-  };
-
   try {
     const previous = await readSupervisorState(layout.supervisorStateFile);
     if (previous !== undefined && previous.pid !== process.pid) {
@@ -209,23 +179,11 @@ export async function runSupervisor(options: RunSupervisorOptions): Promise<void
     }
     await rm(layout.supervisorStopFile, { force: true });
     await persistSnapshot(state);
-    const stopFileName = basename(layout.supervisorStopFile);
-    try {
-      stopWatcher = watch(dirname(layout.supervisorStopFile), (_eventType, filename) => {
-        if (filename === null || filename === undefined || String(filename) === stopFileName) {
-          checkStopFile();
-        }
-      });
-      stopWatcher.on("error", () => {
-        stopWatcher?.close();
-        stopWatcher = undefined;
-      });
-    } catch {
-      stopWatcher = undefined;
-    }
-    fallbackTimer = setInterval(checkStopFile, 500);
-    fallbackTimer.unref?.();
-    checkStopFile();
+    stopWatcher = watchStopFile(
+      layout.supervisorStopFile,
+      () => isSupervisorStopRequested(layout),
+      requestStop,
+    );
     process.on("SIGINT", requestStop);
     process.on("SIGTERM", requestStop);
     startEngine();

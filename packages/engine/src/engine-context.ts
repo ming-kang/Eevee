@@ -17,7 +17,6 @@ import {
   createSettingsHandle,
   type EngineKnobs,
   engineKnobs,
-  getMcpServersRecord,
   type SettingsHandle,
 } from "./engine-config.ts";
 import { EngineError } from "./engine-error.ts";
@@ -27,10 +26,12 @@ import type { ProviderDeps } from "./engine-providers.ts";
 import { createProvidersHandle, type ProvidersHandle } from "./engine-providers-manage.ts";
 import { createSkillsHandle, type SkillsDeps, type SkillsHandle } from "./engine-skills.ts";
 import { LoginSessionManager } from "./login-sessions.ts";
-import { McpOAuthSessionManager, projectMcpOAuthScope } from "./mcp-oauth-sessions.ts";
+import { getMcpServersRecord, McpCoordinator } from "./mcp-coordinator.ts";
+import { McpOAuthSessionManager } from "./mcp-oauth-sessions.ts";
 import { type OpenProjectStorage, ProjectPool } from "./project-pool.ts";
 import { KeyedSerialQueue } from "./serial-queue.ts";
 import { EngineStore } from "./store.ts";
+import { WorkspaceFileIndex } from "./workspace-files.ts";
 
 export type EngineOptions = {
   readonly dataDir?: string;
@@ -63,7 +64,9 @@ export type EngineContext = {
   readonly modelRuntime: ModelRuntime;
   readonly mcpHub: McpHub;
   readonly oauthStore: McpOAuthCredentialStore;
+  readonly mcpCoordinator: McpCoordinator;
   readonly pool: ProjectPool;
+  readonly workspaceIndex: WorkspaceFileIndex;
   readonly loginSessions: LoginSessionManager;
   readonly mcpOAuthSessions: McpOAuthSessionManager;
   readonly mutationQueue: KeyedSerialQueue;
@@ -78,10 +81,12 @@ export type EngineContext = {
 };
 
 export async function disposeEngineContext(ctx: EngineContext): Promise<void> {
+  ctx.workspaceIndex.clear();
   await ctx.loginSessions.close().catch(() => undefined);
   await ctx.mcpOAuthSessions.close().catch(() => undefined);
   await ctx.mutationQueue.drainAll().catch(() => undefined);
   await ctx.pool.closeAll();
+  await ctx.mcpCoordinator.drainAll().catch(() => undefined);
   await ctx.mcpHub.close().catch(() => undefined);
   ctx.store.close();
 }
@@ -132,29 +137,21 @@ export async function openEngineContext(
       idleHibernateMs: options.idleHibernateMs,
     });
 
-    const pool = new ProjectPool({
-      layout,
-      store,
-      mcpHub,
-      oauthStore,
-      models,
-      knobs,
-      env: options.env,
-      userHomeDir: options.userHomeDir,
-      createMcpTransport: options.createMcpTransport,
-      openProjectStorage: options.openProjectStorage,
-      onReport: options.onReport,
-      onPumpError: options.onPumpError,
-    });
-
     const isClosed = () => state.closed;
     const assertOpen = () => {
       if (state.closed) {
         throw new EngineError(503, "engine_closed", "Engine is closing");
       }
     };
+
+    const loginSessions = new LoginSessionManager();
+    const mcpOAuthSessions = new McpOAuthSessionManager();
+    const mutationQueue = new KeyedSerialQueue();
+    const workspaceIndex = new WorkspaceFileIndex();
+
+    let poolRef: ProjectPool | undefined;
     const requireProject = (projectId: string): ProjectSummary => {
-      if (pool.isDeleting(projectId)) {
+      if (poolRef?.isDeleting(projectId)) {
         throw new EngineError(404, "project_not_found", `Unknown project ${projectId}`);
       }
       const project = store.getProject(projectId);
@@ -164,15 +161,37 @@ export async function openEngineContext(
       return project;
     };
 
-    const loginSessions = new LoginSessionManager();
-    const mcpOAuthSessions = new McpOAuthSessionManager();
-    const mutationQueue = new KeyedSerialQueue();
-    const cancelOAuthForServers = (serverNames: readonly string[], scopeKey?: string) =>
-      mcpOAuthSessions.cancelAllForServers(serverNames, scopeKey);
+    const mcpCoordinator = new McpCoordinator({
+      layout,
+      store,
+      mcpHub,
+      oauthStore,
+      oauthSessions: mcpOAuthSessions,
+      globalLogPath: mcpLogPath,
+      env: options.env,
+      createMcpTransport: options.createMcpTransport,
+      isClosed,
+      assertOpen,
+      requireProject,
+    });
+
+    const pool = new ProjectPool({
+      layout,
+      store,
+      mcp: mcpCoordinator,
+      models,
+      knobs,
+      userHomeDir: options.userHomeDir,
+      openProjectStorage: options.openProjectStorage,
+      onReport: options.onReport,
+      onPumpError: options.onPumpError,
+    });
+    poolRef = pool;
 
     const providerDeps: ProviderDeps = {
       models,
       store: () => store,
+      ...(options.env === undefined ? {} : { env: options.env }),
       ...(options.models === undefined
         ? { runtime: () => modelRuntime, modelsFile: () => join(layout.root, MODELS_FILE) }
         : {}),
@@ -200,55 +219,31 @@ export async function openEngineContext(
       layout,
       store,
       modelRuntime,
-      mcpHub,
-      oauthStore,
+      mcp: mcpCoordinator,
       mutationQueue,
       assertOpen,
-      cancelOAuthForServers,
       env: options.env,
-      syncProjects: () => pool.reloadGlobalMcpChanges(),
       applySettings: () => pool.applySettingsLive(),
     });
 
     const skills = createSkillsHandle({ ...skillsDeps, mutationQueue, assertOpen });
 
     const mcp = createEngineMcpAccessor({
-      layout,
-      store,
-      mcpHub,
-      oauthStore,
-      sessions: mcpOAuthSessions,
+      mcp: mcpCoordinator,
       mutationQueue,
-      env: options.env,
-      isClosed,
-      assertOpen,
-      requireProject,
-      isDeletingProject: (projectId) => pool.isDeleting(projectId),
-      cancelOAuthForServers,
-      globalLogPath: mcpLogPath,
-      syncProjects: () => pool.reloadGlobalMcpChanges(),
-      syncMcpExtensions: () => pool.syncMcpExtensions(),
-      getProjectMcpHub: (projectId) => pool.getProjectMcpHub(projectId),
-      openProjectMcpHub: (projectId) => pool.openProjectMcpHub(projectId),
-      reconnectServerOnProject: (projectId, serverName, options) =>
-        pool.reconnectServerOnProject(projectId, serverName, options),
-      reconnectServerOnProjectHubs: (serverName, storeKey, excludeProjectId) =>
-        pool.reconnectServerOnProjectHubs(serverName, storeKey, excludeProjectId),
-      runProjectMcpMutation: (projectId, fn) => pool.runProjectMcpMutation(projectId, fn),
-      syncProjectMcpUnlocked: (projectId) => pool.syncProjectMcpUnlocked(projectId),
     });
 
     const projects = createProjectsHandle({
       layout,
       store,
       pool,
+      mcp: mcpCoordinator,
       knobs,
       models,
       skills: skillsDeps,
+      workspaceIndex,
       assertOpen,
       requireProject,
-      cancelProjectOAuth: (projectId) =>
-        mcpOAuthSessions.cancelForScope(projectMcpOAuthScope(projectId)),
     });
 
     return {
@@ -257,7 +252,9 @@ export async function openEngineContext(
       modelRuntime,
       mcpHub,
       oauthStore,
+      mcpCoordinator,
       pool,
+      workspaceIndex,
       loginSessions,
       mcpOAuthSessions,
       mutationQueue,

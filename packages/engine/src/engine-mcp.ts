@@ -1,63 +1,52 @@
-import { join } from "node:path";
 import {
-  type McpHub,
+  isRecord,
+  isStringRecord,
   type McpServerSnapshot,
   parseMcpConfig,
   synthesizeOfflineMcpSnapshots,
   validateMcpServerEntry,
 } from "@eevee/agent";
-import type {
-  McpLogsResponse,
-  McpOAuthEvent,
-  McpOAuthInputRequest,
-  McpServerEntryInput,
-  McpServerSnapshotPayload,
-  McpStateResponse,
-  OkResponse,
-  ProjectMcpStateResponse,
-  PutGlobalMcpConfigRequest,
-  PutMcpConfigRequest,
-  ReconnectMcpRequest,
-  ReconnectMcpResponse,
-  StartMcpOAuthResponse,
-  UpsertGlobalMcpServerRequest,
-  UpsertMcpServerRequest,
+import {
+  type McpLogsResponse,
+  type McpOAuthEvent,
+  type McpOAuthInputRequest,
+  type McpServerEntryInput,
+  type McpServerSnapshotPayload,
+  type McpStateResponse,
+  mergeRedactedHeaders,
+  mergeRedactedRecord,
+  type OkResponse,
+  type PatchMcpServerRequest,
+  PatchMcpServerRequestSchema,
+  type ProjectMcpStateResponse,
+  type PutGlobalMcpConfigRequest,
+  type PutMcpConfigRequest,
+  parseWithSchema,
+  type ReconnectMcpRequest,
+  type ReconnectMcpResponse,
+  resolveRedactedSecret,
+  type StartMcpOAuthResponse,
+  type UpsertGlobalMcpServerRequest,
+  type UpsertMcpServerRequest,
 } from "@eevee/protocol";
 import {
   redactMcpServerMap,
   restoreMcpServerEntry,
   restoreMcpServerMap,
 } from "./config-redaction.ts";
-import { type DataDirLayout, projectPaths } from "./data-dir.ts";
-import {
-  applyGlobalMcpReplacement,
-  cleanupRemovedMcpOAuth,
-  findRemovedHttpMcpServers,
-  getMcpServersRecord,
-  resolveEffectiveProjectMcp,
-} from "./engine-config.ts";
 import { EngineError, guardAsync, guardSync } from "./engine-error.ts";
+import { GLOBAL_SCOPE, projectScope, scopedMcpOAuth } from "./engine-mcp-oauth.ts";
 import {
-  GLOBAL_SCOPE,
-  type McpOAuthDeps,
-  projectScope,
-  scopedMcpOAuth,
-} from "./engine-mcp-oauth.ts";
+  findRemovedHttpMcpServers,
+  type McpCoordinator,
+  resolveEffectiveProjectMcp,
+} from "./mcp-coordinator.ts";
 import { projectMcpOAuthScope } from "./mcp-oauth-sessions.ts";
 import type { KeyedSerialQueue } from "./serial-queue.ts";
 
-export type McpDeps = McpOAuthDeps & {
-  readonly layout: DataDirLayout;
+export type EngineMcpDeps = {
+  readonly mcp: McpCoordinator;
   readonly mutationQueue: KeyedSerialQueue;
-  readonly globalLogPath: string;
-  readonly cancelOAuthForServers: (
-    serverNames: readonly string[],
-    scopeKey?: string,
-  ) => Promise<void>;
-  readonly syncProjects: () => Promise<void>;
-  readonly openProjectMcpHub: (projectId: string) => Promise<McpHub>;
-  readonly runProjectMcpMutation: <T>(projectId: string, fn: () => Promise<T>) => Promise<T>;
-  readonly syncProjectMcpUnlocked: (projectId: string) => Promise<void>;
 };
 
 export type ScopedMcpHandle<
@@ -70,6 +59,7 @@ export type ScopedMcpHandle<
   getState(): TState;
   putConfig(input: TPutInput): Promise<TState>;
   upsertServer(serverName: string, input: TUpsertInput): Promise<TState>;
+  patchServer(serverName: string, input: PatchMcpServerRequest): Promise<TState>;
   deleteServer(serverName: string): Promise<TState>;
   reconnect(input?: ReconnectMcpRequest): Promise<ReconnectMcpResponse>;
   getLogs(serverName: string): McpLogsResponse;
@@ -101,6 +91,223 @@ export type EngineMcpAccessor = {
   (projectId: string): ProjectMcpHandle;
   (projectId?: string): GlobalMcpHandle | ProjectMcpHandle;
 };
+
+const NULLABLE_SCALAR_FIELDS = [
+  "description",
+  "timeout",
+  "exposure",
+  "command",
+  "cwd",
+  "url",
+] as const;
+
+const OAUTH_SCALAR_FIELDS = [
+  "clientId",
+  "callbackPort",
+  "callbackUrl",
+  "scope",
+  "clientName",
+  "clientRegistration",
+  "authServerMetadataUrl",
+] as const;
+
+function applyMcpServerPatch(
+  current: McpServerEntryInput | undefined,
+  patch: PatchMcpServerRequest,
+  fallback?: McpServerEntryInput,
+): Record<string, unknown> {
+  const next: Record<string, unknown> = current === undefined ? {} : structuredClone(current);
+
+  if (patch.type !== undefined) {
+    next.type = patch.type;
+    if (patch.type === "stdio") {
+      if (patch.url === undefined) delete next.url;
+      if (patch.headers === undefined) delete next.headers;
+      if (patch.oauth === undefined) delete next.oauth;
+    } else {
+      if (patch.command === undefined) delete next.command;
+      if (patch.args === undefined) delete next.args;
+      if (patch.env === undefined) delete next.env;
+      if (patch.cwd === undefined) delete next.cwd;
+    }
+  }
+
+  for (const field of NULLABLE_SCALAR_FIELDS) {
+    const value = patch[field];
+    if (value === null) {
+      delete next[field];
+    } else if (value !== undefined) {
+      next[field] = value;
+    }
+  }
+
+  if (patch.enabled !== undefined) {
+    next.enabled = patch.enabled;
+  }
+
+  if (patch.args === null) {
+    delete next.args;
+  } else if (patch.args !== undefined) {
+    next.args = [...patch.args];
+  }
+
+  if (patch.toolExposure === null) {
+    delete next.toolExposure;
+  } else if (patch.toolExposure !== undefined) {
+    const merged: Record<string, unknown> = isRecord(next.toolExposure)
+      ? { ...next.toolExposure }
+      : {};
+    for (const [toolName, exposure] of Object.entries(patch.toolExposure)) {
+      if (exposure === null) {
+        delete merged[toolName];
+      } else {
+        merged[toolName] = exposure;
+      }
+    }
+    if (Object.keys(merged).length === 0) {
+      delete next.toolExposure;
+    } else {
+      next.toolExposure = merged;
+    }
+  }
+
+  if (patch.roles === null) {
+    delete next.roles;
+  } else if (patch.roles !== undefined) {
+    const merged: Record<string, boolean> = {};
+    if (isRecord(next.roles)) {
+      if (typeof next.roles.router === "boolean") merged.router = next.roles.router;
+      if (typeof next.roles.worker === "boolean") merged.worker = next.roles.worker;
+    }
+    if (patch.roles.router === null) {
+      delete merged.router;
+    } else if (patch.roles.router !== undefined) {
+      merged.router = patch.roles.router;
+    }
+    if (patch.roles.worker === null) {
+      delete merged.worker;
+    } else if (patch.roles.worker !== undefined) {
+      merged.worker = patch.roles.worker;
+    }
+    if (Object.keys(merged).length === 0) {
+      delete next.roles;
+    } else {
+      next.roles = merged;
+    }
+  }
+
+  if (patch.env === null) {
+    delete next.env;
+  } else if (patch.env !== undefined) {
+    const secretSource =
+      current !== undefined && "env" in current
+        ? current.env
+        : fallback !== undefined && "env" in fallback
+          ? fallback.env
+          : undefined;
+    const merged: Record<string, string> = isStringRecord(next.env) ? { ...next.env } : {};
+    const updates: Record<string, string> = {};
+    for (const [key, value] of Object.entries(patch.env)) {
+      if (value === null) {
+        delete merged[key];
+      } else {
+        updates[key] = value;
+      }
+    }
+    const resolved = mergeRedactedRecord(updates, secretSource) ?? {};
+    for (const key of Object.keys(updates)) {
+      const value = resolved[key];
+      if (value !== undefined) {
+        merged[key] = value;
+      } else {
+        delete merged[key];
+      }
+    }
+    if (Object.keys(merged).length === 0) {
+      delete next.env;
+    } else {
+      next.env = merged;
+    }
+  }
+
+  if (patch.headers === null) {
+    delete next.headers;
+  } else if (patch.headers !== undefined) {
+    const secretSource =
+      current !== undefined && "headers" in current
+        ? current.headers
+        : fallback !== undefined && "headers" in fallback
+          ? fallback.headers
+          : undefined;
+    const merged: Record<string, string> = isStringRecord(next.headers) ? { ...next.headers } : {};
+    const updates: Record<string, string> = {};
+    const deleteCaseInsensitive = (targetKey: string) => {
+      const lower = targetKey.toLowerCase();
+      for (const existingKey of Object.keys(merged)) {
+        if (existingKey.toLowerCase() === lower) {
+          delete merged[existingKey];
+        }
+      }
+    };
+    for (const [key, value] of Object.entries(patch.headers)) {
+      if (value === null) {
+        deleteCaseInsensitive(key);
+      } else {
+        updates[key] = value;
+      }
+    }
+    const resolved = mergeRedactedHeaders(updates, secretSource) ?? {};
+    for (const key of Object.keys(updates)) {
+      deleteCaseInsensitive(key);
+      const value = resolved[key];
+      if (value !== undefined) {
+        merged[key] = value;
+      }
+    }
+    if (Object.keys(merged).length === 0) {
+      delete next.headers;
+    } else {
+      next.headers = merged;
+    }
+  }
+
+  if (patch.oauth === null) {
+    delete next.oauth;
+  } else if (patch.oauth !== undefined) {
+    const secretSource =
+      current !== undefined && "oauth" in current
+        ? current.oauth?.clientSecret
+        : fallback !== undefined && "oauth" in fallback
+          ? fallback.oauth?.clientSecret
+          : undefined;
+    const merged: Record<string, unknown> = isRecord(next.oauth) ? { ...next.oauth } : {};
+    for (const field of OAUTH_SCALAR_FIELDS) {
+      const value = patch.oauth[field];
+      if (value === null) {
+        delete merged[field];
+      } else if (value !== undefined) {
+        merged[field] = value;
+      }
+    }
+    if (patch.oauth.clientSecret === null) {
+      delete merged.clientSecret;
+    } else if (patch.oauth.clientSecret !== undefined) {
+      const resolvedSecret = resolveRedactedSecret(patch.oauth.clientSecret, secretSource);
+      if (resolvedSecret === undefined) {
+        delete merged.clientSecret;
+      } else {
+        merged.clientSecret = resolvedSecret;
+      }
+    }
+    if (Object.keys(merged).length === 0) {
+      delete next.oauth;
+    } else {
+      next.oauth = merged;
+    }
+  }
+
+  return next;
+}
 
 function toSnapshotPayload(
   snap: McpServerSnapshot,
@@ -144,57 +351,57 @@ function projectScopeOf(
   return "global";
 }
 
-function getMcpState(deps: McpDeps): McpStateResponse {
+function getMcpState(mcp: McpCoordinator): McpStateResponse {
   return {
-    servers: redactMcpServerMap(getMcpServersRecord(deps.store)),
-    status: deps.mcpHub.status().map((snap) => toSnapshotPayload(snap, "global")),
+    servers: redactMcpServerMap(mcp.getGlobalServers()),
+    status: mcp.hub.status().map((snap) => toSnapshotPayload(snap, "global")),
   };
 }
 
-function getMcpLogs(deps: McpDeps, serverName: string): McpLogsResponse {
-  const configured = getMcpServersRecord(deps.store);
-  const hasStatus = deps.mcpHub.status().some((snap) => snap.name === serverName);
+function getMcpLogs(mcp: McpCoordinator, serverName: string): McpLogsResponse {
+  const configured = mcp.getGlobalServers();
+  const hasStatus = mcp.hub.status().some((snap) => snap.name === serverName);
   if (!Object.hasOwn(configured, serverName) && !hasStatus) {
     throw new EngineError(404, "mcp_server_not_found", `Unknown MCP server "${serverName}"`);
   }
   return {
     server: serverName,
-    lines: [...deps.mcpHub.getServerLogs(serverName)],
-    logPath: deps.globalLogPath,
+    lines: [...mcp.hub.getServerLogs(serverName)],
+    logPath: mcp.logPathFor(),
   };
 }
 
 async function replaceMcpServersUnlocked(
-  deps: McpDeps,
+  mcp: McpCoordinator,
   servers: Record<string, unknown>,
 ): Promise<McpStateResponse> {
   const parsed = parseMcpConfig({ mcpServers: servers });
   if (parsed.errors.length > 0) {
     throw new EngineError(400, "invalid_mcp_config", parsed.errors.join("; "));
   }
-  await applyGlobalMcpReplacement(deps, { servers: parsed.servers });
-  return getMcpState(deps);
+  await mcp.replaceGlobalServers(parsed.servers);
+  return getMcpState(mcp);
 }
 
 async function putMcpConfig(
-  deps: McpDeps,
+  deps: EngineMcpDeps,
   input: PutGlobalMcpConfigRequest,
 ): Promise<McpStateResponse> {
   return deps.mutationQueue.enqueue("global", async () => {
-    deps.assertOpen();
-    const restored = restoreMcpServerMap(input.servers, getMcpServersRecord(deps.store));
-    return replaceMcpServersUnlocked(deps, restored);
+    deps.mcp.assertOpen();
+    const restored = restoreMcpServerMap(input.servers, deps.mcp.getGlobalServers());
+    return replaceMcpServersUnlocked(deps.mcp, restored);
   });
 }
 
 async function upsertMcpServer(
-  deps: McpDeps,
+  deps: EngineMcpDeps,
   name: string,
   input: UpsertGlobalMcpServerRequest,
 ): Promise<McpStateResponse> {
   return deps.mutationQueue.enqueue("global", async () => {
-    deps.assertOpen();
-    const current = getMcpServersRecord(deps.store);
+    deps.mcp.assertOpen();
+    const current = deps.mcp.getGlobalServers();
     const restored = restoreMcpServerEntry(
       input.config,
       Object.hasOwn(current, name) ? current[name] : undefined,
@@ -203,31 +410,55 @@ async function upsertMcpServer(
     if (typeof validated === "string") {
       throw new EngineError(400, "invalid_mcp_config", validated);
     }
-    return replaceMcpServersUnlocked(deps, {
+    return replaceMcpServersUnlocked(deps.mcp, {
       ...current,
       [name]: { ...validated },
     });
   });
 }
 
-async function deleteMcpServer(deps: McpDeps, name: string): Promise<McpStateResponse> {
+async function patchMcpServer(
+  deps: EngineMcpDeps,
+  name: string,
+  input: PatchMcpServerRequest,
+): Promise<McpStateResponse> {
+  const patch = parseWithSchema(PatchMcpServerRequestSchema, input, "PatchMcpServerRequest");
   return deps.mutationQueue.enqueue("global", async () => {
-    deps.assertOpen();
-    const current = { ...getMcpServersRecord(deps.store) };
+    deps.mcp.assertOpen();
+    const current = deps.mcp.getGlobalServers();
+    const patched = applyMcpServerPatch(
+      Object.hasOwn(current, name) ? current[name] : undefined,
+      patch,
+    );
+    const validated = validateMcpServerEntry(name, patched);
+    if (typeof validated === "string") {
+      throw new EngineError(400, "invalid_mcp_config", validated);
+    }
+    return replaceMcpServersUnlocked(deps.mcp, {
+      ...current,
+      [name]: { ...validated },
+    });
+  });
+}
+
+async function deleteMcpServer(deps: EngineMcpDeps, name: string): Promise<McpStateResponse> {
+  return deps.mutationQueue.enqueue("global", async () => {
+    deps.mcp.assertOpen();
+    const current = { ...deps.mcp.getGlobalServers() };
     if (!Object.hasOwn(current, name)) {
       throw new EngineError(404, "mcp_server_not_found", `Unknown MCP server "${name}"`);
     }
     delete current[name];
-    return replaceMcpServersUnlocked(deps, current);
+    return replaceMcpServersUnlocked(deps.mcp, current);
   });
 }
 
 async function reconnectMcp(
-  deps: McpDeps,
+  mcp: McpCoordinator,
   input: ReconnectMcpRequest = {},
 ): Promise<ReconnectMcpResponse> {
   if (input.server !== undefined) {
-    const server = deps.mcpHub.status().find((snapshot) => snapshot.name === input.server);
+    const server = mcp.hub.status().find((snapshot) => snapshot.name === input.server);
     if (server === undefined) {
       throw new EngineError(404, "mcp_server_not_found", `Unknown MCP server "${input.server}"`);
     }
@@ -235,21 +466,21 @@ async function reconnectMcp(
       throw new EngineError(409, "mcp_server_disabled", `MCP server "${input.server}" is disabled`);
     }
   }
-  const status = await deps.mcpHub.reconnect(input.server);
-  await deps.syncMcpExtensions();
+  const status = await mcp.hub.reconnect(input.server);
+  await mcp.syncMcpExtensions();
   return { status: status.map((snap) => toSnapshotPayload(snap, "global")) };
 }
 
-function getProjectMcpState(deps: McpDeps, projectId: string): ProjectMcpStateResponse {
-  deps.requireProject(projectId);
-  const globalServers = getMcpServersRecord(deps.store);
-  const projectServers = deps.store.getProjectMcpServers(projectId) ?? {};
+function getProjectMcpState(mcp: McpCoordinator, projectId: string): ProjectMcpStateResponse {
+  mcp.requireProject(projectId);
+  const globalServers = mcp.getGlobalServers();
+  const projectServers = mcp.store.getProjectMcpServers(projectId) ?? {};
   const { entries, effectiveServers } = resolveEffectiveProjectMcp(
     globalServers,
     projectServers,
     false,
   );
-  const hub = deps.getProjectMcpHub(projectId);
+  const hub = mcp.getProjectHub(projectId);
   const snapshots = hub !== undefined ? hub.status() : synthesizeOfflineMcpSnapshots(entries);
   const status = snapshots.map((snap) =>
     toSnapshotPayload(snap, projectScopeOf(snap.name, globalServers, projectServers)),
@@ -264,22 +495,17 @@ function getProjectMcpState(deps: McpDeps, projectId: string): ProjectMcpStateRe
 }
 
 async function mutateProjectMcpServers(
-  deps: McpDeps,
+  mcp: McpCoordinator,
   projectId: string,
   buildNextServers: (
     current: Readonly<Record<string, McpServerEntryInput>>,
+    globalServers: Readonly<Record<string, McpServerEntryInput>>,
   ) => Readonly<Record<string, unknown>>,
 ): Promise<ProjectMcpStateResponse> {
-  return deps.runProjectMcpMutation(projectId, async () => {
-    deps.assertOpen();
-    deps.requireProject(projectId);
-    const globalServers = getMcpServersRecord(deps.store);
-    const previousProjectServers = deps.store.getProjectMcpServers(projectId) ?? {};
-    const nextProjectServers = restoreMcpServerMap(
-      buildNextServers(previousProjectServers),
-      previousProjectServers,
-      globalServers,
-    );
+  return mcp.runProjectMutation(projectId, async () => {
+    const globalServers = mcp.getGlobalServers();
+    const previousProjectServers = mcp.store.getProjectMcpServers(projectId) ?? {};
+    const nextProjectServers = buildNextServers(previousProjectServers, globalServers);
     const { effectiveServers: previousEffective } = resolveEffectiveProjectMcp(
       globalServers,
       previousProjectServers,
@@ -295,33 +521,39 @@ async function mutateProjectMcpServers(
         ...effectiveRemovedHttp.map((entry) => entry.name),
       ]),
     ];
-    deps.store.setProjectMcpServers(
+
+    mcp.store.setProjectMcpServers(
       projectId,
       Object.keys(normalizedProjectServers).length === 0 ? null : normalizedProjectServers,
     );
-    await cleanupRemovedMcpOAuth({
-      store: deps.store,
-      oauthStore: deps.oauthStore,
-      cancelOAuthForServers: deps.cancelOAuthForServers,
-      removed: removedHttp,
-      cancellations:
-        cancelServerNames.length === 0
-          ? []
-          : [{ scopeKey: projectMcpOAuthScope(projectId), serverNames: cancelServerNames }],
-    });
-    await deps.syncProjectMcpUnlocked(projectId);
-    return getProjectMcpState(deps, projectId);
+    try {
+      await mcp.syncProjectUnlocked(projectId);
+    } catch (error) {
+      mcp.store.setProjectMcpServers(
+        projectId,
+        Object.keys(previousProjectServers).length === 0 ? null : previousProjectServers,
+      );
+      throw error;
+    }
+
+    await mcp.cleanupRemovedOAuth(
+      removedHttp,
+      cancelServerNames.length === 0
+        ? []
+        : [{ scopeKey: projectMcpOAuthScope(projectId), serverNames: cancelServerNames }],
+    );
+    return getProjectMcpState(mcp, projectId);
   });
 }
 
 async function reconnectProjectMcp(
-  deps: McpDeps,
+  mcp: McpCoordinator,
   projectId: string,
   input: ReconnectMcpRequest = {},
 ): Promise<ReconnectMcpResponse> {
-  deps.requireProject(projectId);
-  const globalServers = getMcpServersRecord(deps.store);
-  const projectServers = deps.store.getProjectMcpServers(projectId) ?? {};
+  mcp.requireProject(projectId);
+  const globalServers = mcp.getGlobalServers();
+  const projectServers = mcp.store.getProjectMcpServers(projectId) ?? {};
   const { entries } = resolveEffectiveProjectMcp(globalServers, projectServers, false);
 
   if (input.server !== undefined) {
@@ -334,9 +566,9 @@ async function reconnectProjectMcp(
     }
   }
 
-  const hub = deps.getProjectMcpHub(projectId) ?? (await deps.openProjectMcpHub(projectId));
+  const hub = mcp.getProjectHub(projectId) ?? (await mcp.openProjectHub(projectId));
   const snapshots = await hub.reconnect(input.server);
-  await deps.syncMcpExtensions();
+  await mcp.syncMcpExtensions();
   return {
     status: snapshots.map((snap) =>
       toSnapshotPayload(snap, projectScopeOf(snap.name, globalServers, projectServers)),
@@ -344,62 +576,82 @@ async function reconnectProjectMcp(
   };
 }
 
-function getProjectMcpLogs(deps: McpDeps, projectId: string, serverName: string): McpLogsResponse {
-  deps.requireProject(projectId);
-  const globalServers = getMcpServersRecord(deps.store);
-  const projectServers = deps.store.getProjectMcpServers(projectId) ?? {};
+function getProjectMcpLogs(
+  mcp: McpCoordinator,
+  projectId: string,
+  serverName: string,
+): McpLogsResponse {
+  mcp.requireProject(projectId);
+  const globalServers = mcp.getGlobalServers();
+  const projectServers = mcp.store.getProjectMcpServers(projectId) ?? {};
   const { effectiveServers } = resolveEffectiveProjectMcp(globalServers, projectServers, false);
-  const hub = deps.getProjectMcpHub(projectId);
+  const hub = mcp.getProjectHub(projectId);
   const inEffective = Object.hasOwn(effectiveServers, serverName);
   const inHub = hub?.status().some((snap) => snap.name === serverName) ?? false;
   if (!inEffective && !inHub) {
     throw new EngineError(404, "mcp_server_not_found", `Unknown MCP server "${serverName}"`);
   }
-  const hasOverrides = Object.keys(projectServers).length > 0;
-  const logPath = hasOverrides
-    ? join(projectPaths(deps.layout, projectId).logsDir, "mcp.log")
-    : deps.globalLogPath;
   return {
     server: serverName,
     lines: hub === undefined ? [] : [...hub.getServerLogs(serverName)],
-    logPath,
+    logPath: mcp.logPathFor(projectId),
   };
 }
 
-function buildGlobalMcpHandle(deps: McpDeps): GlobalMcpHandle {
-  const oauth = scopedMcpOAuth(deps, GLOBAL_SCOPE);
+function buildGlobalMcpHandle(deps: EngineMcpDeps): GlobalMcpHandle {
+  const { mcp } = deps;
+  const assertOpen = () => mcp.assertOpen();
+  const oauth = scopedMcpOAuth(mcp, GLOBAL_SCOPE);
   return {
-    getState: guardSync(deps.assertOpen, () => getMcpState(deps)),
-    putConfig: guardAsync(deps.assertOpen, (input) => putMcpConfig(deps, input)),
-    upsertServer: guardAsync(deps.assertOpen, (serverName, input) =>
+    getState: guardSync(assertOpen, () => getMcpState(mcp)),
+    putConfig: guardAsync(assertOpen, (input) => putMcpConfig(deps, input)),
+    upsertServer: guardAsync(assertOpen, (serverName, input) =>
       upsertMcpServer(deps, serverName, input),
     ),
-    deleteServer: guardAsync(deps.assertOpen, (serverName) => deleteMcpServer(deps, serverName)),
-    reconnect: guardAsync(deps.assertOpen, (input = {}) => reconnectMcp(deps, input)),
-    getLogs: guardSync(deps.assertOpen, (serverName) => getMcpLogs(deps, serverName)),
-    startOAuth: guardAsync(deps.assertOpen, oauth.start),
-    subscribeOAuth: guardSync(deps.assertOpen, oauth.subscribe),
-    submitOAuthInput: guardSync(deps.assertOpen, oauth.submitInput),
-    cancelOAuth: guardSync(deps.assertOpen, oauth.cancel),
-    logoutOAuth: guardAsync(deps.assertOpen, oauth.logout),
+    patchServer: guardAsync(assertOpen, (serverName, input) =>
+      patchMcpServer(deps, serverName, input),
+    ),
+    deleteServer: guardAsync(assertOpen, (serverName) => deleteMcpServer(deps, serverName)),
+    reconnect: guardAsync(assertOpen, (input = {}) => reconnectMcp(mcp, input)),
+    getLogs: guardSync(assertOpen, (serverName) => getMcpLogs(mcp, serverName)),
+    startOAuth: guardAsync(assertOpen, oauth.start),
+    subscribeOAuth: guardSync(assertOpen, oauth.subscribe),
+    submitOAuthInput: guardSync(assertOpen, oauth.submitInput),
+    cancelOAuth: guardSync(assertOpen, oauth.cancel),
+    logoutOAuth: guardAsync(assertOpen, oauth.logout),
   };
 }
 
-function buildProjectMcpHandle(deps: McpDeps, projectId: string): ProjectMcpHandle {
-  const oauth = scopedMcpOAuth(deps, projectScope(projectId));
+function buildProjectMcpHandle(mcp: McpCoordinator, projectId: string): ProjectMcpHandle {
+  const assertOpen = () => mcp.assertOpen();
+  const oauth = scopedMcpOAuth(mcp, projectScope(projectId));
   return {
-    getState: guardSync(deps.assertOpen, () => getProjectMcpState(deps, projectId)),
-    putConfig: guardAsync(deps.assertOpen, (input) =>
-      mutateProjectMcpServers(deps, projectId, () => input.servers),
+    getState: guardSync(assertOpen, () => getProjectMcpState(mcp, projectId)),
+    putConfig: guardAsync(assertOpen, (input) =>
+      mutateProjectMcpServers(mcp, projectId, (current, globalServers) =>
+        restoreMcpServerMap(input.servers, current, globalServers),
+      ),
     ),
-    upsertServer: guardAsync(deps.assertOpen, (serverName, input) =>
-      mutateProjectMcpServers(deps, projectId, (current) => ({
-        ...current,
-        [serverName]: input.config,
-      })),
+    upsertServer: guardAsync(assertOpen, (serverName, input) =>
+      mutateProjectMcpServers(mcp, projectId, (current, globalServers) =>
+        restoreMcpServerMap({ ...current, [serverName]: input.config }, current, globalServers),
+      ),
     ),
-    deleteServer: guardAsync(deps.assertOpen, (serverName) =>
-      mutateProjectMcpServers(deps, projectId, (current) => {
+    patchServer: guardAsync(assertOpen, (serverName, input) => {
+      const patch = parseWithSchema(PatchMcpServerRequestSchema, input, "PatchMcpServerRequest");
+      return mutateProjectMcpServers(mcp, projectId, (current, globalServers) => {
+        const existing = Object.hasOwn(current, serverName) ? current[serverName] : undefined;
+        const fallback = Object.hasOwn(globalServers, serverName)
+          ? globalServers[serverName]
+          : undefined;
+        return {
+          ...current,
+          [serverName]: applyMcpServerPatch(existing, patch, fallback),
+        };
+      });
+    }),
+    deleteServer: guardAsync(assertOpen, (serverName) =>
+      mutateProjectMcpServers(mcp, projectId, (current) => {
         if (!Object.hasOwn(current, serverName)) {
           throw new EngineError(
             404,
@@ -412,28 +664,24 @@ function buildProjectMcpHandle(deps: McpDeps, projectId: string): ProjectMcpHand
         return next;
       }),
     ),
-    reconnect: guardAsync(deps.assertOpen, (input = {}) =>
-      reconnectProjectMcp(deps, projectId, input),
-    ),
-    getLogs: guardSync(deps.assertOpen, (serverName) =>
-      getProjectMcpLogs(deps, projectId, serverName),
-    ),
-    startOAuth: guardAsync(deps.assertOpen, oauth.start),
-    subscribeOAuth: guardSync(deps.assertOpen, oauth.subscribe),
-    submitOAuthInput: guardSync(deps.assertOpen, oauth.submitInput),
-    cancelOAuth: guardSync(deps.assertOpen, oauth.cancel),
-    logoutOAuth: guardAsync(deps.assertOpen, oauth.logout),
+    reconnect: guardAsync(assertOpen, (input = {}) => reconnectProjectMcp(mcp, projectId, input)),
+    getLogs: guardSync(assertOpen, (serverName) => getProjectMcpLogs(mcp, projectId, serverName)),
+    startOAuth: guardAsync(assertOpen, oauth.start),
+    subscribeOAuth: guardSync(assertOpen, oauth.subscribe),
+    submitOAuthInput: guardSync(assertOpen, oauth.submitInput),
+    cancelOAuth: guardSync(assertOpen, oauth.cancel),
+    logoutOAuth: guardAsync(assertOpen, oauth.logout),
   };
 }
 
-export function createEngineMcpAccessor(deps: McpDeps): EngineMcpAccessor {
+export function createEngineMcpAccessor(deps: EngineMcpDeps): EngineMcpAccessor {
   const globalHandle = buildGlobalMcpHandle(deps);
 
   function mcp(): GlobalMcpHandle;
   function mcp(projectId: string): ProjectMcpHandle;
   function mcp(projectId?: string): GlobalMcpHandle | ProjectMcpHandle;
   function mcp(projectId?: string): GlobalMcpHandle | ProjectMcpHandle {
-    return projectId === undefined ? globalHandle : buildProjectMcpHandle(deps, projectId);
+    return projectId === undefined ? globalHandle : buildProjectMcpHandle(deps.mcp, projectId);
   }
 
   return mcp;

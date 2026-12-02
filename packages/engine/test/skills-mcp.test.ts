@@ -37,13 +37,12 @@ import {
 } from "@eevee/protocol";
 import { EeveeApiError, EeveeClient } from "@eevee/protocol/client";
 import {
-  getMcpServersRecord,
-  KV_MCP_SERVERS,
   readEngineSettings,
   readGlobalSkillsPolicy,
   readModelProfiles,
 } from "../src/engine-config.ts";
 import { Engine, EngineError, EngineStore, startForegroundEngine } from "../src/index.ts";
+import { getMcpServersRecord, KV_MCP_SERVERS } from "../src/mcp-coordinator.ts";
 
 const MODEL_ID = "faux-1";
 
@@ -2480,6 +2479,309 @@ test("MCP OAuth completion gate emits error when reconnect fails and succeeds wh
     } finally {
       await foreground.close();
       await mock.close();
+    }
+  });
+});
+
+test("PATCH /mcp/servers/:name (global + project) preserves untouched/redacted secrets and PATCH /skills/policy updates entries atomically", async () => {
+  await withTempDir(async (dir) => {
+    const home = join(dir, "home");
+    const ws = join(dir, "ws");
+    await mkdir(join(ws, ".agents", "skills", "alpha"), { recursive: true });
+    await mkdir(join(ws, ".agents", "skills", "beta"), { recursive: true });
+    await writeFile(
+      join(ws, ".agents", "skills", "alpha", "SKILL.md"),
+      "---\nname: alpha\ndescription: Alpha skill\n---\nAlpha body\n",
+      "utf8",
+    );
+    await writeFile(
+      join(ws, ".agents", "skills", "beta", "SKILL.md"),
+      "---\nname: beta\ndescription: Beta skill\n---\nBeta body\n",
+      "utf8",
+    );
+
+    const fakeMcp = new FakeMcpServer([mcpTool("ping", "Ping")]);
+    const foreground = await startForegroundEngine({
+      dataDir: home,
+      port: 0,
+      userHomeDir: null,
+      createMcpTransport: () => fakeMcp.createTransport(),
+    });
+
+    try {
+      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const projectId = (await client.createProject({ workspaces: [ws], title: "PatchOps" }))
+        .project.id;
+
+      await client.mcp().putConfig({
+        servers: {
+          stdio1: {
+            command: "stdio-bin",
+            description: "Original stdio",
+            env: { SECRET_A: "val-a", KEEP_B: "val-b" },
+            toolExposure: { ping: "direct", oldTool: "hidden" },
+            roles: { router: true, worker: false },
+          },
+          http1: {
+            type: "http",
+            url: "http://127.0.0.1:9199/mcp",
+            headers: { Authorization: "Bearer top-secret", "X-Keep": "keep" },
+            oauth: { clientId: "cid-1", clientSecret: "oauth-secret-1", scope: "read" },
+          },
+        },
+      });
+
+      const patchedStdio = await client.mcp().patchServer("stdio1", {
+        description: null,
+        env: { SECRET_A: REDACTED_SECRET, NEW_C: "val-c" },
+        toolExposure: { oldTool: null, ping: "codemode" },
+        roles: { worker: null },
+      });
+      assert.equal(patchedStdio.servers.stdio1?.description, undefined);
+      assert.equal(JSON.stringify(patchedStdio).includes("val-a"), false);
+
+      const rawStdio = getMcpServersRecord(foreground.engine.store).stdio1;
+      assert.ok(rawStdio && "env" in rawStdio);
+      assert.deepEqual(rawStdio.env, { SECRET_A: "val-a", KEEP_B: "val-b", NEW_C: "val-c" });
+      assert.deepEqual(rawStdio.toolExposure, { ping: "codemode" });
+      assert.deepEqual(rawStdio.roles, { router: true });
+
+      await client.mcp().patchServer("http1", {
+        headers: { "X-Added": "yes", authorization: REDACTED_SECRET },
+        oauth: { scope: null, clientSecret: REDACTED_SECRET },
+      });
+      const rawHttp = getMcpServersRecord(foreground.engine.store).http1;
+      assert.ok(rawHttp && "url" in rawHttp);
+      assert.deepEqual(rawHttp.headers, {
+        "X-Keep": "keep",
+        "X-Added": "yes",
+        authorization: "Bearer top-secret",
+      });
+      assert.deepEqual(rawHttp.oauth, {
+        clientId: "cid-1",
+        clientSecret: "oauth-secret-1",
+      });
+
+      await client.mcp().patchServer("brandnew", {
+        command: "brand-cmd",
+        env: { TOKEN: "fresh-secret" },
+      });
+      assert.equal(
+        (getMcpServersRecord(foreground.engine.store).brandnew as { env?: Record<string, string> })
+          ?.env?.TOKEN,
+        "fresh-secret",
+      );
+
+      await client.mcp(projectId).patchServer("http1", {
+        enabled: false,
+      });
+      assert.deepEqual(foreground.engine.store.getProjectMcpServers(projectId)?.http1, {
+        enabled: false,
+      });
+
+      await client.mcp(projectId).patchServer("http1", {
+        type: "http",
+        url: "http://127.0.0.1:9199/mcp",
+        headers: { Authorization: REDACTED_SECRET, "X-Proj": "p1" },
+        oauth: { clientId: "cid-1", clientSecret: REDACTED_SECRET },
+      });
+      const projHttp = foreground.engine.store.getProjectMcpServers(projectId)?.http1;
+      assert.ok(projHttp && "headers" in projHttp && "oauth" in projHttp);
+      assert.equal(projHttp.headers?.Authorization, "Bearer top-secret");
+      assert.equal(projHttp.headers?.["X-Proj"], "p1");
+      assert.equal(projHttp.oauth?.clientSecret, "oauth-secret-1");
+
+      await client.mcp(projectId).patchServer("http1", {
+        headers: { "X-Proj": null, "X-Second": "p2" },
+      });
+      const projHttp2 = foreground.engine.store.getProjectMcpServers(projectId)?.http1;
+      assert.ok(projHttp2 && "headers" in projHttp2);
+      assert.deepEqual(projHttp2.headers, {
+        Authorization: "Bearer top-secret",
+        "X-Second": "p2",
+      });
+
+      const g1 = await client
+        .skills()
+        .patchPolicy({ entries: { alpha: "disabled", beta: "user" } });
+      assert.deepEqual(g1.globalPolicy, { alpha: "disabled", beta: "user" });
+
+      const g2 = await client.skills().patchPolicy({ entries: { alpha: null } });
+      assert.deepEqual(g2.globalPolicy, { beta: "user" });
+
+      const p1 = await client
+        .skills(projectId)
+        .patchPolicy({ entries: { alpha: "model", beta: "disabled" } });
+      assert.deepEqual(p1.projectPolicy, { alpha: "model", beta: "disabled" });
+      assert.equal(p1.skills.find((s) => s.name === "beta")?.effectiveMode, "disabled");
+
+      const p2 = await client
+        .skills(projectId)
+        .patchPolicy({ entries: { alpha: null, beta: null } });
+      assert.equal(p2.projectPolicy, undefined);
+      assert.equal(p2.skills.find((s) => s.name === "beta")?.effectiveMode, "user");
+    } finally {
+      await foreground.close();
+    }
+  });
+});
+
+test("getProjectMcpLogs resolves dedicated project log path for project.env-only hubs", async () => {
+  await withTempDir(async (dir) => {
+    const home = join(dir, "home");
+    const ws = join(dir, "ws");
+    await mkdir(ws, { recursive: true });
+
+    const fakeMcp = new FakeMcpServer([mcpTool("ping", "Ping")]);
+    const foreground = await startForegroundEngine({
+      dataDir: home,
+      port: 0,
+      userHomeDir: null,
+      createMcpTransport: () => fakeMcp.createTransport(),
+    });
+
+    try {
+      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      await client.mcp().upsertServer("shared", {
+        config: { command: "shared-cmd", exposure: "direct" },
+      });
+
+      const plainProject = (await client.createProject({ workspaces: [ws], title: "Plain" }))
+        .project;
+      const envProject = (
+        await client.createProject({
+          workspaces: [ws],
+          title: "EnvOnly",
+          env: { PROJECT_SECRET: "abc" },
+        })
+      ).project;
+
+      const globalLogs = await client.mcp().getLogs("shared");
+      const plainLogs = await client.mcp(plainProject.id).getLogs("shared");
+      const envLogs = await client.mcp(envProject.id).getLogs("shared");
+
+      assert.equal(plainLogs.logPath, globalLogs.logPath);
+      assert.notEqual(envLogs.logPath, globalLogs.logPath);
+      assert.equal(envLogs.logPath, join(home, "projects", envProject.id, "logs", "mcp.log"));
+    } finally {
+      await foreground.close();
+    }
+  });
+});
+
+test("importEngineConfig recovers atomically on invalid modelsConfig and modelRuntime.reload failure without mutating SQLite or OAuth tokens", async () => {
+  await withTempDir(async (dir) => {
+    const home = join(dir, "home");
+    const ws = join(dir, "ws");
+    await mkdir(home, { recursive: true });
+    await mkdir(ws, { recursive: true });
+
+    const initialModelsRaw = JSON.stringify(
+      {
+        providers: {
+          orig: {
+            baseUrl: "http://127.0.0.1:4101/v1",
+            api: "openai-completions",
+            apiKey: "orig-key",
+            models: [{ id: "orig-m1" }],
+          },
+        },
+      },
+      null,
+      2,
+    );
+    await writeFile(join(home, "models.json"), initialModelsRaw, "utf8");
+
+    const g1Url = "http://127.0.0.1:9455/mcp";
+    const fakeMcp = new FakeMcpServer([mcpTool("ping", "Ping")]);
+    const engine = await Engine.open({
+      dataDir: home,
+      userHomeDir: null,
+      createMcpTransport: () => fakeMcp.createTransport(),
+    });
+
+    try {
+      await engine.settings.put({ maxActiveWorkers: 5 });
+      await engine.skills.putPolicy({ policy: { keptSkill: "user" } });
+      await engine.mcp().putConfig({
+        servers: { g1: { type: "http", url: g1Url, exposure: "direct" } },
+      });
+      await engine.oauthStore.forServer("g1", g1Url).save({
+        serverUrl: g1Url,
+        tokens: { access_token: "preserve-oauth", token_type: "bearer" },
+      });
+
+      await assert.rejects(
+        engine.settings.importConfig({
+          version: 1,
+          settings: { maxActiveWorkers: 12 },
+          modelProfiles: { profiles: [] },
+          mcpServers: {},
+          modelsConfig: {
+            providers: {
+              bad: {
+                baseUrl: "http://127.0.0.1:4102/v1",
+                api: "not-a-real-api",
+                models: [{ id: "bad-1" }],
+              },
+            },
+          },
+        }),
+        (err: unknown) => err instanceof EngineError && err.code === "invalid_models_config",
+      );
+
+      assert.deepEqual(readEngineSettings(engine.store), { maxActiveWorkers: 5 });
+      assert.deepEqual(readGlobalSkillsPolicy(engine.store), { keptSkill: "user" });
+      assert.deepEqual(getMcpServersRecord(engine.store), {
+        g1: { type: "http", url: g1Url, exposure: "direct" },
+      });
+      assert.equal(await readFile(join(home, "models.json"), "utf8"), initialModelsRaw);
+      assert.equal(await engine.oauthStore.hasTokens("g1", g1Url), true);
+
+      const originalRuntimeReload = engine.modelRuntime.reload.bind(engine.modelRuntime);
+      let failOnce = true;
+      engine.modelRuntime.reload = async () => {
+        if (failOnce) {
+          failOnce = false;
+          throw new Error("simulated runtime reload boom");
+        }
+        return originalRuntimeReload();
+      };
+
+      await assert.rejects(
+        engine.settings.importConfig({
+          version: 1,
+          settings: { maxActiveWorkers: 11 },
+          modelProfiles: { profiles: [] },
+          mcpServers: {},
+          modelsConfig: {
+            providers: {
+              nextp: {
+                baseUrl: "http://127.0.0.1:4103/v1",
+                api: "openai-completions",
+                apiKey: "next-key",
+                models: [{ id: "next-1" }],
+              },
+            },
+          },
+        }),
+        /simulated runtime reload boom/,
+      );
+
+      assert.deepEqual(readEngineSettings(engine.store), { maxActiveWorkers: 5 });
+      assert.deepEqual(readGlobalSkillsPolicy(engine.store), { keptSkill: "user" });
+      assert.deepEqual(getMcpServersRecord(engine.store), {
+        g1: { type: "http", url: g1Url, exposure: "direct" },
+      });
+      assert.equal(await readFile(join(home, "models.json"), "utf8"), initialModelsRaw);
+      assert.ok(engine.modelRuntime.resolveModel({ provider: "orig", modelId: "orig-m1" }));
+      assert.equal(
+        engine.modelRuntime.resolveModel({ provider: "nextp", modelId: "next-1" }),
+        undefined,
+      );
+      assert.equal(await engine.oauthStore.hasTokens("g1", g1Url), true);
+    } finally {
+      await engine.close();
     }
   });
 });
