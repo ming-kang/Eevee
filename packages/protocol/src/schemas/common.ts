@@ -25,7 +25,10 @@ export const API_PREFIX = "/api" as const;
 export const ProjectIdSchema = str({ pattern: "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$" });
 export type ProjectId = Static<typeof ProjectIdSchema>;
 
-export const TicketIdSchema = str({ pattern: "^ticket-[a-z0-9]{6}$" });
+export const TICKET_ID_PATTERN = "ticket-[a-z0-9]{6}";
+export const TICKET_ID_RE = /^ticket-[a-z0-9]{6}$/;
+
+export const TicketIdSchema = str({ pattern: `^${TICKET_ID_PATTERN}$` });
 export type TicketId = Static<typeof TicketIdSchema>;
 
 export const TodoIdSchema = str({ pattern: "^todo-[a-z0-9]{6}$" });

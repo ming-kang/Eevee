@@ -4,6 +4,7 @@ import {
   int,
   lit,
   map,
+  nullable,
   num,
   obj,
   oneOf,
@@ -47,6 +48,12 @@ export const McpServerRolesInputSchema = obj({
 });
 export type McpServerRolesInput = Static<typeof McpServerRolesInputSchema>;
 
+export const McpServerRolesPatchSchema = obj({
+  router: opt(nullable(bool())),
+  worker: opt(nullable(bool())),
+});
+export type McpServerRolesPatch = Static<typeof McpServerRolesPatchSchema>;
+
 export const McpServerToolSummarySchema = obj({
   name: str(),
   description: opt(str()),
@@ -85,6 +92,18 @@ export const McpOAuthConfigSchema = obj({
   authServerMetadataUrl: opt(str()),
 });
 export type McpOAuthConfigPayload = Static<typeof McpOAuthConfigSchema>;
+
+export const McpOAuthConfigPatchSchema = obj({
+  clientId: opt(nullable(str())),
+  clientSecret: opt(nullable(str())),
+  callbackPort: opt(nullable(int({ minimum: 1, maximum: 65535 }))),
+  callbackUrl: opt(nullable(str())),
+  scope: opt(nullable(str())),
+  clientName: opt(nullable(str())),
+  clientRegistration: opt(nullable(oneOf(["auto", "dcr", "cimd"]))),
+  authServerMetadataUrl: opt(nullable(str())),
+});
+export type McpOAuthConfigPatch = Static<typeof McpOAuthConfigPatchSchema>;
 
 const MCP_CONFIG_BASE_FIELDS = {
   description: opt(str()),
@@ -191,6 +210,24 @@ export const UpsertMcpServerRequestSchema = obj({
   config: McpServerEntryInputSchema,
 });
 export type UpsertMcpServerRequest = Static<typeof UpsertMcpServerRequestSchema>;
+
+export const PatchMcpServerRequestSchema = obj({
+  description: opt(nullable(str())),
+  enabled: opt(bool()),
+  timeout: opt(nullable(num({ exclusiveMinimum: 0 }))),
+  exposure: opt(nullable(McpExposureInputSchema)),
+  toolExposure: opt(nullable(map(nullable(McpExposureInputSchema)))),
+  roles: opt(nullable(McpServerRolesPatchSchema)),
+  type: opt(oneOf(["stdio", "http", "streamable-http"])),
+  command: opt(nullable(str({ minLength: 1 }))),
+  args: opt(nullable(arr(str()))),
+  env: opt(nullable(map(nullable(str())))),
+  cwd: opt(nullable(str())),
+  url: opt(nullable(str({ minLength: 1 }))),
+  headers: opt(nullable(map(nullable(str())))),
+  oauth: opt(nullable(McpOAuthConfigPatchSchema)),
+});
+export type PatchMcpServerRequest = Static<typeof PatchMcpServerRequestSchema>;
 
 export const ReconnectMcpRequestSchema = obj({ server: opt(str({ minLength: 1 })) });
 export type ReconnectMcpRequest = Static<typeof ReconnectMcpRequestSchema>;

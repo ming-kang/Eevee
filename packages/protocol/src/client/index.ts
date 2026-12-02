@@ -69,12 +69,14 @@ export {
 export type GlobalSkillsFlatMethods = {
   readonly listSkills: ScopedSkillsClient["list"];
   readonly putSkillsPolicy: ScopedSkillsClient["putPolicy"];
+  readonly patchSkillsPolicy: ScopedSkillsClient["patchPolicy"];
 };
 
 export type GlobalMcpFlatMethods = {
   readonly getMcpState: ScopedMcpClient<McpStateResponse>["getState"];
   readonly putMcpConfig: ScopedMcpClient<McpStateResponse>["putConfig"];
   readonly upsertMcpServer: ScopedMcpClient<McpStateResponse>["upsertServer"];
+  readonly patchMcpServer: ScopedMcpClient<McpStateResponse>["patchServer"];
   readonly deleteMcpServer: ScopedMcpClient<McpStateResponse>["deleteServer"];
   readonly reconnectMcp: ScopedMcpClient<McpStateResponse>["reconnect"];
   readonly getMcpLogs: ScopedMcpClient<McpStateResponse>["getLogs"];
@@ -99,83 +101,76 @@ export type EeveeClient = SettingsClient &
   ProvidersClient &
   GlobalSkillsFlatMethods &
   GlobalMcpFlatMethods & {
-    readonly settings: SettingsClient;
-    readonly projects: ProjectsClient;
-    readonly router: RouterClient;
-    readonly tickets: TicketsClient;
-    readonly inbox: InboxClient;
-    readonly providers: ProvidersClient;
     readonly mcp: ScopedMcpAccessor;
     readonly skills: (projectId?: string) => ScopedSkillsClient;
   };
 
 export type EeveeClientConstructor = new (options: EeveeClientOptions) => EeveeClient;
 
+export function createEeveeClient(options: EeveeClientOptions): EeveeClient {
+  const transport = new HttpTransport(options);
+  const settings = createSettingsClient(transport);
+  const projects = createProjectsClient(transport);
+  const router = createRouterClient(transport);
+  const tickets = createTicketsClient(transport);
+  const inbox = createInboxClient(transport);
+  const providers = createProvidersClient(transport);
+  const globalMcp = createScopedMcpClient<McpStateResponse>(transport, McpStateResponseSchema);
+  const globalSkills = createScopedSkillsClient(transport);
+
+  function mcp(): ScopedMcpClient<McpStateResponse>;
+  function mcp(projectId: string): ScopedMcpClient<ProjectMcpStateResponse>;
+  function mcp(projectId?: string): ScopedMcpClient<McpStateResponse | ProjectMcpStateResponse>;
+  function mcp(projectId?: string): ScopedMcpClient<McpStateResponse | ProjectMcpStateResponse> {
+    return projectId === undefined
+      ? globalMcp
+      : createScopedMcpClient<ProjectMcpStateResponse>(
+          transport,
+          ProjectMcpStateResponseSchema,
+          projectId,
+        );
+  }
+
+  const skills = (projectId?: string): ScopedSkillsClient =>
+    projectId === undefined ? globalSkills : createScopedSkillsClient(transport, projectId);
+
+  const flatSkills: GlobalSkillsFlatMethods = {
+    listSkills: globalSkills.list,
+    putSkillsPolicy: globalSkills.putPolicy,
+    patchSkillsPolicy: globalSkills.patchPolicy,
+  };
+  const flatMcp: GlobalMcpFlatMethods = {
+    getMcpState: globalMcp.getState,
+    putMcpConfig: globalMcp.putConfig,
+    upsertMcpServer: globalMcp.upsertServer,
+    patchMcpServer: globalMcp.patchServer,
+    deleteMcpServer: globalMcp.deleteServer,
+    reconnectMcp: globalMcp.reconnect,
+    getMcpLogs: globalMcp.getLogs,
+    startMcpOAuth: globalMcp.startOAuth,
+    streamMcpOAuth: globalMcp.streamOAuth,
+    submitMcpOAuthInput: globalMcp.submitOAuthInput,
+    cancelMcpOAuth: globalMcp.cancelOAuth,
+    logoutMcpOAuth: globalMcp.logoutOAuth,
+  };
+
+  return {
+    ...settings,
+    ...projects,
+    ...router,
+    ...tickets,
+    ...inbox,
+    ...providers,
+    ...flatSkills,
+    ...flatMcp,
+    mcp,
+    skills,
+  };
+}
+
 class EeveeClientImpl {
-  readonly settings: SettingsClient;
-  readonly projects: ProjectsClient;
-  readonly router: RouterClient;
-  readonly tickets: TicketsClient;
-  readonly inbox: InboxClient;
-  readonly providers: ProvidersClient;
-  readonly mcp: ScopedMcpAccessor;
-  readonly skills: (projectId?: string) => ScopedSkillsClient;
-
   constructor(options: EeveeClientOptions) {
-    const transport = new HttpTransport(options);
-    const settings = createSettingsClient(transport);
-    const projects = createProjectsClient(transport);
-    const router = createRouterClient(transport);
-    const tickets = createTicketsClient(transport);
-    const inbox = createInboxClient(transport);
-    const providers = createProvidersClient(transport);
-    const globalMcp = createScopedMcpClient<McpStateResponse>(transport, McpStateResponseSchema);
-    const globalSkills = createScopedSkillsClient(transport);
-
-    this.settings = settings;
-    this.projects = projects;
-    this.router = router;
-    this.tickets = tickets;
-    this.inbox = inbox;
-    this.providers = providers;
-
-    function mcp(): ScopedMcpClient<McpStateResponse>;
-    function mcp(projectId: string): ScopedMcpClient<ProjectMcpStateResponse>;
-    function mcp(projectId?: string): ScopedMcpClient<McpStateResponse | ProjectMcpStateResponse>;
-    function mcp(projectId?: string): ScopedMcpClient<McpStateResponse | ProjectMcpStateResponse> {
-      return projectId === undefined
-        ? globalMcp
-        : createScopedMcpClient<ProjectMcpStateResponse>(
-            transport,
-            ProjectMcpStateResponseSchema,
-            projectId,
-          );
-    }
-
-    this.mcp = mcp;
-    this.skills = (projectId?: string) =>
-      projectId === undefined ? globalSkills : createScopedSkillsClient(transport, projectId);
-
-    const flatSkills: GlobalSkillsFlatMethods = {
-      listSkills: globalSkills.list,
-      putSkillsPolicy: globalSkills.putPolicy,
-    };
-    const flatMcp: GlobalMcpFlatMethods = {
-      getMcpState: globalMcp.getState,
-      putMcpConfig: globalMcp.putConfig,
-      upsertMcpServer: globalMcp.upsertServer,
-      deleteMcpServer: globalMcp.deleteServer,
-      reconnectMcp: globalMcp.reconnect,
-      getMcpLogs: globalMcp.getLogs,
-      startMcpOAuth: globalMcp.startOAuth,
-      streamMcpOAuth: globalMcp.streamOAuth,
-      submitMcpOAuthInput: globalMcp.submitOAuthInput,
-      cancelMcpOAuth: globalMcp.cancelOAuth,
-      logoutMcpOAuth: globalMcp.logoutOAuth,
-    };
-
-    const merged = Object.assign(this, settings, projects, router);
-    Object.assign(merged, tickets, inbox, providers, flatSkills, flatMcp);
+    Object.assign(this, createEeveeClient(options));
   }
 }
 

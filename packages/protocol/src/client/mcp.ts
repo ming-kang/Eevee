@@ -7,6 +7,7 @@ import {
   McpOAuthEventSchema,
   type McpOAuthInputRequest,
   type McpStateResponse,
+  type PatchMcpServerRequest,
   type ProjectMcpStateResponse,
   type PutMcpConfigRequest,
   type ReconnectMcpRequest,
@@ -32,6 +33,11 @@ export type ScopedMcpClient<
   upsertServer(
     serverName: string,
     input: UpsertMcpServerRequest,
+    signal?: AbortSignal,
+  ): Promise<TState>;
+  patchServer(
+    serverName: string,
+    input: PatchMcpServerRequest,
     signal?: AbortSignal,
   ): Promise<TState>;
   deleteServer(serverName: string, signal?: AbortSignal): Promise<TState>;
@@ -79,6 +85,19 @@ export function createScopedMcpClient<
       signal?: AbortSignal,
     ): Promise<TState> {
       return transport.put(
+        `${prefix}/servers/${encodeURIComponent(serverName)}`,
+        stateSchema,
+        input,
+        signal,
+      );
+    },
+
+    patchServer(
+      serverName: string,
+      input: PatchMcpServerRequest,
+      signal?: AbortSignal,
+    ): Promise<TState> {
+      return transport.patch(
         `${prefix}/servers/${encodeURIComponent(serverName)}`,
         stateSchema,
         input,

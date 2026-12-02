@@ -15,6 +15,7 @@ import {
 import { MAX_CONTEXT_RATIO, MIN_CONTEXT_RATIO } from "../context-budget.ts";
 import { ModelSlotsOverrideSchema, ModelSlotsPatchSchema, ToolsSettingsSchema } from "./common.ts";
 import { McpServerConfigSchema } from "./mcp.ts";
+import { ModelsConfigInputSchema } from "./models.ts";
 import { ModelProfilesDocumentSchema } from "./providers.ts";
 import { SkillPolicyMapSchema } from "./skills.ts";
 
@@ -55,7 +56,7 @@ export const ConfigBundleSchema = obj({
   modelProfiles: ModelProfilesDocumentSchema,
   mcpServers: map(McpServerConfigSchema),
   skillsPolicy: opt(SkillPolicyMapSchema),
-  modelsConfig: opt(obj({}, { open: true })),
+  modelsConfig: opt(ModelsConfigInputSchema),
 });
 export type ConfigBundle = Static<typeof ConfigBundleSchema>;
 

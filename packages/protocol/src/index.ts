@@ -1,6 +1,7 @@
 export * from "./context-budget.ts";
 export * from "./conversation-view.ts";
 export * from "./file-parts.ts";
+export * from "./json-equal.ts";
 export * from "./mcp-codec.ts";
 export * from "./provider-codec.ts";
 export * from "./redaction.ts";

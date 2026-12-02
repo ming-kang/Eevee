@@ -13,21 +13,41 @@ export function modelCatalogUrl(base: URL, api?: string): URL {
   return url;
 }
 
-export function validateProviderBaseUrl(raw: string): string | undefined {
-  if (raw.trim().length === 0) return "Base URL is required";
-  if (raw !== raw.trim()) return "Base URL must not have leading or trailing whitespace";
+export type ProviderBaseUrlErrorCode =
+  | "required"
+  | "whitespace"
+  | "absolute"
+  | "protocol"
+  | "credentials"
+  | "query_or_fragment";
+
+export const PROVIDER_BASE_URL_ERRORS: Readonly<Record<ProviderBaseUrlErrorCode, string>> = {
+  required: "Base URL is required",
+  whitespace: "Base URL must not have leading or trailing whitespace",
+  absolute: "Base URL must be an absolute URL",
+  protocol: "Base URL must use http or https",
+  credentials: "Base URL must not contain credentials",
+  query_or_fragment: "Base URL must not contain a query string or fragment",
+};
+
+export function validateProviderBaseUrlCode(raw: string): ProviderBaseUrlErrorCode | undefined {
+  if (raw.trim().length === 0) return "required";
+  if (raw !== raw.trim()) return "whitespace";
   let url: URL;
   try {
     url = new URL(raw);
   } catch {
-    return "Base URL must be an absolute URL";
+    return "absolute";
   }
-  if (url.protocol !== "http:" && url.protocol !== "https:") {
-    return "Base URL must use http or https";
-  }
-  if (url.username || url.password) return "Base URL must not contain credentials";
-  if (url.search || url.hash) return "Base URL must not contain a query string or fragment";
+  if (url.protocol !== "http:" && url.protocol !== "https:") return "protocol";
+  if (url.username || url.password) return "credentials";
+  if (url.search || url.hash) return "query_or_fragment";
   return undefined;
+}
+
+export function validateProviderBaseUrl(raw: string): string | undefined {
+  const code = validateProviderBaseUrlCode(raw);
+  return code === undefined ? undefined : PROVIDER_BASE_URL_ERRORS[code];
 }
 
 export function providerBaseUrlPlaceholder(api?: string): string {

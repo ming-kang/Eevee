@@ -1,4 +1,5 @@
 import {
+  type PatchSkillsPolicyRequest,
   type PutSkillsPolicyRequest,
   type SkillsListResponse,
   SkillsListResponseSchema,
@@ -15,6 +16,13 @@ export function createScopedSkillsClient(transport: HttpTransport, projectId?: s
 
     putPolicy(input: PutSkillsPolicyRequest, signal?: AbortSignal): Promise<SkillsListResponse> {
       return transport.put(`${prefix}/policy`, SkillsListResponseSchema, input, signal);
+    },
+
+    patchPolicy(
+      input: PatchSkillsPolicyRequest,
+      signal?: AbortSignal,
+    ): Promise<SkillsListResponse> {
+      return transport.patch(`${prefix}/policy`, SkillsListResponseSchema, input, signal);
     },
   };
 }

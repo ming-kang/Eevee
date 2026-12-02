@@ -1,3 +1,4 @@
+import { deepEqualJson } from "./json-equal.ts";
 import { validateWithSchema } from "./schemas/common.ts";
 import { type McpExposure, McpExposureSchema } from "./schemas/mcp.ts";
 
@@ -14,32 +15,6 @@ const CONNECTION_IDENTITY_FIELDS = [
   "headers",
   "oauth",
 ] as const;
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function deepEqualJsonValue(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true;
-  if (typeof a !== typeof b || a === null || b === null) return false;
-  if (Array.isArray(a) || Array.isArray(b)) {
-    return (
-      Array.isArray(a) &&
-      Array.isArray(b) &&
-      a.length === b.length &&
-      a.every((item, index) => deepEqualJsonValue(item, b[index]))
-    );
-  }
-  if (isPlainRecord(a) && isPlainRecord(b)) {
-    const keysA = Object.keys(a).filter((key) => a[key] !== undefined);
-    const keysB = Object.keys(b).filter((key) => b[key] !== undefined);
-    if (keysA.length !== keysB.length) return false;
-    return keysA.every(
-      (key) => Object.hasOwn(b, key) && b[key] !== undefined && deepEqualJsonValue(a[key], b[key]),
-    );
-  }
-  return false;
-}
 
 export function parseMcpExposure(value: unknown): McpExposure | undefined {
   if (value === "codemode-deferred") return "codemode";
@@ -90,7 +65,5 @@ export function mcpConnectionFieldsMatch(
   if (!candidateIsHttp && !candidateIsStdio) {
     return false;
   }
-  return CONNECTION_IDENTITY_FIELDS.every((key) =>
-    deepEqualJsonValue(candidate[key], baseline[key]),
-  );
+  return CONNECTION_IDENTITY_FIELDS.every((key) => deepEqualJson(candidate[key], baseline[key]));
 }

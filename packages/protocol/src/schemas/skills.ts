@@ -49,3 +49,8 @@ export type SkillsListResponse = Static<typeof SkillsListResponseSchema>;
 
 export const PutSkillsPolicyRequestSchema = obj({ policy: nullable(SkillPolicyMapSchema) });
 export type PutSkillsPolicyRequest = Static<typeof PutSkillsPolicyRequestSchema>;
+
+export const PatchSkillsPolicyRequestSchema = obj({
+  entries: map(nullable(SkillTriggerModeSchema)),
+});
+export type PatchSkillsPolicyRequest = Static<typeof PatchSkillsPolicyRequestSchema>;

@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { compile } from "@earendil-works/pi-schema";
 import {
   type ConversationStreamEvent,
+  createEeveeClient,
   EeveeApiError,
   EeveeClient,
   type LoginStreamEvent,
@@ -18,6 +19,7 @@ import {
   AgentDocPayloadSchema,
   AnswerInboxRequestSchema,
   ApiErrorSchema,
+  AskUserToolDetailsSchema,
   AuthTypeSchema,
   availableTicketActions,
   BackgroundTaskRecordSchema,
@@ -44,6 +46,7 @@ import {
   DeleteProviderResponseSchema,
   DeleteTicketResponseSchema,
   DeltaOpSchema,
+  deepEqualJson,
   deriveTicketDisplayStatus,
   describeProviderConnectionNote,
   describeProviderConnectionUrl,
@@ -59,6 +62,8 @@ import {
   extractContentThinking,
   extractContentToolCalls,
   GetProjectResponseSchema,
+  GrepMatchDetailSchema,
+  GrepToolDetailsSchema,
   HandoffNoticeDataSchema,
   HealthResponseSchema,
   ImportProviderModelsRequestSchema,
@@ -100,6 +105,7 @@ import {
   McpExposureSchema,
   McpHttpServerConfigSchema,
   McpLogsResponseSchema,
+  McpOAuthConfigPatchSchema,
   McpOAuthConfigSchema,
   McpOAuthEventSchema,
   McpOAuthInputRequestSchema,
@@ -107,6 +113,7 @@ import {
   McpServerEntryInputSchema,
   McpServerOverrideSchema,
   McpServerRolesInputSchema,
+  McpServerRolesPatchSchema,
   McpServerRolesSchema,
   McpServerSnapshotSchema,
   McpServerStatusSchema,
@@ -115,6 +122,10 @@ import {
   McpStateResponseSchema,
   McpStdioServerConfigSchema,
   MemoryDreamerStatusSchema,
+  MemoryRowDetailSchema,
+  MemoryRowKindSchema,
+  MemorySearchToolDetailsSchema,
+  MemoryZoomToolDetailsSchema,
   ModelChoiceSchema,
   ModelDetailSchema,
   ModelEntryConfigSchema,
@@ -135,7 +146,10 @@ import {
   OkResponseSchema,
   OutputSliceSchema,
   PartialModelCostSchema,
+  PatchMcpServerRequestSchema,
+  PatchSkillsPolicyRequestSchema,
   PROTOCOL_VERSION,
+  PROVIDER_BASE_URL_ERRORS,
   ProbeProviderRequestSchema,
   ProbeProviderResponseSchema,
   ProjectActivitySummarySchema,
@@ -163,14 +177,20 @@ import {
   PutProjectMemoryRequestSchema,
   PutSkillsPolicyRequestSchema,
   parseAgentDocPayload,
+  parseAskUserToolDetails,
   parseConversationInboxDocPayload,
   parseConversationView,
+  parseGrepToolDetails,
   parseLiveDocPayload,
   parseMcpExposure,
+  parseMemorySearchToolDetails,
+  parseMemoryZoomToolDetails,
   parseNoticeData,
   parseOptionalWithSchema,
+  parseShellToolDetails,
   parseSseStream,
   parseTaskNotificationData,
+  parseTicketToolDetails,
   parseToolResultDiagnostics,
   parseWithSchema,
   providerBaseUrlPlaceholder,
@@ -199,6 +219,7 @@ import {
   SendMessageRequestSchema,
   SendTicketMessageRequestSchema,
   SetApiKeyRequestSchema,
+  ShellToolDetailsSchema,
   SkillDiagnosticSchema,
   SkillEntrySchema,
   SkillPolicyMapSchema,
@@ -226,16 +247,22 @@ import {
   THINKING_LEVELS,
   ThinkingLevelConfigSchema,
   ThinkingLevelSchema,
+  TICKET_ID_PATTERN,
+  TICKET_ID_RE,
   TicketActionSchema,
   TicketActivitySchema,
   TicketDisplayStatusSchema,
   TicketExecutionSchema,
   TicketIdSchema,
+  TicketLogEntryDetailSchema,
+  TicketLogTaskDetailSchema,
   TicketRecordSchema,
   TicketStatusSchema,
   TicketTodoItemSchema,
   TicketTodoOpSchema,
   TicketTodoStatusSchema,
+  TicketToolActionSchema,
+  TicketToolDetailsSchema,
   TicketUpdatedNoticeDataSchema,
   TicketViewResponseSchema,
   TicketViewSchema,
@@ -250,6 +277,7 @@ import {
   UsageMetricsSchema,
   UsageStateSchema,
   validateProviderBaseUrl,
+  validateProviderBaseUrlCode,
   validateTaskReadOptions,
   WindowQuerySchema,
   WORKER_DEFAULT_DISABLED_TOOLS,
@@ -2873,11 +2901,11 @@ test("DeltaOpSchema, shared query schemas, validateTaskReadOptions, mcp-codec, a
   assert.equal(compile(ModelOverrideConfigSchema).check({ contextWindow: 0 }), false);
 });
 
-test("EeveeClient exposes domain sub-clients with flat method parity", async () => {
-  const client = new EeveeClient({
+test("EeveeClient and createEeveeClient expose a single flat surface with scoped mcp and skills accessors", async () => {
+  const options = {
     baseUrl: "http://127.0.0.1:4173",
     token: "subclient-tok",
-    fetch: async (input) => {
+    fetch: async (input: string | URL | Request) => {
       const url = new URL(String(input));
       if (url.pathname === "/api/health") {
         return Response.json({
@@ -2903,40 +2931,30 @@ test("EeveeClient exposes domain sub-clients with flat method parity", async () 
       }
       return Response.json({ code: "not_found", message: "missing" }, { status: 404 });
     },
-  });
+  };
 
-  assert.equal(client instanceof EeveeClient, true);
-  assert.equal(client.health, client.settings.health);
-  assert.equal(client.ready, client.settings.ready);
-  assert.equal(client.listProjects, client.projects.listProjects);
-  assert.equal(client.getProjectState, client.projects.getProjectState);
-  assert.equal(client.streamProjectState, client.projects.streamProjectState);
-  assert.equal(client.streamProjectSummaries, client.projects.streamProjectSummaries);
-  assert.equal(client.listProjectTasks, client.projects.listProjectTasks);
-  assert.equal(client.sendRouterMessage, client.router.sendRouterMessage);
-  assert.equal(client.listRouterEntries, client.router.listRouterEntries);
-  assert.equal(client.streamRouter, client.router.streamRouter);
-  assert.equal(client.createTicket, client.tickets.createTicket);
-  assert.equal(client.editTicket, client.tickets.editTicket);
-  assert.equal(client.startTicket, client.tickets.startTicket);
-  assert.equal(client.streamTicket, client.tickets.streamTicket);
-  assert.equal(client.answerInbox, client.inbox.answerInbox);
-  assert.equal(client.dismissInbox, client.inbox.dismissInbox);
-  assert.equal(client.listProviders, client.providers.listProviders);
-  assert.equal(client.listSkills, client.skills().list);
-  assert.equal(client.getMcpState, client.mcp().getState);
+  const constructed = new EeveeClient(options);
+  const created = createEeveeClient(options);
 
-  const { health, ready } = client.settings;
-  const { listProjects } = client.projects;
-  const { listRouterEntries } = client.router;
-  const { dismissInbox } = client.inbox;
-  const { listProviders } = client.providers;
-  assert.equal((await health()).ok, true);
-  assert.deepEqual(await ready(), { ready: true, issues: [] });
-  assert.deepEqual(await listProjects(), { projects: [] });
-  assert.deepEqual(await listRouterEntries("demo"), { entries: [] });
-  assert.equal((await dismissInbox("demo", "inb-1")).item.status, "dismissed");
-  assert.deepEqual(await listProviders(), { providers: [] });
+  assert.equal(constructed instanceof EeveeClient, true);
+  for (const client of [constructed, created]) {
+    for (const removed of ["settings", "projects", "router", "tickets", "inbox", "providers"]) {
+      assert.equal(removed in client, false, `unexpected legacy namespace "${removed}"`);
+    }
+    assert.equal(client.listSkills, client.skills().list);
+    assert.equal(client.putSkillsPolicy, client.skills().putPolicy);
+    assert.equal(client.patchSkillsPolicy, client.skills().patchPolicy);
+    assert.equal(client.getMcpState, client.mcp().getState);
+    assert.equal(client.patchMcpServer, client.mcp().patchServer);
+
+    const { health, ready, listProjects, listRouterEntries, dismissInbox, listProviders } = client;
+    assert.equal((await health()).ok, true);
+    assert.deepEqual(await ready(), { ready: true, issues: [] });
+    assert.deepEqual(await listProjects(), { projects: [] });
+    assert.deepEqual(await listRouterEntries("demo"), { entries: [] });
+    assert.equal((await dismissInbox("demo", "inb-1")).item.status, "dismissed");
+    assert.deepEqual(await listProviders(), { providers: [] });
+  }
 });
 
 test("ListDirectoriesQuerySchema, ListDirectoriesResponseSchema, and client.listDirectories validate directory browsing payloads", async () => {
@@ -3351,4 +3369,430 @@ test("EeveeClient exportConfig supports includeSecrets option and AbortSignal, a
   assert.equal(calls.at(-1)?.signal, ac2.signal);
 
   assert.deepEqual(await client.deleteProvider("custom"), { ok: true, affectedRoles });
+});
+
+test("tool UI details schemas and parse*ToolDetails helpers validate structured tool results", () => {
+  const grepPayload = {
+    kind: "grep",
+    matches: [
+      { file: "src/index.ts", line: 12, text: "export const x = 1;" },
+      { file: "src/index.ts", line: 13, text: "export const y = 2;", context: true },
+    ],
+    truncated: true,
+    matchLimitReached: 100,
+    linesTruncated: false,
+    extra: "allowed",
+  };
+  assert.equal(compile(GrepMatchDetailSchema).check(grepPayload.matches[0]), true);
+  assert.equal(compile(GrepToolDetailsSchema).check(grepPayload), true);
+  assert.deepEqual(parseGrepToolDetails(grepPayload), grepPayload);
+  assert.equal(
+    parseGrepToolDetails({ kind: "grep", matches: [{ file: "a", line: 0, text: "" }] }),
+    undefined,
+  );
+  assert.equal(parseGrepToolDetails({ kind: "shell", matches: [] }), undefined);
+  assert.equal(parseGrepToolDetails(null), undefined);
+
+  const shellPayload = {
+    kind: "shell",
+    shell: "bash",
+    command: "npm test",
+    cwd: "/tmp/demo",
+    exitCode: 0,
+    timedOut: false,
+    aborted: false,
+    backgrounded: true,
+    taskId: "task-1",
+    spillPath: "/tmp/spill.log",
+    truncated: true,
+    extraMeta: 42,
+  };
+  assert.equal(compile(ShellToolDetailsSchema).check(shellPayload), true);
+  assert.deepEqual(parseShellToolDetails(shellPayload), shellPayload);
+  assert.equal(
+    parseShellToolDetails({ kind: "shell", shell: "powershell", command: "Get-ChildItem" })?.shell,
+    "powershell",
+  );
+  assert.equal(parseShellToolDetails({ kind: "shell", shell: "zsh", command: "ls" }), undefined);
+  assert.equal(parseShellToolDetails({ kind: "shell", shell: "bash" }), undefined);
+
+  const askUserPayload = {
+    kind: "ask_user",
+    item: makeSampleInboxItem({ id: "inb-7", ticketId: "ticket-8k2m9p" }),
+    extra: true,
+  };
+  assert.equal(compile(AskUserToolDetailsSchema).check(askUserPayload), true);
+  assert.deepEqual(parseAskUserToolDetails(askUserPayload), askUserPayload);
+  assert.equal(parseAskUserToolDetails({ kind: "ask_user", item: { id: "bad" } }), undefined);
+  assert.equal(parseAskUserToolDetails(undefined), undefined);
+
+  const sampleView = makeSampleTicketView();
+  const ticketLogsPayload = {
+    kind: "ticket",
+    action: "logs",
+    ticket: sampleView.ticket,
+    view: sampleView,
+    tickets: [sampleView],
+    deletedTicketId: "ticket-8k2m9p",
+    scope: "task_output",
+    ticketId: "ticket-8k2m9p",
+    taskId: "task-9",
+    command: "npm run check",
+    status: "completed",
+    output: "ok\n",
+    fromByte: 0,
+    endByte: 3,
+    totalBytes: 3,
+    truncated: false,
+    matchedLines: 1,
+    totalMatchedLines: 1,
+    scanTruncated: false,
+    entries: [{ entryId: 1, kind: "message", role: "assistant", text: "Done" }],
+    tasks: [{ id: "task-9", command: "npm run check", status: "completed", exitCode: 0 }],
+    extra: "preserved",
+  };
+  assert.equal(compile(TicketLogEntryDetailSchema).check(ticketLogsPayload.entries[0]), true);
+  assert.equal(compile(TicketLogTaskDetailSchema).check(ticketLogsPayload.tasks[0]), true);
+  for (const action of [
+    "create",
+    "edit",
+    "read",
+    "list",
+    "start",
+    "send",
+    "pause",
+    "retry",
+    "accept",
+    "cancel",
+    "delete",
+    "logs",
+    "todos",
+  ]) {
+    assert.equal(compile(TicketToolActionSchema).check(action), true);
+  }
+  assert.equal(compile(TicketToolActionSchema).check("fork"), false);
+  assert.equal(compile(TicketToolDetailsSchema).check(ticketLogsPayload), true);
+  assert.deepEqual(parseTicketToolDetails(ticketLogsPayload), ticketLogsPayload);
+  assert.equal(parseTicketToolDetails({ kind: "ticket", action: "unknown" }), undefined);
+  assert.equal(
+    parseTicketToolDetails({ kind: "ticket", action: "logs", scope: "other" }),
+    undefined,
+  );
+  assert.equal(
+    parseTicketToolDetails({
+      kind: "ticket",
+      action: "logs",
+      entries: [{ entryId: 0, kind: "m", role: "user", text: "x" }],
+    }),
+    undefined,
+  );
+
+  for (const rowKind of ["user", "assistant", "tool"]) {
+    assert.equal(compile(MemoryRowKindSchema).check(rowKind), true);
+  }
+  assert.equal(compile(MemoryRowKindSchema).check("system"), false);
+
+  const memoryRow = {
+    start: 0,
+    size: 4,
+    span: "0..3",
+    kind: "assistant",
+    at: 1_700_000_000,
+    pending: false,
+    text: "Summary of turns 0..3",
+    custom: 1,
+  };
+  assert.equal(compile(MemoryRowDetailSchema).check(memoryRow), true);
+  assert.equal(compile(MemoryRowDetailSchema).check({ ...memoryRow, size: 0 }), false);
+
+  const zoomLeaf = {
+    kind: "memory_zoom",
+    mode: "leaf",
+    span: "5",
+    start: 5,
+    size: 1,
+    leafKind: "user",
+    at: 1_700_000_123,
+    text: "Please fix the bug",
+    extra: "ok",
+  };
+  const zoomBranch = {
+    kind: "memory_zoom",
+    mode: "branch",
+    span: "0..3",
+    start: 0,
+    size: 4,
+    rows: [memoryRow],
+    extra: "ok",
+  };
+  assert.equal(compile(MemoryZoomToolDetailsSchema).check(zoomLeaf), true);
+  assert.equal(compile(MemoryZoomToolDetailsSchema).check(zoomBranch), true);
+  assert.deepEqual(parseMemoryZoomToolDetails(zoomLeaf), zoomLeaf);
+  assert.deepEqual(parseMemoryZoomToolDetails(zoomBranch), zoomBranch);
+  assert.equal(parseMemoryZoomToolDetails({ ...zoomLeaf, size: 2 }), undefined);
+  assert.equal(parseMemoryZoomToolDetails({ ...zoomBranch, size: 1 }), undefined);
+  assert.equal(parseMemoryZoomToolDetails({ kind: "memory_zoom", mode: "root" }), undefined);
+
+  const searchPayload = {
+    kind: "memory_search",
+    query: "oauth",
+    hits: [memoryRow],
+    nextBefore: 12,
+    extra: true,
+  };
+  assert.equal(compile(MemorySearchToolDetailsSchema).check(searchPayload), true);
+  assert.deepEqual(parseMemorySearchToolDetails(searchPayload), searchPayload);
+  assert.equal(parseMemorySearchToolDetails({ ...searchPayload, nextBefore: 0 }), undefined);
+  assert.equal(parseMemorySearchToolDetails({ kind: "memory_search", hits: [] }), undefined);
+});
+
+test("ConfigBundleSchema validates modelsConfig against ModelsConfigInputSchema", () => {
+  const baseBundle = {
+    version: 1 as const,
+    settings: {},
+    modelProfiles: { profiles: [] },
+    mcpServers: {},
+  };
+  const checkBundle = compile(ConfigBundleSchema);
+
+  assert.equal(checkBundle.check(baseBundle), true);
+  assert.equal(
+    checkBundle.check({
+      ...baseBundle,
+      modelsConfig: {
+        providers: {
+          local: {
+            baseUrl: "http://127.0.0.1:11434/v1",
+            api: "openai-completions",
+            models: [{ id: "qwen2.5", contextWindow: 32_768 }],
+          },
+        },
+      },
+    }),
+    true,
+  );
+  assert.equal(
+    checkBundle.check({
+      ...baseBundle,
+      modelsConfig: { providers: "not-a-map" },
+    }),
+    false,
+  );
+  assert.equal(
+    checkBundle.check({
+      ...baseBundle,
+      modelsConfig: {
+        providers: {
+          bad: { oauth: "unsupported" },
+        },
+      },
+    }),
+    false,
+  );
+  assert.equal(
+    checkBundle.check({
+      ...baseBundle,
+      modelsConfig: {
+        providers: {
+          bad: { models: [{ id: "" }] },
+        },
+      },
+    }),
+    false,
+  );
+});
+
+test("deepEqualJson, TICKET_ID_RE, and validateProviderBaseUrlCode enforce canonical contracts", () => {
+  assert.equal(deepEqualJson(1, 1), true);
+  assert.equal(deepEqualJson(Number.NaN, Number.NaN), true);
+  assert.equal(deepEqualJson(+0, -0), false);
+  assert.equal(deepEqualJson(null, null), true);
+  assert.equal(deepEqualJson(null, {}), false);
+  assert.equal(deepEqualJson([1, { a: "x", b: undefined }], [1, { a: "x" }]), true);
+  assert.equal(deepEqualJson({ a: 1, b: [2, 3] }, { b: [2, 3], a: 1 }), true);
+  assert.equal(deepEqualJson({ a: 1 }, { a: 1, b: 2 }), false);
+  assert.equal(deepEqualJson([1, 2], { 0: 1, 1: 2 }), false);
+
+  assert.equal(TICKET_ID_PATTERN, "ticket-[a-z0-9]{6}");
+  assert.equal(TICKET_ID_RE.test("ticket-8k2m9p"), true);
+  assert.equal(TICKET_ID_RE.test("ticket-000000"), true);
+  assert.equal(TICKET_ID_RE.test("ticket-UPPER1"), false);
+  assert.equal(TICKET_ID_RE.test("ticket-short"), false);
+  assert.equal(TICKET_ID_RE.test("prefix-ticket-8k2m9p"), false);
+  assert.equal(compile(TicketIdSchema).check("ticket-8k2m9p"), true);
+  assert.equal(compile(TicketIdSchema).check("ticket-short"), false);
+
+  assert.equal(validateProviderBaseUrlCode("https://api.example.com/v1"), undefined);
+  assert.equal(validateProviderBaseUrlCode("http://127.0.0.1:8080"), undefined);
+  assert.equal(validateProviderBaseUrlCode(""), "required");
+  assert.equal(validateProviderBaseUrlCode("   "), "required");
+  assert.equal(validateProviderBaseUrlCode(" https://api.example.com"), "whitespace");
+  assert.equal(validateProviderBaseUrlCode("not a url"), "absolute");
+  assert.equal(validateProviderBaseUrlCode("ftp://api.example.com"), "protocol");
+  assert.equal(validateProviderBaseUrlCode("https://user:pass@api.example.com"), "credentials");
+  assert.equal(validateProviderBaseUrlCode("https://api.example.com?foo=1"), "query_or_fragment");
+  assert.equal(validateProviderBaseUrlCode("https://api.example.com#hash"), "query_or_fragment");
+
+  for (const [sample, expectedCode] of [
+    ["", "required"],
+    [" https://x.test", "whitespace"],
+    ["relative/path", "absolute"],
+    ["file:///tmp/x", "protocol"],
+    ["https://u@x.test", "credentials"],
+    ["https://x.test?a=1", "query_or_fragment"],
+  ] as const) {
+    assert.equal(validateProviderBaseUrlCode(sample), expectedCode);
+    assert.equal(validateProviderBaseUrl(sample), PROVIDER_BASE_URL_ERRORS[expectedCode]);
+  }
+});
+
+test("MCP and skills PATCH schemas and client methods match REST routes", async () => {
+  const checkOAuthPatch = compile(McpOAuthConfigPatchSchema);
+  assert.equal(
+    checkOAuthPatch.check({
+      clientId: "cid",
+      clientSecret: null,
+      callbackPort: 8787,
+      callbackUrl: null,
+      scope: "read",
+      clientName: null,
+      clientRegistration: "dcr",
+      authServerMetadataUrl: null,
+    }),
+    true,
+  );
+  assert.equal(checkOAuthPatch.check({ callbackPort: 0 }), false);
+  assert.equal(checkOAuthPatch.check({ clientRegistration: "manual" }), false);
+
+  const checkRolesPatch = compile(McpServerRolesPatchSchema);
+  assert.equal(checkRolesPatch.check({ router: true, worker: null }), true);
+  assert.equal(checkRolesPatch.check({ router: "yes" }), false);
+
+  const checkPatchServer = compile(PatchMcpServerRequestSchema);
+  assert.equal(checkPatchServer.check({}), true);
+  assert.equal(
+    checkPatchServer.check({
+      type: "stdio",
+      command: "npx",
+      args: ["-y", "mcp-demo"],
+      env: { TOKEN: "abc", OLD_KEY: null },
+      cwd: null,
+      enabled: true,
+      description: "Demo server",
+      timeout: 30_000,
+      exposure: "codemode",
+      toolExposure: { search: "direct", noisy: null },
+      roles: { router: true, worker: false },
+    }),
+    true,
+  );
+  assert.equal(
+    checkPatchServer.check({
+      type: "streamable-http",
+      url: "https://mcp.example.com",
+      headers: { Authorization: "Bearer x", "X-Old": null },
+      oauth: { clientId: "cid", clientSecret: null },
+      description: null,
+      timeout: null,
+      exposure: null,
+      toolExposure: null,
+      roles: null,
+    }),
+    true,
+  );
+  assert.equal(checkPatchServer.check({ enabled: null }), false);
+  assert.equal(checkPatchServer.check({ timeout: 0 }), false);
+  assert.equal(checkPatchServer.check({ command: "" }), false);
+  assert.equal(checkPatchServer.check({ url: "" }), false);
+  assert.equal(checkPatchServer.check({ type: "sse" }), false);
+
+  const checkPatchSkills = compile(PatchSkillsPolicyRequestSchema);
+  assert.equal(
+    checkPatchSkills.check({ entries: { commit: "user", review: "disabled", old: null } }),
+    true,
+  );
+  assert.equal(checkPatchSkills.check({ entries: {} }), true);
+  assert.equal(checkPatchSkills.check({ entries: { commit: "invalid" } }), false);
+  assert.equal(checkPatchSkills.check({}), false);
+
+  const calls: { method: string; path: string; body: unknown }[] = [];
+  const globalMcpState: McpStateResponse = { servers: {}, status: [] };
+  const projectMcpState: ProjectMcpStateResponse = {
+    globalServers: {},
+    projectServers: {},
+    effectiveServers: {},
+    status: [],
+  };
+  const skillsResponse = {
+    skills: [],
+    diagnostics: [],
+    globalPolicy: { commit: "user" as const },
+  };
+
+  const client = createEeveeClient({
+    baseUrl: "http://127.0.0.1:4173",
+    token: "patch-tok",
+    fetch: async (input, init) => {
+      const url = new URL(String(input));
+      const body = typeof init?.body === "string" ? (JSON.parse(init.body) as unknown) : undefined;
+      calls.push({ method: init?.method ?? "GET", path: url.pathname, body });
+      if (url.pathname.startsWith("/api/projects/") && url.pathname.includes("/mcp/servers/")) {
+        return Response.json(projectMcpState);
+      }
+      if (url.pathname.startsWith("/api/mcp/servers/")) {
+        return Response.json(globalMcpState);
+      }
+      if (url.pathname.endsWith("/skills/policy")) {
+        return Response.json(skillsResponse);
+      }
+      return Response.json({ code: "not_found", message: "Not found" }, { status: 404 });
+    },
+  });
+
+  const mcpPatch = { enabled: false, description: null, toolExposure: { foo: null } };
+  assert.deepEqual(await client.mcp().patchServer("my/srv", mcpPatch), globalMcpState);
+  assert.deepEqual(calls.at(-1), {
+    method: "PATCH",
+    path: "/api/mcp/servers/my%2Fsrv",
+    body: mcpPatch,
+  });
+
+  assert.deepEqual(await client.patchMcpServer("local", { timeout: 5000 }), globalMcpState);
+  assert.deepEqual(calls.at(-1), {
+    method: "PATCH",
+    path: "/api/mcp/servers/local",
+    body: { timeout: 5000 },
+  });
+
+  assert.deepEqual(
+    await client.mcp("demo").patchServer("local", { enabled: true }),
+    projectMcpState,
+  );
+  assert.deepEqual(calls.at(-1), {
+    method: "PATCH",
+    path: "/api/projects/demo/mcp/servers/local",
+    body: { enabled: true },
+  });
+
+  const skillsPatch = { entries: { commit: "user" as const, legacy: null } };
+  assert.deepEqual(await client.skills().patchPolicy(skillsPatch), skillsResponse);
+  assert.deepEqual(calls.at(-1), {
+    method: "PATCH",
+    path: "/api/skills/policy",
+    body: skillsPatch,
+  });
+
+  assert.deepEqual(await client.patchSkillsPolicy(skillsPatch), skillsResponse);
+  assert.deepEqual(calls.at(-1), {
+    method: "PATCH",
+    path: "/api/skills/policy",
+    body: skillsPatch,
+  });
+
+  assert.deepEqual(await client.skills("demo").patchPolicy(skillsPatch), skillsResponse);
+  assert.deepEqual(calls.at(-1), {
+    method: "PATCH",
+    path: "/api/projects/demo/skills/policy",
+    body: skillsPatch,
+  });
 });
