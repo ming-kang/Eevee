@@ -684,10 +684,271 @@ export function parseTicketSnapshot(text: string): ParsedTicketSnapshot | undefi
   };
 }
 
+export type MemoryRowKind = "user" | "assistant" | "tool";
+
+export type ParsedMemoryRow = {
+  readonly id: string;
+  readonly span?: string;
+  readonly start?: number;
+  readonly size?: number;
+  readonly kind?: MemoryRowKind;
+  readonly toolName?: string;
+  readonly toolError?: boolean;
+  readonly toolCalls?: readonly string[];
+  readonly pending?: boolean;
+  readonly timestamp?: string;
+  readonly summaryText: string;
+  readonly fullText: string;
+};
+
+export type ParsedCompactionSummary = {
+  readonly forest?: {
+    readonly rows: readonly ParsedMemoryRow[];
+    readonly totalMessages: number;
+    readonly mergedCount: number;
+    readonly leafCount: number;
+  };
+  readonly trailingText?: string;
+  readonly raw: string;
+};
+
+export type ParsedMemoryToolOutput =
+  | {
+      readonly mode: "leaf";
+      readonly span: string;
+      readonly kind?: MemoryRowKind;
+      readonly timestamp?: string;
+      readonly body: string;
+    }
+  | {
+      readonly mode: "rows";
+      readonly rows: readonly ParsedMemoryRow[];
+      readonly footer?: string;
+    };
+
+const COMPACTION_ENVELOPE_RE =
+  /^(?:The conversation history before this point was compacted into the following summary:\s*)?<summary>\n?([\s\S]*?)\n?<\/summary>\s*$/;
+const MEMORY_BLOCK_RE = /(?:^|\n)<memory>\n([\s\S]*?)\n<\/memory>(?:\n|$)/;
+const MEMORY_SPAN_PIPE_RE = /^(\d+)\+(\d+)\|([\s\S]*)$/;
+const MEMORY_SPAN_SPACE_RE = /^(\d+)\+(\d+)\s+([\s\S]*)$/;
+const MEMORY_SEARCH_PAYLOAD_RE = /^(user|assistant|tool)\s+·\s+([^|\n]+)\|([\s\S]*)$/;
+const MEMORY_LEAF_HEAD_RE = /^(\d+\+\d+)\|(user|assistant|tool)\s+·\s+([^\n|]+)$/;
+const MEMORY_PENDING_RE = /^\(not summarized yet:\s*zoom it\)\s*/i;
+const MEMORY_ROLE_PREFIX_RE = /^(user|assistant|tool):\s*([\s\S]*)$/;
+const MEMORY_TOOL_RESULT_RE = /^([A-Za-z][A-Za-z0-9_.:/-]*)(\s+\(error\))?:\s*([\s\S]*)$/;
+const MEMORY_CALL_MARKER_RE = /(?:^|\s)→\s+([A-Za-z][A-Za-z0-9_.:/-]*)(?=\s*\{|\s*$)/g;
+
+function extractJsonStringField(slice: string, field: string): string | undefined {
+  const re = new RegExp(`"${field}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"`);
+  const raw = slice.match(re)?.[1];
+  if (!raw) return undefined;
+  try {
+    return JSON.parse(`"${raw}"`) as string;
+  } catch {
+    return raw;
+  }
+}
+
+function summarizeAssistantMemoryCalls(
+  text: string,
+): { readonly prose: string; readonly calls: readonly string[] } | undefined {
+  if (!text.includes("→")) return undefined;
+  const matches: { index: number; end: number; name: string }[] = [];
+  MEMORY_CALL_MARKER_RE.lastIndex = 0;
+  let m = MEMORY_CALL_MARKER_RE.exec(text);
+  while (m !== null) {
+    if (m[1]) {
+      matches.push({ index: m.index, end: m.index + m[0].length, name: m[1] });
+    }
+    m = MEMORY_CALL_MARKER_RE.exec(text);
+  }
+  if (matches.length === 0) return undefined;
+
+  const first = matches[0];
+  if (!first) return undefined;
+  const prose = text.slice(0, first.index).trim();
+
+  if (matches.length === 1) {
+    const rest = text.slice(first.end).trim();
+    const action = extractJsonStringField(rest, "action");
+    const detail =
+      extractJsonStringField(rest, "title") ??
+      extractJsonStringField(rest, "path") ??
+      extractJsonStringField(rest, "pattern") ??
+      extractJsonStringField(rest, "query") ??
+      extractJsonStringField(rest, "command");
+    const label = action ? `${first.name}(${action})` : first.name;
+    const callSummary = detail ? `${label} ${oneLine(detail, 64)}` : label;
+    return { prose, calls: [callSummary] };
+  }
+
+  const counts = new Map<string, number>();
+  for (const hit of matches) {
+    counts.set(hit.name, (counts.get(hit.name) ?? 0) + 1);
+  }
+  const calls = [...counts.entries()].map(([name, count]) =>
+    count > 1 ? `${name} ×${count}` : name,
+  );
+  return { prose, calls };
+}
+
+export function parseMemoryLine(rawLine: string, fallbackId: string): ParsedMemoryRow {
+  const line = rawLine.trim();
+  const pipeMatch = line.match(MEMORY_SPAN_PIPE_RE) ?? line.match(MEMORY_SPAN_SPACE_RE);
+  if (!pipeMatch?.[1] || !pipeMatch[2]) {
+    return { id: fallbackId, summaryText: line, fullText: line };
+  }
+
+  const start = Number.parseInt(pipeMatch[1], 10);
+  const size = Number.parseInt(pipeMatch[2], 10);
+  const span = `${pipeMatch[1]}+${pipeMatch[2]}`;
+  const rawPayload = (pipeMatch[3] ?? "").trim();
+
+  const searchMatch = rawPayload.match(MEMORY_SEARCH_PAYLOAD_RE);
+  if (searchMatch?.[1] && searchMatch[2] !== undefined && searchMatch[3] !== undefined) {
+    const kind = searchMatch[1] as MemoryRowKind;
+    const timestamp = searchMatch[2].trim();
+    const snippet = searchMatch[3].trim();
+    return {
+      id: `${span}:${fallbackId}`,
+      span,
+      start,
+      size,
+      kind,
+      timestamp,
+      summaryText: snippet,
+      fullText: snippet,
+    };
+  }
+
+  let payload = rawPayload;
+  let pending = false;
+  if (MEMORY_PENDING_RE.test(payload)) {
+    pending = true;
+    payload = payload.replace(MEMORY_PENDING_RE, "").trim();
+  }
+
+  let kind: MemoryRowKind | undefined;
+  let body = payload;
+  const roleMatch = payload.match(MEMORY_ROLE_PREFIX_RE);
+  if (roleMatch?.[1]) {
+    kind = roleMatch[1] as MemoryRowKind;
+    body = (roleMatch[2] ?? "").trim();
+  }
+
+  let toolName: string | undefined;
+  let toolError = false;
+  let toolCalls: readonly string[] | undefined;
+  let summaryText = body;
+
+  if (kind === "tool") {
+    const toolMatch = body.match(MEMORY_TOOL_RESULT_RE);
+    if (toolMatch?.[1]) {
+      toolName = toolMatch[1];
+      toolError = Boolean(toolMatch[2]);
+      summaryText = (toolMatch[3] ?? "").trim();
+    }
+  } else if (kind === "assistant") {
+    const parsedCalls = summarizeAssistantMemoryCalls(body);
+    if (parsedCalls) {
+      summaryText = parsedCalls.prose;
+      toolCalls = parsedCalls.calls;
+    }
+  }
+
+  return {
+    id: `${span}:${fallbackId}`,
+    span,
+    start,
+    size,
+    ...(kind ? { kind } : {}),
+    ...(toolName ? { toolName } : {}),
+    ...(toolError ? { toolError: true } : {}),
+    ...(toolCalls && toolCalls.length > 0 ? { toolCalls } : {}),
+    ...(pending ? { pending: true } : {}),
+    summaryText,
+    fullText: body || rawPayload,
+  };
+}
+
+export function parseCompactionSummary(summary: string): ParsedCompactionSummary {
+  const normalized = summary.replace(/\r\n/g, "\n").trim();
+  const unwrapped = normalized.match(COMPACTION_ENVELOPE_RE)?.[1]?.trim() ?? normalized;
+  const match = unwrapped.match(MEMORY_BLOCK_RE);
+  const block = match?.[1];
+  if (block === undefined) {
+    return { raw: unwrapped };
+  }
+
+  const rows = block
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line, index) => parseMemoryLine(line, `r${index}`));
+
+  let totalMessages = 0;
+  let mergedCount = 0;
+  let leafCount = 0;
+  for (const row of rows) {
+    const size = row.size ?? 1;
+    totalMessages += size;
+    if (size > 1) mergedCount += 1;
+    else leafCount += 1;
+  }
+
+  const before = unwrapped.slice(0, match?.index ?? 0).trim();
+  const after = unwrapped.slice((match?.index ?? 0) + (match?.[0].length ?? 0)).trim();
+  const trailingText = [before, after].filter(Boolean).join("\n\n") || undefined;
+
+  return {
+    forest: { rows, totalMessages, mergedCount, leafCount },
+    ...(trailingText ? { trailingText } : {}),
+    raw: unwrapped,
+  };
+}
+
+export function parseMemoryToolOutput(output: string): ParsedMemoryToolOutput | undefined {
+  const normalized = output.replace(/\r\n/g, "\n").trim();
+  if (!normalized) return undefined;
+  const lines = normalized.split("\n");
+  const firstLine = (lines[0] ?? "").trim();
+
+  const leafHead = firstLine.match(MEMORY_LEAF_HEAD_RE);
+  if (leafHead?.[1] && leafHead[2] && leafHead[3]) {
+    return {
+      mode: "leaf",
+      span: leafHead[1],
+      kind: leafHead[2] as MemoryRowKind,
+      timestamp: leafHead[3].trim(),
+      body: lines.slice(1).join("\n").trim(),
+    };
+  }
+
+  const rows: ParsedMemoryRow[] = [];
+  const trailing: string[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = (lines[i] ?? "").trim();
+    if (!line) continue;
+    const parsed = parseMemoryLine(line, `m${i}`);
+    if (parsed.span) {
+      rows.push(parsed);
+    } else {
+      trailing.push(line);
+    }
+  }
+  if (rows.length === 0) return undefined;
+  const footer = trailing.length > 0 ? trailing.join("\n") : undefined;
+  return {
+    mode: "rows",
+    rows,
+    ...(footer ? { footer } : {}),
+  };
+}
+
 function countMemoryHits(output: string): number {
   let count = 0;
   for (const line of output.replace(/\r\n/g, "\n").split("\n")) {
-    if (/^\d+\+\d+\b/.test(line.trim()) || /^-\s+#?\d+/.test(line.trim())) {
+    if (/^\d+\+\d+[|\s]/.test(line.trim()) || /^-\s+#?\d+/.test(line.trim())) {
       count += 1;
     }
   }

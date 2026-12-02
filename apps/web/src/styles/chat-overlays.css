@@ -462,8 +462,8 @@
 .ev-compact-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px 11px;
+  gap: 5px;
+  padding: 3px 10px 3px 12px;
   border-radius: 999px;
   border: var(--ev-hairline) solid var(--ev-border);
   background: var(--ev-surface);
@@ -477,6 +477,23 @@
     background-color var(--ev-dur-fast) var(--ev-ease-out);
 }
 
+.ev-compact-pill-chev {
+  flex: none;
+  opacity: 0.6;
+  transition:
+    transform var(--ev-dur-fast) var(--ev-ease-out),
+    opacity var(--ev-dur-fast) var(--ev-ease-out);
+}
+
+.ev-compact-pill:hover .ev-compact-pill-chev,
+.ev-compact-pill[aria-expanded="true"] .ev-compact-pill-chev {
+  opacity: 0.95;
+}
+
+.ev-compact-pill[aria-expanded="true"] .ev-compact-pill-chev {
+  transform: rotate(90deg);
+}
+
 .ev-compact-pill:hover,
 .ev-compact-pill[aria-expanded="true"] {
   border-color: var(--ev-border-strong);
@@ -484,15 +501,18 @@
 }
 
 .ev-compact-pill.static {
+  padding-right: 12px;
   cursor: default;
 }
 
-.ev-compact-card {
-  padding: 10px 12px;
-  border-radius: 10px;
-  border: var(--ev-hairline) solid var(--ev-border);
-  background: var(--ev-surface);
+.ev-compact-surface {
   animation: ev-disclosure-reveal var(--ev-dur-fast) var(--ev-ease-out);
+}
+
+.ev-compact-trailing {
+  padding: 9px 12px;
+  border-top: var(--ev-hairline) solid var(--ev-separator);
+  background: color-mix(in oklab, var(--ev-surface) 45%, var(--ev-code-bg));
 }
 
 .ev-marker {

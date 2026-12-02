@@ -8,8 +8,10 @@ import {
   describeToolStep,
   extractToolResultParts,
   parseCodemodeOutput,
+  parseCompactionSummary,
   parseGrepOutput,
   parseMcpToolName,
+  parseMemoryToolOutput,
   parseTicketSnapshot,
   parseTodoChecklist,
   parseUnifiedPatch,
@@ -451,5 +453,91 @@ test("parseTicketSnapshot strips redundant headers and dispatch keeps full untru
     assert.equal(dispatch.actions[2]?.ticketId, "ticket-hi0mqv");
     assert.equal(dispatch.actions[2]?.target, undefined);
     assert.equal(dispatch.actions[2]?.promptText, "请补充表格");
+  }
+});
+
+test("parseCompactionSummary and parseMemoryToolOutput parse pipe-delimited memory spans, roles, tool calls, and zoom/search outputs", () => {
+  const compactionText = [
+    "The conversation history before this point was compacted into the following summary:",
+    "",
+    "<summary>",
+    "<memory>",
+    "0+1|user: 你好呀",
+    '3+1|assistant: 我先梳理记录 → ls {"path":"records"} → find {"path":"records","pattern":"**/*.jsonl"} → find {"path":"records","pattern":"**/report.md"} → read {"path":"rates.yaml"}',
+    "4+1|tool: read: # Kimi Code 订阅基准数据",
+    "5+1|tool: bash (error): exit code 1",
+    '9+1|assistant: → ticket {"action":"create","title":"分析 Kimi 额度变化","body":"## 目标"}',
+    "16+4|汇总了 4 条关于 Kimi 扣费系数的记录。",
+    "20+1|(not summarized yet: zoom it) user: 补充一句",
+    "</memory>",
+    "</summary>",
+  ].join("\n");
+
+  const parsed = parseCompactionSummary(compactionText);
+  assert.ok(parsed.forest);
+  assert.equal(parsed.forest.rows.length, 7);
+  assert.equal(parsed.forest.totalMessages, 10);
+  assert.equal(parsed.forest.mergedCount, 1);
+  assert.equal(parsed.forest.leafCount, 6);
+  assert.equal(parsed.trailingText, undefined);
+
+  const plainWrapped = parseCompactionSummary(
+    "The conversation history before this point was compacted into the following summary:\n\n<summary>\n## Goal\nFix bug\n</summary>",
+  );
+  assert.equal(plainWrapped.forest, undefined);
+  assert.equal(plainWrapped.raw, "## Goal\nFix bug");
+
+  const [r0, r3, r4, r5, r9, r16, r20] = parsed.forest.rows;
+  assert.equal(r0?.span, "0+1");
+  assert.equal(r0?.kind, "user");
+  assert.equal(r0?.summaryText, "你好呀");
+
+  assert.equal(r3?.span, "3+1");
+  assert.equal(r3?.kind, "assistant");
+  assert.equal(r3?.summaryText, "我先梳理记录");
+  assert.deepEqual(r3?.toolCalls, ["ls", "find ×2", "read"]);
+
+  assert.equal(r4?.kind, "tool");
+  assert.equal(r4?.toolName, "read");
+  assert.equal(r4?.summaryText, "# Kimi Code 订阅基准数据");
+
+  assert.equal(r5?.toolName, "bash");
+  assert.equal(r5?.toolError, true);
+
+  assert.equal(r9?.summaryText, "");
+  assert.deepEqual(r9?.toolCalls, ["ticket(create) 分析 Kimi 额度变化"]);
+
+  assert.equal(r16?.span, "16+4");
+  assert.equal(r16?.size, 4);
+  assert.equal(r16?.kind, undefined);
+
+  assert.equal(r20?.pending, true);
+  assert.equal(r20?.kind, "user");
+  assert.equal(r20?.summaryText, "补充一句");
+
+  const leafZoom = parseMemoryToolOutput("12+1|assistant · 2026-11-28 20:07\nLine A\nLine B");
+  assert.deepEqual(leafZoom, {
+    mode: "leaf",
+    span: "12+1",
+    kind: "assistant",
+    timestamp: "2026-11-28 20:07",
+    body: "Line A\nLine B",
+  });
+
+  const searchOut = parseMemoryToolOutput(
+    [
+      "12+1|assistant · 2026-11-28 20:07|matched Kimi rates.yaml",
+      "8+1|user · 2026-11-28 19:55|ask about Kimi quota",
+      "Older hits may remain: search again with before=8.",
+    ].join("\n"),
+  );
+  assert.equal(searchOut?.mode, "rows");
+  if (searchOut?.mode === "rows") {
+    assert.equal(searchOut.rows.length, 2);
+    assert.equal(searchOut.rows[0]?.span, "12+1");
+    assert.equal(searchOut.rows[0]?.kind, "assistant");
+    assert.equal(searchOut.rows[0]?.timestamp, "2026-11-28 20:07");
+    assert.equal(searchOut.rows[0]?.summaryText, "matched Kimi rates.yaml");
+    assert.equal(searchOut.footer, "Older hits may remain: search again with before=8.");
   }
 });

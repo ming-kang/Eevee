@@ -122,7 +122,7 @@ export function WorkedGroupView({
                 {t("transcript.worked.workingFor")}{" "}
                 <ChatDuration startMs={startMs} className="ev-worked-timer" />
               </>
-            ) : item.ms !== undefined ? (
+            ) : item.ms !== undefined && item.ms >= 1000 ? (
               t("transcript.worked.elapsed", { duration: formatDurationMs(item.ms) })
             ) : (
               t("transcript.worked.done")

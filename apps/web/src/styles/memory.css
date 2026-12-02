@@ -364,6 +364,16 @@
   color: var(--ev-success);
 }
 
+.ev-memory-kind-badge[data-kind="tool"] {
+  background: var(--ev-surface-2);
+  color: var(--ev-fg-subtle);
+}
+
+.ev-memory-kind-badge[data-kind="merged"] {
+  background: var(--ev-accent-soft);
+  color: var(--ev-accent);
+}
+
 .ev-forest-summary {
   flex: 1 1 auto;
   min-width: 0;
@@ -427,25 +437,155 @@
   min-height: 240px;
 }
 
-/* Structured <memory> compaction view in transcript */
+/* Structured <memory> compaction & tool view in transcript */
 
 .ev-compaction-forest {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+}
+
+.ev-compaction-forest[data-scrollable="true"] {
+  max-height: 360px;
+  overflow-y: auto;
 }
 
 .ev-compaction-forest-row {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  font-size: 0.8125rem;
-  line-height: 1.45;
+  padding: 6px 10px;
+  border-bottom: var(--ev-hairline) solid color-mix(in oklab, var(--ev-separator) 70%, transparent);
+  font-size: 0.79rem;
+  line-height: 1.5;
+}
+
+.ev-compaction-forest-row:last-child {
+  border-bottom: 0;
+}
+
+.ev-compaction-forest-row.interactive {
+  width: 100%;
+  border-top: 0;
+  border-left: 0;
+  border-right: 0;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--ev-dur-fast) var(--ev-ease-out);
+}
+
+.ev-compaction-forest-row.interactive:hover {
+  background: var(--ev-hover);
+}
+
+.ev-compaction-forest-row.interactive[data-expanded="true"] {
+  background: color-mix(in oklab, var(--ev-surface) 58%, var(--ev-code-bg));
+}
+
+.ev-compaction-forest-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  padding-top: 1px;
+}
+
+.ev-compaction-forest .ev-forest-span-badge {
+  min-width: 38px;
+  justify-content: center;
+  margin-top: 0;
+  font-size: 0.69rem;
+  padding: 0 5px;
+  line-height: 1.55;
+  color: var(--ev-fg-muted);
+  background: var(--ev-surface-2);
+}
+
+.ev-compaction-forest .ev-forest-span-badge[data-merged="true"] {
+  color: var(--ev-accent);
+  background: var(--ev-accent-soft);
+  font-weight: 500;
+}
+
+.ev-compaction-forest .ev-memory-kind-badge {
+  margin-top: 0;
+  font-size: 0.69rem;
+  padding: 0 5px;
+  line-height: 1.55;
+}
+
+.ev-compaction-forest-body {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .ev-compaction-forest-text {
-  flex: 1 1 auto;
-  min-width: 0;
+  display: block;
   color: var(--ev-fg);
   word-break: break-word;
+  white-space: pre-wrap;
+}
+
+.ev-compaction-forest-text[data-clamped="true"] {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: normal;
+}
+
+.ev-compaction-forest-text[data-pending="true"] {
+  color: var(--ev-fg-subtle);
+  font-style: italic;
+}
+
+.ev-compaction-tool-tag {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--ev-surface-2);
+  color: var(--ev-fg-muted);
+  font-size: 0.7rem;
+  line-height: 1.5;
+  vertical-align: baseline;
+}
+
+.ev-compaction-tool-tag[data-error="true"] {
+  background: var(--ev-danger-soft);
+  color: var(--ev-danger);
+}
+
+.ev-compaction-row-time {
+  margin-right: 6px;
+  font-size: 0.7rem;
+  color: var(--ev-fg-subtle);
+}
+
+.ev-compaction-calls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: 6px;
+  vertical-align: baseline;
+}
+
+.ev-compaction-forest-text > .ev-compaction-calls:first-child {
+  margin-left: 0;
+}
+
+.ev-compaction-call-chip {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: color-mix(in oklab, var(--ev-surface-2) 85%, transparent);
+  color: var(--ev-fg-subtle);
+  font-size: 0.7rem;
+  line-height: 1.5;
+}
+
+.ev-compaction-row-muted {
+  color: var(--ev-fg-subtle);
 }

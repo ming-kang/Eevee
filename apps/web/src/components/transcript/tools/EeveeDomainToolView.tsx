@@ -5,17 +5,17 @@ import { stripAnsi } from "../../../lib/ansi.ts";
 import { useI18n } from "../../../lib/i18n.ts";
 import {
   describeToolStep,
+  parseMemoryToolOutput,
   parseTicketSnapshot,
   parseTodoChecklist,
   type ToolStep,
 } from "../../../lib/transcript.ts";
 import { AnsiText } from "../../AnsiText.tsx";
 import { Markdown } from "../../Markdown.tsx";
+import { MemoryRoleBadge, MemoryRowsList } from "../CompactionItemView.tsx";
 import { KeyValueArgs } from "./GenericToolView.tsx";
 import { ToolBodyFrame } from "./ToolBodyFrame.tsx";
 import { ToolRow } from "./ToolRow.tsx";
-
-const MEMORY_SPAN_LINE_RE = /^(\d+\+\d+)\s+(.*)$/;
 
 export function EeveeDomainToolView({
   step,
@@ -43,18 +43,19 @@ export function EeveeDomainToolView({
     [isTicketTodos, output, step.arguments],
   );
 
-  const memLines = useMemo(() => {
-    if (lower === "ticket" || lower === "tasks" || !output) return [];
-    return output
-      .replace(/\r\n/g, "\n")
-      .split("\n")
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .map((line, n) => {
-        const m = line.match(MEMORY_SPAN_LINE_RE);
-        return m?.[1] ? { id: n + 1, span: m[1], text: m[2] ?? "" } : { id: n + 1, text: line };
-      });
-  }, [lower, output]);
+  const memParsed = useMemo(
+    () =>
+      lower !== "ticket" && lower !== "tasks" && output ? parseMemoryToolOutput(output) : undefined,
+    [lower, output],
+  );
+  const searchTerms = useMemo(() => {
+    if (lower !== "search" || typeof step.arguments.query !== "string") return undefined;
+    const words = step.arguments.query
+      .trim()
+      .split(/\s+/)
+      .filter((w) => w.length > 0);
+    return words.length > 0 ? words : undefined;
+  }, [lower, step.arguments.query]);
 
   if (isTicketTodos) {
     const hasDetail =
@@ -200,10 +201,20 @@ export function EeveeDomainToolView({
     );
   }
 
-  const hasSpans = memLines.some((l) => l.span !== undefined);
   const hasArgs = Object.keys(step.arguments).length > 0;
   const hasDetail =
     output.length > 0 || hasArgs || Boolean(step.diagnostics && step.diagnostics.length > 0);
+
+  const memHeaderLeft =
+    !isError && memParsed?.mode === "leaf" ? (
+      <>
+        <span className="ev-forest-span-badge ev-mono">{memParsed.span}</span>
+        {memParsed.kind && <MemoryRoleBadge kind={memParsed.kind} />}
+        {memParsed.timestamp && (
+          <span className="ev-tool-path-full ev-mono">{memParsed.timestamp}</span>
+        )}
+      </>
+    ) : undefined;
 
   return (
     <ToolRow
@@ -214,23 +225,18 @@ export function EeveeDomainToolView({
       durationMs={step.durationMs}
     >
       {hasDetail ? (
-        <ToolBodyFrame copyText={output} diagnostics={step.diagnostics}>
+        <ToolBodyFrame headerLeft={memHeaderLeft} copyText={output} diagnostics={step.diagnostics}>
           {isError ? (
             <div className="ev-tool-error-pad">
               <div className="ev-error-banner">{output}</div>
             </div>
-          ) : hasSpans ? (
-            <div className="ev-compaction-forest ev-tool-memory-list">
-              {memLines.map((row) => (
-                <div
-                  key={row.span ?? `${step.id}:m:${row.id}`}
-                  className="ev-compaction-forest-row"
-                >
-                  {row.span && <span className="ev-forest-span-badge ev-mono">{row.span}</span>}
-                  <span className="ev-compaction-forest-text">{row.text}</span>
-                </div>
-              ))}
-            </div>
+          ) : memParsed?.mode === "leaf" ? (
+            <pre className="ev-tool-plain-pre ev-mono">{memParsed.body || output}</pre>
+          ) : memParsed?.mode === "rows" ? (
+            <>
+              <MemoryRowsList rows={memParsed.rows} highlightTerms={searchTerms} scrollable />
+              {memParsed.footer && <div className="ev-tool-dispatch-foot">{memParsed.footer}</div>}
+            </>
           ) : output.length > 0 ? (
             <pre className="ev-tool-plain-pre ev-mono">{output}</pre>
           ) : (

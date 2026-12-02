@@ -17,6 +17,7 @@ import { AttachmentLightbox, type LightboxImage } from "./AttachmentLightbox.tsx
 import { EvTooltip } from "./EvTooltip.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { AssistantFooter } from "./transcript/AssistantFooter.tsx";
+import { CompactionItemView } from "./transcript/CompactionItemView.tsx";
 import { DisclosureLine } from "./transcript/DisclosureLine.tsx";
 import { noticeMetaLabel } from "./transcript/noticeMeta.ts";
 import { DispatchToolView } from "./transcript/tools/DispatchToolView.tsx";
@@ -202,73 +203,6 @@ function UserMessageItem({
                 )}
               </button>
             </EvTooltip>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function CompactionItemView({
-  item,
-  setRootRef,
-}: {
-  readonly item: Extract<DisplayItem, { kind: "compaction" }>;
-  readonly setRootRef: (el: HTMLElement | null) => void;
-}) {
-  const { t } = useI18n();
-  const [open, setOpen] = useState(false);
-
-  const memoryBody = item.summary?.match(/(?:^|\n)<memory>\n([\s\S]*?)\n<\/memory>(?:\n|$)/)?.[1];
-  const forestLines =
-    memoryBody !== undefined
-      ? memoryBody
-          .split("\n")
-          .map((line) => line.trim())
-          .filter(Boolean)
-          .map((line) => {
-            const sep = line.indexOf(" ");
-            const head = sep === -1 ? line : line.slice(0, sep);
-            return /^\d+\+\d+$/.test(head)
-              ? { span: head, text: sep === -1 ? "" : line.slice(sep + 1) }
-              : { span: undefined, text: line };
-          })
-      : undefined;
-
-  const pillLabel = forestLines
-    ? `${t("transcript.compaction.marker")} · ${t("transcript.compaction.forestSummary", { count: forestLines.length })}`
-    : t("transcript.compaction.marker");
-
-  return (
-    <div ref={setRootRef} className="ev-compact-wrap" data-item-key={item.key}>
-      <div className="ev-compact-divider">
-        {item.summary ? (
-          <button
-            type="button"
-            className="ev-compact-pill"
-            aria-expanded={open}
-            onClick={() => setOpen((prev) => !prev)}
-          >
-            <span>{pillLabel}</span>
-          </button>
-        ) : (
-          <span className="ev-compact-pill static">{pillLabel}</span>
-        )}
-      </div>
-
-      {item.summary && open && (
-        <div className="ev-compact-card">
-          {forestLines ? (
-            <div className="ev-compaction-forest">
-              {forestLines.map((row, idx) => (
-                <div key={row.span ?? idx} className="ev-compaction-forest-row">
-                  {row.span && <span className="ev-forest-span-badge ev-mono">{row.span}</span>}
-                  <span className="ev-compaction-forest-text">{row.text}</span>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <pre className="ev-pre ev-compaction-pre">{item.summary}</pre>
           )}
         </div>
       )}
@@ -462,7 +396,9 @@ function renderDisplayItem(item: DisplayItem, ctx: ItemRenderContext): ReactNode
     }
 
     case "compaction":
-      return <CompactionItemView item={item} setRootRef={setRootRef} />;
+      return (
+        <CompactionItemView item={item} setRootRef={setRootRef} onInspectTicket={onInspectTicket} />
+      );
 
     case "reset":
       return (

@@ -747,10 +747,6 @@
   word-break: break-word;
 }
 
-.ev-compaction-pre {
-  margin-top: 6px;
-}
-
 .ev-worked {
   display: flex;
   flex-direction: column;
@@ -1655,12 +1651,6 @@
 .ev-tool-todo-row[data-status="removed"] .ev-tool-todo-text {
   color: var(--ev-danger);
   text-decoration: line-through;
-}
-
-.ev-tool-memory-list {
-  padding: 8px 10px;
-  max-height: 320px;
-  overflow-y: auto;
 }
 
 .ev-thinking-body {
