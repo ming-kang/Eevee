@@ -315,7 +315,7 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
 
     delete: guardAsync(assertOpen, async (projectId) => {
       deps.requireProject(projectId);
-      await deps.pool.deleteOpenProject(projectId, async () => {
+      await deps.pool.deleteProject(projectId, async () => {
         deps.store.deleteProject(projectId);
         await cancelUnreferencedOAuthSessions(deps.mcp);
         const paths = projectPaths(deps.layout, projectId);
