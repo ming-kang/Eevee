@@ -18,6 +18,7 @@ export function DisclosureLine({
   hideIconInsideWorked = true,
   summary,
   trailing,
+  trailingAction,
   children,
 }: {
   readonly ref?: Ref<HTMLDivElement>;
@@ -33,6 +34,7 @@ export function DisclosureLine({
   readonly hideIconInsideWorked?: boolean;
   readonly summary: ReactNode;
   readonly trailing?: ReactNode;
+  readonly trailingAction?: ReactNode;
   readonly children?: ReactNode;
 }) {
   const insideWorked = useInsideWorked();
@@ -55,6 +57,32 @@ export function DisclosureLine({
   const chevronAtEnd = chevronPosition === "end";
   const showGlyph = Boolean(icon) && !chevronAtEnd && !(insideWorked && hideIconInsideWorked);
 
+  const triggerNode = (
+    <ProgressiveDisclosure.Trigger
+      className="ev-proc-trigger"
+      data-has-icon={showGlyph ? "true" : undefined}
+      data-chevron-end={chevronAtEnd || undefined}
+      data-has-trailing={trailing && !trailingAction ? "true" : undefined}
+    >
+      {!chevronAtEnd && (
+        <span className="ev-proc-icon-slot" aria-hidden="true">
+          {showGlyph && <span className="ev-proc-glyph">{icon}</span>}
+          <ChevronRightIcon width={iconSize} height={iconSize} className="ev-proc-chev" />
+        </span>
+      )}
+      {summary}
+      {chevronAtEnd && (
+        <ChevronRightIcon
+          width={iconSize}
+          height={iconSize}
+          className="ev-proc-chev ev-proc-chev-end"
+          aria-hidden="true"
+        />
+      )}
+      {trailing && !trailingAction && <span className="ev-proc-trailing">{trailing}</span>}
+    </ProgressiveDisclosure.Trigger>
+  );
+
   return (
     <ProgressiveDisclosure.Root
       ref={ref}
@@ -65,29 +93,17 @@ export function DisclosureLine({
       data-nested={insideWorked || undefined}
       data-chevron-end={chevronAtEnd || undefined}
     >
-      <ProgressiveDisclosure.Trigger
-        className="ev-proc-trigger"
-        data-has-icon={showGlyph ? "true" : undefined}
-        data-chevron-end={chevronAtEnd || undefined}
-        data-has-trailing={trailing ? "true" : undefined}
-      >
-        {!chevronAtEnd && (
-          <span className="ev-proc-icon-slot" aria-hidden="true">
-            {showGlyph && <span className="ev-proc-glyph">{icon}</span>}
-            <ChevronRightIcon width={iconSize} height={iconSize} className="ev-proc-chev" />
+      {trailingAction ? (
+        <div className="ev-proc-row">
+          {triggerNode}
+          <span className="ev-proc-trailing">
+            {trailing}
+            {trailingAction}
           </span>
-        )}
-        {summary}
-        {chevronAtEnd && (
-          <ChevronRightIcon
-            width={iconSize}
-            height={iconSize}
-            className="ev-proc-chev ev-proc-chev-end"
-            aria-hidden="true"
-          />
-        )}
-        {trailing && <span className="ev-proc-trailing">{trailing}</span>}
-      </ProgressiveDisclosure.Trigger>
+        </div>
+      ) : (
+        triggerNode
+      )}
       {children ? (
         <ProgressiveDisclosure.Panel className="ev-proc-panel">
           <div className="ev-proc-panel-inner">{children}</div>

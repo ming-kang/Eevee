@@ -24,6 +24,7 @@ export type TranscriptViewProps = {
   readonly loadingOlder: boolean;
   readonly onLoadOlder: () => void;
   readonly onInspectTicket?: (ticketId: TicketId) => void;
+  readonly onOpenTasks?: () => void;
   readonly findOpen?: boolean;
   readonly onCloseFind?: () => void;
   readonly needsAttention?: boolean;
@@ -38,6 +39,7 @@ export function TranscriptView({
   loadingOlder,
   onLoadOlder,
   onInspectTicket,
+  onOpenTasks,
   findOpen = false,
   onCloseFind,
   needsAttention = false,
@@ -244,6 +246,7 @@ export function TranscriptView({
               key={item.key}
               item={item}
               onInspectTicket={onInspectTicket}
+              onOpenTasks={onOpenTasks}
               highlightKey={activeMatchKey}
               registerItemNode={registerItemNode}
             />

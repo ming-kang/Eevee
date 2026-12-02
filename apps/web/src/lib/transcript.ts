@@ -1,4 +1,8 @@
-export { extractText } from "./transcript/content.ts";
+export {
+  extractText,
+  extractToolResultParts,
+  stripHarnessDiagnosticsBlock,
+} from "./transcript/content.ts";
 export {
   closedWorkedItems,
   countWork,
@@ -16,6 +20,28 @@ export {
   toolActivity,
 } from "./transcript/reduce.ts";
 export { findMatches, itemSearchText, outlineEntries } from "./transcript/search.ts";
+export {
+  basenameOf,
+  type CodemodeOutputSection,
+  classifyTool,
+  describeNestedCall,
+  describeToolStep,
+  diffLinesToUnifiedRows,
+  formatLineRange,
+  type GrepFileGroup,
+  type ParsedTicketSnapshot,
+  parseCodemodeOutput,
+  parseGrepOutput,
+  parseMcpToolName,
+  parseTicketSnapshot,
+  parseTodoChecklist,
+  parseUnifiedPatch,
+  summarizeCodemodeCalls,
+  type TodoChecklistEntry,
+  type ToolCategory,
+  type ToolHeadline,
+  type UnifiedDiffRow,
+} from "./transcript/tool-presenters.ts";
 export type {
   ActivityCount,
   ActivityKind,
@@ -26,6 +52,7 @@ export type {
   DisplayItem,
   EditSummary,
   FindMatch,
+  NestedToolCallView,
   NoticeInfo,
   OutlineEntry,
   OutlineSection,

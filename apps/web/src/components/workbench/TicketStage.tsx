@@ -553,6 +553,7 @@ function TicketExecutionView({
           loadingOlder={conv.loadingOlder}
           onLoadOlder={() => void conv.loadOlder()}
           onInspectTicket={onInspectTicket}
+          onOpenTasks={() => onInspectTicket(ticket.id, "tasks")}
           findOpen={findOpen}
           onCloseFind={() => setFindOpen(false)}
           needsAttention={ticketView.pendingInboxCount > 0}

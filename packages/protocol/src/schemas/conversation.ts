@@ -69,6 +69,8 @@ export const EntryModelMessageSchema = obj(
     toolName: opt(str()),
     toolCallId: opt(str()),
     isError: opt(bool()),
+    details: opt(unknown()),
+    durationMs: opt(num()),
     stopReason: opt(str()),
     errorMessage: opt(str()),
     timestamp: opt(num()),

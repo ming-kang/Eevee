@@ -1,6 +1,7 @@
 import {
   type EntryModelMessagePayload,
   type EntryRecordPayload,
+  type LiveNestedToolSlot,
   type LiveToolDiagnostic,
   type LiveToolSlot,
   type ParsedConversationLive,
@@ -14,6 +15,7 @@ import {
   extractText,
   extractThinking,
   extractToolCalls,
+  extractToolResultParts,
   extractUserParts,
   formatToolLabel,
 } from "./content.ts";
@@ -22,6 +24,7 @@ import type {
   AssistantMeta,
   ContextUsage,
   DisplayItem,
+  NestedToolCallView,
   NoticeInfo,
   ToolDiagnosticItem,
   ToolStep,
@@ -105,13 +108,19 @@ function collectToolResults(entries: readonly EntryRecordPayload[]): Map<string,
       continue;
     }
     const diagnostics = toToolDiagnosticItems(parseToolResultDiagnostics(entry.data));
+    const hasDiagnostics = diagnostics !== undefined && diagnostics.length > 0;
     for (const msg of entry.model ?? []) {
       if (msg.role !== "toolResult" || typeof msg.toolCallId !== "string") continue;
       const resultAt = extractTimestamp(msg);
+      const durationMs = finiteNumber(msg.durationMs);
+      const parts = extractToolResultParts(msg.content, hasDiagnostics);
       results.set(msg.toolCallId, {
-        text: extractText(msg.content),
+        text: parts.text,
         isError: msg.isError === true,
+        ...(parts.images.length > 0 ? { images: parts.images } : {}),
+        ...(msg.details !== undefined ? { details: msg.details } : {}),
         ...(diagnostics ? { diagnostics } : {}),
+        ...(durationMs !== undefined ? { durationMs } : {}),
         ...(resultAt !== undefined ? { at: resultAt } : {}),
       });
     }
@@ -140,8 +149,37 @@ function parseNoticeInfo(entry: EntryRecordPayload): NoticeInfo {
   };
 }
 
-function liveSlotToToolStep(slot: LiveToolSlot): ToolStep {
+function nestedSlotToView(slot: LiveNestedToolSlot): NestedToolCallView {
+  const status: NestedToolCallView["status"] =
+    slot.status === "done" ? (slot.summary?.isError ? "error" : "ok") : "running";
+  return {
+    id: slot.callId,
+    name: slot.name,
+    ...(slot.arguments ? { arguments: slot.arguments } : {}),
+    status,
+    ...(slot.summary?.durationMs !== undefined ? { durationMs: slot.summary.durationMs } : {}),
+    ...(slot.summary?.error ? { error: slot.summary.error } : {}),
+  };
+}
+
+function groupLiveNestedTools(
+  slots: readonly LiveNestedToolSlot[],
+): Map<string, NestedToolCallView[]> {
+  const byParent = new Map<string, NestedToolCallView[]>();
+  for (const slot of slots) {
+    const list = byParent.get(slot.parentCallId) ?? [];
+    list.push(nestedSlotToView(slot));
+    byParent.set(slot.parentCallId, list);
+  }
+  return byParent;
+}
+
+function liveSlotToToolStep(
+  slot: LiveToolSlot,
+  nestedByParent: ReadonlyMap<string, readonly NestedToolCallView[]>,
+): ToolStep {
   const diagnostics = toToolDiagnosticItems(slot.diagnostics);
+  const nestedCalls = nestedByParent.get(slot.callId);
   return {
     id: slot.callId,
     name: slot.name,
@@ -149,6 +187,8 @@ function liveSlotToToolStep(slot: LiveToolSlot): ToolStep {
     arguments: {},
     status: slot.status,
     ...(slot.output !== undefined ? { streamingOutput: slot.output } : {}),
+    ...(slot.details !== undefined ? { details: slot.details } : {}),
+    ...(nestedCalls && nestedCalls.length > 0 ? { nestedCalls } : {}),
     ...(diagnostics ? { diagnostics } : {}),
   };
 }
@@ -158,7 +198,9 @@ function partialCallToToolStep(call: ExtractedToolCall): ToolStep {
     id: call.id,
     name: call.name,
     label: formatToolLabel(call.name, call.arguments),
+    ...(call.namespace ? { namespace: call.namespace } : {}),
     arguments: call.arguments,
+    ...(call.argumentsError ? { argumentsError: call.argumentsError } : {}),
     status: "running",
   };
 }
@@ -225,6 +267,8 @@ function mergeLiveToolSteps(
             ...(active.streamingOutput !== undefined
               ? { streamingOutput: active.streamingOutput }
               : {}),
+            ...(active.details !== undefined ? { details: active.details } : {}),
+            ...(active.nestedCalls !== undefined ? { nestedCalls: active.nestedCalls } : {}),
             ...(active.diagnostics !== undefined ? { diagnostics: active.diagnostics } : {}),
           }
         : step,
@@ -263,7 +307,8 @@ export function buildDisplayItems(
   live: ParsedConversationLive,
 ): DisplayItem[] {
   const resultsByCallId = collectToolResults(entries);
-  const activeToolSteps = live.activeTools.map(liveSlotToToolStep);
+  const nestedByParent = groupLiveNestedTools(live.nestedTools ?? []);
+  const activeToolSteps = live.activeTools.map((slot) => liveSlotToToolStep(slot, nestedByParent));
   const partialToolSteps = live.partialToolCalls.map(partialCallToToolStep);
   const liveToolsById = new Map(activeToolSteps.map((slot) => [slot.id, slot]));
   const renderedToolCallIds = new Set<string>();

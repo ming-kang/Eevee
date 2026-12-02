@@ -109,6 +109,36 @@ export const LiveToolSlotSchema = obj(
 );
 export type LiveToolSlot = Static<typeof LiveToolSlotSchema>;
 
+export const LiveNestedToolSummarySchema = obj(
+  {
+    isError: bool(),
+    durationMs: opt(num()),
+    error: opt(str()),
+  },
+  { open: true },
+);
+export type LiveNestedToolSummary = Static<typeof LiveNestedToolSummarySchema>;
+
+export const LiveNestedToolSlotSchema = obj(
+  {
+    callId: str(),
+    parentCallId: str(),
+    parentTaskId: num(),
+    taskId: num(),
+    name: str(),
+    status: LiveToolSlotStatusSchema,
+    arguments: opt(obj({}, { open: true })),
+    output: opt(str()),
+    droppedBytes: opt(num()),
+    droppedLines: opt(num()),
+    details: opt(unknown()),
+    diagnostics: opt(arr(LiveToolDiagnosticSchema)),
+    summary: opt(LiveNestedToolSummarySchema),
+  },
+  { open: true },
+);
+export type LiveNestedToolSlot = Static<typeof LiveNestedToolSlotSchema>;
+
 export const LiveRunFailureSchema = obj(
   {
     taskId: opt(num()),
@@ -154,7 +184,7 @@ export const LiveDocPayloadSchema = obj(
       ),
     ),
     tools: opt(arr(LiveToolSlotSchema)),
-    nestedTools: opt(arr(obj({}, { open: true }))),
+    nestedTools: opt(arr(LiveNestedToolSlotSchema)),
     compactions: opt(arr(obj({}, { open: true }))),
     compactionFailure: opt(obj({}, { open: true })),
     runFailure: opt(LiveRunFailureSchema),

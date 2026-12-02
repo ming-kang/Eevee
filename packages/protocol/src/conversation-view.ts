@@ -6,6 +6,7 @@ import type {
 } from "./schemas/common.ts";
 import type { ConversationViewPayload } from "./schemas/conversation.ts";
 import {
+  type LiveNestedToolSlot,
   type LiveToolSlot,
   parseAgentDocPayload,
   parseConversationInboxDocPayload,
@@ -17,6 +18,8 @@ export type ExtractedToolCall = {
   readonly id: string;
   readonly name: string;
   readonly arguments: Record<string, unknown>;
+  readonly namespace?: string;
+  readonly argumentsError?: string;
 };
 
 export type ParsedConversationLive = {
@@ -27,6 +30,7 @@ export type ParsedConversationLive = {
   readonly partialThinking: string;
   readonly partialToolCalls: readonly ExtractedToolCall[];
   readonly activeTools: readonly LiveToolSlot[];
+  readonly nestedTools: readonly LiveNestedToolSlot[];
   readonly compacting: boolean;
   readonly retryError?: string;
   readonly retryAt?: number;
@@ -71,6 +75,7 @@ const EMPTY_LIVE: ParsedConversationLive = {
   partialThinking: "",
   partialToolCalls: [],
   activeTools: [],
+  nestedTools: [],
   compacting: false,
 };
 
@@ -115,6 +120,12 @@ export function extractContentToolCalls(content: unknown): ExtractedToolCall[] {
         id: block.id,
         name: block.name,
         arguments: isRecord(block.arguments) ? block.arguments : {},
+        ...(typeof block.namespace === "string" && block.namespace.length > 0
+          ? { namespace: block.namespace }
+          : {}),
+        ...(typeof block.argumentsError === "string" && block.argumentsError.length > 0
+          ? { argumentsError: block.argumentsError }
+          : {}),
       });
     }
   }
@@ -162,6 +173,7 @@ function parseLive(raw: unknown): ParsedConversationLive {
     partialThinking: extractContentThinking(partialContent),
     partialToolCalls: extractContentToolCalls(partialContent),
     activeTools: doc.tools ?? [],
+    nestedTools: doc.nestedTools ?? [],
     compacting: (doc.compactions?.length ?? 0) > 0,
     ...(doc.generation?.retry === undefined
       ? {}

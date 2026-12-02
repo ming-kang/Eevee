@@ -12,14 +12,29 @@ export type ToolDiagnosticItem = {
   readonly code?: string;
 };
 
+export type NestedToolCallView = {
+  readonly id: string;
+  readonly name: string;
+  readonly arguments?: Record<string, unknown>;
+  readonly argsText?: string;
+  readonly status: "running" | "ok" | "error" | "cancelled";
+  readonly durationMs?: number;
+  readonly error?: string;
+};
+
 export type ToolStep = {
   readonly id: string;
   readonly name: string;
   readonly label: string;
+  readonly namespace?: string;
   readonly arguments: Record<string, unknown>;
+  readonly argumentsError?: string;
   readonly status: "pending" | "running" | "sleeping" | "waiting" | "done" | "error";
   readonly outputText?: string;
   readonly streamingOutput?: string;
+  readonly images?: readonly UserImagePart[];
+  readonly details?: unknown;
+  readonly nestedCalls?: readonly NestedToolCallView[];
   readonly isError?: boolean;
   readonly diagnostics?: readonly ToolDiagnosticItem[];
   readonly durationMs?: number;
@@ -28,10 +43,14 @@ export type ToolStep = {
 export type DispatchAction = {
   readonly id: string;
   readonly tool: string;
+  readonly action?: string;
   readonly verb: string;
   readonly target?: string;
   readonly ticketId?: TicketId;
   readonly detail?: string;
+  readonly promptText?: string;
+  readonly durationMs?: number;
+  readonly diagnostics?: readonly ToolDiagnosticItem[];
   readonly status: "run" | "ok" | "err";
 };
 
@@ -108,9 +127,13 @@ export type DisplayItem =
   | {
       readonly kind: "bash";
       readonly key: string;
+      readonly shell: "bash" | "powershell";
       readonly command: string;
       readonly status: "run" | "ok" | "err";
       readonly output: string;
+      readonly exitCode?: number;
+      readonly backgroundTaskId?: string;
+      readonly fullOutputPath?: string;
       readonly diagnostics?: readonly ToolDiagnosticItem[];
       readonly durationMs?: number;
       readonly at?: number;
@@ -122,6 +145,9 @@ export type DisplayItem =
       readonly path: string;
       readonly status: "run" | "ok" | "err";
       readonly diff: readonly DiffLine[];
+      readonly patch?: string;
+      readonly firstChangedLine?: number;
+      readonly content?: string;
       readonly added: number;
       readonly removed: number;
       readonly error?: string;

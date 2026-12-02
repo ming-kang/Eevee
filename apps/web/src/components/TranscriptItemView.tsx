@@ -4,24 +4,25 @@ import {
   CheckIcon,
   ContentCopyIcon,
   DescriptionIcon,
-  EditIcon,
-  HubIcon,
-  TerminalIcon,
 } from "@earendil-works/elanor-icons-react";
 import { Chip } from "@earendil-works/elanor-react";
 import type { TicketId } from "@eevee/protocol";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { formatBytes, formatClock, formatDurationMs, shortPath } from "../lib/format.ts";
+import { formatBytes, formatClock } from "../lib/format.ts";
 import { type LocaleKey, useI18n } from "../lib/i18n.ts";
 import { copyToClipboard } from "../lib/markdown-utils.ts";
 import { showToast } from "../lib/toasts.ts";
-import type { DisplayItem, ToolDiagnosticItem } from "../lib/transcript.ts";
+import type { DisplayItem } from "../lib/transcript.ts";
 import { AttachmentLightbox, type LightboxImage } from "./AttachmentLightbox.tsx";
 import { EvTooltip } from "./EvTooltip.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { AssistantFooter } from "./transcript/AssistantFooter.tsx";
 import { DisclosureLine } from "./transcript/DisclosureLine.tsx";
 import { noticeMetaLabel } from "./transcript/noticeMeta.ts";
+import { DispatchToolView } from "./transcript/tools/DispatchToolView.tsx";
+import { EditToolView } from "./transcript/tools/EditToolView.tsx";
+import { ShellToolView } from "./transcript/tools/ShellToolView.tsx";
+import { ToolStepView } from "./transcript/tools/ToolStepView.tsx";
 import { useInsideWorked } from "./transcript/WorkedContext.ts";
 import { WorkedGroupView } from "./transcript/WorkedGroupView.tsx";
 
@@ -31,6 +32,7 @@ type ItemRenderContext = {
   readonly t: TranslateFn;
   readonly insideWorked: boolean;
   readonly onInspectTicket?: (ticketId: TicketId) => void;
+  readonly onOpenTasks?: () => void;
   readonly onPreviewImage: (image: LightboxImage) => void;
   readonly highlightKey?: string;
   readonly wrapClass?: string;
@@ -39,143 +41,9 @@ type ItemRenderContext = {
   readonly flashEditKey?: string;
 };
 
-function RowDuration({ ms }: { readonly ms: number | undefined }) {
-  if (ms === undefined || ms < 1000) return null;
-  return <span className="ev-proc-duration ev-mono ev-num">{formatDurationMs(ms)}</span>;
-}
-
 function mergeClasses(...names: Array<string | undefined>): string | undefined {
   const joined = names.filter(Boolean).join(" ");
   return joined.length > 0 ? joined : undefined;
-}
-
-function diagnosticTone(severity: string): "negative" | "warning" | "info" | "muted" {
-  const normalized = severity.toLowerCase();
-  if (normalized === "error") return "negative";
-  if (normalized === "warning" || normalized === "warn") return "warning";
-  if (normalized === "info") return "info";
-  return "muted";
-}
-
-function ToolDiagnosticsList({
-  diagnostics,
-}: {
-  readonly diagnostics: readonly ToolDiagnosticItem[] | undefined;
-}) {
-  if (!diagnostics || diagnostics.length === 0) return null;
-  const seen = new Map<string, number>();
-  return (
-    <div className="ev-diagnostic-list ev-tool-diagnostics">
-      {diagnostics.map((diag) => {
-        const baseKey = `${diag.severity}:${diag.code ?? ""}:${diag.message}`;
-        const count = seen.get(baseKey) ?? 0;
-        seen.set(baseKey, count + 1);
-        const key = count === 0 ? baseKey : `${baseKey}#${count}`;
-        return (
-          <div key={key} className="ev-diagnostic-item">
-            <span className="eevee-badge" data-tone={diagnosticTone(diag.severity)}>
-              {diag.severity}
-            </span>
-            {diag.code && <span className="ev-chip-id">{diag.code}</span>}
-            <span>{diag.message}</span>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-function EditDisclosure({
-  item,
-  revealed,
-  flashing,
-  wrapClass,
-  setRootRef,
-}: {
-  readonly item: Extract<DisplayItem, { kind: "edit" }>;
-  readonly revealed: boolean;
-  readonly flashing: boolean;
-  readonly wrapClass?: string;
-  readonly setRootRef: (el: HTMLElement | null) => void;
-}) {
-  const { t } = useI18n();
-  const rootRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (revealed) {
-      rootRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
-    }
-  }, [revealed]);
-
-  const setRefs = useCallback(
-    (el: HTMLDivElement | null) => {
-      rootRef.current = el;
-      setRootRef(el);
-    },
-    [setRootRef],
-  );
-
-  const verb =
-    item.status === "run"
-      ? item.action === "write"
-        ? t("transcript.edit.writing")
-        : t("transcript.edit.editing")
-      : item.action === "write"
-        ? t("transcript.edit.wrote")
-        : t("transcript.edit.edited");
-
-  return (
-    <DisclosureLine
-      ref={setRefs}
-      itemKey={item.key}
-      wrapClass={mergeClasses(wrapClass, flashing ? "flash" : undefined)}
-      live={item.status === "run"}
-      forceOpen={revealed}
-      icon={<EditIcon width={13} height={13} />}
-      summary={
-        <>
-          <span
-            className={mergeClasses(
-              "ev-proc-label",
-              item.status === "run" ? "ev-shimmer" : undefined,
-            )}
-          >
-            {verb}
-          </span>
-          <EvTooltip content={item.path} side="top">
-            <span className="ev-mono ev-truncate ev-proc-summary-mono">{shortPath(item.path)}</span>
-          </EvTooltip>
-          {item.status === "err" ? (
-            <span className="ev-minus">{t("transcript.failed")}</span>
-          ) : (
-            (item.added > 0 || item.removed > 0) && (
-              <span className="ev-mono ev-num ev-diff-counts">
-                {item.added > 0 && <span className="ev-plus">+{item.added}</span>}
-                {item.removed > 0 && <span className="ev-minus">−{item.removed}</span>}
-              </span>
-            )
-          )}
-        </>
-      }
-      trailing={<RowDuration ms={item.durationMs} />}
-    >
-      <div className="ev-proc-body ev-proc-step-stack">
-        {item.error ? (
-          <div className="ev-error-banner">{item.error}</div>
-        ) : item.diff.length > 0 ? (
-          <div className="ev-diff-box">
-            {item.diff.map((line) => (
-              <div key={`${item.key}:${line.id}`} className={`ev-diff-line ${line.k}`}>
-                <span>{line.k === "add" ? "+" : line.k === "del" ? "−" : " "}</span>
-                <span>{line.text}</span>
-              </div>
-            ))}
-          </div>
-        ) : null}
-        <ToolDiagnosticsList diagnostics={item.diagnostics} />
-      </div>
-    </DisclosureLine>
-  );
 }
 
 const USER_COLLAPSE_MAX_PX = 148;
@@ -413,6 +281,7 @@ function renderDisplayItem(item: DisplayItem, ctx: ItemRenderContext): ReactNode
     t,
     insideWorked,
     onInspectTicket,
+    onOpenTasks,
     onPreviewImage,
     highlightKey,
     wrapClass,
@@ -508,36 +377,17 @@ function renderDisplayItem(item: DisplayItem, ctx: ItemRenderContext): ReactNode
 
     case "bash":
       return (
-        <DisclosureLine
-          ref={setRootRef}
-          itemKey={item.key}
+        <ShellToolView
+          item={item}
           wrapClass={wrapClass}
-          live={item.status === "run"}
-          forceOpen={item.status === "err"}
-          icon={<TerminalIcon width={13} height={13} />}
-          summary={
-            <>
-              <span className={`ev-truncate${item.status === "run" ? " ev-shimmer" : ""}`}>
-                {item.status === "run" ? t("transcript.bash.running") : t("transcript.bash.done")}{" "}
-                <span className="ev-mono ev-proc-summary-mono">{item.command}</span>
-              </span>
-              {item.status === "err" && <span className="ev-minus">{t("transcript.failed")}</span>}
-            </>
-          }
-          trailing={<RowDuration ms={item.durationMs} />}
-        >
-          {(item.output || (item.diagnostics && item.diagnostics.length > 0)) && (
-            <div className="ev-proc-body ev-proc-step-stack">
-              {item.output && <pre className="ev-pre">{item.output}</pre>}
-              <ToolDiagnosticsList diagnostics={item.diagnostics} />
-            </div>
-          )}
-        </DisclosureLine>
+          setRootRef={setRootRef}
+          onOpenTasks={onOpenTasks}
+        />
       );
 
     case "edit":
       return (
-        <EditDisclosure
+        <EditToolView
           item={item}
           revealed={item.key === revealedEditKey}
           flashing={item.key === flashEditKey}
@@ -546,103 +396,26 @@ function renderDisplayItem(item: DisplayItem, ctx: ItemRenderContext): ReactNode
         />
       );
 
-    case "dispatch": {
-      const summaryText = item.actions
-        .map((a) => `${a.verb}${a.target ? ` ${a.target}` : ""}`)
-        .join(" · ");
-      const hasErr = item.actions.some((a) => a.status === "err");
+    case "dispatch":
       return (
-        <DisclosureLine
-          ref={setRootRef}
-          itemKey={item.key}
+        <DispatchToolView
+          item={item}
           wrapClass={wrapClass}
-          icon={<HubIcon width={13} height={13} />}
-          summary={
-            <>
-              <span className={`ev-truncate${item.live ? " ev-shimmer" : ""}`}>{summaryText}</span>
-              {hasErr && <span className="ev-minus">{t("transcript.failed")}</span>}
-            </>
-          }
-        >
-          <div className="ev-proc-body ev-proc-stack">
-            {item.actions.map((act) => {
-              const ticketId = act.ticketId;
-              return (
-                <div key={act.id} className="ev-dispatch-card">
-                  <div className="ev-dispatch-head">
-                    <span className="ev-dispatch-verb">{act.verb}</span>
-                    {ticketId && onInspectTicket ? (
-                      <button
-                        type="button"
-                        className="ev-ticket-mention-pill"
-                        onClick={() => onInspectTicket(ticketId)}
-                      >
-                        @{ticketId}
-                      </button>
-                    ) : (
-                      act.target && <span className="ev-chip-id">{act.target}</span>
-                    )}
-                  </div>
-                  {act.detail && <span className="ev-dispatch-detail">{act.detail}</span>}
-                </div>
-              );
-            })}
-          </div>
-        </DisclosureLine>
+          setRootRef={setRootRef}
+          onInspectTicket={onInspectTicket}
+        />
       );
-    }
 
     case "tools": {
-      const renderStepRow = (step: (typeof item.steps)[number]) => {
-        const stepLive =
-          step.status === "running" ||
-          step.status === "pending" ||
-          step.status === "sleeping" ||
-          step.status === "waiting";
-        const hasDetail =
-          Object.keys(step.arguments).length > 0 ||
-          Boolean(step.outputText ?? step.streamingOutput) ||
-          Boolean(step.diagnostics && step.diagnostics.length > 0);
-        const stepLabel = step.label !== step.name ? step.label : "";
-        return (
-          <DisclosureLine
-            key={step.id}
-            iconSize={14}
-            live={stepLive}
-            forceOpen={step.status === "error"}
-            icon={insideWorked ? undefined : <BuildIcon width={13} height={13} />}
-            summary={
-              <>
-                <span
-                  className={mergeClasses(
-                    "ev-mono ev-step-name",
-                    stepLive ? "ev-shimmer" : undefined,
-                  )}
-                >
-                  {step.name}
-                </span>
-                {stepLabel && <span className="ev-truncate ev-proc-summary-mono">{stepLabel}</span>}
-                {step.status === "error" && (
-                  <span className="ev-minus">{t("transcript.errorSuffix")}</span>
-                )}
-              </>
-            }
-            trailing={<RowDuration ms={step.durationMs} />}
-          >
-            {hasDetail && (
-              <div className="ev-proc-body ev-proc-step-stack">
-                {Object.keys(step.arguments).length > 0 && (
-                  <pre className="ev-pre">{JSON.stringify(step.arguments, null, 2)}</pre>
-                )}
-                {(step.outputText ?? step.streamingOutput) && (
-                  <pre className="ev-pre">{step.outputText ?? step.streamingOutput}</pre>
-                )}
-                <ToolDiagnosticsList diagnostics={step.diagnostics} />
-              </div>
-            )}
-          </DisclosureLine>
-        );
-      };
+      const renderStep = (step: (typeof item.steps)[number]) => (
+        <ToolStepView
+          key={step.id}
+          step={step}
+          onInspectTicket={onInspectTicket}
+          onOpenTasks={onOpenTasks}
+          onPreviewImage={onPreviewImage}
+        />
+      );
 
       if (insideWorked || item.steps.length === 1) {
         return (
@@ -651,7 +424,7 @@ function renderDisplayItem(item: DisplayItem, ctx: ItemRenderContext): ReactNode
             className={mergeClasses("ev-tools-flat", wrapClass)}
             data-item-key={item.key}
           >
-            {item.steps.map(renderStepRow)}
+            {item.steps.map(renderStep)}
           </div>
         );
       }
@@ -674,12 +447,16 @@ function renderDisplayItem(item: DisplayItem, ctx: ItemRenderContext): ReactNode
           icon={<BuildIcon width={13} height={13} />}
           summary={
             <>
-              <span className={`ev-truncate${item.live ? " ev-shimmer" : ""}`}>{label}</span>
-              {hasErr && <span className="ev-minus">{t("transcript.errorSuffix")}</span>}
+              <span className={`ev-truncate${item.live ? " ev-shiny" : ""}`}>{label}</span>
+              {hasErr && (
+                <span className="ev-tool-meta-pill" data-tone="danger">
+                  {t("transcript.errorSuffix")}
+                </span>
+              )}
             </>
           }
         >
-          <div className="ev-proc-body ev-proc-stack">{item.steps.map(renderStepRow)}</div>
+          <div className="ev-proc-body ev-proc-stack">{item.steps.map(renderStep)}</div>
         </DisclosureLine>
       );
     }
@@ -705,6 +482,7 @@ function renderDisplayItem(item: DisplayItem, ctx: ItemRenderContext): ReactNode
               key={child.key}
               item={child}
               onInspectTicket={onInspectTicket}
+              onOpenTasks={onOpenTasks}
               highlightKey={highlightKey}
               revealedEditKey={childRevealedEditKey}
               flashEditKey={childFlashEditKey}
@@ -746,6 +524,7 @@ function renderDisplayItem(item: DisplayItem, ctx: ItemRenderContext): ReactNode
 export function TranscriptItemView({
   item,
   onInspectTicket,
+  onOpenTasks,
   highlightKey,
   registerItemNode,
   revealedEditKey,
@@ -753,6 +532,7 @@ export function TranscriptItemView({
 }: {
   readonly item: DisplayItem;
   readonly onInspectTicket?: (ticketId: TicketId) => void;
+  readonly onOpenTasks?: () => void;
   readonly highlightKey?: string;
   readonly registerItemNode?: (key: string, el: HTMLElement | null) => void;
   readonly revealedEditKey?: string;
@@ -775,6 +555,7 @@ export function TranscriptItemView({
         t,
         insideWorked,
         onInspectTicket,
+        onOpenTasks,
         onPreviewImage: setLightboxImage,
         highlightKey,
         wrapClass: highlightKey === item.key ? "ev-find-current" : undefined,

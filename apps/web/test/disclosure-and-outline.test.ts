@@ -166,6 +166,7 @@ describe("live worklog grouping and activity pose derivation", () => {
       partialThinking: "",
       partialToolCalls: [],
       activeTools: [],
+      nestedTools: [],
       compacting: false,
     };
 

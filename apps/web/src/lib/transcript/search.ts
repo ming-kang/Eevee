@@ -101,7 +101,12 @@ export function itemSearchText(item: DisplayItem): string {
     case "edit":
       return `${item.path}\n${item.diff.map((d) => d.text).join("\n")}`;
     case "dispatch":
-      return item.actions.map((a) => `${a.verb} ${a.target ?? ""} ${a.detail ?? ""}`).join("\n");
+      return item.actions
+        .map(
+          (a) =>
+            `${a.verb} ${a.ticketId ?? ""} ${a.target ?? ""} ${a.promptText ?? ""} ${a.detail ?? ""}`,
+        )
+        .join("\n");
     case "tools":
       return item.steps.map((s) => `${s.name} ${s.label} ${s.outputText ?? ""}`).join("\n");
     case "worked":

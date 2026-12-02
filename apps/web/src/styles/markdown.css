@@ -50,6 +50,88 @@
   margin: 0.8em 0;
 }
 
+.eevee-markdown.ev-md-compact {
+  font-family: var(--semantic-font-family-ui);
+  font-size: 0.8rem;
+  line-height: 1.55;
+  color: var(--ev-fg-muted);
+}
+
+.eevee-markdown.ev-md-compact p,
+.eevee-markdown.ev-md-compact li,
+.eevee-markdown.ev-md-compact blockquote {
+  font-family: var(--semantic-font-family-ui);
+  font-size: 0.8rem;
+  line-height: 1.55;
+  color: inherit;
+}
+
+.eevee-markdown.ev-md-compact p {
+  margin: 0.35em 0;
+}
+
+.eevee-markdown.ev-md-compact h1,
+.eevee-markdown.ev-md-compact h2,
+.eevee-markdown.ev-md-compact h3 {
+  font-family: var(--semantic-font-family-ui);
+  font-size: 0.84rem;
+  font-weight: 600;
+  line-height: 1.38;
+  letter-spacing: -0.01em;
+  color: var(--ev-fg);
+  margin: 0.75em 0 0.25em;
+}
+
+.eevee-markdown.ev-md-compact h4,
+.eevee-markdown.ev-md-compact h5,
+.eevee-markdown.ev-md-compact h6 {
+  font-family: var(--semantic-font-family-ui);
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.38;
+  color: var(--ev-fg);
+  margin: 0.65em 0 0.2em;
+}
+
+.eevee-markdown.ev-md-compact > :first-child {
+  margin-top: 0;
+}
+
+.eevee-markdown.ev-md-compact > :last-child {
+  margin-bottom: 0;
+}
+
+.eevee-markdown.ev-md-compact ul,
+.eevee-markdown.ev-md-compact ol {
+  margin: 0.35em 0;
+  padding-inline-start: 1.25em;
+}
+
+.eevee-markdown.ev-md-compact li + li {
+  margin-top: 0.15em;
+}
+
+.eevee-markdown.ev-md-compact blockquote {
+  margin: 0.45em 0;
+  padding: 0.15em 0 0.15em 0.75em;
+}
+
+.eevee-markdown.ev-md-compact pre,
+.eevee-markdown.ev-md-compact .ev-code-block {
+  margin: 0.45em 0;
+}
+
+.eevee-markdown.ev-md-compact .ev-inline-code-btn {
+  font-size: 0.86em;
+  padding: 0.04em 0.3em;
+}
+
+.eevee-markdown.ev-md-compact .ev-ticket-mention-pill {
+  font-size: 0.74rem;
+  padding: 0 5px;
+  line-height: 1.4;
+}
+
 .ev-inline-code-btn {
   display: inline-flex;
   align-items: baseline;

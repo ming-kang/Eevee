@@ -20,10 +20,10 @@ import {
   Text,
 } from "@earendil-works/elanor-react";
 import type { TicketId } from "@eevee/protocol";
-import { common, createLowlight } from "lowlight";
 import { type MarkedToken, marked, type Token, type Tokens } from "marked";
 import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { detectPreviewKind, type PreviewArtifact } from "../lib/artifact-preview.ts";
+import { highlightCode } from "../lib/code-highlight.tsx";
 import { useI18n } from "../lib/i18n.ts";
 import {
   classifyColumn,
@@ -36,25 +36,7 @@ import { showToast } from "../lib/toasts.ts";
 import { ArtifactPreviewDrawer } from "./ArtifactPreviewDrawer.tsx";
 import { EvTooltip } from "./EvTooltip.tsx";
 
-const lowlight = createLowlight(common);
 const COLLAPSE_LINE_THRESHOLD = 22;
-
-const LANG_ALIASES: Record<string, string> = {
-  mjs: "javascript",
-  cjs: "javascript",
-  js: "javascript",
-  jsx: "javascript",
-  mts: "typescript",
-  cts: "typescript",
-  ts: "typescript",
-  tsx: "typescript",
-  sh: "bash",
-  zsh: "bash",
-  shell: "bash",
-  yml: "yaml",
-  jsonc: "json",
-  py: "python",
-};
 
 const MARKED_TOKEN_TYPES: ReadonlySet<string> = new Set<MarkedToken["type"]>([
   "blockquote",
@@ -82,43 +64,6 @@ const MARKED_TOKEN_TYPES: ReadonlySet<string> = new Set<MarkedToken["type"]>([
 
 function isMarkedToken(token: Token): token is MarkedToken {
   return MARKED_TOKEN_TYPES.has(token.type);
-}
-
-type HastChildren = ReturnType<typeof lowlight.highlight>["children"];
-
-function resolveLanguage(hint: string | undefined): string | undefined {
-  if (!hint) return undefined;
-  const raw = hint.trim().toLowerCase().split(/\s+/)[0] ?? "";
-  const key = LANG_ALIASES[raw] ?? raw;
-  return key && lowlight.registered(key) ? key : undefined;
-}
-
-function renderHast(nodes: HastChildren, prefix: string): ReactNode[] {
-  return nodes.map((node, index) => {
-    const key = `${prefix}.${index}`;
-    if (node.type === "text") return node.value;
-    if (node.type !== "element") return null;
-    const rawCls = node.properties?.className;
-    const className = Array.isArray(rawCls)
-      ? rawCls.filter((c): c is string => typeof c === "string").join(" ")
-      : undefined;
-    return (
-      <span key={key} className={className}>
-        {renderHast(node.children, key)}
-      </span>
-    );
-  });
-}
-
-function highlightCode(code: string, lang: string | undefined): ReactNode {
-  const language = resolveLanguage(lang);
-  if (!language || code.length > 80_000) return code;
-  try {
-    const tree = lowlight.highlight(language, code);
-    return renderHast(tree.children, "hl");
-  } catch {
-    return code;
-  }
 }
 
 function safeHref(href: string | null | undefined): string | undefined {
@@ -616,11 +561,13 @@ function renderBlocks(
 export function Markdown({
   text,
   streaming = false,
+  compact = false,
   headingPrefix,
   onInspectTicket,
 }: {
   readonly text: string;
   readonly streaming?: boolean;
+  readonly compact?: boolean;
   readonly headingPrefix?: string;
   readonly onInspectTicket?: (ticketId: TicketId) => void;
 }) {
@@ -636,7 +583,7 @@ export function Markdown({
   };
   return (
     <>
-      <Prose className="eevee-markdown">
+      <Prose className={compact ? "eevee-markdown ev-md-compact" : "eevee-markdown"}>
         {renderBlocks(tokens, "md", ctx)}
         {streaming && (
           <span
