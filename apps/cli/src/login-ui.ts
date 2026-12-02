@@ -1,5 +1,4 @@
 import { createInterface, type Interface as ReadlineInterface } from "node:readline/promises";
-import { Writable } from "node:stream";
 import type {
   AuthType,
   LoginAuthEvent,
@@ -10,6 +9,7 @@ import type {
 } from "@eevee/protocol";
 import type { EeveeClient } from "@eevee/protocol/client";
 import { withSignalAbort } from "./command-helpers.ts";
+import { createPromptReader, type PromptReader } from "./prompt-reader.ts";
 
 export type LoginUiStreams = {
   readonly stdin?: NodeJS.ReadableStream;
@@ -25,6 +25,7 @@ export type RunProviderLoginOptions = {
   readonly json?: boolean;
   readonly signal?: AbortSignal;
   readonly streams?: LoginUiStreams;
+  readonly prompt?: PromptReader;
 };
 
 export type RunMcpOAuthLoginOptions = {
@@ -40,47 +41,12 @@ export type McpOAuthLoginResult =
   | { readonly ok: true; readonly server: string; readonly projectId?: string }
   | Extract<McpOAuthEvent, { readonly type: "error" }>;
 
-type PromptReader = {
-  readonly rl: ReadlineInterface;
-  question(query: string, signal: AbortSignal): Promise<string>;
-  readSecretLine(query: string, signal: AbortSignal): Promise<string>;
-};
-
 type CancelableSessionContext = {
   readonly signal: AbortSignal;
   setSessionId(id: string): boolean;
-  registerReadline(rl: ReadlineInterface): void;
+  registerReadline(rl: ReadlineInterface, owned?: boolean): void;
   setAbortCleanup(cleanup: () => void): void;
 };
-
-function createPromptReader(
-  stdin: NodeJS.ReadableStream,
-  promptOut: NodeJS.WritableStream,
-  isTTY: boolean,
-): PromptReader {
-  let muted = false;
-  const output = new Writable({
-    write(chunk, encoding, callback) {
-      if (muted) callback();
-      else promptOut.write(chunk, encoding, () => callback());
-    },
-  });
-  const rl = createInterface({ input: stdin, output, terminal: isTTY });
-  return {
-    rl,
-    question: (query, signal) => rl.question(query, { signal }),
-    async readSecretLine(query, signal) {
-      promptOut.write(query);
-      muted = true;
-      try {
-        return await rl.question("", { signal });
-      } finally {
-        muted = false;
-        promptOut.write("\n");
-      }
-    },
-  };
-}
 
 async function withCancelableSession<T>(
   options: {
@@ -95,6 +61,7 @@ async function withCancelableSession<T>(
   let sessionId: string | undefined;
   let cancelPromise: Promise<unknown> | undefined;
   let activeRl: ReadlineInterface | undefined;
+  let ownsReadline = true;
   let extraAbortCleanup: (() => void) | undefined;
 
   const triggerCancel = () => {
@@ -116,8 +83,9 @@ async function withCancelableSession<T>(
         }
         return true;
       },
-      registerReadline(rl: ReadlineInterface): void {
+      registerReadline(rl: ReadlineInterface, owned = true): void {
         activeRl = rl;
+        ownsReadline = owned;
         if (signal.aborted) rl.close();
       },
       setAbortCleanup(cleanup: () => void): void {
@@ -128,7 +96,7 @@ async function withCancelableSession<T>(
     try {
       return await run(ctx);
     } finally {
-      activeRl?.close();
+      if (ownsReadline) activeRl?.close();
       await options.cleanup?.();
       await cancelPromise;
     }
@@ -245,8 +213,8 @@ export async function runProviderLogin(
       if (provider === undefined) throw new Error(`Unknown provider "${options.providerId}"`);
 
       const { stdin, promptOut, isTTY } = resolveStreams(options.streams, options.json);
-      const prompt = createPromptReader(stdin, promptOut, isTTY);
-      ctx.registerReadline(prompt.rl);
+      const prompt = options.prompt ?? createPromptReader(stdin, promptOut, isTTY);
+      ctx.registerReadline(prompt.rl, options.prompt === undefined);
 
       const loginType = await selectProviderLoginType(
         provider,

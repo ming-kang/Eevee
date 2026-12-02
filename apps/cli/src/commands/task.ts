@@ -1,4 +1,3 @@
-import { connectLocalEngine } from "@eevee/engine";
 import {
   type ListProjectTasksResponse,
   type ListTicketTasksResponse,
@@ -19,8 +18,9 @@ import {
   parseTaskReadCommonOptions,
   parseTicketId,
 } from "../args.ts";
-import { resolveProjectId, runEngineCommand, runStreamCommand } from "../command-helpers.ts";
-import { formatTaskList, formatTaskOutput, TaskWatchRenderer } from "../format.ts";
+import { resolveProjectId, runEngineCommand } from "../command-helpers.ts";
+import { formatTaskList, formatTaskOutput } from "../format.ts";
+import { streamTicketTask } from "../task-stream.ts";
 
 function resolveTaskListArgs(
   arg1: string | undefined,
@@ -199,37 +199,17 @@ export function registerTaskCommands(program: Command, env: NodeJS.ProcessEnv): 
           options.project,
         );
         const parsed = parseTaskReadCommonOptions(options);
-        const renderer = new TaskWatchRenderer((chunk) => process.stdout.write(chunk), {
+        await streamTicketTask(env, {
+          json: options.json,
+          ...(explicitProject === undefined ? {} : { explicitProject }),
           ticketId,
+          taskId,
+          ...(parsed.mode === undefined ? {} : { mode: parsed.mode }),
+          ...(parsed.bytes === undefined ? {} : { bytes: parsed.bytes }),
+          ...(parsed.sinceBytes === undefined ? {} : { sinceBytes: parsed.sinceBytes }),
           ...(parsed.filter === undefined ? {} : { filter: parsed.filter }),
           ...(parsed.contextLines === undefined ? {} : { contextLines: parsed.contextLines }),
         });
-
-        const { client } = await connectLocalEngine(env);
-        const projectId = await resolveProjectId(client, explicitProject);
-
-        await runStreamCommand(
-          env,
-          options,
-          (streamClient, signal) =>
-            streamClient.streamTicketTask(projectId, ticketId, taskId, {
-              ...(parsed.mode === undefined ? {} : { mode: parsed.mode }),
-              ...(parsed.bytes === undefined ? {} : { bytes: parsed.bytes }),
-              ...(parsed.sinceBytes === undefined ? {} : { sinceBytes: parsed.sinceBytes }),
-              signal,
-            }),
-          (event) => {
-            if (event.type === "snapshot") {
-              renderer.onSnapshot(event.task, event.output);
-            } else if (event.type === "chunk") {
-              renderer.onChunk(event.text);
-            } else if (event.type === "status") {
-              renderer.onStatus(event.task);
-            } else if (event.type === "end") {
-              renderer.onEnd(event);
-            }
-          },
-        );
       },
     );
 

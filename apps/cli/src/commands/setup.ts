@@ -1,6 +1,4 @@
 import { resolve } from "node:path";
-import { createInterface } from "node:readline/promises";
-import { Writable } from "node:stream";
 import { connectLocalEngine } from "@eevee/engine";
 import type {
   EngineSettings,
@@ -14,6 +12,7 @@ import type { Command } from "commander";
 import { parseModelFlag, parseNonEmpty } from "../args.ts";
 import { CliExitError, EXIT_ERROR, printResult, withSignalAbort } from "../command-helpers.ts";
 import { type LoginUiStreams, runProviderLogin } from "../login-ui.ts";
+import { createPromptReader, type PromptReader } from "../prompt-reader.ts";
 import { formatReadinessIssues } from "./doctor.ts";
 
 export type SetupFlags = {
@@ -38,40 +37,14 @@ export type SetupResult = {
   readonly readiness: ReadinessReport;
 };
 
-type InteractivePrompt = {
-  question(query: string, signal: AbortSignal): Promise<string>;
-  secret(query: string, signal: AbortSignal): Promise<string>;
-  close(): void;
+type ValidatedSetupFlags = {
+  readonly providerId?: string;
+  readonly apiKey?: string;
+  readonly routerModel?: ModelChoice;
+  readonly workerModel?: ModelChoice;
+  readonly workspace?: string;
+  readonly title?: string;
 };
-
-function createInteractivePrompt(
-  stdin: NodeJS.ReadableStream,
-  stdout: NodeJS.WritableStream,
-  isTTY: boolean,
-): InteractivePrompt {
-  let muted = false;
-  const output = new Writable({
-    write(chunk, encoding, callback) {
-      if (muted) callback();
-      else stdout.write(chunk, encoding, () => callback());
-    },
-  });
-  const rl = createInterface({ input: stdin, output, terminal: isTTY });
-  return {
-    question: (query, signal) => rl.question(query, { signal }),
-    async secret(query, signal) {
-      stdout.write(query);
-      muted = true;
-      try {
-        return await rl.question("", { signal });
-      } finally {
-        muted = false;
-        stdout.write("\n");
-      }
-    },
-    close: () => rl.close(),
-  };
-}
 
 function formatModelChoice(choice: ModelChoice | undefined): string {
   if (choice === undefined) return "(unset)";
@@ -94,17 +67,7 @@ export function formatSetupResult(result: SetupResult): string {
   return lines.join("\n");
 }
 
-function validateSetupFlags(
-  options: SetupFlags,
-  env: NodeJS.ProcessEnv,
-): {
-  readonly providerId?: string;
-  readonly apiKey?: string;
-  readonly routerModel?: ModelChoice;
-  readonly workerModel?: ModelChoice;
-  readonly workspace?: string;
-  readonly title?: string;
-} {
+function validateSetupFlags(options: SetupFlags, env: NodeJS.ProcessEnv): ValidatedSetupFlags {
   if (options.apiKey !== undefined && options.apiKeyEnv !== undefined) {
     throw new Error("Cannot combine --api-key and --api-key-env");
   }
@@ -160,146 +123,118 @@ function validateSetupFlags(
   };
 }
 
-async function runInteractiveSetup(options: {
+async function authenticateInteractiveProvider(options: {
   readonly client: EeveeClient;
-  readonly signal: AbortSignal;
-  readonly streams?: LoginUiStreams;
-  readonly cwd: string;
-}): Promise<SetupResult> {
-  const stdin = options.streams?.stdin ?? process.stdin;
-  const stdout = options.streams?.stdout ?? process.stdout;
-  const isTTY = options.streams?.isTTY ?? (stdin as { isTTY?: boolean }).isTTY === true;
-  const prompt = createInteractivePrompt(stdin, stdout, isTTY);
-
-  try {
-    const [{ providers }, initialSettings, { projects }] = await Promise.all([
-      options.client.listProviders(options.signal),
-      options.client.getSettings(options.signal),
-      options.client.listProjects(options.signal),
-    ]);
-
-    let configuredProvider: SetupResult["provider"];
-    const alreadyConfigured = providers.filter((provider) => provider.configured);
-    stdout.write("Eevee initial setup\n");
-    if (alreadyConfigured.length > 0) {
-      stdout.write(
-        `Configured providers: ${alreadyConfigured.map((provider) => provider.id).join(", ")}\n`,
-      );
-    } else {
-      stdout.write("No providers are configured yet.\n");
-    }
-
-    const providerPrompt =
-      alreadyConfigured.length > 0
-        ? "Provider ID to authenticate (press Enter to skip): "
-        : "Provider ID to authenticate (e.g. anthropic, openai): ";
-    const chosenProviderId = (await prompt.question(providerPrompt, options.signal)).trim();
-    if (chosenProviderId.length > 0) {
-      const found: ProviderSummary | undefined = providers.find(
-        (provider) => provider.id === chosenProviderId,
-      );
-      if (found === undefined) {
-        throw new Error(`Unknown provider "${chosenProviderId}"`);
-      }
-
-      let useOAuth = false;
-      if (found.authMethods.oauth && found.authMethods.apiKey) {
-        stdout.write(`Authentication method for ${found.name}:\n  1) API key\n  2) OAuth\n`);
-        const choice = (await prompt.question("Select [1/2]: ", options.signal)).trim();
-        useOAuth = choice === "2" || choice.toLowerCase() === "oauth";
-      } else if (found.authMethods.oauth && !found.authMethods.apiKey) {
-        useOAuth = true;
-      }
-
-      if (useOAuth) {
-        prompt.close();
-        const completed = await runProviderLogin({
-          client: options.client,
-          providerId: found.id,
-          oauth: true,
-          signal: options.signal,
-          streams: options.streams,
-        });
-        if (completed === undefined) {
-          throw new Error("OAuth login cancelled");
-        }
-        configuredProvider = { id: found.id, authMethod: "oauth" };
-        // Reopen prompt for remaining steps after login-ui closes its readline.
-        return runInteractivePostAuthSteps({
-          client: options.client,
-          signal: options.signal,
-          streams: options.streams,
-          cwd: options.cwd,
-          initialSettings,
-          existingProjectCount: projects.length,
-          configuredProvider,
-        });
-      }
-
-      const secret = (
-        await prompt.secret(`Enter API key for ${found.name}: `, options.signal)
-      ).trim();
-      if (secret.length === 0) {
-        throw new Error("API key must not be empty");
-      }
-      await options.client.setProviderApiKey(found.id, { key: secret }, options.signal);
-      configuredProvider = { id: found.id, authMethod: "api_key" };
-    }
-
-    return await finishInteractiveSteps({
-      client: options.client,
-      signal: options.signal,
-      prompt,
-      stdout,
-      cwd: options.cwd,
-      initialSettings,
-      existingProjectCount: projects.length,
-      configuredProvider,
-    });
-  } finally {
-    prompt.close();
-  }
-}
-
-async function runInteractivePostAuthSteps(options: {
-  readonly client: EeveeClient;
-  readonly signal: AbortSignal;
-  readonly streams?: LoginUiStreams;
-  readonly cwd: string;
-  readonly initialSettings: EngineSettings;
-  readonly existingProjectCount: number;
-  readonly configuredProvider: SetupResult["provider"];
-}): Promise<SetupResult> {
-  const stdin = options.streams?.stdin ?? process.stdin;
-  const stdout = options.streams?.stdout ?? process.stdout;
-  const isTTY = options.streams?.isTTY ?? (stdin as { isTTY?: boolean }).isTTY === true;
-  const prompt = createInteractivePrompt(stdin, stdout, isTTY);
-  try {
-    return await finishInteractiveSteps({
-      client: options.client,
-      signal: options.signal,
-      prompt,
-      stdout,
-      cwd: options.cwd,
-      initialSettings: options.initialSettings,
-      existingProjectCount: options.existingProjectCount,
-      configuredProvider: options.configuredProvider,
-    });
-  } finally {
-    prompt.close();
-  }
-}
-
-async function finishInteractiveSteps(options: {
-  readonly client: EeveeClient;
-  readonly signal: AbortSignal;
-  readonly prompt: InteractivePrompt;
+  readonly providers: readonly ProviderSummary[];
+  readonly prompt: PromptReader;
   readonly stdout: NodeJS.WritableStream;
-  readonly cwd: string;
+  readonly streams?: LoginUiStreams;
+  readonly signal: AbortSignal;
+}): Promise<SetupResult["provider"]> {
+  const alreadyConfigured = options.providers.filter((provider) => provider.configured);
+  options.stdout.write("Eevee initial setup\n");
+  if (alreadyConfigured.length > 0) {
+    options.stdout.write(
+      `Configured providers: ${alreadyConfigured.map((provider) => provider.id).join(", ")}\n`,
+    );
+  } else {
+    options.stdout.write("No providers are configured yet.\n");
+  }
+
+  const providerPrompt =
+    alreadyConfigured.length > 0
+      ? "Provider ID to authenticate (press Enter to skip): "
+      : "Provider ID to authenticate (e.g. anthropic, openai): ";
+  const chosenProviderId = (await options.prompt.question(providerPrompt, options.signal)).trim();
+  if (chosenProviderId.length === 0) return undefined;
+
+  const found = options.providers.find((provider) => provider.id === chosenProviderId);
+  if (found === undefined) {
+    throw new Error(`Unknown provider "${chosenProviderId}"`);
+  }
+
+  let useOAuth = false;
+  if (found.authMethods.oauth && found.authMethods.apiKey) {
+    options.stdout.write(`Authentication method for ${found.name}:\n  1) API key\n  2) OAuth\n`);
+    const choice = (await options.prompt.question("Select [1/2]: ", options.signal)).trim();
+    useOAuth = choice === "2" || choice.toLowerCase() === "oauth";
+  } else if (found.authMethods.oauth && !found.authMethods.apiKey) {
+    useOAuth = true;
+  }
+
+  if (useOAuth) {
+    const completed = await runProviderLogin({
+      client: options.client,
+      providerId: found.id,
+      oauth: true,
+      signal: options.signal,
+      streams: options.streams,
+      prompt: options.prompt,
+    });
+    if (completed === undefined) {
+      throw new Error("OAuth login cancelled");
+    }
+    return { id: found.id, authMethod: "oauth" };
+  }
+
+  const secret = (
+    await options.prompt.readSecretLine(`Enter API key for ${found.name}: `, options.signal)
+  ).trim();
+  if (secret.length === 0) {
+    throw new Error("API key must not be empty");
+  }
+  await options.client.setProviderApiKey(found.id, { key: secret }, options.signal);
+  return { id: found.id, authMethod: "api_key" };
+}
+
+async function authenticateFlaggedProvider(options: {
+  readonly client: EeveeClient;
+  readonly parsed: ValidatedSetupFlags;
+  readonly flags: SetupFlags;
+  readonly streams?: LoginUiStreams;
+  readonly signal: AbortSignal;
+}): Promise<SetupResult["provider"]> {
+  const { providerId, apiKey } = options.parsed;
+  if (providerId === undefined) return undefined;
+
+  if (apiKey !== undefined) {
+    await options.client.setProviderApiKey(providerId, { key: apiKey }, options.signal);
+    return { id: providerId, authMethod: "api_key" };
+  }
+  if (options.flags.oauth) {
+    const completed = await runProviderLogin({
+      client: options.client,
+      providerId,
+      oauth: true,
+      json: options.flags.json,
+      signal: options.signal,
+      streams: options.streams,
+    });
+    if (completed === undefined) {
+      throw new Error("OAuth login cancelled");
+    }
+    return { id: providerId, authMethod: "oauth" };
+  }
+
+  const { providers } = await options.client.listProviders(options.signal);
+  const found = providers.find((provider) => provider.id === providerId);
+  if (found === undefined) {
+    throw new Error(`Unknown provider "${providerId}"`);
+  }
+  if (!found.configured) {
+    throw new Error(
+      `Provider "${providerId}" is not configured; pass --api-key, --api-key-env, or --oauth.`,
+    );
+  }
+  return { id: providerId, authMethod: "existing" };
+}
+
+async function promptModelChoices(options: {
+  readonly client: EeveeClient;
   readonly initialSettings: EngineSettings;
-  readonly existingProjectCount: number;
-  readonly configuredProvider: SetupResult["provider"];
-}): Promise<SetupResult> {
+  readonly prompt: PromptReader;
+  readonly signal: AbortSignal;
+}): Promise<{ readonly routerModel?: ModelChoice; readonly workerModel?: ModelChoice }> {
   const { models } = await options.client.listModels({ available: true, signal: options.signal });
   const suggestedDefault =
     options.initialSettings.models?.router !== undefined
@@ -316,7 +251,7 @@ async function finishInteractiveSteps(options: {
     )
   ).trim();
   const routerSpec = routerRaw.length > 0 ? routerRaw : suggestedDefault;
-  const routerChoice =
+  const routerModel =
     routerSpec.length > 0 ? parseModelFlag(routerSpec, "--router-model") : undefined;
 
   const workerDefault =
@@ -331,23 +266,21 @@ async function finishInteractiveSteps(options: {
     )
   ).trim();
   const workerSpec = workerRaw.length > 0 ? workerRaw : workerDefault;
-  const workerChoice =
+  const workerModel =
     workerSpec.length > 0 ? parseModelFlag(workerSpec, "--worker-model") : undefined;
 
-  let settings = options.initialSettings;
-  if (routerChoice !== undefined || workerChoice !== undefined) {
-    settings = await options.client.patchSettings(
-      {
-        models: {
-          ...(routerChoice === undefined ? {} : { router: routerChoice }),
-          ...(workerChoice === undefined ? {} : { worker: workerChoice }),
-        },
-      },
-      options.signal,
-    );
-  }
+  return {
+    ...(routerModel === undefined ? {} : { routerModel }),
+    ...(workerModel === undefined ? {} : { workerModel }),
+  };
+}
 
-  let project: ProjectSummary | undefined;
+async function promptWorkspaceTarget(options: {
+  readonly existingProjectCount: number;
+  readonly cwd: string;
+  readonly prompt: PromptReader;
+  readonly signal: AbortSignal;
+}): Promise<{ readonly workspace?: string; readonly title?: string }> {
   const workspacePrompt =
     options.existingProjectCount === 0
       ? `Initial project workspace directory [${options.cwd}]: `
@@ -359,26 +292,14 @@ async function finishInteractiveSteps(options: {
       : options.existingProjectCount === 0
         ? options.cwd
         : undefined;
-  if (workspaceTarget !== undefined) {
-    const titleRaw = (
-      await options.prompt.question("Project title (optional): ", options.signal)
-    ).trim();
-    const created = await options.client.createProject(
-      {
-        workspaces: [resolve(workspaceTarget)],
-        ...(titleRaw.length > 0 ? { title: titleRaw } : {}),
-      },
-      options.signal,
-    );
-    project = created.project;
-  }
+  if (workspaceTarget === undefined) return {};
 
-  const readiness = await options.client.ready(options.signal);
+  const titleRaw = (
+    await options.prompt.question("Project title (optional): ", options.signal)
+  ).trim();
   return {
-    ...(options.configuredProvider === undefined ? {} : { provider: options.configuredProvider }),
-    settings,
-    ...(project === undefined ? {} : { project }),
-    readiness,
+    workspace: resolve(workspaceTarget),
+    ...(titleRaw.length > 0 ? { title: titleRaw } : {}),
   };
 }
 
@@ -401,88 +322,107 @@ export async function runSetup(options: {
     parsed.title !== undefined;
 
   const stdin = options.streams?.stdin ?? process.stdin;
+  const stdout = options.streams?.stdout ?? process.stdout;
   const isTTY = options.streams?.isTTY ?? (stdin as { isTTY?: boolean }).isTTY === true;
+  const interactive = !hasExplicitFlags && isTTY && !options.flags.json;
+  const prompt = interactive ? createPromptReader(stdin, stdout, isTTY) : undefined;
 
-  if (!hasExplicitFlags && isTTY && !options.flags.json) {
-    return runInteractiveSetup({
-      client: options.client,
-      signal: options.signal,
-      streams: options.streams,
-      cwd: options.cwd ?? process.cwd(),
-    });
-  }
+  try {
+    let provider: SetupResult["provider"];
+    let initialSettings: EngineSettings | undefined;
+    let existingProjectCount = 0;
 
-  let providerResult: SetupResult["provider"];
-  if (parsed.providerId !== undefined) {
-    if (parsed.apiKey !== undefined) {
-      await options.client.setProviderApiKey(
-        parsed.providerId,
-        { key: parsed.apiKey },
+    if (prompt !== undefined) {
+      const [{ providers }, loadedSettings, { projects }] = await Promise.all([
+        options.client.listProviders(options.signal),
+        options.client.getSettings(options.signal),
+        options.client.listProjects(options.signal),
+      ]);
+      initialSettings = loadedSettings;
+      existingProjectCount = projects.length;
+      provider = await authenticateInteractiveProvider({
+        client: options.client,
+        providers,
+        prompt,
+        stdout,
+        streams: options.streams,
+        signal: options.signal,
+      });
+    } else {
+      provider = await authenticateFlaggedProvider({
+        client: options.client,
+        parsed,
+        flags: options.flags,
+        streams: options.streams,
+        signal: options.signal,
+      });
+    }
+
+    const modelChoices =
+      prompt !== undefined && initialSettings !== undefined
+        ? await promptModelChoices({
+            client: options.client,
+            initialSettings,
+            prompt,
+            signal: options.signal,
+          })
+        : {
+            ...(parsed.routerModel === undefined ? {} : { routerModel: parsed.routerModel }),
+            ...(parsed.workerModel === undefined ? {} : { workerModel: parsed.workerModel }),
+          };
+
+    const settings =
+      modelChoices.routerModel !== undefined || modelChoices.workerModel !== undefined
+        ? await options.client.patchSettings(
+            {
+              models: {
+                ...(modelChoices.routerModel === undefined
+                  ? {}
+                  : { router: modelChoices.routerModel }),
+                ...(modelChoices.workerModel === undefined
+                  ? {}
+                  : { worker: modelChoices.workerModel }),
+              },
+            },
+            options.signal,
+          )
+        : (initialSettings ?? (await options.client.getSettings(options.signal)));
+
+    const projectTarget =
+      prompt !== undefined
+        ? await promptWorkspaceTarget({
+            existingProjectCount,
+            cwd: options.cwd ?? process.cwd(),
+            prompt,
+            signal: options.signal,
+          })
+        : {
+            ...(parsed.workspace === undefined ? {} : { workspace: parsed.workspace }),
+            ...(parsed.title === undefined ? {} : { title: parsed.title }),
+          };
+
+    let project: ProjectSummary | undefined;
+    if (projectTarget.workspace !== undefined) {
+      const created = await options.client.createProject(
+        {
+          workspaces: [projectTarget.workspace],
+          ...(projectTarget.title === undefined ? {} : { title: projectTarget.title }),
+        },
         options.signal,
       );
-      providerResult = { id: parsed.providerId, authMethod: "api_key" };
-    } else if (options.flags.oauth) {
-      const completed = await runProviderLogin({
-        client: options.client,
-        providerId: parsed.providerId,
-        oauth: true,
-        json: options.flags.json,
-        signal: options.signal,
-        streams: options.streams,
-      });
-      if (completed === undefined) {
-        throw new Error("OAuth login cancelled");
-      }
-      providerResult = { id: parsed.providerId, authMethod: "oauth" };
-    } else {
-      const { providers } = await options.client.listProviders(options.signal);
-      const found = providers.find((provider) => provider.id === parsed.providerId);
-      if (found === undefined) {
-        throw new Error(`Unknown provider "${parsed.providerId}"`);
-      }
-      if (!found.configured) {
-        throw new Error(
-          `Provider "${parsed.providerId}" is not configured; pass --api-key, --api-key-env, or --oauth.`,
-        );
-      }
-      providerResult = { id: parsed.providerId, authMethod: "existing" };
+      project = created.project;
     }
-  }
 
-  let settings: EngineSettings;
-  if (parsed.routerModel !== undefined || parsed.workerModel !== undefined) {
-    settings = await options.client.patchSettings(
-      {
-        models: {
-          ...(parsed.routerModel === undefined ? {} : { router: parsed.routerModel }),
-          ...(parsed.workerModel === undefined ? {} : { worker: parsed.workerModel }),
-        },
-      },
-      options.signal,
-    );
-  } else {
-    settings = await options.client.getSettings(options.signal);
+    const readiness = await options.client.ready(options.signal);
+    return {
+      ...(provider === undefined ? {} : { provider }),
+      settings,
+      ...(project === undefined ? {} : { project }),
+      readiness,
+    };
+  } finally {
+    prompt?.close();
   }
-
-  let project: ProjectSummary | undefined;
-  if (parsed.workspace !== undefined) {
-    const created = await options.client.createProject(
-      {
-        workspaces: [parsed.workspace],
-        ...(parsed.title === undefined ? {} : { title: parsed.title }),
-      },
-      options.signal,
-    );
-    project = created.project;
-  }
-
-  const readiness = await options.client.ready(options.signal);
-  return {
-    ...(providerResult === undefined ? {} : { provider: providerResult }),
-    settings,
-    ...(project === undefined ? {} : { project }),
-    readiness,
-  };
 }
 
 export function registerSetupCommands(program: Command, env: NodeJS.ProcessEnv): void {

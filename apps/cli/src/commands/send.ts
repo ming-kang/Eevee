@@ -3,10 +3,9 @@ import {
   type ApiError,
   type ModelChoice,
   parseConversationView,
-  type RunFailureSummary,
   type TicketId,
 } from "@eevee/protocol";
-import type { EeveeClient } from "@eevee/protocol/client";
+import type { ConversationStreamEvent, EeveeClient } from "@eevee/protocol/client";
 import type { Command } from "commander";
 import { parseModelFlag, parseNonEmpty, parseProjectIdFlag, parseTicketId } from "../args.ts";
 import {
@@ -18,18 +17,44 @@ import {
   printResult,
   resolveProjectId,
   runEngineCommand,
-  runStreamCommand,
+  runProjectStreamCommand,
 } from "../command-helpers.ts";
 import {
   ConversationWatchRenderer,
   extractAssistantEntryText,
+  failureKey,
   formatProjectState,
   isAssistantEntry,
 } from "../format.ts";
 
-function failureKey(failure: RunFailureSummary | undefined): string | undefined {
-  if (failure === undefined) return undefined;
-  return `${failure.reason}\0${failure.detail ?? ""}`;
+type CreateFailureFn = (
+  exitCode: number,
+  code: string,
+  message: string,
+  detail?: string,
+) => CliExitError;
+
+function throwTerminalStreamEvent(
+  event: Extract<ConversationStreamEvent, { readonly type: "failed" | "end" }>,
+  renderer: ConversationWatchRenderer | undefined,
+  sigintReceived: boolean,
+  createFailure: CreateFailureFn,
+): never {
+  renderer?.onEnd();
+  if (event.type === "failed") {
+    throw createFailure(EXIT_ERROR, "stream_failed", event.message);
+  }
+  if (sigintReceived) throw new CliExitError(EXIT_SIGINT, "", { printed: true });
+  if (event.reason === "aborted") {
+    throw createFailure(EXIT_CANCELLED, "aborted", event.message ?? "Conversation stream aborted");
+  }
+  throw createFailure(
+    EXIT_ERROR,
+    "stream_ended",
+    event.message
+      ? `Conversation stream ended (${event.reason}): ${event.message}`
+      : `Conversation stream ended unexpectedly (${event.reason})`,
+  );
 }
 
 function writeStructuredFailure(
@@ -107,25 +132,8 @@ export async function sendAndWait(options: SendAndWaitOptions): Promise<void> {
     }
 
     const firstEvent = first.value;
-    if (firstEvent.type === "failed") {
-      throw createFailure(EXIT_ERROR, "stream_failed", firstEvent.message);
-    }
-    if (firstEvent.type === "end") {
-      if (sigintReceived) throw new CliExitError(EXIT_SIGINT, "", { printed: true });
-      if (firstEvent.reason === "aborted") {
-        throw createFailure(
-          EXIT_CANCELLED,
-          "aborted",
-          firstEvent.message ?? "Conversation stream aborted",
-        );
-      }
-      throw createFailure(
-        EXIT_ERROR,
-        "stream_ended",
-        firstEvent.message
-          ? `Conversation stream ended (${firstEvent.reason}): ${firstEvent.message}`
-          : `Conversation stream ended unexpectedly (${firstEvent.reason})`,
-      );
+    if (firstEvent.type === "failed" || firstEvent.type === "end") {
+      throwTerminalStreamEvent(firstEvent, undefined, sigintReceived, createFailure);
     }
 
     const initialView = firstEvent.view;
@@ -179,27 +187,8 @@ export async function sendAndWait(options: SendAndWaitOptions): Promise<void> {
       }
 
       const event = step.value;
-      if (event.type === "failed") {
-        renderer?.onEnd();
-        throw createFailure(EXIT_ERROR, "stream_failed", event.message);
-      }
-      if (event.type === "end") {
-        renderer?.onEnd();
-        if (sigintReceived) throw new CliExitError(EXIT_SIGINT, "", { printed: true });
-        if (event.reason === "aborted") {
-          throw createFailure(
-            EXIT_CANCELLED,
-            "aborted",
-            event.message ?? "Conversation stream aborted",
-          );
-        }
-        throw createFailure(
-          EXIT_ERROR,
-          "stream_ended",
-          event.message
-            ? `Conversation stream ended (${event.reason}): ${event.message}`
-            : `Conversation stream ended unexpectedly (${event.reason})`,
-        );
+      if (event.type === "failed" || event.type === "end") {
+        throwTerminalStreamEvent(event, renderer, sigintReceived, createFailure);
       }
 
       if (event.type === "snapshot") {
@@ -403,12 +392,11 @@ export function registerSendAndStateCommands(program: Command, env: NodeJS.Proce
         return;
       }
 
-      const { client } = await connectLocalEngine(env);
-      const projectId = await resolveProjectId(client, explicitProject);
-      await runStreamCommand(
+      await runProjectStreamCommand(
         env,
         options,
-        (streamClient, signal) => streamClient.streamProjectState(projectId, { signal }),
+        explicitProject,
+        (streamClient, projectId, signal) => streamClient.streamProjectState(projectId, { signal }),
         (event) => {
           if (event.type === "state") {
             console.log(formatProjectState(event.state));

@@ -1,11 +1,15 @@
 import {
-  isMcpHttpConfig,
-  isMcpStdioConfig,
+  type McpExposure,
   McpExposureInputSchema,
+  type McpServerConfigPayload,
+  McpServerConfigSchema,
+  type McpServerEntryInput,
+  McpServerEntryInputSchema,
   normalizeMcpExposure,
+  type PatchMcpServerRequest,
   parseWithSchema,
 } from "@eevee/protocol";
-import { isRecord, parseKeyValueFlags, parsePositiveIntFlag } from "./args.ts";
+import { parseKeyValueFlags, parsePositiveIntFlag } from "./args.ts";
 
 export type McpAddOptions = {
   project?: string;
@@ -25,39 +29,25 @@ export type McpAddOptions = {
   json?: boolean;
 };
 
-export function mergeMcpAddConfig(
-  existing: Record<string, unknown> | undefined,
-  incoming: Record<string, unknown>,
-  options: { readonly isPartialOverride: boolean; readonly switchTransport: boolean },
-): Record<string, unknown> {
-  if (existing === undefined) {
-    const created: Record<string, unknown> = { ...incoming };
-    if (!options.isPartialOverride && isRecord(incoming.roles)) {
-      created.roles = {
-        router: incoming.roles.router ?? true,
-        worker: incoming.roles.worker ?? true,
-      };
-    }
-    return created;
-  }
-  const base: Record<string, unknown> = { ...existing };
-  if (options.switchTransport) {
-    const drop =
-      incoming.command !== undefined
-        ? ["url", "headers", "oauth", "type"]
-        : ["command", "args", "cwd", "env", "type"];
-    for (const key of drop) delete base[key];
-  }
-  const merged: Record<string, unknown> = { ...base, ...incoming };
-  for (const key of ["env", "headers", "roles"] as const) {
-    if (isRecord(incoming[key])) {
-      merged[key] = isRecord(base[key]) ? { ...base[key], ...incoming[key] } : { ...incoming[key] };
-    }
-  }
-  return merged;
-}
+type ParsedMcpAddFields = {
+  readonly isPartialOverride: boolean;
+  readonly command?: string;
+  readonly args?: string[];
+  readonly cwd?: string;
+  readonly env?: Record<string, string>;
+  readonly url?: string;
+  readonly headers?: Record<string, string>;
+  readonly description?: string;
+  readonly exposure?: McpExposure;
+  readonly timeout?: number;
+  readonly enabled?: boolean;
+  readonly roles?: { readonly router?: boolean; readonly worker?: boolean };
+};
 
-export function parseMcpAddIncoming(options: McpAddOptions, projectId: string | undefined) {
+function parseMcpAddFields(
+  options: McpAddOptions,
+  projectId: string | undefined,
+): ParsedMcpAddFields {
   if (options.command !== undefined && options.url !== undefined) {
     throw new Error(
       projectId === undefined
@@ -70,43 +60,112 @@ export function parseMcpAddIncoming(options: McpAddOptions, projectId: string | 
   }
   const isPartialOverride =
     projectId !== undefined && options.command === undefined && options.url === undefined;
-  const incoming: Record<string, unknown> = {};
-  for (const key of ["command", "url", "args", "cwd", "description"] as const) {
-    if (options[key] !== undefined) incoming[key] = options[key];
-  }
-  const envVars = parseKeyValueFlags(options.env, "--env");
+
+  const env = parseKeyValueFlags(options.env, "--env");
   const headers = parseKeyValueFlags(options.header, "--header");
-  if (envVars) incoming.env = envVars;
-  if (headers) incoming.headers = headers;
-  if (options.exposure !== undefined) {
-    incoming.exposure = normalizeMcpExposure(
-      parseWithSchema(McpExposureInputSchema, options.exposure, "--exposure"),
-    );
-  }
-  if (options.timeout !== undefined) {
-    incoming.timeout = parsePositiveIntFlag(options.timeout, "--timeout");
-  }
-  if (options.disabled !== undefined) incoming.enabled = !options.disabled;
-  if (options.router !== undefined || options.worker !== undefined) {
-    incoming.roles = {
-      ...(options.router === undefined ? {} : { router: options.router }),
-      ...(options.worker === undefined ? {} : { worker: options.worker }),
-    };
-  }
-  if (isPartialOverride && Object.keys(incoming).length === 0) {
+  const exposure =
+    options.exposure === undefined
+      ? undefined
+      : normalizeMcpExposure(
+          parseWithSchema(McpExposureInputSchema, options.exposure, "--exposure"),
+        );
+  const timeout =
+    options.timeout === undefined ? undefined : parsePositiveIntFlag(options.timeout, "--timeout");
+  const enabled = options.disabled === undefined ? undefined : !options.disabled;
+  const roles =
+    options.router !== undefined || options.worker !== undefined
+      ? {
+          ...(options.router === undefined ? {} : { router: options.router }),
+          ...(options.worker === undefined ? {} : { worker: options.worker }),
+        }
+      : undefined;
+
+  const hasAnyField =
+    options.command !== undefined ||
+    options.url !== undefined ||
+    options.args !== undefined ||
+    options.cwd !== undefined ||
+    options.description !== undefined ||
+    env !== undefined ||
+    headers !== undefined ||
+    exposure !== undefined ||
+    timeout !== undefined ||
+    enabled !== undefined ||
+    roles !== undefined;
+
+  if (isPartialOverride && !hasAnyField) {
     throw new Error(
       "Specify --command, --url, or at least one override flag (--exposure, --description, --timeout, --disabled, --router/--no-router, --worker/--no-worker)",
     );
   }
-  return { incoming, isPartialOverride };
+
+  return {
+    isPartialOverride,
+    ...(options.command === undefined ? {} : { command: options.command }),
+    ...(options.args === undefined ? {} : { args: options.args }),
+    ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+    ...(env === undefined ? {} : { env }),
+    ...(options.url === undefined ? {} : { url: options.url }),
+    ...(headers === undefined ? {} : { headers }),
+    ...(options.description === undefined ? {} : { description: options.description }),
+    ...(exposure === undefined ? {} : { exposure }),
+    ...(timeout === undefined ? {} : { timeout }),
+    ...(enabled === undefined ? {} : { enabled }),
+    ...(roles === undefined ? {} : { roles }),
+  };
 }
 
-export function shouldSwitchMcpTransport(
-  existing: Record<string, unknown> | undefined,
+export function parseMcpAddPatch(
   options: McpAddOptions,
-): boolean {
-  return (
-    (options.command !== undefined && isMcpHttpConfig(existing)) ||
-    (options.url !== undefined && isMcpStdioConfig(existing))
-  );
+  projectId: string | undefined,
+): PatchMcpServerRequest {
+  const fields = parseMcpAddFields(options, projectId);
+  return {
+    ...(fields.command !== undefined
+      ? { type: "stdio" as const, command: fields.command }
+      : fields.url !== undefined
+        ? { type: "http" as const, url: fields.url }
+        : {}),
+    ...(fields.args === undefined ? {} : { args: fields.args }),
+    ...(fields.cwd === undefined ? {} : { cwd: fields.cwd }),
+    ...(fields.env === undefined ? {} : { env: fields.env }),
+    ...(fields.headers === undefined ? {} : { headers: fields.headers }),
+    ...(fields.description === undefined ? {} : { description: fields.description }),
+    ...(fields.exposure === undefined ? {} : { exposure: fields.exposure }),
+    ...(fields.timeout === undefined ? {} : { timeout: fields.timeout }),
+    ...(fields.enabled === undefined ? {} : { enabled: fields.enabled }),
+    ...(fields.roles === undefined ? {} : { roles: fields.roles }),
+  };
+}
+
+export function parseMcpAddReplaceConfig(
+  options: McpAddOptions,
+  projectId: string | undefined,
+): McpServerConfigPayload | McpServerEntryInput {
+  const fields = parseMcpAddFields(options, projectId);
+  const roles =
+    fields.roles === undefined
+      ? undefined
+      : fields.isPartialOverride
+        ? fields.roles
+        : {
+            router: fields.roles.router ?? true,
+            worker: fields.roles.worker ?? true,
+          };
+  const candidate = {
+    ...(fields.command === undefined ? {} : { command: fields.command }),
+    ...(fields.args === undefined ? {} : { args: fields.args }),
+    ...(fields.cwd === undefined ? {} : { cwd: fields.cwd }),
+    ...(fields.env === undefined ? {} : { env: fields.env }),
+    ...(fields.url === undefined ? {} : { url: fields.url }),
+    ...(fields.headers === undefined ? {} : { headers: fields.headers }),
+    ...(fields.description === undefined ? {} : { description: fields.description }),
+    ...(fields.exposure === undefined ? {} : { exposure: fields.exposure }),
+    ...(fields.timeout === undefined ? {} : { timeout: fields.timeout }),
+    ...(fields.enabled === undefined ? {} : { enabled: fields.enabled }),
+    ...(roles === undefined ? {} : { roles }),
+  };
+  return projectId === undefined
+    ? parseWithSchema(McpServerConfigSchema, candidate, "McpServerConfig")
+    : parseWithSchema(McpServerEntryInputSchema, candidate, "McpServerEntryInput");
 }

@@ -30,7 +30,7 @@ function formatRunFailureLine(failure: RunFailureSummary): string {
     : `[runFailure] ${failure.reason}`;
 }
 
-function failureKey(failure: RunFailureSummary | undefined): string | undefined {
+export function failureKey(failure: RunFailureSummary | undefined): string | undefined {
   if (failure === undefined) return undefined;
   return `${failure.reason}\0${failure.detail ?? ""}`;
 }

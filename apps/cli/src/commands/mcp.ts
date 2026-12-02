@@ -1,7 +1,5 @@
 import {
   type McpLogsResponse,
-  McpServerConfigSchema,
-  McpServerEntryInputSchema,
   type McpStateResponse,
   type ProjectMcpStateResponse,
   PutGlobalMcpConfigRequestSchema,
@@ -14,14 +12,7 @@ import { isRecord, parseNonEmpty, parseProjectIdFlag, readJsonInput } from "../a
 import { runAbortableEngineCommand, runEngineCommand } from "../command-helpers.ts";
 import { formatMcpLogs, formatMcpStatus, formatScopedMcpState } from "../format.ts";
 import { runMcpOAuthLogin } from "../login-ui.ts";
-import {
-  type McpAddOptions,
-  mergeMcpAddConfig,
-  parseMcpAddIncoming,
-  shouldSwitchMcpTransport,
-} from "../mcp-config.ts";
-
-export { mergeMcpAddConfig };
+import { type McpAddOptions, parseMcpAddPatch, parseMcpAddReplaceConfig } from "../mcp-config.ts";
 
 type ScopedOpts = { project?: string; json?: boolean };
 
@@ -142,26 +133,20 @@ export function registerMcpCommands(program: Command, env: NodeJS.ProcessEnv): v
     .option("--replace", "Replace an existing server or override wholesale instead of merging")
     .action((rawName: string, options: McpAddOptions) => {
       const projectId = parseProjectIdFlag(options.project);
-      const { incoming, isPartialOverride } = parseMcpAddIncoming(options, projectId);
+      if (options.replace) {
+        const config = parseMcpAddReplaceConfig(options, projectId);
+        return runScoped(
+          rawName,
+          options,
+          (mcp, name) => mcp.upsertServer(name, { config }),
+          (s) => formatScopedMcpState(s),
+        );
+      }
+      const patch = parseMcpAddPatch(options, projectId);
       return runScoped(
         rawName,
         options,
-        async (mcp, name) => {
-          const state = options.replace ? undefined : await mcp.getState();
-          const found = state
-            ? ("projectServers" in state ? state.projectServers : state.servers)[name]
-            : undefined;
-          const existing = isRecord(found) ? found : undefined;
-          const merged = mergeMcpAddConfig(existing, incoming, {
-            isPartialOverride,
-            switchTransport: shouldSwitchMcpTransport(existing, options),
-          });
-          const config =
-            projectId === undefined
-              ? parseWithSchema(McpServerConfigSchema, merged, "McpServerConfig")
-              : parseWithSchema(McpServerEntryInputSchema, merged, "McpServerEntryInput");
-          return mcp.upsertServer(name, { config });
-        },
+        (mcp, name) => mcp.patchServer(name, patch),
         (s) => formatScopedMcpState(s),
       );
     });

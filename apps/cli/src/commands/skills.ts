@@ -53,20 +53,10 @@ export function registerSkillsCommands(program: Command, env: NodeJS.ProcessEnv)
         await runEngineCommand(
           env,
           options,
-          async (client) => {
-            const skills = client.skills(projectId);
-            const current = await skills.list();
-            const nextPolicy: Record<string, SkillTriggerMode> = {
-              ...(projectId === undefined ? current.globalPolicy : (current.projectPolicy ?? {})),
-            };
-            if (mode === "reset") {
-              delete nextPolicy[skillName];
-            } else {
-              nextPolicy[skillName] = mode;
-            }
-            const policy = Object.keys(nextPolicy).length === 0 ? null : nextPolicy;
-            return skills.putPolicy({ policy });
-          },
+          (client) =>
+            client.skills(projectId).patchPolicy({
+              entries: { [skillName]: mode === "reset" ? null : mode },
+            }),
           formatSkillsList,
         );
       },

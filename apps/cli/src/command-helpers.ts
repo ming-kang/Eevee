@@ -178,13 +178,17 @@ export async function runAbortableEngineCommand<T>(
 export async function runStreamCommand<E extends { readonly type: string }>(
   env: NodeJS.ProcessEnv,
   options: JsonOptions,
-  openStream: (client: EeveeClient, signal: AbortSignal) => AsyncIterable<E>,
+  openStream: (
+    client: EeveeClient,
+    signal: AbortSignal,
+  ) => AsyncIterable<E> | Promise<AsyncIterable<E>>,
   onEvent: (event: E) => void,
   formatJson: (event: E) => unknown = (event) => event,
 ): Promise<void> {
   const connection = await connectLocalEngine(env);
   await withSignalAbort(async (signal) => {
-    for await (const event of openStream(connection.client, signal)) {
+    const stream = await openStream(connection.client, signal);
+    for await (const event of stream) {
       if (options.json) {
         const payload = formatJson(event);
         if (payload !== undefined) {
@@ -196,6 +200,31 @@ export async function runStreamCommand<E extends { readonly type: string }>(
       if (event.type === "end" || event.type === "removed") break;
     }
   });
+}
+
+export async function runProjectStreamCommand<E extends { readonly type: string }>(
+  env: NodeJS.ProcessEnv,
+  options: JsonOptions,
+  explicitProject: string | undefined,
+  openStream: (
+    client: EeveeClient,
+    projectId: string,
+    signal: AbortSignal,
+  ) => AsyncIterable<E> | Promise<AsyncIterable<E>>,
+  onEvent: (event: E, projectId: string) => void,
+  formatJson?: (event: E, projectId: string) => unknown,
+): Promise<void> {
+  let resolvedProjectId = "";
+  await runStreamCommand(
+    env,
+    options,
+    async (client, signal) => {
+      resolvedProjectId = await resolveProjectId(client, explicitProject);
+      return openStream(client, resolvedProjectId, signal);
+    },
+    (event) => onEvent(event, resolvedProjectId),
+    formatJson === undefined ? (event) => event : (event) => formatJson(event, resolvedProjectId),
+  );
 }
 
 export async function withSignalAbort<T>(

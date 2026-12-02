@@ -12,10 +12,11 @@ import {
 import {
   resolveProjectId,
   runEngineCommand,
-  runStreamCommand,
+  runProjectStreamCommand,
   withSignalAbort,
 } from "../command-helpers.ts";
-import { ConversationWatchRenderer, formatTaskOutput, TaskWatchRenderer } from "../format.ts";
+import { ConversationWatchRenderer, formatTaskOutput } from "../format.ts";
+import { streamTicketTask } from "../task-stream.ts";
 
 export function registerLogsCommands(program: Command, env: NodeJS.ProcessEnv): void {
   const logsCommand = program
@@ -83,33 +84,17 @@ export function registerLogsCommands(program: Command, env: NodeJS.ProcessEnv): 
             return;
           }
 
-          const { client } = await connectLocalEngine(env);
-          const projectId = await resolveProjectId(client, explicitProject);
-          const renderer = new TaskWatchRenderer((chunk) => process.stdout.write(chunk), {
+          await streamTicketTask(env, {
+            json: options.json,
+            ...(explicitProject === undefined ? {} : { explicitProject }),
             ticketId,
+            taskId,
+            ...(taskOpts.mode === undefined ? {} : { mode: taskOpts.mode }),
+            ...(taskOpts.bytes === undefined ? {} : { bytes: taskOpts.bytes }),
+            ...(taskOpts.sinceBytes === undefined ? {} : { sinceBytes: taskOpts.sinceBytes }),
+            ...(taskOpts.filter === undefined ? {} : { filter: taskOpts.filter }),
+            ...(taskOpts.contextLines === undefined ? {} : { contextLines: taskOpts.contextLines }),
           });
-          await runStreamCommand(
-            env,
-            options,
-            (streamClient, signal) =>
-              streamClient.streamTicketTask(projectId, ticketId, taskId, {
-                ...(taskOpts.mode === undefined ? {} : { mode: taskOpts.mode }),
-                ...(taskOpts.bytes === undefined ? {} : { bytes: taskOpts.bytes }),
-                ...(taskOpts.sinceBytes === undefined ? {} : { sinceBytes: taskOpts.sinceBytes }),
-                signal,
-              }),
-            (event) => {
-              if (event.type === "snapshot") {
-                renderer.onSnapshot(event.task, event.output);
-              } else if (event.type === "chunk") {
-                renderer.onChunk(event.text);
-              } else if (event.type === "status") {
-                renderer.onStatus(event.task);
-              } else if (event.type === "end") {
-                renderer.onEnd(event);
-              }
-            },
-          );
           return;
         }
 
@@ -134,8 +119,6 @@ export function registerLogsCommands(program: Command, env: NodeJS.ProcessEnv): 
             : parsePositiveIntFlag(options.lastEventId, "--last-event-id");
         const follow = options.follow !== false;
 
-        const { client } = await connectLocalEngine(env);
-        const projectId = await resolveProjectId(client, explicitProject);
         const streamOpts = (signal: AbortSignal) => ({
           ...(from === undefined ? {} : { from }),
           ...(lastEventId === undefined ? {} : { lastEventId }),
@@ -147,6 +130,8 @@ export function registerLogsCommands(program: Command, env: NodeJS.ProcessEnv): 
         });
 
         if (!follow) {
+          const { client } = await connectLocalEngine(env);
+          const projectId = await resolveProjectId(client, explicitProject);
           await withSignalAbort(async (signal, controller) => {
             const stream = isRouter
               ? client.streamRouter(projectId, streamOpts(signal))
@@ -169,10 +154,11 @@ export function registerLogsCommands(program: Command, env: NodeJS.ProcessEnv): 
           return;
         }
 
-        await runStreamCommand(
+        await runProjectStreamCommand(
           env,
           options,
-          (streamClient, signal) =>
+          explicitProject,
+          (streamClient, projectId, signal) =>
             isRouter
               ? streamClient.streamRouter(projectId, streamOpts(signal))
               : streamClient.streamTicket(projectId, ticketId as TicketId, streamOpts(signal)),

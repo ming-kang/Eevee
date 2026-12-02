@@ -35,7 +35,6 @@ import {
 } from "../src/command-helpers.ts";
 import { runChatSession } from "../src/commands/chat.ts";
 import { formatDoctorReport } from "../src/commands/doctor.ts";
-import { mergeMcpAddConfig } from "../src/commands/mcp.ts";
 import { sendAndWait } from "../src/commands/send.ts";
 import { runSetup } from "../src/commands/setup.ts";
 import {
@@ -71,7 +70,7 @@ import {
 } from "../src/format.ts";
 import { createProgram } from "../src/index.ts";
 import { runMcpOAuthLogin, runProviderLogin } from "../src/login-ui.ts";
-import { shouldSwitchMcpTransport } from "../src/mcp-config.ts";
+import { parseMcpAddPatch, parseMcpAddReplaceConfig } from "../src/mcp-config.ts";
 
 test("CLI program registers core metadata and all Step 4a collaboration and daemon commands", () => {
   const program = createProgram({ EEVEE_HOME: "/tmp/eevee-cli-test" });
@@ -2028,6 +2027,19 @@ test("skills and MCP CLI commands dispatch expected API requests and handle OAut
       writeHttpJson(res, 200, { skills: [], diagnostics: [], globalPolicy });
       return;
     }
+    if (method === "PATCH" && url === "/skills/policy") {
+      const body = await readHttpJson(req);
+      calls.push({ method, url, body });
+      const entries = (body.entries ?? {}) as Record<string, "model" | "user" | "disabled" | null>;
+      const next = { ...globalPolicy };
+      for (const [k, v] of Object.entries(entries)) {
+        if (v === null) delete next[k];
+        else next[k] = v;
+      }
+      globalPolicy = next;
+      writeHttpJson(res, 200, { skills: [], diagnostics: [], globalPolicy });
+      return;
+    }
     if (method === "GET" && url === "/projects/demo/skills") {
       calls.push({ method, url });
       writeHttpJson(res, 200, {
@@ -2045,6 +2057,24 @@ test("skills and MCP CLI commands dispatch expected API requests and handle OAut
         body.policy === null
           ? undefined
           : (body.policy as Record<string, "model" | "user" | "disabled">);
+      writeHttpJson(res, 200, {
+        skills: [],
+        diagnostics: [],
+        globalPolicy,
+        ...(projectPolicy === undefined ? {} : { projectPolicy }),
+      });
+      return;
+    }
+    if (method === "PATCH" && url === "/projects/demo/skills/policy") {
+      const body = await readHttpJson(req);
+      calls.push({ method, url, body });
+      const entries = (body.entries ?? {}) as Record<string, "model" | "user" | "disabled" | null>;
+      const next = { ...(projectPolicy ?? {}) };
+      for (const [k, v] of Object.entries(entries)) {
+        if (v === null) delete next[k];
+        else next[k] = v;
+      }
+      projectPolicy = Object.keys(next).length === 0 ? undefined : next;
       writeHttpJson(res, 200, {
         skills: [],
         diagnostics: [],
@@ -2085,12 +2115,12 @@ test("skills and MCP CLI commands dispatch expected API requests and handle OAut
       });
       return;
     }
-    if (method === "PUT" && url === "/projects/demo/mcp/servers/docs") {
+    if ((method === "PUT" || method === "PATCH") && url === "/projects/demo/mcp/servers/docs") {
       const body = await readHttpJson(req);
       calls.push({ method, url, body });
       projectMcpServers = {
         ...projectMcpServers,
-        docs: body.config as Record<string, unknown>,
+        docs: (method === "PUT" ? body.config : body) as Record<string, unknown>,
       };
       writeHttpJson(res, 200, {
         globalServers: { docs: { url: "https://docs.example/mcp" } },
@@ -2165,12 +2195,12 @@ test("skills and MCP CLI commands dispatch expected API requests and handle OAut
       });
       return;
     }
-    if (method === "PUT" && url === "/mcp/servers/local") {
+    if ((method === "PUT" || method === "PATCH") && url === "/mcp/servers/local") {
       const body = await readHttpJson(req);
       calls.push({ method, url, body });
       globalMcpServers = {
         ...globalMcpServers,
-        local: body.config as Record<string, unknown>,
+        local: (method === "PUT" ? body.config : body) as Record<string, unknown>,
       };
       writeHttpJson(res, 200, {
         servers: globalMcpServers,
@@ -2313,16 +2343,16 @@ test("skills and MCP CLI commands dispatch expected API requests and handle OAut
 
     await run(["skills", "set-policy", "new-skill", "disabled"]);
     assert.deepEqual(calls.at(-1), {
-      method: "PUT",
+      method: "PATCH",
       url: "/skills/policy",
-      body: { policy: { existing: "user", "new-skill": "disabled" } },
+      body: { entries: { "new-skill": "disabled" } },
     });
 
     await run(["skills", "set-policy", "proj-skill", "reset", "--project", "demo"]);
     assert.deepEqual(calls.at(-1), {
-      method: "PUT",
+      method: "PATCH",
       url: "/projects/demo/skills/policy",
-      body: { policy: null },
+      body: { entries: { "proj-skill": null } },
     });
 
     await run(["skills", "clear-policy"]);
@@ -2334,16 +2364,16 @@ test("skills and MCP CLI commands dispatch expected API requests and handle OAut
 
     await run(["mcp", "add", "docs", "--project", "demo", "--no-router", "--no-worker"]);
     assert.deepEqual(calls.at(-1), {
-      method: "PUT",
+      method: "PATCH",
       url: "/projects/demo/mcp/servers/docs",
-      body: { config: { roles: { router: false, worker: false } } },
+      body: { roles: { router: false, worker: false } },
     });
 
     await run(["mcp", "add", "local", "--command", "npx", "--no-router"]);
     assert.deepEqual(calls.at(-1), {
-      method: "PUT",
+      method: "PATCH",
       url: "/mcp/servers/local",
-      body: { config: { command: "npx", roles: { router: false, worker: true } } },
+      body: { type: "stdio", command: "npx", roles: { router: false } },
     });
 
     await run(["mcp", "reconnect", "docs", "--project", "demo"]);
@@ -2486,96 +2516,46 @@ test("skills and MCP CLI commands dispatch expected API requests and handle OAut
   }
 });
 
-test("mergeMcpAddConfig and shouldSwitchMcpTransport combine MCP add configs cleanly", () => {
-  assert.equal(shouldSwitchMcpTransport(undefined, { command: "npx" }), false);
-  assert.equal(
-    shouldSwitchMcpTransport({ url: "https://old.example/mcp" }, { command: "npx" }),
-    true,
-  );
-  assert.equal(
-    shouldSwitchMcpTransport(
-      { type: "streamable-http", url: "https://old.example/mcp" },
-      { command: "npx" },
-    ),
-    true,
-  );
-  assert.equal(
-    shouldSwitchMcpTransport({ command: "npx" }, { url: "https://new.example/mcp" }),
-    true,
-  );
-  assert.equal(shouldSwitchMcpTransport({ enabled: false }, { command: "npx" }), false);
-
+test("parseMcpAddPatch and parseMcpAddReplaceConfig build strongly typed MCP add requests", () => {
+  assert.deepEqual(parseMcpAddPatch({ command: "npx", router: false }, undefined), {
+    type: "stdio",
+    command: "npx",
+    roles: { router: false },
+  });
   assert.deepEqual(
-    mergeMcpAddConfig(
-      undefined,
-      { command: "npx", roles: { router: false } },
-      { isPartialOverride: false, switchTransport: false },
-    ),
-    { command: "npx", roles: { router: false, worker: true } },
-  );
-  assert.deepEqual(
-    mergeMcpAddConfig(
-      undefined,
-      { roles: { worker: false } },
-      { isPartialOverride: true, switchTransport: false },
-    ),
-    { roles: { worker: false } },
-  );
-
-  assert.deepEqual(
-    mergeMcpAddConfig(
+    parseMcpAddPatch(
       {
-        type: "http",
-        url: "https://old.example/mcp",
-        headers: { Authorization: "Bearer secret" },
-        oauth: { clientId: "cid" },
-        exposure: "direct",
-        toolExposure: { search: "hidden" },
-        description: "Docs",
-        timeout: 30,
-        enabled: false,
-        roles: { router: false, worker: true },
+        url: "https://docs.example/mcp",
+        header: ["Authorization=Bearer tok"],
+        exposure: "codemode-deferred",
       },
-      { command: "npx", args: ["-y", "docs-mcp"], env: { LOG: "1" } },
-      { isPartialOverride: false, switchTransport: true },
+      undefined,
     ),
     {
-      command: "npx",
-      args: ["-y", "docs-mcp"],
-      env: { LOG: "1" },
-      exposure: "direct",
-      toolExposure: { search: "hidden" },
-      description: "Docs",
-      timeout: 30,
-      enabled: false,
-      roles: { router: false, worker: true },
+      type: "http",
+      url: "https://docs.example/mcp",
+      headers: { Authorization: "Bearer tok" },
+      exposure: "codemode",
     },
   );
-
-  assert.deepEqual(
-    mergeMcpAddConfig(
-      {
-        type: "stdio",
-        command: "npx",
-        args: ["-y", "docs-mcp"],
-        cwd: "/repo",
-        env: { LOG: "1" },
-        exposure: "deferred",
-        roles: { router: true, worker: false },
-      },
-      { url: "https://new.example/mcp", headers: { "X-Team": "ai" } },
-      { isPartialOverride: false, switchTransport: true },
-    ),
-    {
-      url: "https://new.example/mcp",
-      headers: { "X-Team": "ai" },
-      exposure: "deferred",
-      roles: { router: true, worker: false },
-    },
+  assert.deepEqual(parseMcpAddPatch({ worker: false }, "demo"), {
+    roles: { worker: false },
+  });
+  assert.deepEqual(parseMcpAddReplaceConfig({ command: "npx", router: false }, undefined), {
+    command: "npx",
+    roles: { router: false, worker: true },
+  });
+  assert.deepEqual(parseMcpAddReplaceConfig({ worker: false }, "demo"), {
+    roles: { worker: false },
+  });
+  assert.throws(
+    () => parseMcpAddPatch({ command: "npx", url: "https://example.com" }, undefined),
+    /Specify exactly one of --command or --url/,
   );
+  assert.throws(() => parseMcpAddPatch({}, "demo"), /Specify --command, --url/);
 });
 
-test("project update sends atomic merge:true PATCH and mcp add normalizes codemode-deferred and merges/replaces cleanly", async () => {
+test("project update and mcp add send atomic PATCH without GET round-trips, and --replace sends PUT", async () => {
   const calls: Array<{ method: string; url: string; body?: Record<string, unknown> }> = [];
 
   let project = {
@@ -2660,13 +2640,13 @@ test("project update sends atomic merge:true PATCH and mcp add normalizes codemo
       });
       return;
     }
-    if (method === "PUT" && url.startsWith("/mcp/servers/")) {
+    if ((method === "PUT" || method === "PATCH") && url.startsWith("/mcp/servers/")) {
       const name = decodeURIComponent(url.slice("/mcp/servers/".length));
       const body = await readHttpJson(req);
       calls.push({ method, url, body });
       globalServers = {
         ...globalServers,
-        [name]: body.config as Record<string, unknown>,
+        [name]: (method === "PUT" ? body.config : body) as Record<string, unknown>,
       };
       writeHttpJson(res, 200, {
         servers: globalServers,
@@ -2689,13 +2669,13 @@ test("project update sends atomic merge:true PATCH and mcp add normalizes codemo
       });
       return;
     }
-    if (method === "PUT" && url.startsWith("/projects/demo/mcp/servers/")) {
+    if ((method === "PUT" || method === "PATCH") && url.startsWith("/projects/demo/mcp/servers/")) {
       const name = decodeURIComponent(url.slice("/projects/demo/mcp/servers/".length));
       const body = await readHttpJson(req);
       calls.push({ method, url, body });
       projectServers = {
         ...projectServers,
-        [name]: body.config as Record<string, unknown>,
+        [name]: (method === "PUT" ? body.config : body) as Record<string, unknown>,
       };
       writeHttpJson(res, 200, {
         globalServers,
@@ -2780,24 +2760,16 @@ test("project update sends atomic merge:true PATCH and mcp add normalizes codemo
       "--no-router",
     ]);
     assert.deepEqual(calls.at(-1), {
-      method: "PUT",
+      method: "PATCH",
       url: "/mcp/servers/docs",
       body: {
-        config: {
-          url: "https://docs.example/v2",
-          headers: { Authorization: "Bearer new", "X-Keep": "1" },
-          oauth: { clientId: "cid-1", scope: "read" },
-          exposure: "direct",
-          toolExposure: { query: "hidden" },
-          roles: { router: false, worker: false },
-          description: "Docs server",
-          timeout: 45,
-          enabled: true,
-        },
+        type: "http",
+        url: "https://docs.example/v2",
+        headers: { Authorization: "Bearer new" },
+        roles: { router: false },
       },
     });
 
-    const callsBeforeReplace = calls.length;
     await run([
       "mcp",
       "add",
@@ -2808,10 +2780,6 @@ test("project update sends atomic merge:true PATCH and mcp add normalizes codemo
       "X-Only=yes",
       "--replace",
     ]);
-    assert.equal(
-      calls.slice(callsBeforeReplace).some((c) => c.method === "GET" && c.url === "/mcp"),
-      false,
-    );
     assert.deepEqual(calls.at(-1), {
       method: "PUT",
       url: "/mcp/servers/docs",
@@ -2825,26 +2793,20 @@ test("project update sends atomic merge:true PATCH and mcp add normalizes codemo
 
     await run(["mcp", "add", "stdio", "--url", "https://stdio-now-http.example/mcp"]);
     assert.deepEqual(calls.at(-1), {
-      method: "PUT",
+      method: "PATCH",
       url: "/mcp/servers/stdio",
       body: {
-        config: {
-          url: "https://stdio-now-http.example/mcp",
-          exposure: "deferred",
-          roles: { router: false, worker: true },
-        },
+        type: "http",
+        url: "https://stdio-now-http.example/mcp",
       },
     });
 
     await run(["mcp", "add", "docs", "--project", "demo", "--no-worker"]);
     assert.deepEqual(calls.at(-1), {
-      method: "PUT",
+      method: "PATCH",
       url: "/projects/demo/mcp/servers/docs",
       body: {
-        config: {
-          exposure: "direct",
-          roles: { router: false, worker: false },
-        },
+        roles: { worker: false },
       },
     });
 
@@ -2871,15 +2833,17 @@ test("project update sends atomic merge:true PATCH and mcp add normalizes codemo
 
     await run(["mcp", "add", "docs", "--project", "demo", "--exposure", "codemode-deferred"]);
     assert.deepEqual(calls.at(-1), {
-      method: "PUT",
+      method: "PATCH",
       url: "/projects/demo/mcp/servers/docs",
       body: {
-        config: {
-          exposure: "codemode",
-          roles: { router: false, worker: false },
-        },
+        exposure: "codemode",
       },
     });
+
+    assert.equal(
+      calls.some((c) => c.method === "GET" && (c.url === "/mcp" || c.url === "/projects/demo/mcp")),
+      false,
+    );
   } finally {
     console.log = originalLog;
     await new Promise<void>((resolve) => server.close(() => resolve()));

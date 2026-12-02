@@ -1,8 +1,7 @@
-import { connectLocalEngine } from "@eevee/engine";
 import type { AnswerInboxRequest } from "@eevee/protocol";
 import type { Command } from "commander";
 import { parseInboxId, parseNonEmpty, parseProjectIdFlag } from "../args.ts";
-import { resolveProjectId, runEngineCommand, runStreamCommand } from "../command-helpers.ts";
+import { resolveProjectId, runEngineCommand, runProjectStreamCommand } from "../command-helpers.ts";
 import { formatInboxAnswered, formatInboxDismissed, formatInboxList } from "../format.ts";
 
 export function registerInboxCommands(program: Command, env: NodeJS.ProcessEnv): void {
@@ -36,14 +35,14 @@ export function registerInboxCommands(program: Command, env: NodeJS.ProcessEnv):
           return;
         }
 
-        const { client } = await connectLocalEngine(env);
-        const projectId = await resolveProjectId(client, explicitProject);
         let lastSignature: string | undefined;
 
-        await runStreamCommand(
+        await runProjectStreamCommand(
           env,
           options,
-          (streamClient, signal) => streamClient.streamProjectState(projectId, { signal }),
+          explicitProject,
+          (streamClient, projectId, signal) =>
+            streamClient.streamProjectState(projectId, { signal }),
           (event) => {
             if (event.type === "state") {
               const items = includeAll
@@ -61,7 +60,7 @@ export function registerInboxCommands(program: Command, env: NodeJS.ProcessEnv):
               console.log(`[end] ${event.reason}${suffix}`);
             }
           },
-          (event) => {
+          (event, projectId) => {
             if (event.type !== "state") return event;
             const items = includeAll
               ? event.state.inbox

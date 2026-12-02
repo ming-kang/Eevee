@@ -8,6 +8,7 @@ export {
   ConversationWatchRenderer,
   type ConversationWatchRendererOptions,
   extractAssistantEntryText,
+  failureKey,
   isAssistantEntry,
 } from "./format/conversation.ts";
 export {
