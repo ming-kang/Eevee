@@ -33,6 +33,9 @@ export type MutableModelsConfig = Mutable<ModelsConfig>;
 export type ProviderConfigPatch = {
   [K in keyof ProviderConfig]?: ProviderConfig[K] | null;
 };
+export type ModelEntryPatch = {
+  [K in Exclude<keyof ModelEntryConfig, "id">]?: ModelEntryConfig[K] | null;
+};
 export type ModelOverridePatch = {
   [K in keyof ModelOverrideConfig]?: ModelOverrideConfig[K] | null;
 };
@@ -291,15 +294,64 @@ export async function upsertCustomModel(
   return mutateModelsJson(filePath, (draft) => {
     const provider = (draft.providers[providerId] ?? {}) as Mutable<ProviderConfig>;
     const models = [...(provider.models ?? [])];
+    const next = structuredClone(model) as Mutable<ModelEntryConfig>;
     const index = models.findIndex((entry) => entry.id === model.id);
     if (index < 0) {
-      models.push(structuredClone(model) as Mutable<ModelEntryConfig>);
+      models.push(next);
     } else {
-      models[index] = { ...models[index], ...structuredClone(model) } as Mutable<ModelEntryConfig>;
+      models[index] = next;
     }
     provider.models = models;
     draft.providers[providerId] = provider;
   });
+}
+
+export async function patchCustomModel(
+  filePath: string,
+  providerId: string,
+  modelId: string,
+  patch: ModelEntryPatch,
+): Promise<ModelsConfig> {
+  return mutateModelsJson(filePath, (draft) => {
+    const provider = (draft.providers[providerId] ?? {}) as Mutable<ProviderConfig>;
+    const models = [...(provider.models ?? [])];
+    const index = models.findIndex((entry) => entry.id === modelId);
+    const current =
+      index < 0
+        ? ({ id: modelId } as Mutable<ModelEntryConfig>)
+        : (structuredClone(models[index]) as Mutable<ModelEntryConfig>);
+    applyPatch(current, patch);
+    if (index < 0) {
+      models.push(current);
+    } else {
+      models[index] = current;
+    }
+    provider.models = models;
+    draft.providers[providerId] = provider;
+  });
+}
+
+export async function importCustomModels(
+  filePath: string,
+  providerId: string,
+  models: readonly ModelEntryConfig[],
+): Promise<{ readonly config: ModelsConfig; readonly imported: number }> {
+  let imported = 0;
+  const config = await mutateModelsJson(filePath, (draft) => {
+    const provider = (draft.providers[providerId] ?? {}) as Mutable<ProviderConfig>;
+    const nextModels = [...(provider.models ?? [])];
+    const existingIds = new Set(nextModels.map((entry) => entry.id));
+    imported = 0;
+    for (const model of models) {
+      if (existingIds.has(model.id)) continue;
+      existingIds.add(model.id);
+      nextModels.push(structuredClone(model) as Mutable<ModelEntryConfig>);
+      imported += 1;
+    }
+    provider.models = nextModels;
+    draft.providers[providerId] = provider;
+  });
+  return { config, imported };
 }
 
 export async function deleteCustomModel(

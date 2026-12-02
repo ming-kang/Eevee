@@ -7,7 +7,7 @@ import {
   type SkillPolicyMap,
   type SkillTriggerMode,
   stripSkillFrontmatter,
-} from "./discovery.ts";
+} from "./skills-discovery.ts";
 
 export type InvokedSkill = {
   readonly name: string;

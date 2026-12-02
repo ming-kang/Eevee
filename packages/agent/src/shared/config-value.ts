@@ -3,10 +3,8 @@ import { execSync } from "node:child_process";
 const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const ENV_NAME_PREFIX_RE = /^[A-Za-z_][A-Za-z0-9_]*/;
 
-const commandCache = new Map<string, string | undefined>();
-
 export type ResolveConfigValueOptions = {
-  readonly cacheCommands?: boolean;
+  readonly commandCache?: Map<string, string | undefined>;
 };
 
 export type ConfigValueFailure = {
@@ -100,14 +98,17 @@ function readEnv(
   name: string,
   env?: Readonly<Record<string, string | undefined>>,
 ): string | undefined {
-  const explicit = env?.[name];
-  if (explicit !== undefined && explicit !== "") return explicit;
-  const ambient = process.env[name];
-  return ambient === undefined || ambient === "" ? undefined : ambient;
+  const source = env ?? process.env;
+  const value = source[name];
+  return value === undefined || value === "" ? undefined : value;
 }
 
-function runCommand(command: string, cache: boolean): string | undefined {
-  if (cache && commandCache.has(command)) return commandCache.get(command);
+function runCommand(
+  command: string,
+  env: Readonly<Record<string, string | undefined>> | undefined,
+  cache: Map<string, string | undefined> | undefined,
+): string | undefined {
+  if (cache?.has(command)) return cache.get(command);
   let output: string | undefined;
   try {
     const raw = execSync(command, {
@@ -115,27 +116,15 @@ function runCommand(command: string, cache: boolean): string | undefined {
       timeout: 10_000,
       stdio: ["ignore", "pipe", "ignore"],
       windowsHide: true,
+      ...(env === undefined ? {} : { env }),
     });
     const trimmed = raw.trim();
     output = trimmed.length > 0 ? trimmed : undefined;
   } catch {
     output = undefined;
   }
-  if (cache) commandCache.set(command, output);
+  cache?.set(command, output);
   return output;
-}
-
-export function invalidateConfigValueCache(command?: string): void {
-  if (command === undefined) {
-    commandCache.clear();
-  } else {
-    commandCache.delete(command);
-    if (command.startsWith("!")) commandCache.delete(command.slice(1));
-  }
-}
-
-export function clearConfigValueCache(): void {
-  invalidateConfigValueCache();
 }
 
 export function isCommandConfigValue(raw: string): boolean {
@@ -169,7 +158,7 @@ export function resolveConfigValue(
   options?: ResolveConfigValueOptions,
 ): string | undefined {
   const ref = parseRef(raw);
-  if (ref.type === "command") return runCommand(ref.command, options?.cacheCommands ?? true);
+  if (ref.type === "command") return runCommand(ref.command, env, options?.commandCache);
   let resolved = "";
   for (const part of ref.parts) {
     if (part.type === "literal") {

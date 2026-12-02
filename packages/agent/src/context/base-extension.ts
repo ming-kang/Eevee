@@ -1,14 +1,13 @@
 import { defineExtension, type PromptInput, section } from "@earendil-works/pi-durable";
 import { escapeXml, escapeXmlAttr } from "../shared/xml.ts";
+import type { ContextFile } from "./context-files.ts";
+import { type ContextDiscovery, discoverContext } from "./discovery.ts";
+import type { PromptContextOptions } from "./git-worktree.ts";
 import {
-  type ContextDiscovery,
-  type ContextFile,
-  discoverContext,
-  type PromptContextOptions,
   resolveSkillTriggerMode,
   type SkillInfo,
   type SkillPolicyMap,
-} from "./discovery.ts";
+} from "./skills-discovery.ts";
 import { renderRulesSection, renderToolsSection } from "./tool-meta.ts";
 
 export const BASE_EXTENSION = "eevee.base";

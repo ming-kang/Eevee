@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,14 +10,12 @@ import { startCommand } from "../src/extensions/tasks/runner.ts";
 import { normalizeCommandForEnv } from "../src/shell/env.ts";
 import {
   createManagedExecutionEnv,
-  killProcessTree,
   normalizePosixBashCommand,
   POWERSHELL_UTF8_PREAMBLE,
   resolveBashShell,
   resolvePowerShell,
   resolveWindowsBash,
   WINDOWS_POWERSHELL_EXIT_SUFFIX,
-  waitForChildProcess,
 } from "../src/shell/index.ts";
 
 async function withTempDir(fn: (dir: string) => Promise<void>): Promise<void> {
@@ -297,144 +294,6 @@ test("resolvePowerShell prefers pwsh over Windows PowerShell and builds args pro
     "-Command",
     `${POWERSHELL_UTF8_PREAMBLE}echo 1`,
   ]);
-});
-
-test("waitForChildProcess drains trailing output from detached grandchild without hanging", async () => {
-  await withTempDir(async (dir) => {
-    const pidFile = join(dir, "grandchild.pid");
-    const grandchildCode = [
-      "setTimeout(() => process.stdout.write('trailing-output\\n'), 25);",
-      "setTimeout(() => {}, 15000);",
-    ].join(" ");
-    const childCode = [
-      "const { spawn } = require('node:child_process');",
-      "const fs = require('node:fs');",
-      `const g = spawn(process.execPath, ['-e', ${JSON.stringify(grandchildCode)}], {`,
-      "  detached: true,",
-      "  stdio: ['ignore', 'inherit', 'inherit'],",
-      "  windowsHide: true,",
-      "});",
-      `fs.writeFileSync(${JSON.stringify(pidFile)}, String(g.pid));`,
-      "g.unref();",
-      "process.stdout.write('parent-output\\n');",
-      "process.exit(0);",
-    ].join(" ");
-
-    const child = spawn(process.execPath, ["-e", childCode], {
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-    });
-    let output = "";
-    child.stdout.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => {
-      output += chunk;
-    });
-
-    const start = Date.now();
-    const exitCode = await waitForChildProcess(child, { graceMs: 180, maxGraceMs: 1000 });
-    const elapsedMs = Date.now() - start;
-
-    const grandchildPid = Number.parseInt(
-      await (await import("node:fs/promises")).readFile(pidFile, "utf8"),
-      10,
-    );
-    killProcessTree(grandchildPid);
-
-    assert.equal(exitCode, 0);
-    assert.ok(output.includes("parent-output"), output);
-    assert.ok(output.includes("trailing-output"), output);
-    assert.ok(elapsedMs < 3000, `expected bounded settle, took ${elapsedMs}ms`);
-  });
-});
-
-test("waitForChildProcess enforces maxGraceMs when grandchild keeps writing continuously", async () => {
-  await withTempDir(async (dir) => {
-    const pidFile = join(dir, "noisy-grandchild.pid");
-    const grandchildCode = "setInterval(() => process.stdout.write('tick\\n'), 20);";
-    const childCode = [
-      "const { spawn } = require('node:child_process');",
-      "const fs = require('node:fs');",
-      `const g = spawn(process.execPath, ['-e', ${JSON.stringify(grandchildCode)}], {`,
-      "  detached: true,",
-      "  stdio: ['ignore', 'inherit', 'inherit'],",
-      "  windowsHide: true,",
-      "});",
-      `fs.writeFileSync(${JSON.stringify(pidFile)}, String(g.pid));`,
-      "g.unref();",
-      "process.exit(7);",
-    ].join(" ");
-
-    const child = spawn(process.execPath, ["-e", childCode], {
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-    });
-    child.stdout.resume();
-    child.stderr.resume();
-
-    const start = Date.now();
-    const exitCode = await waitForChildProcess(child, { graceMs: 80, maxGraceMs: 220 });
-    const elapsedMs = Date.now() - start;
-
-    const grandchildPid = Number.parseInt(
-      await (await import("node:fs/promises")).readFile(pidFile, "utf8"),
-      10,
-    );
-    killProcessTree(grandchildPid);
-
-    assert.equal(exitCode, 7);
-    assert.ok(elapsedMs < 2000, `expected maxGraceMs bound, took ${elapsedMs}ms`);
-  });
-});
-
-test("killProcessTree terminates a process tree and tolerates invalid/dead PIDs", async () => {
-  killProcessTree(0);
-  killProcessTree(-5);
-  killProcessTree(999_999_999);
-
-  await withTempDir(async (dir) => {
-    const readyFile = join(dir, "ready");
-    const childCode = [
-      "const { spawn } = require('node:child_process');",
-      "const fs = require('node:fs');",
-      "const sub = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' });",
-      `fs.writeFileSync(${JSON.stringify(readyFile)}, String(sub.pid));`,
-      "setTimeout(() => {}, 30000);",
-    ].join(" ");
-
-    const child = spawn(process.execPath, ["-e", childCode], {
-      detached: process.platform !== "win32",
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-    });
-
-    const { existsSync } = await import("node:fs");
-    const { readFile } = await import("node:fs/promises");
-    const deadline = Date.now() + 5000;
-    while (!existsSync(readyFile) && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-    assert.ok(existsSync(readyFile), "child wrote ready file");
-    const subPid = Number.parseInt(await readFile(readyFile, "utf8"), 10);
-    assert.ok(child.pid !== undefined);
-
-    killProcessTree(child.pid, { signal: "SIGTERM", forceAfterMs: 100 });
-    const code = await waitForChildProcess(child, { graceMs: 50, maxGraceMs: 500 });
-    assert.notEqual(code, 0);
-
-    const killDeadline = Date.now() + 3000;
-    let subAlive = true;
-    while (Date.now() < killDeadline) {
-      try {
-        process.kill(subPid, 0);
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      } catch {
-        subAlive = false;
-        break;
-      }
-    }
-    if (subAlive) killProcessTree(subPid);
-    assert.equal(subAlive, false, "descendant process should be terminated");
-  });
 });
 
 test("createManagedExecutionEnv executes commands with unified shell discovery without creating nul", async () => {

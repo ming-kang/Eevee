@@ -13,7 +13,6 @@ import {
   resolveWindowsBash,
   rewriteDrivePath,
   rewriteMsysPath,
-  toWindowsPath,
 } from "../src/shell/index.ts";
 
 async function withTempDir(fn: (dir: string) => Promise<void>): Promise<void> {
@@ -58,15 +57,6 @@ test("parseMounts parses mount output, keeps Windows sources, longest point firs
   const root = mounts.find((mount) => mount.point === "/");
   assert.ok(root?.target.startsWith("C:"));
   assert.ok(!mounts.some((mount) => mount.point === "/usr" && mount.target === "usr"));
-});
-
-test("toWindowsPath resolves the longest matching mount point", () => {
-  const mounts = parseMounts(
-    "C:\\Git on / type ntfs (binary)\nC:\\Temp on /tmp type ntfs (binary)\n",
-  );
-  assert.equal(toWindowsPath("/tmp/x.txt", mounts), "C:\\Temp\\x.txt");
-  assert.equal(toWindowsPath("/usr/bin/env", mounts), "C:\\Git\\usr\\bin\\env");
-  assert.equal(toWindowsPath("/tmp", mounts), "C:\\Temp");
 });
 
 test("rewriteDrivePath converts drive-letter mounts only", () => {

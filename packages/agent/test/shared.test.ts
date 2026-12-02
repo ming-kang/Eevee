@@ -4,7 +4,6 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
-  clearConfigValueCache,
   getConfigValueEnvVarNames,
   isCommandConfigValue,
   isConfigValueConfigured,
@@ -22,7 +21,7 @@ import {
   isStringRecord,
 } from "../src/shared/guards.ts";
 import { createIgnoreRule, isIgnoredByRules } from "../src/shared/ignore.ts";
-import { stripBom, stripJsonComments } from "../src/shared/json.ts";
+import { JsoncParseError, parseJsonc, stripBom } from "../src/shared/json.ts";
 import { LockedJsonMapStore } from "../src/shared/json-map-store.ts";
 import { expandHome } from "../src/shared/paths.ts";
 import {
@@ -30,7 +29,6 @@ import {
   alignUtf8Start,
   formatSize,
   truncateHead,
-  truncateTail,
   utf8HeadBytes,
   utf8HeadClip,
   utf8TailClip,
@@ -47,38 +45,46 @@ async function withTempDir(fn: (dir: string) => Promise<void>): Promise<void> {
 }
 
 test("stripBom removes a leading BOM and leaves other content untouched", () => {
-  assert.equal(stripBom("﻿{}"), "{}");
+  assert.equal(stripBom("\ufeff{}"), "{}");
   assert.equal(stripBom("{}"), "{}");
   assert.equal(stripBom(""), "");
-  assert.equal(stripBom("a﻿b"), "a﻿b");
+  assert.equal(stripBom("a\ufeffb"), "a\ufeffb");
 });
 
-test("stripJsonComments strips line and block comments outside strings", () => {
+test("parseJsonc handles BOM, line/block comments, escaped quotes, and trailing commas", () => {
   const input = [
-    "{",
+    "\ufeff{",
     "  // line comment",
     '  "a": 1, /* inline */ "b": "http://x//y",',
     "  /* multi",
     "     line */",
-    '  "c": "/* not a comment */"',
+    '  "c": "/* not a comment */",',
+    '  "d": "x\\"//y",',
     "}",
   ].join("\n");
-  const stripped = stripJsonComments(input);
-  const parsed = JSON.parse(stripped) as Record<string, unknown>;
-  assert.equal(parsed.a, 1);
-  assert.equal(parsed.b, "http://x//y");
-  assert.equal(parsed.c, "/* not a comment */");
+  const parsed = parseJsonc(input) as Record<string, unknown>;
+  assert.deepEqual(parsed, {
+    a: 1,
+    b: "http://x//y",
+    c: "/* not a comment */",
+    d: 'x"//y',
+  });
 });
 
-test("stripJsonComments keeps escaped quotes inside strings and preserves block comment newlines", () => {
-  const input = '{\n"a": "x\\"//y",\n/* one\n two\n three */\n"b": 2\n}';
-  const stripped = stripJsonComments(input);
-  const parsed = JSON.parse(stripped) as Record<string, unknown>;
-  assert.equal(parsed.a, 'x"//y');
-  assert.equal(parsed.b, 2);
-  const newlinesBefore = input.split("\n").length;
-  const newlinesAfter = stripped.split("\n").length;
-  assert.equal(newlinesAfter, newlinesBefore);
+test("parseJsonc reports accurate line and column after comments", () => {
+  const input = [
+    "{",
+    "  // comment line",
+    "  /* multi",
+    "     line",
+    "     comment */",
+    '  "bad": ,',
+    "}",
+  ].join("\n");
+  assert.throws(
+    () => parseJsonc(input),
+    (error: unknown) => error instanceof JsoncParseError && error.line === 6 && error.column === 10,
+  );
 });
 
 test("resolveConfigValue resolves literals, $VAR, and braced $VAR forms from the injected env", () => {
@@ -122,10 +128,52 @@ test("isConfigValueConfigured reports whether every reference resolves", () => {
   assert.equal(isConfigValueConfigured("!", env), false);
 });
 
-test("resolveConfigValue executes !commands and caches the output", () => {
-  clearConfigValueCache();
+test("resolveConfigValue does not leak ambient process.env when an explicit env is provided", () => {
+  const prev = process.env.EEVEE_AMBIENT_LEAK_TEST;
+  process.env.EEVEE_AMBIENT_LEAK_TEST = "leaked-secret";
+  try {
+    assert.equal(resolveConfigValue("$EEVEE_AMBIENT_LEAK_TEST"), "leaked-secret");
+    assert.equal(resolveConfigValue("$EEVEE_AMBIENT_LEAK_TEST", {}), undefined);
+    assert.equal(
+      resolveConfigValue("$EEVEE_AMBIENT_LEAK_TEST", { EEVEE_AMBIENT_LEAK_TEST: "" }),
+      undefined,
+    );
+    assert.equal(isConfigValueConfigured("$EEVEE_AMBIENT_LEAK_TEST", {}), false);
+    assert.equal(
+      resolveConfigValue("$EEVEE_AMBIENT_LEAK_TEST", { EEVEE_AMBIENT_LEAK_TEST: "isolated" }),
+      "isolated",
+    );
+  } finally {
+    if (prev === undefined) delete process.env.EEVEE_AMBIENT_LEAK_TEST;
+    else process.env.EEVEE_AMBIENT_LEAK_TEST = prev;
+  }
+});
+
+test("resolveConfigValue executes !commands with forwarded env and optional caller-owned cache", () => {
   assert.equal(resolveConfigValue("!echo eevee-test-output"), "eevee-test-output");
   assert.equal(resolveConfigValue("!definitely-not-a-real-command-eevee"), undefined);
+
+  const readEnvCmd = `!"${process.execPath}" -e "console.log(process.env.EEVEE_CMD_ENV ?? 'missing')"`;
+  assert.equal(
+    resolveConfigValue(readEnvCmd, { EEVEE_CMD_ENV: "from-injected-env" }),
+    "from-injected-env",
+  );
+  assert.equal(resolveConfigValue(readEnvCmd, {}), "missing");
+
+  const hrtimeCmd = `!"${process.execPath}" -e "console.log(process.hrtime.bigint().toString())"`;
+  const freshFirst = resolveConfigValue(hrtimeCmd, {});
+  const freshSecond = resolveConfigValue(hrtimeCmd, {});
+  assert.ok(freshFirst);
+  assert.ok(freshSecond);
+  assert.notEqual(freshFirst, freshSecond);
+
+  const cacheA = new Map<string, string | undefined>();
+  const cacheB = new Map<string, string | undefined>();
+  const cachedA1 = resolveConfigValue(hrtimeCmd, {}, { commandCache: cacheA });
+  const cachedA2 = resolveConfigValue(hrtimeCmd, {}, { commandCache: cacheA });
+  const cachedB1 = resolveConfigValue(hrtimeCmd, {}, { commandCache: cacheB });
+  assert.equal(cachedA1, cachedA2);
+  assert.notEqual(cachedA1, cachedB1);
 });
 
 test("resolveHeaders drops entries whose value does not resolve", () => {
@@ -135,19 +183,6 @@ test("resolveHeaders drops entries whose value does not resolve", () => {
   });
   assert.equal(resolveHeaders({ "X-Skip": "$MISSING" }, env), undefined);
   assert.equal(resolveHeaders(undefined, env), undefined);
-});
-
-test("resolveConfigValue can bypass the !command cache for models.json values", () => {
-  clearConfigValueCache();
-  const command = '!node -e "console.log(process.hrtime.bigint().toString())"';
-  const cachedFirst = resolveConfigValue(command, {});
-  const cachedSecond = resolveConfigValue(command, {});
-  assert.equal(cachedFirst, cachedSecond);
-  const freshFirst = resolveConfigValue(command, {}, { cacheCommands: false });
-  const freshSecond = resolveConfigValue(command, {}, { cacheCommands: false });
-  assert.ok(freshFirst);
-  assert.ok(freshSecond);
-  assert.notEqual(freshFirst, freshSecond);
 });
 
 test("resolveHeadersStrict names unresolved headers and environment variables", () => {
@@ -217,27 +252,6 @@ test("truncateHead truncates by lines and by bytes", () => {
   assert.equal(byBytes.truncatedBy, "bytes");
   assert.equal(byBytes.content, "line0\nline1");
   assert.ok(byBytes.outputBytes <= 12);
-});
-
-test("truncateTail keeps the tail within line and byte limits", () => {
-  const lines = Array.from({ length: 10 }, (_, index) => `line${index}`).join("\n");
-  const byLines = truncateTail(lines, { maxLines: 2, maxBytes: 10_000 });
-  assert.equal(byLines.content, "line8\nline9");
-  assert.equal(byLines.truncatedBy, "lines");
-
-  const byBytes = truncateTail(lines, { maxLines: 100, maxBytes: 12 });
-  assert.equal(byBytes.truncatedBy, "bytes");
-  assert.equal(byBytes.content, "line8\nline9");
-});
-
-test("truncateTail never splits a multibyte character in a partial line", () => {
-  const content = "x".repeat(100) + "世".repeat(20);
-  const result = truncateTail(content, { maxLines: 1, maxBytes: 10 });
-  assert.equal(result.truncated, true);
-  for (const ch of result.content) {
-    assert.notEqual(ch, "�");
-  }
-  assert.ok(result.outputBytes <= 10 || result.content.length > 0);
 });
 
 test("writeFileAtomic writes content and replaces existing files", async () => {

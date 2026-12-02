@@ -2,14 +2,16 @@ import type { Context } from "@earendil-works/chord/context";
 import { defineTool, type ToolDiagnostic } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { arr, bool, int, num, obj, opt, str } from "@earendil-works/pi-schema";
+import type { GrepMatchDetail, GrepToolDetails } from "@eevee/protocol";
 import { withToolPromptMeta } from "../../context/tool-meta.ts";
+import { DEFAULT_MAX_BYTES, formatSize, truncateLine } from "../../shared/truncate.ts";
 import {
-  DEFAULT_MAX_BYTES,
-  formatSize,
-  truncateHead,
-  truncateLine,
-} from "../../shared/truncate.ts";
-import { matchGlob, walkFiles } from "./listings.ts";
+  errorResult,
+  formatTruncatedListing,
+  matchGlob,
+  requireEnv,
+  walkFiles,
+} from "./listings.ts";
 
 const DEFAULT_LIMIT = 100;
 const MAX_FILE_BYTES = 32 * 1024 * 1024;
@@ -19,14 +21,6 @@ const grepStructuredOutput = obj({
   truncated: bool(),
   matchLimitReached: opt(num()),
 });
-
-function errorResult(text: string, code: string) {
-  return {
-    output: [{ type: "text" as const, text }],
-    isError: true,
-    diagnostics: [{ severity: "error" as const, code, message: text }],
-  };
-}
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -110,13 +104,10 @@ export const grepTool = withToolPromptMeta(
     replay: "safe",
     structuredOutputSchema: grepStructuredOutput,
     execute: async (args, api, context) => {
-      const env = api.env;
-      if (env === undefined) {
-        return errorResult(
-          "This tool needs a workspace environment, which this conversation does not have.",
-          "no_env",
-        );
-      }
+      const checked = requireEnv(api);
+      if (!checked.ok) return checked.result;
+      const { env } = checked;
+
       let expression: RegExp;
       try {
         const source = args.literal === true ? escapeRegExp(args.pattern) : args.pattern;
@@ -158,6 +149,7 @@ export const grepTool = withToolPromptMeta(
 
       const emitted: string[] = [];
       const matchesOut: { path: string; line: number; text: string }[] = [];
+      const detailMatches: GrepMatchDetail[] = [];
       let matchCount = 0;
       let limitHit = false;
       let trailingContextEnd = -1;
@@ -175,7 +167,17 @@ export const grepTool = withToolPromptMeta(
           ? `${display}:${row.line}: ${truncated.text}`
           : `${display}-${row.line}- ${truncated.text}`;
         emitted.push(rendered);
-        if (asMatch) matchesOut.push({ path: display, line: row.line, text: truncated.text });
+        if (asMatch) {
+          matchesOut.push({ path: display, line: row.line, text: truncated.text });
+          detailMatches.push({ file: display, line: row.line, text: truncated.text });
+        } else {
+          detailMatches.push({
+            file: display,
+            line: row.line,
+            text: truncated.text,
+            context: true,
+          });
+        }
       };
 
       for (const target of targets) {
@@ -237,38 +239,26 @@ export const grepTool = withToolPromptMeta(
             message: "directory listing truncated before every entry was seen",
           });
         }
+        const details: GrepToolDetails = { kind: "grep", matches: [] };
         return {
           output: [{ type: "text" as const, text: "No matches found" }],
           structuredOutput: { matches: [], truncated: false },
+          details,
           ...(diagnostics.length > 0 ? { diagnostics } : {}),
         };
       }
-      const truncation = truncateHead(emitted.join("\n"), { maxLines: Number.MAX_SAFE_INTEGER });
-      let output = truncation.content;
+
       const notices: string[] = [];
       const diagnostics: ToolDiagnostic[] = [];
-      const details: {
-        truncation?: ReturnType<typeof truncateHead>;
-        matchLimitReached?: number;
-        linesTruncated?: boolean;
-      } = {};
       if (matchLimitReached) {
         const message = `${effectiveLimit} matches limit reached. Use limit=${effectiveLimit * 2} for more, or refine pattern`;
         notices.push(message);
         diagnostics.push({ severity: "info", code: "match_limit", message });
-        details.matchLimitReached = effectiveLimit;
-      }
-      if (truncation.truncated) {
-        const message = `${formatSize(DEFAULT_MAX_BYTES)} limit reached`;
-        notices.push(message);
-        diagnostics.push({ severity: "info", code: "truncated", message });
-        details.truncation = truncation;
       }
       if (linesTruncated) {
         const message = "Some lines truncated to 500 chars. Use read tool to see full lines";
         notices.push(message);
         diagnostics.push({ severity: "info", code: "lines_truncated", message });
-        details.linesTruncated = true;
       }
       if (oversizeSkipped > 0) {
         const message = `${oversizeSkipped} files over ${formatSize(MAX_FILE_BYTES)} skipped`;
@@ -280,15 +270,31 @@ export const grepTool = withToolPromptMeta(
         notices.push(message);
         diagnostics.push({ severity: "info", code: "listing_truncated", message });
       }
-      if (notices.length > 0) output += `\n\n[${notices.join(". ")}]`;
+
+      const { text, truncation } = formatTruncatedListing(emitted, notices);
+      if (truncation.truncated) {
+        diagnostics.push({
+          severity: "info",
+          code: "truncated",
+          message: `${formatSize(DEFAULT_MAX_BYTES)} limit reached`,
+        });
+      }
+
+      const details: GrepToolDetails = {
+        kind: "grep",
+        matches: detailMatches,
+        ...(truncation.truncated ? { truncated: true } : {}),
+        ...(matchLimitReached ? { matchLimitReached: effectiveLimit } : {}),
+        ...(linesTruncated ? { linesTruncated: true } : {}),
+      };
       return {
-        output: [{ type: "text" as const, text: output }],
+        output: [{ type: "text" as const, text }],
         structuredOutput: {
           matches: matchesOut,
           truncated: truncation.truncated,
           ...(matchLimitReached ? { matchLimitReached: effectiveLimit } : {}),
         },
-        ...(Object.keys(details).length > 0 ? { details } : {}),
+        details,
         ...(diagnostics.length > 0 ? { diagnostics } : {}),
       };
     },

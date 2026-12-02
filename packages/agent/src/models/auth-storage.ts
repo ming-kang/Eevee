@@ -5,7 +5,7 @@ import type {
   CredentialInfo,
   CredentialStore,
 } from "@earendil-works/pi-ai";
-import { clearConfigValueCache, resolveConfigValue } from "../shared/config-value.ts";
+import { resolveConfigValue } from "../shared/config-value.ts";
 import { errorMessage, isRecord, isStringRecord } from "../shared/guards.ts";
 import { LockedJsonMapStore } from "../shared/json-map-store.ts";
 
@@ -41,6 +41,7 @@ export class AuthStorage implements CredentialStore {
   readonly filePath: string;
   readonly #env?: Readonly<Record<string, string | undefined>>;
   readonly #store: LockedJsonMapStore<Credential>;
+  readonly #commandCache = new Map<string, string | undefined>();
 
   constructor(filePath: string, env?: Readonly<Record<string, string | undefined>>) {
     this.filePath = filePath;
@@ -60,7 +61,10 @@ export class AuthStorage implements CredentialStore {
       return structuredClone(credential);
     }
     const env = { ...(this.#env ?? process.env), ...credential.env };
-    return { ...credential, key: resolveConfigValue(credential.key, env) };
+    return {
+      ...credential,
+      key: resolveConfigValue(credential.key, env, { commandCache: this.#commandCache }),
+    };
   }
 
   async list(options?: AuthOperationOptions): Promise<readonly CredentialInfo[]> {
@@ -77,12 +81,12 @@ export class AuthStorage implements CredentialStore {
     options?: AuthOperationOptions,
   ): Promise<Credential | undefined> {
     const result = await this.#store.modify(providerId, fn, options?.signal);
-    clearConfigValueCache();
+    this.#commandCache.clear();
     return result;
   }
 
   async delete(providerId: string, options?: AuthOperationOptions): Promise<void> {
     const deleted = await this.#store.delete(providerId, options?.signal);
-    if (deleted) clearConfigValueCache();
+    if (deleted) this.#commandCache.clear();
   }
 }

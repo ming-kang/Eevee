@@ -1,4 +1,5 @@
 import type { Context } from "@earendil-works/chord/context";
+import type { ToolExecutionApi, ToolExecutionResult } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { createIgnoreRule, type IgnoreRule, isIgnoredByRules } from "../../shared/ignore.ts";
 import {
@@ -18,6 +19,31 @@ export type WalkResult =
   | { ok: false; error: string };
 
 export const WALK_MAX_ENTRIES = 50000;
+
+export function errorResult(text: string, code: string): ToolExecutionResult {
+  return {
+    output: [{ type: "text", text }],
+    isError: true,
+    diagnostics: [{ severity: "error", code, message: text }],
+  };
+}
+
+export function requireEnv(
+  api: ToolExecutionApi,
+):
+  | { readonly ok: true; readonly env: ExecutionEnv }
+  | { readonly ok: false; readonly result: ToolExecutionResult } {
+  if (api.env === undefined) {
+    return {
+      ok: false,
+      result: errorResult(
+        "This tool needs a workspace environment, which this conversation does not have.",
+        "no_env",
+      ),
+    };
+  }
+  return { ok: true, env: api.env };
+}
 
 export function formatTruncatedListing(
   lines: readonly string[],

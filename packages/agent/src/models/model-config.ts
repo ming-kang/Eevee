@@ -10,7 +10,7 @@ import {
   validateWithSchema,
 } from "@eevee/protocol";
 import { errorMessage, isRecord } from "../shared/guards.ts";
-import { stripBom, stripJsonComments, stripJsonTrailingCommas } from "../shared/json.ts";
+import { JsoncParseError, parseJsonc } from "../shared/json.ts";
 
 export type { CompatConfig, ModelEntryConfig, ModelOverrideConfig, ModelsConfig, ProviderConfig };
 
@@ -22,35 +22,37 @@ export type LenientModelsConfigParseResult = {
 
 export class ModelsConfigError extends Error {
   readonly path: string;
+  readonly line?: number;
+  readonly column?: number;
 
-  constructor(path: string, message: string) {
+  constructor(
+    path: string,
+    message: string,
+    position?: { readonly line?: number; readonly column?: number },
+  ) {
     super(`models.json ${path}: ${message}`);
     this.name = "ModelsConfigError";
     this.path = path;
+    if (position?.line !== undefined) this.line = position.line;
+    if (position?.column !== undefined) this.column = position.column;
   }
-}
-
-function errorPosition(text: string, error: unknown): { line?: number; column?: number } {
-  if (text.length === 0 || !(error instanceof Error)) return {};
-  const lineMatch = /line (\d+) column (\d+)/i.exec(error.message);
-  if (lineMatch) return { line: Number(lineMatch[1]), column: Number(lineMatch[2]) };
-  const positionMatch = /position (\d+)/i.exec(error.message);
-  if (!positionMatch) return {};
-  const position = Number(positionMatch[1]);
-  const before = text.slice(0, position);
-  const lines = before.split(/\r\n|\r|\n/);
-  return { line: lines.length, column: (lines.at(-1)?.length ?? 0) + 1 };
 }
 
 export function modelsConfigDiagnosticFor(
   error: unknown,
-  text = "",
   fallbackPath = "",
 ): ModelsConfigDiagnostic {
+  const position =
+    error instanceof ModelsConfigError || error instanceof JsoncParseError
+      ? {
+          ...(error.line === undefined ? {} : { line: error.line }),
+          ...(error.column === undefined ? {} : { column: error.column }),
+        }
+      : {};
   return {
     path: error instanceof ModelsConfigError ? error.path : fallbackPath,
     message: errorMessage(error),
-    ...errorPosition(text, error),
+    ...position,
   };
 }
 
@@ -114,25 +116,28 @@ export function parseModelsConfigValue(value: unknown): ModelsConfig {
   return result.config;
 }
 
-export function parseModelsConfig(text: string): ModelsConfig {
-  let parsed: unknown;
+function parseJsoncOrError(text: string): unknown {
   try {
-    parsed = JSON.parse(stripJsonTrailingCommas(stripJsonComments(stripBom(text))));
+    return parseJsonc(text);
   } catch (error) {
-    throw new ModelsConfigError("", `invalid JSON: ${errorMessage(error)}`);
+    const position =
+      error instanceof JsoncParseError ? { line: error.line, column: error.column } : undefined;
+    throw new ModelsConfigError("", `invalid JSON: ${errorMessage(error)}`, position);
   }
-  return parseModelsConfigValue(parsed);
+}
+
+export function parseModelsConfig(text: string): ModelsConfig {
+  return parseModelsConfigValue(parseJsoncOrError(text));
 }
 
 export function parseModelsConfigLenient(text: string): LenientModelsConfigParseResult {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(stripJsonTrailingCommas(stripJsonComments(stripBom(text))));
+    parsed = parseJsoncOrError(text);
   } catch (error) {
-    const configError = new ModelsConfigError("", `invalid JSON: ${errorMessage(error)}`);
     return {
       config: { providers: {} },
-      diagnostics: [modelsConfigDiagnosticFor(configError, text)],
+      diagnostics: [modelsConfigDiagnosticFor(error)],
       fatal: true,
     };
   }
@@ -168,7 +173,7 @@ export function parseModelsConfigLenient(text: string): LenientModelsConfigParse
   for (const [providerId, rawProvider] of Object.entries(parsed.providers)) {
     const result = validateModelsConfigInput({ providers: { [providerId]: rawProvider } });
     if (!result.ok) {
-      diagnostics.push(modelsConfigDiagnosticFor(result.error, "", `providers.${providerId}`));
+      diagnostics.push(modelsConfigDiagnosticFor(result.error, `providers.${providerId}`));
       continue;
     }
     const provider = result.config.providers[providerId];

@@ -4,16 +4,23 @@ export {
   createBaseExtension,
 } from "./base-extension.ts";
 export {
-  AGENTS_SKILLS_DIR,
   CONTEXT_FILE,
   CONTEXT_FILENAMES,
-  type ContextDiscovery,
   type ContextFile,
-  discoverContext,
   discoverContextFiles,
+} from "./context-files.ts";
+export { type ContextDiscovery, discoverContext } from "./discovery.ts";
+export type { PromptContextOptions } from "./git-worktree.ts";
+export {
+  type ExpandSkillsResult,
+  expandSkillReferences,
+  type InvokedSkill,
+  type SkillInvocationResult,
+} from "./skill-invocation.ts";
+export {
+  AGENTS_SKILLS_DIR,
   discoverSkills,
   discoverSkillsWithDiagnostics,
-  type PromptContextOptions,
   parseSkillFrontmatter,
   resolveSkillTriggerMode,
   SKILL_FILE,
@@ -22,13 +29,7 @@ export {
   type SkillPolicyMap,
   type SkillTriggerMode,
   stripSkillFrontmatter,
-} from "./discovery.ts";
-export {
-  type ExpandSkillsResult,
-  expandSkillReferences,
-  type InvokedSkill,
-  type SkillInvocationResult,
-} from "./skill-invocation.ts";
+} from "./skills-discovery.ts";
 export {
   getToolPromptMeta,
   renderRulesSection,

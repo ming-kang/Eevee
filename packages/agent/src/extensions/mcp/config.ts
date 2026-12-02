@@ -17,7 +17,7 @@ import {
 } from "@eevee/protocol";
 import { type ConfigValueFailure, resolveConfigRecordStrict } from "../../shared/config-value.ts";
 import { errorMessage, isRecord } from "../../shared/guards.ts";
-import { stripBom, stripJsonComments } from "../../shared/json.ts";
+import { parseJsonc } from "../../shared/json.ts";
 
 export { DEFAULT_MCP_EXPOSURE, MCP_EXPOSURES, type McpExposure };
 export type McpOAuthConfig = PiMcpOAuthConfig;
@@ -61,6 +61,42 @@ export type ParsedMcpConfig = {
   readonly servers: McpServerEntry[];
   readonly errors: string[];
 };
+
+export function collectUniqueMcpNamespaces(entries: readonly McpServerEntry[]): {
+  readonly entries: McpServerEntry[];
+  readonly errors: string[];
+} {
+  const unique: McpServerEntry[] = [];
+  const errors: string[] = [];
+  const names = new Set<string>();
+  const namespaces = new Map<string, string>();
+  for (const entry of entries) {
+    if (names.has(entry.name)) {
+      errors.push(`duplicate MCP server "${entry.name}"`);
+      continue;
+    }
+    names.add(entry.name);
+    const namespace = mcpNamespace(entry.name);
+    const conflicting = namespaces.get(namespace);
+    if (conflicting !== undefined && conflicting !== entry.name) {
+      errors.push(
+        `server "${entry.name}" conflicts with "${conflicting}": both use namespace "${namespace}"`,
+      );
+      continue;
+    }
+    namespaces.set(namespace, entry.name);
+    unique.push(entry);
+  }
+  return { entries: unique, errors };
+}
+
+export function assertUniqueMcpNamespaces(
+  entries: readonly McpServerEntry[],
+): readonly McpServerEntry[] {
+  const { errors } = collectUniqueMcpNamespaces(entries);
+  if (errors.length > 0) throw new Error(errors[0]);
+  return entries;
+}
 
 function resolveExposureAlias(value: unknown): unknown {
   return parseMcpExposure(value) ?? value;
@@ -129,7 +165,7 @@ export function parseMcpConfig(input: string | Record<string, unknown>): ParsedM
   let parsed: unknown = input;
   if (typeof input === "string") {
     try {
-      parsed = JSON.parse(stripJsonComments(stripBom(input)));
+      parsed = parseJsonc(input);
     } catch (error) {
       return {
         servers: [],
@@ -142,26 +178,18 @@ export function parseMcpConfig(input: string | Record<string, unknown>): ParsedM
     return { servers: [], errors: ['expected an object with an "mcpServers" object'] };
   }
 
-  const servers: McpServerEntry[] = [];
-  const namespaces = new Map<string, string>();
+  const valid: McpServerEntry[] = [];
   for (const [name, raw] of Object.entries(parsed.mcpServers ?? {})) {
     const config = validateMcpServerEntry(name, raw);
     if (typeof config === "string") {
       errors.push(config);
       continue;
     }
-    const namespace = mcpNamespace(name);
-    const conflicting = namespaces.get(namespace);
-    if (conflicting !== undefined && conflicting !== name) {
-      errors.push(
-        `server "${name}" conflicts with "${conflicting}": both use namespace "${namespace}"`,
-      );
-      continue;
-    }
-    namespaces.set(namespace, name);
-    servers.push({ name, config });
+    valid.push({ name, config });
   }
-  return { servers, errors };
+  const unique = collectUniqueMcpNamespaces(valid);
+  errors.push(...unique.errors);
+  return { servers: unique.entries, errors };
 }
 
 function toolPatternRegExp(pattern: string): RegExp {

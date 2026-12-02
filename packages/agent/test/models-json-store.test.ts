@@ -7,7 +7,9 @@ import {
   deleteCustomModel,
   deleteModelOverride,
   deleteProviderConfig,
+  importCustomModels,
   mutateModelsJson,
+  patchCustomModel,
   readModelsJsonDocument,
   upsertCustomModel,
   upsertModelOverride,
@@ -189,5 +191,74 @@ test("models.json and .bak enforce 0o600 permissions on POSIX and writeModelsJso
       assert.equal((await stat(file2)).mode & 0o777, 0o600);
       assert.equal((await stat(`${file2}.bak`)).mode & 0o777, 0o600);
     }
+  });
+});
+
+test("upsertCustomModel replaces cleanly without resurrecting cleared fields, and patchCustomModel clears with null", async () => {
+  await withTempDir(async (dir) => {
+    const file = join(dir, "models.json");
+    await upsertProviderConfig(file, "local", {
+      baseUrl: "http://localhost:1/v1",
+      api: "openai-completions",
+    });
+    await upsertCustomModel(file, "local", {
+      id: "m1",
+      name: "Model One",
+      reasoning: true,
+      contextWindow: 64_000,
+      headers: { "X-Custom": "1" },
+    });
+
+    await upsertCustomModel(file, "local", {
+      id: "m1",
+      name: "Model One Replaced",
+    });
+    let model = (await readModelsJsonDocument(file)).config.providers.local?.models?.[0];
+    assert.deepEqual(model, { id: "m1", name: "Model One Replaced" });
+
+    await patchCustomModel(file, "local", "m1", {
+      reasoning: true,
+      contextWindow: 32_000,
+      headers: { "X-A": "1" },
+    });
+    await patchCustomModel(file, "local", "m1", {
+      reasoning: null,
+      headers: null,
+      maxTokens: 4096,
+    });
+    model = (await readModelsJsonDocument(file)).config.providers.local?.models?.[0];
+    assert.deepEqual(model, {
+      id: "m1",
+      name: "Model One Replaced",
+      contextWindow: 32_000,
+      maxTokens: 4096,
+    });
+  });
+});
+
+test("importCustomModels appends only non-existing models atomically and reports imported count", async () => {
+  await withTempDir(async (dir) => {
+    const file = join(dir, "models.json");
+    await upsertProviderConfig(file, "local", {
+      baseUrl: "http://localhost:1/v1",
+      api: "openai-completions",
+      models: [{ id: "existing", name: "Keep Existing" }],
+    });
+
+    const first = await importCustomModels(file, "local", [
+      { id: "existing", name: "Should Not Overwrite" },
+      { id: "added-1", name: "Added One", contextWindow: 16_000 },
+      { id: "added-1", name: "Duplicate In Batch" },
+      { id: "added-2", name: "Added Two" },
+    ]);
+    assert.equal(first.imported, 2);
+    assert.deepEqual(first.config.providers.local?.models, [
+      { id: "existing", name: "Keep Existing" },
+      { id: "added-1", name: "Added One", contextWindow: 16_000 },
+      { id: "added-2", name: "Added Two" },
+    ]);
+
+    const second = await importCustomModels(file, "local", [{ id: "existing" }, { id: "added-1" }]);
+    assert.equal(second.imported, 0);
   });
 });

@@ -23,12 +23,5 @@ export {
   readMounts,
   rewriteDrivePath,
   rewriteMsysPath,
-  toWindowsPath,
 } from "./mounts.ts";
 export { type NormalizeCommandResult, normalizePosixBashCommand } from "./normalize.ts";
-export {
-  type KillProcessTreeOptions,
-  killProcessTree,
-  type WaitForChildProcessOptions,
-  waitForChildProcess,
-} from "./process.ts";

@@ -2,7 +2,13 @@ import { defineTool, type ToolDiagnostic } from "@earendil-works/pi-durable";
 import { arr, bool, int, num, obj, opt, str } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "../../context/tool-meta.ts";
 import { DEFAULT_MAX_BYTES, formatSize } from "../../shared/truncate.ts";
-import { formatTruncatedListing, matchGlob, walkFiles } from "./listings.ts";
+import {
+  errorResult,
+  formatTruncatedListing,
+  matchGlob,
+  requireEnv,
+  walkFiles,
+} from "./listings.ts";
 
 const DEFAULT_LIMIT = 1000;
 
@@ -11,14 +17,6 @@ const findStructuredOutput = obj({
   truncated: bool(),
   resultLimitReached: opt(num()),
 });
-
-function errorResult(text: string, code: string) {
-  return {
-    output: [{ type: "text" as const, text }],
-    isError: true,
-    diagnostics: [{ severity: "error" as const, code, message: text }],
-  };
-}
 
 export const findTool = withToolPromptMeta(
   defineTool({
@@ -36,13 +34,10 @@ export const findTool = withToolPromptMeta(
     replay: "safe",
     structuredOutputSchema: findStructuredOutput,
     execute: async (args, api, context) => {
-      const env = api.env;
-      if (env === undefined) {
-        return errorResult(
-          "This tool needs a workspace environment, which this conversation does not have.",
-          "no_env",
-        );
-      }
+      const checked = requireEnv(api);
+      if (!checked.ok) return checked.result;
+      const { env } = checked;
+
       const effectiveLimit = Math.max(1, Math.floor(args.limit ?? DEFAULT_LIMIT));
       const listing = await walkFiles(env, args.path ?? ".", context);
       if (!listing.ok) return errorResult(listing.error, "walk_error");

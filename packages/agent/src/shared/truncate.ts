@@ -69,56 +69,6 @@ export function truncateHead(content: string, options: TruncateOptions = {}): Tr
   };
 }
 
-export function truncateTail(content: string, options: TruncateOptions = {}): TruncationResult {
-  const maxLines = options.maxLines ?? DEFAULT_MAX_LINES;
-  const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
-  const totalBytes = Buffer.byteLength(content, "utf8");
-  const lines = content.split("\n");
-  const totalLines = lines.length;
-
-  if (totalLines <= maxLines && totalBytes <= maxBytes) {
-    return {
-      content,
-      truncated: false,
-      truncatedBy: null,
-      totalLines,
-      totalBytes,
-      outputLines: totalLines,
-      outputBytes: totalBytes,
-    };
-  }
-
-  const kept: string[] = [];
-  let bytes = 0;
-  let truncatedBy: "lines" | "bytes" = "lines";
-
-  for (let index = lines.length - 1; index >= 0 && kept.length < maxLines; index--) {
-    const line = lines[index];
-    if (line === undefined) break;
-    const lineBytes = Buffer.byteLength(line, "utf8") + (kept.length > 0 ? 1 : 0);
-    if (bytes + lineBytes > maxBytes) {
-      truncatedBy = "bytes";
-      if (kept.length === 0) {
-        kept.push(utf8TailClip(line, maxBytes));
-      }
-      break;
-    }
-    kept.unshift(line);
-    bytes += lineBytes;
-  }
-
-  const output = kept.join("\n");
-  return {
-    content: output,
-    truncated: true,
-    truncatedBy,
-    totalLines,
-    totalBytes,
-    outputLines: kept.length,
-    outputBytes: Buffer.byteLength(output, "utf8"),
-  };
-}
-
 const UTF8_CONTINUATION_MASK = 0xc0;
 const UTF8_CONTINUATION_BITS = 0x80;
 

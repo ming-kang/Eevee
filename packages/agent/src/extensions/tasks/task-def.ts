@@ -18,7 +18,14 @@ import {
   TasksBoardDoc,
 } from "./docs.ts";
 import { utf8TailBytes } from "./output.ts";
-import type { CommandOutcome, TaskKillReason, TaskManager, TaskShell } from "./runner.ts";
+import type {
+  CommandOutcome,
+  RunningCommand,
+  TaskKillReason,
+  TaskLogStatus,
+  TaskManager,
+  TaskShell,
+} from "./runner.ts";
 
 export const BACKGROUND_SHELL_TASK_NAME = "eevee.background-shell";
 
@@ -54,6 +61,100 @@ type TerminalNotification = {
   readonly tail: string;
   readonly data: JsonObject;
 };
+
+class LastOutputFlusher {
+  readonly #running: RunningCommand;
+  readonly #isAborted: () => boolean;
+  readonly #commitTs: (ts: number) => Promise<void>;
+  readonly #detach: () => void;
+  #stopped = false;
+  #lastFlushWall = 0;
+  #lastCommittedTs = 0;
+  #pendingTs: number | undefined;
+  #timer: NodeJS.Timeout | undefined;
+  #inFlight: Promise<void> | undefined;
+
+  constructor(
+    running: RunningCommand,
+    isAborted: () => boolean,
+    commitTs: (ts: number) => Promise<void>,
+  ) {
+    this.#running = running;
+    this.#isAborted = isAborted;
+    this.#commitTs = commitTs;
+    this.#detach = running.onOutput((chunk) => {
+      if (chunk.length === 0) return;
+      const ts = running.lastOutputAt;
+      if (ts !== undefined) this.#schedule(ts);
+    });
+    if (running.lastOutputAt !== undefined) {
+      this.#schedule(running.lastOutputAt);
+    }
+  }
+
+  #clearTimer(): void {
+    if (this.#timer !== undefined) {
+      clearTimeout(this.#timer);
+      this.#timer = undefined;
+    }
+  }
+
+  #schedule(ts: number): void {
+    if (this.#stopped || this.#running.settled || this.#isAborted()) return;
+    if (ts <= this.#lastCommittedTs) return;
+    if (this.#pendingTs === undefined || ts > this.#pendingTs) this.#pendingTs = ts;
+    if (this.#inFlight !== undefined || this.#timer !== undefined) return;
+    const elapsed =
+      this.#lastFlushWall === 0 ? LAST_OUTPUT_FLUSH_MS : Date.now() - this.#lastFlushWall;
+    const delay = Math.max(0, LAST_OUTPUT_FLUSH_MS - elapsed);
+    if (delay === 0) {
+      this.#flush();
+      return;
+    }
+    this.#timer = setTimeout(() => {
+      this.#timer = undefined;
+      this.#flush();
+    }, delay);
+    this.#timer.unref?.();
+  }
+
+  #flush(): void {
+    if (this.#stopped || this.#running.settled || this.#isAborted()) return;
+    const ts = this.#pendingTs;
+    if (ts === undefined || ts <= this.#lastCommittedTs) return;
+    if (this.#inFlight !== undefined) {
+      this.#schedule(ts);
+      return;
+    }
+    this.#pendingTs = undefined;
+    this.#lastFlushWall = Date.now();
+    const committed = ts;
+    this.#inFlight = this.#commitTs(committed)
+      .then(() => {
+        if (committed > this.#lastCommittedTs) this.#lastCommittedTs = committed;
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        this.#inFlight = undefined;
+        if (
+          !this.#stopped &&
+          this.#pendingTs !== undefined &&
+          this.#pendingTs > this.#lastCommittedTs
+        ) {
+          this.#schedule(this.#pendingTs);
+        }
+      });
+  }
+
+  async stop(): Promise<void> {
+    this.#stopped = true;
+    this.#detach();
+    this.#clearTimer();
+    if (this.#inFlight !== undefined) {
+      await this.#inFlight;
+    }
+  }
+}
 
 function signalAborted(signal: AbortSignal): Promise<void> {
   return signal.aborted
@@ -93,6 +194,16 @@ function logFooter(outcome: CommandOutcome, killed: boolean, killReason?: TaskKi
   return outcome.kind === "exit"
     ? `\n[exited with code ${outcome.exitCode}]\n`
     : `\n[error: ${outcome.message}]\n`;
+}
+
+async function runEvictions(
+  manager: TaskManager,
+  conversationId: ConversationId,
+  evicted: readonly EvictedTask[],
+): Promise<void> {
+  for (const item of evicted) {
+    await manager.evict(conversationId, item.id, item.logPath);
+  }
 }
 
 async function evictFinishedTasks(
@@ -158,11 +269,64 @@ async function commitTerminalState(
   }, context);
 
   if (!evictInPhase && evicted.length > 0) {
-    for (const item of evicted) {
-      await manager.evict(conversationId, item.id, item.logPath);
-    }
+    await runEvictions(manager, conversationId, evicted);
     await runtime.commit(() => terminalState, context);
   }
+}
+
+async function teardownForAbort(
+  manager: TaskManager,
+  conversationId: ConversationId,
+  taskId: string,
+): Promise<{
+  readonly killReason: TaskKillReason;
+  readonly wasQueued: boolean;
+  readonly finalLastOutputAt: number | undefined;
+  readonly logStatus: TaskLogStatus;
+}> {
+  if (
+    manager.get(conversationId, taskId) === undefined &&
+    manager.waitForQueued(conversationId, taskId) === undefined
+  ) {
+    await manager.waitForPendingAdoptions(conversationId);
+  }
+
+  const running = manager.get(conversationId, taskId);
+  if (running !== undefined) {
+    const killReason = running.killReason ?? "abort";
+    running.kill(killReason);
+    await running.done;
+    const finalLastOutputAt = running.lastOutputAt;
+    manager.delete(conversationId, taskId);
+    await manager.finishLog(conversationId, taskId, "\n[cancelled]\n");
+    return {
+      killReason,
+      wasQueued: false,
+      finalLastOutputAt,
+      logStatus: manager.logStatus(conversationId, taskId),
+    };
+  }
+
+  const existingReason = manager.queuedCancelReason(conversationId, taskId);
+  const cancelledQueued = manager.cancelQueued(conversationId, taskId, existingReason ?? "abort");
+  if (cancelledQueued || existingReason !== undefined) {
+    manager.delete(conversationId, taskId, false);
+    return {
+      killReason: existingReason ?? "abort",
+      wasQueued: true,
+      finalLastOutputAt: undefined,
+      logStatus: { logTruncated: false },
+    };
+  }
+
+  const finalLastOutputAt = manager.lastOutputAtOf(conversationId, taskId);
+  await manager.finishLog(conversationId, taskId, "\n[cancelled]\n");
+  return {
+    killReason: "abort",
+    wasQueued: false,
+    finalLastOutputAt,
+    logStatus: manager.logStatus(conversationId, taskId),
+  };
 }
 
 export type BackgroundShellTask = Task<
@@ -182,6 +346,10 @@ export function createBackgroundShellTask(manager: TaskManager): BackgroundShell
         const { taskId, command } = task.input;
         const conversationId = runtime.conversationId;
         let running = manager.get(conversationId, taskId);
+        if (running === undefined && manager.waitForQueued(conversationId, taskId) === undefined) {
+          await manager.waitForPendingAdoptions(conversationId);
+          running = manager.get(conversationId, taskId);
+        }
 
         if (running === undefined) {
           const queuedPromise = manager.waitForQueued(conversationId, taskId);
@@ -271,85 +439,17 @@ export function createBackgroundShellTask(manager: TaskManager): BackgroundShell
 
         await manager.openLog(conversationId, taskId, running);
 
-        let trackingStopped = false;
-        let lastFlushWall = 0;
-        let lastCommittedTs = 0;
-        let pendingTs: number | undefined;
-        let flushTimer: NodeJS.Timeout | undefined;
-        let flushInFlight: Promise<void> | undefined;
-
-        const clearFlushTimer = () => {
-          if (flushTimer !== undefined) {
-            clearTimeout(flushTimer);
-            flushTimer = undefined;
-          }
-        };
-
-        const triggerFlush = () => {
-          if (trackingStopped || running.settled || runtime.signal.aborted) return;
-          const ts = pendingTs;
-          if (ts === undefined || ts <= lastCommittedTs) return;
-          if (flushInFlight !== undefined) {
-            scheduleFlush(ts);
-            return;
-          }
-          pendingTs = undefined;
-          lastFlushWall = Date.now();
-          const committed = ts;
-          flushInFlight = runtime
-            .commit(async (tx) => {
+        const flusher = new LastOutputFlusher(
+          running,
+          () => runtime.signal.aborted,
+          (committed) =>
+            runtime.commit(async (tx) => {
               const doc = await tx.doc(TaskRecordDoc, conversationId, taskId, null);
               if (isTaskActiveStatus(doc.status) && (doc.lastOutputAt ?? 0) < committed) {
                 doc.lastOutputAt = committed;
               }
-            }, context)
-            .then(() => {
-              if (committed > lastCommittedTs) lastCommittedTs = committed;
-            })
-            .catch(() => undefined)
-            .finally(() => {
-              flushInFlight = undefined;
-              if (!trackingStopped && pendingTs !== undefined && pendingTs > lastCommittedTs) {
-                scheduleFlush(pendingTs);
-              }
-            });
-        };
-
-        const scheduleFlush = (ts: number) => {
-          if (trackingStopped || running.settled || runtime.signal.aborted) return;
-          if (ts <= lastCommittedTs) return;
-          if (pendingTs === undefined || ts > pendingTs) pendingTs = ts;
-          if (flushInFlight !== undefined || flushTimer !== undefined) return;
-          const elapsed = lastFlushWall === 0 ? LAST_OUTPUT_FLUSH_MS : Date.now() - lastFlushWall;
-          const delay = Math.max(0, LAST_OUTPUT_FLUSH_MS - elapsed);
-          if (delay === 0) {
-            triggerFlush();
-            return;
-          }
-          flushTimer = setTimeout(() => {
-            flushTimer = undefined;
-            triggerFlush();
-          }, delay);
-          flushTimer.unref?.();
-        };
-
-        const detachLastOutput = running.onOutput((chunk) => {
-          if (chunk.length === 0) return;
-          const ts = running.lastOutputAt;
-          if (ts !== undefined) scheduleFlush(ts);
-        });
-        if (running.lastOutputAt !== undefined) {
-          scheduleFlush(running.lastOutputAt);
-        }
-
-        const stopLastOutputTracking = async () => {
-          trackingStopped = true;
-          detachLastOutput();
-          clearFlushTimer();
-          if (flushInFlight !== undefined) {
-            await flushInFlight;
-          }
-        };
+            }, context),
+        );
 
         let raced:
           | { readonly kind: "done"; readonly outcome: CommandOutcome }
@@ -360,7 +460,7 @@ export function createBackgroundShellTask(manager: TaskManager): BackgroundShell
             signalAborted(runtime.signal).then(() => ({ kind: "signal" as const })),
           ]);
         } finally {
-          await stopLastOutputTracking();
+          await flusher.stop();
         }
 
         if (raced.kind === "signal") {
@@ -446,10 +546,7 @@ export function createBackgroundShellTask(manager: TaskManager): BackgroundShell
         });
       },
       evict: async (task, runtime, context) => {
-        const conversationId = runtime.conversationId;
-        for (const item of task.state.checkpoint.evicted) {
-          await manager.evict(conversationId, item.id, item.logPath);
-        }
+        await runEvictions(manager, runtime.conversationId, task.state.checkpoint.evicted);
         await runtime.commit(() => TERMINAL_COMPLETED, context);
       },
     },
@@ -457,41 +554,15 @@ export function createBackgroundShellTask(manager: TaskManager): BackgroundShell
       const { taskId } = task.input;
       const conversationId = runtime.conversationId;
       if (task.state.checkpoint.phase === "evict") {
-        for (const item of task.state.checkpoint.evicted) {
-          await manager.evict(conversationId, item.id, item.logPath);
-        }
+        await runEvictions(manager, conversationId, task.state.checkpoint.evicted);
         await runtime.commit(() => TERMINAL_ABORTED, context);
         return;
       }
-      const running = manager.get(conversationId, taskId);
-      let killReason: TaskKillReason = "abort";
-      let wasQueued = false;
-      let finalLastOutputAt: number | undefined;
-      if (running !== undefined) {
-        killReason = running.killReason ?? "abort";
-        running.kill(killReason);
-        await running.done;
-        finalLastOutputAt = running.lastOutputAt;
-        manager.delete(conversationId, taskId);
-      } else {
-        const existingReason = manager.queuedCancelReason(conversationId, taskId);
-        const cancelledQueued = manager.cancelQueued(
-          conversationId,
-          taskId,
-          existingReason ?? "abort",
-        );
-        if (cancelledQueued || existingReason !== undefined) {
-          wasQueued = true;
-          killReason = existingReason ?? "abort";
-          manager.delete(conversationId, taskId, false);
-        } else {
-          finalLastOutputAt = manager.lastOutputAtOf(conversationId, taskId);
-        }
-      }
-      if (!wasQueued) {
-        await manager.finishLog(conversationId, taskId, "\n[cancelled]\n");
-      }
-      const logStatus = manager.logStatus(conversationId, taskId);
+      const { killReason, wasQueued, finalLastOutputAt, logStatus } = await teardownForAbort(
+        manager,
+        conversationId,
+        taskId,
+      );
       await commitTerminalState(runtime, context, manager, {
         taskId,
         terminalState: TERMINAL_ABORTED,

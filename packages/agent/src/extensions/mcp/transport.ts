@@ -70,22 +70,6 @@ export function hasSettledMethod(
   return provider !== undefined && "settled" in provider && typeof provider.settled === "function";
 }
 
-export function stableJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map((item) => stableJson(item)).join(",")}]`;
-  if (typeof value === "object" && value !== null) {
-    const entries = Object.entries(value)
-      .filter(([, entry]) => entry !== undefined)
-      .sort(([left], [right]) => left.localeCompare(right))
-      .map(([key, entry]) => `${JSON.stringify(key)}:${stableJson(entry)}`);
-    return `{${entries.join(",")}}`;
-  }
-  return JSON.stringify(value) ?? "undefined";
-}
-
-export function sameConfig(left: McpServerEntry, right: McpServerEntry): boolean {
-  return stableJson(left.config) === stableJson(right.config);
-}
-
 export function definedEnv(
   env: Readonly<Record<string, string | undefined>>,
 ): Record<string, string> {

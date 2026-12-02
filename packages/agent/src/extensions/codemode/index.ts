@@ -23,6 +23,8 @@ export type CodemodeExtensionOptions = Omit<CodemodeToolOptions, "inlineBudget">
   readonly inlineBudget?: number | (() => number | undefined);
 };
 
+const MAX_MEMOIZED_BUDGETS = 16;
+
 export function createCodemodeExtension(options: CodemodeExtensionOptions): Extension {
   const initialBudget =
     typeof options.inlineBudget === "function" ? options.inlineBudget() : options.inlineBudget;
@@ -39,6 +41,18 @@ export function createCodemodeExtension(options: CodemodeExtensionOptions): Exte
   );
   const sections = (upstream.sections ?? []).map((entry) => {
     if (entry.key !== "codemode") return entry;
+    const cachedByBudget = new Map<number | undefined, typeof entry>([[initialBudget, entry]]);
+    const resolveSection = (budget: number | undefined): typeof entry => {
+      const cached = cachedByBudget.get(budget);
+      if (cached !== undefined) return cached;
+      if (cachedByBudget.size >= MAX_MEMOIZED_BUDGETS) cachedByBudget.clear();
+      const created =
+        (createUpstreamCodemodeExtension({ ...options, inlineBudget: budget }).sections ?? []).find(
+          (candidate) => candidate.key === "codemode",
+        ) ?? entry;
+      cachedByBudget.set(budget, created);
+      return created;
+    };
     return {
       ...entry,
       render: (input: PromptInput, context: Context) => {
@@ -46,12 +60,7 @@ export function createCodemodeExtension(options: CodemodeExtensionOptions): Exte
           typeof options.inlineBudget === "function"
             ? options.inlineBudget()
             : options.inlineBudget;
-        const renderEntry =
-          typeof options.inlineBudget === "function"
-            ? ((
-                createUpstreamCodemodeExtension({ ...options, inlineBudget: budget }).sections ?? []
-              ).find((candidate) => candidate.key === "codemode") ?? entry)
-            : entry;
+        const renderEntry = resolveSection(budget);
         const callable = input.agent.callable.map((tool) => {
           const guidelines =
             resolveToolPromptMeta(tool, input.agent.extensions)?.promptGuidelines ?? [];

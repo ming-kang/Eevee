@@ -1,9 +1,14 @@
-import { isMcpServerOverride, mcpNamespace } from "@earendil-works/pi-mcp";
+import { isMcpOverrideEntry } from "@eevee/protocol";
 import { isRecord } from "../../shared/guards.ts";
-import { type McpServerConfig, type McpServerEntry, validateMcpServerEntry } from "./config.ts";
+import {
+  collectUniqueMcpNamespaces,
+  type McpServerConfig,
+  type McpServerEntry,
+  validateMcpServerEntry,
+} from "./config.ts";
 import { buildOfflineMcpSnapshot, type McpServerSnapshot } from "./snapshot.ts";
 
-export { isMcpServerOverride };
+export { isMcpOverrideEntry, isMcpOverrideEntry as isMcpServerOverride };
 
 export function normalizeMcpServerMap(
   servers: readonly McpServerEntry[],
@@ -61,7 +66,7 @@ export function resolveEffectiveMcpServers(
       errors.push(`server "${name}" must be an object`);
       continue;
     }
-    if (isMcpServerOverride(raw)) {
+    if (isMcpOverrideEntry(raw)) {
       const globalEntry = Object.hasOwn(globalServers, name) ? globalServers[name] : undefined;
       if (!isRecord(globalEntry)) {
         errors.push(`server "${name}" needs either "command" (stdio) or "url" (streamable HTTP)`);
@@ -89,8 +94,7 @@ export function resolveEffectiveMcpServers(
     normalizedProjectServers[name] = { ...validated };
   }
 
-  const entries: McpServerEntry[] = [];
-  const namespaces = new Map<string, string>();
+  const valid: McpServerEntry[] = [];
   for (const [name, prevalidated] of resolvedConfigs) {
     let config = prevalidated;
     if (config === undefined) {
@@ -101,21 +105,15 @@ export function resolveEffectiveMcpServers(
       }
       config = validated;
     }
-    const namespace = mcpNamespace(name);
-    const conflicting = namespaces.get(namespace);
-    if (conflicting !== undefined && conflicting !== name) {
-      errors.push(
-        `server "${name}" conflicts with "${conflicting}": both use namespace "${namespace}"`,
-      );
-      continue;
-    }
-    namespaces.set(namespace, name);
-    entries.push({ name, config });
+    valid.push({ name, config });
   }
 
+  const unique = collectUniqueMcpNamespaces(valid);
+  errors.push(...unique.errors);
+
   return {
-    entries,
-    effectiveServers: normalizeMcpServerMap(entries),
+    entries: unique.entries,
+    effectiveServers: normalizeMcpServerMap(unique.entries),
     normalizedProjectServers,
     errors,
   };

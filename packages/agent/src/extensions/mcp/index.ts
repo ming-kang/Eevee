@@ -1,4 +1,5 @@
 export {
+  assertUniqueMcpNamespaces,
   DEFAULT_MCP_EXPOSURE,
   getMcpToolExposure,
   isMcpServerEnabledForRole,
@@ -65,6 +66,7 @@ export {
   toMcpOAuthSettings,
 } from "./oauth.ts";
 export {
+  isMcpOverrideEntry,
   isMcpServerOverride,
   mergeMcpServerOverride,
   normalizeMcpServerMap,

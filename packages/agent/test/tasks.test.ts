@@ -28,6 +28,7 @@ import {
 } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
+import { parseShellToolDetails } from "@eevee/protocol";
 import { createCachedCompactionExtension } from "../src/extensions/cached-compaction/index.ts";
 import { createCodingToolsExtension } from "../src/extensions/coding-tools/index.ts";
 import {
@@ -57,13 +58,14 @@ import {
   TaskRecordDoc,
   TasksBoardDoc,
 } from "../src/extensions/tasks/index.ts";
-import { adoptCommand } from "../src/extensions/tasks/shell-wrap.ts";
+import { adoptCommand, adoptQueuedCommand } from "../src/extensions/tasks/shell-wrap.ts";
 import { createTestHarness, type TestHarness } from "./harness.ts";
 
 type ToolResultEntry = {
   toolName?: string;
   isError?: boolean;
   content?: unknown;
+  details?: unknown;
   diagnostics?: ToolDiagnostic[];
 };
 
@@ -2569,4 +2571,176 @@ test("post-restart byte-range log reading works from disk and missing log raises
     await th2.cleanup();
     await rm(logRoot, { recursive: true, force: true });
   }
+});
+
+test("shell-wrap emits typed ShellToolDetails for foreground, error, and background results", async () => {
+  const manager = new TaskManager();
+  const th = await createTestHarness({
+    extensions: [
+      createCodingToolsExtension(),
+      createTasksExtension({ manager, backgroundAfterMs: 60_000 }),
+    ],
+  });
+  try {
+    th.faux.setResponses([
+      fauxAssistantMessage(
+        [
+          fauxToolCall("bash", { command: "echo ok-details" }),
+          fauxToolCall("bash", { command: "exit 3" }),
+          fauxToolCall("bash", { command: "echo bg-details", background: true }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("all done"),
+      fauxAssistantMessage("bg finished"),
+    ]);
+    const conv = await th.createConversation();
+    await (await conv.submit({ type: "input", content: "go" }, BACKGROUND_CONTEXT)).wait(
+      BACKGROUND_CONTEXT,
+    );
+    await waitForRecord(th, conv.id, "task-1", "completed");
+    await conv.waitForIdle(BACKGROUND_CONTEXT);
+
+    const detailsList = (await toolResults(conv))
+      .filter((entry) => entry.toolName === "bash")
+      .map((entry) => parseShellToolDetails(entry.details));
+    assert.equal(detailsList.length, 3);
+
+    const okDetails = detailsList.find((detail) => detail?.command === "echo ok-details");
+    assert.ok(okDetails);
+    assert.equal(okDetails.kind, "shell");
+    assert.equal(okDetails.shell, "bash");
+    assert.equal(okDetails.cwd, th.env.cwd);
+    assert.equal(okDetails.exitCode, 0);
+
+    const errDetails = detailsList.find((detail) => detail?.command === "exit 3");
+    assert.ok(errDetails);
+    assert.equal(errDetails.kind, "shell");
+    assert.equal(errDetails.exitCode, 3);
+
+    const bgDetails = detailsList.find((detail) => detail?.command === "echo bg-details");
+    assert.ok(bgDetails);
+    assert.equal(bgDetails.kind, "shell");
+    assert.equal(bgDetails.backgrounded, true);
+    assert.equal(bgDetails.taskId, "task-1");
+  } finally {
+    await manager.close();
+    await th.cleanup();
+  }
+});
+
+test("adoptQueuedCommand never spawns a subprocess inside tx on commit retry or failure", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "eevee-tasks-adopt-queued-"));
+  const env = new NodeExecutionEnv({ cwd: dir });
+  let spawnCount = 0;
+  let insideTx = false;
+  let spawnedInsideTx = false;
+  env.exec = () => {
+    spawnCount += 1;
+    if (insideTx) spawnedInsideTx = true;
+    return Promise.resolve(ok({ exitCode: 0 }));
+  };
+
+  const manager = new TaskManager();
+  const backgroundShellTask = createBackgroundShellTask(manager);
+  const convId = 19 as ConversationId;
+  try {
+    let attempt = 0;
+    const retryApi = {
+      conversationId: convId,
+      now: () => 2000,
+      commit: async (fn: (tx: unknown) => Promise<unknown>) => {
+        for (;;) {
+          attempt += 1;
+          const board = { nextSeq: attempt, order: [] as string[] };
+          const records = new Map<string, BackgroundTaskRecord>();
+          const tx = {
+            doc: async (token: unknown, _cid: ConversationId, key?: string) => {
+              if (token === TasksBoardDoc) return board;
+              assert.ok(key !== undefined);
+              let rec = records.get(key);
+              if (rec === undefined) {
+                rec = { id: "", command: "", status: "queued", startedAt: 0 };
+                records.set(key, rec);
+              }
+              return rec;
+            },
+            createTask: async () => {
+              if (attempt === 1) throw new Error("tx_conflict");
+              return 101 as TaskId;
+            },
+          };
+          insideTx = true;
+          try {
+            return await fn(tx);
+          } catch (error) {
+            if (attempt === 1 && error instanceof Error && error.message === "tx_conflict") {
+              continue;
+            }
+            throw error;
+          } finally {
+            insideTx = false;
+          }
+        }
+      },
+    } as unknown as ToolExecutionApi;
+
+    const adopted = await adoptQueuedCommand({
+      api: retryApi,
+      manager,
+      backgroundShellTask,
+      env,
+      startOpts: { shell: "bash", command: "echo hi", cwd: dir },
+      shell: "bash",
+      command: "echo hi",
+      context: BACKGROUND_CONTEXT,
+    });
+
+    assert.deepEqual(adopted, { taskId: "task-2", durableTaskId: 101 });
+    assert.equal(spawnedInsideTx, false, "subprocess must never spawn inside tx");
+    assert.equal(spawnCount, 1, "subprocess spawns exactly once after commit resolves");
+    assert.equal(manager.get(convId, "task-1"), undefined);
+  } finally {
+    await manager.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("TaskManager.delete(..., false) clears retained memoryLog without leaking", async () => {
+  const manager = new TaskManager();
+  const convId = 23 as ConversationId;
+  const output = Buffer.from("retained-output-bytes\n", "utf8");
+  const running: RunningCommand = {
+    shell: "bash",
+    command: "echo hi",
+    rewrittenNul: false,
+    settled: true,
+    ready: Promise.resolve(),
+    killed: false,
+    lastOutputAt: 1234,
+    done: Promise.resolve({ kind: "exit", exitCode: 0 }),
+    output: () => ({ text: output.toString("utf8"), totalBytes: output.length, droppedBytes: 0 }),
+    outputBytes: () => ({ bytes: output, totalBytes: output.length, droppedBytes: 0 }),
+    onOutput: () => () => {},
+    kill: () => {},
+    detachCancel: () => {},
+  };
+  manager.attach(convId, "task-1", running);
+  manager.delete(convId, "task-1", true);
+
+  const record: BackgroundTaskRecord = {
+    id: "task-1",
+    command: "echo hi",
+    status: "completed",
+    startedAt: 1,
+  };
+  assert.equal(
+    (await manager.readOutput(convId, "task-1", record)).text,
+    "retained-output-bytes\n",
+  );
+  assert.equal(manager.lastOutputAtOf(convId, "task-1"), 1234);
+
+  manager.delete(convId, "task-1", false);
+  assert.equal((await manager.readOutput(convId, "task-1", record)).text, "");
+  assert.equal(manager.lastOutputAtOf(convId, "task-1"), undefined);
 });

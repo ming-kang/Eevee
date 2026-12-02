@@ -91,6 +91,7 @@ export {
 export {
   type AdaptMcpToolsOptions,
   adaptMcpTools,
+  assertUniqueMcpNamespaces,
   buildOfflineMcpSnapshot,
   type ConvertMcpResultOptions,
   type CreateEeveeMcpAuthProviderOptions,
@@ -107,6 +108,7 @@ export {
   DEFAULT_MCP_RING_LINES,
   getMcpServerExtensionRoles,
   getMcpToolExposure,
+  isMcpOverrideEntry,
   isMcpServerEnabledForRole,
   isMcpServerOverride,
   isMcpUiResource,
@@ -258,13 +260,16 @@ export {
   ALL_THINKING_LEVELS,
   AUTH_FILE,
   AuthStorage,
+  type ComposeEnvironment,
   type ComposeOptions,
   composeProviders,
   FileModelsStore,
+  importCustomModels,
   MODELS_FILE,
   MODELS_STORE_FILE,
   type ModelChoice,
   type ModelEntryConfig,
+  type ModelEntryPatch,
   type ModelOverrideConfig,
   ModelRuntime,
   type ModelRuntimeOptions,
@@ -272,7 +277,10 @@ export {
   ModelsConfigError,
   type ProviderConfig,
   parseModelsConfig,
+  patchCustomModel,
   type ResolvedModelChoice,
+  resolveProviderAuthHeaders,
+  withConfigHeaders,
   writeModelsJsonFile,
 } from "./models/index.ts";
 export {
@@ -292,9 +300,9 @@ export {
   isIgnoredByRules,
 } from "./shared/ignore.ts";
 export {
+  JsoncParseError,
+  parseJsonc,
   stripBom,
-  stripJsonComments,
-  stripJsonTrailingCommas,
 } from "./shared/json.ts";
 export {
   LockedJsonMapStore,
@@ -313,7 +321,6 @@ export {
   type TruncationResult,
   truncateHead,
   truncateLine,
-  truncateTail,
   utf8HeadBytes,
   utf8HeadClip,
   utf8TailClip,
@@ -327,8 +334,6 @@ export {
   createManagedExecutionEnv,
   createMountLoader,
   isLegacyWslBashPath,
-  type KillProcessTreeOptions,
-  killProcessTree,
   type ManagedExecutionEnvOptions,
   type Mount,
   type MountLoaderOptions,
@@ -348,9 +353,6 @@ export {
   resolveWindowsBash,
   rewriteDrivePath,
   rewriteMsysPath,
-  toWindowsPath,
-  type WaitForChildProcessOptions,
   WINDOWS_POWERSHELL_ARGS,
   WINDOWS_POWERSHELL_EXIT_SUFFIX,
-  waitForChildProcess,
 } from "./shell/index.ts";

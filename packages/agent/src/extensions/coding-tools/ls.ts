@@ -2,7 +2,7 @@ import { defineTool, type ToolDiagnostic } from "@earendil-works/pi-durable";
 import { arr, bool, int, num, obj, opt, str } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "../../context/tool-meta.ts";
 import { DEFAULT_MAX_BYTES, formatSize, type TruncationResult } from "../../shared/truncate.ts";
-import { formatTruncatedListing } from "./listings.ts";
+import { errorResult, formatTruncatedListing, requireEnv } from "./listings.ts";
 
 const DEFAULT_LIMIT = 500;
 
@@ -16,14 +16,6 @@ export type LsToolDetails = {
   readonly truncation?: TruncationResult;
   readonly entryLimitReached?: number;
 };
-
-function errorResult(text: string, code: string) {
-  return {
-    output: [{ type: "text" as const, text }],
-    isError: true,
-    diagnostics: [{ severity: "error" as const, code, message: text }],
-  };
-}
 
 export const lsTool = withToolPromptMeta(
   defineTool({
@@ -39,13 +31,10 @@ export const lsTool = withToolPromptMeta(
     replay: "safe",
     structuredOutputSchema: lsStructuredOutput,
     execute: async (args, api, context) => {
-      const env = api.env;
-      if (env === undefined) {
-        return errorResult(
-          "This tool needs a workspace environment, which this conversation does not have.",
-          "no_env",
-        );
-      }
+      const checked = requireEnv(api);
+      if (!checked.ok) return checked.result;
+      const { env } = checked;
+
       const effectiveLimit = Math.max(1, Math.floor(args.limit ?? DEFAULT_LIMIT));
       const resolved = await env.absolutePath(args.path ?? ".", context);
       if (!resolved.ok) return errorResult(resolved.error.message, resolved.error.code);

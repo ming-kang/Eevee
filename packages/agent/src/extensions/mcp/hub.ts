@@ -13,7 +13,9 @@ import {
   type ResourceTemplate,
 } from "@earendil-works/pi-mcp";
 import type { OAuthChallenge } from "@earendil-works/pi-mcp/oauth";
+import { deepEqualJson } from "@eevee/protocol";
 import {
+  assertUniqueMcpNamespaces,
   type McpServerEntry,
   type ResolvedMcpServerRoles,
   resolveMcpServerRoles,
@@ -36,7 +38,6 @@ import {
   DEFAULT_READY_TIMEOUT_MS,
   DEFAULT_TIMEOUT_MS,
   DEFAULT_TRANSIENT_RETRY_DELAY_MS,
-  sameConfig,
 } from "./transport.ts";
 
 export type McpHubOptions = {
@@ -71,24 +72,6 @@ type CachedServerExtension = {
 export type McpHubStartOptions = {
   readonly awaitConnections?: boolean;
 };
-
-function validateEntries(entries: readonly McpServerEntry[]): readonly McpServerEntry[] {
-  const names = new Set<string>();
-  const namespaces = new Map<string, string>();
-  for (const entry of entries) {
-    if (names.has(entry.name)) throw new Error(`duplicate MCP server "${entry.name}"`);
-    names.add(entry.name);
-    const namespace = mcpNamespace(entry.name);
-    const conflicting = namespaces.get(namespace);
-    if (conflicting !== undefined) {
-      throw new Error(
-        `MCP server "${entry.name}" conflicts with "${conflicting}": both use namespace "${namespace}"`,
-      );
-    }
-    namespaces.set(namespace, entry.name);
-  }
-  return entries;
-}
 
 export class McpHub implements McpResourceHost {
   private connections = new Map<string, McpServerConnection>();
@@ -136,7 +119,7 @@ export class McpHub implements McpResourceHost {
     this.authProvider = options.authProvider;
     this.createTransport = options.createTransport;
     this.saveOutput = options.saveOutput ?? createDefaultOutputSaver();
-    for (const entry of validateEntries(options.servers ?? [])) {
+    for (const entry of assertUniqueMcpNamespaces(options.servers ?? [])) {
       this.connections.set(entry.name, this.createConnection(entry));
     }
   }
@@ -182,7 +165,7 @@ export class McpHub implements McpResourceHost {
 
   async reload(servers: readonly McpServerEntry[]): Promise<void> {
     if (this.closed) throw new Error("MCP hub is closed");
-    const entries = validateEntries(servers);
+    const entries = assertUniqueMcpNamespaces(servers);
     const run = this.reloadChain.then(() => this.applyReload(entries));
     this.reloadChain = run.catch(() => undefined);
     await run;
@@ -408,7 +391,7 @@ export class McpHub implements McpResourceHost {
 
     for (const entry of entries) {
       const existing = previous.get(entry.name);
-      if (existing !== undefined && sameConfig(existing.configEntry, entry)) {
+      if (existing !== undefined && deepEqualJson(existing.configEntry.config, entry.config)) {
         existing.updateEntry(entry);
         next.set(entry.name, existing);
         retained.add(entry.name);

@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ToolDiagnostic, ToolExecutionApi } from "@earendil-works/pi-durable";
 import type { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
+import { parseGrepToolDetails } from "@eevee/protocol";
 import {
   createCodingToolsExtension,
   createReadonlyToolsExtension,
@@ -363,5 +364,46 @@ test("ls, find, and grep emit native ToolExecutionResult.diagnostics for notices
       (grepLongLine as { details?: { linesTruncated?: boolean } }).details?.linesTruncated,
       true,
     );
+  });
+});
+
+test("grep emits typed GrepToolDetails with matches, context lines, and limit flags", async () => {
+  await withEnv(async (env) => {
+    await writeFile(join(env.cwd, "sample.ts"), "line1\nmatchA\nline3\nmatchB\nline5");
+
+    const empty = await grepTool.execute(
+      { pattern: "does-not-exist" },
+      apiFor(env),
+      BACKGROUND_CONTEXT,
+    );
+    const emptyDetails = parseGrepToolDetails((empty as { details?: unknown }).details);
+    assert.deepEqual(emptyDetails, { kind: "grep", matches: [] });
+
+    const withCtx = await grepTool.execute(
+      { pattern: "matchA", context: 1 },
+      apiFor(env),
+      BACKGROUND_CONTEXT,
+    );
+    const ctxDetails = parseGrepToolDetails((withCtx as { details?: unknown }).details);
+    assert.deepEqual(ctxDetails, {
+      kind: "grep",
+      matches: [
+        { file: "sample.ts", line: 1, text: "line1", context: true },
+        { file: "sample.ts", line: 2, text: "matchA" },
+        { file: "sample.ts", line: 3, text: "line3", context: true },
+      ],
+    });
+
+    const limited = await grepTool.execute(
+      { pattern: "match", limit: 1 },
+      apiFor(env),
+      BACKGROUND_CONTEXT,
+    );
+    const limitedDetails = parseGrepToolDetails((limited as { details?: unknown }).details);
+    assert.deepEqual(limitedDetails, {
+      kind: "grep",
+      matches: [{ file: "sample.ts", line: 2, text: "matchA" }],
+      matchLimitReached: 1,
+    });
   });
 });

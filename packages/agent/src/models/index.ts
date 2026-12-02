@@ -34,12 +34,15 @@ export {
   deleteCustomModel,
   deleteModelOverride,
   deleteProviderConfig,
+  importCustomModels,
+  type ModelEntryPatch,
   type ModelOverridePatch,
   type ModelsJsonDocument,
   type Mutable,
   type MutableModelsConfig,
   mutateModelsJson,
   type ProviderConfigPatch,
+  patchCustomModel,
   readModelsJsonDocument,
   upsertCustomModel,
   upsertModelOverride,
@@ -54,6 +57,11 @@ export {
   type ProviderProbeResult,
   probeProviderModels,
 } from "./probe.ts";
+export {
+  type ComposeEnvironment,
+  resolveProviderAuthHeaders,
+  withConfigHeaders,
+} from "./provider-auth.ts";
 export {
   type ComposeOptions,
   composeProviders,

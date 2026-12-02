@@ -11,7 +11,9 @@ import {
   ModelRuntime,
   ModelsConfigError,
   parseModelsConfig,
+  resolveProviderAuthHeaders,
   upsertProviderConfig,
+  withConfigHeaders,
 } from "../src/models/index.ts";
 
 async function withTempDir(fn: (dir: string) => Promise<void>): Promise<void> {
@@ -726,7 +728,7 @@ test("ModelRuntime reports masked auth summaries and strict header failures", as
 
 test("AuthStorage credential changes invalidate cached !command values", async () => {
   await withTempDir(async (dir) => {
-    const command = 'node -e "console.log(process.hrtime.bigint().toString())"';
+    const command = `"${process.execPath}" -e "console.log(process.hrtime.bigint().toString())"`;
     await writeFile(
       join(dir, "auth.json"),
       JSON.stringify({ dynamic: { type: "api_key", key: `!${command}` } }),
@@ -755,7 +757,7 @@ test("AuthStorage credential changes invalidate cached !command values", async (
 
 test("models.json !command apiKey bypasses the process cache", async () => {
   await withTempDir(async (dir) => {
-    const command = 'node -e "console.log(process.hrtime.bigint().toString())"';
+    const command = `"${process.execPath}" -e "console.log(process.hrtime.bigint().toString())"`;
     await writeFile(
       join(dir, "models.json"),
       JSON.stringify({
@@ -1590,5 +1592,23 @@ test("ModelRuntime.reload() preserves healthy state transactionally on invalid J
     assert.ok(runtime.resolveModel({ provider: "p3", modelId: "m3" }));
     assert.deepEqual(Object.keys(runtime.config().providers), ["p3"]);
     assert.deepEqual(runtime.configDiagnostics(), []);
+  });
+});
+
+test("resolveProviderAuthHeaders and withConfigHeaders translate authHeader and merge headers case-insensitively", () => {
+  assert.deepEqual(
+    resolveProviderAuthHeaders({ headers: { "X-Env": "$TOKEN" } }, { TOKEN: "abc" }),
+    { "X-Env": "abc" },
+  );
+  const translated = withConfigHeaders(
+    { apiKey: "sk-123", headers: { authorization: "old", "X-Keep": "1" } },
+    { authHeader: true, headers: { "X-Config": "$VAL" } },
+    { VAL: "cfg" },
+  );
+  assert.equal(translated.apiKey, undefined);
+  assert.deepEqual(translated.headers, {
+    "X-Keep": "1",
+    "X-Config": "cfg",
+    Authorization: "Bearer sk-123",
   });
 });

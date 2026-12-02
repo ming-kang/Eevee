@@ -33,15 +33,6 @@ export function parseMounts(output: string): Mount[] {
   return mounts.sort((a, b) => b.point.length - a.point.length);
 }
 
-export function toWindowsPath(path: string, mounts: readonly Mount[]): string | undefined {
-  const normalized = posix.normalize(path);
-  const mount = mounts.find(
-    ({ point }) => point === "/" || normalized === point || normalized.startsWith(`${point}/`),
-  );
-  if (mount === undefined) return undefined;
-  return win32.join(mount.target, posix.relative(mount.point, normalized));
-}
-
 export function rewriteDrivePath(path: string): string | undefined {
   const drive = DRIVE_MOUNT.exec(path)?.[1];
   if (drive === undefined) return undefined;

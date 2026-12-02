@@ -3,10 +3,12 @@ import type {
   ToolExecutionApi,
   ToolExecutionResult,
   ToolRegistration,
+  Tx,
   Wrap,
 } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { bool, num, obj, opt, str } from "@earendil-works/pi-schema";
+import type { ShellToolDetails } from "@eevee/protocol";
 import { getToolPromptMeta, withToolPromptMeta } from "../../context/tool-meta.ts";
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "../../shared/truncate.ts";
 import type { ResolvedPowerShell } from "../../shell/index.ts";
@@ -34,6 +36,12 @@ type ShellArgs = {
   readonly command: string;
   readonly timeout?: number;
   readonly background?: boolean;
+};
+
+type ShellMeta = {
+  readonly shell: TaskShell;
+  readonly command: string;
+  readonly cwd?: string;
 };
 
 type AbortRace = {
@@ -76,8 +84,32 @@ export type AdoptQueuedCommandOptions = {
   readonly context: Context;
 };
 
-function abortedResult(api: ToolExecutionApi): ToolExecutionResult {
+type ReserveTaskRecordOptions = {
+  readonly api: ToolExecutionApi;
+  readonly manager: TaskManager;
+  readonly backgroundShellTask: BackgroundShellTask;
+  readonly shell: TaskShell;
+  readonly command: string;
+  readonly cwd?: string;
+  readonly status: "queued" | "running";
+};
+
+function baseShellDetails(meta: ShellMeta): ShellToolDetails {
+  return {
+    kind: "shell",
+    shell: meta.shell,
+    command: meta.command,
+    ...(meta.cwd === undefined ? {} : { cwd: meta.cwd }),
+  };
+}
+
+function abortedResult(api: ToolExecutionApi, meta: ShellMeta): ToolExecutionResult {
   const retained = api.retainedOutput();
+  const details: ShellToolDetails = {
+    ...baseShellDetails(meta),
+    aborted: true,
+    ...(retained.truncated ? { truncated: true } : {}),
+  };
   return {
     isError: true,
     diagnostics: [{ severity: "error", code: "aborted", message: "Command aborted" }],
@@ -85,23 +117,33 @@ function abortedResult(api: ToolExecutionApi): ToolExecutionResult {
       output: retained.text,
       truncated: retained.truncated,
     },
+    details,
   };
 }
 
 function backgroundStartedResult(
+  meta: ShellMeta,
   taskId: string,
   output: string,
   truncated: boolean,
   text: string,
+  status: "running" | "queued" = "running",
 ): ToolExecutionResult {
+  const details: ShellToolDetails = {
+    ...baseShellDetails(meta),
+    backgrounded: true,
+    taskId,
+    ...(truncated ? { truncated: true } : {}),
+  };
   return {
     output: [{ type: "text", text }],
     structuredOutput: {
       output,
       truncated,
       taskId,
-      status: "running",
+      status,
     },
+    details,
   };
 }
 
@@ -166,57 +208,60 @@ async function checkAdmission(
   return undefined;
 }
 
+async function reserveTaskRecord(
+  tx: Tx,
+  options: ReserveTaskRecordOptions,
+): Promise<AdoptedCommand> {
+  const { api, manager, backgroundShellTask, shell, command, cwd, status } = options;
+  const board = await tx.doc(TasksBoardDoc, api.conversationId);
+  const taskId = `task-${board.nextSeq}`;
+  board.nextSeq += 1;
+  board.order.push(taskId);
+  const durableTaskId = await tx.createTask(
+    backgroundShellTask,
+    { taskId, command, shell },
+    {
+      ownership: { kind: "conversation" },
+      conversationId: api.conversationId,
+      background: true,
+    },
+  );
+  const record = await tx.doc(TaskRecordDoc, api.conversationId, taskId, null);
+  record.id = taskId;
+  record.durableTaskId = durableTaskId;
+  record.shell = shell;
+  record.command = command;
+  if (cwd !== undefined) record.cwd = cwd;
+  record.status = status;
+  record.startedAt = api.now();
+  const logPath = manager.logPathOf(api.conversationId, taskId);
+  if (logPath !== undefined) record.logPath = logPath;
+  return { taskId, durableTaskId };
+}
+
 export async function adoptQueuedCommand(
   options: AdoptQueuedCommandOptions,
 ): Promise<AdoptedCommand> {
   const { api, manager, backgroundShellTask, env, startOpts, shell, command, context } = options;
-  let enqueuedTaskId: string | undefined;
-  const cleanupEnqueued = (tid: string) => {
-    const started = manager.get(api.conversationId, tid);
-    if (started !== undefined) {
-      manager.delete(api.conversationId, tid, false);
-      started.detachCancel();
-    } else {
-      manager.cancelQueued(api.conversationId, tid);
-    }
-  };
-  try {
-    return await api.commit(async (tx) => {
-      if (enqueuedTaskId !== undefined) {
-        cleanupEnqueued(enqueuedTaskId);
-        enqueuedTaskId = undefined;
-      }
-      const board = await tx.doc(TasksBoardDoc, api.conversationId);
-      const taskId = `task-${board.nextSeq}`;
-      board.nextSeq += 1;
-      board.order.push(taskId);
-      const durableTaskId = await tx.createTask(
-        backgroundShellTask,
-        { taskId, command, shell },
-        {
-          ownership: { kind: "conversation" },
-          conversationId: api.conversationId,
-          background: true,
-        },
-      );
-      const record = await tx.doc(TaskRecordDoc, api.conversationId, taskId, null);
-      record.id = taskId;
-      record.durableTaskId = durableTaskId;
-      record.shell = shell;
-      record.command = command;
-      if (startOpts.cwd !== undefined) record.cwd = startOpts.cwd;
-      record.status = "queued";
-      record.startedAt = api.now();
-      const logPath = manager.logPathOf(api.conversationId, taskId);
-      if (logPath !== undefined) record.logPath = logPath;
-      void manager.enqueueQueued(api.conversationId, taskId, () => startCommand(env, startOpts));
-      enqueuedTaskId = taskId;
-      return { taskId, durableTaskId };
-    }, context);
-  } catch (error) {
-    if (enqueuedTaskId !== undefined) cleanupEnqueued(enqueuedTaskId);
-    throw error;
-  }
+  return manager.withAdoption(api.conversationId, async () => {
+    const reserved = await api.commit(
+      (tx) =>
+        reserveTaskRecord(tx, {
+          api,
+          manager,
+          backgroundShellTask,
+          shell,
+          command,
+          ...(startOpts.cwd === undefined ? {} : { cwd: startOpts.cwd }),
+          status: "queued",
+        }),
+      context,
+    );
+    void manager.enqueueQueued(api.conversationId, reserved.taskId, () =>
+      startCommand(env, startOpts),
+    );
+    return reserved;
+  });
 }
 
 export async function adoptCommand(
@@ -232,54 +277,39 @@ export async function adoptCommand(
     skipIfSettled = false,
     context,
   } = options;
-  let attachedTaskId: string | undefined;
-  try {
-    return await api.commit(async (tx) => {
-      if (attachedTaskId !== undefined) {
-        manager.delete(api.conversationId, attachedTaskId, false);
-        attachedTaskId = undefined;
-      }
-      if (skipIfSettled && running.settled) {
-        return undefined;
-      }
-      const board = await tx.doc(TasksBoardDoc, api.conversationId);
-      const taskId = `task-${board.nextSeq}`;
-      board.nextSeq += 1;
-      board.order.push(taskId);
-      manager.attach(api.conversationId, taskId, running);
-      attachedTaskId = taskId;
-      const durableTaskId = await tx.createTask(
-        backgroundShellTask,
-        { taskId, command, shell },
-        {
-          ownership: { kind: "conversation" },
-          conversationId: api.conversationId,
-          background: true,
-        },
-      );
-      const record = await tx.doc(TaskRecordDoc, api.conversationId, taskId, null);
-      record.id = taskId;
-      record.durableTaskId = durableTaskId;
-      record.shell = shell;
-      record.command = command;
-      if (running.cwd !== undefined) record.cwd = running.cwd;
-      record.status = "running";
-      record.startedAt = api.now();
-      const logPath = manager.logPathOf(api.conversationId, taskId);
-      if (logPath !== undefined) record.logPath = logPath;
-      return { taskId, durableTaskId };
-    }, context);
-  } catch (error) {
-    if (attachedTaskId !== undefined) manager.delete(api.conversationId, attachedTaskId, false);
-    running.detachCancel();
-    throw error;
-  }
+  return manager.withAdoption(api.conversationId, async () => {
+    let reserved: AdoptedCommand | undefined;
+    try {
+      reserved = await api.commit(async (tx) => {
+        if (skipIfSettled && running.settled) {
+          return undefined;
+        }
+        return reserveTaskRecord(tx, {
+          api,
+          manager,
+          backgroundShellTask,
+          shell,
+          command,
+          ...(running.cwd === undefined ? {} : { cwd: running.cwd }),
+          status: "running",
+        });
+      }, context);
+    } catch (error) {
+      running.detachCancel();
+      throw error;
+    }
+    if (reserved !== undefined) {
+      manager.attach(api.conversationId, reserved.taskId, running);
+    }
+    return reserved;
+  });
 }
 
 function finishedResult(
   outcome: CommandOutcome,
   timeoutSeconds: number | undefined,
   api: ToolExecutionApi,
+  meta: ShellMeta,
 ): ToolExecutionResult {
   if (outcome.spillPath !== undefined) {
     api.diagnostic({
@@ -295,10 +325,19 @@ function finishedResult(
     ...(outcome.spillPath === undefined ? {} : { fullOutputPath: outcome.spillPath }),
     ...(outcome.kind === "exit" ? { exitCode: outcome.exitCode } : {}),
   };
+  const details: ShellToolDetails = {
+    ...baseShellDetails(meta),
+    ...(outcome.kind === "exit" ? { exitCode: outcome.exitCode } : {}),
+    ...(outcome.kind === "error" && outcome.code === "timeout" ? { timedOut: true } : {}),
+    ...(outcome.kind === "error" && outcome.code === "aborted" ? { aborted: true } : {}),
+    ...(outcome.spillPath === undefined ? {} : { spillPath: outcome.spillPath }),
+    ...(retained.truncated ? { truncated: true } : {}),
+  };
   if (outcome.kind === "exit") {
-    if (outcome.exitCode === 0) return { structuredOutput };
+    if (outcome.exitCode === 0) return { structuredOutput, details };
     return {
       structuredOutput,
+      details,
       isError: true,
       diagnostics: [
         {
@@ -317,6 +356,7 @@ function finishedResult(
         : outcome.message;
   return {
     structuredOutput,
+    details,
     isError: true,
     diagnostics: [{ severity: "error", code: outcome.code, message }],
   };
@@ -326,8 +366,7 @@ async function runBackground(
   deps: ShellWrapDependencies,
   api: ToolExecutionApi,
   running: RunningCommand,
-  shell: TaskShell,
-  command: string,
+  meta: ShellMeta,
   timeoutSeconds: number | undefined,
   context: Context,
 ): Promise<ToolExecutionResult> {
@@ -336,14 +375,15 @@ async function runBackground(
     manager: deps.manager,
     backgroundShellTask: deps.backgroundShellTask,
     running,
-    shell,
-    command,
+    shell: meta.shell,
+    command: meta.command,
     context,
   });
   if (adopted === undefined) {
-    return finishedResult(await running.done, timeoutSeconds, api);
+    return finishedResult(await running.done, timeoutSeconds, api, meta);
   }
   return backgroundStartedResult(
+    meta,
     adopted.taskId,
     "",
     false,
@@ -355,8 +395,7 @@ async function runForeground(
   deps: ShellWrapDependencies,
   api: ToolExecutionApi,
   running: RunningCommand,
-  shell: TaskShell,
-  command: string,
+  meta: ShellMeta,
   timeoutSeconds: number | undefined,
   context: Context,
 ): Promise<ToolExecutionResult> {
@@ -380,19 +419,19 @@ async function runForeground(
     ]);
 
     if (raced.kind === "done") {
-      return finishedResult(raced.outcome, timeoutSeconds, api);
+      return finishedResult(raced.outcome, timeoutSeconds, api, meta);
     }
     if (raced.kind === "aborted") {
       running.detachCancel();
       await running.done;
-      return abortedResult(api);
+      return abortedResult(api, meta);
     }
     if (running.settled) {
-      return finishedResult(await running.done, timeoutSeconds, api);
+      return finishedResult(await running.done, timeoutSeconds, api, meta);
     }
     const admissionError = await checkAdmission(deps.manager, api, context);
     if (running.settled) {
-      return finishedResult(await running.done, timeoutSeconds, api);
+      return finishedResult(await running.done, timeoutSeconds, api, meta);
     }
     if (admissionError !== undefined) {
       api.diagnostic({
@@ -409,28 +448,29 @@ async function runForeground(
       if (continued.kind === "aborted") {
         running.detachCancel();
         await running.done;
-        return abortedResult(api);
+        return abortedResult(api, meta);
       }
-      return finishedResult(continued.outcome, timeoutSeconds, api);
+      return finishedResult(continued.outcome, timeoutSeconds, api, meta);
     }
     const adopted = await adoptCommand({
       api,
       manager: deps.manager,
       backgroundShellTask: deps.backgroundShellTask,
       running,
-      shell,
-      command,
+      shell: meta.shell,
+      command: meta.command,
       skipIfSettled: true,
       context,
     });
     if (adopted === undefined) {
-      return finishedResult(await running.done, timeoutSeconds, api);
+      return finishedResult(await running.done, timeoutSeconds, api, meta);
     }
     const retained = api.retainedOutput();
     const notice =
       `Still running after ${afterMs}ms; moved to background task ${adopted.taskId}. ` +
       `You will be notified when it finishes; inspect output with tasks({ action: "read", taskId: "${adopted.taskId}" }).`;
     return backgroundStartedResult(
+      meta,
       adopted.taskId,
       retained.text,
       retained.truncated,
@@ -458,6 +498,12 @@ async function executeShell(
   const invalid = timeoutMessage(args.timeout);
   if (invalid !== undefined) return textResult(invalid, true);
 
+  const meta: ShellMeta = {
+    shell,
+    command: args.command,
+    ...(env.cwd === undefined ? {} : { cwd: env.cwd }),
+  };
+
   const extraEnv = deps.env?.();
   const startOpts: StartCommandOptions = {
     shell,
@@ -474,7 +520,7 @@ async function executeShell(
   if (args.background === true) {
     const admissionError = await checkAdmission(deps.manager, api, context);
     if (admissionError !== undefined) {
-      if (context.abortSignal?.aborted) return abortedResult(api);
+      if (context.abortSignal?.aborted) return abortedResult(api, meta);
       const adopted = await adoptQueuedCommand({
         api,
         manager: deps.manager,
@@ -485,23 +531,16 @@ async function executeShell(
         command: args.command,
         context,
       });
-      return {
-        output: [
-          {
-            type: "text",
-            text:
-              `Queued background task ${adopted.taskId} (background slots are currently full). ` +
-              `It will start automatically when a slot frees up and you will be notified when it finishes; ` +
-              `inspect or cancel it meanwhile with tasks({ action: "read", taskId: "${adopted.taskId}" }) or tasks({ action: "kill", taskId: "${adopted.taskId}" }).`,
-          },
-        ],
-        structuredOutput: {
-          output: "",
-          truncated: false,
-          taskId: adopted.taskId,
-          status: "queued",
-        },
-      };
+      return backgroundStartedResult(
+        meta,
+        adopted.taskId,
+        "",
+        false,
+        `Queued background task ${adopted.taskId} (background slots are currently full). ` +
+          `It will start automatically when a slot frees up and you will be notified when it finishes; ` +
+          `inspect or cancel it meanwhile with tasks({ action: "read", taskId: "${adopted.taskId}" }) or tasks({ action: "kill", taskId: "${adopted.taskId}" }).`,
+        "queued",
+      );
     }
   }
 
@@ -523,16 +562,16 @@ async function executeShell(
   try {
     await running.ready;
     if (running.settled) {
-      return finishedResult(await running.done, args.timeout, api);
+      return finishedResult(await running.done, args.timeout, api, meta);
     }
     if (context.abortSignal?.aborted) {
       running.detachCancel();
       await running.done;
-      return abortedResult(api);
+      return abortedResult(api, meta);
     }
     return args.background === true
-      ? await runBackground(deps, api, running, shell, args.command, args.timeout, context)
-      : await runForeground(deps, api, running, shell, args.command, args.timeout, context);
+      ? await runBackground(deps, api, running, meta, args.timeout, context)
+      : await runForeground(deps, api, running, meta, args.timeout, context);
   } finally {
     detach();
   }

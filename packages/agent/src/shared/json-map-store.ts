@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { withFileLock, writeFileAtomic } from "./file-lock.ts";
 import { errorMessage, isEnoent, isRecord } from "./guards.ts";
-import { stripBom, stripJsonComments } from "./json.ts";
+import { parseJsonc } from "./json.ts";
 
 export type LockedJsonMapStoreOptions<T> = {
   readonly filePath: string;
@@ -32,7 +32,7 @@ export class LockedJsonMapStore<T> {
   #parse(text: string): Record<string, T> {
     let parsed: unknown;
     try {
-      parsed = JSON.parse(stripJsonComments(stripBom(text)));
+      parsed = parseJsonc(text);
     } catch (error) {
       throw this.#formatParseError ? this.#formatParseError(error) : error;
     }
