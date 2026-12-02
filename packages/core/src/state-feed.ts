@@ -5,7 +5,7 @@ import {
   type Harness,
   LiveDoc,
 } from "@earendil-works/pi-durable";
-import { type TaskManager, TaskRecordDoc, TasksBoardDoc } from "@eevee/agent";
+import { TASK_DOCUMENT_KINDS, type TaskManager } from "@eevee/agent";
 import type { ProjectId, ProjectState } from "@eevee/protocol";
 import { InboxItemDoc, ProjectIndexDoc, TicketDoc } from "./docs.ts";
 import { SerialPass } from "./serial-pass.ts";
@@ -16,8 +16,7 @@ const STATE_WATCHED_KINDS = new Set([
   TicketDoc.definition.kind,
   InboxItemDoc.definition.kind,
   LiveDoc.definition.kind,
-  TasksBoardDoc.definition.kind,
-  TaskRecordDoc.definition.kind,
+  ...TASK_DOCUMENT_KINDS,
   AgentDoc.definition.kind,
 ]);
 

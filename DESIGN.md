@@ -43,7 +43,7 @@ Eevee 是一个基于 `pi-durable` 构建的 Proactive Agent，Router 与 Worker
 - **草稿共创与启动**：用户或 Router 可创建 `draft` 状态的 Ticket，通过 `@ticket-xxxxxx` 引用并修订方案；就绪后直接启动该 Ticket（`start`），将 Ticket 内容组装为首条 Briefing 消息并分配执行会话。
 - **需求同步与并发安全**：用户编辑正文/标题带 `expectedRevision` 乐观锁，Worker 仅做条目级 TODO 更新（`add` / `update` / `remove` / `move`），避免相互覆盖；运行期间正文变更会自动通知执行会话重新读取，保持 System Prompt 静态以保护缓存。
 - **自然交棒**：Worker 回合结束且无活跃后台 `tasks` 进入 `idle` 时，系统自动把最终回复转交 Router；回合异常失败则记录失败状态、通知 Router 并写入 `failure` Inbox。
-- **原子失效**：用户或 Router 对 Ticket 执行 `cancel` / `accept` / `retry` 时，在事务内原子撤回 Router 收件队列中尚未消费的陈旧通知，并将关联待处理 Inbox 置为 `expired`。
+- **原子失效**：用户或 Router 对 Ticket 执行 `cancel` / `accept` / `retry` 时，在事务内原子撤回 Router 提交队列中尚未消费的陈旧通知，并将关联待处理 Inbox 置为 `expired`。
 - **后台静默**：只要 Ticket 仍有运行中的后台 `tasks`，其执行保持 `running`，不打扰 Router 与用户；后台任务结束后自动唤醒同一会话继续处理。
 - **用户提问**：只有 Router 持有 `ask_user`，发起提问后写入 `Inbox` 并向用户展示。
 

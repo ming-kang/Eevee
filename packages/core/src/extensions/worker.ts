@@ -8,14 +8,13 @@ import {
   GenerationTask,
   hook,
   hookTask,
-  InboxDoc,
   ROOT_CONVERSATION_ID,
   section,
   type ToolExecutionResult,
   wrapSection,
 } from "@earendil-works/pi-durable";
 import { arr, obj, oneOf, opt } from "@earendil-works/pi-schema";
-import { isTaskActiveStatus, TaskRecordDoc, TasksBoardDoc, withToolPromptMeta } from "@eevee/agent";
+import { countActiveTasksInTx, withToolPromptMeta } from "@eevee/agent";
 import { TicketRecordSchema, TicketTodoOpSchema, type TicketToolDetails } from "@eevee/protocol";
 import {
   cloneTicketDoc,
@@ -28,6 +27,7 @@ import { ProjectError } from "../errors.ts";
 import { formatTicketMarkdown, formatTodoCheckbox } from "../format.ts";
 import { admitNotice } from "../notice.ts";
 import { DEFAULT_WORKER_INSTRUCTIONS, WORKER_EXTENSION, WORKER_PREAMBLE } from "../roles.ts";
+import { hasQueuedInput } from "../submission-queue.ts";
 import { applyTodoOps } from "../todo-ops.ts";
 import { toolErrorResult } from "./tool-result.ts";
 
@@ -71,16 +71,8 @@ export function createWorkerHandoffTask() {
           } as const;
           if (root === undefined) return terminal;
 
-          const tasksBoard = await tx.doc(TasksBoardDoc, runtime.conversationId);
-          for (const taskId of tasksBoard.order) {
-            const record = await tx.doc(TaskRecordDoc, runtime.conversationId, taskId, null);
-            if (isTaskActiveStatus(record.status)) return terminal;
-          }
-
-          const inbox = await tx.doc(InboxDoc, runtime.conversationId);
-          if (inbox.items.some((item) => item.mode === "steer" || item.mode === "followUp")) {
-            return terminal;
-          }
+          if ((await countActiveTasksInTx(tx, runtime.conversationId)) > 0) return terminal;
+          if (await hasQueuedInput(tx, runtime.conversationId)) return terminal;
 
           const ticket = await findTicketByConversationInTx(tx, runtime.conversationId);
           if (

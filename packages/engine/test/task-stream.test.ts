@@ -21,8 +21,8 @@ import {
   type RunningCommand,
   sliceRetainedOutput,
   TASK_READ_MAX_BYTES,
+  TASK_RECORD_DOC_KIND,
   TaskManager,
-  TaskRecordDoc,
 } from "@eevee/agent";
 import type { OutputReadOptions, ProjectHandle } from "@eevee/core";
 import { EeveeClient, type TaskStreamEvent } from "@eevee/protocol/client";
@@ -121,7 +121,7 @@ function createStubHandle(options: {
               ops: [],
               record: {
                 id: 1 as DocumentId,
-                kind: TaskRecordDoc.definition.kind,
+                kind: TASK_RECORD_DOC_KIND,
                 key: nextTask.id,
                 createdAt: 1 as Seq,
                 scope: { kind: "conversation", conversationId: options.conversationId },

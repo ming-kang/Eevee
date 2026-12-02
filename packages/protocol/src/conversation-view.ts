@@ -9,8 +9,8 @@ import {
   type LiveNestedToolSlot,
   type LiveToolSlot,
   parseAgentDocPayload,
-  parseConversationInboxDocPayload,
   parseLiveDocPayload,
+  parseSubmissionQueuePayload,
   parseUsageDocPayload,
 } from "./schemas/conversation-docs.ts";
 
@@ -196,7 +196,7 @@ function parseLive(raw: unknown): ParsedConversationLive {
 }
 
 function parseQueuedInputs(raw: unknown): readonly QueuedConversationInput[] {
-  const doc = parseConversationInboxDocPayload(raw);
+  const doc = parseSubmissionQueuePayload(raw);
   if (!doc?.items) return [];
   const queued: QueuedConversationInput[] = [];
   for (const item of doc.items) {

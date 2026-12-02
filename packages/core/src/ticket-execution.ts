@@ -14,7 +14,7 @@ import {
   UserEntry,
   type UserInput,
 } from "@earendil-works/pi-durable";
-import type { ModelChoice } from "@eevee/agent";
+import { countActiveTasksInTx, type ModelChoice } from "@eevee/agent";
 import type {
   CloseTicketRequest,
   StartTicketRequest,
@@ -30,14 +30,9 @@ import {
 import { ProjectError } from "./errors.ts";
 import { formatWorkerBriefing } from "./format.ts";
 import { expirePendingInboxInTx } from "./inbox-ops.ts";
-import {
-  collectAndRemoveInboxNotices,
-  invalidateTicketNoticesInTx,
-  isStaleExecutionNotice,
-  settleRemovedNotices,
-} from "./notice.ts";
+import { invalidateTicketNoticesInTx, isStaleExecutionNotice } from "./notice.ts";
 import { buildWorkerAgent, type ToolPolicy } from "./roles.ts";
-import { countActiveTasksInTx } from "./task-ops.ts";
+import { settleWithdrawnNotices, withdrawQueuedNotices } from "./submission-queue.ts";
 import {
   assertDraftTicket,
   mutateTicketInTx,
@@ -353,8 +348,7 @@ export async function retryProjectTicket(
       execution.epoch += 1;
       ticket.updatedAt = now;
 
-      // Modify InboxDoc and InboxItemDocs before admit(); settle removed submissions after admit().
-      const removedIds = await collectAndRemoveInboxNotices(tx, ROOT_CONVERSATION_ID, (data) =>
+      const withdrawnIds = await withdrawQueuedNotices(tx, ROOT_CONVERSATION_ID, (data) =>
         isStaleExecutionNotice(data, ticket.id, execution.epoch),
       );
       await expirePendingInboxInTx(tx, index, ticket.id, now, "failure");
@@ -368,7 +362,7 @@ export async function retryProjectTicket(
         throw error;
       }
 
-      settleRemovedNotices(tx, removedIds, "invalidated");
+      settleWithdrawnNotices(tx, withdrawnIds, "invalidated");
     },
     context,
   );

@@ -4,6 +4,7 @@ import {
   type DocumentReader,
   defineDoc,
   defineDocFamily,
+  type Tx,
 } from "@earendil-works/pi-durable";
 import {
   type BackgroundTaskRecord,
@@ -53,6 +54,26 @@ export const TaskRecordDoc = defineDocFamily<BackgroundTaskRecord, null>({
   initial: () => ({ id: "", command: "", status: "running", startedAt: 0 }),
   checkpointWhen: () => true,
 });
+
+export const TASK_RECORD_DOC_KIND = TaskRecordDoc.definition.kind;
+
+export const TASK_DOCUMENT_KINDS: ReadonlySet<string> = new Set([
+  TasksBoardDoc.definition.kind,
+  TASK_RECORD_DOC_KIND,
+]);
+
+export async function countActiveTasksInTx(
+  tx: Tx,
+  conversationId: ConversationId,
+): Promise<number> {
+  const board = await tx.doc(TasksBoardDoc, conversationId);
+  let active = 0;
+  for (const taskId of board.order) {
+    const record = await tx.doc(TaskRecordDoc, conversationId, taskId, null);
+    if (isTaskActiveStatus(record.status)) active += 1;
+  }
+  return active;
+}
 
 export async function listConversationTasks(
   reader: DocumentReader,

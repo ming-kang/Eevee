@@ -32,7 +32,6 @@ import {
   ConfigBundleSchema,
   ContentBlockSchema,
   ConversationFailedEventSchema,
-  ConversationInboxDocPayloadSchema,
   ConversationPatchEventSchema,
   ConversationSnapshotEventSchema,
   ConversationViewPayloadSchema,
@@ -178,7 +177,6 @@ import {
   PutSkillsPolicyRequestSchema,
   parseAgentDocPayload,
   parseAskUserToolDetails,
-  parseConversationInboxDocPayload,
   parseConversationView,
   parseGrepToolDetails,
   parseLiveDocPayload,
@@ -189,6 +187,7 @@ import {
   parseOptionalWithSchema,
   parseShellToolDetails,
   parseSseStream,
+  parseSubmissionQueuePayload,
   parseTaskNotificationData,
   parseTicketToolDetails,
   parseToolResultDiagnostics,
@@ -233,6 +232,7 @@ import {
   StartTicketRequestSchema,
   StreamEndEventSchema,
   StreamTaskQuerySchema,
+  SubmissionQueuePayloadSchema,
   summarizeUsageState,
   TASK_FILTER_MAX_CONTEXT_LINES,
   TaskCancelReasonSchema,
@@ -2640,17 +2640,17 @@ test("conversation doc and ticket-only notice parsers, task helpers, and tighten
   assert.deepEqual(parseLiveDocPayload(liveDoc), liveDoc);
   assert.equal(parseLiveDocPayload(undefined), undefined);
 
-  const conversationInboxDoc = {
+  const submissionQueueDoc = {
     items: [
       { id: 1, mode: "steer", content: "redirect", onAbort: "keep" },
       { id: 2, mode: "followUp", content: [{ type: "text", text: "after" }] },
       { id: 3, mode: "write", entry: { kind: "pi.reset" } },
     ],
   };
-  assert.equal(compile(ConversationInboxDocPayloadSchema).check(conversationInboxDoc), true);
-  assert.deepEqual(parseConversationInboxDocPayload(conversationInboxDoc), conversationInboxDoc);
+  assert.equal(compile(SubmissionQueuePayloadSchema).check(submissionQueueDoc), true);
+  assert.deepEqual(parseSubmissionQueuePayload(submissionQueueDoc), submissionQueueDoc);
   assert.equal(
-    parseConversationInboxDocPayload({ items: [{ id: "bad", mode: "steer", content: "x" }] }),
+    parseSubmissionQueuePayload({ items: [{ id: "bad", mode: "steer", content: "x" }] }),
     undefined,
   );
 

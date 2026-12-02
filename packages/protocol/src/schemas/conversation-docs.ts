@@ -193,7 +193,7 @@ export const LiveDocPayloadSchema = obj(
 );
 export type LiveDocPayload = Static<typeof LiveDocPayloadSchema>;
 
-export const ConversationInboxInputItemSchema = obj(
+export const QueuedSubmissionInputItemSchema = obj(
   {
     id: num(),
     mode: oneOf(["steer", "followUp"]),
@@ -203,25 +203,25 @@ export const ConversationInboxInputItemSchema = obj(
   },
   { open: true },
 );
-export type ConversationInboxInputItem = Static<typeof ConversationInboxInputItemSchema>;
+export type QueuedSubmissionInputItem = Static<typeof QueuedSubmissionInputItemSchema>;
 
-export const ConversationInboxWriteItemSchema = obj(
+export const QueuedSubmissionWriteItemSchema = obj(
   { id: num(), mode: lit("write"), entry: obj({}, { open: true }) },
   { open: true },
 );
-export type ConversationInboxWriteItem = Static<typeof ConversationInboxWriteItemSchema>;
+export type QueuedSubmissionWriteItem = Static<typeof QueuedSubmissionWriteItemSchema>;
 
-export const ConversationInboxItemSchema = union([
-  ConversationInboxInputItemSchema,
-  ConversationInboxWriteItemSchema,
+export const QueuedSubmissionItemSchema = union([
+  QueuedSubmissionInputItemSchema,
+  QueuedSubmissionWriteItemSchema,
 ]);
-export type ConversationInboxItem = Static<typeof ConversationInboxItemSchema>;
+export type QueuedSubmissionItem = Static<typeof QueuedSubmissionItemSchema>;
 
-export const ConversationInboxDocPayloadSchema = obj(
-  { items: opt(arr(ConversationInboxItemSchema)) },
+export const SubmissionQueuePayloadSchema = obj(
+  { items: opt(arr(QueuedSubmissionItemSchema)) },
   { open: true },
 );
-export type ConversationInboxDocPayload = Static<typeof ConversationInboxDocPayloadSchema>;
+export type SubmissionQueuePayload = Static<typeof SubmissionQueuePayloadSchema>;
 
 export const AgentDocPayloadSchema = obj(
   {
@@ -339,10 +339,8 @@ export function parseLiveDocPayload(raw: unknown): LiveDocPayload | undefined {
   return parseOptionalWithSchema(LiveDocPayloadSchema, raw);
 }
 
-export function parseConversationInboxDocPayload(
-  raw: unknown,
-): ConversationInboxDocPayload | undefined {
-  return parseOptionalWithSchema(ConversationInboxDocPayloadSchema, raw);
+export function parseSubmissionQueuePayload(raw: unknown): SubmissionQueuePayload | undefined {
+  return parseOptionalWithSchema(SubmissionQueuePayloadSchema, raw);
 }
 
 export function parseAgentDocPayload(raw: unknown): AgentDocPayload | undefined {

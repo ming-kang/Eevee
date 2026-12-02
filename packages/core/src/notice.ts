@@ -1,8 +1,6 @@
 import {
   type ConversationHandle,
   type ConversationId,
-  type InboxItem as DurableInboxItem,
-  InboxDoc,
   type JsonObject,
   LiveDoc,
   ROOT_CONVERSATION_ID,
@@ -11,6 +9,13 @@ import {
 } from "@earendil-works/pi-durable";
 import { isRecord } from "@eevee/agent";
 import { type InboxId, type InboxKind, NOTICE_ENTRY_KIND, type TicketId } from "./docs.ts";
+import {
+  type NoticeMatchOptions,
+  type NoticeWithdrawalReason,
+  type QueuedSubmission,
+  settleWithdrawnNotices,
+  withdrawQueuedNotices,
+} from "./submission-queue.ts";
 
 export type HandoffNoticeData = {
   readonly type: "handoff";
@@ -61,25 +66,6 @@ export type NoticeData =
   | InboxAnsweredNoticeData
   | InboxDismissedNoticeData;
 
-export type NoticeInvalidationReason = "invalidated" | "superseded";
-
-export type NoticeMatchOptions = {
-  readonly includeWrites?: boolean;
-};
-
-export function noticeDataOfInboxItem(
-  item: DurableInboxItem,
-  options?: NoticeMatchOptions,
-): Record<string, unknown> | undefined {
-  if (item.mode === "write") {
-    if (!options?.includeWrites) return undefined;
-    if (!isRecord(item.entry) || item.entry.kind !== NOTICE_ENTRY_KIND) return undefined;
-    return isRecord(item.entry.data) ? item.entry.data : undefined;
-  }
-  if (item.entry?.kind !== NOTICE_ENTRY_KIND) return undefined;
-  return isRecord(item.entry.data) ? item.entry.data : undefined;
-}
-
 export function isNoticeForTicket(data: unknown, ticketId: TicketId): boolean {
   return isRecord(data) && data.ticketId === ticketId;
 }
@@ -102,49 +88,16 @@ export function isTicketUpdatedNotice(data: unknown, ticketId: TicketId): boolea
   return isRecord(data) && data.type === "ticket_updated" && data.ticketId === ticketId;
 }
 
-// Modifies only InboxDoc (document write) so callers can still call conversation.admit(tx, ...)
-// before settling the removed submissions with settleRemovedNotices(tx, ...).
-export async function collectAndRemoveInboxNotices(
-  tx: Tx,
-  conversationId: ConversationId,
-  predicate: (data: Record<string, unknown>, item: DurableInboxItem) => boolean,
-  options?: NoticeMatchOptions,
-): Promise<SubmissionId[]> {
-  const inbox = await tx.doc(InboxDoc, conversationId);
-  const removed: SubmissionId[] = [];
-  for (let i = inbox.items.length - 1; i >= 0; i -= 1) {
-    const item = inbox.items[i];
-    if (item === undefined) continue;
-    const data = noticeDataOfInboxItem(item, options);
-    if (data !== undefined && predicate(data, item)) {
-      removed.push(item.id);
-      inbox.items.splice(i, 1);
-    }
-  }
-  removed.reverse();
-  return removed;
-}
-
-export function settleRemovedNotices(
-  tx: Tx,
-  ids: readonly SubmissionId[],
-  reason: NoticeInvalidationReason,
-): void {
-  for (const id of ids) {
-    tx.settleSubmission(id, { status: "unanswered", reason });
-  }
-}
-
 export async function invalidateNoticesInTx(
   tx: Tx,
   conversationId: ConversationId,
-  predicate: (data: Record<string, unknown>, item: DurableInboxItem) => boolean,
-  reason: NoticeInvalidationReason,
+  predicate: (data: Record<string, unknown>, item: QueuedSubmission) => boolean,
+  reason: NoticeWithdrawalReason,
   options?: NoticeMatchOptions,
 ): Promise<SubmissionId[]> {
-  const removed = await collectAndRemoveInboxNotices(tx, conversationId, predicate, options);
-  settleRemovedNotices(tx, removed, reason);
-  return removed;
+  const withdrawn = await withdrawQueuedNotices(tx, conversationId, predicate, options);
+  settleWithdrawnNotices(tx, withdrawn, reason);
+  return withdrawn;
 }
 
 export async function admitNotice(
@@ -199,8 +152,7 @@ export async function notifyTicketUpdatedInTx(
   convId: ConversationId,
   now: number,
 ): Promise<void> {
-  // Remove old ticket_updated from InboxDoc before admit(), then settle after admit().
-  const supersededIds = await collectAndRemoveInboxNotices(
+  const supersededIds = await withdrawQueuedNotices(
     tx,
     convId,
     (data) => isTicketUpdatedNotice(data, ticket.id),
@@ -231,7 +183,7 @@ export async function notifyTicketUpdatedInTx(
       timestamp: now,
     });
   }
-  settleRemovedNotices(tx, supersededIds, "superseded");
+  settleWithdrawnNotices(tx, supersededIds, "superseded");
 }
 
 export async function invalidateTicketNoticesInTx(

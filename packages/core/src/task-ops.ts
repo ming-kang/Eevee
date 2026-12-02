@@ -1,11 +1,5 @@
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
-import type {
-  ConversationId,
-  DocumentReader,
-  Harness,
-  Session,
-  Tx,
-} from "@earendil-works/pi-durable";
+import type { ConversationId, DocumentReader, Harness, Session } from "@earendil-works/pi-durable";
 import {
   type BackgroundTaskRecord,
   getConversationTask,
@@ -19,9 +13,7 @@ import {
   resolveTaskId,
   TaskLogUnavailableError,
   type TaskManager,
-  TaskRecordDoc,
   type TaskStream,
-  TasksBoardDoc,
 } from "@eevee/agent";
 import type { ProjectTaskItem, TaskListStatusFilter } from "@eevee/protocol";
 import { readTickets, resolveTicketDoc, type TicketDocState } from "./docs.ts";
@@ -39,19 +31,6 @@ export type ResolvedTicketTask = {
 };
 
 export type TaskCommitSource = DocumentReader & Pick<Session, "observeCommits">;
-
-export async function countActiveTasksInTx(
-  tx: Tx,
-  conversationId: ConversationId,
-): Promise<number> {
-  const tasksBoard = await tx.doc(TasksBoardDoc, conversationId);
-  let active = 0;
-  for (const taskId of tasksBoard.order) {
-    const record = await tx.doc(TaskRecordDoc, conversationId, taskId, null);
-    if (isTaskActiveStatus(record.status)) active += 1;
-  }
-  return active;
-}
 
 function filterAndLimitTasks<T extends BackgroundTaskRecord>(
   tasks: readonly T[],

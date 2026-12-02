@@ -58,6 +58,7 @@ export {
 export {
   type BackgroundTaskRecord,
   type BackgroundTaskStatus,
+  countActiveTasksInTx,
   describeTaskOutcome,
   getConversationTask,
   hasActiveTasks,
@@ -65,7 +66,9 @@ export {
   isTaskTerminalStatus,
   listConversationTasks,
   resolveTaskId,
+  TASK_DOCUMENT_KINDS,
   TASK_NOTIFICATION_ENTRY_KIND,
+  TASK_RECORD_DOC_KIND,
   TASKS_EXTENSION,
   TASKS_TOOL_NAME,
   type TaskIdResolution,
