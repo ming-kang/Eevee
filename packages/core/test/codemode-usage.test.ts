@@ -27,14 +27,13 @@ import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import { AGENT_EXTENSIONS, type CodemodeHandleOptions } from "@eevee/agent";
 import {
   CompactionUsageDoc,
-  createProjectConfigCell,
   DailyUsageDoc,
   NOTICE_ENTRY_KIND,
   openProject,
-  type ProjectConfigCell,
   type ProjectHandle,
   projectDailyUsage,
 } from "../src/index.ts";
+import { createProjectConfigCell, type ProjectConfigCell } from "./project-config-fixture.ts";
 
 type ProjectFixture = {
   readonly dir: string;
@@ -70,6 +69,7 @@ async function openFixture(options: FixtureOptions = {}): Promise<ProjectFixture
       : { limits: { maxActiveWorkers: options.maxActiveWorkers } }),
   });
   const project = await openProject(storage, {
+    projectId: "test-project",
     config,
     models: () => models,
     contextDirs: { globalDir: join(dir, "no-global-context") },
@@ -363,6 +363,7 @@ test("worker cached-compaction usage persists in CompactionUsageDoc and project.
     models.setProvider(faux.provider);
     faux.setResponses(responses(() => fauxAssistantMessage("idle")));
     const reopened = await openProject(storage, {
+      projectId: "test-project",
       config: createProjectConfigCell({
         workspaces: [dir],
         modelSlots: {
@@ -424,9 +425,6 @@ test("changing workspaces in project config updates router cwd, rediscovery, and
     await fixture.project.root.waitForIdle(BACKGROUND_CONTEXT);
     assert.ok(firstSystem.length > 0);
     assert.equal(firstSystem.includes("dir2-workspace-instructions-marker"), false);
-
-    fixture.config.update((current) => ({ ...current, workspaces: [] }));
-    await assert.rejects(fixture.project.configApplied(), RangeError);
 
     fixture.config.update((current) => ({ ...current, workspaces: [dir2] }));
     await fixture.project.configApplied();
@@ -606,6 +604,7 @@ test("projectDailyUsage persists watermarks in DailyUsageDoc, scans only unseen 
     models2.setProvider(faux2.provider);
     faux2.setResponses(responses(() => fauxAssistantMessage("idle")));
     const reopened = await openProject(storage, {
+      projectId: "test-project",
       config: createProjectConfigCell({
         workspaces: [dir],
         modelSlots: {

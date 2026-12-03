@@ -24,13 +24,13 @@ import {
 } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import {
-  createProjectConfigCell,
   type McpToolSource,
   openProject,
   type ProjectHandle,
   ROUTER_PREAMBLE,
   WORKER_PREAMBLE,
 } from "../src/index.ts";
+import { createProjectConfigCell } from "./project-config-fixture.ts";
 
 const MODEL_ID = "faux-1";
 
@@ -110,6 +110,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
       modelProfiles: { profiles: [], notes: "fast: faux-1" },
     });
     project = await openProject(storage, {
+      projectId: "test-project",
       config,
       models: () => models,
       mcp,
@@ -259,6 +260,7 @@ test("custom routerInstructions and workerInstructions render inside router-role
   let project: ProjectHandle | undefined;
   try {
     project = await openProject(storage, {
+      projectId: "test-project",
       config: createProjectConfigCell({
         workspaces: [dir],
         modelSlots: {

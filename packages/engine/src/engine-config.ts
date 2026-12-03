@@ -7,7 +7,7 @@ import {
   parseModelsConfig,
   writeModelsJsonFile,
 } from "@eevee/agent/models";
-import { DEFAULT_PROJECT_LIMITS, type ModelSlots } from "@eevee/core";
+import { type ModelSlots, type ProjectLimits, resolveProjectLimits } from "@eevee/core";
 import { normalizeMcpServerMap, parseMcpConfig } from "@eevee/mcp";
 import {
   type ConfigBundle,
@@ -15,7 +15,6 @@ import {
   DEFAULT_ROUTER_CONTEXT_TOKENS,
   DEFAULT_ROUTER_MEMORY_VIEW_RATIO,
   DEFAULT_WORKER_CONTEXT_TOKENS,
-  DEFAULT_WORKER_KEEP_RECENT_RATIO,
   deepEqualJson,
   type EngineSettings,
   type EngineSettingsPatch,
@@ -190,62 +189,44 @@ export async function putEngineSettings(
   return validated;
 }
 
-export type EngineKnobs = {
-  readonly modelSlots: () => ModelSlots;
-  readonly maxActiveWorkers: () => number;
-  readonly backgroundAfterMs: () => number;
-  readonly routerContextTokens: () => number;
-  readonly routerMemoryViewRatio: () => number;
-  readonly workerContextTokens: () => number;
-  readonly workerKeepRecentRatio: () => number;
-  readonly idleHibernateMs: () => number;
-  readonly toolPolicy: (projectId: string) => ToolsSettings | undefined;
+export type EngineKnobsSnapshot = {
+  readonly modelSlots: ModelSlots;
+  readonly limits: ProjectLimits;
+  readonly idleHibernateMs: number;
 };
+
+export type EngineKnobs = {
+  current(): EngineKnobsSnapshot;
+  toolPolicy(projectId: string): ToolsSettings | undefined;
+};
+
+function resolveModelSlots(
+  settingsModels: ModelSlots | undefined,
+  defaults: ModelSlots | undefined,
+): ModelSlots {
+  const router = settingsModels?.router ?? defaults?.router;
+  const worker = settingsModels?.worker ?? defaults?.worker;
+  const dreamer = settingsModels?.dreamer ?? defaults?.dreamer;
+  return {
+    ...(router === undefined ? {} : { router }),
+    ...(worker === undefined ? {} : { worker }),
+    ...(dreamer === undefined ? {} : { dreamer }),
+  };
+}
 
 export function engineKnobs(store: EngineStore, defaults: EngineDefaults): EngineKnobs {
   return {
-    toolPolicy: (projectId) =>
-      mergeToolsSettings(readEngineSettings(store).tools, store.getProject(projectId)?.tools),
-    modelSlots: () => {
-      const settingsModels = readEngineSettings(store).models;
-      const slots = defaults.defaultModelSlots;
-      const router = settingsModels?.router ?? slots?.router;
-      const worker = settingsModels?.worker ?? slots?.worker;
-      const dreamer = settingsModels?.dreamer ?? slots?.dreamer;
+    current: () => {
+      const settings = readEngineSettings(store);
       return {
-        ...(router === undefined ? {} : { router }),
-        ...(worker === undefined ? {} : { worker }),
-        ...(dreamer === undefined ? {} : { dreamer }),
+        modelSlots: resolveModelSlots(settings.models, defaults.defaultModelSlots),
+        limits: resolveProjectLimits(defaults, settings),
+        idleHibernateMs:
+          settings.idleHibernateMs ?? defaults.idleHibernateMs ?? DEFAULT_IDLE_HIBERNATE_MS,
       };
     },
-    maxActiveWorkers: () =>
-      readEngineSettings(store).maxActiveWorkers ??
-      defaults.maxActiveWorkers ??
-      DEFAULT_PROJECT_LIMITS.maxActiveWorkers,
-    backgroundAfterMs: () =>
-      readEngineSettings(store).backgroundAfterMs ??
-      defaults.backgroundAfterMs ??
-      DEFAULT_PROJECT_LIMITS.backgroundAfterMs,
-    routerContextTokens: () =>
-      readEngineSettings(store).routerContextTokens ??
-      defaults.routerContextTokens ??
-      DEFAULT_ROUTER_CONTEXT_TOKENS,
-    routerMemoryViewRatio: () =>
-      readEngineSettings(store).routerMemoryViewRatio ??
-      defaults.routerMemoryViewRatio ??
-      DEFAULT_ROUTER_MEMORY_VIEW_RATIO,
-    workerContextTokens: () =>
-      readEngineSettings(store).workerContextTokens ??
-      defaults.workerContextTokens ??
-      DEFAULT_WORKER_CONTEXT_TOKENS,
-    workerKeepRecentRatio: () =>
-      readEngineSettings(store).workerKeepRecentRatio ??
-      defaults.workerKeepRecentRatio ??
-      DEFAULT_WORKER_KEEP_RECENT_RATIO,
-    idleHibernateMs: () =>
-      readEngineSettings(store).idleHibernateMs ??
-      defaults.idleHibernateMs ??
-      DEFAULT_IDLE_HIBERNATE_MS,
+    toolPolicy: (projectId) =>
+      mergeToolsSettings(readEngineSettings(store).tools, store.getProject(projectId)?.tools),
   };
 }
 
@@ -420,7 +401,6 @@ export async function importEngineConfig(
     }
 
     try {
-      await deps.mcp.runtime.ready();
       await deps.configApplied();
     } catch (error) {
       deps.store.transaction(() => {

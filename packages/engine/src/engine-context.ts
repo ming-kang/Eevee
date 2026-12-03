@@ -141,11 +141,10 @@ export async function openEngineContext(
     const workspaceIndex = new WorkspaceFileIndex();
 
     let poolRef: ProjectPool | undefined;
+    const findProject = (projectId: string): ProjectSummary | undefined =>
+      poolRef?.isDeleting(projectId) ? undefined : store.getProject(projectId);
     const requireProject = (projectId: string): ProjectSummary => {
-      if (poolRef?.isDeleting(projectId)) {
-        throw new EngineError(404, "project_not_found", `Unknown project ${projectId}`);
-      }
-      const project = store.getProject(projectId);
+      const project = findProject(projectId);
       if (project === undefined) {
         throw new EngineError(404, "project_not_found", `Unknown project ${projectId}`);
       }
@@ -165,6 +164,12 @@ export async function openEngineContext(
     });
     poolRef = pool;
 
+    const configApplied = (projectId?: string): Promise<void> =>
+      Promise.all([
+        projectId === undefined ? mcpRuntimeRef.global.applied() : undefined,
+        pool.configApplied(projectId),
+      ]).then(() => undefined);
+
     const mcpDeps: EngineMcpDeps = {
       store,
       runtime: mcpRuntimeRef,
@@ -173,12 +178,11 @@ export async function openEngineContext(
       assertOpen,
       isClosed,
       requireProject,
-      isDeletingProject: (projectId) => pool.isDeleting(projectId),
+      findProject,
       openProject: (projectId) => pool.openProject(projectId),
-      configApplied: async (projectId) => {
-        await mcpRuntimeRef.ready(projectId);
-        await pool.configApplied(projectId);
-      },
+      projectView: (projectId) => pool.getOpenMcpView(projectId),
+      projectSnapshot: (projectId) => pool.projectSnapshot(projectId),
+      configApplied,
     };
 
     const providerDeps: ProviderDeps = {
@@ -216,7 +220,7 @@ export async function openEngineContext(
       mutationQueue,
       assertOpen,
       env: options.env,
-      configApplied: () => pool.configApplied(),
+      configApplied: () => configApplied(),
     });
 
     const skills = createSkillsHandle({ ...skillsDeps, mutationQueue, assertOpen });

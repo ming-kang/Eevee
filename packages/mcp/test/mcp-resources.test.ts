@@ -24,7 +24,6 @@ import {
 } from "@earendil-works/pi-mcp";
 import { createCodemodeExtension } from "@eevee/agent";
 import {
-  createMcpView,
   LIST_MCP_RESOURCE_TEMPLATES_TOOL_NAME,
   LIST_MCP_RESOURCES_TOOL_NAME,
   MCP_EXTENSION,
@@ -34,6 +33,7 @@ import {
   READ_MCP_RESOURCE_TOOL_NAME,
 } from "../src/index.ts";
 import { createTestHarness, extractText } from "./harness.ts";
+import { createMcpView } from "./view-fixture.ts";
 
 class FakeResourceMcpServer {
   resourcesPages: Record<string, ListResourcesResult> = {
@@ -179,7 +179,7 @@ function createResourceView(
 ): McpView {
   return createMcpView({
     servers: entries,
-    createTransport: (entry) => {
+    createTransport: ({ entry }) => {
       const server = servers[entry.name];
       if (!server) throw new Error(`Missing fake server ${entry.name}`);
       return server.createTransport();

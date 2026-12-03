@@ -26,7 +26,7 @@ import { CompactionUsageDoc } from "./docs.ts";
 import { createRouterExtension } from "./extensions/router.ts";
 import { createWorkerExtension } from "./extensions/worker.ts";
 import type { OpenProjectDeps } from "./project.ts";
-import type { ResolvedProjectConfig } from "./project-config.ts";
+import type { ProjectConfig } from "./project-config.ts";
 import type { ToolPolicy } from "./roles.ts";
 import { SerialPass } from "./serial-pass.ts";
 import type { TicketLauncher } from "./ticket-launcher.ts";
@@ -105,7 +105,7 @@ export function createCompactionUsageTracker(
 export type ProjectExtensionsOptions = {
   readonly projectId: ProjectId;
   readonly registry: Registry;
-  readonly config: () => ResolvedProjectConfig;
+  readonly config: () => ProjectConfig;
   readonly launcher: TicketLauncher;
   readonly contextDirs: OpenProjectDeps["contextDirs"];
   readonly extensions: OpenProjectDeps["extensions"];

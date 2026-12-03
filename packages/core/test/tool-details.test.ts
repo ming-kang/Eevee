@@ -26,7 +26,6 @@ import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import { TaskManager } from "@eevee/agent";
 import { parseAskUserToolDetails, parseTicketToolDetails, type TicketId } from "@eevee/protocol";
 import {
-  createProjectConfigCell,
   DailyUsageDoc,
   openProject,
   type ProjectHandle,
@@ -34,6 +33,7 @@ import {
   readDailyUsage,
   scanDailyUsageDeltas,
 } from "../src/index.ts";
+import { createProjectConfigCell } from "./project-config-fixture.ts";
 
 const MODEL_ID = "faux-1";
 
@@ -113,6 +113,7 @@ test("Router ticket actions, Worker ticket actions, and ask_user emit protocol-v
 
   try {
     const handle = await openProject(new MemoryStorage(), {
+      projectId: "test-project",
       config: createProjectConfigCell({
         workspaces: [dir],
         modelSlots: {
@@ -486,6 +487,7 @@ test("readDailyUsage and scanDailyUsageDeltas are pure reads while persistDailyU
   let project: ProjectHandle | undefined;
   try {
     const handle = await openProject(new MemoryStorage(), {
+      projectId: "test-project",
       config: createProjectConfigCell({
         workspaces: [dir],
         modelSlots: {

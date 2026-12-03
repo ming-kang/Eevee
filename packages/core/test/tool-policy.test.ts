@@ -12,12 +12,8 @@ import {
   type ConversationId,
 } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
-import {
-  createProjectConfigCell,
-  openProject,
-  type ProjectHandle,
-  type ToolPolicy,
-} from "../src/index.ts";
+import { openProject, type ProjectHandle, type ToolPolicy } from "../src/index.ts";
+import { createProjectConfigCell } from "./project-config-fixture.ts";
 
 const MODEL_ID = "faux-1";
 
@@ -68,6 +64,7 @@ test("live tool policy reconfigures open Tickets, prompts, codemode modes, and n
   let project: ProjectHandle | undefined;
   try {
     project = await openProject(new MemoryStorage(), {
+      projectId: "test-project",
       config,
       models: () => models,
       codemode: { mode: "inline", models: false },

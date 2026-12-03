@@ -384,7 +384,7 @@ export class McpServerConnection {
     const client = new McpClient({
       ...this.options.clientInfo,
       requestTimeoutMs: timeoutMs,
-      ...(this.roots !== undefined
+      ...(this.roots !== undefined && spec.transport === "stdio"
         ? {
             capabilities: { roots: { listChanged: true } },
             roots: () => toMcpRoots(this.roots ?? [], spec.cwd),
@@ -416,7 +416,7 @@ export class McpServerConnection {
       client.onClose(() => this.handleClientClose(epoch, client));
 
       const transport = this.options.createTransport
-        ? this.options.createTransport(entry, spec.cwd, spec.env)
+        ? this.options.createTransport(spec)
         : createDefaultTransport(spec, authProvider, (chunk) => {
             this.options.log.recordStderr(entry.name, chunk);
           });

@@ -128,7 +128,7 @@ export type ProjectAssertReadyDeps = {
 export function createProjectAssertReady(deps: ProjectAssertReadyDeps): AssertReadyFn {
   return async (target, options) => {
     const models = deps.models();
-    const slots = deps.knobs.modelSlots();
+    const slots = deps.knobs.current().modelSlots;
     if (target === "router") {
       const issue = await checkModelSlotReady(models, slots.router, "router");
       if (issue !== undefined) {
@@ -177,7 +177,7 @@ export async function computeReadinessReport(deps: ReadinessReportDeps): Promise
   }
 
   const models = deps.models();
-  const slots = deps.knobs.modelSlots();
+  const slots = deps.knobs.current().modelSlots;
 
   const routerIssue = await checkModelSlotReady(models, slots.router, "router");
   if (routerIssue !== undefined) issues.push(routerIssue);

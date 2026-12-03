@@ -103,7 +103,7 @@ export type ProjectContextDirs = {
 };
 
 export type OpenProjectDeps = {
-  readonly projectId?: ProjectId;
+  readonly projectId: ProjectId;
   readonly config: ProjectConfigSource;
   readonly models: () => Models;
   readonly mcp?: McpToolSource;

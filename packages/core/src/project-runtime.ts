@@ -36,12 +36,7 @@ import {
 import { resolveTicketDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import type { OpenProjectDeps, ProjectMemoryHandle } from "./project.ts";
-import {
-  defaultWorkerModel,
-  type ProjectConfig,
-  type ResolvedProjectConfig,
-  resolveProjectConfig,
-} from "./project-config.ts";
+import { defaultWorkerModel, type ProjectConfig } from "./project-config.ts";
 import {
   type CompactionUsageTracker,
   createCompactionUsageTracker,
@@ -70,7 +65,7 @@ import { validateUserInput } from "./ticket-ops.ts";
 import { type DailyUsageBucket, projectDailyUsage, projectUsage } from "./usage.ts";
 import { deriveRouterActivity, readRouterSummary } from "./views.ts";
 
-function routerModelChanged(previous: ResolvedProjectConfig, next: ResolvedProjectConfig): boolean {
+function routerModelChanged(previous: ProjectConfig, next: ProjectConfig): boolean {
   return (
     !deepEqualJson(previous.modelSlots?.router, next.modelSlots?.router) ||
     previous.limits.routerContextTokens !== next.limits.routerContextTokens ||
@@ -78,10 +73,7 @@ function routerModelChanged(previous: ResolvedProjectConfig, next: ResolvedProje
   );
 }
 
-function workerCompactionChanged(
-  previous: ResolvedProjectConfig,
-  next: ResolvedProjectConfig,
-): boolean {
+function workerCompactionChanged(previous: ProjectConfig, next: ProjectConfig): boolean {
   return (
     !deepEqualJson(defaultWorkerModel(previous), defaultWorkerModel(next)) ||
     previous.limits.workerContextTokens !== next.limits.workerContextTokens ||
@@ -102,10 +94,7 @@ export class ProjectRuntime {
   readonly #environments = new Map<string, NodeExecutionEnv>();
   readonly #compactionUsage: CompactionUsageTracker;
 
-  #resolvedFrom: ProjectConfig | undefined;
-  #resolved: ResolvedProjectConfig | undefined;
-  #rejectedConfig: unknown;
-  #applied: ResolvedProjectConfig | undefined;
+  #applied: ProjectConfig | undefined;
   #configError: unknown;
   #configPass: SerialPass | undefined;
   #unsubscribeConfig: (() => void) | undefined;
@@ -122,7 +111,7 @@ export class ProjectRuntime {
 
   constructor(deps: OpenProjectDeps) {
     this.#deps = deps;
-    this.projectId = deps.projectId ?? ("project" as ProjectId);
+    this.projectId = deps.projectId;
     this.#livingContext = withAbortSignal(this.#living.signal, BACKGROUND_CONTEXT);
     this.#registry = createRegistry();
     this.#launcher = new TicketLauncher({
@@ -433,19 +422,8 @@ export class ProjectRuntime {
     return this.#closePromise;
   }
 
-  #config(): ResolvedProjectConfig {
-    const raw = this.#deps.config.current();
-    if (this.#resolved === undefined || raw !== this.#resolvedFrom) {
-      this.#resolvedFrom = raw;
-      try {
-        this.#resolved = resolveProjectConfig(raw);
-        this.#rejectedConfig = undefined;
-      } catch (error) {
-        if (this.#resolved === undefined) throw error;
-        this.#rejectedConfig = error;
-      }
-    }
-    return this.#resolved;
+  #config(): ProjectConfig {
+    return this.#deps.config.current();
   }
 
   async #applyConfigChanges(): Promise<void> {
@@ -453,7 +431,6 @@ export class ProjectRuntime {
     const previous = this.#applied;
     const next = this.#config();
     try {
-      if (this.#rejectedConfig !== undefined) throw this.#rejectedConfig;
       if (previous !== undefined && previous !== next) {
         await this.#reconcileConfig(previous, next, this.#livingContext);
       }
@@ -466,8 +443,8 @@ export class ProjectRuntime {
   }
 
   async #reconcileConfig(
-    previous: ResolvedProjectConfig,
-    next: ResolvedProjectConfig,
+    previous: ProjectConfig,
+    next: ProjectConfig,
     context: Context,
   ): Promise<void> {
     const cwdChanged = previous.workspaces[0] !== next.workspaces[0];
@@ -495,7 +472,7 @@ export class ProjectRuntime {
     }
   }
 
-  #routerModelChange(config: ResolvedProjectConfig): AgentChange {
+  #routerModelChange(config: ProjectConfig): AgentChange {
     const model = config.modelSlots?.router;
     const compaction = this.#routerCompaction(config);
     return {
@@ -505,7 +482,7 @@ export class ProjectRuntime {
     };
   }
 
-  #routerCompaction(config: ResolvedProjectConfig): CompactionSettings | null | undefined {
+  #routerCompaction(config: ProjectConfig): CompactionSettings | null | undefined {
     return resolveRouterCompactionSettings({
       models: this.#deps.models(),
       model: config.modelSlots?.router,

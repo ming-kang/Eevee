@@ -36,7 +36,7 @@ type PoolEntry = {
 export class McpConnectionPool {
   readonly defaultTimeoutMs: number;
   readonly readyTimeoutMs: number;
-  readonly sharedLogPath: string | undefined;
+  readonly #sharedLogPath: string | undefined;
   readonly #options: McpConnectionPoolOptions;
   readonly #entries = new Map<ConnectionKey, PoolEntry>();
   readonly #logs = new Map<string, McpServerLog>();
@@ -47,7 +47,7 @@ export class McpConnectionPool {
     this.#options = options;
     this.defaultTimeoutMs = options.defaultTimeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.readyTimeoutMs = options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
-    this.sharedLogPath = options.sharedLogPath;
+    this.#sharedLogPath = options.sharedLogPath;
   }
 
   get size(): number {
@@ -110,7 +110,7 @@ export class McpConnectionPool {
   }
 
   log(logPath: string | undefined): McpServerLog {
-    const path = logPath ?? this.sharedLogPath;
+    const path = logPath ?? this.#sharedLogPath;
     const key = path ?? "";
     let log = this.#logs.get(key);
     if (log === undefined) {

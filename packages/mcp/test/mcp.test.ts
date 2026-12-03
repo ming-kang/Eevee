@@ -29,10 +29,8 @@ import {
 import { createCodemodeExtension, createToolSearchExtension } from "@eevee/agent";
 import {
   adaptMcpTools,
-  type CreateMcpViewOptions,
   convertMcpResult,
   createMcpResultSchema,
-  createMcpView,
   getMcpToolExposure,
   MCP_EXTENSION,
   type McpScopeContext,
@@ -49,6 +47,7 @@ import {
   validateMcpServerEntry,
 } from "../src/index.ts";
 import { createTestHarness, extractText } from "./harness.ts";
+import { type CreateMcpViewOptions, createMcpView } from "./view-fixture.ts";
 
 type FakeCallHandler = (
   name: string,
@@ -253,7 +252,7 @@ function createPipeView(
   return createMcpView({
     ...options,
     servers: entries,
-    createTransport: (entry) => {
+    createTransport: ({ entry }) => {
       const server = servers[entry.name];
       if (server === undefined) throw new Error(`No fake server for ${entry.name}`);
       return server.createTransport();

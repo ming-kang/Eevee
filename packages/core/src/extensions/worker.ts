@@ -26,7 +26,7 @@ import {
 import { ProjectError } from "../errors.ts";
 import { formatTicketMarkdown, formatTodoCheckbox } from "../format.ts";
 import { admitNotice } from "../notice.ts";
-import type { ResolvedProjectConfig } from "../project-config.ts";
+import type { ProjectConfig } from "../project-config.ts";
 import { DEFAULT_WORKER_INSTRUCTIONS, WORKER_EXTENSION, WORKER_PREAMBLE } from "../roles.ts";
 import { hasQueuedInput } from "../submission-queue.ts";
 import { applyTodoOps } from "../todo-ops.ts";
@@ -121,7 +121,7 @@ export function createWorkerHandoffTask() {
 }
 
 export type WorkerExtensionDeps = {
-  readonly config: () => ResolvedProjectConfig;
+  readonly config: () => ProjectConfig;
 };
 
 export function createWorkerExtension(deps: WorkerExtensionDeps) {

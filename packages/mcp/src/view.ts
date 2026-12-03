@@ -24,18 +24,17 @@ import {
   type McpServerExtensionSource,
   mcpServerExtensionName,
 } from "./extension.ts";
-import { McpConnectionPool, type McpConnectionPoolOptions, type McpLease } from "./pool.ts";
+import type { McpConnectionPool, McpLease } from "./pool.ts";
 import type { McpResourceHost, McpResourceServerInfo } from "./resources.ts";
 import { buildMcpServerSnapshot, type McpServerSnapshot } from "./snapshot.ts";
 import { createDefaultOutputSaver } from "./transport.ts";
-import { type McpEnv, type McpScopeContext, resolveTransportSpec } from "./transport-spec.ts";
+import { type McpScopeContext, resolveTransportSpec, scopedLogPath } from "./transport-spec.ts";
 
 export type McpRole = "router" | "worker";
 
 export type McpViewOptions = {
   readonly pool: McpConnectionPool;
   readonly saveOutput?: McpOutputSaver;
-  readonly ownsPool?: boolean;
 };
 
 type ServerBinding = {
@@ -50,13 +49,34 @@ type CachedServerExtension = {
   readonly entry: McpServerExtensionEntry;
 };
 
+function sameBindings(
+  previous: ReadonlyMap<string, ServerBinding>,
+  next: ReadonlyMap<string, ServerBinding>,
+): boolean {
+  if (previous.size !== next.size) return false;
+  const prior = [...previous];
+  let index = 0;
+  for (const [name, binding] of next) {
+    const [priorName, priorBinding] = prior[index] ?? [];
+    index += 1;
+    if (
+      priorName !== name ||
+      priorBinding === undefined ||
+      priorBinding.lease !== binding.lease ||
+      !deepEqualJson(priorBinding.entry.config, binding.entry.config)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function serverTimeoutMs(entry: McpServerEntry, defaultTimeoutMs: number): number {
   return entry.config.timeout === undefined ? defaultTimeoutMs : entry.config.timeout * 1000;
 }
 
 export class McpView implements McpResourceHost {
   readonly #pool: McpConnectionPool;
-  readonly #ownsPool: boolean;
   readonly #saveOutput: McpOutputSaver;
   readonly #listeners = new Set<() => void>();
   readonly #registryBindings = new McpRegistryBindings();
@@ -66,11 +86,11 @@ export class McpView implements McpResourceHost {
   #mcpExtension:
     | { readonly hasResourceServers: boolean; readonly extension: Extension }
     | undefined;
-  #closePromise: Promise<void> | undefined;
+  readonly #pendingAttempts = new Set<Promise<void>>();
+  #closed = false;
 
   constructor(options: McpViewOptions) {
     this.#pool = options.pool;
-    this.#ownsPool = options.ownsPool ?? false;
     this.#saveOutput = options.saveOutput ?? createDefaultOutputSaver();
   }
 
@@ -79,6 +99,7 @@ export class McpView implements McpResourceHost {
     const entries = assertUniqueMcpNamespaces(servers);
     const previous = this.#bindings;
     const next = new Map<string, ServerBinding>();
+    const acquired: McpServerConnection[] = [];
     for (const entry of entries) {
       if (entry.config.enabled === false) {
         next.set(entry.name, { entry, lease: undefined });
@@ -93,8 +114,11 @@ export class McpView implements McpResourceHost {
         next.set(entry.name, { entry, lease: prior });
         continue;
       }
-      next.set(entry.name, { entry, lease: this.#pool.acquire(spec, () => this.#notify()) });
+      const lease = this.#pool.acquire(spec, () => this.#notify());
+      acquired.push(lease.connection);
+      next.set(entry.name, { entry, lease });
     }
+    const changed = !sameBindings(previous, next);
     this.#bindings = next;
     this.#context = context;
     for (const [name, binding] of previous) {
@@ -102,8 +126,13 @@ export class McpView implements McpResourceHost {
         binding.lease.release();
       }
     }
-    this.#notify();
-    return this.ready();
+    if (changed) this.#notify();
+    for (const connection of acquired) this.#trackAttempt(connection);
+    return this.applied();
+  }
+
+  applied(): Promise<void> {
+    return Promise.all(this.#pendingAttempts).then(() => undefined);
   }
 
   async ready(): Promise<void> {
@@ -135,17 +164,15 @@ export class McpView implements McpResourceHost {
   }
 
   logs(serverName: string): readonly string[] {
-    const connection = this.#bindings.get(serverName)?.lease?.connection;
-    const log = connection?.log ?? this.#pool.log(this.#context?.logPath);
+    const binding = this.#bindings.get(serverName);
+    const log =
+      binding?.lease?.connection.log ??
+      this.#pool.log(
+        binding === undefined || this.#context === undefined
+          ? undefined
+          : scopedLogPath(binding.entry.config, this.#context),
+      );
     return log.getServerLogs(serverName);
-  }
-
-  logPath(serverName: string): string | undefined {
-    const spec = this.#bindings.get(serverName)?.lease?.connection.spec;
-    if (spec === undefined) return this.#context?.logPath ?? this.#pool.sharedLogPath;
-    return spec.transport === "stdio"
-      ? (spec.logPath ?? this.#pool.sharedLogPath)
-      : this.#pool.sharedLogPath;
   }
 
   authChallenge(serverName: string): OAuthChallenge | undefined {
@@ -270,25 +297,33 @@ export class McpView implements McpResourceHost {
   }
 
   close(): Promise<void> {
-    this.#closePromise ??= (async () => {
-      const bindings = [...this.#bindings.values()];
-      this.#bindings = new Map();
-      for (const binding of bindings) binding.lease?.release();
-      this.#notify();
-      this.#listeners.clear();
-      if (this.#ownsPool) await this.#pool.close();
-    })();
-    return this.#closePromise;
+    if (this.#closed) return Promise.resolve();
+    this.#closed = true;
+    const bindings = [...this.#bindings.values()];
+    this.#bindings = new Map();
+    for (const binding of bindings) binding.lease?.release();
+    this.#notify();
+    this.#listeners.clear();
+    return Promise.resolve();
   }
 
   #assertOpen(): void {
-    if (this.#closePromise !== undefined) throw new Error("MCP view is closed");
+    if (this.#closed) throw new Error("MCP view is closed");
   }
 
   #connections(): McpServerConnection[] {
     return [...this.#bindings.values()].flatMap((binding) =>
       binding.lease === undefined ? [] : [binding.lease.connection],
     );
+  }
+
+  #trackAttempt(connection: McpServerConnection): void {
+    const attempt = connection.connect(false).then(
+      () => undefined,
+      () => undefined,
+    );
+    this.#pendingAttempts.add(attempt);
+    void attempt.then(() => this.#pendingAttempts.delete(attempt));
   }
 
   #requireConnection(serverName: string): McpServerConnection {
@@ -374,34 +409,4 @@ export class McpView implements McpResourceHost {
       } catch {}
     }
   }
-}
-
-export type CreateMcpViewOptions = McpConnectionPoolOptions & {
-  readonly servers?: readonly McpServerEntry[];
-  readonly scope?: string;
-  readonly cwd?: string;
-  readonly env?: McpEnv;
-  readonly roots?: readonly string[];
-  readonly logPath?: string;
-  readonly saveOutput?: McpOutputSaver;
-};
-
-export function createMcpView(options: CreateMcpViewOptions = {}): McpView {
-  const pool = new McpConnectionPool({
-    ...options,
-    ...(options.logPath === undefined ? {} : { sharedLogPath: options.logPath }),
-  });
-  const view = new McpView({
-    pool,
-    ownsPool: true,
-    ...(options.saveOutput === undefined ? {} : { saveOutput: options.saveOutput }),
-  });
-  void view.apply(options.servers ?? [], {
-    scope: options.scope ?? "local",
-    cwd: options.cwd ?? process.cwd(),
-    env: options.env ?? process.env,
-    ...(options.roots === undefined ? {} : { roots: options.roots }),
-    ...(options.logPath === undefined ? {} : { logPath: options.logPath }),
-  });
-  return view;
 }

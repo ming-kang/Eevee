@@ -3,7 +3,7 @@ import type { Models } from "@earendil-works/pi-ai";
 import type { AgentChange, CompactionSettings, Registry } from "@earendil-works/pi-durable";
 import type { ModelChoice } from "@eevee/agent";
 import type { McpToolSource } from "./mcp-source.ts";
-import { defaultWorkerModel, type ResolvedProjectConfig } from "./project-config.ts";
+import { defaultWorkerModel, type ProjectConfig } from "./project-config.ts";
 import { resolveWorkerCompactionSettings } from "./role-config.ts";
 import { buildWorkerAgent } from "./roles.ts";
 import { resolveTicketModelChoice, type TicketModelChoice } from "./ticket-profile.ts";
@@ -39,7 +39,7 @@ export type TicketLauncherDeps = {
   readonly models: () => Models;
   readonly registry: Registry;
   readonly mcp?: McpToolSource;
-  readonly config: () => ResolvedProjectConfig;
+  readonly config: () => ProjectConfig;
   readonly settingsCompaction?: CompactionSettings;
   readonly assertReady?: AssertReadyFn;
 };

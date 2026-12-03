@@ -20,7 +20,7 @@ import {
   McpOAuthAuthorizationRequiredError,
 } from "@earendil-works/pi-mcp/oauth";
 import { expandHome } from "@eevee/agent";
-import { type McpServerEntry, resolveServerEnv, resolveServerHeaders } from "./config.ts";
+import { resolveServerEnv, resolveServerHeaders } from "./config.ts";
 import type { TransportSpec } from "./transport-spec.ts";
 
 export const DEFAULT_TIMEOUT_MS = 60_000;
@@ -93,31 +93,27 @@ export function toMcpRoots(dirs: readonly string[], cwd: string): Root[] {
   return roots;
 }
 
-export type McpTransportFactory = (
-  entry: McpServerEntry,
-  cwd: string,
-  env: Readonly<Record<string, string | undefined>>,
-) => McpTransport;
+export type McpTransportFactory = (spec: TransportSpec) => McpTransport;
 
 export function createDefaultTransport(
   spec: TransportSpec,
   authProvider: AuthProvider | undefined,
   onStderr: (chunk: string) => void,
 ): McpTransport {
-  const { config } = spec.entry;
-  if ("url" in config) {
+  if (spec.transport === "http") {
     return new StreamableHttpTransport({
-      url: config.url,
-      headers: resolveServerHeaders(config.headers, spec.env),
+      url: spec.entry.config.url,
+      headers: resolveServerHeaders(spec.entry.config.headers, spec.env),
       authProvider,
     });
   }
+  const { config } = spec.entry;
   const configuredEnv = resolveServerEnv(config.env, spec.env);
   return new StdioTransport({
     command: expandHome(config.command),
     args: config.args?.map(expandHome),
     cwd: resolve(spec.cwd, expandHome(config.cwd ?? ".")),
-    env: { ...definedEnv(spec.env), ...configuredEnv },
+    env: { ...spec.env, ...configuredEnv },
     inheritEnv: false,
     stderr: "pipe",
     onStderr,

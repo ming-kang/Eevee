@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels, fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
 import { AgentDoc } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
-import { createProjectConfigCell, openProject, type ProjectHandle } from "../src/index.ts";
+import { openProject, type ProjectHandle } from "../src/index.ts";
+import { createProjectConfigCell } from "./project-config-fixture.ts";
 
 async function waitFor(check: () => Promise<boolean>, description: string): Promise<void> {
   const deadline = Date.now() + 10_000;
@@ -34,6 +35,7 @@ test("project config changes reconfigure the Router and launch queued Tickets wh
   let project: ProjectHandle | undefined;
   try {
     project = await openProject(new MemoryStorage(), {
+      projectId: "test-project",
       config,
       models: () => models,
       codemode: false,
@@ -65,43 +67,5 @@ test("project config changes reconfigure the Router and launch queued Tickets wh
   } finally {
     await project?.close();
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-  }
-});
-
-test("an invalid project config is rejected while the last applied config stays in effect", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "eevee-core-project-config-"));
-  const nextDir = await mkdtemp(join(tmpdir(), "eevee-core-project-config-next-"));
-  const faux = fauxProvider({ models: [{ id: "faux-1" }] });
-  const models = createModels();
-  models.setProvider(faux.provider);
-  faux.setResponses(Array.from({ length: 10 }, () => () => fauxAssistantMessage("ack")));
-  const config = createProjectConfigCell({
-    workspaces: [dir],
-    modelSlots: { router: { provider: faux.provider.id, modelId: "faux-1" } },
-  });
-
-  let project: ProjectHandle | undefined;
-  try {
-    project = await openProject(new MemoryStorage(), {
-      config,
-      models: () => models,
-      codemode: false,
-      contextDirs: { globalDir: join(dir, "no-global"), userHomeDir: null },
-    });
-
-    config.update((current) => ({ ...current, workspaces: [] }));
-    await assert.rejects(project.configApplied(), RangeError);
-    assert.equal((await project.root.agent(BACKGROUND_CONTEXT)).cwd, resolve(dir));
-    const draft = await project.tickets.create({ title: "Stays", body: "stays" });
-    const started = await project.tickets.start(draft.ticket.id);
-    assert.equal(started.ticket.execution?.cwd, resolve(dir));
-
-    config.update((current) => ({ ...current, workspaces: [nextDir] }));
-    await project.configApplied();
-    assert.equal((await project.root.agent(BACKGROUND_CONTEXT)).cwd, resolve(nextDir));
-  } finally {
-    await project?.close();
-    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-    await rm(nextDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

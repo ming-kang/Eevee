@@ -25,7 +25,6 @@ import type { ProjectState, TicketId } from "@eevee/protocol";
 import {
   applyTodoOps,
   createInitialTodos,
-  createProjectConfigCell,
   deriveProjectActivitySummary,
   generateTicketId,
   generateTodoId,
@@ -35,6 +34,7 @@ import {
   type ProjectHandle,
   resolveTicketId,
 } from "../src/index.ts";
+import { createProjectConfigCell } from "./project-config-fixture.ts";
 
 const MODEL_ID = "faux-1";
 
@@ -160,6 +160,7 @@ test("assertReady gate blocks router.send and tickets.start while allowing draft
   let project: ProjectHandle | undefined;
   try {
     project = await openProject(new MemoryStorage(), {
+      projectId: "test-project",
       config: createProjectConfigCell({
         workspaces: [dir],
         modelSlots: {
@@ -242,6 +243,7 @@ test("concurrent body edit (expectedRevision) + Worker item-level ticket(todos) 
   let project: ProjectHandle | undefined;
   try {
     project = await openProject(new MemoryStorage(), {
+      projectId: "test-project",
       config: createProjectConfigCell({
         workspaces: [dir],
         modelSlots: {
@@ -402,6 +404,7 @@ test("fork creates fresh draft with sourceTicketId and reset todos without resur
   let project: ProjectHandle | undefined;
   try {
     project = await openProject(new MemoryStorage(), {
+      projectId: "test-project",
       config: createProjectConfigCell({
         workspaces: [dir],
         modelSlots: {

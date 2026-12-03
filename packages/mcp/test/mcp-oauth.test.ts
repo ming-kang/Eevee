@@ -8,7 +8,6 @@ import { test } from "node:test";
 import { LATEST_PROTOCOL_VERSION } from "@earendil-works/pi-mcp";
 import {
   createEeveeMcpAuthProvider,
-  createMcpView,
   McpOAuthCredentialStore,
   type McpOAuthNotifyEvent,
   McpOAuthSessionError,
@@ -17,6 +16,7 @@ import {
   mcpOAuthStoreKey,
   startMcpOAuthSignIn,
 } from "../src/index.ts";
+import { createMcpView } from "./view-fixture.ts";
 
 function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {

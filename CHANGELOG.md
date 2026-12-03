@@ -10,3 +10,4 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - MCP HTTP servers with the same URL, headers, and referenced environment variables share one connection across global and project scopes, so one sign-in covers all of them.
 - Changing an MCP server's `enabled`, `description`, `timeout`, `exposure`, `toolExposure`, or `roles` no longer reconnects it.
 - Project MCP logs for stdio servers are written to the project's `logs/mcp.log`; HTTP servers log to the global `logs/mcp.log`.
+- Updating a project's workspaces or `env` now returns only after the affected MCP servers have finished reconnecting.

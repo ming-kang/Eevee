@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 import { getConfigValueEnvVarNames, isCommandConfigValue } from "@eevee/agent";
-import type { McpServerConfig, McpServerEntry } from "./config.ts";
+import type {
+  McpHttpServerConfig,
+  McpServerConfig,
+  McpServerEntry,
+  McpStdioServerConfig,
+} from "./config.ts";
 import { mcpOAuthStoreKey } from "./oauth.ts";
 import { definedEnv } from "./transport.ts";
 
@@ -15,22 +20,23 @@ export type McpScopeContext = {
   readonly logPath?: string;
 };
 
-type TransportSpecBase = {
+type TransportSpecBase<Config extends McpServerConfig> = {
   readonly key: ConnectionKey;
-  readonly entry: McpServerEntry;
-  readonly cwd: string;
-  readonly env: McpEnv;
+  readonly entry: { readonly name: string; readonly config: Config };
 };
 
-export type StdioTransportSpec = TransportSpecBase & {
+export type StdioTransportSpec = TransportSpecBase<McpStdioServerConfig> & {
   readonly transport: "stdio";
   readonly scope: string;
+  readonly cwd: string;
+  readonly env: Readonly<Record<string, string>>;
   readonly roots?: readonly string[];
   readonly logPath?: string;
 };
 
-export type HttpTransportSpec = TransportSpecBase & {
+export type HttpTransportSpec = TransportSpecBase<McpHttpServerConfig> & {
   readonly transport: "http";
+  readonly env: Readonly<Record<string, string>>;
   readonly oauthStoreKey: string;
 };
 
@@ -65,6 +71,13 @@ function transportConfig(config: McpServerConfig): McpServerConfig {
   return transport;
 }
 
+export function scopedLogPath(
+  config: McpServerConfig,
+  context: McpScopeContext,
+): string | undefined {
+  return "url" in config ? undefined : context.logPath;
+}
+
 function referencedEnv(values: readonly string[], env: McpEnv): Record<string, string> {
   if (values.some(isCommandConfigValue)) return definedEnv(env);
   const referenced: Record<string, string> = {};
@@ -80,35 +93,32 @@ export function resolveTransportSpec(
   context: McpScopeContext,
 ): TransportSpec {
   const config = transportConfig(server.config);
-  const entry: McpServerEntry = { name: server.name, config };
   if ("url" in config) {
     const configValues = [
       ...Object.values(config.headers ?? {}),
       ...(config.oauth?.clientSecret === undefined ? [] : [config.oauth.clientSecret]),
     ];
-    return {
+    const identity = {
       transport: "http",
-      key: connectionKey(["http", server.name, config, referencedEnv(configValues, context.env)]),
-      entry,
-      cwd: context.cwd,
-      env: context.env,
+      entry: { name: server.name, config },
+      env: referencedEnv(configValues, context.env),
+    } as const;
+    return {
+      ...identity,
+      key: connectionKey(identity),
       oauthStoreKey: mcpOAuthStoreKey(server.name, config.url),
     };
   }
-  return {
+  const identity = {
     transport: "stdio",
-    key: connectionKey([
-      "stdio",
-      context.scope,
-      server.name,
-      config,
-      context.cwd,
-      definedEnv(context.env),
-    ]),
-    entry,
     scope: context.scope,
+    entry: { name: server.name, config },
     cwd: context.cwd,
-    env: context.env,
+    env: definedEnv(context.env),
+  } as const;
+  return {
+    ...identity,
+    key: connectionKey(identity),
     ...(context.roots === undefined ? {} : { roots: context.roots }),
     ...(context.logPath === undefined ? {} : { logPath: context.logPath }),
   };

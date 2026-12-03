@@ -194,14 +194,14 @@ export async function getProjectMemoryForest(
     const { store, dreamer } = handle.memory;
     const leafCount = store.leafCount();
 
-    const slots = deps.knobs.modelSlots();
-    const routerModel = slots.router;
+    const knobs = deps.knobs.current();
+    const routerModel = knobs.modelSlots.router;
     const contextWindow =
       routerModel === undefined
         ? undefined
         : deps.models().getModel(routerModel.provider, routerModel.modelId)?.contextWindow;
-    const targetTokens = deps.knobs.routerContextTokens();
-    const memoryViewRatio = deps.knobs.routerMemoryViewRatio();
+    const targetTokens = knobs.limits.routerContextTokens;
+    const memoryViewRatio = knobs.limits.routerMemoryViewRatio;
     const effectiveTokens = effectiveContextTokens(contextWindow, targetTokens);
     const budget = recallBudget(contextWindow, targetTokens, memoryViewRatio);
     const headroomTokens = Math.max(0, effectiveTokens - budget.view.max);
@@ -216,7 +216,7 @@ export async function getProjectMemoryForest(
     const activeSpans = parseMemorySpans(latestCompaction) ?? [];
 
     const dreamerStatus = dreamer.status();
-    const dreamerChoice = slots.dreamer;
+    const dreamerChoice = knobs.modelSlots.dreamer;
     const dreamerDiag = await describeProjectDreamer({
       state: "active",
       models: deps.models(),

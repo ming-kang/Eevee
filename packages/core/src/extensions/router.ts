@@ -9,7 +9,7 @@ import {
 import type { TaskManager } from "@eevee/agent";
 import type { ProjectId } from "@eevee/protocol";
 import { formatProjectOverview } from "../format.ts";
-import { formatModelProfiles, type ResolvedProjectConfig } from "../project-config.ts";
+import { formatModelProfiles, type ProjectConfig } from "../project-config.ts";
 import { DEFAULT_ROUTER_INSTRUCTIONS, ROUTER_EXTENSION, ROUTER_PREAMBLE } from "../roles.ts";
 import type { TicketLauncher } from "../ticket-launcher.ts";
 import { readProjectState } from "../views.ts";
@@ -25,7 +25,7 @@ export { DEFAULT_TRANSCRIPT_LIMIT, MAX_TRANSCRIPT_LIMIT, type RouterTicketAction
 
 export type RouterExtensionDeps = {
   readonly projectId: ProjectId;
-  readonly config: () => ResolvedProjectConfig;
+  readonly config: () => ProjectConfig;
   readonly launcher: TicketLauncher;
   readonly tasks: TaskManager;
   readonly readEntries: (

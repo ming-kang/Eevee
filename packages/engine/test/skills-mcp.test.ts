@@ -24,7 +24,7 @@ import {
   type McpTransport,
   PipeTransport,
 } from "@earendil-works/pi-mcp";
-import type { McpServerEntry } from "@eevee/mcp";
+import type { TransportSpec } from "@eevee/mcp";
 import {
   ConfigBundleSchema,
   McpLogsResponseSchema,
@@ -702,7 +702,7 @@ test("non-blocking Engine.open with slow MCP server, role filtering, and MCP log
         router: { provider: faux.provider.id, modelId: MODEL_ID },
         worker: { provider: faux.provider.id, modelId: MODEL_ID },
       },
-      createMcpTransport: (entry: McpServerEntry) => {
+      createMcpTransport: ({ entry }: TransportSpec) => {
         if (entry.name === "slow") return slow.createTransport();
         if (entry.name === "routeronly") return routerOnly.createTransport();
         if (entry.name === "workeronly") return workerOnly.createTransport();
@@ -910,7 +910,7 @@ test("project-level MCP overrides, project-only server with multi-workspace root
     const models = createModels();
     models.setProvider(faux.provider);
 
-    const mcpFactory = (entry: McpServerEntry) => {
+    const mcpFactory = ({ entry }: TransportSpec) => {
       if (entry.name === "shared") return sharedSrv.createTransport();
       if (entry.name === "todisable") return toDisableSrv.createTransport();
       if (entry.name === "projonly") return projOnlySrv.createTransport();
@@ -1119,7 +1119,7 @@ test("concurrent project MCP mutations serialize per project without leaking tra
       defaultModelSlots: {
         router: { provider: faux.provider.id, modelId: MODEL_ID },
       },
-      createMcpTransport: (entry: McpServerEntry) => {
+      createMcpTransport: ({ entry }: TransportSpec) => {
         if (entry.name === "srva") return srvA.createTransport();
         if (entry.name === "srvb") return srvB.createTransport();
         throw new Error(`Unexpected server ${entry.name}`);
@@ -1199,7 +1199,7 @@ test("global MCP delete, putMcpConfig, and importConfig prune orphan project par
       defaultModelSlots: {
         router: { provider: faux.provider.id, modelId: MODEL_ID },
       },
-      createMcpTransport: (entry: McpServerEntry) => {
+      createMcpTransport: ({ entry }: TransportSpec) => {
         if (entry.name === "s1") return s1.createTransport();
         if (entry.name === "s2") return s2.createTransport();
         if (entry.name === "s3") return s3.createTransport();
@@ -1859,7 +1859,7 @@ test("deleting a global MCP server prunes project overrides and drops it from li
     const engine = await Engine.open({
       dataDir: home,
       userHomeDir: null,
-      createMcpTransport: (entry: McpServerEntry) => {
+      createMcpTransport: ({ entry }: TransportSpec) => {
         if (entry.name === "g1") return g1.createTransport();
         if (entry.name === "projonly") return projOnly.createTransport();
         throw new Error(`Unexpected server ${entry.name}`);
@@ -1890,10 +1890,10 @@ test("deleting a global MCP server prunes project overrides and drops it from li
       });
       assert.deepEqual(engine.mcpRuntime.global.status(), []);
       assert.deepEqual(
-        engine.mcpRuntime
-          .projectView(project.id)
-          ?.status()
-          .map((snap) => snap.name),
+        engine
+          .mcp(project.id)
+          .getState()
+          .status.map((snap) => snap.name),
         ["projonly"],
       );
       await waitFor(() => g1.closeCount === 1, "global g1 connection closes");
@@ -1922,7 +1922,7 @@ test("concurrent global MCP mutations serialize cleanly without diverging SQLite
     const engine = await Engine.open({
       dataDir: home,
       userHomeDir: null,
-      createMcpTransport: (entry: McpServerEntry) => {
+      createMcpTransport: ({ entry }: TransportSpec) => {
         const srv = servers.get(entry.name);
         if (srv === undefined) throw new Error(`Unexpected server ${entry.name}`);
         return srv.createTransport();
@@ -2001,7 +2001,7 @@ test("importConfig rolls back SQLite KV, pruned project overrides, models.json, 
     const engineA = await Engine.open({
       dataDir: homeWithModels,
       userHomeDir: null,
-      createMcpTransport: (entry: McpServerEntry) => {
+      createMcpTransport: ({ entry }: TransportSpec) => {
         if (entry.name === "g1") return g1.createTransport();
         if (entry.name === "projonly") return projOnly.createTransport();
         throw new Error(`Unexpected server ${entry.name}`);
@@ -2215,7 +2215,7 @@ test("MCP state redacts secrets by default and non-destructively restores redact
       dataDir: home,
       port: 0,
       userHomeDir: null,
-      createMcpTransport: (entry: McpServerEntry) => {
+      createMcpTransport: ({ entry }: TransportSpec) => {
         if ("command" in entry.config) return stdioServer.createTransport();
         return httpServer.createTransport();
       },

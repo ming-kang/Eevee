@@ -1,4 +1,3 @@
-import { basename, resolve } from "node:path";
 import { DEFAULT_BACKGROUND_AFTER_MS, type ModelChoice } from "@eevee/agent";
 import {
   DEFAULT_ROUTER_CONTEXT_TOKENS,
@@ -21,6 +20,15 @@ export type ProjectLimits = {
   readonly workerKeepRecentRatio: number;
 };
 
+export const PROJECT_LIMIT_KEYS = [
+  "maxActiveWorkers",
+  "backgroundAfterMs",
+  "routerContextTokens",
+  "routerMemoryViewRatio",
+  "workerContextTokens",
+  "workerKeepRecentRatio",
+] as const satisfies readonly (keyof ProjectLimits)[];
+
 export const DEFAULT_PROJECT_LIMITS: ProjectLimits = {
   maxActiveWorkers: DEFAULT_MAX_ACTIVE_WORKERS,
   backgroundAfterMs: DEFAULT_BACKGROUND_AFTER_MS,
@@ -30,9 +38,24 @@ export const DEFAULT_PROJECT_LIMITS: ProjectLimits = {
   workerKeepRecentRatio: DEFAULT_WORKER_KEEP_RECENT_RATIO,
 };
 
+export type ProjectLimitsLayer = {
+  readonly [Key in keyof ProjectLimits]?: number | undefined;
+};
+
+export function resolveProjectLimits(...layers: readonly ProjectLimitsLayer[]): ProjectLimits {
+  const limits: Record<keyof ProjectLimits, number> = { ...DEFAULT_PROJECT_LIMITS };
+  for (const layer of layers) {
+    for (const key of PROJECT_LIMIT_KEYS) {
+      const value = layer[key];
+      if (value !== undefined) limits[key] = value;
+    }
+  }
+  return limits;
+}
+
 export type ProjectConfig = {
-  readonly title?: string;
-  readonly workspaces: readonly string[];
+  readonly title: string;
+  readonly workspaces: readonly [string, ...string[]];
   readonly env?: Readonly<Record<string, string>>;
   readonly memory?: string;
   readonly routerInstructions?: string;
@@ -41,12 +64,6 @@ export type ProjectConfig = {
   readonly modelProfiles?: ModelProfilesDocument;
   readonly toolPolicy?: ToolPolicy;
   readonly skillPolicy?: SkillPolicyMap;
-  readonly limits?: Partial<ProjectLimits>;
-};
-
-export type ResolvedProjectConfig = Omit<ProjectConfig, "title" | "workspaces" | "limits"> & {
-  readonly title: string;
-  readonly workspaces: readonly [string, ...string[]];
   readonly limits: ProjectLimits;
 };
 
@@ -55,59 +72,7 @@ export type ProjectConfigSource = {
   subscribe(listener: () => void): () => void;
 };
 
-export type ProjectConfigCell = ProjectConfigSource & {
-  set(next: ProjectConfig): void;
-  update(change: (current: ProjectConfig) => ProjectConfig): void;
-};
-
-export function createProjectConfigCell(initial: ProjectConfig): ProjectConfigCell {
-  let current = initial;
-  const listeners = new Set<() => void>();
-  const set = (next: ProjectConfig): void => {
-    current = next;
-    for (const listener of [...listeners]) listener();
-  };
-  return {
-    current: () => current,
-    subscribe: (listener) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    set,
-    update: (change) => set(change(current)),
-  };
-}
-
-export function resolveProjectConfig(config: ProjectConfig): ResolvedProjectConfig {
-  const [first, ...rest] = config.workspaces;
-  if (first === undefined) {
-    throw new RangeError("Project config requires at least one workspace");
-  }
-  const primary = resolve(first);
-  const { title, workspaces: _workspaces, limits, ...fields } = config;
-  return {
-    ...fields,
-    title: title ?? (basename(primary) || primary),
-    workspaces: [primary, ...rest.map((dir) => resolve(primary, dir))],
-    limits: resolveLimits(limits),
-  };
-}
-
-function resolveLimits(limits: Partial<ProjectLimits> | undefined): ProjectLimits {
-  const defaults = DEFAULT_PROJECT_LIMITS;
-  return {
-    maxActiveWorkers: limits?.maxActiveWorkers ?? defaults.maxActiveWorkers,
-    backgroundAfterMs: limits?.backgroundAfterMs ?? defaults.backgroundAfterMs,
-    routerContextTokens: limits?.routerContextTokens ?? defaults.routerContextTokens,
-    routerMemoryViewRatio: limits?.routerMemoryViewRatio ?? defaults.routerMemoryViewRatio,
-    workerContextTokens: limits?.workerContextTokens ?? defaults.workerContextTokens,
-    workerKeepRecentRatio: limits?.workerKeepRecentRatio ?? defaults.workerKeepRecentRatio,
-  };
-}
-
-export function defaultWorkerModel(config: ResolvedProjectConfig): ModelChoice | undefined {
+export function defaultWorkerModel(config: ProjectConfig): ModelChoice | undefined {
   return config.modelSlots?.worker ?? config.modelSlots?.router;
 }
 

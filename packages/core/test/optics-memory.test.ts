@@ -25,12 +25,8 @@ import {
 } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import type { ProjectState } from "@eevee/protocol";
-import {
-  createProjectConfigCell,
-  NOTICE_ENTRY_KIND,
-  openProject,
-  type ProjectHandle,
-} from "../src/index.ts";
+import { NOTICE_ENTRY_KIND, openProject, type ProjectHandle } from "../src/index.ts";
+import { createProjectConfigCell } from "./project-config-fixture.ts";
 
 const MODEL_ID = "faux-1";
 
@@ -333,6 +329,7 @@ test("updating projectMemory appends only one incremental pi.system entry on the
   let project: ProjectHandle | undefined;
   try {
     project = await openProject(storage, {
+      projectId: "test-project",
       config,
       models: () => models,
       contextDirs: { globalDir: join(dir, "no-global") },
@@ -417,6 +414,7 @@ test("Router compaction replaces history with <memory> forest view and usage() i
   try {
     const pad = "detailed optics analysis context ".repeat(14);
     project = await openProject(storage, {
+      projectId: "test-project",
       config: createProjectConfigCell({
         workspaces: [dir],
         modelSlots: {

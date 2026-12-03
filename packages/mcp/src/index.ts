@@ -112,11 +112,10 @@ export {
   type McpScopeContext,
   resolveTransportSpec,
   type StdioTransportSpec,
+  scopedLogPath,
   type TransportSpec,
 } from "./transport-spec.ts";
 export {
-  type CreateMcpViewOptions,
-  createMcpView,
   type McpRole,
   McpView,
   type McpViewOptions,

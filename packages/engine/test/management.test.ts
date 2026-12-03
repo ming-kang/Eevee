@@ -29,7 +29,7 @@ import {
 } from "@earendil-works/pi-mcp";
 import { int, obj } from "@earendil-works/pi-schema";
 import { AuthStorage } from "@eevee/agent/models";
-import type { McpServerEntry } from "@eevee/mcp";
+import type { TransportSpec } from "@eevee/mcp";
 import { MemoryMetaDoc } from "@eevee/memory";
 import {
   ApiErrorSchema,
@@ -109,6 +109,7 @@ type PipeLink = {
 class FakeMcpServer {
   tools: McpTool[];
   failInitialize = false;
+  initializeDelayMs = 0;
   readonly calls: { name: string; args: Record<string, unknown> }[] = [];
   private link?: PipeLink;
   private readonly encoder = new TextEncoder();
@@ -181,15 +182,18 @@ class FakeMcpServer {
         });
         return;
       }
-      this.send(link, {
-        jsonrpc: "2.0",
-        id,
-        result: {
-          protocolVersion: LATEST_PROTOCOL_VERSION,
-          capabilities: { tools: { listChanged: true } },
-          serverInfo: { name: "fake-mcp", version: "1.0.0" },
-        },
-      });
+      const reply = () =>
+        this.send(link, {
+          jsonrpc: "2.0",
+          id,
+          result: {
+            protocolVersion: LATEST_PROTOCOL_VERSION,
+            capabilities: { tools: { listChanged: true } },
+            serverInfo: { name: "fake-mcp", version: "1.0.0" },
+          },
+        });
+      if (this.initializeDelayMs > 0) setTimeout(reply, this.initializeDelayMs);
+      else reply();
       return;
     }
     if (method === "tools/list") {
@@ -777,7 +781,7 @@ test("global MCP config changes propagate live to multiple open projects and sup
         router: { provider: faux.provider.id, modelId: MODEL_ID },
         worker: { provider: faux.provider.id, modelId: MODEL_ID },
       },
-      createMcpTransport: (entry: McpServerEntry) => {
+      createMcpTransport: ({ entry }: TransportSpec) => {
         if (entry.name === "alpha") return alphaServer.createTransport();
         if (entry.name === "flaky") return flakyServer.createTransport();
         throw new Error(`No fake server for ${entry.name}`);
@@ -1072,7 +1076,7 @@ test("config export omits auth.json secrets, rejects invalid imports upfront, an
     );
 
     const server = new FakeMcpServer([mcpTool("ping", "Ping")]);
-    const mcpFactory = (entry: McpServerEntry) => {
+    const mcpFactory = ({ entry }: TransportSpec) => {
       if (entry.name === "tools") return server.createTransport();
       throw new Error(`Unexpected server ${entry.name}`);
     };
@@ -1986,8 +1990,8 @@ test("project.env reaches project stdio MCP servers and restarts them on project
       dataDir: home,
       port: 0,
       env: { BASE_KEY: "base" },
-      createMcpTransport: (_entry: McpServerEntry, _cwd: string, env) => {
-        seenEnvs.push({ ...env });
+      createMcpTransport: (spec: TransportSpec) => {
+        seenEnvs.push({ ...spec.env });
         return envServer.createTransport();
       },
     });
@@ -2009,8 +2013,13 @@ test("project.env reaches project stdio MCP servers and restarts them on project
       await waitFor(() => seenEnvs.some((e) => e.PROJ_TOKEN === "v1"), "initial project.env MCP");
       assert.equal(seenEnvs.at(-1)?.BASE_KEY, "base");
 
+      envServer.initializeDelayMs = 200;
       await client.updateProject(projectId, { env: { PROJ_TOKEN: "v2" } });
-      await waitFor(() => seenEnvs.some((e) => e.PROJ_TOKEN === "v2"), "updated project.env MCP");
+      assert.equal(seenEnvs.at(-1)?.PROJ_TOKEN, "v2");
+      assert.equal(
+        (await client.mcp(projectId).getState()).status.find((s) => s.name === "envcheck")?.status,
+        "connected",
+      );
     } finally {
       await foreground.close();
     }

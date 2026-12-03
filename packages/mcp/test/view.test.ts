@@ -114,3 +114,58 @@ test("disabled servers hold no connection and are excluded from role extension n
     await close();
   }
 });
+
+test("re-applying an unchanged configuration does not notify subscribers", async () => {
+  const { createView, close } = setup();
+  const view = createView();
+  let notifications = 0;
+  view.subscribe(() => {
+    notifications += 1;
+  });
+  try {
+    await view.apply(servers(), scope("project:a", { roots: ["/repo-a"] }));
+    const afterFirst = notifications;
+
+    await view.apply(servers(), scope("project:a", { roots: ["/repo-a", "/repo-b"] }));
+    assert.equal(notifications, afterFirst);
+
+    await view.apply(servers({ description: "Docs" }), scope("project:a"));
+    assert.equal(notifications, afterFirst + 1);
+  } finally {
+    await view.close();
+    await close();
+  }
+});
+
+test("applied() waits for connections bound by apply but not for later reconnects", async () => {
+  const fast = new FakeMcpServer();
+  const held = new FakeMcpServer();
+  const pool = new McpConnectionPool({ createTransport: fakeTransports({ fast, held }) });
+  const view = new McpView({ pool });
+  const entry = (name: string) => ({ name, config: { command: name } as McpServerConfig });
+  try {
+    await view.apply([entry("fast")], scope("project:a"));
+
+    const release = held.holdInitialize();
+    void view.apply([entry("fast"), entry("held")], scope("project:a"));
+    let settled = false;
+    const applied = view.applied().then(() => {
+      settled = true;
+    });
+    await waitFor(() => held.openCount === 1, "held server to open");
+    assert.equal(settled, false);
+    release();
+    await applied;
+    assert.equal(view.status().find((snap) => snap.name === "held")?.status, "connected");
+
+    const releaseReconnect = held.holdInitialize();
+    const reconnecting = view.reconnect("held");
+    await view.applied();
+    assert.equal(view.status().find((snap) => snap.name === "held")?.status, "connecting");
+    releaseReconnect();
+    await reconnecting;
+  } finally {
+    await view.close();
+    await pool.close();
+  }
+});

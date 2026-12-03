@@ -36,15 +36,24 @@ import {
 } from "./config-redaction.ts";
 import { EngineError, guardAsync, guardSync } from "./engine-error.ts";
 import { type EngineMcpDeps, releaseUnreferencedOAuth } from "./engine-mcp-deps.ts";
-import { GLOBAL_SCOPE, projectScope, scopedMcpOAuth } from "./engine-mcp-oauth.ts";
+import { scopedMcpOAuth } from "./engine-mcp-oauth.ts";
 import {
   collectReferencedOAuthKeys,
   getMcpServersRecord,
   KV_MCP_SERVERS,
-  projectMcpEntries,
   pruneOrphanProjectMcpOverrides,
   resolveEffectiveProjectMcp,
 } from "./mcp-config.ts";
+import {
+  findMcpServer,
+  GLOBAL_MCP_SCOPE,
+  type McpScope,
+  type McpScopeState,
+  mcpServerLogPath,
+  projectMcpScope,
+  readMcpScope,
+  scopeProjectId,
+} from "./mcp-scope.ts";
 
 export type { EngineMcpDeps };
 
@@ -350,22 +359,34 @@ function projectScopeOf(
   return "global";
 }
 
+function scopeStatus(deps: EngineMcpDeps, state: McpScopeState): McpServerSnapshotPayload[] {
+  const snapshots = state.view?.status() ?? synthesizeOfflineMcpSnapshots([...state.servers]);
+  const projectId = scopeProjectId(state.scope);
+  if (projectId === undefined) return snapshots.map((snap) => toSnapshotPayload(snap, "global"));
+  const globalServers = getMcpServersRecord(deps.store);
+  const projectServers = deps.store.getProjectMcpServers(projectId) ?? {};
+  return snapshots.map((snap) =>
+    toSnapshotPayload(snap, projectScopeOf(snap.name, globalServers, projectServers)),
+  );
+}
+
 function getMcpState(deps: EngineMcpDeps): McpStateResponse {
   return {
     servers: redactMcpServerMap(getMcpServersRecord(deps.store)),
-    status: deps.runtime.global.status().map((snap) => toSnapshotPayload(snap, "global")),
+    status: scopeStatus(deps, readMcpScope(deps, GLOBAL_MCP_SCOPE)),
   };
 }
 
-function getMcpLogs(deps: EngineMcpDeps, serverName: string): McpLogsResponse {
-  const view = deps.runtime.global;
-  if (!Object.hasOwn(getMcpServersRecord(deps.store), serverName) && !view.has(serverName)) {
+function getScopeLogs(deps: EngineMcpDeps, scope: McpScope, serverName: string): McpLogsResponse {
+  const state = readMcpScope(deps, scope);
+  const entry = findMcpServer(state, serverName);
+  if (entry === undefined && !(state.view?.has(serverName) ?? false)) {
     throw new EngineError(404, "mcp_server_not_found", `Unknown MCP server "${serverName}"`);
   }
   return {
     server: serverName,
-    lines: [...view.logs(serverName)],
-    logPath: deps.runtime.globalLogPath,
+    lines: state.view === undefined ? [] : [...state.view.logs(serverName)],
+    logPath: mcpServerLogPath(state, entry, deps.runtime.globalLogPath),
   };
 }
 
@@ -468,37 +489,37 @@ function assertReconnectable(
   }
 }
 
-async function reconnectMcp(
+async function reconnectScope(
   deps: EngineMcpDeps,
+  scope: McpScope,
   input: ReconnectMcpRequest = {},
 ): Promise<ReconnectMcpResponse> {
-  const view = deps.runtime.global;
-  assertReconnectable(view.status(), input.server);
-  const status = await view.reconnect(input.server);
-  await deps.configApplied();
-  return { status: status.map((snap) => toSnapshotPayload(snap, "global")) };
+  const before = readMcpScope(deps, scope);
+  assertReconnectable(
+    before.view?.status() ?? synthesizeOfflineMcpSnapshots([...before.servers]),
+    input.server,
+  );
+  const projectId = scopeProjectId(scope);
+  if (projectId !== undefined) await deps.openProject(projectId);
+  const state = readMcpScope(deps, scope);
+  if (state.view === undefined) {
+    throw new EngineError(404, "project_not_found", `Unknown project ${projectId}`);
+  }
+  await state.view.reconnect(input.server);
+  await deps.configApplied(projectId);
+  return { status: scopeStatus(deps, state) };
 }
 
 function getProjectMcpState(deps: EngineMcpDeps, projectId: string): ProjectMcpStateResponse {
-  deps.requireProject(projectId);
+  const state = readMcpScope(deps, projectMcpScope(projectId));
   const globalServers = getMcpServersRecord(deps.store);
   const projectServers = deps.store.getProjectMcpServers(projectId) ?? {};
-  const { entries, effectiveServers } = resolveEffectiveProjectMcp(
-    globalServers,
-    projectServers,
-    false,
-  );
-  const view = deps.runtime.projectView(projectId);
-  const snapshots = view !== undefined ? view.status() : synthesizeOfflineMcpSnapshots(entries);
-  const status = snapshots.map((snap) =>
-    toSnapshotPayload(snap, projectScopeOf(snap.name, globalServers, projectServers)),
-  );
-
+  const { effectiveServers } = resolveEffectiveProjectMcp(globalServers, projectServers, false);
   return {
     globalServers: redactMcpServerMap(globalServers),
     projectServers: redactMcpServerMap(projectServers),
     effectiveServers: redactMcpServerMap(effectiveServers),
-    status,
+    status: scopeStatus(deps, state),
   };
 }
 
@@ -534,54 +555,35 @@ function mutateProjectMcpServers(
   });
 }
 
-async function reconnectProjectMcp(
-  deps: EngineMcpDeps,
-  projectId: string,
-  input: ReconnectMcpRequest = {},
-): Promise<ReconnectMcpResponse> {
-  deps.requireProject(projectId);
-  const globalServers = getMcpServersRecord(deps.store);
-  const projectServers = deps.store.getProjectMcpServers(projectId) ?? {};
-  const { entries } = resolveEffectiveProjectMcp(globalServers, projectServers, false);
-  assertReconnectable(synthesizeOfflineMcpSnapshots(entries), input.server);
+type ScopedMcpCommon = Pick<
+  ScopedMcpHandle,
+  | "reconnect"
+  | "getLogs"
+  | "startOAuth"
+  | "subscribeOAuth"
+  | "submitOAuthInput"
+  | "cancelOAuth"
+  | "logoutOAuth"
+>;
 
-  await deps.openProject(projectId);
-  const view = deps.runtime.projectView(projectId);
-  if (view === undefined) {
-    throw new EngineError(404, "project_not_found", `Unknown project ${projectId}`);
-  }
-  const snapshots = await view.reconnect(input.server);
-  await deps.configApplied(projectId);
+function buildScopeCommon(deps: EngineMcpDeps, scope: McpScope): ScopedMcpCommon {
+  const { assertOpen } = deps;
+  const oauth = scopedMcpOAuth(deps, scope);
   return {
-    status: snapshots.map((snap) =>
-      toSnapshotPayload(snap, projectScopeOf(snap.name, globalServers, projectServers)),
-    ),
-  };
-}
-
-function getProjectMcpLogs(
-  deps: EngineMcpDeps,
-  projectId: string,
-  serverName: string,
-): McpLogsResponse {
-  deps.requireProject(projectId);
-  const view = deps.runtime.projectView(projectId);
-  const entry = projectMcpEntries(deps.store, projectId).find((item) => item.name === serverName);
-  if (entry === undefined && !(view?.has(serverName) ?? false)) {
-    throw new EngineError(404, "mcp_server_not_found", `Unknown MCP server "${serverName}"`);
-  }
-  const usesSharedLog = entry !== undefined && "url" in entry.config;
-  return {
-    server: serverName,
-    lines: view === undefined ? [] : [...view.logs(serverName)],
-    logPath: usesSharedLog ? deps.runtime.globalLogPath : deps.runtime.projectLogPath(projectId),
+    reconnect: guardAsync(assertOpen, (input = {}) => reconnectScope(deps, scope, input)),
+    getLogs: guardSync(assertOpen, (serverName) => getScopeLogs(deps, scope, serverName)),
+    startOAuth: guardAsync(assertOpen, oauth.start),
+    subscribeOAuth: guardSync(assertOpen, oauth.subscribe),
+    submitOAuthInput: guardSync(assertOpen, oauth.submitInput),
+    cancelOAuth: guardSync(assertOpen, oauth.cancel),
+    logoutOAuth: guardAsync(assertOpen, oauth.logout),
   };
 }
 
 function buildGlobalMcpHandle(deps: EngineMcpDeps): GlobalMcpHandle {
   const { assertOpen } = deps;
-  const oauth = scopedMcpOAuth(deps, GLOBAL_SCOPE);
   return {
+    ...buildScopeCommon(deps, GLOBAL_MCP_SCOPE),
     getState: guardSync(assertOpen, () => getMcpState(deps)),
     putConfig: guardAsync(assertOpen, (input) => putMcpConfig(deps, input)),
     upsertServer: guardAsync(assertOpen, (serverName, input) =>
@@ -591,20 +593,13 @@ function buildGlobalMcpHandle(deps: EngineMcpDeps): GlobalMcpHandle {
       patchMcpServer(deps, serverName, input),
     ),
     deleteServer: guardAsync(assertOpen, (serverName) => deleteMcpServer(deps, serverName)),
-    reconnect: guardAsync(assertOpen, (input = {}) => reconnectMcp(deps, input)),
-    getLogs: guardSync(assertOpen, (serverName) => getMcpLogs(deps, serverName)),
-    startOAuth: guardAsync(assertOpen, oauth.start),
-    subscribeOAuth: guardSync(assertOpen, oauth.subscribe),
-    submitOAuthInput: guardSync(assertOpen, oauth.submitInput),
-    cancelOAuth: guardSync(assertOpen, oauth.cancel),
-    logoutOAuth: guardAsync(assertOpen, oauth.logout),
   };
 }
 
 function buildProjectMcpHandle(deps: EngineMcpDeps, projectId: string): ProjectMcpHandle {
   const { assertOpen } = deps;
-  const oauth = scopedMcpOAuth(deps, projectScope(projectId));
   return {
+    ...buildScopeCommon(deps, projectMcpScope(projectId)),
     getState: guardSync(assertOpen, () => getProjectMcpState(deps, projectId)),
     putConfig: guardAsync(assertOpen, (input) =>
       mutateProjectMcpServers(deps, projectId, (current, globalServers) =>
@@ -643,13 +638,6 @@ function buildProjectMcpHandle(deps: EngineMcpDeps, projectId: string): ProjectM
         return next;
       }),
     ),
-    reconnect: guardAsync(assertOpen, (input = {}) => reconnectProjectMcp(deps, projectId, input)),
-    getLogs: guardSync(assertOpen, (serverName) => getProjectMcpLogs(deps, projectId, serverName)),
-    startOAuth: guardAsync(assertOpen, oauth.start),
-    subscribeOAuth: guardSync(assertOpen, oauth.subscribe),
-    submitOAuthInput: guardSync(assertOpen, oauth.submitInput),
-    cancelOAuth: guardSync(assertOpen, oauth.cancel),
-    logoutOAuth: guardAsync(assertOpen, oauth.logout),
   };
 }
 

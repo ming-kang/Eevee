@@ -24,7 +24,6 @@ import {
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import { type RunningCommand, TaskManager } from "@eevee/agent";
 import {
-  createProjectConfigCell,
   NOTICE_ENTRY_KIND,
   openProject,
   ProjectError,
@@ -32,6 +31,7 @@ import {
   readTicketTaskOutput,
   subscribeTicketTaskStream,
 } from "../src/index.ts";
+import { createProjectConfigCell } from "./project-config-fixture.ts";
 
 const MODEL_ID = "faux-1";
 
@@ -87,6 +87,7 @@ test("failure and retry: only legal when failed, bumps epoch, invalidates stale 
 
   try {
     project = await openProject(new MemoryStorage(), {
+      projectId: "test-project",
       config: createProjectConfigCell({
         workspaces: [dir],
         modelSlots: {
@@ -257,6 +258,7 @@ test("retry rejects after pause (aborted is not failed) and router.retry works s
 
   try {
     project = await openProject(new MemoryStorage(), {
+      projectId: "test-project",
       config: createProjectConfigCell({
         workspaces: [dir],
         modelSlots: {
@@ -352,6 +354,7 @@ test("Inbox question, review, and failure items drive needs_you <-> active and d
   let project: ProjectHandle | undefined;
   try {
     project = await openProject(new MemoryStorage(), {
+      projectId: "test-project",
       config: createProjectConfigCell({
         workspaces: [dir],
         modelSlots: {
@@ -477,6 +480,7 @@ test("ticket task ops (listTasks, listProjectTasks, readTask, subscribeTaskStrea
   let project: ProjectHandle | undefined;
   try {
     project = await openProject(new MemoryStorage(), {
+      projectId: "test-project",
       config: createProjectConfigCell({
         workspaces: [dir],
         modelSlots: {
@@ -609,6 +613,7 @@ test("readTicketTaskOutput reads byte ranges post-restart from disk and throws l
   let project: ProjectHandle | undefined;
   try {
     project = await openProject(new MemoryStorage(), {
+      projectId: "test-project",
       config: createProjectConfigCell({
         workspaces: [dir],
         modelSlots: {

@@ -23,12 +23,12 @@ import {
 } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import {
-  createProjectConfigCell,
   HANDOFF_MAX_CHARS,
   NOTICE_ENTRY_KIND,
   openProject,
   type ProjectHandle,
 } from "../src/index.ts";
+import { createProjectConfigCell } from "./project-config-fixture.ts";
 
 const MODEL_ID = "faux-1";
 
@@ -85,6 +85,7 @@ test("Natural Handoff: no worker collab tools, silent while bg task running, del
   let project: ProjectHandle | undefined;
   try {
     project = await openProject(new MemoryStorage(), {
+      projectId: "test-project",
       config: createProjectConfigCell({
         workspaces: [dir],
         modelSlots: {
@@ -178,6 +179,7 @@ test("Natural Handoff truncates overly long answers and points to ticket(logs)",
   let project: ProjectHandle | undefined;
   try {
     project = await openProject(new MemoryStorage(), {
+      projectId: "test-project",
       config: createProjectConfigCell({
         workspaces: [dir],
         modelSlots: {
@@ -236,6 +238,7 @@ test("cancel and accept atomically invalidate queued Handoff in Router InboxDoc 
 
     try {
       project = await openProject(new MemoryStorage(), {
+        projectId: "test-project",
         config: createProjectConfigCell({
           workspaces: [dir],
           modelSlots: {
@@ -374,6 +377,7 @@ test("cancel kills background tasks silently, pause spares background tasks, and
 
   try {
     project = await openProject(new MemoryStorage(), {
+      projectId: "test-project",
       config: createProjectConfigCell({
         workspaces: [dir],
         modelSlots: {
@@ -490,6 +494,7 @@ test("multiple concurrent handoffs batch into one Router run and router.pause pr
 
   try {
     project = await openProject(new MemoryStorage(), {
+      projectId: "test-project",
       config: createProjectConfigCell({
         workspaces: [dir],
         modelSlots: {

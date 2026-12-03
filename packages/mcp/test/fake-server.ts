@@ -5,7 +5,7 @@ import {
   type McpTransport,
   PipeTransport,
 } from "@earendil-works/pi-mcp";
-import type { McpEnv, McpScopeContext, McpServerEntry } from "../src/index.ts";
+import type { McpScopeContext, TransportSpec } from "../src/index.ts";
 
 type Link = {
   readonly cwd: string;
@@ -21,6 +21,7 @@ export class FakeMcpServer {
   closeCount = 0;
   readonly openedCwds: string[] = [];
   readonly #links = new Set<Link>();
+  #heldInitializes: (() => void)[] | undefined;
   readonly #encoder = new TextEncoder();
   readonly #decoder = new TextDecoder();
 
@@ -34,6 +35,15 @@ export class FakeMcpServer {
 
   get liveCount(): number {
     return this.#links.size;
+  }
+
+  holdInitialize(): () => void {
+    const held: (() => void)[] = [];
+    this.#heldInitializes = held;
+    return () => {
+      this.#heldInitializes = undefined;
+      for (const reply of held.splice(0)) reply();
+    };
   }
 
   createTransport(cwd: string): McpTransport {
@@ -84,13 +94,17 @@ export class FakeMcpServer {
     if (!("method" in message)) return;
     const reply = (result: unknown) => this.#send(link, { jsonrpc: "2.0", id: message.id, result });
     switch (message.method) {
-      case "initialize":
-        reply({
-          protocolVersion: LATEST_PROTOCOL_VERSION,
-          capabilities: { tools: { listChanged: true } },
-          serverInfo: { name: "fake", version: "1.0.0" },
-        });
+      case "initialize": {
+        const initialize = () =>
+          reply({
+            protocolVersion: LATEST_PROTOCOL_VERSION,
+            capabilities: { tools: { listChanged: true } },
+            serverInfo: { name: "fake", version: "1.0.0" },
+          });
+        if (this.#heldInitializes === undefined) initialize();
+        else this.#heldInitializes.push(initialize);
         return;
+      }
       case "tools/list":
         reply({ tools: this.tools });
         return;
@@ -112,10 +126,10 @@ export class FakeMcpServer {
 }
 
 export function fakeTransports(servers: Readonly<Record<string, FakeMcpServer>>) {
-  return (entry: McpServerEntry, cwd: string, _env: McpEnv): McpTransport => {
-    const server = servers[entry.name];
-    if (server === undefined) throw new Error(`No fake server for ${entry.name}`);
-    return server.createTransport(cwd);
+  return (spec: TransportSpec): McpTransport => {
+    const server = servers[spec.entry.name];
+    if (server === undefined) throw new Error(`No fake server for ${spec.entry.name}`);
+    return server.createTransport(spec.transport === "stdio" ? spec.cwd : "");
   };
 }
 

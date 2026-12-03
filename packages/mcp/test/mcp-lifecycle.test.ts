@@ -16,7 +16,6 @@ import {
 } from "@earendil-works/pi-mcp";
 import { createToolSearchExtension } from "@eevee/agent";
 import {
-  createMcpView,
   isMcpServerEnabledForRole,
   MCP_EXTENSION,
   type McpScopeContext,
@@ -28,6 +27,7 @@ import {
   validateMcpServerEntry,
 } from "../src/index.ts";
 import { createTestHarness, extractText } from "./harness.ts";
+import { createMcpView } from "./view-fixture.ts";
 
 const LOCAL_SCOPE: McpScopeContext = { scope: "local", cwd: process.cwd(), env: process.env };
 
@@ -267,7 +267,7 @@ test("creating a view does not block and ensureServerReady isolates fast server 
       { name: "fast", config: { command: "fast", exposure: "direct" } },
       { name: "slow", config: { command: "slow", exposure: "direct" } },
     ],
-    createTransport: (entry) =>
+    createTransport: ({ entry }) =>
       entry.name === "fast" ? fast.createTransport() : slow.createTransport(),
   });
 
@@ -658,7 +658,7 @@ test("concurrent reconnect and reload replacing server config does not reconnect
 
   const view = createMcpView({
     servers: [{ name: "srv", config: { command: "old-cmd", exposure: "direct" } }],
-    createTransport: (entry) => {
+    createTransport: ({ entry }) => {
       if ("command" in entry.config && entry.config.command === "old-cmd") {
         return oldServer.createTransport();
       }
@@ -832,7 +832,7 @@ test("McpView caches unchanged server extensions across sibling state transition
   };
 
   const view = createMcpView({
-    createTransport: (entry) =>
+    createTransport: ({ entry }) =>
       entry.name === "alpha" ? alpha.createTransport() : beta.createTransport(),
   });
   const th = await createTestHarness();

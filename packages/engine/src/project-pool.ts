@@ -24,38 +24,18 @@ import {
   MIN_HIBERNATE_SWEEP_MS,
 } from "./engine-config.ts";
 import { EngineError } from "./engine-error.ts";
-import type { EngineMcpRuntime } from "./mcp-runtime.ts";
+import type { EngineMcpRuntime, ProjectMcpBinding } from "./mcp-runtime.ts";
 import {
   createProjectConfigSource,
   type EngineProjectConfigSource,
+  type EngineProjectSnapshot,
+  readEngineProjectSnapshot,
 } from "./project-config-source.ts";
+import { type PoolStateEvent, ProjectStateHub } from "./project-state-hub.ts";
 import { createProjectAssertReady } from "./readiness.ts";
 import type { EngineStore } from "./store.ts";
 
-export type PoolStateEvent =
-  | { readonly type: "state"; readonly projectId: string; readonly state: ProjectState }
-  | { readonly type: "removed"; readonly projectId: string };
-
 const POOL_CONCURRENCY = 4;
-
-function emptyProjectState(projectId: ProjectId): ProjectState {
-  return {
-    projectId,
-    version: 0,
-    router: { activity: "idle" },
-    tickets: [],
-    inbox: [],
-  };
-}
-
-function projectStateSignature(state: ProjectState): string {
-  return JSON.stringify({
-    projectId: state.projectId,
-    router: state.router,
-    tickets: state.tickets,
-    inbox: state.inbox,
-  });
-}
 
 async function runWithConcurrency<T>(
   items: readonly T[],
@@ -104,10 +84,9 @@ export type ProjectPoolDeps = {
 type OpenProject = {
   readonly handle: ProjectHandle;
   readonly config: EngineProjectConfigSource;
-  readonly mcp: McpView;
+  readonly mcp: ProjectMcpBinding;
   readonly observation: CommitObservation;
   lastActivityAt: number;
-  stopStateFeed: (() => void) | undefined;
 };
 
 class ProjectSlot {
@@ -143,11 +122,7 @@ export class ProjectPool {
   readonly #deps: ProjectPoolDeps;
   readonly #assertReady: AssertReadyFn;
   readonly #slots = new Map<string, ProjectSlot>();
-  readonly #stateListeners = new Set<(event: PoolStateEvent) => void>();
-  readonly #stateCache = new Map<
-    string,
-    { readonly state: ProjectState; readonly signature: string }
-  >();
+  readonly #states = new ProjectStateHub((projectId) => this.#isLive(projectId));
   readonly #unsubscribeStore: () => void;
   #hibernateTimer: ReturnType<typeof setInterval> | undefined;
   #hibernateIdleMs = 0;
@@ -166,29 +141,19 @@ export class ProjectPool {
   }
 
   getCachedState(projectId: string): ProjectState | undefined {
-    return this.#stateCache.get(projectId)?.state;
+    return this.#states.get(projectId);
   }
 
   cacheState(projectId: string, state: ProjectState): void {
-    if (this.#closed || this.isDeleting(projectId)) return;
-    this.#recordAndEmitState(projectId, state);
+    this.#states.record(projectId, state);
   }
 
   notifyProjectCreated(projectId: ProjectId): void {
-    if (this.#closed || this.isDeleting(projectId)) return;
-    this.#recordAndEmitState(projectId, emptyProjectState(projectId));
+    this.#states.created(projectId);
   }
 
   subscribeStateEvents(listener: (event: PoolStateEvent) => void): () => void {
-    if (this.#closed) return () => {};
-    this.#stateListeners.add(listener);
-    if (this.#stateListeners.size === 1) {
-      for (const [projectId, slot] of this.#slots) this.#attachStateFeed(projectId, slot);
-    }
-    return () => {
-      this.#stateListeners.delete(listener);
-      if (this.#stateListeners.size === 0) this.#stopStateFeeds();
-    };
+    return this.#states.subscribe(listener);
   }
 
   isProjectOpen(projectId: string): boolean {
@@ -201,6 +166,20 @@ export class ProjectPool {
 
   getOpenHandle(projectId: string): ProjectHandle | undefined {
     return this.#slots.get(projectId)?.open?.handle;
+  }
+
+  getOpenMcpView(projectId: string): McpView | undefined {
+    return this.#slots.get(projectId)?.open?.mcp.view;
+  }
+
+  projectSnapshot(projectId: string): EngineProjectSnapshot {
+    const open = this.#slots.get(projectId)?.open;
+    if (open !== undefined) return open.config.snapshot();
+    return readEngineProjectSnapshot(
+      this.#deps.store,
+      this.#deps.knobs,
+      this.#requireProject(projectId),
+    );
   }
 
   touch(projectId: string): void {
@@ -222,21 +201,18 @@ export class ProjectPool {
   }
 
   async openProject(projectId: string): Promise<ProjectHandle> {
-    this.#assertNotClosed();
     const existing = this.#slots.get(projectId);
-    if (existing?.deleting) throw projectNotFound(projectId);
+    this.#assertLive(projectId);
     if (existing?.open !== undefined) {
       existing.touch();
       return existing.open.handle;
     }
     this.#requireProject(projectId);
     const slot = existing ?? this.#slot(projectId);
-    return this.#run(projectId, slot, async () => {
-      this.#assertNotClosed();
-      if (slot.deleting) throw projectNotFound(projectId);
+    return this.#openTransition(projectId, slot, async () => {
       if (slot.open === undefined) {
         slot.open = await this.#openNow(this.#requireProject(projectId), slot);
-        this.#attachStateFeed(projectId, slot);
+        this.#states.attach(projectId, slot.open.handle);
       }
       slot.touch();
       return slot.open.handle;
@@ -251,7 +227,7 @@ export class ProjectPool {
       await slot.run(async () => {
         await this.#close(projectId, slot);
         await remove();
-        this.#emitProjectRemoved(projectId);
+        this.#states.remove(projectId);
       });
     } finally {
       slot.deleting = false;
@@ -318,7 +294,7 @@ export class ProjectPool {
 
   async hibernateIdleProjects(now = Date.now()): Promise<string[]> {
     if (this.#closed) return [];
-    const idleMs = this.#deps.knobs.idleHibernateMs();
+    const idleMs = this.#deps.knobs.current().idleHibernateMs;
     if (idleMs <= 0) return [];
 
     const hibernated: string[] = [];
@@ -333,18 +309,23 @@ export class ProjectPool {
     return hibernated;
   }
 
-  async configApplied(projectId?: string): Promise<void> {
+  configApplied(projectId?: string): Promise<void> {
     const slots =
       projectId === undefined ? [...this.#slots.values()] : [this.#slots.get(projectId)];
-    await Promise.all(slots.map((slot) => slot?.open?.handle.configApplied()));
+    return Promise.all(
+      slots.map((slot) => {
+        const open = slot?.open;
+        if (open === undefined) return undefined;
+        const connections = open.mcp.view.applied();
+        return connections.then(() => open.handle.configApplied());
+      }),
+    ).then(() => undefined);
   }
 
   async closeAll(): Promise<void> {
     this.#closed = true;
     this.#unsubscribeStore();
-    this.#stopStateFeeds();
-    this.#stateListeners.clear();
-    this.#stateCache.clear();
+    this.#states.close();
     this.#syncHibernateSweeper();
     await Promise.allSettled(
       [...this.#slots].map(([projectId, slot]) => slot.run(() => this.#close(projectId, slot))),
@@ -364,16 +345,30 @@ export class ProjectPool {
     return slot.run(transition).finally(() => this.#prune(projectId, slot));
   }
 
+  #openTransition<T>(projectId: string, slot: ProjectSlot, open: () => Promise<T>): Promise<T> {
+    return this.#run(projectId, slot, async () => {
+      this.#assertLive(projectId);
+      const result = await open();
+      this.#assertLive(projectId);
+      return result;
+    });
+  }
+
   #prune(projectId: string, slot: ProjectSlot): void {
     if (slot.idle && this.#slots.get(projectId) === slot) this.#slots.delete(projectId);
   }
 
-  #assertNotClosed(): void {
+  #isLive(projectId: string): boolean {
+    return !this.#closed && !this.isDeleting(projectId);
+  }
+
+  #assertLive(projectId: string): void {
     if (this.#closed) throw new EngineError(503, "engine_closed", "Engine is closing");
+    if (this.isDeleting(projectId)) throw projectNotFound(projectId);
   }
 
   #requireProject(projectId: string): ProjectSummary {
-    if (this.isDeleting(projectId)) throw projectNotFound(projectId);
+    this.#assertLive(projectId);
     const project = this.#deps.store.getProject(projectId);
     if (project === undefined) throw projectNotFound(projectId);
     return project;
@@ -406,8 +401,7 @@ export class ProjectPool {
       return false;
     }
     try {
-      const state = await open.handle.state(BACKGROUND_CONTEXT);
-      if (!this.#closed && !slot.deleting) this.#recordAndEmitState(projectId, state);
+      this.#states.record(projectId, await open.handle.state(BACKGROUND_CONTEXT));
     } catch {}
     if (!this.#isIdle(slot, now, idleMs)) return false;
     await this.#close(projectId, slot);
@@ -415,7 +409,7 @@ export class ProjectPool {
   }
 
   #syncHibernateSweeper(): void {
-    const idleMs = this.#closed ? 0 : this.#deps.knobs.idleHibernateMs();
+    const idleMs = this.#closed ? 0 : this.#deps.knobs.current().idleHibernateMs;
     if (idleMs === this.#hibernateIdleMs) return;
     this.#hibernateIdleMs = idleMs;
     if (this.#hibernateTimer !== undefined) {
@@ -434,13 +428,13 @@ export class ProjectPool {
     const open = slot.open;
     if (open === undefined) return;
     slot.open = undefined;
-    open.stopStateFeed?.();
+    this.#states.detach(projectId);
     open.observation.detach();
     open.config.close();
     try {
       await open.handle.close();
     } finally {
-      await this.#deps.mcp.closeProjectView(projectId, open.mcp);
+      await open.mcp.close();
     }
   }
 
@@ -453,21 +447,23 @@ export class ProjectPool {
     const openStorage: OpenProjectStorage =
       this.#deps.openProjectStorage ?? ((sessionDbPath) => openNodeSqliteStorage(sessionDbPath));
 
-    const storage = await openStorage(paths.sessionDb, project);
-    if (project.workspaces.length === 0) {
-      await storage.close(BACKGROUND_CONTEXT).catch(() => undefined);
-      throw new EngineError(500, "invalid_project", `Project ${project.id} has no workspaces`);
-    }
-
     const config = createProjectConfigSource(store, knobs, project.id);
-    const mcpView = mcp.openProjectView(project.id);
     try {
+      config.current();
+    } catch (error) {
+      config.close();
+      throw error;
+    }
+    const storage = await openStorage(paths.sessionDb, project);
+    let mcpBinding: ProjectMcpBinding | undefined;
+    try {
+      mcpBinding = mcp.bindProject(project.id, config);
       const handle = await openCoreProject(storage, {
         projectId: project.id,
         config,
         models: this.#deps.models,
         assertReady: this.#assertReady,
-        mcp: mcpView,
+        mcp: mcpBinding.view,
         contextDirs: {
           globalDir: layout.root,
           ...(this.#deps.userHomeDir === undefined ? {} : { userHomeDir: this.#deps.userHomeDir }),
@@ -482,13 +478,6 @@ export class ProjectPool {
           : { onError: (error) => this.#deps.onPumpError?.(project.id, error) }),
       });
 
-      if (this.#closed || slot.deleting) {
-        await handle.close().catch(() => undefined);
-        throw this.#closed
-          ? new EngineError(503, "engine_closed", "Engine is closing")
-          : projectNotFound(project.id);
-      }
-
       const observation = handle.harness.observeCommits({
         advance: () => slot.touch(),
         end: () => {},
@@ -496,63 +485,15 @@ export class ProjectPool {
       return {
         handle,
         config,
-        mcp: mcpView,
+        mcp: mcpBinding,
         observation,
         lastActivityAt: Date.now(),
-        stopStateFeed: undefined,
       };
     } catch (error) {
       config.close();
-      await mcp.closeProjectView(project.id, mcpView);
+      await mcpBinding?.close();
       await storage.close(BACKGROUND_CONTEXT).catch(() => undefined);
       throw error;
-    }
-  }
-
-  #attachStateFeed(projectId: string, slot: ProjectSlot): void {
-    const open = slot.open;
-    if (
-      open === undefined ||
-      open.stopStateFeed !== undefined ||
-      this.#closed ||
-      slot.deleting ||
-      this.#stateListeners.size === 0
-    ) {
-      return;
-    }
-    let primed = false;
-    open.stopStateFeed = open.handle.subscribeState((state) => {
-      if (!primed || this.#closed || slot.deleting) return;
-      this.#recordAndEmitState(projectId, state);
-    });
-    primed = true;
-  }
-
-  #stopStateFeeds(): void {
-    for (const slot of this.#slots.values()) {
-      slot.open?.stopStateFeed?.();
-      if (slot.open !== undefined) slot.open.stopStateFeed = undefined;
-    }
-  }
-
-  #recordAndEmitState(projectId: string, state: ProjectState): void {
-    const signature = projectStateSignature(state);
-    const cached = this.#stateCache.get(projectId);
-    if (cached !== undefined && cached.signature === signature) return;
-    this.#stateCache.set(projectId, { state, signature });
-    for (const listener of [...this.#stateListeners]) {
-      try {
-        listener({ type: "state", projectId, state });
-      } catch {}
-    }
-  }
-
-  #emitProjectRemoved(projectId: string): void {
-    this.#stateCache.delete(projectId);
-    for (const listener of [...this.#stateListeners]) {
-      try {
-        listener({ type: "removed", projectId });
-      } catch {}
     }
   }
 }

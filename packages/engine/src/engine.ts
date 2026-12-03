@@ -25,7 +25,7 @@ import type { ProjectsHandle } from "./engine-projects.ts";
 import type { ProvidersHandle } from "./engine-providers-manage.ts";
 import type { SkillsHandle } from "./engine-skills.ts";
 import type { EngineMcpRuntime } from "./mcp-runtime.ts";
-import type { PoolStateEvent } from "./project-pool.ts";
+import type { PoolStateEvent } from "./project-state-hub.ts";
 import { computeReadinessReport, type EngineRecoveryState } from "./readiness.ts";
 import type { EngineStore } from "./store.ts";
 import type { WorkspaceFileIndex } from "./workspace-files.ts";
@@ -51,7 +51,8 @@ export {
   taskStatusPhase,
 } from "./engine-task-stream.ts";
 export type { LoginSseFrame } from "./login-sessions.ts";
-export type { OpenProjectStorage, PoolStateEvent } from "./project-pool.ts";
+export type { OpenProjectStorage } from "./project-pool.ts";
+export type { PoolStateEvent } from "./project-state-hub.ts";
 
 function summarizeDiagnosticCounts(state: ProjectState): {
   readonly activeTickets: number;
@@ -169,7 +170,7 @@ export class Engine {
     this.#ctx.assertOpen();
     const projects = this.store.listProjects();
     const models = this.#ctx.models();
-    const dreamerChoice = this.#ctx.knobs.modelSlots().dreamer;
+    const dreamerChoice = this.#ctx.knobs.current().modelSlots.dreamer;
     const projectStats: ProjectDiagnostic[] = await Promise.all(
       projects.map(async (project) => {
         const handle = this.#ctx.pool.getOpenHandle(project.id);

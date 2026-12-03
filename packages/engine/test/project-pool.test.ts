@@ -36,7 +36,6 @@ test("deleting a project while it opens rejects the open and leaves nothing open
     await assert.rejects(opening, isNotFound);
     assert.deepEqual(await deleting, { ok: true, id: project.id });
     assert.equal(engine.isProjectOpen(project.id), false);
-    assert.equal(engine.mcpRuntime.projectView(project.id), undefined);
     await assert.rejects(engine.openProject(project.id), isNotFound);
   });
 });
@@ -56,6 +55,5 @@ test("a stream acquired while hibernation inspects a project keeps it open", asy
     release();
     assert.deepEqual(await engine.hibernateIdleProjects(later()), [project.id]);
     assert.equal(engine.isProjectOpen(project.id), false);
-    assert.equal(engine.mcpRuntime.projectView(project.id), undefined);
   });
 });
