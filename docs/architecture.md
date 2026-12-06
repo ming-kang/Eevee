@@ -22,7 +22,7 @@
 | `@eevee/core` | `packages/core` | 存储无关的编排逻辑：Project、Router、Note、Worker、Inbox 与原子报告和通知投递 | `protocol`, `agent`, `memory` |
 | `@eevee/engine` | `packages/engine` | 绑定 `127.0.0.1` 的单进程 Engine（每个 `EEVEE_HOME` 用 PID 文件防止重复启动）：`engine.sqlite`、多项目托管、就绪校验（`assertReady` / `/api/ready`）、MCP 运行时（全局与项目视图）、HTTP/SSE、无需登录的同源 Web 托管与优雅退出 | `agent`, `memory`, `mcp`, `core`, `protocol` |
 | `@eevee/cli` | `apps/cli` | 本地启动器（`ev` / `start`、`stop`、`status`、`update`） | `protocol`, `engine` |
-| `@eevee/web` | `apps/web` | Phase 2 的占位页面，构建后由 Engine 同源托管；Phase 3 将实现三栏工作台 | `protocol` |
+| `@eevee/web` | `apps/web` | React 19 + Tailwind CSS 三栏工作台，使用协议客户端发起 HTTP 请求并订阅 SSE，构建后由 Engine 同源托管 | `protocol` |
 
 ### `@eevee/agent` 内部模块
 
@@ -59,6 +59,7 @@ Router 与 Worker 共享同一 Agent 底座，差异体现在挂载的扩展：
 - Note 是按项目存储的 Markdown 草稿，只有标题、正文、ID 与时间戳。Router 的 `note` 工具接受 ID、`@note-…` 或唯一标题；Engine 提供 `/api/projects/:projectId/notes` 的 CRUD。
 - Worker 直接派发到独立的、持久化的 `pi-durable` 会话。会话使用主工作区为 cwd，全部绑定目录作为上下文；`resume` 复用已有会话和 ID。Router 只接收最终报告；详细条目与任务输出通过 `workers/:workerId/entries`、`stream` 和 `tasks` 检查。Note、Worker 与 Inbox 文档均由项目的 SQLite 会话存储持久化。
 - Inbox 记录问题、评审与 Worker 失败。回答或忽略会作为通知回流 Router；项目状态 SSE 广播 Note、Worker 和 Inbox 快照。
+- Web 工作台使用项目状态和会话 SSE 分开更新导航、Router 和 Worker；文档预览直接读取当前项目绑定目录，角色图标与最近项目保存在浏览器。
 - `GET /api/projects/:projectId/files` 搜索所有绑定目录。`GET /api/projects/:projectId/files/raw?workspace=0&relPath=...` 使用零基目录索引和相对路径，校验真实路径不得越界；Markdown、PDF、CSV/TSV、图片可预览，其他类型下载。
 
 ## 项目配置

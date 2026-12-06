@@ -10,7 +10,8 @@
     "moduleResolution": "Bundler",
     "jsx": "react-jsx",
     "types": [
-      "vite/client"
+      "vite/client",
+      "node"
     ],
     "strict": true,
     "noUncheckedIndexedAccess": true,

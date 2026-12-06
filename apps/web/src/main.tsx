@@ -1,11 +1,6 @@
 import { createRoot } from "react-dom/client";
+import { App } from "./app.tsx";
+import "./style.css";
 
 const root = document.getElementById("root");
-if (root !== null) {
-  createRoot(root).render(
-    <main>
-      <h1>Eevee</h1>
-      <p>The new workbench is coming in Phase 3.</p>
-    </main>,
-  );
-}
+if (root !== null) createRoot(root).render(<App />);
