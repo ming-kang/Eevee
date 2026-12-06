@@ -7,7 +7,7 @@ import {
   parseConversationView,
 } from "@eevee/protocol";
 import type { ConversationStreamEvent } from "@eevee/protocol/client";
-import { Activity, ChevronUp, Wrench } from "lucide-react";
+import { ChevronRight, ChevronUp, Wrench } from "lucide-react";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAction, useStream } from "./api.ts";
 import { Markdown } from "./markdown.tsx";
@@ -39,7 +39,7 @@ function Tool({ name, status, output }: { name: string; status?: string; output?
   return (
     <details className="tool">
       <summary>
-        <Wrench /> {name}
+        <ChevronRight aria-hidden="true" /> <Wrench aria-hidden="true" /> {name}
         {status && <span className="status">{status}</span>}
       </summary>
       {output && <pre>{output}</pre>}
@@ -114,7 +114,7 @@ export function Transcript({
     } else if (nearEnd.current) {
       panel.scrollTop = panel.scrollHeight;
     }
-  }, []);
+  });
   const before = older[0]?.id ?? view?.entries[0]?.id;
   return (
     <div
@@ -172,7 +172,7 @@ export function Transcript({
         ))}
         {live?.busy && (
           <p className="activity" role="status">
-            <Activity />
+            <span className="ev-dot" aria-hidden="true" />
             {live.compacting ? "Compacting" : "Working"}
           </p>
         )}

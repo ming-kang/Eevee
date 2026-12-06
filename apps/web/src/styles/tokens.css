@@ -1,0 +1,65 @@
+:root {
+  --ev-canvas: oklch(100% 0 0);
+  --ev-sidebar: oklch(97.2% 0 0);
+  --ev-surface: oklch(98.5% 0 0);
+  --ev-fill: oklch(94.2% 0 0);
+  --ev-fg: oklch(18% 0 0);
+  --ev-muted: oklch(42% 0 0);
+  --ev-subtle: oklch(53.5% 0 0);
+  --ev-border: oklch(24% 0 0 / 0.095);
+  --ev-border-strong: oklch(24% 0 0 / 0.17);
+  --ev-separator: color-mix(in oklab, var(--ev-fg) 6.5%, transparent);
+  --ev-hover: color-mix(in oklab, var(--ev-fg) 4.5%, transparent);
+  --ev-selected: color-mix(in oklab, var(--ev-fg) 7.5%, transparent);
+  --ev-accent: oklch(49% 0.125 248);
+  --ev-accent-soft: color-mix(in oklab, var(--ev-accent) 11%, transparent);
+  --ev-positive: oklch(49% 0.14 152);
+  --ev-warning: oklch(69.02% 0.1368 82.36);
+  --ev-warning-fg: oklch(49% 0.105 76);
+  --ev-danger: oklch(54% 0.17 24);
+  --ev-positive-soft: color-mix(in oklab, var(--ev-positive) 10%, transparent);
+  --ev-warning-soft: color-mix(in oklab, var(--ev-warning) 16%, transparent);
+  --ev-danger-soft: color-mix(in oklab, var(--ev-danger) 10%, transparent);
+  --ev-backdrop: rgb(0 0 0 / 0.28);
+  --ev-shadow-panel: 0 1px 2px rgb(0 0 0 / 0.027), 0 6px 16px rgb(0 0 0 / 0.031);
+  --ev-shadow-prominent: 0 2px 8px rgb(0 0 0 / 0.043), 0 16px 32px -8px rgb(0 0 0 / 0.066);
+  --ev-radius-card: 11px;
+  --ev-header-h: 56px;
+  --ev-chat-max: 760px;
+  --ev-gutter: clamp(16px, 4vw, 32px);
+  --ev-fast: 120ms;
+  --ev-ease-out: cubic-bezier(0.165, 0.84, 0.44, 1);
+  --ev-font-ui:
+    Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei",
+    system-ui, sans-serif;
+  --ev-font-mono:
+    "Maple Mono NF CN", "Maple Mono NF", "Commit Mono", ui-monospace, "Cascadia Code", Consolas,
+    monospace;
+  color-scheme: light;
+}
+
+@theme inline {
+  --font-sans: var(--ev-font-ui);
+  --font-mono: var(--ev-font-mono);
+  --color-canvas: var(--ev-canvas);
+  --color-surface: var(--ev-surface);
+  --color-fill: var(--ev-fill);
+  --color-ink: var(--ev-fg);
+  --color-muted: var(--ev-muted);
+  --color-subtle: var(--ev-subtle);
+  --color-line: var(--ev-border);
+  --color-line-strong: var(--ev-border-strong);
+  --color-accent: var(--ev-accent);
+}
+
+@keyframes ev-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes ev-rise {
+  from { opacity: 0; transform: translateY(5px); }
+}
+
+@keyframes ev-dot {
+  50% { opacity: 0.45; }
+}

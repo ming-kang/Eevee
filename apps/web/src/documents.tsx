@@ -91,7 +91,7 @@ function NoteEditor({
       </div>
       <ErrorLine message={action.error} />
       {preview ? (
-        <div className="scroll inset">
+        <div className="scroll document-prose">
           <Markdown source={content} />
         </div>
       ) : (
@@ -200,7 +200,7 @@ function FilePreview({
         (result.data === undefined ? (
           <Empty>Loading…</Empty>
         ) : kind === "markdown" ? (
-          <div className="scroll inset">
+          <div className="scroll document-prose">
             <Markdown source={result.data} />
           </div>
         ) : kind === "table" ? (

@@ -2,6 +2,7 @@ import {
   type EngineSettings,
   type McpServerEntryInput,
   McpServerEntryInputSchema,
+  type McpServerSnapshot,
   type ModelChoice,
   type ModelInfo,
   type ModelProfile,
@@ -12,7 +13,7 @@ import {
   THINKING_LEVELS,
   type ThinkingLevel,
 } from "@eevee/protocol";
-import { Plus, Trash2 } from "lucide-react";
+import { Blocks, Cpu, Plug, Plus, Sparkles, Trash2, Workflow } from "lucide-react";
 import { type ReactNode, useCallback, useState } from "react";
 import { api, useAction, useQuery } from "./api.ts";
 import { Dialog, Empty, ErrorLine } from "./ui.tsx";
@@ -143,7 +144,7 @@ function Roles({ settings, models }: { settings: EngineSettings; models: ModelIn
       }}
     >
       {roles.map((role) => (
-        <section className="stack" key={role}>
+        <section className="settings-card stack" key={role}>
           <h3 className="capitalize">{role}</h3>
           <ModelFields
             value={choices[role]}
@@ -334,8 +335,10 @@ function ProviderDetailForm({
   const [key, setKey] = useState("");
   const [modelId, setModelId] = useState("");
   const [modelName, setModelName] = useState("");
+  const remove = useAction();
   return (
     <div className="stack">
+      <h3>{provider.name}</h3>
       <ProviderForm provider={provider} saved={refresh} />
       <SettingsForm
         disabled={!key.trim()}
@@ -356,6 +359,34 @@ function ProviderDetailForm({
           />
         </label>
       </SettingsForm>
+      <div className="settings-models">
+        <h3>
+          Models <span className="status">{provider.models.length}</span>
+        </h3>
+        {provider.models.map((model) => (
+          <div className="settings-model" key={model.id}>
+            <span className="grow truncate">{model.name}</span>
+            {model.isCustom && (
+              <button
+                type="button"
+                className="icon"
+                aria-label={`Remove model ${model.name}`}
+                disabled={remove.busy}
+                onClick={() => {
+                  if (!window.confirm(`Remove ${model.name}?`)) return;
+                  void remove.run(async () => {
+                    await api.deleteProviderModel(provider.id, model.id);
+                    refresh(provider.id);
+                  });
+                }}
+              >
+                <Trash2 />
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+      <ErrorLine message={remove.error} />
       <SettingsForm
         label="Add model"
         save={async () => {
@@ -368,7 +399,6 @@ function ProviderDetailForm({
           refresh(provider.id);
         }}
       >
-        <h3>Models ({provider.models.length})</h3>
         <label>
           Model ID
           <input value={modelId} onChange={(event) => setModelId(event.target.value)} required />
@@ -383,32 +413,51 @@ function ProviderDetailForm({
 }
 
 function ProvidersTab() {
-  const [id, setId] = useState("");
+  const [selection, setSelection] = useState<string>();
   const [revision, setRevision] = useState(0);
   const providers = useQuery(api.listProviders, revision);
+  const items = [...(providers.data?.providers ?? [])].sort(
+    (a, b) => Number(b.configured) - Number(a.configured),
+  );
+  const id = selection ?? items.find((provider) => provider.configured)?.id ?? "";
   const load = useCallback(
     (signal: AbortSignal) => (id ? api.getProviderDetail(id, signal) : Promise.resolve(undefined)),
     [id],
   );
   const detail = useQuery(load, revision);
   const refresh = (providerId: string) => {
-    setId(providerId);
+    setSelection(providerId);
     setRevision((value) => value + 1);
   };
   return (
     <div className="stack">
-      <label>
-        Provider
-        <select value={id} onChange={(event) => setId(event.target.value)}>
-          <option value="">New provider</option>
-          {providers.data?.providers.map((provider) => (
-            <option key={provider.id} value={provider.id}>
-              {provider.name}
-              {provider.configured ? " · configured" : ""}
-            </option>
-          ))}
-        </select>
-      </label>
+      <div className="settings-cards scroll">
+        <button
+          type="button"
+          className="row settings-choice"
+          aria-current={!id}
+          onClick={() => setSelection("")}
+        >
+          <Plus /> New provider
+        </button>
+        {items.map((provider) => (
+          <button
+            type="button"
+            className="row settings-choice"
+            key={provider.id}
+            aria-current={provider.id === id}
+            onClick={() => setSelection(provider.id)}
+          >
+            <Cpu />
+            <span className="grow truncate">{provider.name}</span>
+            {provider.configured && (
+              <span className="status" data-status="finished">
+                Configured
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
       <ErrorLine message={providers.error || detail.error} />
       {!id ? (
         <ProviderForm saved={refresh} />
@@ -483,35 +532,75 @@ const format = (value: unknown) => JSON.stringify(value, null, 2);
 function McpForm({
   scope,
   configs,
+  servers,
   refresh,
 }: {
   scope?: string;
   configs: Record<string, McpServerEntryInput>;
+  servers: McpServerSnapshot[];
   refresh: () => void;
 }) {
   const [selected, setSelected] = useState("");
   const [name, setName] = useState("");
   const [config, setConfig] = useState(format(mcpExamples.stdio));
   const remove = useAction();
+  function open(next: string) {
+    setSelected(next);
+    setName(next);
+    setConfig(format(configs[next] ?? mcpExamples.stdio));
+  }
   return (
     <div className="stack">
-      <label>
-        Server
-        <select
-          value={selected}
-          onChange={(event) => {
-            const next = event.target.value;
-            setSelected(next);
-            setName(next);
-            setConfig(format(configs[next] ?? mcpExamples.stdio));
-          }}
+      <div className="settings-cards scroll">
+        {Array.from(
+          new Set([...Object.keys(configs), ...servers.map((server) => server.name)]),
+        ).map((id) => {
+          const server = servers.find((item) => item.name === id);
+          const config = configs[id];
+          const transport =
+            server?.transport ??
+            (config && ("command" in config ? "stdio" : "url" in config ? "http" : undefined));
+          const content = (
+            <>
+              <Plug />
+              <span className="grow truncate">{id}</span>
+              {transport && (
+                <span className="status">{transport === "http" ? "HTTP" : transport}</span>
+              )}
+              {server && (
+                <span className="status" data-status={server.status}>
+                  {server.status}
+                </span>
+              )}
+            </>
+          );
+          return (
+            <div key={id}>
+              {configs[id] ? (
+                <button
+                  type="button"
+                  className="row settings-choice"
+                  aria-current={selected === id}
+                  onClick={() => open(id)}
+                >
+                  {content}
+                </button>
+              ) : (
+                <div className="row settings-choice">{content}</div>
+              )}
+              <ErrorLine message={server?.error} />
+            </div>
+          );
+        })}
+        <button
+          type="button"
+          className="row settings-choice"
+          aria-current={!selected}
+          onClick={() => open("")}
         >
-          <option value="">New server</option>
-          {Object.keys(configs).map((name) => (
-            <option key={name}>{name}</option>
-          ))}
-        </select>
-      </label>
+          <Plus /> New server
+        </button>
+      </div>
       <SettingsForm
         label="Save server"
         save={async () => {
@@ -610,54 +699,54 @@ function McpTab({ projectId }: { projectId?: string }) {
       )}
       <ErrorLine message={error} />
       {data && (
-        <>
-          {data.status.map((server) => (
-            <div key={server.name} className="settings-card">
-              <div className="flex justify-between gap-2">
-                <h3>{server.name}</h3>
-                <span className="status">
-                  {server.transport} · {server.status}
-                </span>
-              </div>
-              <ErrorLine message={server.error} />
-            </div>
-          ))}
-          <McpForm
-            key={scope ?? "global"}
-            scope={scope}
-            configs={"servers" in data ? data.servers : data.projectServers}
-            refresh={() => setRevision((value) => value + 1)}
-          />
-        </>
+        <McpForm
+          key={scope ?? "global"}
+          scope={scope}
+          configs={"servers" in data ? data.servers : data.projectServers}
+          servers={data.status}
+          refresh={() => setRevision((value) => value + 1)}
+        />
       )}
     </div>
   );
 }
 
-const settingsTabs = ["Roles", "Providers", "Profiles", "Skills", "MCP"] as const;
+const settingsTabs = [
+  ["Models & Providers", Cpu],
+  ["Roles", Workflow],
+  ["Profiles", Blocks],
+  ["Skills", Sparkles],
+  ["MCP", Plug],
+] as const;
 
 export function Settings({ projectId, close }: { projectId?: string; close: () => void }) {
-  const [tab, setTab] = useState<(typeof settingsTabs)[number]>("Roles");
+  const [tab, setTab] = useState<(typeof settingsTabs)[number][0]>("Models & Providers");
   return (
-    <Dialog drawer title="Settings" onClose={close}>
+    <Dialog wide title="Settings" onClose={close}>
       <nav className="settings-tabs" aria-label="Settings sections">
-        {settingsTabs.map((item) => (
+        {settingsTabs.map(([item, Icon]) => (
           <button
             type="button"
-            className="tab"
+            className="row"
             key={item}
-            aria-pressed={tab === item}
+            aria-current={tab === item}
             onClick={() => setTab(item)}
           >
+            <Icon aria-hidden="true" />
             {item}
           </button>
         ))}
       </nav>
-      {tab === "Roles" && <RolesTab />}
-      {tab === "Providers" && <ProvidersTab />}
-      {tab === "Profiles" && <ProfilesTab />}
-      {tab === "Skills" && <SkillsTab projectId={projectId} />}
-      {tab === "MCP" && <McpTab projectId={projectId} />}
+      <section className="settings-content scroll" key={tab} aria-labelledby="settings-section">
+        <h3 id="settings-section" className="settings-heading">
+          {tab}
+        </h3>
+        {tab === "Roles" && <RolesTab />}
+        {tab === "Models & Providers" && <ProvidersTab />}
+        {tab === "Profiles" && <ProfilesTab />}
+        {tab === "Skills" && <SkillsTab projectId={projectId} />}
+        {tab === "MCP" && <McpTab projectId={projectId} />}
+      </section>
     </Dialog>
   );
 }

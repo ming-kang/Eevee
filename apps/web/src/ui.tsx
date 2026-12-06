@@ -17,12 +17,12 @@ export function Dialog({
   title,
   onClose,
   children,
-  drawer = false,
+  wide = false,
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
-  drawer?: boolean;
+  wide?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -33,7 +33,7 @@ export function Dialog({
   return (
     <dialog
       ref={ref}
-      className={drawer ? "drawer" : "modal"}
+      className={wide ? "modal settings-modal" : "modal"}
       onCancel={onClose}
       aria-labelledby="dialog-title"
     >

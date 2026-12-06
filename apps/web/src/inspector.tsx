@@ -29,14 +29,16 @@ function WorkerDetail({
   );
   const { view, error } = useConversation(connect);
   const action = useAction();
+  const [showTranscript, setShowTranscript] = useState(false);
   return (
-    <section className="pane" aria-label="Worker transcript">
+    <section className="pane worker-detail" aria-label="Worker transcript">
       <header className="panel-tools">
         <button type="button" className="icon" aria-label="Back to workers" onClick={close}>
           <ArrowLeft />
         </button>
         <h2 className="truncate grow">{worker.description || worker.id}</h2>
         <span className="status" data-status={worker.status}>
+          <span className="ev-dot" aria-hidden="true" />
           {worker.status}
         </span>
         {(worker.status === "running" || worker.status === "stopping") && (
@@ -59,24 +61,44 @@ function WorkerDetail({
         message={action.error || worker.failure?.detail || worker.failure?.reason || error}
       />
       {worker.report && (
-        <details className="report" open>
-          <summary>Report</summary>
-          <Markdown source={worker.report} />
-        </details>
+        <nav className="panel-tools worker-views" aria-label="Worker views">
+          <button
+            type="button"
+            className="tab"
+            aria-pressed={!showTranscript}
+            onClick={() => setShowTranscript(false)}
+          >
+            Report
+          </button>
+          <button
+            type="button"
+            className="tab"
+            aria-pressed={showTranscript}
+            onClick={() => setShowTranscript(true)}
+          >
+            Transcript
+          </button>
+        </nav>
       )}
-      <Transcript
-        key={view?.conversation.id}
-        view={view}
-        empty="No worker messages."
-        loadEarlier={async (before) => {
-          const result = await api.listWorkerEntries(projectId, worker.id, {
-            maxEntryId: before - 1,
-            order: "descending",
-            limit: 60,
-          });
-          return { entries: [...result.entries].reverse() };
-        }}
-      />
+      {worker.report && !showTranscript ? (
+        <div className="report scroll">
+          <Markdown source={worker.report} />
+        </div>
+      ) : (
+        <Transcript
+          key={view?.conversation.id}
+          view={view}
+          empty="No worker messages."
+          loadEarlier={async (before) => {
+            const result = await api.listWorkerEntries(projectId, worker.id, {
+              maxEntryId: before - 1,
+              order: "descending",
+              limit: 60,
+            });
+            return { entries: [...result.entries].reverse() };
+          }}
+        />
+      )}
     </section>
   );
 }
@@ -106,6 +128,7 @@ function Workers({ projectId, workers }: { projectId: string; workers: Worker[] 
           <Workflow />
           <span className="grow truncate">{item.description || item.id}</span>
           <span className="status" data-status={item.status}>
+            <span className="ev-dot" aria-hidden="true" />
             {item.status}
           </span>
         </button>
@@ -201,18 +224,20 @@ export function Inspector({
   return (
     <aside className="inspector pane" aria-label="Inspector">
       <nav className="bar tabs" aria-label="Inspector views">
-        {tabs.map(([id, label, Icon]) => (
-          <button
-            type="button"
-            key={id}
-            className="tab"
-            aria-pressed={tab === id}
-            onClick={() => setTab(id)}
-          >
-            <Icon />
-            {label}
-          </button>
-        ))}
+        <div className="segments">
+          {tabs.map(([id, label, Icon]) => (
+            <button
+              type="button"
+              key={id}
+              className="tab"
+              aria-pressed={tab === id}
+              onClick={() => setTab(id)}
+            >
+              <Icon />
+              {label}
+            </button>
+          ))}
+        </div>
       </nav>
       <div className="pane" hidden={tab !== "document"}>
         <Documents project={project} note={note} closeNote={closeNote} />

@@ -1,0 +1,52 @@
+@layer components {
+  dialog.settings-modal {
+    width: min(62rem, calc(100vw - 2rem));
+    height: min(48rem, 89dvh);
+    overflow: hidden;
+  }
+  .settings-modal[open] { @apply flex flex-col; }
+  .settings-modal > .dialog-body {
+    @apply grid min-h-0 grow grid-cols-[13.5rem_minmax(0,1fr)] p-0;
+  }
+  .settings-tabs {
+    @apply flex flex-col gap-1 overflow-auto border-r border-line p-3 text-muted;
+    background: var(--ev-sidebar);
+  }
+  .settings-tabs .row { @apply min-h-10 whitespace-nowrap; }
+  .settings-tabs .row[aria-current="true"] > svg { @apply text-accent; }
+  .settings-content { @apply px-(--ev-gutter) pt-6 pb-7; }
+  .settings-heading { @apply mb-5 text-xl tracking-tight; }
+  .settings-content h3:not(.settings-heading) { @apply text-sm; }
+  .settings-form + .settings-form { @apply border-t border-line pt-3; }
+  .settings-card, .skill-row {
+    @apply border border-line bg-surface p-3.5;
+    border-radius: var(--ev-radius-card);
+  }
+  .settings-cards {
+    @apply grid max-h-32 grid-cols-[repeat(auto-fit,minmax(min(12rem,100%),1fr))] gap-2 p-0.5;
+  }
+  .settings-choice {
+    @apply min-h-10 flex-wrap border border-line bg-surface;
+    border-radius: var(--ev-radius-card);
+  }
+  .settings-choice[aria-current="true"] { @apply border-accent; background: var(--ev-accent-soft); }
+  .settings-models { @apply max-h-32 overflow-auto rounded-lg border border-line; }
+  .settings-models > h3 {
+    @apply sticky top-0 flex items-center justify-between border-b border-line bg-surface px-3 py-2;
+  }
+  .settings-model { @apply flex min-h-9 items-center gap-2 border-b border-line px-3 py-1 last:border-b-0; }
+  .skill-row { @apply grid grid-cols-[minmax(0,1fr)_10rem] items-center gap-2; }
+  .settings-content textarea.font-mono { @apply bg-surface text-[13px] leading-relaxed; }
+  .settings-content .status[data-status="connected"] { background: var(--ev-positive-soft); color: var(--ev-positive); }
+  .settings-content .status[data-status="auth_required"], .settings-content .status[data-status="degraded"] {
+    background: var(--ev-warning-soft);
+    color: var(--ev-warning-fg);
+  }
+
+  @media (max-width: 670px) {
+    .settings-modal > .dialog-body { @apply flex flex-col; }
+    .settings-tabs { @apply shrink-0 flex-row border-r-0 border-b p-2; }
+    .settings-tabs .row { @apply w-auto shrink-0; }
+    .settings-content { @apply grow; }
+  }
+}

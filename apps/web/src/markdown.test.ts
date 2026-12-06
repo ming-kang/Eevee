@@ -21,3 +21,10 @@ test("renders Markdown and code without rendering raw HTML or script URLs", () =
   assert.match(html, /<span class="hljs-keyword">const<\/span>/);
   assert.doesNotMatch(html, /href="javascript:|<script>|<img src="broken"/);
 });
+
+test("wraps GFM tables so wide content can scroll within the pane", () => {
+  const html = renderMarkdown("| Model | Time |\n| --- | --- |\n| Router | 3 s |");
+  assert.match(html, /<div class="markdown-table"><table>/);
+  assert.match(html, /<td>Router<\/td>/);
+  assert.match(html, /<\/table>\s*<\/div>/);
+});

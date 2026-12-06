@@ -16,6 +16,10 @@ const escapeHtml = (text: string) =>
 
 const highlighter = createLowlight(common);
 const renderer = new Renderer();
+const renderTable = renderer.table;
+renderer.table = function (table) {
+  return `<div class="markdown-table">${renderTable.call(this, table)}</div>`;
+};
 renderer.html = ({ text }) => escapeHtml(text);
 renderer.link = function ({ href, tokens }) {
   const label = this.parser.parseInline(tokens);

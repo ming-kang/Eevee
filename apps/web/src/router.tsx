@@ -39,7 +39,17 @@ function encodeFile(file: File): Promise<MessageAttachment> {
   });
 }
 
-function Composer({ projectId, notes }: { projectId: string; notes: Note[] }) {
+function Composer({
+  projectId,
+  notes,
+  stop,
+  stopping,
+}: {
+  projectId: string;
+  notes: Note[];
+  stop?: () => void;
+  stopping: boolean;
+}) {
   const [text, setText] = useState("");
   const [reference, setReference] = useState<Reference>();
   const [active, setActive] = useState(0);
@@ -223,14 +233,29 @@ function Composer({ projectId, notes }: { projectId: string; notes: Note[] }) {
           >
             <Paperclip />
           </button>
-          <button
-            type="submit"
-            className="primary icon"
-            aria-label="Send message"
-            disabled={picker.busy || action.busy || (!text.trim() && !attachments.length)}
-          >
-            <ArrowUp />
-          </button>
+          <div className="flex items-center gap-1.5">
+            {stop && (
+              <button
+                type="button"
+                className="button icon"
+                aria-label="Stop Router"
+                title="Stop Router"
+                disabled={stopping}
+                onClick={stop}
+              >
+                <Square />
+              </button>
+            )}
+            <button
+              type="submit"
+              className="primary icon"
+              aria-label="Send message"
+              title="Send message"
+              disabled={picker.busy || action.busy || (!text.trim() && !attachments.length)}
+            >
+              <ArrowUp />
+            </button>
+          </div>
         </div>
       </div>
       <ErrorLine
@@ -261,20 +286,6 @@ export function Router({
     <section className="pane router" hidden={hidden} aria-label="Router">
       <header className="bar">
         <h1>Router</h1>
-        {running && (
-          <button
-            type="button"
-            className="button"
-            disabled={action.busy}
-            onClick={() =>
-              void action.run(async () => {
-                await api.pauseRouter(projectId);
-              })
-            }
-          >
-            <Square /> Stop
-          </button>
-        )}
       </header>
       <ErrorLine message={action.error || error} />
       <Transcript
@@ -289,7 +300,19 @@ export function Router({
           return { entries: [...result.entries].reverse() };
         }}
       />
-      <Composer projectId={projectId} notes={notes} />
+      <Composer
+        projectId={projectId}
+        notes={notes}
+        stopping={action.busy}
+        stop={
+          running
+            ? () =>
+                void action.run(async () => {
+                  await api.pauseRouter(projectId);
+                })
+            : undefined
+        }
+      />
     </section>
   );
 }
