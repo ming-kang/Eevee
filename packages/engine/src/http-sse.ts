@@ -2,7 +2,6 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { BACKGROUND_CONTEXT, type Context, withAbortSignal } from "@earendil-works/chord/context";
 import type { ConversationWatch, ConversationWindow } from "@earendil-works/pi-durable";
 import { deriveProjectActivitySummary } from "@eevee/core";
-import type { McpOAuthEvent } from "@eevee/protocol";
 import type { Engine, LoginSseFrame, PoolStateEvent } from "./engine.ts";
 import type { StreamTaskQuery } from "./http-io.ts";
 
@@ -30,18 +29,18 @@ export type SseStreamHandlers = {
     projectId: string,
     window: ConversationWindow | undefined,
   ) => Promise<void>;
-  readonly handleTicketStream: (
+  readonly handleWorkerStream: (
     req: IncomingMessage,
     res: ServerResponse,
     projectId: string,
-    ticketId: string,
+    workerId: string,
     window: ConversationWindow | undefined,
   ) => Promise<void>;
   readonly handleTaskStream: (
     req: IncomingMessage,
     res: ServerResponse,
     projectId: string,
-    ticketId: string,
+    workerId: string,
     taskId: string,
     query: StreamTaskQuery,
   ) => Promise<void>;
@@ -50,13 +49,6 @@ export type SseStreamHandlers = {
     res: ServerResponse,
     providerId: string,
     sessionId: string,
-  ) => void;
-  readonly handleMcpOAuthStream: (
-    req: IncomingMessage,
-    res: ServerResponse,
-    serverName: string,
-    sessionId: string,
-    projectId?: string,
   ) => void;
 };
 
@@ -246,19 +238,6 @@ class SseStream {
 }
 
 const END_CLOSED_FRAME: SseFrame = { event: "end", data: { reason: "closed" } };
-
-const MCP_OAUTH_SHUTDOWN_FRAME: SseFrame = {
-  event: "error",
-  data: { type: "error", code: "engine_closed", message: "Engine is closing" },
-};
-
-function toMcpOAuthSseFrame(event: McpOAuthEvent): SseFrame {
-  return {
-    event: event.type,
-    data: event,
-    terminal: event.type === "complete" || event.type === "error",
-  };
-}
 
 function conversationEndFrame(
   watchEnd: Awaited<ConversationWatch["closed"]>,
@@ -474,15 +453,15 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
     );
   }
 
-  function handleTicketStream(
+  function handleWorkerStream(
     req: IncomingMessage,
     res: ServerResponse,
     projectId: string,
-    ticketId: string,
+    workerId: string,
     window: ConversationWindow | undefined,
   ): Promise<void> {
     return handleWatchStream(req, res, projectId, (ctx) =>
-      engine.projects.watchTicket(projectId, ticketId, ctx, window),
+      engine.projects.watchWorker(projectId, workerId, ctx, window),
     );
   }
 
@@ -490,14 +469,14 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
     req: IncomingMessage,
     res: ServerResponse,
     projectId: string,
-    ticketId: string,
+    workerId: string,
     taskId: string,
     query: StreamTaskQuery,
   ): Promise<void> {
     await new SseStream(req, res, deps).run(async (stream) => {
-      const taskStream = await engine.projects.subscribeTicketTaskStream(
+      const taskStream = await engine.projects.subscribeWorkerTaskStream(
         projectId,
-        ticketId,
+        workerId,
         taskId,
         query,
       );
@@ -526,29 +505,12 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
     });
   }
 
-  function handleMcpOAuthStream(
-    req: IncomingMessage,
-    res: ServerResponse,
-    serverName: string,
-    sessionId: string,
-    projectId?: string,
-  ): void {
-    streamBufferedSession<McpOAuthEvent>(
-      req,
-      res,
-      (onEvent) => engine.mcp(projectId).subscribeOAuth(serverName, sessionId, onEvent),
-      toMcpOAuthSseFrame,
-      MCP_OAUTH_SHUTDOWN_FRAME,
-    );
-  }
-
   return {
     handleProjectSummariesStream,
     handleProjectStateStream,
     handleRouterStream,
-    handleTicketStream,
+    handleWorkerStream,
     handleTaskStream,
     handleLoginStream,
-    handleMcpOAuthStream,
   };
 }

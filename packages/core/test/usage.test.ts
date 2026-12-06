@@ -44,7 +44,6 @@ type ProjectFixture = {
 type FixtureOptions = {
   readonly settings?: HarnessSettings;
   readonly storage?: Storage;
-  readonly maxActiveWorkers?: number;
 };
 
 const MODEL_ID = "faux-1";
@@ -61,9 +60,6 @@ async function openFixture(options: FixtureOptions = {}): Promise<ProjectFixture
       router: { provider: faux.provider.id, modelId: MODEL_ID },
       worker: { provider: faux.provider.id, modelId: MODEL_ID },
     },
-    ...(options.maxActiveWorkers === undefined
-      ? {}
-      : { limits: { maxActiveWorkers: options.maxActiveWorkers } }),
   });
   const project = await openProject(storage, {
     projectId: "test-project",
@@ -76,6 +72,8 @@ async function openFixture(options: FixtureOptions = {}): Promise<ProjectFixture
 }
 
 async function closeFixture(fixture: ProjectFixture): Promise<void> {
+  await fixture.project.root.waitForIdle(BACKGROUND_CONTEXT);
+  await fixture.project.memory.dreamer.idle();
   await fixture.project.close().catch(() => undefined);
   await rm(fixture.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }
@@ -175,12 +173,10 @@ test("worker cached-compaction usage persists in CompactionUsageDoc and project.
     };
     fixture.faux.setResponses(responses(brain));
 
-    const draft = await fixture.project.tickets.create({
-      title: "compactor",
-      body: `compaction-worker-task ${pad}`,
+    const started = await fixture.project.workers.dispatch({
+      description: "compactor",
+      prompt: `compaction-worker-task ${pad}`,
     });
-    const started = await fixture.project.tickets.start(draft.ticket.id);
-    assert.ok(started.ticket.execution);
 
     await waitFor(
       async () =>
@@ -191,7 +187,7 @@ test("worker cached-compaction usage persists in CompactionUsageDoc and project.
     );
 
     const workerConversation = await fixture.project.harness.conversation(
-      started.ticket.execution.conversationId as ConversationId,
+      started.conversationId as ConversationId,
       BACKGROUND_CONTEXT,
     );
     assert.ok(workerConversation !== undefined);
@@ -251,7 +247,7 @@ test("worker cached-compaction usage persists in CompactionUsageDoc and project.
   }
 });
 
-test("changing workspaces in project config updates router cwd, rediscovery, and tickets.start default cwd", async () => {
+test("changing workspaces in project config updates router cwd, rediscovery, and Worker dispatch default cwd", async () => {
   const fixture = await openFixture();
   const dir2 = await mkdtemp(join(tmpdir(), "eevee-core-workspace-"));
   try {
@@ -297,9 +293,15 @@ test("changing workspaces in project config updates router cwd, rediscovery, and
     await fixture.project.root.waitForIdle(BACKGROUND_CONTEXT);
     assert.ok(secondSystem.includes("dir2-workspace-instructions-marker"));
 
-    const draft = await fixture.project.tickets.create({ title: "mover", body: "mover-task" });
-    const started = await fixture.project.tickets.start(draft.ticket.id);
-    assert.equal(started.ticket.execution?.cwd, resolve(dir2));
+    const started = await fixture.project.workers.dispatch({
+      description: "mover",
+      prompt: "mover-task",
+    });
+    assert.equal(started.cwd, resolve(dir2));
+    await waitFor(
+      async () => (await fixture.project.workers.get(started.id)).status === "finished",
+      "Worker report",
+    );
   } finally {
     await closeFixture(fixture);
     await rm(dir2, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
@@ -308,7 +310,7 @@ test("changing workspaces in project config updates router cwd, rediscovery, and
 
 test("projectDailyUsage persists watermarks in DailyUsageDoc, scans only unseen entries across multi-page logs, and is idempotent under concurrency", async () => {
   const storage = new MemoryStorage();
-  const fixture = await openFixture({ storage, maxActiveWorkers: 0 });
+  const fixture = await openFixture({ storage });
   storage.close = () => Promise.resolve();
   const dir = fixture.dir;
 
@@ -346,10 +348,11 @@ test("projectDailyUsage persists watermarks in DailyUsageDoc, scans only unseen 
   });
 
   try {
-    const draft = await fixture.project.tickets.create({ title: "Usage ticket" });
-    const started = await fixture.project.tickets.start(draft.ticket.id);
-    assert.ok(started.ticket.execution);
-    const workerConvId = started.ticket.execution.conversationId as ConversationId;
+    const started = await fixture.project.workers.dispatch({
+      description: "Usage ticket",
+      prompt: "Usage ticket",
+    });
+    const workerConvId = started.conversationId as ConversationId;
 
     await fixture.project.harness.commit(async (tx) => {
       await tx.appendEntry(AssistantEntry, fixture.project.root.id, {
@@ -473,7 +476,6 @@ test("projectDailyUsage persists watermarks in DailyUsageDoc, scans only unseen 
           router: { provider: faux2.provider.id, modelId: MODEL_ID },
           worker: { provider: faux2.provider.id, modelId: MODEL_ID },
         },
-        limits: { maxActiveWorkers: 0 },
       }),
       models: () => models2,
       contextDirs: { globalDir: join(dir, "no-global-context") },

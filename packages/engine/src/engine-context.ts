@@ -4,7 +4,7 @@ import type { CredentialStore, Models } from "@earendil-works/pi-ai";
 import type { Report } from "@earendil-works/pi-durable";
 import { MODELS_FILE, ModelRuntime } from "@eevee/agent/models";
 import type { ModelSlots } from "@eevee/core";
-import { McpOAuthCredentialStore, type McpTransportFactory } from "@eevee/mcp";
+import type { McpTransportFactory } from "@eevee/mcp";
 import type { ProjectSummary } from "@eevee/protocol";
 import { type DataDirLayout, dataDirLayout, resolveDataDir } from "./data-dir.ts";
 import {
@@ -20,7 +20,6 @@ import { createProjectsHandle, type ProjectsHandle } from "./engine-projects.ts"
 import type { ProviderDeps } from "./engine-providers.ts";
 import { createProvidersHandle, type ProvidersHandle } from "./engine-providers-manage.ts";
 import { createSkillsHandle, type SkillsDeps, type SkillsHandle } from "./engine-skills.ts";
-import { McpOAuthSessionManager } from "./mcp-oauth-sessions.ts";
 import { EngineMcpRuntime } from "./mcp-runtime.ts";
 import { type OpenProjectStorage, ProjectPool } from "./project-pool.ts";
 import { LoginSessionManager } from "./provider-login.ts";
@@ -37,7 +36,6 @@ export type EngineOptions = {
   readonly openProjectStorage?: OpenProjectStorage;
   readonly createMcpTransport?: McpTransportFactory;
   readonly defaultModelSlots?: ModelSlots;
-  readonly maxActiveWorkers?: number;
   readonly backgroundAfterMs?: number;
   readonly routerContextTokens?: number;
   readonly routerMemoryViewRatio?: number;
@@ -57,11 +55,9 @@ export type EngineContext = {
   readonly store: EngineStore;
   readonly modelRuntime: ModelRuntime;
   readonly mcpRuntime: EngineMcpRuntime;
-  readonly oauthStore: McpOAuthCredentialStore;
   readonly pool: ProjectPool;
   readonly workspaceIndex: WorkspaceFileIndex;
   readonly loginSessions: LoginSessionManager;
-  readonly mcpOAuthSessions: McpOAuthSessionManager;
   readonly mutationQueue: KeyedSerialQueue;
   readonly knobs: EngineKnobs;
   readonly models: () => Models;
@@ -76,7 +72,6 @@ export type EngineContext = {
 export async function disposeEngineContext(ctx: EngineContext): Promise<void> {
   ctx.workspaceIndex.clear();
   await ctx.loginSessions.close().catch(() => undefined);
-  await ctx.mcpOAuthSessions.close().catch(() => undefined);
   await ctx.mutationQueue.drainAll().catch(() => undefined);
   await ctx.pool.closeAll();
   await ctx.mcpRuntime.close().catch(() => undefined);
@@ -96,11 +91,9 @@ export async function openEngineContext(
   let mcpRuntime: EngineMcpRuntime | undefined;
   try {
     const modelRuntime = await ModelRuntime.open({ dir: layout.root, env: options.env });
-    const oauthStore = new McpOAuthCredentialStore(layout.root);
     mcpRuntime = new EngineMcpRuntime({
       layout,
       store,
-      oauthStore,
       ...(options.env === undefined ? {} : { env: options.env }),
       ...(options.createMcpTransport === undefined
         ? {}
@@ -118,7 +111,6 @@ export async function openEngineContext(
 
     const knobs = engineKnobs(store, {
       defaultModelSlots: options.defaultModelSlots,
-      maxActiveWorkers: options.maxActiveWorkers,
       backgroundAfterMs: options.backgroundAfterMs,
       routerContextTokens: options.routerContextTokens,
       routerMemoryViewRatio: options.routerMemoryViewRatio,
@@ -134,7 +126,6 @@ export async function openEngineContext(
     };
 
     const loginSessions = new LoginSessionManager();
-    const mcpOAuthSessions = new McpOAuthSessionManager();
     const mutationQueue = new KeyedSerialQueue();
     const workspaceIndex = new WorkspaceFileIndex();
 
@@ -171,7 +162,6 @@ export async function openEngineContext(
     const mcpDeps: EngineMcpDeps = {
       store,
       runtime: mcpRuntimeRef,
-      oauthSessions: mcpOAuthSessions,
       mutationQueue,
       assertOpen,
       isClosed,
@@ -214,7 +204,6 @@ export async function openEngineContext(
       layout,
       store,
       modelRuntime,
-      mcp: mcpDeps,
       mutationQueue,
       assertOpen,
       env: options.env,
@@ -243,11 +232,9 @@ export async function openEngineContext(
       store,
       modelRuntime,
       mcpRuntime: mcpRuntimeRef,
-      oauthStore,
       pool,
       workspaceIndex,
       loginSessions,
-      mcpOAuthSessions,
       mutationQueue,
       knobs,
       models,

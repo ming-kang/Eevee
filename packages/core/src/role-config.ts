@@ -20,7 +20,6 @@ import {
   type RecallBudget,
   recallBudget,
 } from "@eevee/memory";
-import { readTickets } from "./docs.ts";
 import type { McpToolSource } from "./mcp-source.ts";
 import {
   buildRouterAgent,
@@ -30,7 +29,8 @@ import {
   type ToolPolicy,
   type WorkerRole,
 } from "./roles.ts";
-import type { TicketLauncher } from "./ticket-launcher.ts";
+import type { WorkerLauncher } from "./worker-launcher.ts";
+import { listWorkers } from "./worker-ops.ts";
 
 export function sameExtensionOrder(
   current: readonly Extension[],
@@ -125,23 +125,15 @@ export async function reconfigureRoles(
 ): Promise<void> {
   await Promise.all([
     configureRoleConversation(harness, root, "router", selection, context),
-    readTickets(harness, context).then((tickets) =>
+    listWorkers(harness, context).then((workers) =>
       Promise.all(
-        tickets
-          .filter(
-            (ticket) =>
-              ticket.status === "open" &&
-              ticket.execution !== undefined &&
-              ticket.execution.closedAt === undefined,
-          )
-          .map(async (ticket) => {
-            const convId = ticket.execution?.conversationId as ConversationId | undefined;
-            if (convId === undefined) return;
-            const conversation = await harness.conversation(convId, context);
-            if (conversation !== undefined) {
-              await configureRoleConversation(harness, conversation, "worker", selection, context);
-            }
-          }),
+        workers.map(async (worker) => {
+          const convId = worker.conversationId as ConversationId;
+          const conversation = await harness.conversation(convId, context);
+          if (conversation !== undefined) {
+            await configureRoleConversation(harness, conversation, "worker", selection, context);
+          }
+        }),
       ),
     ),
   ]);
@@ -218,35 +210,24 @@ function sameCompactionSettings(
 
 export async function reconfigureWorkerCompactions(
   harness: Harness,
-  launcher: TicketLauncher,
+  launcher: WorkerLauncher,
   context: Context,
 ): Promise<void> {
-  const tickets = await readTickets(harness, context);
+  const workers = await listWorkers(harness, context);
   await Promise.all(
-    tickets
-      .filter(
-        (ticket) =>
-          ticket.status === "open" &&
-          ticket.execution !== undefined &&
-          ticket.execution.closedAt === undefined,
-      )
-      .map(async (ticket) => {
-        const execution = ticket.execution;
-        if (execution === undefined) return;
-        const compaction = launcher.workerCompaction(
-          execution.model ?? launcher.defaultWorkerModel(),
-        );
-        if (compaction === undefined) return;
-        const convId = execution.conversationId as ConversationId;
-        const [conversation, state] = await Promise.all([
-          harness.conversation(convId, context),
-          harness.snapshot(AgentDoc, convId, context),
-        ]);
-        if (conversation === undefined) return;
-        if (!sameCompactionSettings(state?.compaction, compaction)) {
-          await conversation.configure({ compaction }, context);
-        }
-      }),
+    workers.map(async (worker) => {
+      const compaction = launcher.workerCompaction(worker.model ?? launcher.defaultWorkerModel());
+      if (compaction === undefined) return;
+      const convId = worker.conversationId as ConversationId;
+      const [conversation, state] = await Promise.all([
+        harness.conversation(convId, context),
+        harness.snapshot(AgentDoc, convId, context),
+      ]);
+      if (conversation === undefined) return;
+      if (!sameCompactionSettings(state?.compaction, compaction)) {
+        await conversation.configure({ compaction }, context);
+      }
+    }),
   );
 }
 

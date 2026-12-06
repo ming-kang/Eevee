@@ -17,18 +17,17 @@ export function createAskUserTool() {
     defineTool({
       name: "ask_user",
       description:
-        "Create a non-blocking Inbox item for the user: ask structured questions, request review of a Ticket, or escalate an execution failure. Returns immediately; the user's answer or dismissal arrives as a notice.",
+        "Create a non-blocking Inbox item for the user: ask structured questions, request a review, or escalate an execution failure. Returns immediately; the user's answer or dismissal arrives as a notice.",
       parameters: obj({
         kind: opt(
           oneOf(["question", "review", "failure"], {
             description: "Inbox item kind: 'question' (default), 'review', or 'failure'",
           }),
         ),
-        ticketId: opt(
+        workerId: opt(
           str({
             minLength: 1,
-            description:
-              "Optional Ticket id (or unique prefix/suffix) tied to this Inbox item; marks an open Ticket as needs_you while pending",
+            description: "Optional Worker id tied to this Inbox item",
           }),
         ),
         questions: opt(
@@ -60,7 +59,7 @@ export function createAskUserTool() {
           inboxId: str(),
           kind: InboxKindSchema,
           status: InboxStatusSchema,
-          ticketId: opt(str()),
+          workerId: opt(str()),
           item: InboxItemSchema,
         },
         { open: true },
@@ -74,7 +73,7 @@ export function createAskUserTool() {
           }
           input = {
             kind: "question",
-            ...(args.ticketId === undefined ? {} : { ticketId: args.ticketId }),
+            ...(args.workerId === undefined ? {} : { workerId: args.workerId }),
             items: args.questions,
           };
         } else if (kind === "review") {
@@ -83,7 +82,7 @@ export function createAskUserTool() {
           }
           input = {
             kind: "review",
-            ...(args.ticketId === undefined ? {} : { ticketId: args.ticketId }),
+            ...(args.workerId === undefined ? {} : { workerId: args.workerId }),
             summary: args.summary,
             ...(args.answerRef === undefined ? {} : { answerRef: args.answerRef }),
           };
@@ -93,7 +92,7 @@ export function createAskUserTool() {
           }
           input = {
             kind: "failure",
-            ...(args.ticketId === undefined ? {} : { ticketId: args.ticketId }),
+            ...(args.workerId === undefined ? {} : { workerId: args.workerId }),
             message: args.message,
             ...(args.detail === undefined ? {} : { detail: args.detail }),
           };
@@ -101,20 +100,20 @@ export function createAskUserTool() {
 
         try {
           const item = await createInboxItem(api, input, context);
-          const ticketSuffix = item.ticketId === undefined ? "" : ` for ${item.ticketId}`;
+          const workerSuffix = item.workerId === undefined ? "" : ` for ${item.workerId}`;
           const details: AskUserToolDetails = { kind: "ask_user", item };
           return {
             output: [
               {
                 type: "text",
-                text: `Created ${item.kind} inbox item ${item.id}${ticketSuffix}. You do not need to wait; the user's response will arrive automatically when submitted.`,
+                text: `Created ${item.kind} inbox item ${item.id}${workerSuffix}. You do not need to wait; the user's response will arrive automatically when submitted.`,
               },
             ],
             structuredOutput: {
               inboxId: item.id,
               kind: item.kind,
               status: item.status,
-              ...(item.ticketId === undefined ? {} : { ticketId: item.ticketId }),
+              ...(item.workerId === undefined ? {} : { workerId: item.workerId }),
               item,
             },
             details,
@@ -130,7 +129,7 @@ export function createAskUserTool() {
         "Create a non-blocking Inbox item (question, review, or failure escalation) for the user",
       promptGuidelines: [
         "Use ask_user only for decisions, review requests, or failure escalations you cannot resolve from the request, the code, or sensible defaults; otherwise pick a reasonable default and state it.",
-        "Batch related questions into one ask_user call (1-6 questions) and pass ticketId when tied to an active Ticket; it returns immediately so you can keep coordinating until the response arrives.",
+        "Batch related questions into one ask_user call (1-6 questions) and pass workerId when tied to a Worker; it returns immediately so you can keep coordinating until the response arrives.",
         "Treat ask_user answers as final decisions: act on them without re-litigating, and do not re-ask unless circumstances change.",
       ],
     },

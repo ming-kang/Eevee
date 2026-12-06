@@ -520,7 +520,7 @@ test("settings, model profiles, project update, and memory take effect live on t
       assert.equal(updatedProj.project.title, "Beta");
 
       const settingsUpdate = await client.patchSettings({
-        maxActiveWorkers: 5,
+        backgroundAfterMs: 5,
         models: {
           router: { provider: faux.provider.id, modelId: "faux-2" },
         },
@@ -533,7 +533,7 @@ test("settings, model profiles, project update, and memory take effect live on t
       assert.ok(secondPrompt.includes("Project: Beta"));
       assert.ok(
         secondPrompt.includes(
-          "Configured Worker model profiles (pass `profile` name to `ticket` `start` or `send`):",
+          "Configured Worker model profiles (pass `profile` to `worker` `dispatch`):",
         ),
       );
       assert.ok(secondPrompt.includes("- fast-worker: Quick edits"));
@@ -562,23 +562,23 @@ test("settings, model profiles, project update, and memory take effect live on t
           worker: { provider: faux.provider.id, modelId: MODEL_ID },
         },
       });
-      const draft = await client.createTicket(projectId, {
-        title: "Profile runner",
-        body: "execute-profiled-task",
+      const { worker } = await client.dispatchWorker(projectId, {
+        description: "Profile runner",
+        prompt: "execute-profiled-task",
+        profile: "fast-worker",
       });
-      const ticketId = draft.ticket.ticket.id;
-      await client.startTicket(projectId, ticketId, { profile: "fast-worker" });
+      const ticketId = worker.id;
       await waitFor(async () => {
         const state = await client.getProjectState(projectId);
-        const view = state.tickets.find((t) => t.ticket.id === ticketId);
-        return view?.ticket.status === "open" && view.activity === "idle";
+        const view = state.workers.find((t) => t.id === ticketId);
+        return view?.status === "finished";
       }, "profile-runner ticket to finish on fast-worker profile");
 
       assert.equal(workerObservedModel, "faux-2");
       const stateWithProfile = await client.getProjectState(projectId);
-      const profiledTicket = stateWithProfile.tickets.find((t) => t.ticket.id === ticketId);
-      assert.equal(profiledTicket?.ticket.execution?.profile, "fast-worker");
-      assert.deepEqual(profiledTicket?.ticket.execution?.model, {
+      const profiledTicket = stateWithProfile.workers.find((t) => t.id === ticketId);
+      assert.equal(profiledTicket?.profile, "fast-worker");
+      assert.deepEqual(profiledTicket?.model, {
         provider: faux.provider.id,
         modelId: "faux-2",
       });
@@ -949,7 +949,6 @@ test("config export omits auth.json secrets, rejects invalid imports upfront, an
     try {
       const clientA = new EeveeClient({ baseUrl: engineA.url });
       await clientA.putSettings({
-        maxActiveWorkers: 6,
         backgroundAfterMs: 12_000,
         routerContextTokens: 90_000,
         models: { router: { provider: "custom", modelId: "custom-1" } },
@@ -993,7 +992,7 @@ test("config export omits auth.json secrets, rejects invalid imports upfront, an
       await assert.rejects(
         clientB.importConfig({
           version: 1,
-          settings: { maxActiveWorkers: 99 },
+          settings: { backgroundAfterMs: 99 },
           modelProfiles: { profiles: [] },
           mcpServers: {},
           modelsConfig: {
@@ -1297,7 +1296,7 @@ test("EngineStore uses frozen v1 document schema, evolves optional project field
     const corruptDb = join(dir, "corrupt.sqlite");
     const setupCorrupt = EngineStore.open(corruptDb);
     const brokenProj = setupCorrupt.createProject({ workspaces: [dir], title: "Broken" });
-    setupCorrupt.setKv(KV_SETTINGS, { maxActiveWorkers: "not-a-number" });
+    setupCorrupt.setKv(KV_SETTINGS, { backgroundAfterMs: "not-a-number" });
     setupCorrupt.setKv(KV_SKILLS_POLICY, { broken: "invalid-mode" });
     setupCorrupt.close();
 
@@ -1421,7 +1420,7 @@ test("GET /projects/summary/stream multiplexes snapshots, creations, live update
       assert.equal(events[0]?.type, "snapshot");
       if (events[0]?.type === "snapshot") {
         assert.ok(Object.hasOwn(events[0].summaries, p1));
-        assert.equal(events[0].summaries[p1]?.activeTicketCount, 0);
+        assert.equal(events[0].summaries[p1]?.runningWorkerCount, 0);
       }
 
       const p2 = (await client.createProject({ workspaces: [ws2], title: "SummaryTwo" })).project
@@ -1431,15 +1430,20 @@ test("GET /projects/summary/stream multiplexes snapshots, creations, live update
         "summary event for newly created project p2",
       );
 
-      const created = await client.createTicket(p1, { title: "Do job" });
-      await client.startTicket(p1, created.ticket.ticket.id);
+      const { worker } = await client.dispatchWorker(p1, { prompt: "Do job" });
       await waitFor(
         () =>
           events.some(
             (evt) =>
-              evt.type === "summary" && evt.projectId === p1 && evt.summary.activeTicketCount === 1,
+              evt.type === "summary" &&
+              evt.projectId === p1 &&
+              evt.summary.runningWorkerCount === 1,
           ),
-        "live summary update for p1 active ticket",
+        "live summary update for p1 running Worker",
+      );
+      await waitFor(
+        async () => (await client.getWorker(p1, worker.id)).worker.status === "finished",
+        "Worker finished before subscribing to the second snapshot",
       );
 
       const secondAbort = new AbortController();
@@ -1454,7 +1458,7 @@ test("GET /projects/summary/stream multiplexes snapshots, creations, live update
       assert.equal(foreground.engine.isProjectOpen(p1), true);
       assert.equal(secondEvents[0]?.type, "snapshot");
       if (secondEvents[0]?.type === "snapshot") {
-        assert.equal(secondEvents[0].summaries[p1]?.activeTicketCount, 1);
+        assert.equal(secondEvents[0].summaries[p1]?.runningWorkerCount, 0);
       }
 
       await client.deleteProject(p2);

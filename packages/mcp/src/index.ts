@@ -5,7 +5,6 @@ export {
   isMcpServerEnabledForRole,
   type McpExposure,
   type McpHttpServerConfig,
-  type McpOAuthConfig,
   type McpServerConfig,
   type McpServerEntry,
   type McpServerRoles,
@@ -19,7 +18,6 @@ export {
   validateMcpServerEntry,
 } from "./config.ts";
 export {
-  type McpAuthProviderSource,
   McpServerConnection,
   type McpServerConnectionOptions,
 } from "./connection.ts";
@@ -36,27 +34,6 @@ export {
   McpServerLog,
   type McpServerLogOptions,
 } from "./log.ts";
-export {
-  type CreateEeveeMcpAuthProviderOptions,
-  createEeveeMcpAuthProvider,
-  MCP_AUTH_FILE,
-  McpOAuthAuthorizationRequiredError,
-  McpOAuthCredentialStore,
-  type McpOAuthCredentialStoreOptions,
-  type McpOAuthNotifyEvent,
-  type McpOAuthSession,
-  McpOAuthSessionError,
-  type McpOAuthSessionErrorCode,
-  type McpOAuthSignInEvent,
-  type McpOAuthTokenSummary,
-  McpRefreshLockBusyError,
-  McpSignInCancelledError,
-  mcpOAuthStoreKey,
-  type OAuthChallenge,
-  type StartMcpOAuthSignInOptions,
-  startMcpOAuthSignIn,
-  toMcpOAuthSettings,
-} from "./oauth.ts";
 export {
   isMcpOverrideEntry,
   isMcpServerOverride,

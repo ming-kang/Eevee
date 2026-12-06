@@ -37,6 +37,7 @@ const EXT_MIME: Readonly<Record<string, string>> = {
   cs: "text/x-csharp",
   css: "text/css",
   csv: "text/csv",
+  tsv: "text/tab-separated-values",
   go: "text/x-go",
   graphql: "text/x-graphql",
   h: "text/x-c",

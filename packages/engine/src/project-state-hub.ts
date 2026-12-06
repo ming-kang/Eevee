@@ -13,7 +13,8 @@ function emptyProjectState(projectId: ProjectId): ProjectState {
     projectId,
     version: 0,
     router: { activity: "idle" },
-    tickets: [],
+    notes: [],
+    workers: [],
     inbox: [],
   };
 }
@@ -22,7 +23,8 @@ function projectStateSignature(state: ProjectState): string {
   return JSON.stringify({
     projectId: state.projectId,
     router: state.router,
-    tickets: state.tickets,
+    notes: state.notes,
+    workers: state.workers,
     inbox: state.inbox,
   });
 }

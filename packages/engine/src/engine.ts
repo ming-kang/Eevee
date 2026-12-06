@@ -2,7 +2,6 @@ import type { Models } from "@earendil-works/pi-ai";
 import { readOutputFileSlice } from "@eevee/agent";
 import type { ModelRuntime } from "@eevee/agent/models";
 import type { ProjectHandle } from "@eevee/core";
-import type { McpOAuthCredentialStore } from "@eevee/mcp";
 import type {
   ProjectActivitySummary,
   ProjectDiagnostic,
@@ -46,22 +45,24 @@ export type { ListEntriesParams, ProjectsHandle } from "./engine-projects.ts";
 export type { ProvidersHandle } from "./engine-providers-manage.ts";
 export type { SkillsHandle } from "./engine-skills.ts";
 export {
-  type TicketTaskStream,
-  type TicketTaskStreamCallbacks,
   taskStatusPhase,
+  type WorkerTaskStream,
+  type WorkerTaskStreamCallbacks,
 } from "./engine-task-stream.ts";
 export type { OpenProjectStorage } from "./project-pool.ts";
 export type { PoolStateEvent } from "./project-state-hub.ts";
 export type { LoginSseFrame } from "./provider-login.ts";
 
 function summarizeDiagnosticCounts(state: ProjectState): {
-  readonly activeTickets: number;
-  readonly totalTickets: number;
+  readonly runningWorkers: number;
+  readonly totalWorkers: number;
   readonly pendingInbox: number;
 } {
   return {
-    activeTickets: state.tickets.filter((view) => view.ticket.status === "open").length,
-    totalTickets: state.tickets.length,
+    runningWorkers: state.workers.filter(
+      (worker) => worker.status === "running" || worker.status === "stopping",
+    ).length,
+    totalWorkers: state.workers.length,
     pendingInbox: state.inbox.filter((item) => item.status === "pending").length,
   };
 }
@@ -71,7 +72,6 @@ export class Engine {
   readonly store: EngineStore;
   readonly modelRuntime: ModelRuntime;
   readonly mcpRuntime: EngineMcpRuntime;
-  readonly oauthStore: McpOAuthCredentialStore;
   readonly providers: ProvidersHandle;
   readonly settings: SettingsHandle;
   readonly skills: SkillsHandle;
@@ -93,7 +93,6 @@ export class Engine {
     this.store = ctx.store;
     this.modelRuntime = ctx.modelRuntime;
     this.mcpRuntime = ctx.mcpRuntime;
-    this.oauthStore = ctx.oauthStore;
     this.providers = ctx.providers;
     this.settings = ctx.settings;
     this.skills = ctx.skills;
@@ -200,7 +199,7 @@ export class Engine {
           title: project.title,
           state: "active",
           ...(state === undefined
-            ? { activeTickets: 0, totalTickets: 0, pendingInbox: 0 }
+            ? { runningWorkers: 0, totalWorkers: 0, pendingInbox: 0 }
             : summarizeDiagnosticCounts(state)),
           dreamerRunning: dreamer.running,
           dreamer,

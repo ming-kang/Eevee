@@ -13,7 +13,6 @@ const CONNECTION_IDENTITY_FIELDS = [
   "env",
   "url",
   "headers",
-  "oauth",
 ] as const;
 
 export function parseMcpExposure(value: unknown): McpExposure | undefined {

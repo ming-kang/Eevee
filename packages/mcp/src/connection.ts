@@ -1,24 +1,17 @@
 import { setTimeout as delay } from "node:timers/promises";
 import {
-  type AuthProvider,
   type CallToolResult,
   McpClient,
   type McpRequestOptions,
   type Tool as McpTool,
 } from "@earendil-works/pi-mcp";
-import {
-  McpOAuthAuthorizationRequiredError,
-  type OAuthChallenge,
-} from "@earendil-works/pi-mcp/oauth";
 import { errorMessage } from "@eevee/agent";
 import { deepEqualJson } from "@eevee/protocol";
 import type { McpServerEntry } from "./config.ts";
 import type { McpServerLog } from "./log.ts";
-import { createEeveeMcpAuthProvider, type McpOAuthCredentialStore } from "./oauth.ts";
 import type { McpServerStatus } from "./snapshot.ts";
 import {
   createDefaultTransport,
-  hasSettledMethod,
   isAuthRequiredError,
   isTransientError,
   type McpTransportFactory,
@@ -36,7 +29,6 @@ type ConnectionState =
       readonly instructions?: string;
       readonly abortRetry: AbortController;
       pendingClient?: McpClient;
-      authProvider?: AuthProvider;
     }
   | {
       readonly kind: "connected" | "degraded";
@@ -44,7 +36,6 @@ type ConnectionState =
       readonly tools: readonly McpTool[];
       readonly instructions?: string;
       readonly error?: string;
-      readonly authProvider?: AuthProvider;
     }
   | {
       readonly kind: "auth_required" | "failed";
@@ -63,10 +54,6 @@ type ConnectionState =
       readonly closePromise: Promise<void>;
     };
 
-export type McpAuthProviderSource =
-  | AuthProvider
-  | ((entry: McpServerEntry) => AuthProvider | undefined);
-
 export type McpServerConnectionOptions = {
   readonly spec: TransportSpec;
   readonly clientInfo: { readonly name: string; readonly version: string };
@@ -74,9 +61,6 @@ export type McpServerConnectionOptions = {
   readonly readyTimeoutMs: number;
   readonly transientRetryDelayMs: number;
   readonly log: McpServerLog;
-  readonly oauthStore?: McpOAuthCredentialStore;
-  readonly onAuthChallenge?: (serverName: string, challenge: OAuthChallenge) => void;
-  readonly authProvider?: McpAuthProviderSource;
   readonly createTransport?: McpTransportFactory;
   readonly onStateChange: () => void;
 };
@@ -100,7 +84,6 @@ export class McpServerConnection {
   private state: ConnectionState = { kind: "idle", tools: [] };
   private epoch = 0;
   private roots: readonly string[] | undefined;
-  private lastChallenge?: OAuthChallenge;
   private activeReconnect?: Promise<void>;
   private readonly options: McpServerConnectionOptions;
 
@@ -146,10 +129,6 @@ export class McpServerConnection {
     return "error" in this.state ? this.state.error : undefined;
   }
 
-  get authChallenge(): OAuthChallenge | undefined {
-    return this.lastChallenge;
-  }
-
   async updateRoots(roots: readonly string[] | undefined): Promise<void> {
     if (this.options.spec.transport !== "stdio" || deepEqualJson(this.roots, roots)) return;
     this.roots = roots === undefined ? undefined : [...roots];
@@ -173,10 +152,7 @@ export class McpServerConnection {
       void this.state.client.close().catch(() => undefined);
     }
     if (this.state.kind === "connecting") return this.state.promise;
-    if (this.state.kind === "auth_required" && !force) {
-      return Promise.reject(new McpOAuthAuthorizationRequiredError());
-    }
-    if (this.state.kind === "failed" && !force) {
+    if ((this.state.kind === "failed" || this.state.kind === "auth_required") && !force) {
       return Promise.reject(
         new Error(`MCP server "${this.entry.name}" failed: ${this.state.error}`),
       );
@@ -293,13 +269,11 @@ export class McpServerConnection {
 
   private async teardownResources(prev: ConnectionState, extra?: Promise<void>): Promise<void> {
     const clients = collectClients(prev);
-    const authProvider = "authProvider" in prev ? prev.authProvider : undefined;
     const prevConnecting = prev.kind === "connecting" ? prev.promise : undefined;
     await Promise.all([
       ...clients.map((client) => client.close().catch(() => undefined)),
       ...(prevConnecting === undefined ? [] : [prevConnecting.catch(() => undefined)]),
       ...(extra === undefined ? [] : [extra.catch(() => undefined)]),
-      ...(hasSettledMethod(authProvider) ? [authProvider.settled().catch(() => undefined)] : []),
     ]);
     this.options.log.flushStderr(this.entry.name);
   }
@@ -395,9 +369,7 @@ export class McpServerConnection {
     if (this.state.kind === "connecting") this.state.pendingClient = client;
 
     try {
-      const authProvider = this.createAuthProvider(epoch);
       if (this.state.kind === "connecting" && this.epoch === epoch) {
-        this.state.authProvider = authProvider;
       }
       client.onNotification("notifications/tools/list_changed", () => {
         void this.refreshTools(epoch, client);
@@ -417,7 +389,7 @@ export class McpServerConnection {
 
       const transport = this.options.createTransport
         ? this.options.createTransport(spec)
-        : createDefaultTransport(spec, authProvider, (chunk) => {
+        : createDefaultTransport(spec, (chunk) => {
             this.options.log.recordStderr(entry.name, chunk);
           });
 
@@ -435,7 +407,6 @@ export class McpServerConnection {
         client,
         tools,
         ...(instructions === undefined ? {} : { instructions }),
-        ...(authProvider === undefined ? {} : { authProvider }),
       };
       this.options.onStateChange();
       return client;
@@ -444,31 +415,6 @@ export class McpServerConnection {
       await client.close().catch(() => undefined);
       throw error;
     }
-  }
-
-  private createAuthProvider(epoch: number): AuthProvider | undefined {
-    const entry = this.entry;
-    if (this.options.authProvider !== undefined) {
-      return typeof this.options.authProvider === "function"
-        ? this.options.authProvider(entry)
-        : this.options.authProvider;
-    }
-    if (this.options.oauthStore !== undefined && "url" in entry.config) {
-      return createEeveeMcpAuthProvider({
-        name: entry.name,
-        serverUrl: entry.config.url,
-        store: this.options.oauthStore,
-        settings: entry.config.oauth,
-        env: this.options.spec.env,
-        onChallenge: (challenge) => {
-          if (this.epoch === epoch) {
-            this.lastChallenge = challenge;
-            this.options.onAuthChallenge?.(entry.name, challenge);
-          }
-        },
-      });
-    }
-    return undefined;
   }
 
   private async refreshTools(epoch: number, client: McpClient): Promise<void> {
@@ -481,7 +427,6 @@ export class McpServerConnection {
         client,
         tools,
         ...(this.state.instructions === undefined ? {} : { instructions: this.state.instructions }),
-        ...(this.state.authProvider === undefined ? {} : { authProvider: this.state.authProvider }),
       };
       this.options.onStateChange();
     } catch (error) {
@@ -497,7 +442,6 @@ export class McpServerConnection {
         tools: this.state.tools,
         error: message,
         ...(this.state.instructions === undefined ? {} : { instructions: this.state.instructions }),
-        ...(this.state.authProvider === undefined ? {} : { authProvider: this.state.authProvider }),
       };
       this.options.log.recordDiagnostic(this.entry.name, "warn", message);
       this.options.onStateChange();

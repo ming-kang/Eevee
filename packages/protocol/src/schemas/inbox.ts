@@ -1,5 +1,5 @@
 import { arr, int, lit, num, obj, opt, type Static, str, union } from "@earendil-works/pi-schema";
-import { InboxIdSchema, InboxKindSchema, InboxStatusSchema, TicketIdSchema } from "./common.ts";
+import { InboxIdSchema, InboxKindSchema, InboxStatusSchema, WorkerIdSchema } from "./common.ts";
 
 export const EntryRefSchema = obj({
   conversationId: int({ minimum: 1 }),
@@ -37,7 +37,7 @@ export type InboxPayload = Static<typeof InboxPayloadSchema>;
 
 export const InboxItemSchema = obj({
   id: InboxIdSchema,
-  ticketId: opt(TicketIdSchema),
+  workerId: opt(WorkerIdSchema),
   kind: InboxKindSchema,
   status: InboxStatusSchema,
   payload: InboxPayloadSchema,
@@ -56,3 +56,6 @@ export const InboxItemResponseSchema = obj({
   item: InboxItemSchema,
 });
 export type InboxItemResponse = Static<typeof InboxItemResponseSchema>;
+
+export const ListInboxResponseSchema = obj({ inbox: arr(InboxItemSchema) });
+export type ListInboxResponse = Static<typeof ListInboxResponseSchema>;

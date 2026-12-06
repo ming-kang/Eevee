@@ -11,69 +11,46 @@ import {
   type ProjectSummariesStreamEvent,
   type ScopedMcpClient,
   type ScopedSkillsClient,
-  type TaskStreamEvent,
 } from "../src/client.ts";
 import {
   AffectedModelReferenceSchema,
   AffectedModelRoleSchema,
   AgentDocPayloadSchema,
-  AnswerInboxRequestSchema,
   ApiErrorSchema,
   AskUserToolDetailsSchema,
   AuthTypeSchema,
-  availableTicketActions,
   BackgroundTaskRecordSchema,
-  BackgroundTaskStatusSchema,
   BuiltinModelMatchRequestSchema,
   BuiltinModelMatchResponseSchema,
   buildTaskLineMatcher,
-  CloseTicketRequestSchema,
   CompatFieldInfoSchema,
   ConfigBundleSchema,
   ContentBlockSchema,
-  ConversationFailedEventSchema,
-  ConversationPatchEventSchema,
-  ConversationSnapshotEventSchema,
-  ConversationViewPayloadSchema,
   CreateProjectRequestSchema,
-  CreateProjectResponseSchema,
-  CreateTicketRequestSchema,
-  CreateTicketTodoItemSchema,
   DEFAULT_MCP_EXPOSURE,
-  DEFAULT_MODEL_PROFILE_PRESETS,
   DeleteProjectResponseSchema,
   DeleteProviderResponseSchema,
-  DeleteTicketResponseSchema,
   DeltaOpSchema,
   deepEqualJson,
-  deriveTicketDisplayStatus,
   describeProviderConnectionNote,
   describeProviderConnectionUrl,
-  EditTicketRequestSchema,
   EngineSettingsPatchSchema,
   EngineSettingsSchema,
   EntriesQuerySchema,
-  EntryRefSchema,
-  ExecutionFailedNoticeDataSchema,
   effectiveContextTokens,
   estimateTokens,
   extractContentText,
   extractContentThinking,
   extractContentToolCalls,
-  GetProjectResponseSchema,
   GrepMatchDetailSchema,
   GrepToolDetailsSchema,
-  HandoffNoticeDataSchema,
   HealthResponseSchema,
   ImportProviderModelsRequestSchema,
   ImportProviderModelsResponseSchema,
   InboxAnsweredNoticeDataSchema,
   InboxDismissedNoticeDataSchema,
   InboxIdSchema,
-  InboxItemResponseSchema,
-  InboxItemSchema,
   InboxKindSchema,
-  InboxPayloadSchema,
   InboxStatusSchema,
   isActiveTaskStatus,
   isMcpHttpConfig,
@@ -82,17 +59,11 @@ import {
   isSecretReference,
   isSensitiveHeaderName,
   isTerminalTaskStatus,
-  isTicketActionAllowed,
-  KillTicketTaskResponseSchema,
   ListDirectoriesQuerySchema,
   ListDirectoriesResponseSchema,
-  ListEntriesResponseSchema,
   ListModelsResponseSchema,
-  ListProjectsResponseSchema,
-  ListProjectTasksResponseSchema,
   ListProvidersResponseSchema,
   ListTasksQuerySchema,
-  ListTicketTasksResponseSchema,
   LiveDocPayloadSchema,
   LoginAuthEventSchema,
   LoginCompleteEventSchema,
@@ -104,10 +75,6 @@ import {
   McpExposureSchema,
   McpHttpServerConfigSchema,
   McpLogsResponseSchema,
-  McpOAuthConfigPatchSchema,
-  McpOAuthConfigSchema,
-  McpOAuthEventSchema,
-  McpOAuthInputRequestSchema,
   McpServerConfigSchema,
   McpServerEntryInputSchema,
   McpServerOverrideSchema,
@@ -125,14 +92,12 @@ import {
   MemoryRowKindSchema,
   MemorySearchToolDetailsSchema,
   MemoryZoomToolDetailsSchema,
-  ModelChoiceSchema,
   ModelDetailSchema,
   ModelEntryConfigSchema,
   ModelInfoSchema,
   ModelOverrideConfigSchema,
   ModelProfileSchema,
   ModelProfilesDocumentSchema,
-  ModelSlotsOverrideSchema,
   ModelsConfigDiagnosticSchema,
   ModelsConfigInputSchema,
   ModelsQuerySchema,
@@ -140,10 +105,10 @@ import {
   mergeRedactedHeaders,
   mergeRedactedRecord,
   modelCatalogUrl,
+  NoteIdSchema,
   NoticeDataSchema,
   normalizeMcpExposure,
   OkResponseSchema,
-  OutputSliceSchema,
   PartialModelCostSchema,
   PatchMcpServerRequestSchema,
   PatchSkillsPolicyRequestSchema,
@@ -151,7 +116,6 @@ import {
   PROVIDER_BASE_URL_ERRORS,
   ProbeProviderRequestSchema,
   ProbeProviderResponseSchema,
-  ProjectActivitySummarySchema,
   ProjectDiagnosticSchema,
   ProjectDreamerDiagnosticSchema,
   ProjectDreamerStateSchema,
@@ -159,12 +123,7 @@ import {
   type ProjectMcpStateResponse,
   ProjectMcpStateResponseSchema,
   ProjectMemoryResponseSchema,
-  ProjectStateRemovedEventSchema,
-  ProjectStateSchema,
-  ProjectSummariesSnapshotEventSchema,
-  ProjectSummaryRemovedEventSchema,
   ProjectSummarySchema,
-  ProjectSummaryUpdateEventSchema,
   ProjectTaskItemSchema,
   ProjectUsageResponseSchema,
   ProviderCatalogResponseSchema,
@@ -188,17 +147,13 @@ import {
   parseSseStream,
   parseSubmissionQueuePayload,
   parseTaskNotificationData,
-  parseTicketToolDetails,
   parseToolResultDiagnostics,
-  parseWithSchema,
   providerBaseUrlPlaceholder,
-  QuestionItemSchema,
   REDACTED_SECRET,
   ReadinessAreaSchema,
   ReadinessIssueSchema,
   ReadinessReportSchema,
   ReadTaskQuerySchema,
-  ReadTicketTaskResponseSchema,
   ReconnectMcpRequestSchema,
   ReconnectMcpResponseSchema,
   RefreshModelsRequestSchema,
@@ -206,16 +161,12 @@ import {
   ReloadModelsResponseSchema,
   ROUTER_TOGGLEABLE_TOOLS,
   RouterActivitySchema,
-  RouterSummarySchema,
   RunFailureSummarySchema,
   redactEnvMap,
   redactHeaders,
   redactSecretValue,
   resolveRedactedSecret,
-  ScanOrderSchema,
   SchemaValidationError,
-  SendMessageRequestSchema,
-  SendTicketMessageRequestSchema,
   SetApiKeyRequestSchema,
   ShellToolDetailsSchema,
   SkillDiagnosticSchema,
@@ -227,45 +178,13 @@ import {
   SmokeTestModelResponseSchema,
   StartLoginRequestSchema,
   StartLoginResponseSchema,
-  StartMcpOAuthResponseSchema,
-  StartTicketRequestSchema,
-  StreamEndEventSchema,
   StreamTaskQuerySchema,
   SubmissionQueuePayloadSchema,
   summarizeUsageState,
   TASK_FILTER_MAX_CONTEXT_LINES,
-  TaskCancelReasonSchema,
-  TaskListStatusFilterSchema,
   TaskNotificationDataSchema,
-  TaskOutputSliceSchema,
-  TaskReadModeSchema,
-  TaskShellSchema,
-  TaskStreamChunkEventSchema,
-  TaskStreamSnapshotEventSchema,
-  TaskStreamStatusEventSchema,
   THINKING_LEVELS,
   ThinkingLevelConfigSchema,
-  ThinkingLevelSchema,
-  TICKET_ID_PATTERN,
-  TICKET_ID_RE,
-  TicketActionSchema,
-  TicketActivitySchema,
-  TicketDisplayStatusSchema,
-  TicketExecutionSchema,
-  TicketIdSchema,
-  TicketLogEntryDetailSchema,
-  TicketLogTaskDetailSchema,
-  TicketRecordSchema,
-  TicketStatusSchema,
-  TicketTodoItemSchema,
-  TicketTodoOpSchema,
-  TicketTodoStatusSchema,
-  TicketToolActionSchema,
-  TicketToolDetailsSchema,
-  TicketUpdatedNoticeDataSchema,
-  TicketViewResponseSchema,
-  TicketViewSchema,
-  TodoIdSchema,
   ToolResultEntryDataSchema,
   ToolsSettingsSchema,
   UpdateProjectRequestSchema,
@@ -281,6 +200,9 @@ import {
   WindowQuerySchema,
   WORKER_DEFAULT_DISABLED_TOOLS,
   WORKER_TOGGLEABLE_TOOLS,
+  WorkerIdSchema,
+  WorkerReportNoticeDataSchema,
+  WorkerStatusSchema,
 } from "../src/index.ts";
 
 function sseResponse(chunks: readonly string[]): Response {
@@ -299,63 +221,16 @@ function sseResponse(chunks: readonly string[]): Response {
   });
 }
 
-function makeSampleTicketView(
-  overrides: {
-    id?: string;
-    status?: "draft" | "open" | "done" | "cancelled";
-    displayStatus?: "draft" | "active" | "needs_you" | "done" | "cancelled";
-    activity?: "queued" | "running" | "failed" | "idle";
-    revision?: number;
-    pendingInboxCount?: number;
-    withExecution?: boolean;
-  } = {},
-) {
-  const status = overrides.status ?? "open";
-  const withExecution = overrides.withExecution ?? status !== "draft";
-  return {
-    ticket: {
-      id: overrides.id ?? "ticket-8k2m9p",
-      title: "Build it",
-      body: "## Goal\nBuild the module.",
-      todos: [{ id: "todo-a1b2c3", content: "Implement core", status: "completed" as const }],
-      status,
-      revision: overrides.revision ?? 1,
-      ...(withExecution
-        ? {
-            execution: {
-              conversationId: 2,
-              cwd: "/tmp/demo",
-              profile: "Balanced",
-              model: {
-                provider: "openai",
-                modelId: "gpt-4o",
-                thinkingLevel: "medium" as const,
-              },
-              epoch: 1,
-            },
-          }
-        : {}),
-      createdAt: 10,
-      updatedAt: 11,
-    },
-    displayStatus: overrides.displayStatus ?? (status === "draft" ? "draft" : "active"),
-    ...(overrides.activity === undefined ? {} : { activity: overrides.activity }),
-    activeTaskCount: 0,
-    tasks: [],
-    pendingInboxCount: overrides.pendingInboxCount ?? 0,
-  };
-}
-
 function makeSampleInboxItem(
   overrides: {
     id?: string;
-    ticketId?: string;
+    workerId?: string;
     status?: "pending" | "answered" | "dismissed" | "expired";
   } = {},
 ) {
   return {
     id: overrides.id ?? "inb-1",
-    ...(overrides.ticketId === undefined ? {} : { ticketId: overrides.ticketId }),
+    ...(overrides.workerId === undefined ? {} : { workerId: overrides.workerId }),
     kind: "question" as const,
     status: overrides.status ?? "pending",
     payload: {
@@ -372,58 +247,31 @@ test("protocol schemas validate canonical IDs, enums, readiness, ApiError, and h
   assert.equal(compile(ProjectIdSchema).check("-bad"), false);
   assert.equal(compile(ProjectIdSchema).check("a".repeat(65)), false);
 
-  assert.equal(compile(TicketIdSchema).check("ticket-8k2m9p"), true);
-  assert.equal(compile(TicketIdSchema).check("t12"), false);
-  assert.equal(compile(TicketIdSchema).check("ticket-UPPER1"), false);
-
-  assert.equal(compile(TodoIdSchema).check("todo-a1b2c3"), true);
-  assert.equal(compile(TodoIdSchema).check("todo-12345"), false);
-  assert.equal(compile(TodoIdSchema).check("todo-1234567"), false);
+  assert.equal(compile(WorkerIdSchema).check("worker-3"), true);
+  assert.equal(compile(WorkerIdSchema).check("worker-0"), false);
+  assert.equal(compile(NoteIdSchema).check("note-0123456789ab"), true);
+  assert.equal(compile(NoteIdSchema).check("note-short"), false);
 
   assert.equal(compile(InboxIdSchema).check("inb-1"), true);
   assert.equal(compile(InboxIdSchema).check("inb-42"), true);
   assert.equal(compile(InboxIdSchema).check("inb-0"), false);
   assert.equal(compile(InboxIdSchema).check("q1"), false);
 
-  for (const status of ["draft", "open", "done", "cancelled"]) {
-    assert.equal(compile(TicketStatusSchema).check(status), true);
+  for (const status of ["running", "stopping", "finished", "stopped", "failed"]) {
+    assert.equal(compile(WorkerStatusSchema).check(status), true);
   }
-  assert.equal(compile(TicketStatusSchema).check("archived"), false);
-
-  for (const display of ["draft", "active", "needs_you", "done", "cancelled"]) {
-    assert.equal(compile(TicketDisplayStatusSchema).check(display), true);
-  }
-  assert.equal(compile(TicketDisplayStatusSchema).check("open"), false);
-
-  for (const activity of ["queued", "running", "failed", "idle"]) {
-    assert.equal(compile(TicketActivitySchema).check(activity), true);
-  }
-  assert.equal(compile(TicketActivitySchema).check("closed"), false);
-
-  for (const action of [
-    "edit",
-    "delete",
-    "start",
-    "send",
-    "pause",
-    "retry",
-    "accept",
-    "cancel",
-    "fork",
-  ]) {
-    assert.equal(compile(TicketActionSchema).check(action), true);
-  }
-  assert.equal(compile(TicketActionSchema).check("interrupt"), false);
+  assert.equal(compile(WorkerStatusSchema).check("draft"), false);
 
   for (const kind of ["question", "review", "failure"]) {
     assert.equal(compile(InboxKindSchema).check(kind), true);
   }
   assert.equal(compile(InboxKindSchema).check("notice"), false);
 
-  for (const status of ["pending", "answered", "dismissed", "expired"]) {
+  for (const status of ["pending", "answered", "dismissed"]) {
     assert.equal(compile(InboxStatusSchema).check(status), true);
   }
   assert.equal(compile(InboxStatusSchema).check("withdrawn"), false);
+  assert.equal(compile(InboxStatusSchema).check("expired"), false);
 
   for (const activity of ["idle", "running", "failed"]) {
     assert.equal(compile(RouterActivitySchema).check(activity), true);
@@ -489,399 +337,6 @@ test("protocol schemas validate canonical IDs, enums, readiness, ApiError, and h
     }),
     false,
   );
-});
-
-test("ticket, todo op, message, inbox, project state, and summary schemas enforce contracts", () => {
-  assert.equal(compile(TicketTodoStatusSchema).check("pending"), true);
-  assert.equal(compile(TicketTodoStatusSchema).check("in_progress"), true);
-  assert.equal(compile(TicketTodoStatusSchema).check("completed"), true);
-
-  assert.equal(
-    compile(TicketTodoItemSchema).check({
-      id: "todo-a1b2c3",
-      content: "Write tests",
-      status: "in_progress",
-    }),
-    true,
-  );
-  assert.equal(
-    compile(TicketTodoItemSchema).check({ content: "Missing id", status: "pending" }),
-    false,
-  );
-  assert.equal(
-    compile(TicketTodoItemSchema).check({ id: "todo-a1b2c3", content: "", status: "pending" }),
-    false,
-  );
-
-  assert.equal(compile(CreateTicketTodoItemSchema).check({ content: "Step 1" }), true);
-  assert.equal(
-    compile(CreateTicketTodoItemSchema).check({ content: "Step 1", status: "in_progress" }),
-    true,
-  );
-  assert.equal(compile(CreateTicketTodoItemSchema).check({ content: "" }), false);
-
-  const checkTodoOp = compile(TicketTodoOpSchema);
-  assert.equal(checkTodoOp.check({ op: "add", content: "New step" }), true);
-  assert.equal(
-    checkTodoOp.check({ op: "add", content: "New step", status: "in_progress", index: 0 }),
-    true,
-  );
-  assert.equal(checkTodoOp.check({ op: "add", content: "Bad index", index: -1 }), false);
-  assert.equal(checkTodoOp.check({ op: "update", id: "todo-a1b2c3", status: "completed" }), true);
-  assert.equal(checkTodoOp.check({ op: "update", id: "todo-a1b2c3", content: "Renamed" }), true);
-  assert.equal(checkTodoOp.check({ op: "update", id: "todo-a1b2c3", content: "" }), false);
-  assert.equal(checkTodoOp.check({ op: "remove", id: "todo-a1b2c3" }), true);
-  assert.equal(checkTodoOp.check({ op: "move", id: "todo-a1b2c3", index: 2 }), true);
-  assert.equal(checkTodoOp.check({ op: "move", id: "todo-a1b2c3", index: -1 }), false);
-  assert.equal(checkTodoOp.check({ op: "replace", todos: [] }), false);
-
-  const model = { provider: "openai", modelId: "gpt-4o", thinkingLevel: "medium" as const };
-  assert.equal(compile(ModelChoiceSchema).check(model), true);
-  assert.equal(
-    compile(ModelSlotsOverrideSchema).check({ router: model, worker: model, dreamer: model }),
-    true,
-  );
-
-  const execution = {
-    conversationId: 2,
-    cwd: "/tmp/demo",
-    profile: "Balanced",
-    model,
-    epoch: 1,
-    reportedFailure: 3,
-    closedAt: 99,
-  };
-  assert.equal(compile(TicketExecutionSchema).check(execution), true);
-  assert.equal(compile(TicketExecutionSchema).check({ ...execution, epoch: 0 }), false);
-  assert.equal(compile(TicketExecutionSchema).check({ ...execution, conversationId: 0 }), false);
-
-  const openView = makeSampleTicketView({
-    status: "open",
-    displayStatus: "needs_you",
-    activity: "running",
-    pendingInboxCount: 1,
-  });
-  const draftView = makeSampleTicketView({
-    id: "ticket-d4e5f6",
-    status: "draft",
-    displayStatus: "draft",
-    withExecution: false,
-  });
-
-  assert.equal(compile(TicketRecordSchema).check(openView.ticket), true);
-  assert.equal(compile(TicketRecordSchema).check(draftView.ticket), true);
-  assert.equal(compile(TicketRecordSchema).check({ ...draftView.ticket, revision: 0 }), false);
-  assert.equal(
-    compile(TicketRecordSchema).check({ ...draftView.ticket, workerId: "worker-a1b2c3" }),
-    false,
-  );
-  assert.equal(
-    compile(TicketRecordSchema).check({ ...draftView.ticket, sourceTicketId: "ticket-8k2m9p" }),
-    true,
-  );
-
-  assert.equal(compile(TicketViewSchema).check(openView), true);
-  assert.equal(compile(TicketViewSchema).check(draftView), true);
-  assert.equal(
-    compile(TicketViewSchema).check({
-      ...openView,
-      runFailure: { reason: "model_error", detail: "503" },
-    }),
-    true,
-  );
-  assert.equal(compile(TicketViewResponseSchema).check({ ticket: openView }), true);
-  assert.equal(compile(DeleteTicketResponseSchema).check({ ok: true, id: "ticket-d4e5f6" }), true);
-
-  assert.equal(
-    compile(CreateTicketRequestSchema).check({
-      title: "Draft spec",
-      body: "# Spec",
-      todos: [{ content: "Step 1", status: "pending" }],
-    }),
-    true,
-  );
-  assert.equal(compile(CreateTicketRequestSchema).check({ title: "" }), false);
-
-  assert.equal(
-    compile(EditTicketRequestSchema).check({
-      expectedRevision: 1,
-      title: "Refined spec",
-      body: "Updated body",
-      todoOps: [{ op: "add", content: "Verify" }],
-      note: null,
-    }),
-    true,
-  );
-  assert.equal(compile(EditTicketRequestSchema).check({ title: "No revision" }), false);
-  assert.equal(compile(EditTicketRequestSchema).check({ expectedRevision: 0 }), false);
-  assert.equal(compile(EditTicketRequestSchema).check({ expectedRevision: 1, todoOps: [] }), false);
-  assert.equal(compile(EditTicketRequestSchema).check({ expectedRevision: 1, todos: [] }), false);
-
-  assert.equal(compile(StartTicketRequestSchema).check({}), true);
-  assert.equal(
-    compile(StartTicketRequestSchema).check({
-      prompt: "Begin",
-      cwd: "/ws",
-      profile: "fast",
-      model,
-    }),
-    true,
-  );
-  assert.equal(compile(StartTicketRequestSchema).check({ cwd: "" }), false);
-
-  assert.equal(compile(CloseTicketRequestSchema).check({}), true);
-  assert.equal(compile(CloseTicketRequestSchema).check({ note: "Accepted" }), true);
-
-  const inlineAttachment = {
-    kind: "inline" as const,
-    name: "a.txt",
-    mimeType: "text/plain",
-    data: "YWJj",
-  };
-  assert.equal(compile(SendMessageRequestSchema).check({ text: "hello" }), true);
-  assert.equal(compile(SendMessageRequestSchema).check({ attachments: [inlineAttachment] }), true);
-  assert.equal(compile(SendMessageRequestSchema).check({ text: "" }), false);
-  assert.equal(
-    compile(SendMessageRequestSchema).check({ text: "hello", whenBusy: "steer" }),
-    false,
-  );
-  assert.equal(
-    compile(SendTicketMessageRequestSchema).check({
-      text: "steer me",
-      profile: "fast",
-      model,
-    }),
-    true,
-  );
-  assert.equal(
-    compile(SendTicketMessageRequestSchema).check({
-      attachments: [inlineAttachment],
-      model,
-    }),
-    true,
-  );
-  assert.equal(
-    compile(SendTicketMessageRequestSchema).check({ text: "hi", whenBusy: "reject" }),
-    false,
-  );
-
-  const checkTaskStatus = compile(BackgroundTaskStatusSchema);
-  for (const status of [
-    "queued",
-    "running",
-    "stopping",
-    "completed",
-    "failed",
-    "timed_out",
-    "cancelled",
-    "interrupted",
-  ]) {
-    assert.equal(checkTaskStatus.check(status), true);
-  }
-  assert.equal(checkTaskStatus.check("exited"), false);
-  assert.equal(compile(TaskShellSchema).check("bash"), true);
-  assert.equal(compile(TaskShellSchema).check("powershell"), true);
-  assert.equal(compile(TaskShellSchema).check("zsh"), false);
-  assert.equal(compile(TaskCancelReasonSchema).check("user"), true);
-  assert.equal(compile(TaskCancelReasonSchema).check("tool"), true);
-  assert.equal(compile(TaskCancelReasonSchema).check("abort"), true);
-  assert.equal(compile(TaskListStatusFilterSchema).check("all"), true);
-  assert.equal(compile(TaskListStatusFilterSchema).check("active"), true);
-  assert.equal(compile(TaskListStatusFilterSchema).check("finished"), true);
-  assert.equal(compile(TaskListStatusFilterSchema).check("unknown"), false);
-  assert.equal(compile(ThinkingLevelSchema).check("xhigh"), true);
-
-  assert.equal(compile(EntryRefSchema).check({ conversationId: 2, entryId: 10 }), true);
-  assert.equal(compile(EntryRefSchema).check({ conversationId: 0, entryId: 10 }), false);
-  assert.equal(
-    compile(QuestionItemSchema).check({ question: "Proceed?", options: ["y", "n"] }),
-    true,
-  );
-  assert.equal(compile(QuestionItemSchema).check({ question: "" }), false);
-
-  const questionPayload = {
-    kind: "question" as const,
-    items: [{ question: "Which?" }],
-    answers: ["a"],
-  };
-  const reviewPayload = {
-    kind: "review" as const,
-    summary: "Ready for review",
-    answerRef: { conversationId: 2, entryId: 9 },
-    response: "Looks good",
-  };
-  const failurePayload = {
-    kind: "failure" as const,
-    message: "Worker crashed",
-    detail: "exit 1",
-    response: "Retry it",
-  };
-  assert.equal(compile(InboxPayloadSchema).check(questionPayload), true);
-  assert.equal(compile(InboxPayloadSchema).check(reviewPayload), true);
-  assert.equal(compile(InboxPayloadSchema).check(failurePayload), true);
-  assert.equal(compile(InboxPayloadSchema).check({ kind: "question", items: [] }), false);
-  assert.equal(compile(InboxPayloadSchema).check({ kind: "review", summary: "" }), false);
-  assert.equal(compile(InboxPayloadSchema).check({ kind: "failure", message: "" }), false);
-
-  const inboxItem = makeSampleInboxItem({ ticketId: "ticket-8k2m9p" });
-  assert.equal(compile(InboxItemSchema).check(inboxItem), true);
-  assert.equal(compile(InboxItemResponseSchema).check({ item: inboxItem }), true);
-
-  assert.equal(compile(AnswerInboxRequestSchema).check({ answers: ["yes"] }), true);
-  assert.equal(compile(AnswerInboxRequestSchema).check({ response: "Approved" }), true);
-  assert.equal(compile(AnswerInboxRequestSchema).check({ answers: [] }), false);
-  assert.equal(compile(AnswerInboxRequestSchema).check({ response: "" }), false);
-  assert.equal(compile(AnswerInboxRequestSchema).check({}), false);
-
-  const routerSummary = {
-    activity: "running" as const,
-    model,
-    runFailure: { reason: "timeout" },
-  };
-  assert.equal(compile(RouterSummarySchema).check(routerSummary), true);
-
-  const projectState = {
-    projectId: "demo",
-    version: 3,
-    router: routerSummary,
-    tickets: [openView, draftView],
-    inbox: [inboxItem],
-  };
-  assert.equal(compile(ProjectStateSchema).check(projectState), true);
-  assert.equal(compile(ProjectStateSchema).check({ ...projectState, version: -1 }), false);
-  assert.equal(compile(ProjectStateRemovedEventSchema).check({ projectId: "demo" }), true);
-
-  const activitySummary = {
-    projectId: "demo",
-    routerActivity: "idle" as const,
-    activeTicketCount: 2,
-    runningTicketCount: 1,
-    pendingInboxCount: 1,
-    failedCount: 0,
-  };
-  assert.equal(compile(ProjectActivitySummarySchema).check(activitySummary), true);
-  assert.equal(
-    compile(ProjectSummariesSnapshotEventSchema).check({ summaries: { demo: activitySummary } }),
-    true,
-  );
-  assert.equal(
-    compile(ProjectSummaryUpdateEventSchema).check({
-      projectId: "demo",
-      summary: activitySummary,
-    }),
-    true,
-  );
-  assert.equal(compile(ProjectSummaryRemovedEventSchema).check({ projectId: "demo" }), true);
-
-  const project = {
-    id: "demo",
-    title: "Demo",
-    workspaces: ["/tmp/demo"],
-    memory: "Keep tests fast",
-    createdAt: 1,
-    updatedAt: 2,
-  };
-  assert.equal(compile(ProjectSummarySchema).check(project), true);
-  assert.equal(compile(CreateProjectRequestSchema).check({ workspaces: ["/tmp/demo"] }), true);
-  assert.equal(compile(CreateProjectRequestSchema).check({ workspaces: [] }), false);
-  assert.equal(compile(CreateProjectResponseSchema).check({ project }), true);
-  assert.equal(compile(ListProjectsResponseSchema).check({ projects: [project] }), true);
-  assert.equal(compile(GetProjectResponseSchema).check({ project }), true);
-  assert.equal(DEFAULT_MODEL_PROFILE_PRESETS.length, 3);
-
-  const view = {
-    conversation: { id: 1 },
-    entries: [
-      { id: 1, conversationId: 1, kind: "pi.user", model: [{ role: "user", content: "hi" }] },
-    ],
-    docs: { "pi.live": {} },
-  };
-  assert.equal(compile(ConversationViewPayloadSchema).check(view), true);
-  assert.equal(compile(ConversationSnapshotEventSchema).check({ view }), true);
-  assert.equal(compile(ConversationPatchEventSchema).check({ ops: [], retired: false }), true);
-  assert.equal(compile(ConversationFailedEventSchema).check({ message: "boom" }), true);
-  assert.equal(compile(StreamEndEventSchema).check({ reason: "ended" }), true);
-  assert.equal(compile(StreamEndEventSchema).check({ reason: "terminal" }), true);
-  assert.equal(compile(StreamEndEventSchema).check({ reason: "completed" }), true);
-
-  assert.deepEqual(parseWithSchema(ApiErrorSchema, { code: "x", message: "y" }), {
-    code: "x",
-    message: "y",
-  });
-  assert.throws(
-    () => parseWithSchema(SendMessageRequestSchema, { text: "" }, "send request"),
-    SchemaValidationError,
-  );
-});
-
-test("ticket action and display status helpers enforce lifecycle invariants", () => {
-  assert.equal(deriveTicketDisplayStatus("draft", 0), "draft");
-  assert.equal(deriveTicketDisplayStatus("draft", 2), "draft");
-  assert.equal(deriveTicketDisplayStatus("open", 0), "active");
-  assert.equal(deriveTicketDisplayStatus("open", 1), "needs_you");
-  assert.equal(deriveTicketDisplayStatus("done", 1), "done");
-  assert.equal(deriveTicketDisplayStatus("cancelled", 1), "cancelled");
-
-  assert.deepEqual(availableTicketActions({ ticket: { status: "draft" } }), [
-    "edit",
-    "delete",
-    "start",
-  ]);
-  assert.deepEqual(availableTicketActions({ ticket: { status: "open" }, activity: "queued" }), [
-    "edit",
-    "send",
-    "accept",
-    "cancel",
-  ]);
-  assert.deepEqual(availableTicketActions({ ticket: { status: "open" }, activity: "idle" }), [
-    "edit",
-    "send",
-    "accept",
-    "cancel",
-  ]);
-  assert.deepEqual(availableTicketActions({ ticket: { status: "open" } }), [
-    "edit",
-    "send",
-    "accept",
-    "cancel",
-  ]);
-  assert.deepEqual(availableTicketActions({ ticket: { status: "open" }, activity: "running" }), [
-    "edit",
-    "send",
-    "pause",
-    "accept",
-    "cancel",
-  ]);
-  assert.deepEqual(availableTicketActions({ ticket: { status: "open" }, activity: "failed" }), [
-    "edit",
-    "send",
-    "retry",
-    "accept",
-    "cancel",
-  ]);
-  assert.deepEqual(availableTicketActions({ ticket: { status: "done" } }), ["fork"]);
-  assert.deepEqual(availableTicketActions({ ticket: { status: "cancelled" } }), ["fork"]);
-
-  assert.equal(isTicketActionAllowed({ ticket: { status: "draft" } }, "delete"), true);
-  assert.equal(isTicketActionAllowed({ ticket: { status: "draft" } }, "send"), false);
-  assert.equal(
-    isTicketActionAllowed({ ticket: { status: "open" }, activity: "failed" }, "retry"),
-    true,
-  );
-  assert.equal(
-    isTicketActionAllowed({ ticket: { status: "open" }, activity: "idle" }, "retry"),
-    false,
-  );
-  assert.equal(
-    isTicketActionAllowed({ ticket: { status: "open" }, activity: "running" }, "pause"),
-    true,
-  );
-  assert.equal(
-    isTicketActionAllowed({ ticket: { status: "open" }, activity: "idle" }, "pause"),
-    false,
-  );
-  assert.equal(isTicketActionAllowed({ ticket: { status: "done" } }, "fork"), true);
-  assert.equal(isTicketActionAllowed({ ticket: { status: "done" } }, "edit"), false);
 });
 
 test("parseConversationView and content helpers extract live, queued inputs, agent, and usage", () => {
@@ -1111,8 +566,8 @@ test("tool settings and diagnostics schemas validate policies and reject removed
       id: "demo",
       title: "Demo",
       state: "active",
-      activeTickets: 2,
-      totalTickets: 5,
+      runningWorkers: 2,
+      totalWorkers: 5,
       pendingInbox: 1,
       dreamerRunning: true,
     }),
@@ -1236,14 +691,23 @@ test("EeveeClient sends bearer auth, maps ApiError, validates payloads, and stre
     projectId: "demo",
     version: 1,
     router: { activity: "idle" as const },
-    tickets: [makeSampleTicketView({ activity: "running" })],
-    inbox: [makeSampleInboxItem({ ticketId: "ticket-8k2m9p" })],
+    notes: [],
+    workers: [
+      {
+        id: "worker-3",
+        conversationId: 3,
+        cwd: "/ws",
+        status: "running" as const,
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ],
+    inbox: [makeSampleInboxItem({ workerId: "worker-3" })],
   };
   const sampleSummary = {
     projectId: "demo",
     routerActivity: "idle" as const,
-    activeTicketCount: 1,
-    runningTicketCount: 1,
+    runningWorkerCount: 1,
     pendingInboxCount: 1,
     failedCount: 0,
   };
@@ -1510,372 +974,6 @@ test("EeveeClient sends bearer auth, maps ApiError, validates payloads, and stre
   }, /unsafe path segment|__proto__/);
 });
 
-test("EeveeClient ticket lifecycle, ticket stream/tasks, project tasks, and inbox methods match REST/SSE routes", async () => {
-  assert.equal(compile(ScanOrderSchema).check("ascending"), true);
-  assert.equal(compile(ScanOrderSchema).check("descending"), true);
-  assert.equal(compile(ScanOrderSchema).check("random"), false);
-  assert.equal(compile(OkResponseSchema).check({ ok: true }), true);
-  assert.equal(compile(OkResponseSchema).check({ ok: false }), false);
-  assert.equal(compile(TaskReadModeSchema).check("head"), true);
-  assert.equal(compile(TaskReadModeSchema).check("tail"), true);
-  assert.equal(compile(TaskReadModeSchema).check("middle"), false);
-
-  const outputSlice = {
-    text: "line1\n",
-    totalBytes: 6,
-    truncated: false,
-    fromByte: 0,
-    endByte: 6,
-    matchedLines: 1,
-    totalMatchedLines: 1,
-    scanTruncated: false,
-  };
-  assert.equal(compile(TaskOutputSliceSchema).check(outputSlice), true);
-  assert.equal(compile(OutputSliceSchema).check(outputSlice), true);
-  assert.equal(compile(TaskOutputSliceSchema).check({ ...outputSlice, totalBytes: -1 }), false);
-
-  const taskRecord = {
-    id: "task-1",
-    durableTaskId: 4,
-    shell: "bash" as const,
-    command: "node -e 'console.log(1)'",
-    status: "running" as const,
-    startedAt: 100,
-  };
-  const cancelledRecord = {
-    ...taskRecord,
-    status: "cancelled" as const,
-    cancelReason: "user" as const,
-    logTruncated: true,
-    logError: "disk full",
-    endedAt: 300,
-  };
-  assert.equal(
-    compile(ProjectTaskItemSchema).check({ ...taskRecord, ticketId: "ticket-8k2m9p" }),
-    true,
-  );
-  assert.equal(
-    compile(ListProjectTasksResponseSchema).check({
-      tasks: [{ ...taskRecord, ticketId: "ticket-8k2m9p" }],
-    }),
-    true,
-  );
-  assert.equal(
-    compile(ListTicketTasksResponseSchema).check({ tasks: [taskRecord, cancelledRecord] }),
-    true,
-  );
-  assert.equal(
-    compile(ReadTicketTaskResponseSchema).check({ task: taskRecord, output: outputSlice }),
-    true,
-  );
-  assert.equal(compile(KillTicketTaskResponseSchema).check({ task: cancelledRecord }), true);
-  assert.equal(
-    compile(TaskStreamSnapshotEventSchema).check({ task: taskRecord, output: outputSlice }),
-    true,
-  );
-  assert.equal(
-    compile(TaskStreamChunkEventSchema).check({
-      text: "more\n",
-      fromByte: 6,
-      endByte: 11,
-      totalBytes: 11,
-    }),
-    true,
-  );
-  assert.equal(compile(TaskStreamStatusEventSchema).check({ task: cancelledRecord }), true);
-
-  const entriesPage = {
-    entries: [
-      { id: 2, conversationId: 2, kind: "pi.user", model: [{ role: "user", content: "hi" }] },
-    ],
-    nextCursor: "eyJhZnRlciI6Mn0",
-  };
-  assert.equal(compile(ListEntriesResponseSchema).check(entriesPage), true);
-  assert.equal(compile(ListEntriesResponseSchema).check({ entries: [], nextCursor: "" }), false);
-
-  const draftTicket = makeSampleTicketView({
-    id: "ticket-8k2m9p",
-    status: "draft",
-    displayStatus: "draft",
-    withExecution: false,
-  });
-  const openTicket = makeSampleTicketView({
-    id: "ticket-8k2m9p",
-    status: "open",
-    displayStatus: "active",
-    activity: "running",
-    revision: 2,
-  });
-  const doneTicket = makeSampleTicketView({
-    id: "ticket-8k2m9p",
-    status: "done",
-    displayStatus: "done",
-    revision: 2,
-  });
-  const forkedTicket = makeSampleTicketView({
-    id: "ticket-f0rk12",
-    status: "draft",
-    displayStatus: "draft",
-    withExecution: false,
-  });
-  const answeredInbox = {
-    ...makeSampleInboxItem({ id: "inb-1", ticketId: "ticket-8k2m9p", status: "answered" }),
-    payload: {
-      kind: "question" as const,
-      items: [{ question: "Which target?", options: ["a", "b"], recommended: "a" }],
-      answers: ["a"],
-    },
-  };
-  const dismissedInbox = makeSampleInboxItem({
-    id: "inb-2",
-    ticketId: "ticket-8k2m9p",
-    status: "dismissed",
-  });
-
-  const calls: {
-    method: string;
-    pathname: string;
-    search: string;
-    headers: Headers;
-    body?: string;
-  }[] = [];
-  const client = new EeveeClient({
-    baseUrl: "http://127.0.0.1:4173",
-    fetch: async (input, init) => {
-      const url = new URL(String(input));
-      const method = init?.method ?? "GET";
-      const headers = new Headers(init?.headers);
-      calls.push({
-        method,
-        pathname: url.pathname,
-        search: url.search,
-        headers,
-        body: typeof init?.body === "string" ? init.body : undefined,
-      });
-
-      if (method === "POST" && url.pathname === "/api/projects/demo/tickets") {
-        return Response.json({ ticket: draftTicket }, { status: 201 });
-      }
-      if (method === "PATCH" && url.pathname === "/api/projects/demo/tickets/ticket-8k2m9p") {
-        return Response.json({ ticket: openTicket });
-      }
-      if (method === "DELETE" && url.pathname === "/api/projects/demo/tickets/ticket-8k2m9p") {
-        return Response.json({ ok: true, id: "ticket-8k2m9p" });
-      }
-      if (
-        method === "POST" &&
-        (url.pathname === "/api/projects/demo/tickets/ticket-8k2m9p/start" ||
-          url.pathname === "/api/projects/demo/tickets/ticket-8k2m9p/send" ||
-          url.pathname === "/api/projects/demo/tickets/ticket-8k2m9p/pause" ||
-          url.pathname === "/api/projects/demo/tickets/ticket-8k2m9p/retry")
-      ) {
-        return Response.json({ ticket: openTicket });
-      }
-      if (
-        method === "POST" &&
-        (url.pathname === "/api/projects/demo/tickets/ticket-8k2m9p/accept" ||
-          url.pathname === "/api/projects/demo/tickets/ticket-8k2m9p/cancel")
-      ) {
-        return Response.json({ ticket: doneTicket });
-      }
-      if (method === "POST" && url.pathname === "/api/projects/demo/tickets/ticket-8k2m9p/fork") {
-        return Response.json({ ticket: forkedTicket }, { status: 201 });
-      }
-      if (url.pathname === "/api/projects/demo/tickets/ticket-8k2m9p/entries") {
-        return Response.json(entriesPage);
-      }
-      if (url.pathname === "/api/projects/demo/tickets/ticket-8k2m9p/stream") {
-        const snapshot = {
-          view: {
-            conversation: { id: 2 },
-            entries: [
-              {
-                id: 5,
-                conversationId: 2,
-                kind: "pi.user",
-                model: [{ role: "user", content: "q" }],
-              },
-            ],
-            docs: { "pi.live": {} },
-          },
-        };
-        const patch = {
-          ops: [["p", ["entries"], 1, 0, [{ id: 6, conversationId: 2, kind: "pi.assistant" }]]],
-          retired: false,
-        };
-        return sseResponse([
-          `id: 5\nevent: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`,
-          `id: 6\nevent: patch\ndata: ${JSON.stringify(patch)}\n\n`,
-          `event: end\ndata: ${JSON.stringify({ reason: "ended" })}\n\n`,
-        ]);
-      }
-      if (url.pathname === "/api/projects/demo/tasks") {
-        return Response.json({
-          tasks: [{ ...taskRecord, ticketId: "ticket-8k2m9p" }],
-        });
-      }
-      if (url.pathname === "/api/projects/demo/tickets/ticket-8k2m9p/tasks") {
-        return Response.json({ tasks: [taskRecord] });
-      }
-      if (url.pathname === "/api/projects/demo/tickets/ticket-8k2m9p/tasks/task-1/kill") {
-        return Response.json({ task: cancelledRecord });
-      }
-      if (url.pathname === "/api/projects/demo/tickets/ticket-8k2m9p/tasks/task-1/stream") {
-        const completedRecord = {
-          ...taskRecord,
-          status: "completed" as const,
-          exitCode: 0,
-          endedAt: 250,
-        };
-        return sseResponse([
-          `event: snapshot\ndata: ${JSON.stringify({ task: taskRecord, output: outputSlice })}\n\n`,
-          `event: chunk\ndata: ${JSON.stringify({ text: "more\n", fromByte: 6, endByte: 11, totalBytes: 11 })}\n\n`,
-          `event: status\ndata: ${JSON.stringify({ task: completedRecord })}\n\n`,
-          `event: end\ndata: ${JSON.stringify({ reason: "completed" })}\n\n`,
-        ]);
-      }
-      if (url.pathname === "/api/projects/demo/tickets/ticket-8k2m9p/tasks/task-1") {
-        return Response.json({ task: taskRecord, output: outputSlice });
-      }
-      if (url.pathname === "/api/projects/demo/tickets/ticket-8k2m9p/compact") {
-        return Response.json({ ok: true });
-      }
-      if (url.pathname === "/api/projects/demo/inbox/inb-1/answer") {
-        return Response.json({ item: answeredInbox });
-      }
-      if (url.pathname === "/api/projects/demo/inbox/inb-2/dismiss") {
-        return Response.json({ item: dismissedInbox });
-      }
-      return Response.json({ code: "not_found", message: "missing" }, { status: 404 });
-    },
-  });
-
-  assert.equal(
-    (await client.createTicket("demo", { title: "Build it", todos: [{ content: "Step 1" }] }))
-      .ticket.ticket.id,
-    "ticket-8k2m9p",
-  );
-  assert.equal(
-    (
-      await client.editTicket("demo", "ticket-8k2m9p", {
-        expectedRevision: 1,
-        todoOps: [{ op: "add", content: "More" }],
-      })
-    ).ticket.ticket.revision,
-    2,
-  );
-  assert.deepEqual(await client.deleteTicket("demo", "ticket-8k2m9p"), {
-    ok: true,
-    id: "ticket-8k2m9p",
-  });
-  assert.equal(
-    (await client.startTicket("demo", "ticket-8k2m9p", { prompt: "Go", profile: "Balanced" }))
-      .ticket.activity,
-    "running",
-  );
-  assert.equal(
-    (await client.sendTicketMessage("demo", "ticket-8k2m9p", { text: "Keep going" })).ticket.ticket
-      .id,
-    "ticket-8k2m9p",
-  );
-  assert.equal(
-    (await client.pauseTicket("demo", "ticket-8k2m9p")).ticket.ticket.id,
-    "ticket-8k2m9p",
-  );
-  assert.equal(
-    (await client.retryTicket("demo", "ticket-8k2m9p")).ticket.ticket.id,
-    "ticket-8k2m9p",
-  );
-  assert.equal(
-    (await client.acceptTicket("demo", "ticket-8k2m9p", { note: "Ship it" })).ticket.ticket.status,
-    "done",
-  );
-  assert.equal(
-    (await client.cancelTicket("demo", "ticket-8k2m9p", { note: "Superseded" })).ticket.ticket.id,
-    "ticket-8k2m9p",
-  );
-  assert.equal(
-    (await client.forkTicket("demo", "ticket-8k2m9p")).ticket.ticket.id,
-    "ticket-f0rk12",
-  );
-  assert.deepEqual(
-    await client.compactTicket("demo", "ticket-8k2m9p", { instructions: "Focus on diff" }),
-    { ok: true },
-  );
-
-  const entries = await client.listTicketEntries("demo", "ticket-8k2m9p", {
-    order: "descending",
-    limit: 10,
-  });
-  assert.deepEqual(entries, entriesPage);
-  assert.equal(calls.at(-1)?.pathname, "/api/projects/demo/tickets/ticket-8k2m9p/entries");
-  assert.equal(calls.at(-1)?.search, "?order=descending&limit=10");
-
-  const ticketStreamEvents: ConversationStreamEvent[] = [];
-  for await (const evt of client.streamTicket("demo", "ticket-8k2m9p", { lastEventId: "4" })) {
-    ticketStreamEvents.push(evt);
-  }
-  assert.equal(calls.at(-1)?.headers.get("last-event-id"), "4");
-  assert.deepEqual(
-    ticketStreamEvents.map((e) => e.type),
-    ["snapshot", "patch", "end"],
-  );
-
-  const projectTasks = await client.listProjectTasks("demo", { status: "active", limit: 5 });
-  assert.equal(projectTasks.tasks[0]?.ticketId, "ticket-8k2m9p");
-  assert.equal(calls.at(-1)?.pathname, "/api/projects/demo/tasks");
-  assert.equal(calls.at(-1)?.search, "?status=active&limit=5");
-
-  const ticketTasks = await client.listTicketTasks("demo", "ticket-8k2m9p", {
-    status: "active",
-    limit: 10,
-  });
-  assert.equal(ticketTasks.tasks.length, 1);
-  assert.equal(calls.at(-1)?.pathname, "/api/projects/demo/tickets/ticket-8k2m9p/tasks");
-  assert.equal(calls.at(-1)?.search, "?status=active&limit=10");
-
-  const readTask = await client.readTicketTask("demo", "ticket-8k2m9p", "task-1", {
-    mode: "head",
-    bytes: 512,
-    sinceBytes: 0,
-    endByte: 1024,
-    filter: "/line/i",
-    contextLines: 2,
-  });
-  assert.equal(readTask.output.text, "line1\n");
-  assert.equal(calls.at(-1)?.pathname, "/api/projects/demo/tickets/ticket-8k2m9p/tasks/task-1");
-
-  const killed = await client.killTicketTask("demo", "ticket-8k2m9p", "task-1");
-  assert.equal(killed.task.status, "cancelled");
-  assert.equal(killed.task.cancelReason, "user");
-
-  const taskStreamEvents: TaskStreamEvent[] = [];
-  for await (const event of client.streamTicketTask("demo", "ticket-8k2m9p", "task-1", {
-    mode: "tail",
-    bytes: 2048,
-    sinceBytes: 0,
-  })) {
-    taskStreamEvents.push(event);
-  }
-  assert.deepEqual(
-    taskStreamEvents.map((e) => e.type),
-    ["snapshot", "chunk", "status", "end"],
-  );
-  if (taskStreamEvents[1]?.type === "chunk") {
-    assert.equal(taskStreamEvents[1].text, "more\n");
-    assert.equal(taskStreamEvents[1].totalBytes, 11);
-  }
-
-  const answered = await client.answerInbox("demo", "inb-1", { answers: ["a"] });
-  assert.equal(answered.item.status, "answered");
-  assert.equal(calls.at(-1)?.pathname, "/api/projects/demo/inbox/inb-1/answer");
-  assert.equal(calls.at(-1)?.body, JSON.stringify({ answers: ["a"] }));
-
-  const dismissed = await client.dismissInbox("demo", "inb-2");
-  assert.equal(dismissed.item.status, "dismissed");
-  assert.equal(calls.at(-1)?.pathname, "/api/projects/demo/inbox/inb-2/dismiss");
-});
-
 test("protocol schemas and EeveeClient methods validate providers, auth, models, mcp, settings, config, and projects", async () => {
   assert.equal(compile(AuthTypeSchema).check("oauth"), true);
   assert.equal(compile(AuthTypeSchema).check("magic"), false);
@@ -2003,7 +1101,6 @@ test("protocol schemas and EeveeClient methods validate providers, auth, models,
   assert.equal(compile(ReconnectMcpResponseSchema).check({ status: [mcpSnapshot] }), true);
 
   const settings = {
-    maxActiveWorkers: 4,
     backgroundAfterMs: 15_000,
     routerContextTokens: 64_000,
     models: { router: { provider: "anthropic", modelId: "claude-opus-4-6" } },
@@ -2163,7 +1260,7 @@ test("protocol schemas and EeveeClient methods validate providers, auth, models,
   assert.deepEqual(await client.reconnectMcp({ server: "docs" }), { status: [mcpSnapshot] });
 
   assert.deepEqual(await client.getSettings(), settings);
-  assert.deepEqual(await client.patchSettings({ maxActiveWorkers: 4 }), settings);
+  assert.deepEqual(await client.patchSettings({ backgroundAfterMs: 15_000 }), settings);
   assert.deepEqual(await client.putSettings(settings), settings);
   assert.deepEqual(await client.exportConfig(), bundle);
   assert.deepEqual(await client.importConfig(bundle), bundle);
@@ -2378,7 +1475,7 @@ test("model management schemas and client methods preserve typed payloads and es
   assert.deepEqual(await client.reloadModels(), reload);
 });
 
-test("Skills, MCP OAuth/logs, and scoped mcp()/skills() clients dispatch global and project routes", async () => {
+test("Skills, MCP logs, and scoped mcp()/skills() clients dispatch global and project routes", async () => {
   const checkMode = compile(SkillTriggerModeSchema);
   assert.equal(checkMode.check("model"), true);
   assert.equal(checkMode.check("user"), true);
@@ -2466,16 +1563,6 @@ test("Skills, MCP OAuth/logs, and scoped mcp()/skills() clients dispatch global 
     logPath: "/tmp/eevee/logs/mcp.log",
   };
   assert.equal(compile(McpLogsResponseSchema).check(logsResp), true);
-  assert.equal(
-    compile(StartMcpOAuthResponseSchema).check({ sessionId: "s1", server: "remote" }),
-    true,
-  );
-  assert.equal(
-    compile(McpOAuthInputRequestSchema).check({ redirectUrl: "http://127.0.0.1:9999/cb?code=1" }),
-    true,
-  );
-  assert.equal(compile(McpOAuthEventSchema).check({ type: "complete" }), true);
-
   const globalMcpState = {
     servers: { docs: { command: "docs-mcp", exposure: "direct" as const } },
     status: [{ name: "docs", status: "connected" as const, enabled: true, toolCount: 1 }],
@@ -2502,12 +1589,6 @@ test("Skills, MCP OAuth/logs, and scoped mcp()/skills() clients dispatch global 
       if (apiPath === "/mcp/servers/srv%20a/logs") {
         return Response.json({ server: "srv a", lines: ["g1"] });
       }
-      if (apiPath === "/mcp/servers/srv%20a/oauth/login") {
-        return Response.json({ sessionId: "gs1", server: "srv a" }, { status: 201 });
-      }
-      if (apiPath === "/mcp/servers/srv%20a/oauth/login/gs1/stream") {
-        return sseResponse([`event: complete\ndata: ${JSON.stringify({ type: "complete" })}\n\n`]);
-      }
       if (
         apiPath === "/projects/proj%201/mcp" ||
         apiPath === "/projects/proj%201/mcp/servers/srv%20a"
@@ -2516,23 +1597,6 @@ test("Skills, MCP OAuth/logs, and scoped mcp()/skills() clients dispatch global 
       }
       if (apiPath === "/projects/proj%201/mcp/servers/srv%20a/logs") {
         return Response.json({ server: "srv a", lines: ["p1"] });
-      }
-      if (apiPath === "/projects/proj%201/mcp/servers/srv%20a/oauth/login") {
-        return Response.json({ sessionId: "ps1", server: "srv a" }, { status: 201 });
-      }
-      if (apiPath === "/projects/proj%201/mcp/servers/srv%20a/oauth/login/ps1/stream") {
-        return sseResponse([
-          `event: error\ndata: ${JSON.stringify({ type: "error", code: "denied", message: "No" })}\n\n`,
-        ]);
-      }
-      if (
-        apiPath.endsWith("/oauth/login/gs1/input") ||
-        apiPath.endsWith("/oauth/login/gs1/cancel") ||
-        apiPath.endsWith("/oauth") ||
-        apiPath.endsWith("/oauth/login/ps1/input") ||
-        apiPath.endsWith("/oauth/login/ps1/cancel")
-      ) {
-        return Response.json({ ok: true });
       }
       if (
         apiPath === "/skills" ||
@@ -2553,29 +1617,15 @@ test("Skills, MCP OAuth/logs, and scoped mcp()/skills() clients dispatch global 
 
   assert.deepEqual(await globalMcp.getState(), globalMcpState);
   assert.deepEqual(await globalMcp.getLogs("srv a"), { server: "srv a", lines: ["g1"] });
-  assert.deepEqual(await globalMcp.startOAuth("srv a"), { sessionId: "gs1", server: "srv a" });
-  const gEvents = [];
-  for await (const evt of globalMcp.streamOAuth("srv a", "gs1")) gEvents.push(evt);
-  assert.deepEqual(gEvents, [{ type: "complete" }]);
-  assert.deepEqual(
-    await globalMcp.submitOAuthInput("srv a", "gs1", { redirectUrl: "http://127.0.0.1/cb" }),
-    { ok: true },
-  );
-  assert.deepEqual(await globalMcp.cancelOAuth("srv a", "gs1"), { ok: true });
-  assert.deepEqual(await globalMcp.logoutOAuth("srv a"), { ok: true });
 
   assert.deepEqual(await projMcp.getState(), projectMcpState);
   assert.deepEqual(await projMcp.getLogs("srv a"), { server: "srv a", lines: ["p1"] });
-  assert.deepEqual(await projMcp.startOAuth("srv a"), { sessionId: "ps1", server: "srv a" });
-  const pEvents = [];
-  for await (const evt of projMcp.streamOAuth("srv a", "ps1")) pEvents.push(evt);
-  assert.deepEqual(pEvents, [{ type: "error", code: "denied", message: "No" }]);
 
   assert.deepEqual(await globalSkills.list(), skillsList);
   assert.deepEqual(await projSkills.putPolicy({ policy: null }), skillsList);
 });
 
-test("conversation doc and ticket-only notice parsers, task helpers, and tightened MCP schemas behave accurately", () => {
+test("conversation doc and Worker notice parsers, task helpers, and tightened MCP schemas behave accurately", () => {
   assert.deepEqual(THINKING_LEVELS, ["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
   assert.deepEqual(MCP_EXPOSURES, ["direct", "hidden"]);
 
@@ -2655,33 +1705,16 @@ test("conversation doc and ticket-only notice parsers, task helpers, and tighten
   assert.deepEqual(parseAgentDocPayload(agentDoc), agentDoc);
   assert.equal(parseAgentDocPayload({ maxTurns: 0 }), undefined);
 
-  const handoffNotice = {
-    type: "handoff",
-    ticketId: "ticket-8k2m9p",
-    ticketTitle: "Build it",
-    epoch: 2,
+  const workerReport = {
+    type: "worker_report",
+    workerId: "worker-3",
     conversationId: 3,
     answerEntryId: 9,
-  };
-  const failedNotice = {
-    type: "execution_failed",
-    ticketId: "ticket-8k2m9p",
-    ticketTitle: "Build it",
-    epoch: 2,
-    taskId: 7,
-    reason: "model_error",
-    detail: "timeout",
-  };
-  const ticketUpdatedNotice = {
-    type: "ticket_updated",
-    ticketId: "ticket-8k2m9p",
-    title: "Updated Spec",
-    revision: 3,
   };
   const inboxAnsweredNotice = {
     type: "inbox_answered",
     inboxId: "inb-1",
-    ticketId: "ticket-8k2m9p",
+    workerId: "worker-3",
     kind: "question",
     answers: ["yes"],
   };
@@ -2691,18 +1724,10 @@ test("conversation doc and ticket-only notice parsers, task helpers, and tighten
     kind: "failure",
   };
 
-  assert.equal(compile(HandoffNoticeDataSchema).check(handoffNotice), true);
-  assert.equal(compile(ExecutionFailedNoticeDataSchema).check(failedNotice), true);
-  assert.equal(compile(TicketUpdatedNoticeDataSchema).check(ticketUpdatedNotice), true);
+  assert.equal(compile(WorkerReportNoticeDataSchema).check(workerReport), true);
   assert.equal(compile(InboxAnsweredNoticeDataSchema).check(inboxAnsweredNotice), true);
   assert.equal(compile(InboxDismissedNoticeDataSchema).check(inboxDismissedNotice), true);
-  for (const notice of [
-    handoffNotice,
-    failedNotice,
-    ticketUpdatedNotice,
-    inboxAnsweredNotice,
-    inboxDismissedNotice,
-  ]) {
+  for (const notice of [workerReport, inboxAnsweredNotice, inboxDismissedNotice]) {
     assert.equal(compile(NoticeDataSchema).check(notice), true);
     assert.deepEqual(parseNoticeData(notice), notice);
   }
@@ -2720,7 +1745,7 @@ test("conversation doc and ticket-only notice parsers, task helpers, and tighten
     undefined,
   );
   assert.equal(
-    parseNoticeData({ type: "ticket_updated", ticketId: "ticket-8k2m9p", title: "No rev" }),
+    parseNoticeData({ type: "worker_report", workerId: "worker-3", conversationId: 3 }),
     undefined,
   );
 
@@ -2763,7 +1788,6 @@ test("conversation doc and ticket-only notice parsers, task helpers, and tighten
     compile(McpHttpServerConfigSchema).check({ type: "http", url: "http://127.0.0.1:8080/mcp" }),
     true,
   );
-  assert.equal(compile(McpOAuthConfigSchema).check({ callbackPort: 70000 }), false);
   assert.equal(compile(McpServerConfigSchema).check({ enabled: false }), false);
   assert.equal(compile(McpServerOverrideSchema).check({ enabled: false }), true);
   assert.equal(compile(McpServerEntryInputSchema).check({ enabled: false }), true);
@@ -3204,7 +2228,7 @@ test("hardening schemas validate task lastOutputAt, affectedRoles, and dreamer d
   assert.equal(
     compile(ProjectTaskItemSchema).check({
       ...baseTask,
-      ticketId: "ticket-8k2m9p",
+      workerId: "worker-3",
       lastOutputAt: 175,
     }),
     true,
@@ -3401,74 +2425,13 @@ test("tool UI details schemas and parse*ToolDetails helpers validate structured 
 
   const askUserPayload = {
     kind: "ask_user",
-    item: makeSampleInboxItem({ id: "inb-7", ticketId: "ticket-8k2m9p" }),
+    item: makeSampleInboxItem({ id: "inb-7", workerId: "worker-3" }),
     extra: true,
   };
   assert.equal(compile(AskUserToolDetailsSchema).check(askUserPayload), true);
   assert.deepEqual(parseAskUserToolDetails(askUserPayload), askUserPayload);
   assert.equal(parseAskUserToolDetails({ kind: "ask_user", item: { id: "bad" } }), undefined);
   assert.equal(parseAskUserToolDetails(undefined), undefined);
-
-  const sampleView = makeSampleTicketView();
-  const ticketLogsPayload = {
-    kind: "ticket",
-    action: "logs",
-    ticket: sampleView.ticket,
-    view: sampleView,
-    tickets: [sampleView],
-    deletedTicketId: "ticket-8k2m9p",
-    scope: "task_output",
-    ticketId: "ticket-8k2m9p",
-    taskId: "task-9",
-    command: "npm run check",
-    status: "completed",
-    output: "ok\n",
-    fromByte: 0,
-    endByte: 3,
-    totalBytes: 3,
-    truncated: false,
-    matchedLines: 1,
-    totalMatchedLines: 1,
-    scanTruncated: false,
-    entries: [{ entryId: 1, kind: "message", role: "assistant", text: "Done" }],
-    tasks: [{ id: "task-9", command: "npm run check", status: "completed", exitCode: 0 }],
-    extra: "preserved",
-  };
-  assert.equal(compile(TicketLogEntryDetailSchema).check(ticketLogsPayload.entries[0]), true);
-  assert.equal(compile(TicketLogTaskDetailSchema).check(ticketLogsPayload.tasks[0]), true);
-  for (const action of [
-    "create",
-    "edit",
-    "read",
-    "list",
-    "start",
-    "send",
-    "pause",
-    "retry",
-    "accept",
-    "cancel",
-    "delete",
-    "logs",
-    "todos",
-  ]) {
-    assert.equal(compile(TicketToolActionSchema).check(action), true);
-  }
-  assert.equal(compile(TicketToolActionSchema).check("fork"), false);
-  assert.equal(compile(TicketToolDetailsSchema).check(ticketLogsPayload), true);
-  assert.deepEqual(parseTicketToolDetails(ticketLogsPayload), ticketLogsPayload);
-  assert.equal(parseTicketToolDetails({ kind: "ticket", action: "unknown" }), undefined);
-  assert.equal(
-    parseTicketToolDetails({ kind: "ticket", action: "logs", scope: "other" }),
-    undefined,
-  );
-  assert.equal(
-    parseTicketToolDetails({
-      kind: "ticket",
-      action: "logs",
-      entries: [{ entryId: 0, kind: "m", role: "user", text: "x" }],
-    }),
-    undefined,
-  );
 
   for (const rowKind of ["user", "assistant", "tool"]) {
     assert.equal(compile(MemoryRowKindSchema).check(rowKind), true);
@@ -3585,7 +2548,7 @@ test("ConfigBundleSchema validates modelsConfig against ModelsConfigInputSchema"
   );
 });
 
-test("deepEqualJson, TICKET_ID_RE, and validateProviderBaseUrlCode enforce canonical contracts", () => {
+test("deepEqualJson and validateProviderBaseUrlCode enforce canonical contracts", () => {
   assert.equal(deepEqualJson(1, 1), true);
   assert.equal(deepEqualJson(Number.NaN, Number.NaN), true);
   assert.equal(deepEqualJson(+0, -0), false);
@@ -3595,15 +2558,6 @@ test("deepEqualJson, TICKET_ID_RE, and validateProviderBaseUrlCode enforce canon
   assert.equal(deepEqualJson({ a: 1, b: [2, 3] }, { b: [2, 3], a: 1 }), true);
   assert.equal(deepEqualJson({ a: 1 }, { a: 1, b: 2 }), false);
   assert.equal(deepEqualJson([1, 2], { 0: 1, 1: 2 }), false);
-
-  assert.equal(TICKET_ID_PATTERN, "ticket-[a-z0-9]{6}");
-  assert.equal(TICKET_ID_RE.test("ticket-8k2m9p"), true);
-  assert.equal(TICKET_ID_RE.test("ticket-000000"), true);
-  assert.equal(TICKET_ID_RE.test("ticket-UPPER1"), false);
-  assert.equal(TICKET_ID_RE.test("ticket-short"), false);
-  assert.equal(TICKET_ID_RE.test("prefix-ticket-8k2m9p"), false);
-  assert.equal(compile(TicketIdSchema).check("ticket-8k2m9p"), true);
-  assert.equal(compile(TicketIdSchema).check("ticket-short"), false);
 
   assert.equal(validateProviderBaseUrlCode("https://api.example.com/v1"), undefined);
   assert.equal(validateProviderBaseUrlCode("http://127.0.0.1:8080"), undefined);
@@ -3630,23 +2584,6 @@ test("deepEqualJson, TICKET_ID_RE, and validateProviderBaseUrlCode enforce canon
 });
 
 test("MCP and skills PATCH schemas enforce REST request contracts", () => {
-  const checkOAuthPatch = compile(McpOAuthConfigPatchSchema);
-  assert.equal(
-    checkOAuthPatch.check({
-      clientId: "cid",
-      clientSecret: null,
-      callbackPort: 8787,
-      callbackUrl: null,
-      scope: "read",
-      clientName: null,
-      clientRegistration: "dcr",
-      authServerMetadataUrl: null,
-    }),
-    true,
-  );
-  assert.equal(checkOAuthPatch.check({ callbackPort: 0 }), false);
-  assert.equal(checkOAuthPatch.check({ clientRegistration: "manual" }), false);
-
   const checkRolesPatch = compile(McpServerRolesPatchSchema);
   assert.equal(checkRolesPatch.check({ router: true, worker: null }), true);
   assert.equal(checkRolesPatch.check({ router: "yes" }), false);
@@ -3674,7 +2611,6 @@ test("MCP and skills PATCH schemas enforce REST request contracts", () => {
       type: "streamable-http",
       url: "https://mcp.example.com",
       headers: { Authorization: "Bearer x", "X-Old": null },
-      oauth: { clientId: "cid", clientSecret: null },
       description: null,
       timeout: null,
       exposure: null,

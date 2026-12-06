@@ -25,15 +25,13 @@ import {
   MemoryStore,
 } from "@eevee/memory";
 import {
-  type CloseTicketRequest,
+  type DispatchWorkerRequest,
   deepEqualJson,
   type ProjectId,
   type ProjectState,
   type RouterSummary,
-  type StartTicketRequest,
-  type TicketView,
+  type Worker,
 } from "@eevee/protocol";
-import { resolveTicketDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import type { OpenProjectDeps, ProjectMemoryHandle } from "./project.ts";
 import { defaultWorkerModel, type ProjectConfig } from "./project-config.ts";
@@ -52,17 +50,10 @@ import {
 } from "./role-config.ts";
 import { SerialPass } from "./serial-pass.ts";
 import { ProjectStateFeed } from "./state-feed.ts";
-import {
-  acceptProjectTicket,
-  cancelProjectTicket,
-  type SendTicketInput,
-  sendTicketMessage,
-  startProjectTicket,
-} from "./ticket-execution.ts";
-import { TicketLauncher } from "./ticket-launcher.ts";
-import { validateUserInput } from "./ticket-ops.ts";
 import { type DailyUsageBucket, projectDailyUsage, projectUsage } from "./usage.ts";
 import { deriveRouterActivity, readRouterSummary } from "./views.ts";
+import { WorkerLauncher } from "./worker-launcher.ts";
+import { dispatchWorker, readWorker, stopWorker } from "./worker-ops.ts";
 
 function routerModelChanged(previous: ProjectConfig, next: ProjectConfig): boolean {
   return (
@@ -87,7 +78,7 @@ export class ProjectRuntime {
   readonly #living = new AbortController();
   readonly #livingContext: Context;
   readonly #registry: Registry;
-  readonly #launcher: TicketLauncher;
+  readonly #launcher: WorkerLauncher;
   readonly #ownsTaskManager: boolean;
   readonly #environments = new Map<string, NodeExecutionEnv>();
   readonly #compactionUsage: CompactionUsageTracker;
@@ -112,7 +103,7 @@ export class ProjectRuntime {
     this.projectId = deps.projectId;
     this.#livingContext = withAbortSignal(this.#living.signal, BACKGROUND_CONTEXT);
     this.#registry = createRegistry();
-    this.#launcher = new TicketLauncher({
+    this.#launcher = new WorkerLauncher({
       models: deps.models,
       registry: this.#registry,
       ...(deps.mcp === undefined ? {} : { mcp: deps.mcp }),
@@ -141,10 +132,10 @@ export class ProjectRuntime {
     try {
       const config = this.#config();
       installProjectExtensions({
-        projectId: this.projectId,
         registry: this.#registry,
         config: () => this.#config(),
-        launcher: this.#launcher,
+        dispatch: (input, context) => this.dispatch(input, context),
+        stop: (id, context) => stopWorker(this.#requireHarness(), id, context),
         contextDirs: this.#deps.contextDirs,
         extensions: this.#deps.extensions,
         taskManager: this.tasks,
@@ -228,11 +219,9 @@ export class ProjectRuntime {
       const onError = this.#reportUnlessClosed();
       this.#stateFeed = new ProjectStateFeed(harness, this.projectId, {
         context: this.#livingContext,
-        taskManager: this.tasks,
         ...(this.#deps.onError === undefined ? {} : { onError: this.#deps.onError }),
       });
       this.#pump = new ProjectPump(harness, {
-        maxActiveWorkers: () => this.#config().limits.maxActiveWorkers,
         context: this.#livingContext,
         ...(this.#deps.onError === undefined ? {} : { onError: this.#deps.onError }),
       });
@@ -289,7 +278,9 @@ export class ProjectRuntime {
   }
 
   async sendRouterMessage(content: UserInput, context: Context): Promise<RouterSummary> {
-    validateUserInput(content);
+    if (typeof content === "string" ? content.trim() === "" : content.length === 0) {
+      throw new ProjectError("invalid_message", "Message content must not be empty.");
+    }
     await this.#deps.assertReady?.("router");
     await this.#requireRoot().submit({ type: "input", content, whenBusy: "steer" }, context);
     return readRouterSummary(this.#requireHarness(), context);
@@ -324,84 +315,20 @@ export class ProjectRuntime {
     return readRouterSummary(harness, context);
   }
 
-  startTicket(
-    ticketId: string,
-    input: StartTicketRequest | undefined,
-    context: Context,
-  ): Promise<TicketView> {
-    return startProjectTicket(this.#requireHarness(), this.#launcher, ticketId, input, context);
+  dispatch(input: DispatchWorkerRequest, context: Context): Promise<Worker> {
+    return dispatchWorker(this.#requireHarness(), this.#launcher, input, context);
   }
 
-  sendTicketMessage(
-    ticketId: string,
-    input: SendTicketInput,
-    context: Context,
-  ): Promise<TicketView> {
-    return sendTicketMessage(this.#requireHarness(), this.#launcher, ticketId, input, context);
-  }
-
-  acceptTicket(
-    ticketId: string,
-    input: CloseTicketRequest | undefined,
-    context: Context,
-  ): Promise<TicketView> {
-    return acceptProjectTicket(this.#requireHarness(), ticketId, input, context);
-  }
-
-  cancelTicket(
-    ticketId: string,
-    input: CloseTicketRequest | undefined,
-    context: Context,
-  ): Promise<TicketView> {
-    return cancelProjectTicket(this.#requireHarness(), ticketId, input, context);
-  }
-
-  async resolveTicketConversation(ticketId: string, context: Context): Promise<Conversation> {
+  async resolveWorkerConversation(id: string, context: Context): Promise<Conversation> {
     const harness = this.#requireHarness();
-    const ticket = await resolveTicketDoc(harness, ticketId, context);
-    if (ticket.execution === undefined) {
-      throw new ProjectError(
-        "invalid_action",
-        `Ticket ${ticket.id} is a draft and has no execution conversation yet.`,
-      );
-    }
+    const worker = await readWorker(harness, id, context);
     const conversation = await harness.conversation(
-      ticket.execution.conversationId as ConversationId,
+      worker.conversationId as ConversationId,
       context,
     );
-    if (conversation === undefined) {
-      throw new ProjectError(
-        "ticket_not_found",
-        `Ticket ${ticket.id} execution conversation is unavailable.`,
-      );
-    }
+    if (conversation === undefined)
+      throw new ProjectError("worker_not_found", `Worker ${id} has no conversation.`);
     return conversation;
-  }
-
-  async compactTicket(
-    ticketId: string,
-    instructions: string | undefined,
-    context: Context,
-  ): Promise<void> {
-    const harness = this.#requireHarness();
-    const ticket = await resolveTicketDoc(harness, ticketId, context);
-    if (ticket.status !== "open" || ticket.execution === undefined) {
-      throw new ProjectError(
-        "invalid_action",
-        `Ticket ${ticket.id} cannot be compacted (status: ${ticket.status}).`,
-      );
-    }
-    const conversation = await harness.conversation(
-      ticket.execution.conversationId as ConversationId,
-      context,
-    );
-    if (conversation === undefined) {
-      throw new ProjectError(
-        "ticket_not_found",
-        `Ticket ${ticket.id} execution conversation is unavailable.`,
-      );
-    }
-    await conversation.compact(instructions, context);
   }
 
   async usage(context: Context): Promise<UsageState> {
@@ -459,9 +386,6 @@ export class ProjectRuntime {
     }
     if (workerCompactionChanged(previous, next)) {
       await reconfigureWorkerCompactions(this.#requireHarness(), this.#launcher, context);
-    }
-    if (previous.limits.maxActiveWorkers !== next.limits.maxActiveWorkers) {
-      this.#pump?.request();
     }
     if (routerChanged || !deepEqualJson(previous.modelSlots?.dreamer, next.modelSlots?.dreamer)) {
       this.#dreamer?.wake();

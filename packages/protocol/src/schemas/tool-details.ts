@@ -11,10 +11,9 @@ import {
   str,
   union,
 } from "@earendil-works/pi-schema";
-import { TaskShellSchema, TicketIdSchema } from "./common.ts";
+import { TaskShellSchema } from "./common.ts";
 import { parseOptionalWithSchema } from "./conversation-docs.ts";
 import { InboxItemSchema } from "./inbox.ts";
-import { TicketRecordSchema, TicketViewSchema } from "./ticket.ts";
 
 export const GrepMatchDetailSchema = obj({
   file: str(),
@@ -62,68 +61,6 @@ export const AskUserToolDetailsSchema = obj(
   { open: true },
 );
 export type AskUserToolDetails = Static<typeof AskUserToolDetailsSchema>;
-
-export const TicketLogEntryDetailSchema = obj({
-  entryId: int({ minimum: 1 }),
-  kind: str(),
-  role: str(),
-  text: str(),
-});
-export type TicketLogEntryDetail = Static<typeof TicketLogEntryDetailSchema>;
-
-export const TicketLogTaskDetailSchema = obj({
-  id: str(),
-  command: str(),
-  status: str(),
-  exitCode: opt(int()),
-  error: opt(str()),
-});
-export type TicketLogTaskDetail = Static<typeof TicketLogTaskDetailSchema>;
-
-export const TicketToolActionSchema = oneOf([
-  "create",
-  "edit",
-  "read",
-  "list",
-  "start",
-  "send",
-  "pause",
-  "retry",
-  "accept",
-  "cancel",
-  "delete",
-  "logs",
-  "todos",
-]);
-export type TicketToolAction = Static<typeof TicketToolActionSchema>;
-
-export const TicketToolDetailsSchema = obj(
-  {
-    kind: lit("ticket"),
-    action: TicketToolActionSchema,
-    ticket: opt(TicketRecordSchema),
-    view: opt(TicketViewSchema),
-    tickets: opt(arr(TicketViewSchema)),
-    deletedTicketId: opt(TicketIdSchema),
-    scope: opt(oneOf(["transcript", "task_output"])),
-    ticketId: opt(TicketIdSchema),
-    taskId: opt(str()),
-    command: opt(str()),
-    status: opt(str()),
-    output: opt(str()),
-    fromByte: opt(num()),
-    endByte: opt(num()),
-    totalBytes: opt(num()),
-    truncated: opt(bool()),
-    matchedLines: opt(num()),
-    totalMatchedLines: opt(num()),
-    scanTruncated: opt(bool()),
-    entries: opt(arr(TicketLogEntryDetailSchema)),
-    tasks: opt(arr(TicketLogTaskDetailSchema)),
-  },
-  { open: true },
-);
-export type TicketToolDetails = Static<typeof TicketToolDetailsSchema>;
 
 export const MemoryRowKindSchema = oneOf(["user", "assistant", "tool"]);
 export type MemoryRowKind = Static<typeof MemoryRowKindSchema>;
@@ -191,10 +128,6 @@ export function parseShellToolDetails(raw: unknown): ShellToolDetails | undefine
 
 export function parseAskUserToolDetails(raw: unknown): AskUserToolDetails | undefined {
   return parseOptionalWithSchema(AskUserToolDetailsSchema, raw);
-}
-
-export function parseTicketToolDetails(raw: unknown): TicketToolDetails | undefined {
-  return parseOptionalWithSchema(TicketToolDetailsSchema, raw);
 }
 
 export function parseMemoryZoomToolDetails(raw: unknown): MemoryZoomToolDetails | undefined {

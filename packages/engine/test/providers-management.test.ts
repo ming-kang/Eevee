@@ -438,7 +438,7 @@ test("global mutation queue serializes provider, model profile, and global skill
 
     const importPromise = engine.settings.importConfig({
       version: 1,
-      settings: { maxActiveWorkers: 9 },
+      settings: { backgroundAfterMs: 9 },
       modelProfiles: { profiles: [] },
       skillsPolicy: { importedSkill: "model" },
       mcpServers: { bad: { command: "bad-cmd", exposure: "direct" } },

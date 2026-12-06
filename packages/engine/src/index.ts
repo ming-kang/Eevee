@@ -36,8 +36,8 @@ export {
   type SettingsHandle,
   type SkillsHandle,
   StoreValidationError,
-  type TicketTaskStream,
-  type TicketTaskStreamCallbacks,
+  type WorkerTaskStream,
+  type WorkerTaskStreamCallbacks,
 } from "./engine.ts";
 export {
   type EngineHttpServer,

@@ -3,14 +3,14 @@ import { type TaskStream, type TaskStreamCallbacks, taskStatusPhase } from "@eev
 import type { OutputReadOptions, ProjectHandle } from "@eevee/core";
 
 export { taskStatusPhase };
-export type TicketTaskStreamCallbacks = TaskStreamCallbacks;
-export type TicketTaskStream = TaskStream;
+export type WorkerTaskStreamCallbacks = TaskStreamCallbacks;
+export type WorkerTaskStream = TaskStream;
 
-export function subscribeTicketTaskStream(
+export function subscribeWorkerTaskStream(
   handle: ProjectHandle,
-  ticketId: string,
+  workerId: string,
   taskId: string,
   options?: OutputReadOptions,
-): Promise<TicketTaskStream> {
-  return handle.tickets.subscribeTaskStream(ticketId, taskId, options, BACKGROUND_CONTEXT);
+): Promise<WorkerTaskStream> {
+  return handle.workers.subscribeTaskStream(workerId, taskId, options, BACKGROUND_CONTEXT);
 }

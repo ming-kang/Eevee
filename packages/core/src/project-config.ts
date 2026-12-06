@@ -9,10 +9,7 @@ import {
 } from "@eevee/protocol";
 import type { ModelSlots, ToolPolicy } from "./roles.ts";
 
-export const DEFAULT_MAX_ACTIVE_WORKERS = 3;
-
 export type ProjectLimits = {
-  readonly maxActiveWorkers: number;
   readonly backgroundAfterMs: number;
   readonly routerContextTokens: number;
   readonly routerMemoryViewRatio: number;
@@ -21,7 +18,6 @@ export type ProjectLimits = {
 };
 
 export const PROJECT_LIMIT_KEYS = [
-  "maxActiveWorkers",
   "backgroundAfterMs",
   "routerContextTokens",
   "routerMemoryViewRatio",
@@ -30,7 +26,6 @@ export const PROJECT_LIMIT_KEYS = [
 ] as const satisfies readonly (keyof ProjectLimits)[];
 
 export const DEFAULT_PROJECT_LIMITS: ProjectLimits = {
-  maxActiveWorkers: DEFAULT_MAX_ACTIVE_WORKERS,
   backgroundAfterMs: DEFAULT_BACKGROUND_AFTER_MS,
   routerContextTokens: DEFAULT_ROUTER_CONTEXT_TOKENS,
   routerMemoryViewRatio: DEFAULT_ROUTER_MEMORY_VIEW_RATIO,
@@ -82,9 +77,7 @@ export function formatModelProfiles(doc: ModelProfilesDocument | undefined): str
   if (doc.profiles.length === 0 && !notes) return undefined;
   const lines: string[] = [];
   if (doc.profiles.length > 0) {
-    lines.push(
-      "Configured Worker model profiles (pass `profile` name to `ticket` `start` or `send`):",
-    );
+    lines.push("Configured Worker model profiles (pass `profile` to `worker` `dispatch`):");
     for (const profile of doc.profiles) {
       lines.push(`- ${profile.id}: ${profile.description}`);
     }

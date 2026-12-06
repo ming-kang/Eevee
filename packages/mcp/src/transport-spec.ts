@@ -6,7 +6,6 @@ import type {
   McpServerEntry,
   McpStdioServerConfig,
 } from "./config.ts";
-import { mcpOAuthStoreKey } from "./oauth.ts";
 import { definedEnv } from "./transport.ts";
 
 export type ConnectionKey = string;
@@ -37,7 +36,6 @@ export type StdioTransportSpec = TransportSpecBase<McpStdioServerConfig> & {
 export type HttpTransportSpec = TransportSpecBase<McpHttpServerConfig> & {
   readonly transport: "http";
   readonly env: Readonly<Record<string, string>>;
-  readonly oauthStoreKey: string;
 };
 
 export type TransportSpec = StdioTransportSpec | HttpTransportSpec;
@@ -94,10 +92,7 @@ export function resolveTransportSpec(
 ): TransportSpec {
   const config = transportConfig(server.config);
   if ("url" in config) {
-    const configValues = [
-      ...Object.values(config.headers ?? {}),
-      ...(config.oauth?.clientSecret === undefined ? [] : [config.oauth.clientSecret]),
-    ];
+    const configValues = [...Object.values(config.headers ?? {})];
     const identity = {
       transport: "http",
       entry: { name: server.name, config },
@@ -106,7 +101,6 @@ export function resolveTransportSpec(
     return {
       ...identity,
       key: connectionKey(identity),
-      oauthStoreKey: mcpOAuthStoreKey(server.name, config.url),
     };
   }
   const identity = {

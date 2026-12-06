@@ -11,8 +11,6 @@ import {
   ListProjectFilesResponseSchema,
   type ListProjectsResponse,
   ListProjectsResponseSchema,
-  type ListProjectTasksResponse,
-  ListProjectTasksResponseSchema,
   type MemoryForestResponse,
   MemoryForestResponseSchema,
   type MemorySearchResponse,
@@ -33,8 +31,9 @@ import {
   type PutProjectMemoryRequest,
   type UpdateProjectRequest,
 } from "../schemas/project.ts";
-import type { ListTasksOptions } from "./tickets.ts";
+import { type ListProjectTasksResponse, ListProjectTasksResponseSchema } from "../schemas/tasks.ts";
 import { buildQuery, type HttpTransport } from "./transport.ts";
+import type { ListTasksOptions } from "./workers.ts";
 
 export type ProjectStateStreamEvent =
   | { readonly type: "state"; readonly state: ProjectState }

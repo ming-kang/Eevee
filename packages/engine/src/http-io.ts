@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ConversationWindow, EntryId } from "@earendil-works/pi-durable";
 import { bool, int, obj, opt, type Schema, type Static, str } from "@earendil-works/pi-schema";
-import type { ListTicketTasksOptions, OutputReadOptions } from "@eevee/core";
+import type { ListWorkerTasksOptions, OutputReadOptions } from "@eevee/core";
 import {
   type ApiError,
   EntriesQuerySchema,
@@ -204,7 +204,7 @@ export function parseEntriesQuery(url: URL): ListEntriesParams {
   });
 }
 
-export function parseListTasksQuery(url: URL): ListTicketTasksOptions {
+export function parseListTasksQuery(url: URL): ListWorkerTasksOptions {
   return parseQueryWithSchema(url, ListTasksQuerySchema, {
     status: queryString,
     limit: queryInt,
@@ -329,7 +329,8 @@ function parseNonEmptySegment(raw: string, label: string): string {
 
 type PathParams = {
   readonly projectId: string;
-  readonly ticketId: string;
+  readonly noteId: string;
+  readonly workerId: string;
   readonly inboxId: InboxId;
   readonly providerId: string;
   readonly modelId: string;
@@ -341,7 +342,8 @@ type PathParams = {
 
 const PATH_PARAM_PARSERS: { readonly [K in keyof PathParams]: (raw: string) => PathParams[K] } = {
   projectId: (raw) => parseWithSchema(ProjectIdSchema, raw, "projectId"),
-  ticketId: (raw) => parseNonEmptySegment(raw, "ticketId"),
+  noteId: (raw) => parseNonEmptySegment(raw, "noteId"),
+  workerId: (raw) => parseNonEmptySegment(raw, "workerId"),
   inboxId: (raw) => parseWithSchema(InboxIdSchema, raw, "inboxId"),
   providerId: (raw) => parseNonEmptySegment(raw, "providerId"),
   modelId: (raw) => parseNonEmptySegment(raw, "modelId"),

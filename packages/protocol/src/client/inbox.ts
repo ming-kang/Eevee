@@ -3,11 +3,18 @@ import {
   type AnswerInboxRequest,
   type InboxItemResponse,
   InboxItemResponseSchema,
+  ListInboxResponseSchema,
 } from "../schemas/inbox.ts";
 import type { HttpTransport } from "./transport.ts";
 
 export function createInboxClient(transport: HttpTransport) {
   return {
+    listInbox: (projectId: string, signal?: AbortSignal) =>
+      transport.get(
+        `/projects/${encodeURIComponent(projectId)}/inbox`,
+        ListInboxResponseSchema,
+        signal,
+      ),
     answerInbox(
       projectId: string,
       inboxId: InboxId,

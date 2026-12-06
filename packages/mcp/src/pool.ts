@@ -1,6 +1,5 @@
-import { type McpAuthProviderSource, McpServerConnection } from "./connection.ts";
+import { McpServerConnection } from "./connection.ts";
 import { McpServerLog } from "./log.ts";
-import type { McpOAuthCredentialStore, OAuthChallenge } from "./oauth.ts";
 import {
   DEFAULT_CLIENT_INFO,
   DEFAULT_READY_TIMEOUT_MS,
@@ -16,9 +15,6 @@ export type McpConnectionPoolOptions = {
   readonly readyTimeoutMs?: number;
   readonly transientRetryDelayMs?: number;
   readonly sharedLogPath?: string;
-  readonly oauthStore?: McpOAuthCredentialStore;
-  readonly onAuthChallenge?: (serverName: string, challenge: OAuthChallenge) => void;
-  readonly authProvider?: McpAuthProviderSource;
   readonly createTransport?: McpTransportFactory;
 };
 
@@ -67,13 +63,6 @@ export class McpConnectionPool {
         transientRetryDelayMs:
           this.#options.transientRetryDelayMs ?? DEFAULT_TRANSIENT_RETRY_DELAY_MS,
         log: this.log(spec.transport === "stdio" ? spec.logPath : undefined),
-        ...(this.#options.oauthStore === undefined ? {} : { oauthStore: this.#options.oauthStore }),
-        ...(this.#options.onAuthChallenge === undefined
-          ? {}
-          : { onAuthChallenge: this.#options.onAuthChallenge }),
-        ...(this.#options.authProvider === undefined
-          ? {}
-          : { authProvider: this.#options.authProvider }),
         ...(this.#options.createTransport === undefined
           ? {}
           : { createTransport: this.#options.createTransport }),

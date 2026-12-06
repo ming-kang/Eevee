@@ -35,7 +35,7 @@ function toolNames(agent: Agent): string[] {
   return agent.tools.map((tool) => tool.name);
 }
 
-test("live tool policy reconfigures open Tickets, prompts, and newly started Tickets", async () => {
+test("live tool policy reconfigures existing Workers, prompts, and newly dispatched Workers", async () => {
   const dir = await mkdtemp(join(tmpdir(), "eevee-core-tool-policy-"));
   await mkdir(join(dir, ".agents", "skills", "demo"), { recursive: true });
   await writeFile(
@@ -66,11 +66,9 @@ test("live tool policy reconfigures open Tickets, prompts, and newly started Tic
     });
     const p = project;
 
-    const draft1 = await p.tickets.create({ title: "first", body: "first-worker" });
-    const started1 = await p.tickets.start(draft1.ticket.id);
-    assert.ok(started1.ticket.execution);
+    const started1 = await p.workers.dispatch({ description: "first", prompt: "first-worker" });
     const firstConversation = await p.harness.conversation(
-      started1.ticket.execution.conversationId as ConversationId,
+      started1.conversationId as ConversationId,
       BACKGROUND_CONTEXT,
     );
     assert.ok(firstConversation);
@@ -118,11 +116,9 @@ test("live tool policy reconfigures open Tickets, prompts, and newly started Tic
     assert.equal(toolNames(router.agent).includes("ls"), false);
     assert.equal(router.sections.tools?.includes("- ls:"), false);
 
-    const draft2 = await p.tickets.create({ title: "second", body: "second-worker" });
-    const started2 = await p.tickets.start(draft2.ticket.id);
-    assert.ok(started2.ticket.execution);
+    const started2 = await p.workers.dispatch({ description: "second", prompt: "second-worker" });
     const secondConversation = await p.harness.conversation(
-      started2.ticket.execution.conversationId as ConversationId,
+      started2.conversationId as ConversationId,
       BACKGROUND_CONTEXT,
     );
     assert.ok(secondConversation);

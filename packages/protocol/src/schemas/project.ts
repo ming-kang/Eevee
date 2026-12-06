@@ -24,10 +24,10 @@ import {
   UsageStateSchema,
 } from "./common.ts";
 import { InboxItemSchema } from "./inbox.ts";
-import { TicketViewSchema } from "./ticket.ts";
+import { NoteSchema } from "./note.ts";
+import { WorkerSchema } from "./worker.ts";
 
 export * from "./conversation.ts";
-export * from "./ticket.ts";
 
 export const ProjectEnvSchema = unsafe<Record<string, string>>({
   ...map(str()),
@@ -92,7 +92,8 @@ export const ProjectStateSchema = obj({
   projectId: ProjectIdSchema,
   version: int({ minimum: 0 }),
   router: RouterSummarySchema,
-  tickets: arr(TicketViewSchema),
+  notes: arr(NoteSchema),
+  workers: arr(WorkerSchema),
   inbox: arr(InboxItemSchema),
 });
 export type ProjectState = Static<typeof ProjectStateSchema>;
@@ -105,8 +106,7 @@ export type ProjectStateRemovedEvent = Static<typeof ProjectStateRemovedEventSch
 export const ProjectActivitySummarySchema = obj({
   projectId: ProjectIdSchema,
   routerActivity: RouterActivitySchema,
-  activeTicketCount: int({ minimum: 0 }),
-  runningTicketCount: int({ minimum: 0 }),
+  runningWorkerCount: int({ minimum: 0 }),
   pendingInboxCount: int({ minimum: 0 }),
   failedCount: int({ minimum: 0 }),
 });

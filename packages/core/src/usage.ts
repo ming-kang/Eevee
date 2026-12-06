@@ -18,8 +18,8 @@ import {
   DailyUsageDoc,
   type DailyUsageState,
   readProjectIndex,
-  readTickets,
 } from "./docs.ts";
+import { listWorkers } from "./worker-ops.ts";
 
 export { addUsage };
 
@@ -120,13 +120,9 @@ export async function scanDailyUsageDeltas(
     reader.snapshot(DailyUsageDoc, context),
     readProjectIndex(reader, context),
   ]);
-  const tickets = await readTickets(reader, context, index);
+  const workers = await listWorkers(reader, context, index?.workerIds);
   const convIds = new Set<ConversationId>([routerConversationId]);
-  for (const ticket of tickets) {
-    if (ticket.execution !== undefined) {
-      convIds.add(ticket.execution.conversationId as ConversationId);
-    }
-  }
+  for (const worker of workers) convIds.add(worker.conversationId as ConversationId);
 
   const initialCursors = snapshot?.cursors ?? {};
   const scannedDeltas = await Promise.all(

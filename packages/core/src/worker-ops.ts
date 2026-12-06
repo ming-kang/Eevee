@@ -1,0 +1,117 @@
+import type { Context } from "@earendil-works/chord/context";
+import {
+  type ConversationId,
+  configure,
+  type DocumentReader,
+  type Harness,
+} from "@earendil-works/pi-durable";
+import type { DispatchWorkerRequest, Worker } from "@eevee/protocol";
+import { ProjectIndexDoc, readProjectIndex, WorkerDoc } from "./docs.ts";
+import { ProjectError } from "./errors.ts";
+import type { WorkerLauncher } from "./worker-launcher.ts";
+
+export const workerIdFor = (conversationId: number): string => `worker-${conversationId}`;
+
+function copyWorker(worker: Worker): Worker {
+  return {
+    ...worker,
+    ...(worker.model === undefined ? {} : { model: { ...worker.model } }),
+    ...(worker.failure === undefined ? {} : { failure: { ...worker.failure } }),
+    ...(worker.reportRef === undefined ? {} : { reportRef: { ...worker.reportRef } }),
+  };
+}
+
+export async function readWorker(
+  reader: DocumentReader,
+  id: string,
+  context: Context,
+): Promise<Worker> {
+  const worker = (await reader.snapshot(WorkerDoc, id, context))?.worker;
+  if (worker == null) throw new ProjectError("worker_not_found", `Unknown Worker ${id}.`);
+  return copyWorker(worker);
+}
+
+export async function listWorkers(
+  reader: DocumentReader,
+  context: Context,
+  ids?: readonly string[],
+): Promise<Worker[]> {
+  const workerIds = ids ?? (await readProjectIndex(reader, context))?.workerIds ?? [];
+  const docs = await Promise.all(workerIds.map((id) => reader.snapshot(WorkerDoc, id, context)));
+  return docs.flatMap((doc) => (doc?.worker == null ? [] : [copyWorker(doc.worker)]));
+}
+
+export async function dispatchWorker(
+  harness: Harness,
+  launcher: WorkerLauncher,
+  input: DispatchWorkerRequest,
+  context: Context,
+): Promise<Worker> {
+  if (input.prompt.trim() === "")
+    throw new ProjectError("invalid_message", "Worker prompt must not be empty.");
+  const resume = input.resume;
+  const existing = resume === undefined ? undefined : await readWorker(harness, resume, context);
+  const plan = await launcher.planStart({
+    ...(input.profile === undefined ? {} : { profile: input.profile }),
+  });
+  return harness.commit(async (tx) => {
+    const now = Date.now();
+    if (existing !== undefined) {
+      const doc = await tx.doc(WorkerDoc, existing.id, null);
+      const worker = doc.worker;
+      if (worker === null)
+        throw new ProjectError("worker_not_found", `Unknown Worker ${existing.id}.`);
+      if (worker.status === "running" || worker.status === "stopping") {
+        throw new ProjectError("worker_busy", `Worker ${existing.id} is still ${worker.status}.`);
+      }
+      const change = input.profile === undefined ? { cwd: plan.cwd } : plan.agent;
+      await configure(tx, worker.conversationId as ConversationId, change);
+      if (input.profile !== undefined) {
+        if (plan.profileId !== undefined) worker.profile = plan.profileId;
+        if (plan.model !== undefined) worker.model = plan.model;
+      }
+      worker.cwd = plan.cwd;
+      if (input.description !== undefined) worker.description = input.description;
+      worker.status = "running";
+      worker.updatedAt = now;
+      delete worker.failure;
+      doc.pendingPrompt = input.prompt;
+      return copyWorker(worker);
+    }
+
+    const index = await tx.doc(ProjectIndexDoc);
+    const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
+    const id = workerIdFor(conversation.id);
+    const doc = await tx.doc(WorkerDoc, id, null);
+    const worker: Worker = {
+      id,
+      conversationId: conversation.id,
+      ...(input.description === undefined ? {} : { description: input.description }),
+      status: "running",
+      cwd: plan.cwd,
+      ...(plan.profileId === undefined ? {} : { profile: plan.profileId }),
+      ...(plan.model === undefined ? {} : { model: plan.model }),
+      createdAt: now,
+      updatedAt: now,
+    };
+    await configure(tx, conversation.id, plan.agent);
+    doc.worker = worker;
+    doc.pendingPrompt = input.prompt;
+    index.workerIds.push(id);
+    return copyWorker(worker);
+  }, context);
+}
+
+export async function stopWorker(harness: Harness, id: string, context: Context): Promise<Worker> {
+  return harness.commit(async (tx) => {
+    const doc = await tx.doc(WorkerDoc, id, null);
+    const worker = doc.worker;
+    if (worker === null) throw new ProjectError("worker_not_found", `Unknown Worker ${id}.`);
+    if (worker.status === "running") {
+      worker.status = doc.pendingPrompt === undefined ? "stopping" : "stopped";
+      worker.updatedAt = Date.now();
+      delete doc.pendingPrompt;
+    }
+    return copyWorker(worker);
+  }, context);
+}

@@ -3,7 +3,6 @@ import type { ProjectConfig } from "@eevee/core";
 import {
   McpConnectionPool,
   type McpEnv,
-  type McpOAuthCredentialStore,
   type McpScopeContext,
   type McpTransportFactory,
   McpView,
@@ -16,7 +15,6 @@ import type { EngineStore } from "./store.ts";
 export type EngineMcpRuntimeOptions = {
   readonly layout: DataDirLayout;
   readonly store: EngineStore;
-  readonly oauthStore: McpOAuthCredentialStore;
   readonly env?: McpEnv;
   readonly createTransport?: McpTransportFactory;
 };
@@ -29,7 +27,6 @@ export type ProjectMcpBinding = {
 export class EngineMcpRuntime {
   readonly global: McpView;
   readonly globalLogPath: string;
-  readonly oauthStore: McpOAuthCredentialStore;
   readonly env: McpEnv;
   readonly #layout: DataDirLayout;
   readonly #store: EngineStore;
@@ -39,11 +36,9 @@ export class EngineMcpRuntime {
   constructor(options: EngineMcpRuntimeOptions) {
     this.#layout = options.layout;
     this.#store = options.store;
-    this.oauthStore = options.oauthStore;
     this.env = options.env ?? process.env;
     this.globalLogPath = join(options.layout.root, "logs", "mcp.log");
     this.#pool = new McpConnectionPool({
-      oauthStore: options.oauthStore,
       sharedLogPath: this.globalLogPath,
       ...(options.createTransport === undefined
         ? {}
@@ -89,12 +84,6 @@ export class EngineMcpRuntime {
         await view.close();
       },
     };
-  }
-
-  reconnectCredential(storeKey: string): Promise<void> {
-    return this.#pool.reconnectWhere(
-      (spec) => spec.transport === "http" && spec.oauthStoreKey === storeKey,
-    );
   }
 
   async close(): Promise<void> {

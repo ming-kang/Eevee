@@ -6,13 +6,14 @@ import {
 } from "../schemas/mcp.ts";
 import { createInboxClient, type InboxClient } from "./inbox.ts";
 import { createScopedMcpClient, type ScopedMcpClient } from "./mcp.ts";
+import { createNotesClient, type NotesClient } from "./notes.ts";
 import { createProjectsClient, type ProjectsClient } from "./projects.ts";
 import { createProvidersClient, type ProvidersClient } from "./providers.ts";
 import { createRouterClient, type RouterClient } from "./router.ts";
 import { createSettingsClient, type SettingsClient } from "./settings.ts";
 import { createScopedSkillsClient, type ScopedSkillsClient } from "./skills.ts";
-import { createTicketsClient, type TicketsClient } from "./tickets.ts";
 import { type EeveeClientOptions, HttpTransport } from "./transport.ts";
+import { createWorkersClient, type WorkersClient } from "./workers.ts";
 
 export type {
   ConversationStreamEvent,
@@ -23,8 +24,8 @@ export { createInboxClient, type InboxClient } from "./inbox.ts";
 export {
   createScopedMcpClient,
   type ScopedMcpClient,
-  type StreamMcpOAuthOptions,
 } from "./mcp.ts";
+export { createNotesClient, type NotesClient } from "./notes.ts";
 export {
   createProjectsClient,
   type ListProjectFilesOptions,
@@ -49,14 +50,6 @@ export {
 } from "./settings.ts";
 export { createScopedSkillsClient, type ScopedSkillsClient } from "./skills.ts";
 export {
-  createTicketsClient,
-  type ListTasksOptions,
-  type ReadTaskOptions,
-  type StreamTaskOptions,
-  type TaskStreamEvent,
-  type TicketsClient,
-} from "./tickets.ts";
-export {
   buildQuery,
   EeveeApiError,
   type EeveeClientOptions,
@@ -64,6 +57,14 @@ export {
   parseJsonString,
   type SseRequestOptions,
 } from "./transport.ts";
+export {
+  createWorkersClient,
+  type ListTasksOptions,
+  type ReadTaskOptions,
+  type StreamTaskOptions,
+  type TaskStreamEvent,
+  type WorkersClient,
+} from "./workers.ts";
 
 export type GlobalSkillsFlatMethods = {
   readonly listSkills: ScopedSkillsClient["list"];
@@ -77,11 +78,6 @@ export type GlobalMcpFlatMethods = {
   readonly deleteMcpServer: ScopedMcpClient<McpStateResponse>["deleteServer"];
   readonly reconnectMcp: ScopedMcpClient<McpStateResponse>["reconnect"];
   readonly getMcpLogs: ScopedMcpClient<McpStateResponse>["getLogs"];
-  readonly startMcpOAuth: ScopedMcpClient<McpStateResponse>["startOAuth"];
-  readonly streamMcpOAuth: ScopedMcpClient<McpStateResponse>["streamOAuth"];
-  readonly submitMcpOAuthInput: ScopedMcpClient<McpStateResponse>["submitOAuthInput"];
-  readonly cancelMcpOAuth: ScopedMcpClient<McpStateResponse>["cancelOAuth"];
-  readonly logoutMcpOAuth: ScopedMcpClient<McpStateResponse>["logoutOAuth"];
 };
 
 export type ScopedMcpAccessor = {
@@ -93,7 +89,8 @@ export type ScopedMcpAccessor = {
 export type EeveeClient = SettingsClient &
   ProjectsClient &
   RouterClient &
-  TicketsClient &
+  NotesClient &
+  WorkersClient &
   InboxClient &
   ProvidersClient &
   GlobalSkillsFlatMethods &
@@ -109,7 +106,7 @@ export function createEeveeClient(options: EeveeClientOptions): EeveeClient {
   const settings = createSettingsClient(transport);
   const projects = createProjectsClient(transport);
   const router = createRouterClient(transport);
-  const tickets = createTicketsClient(transport);
+  const workers = createWorkersClient(transport);
   const inbox = createInboxClient(transport);
   const providers = createProvidersClient(transport);
   const globalMcp = createScopedMcpClient<McpStateResponse>(transport, McpStateResponseSchema);
@@ -142,18 +139,14 @@ export function createEeveeClient(options: EeveeClientOptions): EeveeClient {
     deleteMcpServer: globalMcp.deleteServer,
     reconnectMcp: globalMcp.reconnect,
     getMcpLogs: globalMcp.getLogs,
-    startMcpOAuth: globalMcp.startOAuth,
-    streamMcpOAuth: globalMcp.streamOAuth,
-    submitMcpOAuthInput: globalMcp.submitOAuthInput,
-    cancelMcpOAuth: globalMcp.cancelOAuth,
-    logoutMcpOAuth: globalMcp.logoutOAuth,
   };
 
   return {
     ...settings,
     ...projects,
     ...router,
-    ...tickets,
+    ...createNotesClient(transport),
+    ...workers,
     ...inbox,
     ...providers,
     ...flatSkills,

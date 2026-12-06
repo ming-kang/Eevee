@@ -22,7 +22,6 @@ import { SkillPolicyMapSchema } from "./skills.ts";
 const CONTEXT_RATIO_SCHEMA = num({ minimum: MIN_CONTEXT_RATIO, maximum: MAX_CONTEXT_RATIO });
 
 export const EngineSettingsSchema = obj({
-  maxActiveWorkers: opt(int({ minimum: 0 })),
   backgroundAfterMs: opt(int({ minimum: 0 })),
   routerContextTokens: opt(int({ minimum: 1 })),
   routerMemoryViewRatio: opt(CONTEXT_RATIO_SCHEMA),
@@ -35,7 +34,6 @@ export const EngineSettingsSchema = obj({
 export type EngineSettings = Static<typeof EngineSettingsSchema>;
 
 export const EngineSettingsPatchSchema = obj({
-  maxActiveWorkers: opt(int({ minimum: 0 })),
   backgroundAfterMs: opt(int({ minimum: 0 })),
   routerContextTokens: opt(int({ minimum: 1 })),
   routerMemoryViewRatio: opt(CONTEXT_RATIO_SCHEMA),
@@ -111,8 +109,8 @@ export const ProjectDiagnosticSchema = obj({
   id: str({ minLength: 1 }),
   title: str({ minLength: 1 }),
   state: oneOf(["active", "not_open"]),
-  activeTickets: opt(int({ minimum: 0 })),
-  totalTickets: opt(int({ minimum: 0 })),
+  runningWorkers: opt(int({ minimum: 0 })),
+  totalWorkers: opt(int({ minimum: 0 })),
   pendingInbox: opt(int({ minimum: 0 })),
   dreamerRunning: bool(),
   dreamer: opt(ProjectDreamerDiagnosticSchema),

@@ -25,12 +25,6 @@ export function redactMcpServerEntry<T extends McpServerEntryInput>(entry: T): T
   if ("env" in clone && clone.env !== undefined) {
     clone.env = redactEnvMap(clone.env);
   }
-  if ("oauth" in clone && clone.oauth?.clientSecret !== undefined) {
-    clone.oauth = {
-      ...clone.oauth,
-      clientSecret: redactSecretValue(clone.oauth.clientSecret),
-    };
-  }
   return clone;
 }
 
@@ -68,23 +62,6 @@ export function restoreMcpServerEntry<T extends McpServerEntryInput>(
       delete clone.env;
     } else {
       clone.env = restored;
-    }
-  }
-
-  if ("oauth" in clone && clone.oauth?.clientSecret !== undefined) {
-    const existingSecret =
-      existing !== undefined && "oauth" in existing ? existing.oauth?.clientSecret : undefined;
-    const restoredSecret = resolveRedactedSecret(clone.oauth.clientSecret, existingSecret);
-    const nextOAuth = { ...clone.oauth };
-    if (restoredSecret === undefined) {
-      delete nextOAuth.clientSecret;
-    } else {
-      nextOAuth.clientSecret = restoredSecret;
-    }
-    if (Object.keys(nextOAuth).length === 0) {
-      delete clone.oauth;
-    } else {
-      clone.oauth = nextOAuth;
     }
   }
 

@@ -1,4 +1,4 @@
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { Usage } from "@earendil-works/pi-ai";
 import {
   type Extension,
@@ -17,14 +17,13 @@ import {
   type TaskManager,
 } from "@eevee/agent";
 import { accumulateUsage, createMemoryExtension, type MemoryBinding } from "@eevee/memory";
-import type { ProjectId } from "@eevee/protocol";
+import type { DispatchWorkerRequest, Worker } from "@eevee/protocol";
 import { CompactionUsageDoc } from "./docs.ts";
 import { createRouterExtension } from "./extensions/router.ts";
 import { createWorkerExtension } from "./extensions/worker.ts";
 import type { OpenProjectDeps } from "./project.ts";
 import type { ProjectConfig } from "./project-config.ts";
 import { SerialPass } from "./serial-pass.ts";
-import type { TicketLauncher } from "./ticket-launcher.ts";
 
 export type CompactionUsageTracker = {
   record(event: CachedCompactionEvent): void;
@@ -76,10 +75,10 @@ export function createCompactionUsageTracker(
 }
 
 export type ProjectExtensionsOptions = {
-  readonly projectId: ProjectId;
   readonly registry: Registry;
   readonly config: () => ProjectConfig;
-  readonly launcher: TicketLauncher;
+  readonly dispatch: (input: DispatchWorkerRequest, context: Context) => Promise<Worker>;
+  readonly stop: (id: string, context: Context) => Promise<Worker>;
   readonly contextDirs: OpenProjectDeps["contextDirs"];
   readonly extensions: OpenProjectDeps["extensions"];
   readonly taskManager: TaskManager;
@@ -109,18 +108,7 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
       resolve: (conversationId) =>
         conversationId === ROOT_CONVERSATION_ID ? options.getMemoryBinding() : undefined,
     }),
-    createRouterExtension({
-      projectId: options.projectId,
-      config,
-      launcher: options.launcher,
-      tasks: options.taskManager,
-      readEntries: async (conversationId, limit, context) => {
-        const conversation = await options.getHarness().conversation(conversationId, context);
-        if (conversation === undefined) return [];
-        const page = await conversation.entries({ order: "descending" }, limit, undefined, context);
-        return [...page.items].reverse();
-      },
-    }),
+    createRouterExtension({ config, dispatch: options.dispatch, stop: options.stop }),
     createWorkerExtension({ config }),
     ...(options.extensions ?? []),
   ];

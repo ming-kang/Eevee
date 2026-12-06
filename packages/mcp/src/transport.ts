@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-  type AuthProvider,
   McpAbortError,
   McpAuthRequiredError,
   McpError,
@@ -15,10 +14,6 @@ import {
   StdioTransport,
   StreamableHttpTransport,
 } from "@earendil-works/pi-mcp";
-import {
-  type McpAuthProvider,
-  McpOAuthAuthorizationRequiredError,
-} from "@earendil-works/pi-mcp/oauth";
 import { expandHome } from "@eevee/agent";
 import { resolveServerEnv, resolveServerHeaders } from "./config.ts";
 import type { TransportSpec } from "./transport-spec.ts";
@@ -41,9 +36,7 @@ const NETWORK_ERROR_CODES = new Set([
 ]);
 
 export function isAuthRequiredError(error: unknown): boolean {
-  return (
-    error instanceof McpOAuthAuthorizationRequiredError || error instanceof McpAuthRequiredError
-  );
+  return error instanceof McpAuthRequiredError;
 }
 
 function errorCodeOf(error: unknown): string | undefined {
@@ -63,12 +56,6 @@ export function isTransientError(error: unknown): boolean {
   if (error instanceof TypeError) return true;
   const code = errorCodeOf(error);
   return code !== undefined && (NETWORK_ERROR_CODES.has(code) || code.startsWith("UND_ERR"));
-}
-
-export function hasSettledMethod(
-  provider: AuthProvider | undefined,
-): provider is AuthProvider & McpAuthProvider {
-  return provider !== undefined && "settled" in provider && typeof provider.settled === "function";
 }
 
 export function definedEnv(
@@ -97,14 +84,12 @@ export type McpTransportFactory = (spec: TransportSpec) => McpTransport;
 
 export function createDefaultTransport(
   spec: TransportSpec,
-  authProvider: AuthProvider | undefined,
   onStderr: (chunk: string) => void,
 ): McpTransport {
   if (spec.transport === "http") {
     return new StreamableHttpTransport({
       url: spec.entry.config.url,
       headers: resolveServerHeaders(spec.entry.config.headers, spec.env),
-      authProvider,
     });
   }
   const { config } = spec.entry;

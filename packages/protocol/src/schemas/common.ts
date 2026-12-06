@@ -14,7 +14,6 @@ import {
   type Schema,
   type Static,
   str,
-  union,
   type ValidationError,
   Validator,
 } from "@earendil-works/pi-schema";
@@ -25,91 +24,16 @@ export const API_PREFIX = "/api" as const;
 export const ProjectIdSchema = str({ pattern: "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$" });
 export type ProjectId = Static<typeof ProjectIdSchema>;
 
-export const TICKET_ID_PATTERN = "ticket-[a-z0-9]{6}";
-export const TICKET_ID_RE = /^ticket-[a-z0-9]{6}$/;
-
-export const TicketIdSchema = str({ pattern: `^${TICKET_ID_PATTERN}$` });
-export type TicketId = Static<typeof TicketIdSchema>;
-
-export const TodoIdSchema = str({ pattern: "^todo-[a-z0-9]{6}$" });
-export type TodoId = Static<typeof TodoIdSchema>;
+export const WorkerIdSchema = str({ pattern: "^worker-[1-9][0-9]*$" });
+export type WorkerId = Static<typeof WorkerIdSchema>;
 
 export const InboxIdSchema = str({ pattern: "^inb-[1-9][0-9]*$" });
 export type InboxId = Static<typeof InboxIdSchema>;
 
-export const TicketStatusSchema = oneOf(["draft", "open", "done", "cancelled"]);
-export type TicketStatus = Static<typeof TicketStatusSchema>;
-
-export const TicketDisplayStatusSchema = oneOf([
-  "draft",
-  "active",
-  "needs_you",
-  "done",
-  "cancelled",
-]);
-export type TicketDisplayStatus = Static<typeof TicketDisplayStatusSchema>;
-
-export const TicketActivitySchema = oneOf(["queued", "running", "failed", "idle"]);
-export type TicketActivity = Static<typeof TicketActivitySchema>;
-
-export const TicketActionSchema = oneOf([
-  "edit",
-  "delete",
-  "start",
-  "send",
-  "pause",
-  "retry",
-  "accept",
-  "cancel",
-  "fork",
-]);
-export type TicketAction = Static<typeof TicketActionSchema>;
-
-export const TicketTodoStatusSchema = oneOf(["pending", "in_progress", "completed"]);
-export type TicketTodoStatus = Static<typeof TicketTodoStatusSchema>;
-
-export const TicketTodoItemSchema = obj({
-  id: TodoIdSchema,
-  content: str({ minLength: 1 }),
-  status: TicketTodoStatusSchema,
-});
-export type TicketTodoItem = Static<typeof TicketTodoItemSchema>;
-
-export const CreateTicketTodoItemSchema = obj({
-  content: str({ minLength: 1 }),
-  status: opt(TicketTodoStatusSchema),
-});
-export type CreateTicketTodoItem = Static<typeof CreateTicketTodoItemSchema>;
-
-export const TicketTodoOpSchema = union([
-  obj({
-    op: lit("add"),
-    content: str({ minLength: 1 }),
-    status: opt(TicketTodoStatusSchema),
-    index: opt(int({ minimum: 0 })),
-  }),
-  obj({
-    op: lit("update"),
-    id: TodoIdSchema,
-    content: opt(str({ minLength: 1 })),
-    status: opt(TicketTodoStatusSchema),
-  }),
-  obj({
-    op: lit("remove"),
-    id: TodoIdSchema,
-  }),
-  obj({
-    op: lit("move"),
-    id: TodoIdSchema,
-    index: int({ minimum: 0 }),
-  }),
-]);
-export type TicketTodoOp = Static<typeof TicketTodoOpSchema>;
-
 export const InboxKindSchema = oneOf(["question", "review", "failure"]);
 export type InboxKind = Static<typeof InboxKindSchema>;
 
-export const InboxStatusSchema = oneOf(["pending", "answered", "dismissed", "expired"]);
+export const InboxStatusSchema = oneOf(["pending", "answered", "dismissed"]);
 export type InboxStatus = Static<typeof InboxStatusSchema>;
 
 export const RouterActivitySchema = oneOf(["idle", "running", "failed"]);

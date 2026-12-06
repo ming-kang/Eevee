@@ -1,91 +1,131 @@
 import type { Context } from "@earendil-works/chord/context";
+import type { JsonValue } from "@earendil-works/chord/json";
 import {
-  type ConversationId,
   defineExtension,
-  type EntryRecord,
+  defineTool,
   section,
+  type ToolExecutionResult,
   wrapSection,
 } from "@earendil-works/pi-durable";
-import type { TaskManager } from "@eevee/agent";
-import type { ProjectId } from "@eevee/protocol";
-import { formatProjectOverview } from "../format.ts";
+import { lit, obj, opt, str, union } from "@earendil-works/pi-schema";
+import { withToolPromptMeta } from "@eevee/agent";
+import {
+  CreateNoteProperties,
+  DispatchWorkerProperties,
+  type DispatchWorkerRequest,
+  ListNotesResponseSchema,
+  ListWorkersResponseSchema,
+  NoteResponseSchema,
+  type Worker,
+  WorkerIdSchema,
+  WorkerResponseSchema,
+} from "@eevee/protocol";
+import { ProjectError } from "../errors.ts";
+import { createNote, listNotes, readNote, updateNote } from "../note-ops.ts";
 import { formatModelProfiles, type ProjectConfig } from "../project-config.ts";
 import { DEFAULT_ROUTER_INSTRUCTIONS, ROUTER_EXTENSION, ROUTER_PREAMBLE } from "../roles.ts";
-import type { TicketLauncher } from "../ticket-launcher.ts";
-import { readProjectState } from "../views.ts";
+import { listWorkers } from "../worker-ops.ts";
 import { createAskUserTool } from "./ask-user.ts";
-import {
-  createRouterTicketTool,
-  DEFAULT_TRANSCRIPT_LIMIT,
-  MAX_TRANSCRIPT_LIMIT,
-  type RouterTicketAction,
-} from "./router-ticket-tool.ts";
+import { toolErrorResult } from "./tool-result.ts";
 
-export { DEFAULT_TRANSCRIPT_LIMIT, MAX_TRANSCRIPT_LIMIT, type RouterTicketAction };
+function result<T extends Record<string, JsonValue>>(data: T): ToolExecutionResult {
+  return { output: [{ type: "text", text: JSON.stringify(data) }], structuredOutput: data };
+}
 
-export type RouterExtensionDeps = {
-  readonly projectId: ProjectId;
+function toolError(error: unknown): ToolExecutionResult {
+  if (error instanceof ProjectError) return toolErrorResult(error.message);
+  throw error;
+}
+
+export function createRouterExtension(deps: {
   readonly config: () => ProjectConfig;
-  readonly launcher: TicketLauncher;
-  readonly tasks: TaskManager;
-  readonly readEntries: (
-    conversationId: ConversationId,
-    limit: number,
-    context: Context,
-  ) => Promise<readonly EntryRecord[]>;
-};
+  readonly dispatch: (input: DispatchWorkerRequest, context: Context) => Promise<Worker>;
+  readonly stop: (id: string, context: Context) => Promise<Worker>;
+}) {
+  const { config } = deps;
+  const reference = str({ minLength: 1, description: "Note id, @note-id, or exact title" });
+  const noteTool = withToolPromptMeta(
+    defineTool({
+      name: "note",
+      description: "List, read, create or update this project's Markdown notes.",
+      parameters: union([
+        obj({ action: lit("list") }),
+        obj({ action: lit("read"), reference }),
+        obj({ action: lit("create"), ...CreateNoteProperties }),
+        obj({
+          action: lit("update"),
+          reference,
+          title: opt(str({ minLength: 1 })),
+          content: opt(str()),
+        }),
+      ]),
+      structuredOutputSchema: union([ListNotesResponseSchema, NoteResponseSchema]),
+      execute: async (args, api, context) => {
+        try {
+          switch (args.action) {
+            case "list":
+              return result({ notes: await listNotes(api, context) });
+            case "read":
+              return result({ note: await readNote(api, args.reference, context) });
+            case "create":
+              return result({ note: await createNote(api, args, context) });
+            case "update":
+              return result({ note: await updateNote(api, args.reference, args, context) });
+          }
+        } catch (error) {
+          return toolError(error);
+        }
+      },
+    }),
+    { promptSnippet: "List, read, create or update Markdown notes" },
+  );
 
-export function createRouterExtension(deps: RouterExtensionDeps) {
-  const { projectId, config } = deps;
-  const ticketTool = createRouterTicketTool({
-    projectId,
-    launcher: deps.launcher,
-    taskManager: deps.tasks,
-    readEntries: deps.readEntries,
-  });
-
-  const askUser = createAskUserTool();
-
-  const projectSection = section("project", () => {
-    const { title, workspaces } = config();
-    return [`Project: ${title}`, "Workspaces:", ...workspaces.map((dir) => `- ${dir}`)].join("\n");
-  });
-
-  const routerRoleSection = section("router-role", () => {
-    const text = (config().routerInstructions ?? DEFAULT_ROUTER_INSTRUCTIONS).trim();
-    return text ? text : undefined;
-  });
-
-  const projectOverviewSection = section("project-overview", async (input, context) => {
-    const state = await readProjectState(input.read, projectId, 0, context, deps.tasks);
-    return formatProjectOverview(state);
-  });
-
-  const modelProfilesSection = section("model-profiles", () => {
-    const text = formatModelProfiles(config().modelProfiles)?.trim();
-    return text ? text : undefined;
-  });
-
-  const projectMemorySection = section("project-memory", () => {
-    const text = config().memory?.trim();
-    return text ? text : undefined;
-  });
+  const workerTool = withToolPromptMeta(
+    defineTool({
+      name: "worker",
+      description:
+        "Dispatch an independent background Worker, resume it by id, list Workers or stop one. Final reports arrive automatically.",
+      parameters: union([
+        obj({ action: lit("dispatch"), ...DispatchWorkerProperties }),
+        obj({ action: lit("list") }),
+        obj({ action: lit("stop"), workerId: WorkerIdSchema }),
+      ]),
+      structuredOutputSchema: union([ListWorkersResponseSchema, WorkerResponseSchema]),
+      execute: async (args, api, context) => {
+        try {
+          switch (args.action) {
+            case "list":
+              return result({ workers: await listWorkers(api, context) });
+            case "dispatch":
+              return result({ worker: await deps.dispatch(args, context) });
+            case "stop":
+              return result({ worker: await deps.stop(args.workerId, context) });
+          }
+        } catch (error) {
+          return toolError(error);
+        }
+      },
+    }),
+    { promptSnippet: "Dispatch, resume, list or stop independent background Workers" },
+  );
 
   return defineExtension({
     name: ROUTER_EXTENSION,
-    tools: [ticketTool, askUser],
+    tools: [noteTool, workerTool, createAskUserTool()],
     sections: [
-      projectSection,
-      routerRoleSection,
-      modelProfilesSection,
-      projectMemorySection,
-      projectOverviewSection,
+      section("project", () => {
+        const { title, workspaces } = config();
+        return [`Project: ${title}`, "Workspaces:", ...workspaces.map((dir) => `- ${dir}`)].join(
+          "\n",
+        );
+      }),
+      section(
+        "router-role",
+        () => (config().routerInstructions ?? DEFAULT_ROUTER_INSTRUCTIONS).trim() || undefined,
+      ),
+      section("model-profiles", () => formatModelProfiles(config().modelProfiles)),
+      section("project-memory", () => config().memory?.trim() || undefined),
     ],
-    wraps: [
-      wrapSection("preamble", (base) => ({
-        ...base,
-        render: () => ROUTER_PREAMBLE,
-      })),
-    ],
+    wraps: [wrapSection("preamble", (base) => ({ ...base, render: () => ROUTER_PREAMBLE }))],
   });
 }

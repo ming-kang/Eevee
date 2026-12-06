@@ -19,10 +19,10 @@ import {
   InboxKindSchema,
   TaskCancelReasonSchema,
   ThinkingLevelSchema,
-  TicketIdSchema,
   type UsageStatePayload,
   UsageStateSchema,
   validateWithSchema,
+  WorkerIdSchema,
 } from "./common.ts";
 
 export const TextContentBlockSchema = obj(
@@ -243,49 +243,19 @@ export const AgentDocPayloadSchema = obj(
 );
 export type AgentDocPayload = Static<typeof AgentDocPayloadSchema>;
 
-export const HandoffNoticeDataSchema = obj(
-  {
-    type: lit("handoff"),
-    ticketId: TicketIdSchema,
-    ticketTitle: str(),
-    epoch: int({ minimum: 1 }),
-    conversationId: int({ minimum: 1 }),
-    answerEntryId: int({ minimum: 1 }),
-  },
-  { open: true },
-);
-export type HandoffNoticeData = Static<typeof HandoffNoticeDataSchema>;
-
-export const ExecutionFailedNoticeDataSchema = obj(
-  {
-    type: lit("execution_failed"),
-    ticketId: TicketIdSchema,
-    ticketTitle: str(),
-    epoch: int({ minimum: 1 }),
-    taskId: opt(int({ minimum: 1 })),
-    reason: str(),
-    detail: opt(str()),
-  },
-  { open: true },
-);
-export type ExecutionFailedNoticeData = Static<typeof ExecutionFailedNoticeDataSchema>;
-
-export const TicketUpdatedNoticeDataSchema = obj(
-  {
-    type: lit("ticket_updated"),
-    ticketId: TicketIdSchema,
-    title: str(),
-    revision: int({ minimum: 1 }),
-  },
-  { open: true },
-);
-export type TicketUpdatedNoticeData = Static<typeof TicketUpdatedNoticeDataSchema>;
+export const WorkerReportNoticeDataSchema = obj({
+  type: lit("worker_report"),
+  workerId: WorkerIdSchema,
+  conversationId: int({ minimum: 1 }),
+  answerEntryId: int({ minimum: 1 }),
+});
+export type WorkerReportNoticeData = Static<typeof WorkerReportNoticeDataSchema>;
 
 export const InboxAnsweredNoticeDataSchema = obj(
   {
     type: lit("inbox_answered"),
     inboxId: InboxIdSchema,
-    ticketId: opt(TicketIdSchema),
+    workerId: opt(WorkerIdSchema),
     kind: InboxKindSchema,
     answers: opt(arr(str())),
     response: opt(str()),
@@ -298,7 +268,7 @@ export const InboxDismissedNoticeDataSchema = obj(
   {
     type: lit("inbox_dismissed"),
     inboxId: InboxIdSchema,
-    ticketId: opt(TicketIdSchema),
+    workerId: opt(WorkerIdSchema),
     kind: InboxKindSchema,
   },
   { open: true },
@@ -306,9 +276,7 @@ export const InboxDismissedNoticeDataSchema = obj(
 export type InboxDismissedNoticeData = Static<typeof InboxDismissedNoticeDataSchema>;
 
 export const NoticeDataSchema = union([
-  HandoffNoticeDataSchema,
-  ExecutionFailedNoticeDataSchema,
-  TicketUpdatedNoticeDataSchema,
+  WorkerReportNoticeDataSchema,
   InboxAnsweredNoticeDataSchema,
   InboxDismissedNoticeDataSchema,
 ]);

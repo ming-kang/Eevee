@@ -11,7 +11,6 @@ import {
   type Resource,
   type ResourceTemplate,
 } from "@earendil-works/pi-mcp";
-import type { OAuthChallenge } from "@earendil-works/pi-mcp/oauth";
 import { deepEqualJson } from "@eevee/protocol";
 import { assertUniqueMcpNamespaces, type McpServerEntry, resolveMcpServerRoles } from "./config.ts";
 import type { McpServerConnection } from "./connection.ts";
@@ -173,10 +172,6 @@ export class McpView implements McpResourceHost {
           : scopedLogPath(binding.entry.config, this.#context),
       );
     return log.getServerLogs(serverName);
-  }
-
-  authChallenge(serverName: string): OAuthChallenge | undefined {
-    return this.#bindings.get(serverName)?.lease?.connection.authChallenge;
   }
 
   async ensureServerReady(

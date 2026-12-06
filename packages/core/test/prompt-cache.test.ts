@@ -95,8 +95,6 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     subscribe: () => () => {},
   };
 
-  let createdTicketId = "";
-
   let project: ProjectHandle | undefined;
   try {
     const config = createProjectConfigCell({
@@ -123,7 +121,13 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
         const text = messageText(last);
         if (text.includes("router-turn-1")) {
           return fauxAssistantMessage(
-            [fauxToolCall("ticket", { action: "create", title: "cachew", body: "worker-turn-1" })],
+            [
+              fauxToolCall("worker", {
+                action: "dispatch",
+                description: "cachew",
+                prompt: "worker-turn-1",
+              }),
+            ],
             { stopReason: "toolUse" },
           );
         }
@@ -133,17 +137,8 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
         if (text.includes("worker-turn-2")) return fauxAssistantMessage("worker-done-2");
         if (text.includes("worker-done-2")) return fauxAssistantMessage("router-saw-worker-2");
       }
-      if (last?.role === "toolResult" && last.toolName === "ticket") {
-        const text = messageText(last);
-        if (text.includes("Created draft ticket")) {
-          createdTicketId = /ticket-[a-z0-9]{6}/.exec(text)?.[0] ?? "";
-          return fauxAssistantMessage(
-            [fauxToolCall("ticket", { action: "start", ticketId: createdTicketId })],
-            { stopReason: "toolUse" },
-          );
-        }
+      if (last?.role === "toolResult" && last.toolName === "worker")
         return fauxAssistantMessage("started cachew");
-      }
       throw new Error(`unexpected context: ${JSON.stringify(context.messages)}`);
     };
     faux.setResponses(Array.from({ length: 20 }, () => brain));
@@ -161,10 +156,10 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     }, "worker handoff observed by router");
     await project.root.waitForIdle(BACKGROUND_CONTEXT);
 
-    const view = await project.tickets.get(createdTicketId);
-    assert.ok(view.ticket.execution);
+    const [worker] = await project.workers.list();
+    assert.ok(worker);
     const workerConv = await project.harness.conversation(
-      view.ticket.execution.conversationId as ConversationId,
+      worker.conversationId as ConversationId,
       BACKGROUND_CONTEXT,
     );
     assert.ok(workerConv);
@@ -184,24 +179,14 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
       "router-role",
       "model-profiles",
       "project-memory",
-      "project-overview",
       "mcp_servers",
     ]);
     assert.equal(routerBaseline.sections?.preamble, ROUTER_PREAMBLE);
     assert.equal(routerBaseline.sections?.instructions, undefined);
-    assert.equal(routerBaseline.sections?.tools?.includes("- worker:"), false);
-    assert.ok(routerBaseline.sections?.tools?.includes("- ticket:"));
+    assert.ok(routerBaseline.sections?.tools?.includes("- worker:"));
+    assert.ok(routerBaseline.sections?.tools?.includes("- note:"));
     assert.ok(routerBaseline.sections?.tools?.includes("- ask_user:"));
-    assert.ok(routerBaseline.sections?.rules?.includes("self-contained briefing"));
     assert.ok(routerBaseline.sections?.rules?.includes("final decisions"));
-
-    const overviewOnlyDelta = routerSysEntries1.at(-1)?.model?.[0] as SystemMessage | undefined;
-    assert.ok(routerSysEntries1.length >= 2);
-    assert.deepEqual(Object.keys(overviewOnlyDelta?.sections ?? {}), ["project-overview"]);
-    assert.equal(
-      Object.values(overviewOnlyDelta?.sections ?? {}).some((value) => value === null),
-      false,
-    );
 
     const workerSysEntries1 = await systemEntries(workerConv);
     const workerBaseline = workerSysEntries1[0]?.model?.[0] as SystemMessage;
@@ -221,7 +206,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     assert.equal(workerBaseline.sections?.preamble, WORKER_PREAMBLE);
     assert.equal(workerBaseline.sections?.instructions, undefined);
     assert.equal(workerBaseline.sections?.["worker-role"]?.includes("You are"), false);
-    assert.ok(workerBaseline.sections?.["worker-role"]?.includes("Ticket"));
+    assert.ok(workerBaseline.sections?.["worker-role"]?.includes("Router"));
     assert.ok(workerBaseline.sections?.rules?.includes("Never poll tasks"));
 
     const routerSysCountBefore = (await systemEntries(project.root)).length;
@@ -235,8 +220,11 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     const routerMemDelta = routerSysAfter.at(-1)?.model?.[0] as SystemMessage;
     assert.deepEqual(Object.keys(routerMemDelta.sections ?? {}), ["project-memory"]);
 
-    await project.tickets.send(createdTicketId, { content: "worker-turn-2" });
-    await workerConv.waitForIdle(BACKGROUND_CONTEXT);
+    await project.workers.dispatch({ resume: worker.id, prompt: "worker-turn-2" });
+    await waitFor(
+      async () => (await systemEntries(workerConv)).length > workerSysCountBefore,
+      "Worker prompt delta",
+    );
     const workerSysAfter = await systemEntries(workerConv);
     assert.equal(workerSysAfter.length, workerSysCountBefore + 1);
     const workerMemDelta = workerSysAfter.at(-1)?.model?.[0] as SystemMessage;
@@ -284,11 +272,9 @@ test("custom routerInstructions and workerInstructions render inside router-role
     await p.router.send("hello");
     await p.root.waitForIdle(BACKGROUND_CONTEXT);
 
-    const draft = await p.tickets.create({ title: "customw", body: "run-custom" });
-    const started = await p.tickets.start(draft.ticket.id);
-    assert.ok(started.ticket.execution);
+    const started = await p.workers.dispatch({ description: "customw", prompt: "run-custom" });
     const workerConv = await project.harness.conversation(
-      started.ticket.execution.conversationId as ConversationId,
+      started.conversationId as ConversationId,
       BACKGROUND_CONTEXT,
     );
     assert.ok(workerConv);
@@ -298,7 +284,6 @@ test("custom routerInstructions and workerInstructions render inside router-role
     const routerSys = (await systemEntries(project.root))[0]?.model?.[0] as SystemMessage;
     assert.ok(routerSys.sections?.["router-role"]?.includes("Custom Router directive."));
     assert.equal(routerSys.sections?.instructions, undefined);
-    assert.equal(Object.keys(routerSys.sections ?? {}).at(-1), "project-overview");
 
     const workerSys = (await systemEntries(workerConv))[0]?.model?.[0] as SystemMessage;
     assert.ok(workerSys.sections?.["worker-role"]?.includes("Custom Worker directive."));

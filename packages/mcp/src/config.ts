@@ -1,7 +1,6 @@
 import {
   mcpNamespace,
   type McpHttpServerConfig as PiMcpHttpServerConfig,
-  type McpOAuthConfig as PiMcpOAuthConfig,
   type McpStdioServerConfig as PiMcpStdioServerConfig,
   validateMcpServerConfig as validateSharedMcpServerConfig,
 } from "@earendil-works/pi-mcp";
@@ -24,7 +23,6 @@ import {
 } from "@eevee/protocol";
 
 export { DEFAULT_MCP_EXPOSURE, MCP_EXPOSURES, type McpExposure };
-export type McpOAuthConfig = PiMcpOAuthConfig;
 export type McpServerRoles = Readonly<McpServerRolesInput>;
 export type ResolvedMcpServerRoles = Readonly<ProtocolMcpServerRoles>;
 

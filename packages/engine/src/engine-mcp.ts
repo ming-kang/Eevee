@@ -8,14 +8,11 @@ import {
 } from "@eevee/mcp";
 import {
   type McpLogsResponse,
-  type McpOAuthEvent,
-  type McpOAuthInputRequest,
   type McpServerEntryInput,
   type McpServerSnapshotPayload,
   type McpStateResponse,
   mergeRedactedHeaders,
   mergeRedactedRecord,
-  type OkResponse,
   type PatchMcpServerRequest,
   PatchMcpServerRequestSchema,
   type ProjectMcpStateResponse,
@@ -24,8 +21,6 @@ import {
   parseWithSchema,
   type ReconnectMcpRequest,
   type ReconnectMcpResponse,
-  resolveRedactedSecret,
-  type StartMcpOAuthResponse,
   type UpsertGlobalMcpServerRequest,
   type UpsertMcpServerRequest,
 } from "@eevee/protocol";
@@ -35,10 +30,8 @@ import {
   restoreMcpServerMap,
 } from "./config-redaction.ts";
 import { EngineError, guardAsync, guardSync } from "./engine-error.ts";
-import { type EngineMcpDeps, releaseUnreferencedOAuth } from "./engine-mcp-deps.ts";
-import { scopedMcpOAuth } from "./engine-mcp-oauth.ts";
+import type { EngineMcpDeps } from "./engine-mcp-deps.ts";
 import {
-  collectReferencedOAuthKeys,
   getMcpServersRecord,
   KV_MCP_SERVERS,
   pruneOrphanProjectMcpOverrides,
@@ -71,15 +64,6 @@ export type ScopedMcpHandle<
   deleteServer(serverName: string): Promise<TState>;
   reconnect(input?: ReconnectMcpRequest): Promise<ReconnectMcpResponse>;
   getLogs(serverName: string): McpLogsResponse;
-  startOAuth(serverName: string): Promise<StartMcpOAuthResponse>;
-  subscribeOAuth(
-    serverName: string,
-    sessionId: string,
-    onEvent: (event: McpOAuthEvent) => void,
-  ): () => void;
-  submitOAuthInput(serverName: string, sessionId: string, input: McpOAuthInputRequest): OkResponse;
-  cancelOAuth(serverName: string, sessionId: string): OkResponse;
-  logoutOAuth(serverName: string): Promise<OkResponse>;
 };
 
 export type GlobalMcpHandle = ScopedMcpHandle<
@@ -109,16 +93,6 @@ const NULLABLE_SCALAR_FIELDS = [
   "url",
 ] as const;
 
-const OAUTH_SCALAR_FIELDS = [
-  "clientId",
-  "callbackPort",
-  "callbackUrl",
-  "scope",
-  "clientName",
-  "clientRegistration",
-  "authServerMetadataUrl",
-] as const;
-
 function applyMcpServerPatch(
   current: McpServerEntryInput | undefined,
   patch: PatchMcpServerRequest,
@@ -131,7 +105,6 @@ function applyMcpServerPatch(
     if (patch.type === "stdio") {
       if (patch.url === undefined) delete next.url;
       if (patch.headers === undefined) delete next.headers;
-      if (patch.oauth === undefined) delete next.oauth;
     } else {
       if (patch.command === undefined) delete next.command;
       if (patch.args === undefined) delete next.args;
@@ -279,41 +252,6 @@ function applyMcpServerPatch(
     }
   }
 
-  if (patch.oauth === null) {
-    delete next.oauth;
-  } else if (patch.oauth !== undefined) {
-    const secretSource =
-      current !== undefined && "oauth" in current
-        ? current.oauth?.clientSecret
-        : fallback !== undefined && "oauth" in fallback
-          ? fallback.oauth?.clientSecret
-          : undefined;
-    const merged: Record<string, unknown> = isRecord(next.oauth) ? { ...next.oauth } : {};
-    for (const field of OAUTH_SCALAR_FIELDS) {
-      const value = patch.oauth[field];
-      if (value === null) {
-        delete merged[field];
-      } else if (value !== undefined) {
-        merged[field] = value;
-      }
-    }
-    if (patch.oauth.clientSecret === null) {
-      delete merged.clientSecret;
-    } else if (patch.oauth.clientSecret !== undefined) {
-      const resolvedSecret = resolveRedactedSecret(patch.oauth.clientSecret, secretSource);
-      if (resolvedSecret === undefined) {
-        delete merged.clientSecret;
-      } else {
-        merged.clientSecret = resolvedSecret;
-      }
-    }
-    if (Object.keys(merged).length === 0) {
-      delete next.oauth;
-    } else {
-      next.oauth = merged;
-    }
-  }
-
   return next;
 }
 
@@ -398,13 +336,11 @@ async function replaceMcpServers(
   if (parsed.errors.length > 0) {
     throw new EngineError(400, "invalid_mcp_config", parsed.errors.join("; "));
   }
-  const previousCredentials = collectReferencedOAuthKeys(deps.store);
   const nextServers = normalizeMcpServerMap(parsed.servers);
   deps.store.transaction(() => {
     deps.store.setKv(KV_MCP_SERVERS, nextServers);
     pruneOrphanProjectMcpOverrides(deps.store, nextServers);
   });
-  await releaseUnreferencedOAuth(deps, previousCredentials);
   await deps.configApplied();
   return getMcpState(deps);
 }
@@ -535,7 +471,6 @@ function mutateProjectMcpServers(
   return deps.mutationQueue.enqueue(`project-mcp:${projectId}`, async () => {
     deps.assertOpen();
     deps.requireProject(projectId);
-    const previousCredentials = collectReferencedOAuthKeys(deps.store);
     deps.store.transaction(() => {
       const globalServers = getMcpServersRecord(deps.store);
       const current = deps.store.getProjectMcpServers(projectId) ?? {};
@@ -549,34 +484,18 @@ function mutateProjectMcpServers(
         Object.keys(normalizedProjectServers).length === 0 ? null : normalizedProjectServers,
       );
     });
-    await releaseUnreferencedOAuth(deps, previousCredentials);
     await deps.configApplied(projectId);
     return getProjectMcpState(deps, projectId);
   });
 }
 
-type ScopedMcpCommon = Pick<
-  ScopedMcpHandle,
-  | "reconnect"
-  | "getLogs"
-  | "startOAuth"
-  | "subscribeOAuth"
-  | "submitOAuthInput"
-  | "cancelOAuth"
-  | "logoutOAuth"
->;
+type ScopedMcpCommon = Pick<ScopedMcpHandle, "reconnect" | "getLogs">;
 
 function buildScopeCommon(deps: EngineMcpDeps, scope: McpScope): ScopedMcpCommon {
   const { assertOpen } = deps;
-  const oauth = scopedMcpOAuth(deps, scope);
   return {
     reconnect: guardAsync(assertOpen, (input = {}) => reconnectScope(deps, scope, input)),
     getLogs: guardSync(assertOpen, (serverName) => getScopeLogs(deps, scope, serverName)),
-    startOAuth: guardAsync(assertOpen, oauth.start),
-    subscribeOAuth: guardSync(assertOpen, oauth.subscribe),
-    submitOAuthInput: guardSync(assertOpen, oauth.submitInput),
-    cancelOAuth: guardSync(assertOpen, oauth.cancel),
-    logoutOAuth: guardAsync(assertOpen, oauth.logout),
   };
 }
 

@@ -19,7 +19,7 @@ async function waitFor(check: () => Promise<boolean>, description: string): Prom
   }
 }
 
-test("project config changes reconfigure the Router and launch queued Tickets when the worker limit rises", async () => {
+test("project config changes reconfigure the Router and dispatch Workers immediately", async () => {
   const dir = await mkdtemp(join(tmpdir(), "eevee-core-project-config-"));
   const faux = fauxProvider({ models: [{ id: "faux-1" }, { id: "faux-2" }] });
   const models = createModels();
@@ -29,7 +29,6 @@ test("project config changes reconfigure the Router and launch queued Tickets wh
   const config = createProjectConfigCell({
     workspaces: [dir],
     modelSlots: { router, worker: router },
-    limits: { maxActiveWorkers: 0 },
   });
 
   let project: ProjectHandle | undefined;
@@ -44,9 +43,8 @@ test("project config changes reconfigure the Router and launch queued Tickets wh
     const routerModel = async () =>
       (await opened.harness.snapshot(AgentDoc, opened.root.id, BACKGROUND_CONTEXT))?.model;
 
-    const draft = await opened.tickets.create({ title: "Queued", body: "queued-work" });
-    const started = await opened.tickets.start(draft.ticket.id);
-    assert.equal(started.activity, "queued");
+    const started = await opened.workers.dispatch({ description: "Queued", prompt: "queued-work" });
+    assert.equal(started.status, "running");
     assert.deepEqual(await routerModel(), router);
 
     config.update((current) => ({
@@ -55,13 +53,9 @@ test("project config changes reconfigure the Router and launch queued Tickets wh
     }));
     await opened.configApplied();
     assert.deepEqual(await routerModel(), { ...router, modelId: "faux-2" });
-    assert.equal((await opened.tickets.get(draft.ticket.id)).activity, "queued");
-
-    config.update((current) => ({ ...current, limits: { maxActiveWorkers: 1 } }));
-    await opened.configApplied();
     await waitFor(
-      async () => (await opened.tickets.get(draft.ticket.id)).activity !== "queued",
-      "queued Ticket to launch",
+      async () => (await opened.workers.get(started.id)).status === "finished",
+      "Worker finished without a start action",
     );
   } finally {
     await project?.close();

@@ -29,9 +29,9 @@ export const WORKER_EXTENSIONS = [
   WORKER_EXTENSION,
 ] as const;
 
-export const ROUTER_COLLAB_TOOLS = ["ticket", "ask_user"] as const;
+export const ROUTER_COLLAB_TOOLS = ["note", "worker", "ask_user"] as const;
 
-export const WORKER_COLLAB_TOOLS = ["ticket"] as const;
+export const WORKER_COLLAB_TOOLS = [] as const;
 
 export type ModelSlot = "router" | "worker" | "dreamer";
 export type ModelSlots = Partial<Record<ModelSlot, ModelChoice>>;
@@ -58,25 +58,18 @@ export type RoleAgentOptions = RoleSelection & {
 };
 
 export const ROUTER_PREAMBLE =
-  "You are Router, the user's primary coordinator. Inspect files, shape Tickets, delegate execution by starting Tickets, and protect the user's attention with Inbox items.";
+  "You are Router, the user's primary coordinator. Inspect files, collaborate on Markdown Notes, delegate work to background Workers, and use Inbox for decisions that need the user.";
 
 export const WORKER_PREAMBLE =
-  "You are a Worker, an agent running in your assigned workspace. Complete your assigned Ticket using your tools, verify changes, and report concisely to the Router.";
+  "You are a background Worker. Carry out the Router's request in the bound workspaces, verify the result, and report concisely.";
 
-export const DEFAULT_ROUTER_INSTRUCTIONS = `Coordinate work through Tickets and Inbox items while keeping direct inspection, synthesis, and user communication in your own hands.
+export const DEFAULT_ROUTER_INSTRUCTIONS = `Keep direct inspection, synthesis, and communication in your own hands.
+- Use note(list/read/create/update) for Markdown drafts. Resolve user references like @note-… or a note title with note(read).
+- Dispatch a Worker directly for clear, reversible work. Give it a self-contained prompt and the relevant files or note content. If it already has the context, dispatch with resume set to its Worker id.
+- Workers report back automatically. Do not poll for completion or ask the user to launch work.
+- Use ask_user for missing information, high-impact decisions, or reviews that need the user's attention.`;
 
-- 1 Ticket = 1 execution session: shape requirements in a draft Ticket with ticket(create/edit), start execution with ticket(start), and iterate on follow-ups or fixes with ticket(send) so the execution session retains warm context. Avoid concurrent open Tickets editing the same files.
-- Verify before closing: execution handoffs and failures reach only you. Inspect changes, test evidence, and logs via ticket(logs) before closing a Ticket with ticket(accept) or ticket(cancel) and reporting outcomes and remaining risks to the user.
-- Protect user attention: use ask_user only for decisions, review requests, or failure escalations that require the user, attaching ticketId when tied to a Ticket.
-- Match model profiles to the task: pass profile to ticket(start/send) — lighter profiles for mechanical edits or quick checks, stronger ones for architecture and hard debugging.`;
-
-export const DEFAULT_WORKER_INSTRUCTIONS = `Your first message is the initial Ticket briefing. Complete the assigned Ticket without expanding its scope: when asked only to investigate, do not modify files; prefer editing existing files over creating new ones, never create unsolicited documentation or report files, and verify changes with the project's checks.
-
-Messages arriving later are updates from the Router or the user; the newest instruction wins. If the briefing is ambiguous, pick a reasonable interpretation within scope and state it.
-
-When your turn ends with no active background tasks, your final reply is automatically handed off to the Router:
-- If blocked on a missing decision or information, stop calling tools and ask your question clearly in your final reply.
-- When finished, lead with the outcome, then key findings, files changed, verification run and its result, and anything still blocked; cite paths with line numbers.`;
+export const DEFAULT_WORKER_INSTRUCTIONS = `Follow the latest Router prompt, work only in the bound workspaces, and do not expand the scope. Verify changes before reporting them. Your final reply is automatically sent to the Router: state the outcome, key findings, changes, checks run, and anything still blocked.`;
 
 export function parseModelSpec(spec: string, models: Models): ModelChoice | undefined {
   const separator = spec.indexOf("/");

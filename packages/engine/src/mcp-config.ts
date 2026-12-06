@@ -1,11 +1,6 @@
 import { map } from "@earendil-works/pi-schema";
 import { isRecord } from "@eevee/agent";
-import {
-  type McpServerEntry,
-  mcpOAuthStoreKey,
-  parseMcpConfig,
-  resolveEffectiveMcpServers,
-} from "@eevee/mcp";
+import { type McpServerEntry, parseMcpConfig, resolveEffectiveMcpServers } from "@eevee/mcp";
 import {
   isMcpOverrideEntry,
   type McpServerConfigPayload,
@@ -21,11 +16,6 @@ export const KV_MCP_SERVERS = "mcp_servers";
 
 export const McpServersMapSchema = map(McpServerConfigSchema);
 const McpServerEntryMapSchema = map(McpServerEntryInputSchema);
-
-export type OAuthCredentialRef = {
-  readonly name: string;
-  readonly url: string;
-};
 
 export function getMcpServersRecord(store: EngineStore): Record<string, McpServerConfigPayload> {
   return store.getKvParsed(KV_MCP_SERVERS, McpServersMapSchema) ?? {};
@@ -70,31 +60,13 @@ export function projectMcpEntries(store: EngineStore, projectId: string): McpSer
   ).entries;
 }
 
-function httpUrlOfMcpRecord(raw: unknown): string | undefined {
+function _httpUrlOfMcpRecord(raw: unknown): string | undefined {
   if (!isRecord(raw)) return undefined;
   if (typeof raw.url !== "string" || !URL.canParse(raw.url)) return undefined;
   if (raw.type !== undefined && raw.type !== "http" && raw.type !== "streamable-http") {
     return undefined;
   }
   return raw.url;
-}
-
-export function collectReferencedOAuthKeys(store: EngineStore): Map<string, OAuthCredentialRef> {
-  const keys = new Map<string, OAuthCredentialRef>();
-  const addFromMap = (servers: Readonly<Record<string, unknown>>) => {
-    for (const [name, raw] of Object.entries(servers)) {
-      const url = httpUrlOfMcpRecord(raw);
-      if (url !== undefined) keys.set(mcpOAuthStoreKey(name, url), { name, url });
-    }
-  };
-  const globalServers = getMcpServersRecord(store);
-  addFromMap(globalServers);
-  for (const project of store.listProjectMcpEntries()) {
-    if (project.servers !== undefined) {
-      addFromMap(resolveEffectiveProjectMcp(globalServers, project.servers).effectiveServers);
-    }
-  }
-  return keys;
 }
 
 export function pruneOrphanProjectMcpOverrides(

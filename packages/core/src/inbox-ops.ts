@@ -12,17 +12,14 @@ import {
   type InboxId,
   type InboxItem,
   InboxItemDoc,
-  type InboxKind,
   type InboxPayload,
   ProjectIndexDoc,
-  type ProjectIndexState,
   type QuestionItem,
   readInboxItem,
-  resolveTicketDoc,
-  type TicketId,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { admitNotice } from "./notice.ts";
+import { readWorker } from "./worker-ops.ts";
 
 export type InboxMutationHost = DocumentReader & {
   commit<T>(change: (tx: Tx) => T | Promise<T>, context: Context): Promise<T>;
@@ -33,46 +30,26 @@ export type InboxMutationHost = DocumentReader & {
 export type CreateInboxItemInput =
   | {
       readonly kind: "question";
-      readonly ticketId?: string;
+      readonly workerId?: string;
       readonly items: readonly QuestionItem[];
     }
   | {
       readonly kind: "review";
-      readonly ticketId?: string;
+      readonly workerId?: string;
       readonly summary: string;
       readonly answerRef?: EntryRef;
     }
   | {
       readonly kind: "failure";
-      readonly ticketId?: string;
+      readonly workerId?: string;
       readonly message: string;
       readonly detail?: string;
     };
 
-export async function expirePendingInboxInTx(
-  tx: Tx,
-  index: ProjectIndexState,
-  ticketId: TicketId,
-  now: number,
-  kind?: InboxKind,
-): Promise<void> {
-  for (const inboxId of index.inboxOrder) {
-    const item = await tx.doc(InboxItemDoc, inboxId, null);
-    if (
-      item.status === "pending" &&
-      item.ticketId === ticketId &&
-      (kind === undefined || item.kind === kind)
-    ) {
-      item.status = "expired";
-      item.updatedAt = now;
-    }
-  }
-}
-
 export function formatInboxAnsweredNotice(item: InboxItem): string {
-  const ticketSuffix = item.ticketId === undefined ? "" : ` (${item.ticketId})`;
+  const workerSuffix = item.workerId === undefined ? "" : ` (${item.workerId})`;
   if (item.payload.kind === "question") {
-    const lines = [`User answered inbox item ${item.id}${ticketSuffix}:`];
+    const lines = [`User answered inbox item ${item.id}${workerSuffix}:`];
     const answers = item.payload.answers ?? [];
     for (let i = 0; i < item.payload.items.length; i += 1) {
       const q = item.payload.items[i];
@@ -83,21 +60,21 @@ export function formatInboxAnsweredNotice(item: InboxItem): string {
   }
   if (item.payload.kind === "review") {
     return [
-      `User responded to review inbox item ${item.id}${ticketSuffix}:`,
+      `User responded to review inbox item ${item.id}${workerSuffix}:`,
       `Summary: ${item.payload.summary}`,
       `Response: ${item.payload.response ?? ""}`,
     ].join("\n");
   }
   return [
-    `User responded to failure inbox item ${item.id}${ticketSuffix}:`,
+    `User responded to failure inbox item ${item.id}${workerSuffix}:`,
     `Failure: ${item.payload.message}`,
     `Response: ${item.payload.response ?? ""}`,
   ].join("\n");
 }
 
 export function formatInboxDismissedNotice(item: InboxItem): string {
-  const ticketSuffix = item.ticketId === undefined ? "" : ` (${item.ticketId})`;
-  return `User dismissed ${item.kind} inbox item ${item.id}${ticketSuffix}.`;
+  const workerSuffix = item.workerId === undefined ? "" : ` (${item.workerId})`;
+  return `User dismissed ${item.kind} inbox item ${item.id}${workerSuffix}.`;
 }
 
 export async function createInboxItem(
@@ -105,10 +82,10 @@ export async function createInboxItem(
   input: CreateInboxItemInput,
   context: Context = BACKGROUND_CONTEXT,
 ): Promise<InboxItem> {
-  const ticketId =
-    input.ticketId === undefined || input.ticketId.trim() === ""
+  const workerId =
+    input.workerId === undefined || input.workerId.trim() === ""
       ? undefined
-      : (await resolveTicketDoc(host, input.ticketId, context)).id;
+      : (await readWorker(host, input.workerId, context)).id;
 
   let payload: InboxPayload;
   if (input.kind === "question") {
@@ -156,22 +133,31 @@ export async function createInboxItem(
     };
   }
 
-  return host.commit(async (tx) => {
-    const index = await tx.doc(ProjectIndexDoc);
-    const id = `inb-${index.nextInboxSeq}` as InboxId;
-    index.nextInboxSeq += 1;
-    index.inboxOrder.push(id);
-    const now = host.now?.() ?? Date.now();
-    const doc = await tx.doc(InboxItemDoc, id, null);
-    doc.id = id;
-    if (ticketId !== undefined) doc.ticketId = ticketId;
-    doc.kind = input.kind;
-    doc.status = "pending";
-    doc.payload = payload;
-    doc.createdAt = now;
-    doc.updatedAt = now;
-    return cloneInboxItemDoc(doc);
-  }, context);
+  return host.commit(
+    (tx) => appendInboxItem(tx, payload, workerId, host.now?.() ?? Date.now()),
+    context,
+  );
+}
+
+export async function appendInboxItem(
+  tx: Tx,
+  payload: InboxPayload,
+  workerId: string | undefined,
+  now: number,
+): Promise<InboxItem> {
+  const index = await tx.doc(ProjectIndexDoc);
+  const id = `inb-${index.nextInboxSeq}`;
+  index.nextInboxSeq += 1;
+  index.inboxOrder.push(id);
+  const doc = await tx.doc(InboxItemDoc, id, null);
+  doc.id = id;
+  if (workerId !== undefined) doc.workerId = workerId;
+  doc.kind = payload.kind;
+  doc.status = "pending";
+  doc.payload = payload;
+  doc.createdAt = now;
+  doc.updatedAt = now;
+  return cloneInboxItemDoc(doc);
 }
 
 function validateAndApplyInboxAnswer(
@@ -291,8 +277,8 @@ export async function answerInboxItem(
         type: "inbox_answered",
         inboxId: result.id,
         kind: result.kind,
-        ...(result.ticketId === undefined ? {} : { ticketId: result.ticketId }),
-        ...(answers === undefined ? {} : { answers }),
+        ...(result.workerId === undefined ? {} : { workerId: result.workerId }),
+        ...(answers === undefined ? {} : { answers: [...answers] }),
         ...(response === undefined ? {} : { response }),
       },
       requestId: `eevee.inbox.answered:${result.id}`,
@@ -339,7 +325,7 @@ export async function dismissInboxItem(
         type: "inbox_dismissed",
         inboxId: result.id,
         kind: result.kind,
-        ...(result.ticketId === undefined ? {} : { ticketId: result.ticketId }),
+        ...(result.workerId === undefined ? {} : { workerId: result.workerId }),
       },
       requestId: `eevee.inbox.dismissed:${result.id}`,
       whenBusy: "followUp",

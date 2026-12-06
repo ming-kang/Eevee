@@ -18,6 +18,7 @@ import {
   unknown,
   unsafe,
 } from "@earendil-works/pi-schema";
+import { MAX_MESSAGE_ATTACHMENTS } from "../file-parts.ts";
 
 export * from "./conversation-docs.ts";
 
@@ -168,3 +169,18 @@ export const CompactConversationRequestSchema = obj({
   instructions: opt(str()),
 });
 export type CompactConversationRequest = Static<typeof CompactConversationRequestSchema>;
+
+export const SendMessageRequestSchema = union([
+  obj({
+    text: str({ minLength: 1 }),
+    attachments: opt(arr(MessageAttachmentSchema, { maxItems: MAX_MESSAGE_ATTACHMENTS })),
+  }),
+  obj({
+    text: opt(str()),
+    attachments: arr(MessageAttachmentSchema, {
+      minItems: 1,
+      maxItems: MAX_MESSAGE_ATTACHMENTS,
+    }),
+  }),
+]);
+export type SendMessageRequest = Static<typeof SendMessageRequestSchema>;

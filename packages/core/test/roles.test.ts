@@ -63,10 +63,10 @@ test("Router uses readonly tools and binary-forest memory in prompt-cache extens
   assert.equal(router.has(AGENT_EXTENSIONS.codingTools), false);
   assert.equal(router.has(AGENT_EXTENSIONS.tasks), false);
   assert.equal(router.has(AGENT_EXTENSIONS.cachedCompaction), false);
-  assert.deepEqual(ROUTER_COLLAB_TOOLS, ["ticket", "ask_user"]);
+  assert.deepEqual(ROUTER_COLLAB_TOOLS, ["note", "worker", "ask_user"]);
 });
 
-test("Worker uses coding tools, tasks, cached compaction, and ticket", () => {
+test("Worker uses coding tools, tasks, and cached compaction", () => {
   assert.deepEqual(WORKER_EXTENSIONS, [
     AGENT_EXTENSIONS.codingTools,
     AGENT_EXTENSIONS.shellPaths,
@@ -77,18 +77,18 @@ test("Worker uses coding tools, tasks, cached compaction, and ticket", () => {
   const worker = new Set<string>(WORKER_EXTENSIONS);
   assert.equal(worker.has(AGENT_EXTENSIONS.readonlyTools), false);
   assert.equal(worker.has(MEMORY_EXTENSION), false);
-  assert.deepEqual(WORKER_COLLAB_TOOLS, ["ticket"]);
+  assert.deepEqual(WORKER_COLLAB_TOOLS, []);
 });
 
 test("role preambles define identity concisely and default instructions omit redundant identity", () => {
   assert.ok(ROUTER_PREAMBLE.startsWith("You are Router,"));
-  assert.ok(WORKER_PREAMBLE.startsWith("You are a Worker,"));
+  assert.ok(WORKER_PREAMBLE.startsWith("You are a background Worker."));
   assert.equal(DEFAULT_ROUTER_INSTRUCTIONS.includes("You are"), false);
   assert.equal(DEFAULT_WORKER_INSTRUCTIONS.includes("You are"), false);
   assert.equal(DEFAULT_ROUTER_INSTRUCTIONS.includes("worker("), false);
-  assert.ok(DEFAULT_ROUTER_INSTRUCTIONS.includes("ticket("));
+  assert.ok(DEFAULT_ROUTER_INSTRUCTIONS.includes("note("));
   assert.ok(DEFAULT_ROUTER_INSTRUCTIONS.includes("ask_user"));
-  assert.ok(DEFAULT_WORKER_INSTRUCTIONS.includes("Ticket"));
+  assert.ok(DEFAULT_WORKER_INSTRUCTIONS.includes("Router"));
   assert.equal(DEFAULT_WORKER_INSTRUCTIONS.includes("message_router"), false);
 });
 

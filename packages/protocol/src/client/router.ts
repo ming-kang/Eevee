@@ -1,6 +1,9 @@
 import { type OkResponse, OkResponseSchema } from "../schemas/common.ts";
-import type { CompactConversationRequest, ListEntriesResponse } from "../schemas/conversation.ts";
-import type { SendMessageRequest } from "../schemas/ticket.ts";
+import type {
+  CompactConversationRequest,
+  ListEntriesResponse,
+  SendMessageRequest,
+} from "../schemas/conversation.ts";
 import {
   type ConversationStreamEvent,
   type ListEntriesOptions,

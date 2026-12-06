@@ -38,9 +38,7 @@ import {
 } from "./config-redaction.ts";
 import type { DataDirLayout } from "./data-dir.ts";
 import { EngineError, guardAsync, guardSync } from "./engine-error.ts";
-import { type EngineMcpDeps, releaseUnreferencedOAuth } from "./engine-mcp-deps.ts";
 import {
-  collectReferencedOAuthKeys,
   getMcpServersRecord,
   KV_MCP_SERVERS,
   McpServersMapSchema,
@@ -62,7 +60,6 @@ export const KV_SKILLS_POLICY = "skills_policy";
 
 export type EngineDefaults = {
   readonly defaultModelSlots?: ModelSlots;
-  readonly maxActiveWorkers?: number;
   readonly backgroundAfterMs?: number;
   readonly routerContextTokens?: number;
   readonly routerMemoryViewRatio?: number;
@@ -111,11 +108,6 @@ export function mergeEngineSettings(
           : undefined
         : current.routerInstructions;
   return {
-    ...(validated.maxActiveWorkers !== undefined
-      ? { maxActiveWorkers: validated.maxActiveWorkers }
-      : current.maxActiveWorkers !== undefined
-        ? { maxActiveWorkers: current.maxActiveWorkers }
-        : {}),
     ...(validated.backgroundAfterMs !== undefined
       ? { backgroundAfterMs: validated.backgroundAfterMs }
       : current.backgroundAfterMs !== undefined
@@ -263,7 +255,6 @@ async function readOptionalFileText(filePath: string): Promise<string | undefine
 
 export type ImportConfigDeps = ExportConfigDeps & {
   readonly modelRuntime: ModelRuntime;
-  readonly mcp: Pick<EngineMcpDeps, "store" | "runtime" | "oauthSessions">;
   readonly mutationQueue: KeyedSerialQueue;
   readonly assertOpen: () => void;
   readonly env: Readonly<Record<string, string | undefined>> | undefined;
@@ -336,7 +327,6 @@ export async function importEngineConfig(
     }
 
     const nextGlobalMcp = normalizeMcpServerMap(parsedMcp.servers);
-    const previousCredentials = collectReferencedOAuthKeys(deps.store);
     let kvSnapshots: readonly {
       readonly key: string;
       readonly present: boolean;
@@ -410,7 +400,6 @@ export async function importEngineConfig(
       throw error;
     }
 
-    await releaseUnreferencedOAuth(deps.mcp, previousCredentials);
     return exportEngineConfig(deps);
   });
 }
