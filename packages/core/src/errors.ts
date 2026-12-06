@@ -3,6 +3,7 @@ export type ProjectErrorCode =
   | "invalid_action"
   | "note_not_found"
   | "note_ambiguous"
+  | "ticket_not_found"
   | "worker_not_found"
   | "worker_busy"
   | "invalid_profile"

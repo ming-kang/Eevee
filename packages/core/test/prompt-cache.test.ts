@@ -198,6 +198,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
       "cwd",
       "agent-context",
       "skills",
+      "project",
       "worker-role",
       "project-memory",
       "mcp_servers",

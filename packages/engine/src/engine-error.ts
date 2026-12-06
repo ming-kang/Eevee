@@ -60,6 +60,7 @@ const PROJECT_ERROR_HTTP: Record<ProjectErrorCode, readonly [status: number, cod
   invalid_action: [409, "invalid_action"],
   note_not_found: [404, "note_not_found"],
   note_ambiguous: [400, "note_ambiguous"],
+  ticket_not_found: [404, "ticket_not_found"],
   worker_not_found: [404, "worker_not_found"],
   worker_busy: [409, "worker_busy"],
   invalid_profile: [400, "invalid_request"],

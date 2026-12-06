@@ -78,6 +78,7 @@ export type ProjectExtensionsOptions = {
   readonly registry: Registry;
   readonly config: () => ProjectConfig;
   readonly dispatch: (input: DispatchWorkerRequest, context: Context) => Promise<Worker>;
+  readonly message: (id: string, content: string, context: Context) => Promise<Worker>;
   readonly stop: (id: string, context: Context) => Promise<Worker>;
   readonly contextDirs: OpenProjectDeps["contextDirs"];
   readonly extensions: OpenProjectDeps["extensions"];
@@ -108,7 +109,12 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
       resolve: (conversationId) =>
         conversationId === ROOT_CONVERSATION_ID ? options.getMemoryBinding() : undefined,
     }),
-    createRouterExtension({ config, dispatch: options.dispatch, stop: options.stop }),
+    createRouterExtension({
+      config,
+      dispatch: options.dispatch,
+      message: options.message,
+      stop: options.stop,
+    }),
     createWorkerExtension({ config }),
     ...(options.extensions ?? []),
   ];

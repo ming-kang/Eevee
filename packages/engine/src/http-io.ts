@@ -330,6 +330,7 @@ function parseNonEmptySegment(raw: string, label: string): string {
 type PathParams = {
   readonly projectId: string;
   readonly noteId: string;
+  readonly ticketId: string;
   readonly workerId: string;
   readonly inboxId: InboxId;
   readonly providerId: string;
@@ -343,6 +344,7 @@ type PathParams = {
 const PATH_PARAM_PARSERS: { readonly [K in keyof PathParams]: (raw: string) => PathParams[K] } = {
   projectId: (raw) => parseWithSchema(ProjectIdSchema, raw, "projectId"),
   noteId: (raw) => parseNonEmptySegment(raw, "noteId"),
+  ticketId: (raw) => parseNonEmptySegment(raw, "ticketId"),
   workerId: (raw) => parseNonEmptySegment(raw, "workerId"),
   inboxId: (raw) => parseWithSchema(InboxIdSchema, raw, "inboxId"),
   providerId: (raw) => parseNonEmptySegment(raw, "providerId"),

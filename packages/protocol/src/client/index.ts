@@ -12,6 +12,7 @@ import { createProvidersClient, type ProvidersClient } from "./providers.ts";
 import { createRouterClient, type RouterClient } from "./router.ts";
 import { createSettingsClient, type SettingsClient } from "./settings.ts";
 import { createScopedSkillsClient, type ScopedSkillsClient } from "./skills.ts";
+import { createTicketsClient, type TicketsClient } from "./tickets.ts";
 import { type EeveeClientOptions, HttpTransport } from "./transport.ts";
 import { createWorkersClient, type WorkersClient } from "./workers.ts";
 
@@ -49,6 +50,7 @@ export {
   type SettingsClient,
 } from "./settings.ts";
 export { createScopedSkillsClient, type ScopedSkillsClient } from "./skills.ts";
+export { createTicketsClient, type TicketsClient } from "./tickets.ts";
 export {
   buildQuery,
   EeveeApiError,
@@ -90,6 +92,7 @@ export type EeveeClient = SettingsClient &
   ProjectsClient &
   RouterClient &
   NotesClient &
+  TicketsClient &
   WorkersClient &
   InboxClient &
   ProvidersClient &
@@ -146,6 +149,7 @@ export function createEeveeClient(options: EeveeClientOptions): EeveeClient {
     ...projects,
     ...router,
     ...createNotesClient(transport),
+    ...createTicketsClient(transport),
     ...workers,
     ...inbox,
     ...providers,

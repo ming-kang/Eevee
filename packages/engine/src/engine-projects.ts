@@ -17,8 +17,10 @@ import {
   type CompactConversationRequest,
   type CreateNoteRequest,
   type CreateProjectRequest,
+  type CreateTicketRequest,
   type DeleteNoteResponse,
   type DeleteProjectResponse,
+  type DeleteTicketResponse,
   type DispatchWorkerRequest,
   EntriesQuerySchema,
   type EntryModelMessagePayload,
@@ -33,11 +35,13 @@ import {
   type ListProjectFilesResponse,
   type ListProjectTasksResponse,
   ListTasksQuerySchema,
+  type ListTicketsResponse,
   type ListWorkersResponse,
   type ListWorkerTasksResponse,
   type MemoryForestResponse,
   type MemorySearchResponse,
   type MemorySpanZoomResponse,
+  type MessageWorkerRequest,
   type NoteResponse,
   type OkResponse,
   type ProjectFilesQuery,
@@ -50,8 +54,10 @@ import {
   type ReadWorkerTaskResponse,
   type ScanOrder,
   type SendMessageRequest,
+  type TicketResponse,
   type UpdateNoteRequest,
   type UpdateProjectRequest,
+  type UpdateTicketRequest,
   validateTaskReadOptions as validateProtocolTaskReadOptions,
   type WorkerResponse,
 } from "@eevee/protocol";
@@ -123,9 +129,23 @@ export type ProjectsHandle = {
   createNote(projectId: string, input: CreateNoteRequest): Promise<NoteResponse>;
   updateNote(projectId: string, noteId: string, input: UpdateNoteRequest): Promise<NoteResponse>;
   deleteNote(projectId: string, noteId: string): Promise<DeleteNoteResponse>;
+  listTickets(projectId: string): Promise<ListTicketsResponse>;
+  getTicket(projectId: string, ticketId: string): Promise<TicketResponse>;
+  createTicket(projectId: string, input: CreateTicketRequest): Promise<TicketResponse>;
+  updateTicket(
+    projectId: string,
+    ticketId: string,
+    input: UpdateTicketRequest,
+  ): Promise<TicketResponse>;
+  deleteTicket(projectId: string, ticketId: string): Promise<DeleteTicketResponse>;
   listWorkers(projectId: string): Promise<ListWorkersResponse>;
   getWorker(projectId: string, workerId: string): Promise<WorkerResponse>;
   dispatchWorker(projectId: string, input: DispatchWorkerRequest): Promise<WorkerResponse>;
+  messageWorker(
+    projectId: string,
+    workerId: string,
+    input: MessageWorkerRequest,
+  ): Promise<WorkerResponse>;
   stopWorker(projectId: string, workerId: string): Promise<WorkerResponse>;
   listInbox(projectId: string): Promise<ListInboxResponse>;
   listWorkerEntries(
@@ -386,6 +406,23 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
         ok: true,
         id: await handle.notes.delete(id),
       })),
+    listTickets: (projectId) =>
+      inProject(deps, projectId, async (handle) => ({ tickets: await handle.tickets.list() })),
+    getTicket: (projectId, id) =>
+      inProject(deps, projectId, async (handle) => ({ ticket: await handle.tickets.get(id) })),
+    createTicket: (projectId, input) =>
+      inProject(deps, projectId, async (handle) => ({
+        ticket: await handle.tickets.create(input),
+      })),
+    updateTicket: (projectId, id, input) =>
+      inProject(deps, projectId, async (handle) => ({
+        ticket: await handle.tickets.update(id, input),
+      })),
+    deleteTicket: (projectId, id) =>
+      inProject(deps, projectId, async (handle) => ({
+        ok: true,
+        id: await handle.tickets.delete(id),
+      })),
     listWorkers: (projectId) =>
       inProject(deps, projectId, async (handle) => ({ workers: await handle.workers.list() })),
     getWorker: (projectId, id) =>
@@ -393,6 +430,10 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
     dispatchWorker: (projectId, input) =>
       inProject(deps, projectId, async (handle) => ({
         worker: await handle.workers.dispatch(input),
+      })),
+    messageWorker: (projectId, id, input) =>
+      inProject(deps, projectId, async (handle) => ({
+        worker: await handle.workers.message(id, input.content),
       })),
     stopWorker: (projectId, id) =>
       inProject(deps, projectId, async (handle) => ({ worker: await handle.workers.stop(id) })),

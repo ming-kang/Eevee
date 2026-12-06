@@ -42,7 +42,7 @@ function Workbench({
   const [center, setCenter] = useState<"router" | "inbox">("router");
   const [surface, setSurface] = useState<"sidebar" | "center" | "inspector">("center");
   const [note, setNote] = useState<Note>();
-  const [tab, setTab] = useState<"document" | "workers" | "memory">("document");
+  const [tab, setTab] = useState<"document" | "board" | "memory">("document");
   const menu = useRef<HTMLDetailsElement>(null);
   const action = useAction();
   const connect = useCallback(
@@ -202,6 +202,7 @@ function Workbench({
           project={project}
           note={note && (notes.find((item) => item.id === note.id) ?? note)}
           closeNote={() => setNote(undefined)}
+          tickets={state?.tickets ?? []}
           workers={state?.workers ?? []}
           tab={tab}
           setTab={setTab}

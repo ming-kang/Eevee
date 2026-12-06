@@ -2,7 +2,7 @@ import type { Context } from "@earendil-works/chord/context";
 import type { JsonRepresentation } from "@earendil-works/chord/json";
 import type { Usage } from "@earendil-works/pi-ai";
 import { type DocumentReader, defineDoc, defineDocFamily } from "@earendil-works/pi-durable";
-import type { InboxId, InboxItem, InboxPayload, Note, Worker } from "@eevee/protocol";
+import type { InboxId, InboxItem, InboxPayload, Note, Ticket, Worker } from "@eevee/protocol";
 
 export type { InboxId, InboxItem, InboxPayload, QuestionItem } from "@eevee/protocol";
 
@@ -29,6 +29,14 @@ export const NotesDoc = defineDoc<{ notes: Note[] }>({
   version: 1,
   scope: "session",
   initial: () => ({ notes: [] }),
+  checkpointWhen: () => true,
+});
+
+export const TicketsDoc = defineDoc<{ tickets: Ticket[] }>({
+  kind: "eevee.tickets",
+  version: 1,
+  scope: "session",
+  initial: () => ({ tickets: [] }),
   checkpointWhen: () => true,
 });
 

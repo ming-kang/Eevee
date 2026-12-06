@@ -17,6 +17,7 @@ import type {
 } from "@eevee/protocol";
 import { readInboxItems, readProjectIndex } from "./docs.ts";
 import { listNotes } from "./note-ops.ts";
+import { listTickets } from "./ticket-ops.ts";
 import { listWorkers } from "./worker-ops.ts";
 
 export const DELIBERATE_FAILURE_REASONS = new Set(["aborted", "reset"]);
@@ -73,13 +74,14 @@ export async function readProjectState(
   context: Context,
 ): Promise<ProjectState> {
   const index = await readProjectIndex(reader, context);
-  const [router, notes, workers, inbox] = await Promise.all([
+  const [router, notes, tickets, workers, inbox] = await Promise.all([
     readRouterSummary(reader, context),
     listNotes(reader, context),
+    listTickets(reader, context),
     listWorkers(reader, context, index?.workerIds ?? []),
     readInboxItems(reader, context, index),
   ]);
-  return { projectId, version, router, notes, workers, inbox };
+  return { projectId, version, router, notes, tickets, workers, inbox };
 }
 
 export function deriveProjectActivitySummary(state: ProjectState): ProjectActivitySummary {

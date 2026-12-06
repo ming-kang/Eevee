@@ -146,8 +146,6 @@ test("startEngineHttpServer rejects non-127.0.0.1 hosts, serves same-origin requ
           ["POST", "/projects/demo/conversations/router/compact"],
           ["GET", "/projects/demo/conversations/router/stream"],
           ["POST", "/projects/demo/questions/q1/answer"],
-          ["POST", "/projects/demo/tickets"],
-          ["PATCH", "/projects/demo/tickets/ticket-a1b2c3"],
           ["GET", "/projects/demo/tickets/ticket-a1b2c3/tasks"],
           ["GET", "/projects/demo/tickets/ticket-a1b2c3/tasks/task-1"],
           ["GET", "/projects/demo/tickets/ticket-a1b2c3/tasks/task-1/stream"],

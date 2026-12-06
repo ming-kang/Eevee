@@ -14,6 +14,7 @@ function emptyProjectState(projectId: ProjectId): ProjectState {
     version: 0,
     router: { activity: "idle" },
     notes: [],
+    tickets: [],
     workers: [],
     inbox: [],
   };
@@ -24,6 +25,7 @@ function projectStateSignature(state: ProjectState): string {
     projectId: state.projectId,
     router: state.router,
     notes: state.notes,
+    tickets: state.tickets,
     workers: state.workers,
     inbox: state.inbox,
   });

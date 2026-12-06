@@ -4,10 +4,12 @@ import {
   configure,
   type DocumentReader,
   type Harness,
+  LiveDoc,
 } from "@earendil-works/pi-durable";
 import type { DispatchWorkerRequest, Worker } from "@eevee/protocol";
 import { ProjectIndexDoc, readProjectIndex, WorkerDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
+import { bindTicketInTx, createTicketInTx, deriveTicketTitle } from "./ticket-ops.ts";
 import type { WorkerLauncher } from "./worker-launcher.ts";
 
 export const workerIdFor = (conversationId: number): string => `worker-${conversationId}`;
@@ -72,6 +74,10 @@ export async function dispatchWorker(
       }
       worker.cwd = plan.cwd;
       if (input.description !== undefined) worker.description = input.description;
+      if (input.ticketId !== undefined) {
+        await bindTicketInTx(tx, input.ticketId, worker.id, now);
+        worker.ticketId = input.ticketId;
+      }
       worker.status = "running";
       worker.updatedAt = now;
       delete worker.failure;
@@ -82,11 +88,26 @@ export async function dispatchWorker(
     const index = await tx.doc(ProjectIndexDoc);
     const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
     const id = workerIdFor(conversation.id);
+    const ticket =
+      input.ticketId === undefined
+        ? await createTicketInTx(
+            tx,
+            {
+              title: deriveTicketTitle(input.prompt, input.description),
+              body: input.prompt,
+              workerId: id,
+            },
+            now,
+          )
+        : await bindTicketInTx(tx, input.ticketId, id, now);
     const doc = await tx.doc(WorkerDoc, id, null);
     const worker: Worker = {
       id,
       conversationId: conversation.id,
-      ...(input.description === undefined ? {} : { description: input.description }),
+      ticketId: ticket.id,
+      ...(input.description === undefined
+        ? { description: ticket.title }
+        : { description: input.description }),
       status: "running",
       cwd: plan.cwd,
       ...(plan.profileId === undefined ? {} : { profile: plan.profileId }),
@@ -98,6 +119,51 @@ export async function dispatchWorker(
     doc.worker = worker;
     doc.pendingPrompt = input.prompt;
     index.workerIds.push(id);
+    return copyWorker(worker);
+  }, context);
+}
+
+export async function messageWorker(
+  harness: Harness,
+  id: string,
+  content: string,
+  context: Context,
+): Promise<Worker> {
+  if (content.trim() === "") {
+    throw new ProjectError("invalid_message", "Worker message must not be empty.");
+  }
+  const existing = await readWorker(harness, id, context);
+  const conversation = await harness.conversation(
+    existing.conversationId as ConversationId,
+    context,
+  );
+  if (conversation === undefined) {
+    throw new ProjectError("worker_not_found", `Worker ${id} has no conversation.`);
+  }
+  return harness.commit(async (tx) => {
+    const doc = await tx.doc(WorkerDoc, id, null);
+    const worker = doc.worker;
+    if (worker === null) throw new ProjectError("worker_not_found", `Unknown Worker ${id}.`);
+    if (worker.status === "stopping") {
+      throw new ProjectError("worker_busy", `Worker ${id} is stopping.`);
+    }
+    const now = Date.now();
+    const live = await tx.doc(LiveDoc, conversation.id);
+    if (worker.status === "running") {
+      if (live.run !== undefined) {
+        await conversation.admit(tx, { type: "input", content, whenBusy: "steer" });
+      } else if (doc.pendingPrompt !== undefined) {
+        doc.pendingPrompt = `${doc.pendingPrompt}\n\n${content}`;
+      } else {
+        doc.pendingPrompt = content;
+      }
+      worker.updatedAt = now;
+      return copyWorker(worker);
+    }
+    worker.status = "running";
+    worker.updatedAt = now;
+    delete worker.failure;
+    doc.pendingPrompt = content;
     return copyWorker(worker);
   }, context);
 }

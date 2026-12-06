@@ -7,12 +7,14 @@ import {
   ConfigBundleSchema,
   CreateNoteRequestSchema,
   CreateProjectRequestSchema,
+  CreateTicketRequestSchema,
   DispatchWorkerRequestSchema,
   EngineSettingsPatchSchema,
   EngineSettingsSchema,
   ImportProviderModelsRequestSchema,
   LoginInputRequestSchema,
   type McpStateResponse,
+  MessageWorkerRequestSchema,
   ModelProfilesDocumentSchema,
   PatchMcpServerRequestSchema,
   PatchSkillsPolicyRequestSchema,
@@ -31,6 +33,7 @@ import {
   StartLoginRequestSchema,
   UpdateNoteRequestSchema,
   UpdateProjectRequestSchema,
+  UpdateTicketRequestSchema,
   UpsertGlobalMcpServerRequestSchema,
   UpsertMcpServerRequestSchema,
   UpsertProviderModelRequestSchema,
@@ -511,6 +514,26 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     }),
   ];
 
+  const ticketRoutes: readonly Route[] = [
+    route("GET", "/projects/:projectId/tickets", async ({ res, params }) => {
+      sendJson(res, 200, await projects.listTickets(params.projectId));
+    }),
+    route("POST", "/projects/:projectId/tickets", async ({ req, res, params }) => {
+      const input = await readBody(req, CreateTicketRequestSchema, "CreateTicketRequest");
+      sendJson(res, 201, await projects.createTicket(params.projectId, input));
+    }),
+    route("GET", "/projects/:projectId/tickets/:ticketId", async ({ res, params }) => {
+      sendJson(res, 200, await projects.getTicket(params.projectId, params.ticketId));
+    }),
+    route("PATCH", "/projects/:projectId/tickets/:ticketId", async ({ req, res, params }) => {
+      const input = await readBody(req, UpdateTicketRequestSchema, "UpdateTicketRequest");
+      sendJson(res, 200, await projects.updateTicket(params.projectId, params.ticketId, input));
+    }),
+    route("DELETE", "/projects/:projectId/tickets/:ticketId", async ({ res, params }) => {
+      sendJson(res, 200, await projects.deleteTicket(params.projectId, params.ticketId));
+    }),
+  ];
+
   const workerRoutes: readonly Route[] = [
     route("GET", "/projects/:projectId/workers", async ({ res, params }) => {
       sendJson(res, 200, await projects.listWorkers(params.projectId));
@@ -522,6 +545,14 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     route("GET", "/projects/:projectId/workers/:workerId", async ({ res, params }) => {
       sendJson(res, 200, await projects.getWorker(params.projectId, params.workerId));
     }),
+    route(
+      "POST",
+      "/projects/:projectId/workers/:workerId/messages",
+      async ({ req, res, params }) => {
+        const input = await readBody(req, MessageWorkerRequestSchema, "MessageWorkerRequest");
+        sendJson(res, 202, await projects.messageWorker(params.projectId, params.workerId, input));
+      },
+    ),
     route("POST", "/projects/:projectId/workers/:workerId/stop", async ({ res, params }) => {
       sendJson(res, 202, await projects.stopWorker(params.projectId, params.workerId));
     }),
@@ -608,6 +639,7 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     ...projectRoutes,
     ...routerRoutes,
     ...noteRoutes,
+    ...ticketRoutes,
     ...workerRoutes,
     ...inboxRoutes,
   ];

@@ -31,6 +31,7 @@ import type { Dreamer, MemoryStore, RecallBudget, Summarize } from "@eevee/memor
 import type {
   AnswerInboxRequest,
   CreateNoteRequest,
+  CreateTicketRequest,
   DispatchWorkerRequest,
   InboxId,
   InboxItem,
@@ -39,7 +40,9 @@ import type {
   ProjectState,
   ProjectTaskItem,
   RouterSummary,
+  Ticket,
   UpdateNoteRequest,
+  UpdateTicketRequest,
   Worker,
 } from "@eevee/protocol";
 import { readInboxItems } from "./docs.ts";
@@ -61,6 +64,7 @@ import {
   readWorkerTaskOutput,
   subscribeWorkerTaskStream,
 } from "./task-ops.ts";
+import { createTicket, deleteTicket, listTickets, readTicket, updateTicket } from "./ticket-ops.ts";
 import type { DailyUsageBucket } from "./usage.ts";
 import type { AssertReadyFn } from "./worker-launcher.ts";
 import { listWorkers, readWorker, stopWorker } from "./worker-ops.ts";
@@ -139,8 +143,17 @@ export type ProjectNotesHandle = {
   delete(reference: string, context?: Context): Promise<string>;
 };
 
+export type ProjectTicketsHandle = {
+  list(context?: Context): Promise<Ticket[]>;
+  get(ticketId: string, context?: Context): Promise<Ticket>;
+  create(input: CreateTicketRequest, context?: Context): Promise<Ticket>;
+  update(ticketId: string, input: UpdateTicketRequest, context?: Context): Promise<Ticket>;
+  delete(ticketId: string, context?: Context): Promise<string>;
+};
+
 export type ProjectWorkersHandle = {
   dispatch(input: DispatchWorkerRequest, context?: Context): Promise<Worker>;
+  message(workerId: string, content: string, context?: Context): Promise<Worker>;
   stop(workerId: string, context?: Context): Promise<Worker>;
   get(workerId: string, context?: Context): Promise<Worker>;
   list(context?: Context): Promise<Worker[]>;
@@ -200,6 +213,7 @@ export type ProjectHandle = {
   readonly memory: ProjectMemoryHandle;
   readonly router: ProjectRouterHandle;
   readonly notes: ProjectNotesHandle;
+  readonly tickets: ProjectTicketsHandle;
   readonly workers: ProjectWorkersHandle;
   readonly inbox: ProjectInboxHandle;
   state(context?: Context): Promise<ProjectState>;
@@ -237,8 +251,19 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     delete: (reference, context = BACKGROUND_CONTEXT) => deleteNote(harness, reference, context),
   };
 
+  const tickets: ProjectTicketsHandle = {
+    list: (context = BACKGROUND_CONTEXT) => listTickets(harness, context),
+    get: (ticketId, context = BACKGROUND_CONTEXT) => readTicket(harness, ticketId, context),
+    create: (input, context = BACKGROUND_CONTEXT) => createTicket(harness, input, context),
+    update: (ticketId, input, context = BACKGROUND_CONTEXT) =>
+      updateTicket(harness, ticketId, input, context),
+    delete: (ticketId, context = BACKGROUND_CONTEXT) => deleteTicket(harness, ticketId, context),
+  };
+
   const workers: ProjectWorkersHandle = {
     dispatch: (input, context = BACKGROUND_CONTEXT) => runtime.dispatch(input, context),
+    message: (id, content, context = BACKGROUND_CONTEXT) =>
+      runtime.messageWorker(id, content, context),
     stop: (id, context = BACKGROUND_CONTEXT) => stopWorker(harness, id, context),
     get: (id, context = BACKGROUND_CONTEXT) => readWorker(harness, id, context),
     list: (context = BACKGROUND_CONTEXT) => listWorkers(harness, context),
@@ -282,6 +307,7 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     memory,
     router,
     notes,
+    tickets,
     workers,
     inbox,
     state: (context = BACKGROUND_CONTEXT) => runtime.state(context),

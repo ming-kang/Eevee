@@ -2,6 +2,7 @@ import { contentText } from "@earendil-works/pi-ai";
 import {
   defineExtension,
   defineTask,
+  defineTool,
   type EntryId,
   GenerationTask,
   hook,
@@ -10,16 +11,46 @@ import {
   section,
   wrapSection,
 } from "@earendil-works/pi-durable";
-import { countActiveTasksInTx } from "@eevee/agent";
+import { obj, str } from "@earendil-works/pi-schema";
+import { countActiveTasksInTx, withToolPromptMeta } from "@eevee/agent";
+import { TicketResponseSchema } from "@eevee/protocol";
 import { WorkerDoc } from "../docs.ts";
+import { ProjectError } from "../errors.ts";
 import { admitNotice } from "../notice.ts";
 import type { ProjectConfig } from "../project-config.ts";
 import { DEFAULT_WORKER_INSTRUCTIONS, WORKER_EXTENSION, WORKER_PREAMBLE } from "../roles.ts";
+import { updateWorkerTicketProgress } from "../ticket-ops.ts";
 import { workerIdFor } from "../worker-ops.ts";
+import { toolErrorResult } from "./tool-result.ts";
 
 const MAX_REPORT_CHARS = 4000;
 
 export function createWorkerExtension(deps: { readonly config: () => ProjectConfig }) {
+  const progressTool = withToolPromptMeta(
+    defineTool({
+      name: "ticket_progress",
+      description: "Update the brief progress note on your linked Ticket on the project board.",
+      parameters: obj({
+        progress: str({ minLength: 1 }),
+      }),
+      structuredOutputSchema: TicketResponseSchema,
+      execute: async (args, api, context) => {
+        try {
+          const workerId = workerIdFor(api.conversationId);
+          const ticket = await updateWorkerTicketProgress(api, workerId, args.progress, context);
+          return {
+            output: [{ type: "text", text: JSON.stringify({ ticket }) }],
+            structuredOutput: { ticket },
+          };
+        } catch (error) {
+          if (error instanceof ProjectError) return toolErrorResult(error.message);
+          throw error;
+        }
+      },
+    }),
+    { promptSnippet: "Update progress on your linked Ticket" },
+  );
+
   const reportTask = defineTask<{ answer: EntryId }, { phase: "deliver" }, null>({
     name: "eevee.worker-report",
     version: 1,
@@ -50,11 +81,14 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
                 report.length > MAX_REPORT_CHARS
                   ? "\n\n[Truncated; see the Worker transcript.]"
                   : "";
+              const label =
+                worker.ticketId === undefined ? workerId : `${workerId} (${worker.ticketId})`;
               await admitNotice(tx, root, {
-                content: `Worker ${workerId} finished:\n\n${text}${suffix}`,
+                content: `Worker ${label} finished:\n\n${text}${suffix}`,
                 data: {
                   type: "worker_report",
                   workerId,
+                  ...(worker.ticketId === undefined ? {} : { ticketId: worker.ticketId }),
                   conversationId: worker.conversationId,
                   answerEntryId: task.input.answer,
                 },
@@ -76,7 +110,14 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
 
   return defineExtension({
     name: WORKER_EXTENSION,
+    tools: [progressTool],
     sections: [
+      section("project", () => {
+        const { title, workspaces } = deps.config();
+        return [`Project: ${title}`, "Workspaces:", ...workspaces.map((dir) => `- ${dir}`)].join(
+          "\n",
+        );
+      }),
       section(
         "worker-role",
         () => (deps.config().workerInstructions ?? DEFAULT_WORKER_INSTRUCTIONS).trim() || undefined,

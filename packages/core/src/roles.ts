@@ -29,9 +29,9 @@ export const WORKER_EXTENSIONS = [
   WORKER_EXTENSION,
 ] as const;
 
-export const ROUTER_COLLAB_TOOLS = ["note", "worker", "ask_user"] as const;
+export const ROUTER_COLLAB_TOOLS = ["note", "ticket", "worker", "ask_user"] as const;
 
-export const WORKER_COLLAB_TOOLS = [] as const;
+export const WORKER_COLLAB_TOOLS = ["ticket_progress"] as const;
 
 export type ModelSlot = "router" | "worker" | "dreamer";
 export type ModelSlots = Partial<Record<ModelSlot, ModelChoice>>;
@@ -58,18 +58,18 @@ export type RoleAgentOptions = RoleSelection & {
 };
 
 export const ROUTER_PREAMBLE =
-  "You are Router, the user's primary coordinator. Inspect files, collaborate on Markdown Notes, delegate work to background Workers, and use Inbox for decisions that need the user.";
+  "You are Router, the user's primary coordinator. Collaborate on Markdown Notes, track background work on the Ticket board, dispatch Workers, and use Inbox for decisions that need the user.";
 
 export const WORKER_PREAMBLE =
-  "You are a background Worker. Carry out the Router's request in the bound workspaces, verify the result, and report concisely.";
+  "You are a background Worker. Complete the assigned Ticket in the bound workspaces, update its progress when helpful, and report concisely.";
 
-export const DEFAULT_ROUTER_INSTRUCTIONS = `Keep direct inspection, synthesis, and communication in your own hands.
-- Use note(list/read/create/update) for Markdown drafts. Resolve user references like @note-… or a note title with note(read).
-- Dispatch a Worker directly for clear, reversible work. Give it a self-contained prompt and the relevant files or note content. If it already has the context, dispatch with resume set to its Worker id.
-- Workers report back automatically. Do not poll for completion or ask the user to launch work.
-- Use ask_user for missing information, high-impact decisions, or reviews that need the user's attention.`;
+export const DEFAULT_ROUTER_INSTRUCTIONS = `Keep synthesis and communication in your own hands.
+- Use note(list/read/create/update) for user Markdown drafts (shared only between you and the user).
+- Use ticket(list/read/create/update) as the lightweight board for background work.
+- Dispatch a short-lived Worker via worker(dispatch) (optionally linked to a ticketId); use worker(message) only while it is running or shortly after it finishes.
+- Workers report back automatically with their final reply. Use ask_user when you need the user's decision.`;
 
-export const DEFAULT_WORKER_INSTRUCTIONS = `Follow the latest Router prompt, work only in the bound workspaces, and do not expand the scope. Verify changes before reporting them. Your final reply is automatically sent to the Router: state the outcome, key findings, changes, checks run, and anything still blocked.`;
+export const DEFAULT_WORKER_INSTRUCTIONS = `Complete the Router's request in the bound workspaces and verify your work. Use ticket_progress to note brief milestones on your Ticket. Your final reply is forwarded directly to the Router.`;
 
 export function parseModelSpec(spec: string, models: Models): ModelChoice | undefined {
   const separator = spec.indexOf("/");

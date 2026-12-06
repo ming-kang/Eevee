@@ -6,7 +6,7 @@ import {
   LiveDoc,
 } from "@earendil-works/pi-durable";
 import type { ProjectId, ProjectState } from "@eevee/protocol";
-import { InboxItemDoc, NotesDoc, ProjectIndexDoc, WorkerDoc } from "./docs.ts";
+import { InboxItemDoc, NotesDoc, ProjectIndexDoc, TicketsDoc, WorkerDoc } from "./docs.ts";
 import { SerialPass } from "./serial-pass.ts";
 import { readProjectState } from "./views.ts";
 
@@ -16,6 +16,7 @@ const STATE_WATCHED_KINDS = new Set([
   InboxItemDoc.definition.kind,
   LiveDoc.definition.kind,
   NotesDoc.definition.kind,
+  TicketsDoc.definition.kind,
   AgentDoc.definition.kind,
 ]);
 
@@ -24,6 +25,7 @@ function stateSignature(state: ProjectState): string {
     projectId: state.projectId,
     router: state.router,
     notes: state.notes,
+    tickets: state.tickets,
     workers: state.workers,
     inbox: state.inbox,
   });

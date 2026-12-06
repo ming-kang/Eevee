@@ -15,6 +15,7 @@ export * from "./roles.ts";
 export * from "./serial-pass.ts";
 export * from "./state-feed.ts";
 export * from "./task-ops.ts";
+export * from "./ticket-ops.ts";
 export * from "./usage.ts";
 export * from "./views.ts";
 export * from "./worker-launcher.ts";

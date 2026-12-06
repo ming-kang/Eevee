@@ -9,5 +9,6 @@ export * from "./schemas/queries.ts";
 export * from "./schemas/settings.ts";
 export * from "./schemas/skills.ts";
 export * from "./schemas/tasks.ts";
+export * from "./schemas/ticket.ts";
 export * from "./schemas/tool-details.ts";
 export * from "./schemas/worker.ts";

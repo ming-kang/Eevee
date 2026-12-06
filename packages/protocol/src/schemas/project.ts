@@ -25,6 +25,7 @@ import {
 } from "./common.ts";
 import { InboxItemSchema } from "./inbox.ts";
 import { NoteSchema } from "./note.ts";
+import { TicketSchema } from "./ticket.ts";
 import { WorkerSchema } from "./worker.ts";
 
 export * from "./conversation.ts";
@@ -93,6 +94,7 @@ export const ProjectStateSchema = obj({
   version: int({ minimum: 0 }),
   router: RouterSummarySchema,
   notes: arr(NoteSchema),
+  tickets: arr(TicketSchema),
   workers: arr(WorkerSchema),
   inbox: arr(InboxItemSchema),
 });

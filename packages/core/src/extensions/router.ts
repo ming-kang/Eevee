@@ -11,11 +11,16 @@ import { lit, obj, opt, str, union } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
 import {
   CreateNoteProperties,
+  CreateTicketProperties,
   DispatchWorkerProperties,
   type DispatchWorkerRequest,
   ListNotesResponseSchema,
+  ListTicketsResponseSchema,
   ListWorkersResponseSchema,
   NoteResponseSchema,
+  TicketIdSchema,
+  TicketResponseSchema,
+  UpdateTicketProperties,
   type Worker,
   WorkerIdSchema,
   WorkerResponseSchema,
@@ -24,6 +29,7 @@ import { ProjectError } from "../errors.ts";
 import { createNote, listNotes, readNote, updateNote } from "../note-ops.ts";
 import { formatModelProfiles, type ProjectConfig } from "../project-config.ts";
 import { DEFAULT_ROUTER_INSTRUCTIONS, ROUTER_EXTENSION, ROUTER_PREAMBLE } from "../roles.ts";
+import { createTicket, listTickets, readTicket, updateTicket } from "../ticket-ops.ts";
 import { listWorkers } from "../worker-ops.ts";
 import { createAskUserTool } from "./ask-user.ts";
 import { toolErrorResult } from "./tool-result.ts";
@@ -40,6 +46,7 @@ function toolError(error: unknown): ToolExecutionResult {
 export function createRouterExtension(deps: {
   readonly config: () => ProjectConfig;
   readonly dispatch: (input: DispatchWorkerRequest, context: Context) => Promise<Worker>;
+  readonly message: (id: string, content: string, context: Context) => Promise<Worker>;
   readonly stop: (id: string, context: Context) => Promise<Worker>;
 }) {
   const { config } = deps;
@@ -80,13 +87,49 @@ export function createRouterExtension(deps: {
     { promptSnippet: "List, read, create or update Markdown notes" },
   );
 
+  const ticketTool = withToolPromptMeta(
+    defineTool({
+      name: "ticket",
+      description: "Read or update lightweight Tickets on the project board.",
+      parameters: union([
+        obj({ action: lit("list") }),
+        obj({ action: lit("read"), ticketId: TicketIdSchema }),
+        obj({ action: lit("create"), ...CreateTicketProperties }),
+        obj({ action: lit("update"), ticketId: TicketIdSchema, ...UpdateTicketProperties }),
+      ]),
+      structuredOutputSchema: union([ListTicketsResponseSchema, TicketResponseSchema]),
+      execute: async (args, api, context) => {
+        try {
+          switch (args.action) {
+            case "list":
+              return result({ tickets: await listTickets(api, context) });
+            case "read":
+              return result({ ticket: await readTicket(api, args.ticketId, context) });
+            case "create":
+              return result({ ticket: await createTicket(api, args, context) });
+            case "update":
+              return result({ ticket: await updateTicket(api, args.ticketId, args, context) });
+          }
+        } catch (error) {
+          return toolError(error);
+        }
+      },
+    }),
+    { promptSnippet: "List, read, create or update Tickets on the board" },
+  );
+
   const workerTool = withToolPromptMeta(
     defineTool({
       name: "worker",
       description:
-        "Dispatch an independent background Worker, resume it by id, list Workers or stop one. Final reports arrive automatically.",
+        "Dispatch a background Worker, send a follow-up/steer message to one, list Workers or stop one. Final replies arrive automatically.",
       parameters: union([
         obj({ action: lit("dispatch"), ...DispatchWorkerProperties }),
+        obj({
+          action: lit("message"),
+          workerId: WorkerIdSchema,
+          content: str({ minLength: 1 }),
+        }),
         obj({ action: lit("list") }),
         obj({ action: lit("stop"), workerId: WorkerIdSchema }),
       ]),
@@ -98,6 +141,8 @@ export function createRouterExtension(deps: {
               return result({ workers: await listWorkers(api, context) });
             case "dispatch":
               return result({ worker: await deps.dispatch(args, context) });
+            case "message":
+              return result({ worker: await deps.message(args.workerId, args.content, context) });
             case "stop":
               return result({ worker: await deps.stop(args.workerId, context) });
           }
@@ -106,12 +151,12 @@ export function createRouterExtension(deps: {
         }
       },
     }),
-    { promptSnippet: "Dispatch, resume, list or stop independent background Workers" },
+    { promptSnippet: "Dispatch, message, list or stop background Workers" },
   );
 
   return defineExtension({
     name: ROUTER_EXTENSION,
-    tools: [noteTool, workerTool, createAskUserTool()],
+    tools: [noteTool, ticketTool, workerTool, createAskUserTool()],
     sections: [
       section("project", () => {
         const { title, workspaces } = config();

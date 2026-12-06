@@ -22,6 +22,7 @@ import {
 import {
   type DispatchWorkerRequest,
   ListWorkersResponseSchema,
+  type MessageWorkerRequest,
   WorkerResponseSchema,
 } from "../schemas/worker.ts";
 import {
@@ -97,6 +98,20 @@ export function createWorkersClient(transport: HttpTransport) {
     dispatchWorker(projectId: string, input: DispatchWorkerRequest, signal?: AbortSignal) {
       return transport.post(
         `/projects/${encodeURIComponent(projectId)}/workers`,
+        WorkerResponseSchema,
+        input,
+        signal,
+      );
+    },
+
+    messageWorker(
+      projectId: string,
+      workerId: WorkerId,
+      input: MessageWorkerRequest,
+      signal?: AbortSignal,
+    ) {
+      return transport.post(
+        `${workerBasePath(projectId, workerId)}/messages`,
         WorkerResponseSchema,
         input,
         signal,

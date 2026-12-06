@@ -150,6 +150,18 @@
   .table-preview th, .markdown th { @apply bg-fill font-semibold; }
   .table-preview tbody tr:nth-child(even), .markdown tbody tr:nth-child(even) { @apply bg-surface; }
   .table-preview th { @apply sticky top-0; }
+  .ticket-card { @apply mb-2 rounded-lg border border-line bg-canvas p-2.5 transition-colors; }
+  .ticket-card:hover { @apply border-line-strong; box-shadow: var(--ev-shadow-panel); }
+  .ticket-card[data-status="done"] { @apply opacity-70; }
+  .ticket-head { @apply flex items-center gap-1.5; }
+  .ticket-toggle { @apply shrink-0 text-muted hover:text-accent; }
+  .ticket-card[data-status="done"] .ticket-toggle { @apply text-accent; }
+  .ticket-open { @apply flex min-w-0 items-center justify-between gap-2 text-left; }
+  .ticket-title { @apply text-sm font-medium text-ink; }
+  .ticket-card[data-status="done"] .ticket-title { @apply line-through text-muted; }
+  .ticket-progress { @apply mt-1.5 line-clamp-2 pl-7 text-xs text-muted; }
+  .ticket-banner { @apply border-b border-line bg-fill px-4 py-2 text-xs text-muted; }
+  .worker-composer { @apply flex items-center gap-2 border-t border-line bg-surface p-2.5; }
   .worker-row { @apply mb-2 min-h-12 border border-line bg-canvas px-3; }
   .worker-row:hover { @apply border-line-strong bg-canvas; box-shadow: var(--ev-shadow-panel); }
   .worker-detail .transcript { @apply bg-canvas; }

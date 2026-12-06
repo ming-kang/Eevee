@@ -53,7 +53,7 @@ import { ProjectStateFeed } from "./state-feed.ts";
 import { type DailyUsageBucket, projectDailyUsage, projectUsage } from "./usage.ts";
 import { deriveRouterActivity, readRouterSummary } from "./views.ts";
 import { WorkerLauncher } from "./worker-launcher.ts";
-import { dispatchWorker, readWorker, stopWorker } from "./worker-ops.ts";
+import { dispatchWorker, messageWorker, readWorker, stopWorker } from "./worker-ops.ts";
 
 function routerModelChanged(previous: ProjectConfig, next: ProjectConfig): boolean {
   return (
@@ -135,6 +135,7 @@ export class ProjectRuntime {
         registry: this.#registry,
         config: () => this.#config(),
         dispatch: (input, context) => this.dispatch(input, context),
+        message: (id, content, context) => this.messageWorker(id, content, context),
         stop: (id, context) => stopWorker(this.#requireHarness(), id, context),
         contextDirs: this.#deps.contextDirs,
         extensions: this.#deps.extensions,
@@ -317,6 +318,10 @@ export class ProjectRuntime {
 
   dispatch(input: DispatchWorkerRequest, context: Context): Promise<Worker> {
     return dispatchWorker(this.#requireHarness(), this.#launcher, input, context);
+  }
+
+  messageWorker(id: string, content: string, context: Context): Promise<Worker> {
+    return messageWorker(this.#requireHarness(), id, content, context);
   }
 
   async resolveWorkerConversation(id: string, context: Context): Promise<Conversation> {

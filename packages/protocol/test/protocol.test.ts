@@ -692,6 +692,7 @@ test("EeveeClient sends bearer auth, maps ApiError, validates payloads, and stre
     version: 1,
     router: { activity: "idle" as const },
     notes: [],
+    tickets: [],
     workers: [
       {
         id: "worker-3",
