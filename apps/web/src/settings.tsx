@@ -16,6 +16,7 @@ import {
 import { Blocks, Cpu, Plug, Plus, Sparkles, Trash2, Workflow } from "lucide-react";
 import { type ReactNode, useCallback, useState } from "react";
 import { api, useAction, useQuery } from "./api.ts";
+import { modelDefaultPlaceholder, providerFieldPatch, providerFields } from "./provider-form.ts";
 import { Dialog, Empty, ErrorLine } from "./ui.tsx";
 
 function SettingsForm({
@@ -275,17 +276,13 @@ function ProviderForm({
   saved: (id: string) => void;
 }) {
   const [id, setId] = useState(provider?.id ?? "");
-  const [name, setName] = useState(provider?.config?.name ?? "");
-  const [baseUrl, setBaseUrl] = useState(provider?.config?.baseUrl ?? "");
-  const [apiType, setApiType] = useState(provider?.config?.api ?? "");
+  const initial = providerFields(provider);
+  const [fields, setFields] = useState(initial);
+  const input = providerFieldPatch(fields, provider ? initial : undefined);
   return (
     <SettingsForm
+      disabled={provider !== undefined && Object.keys(input).length === 0}
       save={async () => {
-        const input = {
-          name: name.trim() || null,
-          baseUrl: baseUrl.trim() || null,
-          api: apiType.trim() || null,
-        };
         const result = provider
           ? await api.updateProvider(provider.id, input)
           : await api.createProvider({ id: id.trim(), ...input });
@@ -301,24 +298,28 @@ function ProviderForm({
       )}
       <label>
         Name
-        <input value={name} onChange={(event) => setName(event.target.value)} />
+        <input
+          value={fields.name}
+          onChange={(event) => setFields({ ...fields, name: event.target.value })}
+        />
       </label>
       <label>
         Base URL
         <input
           type="url"
           required={!provider}
-          value={baseUrl}
-          onChange={(event) => setBaseUrl(event.target.value)}
+          value={fields.baseUrl}
+          placeholder={provider ? modelDefaultPlaceholder(provider, "baseUrl") : undefined}
+          onChange={(event) => setFields({ ...fields, baseUrl: event.target.value })}
         />
       </label>
       <label>
         API type
         <input
           required={!provider}
-          value={apiType}
-          placeholder="openai-completions"
-          onChange={(event) => setApiType(event.target.value)}
+          value={fields.api}
+          placeholder={provider ? modelDefaultPlaceholder(provider, "api") : "openai-completions"}
+          onChange={(event) => setFields({ ...fields, api: event.target.value })}
         />
       </label>
     </SettingsForm>
@@ -338,7 +339,6 @@ function ProviderDetailForm({
   const remove = useAction();
   return (
     <div className="stack">
-      <h3>{provider.name}</h3>
       <ProviderForm provider={provider} saved={refresh} />
       <SettingsForm
         disabled={!key.trim()}
