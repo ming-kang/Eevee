@@ -30,17 +30,11 @@ import {
 import { isEditableTarget } from "./dom.ts";
 import type { WorkbenchContextValue } from "./WorkbenchContext.tsx";
 
-export function useWorkbenchController({
-  authenticated,
-  logout,
-}: {
-  readonly authenticated: boolean;
-  readonly logout: () => Promise<void>;
-}) {
+export function useWorkbenchController() {
   const theme = useTheme();
   const { route, navigate } = useRoute();
-  const projectsStore = useProjectSummaries(authenticated);
-  const readiness = useReadiness(authenticated);
+  const projectsStore = useProjectSummaries();
+  const readiness = useReadiness();
 
   const [readinessDismissed, setReadinessDismissed] = useState(false);
   const [inspector, setInspector] = useState<InspectorState>(INITIAL_INSPECTOR_STATE);
@@ -67,10 +61,10 @@ export function useWorkbenchController({
     [projectsStore.projects, routeProjectId],
   );
 
-  const projectState = useProjectState(authenticated ? activeProject?.id : undefined);
+  const projectState = useProjectState(activeProject?.id);
 
   useEffect(() => {
-    if (!authenticated || !projectsStore.loaded) return;
+    if (!projectsStore.loaded) return;
     if (route.name === "root") {
       const fallbackId = resolveFallbackProjectId(projectsStore.projects, readLastProjectId());
       if (fallbackId) {
@@ -87,7 +81,7 @@ export function useWorkbenchController({
         true,
       );
     }
-  }, [authenticated, projectsStore.loaded, projectsStore.projects, route, activeProject, navigate]);
+  }, [projectsStore.loaded, projectsStore.projects, route, activeProject, navigate]);
 
   useEffect(() => {
     if (activeProject) writeLastProjectId(activeProject.id);
@@ -231,7 +225,7 @@ export function useWorkbenchController({
 
   useShortcutLayer({
     id: "workbench-global",
-    active: authenticated && route.name !== "settings",
+    active: route.name !== "settings",
     priority: SHORTCUT_PRIORITY.GLOBAL,
     onKeyDown: (event) => {
       const mod = event.metaKey || event.ctrlKey;
@@ -303,7 +297,6 @@ export function useWorkbenchController({
             setNavTitleWidth,
             cycleTheme: theme.cycle,
             openShortcuts: () => setShortcutsOpen(true),
-            logout: () => void logout(),
           }
         : null,
     [
@@ -330,7 +323,6 @@ export function useWorkbenchController({
       handleDraftCreated,
       layout,
       openSettings,
-      logout,
     ],
   );
 

@@ -43,7 +43,7 @@ import {
   type UpsertProviderRequest,
 } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
-import type { LoginSseFrame } from "./login-sessions.ts";
+import type { LoginSseFrame } from "./provider-login.ts";
 import type { EngineStore } from "./store.ts";
 
 export type ProvidersHandle = {

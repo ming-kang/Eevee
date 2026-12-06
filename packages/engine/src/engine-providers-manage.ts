@@ -51,7 +51,7 @@ import {
   listProviders,
   matchBuiltinModel,
 } from "./engine-providers-read.ts";
-import type { LoginSessionManager } from "./login-sessions.ts";
+import type { LoginSessionManager } from "./provider-login.ts";
 import type { KeyedSerialQueue } from "./serial-queue.ts";
 
 export type { ProvidersHandle } from "./engine-providers.ts";

@@ -10,8 +10,6 @@ import {
   isFormDirty,
   isPromptsFormDirty,
   memoryBudgetFormFromSettings,
-  minutesTextToMs,
-  msToMinutesText,
   msToSecondsText,
   promptsFormFromSettings,
   runPolicyFormFromSettings,
@@ -28,7 +26,7 @@ import { createSerialSaver } from "../src/lib/auto-save.ts";
 import { computeContextBudgetBreakdown } from "../src/lib/context-budget.ts";
 import { type LocaleKey, translateFor } from "../src/lib/i18n.ts";
 
-test("duration helpers convert ms to human seconds and minutes without precision loss", () => {
+test("duration helpers convert ms to human seconds without precision loss", () => {
   assert.equal(msToSecondsText(30_000), "30");
   assert.equal(msToSecondsText(1_500), "1.5");
   assert.equal(msToSecondsText(0), "0");
@@ -37,14 +35,6 @@ test("duration helpers convert ms to human seconds and minutes without precision
   assert.equal(secondsTextToMs("0"), 0);
   assert.equal(secondsTextToMs("-1"), undefined);
   assert.equal(secondsTextToMs("abc"), undefined);
-
-  assert.equal(msToMinutesText(600_000), "10");
-  assert.equal(msToMinutesText(45_000), "0.75");
-  assert.equal(msToMinutesText(0), "0");
-  assert.equal(minutesTextToMs("10"), 600_000);
-  assert.equal(minutesTextToMs("0.75"), 45_000);
-  assert.equal(minutesTextToMs(msToMinutesText(5_000)), 5_000);
-  assert.equal(minutesTextToMs(""), undefined);
 });
 
 test("runPolicy and memoryBudget forms produce disjoint settings patches without touching other slices", () => {
@@ -55,7 +45,6 @@ test("runPolicy and memoryBudget forms produce disjoint settings patches without
     routerMemoryViewRatio: 0.15,
     workerContextTokens: 320_000,
     workerKeepRecentRatio: 0.1,
-    idleHibernateMs: 900_000,
     routerInstructions: "Global rule",
     models: {
       router: { provider: "anthropic", modelId: "claude-sonnet-4" },
@@ -63,28 +52,23 @@ test("runPolicy and memoryBudget forms produce disjoint settings patches without
     },
     tools: {
       worker: { powershell: true },
-      codemode: { mode: "only", inlineBudget: 4000 },
     },
   };
 
   const runForm = runPolicyFormFromSettings(settings);
   assert.equal(runForm.backgroundAfterSec, "15");
-  assert.equal(runForm.idleHibernateMin, "15");
-  assert.equal(runForm.inlineBudget, "4000");
   assert.equal(isFormDirty(runForm, runForm), false);
 
   const runPatch = buildRunPolicySettingsPatch(runForm);
   assert.deepEqual(runPatch, {
     maxActiveWorkers: 4,
     backgroundAfterMs: 15_000,
-    idleHibernateMs: 900_000,
     models: {
       router: { provider: "anthropic", modelId: "claude-sonnet-4" },
       worker: null,
     },
     tools: {
       worker: { powershell: true },
-      codemode: { mode: "only", inlineBudget: 4000 },
     },
     merge: false,
   });
@@ -111,7 +95,7 @@ test("runPolicy and memoryBudget forms produce disjoint settings patches without
   assert.equal("routerInstructions" in memPatch, false);
 
   const normalizedDefaultTools = cleanToolsSettings(
-    { codemode: { mode: "on" }, router: { read: true }, worker: { ls: false } },
+    { router: { read: true }, worker: { ls: false } },
     true,
   );
   assert.equal(normalizedDefaultTools, undefined);
@@ -125,15 +109,11 @@ test("validateRunPolicyForm and validateMemoryBudgetForm report field errors cle
     ...baseRun,
     maxActiveWorkers: "-1",
     backgroundAfterSec: "fast",
-    idleHibernateMin: "",
-    inlineBudget: "12.5",
   };
   const runErrors = validateRunPolicyForm(invalidRun);
   assert.equal(hasFormErrors(runErrors), true);
   assert.ok(runErrors.maxActiveWorkers);
   assert.ok(runErrors.backgroundAfterSec);
-  assert.ok(runErrors.idleHibernateMin);
-  assert.ok(runErrors.inlineBudget);
   assert.throws(() => buildRunPolicySettingsPatch(invalidRun));
 
   const baseMem = memoryBudgetFormFromSettings({});

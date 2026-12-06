@@ -4,7 +4,6 @@ import {
   WORKER_DEFAULT_DISABLED_TOOLS,
   WORKER_TOGGLEABLE_TOOLS,
 } from "@eevee/protocol";
-import { type TranslateFn, t } from "../../lib/i18n.ts";
 
 export type ToolsEditorVariant = "global" | "project";
 export type ToolRole = "router" | "worker";
@@ -42,48 +41,16 @@ export function cleanToolsSettings(
   if (!value) return undefined;
   const router = cleanToolMap("router", value.router, global);
   const worker = cleanToolMap("worker", value.worker, global);
-  const rawCodemode = value.codemode ? { ...value.codemode } : undefined;
-  if (global && rawCodemode?.mode === "on") delete rawCodemode.mode;
-  const codemode = rawCodemode && Object.keys(rawCodemode).length > 0 ? rawCodemode : undefined;
-  if (!router && !worker && !codemode) return undefined;
+  if (!router && !worker) return undefined;
   return {
     ...(router ? { router } : {}),
     ...(worker ? { worker } : {}),
-    ...(codemode ? { codemode } : {}),
   };
 }
 
 export function hasToolsOverrides(value: ToolsSettings | undefined): boolean {
   if (!value) return false;
-  return [value.router, value.worker, value.codemode].some(
+  return [value.router, value.worker].some(
     (section) => section !== undefined && Object.keys(section).length > 0,
   );
-}
-
-export function validateInlineBudgetInput(
-  rawInlineBudget: string,
-  translate: TranslateFn = t,
-): string | undefined {
-  const trimmed = rawInlineBudget.trim();
-  if (!trimmed) return undefined;
-  if (!/^\d+$/.test(trimmed)) return translate("tools.invalidInlineBudget");
-  const parsed = Number(trimmed);
-  if (!Number.isSafeInteger(parsed)) return translate("tools.invalidInlineBudget");
-  return undefined;
-}
-
-export function resolveToolsSettings(
-  value: ToolsSettings | undefined,
-  rawInlineBudget: string,
-  variant: ToolsEditorVariant,
-  translate: TranslateFn = t,
-): ToolsSettings | undefined {
-  const error = validateInlineBudgetInput(rawInlineBudget, translate);
-  if (error) throw new Error(error);
-  const trimmed = rawInlineBudget.trim();
-  const inlineBudget = trimmed ? Number(trimmed) : undefined;
-  const codemode = { ...value?.codemode };
-  if (inlineBudget === undefined) delete codemode.inlineBudget;
-  else codemode.inlineBudget = inlineBudget;
-  return cleanToolsSettings({ ...value, codemode }, variant === "global");
 }

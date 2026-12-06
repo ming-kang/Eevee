@@ -1,37 +1,27 @@
 import { CheckIcon } from "@earendil-works/elanor-icons-react";
-import { Button, Input, SegmentedControl } from "@earendil-works/elanor-react";
+import { Button } from "@earendil-works/elanor-react";
 import {
-  type CodemodeMode,
   ROUTER_TOGGLEABLE_TOOLS,
   type ToolsSettings,
   WORKER_TOGGLEABLE_TOOLS,
 } from "@eevee/protocol";
-import { useId } from "react";
 import { type LocaleKey, useI18n } from "../../lib/i18n.ts";
 import { EvTooltip } from "../EvTooltip.tsx";
 import {
   cleanToolsSettings,
   defaultToolEnabled,
   hasToolsOverrides,
-  resolveToolsSettings,
   type ToolRole,
   type ToolsEditorVariant,
-  validateInlineBudgetInput,
 } from "./tools-settings.ts";
 
-export { hasToolsOverrides, resolveToolsSettings };
-
-type ProjectCodemodeMode = CodemodeMode | "inherit";
+export { hasToolsOverrides };
 
 type ToolsSettingsEditorProps = {
   readonly variant: ToolsEditorVariant;
   readonly value: ToolsSettings | undefined;
   readonly onChange: (value: ToolsSettings | undefined) => void;
   readonly inheritedTools?: ToolsSettings | undefined;
-  readonly inlineBudget: string;
-  readonly onInlineBudgetChange: (value: string) => void;
-  readonly onInlineBudgetBlur?: () => void;
-  readonly inlineBudgetError?: string;
   readonly disabled?: boolean;
 };
 
@@ -45,7 +35,6 @@ const TOOL_DESC_KEYS: Readonly<Record<string, LocaleKey>> = {
   ls: "tools.desc.ls",
   find: "tools.desc.find",
   grep: "tools.desc.grep",
-  tool_search: "tools.desc.tool_search",
 };
 
 function ToolGrid({
@@ -126,24 +115,12 @@ export function ToolsSettingsEditor({
   value,
   onChange,
   inheritedTools,
-  inlineBudget,
-  onInlineBudgetChange,
-  onInlineBudgetBlur,
-  inlineBudgetError,
   disabled = false,
 }: ToolsSettingsEditorProps) {
   const { t: translate } = useI18n();
-  const budgetId = useId();
   const project = variant === "project";
   const globalTools = inheritedTools ?? {};
-  const ownMode = value?.codemode?.mode;
-  const selectedMode: ProjectCodemodeMode = project ? (ownMode ?? "inherit") : (ownMode ?? "on");
-  const effectiveMode = ownMode ?? globalTools.codemode?.mode ?? "on";
-  const budgetPlaceholder = String(project ? (globalTools.codemode?.inlineBudget ?? 3000) : 3000);
-  const effectiveBudgetError =
-    inlineBudgetError ?? validateInlineBudgetInput(inlineBudget, translate);
-  const hasOverrides = hasToolsOverrides(value) || inlineBudget.trim().length > 0;
-  const hasCodemodeOverride = ownMode !== undefined || inlineBudget.trim().length > 0;
+  const hasOverrides = hasToolsOverrides(value);
 
   const toggleTool = (role: ToolRole, name: string) => {
     const overrides = { ...value?.[role] };
@@ -154,95 +131,8 @@ export function ToolsSettingsEditor({
     onChange(cleanToolsSettings({ ...value, [role]: overrides }, !project));
   };
 
-  const changeMode = (mode: ProjectCodemodeMode) => {
-    const codemode = { ...value?.codemode };
-    if (mode === "inherit" || (!project && mode === "on")) delete codemode.mode;
-    else codemode.mode = mode;
-    onChange(cleanToolsSettings({ ...value, codemode }, !project));
-  };
-
-  const resetOverrides = () => {
-    onChange(undefined);
-    onInlineBudgetChange("");
-  };
-
   return (
     <div className="ev-tools-editor">
-      <div className="ev-codemode-row">
-        <div className="ev-tool-group ev-codemode-mode-col">
-          <div className="ev-tool-group-head">
-            <span className="ev-tool-group-title">{translate("tools.codemodeMode")}</span>
-            {project && hasCodemodeOverride && (
-              <span className="eevee-badge" data-tone="info">
-                {translate("tools.projectOverrideBadge")}
-              </span>
-            )}
-          </div>
-          <SegmentedControl.Root
-            className="ev-codemode-segments"
-            density="compact"
-            disabled={disabled}
-            value={[selectedMode]}
-            onValueChange={(values) => {
-              const mode = values[0];
-              if (
-                mode === "off" ||
-                mode === "on" ||
-                mode === "only" ||
-                (project && mode === "inherit")
-              ) {
-                changeMode(mode);
-              }
-            }}
-          >
-            {project && (
-              <SegmentedControl.Item value="inherit">
-                {translate("tools.mode.inherit")}
-              </SegmentedControl.Item>
-            )}
-            <SegmentedControl.Item value="off">{translate("tools.mode.off")}</SegmentedControl.Item>
-            <SegmentedControl.Item value="on">{translate("tools.mode.on")}</SegmentedControl.Item>
-            <SegmentedControl.Item value="only">
-              {translate("tools.mode.only")}
-            </SegmentedControl.Item>
-          </SegmentedControl.Root>
-        </div>
-
-        {effectiveMode !== "off" && (
-          <div className="ev-inline-budget-field">
-            <EvTooltip
-              content={translate(
-                project ? "tools.inlineBudgetProjectTitle" : "tools.inlineBudgetGlobalTitle",
-              )}
-              side="top"
-            >
-              <label htmlFor={budgetId} className="ev-tool-group-title ev-inline-budget-label">
-                {translate("tools.inlineBudgetLabel")}
-              </label>
-            </EvTooltip>
-            <div className="ev-unit-input">
-              <Input
-                id={budgetId}
-                className="ev-unit-input-control"
-                type="text"
-                inputMode="numeric"
-                autoComplete="off"
-                aria-invalid={effectiveBudgetError ? true : undefined}
-                value={inlineBudget}
-                placeholder={budgetPlaceholder}
-                disabled={disabled}
-                onValueChange={onInlineBudgetChange}
-                onBlur={onInlineBudgetBlur}
-              />
-              <span className="ev-unit-suffix ev-mono" aria-hidden="true">
-                tokens
-              </span>
-            </div>
-            {effectiveBudgetError && <p className="ev-inline-error">{effectiveBudgetError}</p>}
-          </div>
-        )}
-      </div>
-
       <ToolGrid
         toolRole="router"
         label={translate("tools.routerBuiltIn")}
@@ -271,7 +161,7 @@ export function ToolsSettingsEditor({
             hierarchy="tertiary"
             density="compact"
             disabled={disabled}
-            onClick={resetOverrides}
+            onClick={() => onChange(undefined)}
           >
             {translate("tools.resetToGlobal")}
           </Button>

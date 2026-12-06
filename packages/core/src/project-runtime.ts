@@ -16,7 +16,7 @@ import {
   type UserInput,
 } from "@earendil-works/pi-durable";
 import type { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import { type CodemodeHandle, createManagedExecutionEnv, TaskManager } from "@eevee/agent";
+import { createManagedExecutionEnv, TaskManager } from "@eevee/agent";
 import {
   createSummarizer,
   Dreamer,
@@ -41,7 +41,6 @@ import {
   type CompactionUsageTracker,
   createCompactionUsageTracker,
   installProjectExtensions,
-  resolveCodemode,
 } from "./project-extensions.ts";
 import { ProjectPump } from "./pump.ts";
 import {
@@ -90,7 +89,6 @@ export class ProjectRuntime {
   readonly #registry: Registry;
   readonly #launcher: TicketLauncher;
   readonly #ownsTaskManager: boolean;
-  readonly #codemode: { readonly handle: CodemodeHandle | undefined; readonly owned: boolean };
   readonly #environments = new Map<string, NodeExecutionEnv>();
   readonly #compactionUsage: CompactionUsageTracker;
 
@@ -128,7 +126,6 @@ export class ProjectRuntime {
     this.tasks =
       deps.taskManager ??
       new TaskManager(deps.taskLogPath === undefined ? {} : { logPath: deps.taskLogPath });
-    this.#codemode = resolveCodemode(deps.codemode, () => this.#config().toolPolicy);
     this.#compactionUsage = createCompactionUsageTracker(
       () => this.#requireHarness(),
       this.#living.signal,
@@ -151,7 +148,6 @@ export class ProjectRuntime {
         contextDirs: this.#deps.contextDirs,
         extensions: this.#deps.extensions,
         taskManager: this.tasks,
-        codemode: this.#codemode.handle,
         onCompact: this.#compactionUsage.record,
         getMemoryBinding: () => this.#memoryBinding,
         getHarness: () => this.#requireHarness(),
@@ -557,7 +553,6 @@ export class ProjectRuntime {
     } finally {
       this.#unbindMcp?.();
       if (this.#ownsTaskManager) await this.tasks.close().catch(() => undefined);
-      if (this.#codemode.owned) await this.#codemode.handle?.close().catch(() => undefined);
       await Promise.all(
         [...this.#environments.values()].map((environment) =>
           environment.cleanup(BACKGROUND_CONTEXT).catch(() => undefined),

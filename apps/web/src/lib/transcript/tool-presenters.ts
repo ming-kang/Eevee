@@ -8,7 +8,7 @@ import { shortPath } from "../format.ts";
 import { type LocaleKey, t } from "../i18n.ts";
 import { isRecord } from "../object.ts";
 import { ticketRecordFromDetails, todoEntriesFromStep } from "./tool-parsers.ts";
-import type { ActivityKind, NestedToolCallView, ToolStep } from "./types.ts";
+import type { ActivityKind, ToolStep } from "./types.ts";
 
 export type ToolCategory =
   | "read"
@@ -16,7 +16,6 @@ export type ToolCategory =
   | "list"
   | "edit"
   | "shell"
-  | "codemode"
   | "tasks"
   | "ticket"
   | "inbox"
@@ -26,15 +25,7 @@ export type ToolCategory =
 
 export type ToolBucket = "shell" | "edit" | "dispatch" | "step";
 
-export type ToolViewKind =
-  | "read"
-  | "grep"
-  | "list"
-  | "codemode"
-  | "ticket"
-  | "tasks"
-  | "memory"
-  | "generic";
+export type ToolViewKind = "read" | "grep" | "list" | "ticket" | "tasks" | "memory" | "generic";
 
 export type ToolHeadline = {
   readonly category: ToolCategory;
@@ -132,43 +123,6 @@ export function formatLineRange(offset?: number, limit?: number): string | undef
   const start = offset !== undefined && offset > 0 ? Math.floor(offset) : 1;
   if (limit !== undefined && limit > 0) return `:${start}-${start + Math.floor(limit) - 1}`;
   return offset !== undefined && offset > 0 ? `:${start}+` : undefined;
-}
-
-export function summarizeCodemodeCalls(calls: readonly NestedToolCallView[]): string | undefined {
-  if (calls.length === 0) return undefined;
-  const running = calls.find((c) => c.status === "running");
-  if (running) {
-    const sub = describeNestedCall(running);
-    return sub.target ? `${sub.verb} ${sub.target}` : sub.verb;
-  }
-  const counts = new Map<string, number>();
-  for (const call of calls) counts.set(call.name, (counts.get(call.name) ?? 0) + 1);
-  return [...counts.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 3)
-    .map(([name, count]) => (count > 1 ? `${name} ×${count}` : name))
-    .join(" · ");
-}
-
-export function describeNestedCall(call: NestedToolCallView): {
-  readonly verb: string;
-  readonly target?: string;
-} {
-  const headline = describeToolStep({
-    id: call.id,
-    name: call.name,
-    label: call.name,
-    arguments: call.arguments ?? {},
-    status: call.status === "running" ? "running" : call.status === "error" ? "error" : "done",
-  });
-  return {
-    verb: headline.verb,
-    ...(headline.target
-      ? { target: headline.target }
-      : call.argsText
-        ? { target: oneLine(call.argsText, 54) }
-        : {}),
-  };
 }
 
 const STEP_BUCKET = () => "step" as const;
@@ -321,42 +275,10 @@ const TOOL_PRESENTERS: Readonly<Record<string, ToolPresenter>> = {
         : {}),
     };
   }),
-  tool_search: stepPresenter("search", "search", "generic", (step) => {
-    const query = strArg(step.arguments, "query") ?? strArg(step.arguments, "pattern");
-    return {
-      category: "search",
-      verb: t(
-        isStepLive(step) ? "transcript.tool.searchTools.run" : "transcript.tool.searchTools.done",
-      ),
-      ...(query ? { target: oneLine(query, 56) } : {}),
-    };
-  }),
   edit: bucketPresenter("edit", "edit", EDIT_BUCKET, PATH_LABEL),
   write: bucketPresenter("edit", "edit", EDIT_BUCKET, PATH_LABEL),
   bash: bucketPresenter("commands", "shell", SHELL_BUCKET, CMD_LABEL),
   powershell: bucketPresenter("commands", "shell", SHELL_BUCKET, CMD_LABEL),
-  codemode: stepPresenter("scripts", "codemode", "codemode", (step) => {
-    const live = isStepLive(step);
-    const calls = step.nestedCalls ?? [];
-    const summary = summarizeCodemodeCalls(calls);
-    const failed = calls.filter((c) => c.status === "error").length;
-    return {
-      category: "codemode",
-      verb: t(live ? "transcript.tool.codemode.run" : "transcript.tool.codemode.done"),
-      ...(summary ? { target: summary } : {}),
-      ...(calls.length > 0
-        ? {
-            meta: {
-              text:
-                failed > 0
-                  ? t("transcript.tool.meta.callsFailed", { count: calls.length, failed })
-                  : t("transcript.tool.meta.calls", { count: calls.length }),
-              ...(failed > 0 ? { tone: "danger" as const } : {}),
-            },
-          }
-        : {}),
-    };
-  }),
   tasks: stepPresenter("tools", "tasks", "tasks", (step) => {
     const live = isStepLive(step);
     const action = strArg(step.arguments, "action") ?? "list";

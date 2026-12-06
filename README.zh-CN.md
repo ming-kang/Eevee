@@ -14,8 +14,8 @@
 - **可观测、可介入**：起草或编辑 Ticket，实时查看、引导或中止任意 Worker 与后台任务。
 - **长期记忆**：静默运行的 Dreamer 将 Router 会话整理为可逐层展开的二叉森林。
 - **项目**：每个项目可绑定多个工作目录，拥有独立的项目记忆与持久会话库。
-- **模型与 MCP**：通过 CLI 或 Web UI 管理命名模型 Profile（`Balanced`、`Precise`、`Fast`）、模型提供方、模型、MCP 服务器与技能。
-- **本地常驻**：由 Supervisor 托管的后台 Engine，支持崩溃恢复，并提供同源浏览器工作台。
+- **模型与 MCP**：通过 Web UI 管理命名模型 Profile（`Balanced`、`Precise`、`Fast`）、模型提供方、模型、MCP 服务器与技能。
+- **本地 Engine**：由单一后台进程在 `127.0.0.1` 提供同源 Web UI，无需登录。
 
 ## 快速开始
 
@@ -32,21 +32,21 @@ cd apps/cli && npm link     # 将 `ev` 命令加入 PATH
 然后启动 Engine 并打开 Web UI：
 
 ```bash
-ev start                # 后台启动 Supervisor 与 Engine
-ev web --open           # 签发一次性免密链接并打开 Web UI
-ev status               # 查看进程、地址与重启次数
-ev project create       # 创建项目
-ev stop                 # 优雅停止并清理运行状态
+ev                      # 启动本地 Engine 并打开 Web UI（也可用 ev start）
+ev status               # 显示本地 Engine 地址与 PID
+ev stop                 # 优雅停止 Engine
 ```
 
-开发与调试时使用 `ev start --foreground`，只运行前台 Engine，不启动 Supervisor。Engine 数据默认位于 `~/.eevee`，可通过 `EEVEE_HOME` 覆盖。
+开发与调试时使用 `ev start --foreground`，在前台运行 Engine。Engine 数据默认位于 `~/.eevee`，可通过 `EEVEE_HOME` 覆盖。项目与设置在 Web UI 中管理。
+
+更新源码安装时，先拉取所需的 Git 更新，再运行 `ev update` 刷新依赖并重新构建。
 
 ## 开发
 
 ```bash
 npm run check          # 依赖检查、架构边界检查、typecheck、lint 与测试
 npm run build          # TypeScript Project References 与 Web UI 全量构建
-npm run dev -- info    # 直接从源码运行 CLI
+npm run dev -- status    # 直接从源码运行 CLI
 npm run dev:web        # 启动 Web UI Vite 开发服务器（代理至本机 Engine）
 ```
 

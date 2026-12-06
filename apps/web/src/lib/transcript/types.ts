@@ -55,7 +55,7 @@ export type DispatchAction = {
   readonly status: "run" | "ok" | "err";
 };
 
-export type ActivityKind = "read" | "edit" | "commands" | "memory" | "search" | "scripts" | "tools";
+export type ActivityKind = "read" | "edit" | "commands" | "memory" | "search" | "tools";
 export type ActivityCount = { readonly kind: ActivityKind; readonly count: number };
 
 export type EditSummary = {

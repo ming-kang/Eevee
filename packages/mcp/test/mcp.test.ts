@@ -3,13 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT, type Context, withAbortSignal } from "@earendil-works/chord/context";
-import {
-  fauxAssistantMessage,
-  fauxToolCall,
-  getCurrentSystemPrompt,
-  getCurrentTools,
-} from "@earendil-works/pi-ai";
-import { InlineCodemodeSandbox, loadQuickJSWasm } from "@earendil-works/pi-codemode";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import {
   type Conversation,
   defineExtension,
@@ -26,7 +20,6 @@ import {
   type McpTransport,
   PipeTransport,
 } from "@earendil-works/pi-mcp";
-import { createCodemodeExtension, createToolSearchExtension } from "@eevee/agent";
 import {
   adaptMcpTools,
   convertMcpResult,
@@ -333,14 +326,7 @@ async function waitFor(
   }
 }
 
-function parseCodemodePayload(text: string): Record<string, unknown> {
-  const marker = "Output:\n";
-  const index = text.indexOf(marker);
-  assert.notEqual(index, -1, text);
-  return JSON.parse(text.slice(index + marker.length).trim()) as Record<string, unknown>;
-}
-
-test("parseMcpConfig accepts stdio and HTTP configs, JSONC, BOM, and applies codemode defaults", () => {
+test("parseMcpConfig accepts stdio and HTTP configs, JSONC, BOM, and applies direct defaults", () => {
   const parsed = parseMcpConfig({
     mcpServers: {
       local: {
@@ -361,7 +347,7 @@ test("parseMcpConfig accepts stdio and HTTP configs, JSONC, BOM, and applies cod
   assert.equal(parsed.servers.length, 2);
   assert.equal(parsed.servers[0]?.name, "local");
   assert.equal(parsed.servers[1]?.name, "remote");
-  assert.equal(getMcpToolExposure(required(parsed.servers[0]).config, "anything"), "codemode");
+  assert.equal(getMcpToolExposure(required(parsed.servers[0]).config, "anything"), "direct");
 
   const jsonc = parseMcpConfig(
     '\uFEFF{\n  // a comment\n  "mcpServers": {\n    /* block */\n    "docs": { "command": "docs-server" }\n  }\n}',
@@ -373,16 +359,16 @@ test("parseMcpConfig accepts stdio and HTTP configs, JSONC, BOM, and applies cod
   );
 });
 
-test("validateMcpServerEntry normalizes codemode-deferred and rejects invalid entries", () => {
+test("validateMcpServerEntry accepts direct exposure and rejects invalid entries", () => {
   const valid = validateMcpServerEntry("scripts", {
     command: "run",
-    exposure: "codemode-deferred",
-    toolExposure: { a: "codemode-deferred", b: "direct" },
+    exposure: "direct",
+    toolExposure: { a: "direct", b: "direct" },
   });
   assert.notEqual(typeof valid, "string");
   if (typeof valid !== "string") {
-    assert.equal(valid.exposure, "codemode");
-    assert.deepEqual(valid.toolExposure, { a: "codemode", b: "direct" });
+    assert.equal(valid.exposure, "direct");
+    assert.deepEqual(valid.toolExposure, { a: "direct", b: "direct" });
   }
 
   assert.match(String(validateMcpServerEntry("bad name", { command: "x" })), /invalid server name/);
@@ -443,15 +429,15 @@ test("getMcpToolExposure applies exact matches before wildcard matches in object
     command: "x",
     exposure: "hidden",
     toolExposure: {
-      "get_*": "codemode",
+      "get_*": "direct",
       get_me: "direct",
       "*delete*": "hidden",
       "get_file.*": "direct",
     },
   } as McpStdioServerConfig;
   assert.equal(getMcpToolExposure(config, "get_me"), "direct");
-  assert.equal(getMcpToolExposure(config, "get_issue"), "codemode");
-  assert.equal(getMcpToolExposure(config, "get_file.txt"), "codemode");
+  assert.equal(getMcpToolExposure(config, "get_issue"), "direct");
+  assert.equal(getMcpToolExposure(config, "get_file.txt"), "direct");
   assert.equal(getMcpToolExposure(config, "please_delete_now"), "hidden");
   assert.equal(getMcpToolExposure(config, "other"), "hidden");
 });
@@ -680,32 +666,6 @@ test("adaptMcpTools applies exposure, naming, replay hints, and converts transpo
   assert.equal(required(calls[0]).signal, controller.signal);
 });
 
-test("adaptMcpTools marks deferred and codemode exposures for discovery paths", () => {
-  const registrations = adaptMcpTools({
-    server: "modes",
-    config: {
-      command: "x",
-      exposure: "deferred",
-      toolExposure: { script: "codemode", visible: "direct", gone: "hidden" },
-    },
-    tools: [
-      tool("deferred", "Deferred"),
-      tool("script", "Script"),
-      tool("visible", "Visible"),
-      tool("gone", "Gone"),
-    ],
-    timeoutMs: 1000,
-    callTool: async () => ({ content: [] }),
-  });
-  const byName = new Map(registrations.map((registration) => [registration.name, registration]));
-  assert.equal(byName.get("mcp__modes__deferred")?.deferred, true);
-  assert.equal(byName.get("mcp__modes__deferred")?.callers, undefined);
-  assert.equal(byName.get("mcp__modes__script")?.deferred, true);
-  assert.deepEqual(byName.get("mcp__modes__script")?.callers, ["tools"]);
-  assert.equal(byName.get("mcp__modes__visible")?.deferred, undefined);
-  assert.equal(byName.has("mcp__modes__gone"), false);
-});
-
 test("McpView renders no section without enabled servers", async () => {
   const view = createMcpView({ servers: [stdioEntry("off", { enabled: false })] });
   const extension = view.extension();
@@ -716,246 +676,7 @@ test("McpView renders no section without enabled servers", async () => {
   await view.close();
 });
 
-test("deferred MCP tools are discovered with tool_search, called by the model, and keep structuredOutput", async () => {
-  const lookup = tool("lookup", "Lookup unique pineapple facts", {
-    inputSchema: {
-      type: "object",
-      properties: { query: { type: "string", description: "Fact query" } },
-      required: ["query"],
-    },
-    outputSchema: {
-      type: "object",
-      properties: { answer: { type: "string" } },
-      required: ["answer"],
-    },
-    readOnly: true,
-  });
-  const server = new FakeMcpServer([lookup], { instructions: "Pineapple reference tools" });
-  server.callHandler = (_name, args) => ({
-    content: [{ type: "text", text: `fact for ${String(args.query)}` }],
-    structuredContent: { answer: `fact for ${String(args.query)}`, confidence: 0.9 },
-    _meta: { serverOnly: true },
-  });
-  const entry = stdioEntry("docs", {
-    description: "Pineapple documentation",
-    exposure: "deferred",
-  });
-  const view = createPipeView({ docs: server }, [entry]);
-  const captured = new Map<string, ToolExecutionResult[]>();
-  const th = await createTestHarness({
-    extensions: [createToolSearchExtension(), captureToolExecutionExtension(captured)],
-  });
-  const unbind = view.bindRegistry(th.registry);
-  try {
-    await view.ready();
-    assert.equal(view.status()[0]?.status, "connected");
-    const observations: { prompt: string; tools: string[] }[] = [];
-    th.faux.setResponses([
-      (context) => {
-        observations.push({
-          prompt: getCurrentSystemPrompt(context.messages),
-          tools: getCurrentTools(context.messages).map((candidate) => candidate.name),
-        });
-        return fauxAssistantMessage([fauxToolCall("tool_search", { query: "pineapple" })], {
-          stopReason: "toolUse",
-        });
-      },
-      fauxAssistantMessage([fauxToolCall("mcp__docs__lookup", { query: "pineapple" })], {
-        stopReason: "toolUse",
-      }),
-      fauxAssistantMessage("done"),
-    ]);
-    const conversation = await th.createConversation({ extensions: null });
-    const before = await conversation.agent(BACKGROUND_CONTEXT);
-    assert.ok(!before.tools.some((candidate) => candidate.name === "mcp__docs__lookup"));
-    assert.ok(before.deferred.some((candidate) => candidate.name === "mcp__docs__lookup"));
-
-    const submission = await conversation.submit(
-      { type: "input", content: "go" },
-      BACKGROUND_CONTEXT,
-    );
-    await submission.wait(BACKGROUND_CONTEXT);
-
-    assert.equal(observations.length, 1);
-    const firstRequest = required(observations[0]);
-    assert.ok(!firstRequest.tools.includes("mcp__docs__lookup"));
-    assert.ok(firstRequest.tools.includes("tool_search"));
-    assert.ok(firstRequest.prompt.includes("mcp__docs"));
-    assert.ok(firstRequest.prompt.includes("Pineapple documentation"));
-    assert.ok(firstRequest.prompt.includes("tool_search"));
-
-    const results = await toolResults(conversation);
-    const search = results.find((result) => result.toolName === "tool_search");
-    const mcp = results.find((result) => result.toolName === "mcp__docs__lookup");
-    assert.ok(resultText(search ?? {}).includes("Loaded 1 tool"));
-    assert.equal(mcp?.isError, false);
-    assert.ok(resultText(mcp ?? {}).includes("fact for pineapple"));
-    assert.deepEqual(server.calls, [{ name: "lookup", args: { query: "pineapple" } }]);
-
-    const structured = captured.get("mcp__docs__lookup")?.[0]?.structuredOutput as {
-      content: { type: string; text?: string }[];
-      structuredContent: unknown;
-      _meta?: unknown;
-    };
-    assert.equal(structured.content[0]?.text, "fact for pineapple");
-    assert.deepEqual(structured.structuredContent, {
-      answer: "fact for pineapple",
-      confidence: 0.9,
-    });
-    assert.equal(structured._meta, undefined);
-
-    const after = await conversation.agent(BACKGROUND_CONTEXT);
-    assert.ok(after.tools.some((candidate) => candidate.name === "mcp__docs__lookup"));
-  } finally {
-    unbind();
-    await view.close();
-    await th.cleanup();
-  }
-});
-
-test("codemode MCP tools are hidden from tool_search but visible to scripts through their namespace", async () => {
-  const add = tool("add", "Add numbers precisely", {
-    inputSchema: {
-      type: "object",
-      properties: { a: { type: "number" }, b: { type: "number" } },
-      required: ["a", "b"],
-    },
-    outputSchema: {
-      type: "object",
-      properties: { sum: { type: "number" } },
-      required: ["sum"],
-    },
-  });
-  const server = new FakeMcpServer([add], { instructions: "Arithmetic instructions" });
-  server.callHandler = (_name, args) => ({
-    content: [{ type: "text", text: `sum ${Number(args.a) + Number(args.b)}` }],
-    structuredContent: { sum: Number(args.a) + Number(args.b) },
-    _meta: { hiddenFromScripts: true },
-  });
-  const entry = stdioEntry("scripts", {
-    description: "Arithmetic namespace",
-    exposure: "codemode",
-  });
-  const view = createPipeView({ scripts: server }, [entry]);
-  const sandbox = new InlineCodemodeSandbox({ wasm: loadQuickJSWasm() });
-  const th = await createTestHarness({
-    extensions: [createToolSearchExtension(), createCodemodeExtension({ sandbox, models: false })],
-  });
-  const unbind = view.bindRegistry(th.registry);
-  try {
-    await view.ready();
-    const observations: { prompt: string; tools: string[] }[] = [];
-    const code = [
-      'const namespace = await describeNamespace("mcp__scripts");',
-      'const found = await searchTools("Add numbers", { namespace: "mcp__scripts", limit: 1 });',
-      "const result = await tools.mcp__scripts__add({ a: 2, b: 3 });",
-      "return { namespace, found, result };",
-    ].join("\n");
-    th.faux.setResponses([
-      (context) => {
-        observations.push({
-          prompt: getCurrentSystemPrompt(context.messages),
-          tools: getCurrentTools(context.messages).map((candidate) => candidate.name),
-        });
-        return fauxAssistantMessage([fauxToolCall("tool_search", { query: "Add numbers" })], {
-          stopReason: "toolUse",
-        });
-      },
-      fauxAssistantMessage([fauxToolCall("codemode", { code })], { stopReason: "toolUse" }),
-      fauxAssistantMessage("done"),
-    ]);
-    const conversation = await th.createConversation({ extensions: null });
-    const before = await conversation.agent(BACKGROUND_CONTEXT);
-    assert.ok(!before.deferred.some((candidate) => candidate.name === "mcp__scripts__add"));
-    assert.ok(before.callable.some((candidate) => candidate.name === "mcp__scripts__add"));
-
-    const submission = await conversation.submit(
-      { type: "input", content: "go" },
-      BACKGROUND_CONTEXT,
-    );
-    await submission.wait(BACKGROUND_CONTEXT);
-
-    const firstRequest = required(observations[0]);
-    assert.ok(firstRequest.prompt.includes("## mcp__scripts"));
-    assert.ok(firstRequest.prompt.includes("Arithmetic namespace"));
-    assert.ok(!firstRequest.prompt.includes("### `mcp__scripts__add`"));
-    assert.ok(!firstRequest.tools.includes("mcp__scripts__add"));
-
-    const results = await toolResults(conversation);
-    const search = results.find((result) => result.toolName === "tool_search");
-    const codemode = results.find((result) => result.toolName === "codemode");
-    assert.ok(resultText(search ?? {}).includes("No matching tools found"));
-    assert.equal(codemode?.isError, false);
-    const payload = parseCodemodePayload(resultText(codemode ?? {})) as {
-      namespace: { name: string; description?: string; instructions?: string; tools: string[] };
-      found: { name: string }[];
-      result: {
-        content: { type: string; text?: string }[];
-        structuredContent: { sum: number };
-        _meta?: unknown;
-      };
-    };
-    assert.equal(payload.namespace.name, "mcp__scripts");
-    assert.equal(payload.namespace.description, "Arithmetic namespace");
-    assert.equal(payload.namespace.instructions, "Arithmetic instructions");
-    assert.deepEqual(payload.namespace.tools, ["mcp__scripts__add"]);
-    assert.equal(payload.found[0]?.name, "mcp__scripts__add");
-    assert.equal(payload.result.content[0]?.text, "sum 5");
-    assert.deepEqual(payload.result.structuredContent, { sum: 5 });
-    assert.equal(payload.result._meta, undefined);
-  } finally {
-    unbind();
-    await view.close();
-    await th.cleanup();
-    await sandbox.close();
-  }
-});
-
-test("direct, deferred, codemode, and hidden exposures resolve distinctly in a live agent", async () => {
-  const server = new FakeMcpServer([
-    tool("direct_tool", "Direct"),
-    tool("deferred_tool", "Deferred"),
-    tool("codemode_tool", "Codemode"),
-    tool("hidden_tool", "Hidden"),
-  ]);
-  const entry = stdioEntry("modes", {
-    exposure: "direct",
-    toolExposure: {
-      deferred_tool: "deferred",
-      codemode_tool: "codemode",
-      hidden_tool: "hidden",
-    },
-  });
-  const view = createPipeView({ modes: server }, [entry]);
-  const th = await createTestHarness();
-  const unbind = view.bindRegistry(th.registry);
-  try {
-    await view.ready();
-    const conversation = await th.createConversation({ extensions: null });
-    const agent = await conversation.agent(BACKGROUND_CONTEXT);
-    const names = {
-      tools: agent.tools.map((candidate) => candidate.name),
-      deferred: agent.deferred.map((candidate) => candidate.name),
-      callable: agent.callable.map((candidate) => candidate.name),
-    };
-    assert.ok(names.tools.includes("mcp__modes__direct_tool"));
-    assert.ok(!names.tools.includes("mcp__modes__deferred_tool"));
-    assert.ok(!names.tools.includes("mcp__modes__codemode_tool"));
-    assert.ok(!names.tools.includes("mcp__modes__hidden_tool"));
-    assert.ok(names.deferred.includes("mcp__modes__deferred_tool"));
-    assert.ok(!names.deferred.includes("mcp__modes__codemode_tool"));
-    assert.ok(names.callable.includes("mcp__modes__direct_tool"));
-    assert.ok(names.callable.includes("mcp__modes__deferred_tool"));
-    assert.ok(names.callable.includes("mcp__modes__codemode_tool"));
-    assert.ok(!names.callable.includes("mcp__modes__hidden_tool"));
-  } finally {
-    unbind();
-    await view.close();
-    await th.cleanup();
-  }
-});
-
-test("MCP isError results reach the model as errors and still resolve for codemode scripts", async () => {
+test("MCP isError results reach the model as errors via direct exposure", async () => {
   const failing = tool("fail", "Return a structured failure", {
     outputSchema: {
       type: "object",
@@ -972,23 +693,14 @@ test("MCP isError results reach the model as errors and still resolve for codemo
   const entry = stdioEntry("bad", { exposure: "direct" });
   const view = createPipeView({ bad: server }, [entry]);
   const captured = new Map<string, ToolExecutionResult[]>();
-  const sandbox = new InlineCodemodeSandbox({ wasm: loadQuickJSWasm() });
   const th = await createTestHarness({
-    extensions: [
-      captureToolExecutionExtension(captured),
-      createCodemodeExtension({ sandbox, models: false }),
-    ],
+    extensions: [captureToolExecutionExtension(captured)],
   });
   const unbind = view.bindRegistry(th.registry);
   try {
     await view.ready();
-    const code = [
-      "const result = await tools.mcp__bad__fail({});",
-      "return { resolved: true, result };",
-    ].join("\n");
     th.faux.setResponses([
       fauxAssistantMessage([fauxToolCall("mcp__bad__fail", {})], { stopReason: "toolUse" }),
-      fauxAssistantMessage([fauxToolCall("codemode", { code })], { stopReason: "toolUse" }),
       fauxAssistantMessage("done"),
     ]);
     const conversation = await th.createConversation({ extensions: null });
@@ -1008,21 +720,10 @@ test("MCP isError results reach the model as errors and still resolve for codemo
       (capturedResult.structuredOutput as { structuredContent: unknown }).structuredContent,
       { code: "bad" },
     );
-
-    const codemode = results.find((result) => result.toolName === "codemode");
-    assert.equal(codemode?.isError, false);
-    const payload = parseCodemodePayload(resultText(codemode ?? {})) as {
-      resolved: boolean;
-      result: { isError: boolean; structuredContent: unknown };
-    };
-    assert.equal(payload.resolved, true);
-    assert.equal(payload.result.isError, true);
-    assert.deepEqual(payload.result.structuredContent, { code: "bad" });
   } finally {
     unbind();
     await view.close();
     await th.cleanup();
-    await sandbox.close();
   }
 });
 
@@ -1292,7 +993,7 @@ test("mergeMcpServerOverride deep-merges roles and toolExposure while replacing 
     {
       command: "global-cmd",
       description: "Global",
-      exposure: "codemode",
+      exposure: "direct",
       roles: { router: true, worker: true },
       toolExposure: { a: "direct", b: "hidden" },
     },
@@ -1300,16 +1001,16 @@ test("mergeMcpServerOverride deep-merges roles and toolExposure while replacing 
       enabled: false,
       description: "Override",
       roles: { router: false },
-      toolExposure: { b: "deferred", c: "codemode" },
+      toolExposure: { b: "hidden", c: "direct" },
     },
   );
   assert.deepEqual(merged, {
     command: "global-cmd",
     enabled: false,
     description: "Override",
-    exposure: "codemode",
+    exposure: "direct",
     roles: { router: false, worker: true },
-    toolExposure: { a: "direct", b: "deferred", c: "codemode" },
+    toolExposure: { a: "direct", b: "hidden", c: "direct" },
   });
 });
 
@@ -1327,7 +1028,7 @@ test("resolveEffectiveMcpServers resolves overrides, standalone entries, and rep
     shared: {
       enabled: false,
       roles: { router: false },
-      toolExposure: { pong: "deferred" },
+      toolExposure: { pong: "hidden" },
     },
     projonly: { type: "http", url: "https://example.com/mcp", exposure: "direct" },
   });
@@ -1340,13 +1041,13 @@ test("resolveEffectiveMcpServers resolves overrides, standalone entries, and rep
     command: "shared-cmd",
     enabled: false,
     roles: { router: false, worker: true },
-    toolExposure: { ping: "direct", pong: "deferred" },
+    toolExposure: { ping: "direct", pong: "hidden" },
   });
   assert.deepEqual(valid.normalizedProjectServers, {
     shared: {
       enabled: false,
       roles: { router: false },
-      toolExposure: { pong: "deferred" },
+      toolExposure: { pong: "hidden" },
     },
     projonly: { type: "http", url: "https://example.com/mcp", exposure: "direct" },
   });

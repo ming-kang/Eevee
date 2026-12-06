@@ -64,7 +64,7 @@ async function withTempDir(fn: (dir: string) => Promise<void>): Promise<void> {
   }
 }
 
-test("router, ticket, inbox, and task routes enforce bearer auth, 405 Allow headers, and strict param/query validation", async () => {
+test("router, ticket, inbox, and task routes enforce 405 Allow headers and strict param/query validation", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
     const ws = join(dir, "ws");
@@ -84,38 +84,10 @@ test("router, ticket, inbox, and task routes enforce bearer auth, 405 Allow head
     });
 
     try {
-      const auth = { Authorization: `Bearer ${foreground.token}` };
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const auth = {};
+      const client = new EeveeClient({ baseUrl: foreground.url });
       const created = await client.createProject({ workspaces: [ws], title: "Validation" });
       const projectId = created.project.id;
-
-      const unauthRoutes: [string, string][] = [
-        ["GET", `/projects/${projectId}/router/entries`],
-        ["POST", `/projects/${projectId}/router/pause`],
-        ["POST", `/projects/${projectId}/router/retry`],
-        ["POST", `/projects/${projectId}/inbox/inb-1/answer`],
-        ["POST", `/projects/${projectId}/inbox/inb-1/dismiss`],
-        ["POST", `/projects/${projectId}/tickets`],
-        ["PATCH", `/projects/${projectId}/tickets/ticket-a1b2c3`],
-        ["DELETE", `/projects/${projectId}/tickets/ticket-a1b2c3`],
-        ["POST", `/projects/${projectId}/tickets/ticket-a1b2c3/start`],
-        ["POST", `/projects/${projectId}/tickets/ticket-a1b2c3/send`],
-        ["POST", `/projects/${projectId}/tickets/ticket-a1b2c3/pause`],
-        ["POST", `/projects/${projectId}/tickets/ticket-a1b2c3/retry`],
-        ["POST", `/projects/${projectId}/tickets/ticket-a1b2c3/accept`],
-        ["POST", `/projects/${projectId}/tickets/ticket-a1b2c3/cancel`],
-        ["POST", `/projects/${projectId}/tickets/ticket-a1b2c3/fork`],
-        ["GET", `/projects/${projectId}/tickets/ticket-a1b2c3/tasks`],
-        ["GET", `/projects/${projectId}/tickets/ticket-a1b2c3/tasks/task-1`],
-        ["GET", `/projects/${projectId}/tickets/ticket-a1b2c3/tasks/task-1/stream`],
-        ["POST", `/projects/${projectId}/tickets/ticket-a1b2c3/tasks/task-1/kill`],
-      ];
-      for (const [method, path] of unauthRoutes) {
-        const res = await fetch(`${foreground.url}/api${path}`, { method });
-        assert.equal(res.status, 401);
-        assert.equal(res.headers.get("www-authenticate"), "Bearer");
-        parseWithSchema(ApiErrorSchema, await res.json());
-      }
 
       const methodChecks: [string, string, string][] = [
         ["POST", `/projects/${projectId}/router/entries`, "GET"],
@@ -264,7 +236,7 @@ test("listRouterEntries paginates ascending/descending, enforces min/max bounds,
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       const created = await client.createProject({ workspaces: [ws], title: "History" });
       const projectId = created.project.id;
       const handle = await foreground.engine.openProject(projectId);
@@ -451,7 +423,7 @@ test("pause and retry enforce failed-only retry, handle active runs and model er
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       const created = await client.createProject({ workspaces: [ws], title: "Intervention" });
       const projectId = created.project.id;
       const handle = await foreground.engine.openProject(projectId);
@@ -612,7 +584,7 @@ test("answerInbox and dismissInbox handle valid answers, 404, 400 count mismatch
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       const created = await client.createProject({ workspaces: [ws], title: "Inbox" });
       const projectId = created.project.id;
       const handle = await foreground.engine.openProject(projectId);
@@ -748,7 +720,7 @@ test("readTicketTask supports head/tail/sinceBytes and killTicketTask cancels ta
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       const created = await client.createProject({ workspaces: [ws], title: "Tasks" });
       const projectId = created.project.id;
 
@@ -957,7 +929,7 @@ test("listTicketTasks, filtered/paged readTicketTask, ambiguous prefix 400, and 
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       const created = await client.createProject({ workspaces: [ws], title: "TaskStream" });
       const projectId = created.project.id;
 
@@ -1240,7 +1212,7 @@ test("streamTicketTask closes cleanly with end reason='closed' on server shutdow
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       const created = await client.createProject({ workspaces: [ws], title: "CloseStream" });
       const projectId = created.project.id;
 
@@ -1314,7 +1286,7 @@ test("HTTP returns 410 log_unavailable when a finished ticket task disk log is d
       },
     });
     try {
-      const client = new EeveeClient({ baseUrl: first.url, token: first.token });
+      const client = new EeveeClient({ baseUrl: first.url });
       projectId = (await client.createProject({ workspaces: [ws], title: "LogGone" })).project.id;
       ticketId = (await client.createTicket(projectId, { title: "TaskLog" })).ticket.ticket.id;
       await client.startTicket(projectId, ticketId, { prompt: "run-quick" });
@@ -1345,7 +1317,7 @@ test("HTTP returns 410 log_unavailable when a finished ticket task disk log is d
       },
     });
     try {
-      const client = new EeveeClient({ baseUrl: second.url, token: second.token });
+      const client = new EeveeClient({ baseUrl: second.url });
       const isLogUnavailable = (err: unknown): boolean =>
         err instanceof EeveeApiError && err.status === 410 && err.error.code === "log_unavailable";
 

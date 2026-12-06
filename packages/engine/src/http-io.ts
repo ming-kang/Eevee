@@ -387,7 +387,6 @@ type RouteContext<Path extends string> = {
 export type Route = {
   readonly method: string;
   readonly pattern: readonly string[];
-  readonly public?: boolean;
   readonly handle: (context: RouteContext<string>) => Promise<void> | void;
 };
 
@@ -395,12 +394,10 @@ export function route<Path extends string>(
   method: string,
   path: Path,
   handle: (context: RouteContext<Path>) => Promise<void> | void,
-  options?: { readonly public?: boolean },
 ): Route {
   return {
     method,
     pattern: path.split("/").filter((part) => part.length > 0),
-    ...(options?.public === true ? { public: true } : {}),
     handle: handle as Route["handle"],
   };
 }
@@ -423,7 +420,6 @@ type TrieNode = {
 export type RouteTrieMatch = {
   readonly methods: ReadonlyMap<string, Route>;
   readonly allowHeader: string;
-  readonly isPublic: boolean;
 };
 
 function createTrieNode(): TrieNode {
@@ -470,11 +466,9 @@ export class RouteTrie {
   matchPath(segments: readonly string[]): RouteTrieMatch | undefined {
     const node = this.#matchNode(this.#root, segments, 0);
     if (node === undefined || node.routes.size === 0) return undefined;
-    const routes = [...node.routes.values()];
     return {
       methods: node.routes,
       allowHeader: [...node.routes.keys()].join(", "),
-      isPublic: routes.every((entry) => entry.public === true),
     };
   }
 

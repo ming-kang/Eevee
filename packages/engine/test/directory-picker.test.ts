@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createModels, fauxProvider } from "@earendil-works/pi-ai";
-import { EeveeApiError, EeveeClient } from "@eevee/protocol/client";
+import { EeveeClient } from "@eevee/protocol/client";
 import {
   createDirectoryPicker,
   Engine,
@@ -108,20 +108,13 @@ test("POST /fs/pick-directory serves native picker over HTTP", async () => {
   });
   const server = await startEngineHttpServer(engine, {
     port: 0,
-    token: "secret",
     webDistDir: false,
     directoryPicker: picker,
   });
   try {
-    const client = new EeveeClient({ baseUrl: server.url, token: "secret" });
+    const client = new EeveeClient({ baseUrl: server.url });
     const picked = await client.pickDirectory({ title: "Pick folder" });
     assert.deepEqual(picked, { path: "/tmp/picked-repo", cancelled: false });
-
-    const unauth = new EeveeClient({ baseUrl: server.url, token: "wrong" });
-    await assert.rejects(
-      () => unauth.pickDirectory(),
-      (err: unknown) => err instanceof EeveeApiError && err.status === 401,
-    );
   } finally {
     await server.close();
     await engine.close();
@@ -191,11 +184,10 @@ test("listDirectories resolves recentWorkspaces parent, expands ~, filters prefi
     await engine.projects.create({ workspaces: [eeveeDir] });
     const server = await startEngineHttpServer(engine, {
       port: 0,
-      token: "secret",
       webDistDir: false,
     });
     try {
-      const client = new EeveeClient({ baseUrl: server.url, token: "secret" });
+      const client = new EeveeClient({ baseUrl: server.url });
       const overHttp = await client.listDirectories();
       assert.equal(overHttp.resolvedDir, projectsDir);
       assert.deepEqual(

@@ -19,7 +19,6 @@ export const EN_WORKBENCH = {
   "sidebar.settings": "Settings",
   "sidebar.shortcuts": "Shortcuts",
   "sidebar.theme": "Theme ({theme})",
-  "sidebar.logout": "Sign out",
   "sidebar.theme.system": "System",
   "sidebar.theme.light": "Light",
   "sidebar.theme.dark": "Dark",

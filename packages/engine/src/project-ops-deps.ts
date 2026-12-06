@@ -34,7 +34,5 @@ export async function inProject<T>(
     return await run(handle);
   } catch (error) {
     throw toEngineError(error);
-  } finally {
-    deps.pool.touch(projectId);
   }
 }

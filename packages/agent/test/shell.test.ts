@@ -301,7 +301,7 @@ test("createManagedExecutionEnv executes commands with unified shell discovery w
     const env = createManagedExecutionEnv({ cwd: dir });
     const chunks: string[] = [];
     const result = await env.exec(
-      'echo "2>nul literal" && echo suppressed 2>nul',
+      `echo "2>nul literal" && echo suppressed 2>${process.platform === "win32" ? "nul" : "/dev/null"}`,
       {
         onOutput: (text) => chunks.push(text),
       },

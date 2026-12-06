@@ -10,7 +10,6 @@ import {
   KeyboardIcon,
   LeftPanelCloseIcon,
   LightModeIcon,
-  LogoutIcon,
   MemoryIcon,
   MoreHorizIcon,
   SettingsIcon,
@@ -97,7 +96,6 @@ export function ProjectNav() {
     cycleTheme,
     openShortcuts,
     openSettings,
-    logout,
   } = useWorkbench();
 
   const pendingInboxCount = useMemo(
@@ -291,10 +289,6 @@ export function ProjectNav() {
                     <span>{t("sidebar.shortcuts")}</span>
                   </Menu.Item>
                   <Menu.Separator />
-                  <Menu.Item className="ev-dropdown-item" onClick={logout}>
-                    <LogoutIcon width={15} height={15} />
-                    <span>{t("sidebar.logout")}</span>
-                  </Menu.Item>
                 </Menu.Popup>
               </Menu.Positioner>
             </Menu.Portal>

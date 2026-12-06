@@ -2,7 +2,6 @@ import type { TicketId } from "@eevee/protocol";
 import type { ComponentType } from "react";
 import { resolveToolPresenter, type ToolStep, type ToolViewKind } from "../../../lib/transcript.ts";
 import type { LightboxImage } from "../../AttachmentLightbox.tsx";
-import { CodemodeToolView } from "./CodemodeToolView.tsx";
 import { MemoryToolView, TasksToolView, TicketStepToolView } from "./EeveeDomainToolView.tsx";
 import { GenericToolView } from "./GenericToolView.tsx";
 import { GrepToolView, ListToolView, ReadFileToolView } from "./ReadToolView.tsx";
@@ -18,7 +17,6 @@ const VIEW_BY_KIND: Readonly<Record<ToolViewKind, ComponentType<ToolStepViewProp
   read: ReadFileToolView,
   grep: GrepToolView,
   list: ListToolView,
-  codemode: CodemodeToolView,
   ticket: TicketStepToolView,
   tasks: TasksToolView,
   memory: MemoryToolView,

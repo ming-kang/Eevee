@@ -1,12 +1,9 @@
 import { LeftPanelOpenIcon } from "@earendil-works/elanor-icons-react";
 import { IconButton } from "@earendil-works/elanor-react";
 import type { CSSProperties } from "react";
-import { BrandLogo } from "./components/BrandLogo.tsx";
 import { EvTooltip } from "./components/EvTooltip.tsx";
-import { LoginView } from "./components/LoginView.tsx";
 import { MemoryPage } from "./components/MemoryPage.tsx";
 import { Sash } from "./components/Sash.tsx";
-import { ToastHost } from "./components/ToastHost.tsx";
 import { UsagePage } from "./components/UsagePage.tsx";
 import { InboxStage } from "./components/workbench/InboxStage.tsx";
 import { ProjectNav } from "./components/workbench/ProjectNav.tsx";
@@ -21,36 +18,10 @@ import { WorkbenchOverlays } from "./components/workbench/WorkbenchOverlays.tsx"
 import { useI18n } from "./lib/i18n.ts";
 import { INSPECTOR_MAX, INSPECTOR_MIN, NAV_MAX } from "./lib/layout.ts";
 import { modLabel } from "./lib/shortcuts.ts";
-import { useAuthSession } from "./lib/useAuthSession.ts";
 
 export function App() {
   const { t } = useI18n();
-  const { auth, login, logout } = useAuthSession();
-  const authenticated = auth.kind === "authenticated";
-  const controller = useWorkbenchController({ authenticated, logout });
-
-  if (auth.kind === "loading") {
-    return (
-      <div className="ev-login-page">
-        <div className="ev-connecting">
-          <BrandLogo size={32} />
-          <span className="ev-inline-muted">{t("app.connecting")}</span>
-        </div>
-      </div>
-    );
-  }
-
-  if (auth.kind === "login" || auth.kind === "error") {
-    return (
-      <>
-        <LoginView
-          initialError={auth.kind === "error" ? auth.error : undefined}
-          onAuthenticated={() => void login()}
-        />
-        <ToastHost />
-      </>
-    );
-  }
+  const controller = useWorkbenchController();
 
   const {
     activeProject,
@@ -146,7 +117,6 @@ export function App() {
               themePreference={theme.preference}
               onCycleTheme={theme.cycle}
               onOpenSettings={() => openSettings("general")}
-              onLogout={() => void logout()}
               onNewProject={() => controller.setNewProjectOpen(true)}
             />
           ) : activeSection.kind === "router" ? (

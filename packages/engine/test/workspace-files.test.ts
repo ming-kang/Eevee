@@ -202,11 +202,10 @@ test("HTTP API lists project files and accepts multimodal payloads larger than 2
     });
     const server = await startEngineHttpServer(engine, {
       port: 0,
-      token: "test-token",
       webDistDir: false,
     });
     try {
-      const client = new EeveeClient({ baseUrl: server.url, token: "test-token" });
+      const client = new EeveeClient({ baseUrl: server.url });
       const { project } = await client.createProject({ title: "Demo", workspaces: [ws] });
 
       const listed = await client.listProjectFiles(project.id, { q: "app", limit: 10 });
@@ -280,11 +279,10 @@ test("searchWorkspaceFiles, resolveInsideWorkspace, and GET /api/projects/:id/fi
     const engine = await Engine.open({ dataDir });
     const server = await startEngineHttpServer(engine, {
       port: 0,
-      token: "ws-unreadable-token",
       webDistDir: false,
     });
     try {
-      const client = new EeveeClient({ baseUrl: server.url, token: "ws-unreadable-token" });
+      const client = new EeveeClient({ baseUrl: server.url });
       const { project } = await client.createProject({ title: "Vanishing", workspaces: [ws] });
       assert.equal((await client.listProjectFiles(project.id)).files.length, 1);
 

@@ -97,7 +97,6 @@ test("failure and retry: only legal when failed, bumps epoch, invalidates stale 
       }),
       models: () => models,
       settings: { retry: { enabled: false } },
-      codemode: false,
       contextDirs: { globalDir: join(dir, "no-global") },
     });
 
@@ -268,7 +267,6 @@ test("retry rejects after pause (aborted is not failed) and router.retry works s
       }),
       models: () => models,
       settings: { retry: { enabled: false } },
-      codemode: false,
       contextDirs: { globalDir: join(dir, "no-global") },
     });
 
@@ -364,7 +362,6 @@ test("Inbox question, review, and failure items drive needs_you <-> active and d
         limits: { maxActiveWorkers: 0 },
       }),
       models: () => models,
-      codemode: false,
       contextDirs: { globalDir: join(dir, "no-global") },
     });
 
@@ -490,7 +487,6 @@ test("ticket task ops (listTasks, listProjectTasks, readTask, subscribeTaskStrea
         limits: { backgroundAfterMs: 80 },
       }),
       models: () => models,
-      codemode: false,
       contextDirs: { globalDir: join(dir, "no-global") },
     });
 
@@ -623,7 +619,6 @@ test("readTicketTaskOutput reads byte ranges post-restart from disk and throws l
       }),
       models: () => models,
       taskLogPath: (convId, taskId) => join(logDir, `${convId}-${taskId}.log`),
-      codemode: false,
       contextDirs: { globalDir: join(dir, "no-global") },
     });
 

@@ -17,7 +17,6 @@ export const ZH_CN_WORKBENCH = {
   "sidebar.settings": "设置",
   "sidebar.shortcuts": "快捷键",
   "sidebar.theme": "主题（{theme}）",
-  "sidebar.logout": "退出登录",
   "sidebar.theme.system": "跟随系统",
   "sidebar.theme.light": "浅色",
   "sidebar.theme.dark": "深色",

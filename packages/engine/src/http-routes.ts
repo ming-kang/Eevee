@@ -8,7 +8,6 @@ import {
   ConfigBundleSchema,
   CreateProjectRequestSchema,
   CreateTicketRequestSchema,
-  CreateWebSessionRequestSchema,
   EditTicketRequestSchema,
   EngineSettingsPatchSchema,
   EngineSettingsSchema,
@@ -40,7 +39,6 @@ import {
   UpsertProviderModelRequestSchema,
   UpsertProviderRequestSchema,
 } from "@eevee/protocol";
-import { verifyBearerToken } from "./auth.ts";
 import { ENGINE_PROTOCOL_VERSION, ENGINE_VERSION } from "./constants.ts";
 import { listDirectories } from "./directory-list.ts";
 import type { DirectoryPicker } from "./directory-picker.ts";
@@ -64,11 +62,9 @@ import {
   readOptionalBody,
   readOptionalJsonBody,
   route,
-  sendApiError,
   sendJson,
 } from "./http-io.ts";
 import type { SseStreamHandlers } from "./http-sse.ts";
-import { isSameOriginRequest, type WebAuthManager } from "./web-auth.ts";
 
 async function withDisconnectSignal(
   req: IncomingMessage,
@@ -188,71 +184,12 @@ function createScopedMcpRoutes<
 
 export type EngineRoutesOptions = {
   readonly streams: SseStreamHandlers;
-  readonly webAuth: WebAuthManager;
   readonly directoryPicker: DirectoryPicker;
-  readonly token: string;
-  readonly getBoundPort: () => number;
-  readonly isAuthenticated: (req: IncomingMessage) => boolean;
 };
 
 export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions): readonly Route[] {
   const { streams } = options;
   const { providers, settings, skills, projects } = engine;
-
-  const publicAuthRoutes: readonly Route[] = [
-    route(
-      "GET",
-      "/auth/session",
-      ({ req, res }) => {
-        sendJson(res, 200, { authenticated: options.isAuthenticated(req) });
-      },
-      { public: true },
-    ),
-    route(
-      "POST",
-      "/auth/session",
-      async ({ req, res }) => {
-        if (!isSameOriginRequest(req, options.getBoundPort())) {
-          sendApiError(res, 403, {
-            code: "csrf_rejected",
-            message: "Cross-origin request rejected",
-          });
-          return;
-        }
-        const input = await readBody(req, CreateWebSessionRequestSchema, "CreateWebSessionRequest");
-        const valid =
-          (input.ticket !== undefined && options.webAuth.redeemTicket(input.ticket)) ||
-          (input.token !== undefined && verifyBearerToken(`Bearer ${input.token}`, options.token));
-        if (!valid) {
-          sendApiError(res, 401, {
-            code: "unauthorized",
-            message: "Invalid token or login ticket",
-          });
-          return;
-        }
-        const session = options.webAuth.createSession();
-        sendJson(res, 200, { authenticated: true }, { "Set-Cookie": session.cookieHeader });
-      },
-      { public: true },
-    ),
-    route(
-      "POST",
-      "/auth/logout",
-      async ({ req, res }) => {
-        if (!isSameOriginRequest(req, options.getBoundPort())) {
-          sendApiError(res, 403, {
-            code: "csrf_rejected",
-            message: "Cross-origin request rejected",
-          });
-          return;
-        }
-        await readOptionalJsonBody(req);
-        options.webAuth.revokeCookieHeader(req.headers.cookie);
-        sendJson(res, 200, { ok: true }, { "Set-Cookie": options.webAuth.clearCookieHeader() });
-      },
-      { public: true },
-    ),
-  ];
 
   const systemRoutes: readonly Route[] = [
     route("GET", "/health", ({ res }) => {
@@ -265,10 +202,6 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     }),
     route("GET", "/ready", async ({ res }) => {
       sendJson(res, 200, await engine.ready());
-    }),
-    route("POST", "/auth/web-ticket", async ({ req, res }) => {
-      await readOptionalJsonBody(req);
-      sendJson(res, 201, options.webAuth.issueTicket());
     }),
     route("POST", "/fs/pick-directory", async ({ req, res }) => {
       await withDisconnectSignal(req, async (signal) => {
@@ -733,7 +666,6 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
   ];
 
   return [
-    ...publicAuthRoutes,
     ...systemRoutes,
     ...providerRoutes,
     ...modelRoutes,

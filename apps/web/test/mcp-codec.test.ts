@@ -35,14 +35,14 @@ function makeSnapshot(overrides: Partial<McpServerSnapshotPayload> = {}): McpSer
     toolCount: 2,
     transport: "stdio",
     roles: { router: true, worker: true },
-    exposure: "codemode",
+    exposure: "direct",
     hasResources: false,
     scope: "global",
     ...overrides,
   };
 }
 
-test("formFromConfig populates stdio, http/oauth, legacy exposure, and snapshot fallbacks", () => {
+test("formFromConfig populates stdio, http/oauth, explicit exposure, and snapshot fallbacks", () => {
   const stdioForm = formFromConfig(
     "fs",
     {
@@ -53,7 +53,7 @@ test("formFromConfig populates stdio, http/oauth, legacy exposure, and snapshot 
       enabled: false,
       description: "File server",
       timeout: 15,
-      exposure: "codemode-deferred",
+      exposure: "direct",
       roles: { router: true, worker: false },
     },
     undefined,
@@ -74,7 +74,7 @@ test("formFromConfig populates stdio, http/oauth, legacy exposure, and snapshot 
     ],
   );
   assert.equal(stdioForm.timeoutText, "15");
-  assert.equal(stdioForm.exposure, "codemode");
+  assert.equal(stdioForm.exposure, "direct");
   assert.equal(stdioForm.roleRouter, true);
   assert.equal(stdioForm.roleWorker, false);
 
@@ -146,19 +146,19 @@ test("buildConfigFromForm builds valid stdio and http configs, allows empty env 
         { uid: 3, key: "PADDED", value: " keep " },
       ],
       timeoutText: "30",
-      exposure: "deferred",
+      exposure: "hidden",
       roleRouter: false,
       roleWorker: true,
     },
-    { toolExposure: { git_status: "direct", legacy: "codemode-deferred" } },
+    { toolExposure: { git_status: "direct", legacy: "direct" } },
   );
   assert.deepEqual(stdioConfig, {
     enabled: true,
     description: "Git tools",
     timeout: 30,
-    exposure: "deferred",
+    exposure: "hidden",
     roles: { router: false, worker: true },
-    toolExposure: { git_status: "direct", legacy: "codemode" },
+    toolExposure: { git_status: "direct", legacy: "direct" },
     command: "uvx",
     args: ["mcp-server-git", "--repository", "."],
     cwd: "/workspace",
@@ -180,7 +180,7 @@ test("buildConfigFromForm builds valid stdio and http configs, allows empty env 
   );
   assert.deepEqual(httpConfig, {
     enabled: true,
-    exposure: "codemode",
+    exposure: "direct",
     roles: { router: true, worker: true },
     url: "https://mcp.notion.so/mcp",
     headers: { "X-Custom": "val" },
@@ -304,7 +304,7 @@ test("connectionFieldsMatch compares transport and connection fields while ignor
     args: ["-y", "server"],
     env: { A: "1", B: "2" },
     enabled: true,
-    exposure: "codemode",
+    exposure: "direct",
     roles: { router: true, worker: true },
     description: "Global description",
     timeout: 15,
@@ -349,7 +349,7 @@ test("scoped payload, override patching, tool exposure updates, and typed state 
       command: "npx",
       args: ["-y", "gh"],
       enabled: true,
-      exposure: "codemode",
+      exposure: "direct",
       roles: { router: true, worker: true },
     },
   };
@@ -418,7 +418,7 @@ test("scoped payload, override patching, tool exposure updates, and typed state 
   });
   assert.deepEqual(unchangedMetaOverride, {
     enabled: false,
-    exposure: "codemode",
+    exposure: "direct",
     roles: { router: true, worker: true },
   });
 
@@ -435,7 +435,7 @@ test("scoped payload, override patching, tool exposure updates, and typed state 
   });
   assert.deepEqual(clearedDescOverride, {
     enabled: true,
-    exposure: "codemode",
+    exposure: "direct",
     roles: { router: true, worker: true },
     description: "",
   });
@@ -507,8 +507,8 @@ test("scoped payload, override patching, tool exposure updates, and typed state 
   assert.deepEqual(projectNormalized.projectServers, { a: { enabled: false } });
   assert.deepEqual(projectNormalized.effectiveServers, { a: { command: "echo", enabled: false } });
 
-  assert.deepEqual(MCP_EXPOSURE_ORDER, ["codemode", "deferred", "direct", "hidden"]);
-  assert.equal(normalizeExposure("unknown"), "codemode");
+  assert.deepEqual(MCP_EXPOSURE_ORDER, ["direct", "hidden"]);
+  assert.equal(normalizeExposure("unknown"), "direct");
   assert.equal(statusMeta("auth_required").tone, "warning");
   assert.equal(scopeBadge("override")?.label, "项目覆盖");
   assert.equal(targetSummary({ command: "npx", args: ["-y", "gh"] }), "npx -y gh");

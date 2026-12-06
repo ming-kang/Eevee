@@ -118,7 +118,6 @@ test("Harness conversation views and patches satisfy the protocol schemas client
       config: { current: () => config, subscribe: () => () => {} },
       models: () => models,
       settings: { retry: { enabled: false } },
-      codemode: false,
       contextDirs: { globalDir: join(dir, "no-global") },
     });
     const opened = project;

@@ -22,8 +22,6 @@ import type {
 } from "@earendil-works/pi-durable";
 import type {
   BackgroundTaskRecord,
-  CodemodeHandle,
-  CodemodeHandleOptions,
   ModelChoice,
   OutputReadOptions,
   OutputSlice,
@@ -110,7 +108,6 @@ export type OpenProjectDeps = {
   readonly taskManager?: TaskManager;
   readonly taskLogPath?: (conversationId: ConversationId, taskId: string) => string;
   readonly assertReady?: AssertReadyFn;
-  readonly codemode?: CodemodeHandleOptions | CodemodeHandle | false;
   readonly contextDirs?: ProjectContextDirs;
   readonly settings?: HarnessSettings;
   readonly memorySummarizer?: () => Summarize | undefined;

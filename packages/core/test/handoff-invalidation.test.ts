@@ -95,7 +95,6 @@ test("Natural Handoff: no worker collab tools, silent while bg task running, del
         limits: { backgroundAfterMs: 120 },
       }),
       models: () => models,
-      codemode: false,
       contextDirs: { globalDir: join(dir, "no-global") },
     });
 
@@ -188,7 +187,6 @@ test("Natural Handoff truncates overly long answers and points to ticket(logs)",
         },
       }),
       models: () => models,
-      codemode: false,
       contextDirs: { globalDir: join(dir, "no-global") },
     });
 
@@ -247,7 +245,6 @@ test("cancel and accept atomically invalidate queued Handoff in Router InboxDoc 
           },
         }),
         models: () => models,
-        codemode: false,
         contextDirs: { globalDir: join(dir, "no-global") },
       });
 
@@ -387,7 +384,6 @@ test("cancel kills background tasks silently, pause spares background tasks, and
         limits: { backgroundAfterMs: 120 },
       }),
       models: () => models,
-      codemode: false,
       contextDirs: { globalDir: join(dir, "no-global") },
     });
 
@@ -503,7 +499,6 @@ test("multiple concurrent handoffs batch into one Router run and router.pause pr
         },
       }),
       models: () => models,
-      codemode: false,
       contextDirs: { globalDir: join(dir, "no-global") },
     });
 

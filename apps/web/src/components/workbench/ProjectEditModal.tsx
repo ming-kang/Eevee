@@ -28,12 +28,7 @@ import { useSerialSaver } from "../../lib/useSerialSaver.ts";
 import { SyncStatusBadge } from "../SyncStatusBadge.tsx";
 import { McpTab } from "../settings/McpTab.tsx";
 import { SkillsTab } from "../settings/SkillsTab.tsx";
-import {
-  hasToolsOverrides,
-  resolveToolsSettings,
-  ToolsSettingsEditor,
-} from "../settings/ToolsSettingsEditor.tsx";
-import { validateInlineBudgetInput } from "../settings/tools-settings.ts";
+import { hasToolsOverrides, ToolsSettingsEditor } from "../settings/ToolsSettingsEditor.tsx";
 import { WorkspacesField } from "../WorkspacesField.tsx";
 
 type EditProjectTab = "general" | "env" | "tools" | "skills" | "mcp";
@@ -45,7 +40,6 @@ type ProjectFields = {
   readonly envText: string;
   readonly instructions: string;
   readonly tools: ToolsSettings | undefined;
-  readonly inlineBudget: string;
 };
 
 function fieldsFromProject(project: ProjectSummary): ProjectFields {
@@ -56,7 +50,6 @@ function fieldsFromProject(project: ProjectSummary): ProjectFields {
     envText: formatEnvText(project.env),
     instructions: project.instructions ?? "",
     tools: project.tools,
-    inlineBudget: String(project.tools?.codemode?.inlineBudget ?? ""),
   };
 }
 
@@ -173,17 +166,7 @@ function ProjectEditContent({
     );
   };
 
-  const commitTools = (
-    nextTools: ToolsSettings | undefined,
-    nextInlineBudget: string,
-    delayMs: number,
-  ) => {
-    if (validateInlineBudgetInput(nextInlineBudget)) return;
-    const resolved = resolveToolsSettings(nextTools, nextInlineBudget, "project");
-    commitPatch({ tools: resolved ?? null }, delayMs);
-  };
-
-  const hasToolOverrides = hasToolsOverrides(fields.tools) || fields.inlineBudget.trim().length > 0;
+  const hasToolOverrides = hasToolsOverrides(fields.tools);
   const displayTitle = fields.title.trim() || project.title;
 
   return (
@@ -342,15 +325,9 @@ function ProjectEditContent({
               value={fields.tools}
               onChange={(tools) => {
                 setFields((prev) => ({ ...prev, tools }));
-                commitTools(tools, fields.inlineBudget, 0);
+                commitPatch({ tools: tools ?? null }, 0);
               }}
               inheritedTools={inheritedTools}
-              inlineBudget={fields.inlineBudget}
-              onInlineBudgetChange={(inlineBudget) => {
-                setFields((prev) => ({ ...prev, inlineBudget }));
-                commitTools(fields.tools, inlineBudget, 500);
-              }}
-              onInlineBudgetBlur={() => commitTools(fields.tools, fields.inlineBudget, 0)}
               disabled={globalStatus !== "ready"}
             />
           </div>

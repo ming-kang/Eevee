@@ -24,11 +24,9 @@ import {
   type Storage,
 } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
-import { AGENT_EXTENSIONS, type CodemodeHandleOptions } from "@eevee/agent";
 import {
   CompactionUsageDoc,
   DailyUsageDoc,
-  NOTICE_ENTRY_KIND,
   openProject,
   type ProjectHandle,
   projectDailyUsage,
@@ -44,7 +42,6 @@ type ProjectFixture = {
 };
 
 type FixtureOptions = {
-  readonly codemode?: CodemodeHandleOptions | false;
   readonly settings?: HarnessSettings;
   readonly storage?: Storage;
   readonly maxActiveWorkers?: number;
@@ -53,7 +50,7 @@ type FixtureOptions = {
 const MODEL_ID = "faux-1";
 
 async function openFixture(options: FixtureOptions = {}): Promise<ProjectFixture> {
-  const dir = await mkdtemp(join(tmpdir(), "eevee-core-codemode-"));
+  const dir = await mkdtemp(join(tmpdir(), "eevee-core-usage-"));
   const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
   const models = createModels();
   models.setProvider(faux.provider);
@@ -73,7 +70,6 @@ async function openFixture(options: FixtureOptions = {}): Promise<ProjectFixture
     config,
     models: () => models,
     contextDirs: { globalDir: join(dir, "no-global-context") },
-    ...(options.codemode === undefined ? {} : { codemode: options.codemode }),
     ...(options.settings === undefined ? {} : { settings: options.settings }),
   });
   return { dir, faux, storage, config, project };
@@ -114,19 +110,6 @@ async function entries(conversation: Conversation): Promise<EntryRecord[]> {
   return [...page.items];
 }
 
-async function toolResultEntries(
-  conversation: Conversation,
-  toolName: string,
-): Promise<{ readonly isError: boolean; readonly text: string }[]> {
-  const results: { readonly isError: boolean; readonly text: string }[] = [];
-  for (const entry of await entries(conversation)) {
-    const message = entry.model?.[0];
-    if (message?.role !== "toolResult" || message.toolName !== toolName) continue;
-    results.push({ isError: message.isError, text: messageText(message) });
-  }
-  return results;
-}
-
 async function waitFor(
   check: () => Promise<boolean> | boolean,
   description: string,
@@ -144,7 +127,7 @@ function lastMessage(context: TranscriptContext): Message | undefined {
   return context.messages.findLast((message) => message.role !== "system");
 }
 
-async function pathExists(path: string): Promise<boolean> {
+async function _pathExists(path: string): Promise<boolean> {
   try {
     await access(path);
     return true;
@@ -152,126 +135,6 @@ async function pathExists(path: string): Promise<boolean> {
     return false;
   }
 }
-
-test("Router codemode is limited to readonly tools while Worker codemode can write", async () => {
-  const fixture = await openFixture({ codemode: { mode: "inline" } });
-  try {
-    await writeFile(join(fixture.dir, "note.txt"), "codemode roundtrip note");
-    await writeFile(join(fixture.dir, "other.txt"), "other");
-
-    const routerCode = [
-      'const listing = await tools.ls({ path: "." });',
-      'const content = await tools.read({ path: "note.txt" });',
-      'let writeOutcome = "escaped";',
-      "try {",
-      '  await tools.write({ path: "router-escape.txt", content: "escape" });',
-      "} catch (error) {",
-      '  writeOutcome = "denied";',
-      "}",
-      'let bashOutcome = "escaped";',
-      "try {",
-      '  await tools.bash({ command: "echo escape" });',
-      "} catch (error) {",
-      '  bashOutcome = "denied";',
-      "}",
-      'return "entries=" + listing.entries.join(",") + "|read=" + content.trim() + "|write:" + ("write" in tools) + "/" + writeOutcome + "|bash:" + ("bash" in tools) + "/" + bashOutcome;',
-    ].join("\n");
-    const workerCode = [
-      'await tools.write({ path: "worker-written.txt", content: "worker codemode write ok" });',
-      'const content = await tools.read({ path: "worker-written.txt" });',
-      'return "worker-write-read:" + content.trim();',
-    ].join("\n");
-
-    const brain: FauxResponseFactory = (context) => {
-      const last = lastMessage(context);
-      if (last?.role === "user") {
-        const text = messageText(last);
-        if (text.includes("run-router-codemode")) {
-          return fauxAssistantMessage([fauxToolCall("codemode", { code: routerCode })], {
-            stopReason: "toolUse",
-          });
-        }
-        if (text.includes("worker-codemode-task")) {
-          return fauxAssistantMessage([fauxToolCall("codemode", { code: workerCode })], {
-            stopReason: "toolUse",
-          });
-        }
-        if (text.includes("worker codemode report done")) {
-          return fauxAssistantMessage("router saw coder handoff");
-        }
-      }
-      if (last?.role === "toolResult" && last.toolName === "codemode") {
-        const serialized = contextText(context);
-        if (serialized.includes("worker-codemode-task")) {
-          return fauxAssistantMessage("worker codemode report done");
-        }
-        return fauxAssistantMessage("router codemode done");
-      }
-      throw new Error(`unexpected model context: ${contextText(context)}`);
-    };
-    fixture.faux.setResponses(responses(brain));
-
-    await fixture.project.router.send("run-router-codemode");
-    await fixture.project.root.waitForIdle(BACKGROUND_CONTEXT);
-
-    const routerResults = await toolResultEntries(fixture.project.root, "codemode");
-    assert.equal(routerResults.length, 1);
-    const routerResult = routerResults[0];
-    assert.ok(routerResult !== undefined);
-    assert.equal(routerResult.isError, false);
-    assert.ok(routerResult.text.includes("note.txt"));
-    assert.ok(routerResult.text.includes("other.txt"));
-    assert.ok(routerResult.text.includes("codemode roundtrip note"));
-    assert.ok(routerResult.text.includes("write:false/denied"));
-    assert.ok(routerResult.text.includes("bash:false/denied"));
-    assert.equal(await pathExists(join(fixture.dir, "router-escape.txt")), false);
-
-    const draft = await fixture.project.tickets.create({
-      title: "coder",
-      body: "worker-codemode-task",
-    });
-    const started = await fixture.project.tickets.start(draft.ticket.id);
-    assert.ok(started.ticket.execution);
-
-    await waitFor(async () => {
-      const rootEntries = await entries(fixture.project.root);
-      return (
-        rootEntries.some((entry) => entry.kind === NOTICE_ENTRY_KIND) &&
-        rootEntries.some((entry) => entryText(entry).includes("router saw coder handoff"))
-      );
-    }, "worker codemode handoff and router answer");
-
-    assert.equal(await pathExists(join(fixture.dir, "worker-written.txt")), true);
-    const workerConversation = await fixture.project.harness.conversation(
-      started.ticket.execution.conversationId as ConversationId,
-      BACKGROUND_CONTEXT,
-    );
-    assert.ok(workerConversation !== undefined);
-    const workerResults = await toolResultEntries(workerConversation, "codemode");
-    assert.equal(workerResults.length, 1);
-    assert.equal(workerResults[0]?.isError, false);
-    assert.ok(workerResults[0]?.text.includes("worker-write-read:worker codemode write ok"));
-  } finally {
-    await closeFixture(fixture);
-  }
-});
-
-test("codemode extension is installed by default without a codemode option", async () => {
-  const fixture = await openFixture();
-  try {
-    const agent = await fixture.project.root.agent(BACKGROUND_CONTEXT);
-    assert.ok(
-      agent.extensions.some((extension) => extension.name === AGENT_EXTENSIONS.codemode),
-      "router agent must include eevee.codemode by default",
-    );
-    assert.ok(
-      agent.tools.some((tool) => tool.name === "codemode"),
-      "router agent must offer the codemode tool by default",
-    );
-  } finally {
-    await closeFixture(fixture);
-  }
-});
 
 test("worker cached-compaction usage persists in CompactionUsageDoc and project.usage()", async () => {
   const storage = new MemoryStorage();
@@ -284,7 +147,7 @@ test("worker cached-compaction usage persists in CompactionUsageDoc and project.
       backgroundTokens: 0,
     },
   };
-  const fixture = await openFixture({ codemode: { mode: "inline" }, settings, storage });
+  const fixture = await openFixture({ settings, storage });
   const dir = fixture.dir;
   try {
     const pad = "detailed compaction context padding ".repeat(12);
@@ -373,7 +236,6 @@ test("worker cached-compaction usage persists in CompactionUsageDoc and project.
       }),
       models: () => models,
       contextDirs: { globalDir: join(dir, "no-global-context") },
-      codemode: { mode: "inline" },
       settings,
     });
     try {
@@ -390,7 +252,7 @@ test("worker cached-compaction usage persists in CompactionUsageDoc and project.
 });
 
 test("changing workspaces in project config updates router cwd, rediscovery, and tickets.start default cwd", async () => {
-  const fixture = await openFixture({ codemode: { mode: "inline" } });
+  const fixture = await openFixture();
   const dir2 = await mkdtemp(join(tmpdir(), "eevee-core-workspace-"));
   try {
     await writeFile(join(dir2, "AGENTS.md"), "dir2-workspace-instructions-marker");
@@ -446,8 +308,8 @@ test("changing workspaces in project config updates router cwd, rediscovery, and
 
 test("projectDailyUsage persists watermarks in DailyUsageDoc, scans only unseen entries across multi-page logs, and is idempotent under concurrency", async () => {
   const storage = new MemoryStorage();
+  const fixture = await openFixture({ storage, maxActiveWorkers: 0 });
   storage.close = () => Promise.resolve();
-  const fixture = await openFixture({ codemode: false, storage, maxActiveWorkers: 0 });
   const dir = fixture.dir;
 
   const day1 = Date.UTC(2026, 3, 10, 12, 0, 0);
@@ -614,7 +476,6 @@ test("projectDailyUsage persists watermarks in DailyUsageDoc, scans only unseen 
         limits: { maxActiveWorkers: 0 },
       }),
       models: () => models2,
-      codemode: false,
       contextDirs: { globalDir: join(dir, "no-global-context") },
     });
     try {

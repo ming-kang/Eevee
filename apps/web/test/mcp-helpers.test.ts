@@ -14,7 +14,7 @@ function makeServer(overrides: Partial<McpServerSnapshotPayload> = {}): McpServe
     toolCount: 2,
     transport: "stdio",
     roles: { router: true, worker: true },
-    exposure: "codemode",
+    exposure: "direct",
     hasResources: false,
     scope: "global",
     ...overrides,

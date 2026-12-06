@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -42,18 +42,13 @@ import {
 import { decodeCursor, encodeCursor } from "../src/cursor.ts";
 import { RouteTrie, route } from "../src/http-io.ts";
 import {
-  connectLocalEngine,
   Engine,
   EngineError,
   EngineStore,
-  ensureAuthToken,
-  readAuthToken,
+  readEnginePid,
   readEngineState,
-  removeEngineState,
   startEngineHttpServer,
   startForegroundEngine,
-  verifyBearerToken,
-  writeEngineState,
 } from "../src/index.ts";
 
 const MODEL_ID = "faux-1";
@@ -91,66 +86,32 @@ async function withTempDir(fn: (dir: string) => Promise<void>): Promise<void> {
   }
 }
 
-test("auth helpers manage 0o600 token, timing-safe bearer verification, state PID guard, and local connection", async () => {
-  await withTempDir(async (dir) => {
-    const tokenFile = join(dir, "engine.token");
-    const token1 = await ensureAuthToken(tokenFile);
-    assert.equal(token1.length, 64);
-    const token2 = await ensureAuthToken(tokenFile);
-    assert.equal(token2, token1);
-    assert.equal(await readAuthToken(tokenFile), token1);
-
-    if (process.platform !== "win32") {
-      const info = await stat(tokenFile);
-      assert.equal(info.mode & 0o777, 0o600);
+test("foreground Engine reserves a home, rejects duplicates, and releases the PID on close", async () => {
+  await withTempDir(async (dataDir) => {
+    const first = await startForegroundEngine({ dataDir, port: 0 });
+    try {
+      await assert.rejects(startForegroundEngine({ dataDir, port: 0 }), /already running/);
+      assert.equal(await readEnginePid(first.layout.pidFile), process.pid);
+      assert.equal(
+        await readEngineState(first.layout.stateFile).then((state) => state?.url),
+        first.url,
+      );
+    } finally {
+      await first.close();
     }
-
-    assert.equal(verifyBearerToken(`Bearer ${token1}`, token1), true);
-    assert.equal(verifyBearerToken(`bearer  ${token1}`, token1), true);
-    assert.equal(verifyBearerToken(`Basic ${token1}`, token1), false);
-    assert.equal(verifyBearerToken(`Bearer ${token1.slice(0, -1)}x`, token1), false);
-    assert.equal(verifyBearerToken(undefined, token1), false);
-
-    const stateFile = join(dir, "engine.json");
-    const state = {
-      pid: 99999,
-      host: "127.0.0.1",
-      port: 4173,
-      url: "http://127.0.0.1:4173",
-      protocolVersion: 1,
-      engineVersion: "0.0.1",
-      startedAt: 1000,
-    };
-    await writeEngineState(stateFile, state);
-    assert.deepEqual(await readEngineState(stateFile), state);
-
-    await removeEngineState(stateFile, 11111);
-    assert.deepEqual(await readEngineState(stateFile), state);
-
-    const local = await connectLocalEngine({ EEVEE_HOME: dir });
-    assert.equal(local.url, state.url);
-    assert.equal(local.token, token1);
-
-    const override = await connectLocalEngine({
-      EEVEE_HOME: dir,
-      EEVEE_URL: "http://127.0.0.1:9999",
-      EEVEE_TOKEN: "override-token",
-    });
-    assert.equal(override.url, "http://127.0.0.1:9999");
-    assert.equal(override.token, "override-token");
-
-    await removeEngineState(stateFile, 99999);
-    assert.equal(await readEngineState(stateFile), undefined);
+    assert.equal(await readEnginePid(first.layout.pidFile), undefined);
+    const second = await startForegroundEngine({ dataDir, port: 0 });
+    await second.close();
   });
 });
 
-test("startEngineHttpServer rejects non-127.0.0.1 hosts, enforces bearer auth, and returns 404 for removed legacy routes", async () => {
+test("startEngineHttpServer rejects non-127.0.0.1 hosts, serves same-origin requests without authentication, and returns 404 for removed legacy routes", async () => {
   await withTempDir(async (dir) => {
     const engine = await Engine.open({ dataDir: dir });
     try {
       for (const badHost of ["0.0.0.0", "::", "localhost", "192.168.1.10"]) {
         await assert.rejects(
-          startEngineHttpServer(engine, { host: badHost, port: 0, token: "abc" }),
+          startEngineHttpServer(engine, { host: badHost, port: 0 }),
           /127\.0\.0\.1/,
         );
       }
@@ -162,43 +123,23 @@ test("startEngineHttpServer rejects non-127.0.0.1 hosts, enforces bearer auth, a
 
       const server = await startEngineHttpServer(engine, {
         port: 0,
-        token: "secret-token",
         webDistDir: false,
       });
       try {
-        const routes: [string, string][] = [
-          ["GET", "/health"],
-          ["GET", "/ready"],
-          ["GET", "/projects"],
-          ["POST", "/projects"],
-          ["GET", "/projects/summary/stream"],
-          ["GET", "/projects/demo"],
-          ["GET", "/projects/demo/state"],
-          ["GET", "/projects/demo/state/stream"],
-          ["GET", "/projects/demo/tasks"],
-          ["POST", "/projects/demo/router/messages"],
-          ["GET", "/projects/demo/router/stream"],
-          ["POST", "/projects/demo/tickets"],
-        ];
+        const response = await fetch(`${server.url}/api/health`);
+        assert.equal(response.status, 200);
+        assert.equal(parseWithSchema(HealthResponseSchema, await response.json()).pid, process.pid);
 
-        for (const [method, path] of routes) {
-          const unauth = await fetch(`${server.url}/api${path}`, { method });
-          assert.equal(unauth.status, 401, `expected 401 for ${method} ${path} without auth`);
-          assert.equal(unauth.headers.get("www-authenticate"), "Bearer");
-          const apiErr = parseWithSchema(ApiErrorSchema, await unauth.json());
-          assert.equal(apiErr.code, "unauthorized");
+        const foreign = await fetch(`${server.url}/api/projects`, {
+          method: "POST",
+          headers: { Origin: "https://other.example" },
+        });
+        assert.equal(foreign.status, 403);
 
-          const wrong = await fetch(`${server.url}/api${path}`, {
-            method,
-            headers: { Authorization: "Bearer wrong-token" },
-          });
-          assert.equal(wrong.status, 401, `expected 401 for ${method} ${path} with wrong token`);
-          parseWithSchema(ApiErrorSchema, await wrong.json());
-        }
-
-        const auth = { Authorization: "Bearer secret-token" };
         const removedLegacyRoutes: [string, string][] = [
           ["POST", "/shutdown"],
+          ["GET", "/auth/session"],
+          ["POST", "/auth/web-ticket"],
           ["GET", "/boards/stream"],
           ["GET", "/projects/demo/board"],
           ["GET", "/projects/demo/board/stream"],
@@ -217,7 +158,7 @@ test("startEngineHttpServer rejects non-127.0.0.1 hosts, enforces bearer auth, a
           ["POST", "/projects/demo/workers/worker-a1b2c3/tasks/task-1/kill"],
         ];
         for (const [method, path] of removedLegacyRoutes) {
-          const res = await fetch(`${server.url}/api${path}`, { method, headers: auth });
+          const res = await fetch(`${server.url}/api${path}`, { method });
           assert.equal(res.status, 404, `expected 404 for removed legacy route ${method} ${path}`);
           const err = parseWithSchema(ApiErrorSchema, await res.json());
           assert.equal(err.code, "not_found");
@@ -279,7 +220,7 @@ test("GET /api/ready and assertReady enforce workspace, router model/auth, worke
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
 
       // Workspace readiness gates on createProject
       await assert.rejects(
@@ -428,7 +369,7 @@ test("GET /api/ready and assertReady enforce workspace, router model/auth, worke
     });
     try {
       await recoveryStartedPromise;
-      const client = new EeveeClient({ baseUrl: pendingServer.url, token: pendingServer.token });
+      const client = new EeveeClient({ baseUrl: pendingServer.url });
       const whilePending = await client.ready();
       assert.equal(whilePending.ready, false);
       assert.ok(whilePending.issues.some((i) => i.area === "engine"));
@@ -461,7 +402,7 @@ test("GET /api/ready and assertReady enforce workspace, router model/auth, worke
     try {
       await failedServer.recovery;
       assert.ok(capturedRecoveryError instanceof AggregateError);
-      const client = new EeveeClient({ baseUrl: failedServer.url, token: failedServer.token });
+      const client = new EeveeClient({ baseUrl: failedServer.url });
       const afterFail = await client.ready();
       assert.equal(afterFail.ready, false);
       assert.ok(afterFail.issues.some((i) => i.area === "engine" && i.code === "recovery_failed"));
@@ -492,8 +433,8 @@ test("HTTP server validates request bodies/queries and maps 404/409 errors to Ap
     });
 
     try {
-      const auth = { Authorization: `Bearer ${foreground.token}` };
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const auth = {};
+      const client = new EeveeClient({ baseUrl: foreground.url });
 
       const badJsonRes = await fetch(`${foreground.url}/api/projects`, {
         method: "POST",
@@ -656,7 +597,7 @@ test("HTTP endpoints satisfy protocol contracts, stream ProjectState (incl. remo
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: first.url, token: first.token });
+      const client = new EeveeClient({ baseUrl: first.url });
 
       const health = await client.health();
       parseWithSchema(HealthResponseSchema, health);
@@ -799,7 +740,7 @@ test("HTTP endpoints satisfy protocol contracts, stream ProjectState (incl. remo
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: reopened.url, token: reopened.token });
+      const client = new EeveeClient({ baseUrl: reopened.url });
       const listed = await client.listProjects();
       assert.equal(listed.projects.length, 1);
 
@@ -875,11 +816,10 @@ test("RouteTrie enforces static-before-param precedence regardless of registrati
     const engine = await Engine.open({ dataDir: dir });
     const server = await startEngineHttpServer(engine, {
       port: 0,
-      token: "trie-http-token",
       webDistDir: false,
     });
     try {
-      const headers = { Authorization: "Bearer trie-http-token" };
+      const headers = {};
       const catalog405 = await fetch(`${server.url}/api/providers/catalog`, {
         method: "POST",
         headers,
@@ -945,11 +885,10 @@ test("HTTP maps StoreValidationError to 400 while surfacing genuine SQLite failu
     const engine = await Engine.open({ dataDir: dir });
     const server = await startEngineHttpServer(engine, {
       port: 0,
-      token: "store-err-token",
       webDistDir: false,
     });
     try {
-      const client = new EeveeClient({ baseUrl: server.url, token: "store-err-token" });
+      const client = new EeveeClient({ baseUrl: server.url });
 
       await assert.rejects(
         client.createProject({ workspaces: ["   "], title: "Valid" }),
@@ -1033,7 +972,7 @@ test("GET /projects/:projectId/tasks aggregates across tickets, sorts determinis
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       const projectId = (await client.createProject({ workspaces: [ws], title: "ProjectTasks" }))
         .project.id;
 
@@ -1137,7 +1076,7 @@ test("HTTP Ticket REST lifecycle supports create/edit with revision_conflict & t
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       const projectId = (await client.createProject({ workspaces: [ws], title: "TicketsHTTP" }))
         .project.id;
 
@@ -1342,7 +1281,6 @@ test("HTTP controls: settings patch without promptTemplates, env validation, and
     try {
       const client = new EeveeClient({
         baseUrl: foreground.url,
-        token: foreground.token,
       });
       const created = await client.createProject({ title: "P1", workspaces: [workspace] });
       const projectId = created.project.id;
@@ -1351,7 +1289,7 @@ test("HTTP controls: settings patch without promptTemplates, env validation, and
       const diagBeforeOpen = await client.getDiagnostics();
       parseWithSchema(SystemDiagnosticsResponseSchema, diagBeforeOpen);
       const coldStat = diagBeforeOpen.projects.find((p) => p.id === coldProject.project.id);
-      assert.equal(coldStat?.state, "hibernated");
+      assert.equal(coldStat?.state, "not_open");
       assert.equal(coldStat?.activeTickets, 0);
       assert.equal(coldStat?.totalTickets, 0);
       assert.equal(coldStat?.pendingInbox, 0);
@@ -1439,28 +1377,20 @@ test("HTTP controls: settings patch without promptTemplates, env validation, and
       assert.equal(p1Diag.pendingInbox, 0);
       assert.equal(p1Diag.dreamerRunning, false);
 
-      const badExport = await fetch(`${foreground.url}/api/config/export?includeSecrets=maybe`, {
-        headers: { Authorization: `Bearer ${foreground.token}` },
-      });
+      const badExport = await fetch(`${foreground.url}/api/config/export?includeSecrets=maybe`, {});
       assert.equal(badExport.status, 400);
 
       const badMemBefore = await fetch(
         `${foreground.url}/api/projects/${encodeURIComponent(projectId)}/memory/search?q=hi&before=abc`,
-        { headers: { Authorization: `Bearer ${foreground.token}` } },
+        {},
       );
       assert.equal(badMemBefore.status, 400);
 
       const badMemLimit = await fetch(
         `${foreground.url}/api/projects/${encodeURIComponent(projectId)}/memory/search?q=hi&limit=0`,
-        { headers: { Authorization: `Bearer ${foreground.token}` } },
+        {},
       );
       assert.equal(badMemLimit.status, 400);
-
-      const badAuthMethod = await fetch(`${foreground.url}/api/auth/session`, {
-        method: "DELETE",
-      });
-      assert.equal(badAuthMethod.status, 405);
-      assert.equal(badAuthMethod.headers.get("allow"), "GET, POST");
     } finally {
       await foreground.close();
     }

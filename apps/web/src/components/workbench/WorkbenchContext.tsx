@@ -44,7 +44,6 @@ export type WorkbenchContextValue = {
   readonly setNavTitleWidth: (widthPx: number) => void;
   readonly cycleTheme: () => void;
   readonly openShortcuts: () => void;
-  readonly logout: () => void;
 };
 
 const WorkbenchContext = createContext<WorkbenchContextValue | null>(null);

@@ -8,16 +8,12 @@ import {
 } from "@earendil-works/pi-durable";
 import {
   type CachedCompactionEvent,
-  type CodemodeHandle,
-  type CodemodeHandleOptions,
   createBaseExtension,
   createCachedCompactionExtension,
-  createCodemodeHandle,
   createCodingToolsExtension,
   createReadonlyToolsExtension,
   createShellPathsExtension,
   createTasksExtension,
-  createToolSearchExtension,
   type TaskManager,
 } from "@eevee/agent";
 import { accumulateUsage, createMemoryExtension, type MemoryBinding } from "@eevee/memory";
@@ -27,7 +23,6 @@ import { createRouterExtension } from "./extensions/router.ts";
 import { createWorkerExtension } from "./extensions/worker.ts";
 import type { OpenProjectDeps } from "./project.ts";
 import type { ProjectConfig } from "./project-config.ts";
-import type { ToolPolicy } from "./roles.ts";
 import { SerialPass } from "./serial-pass.ts";
 import type { TicketLauncher } from "./ticket-launcher.ts";
 
@@ -36,28 +31,6 @@ export type CompactionUsageTracker = {
   idle(): Promise<void>;
   flushAndClose(): Promise<void>;
 };
-
-function isCodemodeHandle(value: CodemodeHandleOptions | CodemodeHandle): value is CodemodeHandle {
-  return "extension" in value && "sandbox" in value && "close" in value;
-}
-
-export function resolveCodemode(
-  option: OpenProjectDeps["codemode"],
-  getToolPolicy: () => ToolPolicy | undefined,
-): { readonly handle: CodemodeHandle | undefined; readonly owned: boolean } {
-  if (option === false) return { handle: undefined, owned: false };
-  if (option !== undefined && isCodemodeHandle(option)) return { handle: option, owned: false };
-  const configuredBudget = option?.inlineBudget;
-  return {
-    handle: createCodemodeHandle({
-      ...option,
-      inlineBudget: () =>
-        getToolPolicy()?.codemode?.inlineBudget ??
-        (typeof configuredBudget === "function" ? configuredBudget() : configuredBudget),
-    }),
-    owned: true,
-  };
-}
 
 export function createCompactionUsageTracker(
   getHarness: () => Harness,
@@ -110,7 +83,6 @@ export type ProjectExtensionsOptions = {
   readonly contextDirs: OpenProjectDeps["contextDirs"];
   readonly extensions: OpenProjectDeps["extensions"];
   readonly taskManager: TaskManager;
-  readonly codemode: CodemodeHandle | undefined;
   readonly onCompact: (event: CachedCompactionEvent) => void;
   readonly getMemoryBinding: () => MemoryBinding | undefined;
   readonly getHarness: () => Harness;
@@ -132,9 +104,7 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
       backgroundAfterMs: () => config().limits.backgroundAfterMs,
       env: () => config().env,
     }),
-    createToolSearchExtension(),
     createCachedCompactionExtension({ onCompact: options.onCompact }),
-    ...(options.codemode === undefined ? [] : [options.codemode.extension]),
     createMemoryExtension({
       resolve: (conversationId) =>
         conversationId === ROOT_CONVERSATION_ID ? options.getMemoryBinding() : undefined,

@@ -94,8 +94,6 @@ export function adaptMcpTools(options: AdaptMcpToolsOptions): ToolRegistration[]
         tool.description?.trim() || title || `MCP tool ${tool.name} from server ${server}`,
       parameters: normalizeMcpInputSchema(tool.inputSchema),
       structuredOutputSchema: createMcpResultSchema(tool.outputSchema),
-      ...(exposure === "deferred" || exposure === "codemode" ? { deferred: true as const } : {}),
-      ...(exposure === "codemode" ? { callers: ["tools" as const] } : {}),
       replay: tool.annotations?.readOnlyHint === true ? "safe" : "unsafe",
       execute: async (args, _api, context): Promise<ToolExecutionResult<McpToolDetails>> => {
         try {

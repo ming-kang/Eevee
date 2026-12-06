@@ -114,7 +114,6 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
       config,
       models: () => models,
       mcp,
-      codemode: { mode: "inline", models: false },
       contextDirs: { globalDir: join(dir, "no-global"), userHomeDir: null },
     });
 
@@ -180,7 +179,6 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
       "cwd",
       "agent-context",
       "skills",
-      "codemode",
       "memory",
       "project",
       "router-role",
@@ -215,7 +213,6 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
       "cwd",
       "agent-context",
       "skills",
-      "codemode",
       "worker-role",
       "project-memory",
       "mcp_servers",
@@ -271,7 +268,6 @@ test("custom routerInstructions and workerInstructions render inside router-role
         workerInstructions: "Custom Worker directive.",
       }),
       models: () => models,
-      codemode: false,
       contextDirs: { globalDir: join(dir, "no-global"), userHomeDir: null },
     });
 

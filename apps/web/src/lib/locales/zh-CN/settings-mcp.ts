@@ -1,10 +1,6 @@
 export const ZH_CN_SETTINGS_MCP = {
-  "mcp.exposure.codemode": "codemode",
-  "mcp.exposure.deferred": "deferred",
   "mcp.exposure.direct": "direct",
   "mcp.exposure.hidden": "hidden",
-  "mcp.exposure.codemodeDesc": "默认 · 仅在 Codemode 脚本可见",
-  "mcp.exposure.deferredDesc": "经 tool_search 延迟加载",
   "mcp.exposure.directDesc": "直接暴露给模型",
   "mcp.exposure.hiddenDesc": "对模型隐藏",
   "mcp.status.connected": "已连接",

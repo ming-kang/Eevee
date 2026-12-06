@@ -49,26 +49,6 @@ export {
   summaryInstruction,
 } from "./extensions/cached-compaction/index.ts";
 export {
-  CODEMODE_EXTENSION,
-  CODEMODE_TOOL_NAME,
-  type CodemodeExtensionOptions,
-  type CodemodeGlobal,
-  type CodemodeHandle,
-  type CodemodeHandleOptions,
-  type CodemodeNestedCall,
-  CodemodeSandbox,
-  CodemodeSandboxBase,
-  type CodemodeSandboxOptions,
-  CodemodeStoreDoc,
-  type CodemodeToolDetails,
-  type CodemodeToolOptions,
-  createCodemodeExtension,
-  createCodemodeHandle,
-  DEFAULT_CODEMODE_INLINE_BUDGET,
-  InlineCodemodeSandbox,
-  type InlineCodemodeSandboxOptions,
-} from "./extensions/codemode/index.ts";
-export {
   CODING_TOOLS_EXTENSION,
   type CodingToolsOptions,
   createCodingToolsExtension,
@@ -82,11 +62,9 @@ export { matchGlob, walkFiles } from "./extensions/coding-tools/listings.ts";
 export {
   AGENT_EXTENSIONS,
   type AgentExtensionName,
-  CODEMODE_TOOLS,
   CODING_TOOLS,
   READONLY_TOOLS,
   TASKS_TOOLS,
-  TOOL_SEARCH_TOOLS,
 } from "./extensions/index.ts";
 export {
   createShellPathsExtension,
@@ -164,14 +142,6 @@ export {
   utf8TailBytes,
   validateOutputReadOptions,
 } from "./extensions/tasks/index.ts";
-export {
-  createToolSearchExtension,
-  createToolSearchTool,
-  DEFAULT_TOOL_SEARCH_LIMIT,
-  TOOL_SEARCH_EXTENSION,
-  TOOL_SEARCH_TOOL_NAME,
-  type ToolSearchToolDetails,
-} from "./extensions/tool-search/index.ts";
 export {
   ALL_THINKING_LEVELS,
   AUTH_FILE,

@@ -30,12 +30,14 @@ import {
   McpLogsResponseSchema,
   type McpOAuthEvent,
   McpStateResponseSchema,
+  type PatchMcpServerRequest,
+  type PatchSkillsPolicyRequest,
   ProjectMcpStateResponseSchema,
   parseWithSchema,
   REDACTED_SECRET,
   SkillsListResponseSchema,
 } from "@eevee/protocol";
-import { EeveeApiError, EeveeClient } from "@eevee/protocol/client";
+import { EeveeApiError, EeveeClient, HttpTransport } from "@eevee/protocol/client";
 import {
   readEngineSettings,
   readGlobalSkillsPolicy,
@@ -524,7 +526,7 @@ test("Skills discovery, global & project policy overrides, config export/import,
 
     let exportedBundle: unknown;
     try {
-      const client = new EeveeClient({ baseUrl: engineA.url, token: engineA.token });
+      const client = new EeveeClient({ baseUrl: engineA.url });
       const projectId = (await client.createProject({ workspaces: [ws], title: "SkillsDemo" }))
         .project.id;
 
@@ -632,7 +634,7 @@ test("Skills discovery, global & project policy overrides, config export/import,
       models,
     });
     try {
-      const clientB = new EeveeClient({ baseUrl: engineB.url, token: engineB.token });
+      const clientB = new EeveeClient({ baseUrl: engineB.url });
       const bundle = parseWithSchema(ConfigBundleSchema, exportedBundle);
       await clientB.importConfig(bundle);
       const skillsB = await clientB.listSkills();
@@ -714,7 +716,7 @@ test("non-blocking Engine.open with slow MCP server, role filtering, and MCP log
     try {
       assert.ok(openElapsedMs < 2000, `Engine.open blocked for ${openElapsedMs}ms`);
 
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       await waitFor(async () => {
         const state = await client.getMcpState();
         return (
@@ -794,7 +796,7 @@ test("MCP OAuth SSE sign-in, manual redirect input, cancellation, and logout", a
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       const projectId = (await client.createProject({ workspaces: [ws], title: "OAuth" })).project
         .id;
       const handle = await foreground.engine.openProject(projectId);
@@ -890,7 +892,7 @@ test("MCP OAuth SSE sign-in, manual redirect input, cancellation, and logout", a
   });
 });
 
-test("project-level MCP overrides, project-only server with multi-workspace roots, hibernation cleanup, and reopen persistence", async () => {
+test("project-level MCP overrides, project-only server with multi-workspace roots, and reopen persistence", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
     const ws1 = join(dir, "ws-one");
@@ -931,7 +933,7 @@ test("project-level MCP overrides, project-only server with multi-workspace root
 
     let projectId: string;
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       await client.putMcpConfig({
         servers: {
           shared: { command: "shared-cmd", exposure: "direct" },
@@ -998,23 +1000,6 @@ test("project-level MCP overrides, project-only server with multi-workspace root
         const logs = await client.mcp(projectId).getLogs("projonly");
         return logs.lines.some((line) => line.includes("proj-logger: project specific log line"));
       }, "project MCP logs");
-
-      const closeCountBeforeHibernate = projOnlySrv.closeCount;
-      const hibernated = await foreground.engine.hibernateIdleProjects(Date.now() + 60 * 60_000);
-      assert.deepEqual(hibernated, [projectId]);
-      assert.equal(foreground.engine.isProjectOpen(projectId), false);
-      await waitFor(
-        () => projOnlySrv.closeCount > closeCountBeforeHibernate,
-        "project MCP transport closed on hibernation",
-      );
-
-      const offlineState = await client.mcp(projectId).getState();
-      assert.equal(offlineState.status.find((s) => s.name === "projonly")?.status, "idle");
-      assert.equal(offlineState.status.find((s) => s.name === "todisable")?.status, "disabled");
-
-      const reconnected = await client.mcp(projectId).reconnect({ server: "projonly" });
-      assert.equal(reconnected.status.find((s) => s.name === "projonly")?.status, "connected");
-      assert.equal(foreground.engine.isProjectOpen(projectId), true);
     } finally {
       await foreground.close();
     }
@@ -1031,7 +1016,7 @@ test("project-level MCP overrides, project-only server with multi-workspace root
       createMcpTransport: mcpFactory,
     });
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       const reopenedState = await client.mcp(projectId).getState();
       assert.ok(Object.hasOwn(reopenedState.projectServers, "projonly"));
       assert.ok(Object.hasOwn(reopenedState.projectServers, "todisable"));
@@ -1127,7 +1112,7 @@ test("concurrent project MCP mutations serialize per project without leaking tra
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       const projectId = (await client.createProject({ workspaces: [ws], title: "ConcurrentMcp" }))
         .project.id;
       const handle = await foreground.engine.openProject(projectId);
@@ -1209,7 +1194,7 @@ test("global MCP delete, putMcpConfig, and importConfig prune orphan project par
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       await client.putMcpConfig({
         servers: {
           s1: { command: "s1-cmd", exposure: "direct" },
@@ -1297,7 +1282,7 @@ test("HTTP MCP deletion/URL change cleans up OAuth sessions and mcp-auth.json cr
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       const projectId = (await client.createProject({ workspaces: [ws], title: "OAuthCleanup" }))
         .project.id;
 
@@ -1477,7 +1462,7 @@ test("project-scoped MCP OAuth sign-in, tool exposure, manual redirect, cancel, 
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       const projectId = (await client.createProject({ workspaces: [ws], title: "ProjOAuth" }))
         .project.id;
       const handle = await foreground.engine.openProject(projectId);
@@ -1593,7 +1578,7 @@ test("project URL override authenticates against mock2 without authenticating gl
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       await client.upsertMcpServer("shared", {
         config: { type: "http", url: mock1.mcpUrl, exposure: "direct" },
       });
@@ -1678,7 +1663,7 @@ test("project-scoped MCP OAuth error paths, cross-scope session isolation, and s
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       const p1 = (await client.createProject({ workspaces: [ws1], title: "Errors1" })).project.id;
       const p2 = (await client.createProject({ workspaces: [ws2], title: "Errors2" })).project.id;
 
@@ -2222,7 +2207,7 @@ test("MCP state redacts secrets by default and non-destructively restores redact
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       const projectId = (await client.createProject({ workspaces: [ws], title: "RedactMcp" }))
         .project.id;
 
@@ -2385,7 +2370,7 @@ test("MCP state redacts secrets by default and non-destructively restores redact
   });
 });
 
-test("MCP OAuth completion gate emits error when reconnect fails and succeeds when reconnect reaches connected (incl. hibernated project)", async () => {
+test("MCP OAuth completion gate emits error when reconnect fails and succeeds when reconnect reaches connected", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
     const ws = join(dir, "ws");
@@ -2399,7 +2384,7 @@ test("MCP OAuth completion gate emits error when reconnect fails and succeeds wh
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       await client.upsertMcpServer("gated", {
         config: { type: "http", url: mock.mcpUrl, exposure: "direct" },
       });
@@ -2441,7 +2426,7 @@ test("MCP OAuth completion gate emits error when reconnect fails and succeeds wh
         "connected",
       );
 
-      const projectId = (await client.createProject({ workspaces: [ws], title: "HibernatedOAuth" }))
+      const projectId = (await client.createProject({ workspaces: [ws], title: "ProjectOAuth" }))
         .project.id;
       await client.mcp(projectId).upsertServer("projgated", {
         config: { type: "http", url: mock.mcpUrl, exposure: "direct" },
@@ -2464,8 +2449,6 @@ test("MCP OAuth completion gate emits error when reconnect fails and succeeds wh
         assert.equal(pFailLast.code, "mcp_reconnect_failed");
       }
 
-      await foreground.engine.hibernateIdleProjects(Date.now() + 60 * 60_000);
-      assert.equal(foreground.engine.isProjectOpen(projectId), false);
       mock.setRejectMcp(false);
       const pOk = await client.mcp(projectId).startOAuth("projgated");
       const pOkEvents: McpOAuthEvent[] = [];
@@ -2514,7 +2497,22 @@ test("PATCH /mcp/servers/:name (global + project) preserves untouched/redacted s
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
+      const transport = new HttpTransport({ baseUrl: foreground.url });
+      const patchMcp = (name: string, input: PatchMcpServerRequest, project?: string) =>
+        project === undefined
+          ? transport.patch(`/mcp/servers/${name}`, McpStateResponseSchema, input)
+          : transport.patch(
+              `/projects/${project}/mcp/servers/${name}`,
+              ProjectMcpStateResponseSchema,
+              input,
+            );
+      const patchSkills = (input: PatchSkillsPolicyRequest, project?: string) =>
+        transport.patch(
+          project === undefined ? "/skills/policy" : `/projects/${project}/skills/policy`,
+          SkillsListResponseSchema,
+          input,
+        );
       const projectId = (await client.createProject({ workspaces: [ws], title: "PatchOps" }))
         .project.id;
 
@@ -2536,10 +2534,10 @@ test("PATCH /mcp/servers/:name (global + project) preserves untouched/redacted s
         },
       });
 
-      const patchedStdio = await client.mcp().patchServer("stdio1", {
+      const patchedStdio = await transport.patch("/mcp/servers/stdio1", McpStateResponseSchema, {
         description: null,
         env: { SECRET_A: REDACTED_SECRET, NEW_C: "val-c" },
-        toolExposure: { oldTool: null, ping: "codemode" },
+        toolExposure: { oldTool: null, ping: "direct" },
         roles: { worker: null },
       });
       assert.equal(patchedStdio.servers.stdio1?.description, undefined);
@@ -2548,10 +2546,10 @@ test("PATCH /mcp/servers/:name (global + project) preserves untouched/redacted s
       const rawStdio = getMcpServersRecord(foreground.engine.store).stdio1;
       assert.ok(rawStdio && "env" in rawStdio);
       assert.deepEqual(rawStdio.env, { SECRET_A: "val-a", KEEP_B: "val-b", NEW_C: "val-c" });
-      assert.deepEqual(rawStdio.toolExposure, { ping: "codemode" });
+      assert.deepEqual(rawStdio.toolExposure, { ping: "direct" });
       assert.deepEqual(rawStdio.roles, { router: true });
 
-      await client.mcp().patchServer("http1", {
+      await patchMcp("http1", {
         headers: { "X-Added": "yes", authorization: REDACTED_SECRET },
         oauth: { scope: null, clientSecret: REDACTED_SECRET },
       });
@@ -2567,7 +2565,7 @@ test("PATCH /mcp/servers/:name (global + project) preserves untouched/redacted s
         clientSecret: "oauth-secret-1",
       });
 
-      await client.mcp().patchServer("brandnew", {
+      await patchMcp("brandnew", {
         command: "brand-cmd",
         env: { TOKEN: "fresh-secret" },
       });
@@ -2577,28 +2575,40 @@ test("PATCH /mcp/servers/:name (global + project) preserves untouched/redacted s
         "fresh-secret",
       );
 
-      await client.mcp(projectId).patchServer("http1", {
-        enabled: false,
-      });
+      await patchMcp(
+        "http1",
+        {
+          enabled: false,
+        },
+        projectId,
+      );
       assert.deepEqual(foreground.engine.store.getProjectMcpServers(projectId)?.http1, {
         enabled: false,
       });
 
-      await client.mcp(projectId).patchServer("http1", {
-        type: "http",
-        url: "http://127.0.0.1:9199/mcp",
-        headers: { Authorization: REDACTED_SECRET, "X-Proj": "p1" },
-        oauth: { clientId: "cid-1", clientSecret: REDACTED_SECRET },
-      });
+      await patchMcp(
+        "http1",
+        {
+          type: "http",
+          url: "http://127.0.0.1:9199/mcp",
+          headers: { Authorization: REDACTED_SECRET, "X-Proj": "p1" },
+          oauth: { clientId: "cid-1", clientSecret: REDACTED_SECRET },
+        },
+        projectId,
+      );
       const projHttp = foreground.engine.store.getProjectMcpServers(projectId)?.http1;
       assert.ok(projHttp && "headers" in projHttp && "oauth" in projHttp);
       assert.equal(projHttp.headers?.Authorization, "Bearer top-secret");
       assert.equal(projHttp.headers?.["X-Proj"], "p1");
       assert.equal(projHttp.oauth?.clientSecret, "oauth-secret-1");
 
-      await client.mcp(projectId).patchServer("http1", {
-        headers: { "X-Proj": null, "X-Second": "p2" },
-      });
+      await patchMcp(
+        "http1",
+        {
+          headers: { "X-Proj": null, "X-Second": "p2" },
+        },
+        projectId,
+      );
       const projHttp2 = foreground.engine.store.getProjectMcpServers(projectId)?.http1;
       assert.ok(projHttp2 && "headers" in projHttp2);
       assert.deepEqual(projHttp2.headers, {
@@ -2606,23 +2616,17 @@ test("PATCH /mcp/servers/:name (global + project) preserves untouched/redacted s
         "X-Second": "p2",
       });
 
-      const g1 = await client
-        .skills()
-        .patchPolicy({ entries: { alpha: "disabled", beta: "user" } });
+      const g1 = await patchSkills({ entries: { alpha: "disabled", beta: "user" } });
       assert.deepEqual(g1.globalPolicy, { alpha: "disabled", beta: "user" });
 
-      const g2 = await client.skills().patchPolicy({ entries: { alpha: null } });
+      const g2 = await patchSkills({ entries: { alpha: null } });
       assert.deepEqual(g2.globalPolicy, { beta: "user" });
 
-      const p1 = await client
-        .skills(projectId)
-        .patchPolicy({ entries: { alpha: "model", beta: "disabled" } });
+      const p1 = await patchSkills({ entries: { alpha: "model", beta: "disabled" } }, projectId);
       assert.deepEqual(p1.projectPolicy, { alpha: "model", beta: "disabled" });
       assert.equal(p1.skills.find((s) => s.name === "beta")?.effectiveMode, "disabled");
 
-      const p2 = await client
-        .skills(projectId)
-        .patchPolicy({ entries: { alpha: null, beta: null } });
+      const p2 = await patchSkills({ entries: { alpha: null, beta: null } }, projectId);
       assert.equal(p2.projectPolicy, undefined);
       assert.equal(p2.skills.find((s) => s.name === "beta")?.effectiveMode, "user");
     } finally {
@@ -2646,7 +2650,7 @@ test("getProjectMcpLogs uses the project log for stdio servers and the global lo
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       await client.mcp().upsertServer("local", {
         config: { command: "local-cmd", exposure: "direct" },
       });

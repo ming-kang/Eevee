@@ -1,6 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { API_PREFIX } from "@eevee/protocol";
-import { verifyBearerToken } from "./auth.ts";
 import { createDirectoryPicker, type DirectoryPicker } from "./directory-picker.ts";
 import { type Engine, EngineError } from "./engine.ts";
 import { toEngineError } from "./engine-error.ts";
@@ -12,12 +11,10 @@ import {
   resolveDefaultWebDistDir,
   type StaticAssetHandler,
 } from "./http-static.ts";
-import { isSameOriginRequest, WebAuthManager } from "./web-auth.ts";
 
 export type EngineHttpServerOptions = {
   readonly host?: string;
   readonly port?: number;
-  readonly token: string;
   readonly webDistDir?: string | false;
   readonly directoryPicker?: DirectoryPicker;
 };
@@ -43,7 +40,6 @@ export async function startEngineHttpServer(
   let closing = false;
   let boundPort = requestedPort;
 
-  const webAuth = new WebAuthManager(engine.store);
   const directoryPicker = options.directoryPicker ?? createDirectoryPicker();
   const resolvedWebDist =
     options.webDistDir === false ? undefined : (options.webDistDir ?? resolveDefaultWebDistDir());
@@ -59,26 +55,21 @@ export async function startEngineHttpServer(
     },
   });
 
-  function isAuthenticatedRequest(req: IncomingMessage): "bearer" | "cookie" | undefined {
-    if (verifyBearerToken(req.headers.authorization, options.token)) return "bearer";
-    if (webAuth.verifyCookieHeader(req.headers.cookie) !== undefined) return "cookie";
-    return undefined;
-  }
-
-  const routeTrie = new RouteTrie(
-    createEngineRoutes(engine, {
-      streams,
-      webAuth,
-      directoryPicker,
-      token: options.token,
-      getBoundPort: () => boundPort,
-      isAuthenticated: (req) => isAuthenticatedRequest(req) !== undefined,
-    }),
-  );
+  const routeTrie = new RouteTrie(createEngineRoutes(engine, { streams, directoryPicker }));
 
   async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (closing) {
       sendApiError(res, 503, { code: "engine_closed", message: "Engine is closing" });
+      return;
+    }
+
+    const authority = `${host}:${boundPort}`;
+    const origin = req.headers.origin;
+    if (
+      req.headers.host !== authority ||
+      (origin !== undefined && origin !== `http://${authority}`)
+    ) {
+      sendApiError(res, 403, { code: "cross_origin", message: "Cross-origin request rejected" });
       return;
     }
 
@@ -107,53 +98,12 @@ export async function startEngineHttpServer(
         if (staticHandler !== undefined && (method === "GET" || method === "HEAD")) {
           if (await staticHandler.serve(req, res, url.pathname)) return;
         }
-        const authKind = isAuthenticatedRequest(req);
-        if (authKind === undefined) {
-          sendApiError(
-            res,
-            401,
-            { code: "unauthorized", message: "Missing or invalid bearer token" },
-            { "WWW-Authenticate": "Bearer" },
-          );
-          return;
-        }
         sendApiError(res, 404, { code: "not_found", message: "Route not found" });
         return;
       }
 
       const apiSegments = segments.slice(1);
       const routeMatch = routeTrie.matchPath(apiSegments);
-      if (routeMatch?.isPublic) {
-        const matched = routeMatch.methods.get(method);
-        if (matched === undefined) {
-          sendMethodNotAllowed(res, method, routeMatch.allowHeader);
-          return;
-        }
-        const params = parsePathParams(matched.pattern, apiSegments);
-        await matched.handle({ req, res, url, params });
-        return;
-      }
-
-      const authKind = isAuthenticatedRequest(req);
-      if (authKind === undefined) {
-        sendApiError(
-          res,
-          401,
-          { code: "unauthorized", message: "Missing or invalid bearer token" },
-          { "WWW-Authenticate": "Bearer" },
-        );
-        return;
-      }
-      if (authKind === "cookie" && method !== "GET" && method !== "HEAD") {
-        if (!isSameOriginRequest(req, boundPort)) {
-          sendApiError(res, 403, {
-            code: "csrf_rejected",
-            message: "Cross-origin request rejected",
-          });
-          return;
-        }
-      }
-
       if (routeMatch === undefined) {
         sendApiError(res, 404, { code: "not_found", message: "Route not found" });
         return;

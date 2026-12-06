@@ -1,21 +1,10 @@
 import type { ZH_CN_SETTINGS_GENERAL } from "../zh-CN/settings-general.ts";
 
 export const EN_SETTINGS_GENERAL = {
-  "tools.invalidInlineBudget": "Inline budget must be a non-negative integer.",
   "tools.chipOverriddenTitle": "{name}: {state} (override)",
   "tools.chipInheritedTitle": "{name}: {state} (inherited)",
   "tools.chipGlobalTitle": "{name}: {state}",
-  "tools.codemodeMode": "Codemode",
   "tools.projectOverrideBadge": "Overridden",
-  "tools.mode.inherit": "Inherit",
-  "tools.mode.off": "Off",
-  "tools.mode.on": "On",
-  "tools.mode.only": "Only",
-  "tools.inlineBudgetLabel": "Inline budget",
-  "tools.inlineBudgetProjectTitle":
-    "Token budget for tool schemas inlined into Codemode; blank inherits global",
-  "tools.inlineBudgetGlobalTitle":
-    "Token budget for tool schemas inlined into Codemode (default 3000)",
   "tools.desc.read": "Read file contents",
   "tools.desc.write": "Create or overwrite files",
   "tools.desc.edit": "Targeted file text edits",
@@ -25,7 +14,6 @@ export const EN_SETTINGS_GENERAL = {
   "tools.desc.ls": "List directory entries",
   "tools.desc.find": "Find files by pattern",
   "tools.desc.grep": "Search file contents with regex",
-  "tools.desc.tool_search": "Search deferred tools on demand",
   "tools.routerBuiltIn": "Router built-in tools",
   "tools.workerBuiltIn": "Worker built-in tools",
   "tools.resetToGlobal": "Reset defaults",
@@ -121,11 +109,10 @@ export const EN_SETTINGS_GENERAL = {
     "Calculated against target cap {effective} (model window unknown)",
   "memorySettings.error.ratioRange": "Enter a percentage between 1 and 85",
   "memorySettings.resetDefaults": "Reset defaults",
-  "config.idleHibernate": "Idle hibernate",
   "config.routerModel": "Router model",
   "config.workerModel": "Default worker model",
   "config.dreamerModel": "Dreamer model",
-  "config.toolsTitle": "Tools & Codemode",
+  "config.toolsTitle": "Tools",
   "config.discard": "Discard",
   "config.error.nonNegativeInt": "Enter a non-negative integer.",
   "config.error.positiveInt": "Enter an integer greater than 0.",
@@ -153,5 +140,5 @@ export const EN_SETTINGS_GENERAL = {
   "system.diagnostics.dreamer.idle": "idle",
   "system.diagnostics.dreamer.disabled": "disabled",
   "system.diagnostics.dreamer.failing": "failing",
-  "system.diagnostics.dreamer.hibernated": "hibernated",
+  "system.diagnostics.dreamer.not_open": "not open",
 } as const satisfies Record<keyof typeof ZH_CN_SETTINGS_GENERAL, string>;

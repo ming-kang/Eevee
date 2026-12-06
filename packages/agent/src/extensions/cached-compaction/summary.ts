@@ -277,20 +277,6 @@ function addFileOp(fileOps: FileOperations, toolName: string, path: unknown): vo
   }
 }
 
-function extractCodemodeCalls(details: unknown, fileOps: FileOperations): void {
-  if (!isRecord(details) || !Array.isArray(details.calls)) return;
-  for (const call of details.calls) {
-    if (!isRecord(call) || typeof call.name !== "string" || typeof call.args !== "string") {
-      continue;
-    }
-    // CodemodeNestedCall.args is compact JSON cut for display; a truncated tail is not valid JSON.
-    try {
-      const args: unknown = JSON.parse(call.args);
-      if (isRecord(args)) addFileOp(fileOps, call.name, args.path);
-    } catch {}
-  }
-}
-
 export function extractFileOps(entries: readonly EntryRecord[]): FileOperations {
   const fileOps: FileOperations = { read: new Set(), written: new Set(), edited: new Set() };
   for (const entry of entries) {
@@ -308,8 +294,6 @@ export function extractFileOps(entries: readonly EntryRecord[]): FileOperations 
           if (block.type !== "toolCall") continue;
           if (isRecord(block.arguments)) addFileOp(fileOps, block.name, block.arguments.path);
         }
-      } else if (message.role === "toolResult" && message.toolName === "codemode") {
-        extractCodemodeCalls(message.details, fileOps);
       }
     }
   }

@@ -6,7 +6,6 @@ import { basename, join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import type { Conversation, ToolRegistration } from "@earendil-works/pi-durable";
 import {
   LATEST_PROTOCOL_VERSION,
@@ -14,7 +13,6 @@ import {
   type McpTransport,
   PipeTransport,
 } from "@earendil-works/pi-mcp";
-import { createToolSearchExtension } from "@eevee/agent";
 import {
   isMcpServerEnabledForRole,
   MCP_EXTENSION,
@@ -26,7 +24,7 @@ import {
   resolveTransportSpec,
   validateMcpServerEntry,
 } from "../src/index.ts";
-import { createTestHarness, extractText } from "./harness.ts";
+import { createTestHarness } from "./harness.ts";
 import { createMcpView } from "./view-fixture.ts";
 
 const LOCAL_SCOPE: McpScopeContext = { scope: "local", cwd: process.cwd(), env: process.env };
@@ -239,7 +237,7 @@ async function waitFor(check: () => boolean | Promise<boolean>, label: string): 
   }
 }
 
-async function toolResults(conversation: Conversation) {
+async function _toolResults(conversation: Conversation) {
   const entries = await conversation.entries({}, 200, undefined, BACKGROUND_CONTEXT);
   const out: { toolName?: string; isError?: boolean; content?: unknown }[] = [];
   for (const entry of entries.items) {
@@ -554,8 +552,8 @@ test("roles config validation, role-filtered extension names, and degraded refre
     await view.ready();
     const snap = view.status()[0];
     assert.deepEqual(snap?.roles, { router: false, worker: true });
-    assert.equal(snap?.exposure, "codemode");
-    assert.equal(snap?.tools?.[0]?.exposure, "codemode");
+    assert.equal(snap?.exposure, "direct");
+    assert.equal(snap?.tools?.[0]?.exposure, "direct");
 
     assert.equal(view.serverExtensions()[0]?.name, mcpServerExtensionName("worker-only"));
     assert.deepEqual(view.extensionNamesFor("router"), [MCP_EXTENSION]);
@@ -575,67 +573,6 @@ test("roles config validation, role-filtered extension names, and degraded refre
     assert.equal(view.status()[0]?.error, undefined);
   } finally {
     await view.close();
-  }
-});
-
-test("tool_search discovers deferred MCP tools via server namespace description and instructions", async () => {
-  const srv = new LifecycleFakeMcpServer(
-    [
-      {
-        name: "run_action",
-        description: "Execute a remote command",
-        inputSchema: {
-          type: "object",
-          properties: { id: { type: "string", description: "Target identifier" } },
-          required: ["id"],
-        },
-      },
-    ],
-    { instructions: "Use this integration for octocat workflows and deployment checks." },
-  );
-  const entry: McpServerEntry = {
-    name: "github",
-    config: {
-      command: "fake",
-      description: "GitHub repositories and pull requests",
-      exposure: "deferred",
-    },
-  };
-  const view = createMcpView({
-    servers: [entry],
-    createTransport: () => srv.createTransport(),
-  });
-  const th = await createTestHarness({ extensions: [createToolSearchExtension()] });
-  const unbind = view.bindRegistry(th.registry);
-
-  try {
-    await view.ready();
-    th.faux.setResponses([
-      fauxAssistantMessage([fauxToolCall("tool_search", { query: "octocat pull requests" })], {
-        stopReason: "toolUse",
-      }),
-      fauxAssistantMessage([fauxToolCall("mcp__github__run_action", { id: "pr-42" })], {
-        stopReason: "toolUse",
-      }),
-      fauxAssistantMessage("done"),
-    ]);
-
-    const conversation = await th.createConversation({ extensions: null });
-    const sub = await conversation.submit({ type: "input", content: "go" }, BACKGROUND_CONTEXT);
-    await sub.wait(BACKGROUND_CONTEXT);
-
-    const results = await toolResults(conversation);
-    const search = results.find((r) => r.toolName === "tool_search");
-    assert.equal(search?.isError, false);
-    assert.ok(extractText(search?.content).includes("mcp__github__run_action"));
-
-    const mcpCall = results.find((r) => r.toolName === "mcp__github__run_action");
-    assert.equal(mcpCall?.isError, false);
-    assert.ok(extractText(mcpCall?.content).includes("called:run_action"));
-  } finally {
-    unbind();
-    await view.close();
-    await th.cleanup();
   }
 });
 

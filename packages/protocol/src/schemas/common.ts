@@ -196,23 +196,13 @@ export const UsageStateSchema = obj({
 });
 export type UsageStatePayload = Static<typeof UsageStateSchema>;
 
-export const CodemodeModeSchema = oneOf(["off", "on", "only"]);
-export type CodemodeMode = Static<typeof CodemodeModeSchema>;
-
-export const CodemodeSettingsSchema = obj({
-  mode: opt(CodemodeModeSchema),
-  inlineBudget: opt(int({ minimum: 0 })),
-});
-export type CodemodeSettings = Static<typeof CodemodeSettingsSchema>;
-
 export const ToolsSettingsSchema = obj({
   router: opt(map(bool())),
   worker: opt(map(bool())),
-  codemode: opt(CodemodeSettingsSchema),
 });
 export type ToolsSettings = Static<typeof ToolsSettingsSchema>;
 
-export const ROUTER_TOGGLEABLE_TOOLS = ["read", "ls", "find", "grep", "tool_search"] as const;
+export const ROUTER_TOGGLEABLE_TOOLS = ["read", "ls", "find", "grep"] as const;
 export const WORKER_TOGGLEABLE_TOOLS = [
   "read",
   "write",
@@ -223,7 +213,6 @@ export const WORKER_TOGGLEABLE_TOOLS = [
   "ls",
   "find",
   "grep",
-  "tool_search",
 ] as const;
 export const WORKER_DEFAULT_DISABLED_TOOLS = ["powershell", "ls", "find", "grep"] as const;
 

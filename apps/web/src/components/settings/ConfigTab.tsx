@@ -130,27 +130,6 @@ export function ConfigTab() {
                 <p className="ev-inline-error">{fieldErrors.backgroundAfterSec}</p>
               )}
             </Field.Root>
-
-            <Field.Root>
-              <Field.Label>{t("config.idleHibernate")}</Field.Label>
-              <div className="ev-unit-input">
-                <Input
-                  className="ev-unit-input-control"
-                  type="text"
-                  inputMode="decimal"
-                  aria-invalid={fieldErrors.idleHibernateMin ? true : undefined}
-                  value={form.idleHibernateMin}
-                  onValueChange={(idleHibernateMin) => patchForm({ idleHibernateMin })}
-                  onBlur={flushNow}
-                />
-                <span className="ev-unit-suffix ev-mono" aria-hidden="true">
-                  min
-                </span>
-              </div>
-              {fieldErrors.idleHibernateMin && (
-                <p className="ev-inline-error">{fieldErrors.idleHibernateMin}</p>
-              )}
-            </Field.Root>
           </div>
         </div>
       </Section.Root>
@@ -169,10 +148,6 @@ export function ConfigTab() {
               variant="global"
               value={form.tools}
               onChange={(tools) => patchForm({ tools }, { immediate: true })}
-              inlineBudget={form.inlineBudget}
-              onInlineBudgetChange={(inlineBudget) => patchForm({ inlineBudget })}
-              onInlineBudgetBlur={flushNow}
-              inlineBudgetError={fieldErrors.inlineBudget}
             />
           </div>
         </Section.Content>

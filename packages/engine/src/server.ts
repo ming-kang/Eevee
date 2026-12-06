@@ -1,21 +1,17 @@
 import { readFile, rm } from "node:fs/promises";
 import type { CredentialStore, Models } from "@earendil-works/pi-ai";
 import type { Report } from "@earendil-works/pi-durable";
-import { isEnoent } from "@eevee/agent";
 import type { ModelSlots } from "@eevee/core";
 import type { McpTransportFactory } from "@eevee/mcp";
-import {
-  type EngineRuntimeState,
-  ensureAuthToken,
-  removeEngineState,
-  writeEngineState,
-} from "./auth.ts";
-import { ENGINE_PROTOCOL_VERSION, ENGINE_VERSION } from "./constants.ts";
 import { type DataDirLayout, dataDirLayout, resolveDataDir } from "./data-dir.ts";
 import { Engine, type OpenProjectStorage } from "./engine.ts";
 import { type EngineHttpServer, startEngineHttpServer } from "./http.ts";
-import { acquireProcessLock } from "./process-lock.ts";
-import { watchStopFile } from "./stop-file.ts";
+import {
+  claimEnginePid,
+  type EngineRuntimeState,
+  removeEngineState,
+  writeEngineState,
+} from "./runtime-state.ts";
 
 export const DEFAULT_ENGINE_HOST = "127.0.0.1";
 export const DEFAULT_ENGINE_PORT = 4173;
@@ -38,7 +34,6 @@ export type StartForegroundEngineOptions = {
   readonly routerMemoryViewRatio?: number;
   readonly workerContextTokens?: number;
   readonly workerKeepRecentRatio?: number;
-  readonly idleHibernateMs?: number;
   readonly recoverProjects?: boolean;
   readonly onRecoveryError?: (error: unknown) => void;
   readonly onShutdown?: () => void;
@@ -49,49 +44,22 @@ export type StartForegroundEngineOptions = {
 export type ForegroundEngineHandle = {
   readonly layout: DataDirLayout;
   readonly state: EngineRuntimeState;
-  readonly token: string;
   readonly engine: Engine;
   readonly url: string;
   readonly recovery: Promise<void>;
   close(): Promise<void>;
 };
 
-async function isEngineStopForProcess(stopFile: string, pid: number): Promise<boolean> {
-  let raw: string;
-  try {
-    raw = await readFile(stopFile, "utf8");
-  } catch (error) {
-    if (isEnoent(error)) return false;
-    return false;
-  }
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) return true;
-  try {
-    const parsed: unknown = JSON.parse(trimmed);
-    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-      const candidate = parsed as Record<string, unknown>;
-      if (candidate.pid === undefined) return true;
-      return candidate.pid === pid;
-    }
-    return false;
-  } catch {
-    return false;
-  }
-}
-
-function watchEngineStopFile(
-  layout: DataDirLayout,
-  pid: number,
-  onShutdown: () => void,
-): () => void {
-  return watchStopFile(
-    layout.engineStopFile,
-    () => isEngineStopForProcess(layout.engineStopFile, pid),
-    () => {
-      void rm(layout.engineStopFile, { force: true }).catch(() => undefined);
-      onShutdown();
-    },
-  );
+function watchEngineStopFile(layout: DataDirLayout, onShutdown: () => void): () => void {
+  const timer = setInterval(() => {
+    void readFile(layout.engineStopFile, "utf8")
+      .then((pid) => {
+        if (Number(pid) === process.pid) onShutdown();
+      })
+      .catch(() => undefined);
+  }, 100);
+  timer.unref();
+  return () => clearInterval(timer);
 }
 
 export async function startForegroundEngine(
@@ -104,29 +72,22 @@ export async function startForegroundEngine(
 
   const root = options.dataDir ?? resolveDataDir(options.env);
   const layout = dataDirLayout(root);
-  const runtimeLock = await acquireProcessLock(layout.runtimeLockFile);
-  let handle: ForegroundEngineHandle | undefined;
+  const releasePid = await claimEnginePid(layout);
   try {
-    await removeEngineState(layout.stateFile);
-    await rm(layout.engineStopFile, { force: true });
-    handle = await startLockedForegroundEngine(layout, options);
-    const started = handle;
-    return {
-      ...started,
-      close: () => started.close().finally(() => runtimeLock.release()),
-    };
+    const started = await startEngine(layout, options);
+    let closed: Promise<void> | undefined;
+    return { ...started, close: () => (closed ??= started.close().finally(releasePid)) };
   } catch (error) {
-    await handle?.close().catch(() => undefined);
-    await runtimeLock.release();
+    await releasePid();
     throw error;
   }
 }
 
-async function startLockedForegroundEngine(
+async function startEngine(
   layout: DataDirLayout,
   options: StartForegroundEngineOptions,
 ): Promise<ForegroundEngineHandle> {
-  const token = await ensureAuthToken(layout.tokenFile);
+  await rm(layout.engineStopFile, { force: true });
   const engine = await Engine.open({
     dataDir: layout.root,
     env: options.env,
@@ -142,7 +103,6 @@ async function startLockedForegroundEngine(
     routerMemoryViewRatio: options.routerMemoryViewRatio,
     workerContextTokens: options.workerContextTokens,
     workerKeepRecentRatio: options.workerKeepRecentRatio,
-    idleHibernateMs: options.idleHibernateMs,
     onReport: options.onReport,
     onPumpError: options.onPumpError,
   });
@@ -153,7 +113,6 @@ async function startLockedForegroundEngine(
     httpServer = await startEngineHttpServer(engine, {
       host,
       port: options.port ?? DEFAULT_ENGINE_PORT,
-      token,
       ...(options.webDistDir === undefined ? {} : { webDistDir: options.webDistDir }),
     });
   } catch (error) {
@@ -163,12 +122,7 @@ async function startLockedForegroundEngine(
 
   const state: EngineRuntimeState = {
     pid: process.pid,
-    host: httpServer.host,
-    port: httpServer.port,
     url: httpServer.url,
-    protocolVersion: ENGINE_PROTOCOL_VERSION,
-    engineVersion: ENGINE_VERSION,
-    startedAt: Date.now(),
   };
 
   try {
@@ -180,9 +134,7 @@ async function startLockedForegroundEngine(
   }
 
   const stopWatching =
-    options.onShutdown === undefined
-      ? () => {}
-      : watchEngineStopFile(layout, process.pid, options.onShutdown);
+    options.onShutdown === undefined ? () => {} : watchEngineStopFile(layout, options.onShutdown);
 
   let closePromise: Promise<void> | undefined;
   const recovery =
@@ -194,19 +146,19 @@ async function startLockedForegroundEngine(
   return {
     layout,
     state,
-    token,
     engine,
     url: httpServer.url,
     recovery,
     close: () => {
       closePromise ??= (async () => {
         stopWatching();
-        if (await isEngineStopForProcess(layout.engineStopFile, process.pid)) {
-          await rm(layout.engineStopFile, { force: true }).catch(() => undefined);
-        }
-        await removeEngineState(layout.stateFile, process.pid).catch(() => undefined);
         await httpServer.close().catch(() => undefined);
-        await engine.close();
+        try {
+          await engine.close();
+        } finally {
+          await rm(layout.engineStopFile, { force: true });
+          await removeEngineState(layout.stateFile);
+        }
       })();
       return closePromise;
     },

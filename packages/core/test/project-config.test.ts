@@ -38,7 +38,6 @@ test("project config changes reconfigure the Router and launch queued Tickets wh
       projectId: "test-project",
       config,
       models: () => models,
-      codemode: false,
       contextDirs: { globalDir: join(dir, "no-global"), userHomeDir: null },
     });
     const opened = project;

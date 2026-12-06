@@ -21,7 +21,6 @@ import type {
   DiffLine,
   DispatchAction,
   DisplayItem,
-  NestedToolCallView,
   ToolDiagnosticItem,
   ToolStep,
   UserImagePart,
@@ -64,8 +63,6 @@ export function activitySummary(counts: readonly ActivityCount[]): string {
           return t("transcript.activity.memory", { count: c.count });
         case "search":
           return t("transcript.activity.search", { count: c.count });
-        case "scripts":
-          return t("transcript.activity.scripts", { count: c.count });
         default:
           return t("transcript.activity.tools", { count: c.count });
       }
@@ -386,47 +383,6 @@ function extractEditPatchDetails(details: unknown): {
   };
 }
 
-function extractCodemodeDetailsCalls(details: unknown): readonly NestedToolCallView[] | undefined {
-  if (!isRecord(details) || !Array.isArray(details.calls)) return undefined;
-  const out: NestedToolCallView[] = [];
-  for (const entry of details.calls) {
-    if (!isRecord(entry) || typeof entry.name !== "string") continue;
-    const status =
-      entry.status === "ok" ||
-      entry.status === "error" ||
-      entry.status === "cancelled" ||
-      entry.status === "running"
-        ? entry.status
-        : "ok";
-    const id =
-      typeof entry.id === "number" || typeof entry.id === "string"
-        ? String(entry.id)
-        : String(out.length + 1);
-    const argsText = typeof entry.args === "string" ? entry.args : undefined;
-    let parsedArgs: Record<string, unknown> | undefined;
-    if (argsText) {
-      try {
-        const parsed: unknown = JSON.parse(argsText);
-        if (isRecord(parsed)) parsedArgs = parsed;
-      } catch {
-        // args may be truncated JSON
-      }
-    }
-    out.push({
-      id,
-      name: entry.name,
-      ...(parsedArgs ? { arguments: parsedArgs } : {}),
-      ...(argsText ? { argsText } : {}),
-      status,
-      ...(typeof entry.durationMs === "number" && Number.isFinite(entry.durationMs)
-        ? { durationMs: entry.durationMs }
-        : {}),
-      ...(typeof entry.error === "string" && entry.error.length > 0 ? { error: entry.error } : {}),
-    });
-  }
-  return out;
-}
-
 export function buildToolCallItems(
   scope: number | string,
   calls: readonly (ExtractedToolCall & { readonly label?: string })[],
@@ -535,9 +491,7 @@ export function buildToolCallItems(
     }
 
     flushDispatch(call.id);
-    const detailNestedCalls =
-      call.name === "codemode" ? extractCodemodeDetailsCalls(details) : undefined;
-    const nestedCalls = detailNestedCalls ?? slot?.nestedCalls;
+    const nestedCalls = slot?.nestedCalls;
     genericSteps.push({
       id: call.id,
       name: call.name,

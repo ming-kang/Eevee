@@ -27,15 +27,11 @@ export {
 };
 
 const EXPOSURE_LABEL_KEYS: Readonly<Record<McpExposure, LocaleKey>> = {
-  codemode: "mcp.exposure.codemode",
-  deferred: "mcp.exposure.deferred",
   direct: "mcp.exposure.direct",
   hidden: "mcp.exposure.hidden",
 };
 
 const EXPOSURE_DESC_KEYS: Readonly<Record<McpExposure, LocaleKey>> = {
-  codemode: "mcp.exposure.codemodeDesc",
-  deferred: "mcp.exposure.deferredDesc",
   direct: "mcp.exposure.directDesc",
   hidden: "mcp.exposure.hiddenDesc",
 };
@@ -48,16 +44,7 @@ export function exposureDescKey(exposure: McpExposure): LocaleKey {
   return EXPOSURE_DESC_KEYS[exposure];
 }
 
-const EXPOSURE_PRIORITY: Readonly<Record<McpExposure, number>> = {
-  codemode: 0,
-  deferred: 1,
-  direct: 2,
-  hidden: 3,
-};
-
-export const MCP_EXPOSURE_ORDER: readonly McpExposure[] = [...MCP_EXPOSURES].sort(
-  (a, b) => EXPOSURE_PRIORITY[a] - EXPOSURE_PRIORITY[b],
-);
+export const MCP_EXPOSURE_ORDER = MCP_EXPOSURES;
 
 export type TransportKind = "stdio" | "http";
 export type OAuthClientRegistration = "" | "auto" | "dcr" | "cimd";

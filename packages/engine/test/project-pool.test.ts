@@ -14,7 +14,6 @@ async function withEngine(
   const engine = await Engine.open({
     dataDir: join(dir, "home"),
     userHomeDir: null,
-    idleHibernateMs: 60_000,
   });
   try {
     await run(engine, workspace);
@@ -37,23 +36,5 @@ test("deleting a project while it opens rejects the open and leaves nothing open
     assert.deepEqual(await deleting, { ok: true, id: project.id });
     assert.equal(engine.isProjectOpen(project.id), false);
     await assert.rejects(engine.openProject(project.id), isNotFound);
-  });
-});
-
-test("a stream acquired while hibernation inspects a project keeps it open", async () => {
-  await withEngine(async (engine, workspace) => {
-    const project = await engine.projects.create({ workspaces: [workspace], title: "Idle" });
-    await engine.openProject(project.id);
-    const later = () => Date.now() + 120_000;
-
-    const hibernating = engine.hibernateIdleProjects(later());
-    const release = engine.acquireStream(project.id);
-
-    assert.deepEqual(await hibernating, []);
-    assert.equal(engine.isProjectOpen(project.id), true);
-
-    release();
-    assert.deepEqual(await engine.hibernateIdleProjects(later()), [project.id]);
-    assert.equal(engine.isProjectOpen(project.id), false);
   });
 });

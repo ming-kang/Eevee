@@ -50,9 +50,9 @@ export {
   type TicketTaskStreamCallbacks,
   taskStatusPhase,
 } from "./engine-task-stream.ts";
-export type { LoginSseFrame } from "./login-sessions.ts";
 export type { OpenProjectStorage } from "./project-pool.ts";
 export type { PoolStateEvent } from "./project-state-hub.ts";
+export type { LoginSseFrame } from "./provider-login.ts";
 
 function summarizeDiagnosticCounts(state: ProjectState): {
   readonly activeTickets: number;
@@ -121,10 +121,6 @@ export class Engine {
     return this.#ctx.pool.isProjectOpen(projectId);
   }
 
-  acquireStream(projectId: string): () => void {
-    return this.#ctx.pool.acquireStream(projectId);
-  }
-
   subscribeStateEvents(listener: (event: PoolStateEvent) => void): () => void {
     this.#ctx.assertOpen();
     return this.#ctx.pool.subscribeStateEvents(listener);
@@ -162,10 +158,6 @@ export class Engine {
     });
   }
 
-  hibernateIdleProjects(now = Date.now()): Promise<string[]> {
-    return this.#ctx.pool.hibernateIdleProjects(now);
-  }
-
   async diagnostics(): Promise<SystemDiagnosticsResponse> {
     this.#ctx.assertOpen();
     const projects = this.store.listProjects();
@@ -177,14 +169,14 @@ export class Engine {
         if (handle === undefined) {
           const cached = this.#ctx.pool.getCachedState(project.id);
           const dreamer = await describeProjectDreamer({
-            state: "hibernated",
+            state: "not_open",
             models,
             dreamerChoice,
           });
           return {
             id: project.id,
             title: project.title,
-            state: "hibernated",
+            state: "not_open",
             ...(cached === undefined ? {} : summarizeDiagnosticCounts(cached)),
             dreamerRunning: dreamer.running,
             dreamer,

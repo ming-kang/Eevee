@@ -32,12 +32,6 @@ export type GrepFileGroup = {
   }[];
 };
 
-export type CodemodeOutputSection = {
-  readonly kind: "text" | "console";
-  readonly title?: string;
-  readonly content: string;
-};
-
 export type TodoChecklistEntry = {
   readonly id?: string;
   readonly content: string;
@@ -270,46 +264,4 @@ export function diffLinesToUnifiedRows(
       text: line.text,
     };
   });
-}
-
-const CODEMODE_CONSOLE_RE = /<console_output>\n?([\s\S]*?)\n?<\/console_output>\s*$/;
-const CODEMODE_SECTION_RE = /^==> (text \d+\/\d+) <==$/;
-
-export function parseCodemodeOutput(raw: string): readonly CodemodeOutputSection[] {
-  if (!raw.trim()) return [];
-  let body = raw.replace(/\r\n/g, "\n");
-  let consoleText: string | undefined;
-  const consoleMatch = body.match(CODEMODE_CONSOLE_RE);
-  if (consoleMatch?.[1] !== undefined) {
-    consoleText = consoleMatch[1].trimEnd();
-    body = body.slice(0, consoleMatch.index).trimEnd();
-  }
-
-  const sections: CodemodeOutputSection[] = [];
-  let currentTitle: string | undefined;
-  let buffer: string[] = [];
-
-  const flush = () => {
-    const content = buffer.join("\n").trim();
-    if (content.length > 0) {
-      sections.push({ kind: "text", ...(currentTitle ? { title: currentTitle } : {}), content });
-    }
-    buffer = [];
-  };
-
-  for (const line of body.split("\n")) {
-    const header = line.match(CODEMODE_SECTION_RE);
-    if (header?.[1]) {
-      flush();
-      currentTitle = header[1];
-      continue;
-    }
-    buffer.push(line);
-  }
-  flush();
-
-  if (consoleText && consoleText.length > 0) {
-    sections.push({ kind: "console", content: consoleText });
-  }
-  return sections;
 }

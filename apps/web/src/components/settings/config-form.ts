@@ -12,27 +12,19 @@ import {
   type ToolsSettings,
 } from "@eevee/protocol";
 import { type TranslateFn, t } from "../../lib/i18n.ts";
-import {
-  cleanToolsSettings,
-  resolveToolsSettings,
-  validateInlineBudgetInput,
-} from "./tools-settings.ts";
+import { cleanToolsSettings } from "./tools-settings.ts";
 
 export type RunPolicyFormState = {
   readonly maxActiveWorkers: string;
   readonly backgroundAfterSec: string;
-  readonly idleHibernateMin: string;
   readonly routerModel: ModelChoice | undefined;
   readonly workerModel: ModelChoice | undefined;
   readonly tools: ToolsSettings | undefined;
-  readonly inlineBudget: string;
 };
 
 export type RunPolicyFormErrors = {
   readonly maxActiveWorkers?: string;
   readonly backgroundAfterSec?: string;
-  readonly idleHibernateMin?: string;
-  readonly inlineBudget?: string;
 };
 
 export type MemoryBudgetFormState = {
@@ -57,11 +49,9 @@ export type PromptsFormState = {
 export const INITIAL_RUN_POLICY_FORM: RunPolicyFormState = {
   maxActiveWorkers: "3",
   backgroundAfterSec: "30",
-  idleHibernateMin: "10",
   routerModel: undefined,
   workerModel: undefined,
   tools: undefined,
-  inlineBudget: "",
 };
 
 export const INITIAL_MEMORY_BUDGET_FORM: MemoryBudgetFormState = {
@@ -99,12 +89,6 @@ export function msToSecondsText(ms: number): string {
   return formatScaledValue(ms / 1_000, 3);
 }
 
-export function msToMinutesText(ms: number): string {
-  const exact = ms / 60_000;
-  if (ms % 600 === 0) return formatScaledValue(exact, 2);
-  return formatScaledValue(exact, 6);
-}
-
 function parseNonNegativeInt(raw: string): number | undefined {
   const trimmed = raw.trim();
   if (!/^\d+$/.test(trimmed)) return undefined;
@@ -131,13 +115,6 @@ export function secondsTextToMs(raw: string): number | undefined {
   return Number.isSafeInteger(ms) ? ms : undefined;
 }
 
-export function minutesTextToMs(raw: string): number | undefined {
-  const minutes = parseNonNegativeDecimal(raw);
-  if (minutes === undefined) return undefined;
-  const ms = Math.round(minutes * 60_000);
-  return Number.isSafeInteger(ms) ? ms : undefined;
-}
-
 export function formatTokenShorthand(raw: string): string | undefined {
   const tokens = parsePositiveInt(raw);
   if (tokens === undefined || tokens < 1_000) return undefined;
@@ -150,11 +127,9 @@ export function runPolicyFormFromSettings(settings: EngineSettings): RunPolicyFo
   return {
     maxActiveWorkers: String(settings.maxActiveWorkers ?? 3),
     backgroundAfterSec: msToSecondsText(settings.backgroundAfterMs ?? 30_000),
-    idleHibernateMin: msToMinutesText(settings.idleHibernateMs ?? 600_000),
     routerModel: settings.models?.router,
     workerModel: settings.models?.worker,
     tools: normalizedTools,
-    inlineBudget: String(normalizedTools?.codemode?.inlineBudget ?? ""),
   };
 }
 
@@ -165,21 +140,12 @@ export function validateRunPolicyForm(
   const errors: {
     maxActiveWorkers?: string;
     backgroundAfterSec?: string;
-    idleHibernateMin?: string;
-    inlineBudget?: string;
   } = {};
   if (parseNonNegativeInt(form.maxActiveWorkers) === undefined) {
     errors.maxActiveWorkers = translate("config.error.nonNegativeInt");
   }
   if (secondsTextToMs(form.backgroundAfterSec) === undefined) {
     errors.backgroundAfterSec = translate("config.error.nonNegativeNumber");
-  }
-  if (minutesTextToMs(form.idleHibernateMin) === undefined) {
-    errors.idleHibernateMin = translate("config.error.nonNegativeNumber");
-  }
-  const inlineBudgetError = validateInlineBudgetInput(form.inlineBudget, translate);
-  if (inlineBudgetError) {
-    errors.inlineBudget = inlineBudgetError;
   }
   return errors;
 }
@@ -200,17 +166,10 @@ export function buildRunPolicySettingsPatch(
       `${translate("config.backgroundAfter")}: ${translate("config.error.nonNegativeNumber")}`,
     );
   }
-  const idleHibernateMs = minutesTextToMs(form.idleHibernateMin);
-  if (idleHibernateMs === undefined) {
-    throw new Error(
-      `${translate("config.idleHibernate")}: ${translate("config.error.nonNegativeNumber")}`,
-    );
-  }
-  const nextTools = resolveToolsSettings(form.tools, form.inlineBudget, "global", translate);
+  const nextTools = cleanToolsSettings(form.tools, true);
   return {
     maxActiveWorkers,
     backgroundAfterMs,
-    idleHibernateMs,
     models: {
       router: form.routerModel ?? null,
       worker: form.workerModel ?? null,

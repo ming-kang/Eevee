@@ -1,12 +1,8 @@
 import type { ZH_CN_SETTINGS_MCP } from "../zh-CN/settings-mcp.ts";
 
 export const EN_SETTINGS_MCP = {
-  "mcp.exposure.codemode": "codemode",
-  "mcp.exposure.deferred": "deferred",
   "mcp.exposure.direct": "direct",
   "mcp.exposure.hidden": "hidden",
-  "mcp.exposure.codemodeDesc": "Default · exposed via Codemode scripts",
-  "mcp.exposure.deferredDesc": "Loaded lazily via tool_search",
   "mcp.exposure.directDesc": "Exposed directly to model",
   "mcp.exposure.hiddenDesc": "Hidden from model",
   "mcp.status.connected": "Connected",

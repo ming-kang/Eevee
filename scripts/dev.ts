@@ -11,7 +11,12 @@ const viteBin = join(root, "node_modules", "vite", "bin", "vite.js");
 
 export function requiresWebDist(args: readonly string[]): boolean {
   const command = args[0];
-  return command === undefined || command === "start" || command === "web";
+  return (
+    command === undefined ||
+    command === "start" ||
+    command === "--foreground" ||
+    command === "--port"
+  );
 }
 
 function buildWeb(): void {
@@ -56,16 +61,6 @@ async function main(): Promise<void> {
   }
 
   if (requiresWebDist(args)) ensureWebDist();
-
-  if (args.length === 0) {
-    const startCode = await runCli(["start"]);
-    if (startCode !== 0) {
-      process.exitCode = startCode;
-      return;
-    }
-    process.exitCode = await runCli(["web", "--open"]);
-    return;
-  }
 
   process.exitCode = await runCli(args);
   if (args.some((arg) => ["help", "--help", "-h"].includes(arg))) {

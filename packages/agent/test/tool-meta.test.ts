@@ -1,16 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { InlineCodemodeSandbox, loadQuickJSWasm } from "@earendil-works/pi-codemode";
 import { defineTool } from "@earendil-works/pi-durable";
 import { obj, str } from "@earendil-works/pi-schema";
 import {
   createBaseExtension,
-  createCodemodeExtension,
   createCodingToolsExtension,
   createReadonlyToolsExtension,
   createTasksExtension,
-  createToolSearchExtension,
   getToolPromptMeta,
   renderRulesSection,
   renderToolsSection,
@@ -91,7 +88,6 @@ test("Worker coding tools + tasks + PowerShell produce accurate wrapped bash, Po
       createBaseExtension({ workspaces: [] }),
       createCodingToolsExtension({ powerShell: true }),
       createTasksExtension(),
-      createToolSearchExtension(),
     ],
   });
   try {
@@ -107,7 +103,6 @@ test("Worker coding tools + tasks + PowerShell produce accurate wrapped bash, Po
     assert.ok(toolsText?.includes("- bash: Execute bash commands, foreground or background"));
     assert.ok(toolsText?.includes("- powershell: Execute PowerShell commands"));
     assert.ok(toolsText?.includes("- tasks: List, read, or stop background tasks"));
-    assert.ok(toolsText?.includes("- tool_search:"));
 
     const rulesText = renderRulesSection(resolved.tools, undefined, resolved.extensions);
     assert.ok(rulesText);
@@ -133,46 +128,5 @@ test("Worker coding tools + tasks + PowerShell produce accurate wrapped bash, Po
     assert.ok(directRules?.includes("background: true"));
   } finally {
     await th.cleanup();
-  }
-});
-
-test("codemode section propagates callable tool promptGuidelines without mutating original tools", async () => {
-  const sandbox = new InlineCodemodeSandbox({ wasm: loadQuickJSWasm() });
-  const readonly = createReadonlyToolsExtension();
-  const codemode = createCodemodeExtension({ sandbox, models: false });
-  const th = await createTestHarness({ extensions: [readonly, codemode] });
-  try {
-    const lsOriginal = readonly.tools?.find((tool) => tool.name === "ls");
-    assert.ok(lsOriginal);
-    const originalDescription = lsOriginal.description;
-
-    const conversation = await th.createConversation();
-    const resolved = await conversation.agent(BACKGROUND_CONTEXT);
-
-    const codemodeTool = resolved.tools.find((tool) => tool.name === "codemode");
-    assert.ok(codemodeTool);
-    const codemodeRules = renderRulesSection([codemodeTool]);
-    assert.ok(codemodeRules?.includes("Promise.allSettled"));
-
-    const codemodeSection = resolved.sections.find((entry) => entry.key === "codemode");
-    assert.ok(codemodeSection);
-    const rendered = await codemodeSection.render(
-      {
-        conversationId: conversation.id,
-        agent: resolved,
-        env: undefined,
-        shown: {},
-        read: {} as never,
-      },
-      BACKGROUND_CONTEXT,
-    );
-
-    assert.ok(rendered);
-    assert.ok(rendered.includes("Use read to inspect files before changing them"));
-    assert.ok(rendered.includes("'/' suffix for directories"));
-    assert.equal(lsOriginal.description, originalDescription);
-  } finally {
-    await th.cleanup();
-    await sandbox.close();
   }
 });

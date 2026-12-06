@@ -60,10 +60,6 @@ export const KV_SETTINGS = "settings";
 export const KV_MODEL_PROFILES = "model_profiles";
 export const KV_SKILLS_POLICY = "skills_policy";
 
-export const DEFAULT_IDLE_HIBERNATE_MS = 10 * 60_000;
-export const MAX_HIBERNATE_SWEEP_MS = 30_000;
-export const MIN_HIBERNATE_SWEEP_MS = 25;
-
 export type EngineDefaults = {
   readonly defaultModelSlots?: ModelSlots;
   readonly maxActiveWorkers?: number;
@@ -72,7 +68,6 @@ export type EngineDefaults = {
   readonly routerMemoryViewRatio?: number;
   readonly workerContextTokens?: number;
   readonly workerKeepRecentRatio?: number;
-  readonly idleHibernateMs?: number;
 };
 
 export function readEngineSettings(store: EngineStore): EngineSettings {
@@ -146,11 +141,6 @@ export function mergeEngineSettings(
       : current.workerKeepRecentRatio !== undefined
         ? { workerKeepRecentRatio: current.workerKeepRecentRatio }
         : {}),
-    ...(validated.idleHibernateMs !== undefined
-      ? { idleHibernateMs: validated.idleHibernateMs }
-      : current.idleHibernateMs !== undefined
-        ? { idleHibernateMs: current.idleHibernateMs }
-        : {}),
     ...(mergedModels !== undefined ? { models: mergedModels } : {}),
     ...(mergedTools !== undefined ? { tools: mergedTools } : {}),
     ...(nextInstructions !== undefined ? { routerInstructions: nextInstructions } : {}),
@@ -192,7 +182,6 @@ export async function putEngineSettings(
 export type EngineKnobsSnapshot = {
   readonly modelSlots: ModelSlots;
   readonly limits: ProjectLimits;
-  readonly idleHibernateMs: number;
 };
 
 export type EngineKnobs = {
@@ -221,8 +210,6 @@ export function engineKnobs(store: EngineStore, defaults: EngineDefaults): Engin
       return {
         modelSlots: resolveModelSlots(settings.models, defaults.defaultModelSlots),
         limits: resolveProjectLimits(defaults, settings),
-        idleHibernateMs:
-          settings.idleHibernateMs ?? defaults.idleHibernateMs ?? DEFAULT_IDLE_HIBERNATE_MS,
       };
     },
     toolPolicy: (projectId) =>

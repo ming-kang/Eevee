@@ -40,12 +40,11 @@ async function withEngine(
   const engine = await Engine.open({ dataDir: dir, env, userHomeDir: null });
   const server = await startEngineHttpServer(engine, {
     port: 0,
-    token: "providers-test",
     webDistDir: false,
   });
   try {
     await run({
-      client: new EeveeClient({ baseUrl: server.url, token: "providers-test" }),
+      client: new EeveeClient({ baseUrl: server.url }),
       engine,
       dir,
     });

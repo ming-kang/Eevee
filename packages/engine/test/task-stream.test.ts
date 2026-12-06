@@ -250,7 +250,6 @@ test("handleTaskStream forwards end reason='failed' and message over SSE", async
   });
 
   const stubEngine = {
-    acquireStream: () => () => {},
     projects: {
       subscribeTicketTaskStream: (
         _projectId: string,
@@ -263,11 +262,10 @@ test("handleTaskStream forwards end reason='failed' and message over SSE", async
 
   const server = await startEngineHttpServer(stubEngine, {
     port: 0,
-    token: "stream-fail-test",
     webDistDir: false,
   });
   try {
-    const client = new EeveeClient({ baseUrl: server.url, token: "stream-fail-test" });
+    const client = new EeveeClient({ baseUrl: server.url });
     const events: TaskStreamEvent[] = [];
     const loop = (async () => {
       for await (const evt of client.streamTicketTask("proj-1", "ticket-a1b2c3", "task-1")) {
@@ -544,7 +542,7 @@ test("EeveeClient.streamTicketTask with head bytes=256 streams zero-gap catch-up
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       const projectId = (await client.createProject({ workspaces: [ws], title: "HeadStream" }))
         .project.id;
 

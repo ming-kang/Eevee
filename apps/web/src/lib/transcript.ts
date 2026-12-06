@@ -27,13 +27,11 @@ export {
 } from "./transcript/reduce.ts";
 export { findMatches, itemSearchText, outlineEntries } from "./transcript/search.ts";
 export {
-  type CodemodeOutputSection,
   diffLinesToUnifiedRows,
   type GrepFileGroup,
   groupGrepMatches,
   memoryViewFromDetails,
   type ParsedMemoryView,
-  parseCodemodeOutput,
   parseUnifiedPatch,
   type TicketSnapshot,
   type TodoChecklistEntry,
@@ -44,13 +42,11 @@ export {
 } from "./transcript/tool-parsers.ts";
 export {
   classifyTool,
-  describeNestedCall,
   describeToolStep,
   formatLineRange,
   isStepLive,
   parseMcpToolName,
   resolveToolPresenter,
-  summarizeCodemodeCalls,
   type ToolBucket,
   type ToolCategory,
   type ToolHeadline,

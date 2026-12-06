@@ -20,15 +20,15 @@
 | `@eevee/memory` | `packages/memory` | 会话级二叉森林记忆与 Dreamer | 无 |
 | `@eevee/mcp` | `packages/mcp` | MCP 连接：按连接身份复用的连接池、按作用域的视图、MCP OAuth 凭据与登录、`pi-durable` 工具扩展 | `protocol`, `agent` |
 | `@eevee/core` | `packages/core` | 存储无关的编排逻辑：Project、Router、Ticket、Inbox 与原子通知投递/失效 | `protocol`, `agent`, `memory` |
-| `@eevee/engine` | `packages/engine` | 本地 Engine 与 Supervisor：`engine.sqlite`、多项目托管、就绪校验（`assertReady` / `/api/ready`）、MCP 运行时（全局与项目视图、OAuth 登录会话）、HTTP/SSE、Web 鉴权与静态托管、崩溃重启与优雅退出 | `agent`, `memory`, `mcp`, `core`, `protocol` |
-| `@eevee/cli` | `apps/cli` | 命令行客户端（`setup`、`doctor`、`chat`、`send`、`ticket`、`inbox`、`logs` 等） | `protocol`, `engine` |
+| `@eevee/engine` | `packages/engine` | 绑定 `127.0.0.1` 的单进程 Engine（每个 `EEVEE_HOME` 用 PID 文件防止重复启动）：`engine.sqlite`、多项目托管、就绪校验（`assertReady` / `/api/ready`）、MCP 运行时（全局与项目视图、OAuth 登录会话）、HTTP/SSE、无需登录的同源 Web 托管与优雅退出 | `agent`, `memory`, `mcp`, `core`, `protocol` |
+| `@eevee/cli` | `apps/cli` | 本地启动器（`ev` / `start`、`stop`、`status`、`update`） | `protocol`, `engine` |
 | `@eevee/web` | `apps/web` | 基于 Elanor 的四栏浏览器工作台（`Router` / `Inbox` / `Tickets` + 独立右栏），构建后由 Engine 同源托管 | `protocol` |
 
 ### `@eevee/agent` 内部模块
 
 - `models/`：管理 `auth.json`、`models.json`、`models-store.json` 与 `ModelRuntime`。
 - `context/`：`AGENTS.md` / `SKILL.md` 发现与基础提示词段落。
-- `extensions/`：独立 `pi-durable` 扩展，`coding-tools`（提供 `readonly-tools` 与 `coding-tools`）、`shell-paths`、`tasks`、`codemode`、`tool-search`、`cached-compaction`。
+- `extensions/`：独立 `pi-durable` 扩展，`coding-tools`（提供 `readonly-tools` 与 `coding-tools`）、`shell-paths`、`tasks`、`cached-compaction`。
 
 ## 硬性边界
 
@@ -47,7 +47,7 @@ Router 与 Worker 共享同一 Agent 底座，差异体现在挂载的扩展：
 |:-:|:---:|:---:|
 | `eevee.readonly-tools`（`read` / `ls` / `find` / `grep`） | ✓ | — |
 | `eevee.coding-tools`（`read` / `write` / `edit` / `bash`，可选 `powershell`；工具支持全局与项目级开关） | — | ✓ |
-| `eevee.shell-paths` / `codemode` / `tool-search` | ✓ | ✓ |
+| `eevee.shell-paths` | ✓ | ✓ |
 | `eevee.tasks`（显式后台 + 超时转后台） | — | ✓ |
 | `eevee.cached-compaction` | — | ✓ |
 | `eevee.memory`（二叉森林记忆） | ✓ | — |
@@ -62,17 +62,17 @@ Router 与 Worker 共享同一 Agent 底座，差异体现在挂载的扩展：
 
 ## 项目生命周期
 
-- **串行转换**：`ProjectPool` 为每个项目维护一个 `ProjectSlot`，打开、休眠、关闭、删除都在该项目的串行队列里执行，项目之间互不阻塞。
+- **串行转换**：`ProjectPool` 为每个项目维护一个 `ProjectSlot`，打开、关闭、删除都在该项目的串行队列里执行，项目之间互不阻塞。
 - **删除优先**：删除标记同步生效，此后的打开请求直接返回 404；打开转换在队列内执行前后各检查一次存活状态，失败时由排在后面的删除或关闭转换释放资源。
 - **状态广播**：`ProjectStateHub` 负责状态缓存、去重和 SSE 监听者；只在有监听者时订阅已打开项目的状态，已删除或引擎关闭后的状态一律丢弃。
-- **休眠条件**：项目空闲超过 `idleHibernateMs`、没有 SSE 订阅、没有运行中的任务或待处理提交时才会休眠，关闭前在队列内复查。
+- **运行期间**：打开的项目保持运行，直到被删除或 Engine 退出。
 
 ## MCP
 
 - **连接身份**：连接池按传输配置与所用环境的哈希复用连接。`enabled`、`description`、`timeout`、`exposure`、`toolExposure`、`roles` 是展示字段，修改它们只重建工具扩展，不重连。
 - **stdio**：全局与每个项目各起一个进程。项目内 cwd 为主工作区，环境为 Engine 环境叠加 `project.env`，roots 为全部工作区；只改附加工作区时原地发送 `roots/list_changed`，主工作区或环境变化时重启。日志写入项目 `logs/mcp.log`。
 - **HTTP**：URL、headers 及其引用的环境变量相同的服务器在全局与各项目间共用一条连接，不声明 roots，日志写入全局 `logs/mcp.log`。OAuth 凭据按 `(name, url)` 存储，登录成功后重连所有使用该凭据的连接。
-- **生命周期**：`EngineMcpRuntime` 只持有连接池与全局视图，全局视图订阅 `EngineStore` 的全局变更。项目视图是 `ProjectSlot` 中已打开项目的一部分，随项目打开、关闭或休眠，并订阅该项目的 `ProjectConfigSource`；没有租约的连接立即关闭。配置未变时重新应用不会通知订阅者。
+- **生命周期**：`EngineMcpRuntime` 只持有连接池与全局视图，全局视图订阅 `EngineStore` 的全局变更。项目视图是 `ProjectSlot` 中已打开项目的一部分，随项目打开或关闭，并订阅该项目的 `ProjectConfigSource`；没有租约的连接立即关闭。配置未变时重新应用不会通知订阅者。
 - **作用域**：Engine 的 MCP 接口通过 `McpScope`（全局 / 项目）读取服务器列表、连接上下文和视图，状态、日志、重连和 OAuth 共用同一实现。
 - **角色装配**：core 只依赖 `McpToolSource`（`bindRegistry` / `extensionNamesFor` / `subscribe`），不感知连接细节。
 

@@ -1,40 +1,13 @@
-export {
-  connectLocalEngine,
-  type EngineRuntimeState,
-  ensureAuthToken,
-  type LocalEngineConnection,
-  readAuthToken,
-  readEngineState,
-  removeEngineState,
-  verifyBearerToken,
-  writeEngineState,
-} from "./auth.ts";
 export { ENGINE_PROTOCOL_VERSION, ENGINE_VERSION } from "./constants.ts";
-export {
-  type DaemonControlOptions,
-  type DaemonStartResult,
-  type DaemonStatus,
-  type DaemonStopResult,
-  getDaemonStatus,
-  readSupervisorState,
-  removeSupervisorState,
-  type StartDaemonOptions,
-  type SupervisorRuntimeState,
-  startDaemon,
-  stopDaemon,
-  writeSupervisorState,
-} from "./daemon.ts";
 export {
   type DataDirLayout,
   dataDirLayout,
   ENGINE_DB_FILE,
   ENGINE_STATE_FILE,
-  ENGINE_TOKEN_FILE,
   PROJECT_DB_FILE,
   type ProjectPaths,
   projectPaths,
   resolveDataDir,
-  SUPERVISOR_STATE_FILE,
 } from "./data-dir.ts";
 export { type ListDirectoriesOptions, listDirectories } from "./directory-list.ts";
 export {
@@ -71,7 +44,6 @@ export {
   type EngineHttpServerOptions,
   startEngineHttpServer,
 } from "./http.ts";
-export { isProcessAlive } from "./process-lock.ts";
 export {
   assertWorkspacesReady,
   checkModelSlotReady,
@@ -80,6 +52,12 @@ export {
   createProjectAssertReady,
   type EngineRecoveryState,
 } from "./readiness.ts";
+export {
+  type EngineRuntimeState,
+  isProcessAlive,
+  readEnginePid,
+  readEngineState,
+} from "./runtime-state.ts";
 export {
   DEFAULT_ENGINE_HOST,
   DEFAULT_ENGINE_PORT,
@@ -93,10 +71,8 @@ export {
   mergeToolsSettings,
   normalizeWorkspaces,
   type ProjectMcpEntry,
-  type StoredWebSession,
   type UpdateProjectInput,
 } from "./store.ts";
-export { type RunSupervisorOptions, runSupervisor } from "./supervisor.ts";
 export {
   buildUserMessageContent,
   type ReadWorkspaceFileResult,

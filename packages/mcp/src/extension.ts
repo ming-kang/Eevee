@@ -59,9 +59,7 @@ function configuredExposures(entry: McpServerEntry): Set<string> {
 
 function exposureText(entry: McpServerEntry): string {
   const exposures = configuredExposures(entry);
-  return ["direct", "deferred", "codemode", "hidden"]
-    .filter((exposure) => exposures.has(exposure))
-    .join("+");
+  return ["direct", "hidden"].filter((exposure) => exposures.has(exposure)).join("+");
 }
 
 export function renderMcpServersSection(
@@ -79,18 +77,7 @@ export function renderMcpServersSection(
   );
   if (servers.length === 0) return undefined;
 
-  const exposures = new Set(servers.flatMap((conn) => [...configuredExposures(conn.configEntry)]));
   const guidance = ["MCP servers available to this conversation."];
-  if (exposures.has("deferred")) {
-    guidance.push(
-      "Deferred MCP tools are not offered initially; use tool_search to discover and load them.",
-    );
-  }
-  if (exposures.has("codemode")) {
-    guidance.push(
-      "Codemode MCP tools are callable only from codemode scripts; use searchTools() or describeNamespace() there to discover them.",
-    );
-  }
 
   const lines = servers.map((conn) => {
     const entry = conn.configEntry;

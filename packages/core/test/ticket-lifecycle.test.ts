@@ -169,7 +169,6 @@ test("assertReady gate blocks router.send and tickets.start while allowing draft
         },
       }),
       models: () => models,
-      codemode: false,
       contextDirs: { globalDir: join(dir, "no-global") },
       assertReady: (target) => {
         readyChecks.push(target);
@@ -252,7 +251,6 @@ test("concurrent body edit (expectedRevision) + Worker item-level ticket(todos) 
         },
       }),
       models: () => models,
-      codemode: false,
       contextDirs: { globalDir: join(dir, "no-global") },
     });
 
@@ -414,7 +412,6 @@ test("fork creates fresh draft with sourceTicketId and reset todos without resur
         limits: { maxActiveWorkers: 0 },
       }),
       models: () => models,
-      codemode: false,
       contextDirs: { globalDir: join(dir, "no-global") },
     });
 
@@ -497,7 +494,6 @@ test("maxActiveWorkers queueing, passive send while queued, profiles/models, Pro
         limits: { maxActiveWorkers: 1 },
       }),
       models: () => models,
-      codemode: false,
       contextDirs: { globalDir: join(dir, "no-global") },
     });
 
@@ -591,7 +587,6 @@ test("maxActiveWorkers queueing, passive send while queued, profiles/models, Pro
         limits: { workerContextTokens: 40_000 },
       }),
       models: () => models,
-      codemode: false,
       contextDirs: { globalDir: join(dir, "no-global") },
     });
     try {

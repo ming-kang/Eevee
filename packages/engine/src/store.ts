@@ -79,18 +79,6 @@ export type ProjectMcpEntry = {
   readonly servers: Record<string, McpServerEntryInput> | undefined;
 };
 
-export type StoredWebSession = {
-  readonly tokenHash: string;
-  readonly expiresAt: number;
-  readonly updatedAt: number;
-};
-
-type WebSessionRow = {
-  readonly token_hash: string;
-  readonly expires_at: number;
-  readonly updated_at: number;
-};
-
 type Migration = (db: DatabaseSync) => void;
 
 const MIGRATIONS: readonly Migration[] = [
@@ -105,15 +93,6 @@ const MIGRATIONS: readonly Migration[] = [
       CREATE TABLE IF NOT EXISTS kv (
         key TEXT PRIMARY KEY,
         value_json TEXT NOT NULL,
-        updated_at INTEGER NOT NULL
-      );
-    `);
-  },
-  (db) => {
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS web_sessions (
-        token_hash TEXT PRIMARY KEY,
-        expires_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       );
     `);
@@ -160,38 +139,18 @@ export function mergeToolsSettings(
   if (patch === undefined) return base;
   const router = mergeBoolRecord(base?.router, patch.router);
   const worker = mergeBoolRecord(base?.worker, patch.worker);
-  const codemodeMode = patch.codemode?.mode ?? base?.codemode?.mode;
-  const codemodeInlineBudget = patch.codemode?.inlineBudget ?? base?.codemode?.inlineBudget;
-  const codemode =
-    base?.codemode === undefined && patch.codemode === undefined
-      ? undefined
-      : {
-          ...(codemodeMode === undefined ? {} : { mode: codemodeMode }),
-          ...(codemodeInlineBudget === undefined ? {} : { inlineBudget: codemodeInlineBudget }),
-        };
   return {
     ...(router === undefined ? {} : { router }),
     ...(worker === undefined ? {} : { worker }),
-    ...(codemode === undefined ? {} : { codemode }),
   };
 }
 
 function cloneToolsSettings(tools: ToolsSettings): ToolsSettings {
   const router = tools.router === undefined ? undefined : { ...tools.router };
   const worker = tools.worker === undefined ? undefined : { ...tools.worker };
-  const codemode =
-    tools.codemode === undefined
-      ? undefined
-      : {
-          ...(tools.codemode.mode === undefined ? {} : { mode: tools.codemode.mode }),
-          ...(tools.codemode.inlineBudget === undefined
-            ? {}
-            : { inlineBudget: tools.codemode.inlineBudget }),
-        };
   return {
     ...(router === undefined ? {} : { router }),
     ...(worker === undefined ? {} : { worker }),
-    ...(codemode === undefined ? {} : { codemode }),
   };
 }
 
@@ -719,60 +678,6 @@ export class EngineStore {
     const result = this.#db.prepare("DELETE FROM kv WHERE key = ?").run(key);
     this.#recordChange({ scope: "global" });
     return Number(result.changes) > 0;
-  }
-
-  listWebSessions(now = Date.now()): StoredWebSession[] {
-    return this.transaction(() => {
-      this.#db.prepare("DELETE FROM web_sessions WHERE expires_at <= ?").run(now);
-      const rows = this.#db
-        .prepare(
-          "SELECT token_hash, expires_at, updated_at FROM web_sessions ORDER BY updated_at ASC, token_hash ASC",
-        )
-        .all() as WebSessionRow[];
-      return rows.map((row) => ({
-        tokenHash: row.token_hash,
-        expiresAt: row.expires_at,
-        updatedAt: row.updated_at,
-      }));
-    });
-  }
-
-  upsertWebSession(tokenHash: string, expiresAt: number, now = Date.now()): void {
-    this.#db
-      .prepare(
-        `INSERT INTO web_sessions (token_hash, expires_at, updated_at)
-         VALUES (?, ?, ?)
-         ON CONFLICT(token_hash) DO UPDATE SET
-           expires_at = excluded.expires_at,
-           updated_at = excluded.updated_at`,
-      )
-      .run(tokenHash, expiresAt, now);
-  }
-
-  deleteWebSession(tokenHash: string): boolean {
-    const result = this.#db.prepare("DELETE FROM web_sessions WHERE token_hash = ?").run(tokenHash);
-    return Number(result.changes) > 0;
-  }
-
-  pruneWebSessions(now: number, maxRetained: number): void {
-    const limit = Math.max(0, Math.floor(maxRetained));
-    this.transaction(() => {
-      this.#db.prepare("DELETE FROM web_sessions WHERE expires_at <= ?").run(now);
-      if (limit === 0) {
-        this.#db.exec("DELETE FROM web_sessions");
-        return;
-      }
-      this.#db
-        .prepare(
-          `DELETE FROM web_sessions
-           WHERE token_hash IN (
-             SELECT token_hash FROM web_sessions
-             ORDER BY updated_at DESC, token_hash DESC
-             LIMIT -1 OFFSET ?
-           )`,
-        )
-        .run(limit);
-    });
   }
 
   close(): void {

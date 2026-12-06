@@ -35,7 +35,7 @@ function renderContextFiles(files: readonly ContextFile[]): string | undefined {
 
 function renderSkills(
   skills: readonly SkillInfo[],
-  reader: "read" | "bash" | "powershell" | "codemode" | undefined,
+  reader: "read" | "bash" | "powershell" | undefined,
   policy?: SkillPolicyMap,
 ): string | undefined {
   if (reader === undefined) return undefined;
@@ -47,13 +47,9 @@ function renderSkills(
         `  <skill>\n    <name>${escapeXml(skill.name)}</name>\n    <description>${escapeXml(skill.description)}</description>\n    <location>${escapeXml(skill.path)}</location>\n  </skill>`,
     )
     .join("\n");
-  const instruction =
-    reader === "codemode"
-      ? "Use codemode (tools.read) to load a skill's file when the task matches its description."
-      : `Use ${reader} to load a skill's file when the task matches its description.`;
   return [
     "The following skills provide specialized instructions for specific tasks.",
-    instruction,
+    `Use ${reader} to load a skill's file when the task matches its description.`,
     "Resolve relative paths against the skill's directory (parent of SKILL.md). Use absolute paths in tool calls.",
     "",
     "<available_skills>",
@@ -62,16 +58,11 @@ function renderSkills(
   ].join("\n");
 }
 
-function skillReader(
-  agent: PromptInput["agent"],
-): "read" | "bash" | "powershell" | "codemode" | undefined {
+function skillReader(agent: PromptInput["agent"]): "read" | "bash" | "powershell" | undefined {
   const toolNames = agent.tools.map((tool) => tool.name);
   if (toolNames.includes("read")) return "read";
   if (toolNames.includes("bash")) return "bash";
   if (toolNames.includes("powershell")) return "powershell";
-  if (toolNames.includes("codemode") && agent.callable.some((tool) => tool.name === "read")) {
-    return "codemode";
-  }
   return undefined;
 }
 

@@ -3,7 +3,6 @@ import {
   ContrastIcon,
   DarkModeIcon,
   LightModeIcon,
-  LogoutIcon,
   SettingsIcon,
 } from "@earendil-works/elanor-icons-react";
 import { Button, Heading, IconButton } from "@earendil-works/elanor-react";
@@ -17,14 +16,12 @@ export function WelcomeEmptySurface({
   themePreference,
   onCycleTheme,
   onOpenSettings,
-  onLogout,
   onNewProject,
 }: {
   readonly loading: boolean;
   readonly themePreference: ThemePreference;
   readonly onCycleTheme: () => void;
   readonly onOpenSettings: () => void;
-  readonly onLogout: () => void;
   readonly onNewProject: () => void;
 }) {
   const { t } = useI18n();
@@ -49,11 +46,6 @@ export function WelcomeEmptySurface({
         <EvTooltip content={t("sidebar.settings")} side="bottom">
           <IconButton aria-label={t("sidebar.settings")} onClick={onOpenSettings}>
             <SettingsIcon width={16} height={16} />
-          </IconButton>
-        </EvTooltip>
-        <EvTooltip content={t("sidebar.logout")} side="bottom">
-          <IconButton aria-label={t("sidebar.logout")} onClick={onLogout}>
-            <LogoutIcon width={16} height={16} />
           </IconButton>
         </EvTooltip>
       </div>

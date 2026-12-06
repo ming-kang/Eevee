@@ -20,8 +20,6 @@ export class EeveeApiError extends Error {
   }
 }
 
-export type FetchCredentials = "omit" | "same-origin" | "include";
-
 export type SseRequestOptions<T = unknown> = {
   readonly signal?: AbortSignal;
   readonly headers?: Record<string, string>;
@@ -30,8 +28,6 @@ export type SseRequestOptions<T = unknown> = {
 
 export type EeveeClientOptions = {
   readonly baseUrl: string;
-  readonly token?: string;
-  readonly credentials?: FetchCredentials;
   readonly fetch?: typeof globalThis.fetch;
 };
 
@@ -56,14 +52,10 @@ export function buildQuery(params: Record<string, string | number | boolean | un
 
 export class HttpTransport {
   readonly #baseUrl: string;
-  readonly #token?: string;
-  readonly #credentials?: FetchCredentials;
   readonly #fetch: typeof globalThis.fetch;
 
   constructor(options: EeveeClientOptions) {
     this.#baseUrl = options.baseUrl.replace(/\/+$/, "");
-    this.#token = options.token;
-    this.#credentials = options.credentials;
     this.#fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
   }
 
@@ -117,7 +109,6 @@ export class HttpTransport {
     const response = await this.#fetch(this.#url(path), {
       method,
       headers: this.#headers("application/json", hasBody),
-      ...(this.#credentials === undefined ? {} : { credentials: this.#credentials }),
       ...(hasBody ? { body: JSON.stringify(body) } : {}),
       ...(signal === undefined ? {} : { signal }),
     });
@@ -139,7 +130,6 @@ export class HttpTransport {
     const response = await this.#fetch(this.#url(path), {
       method: "GET",
       headers: this.#headers("text/event-stream", false, extraHeaders),
-      ...(this.#credentials === undefined ? {} : { credentials: this.#credentials }),
       ...(signal === undefined ? {} : { signal }),
     });
 
@@ -185,7 +175,6 @@ export class HttpTransport {
   ): Record<string, string> {
     const headers: Record<string, string> = { Accept: accept, ...extra };
     if (hasBody) headers["Content-Type"] = "application/json";
-    if (this.#token !== undefined) headers.Authorization = `Bearer ${this.#token}`;
     return headers;
   }
 

@@ -1,8 +1,6 @@
 import {
   type HealthResponse,
   HealthResponseSchema,
-  type OkResponse,
-  OkResponseSchema,
   type ReadinessReport,
   ReadinessReportSchema,
 } from "../schemas/common.ts";
@@ -10,9 +8,6 @@ import type { ListDirectoriesQuery } from "../schemas/queries.ts";
 import {
   type ConfigBundle,
   ConfigBundleSchema,
-  type CreateWebSessionRequest,
-  type CreateWebTicketResponse,
-  CreateWebTicketResponseSchema,
   type EngineSettings,
   type EngineSettingsPatch,
   EngineSettingsSchema,
@@ -23,8 +18,6 @@ import {
   PickDirectoryResponseSchema,
   type SystemDiagnosticsResponse,
   SystemDiagnosticsResponseSchema,
-  type WebSessionResponse,
-  WebSessionResponseSchema,
 } from "../schemas/settings.ts";
 import { buildQuery, type HttpTransport } from "./transport.ts";
 
@@ -44,25 +37,6 @@ function isAbortSignal(value: ExportConfigOptions | AbortSignal | undefined): va
 
 export function createSettingsClient(transport: HttpTransport) {
   return {
-    getWebSession(signal?: AbortSignal): Promise<WebSessionResponse> {
-      return transport.get("/auth/session", WebSessionResponseSchema, signal);
-    },
-
-    createWebSession(
-      input: CreateWebSessionRequest,
-      signal?: AbortSignal,
-    ): Promise<WebSessionResponse> {
-      return transport.post("/auth/session", WebSessionResponseSchema, input, signal);
-    },
-
-    logoutWebSession(signal?: AbortSignal): Promise<OkResponse> {
-      return transport.post("/auth/logout", OkResponseSchema, {}, signal);
-    },
-
-    createWebTicket(signal?: AbortSignal): Promise<CreateWebTicketResponse> {
-      return transport.post("/auth/web-ticket", CreateWebTicketResponseSchema, {}, signal);
-    },
-
     health(signal?: AbortSignal): Promise<HealthResponse> {
       return transport.get("/health", HealthResponseSchema, signal);
     },

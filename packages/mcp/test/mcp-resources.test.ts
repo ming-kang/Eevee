@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { InlineCodemodeSandbox, loadQuickJSWasm } from "@earendil-works/pi-codemode";
 import {
   type Conversation,
   type Extension,
@@ -22,7 +21,6 @@ import {
   PipeTransport,
   type ReadResourceResult,
 } from "@earendil-works/pi-mcp";
-import { createCodemodeExtension } from "@eevee/agent";
 import {
   LIST_MCP_RESOURCE_TEMPLATES_TOOL_NAME,
   LIST_MCP_RESOURCES_TOOL_NAME,
@@ -252,9 +250,8 @@ test("resource tools paginate, filter ui:// and profile=mcp-app, save binary blo
 
   const view = createResourceView({ docs }, [], saveDir);
   const captured = new Map<string, ToolExecutionResult[]>();
-  const sandbox = new InlineCodemodeSandbox({ wasm: loadQuickJSWasm() });
   const th = await createTestHarness({
-    extensions: [captureExtension(captured), createCodemodeExtension({ sandbox, models: false })],
+    extensions: [captureExtension(captured)],
   });
   const unbind = view.bindRegistry(th.registry);
 
@@ -273,15 +270,6 @@ test("resource tools paginate, filter ui:// and profile=mcp-app, save binary blo
       LIST_MCP_RESOURCES_TOOL_NAME,
       READ_MCP_RESOURCE_TOOL_NAME,
     ]);
-
-    const code = [
-      'const p1 = await tools.list_mcp_resources({ server: "docs" });',
-      'const p2 = await tools.list_mcp_resources({ server: "docs", cursor: p1.nextCursor });',
-      'const t1 = await tools.list_mcp_resource_templates({ server: "docs" });',
-      'const t2 = await tools.list_mcp_resource_templates({ server: "docs", cursor: t1.nextCursor });',
-      'const guide = await tools.read_mcp_resource({ server: "docs", uri: "docs://guide" });',
-      "return { p1, p2, t1, t2, guide };",
-    ].join("\n");
 
     th.faux.setResponses([
       fauxAssistantMessage(
@@ -302,7 +290,6 @@ test("resource tools paginate, filter ui:// and profile=mcp-app, save binary blo
           stopReason: "toolUse",
         },
       ),
-      fauxAssistantMessage([fauxToolCall("codemode", { code })], { stopReason: "toolUse" }),
       fauxAssistantMessage("done"),
     ]);
 
@@ -321,43 +308,10 @@ test("resource tools paginate, filter ui:// and profile=mcp-app, save binary blo
 
     assert.equal(readCalls[1]?.isError, true);
     assert.equal(readCalls[2]?.isError, true);
-
-    const codemode = results.find((r) => r.toolName === "codemode");
-    assert.equal(codemode?.isError, false);
-    const cmText = extractText(codemode?.content);
-    const marker = "Output:\n";
-    const payload = JSON.parse(cmText.slice(cmText.indexOf(marker) + marker.length).trim()) as {
-      p1: { resources: { uri: string }[]; nextCursor?: string };
-      p2: { resources: { uri: string }[]; nextCursor?: string };
-      t1: { resourceTemplates: { uriTemplate: string }[]; nextCursor?: string };
-      t2: { resourceTemplates: { uriTemplate: string }[]; nextCursor?: string };
-      guide: { contents: { text?: string }[] };
-    };
-    assert.deepEqual(
-      payload.p1.resources.map((r) => r.uri),
-      ["docs://guide"],
-    );
-    assert.equal(payload.p1.nextCursor, "page-2");
-    assert.deepEqual(
-      payload.p2.resources.map((r) => r.uri),
-      ["docs://archive.bin"],
-    );
-    assert.equal(payload.p2.nextCursor, undefined);
-    assert.deepEqual(
-      payload.t1.resourceTemplates.map((t) => t.uriTemplate),
-      ["docs://item/{id}"],
-    );
-    assert.equal(payload.t1.nextCursor, "tpl-2");
-    assert.deepEqual(
-      payload.t2.resourceTemplates.map((t) => t.uriTemplate),
-      ["docs://extra/{slug}"],
-    );
-    assert.equal(payload.guide.contents[0]?.text, "# Welcome Guide");
   } finally {
     unbind();
     await view.close();
     await th.cleanup();
-    await sandbox.close();
     await rm(saveDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 });

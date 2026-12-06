@@ -20,10 +20,10 @@ import { createProjectsHandle, type ProjectsHandle } from "./engine-projects.ts"
 import type { ProviderDeps } from "./engine-providers.ts";
 import { createProvidersHandle, type ProvidersHandle } from "./engine-providers-manage.ts";
 import { createSkillsHandle, type SkillsDeps, type SkillsHandle } from "./engine-skills.ts";
-import { LoginSessionManager } from "./login-sessions.ts";
 import { McpOAuthSessionManager } from "./mcp-oauth-sessions.ts";
 import { EngineMcpRuntime } from "./mcp-runtime.ts";
 import { type OpenProjectStorage, ProjectPool } from "./project-pool.ts";
+import { LoginSessionManager } from "./provider-login.ts";
 import { KeyedSerialQueue } from "./serial-queue.ts";
 import { EngineStore } from "./store.ts";
 import { WorkspaceFileIndex } from "./workspace-files.ts";
@@ -43,7 +43,6 @@ export type EngineOptions = {
   readonly routerMemoryViewRatio?: number;
   readonly workerContextTokens?: number;
   readonly workerKeepRecentRatio?: number;
-  readonly idleHibernateMs?: number;
   readonly fetch?: typeof globalThis.fetch;
   readonly onReport?: (projectId: string, report: Report) => void;
   readonly onPumpError?: (projectId: string, error: unknown) => void;
@@ -125,7 +124,6 @@ export async function openEngineContext(
       routerMemoryViewRatio: options.routerMemoryViewRatio,
       workerContextTokens: options.workerContextTokens,
       workerKeepRecentRatio: options.workerKeepRecentRatio,
-      idleHibernateMs: options.idleHibernateMs,
     });
 
     const isClosed = () => state.closed;

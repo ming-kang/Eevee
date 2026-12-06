@@ -9,7 +9,7 @@ export type ReadinessState = {
   readonly refresh: () => Promise<void>;
 };
 
-export function useReadiness(enabled: boolean): ReadinessState {
+export function useReadiness(): ReadinessState {
   const [report, setReport] = useState<ReadinessReport | undefined>(undefined);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
@@ -28,11 +28,6 @@ export function useReadiness(enabled: boolean): ReadinessState {
   }, []);
 
   useEffect(() => {
-    if (!enabled) {
-      setReport(undefined);
-      setError(undefined);
-      return;
-    }
     const controller = new AbortController();
     setLoading(true);
     void api
@@ -52,7 +47,7 @@ export function useReadiness(enabled: boolean): ReadinessState {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [enabled]);
+  }, []);
 
   return { report, loading, error, refresh };
 }

@@ -35,5 +35,15 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     sourcemap: true,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: "vendor", test: /node_modules[\\/]/, maxSize: 450_000, priority: 1 },
+            { name: "eevee", test: /[\\/](apps|packages)[\\/]/, maxSize: 450_000 },
+          ],
+        },
+      },
+    },
   },
 });

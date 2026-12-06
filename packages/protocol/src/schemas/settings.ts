@@ -28,7 +28,6 @@ export const EngineSettingsSchema = obj({
   routerMemoryViewRatio: opt(CONTEXT_RATIO_SCHEMA),
   workerContextTokens: opt(int({ minimum: 1 })),
   workerKeepRecentRatio: opt(CONTEXT_RATIO_SCHEMA),
-  idleHibernateMs: opt(int({ minimum: 0 })),
   models: opt(ModelSlotsOverrideSchema),
   tools: opt(ToolsSettingsSchema),
   routerInstructions: opt(str()),
@@ -42,7 +41,6 @@ export const EngineSettingsPatchSchema = obj({
   routerMemoryViewRatio: opt(CONTEXT_RATIO_SCHEMA),
   workerContextTokens: opt(int({ minimum: 1 })),
   workerKeepRecentRatio: opt(CONTEXT_RATIO_SCHEMA),
-  idleHibernateMs: opt(int({ minimum: 0 })),
   models: opt(nullable(ModelSlotsPatchSchema)),
   tools: opt(nullable(ToolsSettingsSchema)),
   merge: opt(bool()),
@@ -59,21 +57,6 @@ export const ConfigBundleSchema = obj({
   modelsConfig: opt(ModelsConfigInputSchema),
 });
 export type ConfigBundle = Static<typeof ConfigBundleSchema>;
-
-export const WebSessionResponseSchema = obj({ authenticated: bool() });
-export type WebSessionResponse = Static<typeof WebSessionResponseSchema>;
-
-export const CreateWebSessionRequestSchema = obj({
-  token: opt(str({ minLength: 1 })),
-  ticket: opt(str({ minLength: 1 })),
-});
-export type CreateWebSessionRequest = Static<typeof CreateWebSessionRequestSchema>;
-
-export const CreateWebTicketResponseSchema = obj({
-  ticket: str({ minLength: 1 }),
-  expiresAt: num(),
-});
-export type CreateWebTicketResponse = Static<typeof CreateWebTicketResponseSchema>;
 
 export const PickDirectoryRequestSchema = obj({
   initialPath: opt(str({ minLength: 1 })),
@@ -107,7 +90,7 @@ export const ProjectDreamerStateSchema = oneOf([
   "idle",
   "disabled",
   "failing",
-  "hibernated",
+  "not_open",
 ]);
 export type ProjectDreamerState = Static<typeof ProjectDreamerStateSchema>;
 
@@ -127,7 +110,7 @@ export type ProjectDreamerDiagnostic = Static<typeof ProjectDreamerDiagnosticSch
 export const ProjectDiagnosticSchema = obj({
   id: str({ minLength: 1 }),
   title: str({ minLength: 1 }),
-  state: oneOf(["active", "hibernated"]),
+  state: oneOf(["active", "not_open"]),
   activeTickets: opt(int({ minimum: 0 })),
   totalTickets: opt(int({ minimum: 0 })),
   pendingInbox: opt(int({ minimum: 0 })),

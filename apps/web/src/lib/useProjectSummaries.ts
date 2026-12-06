@@ -15,7 +15,7 @@ export type ProjectSummariesStore = {
   readonly removeProject: (id: ProjectId) => void;
 };
 
-export function useProjectSummaries(enabled: boolean): ProjectSummariesStore {
+export function useProjectSummaries(): ProjectSummariesStore {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [summaries, setSummaries] = useState<Record<string, ProjectActivitySummary>>({});
   const [loading, setLoading] = useState(false);
@@ -42,14 +42,6 @@ export function useProjectSummaries(enabled: boolean): ProjectSummariesStore {
   }, []);
 
   useEffect(() => {
-    if (!enabled) {
-      setProjects([]);
-      setSummaries({});
-      setLoaded(false);
-      setError(undefined);
-      return;
-    }
-
     let active = true;
     const controller = new AbortController();
 
@@ -103,7 +95,7 @@ export function useProjectSummaries(enabled: boolean): ProjectSummariesStore {
       active = false;
       controller.abort();
     };
-  }, [enabled]);
+  }, []);
 
   const upsertProject = useCallback((project: ProjectSummary) => {
     setProjects((prev) => {

@@ -8,11 +8,7 @@ import type {
 } from "@earendil-works/pi-durable";
 import { AGENT_EXTENSIONS, BASE_EXTENSION, type ModelChoice } from "@eevee/agent";
 import { MEMORY_EXTENSION } from "@eevee/memory";
-import {
-  type CodemodeMode,
-  type ModelProfile,
-  WORKER_DEFAULT_DISABLED_TOOLS,
-} from "@eevee/protocol";
+import { type ModelProfile, WORKER_DEFAULT_DISABLED_TOOLS } from "@eevee/protocol";
 import type { McpToolSource } from "./mcp-source.ts";
 
 export const ROUTER_EXTENSION = "eevee.router";
@@ -21,8 +17,6 @@ export const WORKER_EXTENSION = "eevee.worker";
 export const ROUTER_EXTENSIONS = [
   AGENT_EXTENSIONS.readonlyTools,
   AGENT_EXTENSIONS.shellPaths,
-  AGENT_EXTENSIONS.codemode,
-  AGENT_EXTENSIONS.toolSearch,
   MEMORY_EXTENSION,
   ROUTER_EXTENSION,
 ] as const;
@@ -31,8 +25,6 @@ export const WORKER_EXTENSIONS = [
   AGENT_EXTENSIONS.codingTools,
   AGENT_EXTENSIONS.shellPaths,
   AGENT_EXTENSIONS.tasks,
-  AGENT_EXTENSIONS.codemode,
-  AGENT_EXTENSIONS.toolSearch,
   AGENT_EXTENSIONS.cachedCompaction,
   WORKER_EXTENSION,
 ] as const;
@@ -45,14 +37,9 @@ export type ModelSlot = "router" | "worker" | "dreamer";
 export type ModelSlots = Partial<Record<ModelSlot, ModelChoice>>;
 export type ModelProfileEntry = Readonly<ModelProfile>;
 export type WorkerRole = "router" | "worker";
-export type { CodemodeMode };
 export type ToolPolicy = {
   readonly router?: Readonly<Record<string, boolean>>;
   readonly worker?: Readonly<Record<string, boolean>>;
-  readonly codemode?: {
-    readonly mode?: CodemodeMode;
-    readonly inlineBudget?: number;
-  };
 };
 
 export { WORKER_DEFAULT_DISABLED_TOOLS };
@@ -101,7 +88,7 @@ export function parseModelSpec(spec: string, models: Models): ModelChoice | unde
 }
 
 export function resolveRoleExtensions(role: WorkerRole, selection: RoleSelection): Extension[] {
-  const { snapshot, toolPolicy: policy } = selection;
+  const { snapshot } = selection;
   const selected: Extension[] = [];
   const seen = new Set<string>();
   const add = (name: string) => {
@@ -114,7 +101,6 @@ export function resolveRoleExtensions(role: WorkerRole, selection: RoleSelection
 
   add(BASE_EXTENSION);
   for (const name of role === "router" ? ROUTER_EXTENSIONS : WORKER_EXTENSIONS) {
-    if (name === AGENT_EXTENSIONS.codemode && policy?.codemode?.mode === "off") continue;
     add(name);
   }
   for (const name of selection.mcp?.extensionNamesFor(role) ?? []) add(name);
@@ -142,17 +128,7 @@ export function resolveRoleToolFilters(
   }
 
   const remove = [...registered.values()].filter((tool) => disabled.has(tool.name));
-  const tools = remove.length > 0 ? { remove } : null;
-  if (
-    policy?.codemode?.mode !== "only" ||
-    !extensions.some((extension) => extension.name === AGENT_EXTENSIONS.codemode)
-  ) {
-    return { tools, modelTools: null };
-  }
-  const modelRemove = [...registered.values()].filter(
-    (tool) => tool.name !== "codemode" && !disabled.has(tool.name),
-  );
-  return { tools, modelTools: modelRemove.length > 0 ? { remove: modelRemove } : null };
+  return { tools: remove.length > 0 ? { remove } : null, modelTools: null };
 }
 
 export function buildRouterAgent(options: RoleAgentOptions): AgentChange {

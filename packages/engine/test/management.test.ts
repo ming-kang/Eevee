@@ -350,11 +350,9 @@ test("providers list, API key login/logout, and interactive OAuth & cancel flows
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
-      const authHeader = { Authorization: `Bearer ${foreground.token}` };
+      const client = new EeveeClient({ baseUrl: foreground.url });
+      const authHeader = {};
 
-      const unauthProviders = await fetch(`${foreground.url}/api/providers`);
-      assert.equal(unauthProviders.status, 401);
       const wrongMethodProviders = await fetch(`${foreground.url}/api/providers`, {
         method: "PUT",
         headers: authHeader,
@@ -479,7 +477,7 @@ test("settings, model profiles, project update, and memory take effect live on t
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       const created = await client.createProject({
         workspaces: [ws1],
         title: "Alpha",
@@ -610,23 +608,21 @@ test("tool settings merge with project overrides, propagate live, and persist ac
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       const created = await client.createProject({
         workspaces: [ws],
         title: "Tool policy",
-        tools: { router: { ls: true }, codemode: { mode: "on" } },
+        tools: { router: { ls: true } },
       });
       const projectId = created.project.id;
       assert.deepEqual(created.project.tools, {
         router: { ls: true },
-        codemode: { mode: "on" },
       });
 
       await client.patchSettings({
         tools: {
           router: { ls: false, grep: false },
           worker: { bash: false, powershell: true },
-          codemode: { mode: "off", inlineBudget: 4_321 },
         },
       });
       const handle = await foreground.engine.openProject(projectId);
@@ -634,25 +630,18 @@ test("tool settings merge with project overrides, propagate live, and persist ac
       const initialNames = initial.tools.map((tool) => tool.name);
       assert.ok(initialNames.includes("ls"));
       assert.equal(initialNames.includes("grep"), false);
-      assert.ok(initialNames.includes("codemode"));
 
       const overridden = await client.updateProject(projectId, {
         tools: {
           router: { read: false, ls: false },
           worker: { grep: true },
-          codemode: { mode: "only" },
         },
       });
       assert.deepEqual(overridden.project.tools, {
         router: { read: false, ls: false },
         worker: { grep: true },
-        codemode: { mode: "only" },
       });
       const only = await handle.root.agent(BACKGROUND_CONTEXT);
-      assert.deepEqual(
-        only.tools.map((tool) => tool.name),
-        ["codemode"],
-      );
       assert.equal(
         only.callable.some((tool) => tool.name === "read"),
         false,
@@ -667,18 +656,13 @@ test("tool settings merge with project overrides, propagate live, and persist ac
       );
 
       const globallyUpdated = await client.patchSettings({
-        tools: { router: { grep: true }, codemode: { mode: "on" } },
+        tools: { router: { grep: true } },
       });
       assert.deepEqual(globallyUpdated.tools, {
         router: { ls: false, grep: true },
         worker: { bash: false, powershell: true },
-        codemode: { mode: "on", inlineBudget: 4_321 },
       });
       const stillOnly = await handle.root.agent(BACKGROUND_CONTEXT);
-      assert.deepEqual(
-        stillOnly.tools.map((tool) => tool.name),
-        ["codemode"],
-      );
       assert.ok(stillOnly.callable.some((tool) => tool.name === "grep"));
 
       const cleared = await client.updateProject(projectId, { tools: null });
@@ -687,13 +671,11 @@ test("tool settings merge with project overrides, propagate live, and persist ac
       const inheritedNames = inherited.tools.map((tool) => tool.name);
       assert.ok(inheritedNames.includes("read"));
       assert.ok(inheritedNames.includes("grep"));
-      assert.ok(inheritedNames.includes("codemode"));
       assert.equal(inheritedNames.includes("ls"), false);
 
       const persistedTools = {
         router: { read: false },
         worker: { powershell: true, grep: true },
-        codemode: { mode: "off" as const, inlineBudget: 123 },
       };
       await client.updateProject(projectId, { tools: persistedTools });
       const exported = await client.exportConfig();
@@ -712,19 +694,17 @@ test("tool settings merge with project overrides, propagate live, and persist ac
       },
     });
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       const reopenedProject = (await client.listProjects()).projects.find(
         (project) => project.title === "Tool policy",
       );
       assert.deepEqual(reopenedProject?.tools, {
         router: { read: false },
         worker: { powershell: true, grep: true },
-        codemode: { mode: "off", inlineBudget: 123 },
       });
       assert.deepEqual((await client.getSettings()).tools, {
         router: { ls: false, grep: true },
         worker: { bash: false, powershell: true },
-        codemode: { mode: "on", inlineBudget: 4_321 },
       });
       assert.ok(reopenedProject);
       const handle = await foreground.engine.openProject(reopenedProject.id);
@@ -733,7 +713,6 @@ test("tool settings merge with project overrides, propagate live, and persist ac
       assert.equal(reopenedNames.includes("read"), false);
       assert.equal(reopenedNames.includes("ls"), false);
       assert.ok(reopenedNames.includes("grep"));
-      assert.equal(reopenedNames.includes("codemode"), false);
     } finally {
       await foreground.close();
     }
@@ -789,7 +768,7 @@ test("global MCP config changes propagate live to multiple open projects and sup
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       const p1 = (await client.createProject({ workspaces: [ws1], title: "P1" })).project.id;
       const p2 = (await client.createProject({ workspaces: [ws2], title: "P2" })).project.id;
 
@@ -813,7 +792,6 @@ test("global MCP config changes propagate live to multiple open projects and sup
         const res = await fetch(`${foreground.url}/api${path}`, {
           method: "PUT",
           headers: {
-            Authorization: `Bearer ${foreground.token}`,
             "Content-Type": "application/json",
           },
           body: JSON.stringify(body),
@@ -870,126 +848,6 @@ test("global MCP config changes propagate live to multiple open projects and sup
   });
 });
 
-test("project idle hibernation skips active/streaming projects, closes idle ones, and transparently reopens", async () => {
-  await withTempDir(async (dir) => {
-    const home = join(dir, "home");
-    const ws = join(dir, "ws");
-    await mkdir(ws, { recursive: true });
-
-    const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
-    const models = createModels();
-    models.setProvider(faux.provider);
-
-    let runStarted!: () => void;
-    const runStartedPromise = new Promise<void>((resolve) => {
-      runStarted = resolve;
-    });
-    let releaseRun!: () => void;
-    const runGate = new Promise<void>((resolve) => {
-      releaseRun = resolve;
-    });
-    faux.setResponses([
-      () => fauxAssistantMessage("hello"),
-      async (_context, options) => {
-        runStarted();
-        await new Promise<void>((resolve) => {
-          if (options?.signal?.aborted) {
-            resolve();
-            return;
-          }
-          const onAbort = () => resolve();
-          options?.signal?.addEventListener("abort", onAbort, { once: true });
-          void runGate.then(() => {
-            options?.signal?.removeEventListener("abort", onAbort);
-            resolve();
-          });
-        });
-        return fauxAssistantMessage("finished");
-      },
-    ]);
-
-    const foreground = await startForegroundEngine({
-      dataDir: home,
-      port: 0,
-      models,
-      idleHibernateMs: 5_000,
-      defaultModelSlots: {
-        router: { provider: faux.provider.id, modelId: MODEL_ID },
-        worker: { provider: faux.provider.id, modelId: MODEL_ID },
-      },
-    });
-
-    try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
-      const projectId = (await client.createProject({ workspaces: [ws], title: "Hibernate" }))
-        .project.id;
-
-      const handle = await foreground.engine.openProject(projectId);
-      await client.sendRouterMessage(projectId, { text: "first" });
-      await handle.root.waitForIdle(BACKGROUND_CONTEXT);
-      assert.equal(foreground.engine.isProjectOpen(projectId), true);
-
-      const streamAbort = new AbortController();
-      let gotSnapshot = false;
-      const streamLoop = (async () => {
-        for await (const evt of client.streamRouter(projectId, {
-          signal: streamAbort.signal,
-        })) {
-          if (evt.type === "snapshot") {
-            gotSnapshot = true;
-            break;
-          }
-        }
-      })();
-      await waitFor(() => gotSnapshot, "initial snapshot on active stream");
-      const stateAbort = new AbortController();
-      let gotState = false;
-      const stateLoop = (async () => {
-        for await (const evt of client.streamProjectState(projectId, {
-          signal: stateAbort.signal,
-        })) {
-          if (evt.type === "state") gotState = true;
-        }
-      })();
-      await waitFor(() => gotState, "initial state SSE event");
-
-      assert.deepEqual(await foreground.engine.hibernateIdleProjects(Date.now() + 60_000), []);
-      assert.equal(foreground.engine.isProjectOpen(projectId), true);
-
-      streamAbort.abort();
-      stateAbort.abort();
-      await Promise.all([streamLoop, stateLoop]);
-
-      await client.sendRouterMessage(projectId, { text: "slow run" });
-      await runStartedPromise;
-      assert.deepEqual(await foreground.engine.hibernateIdleProjects(Date.now() + 60_000), []);
-      assert.equal(foreground.engine.isProjectOpen(projectId), true);
-      releaseRun();
-      await handle.root.waitForIdle(BACKGROUND_CONTEXT);
-
-      await waitFor(
-        async () =>
-          (await foreground.engine.hibernateIdleProjects(Date.now() + 60_000)).length === 1,
-        "hibernation after run settled",
-      );
-      assert.equal(foreground.engine.isProjectOpen(projectId), false);
-
-      const entries = await client.listRouterEntries(projectId);
-      assert.equal(foreground.engine.isProjectOpen(projectId), true);
-      assert.ok(entries.entries.some((e) => JSON.stringify(e).includes("hello")));
-
-      await client.patchSettings({ idleHibernateMs: 50 });
-      await waitFor(
-        () => !foreground.engine.isProjectOpen(projectId),
-        "automatic periodic idle hibernation",
-      );
-    } finally {
-      releaseRun();
-      await foreground.close();
-    }
-  });
-});
-
 test("project deletion closes open handle, removes projects/<id>/, and leaves workspace files untouched", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
@@ -1013,7 +871,7 @@ test("project deletion closes open handle, removes projects/<id>/, and leaves wo
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       const projectId = (await client.createProject({ workspaces: [ws], title: "Temp" })).project
         .id;
       const handle = await foreground.engine.openProject(projectId);
@@ -1089,17 +947,15 @@ test("config export omits auth.json secrets, rejects invalid imports upfront, an
 
     let exportedBundle: unknown;
     try {
-      const clientA = new EeveeClient({ baseUrl: engineA.url, token: engineA.token });
+      const clientA = new EeveeClient({ baseUrl: engineA.url });
       await clientA.putSettings({
         maxActiveWorkers: 6,
         backgroundAfterMs: 12_000,
         routerContextTokens: 90_000,
-        idleHibernateMs: 45_000,
         models: { router: { provider: "custom", modelId: "custom-1" } },
         tools: {
           router: { ls: false, grep: true },
           worker: { bash: false, powershell: true },
-          codemode: { mode: "only", inlineBudget: 2_500 },
         },
       });
       await clientA.putModelProfiles({
@@ -1132,7 +988,7 @@ test("config export omits auth.json secrets, rejects invalid imports upfront, an
       createMcpTransport: mcpFactory,
     });
     try {
-      const clientB = new EeveeClient({ baseUrl: engineB.url, token: engineB.token });
+      const clientB = new EeveeClient({ baseUrl: engineB.url });
 
       await assert.rejects(
         clientB.importConfig({
@@ -1268,7 +1124,7 @@ test("project usage sums conversation pi.usage and Dreamer MemoryMetaDoc.usage",
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       const projectId = (await client.createProject({ workspaces: [ws], title: "Usage" })).project
         .id;
       const handle = await foreground.engine.openProject(projectId);
@@ -1331,7 +1187,7 @@ test("updateProject workspaces reconfigures an already-open project cwd and AGEN
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       const projectId = (await client.createProject({ workspaces: [ws1], title: "LiveWS" })).project
         .id;
       const handle = await foreground.engine.openProject(projectId);
@@ -1386,7 +1242,7 @@ test("EngineStore uses frozen v1 document schema, evolves optional project field
     };
 
     assert.deepEqual(inspectDb(freshDb), {
-      userVersion: 2,
+      userVersion: 1,
       columns: ["id", "doc_json", "created_at", "updated_at"],
     });
 
@@ -1395,7 +1251,7 @@ test("EngineStore uses frozen v1 document schema, evolves optional project field
     assert.deepEqual(store1Reopened.getProject(created.id)?.env, { API_MODE: "local" });
     assert.equal(store1Reopened.getProject(created.id)?.instructions, "Follow rules");
     store1Reopened.close();
-    assert.equal(inspectDb(freshDb).userVersion, 2);
+    assert.equal(inspectDb(freshDb).userVersion, 1);
 
     const minimalDocDb = join(dir, "minimal-doc.sqlite");
     const rawMinimal = EngineStore.open(minimalDocDb);
@@ -1485,14 +1341,13 @@ test("PATCH /projects/:id supports atomic merge mode alongside default wholesale
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       const created = await client.createProject({
         workspaces: [ws],
         title: "MergeMode",
         tools: {
           router: { ls: false, read: true },
           worker: { bash: false },
-          codemode: { mode: "only", inlineBudget: 2_500 },
         },
       });
       const projectId = created.project.id;
@@ -1501,13 +1356,11 @@ test("PATCH /projects/:id supports atomic merge mode alongside default wholesale
         merge: true,
         tools: {
           router: { grep: true },
-          codemode: { inlineBudget: 5_000 },
         },
       });
       assert.deepEqual(merged.project.tools, {
         router: { ls: false, read: true, grep: true },
         worker: { bash: false },
-        codemode: { mode: "only", inlineBudget: 5_000 },
       });
 
       const replaced = await client.updateProject(projectId, {
@@ -1528,7 +1381,7 @@ test("PATCH /projects/:id supports atomic merge mode alongside default wholesale
   });
 });
 
-test("GET /projects/summary/stream multiplexes snapshots, creations, live updates, hibernation caching, deletions, and shutdown", async () => {
+test("GET /projects/summary/stream multiplexes snapshots, creations, live updates, deletions, and shutdown", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
     const ws1 = join(dir, "ws1");
@@ -1545,7 +1398,6 @@ test("GET /projects/summary/stream multiplexes snapshots, creations, live update
       dataDir: home,
       port: 0,
       models,
-      idleHibernateMs: 5_000,
       defaultModelSlots: {
         router: { provider: faux.provider.id, modelId: MODEL_ID },
         worker: { provider: faux.provider.id, modelId: MODEL_ID },
@@ -1553,7 +1405,7 @@ test("GET /projects/summary/stream multiplexes snapshots, creations, live update
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       const p1 = (await client.createProject({ workspaces: [ws1], title: "SummaryOne" })).project
         .id;
 
@@ -1590,13 +1442,6 @@ test("GET /projects/summary/stream multiplexes snapshots, creations, live update
         "live summary update for p1 active ticket",
       );
 
-      await waitFor(
-        async () =>
-          (await foreground.engine.hibernateIdleProjects(Date.now() + 60_000)).includes(p1),
-        "p1 hibernation while /projects/summary/stream is connected",
-      );
-      assert.equal(foreground.engine.isProjectOpen(p1), false);
-
       const secondAbort = new AbortController();
       const secondEvents: ProjectSummariesStreamEvent[] = [];
       const secondLoop = (async () => {
@@ -1606,7 +1451,7 @@ test("GET /projects/summary/stream multiplexes snapshots, creations, live update
         }
       })();
       await secondLoop;
-      assert.equal(foreground.engine.isProjectOpen(p1), false);
+      assert.equal(foreground.engine.isProjectOpen(p1), true);
       assert.equal(secondEvents[0]?.type, "snapshot");
       if (secondEvents[0]?.type === "snapshot") {
         assert.equal(secondEvents[0].summaries[p1]?.activeTicketCount, 1);
@@ -1810,7 +1655,7 @@ test("Engine.recoverProjects opens projects with bounded concurrency and aggrega
   });
 });
 
-test("GET /projects/summary/stream opens cold projects with bounded concurrency while serving hibernated cached summaries without reopening", async () => {
+test("GET /projects/summary/stream opens cold projects with bounded concurrency without reopening already open projects", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
     const ws = join(dir, "ws");
@@ -1830,7 +1675,6 @@ test("GET /projects/summary/stream opens cold projects with bounded concurrency 
       dataDir: home,
       port: 0,
       recoverProjects: false,
-      idleHibernateMs: 5_000,
       openProjectStorage: async (sessionDbPath, project) => {
         inFlight += 1;
         maxInFlight = Math.max(maxInFlight, inFlight);
@@ -1845,12 +1689,10 @@ test("GET /projects/summary/stream opens cold projects with bounded concurrency 
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       const cachedId = ids[0] ?? "";
       await client.getProjectState(cachedId);
-      const hibernated = await foreground.engine.hibernateIdleProjects(Date.now() + 60_000);
-      assert.deepEqual(hibernated, [cachedId]);
-      assert.equal(foreground.engine.isProjectOpen(cachedId), false);
+      assert.equal(foreground.engine.isProjectOpen(cachedId), true);
 
       inFlight = 0;
       maxInFlight = 0;
@@ -1867,7 +1709,7 @@ test("GET /projects/summary/stream opens cold projects with bounded concurrency 
       if (events[0]?.type === "snapshot") {
         assert.deepEqual(Object.keys(events[0].summaries), ids);
       }
-      assert.equal(foreground.engine.isProjectOpen(cachedId), false);
+      assert.equal(foreground.engine.isProjectOpen(cachedId), true);
       assert.equal(openedIds.includes(cachedId), false);
       assert.equal(openedIds.length, 5);
       assert.ok(
@@ -1910,7 +1752,7 @@ test("memory settings defaults, ratio validation, forest inspection, and memory 
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       const projectId = (await client.createProject({ workspaces: [ws], title: "Forest" })).project
         .id;
       const defaultForest = await client.getProjectMemoryForest(projectId);
@@ -1997,7 +1839,7 @@ test("project.env reaches project stdio MCP servers and restarts them on project
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       await client.upsertMcpServer("envcheck", {
         config: { command: "envcheck-cmd", exposure: "direct" },
       });
@@ -2043,7 +1885,7 @@ test("provider auth single-concurrency lock rejects concurrent startLogin, setAp
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       const started = await client.startProviderLogin("lock-a", { type: "oauth" });
 
       let sawPrompt!: () => void;
@@ -2088,7 +1930,7 @@ test("provider auth single-concurrency lock rejects concurrent startLogin, setAp
   });
 });
 
-test("diagnostics and memory forest report Dreamer activation state and reason across hibernated, unconfigured, missing auth, idle, and failing states", async () => {
+test("diagnostics and memory forest report Dreamer activation state and reason across not_open, unconfigured, missing auth, idle, and failing states", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
     const ws = join(dir, "ws");
@@ -2151,19 +1993,19 @@ test("diagnostics and memory forest report Dreamer activation state and reason a
     });
 
     try {
-      const client = new EeveeClient({ baseUrl: foreground.url, token: foreground.token });
+      const client = new EeveeClient({ baseUrl: foreground.url });
       const projectId = (await client.createProject({ workspaces: [ws], title: "DreamerDiag" }))
         .project.id;
 
-      const diagHibernated = await client.getDiagnostics();
-      const projHib = diagHibernated.projects.find((p) => p.id === projectId);
-      assert.equal(projHib?.state, "hibernated");
-      assert.equal(projHib?.dreamerRunning, false);
-      assert.deepEqual(projHib?.dreamer, {
+      const diagNotOpen = await client.getDiagnostics();
+      const projNotOpen = diagNotOpen.projects.find((p) => p.id === projectId);
+      assert.equal(projNotOpen?.state, "not_open");
+      assert.equal(projNotOpen?.dreamerRunning, false);
+      assert.deepEqual(projNotOpen?.dreamer, {
         active: false,
         running: false,
-        state: "hibernated",
-        reason: "Project is hibernated",
+        state: "not_open",
+        reason: "Project is not open",
       });
 
       const handle = await foreground.engine.openProject(projectId);

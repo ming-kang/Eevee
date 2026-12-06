@@ -3,7 +3,7 @@ import { validateWithSchema } from "./schemas/common.ts";
 import { type McpExposure, McpExposureSchema } from "./schemas/mcp.ts";
 
 export const MCP_SERVER_NAME_RE = /^[A-Za-z0-9_-]+$/;
-export const DEFAULT_MCP_EXPOSURE: McpExposure = "codemode";
+export const DEFAULT_MCP_EXPOSURE: McpExposure = "direct";
 
 const CONNECTION_IDENTITY_FIELDS = [
   "type",
@@ -17,7 +17,6 @@ const CONNECTION_IDENTITY_FIELDS = [
 ] as const;
 
 export function parseMcpExposure(value: unknown): McpExposure | undefined {
-  if (value === "codemode-deferred") return "codemode";
   const parsed = validateWithSchema(McpExposureSchema, value);
   return parsed.ok ? parsed.value : undefined;
 }

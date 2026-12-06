@@ -14,8 +14,8 @@ You talk to a single Router, which shapes work into Tickets (with Markdown speci
 - **Observable and steerable**: draft or edit Tickets, and inspect, guide, or stop any Worker or background task in real time.
 - **Long-term memory**: a silent Dreamer organizes Router conversations into a binary forest that can be expanded one level at a time.
 - **Projects**: each project can bind multiple working directories and has its own memory and durable session store.
-- **Models and MCP**: configure named model profiles (`Balanced`, `Precise`, `Fast`), providers, models, MCP servers, and skills from the CLI or the Web UI.
-- **Local daemon**: a supervised background Engine with crash recovery, serving a same-origin browser workbench.
+- **Models and MCP**: configure named model profiles (`Balanced`, `Precise`, `Fast`), providers, models, MCP servers, and skills from the Web UI.
+- **Local Engine**: one background process serving the same-origin Web UI on `127.0.0.1`, with no sign-in required.
 
 ## Getting Started
 
@@ -32,21 +32,21 @@ cd apps/cli && npm link     # puts the `ev` command on your PATH
 Then start the Engine and open the Web UI:
 
 ```bash
-ev start                # start the Supervisor and Engine in the background
-ev web --open           # issue a one-time login link and open the Web UI
-ev status               # show process, address, and restart count
-ev project create       # create a project
-ev stop                 # stop gracefully and clean up runtime state
+ev                      # start the local Engine and open the Web UI (also: ev start)
+ev status               # show the local Engine address and PID
+ev stop                 # stop the Engine gracefully
 ```
 
-Use `ev start --foreground` while developing or debugging to run only the Engine in the foreground, without the Supervisor. Engine data lives in `~/.eevee` by default; override it with `EEVEE_HOME`.
+Use `ev start --foreground` while developing or debugging to run the Engine in the foreground. Engine data lives in `~/.eevee` by default; override it with `EEVEE_HOME`. Create projects and manage settings in the Web UI.
+
+To update a source installation, pull the desired Git changes, then run `ev update` to refresh dependencies and rebuild.
 
 ## Development
 
 ```bash
 npm run check          # dependency and boundary checks, typecheck, lint, and tests
 npm run build          # full build of TypeScript project references and the Web UI
-npm run dev -- info    # run the CLI directly from source
+npm run dev -- status    # run the CLI directly from source
 npm run dev:web        # start the Web UI Vite dev server (proxies to the local Engine)
 ```
 

@@ -60,7 +60,6 @@ export {
   buildQuery,
   EeveeApiError,
   type EeveeClientOptions,
-  type FetchCredentials,
   HttpTransport,
   parseJsonString,
   type SseRequestOptions,
@@ -69,14 +68,12 @@ export {
 export type GlobalSkillsFlatMethods = {
   readonly listSkills: ScopedSkillsClient["list"];
   readonly putSkillsPolicy: ScopedSkillsClient["putPolicy"];
-  readonly patchSkillsPolicy: ScopedSkillsClient["patchPolicy"];
 };
 
 export type GlobalMcpFlatMethods = {
   readonly getMcpState: ScopedMcpClient<McpStateResponse>["getState"];
   readonly putMcpConfig: ScopedMcpClient<McpStateResponse>["putConfig"];
   readonly upsertMcpServer: ScopedMcpClient<McpStateResponse>["upsertServer"];
-  readonly patchMcpServer: ScopedMcpClient<McpStateResponse>["patchServer"];
   readonly deleteMcpServer: ScopedMcpClient<McpStateResponse>["deleteServer"];
   readonly reconnectMcp: ScopedMcpClient<McpStateResponse>["reconnect"];
   readonly getMcpLogs: ScopedMcpClient<McpStateResponse>["getLogs"];
@@ -137,13 +134,11 @@ export function createEeveeClient(options: EeveeClientOptions): EeveeClient {
   const flatSkills: GlobalSkillsFlatMethods = {
     listSkills: globalSkills.list,
     putSkillsPolicy: globalSkills.putPolicy,
-    patchSkillsPolicy: globalSkills.patchPolicy,
   };
   const flatMcp: GlobalMcpFlatMethods = {
     getMcpState: globalMcp.getState,
     putMcpConfig: globalMcp.putConfig,
     upsertMcpServer: globalMcp.upsertServer,
-    patchMcpServer: globalMcp.patchServer,
     deleteMcpServer: globalMcp.deleteServer,
     reconnectMcp: globalMcp.reconnect,
     getMcpLogs: globalMcp.getLogs,

@@ -1,7 +1,6 @@
 import {
   BuildIcon,
   ChecklistIcon,
-  CodeIcon,
   DescriptionIcon,
   EditIcon,
   ExtensionIcon,
@@ -32,8 +31,6 @@ export function ToolCategoryIcon({ category }: { readonly category: ToolCategory
       return <EditIcon width={13} height={13} />;
     case "shell":
       return <TerminalIcon width={13} height={13} />;
-    case "codemode":
-      return <CodeIcon width={13} height={13} />;
     case "tasks":
       return <TaskAltIcon width={13} height={13} />;
     case "ticket":

@@ -36,7 +36,7 @@ function policyRegistry() {
   registry.install(
     defineExtension({
       name: AGENT_EXTENSIONS.readonlyTools,
-      tools: ["read", "ls", "find", "grep", "tool_search"].map(dummyTool),
+      tools: ["read", "ls", "find", "grep"].map(dummyTool),
     }),
   );
   registry.install(
@@ -44,9 +44,6 @@ function policyRegistry() {
       name: AGENT_EXTENSIONS.codingTools,
       tools: ["read", "write", "edit", "bash", "powershell", "ls", "find", "grep"].map(dummyTool),
     }),
-  );
-  registry.install(
-    defineExtension({ name: AGENT_EXTENSIONS.codemode, tools: [dummyTool("codemode")] }),
   );
   return registry;
 }
@@ -59,8 +56,6 @@ test("Router uses readonly tools and binary-forest memory in prompt-cache extens
   assert.deepEqual(ROUTER_EXTENSIONS, [
     AGENT_EXTENSIONS.readonlyTools,
     AGENT_EXTENSIONS.shellPaths,
-    AGENT_EXTENSIONS.codemode,
-    AGENT_EXTENSIONS.toolSearch,
     MEMORY_EXTENSION,
     ROUTER_EXTENSION,
   ]);
@@ -76,8 +71,6 @@ test("Worker uses coding tools, tasks, cached compaction, and ticket", () => {
     AGENT_EXTENSIONS.codingTools,
     AGENT_EXTENSIONS.shellPaths,
     AGENT_EXTENSIONS.tasks,
-    AGENT_EXTENSIONS.codemode,
-    AGENT_EXTENSIONS.toolSearch,
     AGENT_EXTENSIONS.cachedCompaction,
     WORKER_EXTENSION,
   ]);
@@ -134,31 +127,6 @@ test("resolveRoleExtensions appends installed MCP extensions named by the MCP so
   );
 });
 
-test("resolveRoleExtensions omits codemode only when policy mode is off", () => {
-  const registry = policyRegistry();
-  const withoutCodemode = resolveRoleExtensions("worker", {
-    snapshot: registry.snapshot(),
-    toolPolicy: { codemode: { mode: "off" } },
-  });
-  assert.equal(
-    withoutCodemode.some((extension) => extension.name === AGENT_EXTENSIONS.codemode),
-    false,
-  );
-  assert.equal(
-    resolveRoleExtensions("worker", {
-      snapshot: registry.snapshot(),
-      toolPolicy: { codemode: { mode: "on" } },
-    }).some((extension) => extension.name === AGENT_EXTENSIONS.codemode),
-    true,
-  );
-  assert.equal(
-    resolveRoleExtensions("worker", { snapshot: registry.snapshot() }).some(
-      (extension) => extension.name === AGENT_EXTENSIONS.codemode,
-    ),
-    true,
-  );
-});
-
 test("resolveRoleToolFilters applies Worker defaults and per-tool overrides", () => {
   const registry = policyRegistry();
   const extensions = resolveRoleExtensions("worker", { snapshot: registry.snapshot() });
@@ -175,35 +143,6 @@ test("resolveRoleToolFilters applies Worker defaults and per-tool overrides", ()
     worker: { grep: true },
   });
   assert.deepEqual(removedToolNames(withGrep.tools), ["powershell", "ls", "find"]);
-});
-
-test("resolveRoleToolFilters applies Router overrides and codemode-only model filtering", () => {
-  const registry = policyRegistry();
-  const routerExtensions = resolveRoleExtensions("router", { snapshot: registry.snapshot() });
-  const router = resolveRoleToolFilters("router", routerExtensions, {
-    router: { ls: false },
-  });
-  assert.deepEqual(removedToolNames(router.tools), ["ls"]);
-  assert.equal(router.modelTools, null);
-
-  const workerExtensions = resolveRoleExtensions("worker", {
-    snapshot: registry.snapshot(),
-    toolPolicy: { codemode: { mode: "only" } },
-  });
-  const only = resolveRoleToolFilters("worker", workerExtensions, {
-    codemode: { mode: "only" },
-  });
-  assert.deepEqual(removedToolNames(only.modelTools), ["read", "write", "edit", "bash"]);
-  assert.deepEqual(removedToolNames(only.tools), ["powershell", "ls", "find", "grep"]);
-
-  const offExtensions = resolveRoleExtensions("worker", {
-    snapshot: registry.snapshot(),
-    toolPolicy: { codemode: { mode: "off" } },
-  });
-  assert.equal(
-    resolveRoleToolFilters("worker", offExtensions, { codemode: { mode: "off" } }).modelTools,
-    null,
-  );
 });
 
 test("resolveRoleExtensions asks the MCP source for each role separately", () => {

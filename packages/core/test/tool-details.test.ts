@@ -125,7 +125,6 @@ test("Router ticket actions, Worker ticket actions, and ask_user emit protocol-v
       models: () => models,
       settings: { retry: { enabled: false } },
       taskManager,
-      codemode: false,
       contextDirs: { globalDir: join(dir, "no-global") },
     });
     project = handle;
@@ -497,7 +496,6 @@ test("readDailyUsage and scanDailyUsageDeltas are pure reads while persistDailyU
         limits: { maxActiveWorkers: 0 },
       }),
       models: () => models,
-      codemode: false,
       contextDirs: { globalDir: join(dir, "no-global") },
     });
     project = handle;

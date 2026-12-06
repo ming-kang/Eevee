@@ -22,7 +22,6 @@ import {
   groupGrepMatches,
   isStepLive,
   memoryViewFromDetails,
-  parseCodemodeOutput,
   parseCompactionSummary,
   parseMcpToolName,
   parseUnifiedPatch,
@@ -77,7 +76,7 @@ test("stripHarnessDiagnosticsBlock and extractToolResultParts retain images and 
   assert.deepEqual(parts.images, [{ data: "Zm9v", mimeType: "image/png" }]);
 });
 
-test("buildDisplayItems reads typed shell, edit, read, and codemode details directly", () => {
+test("buildDisplayItems reads typed shell, edit, and read details directly", () => {
   const shellDetails: ShellToolDetails = {
     kind: "shell",
     shell: "bash",
@@ -106,7 +105,6 @@ test("buildDisplayItems reads typed shell, edit, read, and codemode details dire
               arguments: { path: "src/a.ts", edits: [{ oldText: "a", newText: "b" }] },
             },
             { type: "toolCall", id: "c-read", name: "read", arguments: { path: "img.png" } },
-            { type: "toolCall", id: "c-code", name: "codemode", arguments: { code: "return 1;" } },
           ],
         },
       ],
@@ -170,26 +168,6 @@ test("buildDisplayItems reads typed shell, edit, read, and codemode details dire
         },
       ],
     },
-    {
-      id: 5,
-      conversationId: 1,
-      kind: "pi.tool-result",
-      model: [
-        {
-          role: "toolResult",
-          toolCallId: "c-code",
-          toolName: "codemode",
-          durationMs: 880,
-          details: {
-            calls: [
-              { id: 1, name: "read", args: '{"path":"a.ts"}', status: "ok", durationMs: 12 },
-              { id: 2, name: "grep", args: '{"pattern":"foo"}', status: "error", error: "boom" },
-            ],
-          },
-          content: [{ type: "text", text: "done" }],
-        },
-      ],
-    },
   ];
 
   const live = parseConversationView(undefined).live;
@@ -217,12 +195,6 @@ test("buildDisplayItems reads typed shell, edit, read, and codemode details dire
   if (toolsItem?.kind === "tools") {
     const readStep = toolsItem.steps.find((s) => s.id === "c-read");
     assert.deepEqual(readStep?.images, [{ data: "YWJj", mimeType: "image/webp" }]);
-
-    const codeStep = toolsItem.steps.find((s) => s.id === "c-code");
-    assert.equal(codeStep?.nestedCalls?.length, 2);
-    assert.equal(codeStep?.nestedCalls?.[0]?.name, "read");
-    assert.equal(codeStep?.nestedCalls?.[1]?.status, "error");
-    assert.equal(codeStep?.nestedCalls?.[1]?.error, "boom");
   }
 });
 
@@ -231,8 +203,6 @@ test("unified tool presenter registry routes activity, category, view, bucket, l
   assert.equal(toolActivity("edit"), "edit");
   assert.equal(toolActivity("powershell"), "commands");
   assert.equal(toolActivity("zoom"), "memory");
-  assert.equal(toolActivity("tool_search"), "search");
-  assert.equal(toolActivity("codemode"), "scripts");
   assert.equal(toolActivity("custom_tool"), "tools");
 
   assert.equal(resolveToolPresenter("bash").bucket({}), "shell");
@@ -250,8 +220,6 @@ test("unified tool presenter registry routes activity, category, view, bucket, l
   assert.equal(resolveToolPresenter("grep").view, "grep");
   assert.equal(resolveToolPresenter("find").view, "list");
   assert.equal(resolveToolPresenter("ls").view, "list");
-  assert.equal(resolveToolPresenter("tool_search").view, "generic");
-  assert.equal(resolveToolPresenter("codemode").view, "codemode");
   assert.equal(resolveToolPresenter("tasks").view, "tasks");
   assert.equal(resolveToolPresenter("ticket").view, "ticket");
   assert.equal(resolveToolPresenter("zoom").view, "memory");
@@ -270,7 +238,7 @@ test("unified tool presenter registry routes activity, category, view, bucket, l
   assert.equal(isStepLive("error"), false);
 });
 
-test("describeToolStep generates headlines using typed grep, ticket, memory, codemode, and MCP details", () => {
+test("describeToolStep generates headlines using typed grep, ticket, memory, and MCP details", () => {
   const prevLocale = getLocale();
   setGlobalLocale("en");
   try {
@@ -358,22 +326,6 @@ test("describeToolStep generates headlines using typed grep, ticket, memory, cod
     assert.equal(memSearchHeadline.category, "memory");
     assert.equal(memSearchHeadline.target, "Kimi quota");
     assert.equal(memSearchHeadline.meta?.text, "2 matches");
-
-    const codemodeHeadline = describeToolStep({
-      id: "5",
-      name: "codemode",
-      label: "codemode",
-      arguments: { code: "return 1;" },
-      status: "done",
-      nestedCalls: [
-        { id: "1", name: "read", status: "ok" },
-        { id: "2", name: "read", status: "ok" },
-        { id: "3", name: "grep", status: "error", error: "invalid regex" },
-      ],
-    });
-    assert.equal(codemodeHeadline.category, "codemode");
-    assert.equal(codemodeHeadline.target, "read ×2 · grep");
-    assert.equal(codemodeHeadline.meta?.tone, "danger");
 
     const mcpHeadline = describeToolStep({
       id: "6",
@@ -591,7 +543,7 @@ test("typed ticket, ask_user, memory_zoom, and memory_search details drive snaps
   }
 });
 
-test("parseUnifiedPatch and parseCodemodeOutput parse structured diff and codemode outputs", () => {
+test("parseUnifiedPatch parses structured diffs", () => {
   const rows = parseUnifiedPatch(
     [
       "--- a/src/a.ts",
@@ -610,23 +562,6 @@ test("parseUnifiedPatch and parseCodemodeOutput parse structured diff and codemo
   assert.deepEqual(rows[3], { kind: "add", newLine: 5, text: "const y = 3;" });
   assert.deepEqual(rows[4], { kind: "add", newLine: 6, text: "const z = 4;" });
   assert.deepEqual(rows[5], { kind: "ctx", oldLine: 6, newLine: 7, text: "return x;" });
-
-  const sections = parseCodemodeOutput(
-    [
-      "==> text 1/2 <==",
-      "first body",
-      "==> text 2/2 <==",
-      "second body",
-      "<console_output>",
-      "debug log",
-      "</console_output>",
-    ].join("\n"),
-  );
-  assert.deepEqual(sections, [
-    { kind: "text", title: "text 1/2", content: "first body" },
-    { kind: "text", title: "text 2/2", content: "second body" },
-    { kind: "console", content: "debug log" },
-  ]);
 });
 
 test("parseCompactionSummary parses <memory> spans, roles, tool calls, and plain markdown fallback", () => {

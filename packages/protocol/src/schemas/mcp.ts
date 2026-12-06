@@ -28,13 +28,10 @@ export const McpServerStatusSchema = oneOf([
 export type McpServerStatusPayload = Static<typeof McpServerStatusSchema>;
 export type McpServerStatus = McpServerStatusPayload;
 
-export const MCP_EXPOSURES = ["deferred", "direct", "codemode", "hidden"] as const;
+export const MCP_EXPOSURES = ["direct", "hidden"] as const;
 
 export const McpExposureSchema = oneOf(MCP_EXPOSURES);
 export type McpExposure = Static<typeof McpExposureSchema>;
-
-export const McpExposureInputSchema = oneOf([...MCP_EXPOSURES, "codemode-deferred"]);
-export type McpExposureInput = Static<typeof McpExposureInputSchema>;
 
 export const McpServerRolesSchema = obj({
   router: bool(),
@@ -109,8 +106,8 @@ const MCP_CONFIG_BASE_FIELDS = {
   description: opt(str()),
   enabled: opt(bool()),
   timeout: opt(num({ exclusiveMinimum: 0 })),
-  exposure: opt(McpExposureInputSchema),
-  toolExposure: opt(map(McpExposureInputSchema)),
+  exposure: opt(McpExposureSchema),
+  toolExposure: opt(map(McpExposureSchema)),
   roles: opt(McpServerRolesInputSchema),
 } as const;
 
@@ -215,8 +212,8 @@ export const PatchMcpServerRequestSchema = obj({
   description: opt(nullable(str())),
   enabled: opt(bool()),
   timeout: opt(nullable(num({ exclusiveMinimum: 0 }))),
-  exposure: opt(nullable(McpExposureInputSchema)),
-  toolExposure: opt(nullable(map(nullable(McpExposureInputSchema)))),
+  exposure: opt(nullable(McpExposureSchema)),
+  toolExposure: opt(nullable(map(nullable(McpExposureSchema)))),
   roles: opt(nullable(McpServerRolesPatchSchema)),
   type: opt(oneOf(["stdio", "http", "streamable-http"])),
   command: opt(nullable(str({ minLength: 1 }))),

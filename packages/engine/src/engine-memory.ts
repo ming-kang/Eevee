@@ -30,7 +30,7 @@ import { EngineError } from "./engine-error.ts";
 import { inProject, type ProjectOpsDeps } from "./project-ops-deps.ts";
 
 export type DescribeProjectDreamerInput = {
-  readonly state: "active" | "hibernated";
+  readonly state: "active" | "not_open";
   readonly models: Models;
   readonly dreamerChoice: ModelChoice | undefined;
   readonly dreamerStatus?: DreamerStatus;
@@ -43,12 +43,12 @@ export async function describeProjectDreamer(
   const modelKey =
     dreamerChoice === undefined ? undefined : `${dreamerChoice.provider}/${dreamerChoice.modelId}`;
 
-  if (input.state === "hibernated" || dreamerStatus === undefined) {
+  if (input.state === "not_open" || dreamerStatus === undefined) {
     return {
       active: false,
       running: false,
-      state: "hibernated",
-      reason: "Project is hibernated",
+      state: "not_open",
+      reason: "Project is not open",
       ...(modelKey === undefined ? {} : { modelKey }),
     };
   }
@@ -154,7 +154,6 @@ export function putProjectMemory(
   if (updated === undefined) {
     throw new EngineError(404, "project_not_found", `Unknown project ${projectId}`);
   }
-  deps.pool.touch(projectId);
   return { projectId: updated.id, memory: updated.memory ?? null };
 }
 

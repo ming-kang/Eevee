@@ -201,7 +201,7 @@ test("summaryInstruction includes kept-start, occurrence disambiguation, tool ca
   assert.ok(prompt.includes("Additional focus from the user:\nkeep error traces"));
 });
 
-test("extractFileOps and checkpointSummary track direct, codemode, and prior compaction files", () => {
+test("extractFileOps and checkpointSummary track direct and prior compaction files", () => {
   const entries: EntryRecord[] = [
     makeEntry(
       1,
@@ -229,15 +229,6 @@ test("extractFileOps and checkpointSummary track direct, codemode, and prior com
         "error",
       ),
     ]),
-    makeEntry(4, "pi.tool-result", [
-      toolResultMsg("c5", "codemode", "ok", {
-        calls: [
-          { id: 1, name: "read", args: '{"path":"script-read.ts"}', status: "ok" },
-          { id: 2, name: "write", args: '{"path":"script-write.ts"}', status: "ok" },
-          { id: 3, name: "read", args: '{"path":"truncated...', status: "ok" },
-        ],
-      }),
-    ]),
   ];
 
   const ops = extractFileOps(entries);
@@ -245,22 +236,13 @@ test("extractFileOps and checkpointSummary track direct, codemode, and prior com
     "## Goal\nShip it\n\n<read-files>\nhallucinated.ts\n</read-files>",
     ops,
   );
-  assert.deepEqual(result.readFiles, ["new-read.ts", "old-read.ts", "script-read.ts"]);
-  assert.deepEqual(result.modifiedFiles, [
-    "old-mod.ts",
-    "script-write.ts",
-    "shared.ts",
-    "written.ts",
-  ]);
+  assert.deepEqual(result.readFiles, ["new-read.ts", "old-read.ts"]);
+  assert.deepEqual(result.modifiedFiles, ["old-mod.ts", "shared.ts", "written.ts"]);
   assert.ok(!result.summary.includes("hallucinated.ts"));
+  assert.ok(result.summary.includes("<read-files>\nnew-read.ts\nold-read.ts\n</read-files>"));
   assert.ok(
     result.summary.includes(
-      "<read-files>\nnew-read.ts\nold-read.ts\nscript-read.ts\n</read-files>",
-    ),
-  );
-  assert.ok(
-    result.summary.includes(
-      "<modified-files>\nold-mod.ts\nscript-write.ts\nshared.ts\nwritten.ts\n</modified-files>",
+      "<modified-files>\nold-mod.ts\nshared.ts\nwritten.ts\n</modified-files>",
     ),
   );
 });

@@ -180,7 +180,6 @@ import {
   parseConversationView,
   parseGrepToolDetails,
   parseLiveDocPayload,
-  parseMcpExposure,
   parseMemorySearchToolDetails,
   parseMemoryZoomToolDetails,
   parseNoticeData,
@@ -1095,13 +1094,9 @@ test("tool settings and diagnostics schemas validate policies and reject removed
   const tools = {
     router: { read: true, ls: false },
     worker: { bash: false, powershell: true, grep: true },
-    codemode: { mode: "only", inlineBudget: 0 },
   };
   assert.equal(compile(ToolsSettingsSchema).check(tools), true);
   assert.equal(compile(ToolsSettingsSchema).check({}), true);
-  assert.equal(compile(ToolsSettingsSchema).check({ codemode: { mode: "automatic" } }), false);
-  assert.equal(compile(ToolsSettingsSchema).check({ codemode: { inlineBudget: -1 } }), false);
-  assert.equal(compile(ToolsSettingsSchema).check({ codemode: { inlineBudget: 1.5 } }), false);
   assert.equal(compile(ToolsSettingsSchema).check({ worker: { bash: "yes" } }), false);
 
   assert.equal(compile(EngineSettingsSchema).check({ tools }), true);
@@ -1154,7 +1149,7 @@ test("tool settings and diagnostics schemas validate policies and reject removed
     false,
   );
 
-  assert.deepEqual(ROUTER_TOGGLEABLE_TOOLS, ["read", "ls", "find", "grep", "tool_search"]);
+  assert.deepEqual(ROUTER_TOGGLEABLE_TOOLS, ["read", "ls", "find", "grep"]);
   assert.deepEqual(WORKER_TOGGLEABLE_TOOLS, [
     "read",
     "write",
@@ -1165,7 +1160,6 @@ test("tool settings and diagnostics schemas validate policies and reject removed
     "ls",
     "find",
     "grep",
-    "tool_search",
   ]);
   assert.deepEqual(WORKER_DEFAULT_DISABLED_TOOLS, ["powershell", "ls", "find", "grep"]);
 });
@@ -1273,7 +1267,6 @@ test("EeveeClient sends bearer auth, maps ApiError, validates payloads, and stre
   }[] = [];
   const client = new EeveeClient({
     baseUrl: "http://127.0.0.1:4173/",
-    token: "secret-token",
     fetch: async (input, init) => {
       const url = String(input);
       const headers = new Headers(init?.headers);
@@ -1409,7 +1402,6 @@ test("EeveeClient sends bearer auth, maps ApiError, validates payloads, and stre
 
   const health = await client.health();
   assert.equal(health.ok, true);
-  assert.equal(requests[0]?.auth, "Bearer secret-token");
 
   assert.deepEqual(await client.ready(), readiness);
 
@@ -1649,7 +1641,6 @@ test("EeveeClient ticket lifecycle, ticket stream/tasks, project tasks, and inbo
   }[] = [];
   const client = new EeveeClient({
     baseUrl: "http://127.0.0.1:4173",
-    token: "tok-tickets",
     fetch: async (input, init) => {
       const url = new URL(String(input));
       const method = init?.method ?? "GET";
@@ -2015,7 +2006,6 @@ test("protocol schemas and EeveeClient methods validate providers, auth, models,
     maxActiveWorkers: 4,
     backgroundAfterMs: 15_000,
     routerContextTokens: 64_000,
-    idleHibernateMs: 300_000,
     models: { router: { provider: "anthropic", modelId: "claude-opus-4-6" } },
   };
   const bundle = {
@@ -2074,7 +2064,6 @@ test("protocol schemas and EeveeClient methods validate providers, auth, models,
   const calls: { url: string; method: string; body?: string }[] = [];
   const client = new EeveeClient({
     baseUrl: "http://127.0.0.1:4173",
-    token: "tok-4c",
     fetch: async (input, init) => {
       const url = String(input);
       const method = init?.method ?? "GET";
@@ -2444,13 +2433,13 @@ test("Skills, MCP OAuth/logs, and scoped mcp()/skills() clients dispatch global 
   ]) {
     assert.equal(compile(McpServerStatusSchema).check(status), true);
   }
-  assert.equal(compile(McpExposureSchema).check("codemode"), true);
+  assert.equal(compile(McpExposureSchema).check("direct"), true);
   assert.equal(compile(McpServerRolesSchema).check({ router: true, worker: false }), true);
   assert.equal(
     compile(McpServerToolSummarySchema).check({
       name: "search",
       description: "Search docs",
-      exposure: "deferred",
+      exposure: "hidden",
     }),
     true,
   );
@@ -2462,7 +2451,7 @@ test("Skills, MCP OAuth/logs, and scoped mcp()/skills() clients dispatch global 
     toolCount: 1,
     transport: "http" as const,
     roles: { router: true, worker: false },
-    exposure: "codemode" as const,
+    exposure: "direct" as const,
     hasResources: true,
     authRequired: true,
     tools: [{ name: "query", exposure: "direct" as const }],
@@ -2501,7 +2490,6 @@ test("Skills, MCP OAuth/logs, and scoped mcp()/skills() clients dispatch global 
 
   const client = new EeveeClient({
     baseUrl: "http://127.0.0.1:4173",
-    token: "scoped-tok",
     fetch: async (input) => {
       const url = new URL(String(input));
       const apiPath = url.pathname.slice(4);
@@ -2589,7 +2577,7 @@ test("Skills, MCP OAuth/logs, and scoped mcp()/skills() clients dispatch global 
 
 test("conversation doc and ticket-only notice parsers, task helpers, and tightened MCP schemas behave accurately", () => {
   assert.deepEqual(THINKING_LEVELS, ["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
-  assert.deepEqual(MCP_EXPOSURES, ["deferred", "direct", "codemode", "hidden"]);
+  assert.deepEqual(MCP_EXPOSURES, ["direct", "hidden"]);
 
   assert.equal(compile(ContentBlockSchema).check({ type: "text", text: "hi" }), true);
   assert.equal(
@@ -2853,9 +2841,8 @@ test("DeltaOpSchema, shared query schemas, validateTaskReadOptions, mcp-codec, a
   );
 
   assert.equal(MCP_SERVER_NAME_RE.test("my-mcp_1"), true);
-  assert.equal(DEFAULT_MCP_EXPOSURE, "codemode");
-  assert.equal(parseMcpExposure("codemode-deferred"), "codemode");
-  assert.equal(normalizeMcpExposure("bogus"), "codemode");
+  assert.equal(DEFAULT_MCP_EXPOSURE, "direct");
+  assert.equal(normalizeMcpExposure("bogus"), "direct");
   assert.equal(compile(McpServerRolesInputSchema).check({ router: false }), true);
   assert.equal(isMcpOverrideEntry({ enabled: false }), true);
   assert.equal(isMcpHttpConfig({ url: "https://x.test/mcp" }), true);
@@ -2904,7 +2891,6 @@ test("DeltaOpSchema, shared query schemas, validateTaskReadOptions, mcp-codec, a
 test("EeveeClient and createEeveeClient expose a single flat surface with scoped mcp and skills accessors", async () => {
   const options = {
     baseUrl: "http://127.0.0.1:4173",
-    token: "subclient-tok",
     fetch: async (input: string | URL | Request) => {
       const url = new URL(String(input));
       if (url.pathname === "/api/health") {
@@ -2943,9 +2929,7 @@ test("EeveeClient and createEeveeClient expose a single flat surface with scoped
     }
     assert.equal(client.listSkills, client.skills().list);
     assert.equal(client.putSkillsPolicy, client.skills().putPolicy);
-    assert.equal(client.patchSkillsPolicy, client.skills().patchPolicy);
     assert.equal(client.getMcpState, client.mcp().getState);
-    assert.equal(client.patchMcpServer, client.mcp().patchServer);
 
     const { health, ready, listProjects, listRouterEntries, dismissInbox, listProviders } = client;
     assert.equal((await health()).ok, true);
@@ -2994,7 +2978,6 @@ test("ListDirectoriesQuerySchema, ListDirectoriesResponseSchema, and client.list
   const requests: string[] = [];
   const client = new EeveeClient({
     baseUrl: "http://127.0.0.1:4173",
-    token: "tok",
     fetch: async (input) => {
       const url = new URL(String(input));
       requests.push(`${url.pathname}${url.search}`);
@@ -3264,7 +3247,7 @@ test("hardening schemas validate task lastOutputAt, affectedRoles, and dreamer d
   );
   assert.equal(compile(DeleteProviderResponseSchema).check({ ok: false }), false);
 
-  for (const state of ["running", "idle", "disabled", "failing", "hibernated"]) {
+  for (const state of ["running", "idle", "disabled", "failing", "not_open"]) {
     assert.equal(compile(ProjectDreamerStateSchema).check(state), true);
   }
   assert.equal(compile(ProjectDreamerStateSchema).check("paused"), false);
@@ -3646,7 +3629,7 @@ test("deepEqualJson, TICKET_ID_RE, and validateProviderBaseUrlCode enforce canon
   }
 });
 
-test("MCP and skills PATCH schemas and client methods match REST routes", async () => {
+test("MCP and skills PATCH schemas enforce REST request contracts", () => {
   const checkOAuthPatch = compile(McpOAuthConfigPatchSchema);
   assert.equal(
     checkOAuthPatch.check({
@@ -3680,7 +3663,7 @@ test("MCP and skills PATCH schemas and client methods match REST routes", async 
       enabled: true,
       description: "Demo server",
       timeout: 30_000,
-      exposure: "codemode",
+      exposure: "direct",
       toolExposure: { search: "direct", noisy: null },
       roles: { router: true, worker: false },
     }),
@@ -3714,85 +3697,4 @@ test("MCP and skills PATCH schemas and client methods match REST routes", async 
   assert.equal(checkPatchSkills.check({ entries: {} }), true);
   assert.equal(checkPatchSkills.check({ entries: { commit: "invalid" } }), false);
   assert.equal(checkPatchSkills.check({}), false);
-
-  const calls: { method: string; path: string; body: unknown }[] = [];
-  const globalMcpState: McpStateResponse = { servers: {}, status: [] };
-  const projectMcpState: ProjectMcpStateResponse = {
-    globalServers: {},
-    projectServers: {},
-    effectiveServers: {},
-    status: [],
-  };
-  const skillsResponse = {
-    skills: [],
-    diagnostics: [],
-    globalPolicy: { commit: "user" as const },
-  };
-
-  const client = createEeveeClient({
-    baseUrl: "http://127.0.0.1:4173",
-    token: "patch-tok",
-    fetch: async (input, init) => {
-      const url = new URL(String(input));
-      const body = typeof init?.body === "string" ? (JSON.parse(init.body) as unknown) : undefined;
-      calls.push({ method: init?.method ?? "GET", path: url.pathname, body });
-      if (url.pathname.startsWith("/api/projects/") && url.pathname.includes("/mcp/servers/")) {
-        return Response.json(projectMcpState);
-      }
-      if (url.pathname.startsWith("/api/mcp/servers/")) {
-        return Response.json(globalMcpState);
-      }
-      if (url.pathname.endsWith("/skills/policy")) {
-        return Response.json(skillsResponse);
-      }
-      return Response.json({ code: "not_found", message: "Not found" }, { status: 404 });
-    },
-  });
-
-  const mcpPatch = { enabled: false, description: null, toolExposure: { foo: null } };
-  assert.deepEqual(await client.mcp().patchServer("my/srv", mcpPatch), globalMcpState);
-  assert.deepEqual(calls.at(-1), {
-    method: "PATCH",
-    path: "/api/mcp/servers/my%2Fsrv",
-    body: mcpPatch,
-  });
-
-  assert.deepEqual(await client.patchMcpServer("local", { timeout: 5000 }), globalMcpState);
-  assert.deepEqual(calls.at(-1), {
-    method: "PATCH",
-    path: "/api/mcp/servers/local",
-    body: { timeout: 5000 },
-  });
-
-  assert.deepEqual(
-    await client.mcp("demo").patchServer("local", { enabled: true }),
-    projectMcpState,
-  );
-  assert.deepEqual(calls.at(-1), {
-    method: "PATCH",
-    path: "/api/projects/demo/mcp/servers/local",
-    body: { enabled: true },
-  });
-
-  const skillsPatch = { entries: { commit: "user" as const, legacy: null } };
-  assert.deepEqual(await client.skills().patchPolicy(skillsPatch), skillsResponse);
-  assert.deepEqual(calls.at(-1), {
-    method: "PATCH",
-    path: "/api/skills/policy",
-    body: skillsPatch,
-  });
-
-  assert.deepEqual(await client.patchSkillsPolicy(skillsPatch), skillsResponse);
-  assert.deepEqual(calls.at(-1), {
-    method: "PATCH",
-    path: "/api/skills/policy",
-    body: skillsPatch,
-  });
-
-  assert.deepEqual(await client.skills("demo").patchPolicy(skillsPatch), skillsResponse);
-  assert.deepEqual(calls.at(-1), {
-    method: "PATCH",
-    path: "/api/projects/demo/skills/policy",
-    body: skillsPatch,
-  });
 });

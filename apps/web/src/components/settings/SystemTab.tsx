@@ -38,7 +38,7 @@ function dreamerStateTone(state: ProjectDreamerState): "info" | "positive" | "ne
     case "failing":
       return "negative";
     case "disabled":
-    case "hibernated":
+    case "not_open":
       return "muted";
   }
 }

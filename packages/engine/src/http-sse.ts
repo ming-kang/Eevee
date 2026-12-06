@@ -384,7 +384,6 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
     projectId: string,
   ): Promise<void> {
     await new SseStream(req, res, deps).run(async (stream) => {
-      stream.addDisposer(engine.acquireStream(projectId));
       let removed = false;
       stream.addDisposer(
         engine.subscribeStateEvents((event) => {
@@ -424,11 +423,10 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
   async function handleWatchStream(
     req: IncomingMessage,
     res: ServerResponse,
-    projectId: string,
+    _projectId: string,
     openWatch: (context: Context) => Promise<ConversationWatch>,
   ): Promise<void> {
     await new SseStream(req, res, deps).run(async (stream) => {
-      stream.addDisposer(engine.acquireStream(projectId));
       let watchClosed = false;
       const watchAbort = new AbortController();
       const watch = await openWatch(withAbortSignal(watchAbort.signal, BACKGROUND_CONTEXT));
@@ -497,7 +495,6 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
     query: StreamTaskQuery,
   ): Promise<void> {
     await new SseStream(req, res, deps).run(async (stream) => {
-      stream.addDisposer(engine.acquireStream(projectId));
       const taskStream = await engine.projects.subscribeTicketTaskStream(
         projectId,
         ticketId,

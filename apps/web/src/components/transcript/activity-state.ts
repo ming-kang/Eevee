@@ -18,9 +18,6 @@ export function poseForToolName(name: string): ActivityDotsPose {
       return "searching";
     case "edit":
       return "writing";
-    case "commands":
-    case "scripts":
-      return "running";
     default:
       return "running";
   }
