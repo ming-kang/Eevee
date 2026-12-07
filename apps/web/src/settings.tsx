@@ -18,6 +18,7 @@ import { api, useAction, useQuery } from "./api.ts";
 import { Appearance } from "./appearance.tsx";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
+import { ModelCascader } from "./model-picker.tsx";
 import { ProvidersTab } from "./providers/workspace.tsx";
 import { refreshReadiness } from "./readiness.tsx";
 import { showToast } from "./toast.tsx";
@@ -28,24 +29,26 @@ function SettingsForm({
   children,
   disabled,
   label = "Save",
+  values,
 }: {
   save: () => Promise<void>;
   children: ReactNode;
   disabled?: boolean;
   label?: LocaleKey;
+  values?: unknown;
 }) {
   const { t } = useI18n();
   const action = useAction();
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState<{ values: unknown }>();
   return (
     <form
       className="stack settings-form"
-      onChange={() => setSaved(false)}
+      onChange={() => setSaved(undefined)}
       onSubmit={(event) => {
         event.preventDefault();
         void action.run(async () => {
           await save();
-          setSaved(true);
+          setSaved({ values });
           refreshReadiness();
           showToast("Settings saved");
         });
@@ -56,7 +59,7 @@ function SettingsForm({
       </fieldset>
       <ErrorLine message={action.error} />
       <div className="flex items-center justify-end gap-2">
-        {saved && (
+        {saved && saved.values === values && (
           <span className="status" role="status">
             {t("Saved")}
           </span>
@@ -140,7 +143,15 @@ function ModelFields({
 
 const roles = ["router", "worker", "dreamer"] as const;
 
-function Roles({ settings, models }: { settings: EngineSettings; models: ModelInfo[] }) {
+function Roles({
+  settings,
+  models,
+  manage,
+}: {
+  settings: EngineSettings;
+  models: ModelInfo[];
+  manage: () => void;
+}) {
   const [choices, setChoices] = useState({
     router: settings.models?.router ?? null,
     worker: settings.models?.worker ?? null,
@@ -148,6 +159,7 @@ function Roles({ settings, models }: { settings: EngineSettings; models: ModelIn
   });
   return (
     <SettingsForm
+      values={choices}
       save={async () => {
         await api.patchSettings({ models: choices });
       }}
@@ -155,11 +167,13 @@ function Roles({ settings, models }: { settings: EngineSettings; models: ModelIn
       {roles.map((role) => (
         <section className="settings-card stack" key={role}>
           <h3 className="capitalize">{role}</h3>
-          <ModelFields
+          <ModelCascader
             value={choices[role]}
             models={models}
+            placement="down"
             allowDefault
-            change={(model) => setChoices({ ...choices, [role]: model })}
+            manage={manage}
+            onChange={(model) => setChoices((current) => ({ ...current, [role]: model }))}
           />
         </section>
       ))}
@@ -167,7 +181,7 @@ function Roles({ settings, models }: { settings: EngineSettings; models: ModelIn
   );
 }
 
-function RolesTab() {
+function RolesTab({ manage }: { manage: () => void }) {
   const { t } = useI18n();
   const { data, error } = useQuery(api.getSettings);
   const { data: models, error: modelError } = useQuery(loadModels);
@@ -175,7 +189,7 @@ function RolesTab() {
     <>
       <ErrorLine message={error || modelError} />
       {data && models ? (
-        <Roles settings={data} models={models.models} />
+        <Roles settings={data} models={models.models} manage={manage} />
       ) : (
         !error && !modelError && <Empty>{t("Loading…")}</Empty>
       )}
@@ -571,7 +585,7 @@ export function Settings({
         <h3 id="settings-section" className="settings-heading">
           {t(settingsTabs.find(([id]) => id === tab)?.[1] ?? "Models & Providers")}
         </h3>
-        {tab === "roles" && <RolesTab />}
+        {tab === "roles" && <RolesTab manage={() => setTab("providers")} />}
         {tab === "appearance" && <Appearance />}
         {tab === "providers" && <ProvidersTab />}
         {tab === "profiles" && <ProfilesTab />}

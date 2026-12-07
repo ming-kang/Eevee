@@ -9,7 +9,7 @@ import {
 import type { DispatchWorkerRequest, Worker } from "@eevee/protocol";
 import { ProjectIndexDoc, readProjectIndex, WorkerDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
-import { bindTicketInTx, createTicketInTx, deriveTicketTitle } from "./ticket-ops.ts";
+import { bindTicketInTx, createTicketInTx, deriveTicketTitle, readTicket } from "./ticket-ops.ts";
 import type { WorkerLauncher } from "./worker-launcher.ts";
 
 export const workerIdFor = (conversationId: number): string => `worker-${conversationId}`;
@@ -53,8 +53,13 @@ export async function dispatchWorker(
     throw new ProjectError("invalid_message", "Worker prompt must not be empty.");
   const resume = input.resume;
   const existing = resume === undefined ? undefined : await readWorker(harness, resume, context);
+  const profile =
+    input.profile ??
+    (input.ticketId === undefined
+      ? undefined
+      : (await readTicket(harness, input.ticketId, context)).profile);
   const plan = await launcher.planStart({
-    ...(input.profile === undefined ? {} : { profile: input.profile }),
+    ...(profile === undefined ? {} : { profile }),
   });
   return harness.commit(async (tx) => {
     const now = Date.now();
@@ -66,9 +71,9 @@ export async function dispatchWorker(
       if (worker.status === "running" || worker.status === "stopping") {
         throw new ProjectError("worker_busy", `Worker ${existing.id} is still ${worker.status}.`);
       }
-      const change = input.profile === undefined ? { cwd: plan.cwd } : plan.agent;
+      const change = profile === undefined ? { cwd: plan.cwd } : plan.agent;
       await configure(tx, worker.conversationId as ConversationId, change);
-      if (input.profile !== undefined) {
+      if (profile !== undefined) {
         if (plan.profileId !== undefined) worker.profile = plan.profileId;
         if (plan.model !== undefined) worker.model = plan.model;
       }

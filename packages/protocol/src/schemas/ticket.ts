@@ -1,4 +1,14 @@
-import { arr, lit, num, obj, oneOf, opt, type Static, str } from "@earendil-works/pi-schema";
+import {
+  arr,
+  lit,
+  nullable,
+  num,
+  obj,
+  oneOf,
+  opt,
+  type Static,
+  str,
+} from "@earendil-works/pi-schema";
 import { WorkerIdSchema } from "./common.ts";
 
 export const TicketIdSchema = str({ pattern: "^tk-[a-z0-9]{8}$" });
@@ -12,6 +22,7 @@ export const TicketSchema = obj({
   title: str({ minLength: 1 }),
   body: str(),
   progress: opt(str()),
+  profile: opt(str({ minLength: 1 })),
   status: TicketStatusSchema,
   workerId: opt(WorkerIdSchema),
   createdAt: num(),
@@ -22,6 +33,7 @@ export type Ticket = Static<typeof TicketSchema>;
 export const CreateTicketProperties = {
   title: str({ minLength: 1 }),
   body: opt(str()),
+  profile: opt(str({ minLength: 1 })),
 } as const;
 export const CreateTicketRequestSchema = obj(CreateTicketProperties);
 export type CreateTicketRequest = Static<typeof CreateTicketRequestSchema>;
@@ -30,6 +42,7 @@ export const UpdateTicketProperties = {
   title: opt(str({ minLength: 1 })),
   body: opt(str()),
   progress: opt(str()),
+  profile: opt(nullable(str())),
   status: opt(TicketStatusSchema),
 } as const;
 export const UpdateTicketRequestSchema = obj(UpdateTicketProperties);

@@ -156,3 +156,64 @@ test("Ticket board CRUD, auto-bind on dispatch, Worker workspace injection, tick
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("Ticket draft profiles persist, clear, and default Worker dispatch", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "eevee-ticket-profiles-"));
+  const faux = fauxProvider({ models: [{ id: MODEL_ID }, { id: "faux-2" }] });
+  faux.setResponses([fauxAssistantMessage("Done"), fauxAssistantMessage("Done")]);
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const project = await openProject(new MemoryStorage(), {
+    projectId: "profiles",
+    config: createProjectConfigCell({
+      workspaces: [dir],
+      modelProfiles: {
+        profiles: [
+          {
+            id: "quick",
+            description: "Fast",
+            model: { provider: faux.provider.id, modelId: MODEL_ID },
+          },
+          {
+            id: "precise",
+            description: "Careful",
+            model: { provider: faux.provider.id, modelId: "faux-2" },
+          },
+        ],
+      },
+    }),
+    models: () => models,
+  });
+  try {
+    const draft = await project.tickets.create({ title: "Draft", profile: "quick" });
+    assert.equal(draft.profile, "quick");
+    assert.equal((await project.tickets.list())[0]?.profile, "quick");
+    assert.equal(
+      (await project.tickets.update(draft.id, { profile: " precise " })).profile,
+      "precise",
+    );
+
+    const inherited = await project.workers.dispatch({ ticketId: draft.id, prompt: "Start" });
+    assert.equal(inherited.profile, "precise");
+    assert.equal(inherited.model?.modelId, "faux-2");
+    assert.equal((await project.tickets.get(draft.id)).profile, "precise");
+
+    const other = await project.tickets.create({ title: "Other", profile: "precise" });
+    const overridden = await project.workers.dispatch({
+      ticketId: other.id,
+      prompt: "Start",
+      profile: "quick",
+    });
+    assert.equal(overridden.profile, "quick");
+    assert.equal(overridden.model?.modelId, MODEL_ID);
+
+    const clear = await project.tickets.create({ title: "Clear", profile: "quick" });
+    assert.equal((await project.tickets.update(clear.id, { profile: null })).profile, undefined);
+    await project.tickets.update(clear.id, { profile: "quick" });
+    await project.tickets.update(clear.id, { profile: "" });
+    assert.equal((await project.tickets.get(clear.id)).profile, undefined);
+  } finally {
+    await project.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

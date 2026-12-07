@@ -62,6 +62,7 @@ function Workbench({
   edit,
   create,
   settings,
+  settingsOpen,
   report,
   overlay,
   setOverlay,
@@ -73,6 +74,7 @@ function Workbench({
   edit: (id?: string) => void;
   create: () => void;
   settings: (section?: SettingsSection) => void;
+  settingsOpen: boolean;
   report?: ReadinessReport;
   overlay?: Overlay;
   setOverlay: (overlay?: Overlay) => void;
@@ -565,11 +567,12 @@ function Workbench({
             hidden={center === "inbox" || detailExpanded}
             start={openNav}
             end={openInspector}
+            openModels={() => settings("providers")}
+            settingsOpen={settingsOpen}
             readiness={
               attention && {
                 summary: attention.summary,
                 blocksRouter: attention.blocksRouter,
-                open: fixReadiness,
               }
             }
             activity={
@@ -755,6 +758,7 @@ export function App() {
           edit={editProject}
           create={newProject}
           settings={openSettings}
+          settingsOpen={dialog?.kind === "settings"}
           report={report}
           overlay={overlay}
           setOverlay={setOverlay}

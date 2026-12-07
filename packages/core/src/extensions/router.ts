@@ -122,7 +122,7 @@ export function createRouterExtension(deps: {
     defineTool({
       name: "worker",
       description:
-        "Dispatch a background Worker, send a follow-up/steer message to one, list Workers or stop one. Final replies arrive automatically.",
+        "Dispatch a background Worker, send a follow-up/steer message to one, list Workers or stop one. When dispatching a Ticket, omit profile to honor its draft profile. Final replies arrive automatically.",
       parameters: union([
         obj({ action: lit("dispatch"), ...DispatchWorkerProperties }),
         obj({

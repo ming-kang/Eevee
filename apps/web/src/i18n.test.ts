@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { THINKING_LEVELS } from "@eevee/protocol";
 import {
   dictionaries,
   LOCALE_STORAGE_KEY,
@@ -7,6 +8,7 @@ import {
   translate,
   writeLocale,
 } from "./i18n-core.ts";
+import { thinkingLevelLabel } from "./model-picker-core.ts";
 
 test("resolves the locale using a valid preference or the browser language", () => {
   assert.equal(readLocale(undefined, "ZH-Hant-TW"), "zh-CN");
@@ -56,4 +58,14 @@ test("interpolates numbers and text without altering missing parameters", () => 
     "工作区（另有 0 项）",
   );
   assert.equal(translate("en", "Switch theme: {theme}"), "Switch theme: {theme}");
+});
+
+test("thinking levels stay in English in both locales", () => {
+  const labels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+  assert.deepEqual(THINKING_LEVELS.map(thinkingLevelLabel), labels);
+  for (const dictionary of Object.values(dictionaries)) {
+    for (const level of labels) {
+      assert.equal(Object.hasOwn(dictionary, level), false);
+    }
+  }
 });

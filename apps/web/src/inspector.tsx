@@ -1,8 +1,17 @@
-import type { MemoryForestNode, Note, ProjectSummary, Ticket, Worker } from "@eevee/protocol";
+import type {
+  MemoryForestNode,
+  ModelChoice,
+  Note,
+  ProjectSummary,
+  Ticket,
+  Worker,
+} from "@eevee/protocol";
 import {
   ArrowLeft,
   ArrowUp,
+  Check,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   Circle,
   FileText,
@@ -23,6 +32,8 @@ import {
   type SetStateAction,
   useCallback,
   useEffect,
+  useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -34,6 +45,8 @@ import { Documents } from "./documents.tsx";
 import { workerDraftKey } from "./drafts.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
+import { thinkingLevelLabel } from "./model-picker-core.ts";
+import { usePickerPopover } from "./picker-popover.ts";
 import { showToast } from "./toast.tsx";
 import { ConfirmDialog, Empty, ErrorLine } from "./ui.tsx";
 import { useDraft } from "./use-draft.ts";
@@ -52,6 +65,146 @@ function WorkerStatus({ worker }: { worker: Worker }) {
       <span className="ev-dot" aria-hidden="true" />
       {t(worker.status)}
     </span>
+  );
+}
+
+function modelLabel(model: ModelChoice, full = false) {
+  return [
+    full ? `${model.provider}/${model.modelId}` : model.modelId,
+    model.thinkingLevel && thinkingLevelLabel(model.thinkingLevel),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function WorkerProfile({ worker }: { worker: Worker }) {
+  const { data } = useQuery(api.getModelProfiles);
+  const { t } = useI18n();
+  const label = worker.profile ?? worker.model?.modelId;
+  if (!label) return null;
+  const profile = data?.profiles.find(({ id }) => id === worker.profile);
+  const title = [label, profile?.description, worker.model && modelLabel(worker.model, true)]
+    .filter(Boolean)
+    .join("\n");
+  return (
+    <span className="worker-profile-pill" title={title}>
+      <span className="sr-only">{t("Model profile")}: </span>
+      {label}
+    </span>
+  );
+}
+
+function TicketProfilePicker({
+  projectId,
+  ticket,
+  action,
+}: {
+  projectId: string;
+  ticket: Ticket;
+  action: ReturnType<typeof useAction>;
+}) {
+  const { t } = useI18n();
+  const { data, error } = useQuery(api.getModelProfiles);
+  const { open, setOpen, close, position, trigger, popover } = usePickerPopover("down", 340);
+  const id = useId();
+  const label = ticket.profile ?? t("Default");
+  useLayoutEffect(() => {
+    if (!open) return;
+    const panel = popover.current;
+    (
+      panel?.querySelector<HTMLButtonElement>('[aria-pressed="true"]') ??
+      panel?.querySelector("button")
+    )?.focus();
+  }, [open, popover]);
+
+  function select(profile: string | null) {
+    close(true);
+    void action.run(async () => {
+      await api.updateTicket(projectId, ticket.id, { profile });
+    });
+  }
+  return (
+    <>
+      <button
+        type="button"
+        className="composer-hint picker-trigger board-profile-trigger"
+        ref={trigger}
+        aria-label={`${t("Model profile")}: ${label}`}
+        aria-haspopup="dialog"
+        aria-controls={open ? id : undefined}
+        aria-expanded={open}
+        disabled={action.busy}
+        onClick={() => setOpen(!open)}
+      >
+        <span className="truncate">{label}</span>
+        <ChevronDown />
+      </button>
+      {open && (
+        <div
+          popover="manual"
+          className="picker-surface picker-popover profile-popover"
+          ref={popover}
+          id={id}
+          role="dialog"
+          aria-label={t("Model profile")}
+          style={position}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              close(true);
+            }
+            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+              event.preventDefault();
+              const buttons = Array.from(popover.current?.querySelectorAll("button") ?? []);
+              const row =
+                event.target instanceof HTMLButtonElement ? buttons.indexOf(event.target) : -1;
+              buttons[
+                (row + buttons.length + (event.key === "ArrowDown" ? 1 : -1)) % buttons.length
+              ]?.focus();
+            }
+          }}
+        >
+          <div className="picker-scroll scroll">
+            <button
+              type="button"
+              className="picker-row"
+              aria-pressed={!ticket.profile}
+              onClick={() => select(null)}
+            >
+              <span className="picker-check">{!ticket.profile && <Check />}</span>
+              {t("Default")}
+            </button>
+            {data?.profiles.map((profile) => (
+              <button
+                type="button"
+                className="picker-row profile-row"
+                key={profile.id}
+                aria-pressed={ticket.profile === profile.id}
+                onClick={() => select(profile.id)}
+              >
+                <span className="picker-check">{ticket.profile === profile.id && <Check />}</span>
+                <span className="profile-row-details">
+                  <span className="profile-row-heading">
+                    <span className="truncate">{profile.id}</span>
+                    <span
+                      className="profile-model truncate"
+                      title={modelLabel(profile.model, true)}
+                    >
+                      {modelLabel(profile.model)}
+                    </span>
+                  </span>
+                  <span className="profile-description truncate" title={profile.description}>
+                    {profile.description}
+                  </span>
+                </span>
+              </button>
+            ))}
+            <ErrorLine message={error} />
+          </div>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -137,6 +290,19 @@ export function BoardDetail({
         </button>
         <div className="grow" />
         {worker && <WorkerStatus worker={worker} />}
+        {worker ? (
+          <WorkerProfile worker={worker} />
+        ) : (
+          ticket &&
+          !ticket.workerId && (
+            <TicketProfilePicker
+              key={ticket.id}
+              projectId={projectId}
+              ticket={ticket}
+              action={action}
+            />
+          )
+        )}
         {ticket && (
           <button
             type="button"

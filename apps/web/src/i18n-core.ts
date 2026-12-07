@@ -235,8 +235,14 @@ const zhCN = {
   Reasoning: "推理强度",
   Default: "默认",
   "Select model": "选择模型",
+  "Choose model": "选择模型",
+  "Search models…": "搜索模型…",
+  "No matching models": "没有匹配的模型",
+  "Manage models…": "管理模型…",
+  "Could not set model": "无法设置模型",
   Unavailable: "不可用",
   "Profile name": "配置名称",
+  "Model profile": "模型配置",
   "Remove profile": "移除配置",
   Scope: "范围",
   Global: "全局",
@@ -289,6 +295,7 @@ const zhCN = {
   Working: "处理中",
   Compacting: "正在压缩上下文",
   "Set up models": "设置模型",
+  "Set up model": "设置模型",
   "{count} Workers running": "{count} 个 Worker 运行中",
 };
 

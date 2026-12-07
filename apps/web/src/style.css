@@ -5,6 +5,7 @@
 @import "./styles/tokens.css";
 @import "./styles/settings.css";
 @import "./styles/global-commands.css";
+@import "./styles/pickers.css";
 
 @layer base {
   html { font-size: 15px; }

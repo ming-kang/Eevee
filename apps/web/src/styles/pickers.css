@@ -1,0 +1,63 @@
+@layer components {
+  .picker-trigger { @apply inline-flex min-w-0 items-center gap-1.5; }
+  .picker-trigger > svg { @apply size-3 text-subtle; }
+  .composer-footer .picker-trigger { max-width: min(18rem, 55%); }
+  .picker-surface {
+    @apply rounded-(--ev-radius) bg-surface text-ink;
+    box-shadow: var(--ev-shadow-prominent);
+  }
+  .picker-popover {
+    @apply fixed m-0 min-h-0 flex-col overflow-visible border-0 p-1;
+    inset: auto;
+  }
+  .picker-popover:popover-open { display: flex; }
+  .picker-scroll { @apply max-h-[min(24rem,50vh)] flex-auto overscroll-contain; }
+  .model-search { @apply relative shrink-0 px-1 pt-1 pb-2; }
+  .model-search > svg { @apply pointer-events-none absolute top-3.5 left-3.5 size-3.5 text-subtle; }
+  .model-search input[type="search"] { @apply h-8 rounded-(--ev-radius) py-0 pr-2 pl-8 text-xs; }
+  .model-search input:focus-visible { outline-offset: 0; }
+  .picker-group { @apply px-3 pt-2 pb-1 text-[11px] font-medium text-subtle; }
+  .picker-row, .model-level-toggle {
+    @apply flex h-[30px] min-w-0 items-center gap-2 rounded-md px-2 text-left text-xs;
+  }
+  .picker-row { @apply w-full; }
+  .picker-row:hover, .picker-row:focus-visible, .model-slot[data-active="true"], .model-slot:hover {
+    background: var(--ev-hover);
+  }
+  .picker-row:focus-visible, .model-level-toggle:focus-visible { outline-offset: -2px; }
+  .picker-check { @apply flex size-3.5 shrink-0 items-center justify-center text-accent; }
+  .picker-check > svg { @apply size-3.5; }
+  .model-slot { @apply flex rounded-md; }
+  .model-slot .picker-row { @apply flex-1; }
+  .model-slot .picker-row:hover { background: transparent; }
+  .model-slot .picker-row[aria-disabled="true"] { @apply cursor-not-allowed text-subtle; }
+  .model-level-toggle { @apply shrink-0 text-subtle hover:text-ink; }
+  .model-level-toggle > svg { @apply size-3.5; }
+  .picker-manage {
+    @apply mt-1 h-[34px] shrink-0 rounded-t-none border-t border-line px-2 text-muted hover:text-ink;
+  }
+  .picker-manage > svg { @apply size-3.5; }
+  .model-levels { @apply fixed w-[150px] p-1; }
+  .model-levels[data-inline="true"] {
+    @apply static my-1 ml-6 w-auto border-l border-line bg-transparent py-0;
+    box-shadow: none;
+  }
+  .model-levels .picker-row { font-family: var(--ev-font-mono); }
+  .picker-hover-bridge { @apply fixed w-2 bg-transparent; }
+  .board-profile-trigger, .worker-profile-pill { @apply max-w-[9rem]; }
+  .worker-profile-pill {
+    @apply truncate rounded-full bg-fill px-2 py-0.5 text-xs text-muted;
+    box-shadow: var(--ev-shadow-stroke);
+  }
+  .picker-popover .profile-row {
+    @apply h-auto min-h-12 items-start py-1.5;
+  }
+  .profile-row .picker-check { @apply mt-0.5; }
+  .profile-row-details { @apply grid min-w-0 grow gap-0.5; }
+  .profile-row-heading { @apply grid grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)] items-baseline gap-2 font-medium; }
+  .profile-model {
+    @apply text-right text-[11px] font-normal text-subtle;
+    font-family: var(--ev-font-mono);
+  }
+  .profile-description { @apply text-[11px] text-muted; }
+}

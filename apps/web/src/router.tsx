@@ -23,8 +23,10 @@ import { Transcript, useConversation } from "./conversation.tsx";
 import { hasDraft, isLongPaste, routerDraftKey, routerDraftMessage } from "./drafts.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
+import { ModelCascader } from "./model-picker.tsx";
 import { workspaceUrl } from "./preview.ts";
 import { ProjectAvatar } from "./projects.tsx";
+import { refreshReadiness } from "./readiness.tsx";
 import { showToast } from "./toast.tsx";
 import { asRecord } from "./transcript.ts";
 import { ErrorLine } from "./ui.tsx";
@@ -138,6 +140,70 @@ function WelcomeEmptySurface({
 
 const categoryIcons = { note: FileText, ticket: TicketIcon, file: File };
 
+const loadAvailableModels = (signal: AbortSignal) => api.listModels({ available: true, signal });
+
+function RouterModelPicker({
+  view,
+  readiness,
+  openModels,
+  settingsOpen,
+}: {
+  view?: ConversationViewPayload;
+  readiness?: RouterReadiness;
+  openModels: () => void;
+  settingsOpen: boolean;
+}) {
+  const { t } = useI18n();
+  const revision = Number(settingsOpen);
+  const { data } = useQuery(loadAvailableModels, revision);
+  const { data: settings } = useQuery(api.getSettings, revision);
+  const [saved, setSaved] = useState<typeof settings>();
+  const action = useAction();
+  useLayoutEffect(() => {
+    if (settingsOpen) setSaved(undefined);
+  }, [settingsOpen]);
+  const agent = parseConversationView(view).agent;
+  const active = agent.model && {
+    ...agent.model,
+    ...(agent.thinkingLevel ? { thinkingLevel: agent.thinkingLevel } : {}),
+  };
+  if (!data?.models.length) {
+    return (
+      <button
+        type="button"
+        className="composer-hint"
+        title={readiness && t(readiness.summary)}
+        onClick={openModels}
+      >
+        <span className="attention-dot" aria-hidden="true" />
+        {t("Set up model")}
+      </button>
+    );
+  }
+  return (
+    <ModelCascader
+      models={data.models}
+      value={(saved ?? settings)?.models?.router ?? active ?? null}
+      placement="up"
+      manage={openModels}
+      disabled={action.busy}
+      onChange={(router) =>
+        void action.run(async () => {
+          try {
+            setSaved(await api.patchSettings({ models: { router } }));
+            refreshReadiness();
+          } catch (error) {
+            showToast(
+              "Could not set model",
+              error instanceof Error ? error.message : String(error),
+            );
+          }
+        })
+      }
+    />
+  );
+}
+
 function Composer({
   projectId,
   notes,
@@ -148,6 +214,8 @@ function Composer({
   stop,
   stopping,
   readiness,
+  openModels,
+  settingsOpen,
 }: {
   projectId: string;
   notes: Note[];
@@ -158,6 +226,8 @@ function Composer({
   stop?: () => void;
   stopping: boolean;
   readiness?: RouterReadiness;
+  openModels: () => void;
+  settingsOpen: boolean;
 }) {
   const { t } = useI18n();
   const { draft, store, busy, error, storageError } = state;
@@ -474,17 +544,12 @@ function Composer({
           >
             <Paperclip />
           </button>
-          {readiness?.blocksRouter && (
-            <button
-              type="button"
-              className="composer-hint"
-              title={t(readiness.summary)}
-              onClick={readiness.open}
-            >
-              <span className="attention-dot" aria-hidden="true" />
-              {t("Set up models")}
-            </button>
-          )}
+          <RouterModelPicker
+            view={view}
+            readiness={readiness}
+            openModels={openModels}
+            settingsOpen={settingsOpen}
+          />
           <div className="composer-actions">
             <ContextUsageMeter view={view} />
             {stop && (
@@ -522,7 +587,6 @@ function Composer({
 export type RouterReadiness = {
   summary: LocaleKey;
   blocksRouter: boolean;
-  open: () => void;
 };
 
 export function Router({
@@ -536,6 +600,8 @@ export function Router({
   hidden,
   activity,
   readiness,
+  openModels,
+  settingsOpen,
   start,
   end,
 }: {
@@ -549,6 +615,8 @@ export function Router({
   hidden: boolean;
   activity?: ReactNode;
   readiness?: RouterReadiness;
+  openModels: () => void;
+  settingsOpen: boolean;
   start?: ReactNode;
   end?: ReactNode;
 }) {
@@ -620,6 +688,8 @@ export function Router({
           view={view}
           stopping={action.busy}
           readiness={readiness}
+          openModels={openModels}
+          settingsOpen={settingsOpen}
           stop={
             running
               ? () =>

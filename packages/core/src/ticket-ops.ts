@@ -54,6 +54,7 @@ export async function createTicketInTx(
   now = Date.now(),
 ): Promise<Ticket> {
   const title = ticketTitle(input.title);
+  const profile = input.profile?.trim();
   const doc = await tx.doc(TicketsDoc);
   let id: TicketId;
   do id = `tk-${randomBytes(4).toString("hex")}`;
@@ -63,6 +64,7 @@ export async function createTicketInTx(
     title,
     body: input.body ?? "",
     status: "open",
+    ...(profile ? { profile } : {}),
     ...(input.workerId === undefined ? {} : { workerId: input.workerId }),
     createdAt: now,
     updatedAt: now,
@@ -109,6 +111,11 @@ export function updateTicket(
     if (input.title !== undefined) ticket.title = ticketTitle(input.title);
     if (input.body !== undefined) ticket.body = input.body;
     if (input.progress !== undefined) ticket.progress = input.progress;
+    if (input.profile !== undefined) {
+      const profile = input.profile?.trim();
+      if (profile) ticket.profile = profile;
+      else delete ticket.profile;
+    }
     if (input.status !== undefined) ticket.status = input.status;
     ticket.updatedAt = Date.now();
     return copyTicket(ticket);
