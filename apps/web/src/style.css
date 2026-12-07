@@ -316,7 +316,12 @@
   .thoughts-toggle { @apply block w-full rounded-md px-2 py-1 text-left hover:bg-fill; }
   .thoughts-label { @apply flex items-center gap-1.5 text-xs font-medium; }
   .thoughts-label svg { @apply size-3.5; }
-  .thinking-preview { @apply mt-1 block h-[4.5em] overflow-hidden whitespace-pre pl-5 text-xs leading-[1.5] italic; }
+  .thinking-preview {
+    @apply mt-1 block max-h-[4.5em] overflow-hidden whitespace-pre-wrap break-words pl-5 text-xs leading-[1.5] italic;
+  }
+  .thinking-preview[data-overflow="true"] {
+    mask-image: linear-gradient(to bottom, transparent 0%, #000 32%, #000 100%);
+  }
   .thoughts-body { @apply max-h-72 whitespace-pre-wrap border-l border-line pl-3 text-sm leading-relaxed; }
   .run-feedback { @apply grid gap-1 rounded-lg border border-line bg-surface px-3 py-2 text-xs text-muted; }
   .run-feedback > div { @apply flex flex-wrap items-center gap-2; }

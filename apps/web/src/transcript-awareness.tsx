@@ -65,6 +65,16 @@ export function useTranscriptTps(view?: ConversationViewPayload, live?: ParsedCo
 export function Thoughts({ text, active }: { text: string; active?: boolean }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
+  const preview = useRef<HTMLSpanElement>(null);
+  const trimmed = text.trim();
+
+  useLayoutEffect(() => {
+    const node = preview.current;
+    if (!node || !active || open || !trimmed) return;
+    node.scrollTop = node.scrollHeight;
+    node.dataset.overflow = node.scrollHeight > node.clientHeight + 1 ? "true" : "false";
+  }, [trimmed, active, open]);
+
   return (
     <div className="thoughts">
       <button
@@ -77,18 +87,9 @@ export function Thoughts({ text, active }: { text: string; active?: boolean }) {
           <ChevronRight className={open ? "rotate-90" : ""} />
           {t(active ? "Thinking…" : "Thoughts")}
         </span>
-        {active && !open && (
-          <span className="thinking-preview" aria-hidden="true">
-            {text
-              .trimEnd()
-              .split(/\r?\n/)
-              .slice(-3)
-              .map((line, index) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: rolling preview rows are visual slots.
-                <span className="block truncate" key={index}>
-                  {line || "\u00a0"}
-                </span>
-              ))}
+        {active && !open && trimmed && (
+          <span className="thinking-preview" ref={preview} aria-hidden="true">
+            {trimmed}
           </span>
         )}
       </button>
