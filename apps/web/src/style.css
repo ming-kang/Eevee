@@ -1,4 +1,6 @@
 @import "tailwindcss";
+@import "@earendil-works/elanor-fonts/mallos-serif.css";
+@import "@earendil-works/elanor-fonts/commit-mono.css";
 
 @import "./styles/tokens.css";
 @import "./styles/settings.css";
@@ -6,7 +8,18 @@
 
 @layer base {
   html { font-size: 15px; }
-  body { @apply bg-canvas font-sans text-ink text-sm antialiased; }
+  body {
+    @apply bg-canvas font-sans text-ink text-sm;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+  code, pre, kbd, samp {
+    font-family: var(--ev-font-mono);
+    font-feature-settings: "calt";
+    font-variant-numeric: tabular-nums;
+  }
+  svg.lucide { stroke-width: 1.65; }
   button, summary { @apply cursor-pointer; }
   button:disabled { @apply cursor-not-allowed opacity-40; }
   :focus-visible { @apply outline-2 outline-offset-2 outline-accent; }
@@ -23,12 +36,38 @@
   summary > svg, button > svg, a > svg, h1 > svg, h2 > svg { @apply size-4 shrink-0; }
   [hidden] { display: none !important; }
   ::selection { background: var(--ev-accent-soft); }
-  * { scrollbar-width: thin; scrollbar-color: var(--ev-border-strong) transparent; }
+  * { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+  @media (hover: hover) {
+    *:hover { scrollbar-color: var(--ev-scrollbar) transparent; }
+  }
+  @supports selector(::-webkit-scrollbar) {
+    * { --ev-scrollbar-thumb: transparent; scrollbar-width: auto; scrollbar-color: auto; }
+    *:hover { scrollbar-color: auto; }
+    *::-webkit-scrollbar { width: 5px; height: 5px; }
+    *::-webkit-scrollbar-track { background: transparent; }
+    *::-webkit-scrollbar-thumb {
+      background: var(--ev-scrollbar-thumb);
+      border-radius: 999px;
+    }
+    @media (hover: hover) {
+      *:hover { --ev-scrollbar-thumb: var(--ev-scrollbar); }
+      *::-webkit-scrollbar-thumb:hover { background: var(--ev-scrollbar-hover); }
+    }
+  }
+}
+
+@property --ev-scrollbar-thumb {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
 }
 
 @layer components {
   .pane { @apply flex min-h-0 min-w-0 flex-1 flex-col; }
-  .scroll { @apply min-h-0 overflow-auto; }
+  .scroll {
+    @apply min-h-0 overflow-auto;
+    transition: scrollbar-color var(--ev-fast) var(--ev-ease-out), --ev-scrollbar-thumb var(--ev-fast) var(--ev-ease-out);
+  }
   .stack { @apply flex flex-col gap-3; }
   .inset { @apply px-4 py-4; }
   .bar {
@@ -42,6 +81,7 @@
   }
   .button, .primary, .icon, .tab {
     @apply inline-flex shrink-0 items-center justify-center gap-2 rounded-lg text-sm font-medium transition-colors;
+    transition-timing-function: var(--ev-ease-out);
   }
   .button { @apply min-h-8 border border-line-strong bg-canvas px-3 py-1.5 hover:bg-fill; }
   .primary { @apply min-h-8 bg-accent px-3 py-1.5; color: var(--ev-accent-fg); }
@@ -51,6 +91,7 @@
   .button[aria-pressed="true"], .icon[aria-pressed="true"] { @apply bg-fill text-ink; }
   .row {
     @apply flex min-h-9 w-full min-w-0 items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left transition-colors;
+    transition-timing-function: var(--ev-ease-out);
   }
   .row:hover { background: var(--ev-hover); }
   .row > svg { @apply text-subtle; }
@@ -93,7 +134,7 @@
   .project-avatar { @apply size-8 shrink-0 rounded-lg bg-canvas object-contain ring-1 ring-line; }
   .project-menu > summary .project-avatar { @apply size-6; }
   .project-popover {
-    @apply absolute top-[calc(100%+0.5rem)] left-0 right-0 max-h-[50vh] overflow-auto rounded-xl border border-line bg-canvas p-1.5;
+    @apply absolute top-[calc(100%+0.5rem)] left-0 right-0 max-h-[50vh] overflow-auto rounded-xl bg-canvas p-1.5;
     box-shadow: var(--ev-shadow-prominent);
     animation: ev-rise var(--ev-fast) var(--ev-ease-out);
   }
@@ -166,7 +207,7 @@
   .notice { @apply min-w-0 rounded-lg border border-line bg-surface px-3 py-2 text-muted; }
   .notice-action { @apply mt-2 inline-flex min-h-7 items-center gap-1 rounded-md px-2 text-xs font-semibold text-accent hover:bg-fill; }
   .notice-action > svg { @apply size-3.5; }
-  .user-message { @apply max-w-[88%] self-end rounded-2xl rounded-br-md bg-fill px-4 py-2.5 leading-relaxed; }
+  .user-message { @apply max-w-[88%] self-end rounded-2xl rounded-br-md bg-fill px-4 py-2.5 leading-relaxed; font-family: var(--ev-font-prose); }
   .message-images { @apply flex flex-wrap gap-2; }
   .message-images + p { @apply mt-2; }
   .message-images button { @apply overflow-hidden rounded-lg border border-line bg-surface; }
@@ -198,34 +239,45 @@
   .message:is(:hover, :focus-within) .assistant-footer { @apply opacity-100; }
   @media (hover: none) { .assistant-footer { @apply opacity-100; } }
   .assistant-footer > .transcript-action { @apply -ml-1; }
-  .transcript-find { @apply absolute right-3 top-2 z-20 flex w-[min(calc(100%-1.5rem),22rem)] items-center gap-1 rounded-(--ev-radius) border border-line-strong bg-canvas px-1.5 py-1 text-muted shadow-sm; }
+  .transcript-find { @apply absolute right-3 top-2 z-20 flex w-[min(calc(100%-1.5rem),22rem)] items-center gap-1 rounded-(--ev-radius) bg-canvas px-1.5 py-1 text-muted; box-shadow: var(--ev-shadow-panel); }
   .transcript-find > svg { @apply mx-1 size-4 shrink-0; }
   .transcript-find > input { @apply min-w-0 flex-1 bg-transparent py-1 text-sm text-ink outline-none; }
   .transcript-find > span { @apply min-w-9 whitespace-nowrap text-right text-xs tabular-nums; }
   .transcript-frame [data-match="true"] { outline: 1px solid var(--ev-accent); outline-offset: 3px; }
-  ::highlight(transcript-find) { color: var(--ev-fg); background-color: var(--ev-accent-soft); text-decoration: underline; }
+  ::highlight(transcript-find) { color: inherit; background-color: color-mix(in oklab, var(--ev-warning) 58%, transparent); }
   .jump-latest { @apply absolute bottom-3 left-1/2 z-10 size-8 -translate-x-1/2 rounded-full border border-line-strong bg-canvas shadow-sm; }
   .conversation-outline { display: none; }
   @container (min-width: 860px) {
     .conversation-outline { @apply absolute right-3 top-[calc(var(--ev-header-h)+0.25rem)] z-10 block text-xs; }
     .conversation-outline > summary { @apply ml-auto grid size-8 list-none place-items-center rounded-(--ev-radius) text-subtle hover:bg-fill hover:text-ink; }
     .conversation-outline > summary > svg { @apply size-4; }
-    .conversation-outline > nav { @apply absolute right-0 mt-1 grid max-h-[55vh] w-56 overflow-auto rounded-lg border border-line-strong bg-canvas p-1 shadow-md; }
+    .conversation-outline > nav { @apply absolute right-0 mt-1 grid max-h-[55vh] w-56 overflow-auto rounded-lg bg-canvas p-1; box-shadow: var(--ev-shadow-panel); }
     .conversation-outline > nav > span { @apply px-2 py-1.5 font-semibold text-muted; }
     .conversation-outline button { @apply truncate rounded px-2 py-1.5 text-left text-ink hover:bg-fill; }
     .conversation-outline button[data-heading="true"] { @apply pl-4 text-muted; }
   }
-  .composer { @apply mx-auto w-full max-w-(--ev-chat-max) shrink-0 px-(--ev-gutter) pb-5 pt-2; }
+  .router { container-type: inline-size; }
+  .composer-dock { @apply relative shrink-0; }
+  .composer-dock[data-has-messages="true"]::before {
+    content: "";
+    position: absolute;
+    inset: -26px 0 auto;
+    height: 26px;
+    pointer-events: none;
+    background: linear-gradient(to top, var(--ev-bg) 16%, transparent);
+  }
+  .composer { @apply mx-auto w-full max-w-(--ev-chat-max) px-(--ev-gutter) pb-5 pt-2; }
   .composer-box {
-    @apply relative min-w-0 rounded-2xl border border-line-strong bg-canvas transition-colors;
+    @apply relative min-w-0 rounded-2xl border border-transparent bg-surface transition-colors;
     box-shadow: var(--ev-shadow-panel);
+    transition-timing-function: var(--ev-ease-out);
   }
   .composer-box:focus-within { border-color: color-mix(in oklab, var(--ev-fg) 26%, transparent); }
   .composer-box[data-drag-over="true"] { @apply border-dashed border-accent; box-shadow: 0 0 0 3px var(--ev-accent-soft); }
   .composer-drop-label { @apply pointer-events-none absolute right-2 top-2 z-20 flex items-center gap-1.5 rounded-lg border border-line bg-canvas px-2.5 py-1.5 text-xs font-semibold text-accent; }
   .composer-drop-label svg, .stop-router svg { @apply size-3.5; }
   .composer-box textarea {
-    @apply block max-h-64 min-h-16 resize-none rounded-2xl border-0 px-4 py-3.5 outline-none;
+    @apply block max-h-64 min-h-16 resize-none rounded-2xl border-0 bg-transparent px-4 py-3.5 outline-none;
   }
   .composer-footer { @apply flex items-center gap-1 px-2 pb-2; }
   .composer-actions { @apply ml-auto flex items-center gap-1.5; }
@@ -242,7 +294,7 @@
   .attachment-remove { @apply grid size-6 shrink-0 place-items-center rounded-md text-muted hover:bg-canvas hover:text-ink; }
   .attachment-remove svg { @apply size-3; }
   .suggestions {
-    @apply absolute bottom-full z-10 mb-2 max-h-[min(22rem,43dvh)] w-full overflow-auto rounded-xl border border-line bg-canvas p-1.5;
+    @apply absolute bottom-full z-10 mb-2 max-h-[min(22rem,43dvh)] w-full overflow-auto rounded-xl bg-canvas p-1.5;
     box-shadow: var(--ev-shadow-prominent);
     animation: ev-rise var(--ev-fast) var(--ev-ease-out);
   }
@@ -250,7 +302,7 @@
   .suggestion-group h2 { @apply flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-muted; }
   .suggestion-group h2 svg { @apply size-3.5; }
   .suggestion-group .row { @apply min-h-8 pl-8 text-sm; }
-  .attachment-preview { @apply fixed inset-0 m-auto max-h-[90dvh] max-w-[min(54rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-line-strong bg-canvas text-ink; box-shadow: var(--ev-shadow-prominent); }
+  .attachment-preview { @apply fixed inset-0 m-auto max-h-[90dvh] max-w-[min(54rem,calc(100vw-2rem))] overflow-hidden rounded-2xl bg-canvas text-ink; box-shadow: var(--ev-shadow-prominent); }
   .attachment-preview::backdrop { background: rgb(7 11 17 / 86%); }
   .attachment-preview-panel { @apply grid max-h-[90dvh] min-w-[min(19rem,calc(100vw-2rem))] grid-rows-[auto_minmax(0,1fr)]; }
   .attachment-preview header { @apply flex items-center gap-1 border-b border-line px-2 py-1.5; }
@@ -367,7 +419,7 @@
   .welcome { @apply grid min-h-dvh place-content-center justify-items-center gap-4 bg-canvas p-6; }
   .welcome .project-avatar { @apply size-20; }
   .welcome h1 { @apply text-2xl tracking-tight; }
-  .modal { @apply fixed overflow-auto border border-line bg-canvas text-ink; box-shadow: var(--ev-shadow-prominent); }
+  .modal { @apply fixed overflow-auto bg-canvas text-ink; box-shadow: var(--ev-shadow-prominent); }
   .modal[open] { animation: ev-modal-fade var(--ev-fast) var(--ev-ease-out); }
   .modal { @apply inset-0 m-auto max-h-[90dvh] w-[min(34rem,calc(100vw-2rem))] rounded-2xl; }
   .modal::backdrop { background: var(--ev-backdrop); }
@@ -389,7 +441,11 @@
   .character img { @apply aspect-square w-full object-contain; }
   .character .character-logo { @apply size-3.5; }
 
-  .markdown { @apply min-w-0 text-[15px] leading-[1.65] break-words; }
+  .markdown { @apply min-w-0 text-[15px] leading-[1.65] break-words; font-family: var(--ev-font-prose); }
+  :root[data-prose-font="mono"] :is(.markdown, .user-message) {
+    font-feature-settings: "calt";
+    font-variant-numeric: tabular-nums;
+  }
   .markdown > :first-child { @apply mt-0; }
   .markdown > :last-child { @apply mb-0; }
   .markdown p, .markdown ul, .markdown ol, .markdown blockquote, .markdown table, .markdown pre { @apply my-3; }

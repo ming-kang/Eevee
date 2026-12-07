@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { resolveTheme, THEME_PRESETS } from "./theme.ts";
+import { runInNewContext } from "node:vm";
+import { resolveTheme, setChatWidth, setProseFont, THEME_PRESETS } from "./theme.ts";
 
 test("default and invalid preferences follow the OS with Paper", () => {
   assert.deepEqual(resolveTheme(undefined, false), {
@@ -27,4 +29,51 @@ test("all presets persist independently of the preferred scheme", () => {
       assert.deepEqual(theme, { preference: scheme, preset: id, scheme });
     }
   }
+});
+
+test("reading preferences persist and apply to the root immediately and at startup", (t) => {
+  const dataset: DOMStringMap = {};
+  const values = new Map<string, string>();
+  const localStorage = {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  };
+  const document = { documentElement: { dataset } };
+  for (const [key, value] of Object.entries({ document, window: { localStorage } })) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { value, configurable: true });
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, key, previous);
+      else Reflect.deleteProperty(globalThis, key);
+    });
+  }
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const boot = html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+  assert.ok(boot);
+  const bootDataset: DOMStringMap = {};
+  const bootContext = {
+    document: { documentElement: { dataset: bootDataset } },
+    localStorage,
+    matchMedia: () => ({ matches: false }),
+  };
+  for (const [proseFont, chatWidth] of [
+    ["sans", "wide"],
+    ["mono", "wide"],
+    ["wenkai", "standard"],
+  ] as const) {
+    setProseFont(proseFont);
+    setChatWidth(chatWidth);
+    assert.equal(values.get("eevee-prose-font"), proseFont);
+    assert.equal(values.get("eevee-chat-width"), chatWidth);
+    assert.equal(dataset.proseFont, proseFont);
+    assert.equal(dataset.chatWidth, chatWidth);
+    runInNewContext(boot, bootContext);
+    assert.equal(bootDataset.proseFont, proseFont);
+    assert.equal(bootDataset.chatWidth, chatWidth);
+  }
+  values.set("eevee-prose-font", "invalid");
+  values.set("eevee-chat-width", "invalid");
+  runInNewContext(boot, bootContext);
+  assert.equal(bootDataset.proseFont, "wenkai");
+  assert.equal(bootDataset.chatWidth, "standard");
 });

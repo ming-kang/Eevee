@@ -1,14 +1,16 @@
 <!doctype html>
-<html lang="en" data-theme-preset="paper">
+<html lang="en" data-theme-preset="paper" data-prose-font="wenkai" data-chat-width="standard">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <script>
       (() => {
-        let preference, preset;
+        let preference, preset, proseFont, chatWidth;
         try {
           preference = localStorage.getItem("eevee-theme");
           preset = localStorage.getItem("eevee-theme-preset");
+          proseFont = localStorage.getItem("eevee-prose-font");
+          chatWidth = localStorage.getItem("eevee-chat-width");
         } catch {}
         const scheme = preference === "light" || preference === "dark"
           ? preference
@@ -17,6 +19,8 @@
           colorScheme: scheme,
           theme: scheme,
           themePreset: ["paper", "slate", "graphite", "lagoon"].includes(preset) ? preset : "paper",
+          proseFont: proseFont === "sans" || proseFont === "mono" ? proseFont : "wenkai",
+          chatWidth: chatWidth === "wide" ? "wide" : "standard",
         });
       })();
     </script>

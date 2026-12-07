@@ -8,9 +8,30 @@ const modes = [
   ["dark", "Dark", Moon],
 ] as const;
 
+const readingFonts = [
+  ["wenkai", "Serif"],
+  ["sans", "Sans"],
+  ["mono", "Mono"],
+] as const;
+
+const chatWidths = [
+  ["standard", "Standard"],
+  ["wide", "Wide"],
+] as const;
+
 export function Appearance() {
   const { t, locale, setLocale } = useI18n();
-  const { preference, scheme, preset, setPreference, setPreset } = useTheme();
+  const {
+    preference,
+    scheme,
+    preset,
+    proseFont,
+    chatWidth,
+    setPreference,
+    setPreset,
+    setProseFont,
+    setChatWidth,
+  } = useTheme();
   return (
     <div className="appearance stack">
       <h3 id="appearance-mode">{t("Color scheme")}</h3>
@@ -50,8 +71,36 @@ export function Appearance() {
           </button>
         ))}
       </fieldset>
+      <h3 id="appearance-font">{t("Reading Font")}</h3>
+      <fieldset className="segments appearance-modes" aria-labelledby="appearance-font">
+        {readingFonts.map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            className="tab"
+            aria-pressed={proseFont === value}
+            onClick={() => setProseFont(value)}
+          >
+            {t(label)}
+          </button>
+        ))}
+      </fieldset>
+      <h3 id="appearance-width">{t("Chat Width")}</h3>
+      <fieldset className="segments appearance-pair" aria-labelledby="appearance-width">
+        {chatWidths.map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            className="tab"
+            aria-pressed={chatWidth === value}
+            onClick={() => setChatWidth(value)}
+          >
+            {t(label)}
+          </button>
+        ))}
+      </fieldset>
       <h3 id="appearance-language">{t("Language / 语言")}</h3>
-      <fieldset className="segments appearance-languages" aria-labelledby="appearance-language">
+      <fieldset className="segments appearance-pair" aria-labelledby="appearance-language">
         <button
           type="button"
           className="tab"

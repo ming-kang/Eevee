@@ -610,24 +610,26 @@ export function Router({
           return { entries: [...result.entries].reverse() };
         }}
       />
-      <Composer
-        projectId={projectId}
-        notes={notes}
-        tickets={tickets}
-        state={state}
-        textarea={textarea}
-        view={view}
-        stopping={action.busy}
-        readiness={readiness}
-        stop={
-          running
-            ? () =>
-                void action.run(async () => {
-                  await api.pauseRouter(projectId);
-                })
-            : undefined
-        }
-      />
+      <div className="composer-dock" data-has-messages={!!view?.entries.length}>
+        <Composer
+          projectId={projectId}
+          notes={notes}
+          tickets={tickets}
+          state={state}
+          textarea={textarea}
+          view={view}
+          stopping={action.busy}
+          readiness={readiness}
+          stop={
+            running
+              ? () =>
+                  void action.run(async () => {
+                    await api.pauseRouter(projectId);
+                  })
+              : undefined
+          }
+        />
+      </div>
     </section>
   );
 }

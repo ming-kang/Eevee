@@ -1,5 +1,6 @@
 :root {
   --ev-canvas: oklch(97.4% 0.005 88);
+  --ev-bg: var(--ev-canvas);
   --ev-sidebar: oklch(96.2% 0.006 84);
   --ev-surface: oklch(99.4% 0.002 90);
   --ev-fill: oklch(93.2% 0.007 82);
@@ -27,23 +28,43 @@
   --ev-ansi-magenta: oklch(52% 0.15 322);
   --ev-backdrop: rgb(0 0 0 / 0.28);
   --ev-shadow-strength: 0.78;
+  --ev-scrollbar: color-mix(in oklab, var(--ev-fg) 16%, transparent);
+  --ev-scrollbar-hover: color-mix(in oklab, var(--ev-fg) 28%, transparent);
   --ev-radius: 10px;
   --ev-radius-card: var(--ev-radius);
   --ev-subheader-h: 40px;
   --ev-danger: oklch(54% 0.17 24);
   --ev-positive: oklch(49% 0.14 152);
   --ev-warning-fg: oklch(49% 0.105 76);
-  --ev-shadow-panel: 0 1px 2px rgb(0 0 0 / calc(0.035 * var(--ev-shadow-strength))), 0 6px 16px rgb(0 0 0 / calc(0.04 * var(--ev-shadow-strength)));
-  --ev-shadow-prominent: 0 2px 8px rgb(0 0 0 / calc(0.055 * var(--ev-shadow-strength))), 0 16px 32px -8px rgb(0 0 0 / calc(0.085 * var(--ev-shadow-strength)));
+  --ev-hairline: 1px;
+  --ev-shadow-stroke: 0 0 0 var(--ev-hairline) var(--ev-border);
+  --ev-shadow-panel:
+    var(--ev-shadow-stroke),
+    0 1px 2px oklch(20% 0.008 72 / calc(0.035 * var(--ev-shadow-strength))),
+    0 6px 16px oklch(20% 0.008 72 / calc(0.04 * var(--ev-shadow-strength)));
+  --ev-shadow-prominent:
+    var(--ev-shadow-stroke),
+    0 2px 8px oklch(20% 0.008 72 / calc(0.055 * var(--ev-shadow-strength))),
+    0 16px 32px -8px oklch(20% 0.008 72 / calc(0.085 * var(--ev-shadow-strength)));
   --ev-header-h: 48px;
-  --ev-chat-max: 760px;
+  --ev-chat-max: clamp(680px, 72cqi, 760px);
   --ev-gutter: clamp(16px, 4vw, 32px);
   --ev-fast: 120ms;
   --ev-ease-out: cubic-bezier(0.165, 0.84, 0.44, 1);
-  --ev-font-ui: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
-  --ev-font-mono: "Maple Mono NF CN", "Maple Mono NF", "Commit Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
+  --ev-font-wenkai: "LXGW WenKai", "LXGW WenKai Screen", "Mallos Serif", "Inter", system-ui, -apple-system, sans-serif;
+  --ev-font-system-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --ev-font-mono: "Maple Mono NF CN", "Maple Mono NF", "Commit Mono", ui-monospace, "Cascadia Code", "Consolas", monospace;
+  --ev-font-prose: var(--ev-font-wenkai);
   color-scheme: light;
 }
+
+@media (min-resolution: 1.5dppx) {
+  :root { --ev-hairline: 0.5px; }
+}
+
+:root[data-chat-width="wide"] { --ev-chat-max: clamp(820px, 86cqi, 940px); }
+:root[data-prose-font="sans"] { --ev-font-prose: var(--ev-font-system-sans); }
+:root[data-prose-font="mono"] { --ev-font-prose: var(--ev-font-mono); }
 
 :root[data-theme="dark"],
 :root[data-color-scheme="dark"] {
@@ -171,7 +192,7 @@
 }
 
 @theme inline {
-  --font-sans: var(--ev-font-ui);
+  --font-sans: var(--ev-font-wenkai);
   --font-mono: var(--ev-font-mono);
   --color-canvas: var(--ev-canvas);
   --color-surface: var(--ev-surface);

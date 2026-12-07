@@ -16,9 +16,9 @@
   .settings-tabs .row[aria-current="true"] > svg { @apply text-accent; }
   .settings-content { @apply px-(--ev-gutter) pt-6 pb-7; }
   .settings-heading { @apply mb-5 text-xl tracking-tight; }
-  .appearance h3:not(:first-child) { @apply mt-5; }
+  .appearance h3:not(:first-child) { @apply mt-3; }
   .appearance-modes { @apply max-w-sm; }
-  .segments.appearance-languages { @apply w-fit grid-cols-2; }
+  .segments.appearance-pair { @apply w-fit grid-cols-2; }
   .appearance-presets { @apply grid grid-cols-2 gap-3 lg:grid-cols-4; }
   .appearance-preset {
     @apply grid min-w-0 gap-4 border border-line-strong p-3 text-left font-semibold;

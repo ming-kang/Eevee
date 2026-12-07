@@ -3,6 +3,8 @@ import { useSyncExternalStore } from "react";
 export type ThemePreference = "system" | "light" | "dark";
 export type ThemeScheme = "light" | "dark";
 export type ThemePreset = "paper" | "slate" | "graphite" | "lagoon";
+export type ProseFont = "wenkai" | "sans" | "mono";
+export type ChatWidth = "standard" | "wide";
 
 export type ThemePresetMeta = {
   readonly id: ThemePreset;
@@ -94,6 +96,8 @@ export const THEME_PRESETS: readonly ThemePresetMeta[] = [
 export const THEME_STORAGE_KEY = "eevee-theme";
 export const THEME_PRESET_STORAGE_KEY = "eevee-theme-preset";
 export const DEFAULT_THEME_PRESET: ThemePreset = "paper";
+const PROSE_FONT_STORAGE_KEY = "eevee-prose-font";
+const CHAT_WIDTH_STORAGE_KEY = "eevee-chat-width";
 
 export function resolveTheme(storage: Pick<Storage, "getItem"> | undefined, prefersDark: boolean) {
   const storedPreference = storage?.getItem(THEME_STORAGE_KEY);
@@ -106,11 +110,19 @@ export function resolveTheme(storage: Pick<Storage, "getItem"> | undefined, pref
   return { preference, preset, scheme };
 }
 
+function resolveAppearance(storage: Pick<Storage, "getItem"> | undefined, prefersDark: boolean) {
+  const font = storage?.getItem(PROSE_FONT_STORAGE_KEY);
+  const width = storage?.getItem(CHAT_WIDTH_STORAGE_KEY);
+  const proseFont: ProseFont = font === "sans" || font === "mono" ? font : "wenkai";
+  const chatWidth: ChatWidth = width === "wide" ? width : "standard";
+  return { ...resolveTheme(storage, prefersDark), proseFont, chatWidth };
+}
+
 const media =
   typeof window === "undefined" ? undefined : window.matchMedia("(prefers-color-scheme: dark)");
-let currentTheme = resolveTheme(undefined, media?.matches ?? false);
+let currentTheme = resolveAppearance(undefined, media?.matches ?? false);
 try {
-  if (media) currentTheme = resolveTheme(window.localStorage, media.matches);
+  if (media) currentTheme = resolveAppearance(window.localStorage, media.matches);
 } catch {}
 
 const listeners = new Set<() => void>();
@@ -122,10 +134,15 @@ function subscribe(listener: () => void) {
 }
 const getSnapshot = () => currentTheme;
 
-function applyTheme(root: HTMLElement, { preset, scheme }: typeof currentTheme) {
+function applyTheme(
+  root: HTMLElement,
+  { preset, scheme, proseFont, chatWidth }: typeof currentTheme,
+) {
   root.dataset.colorScheme = scheme;
   root.dataset.theme = scheme;
   root.dataset.themePreset = preset;
+  root.dataset.proseFont = proseFont;
+  root.dataset.chatWidth = chatWidth;
 }
 
 function update(next: typeof currentTheme) {
@@ -157,6 +174,22 @@ function setPreset(preset: ThemePreset) {
   update({ ...currentTheme, preset });
 }
 
+export function setProseFont(proseFont: ProseFont) {
+  persist(PROSE_FONT_STORAGE_KEY, proseFont);
+  update({ ...currentTheme, proseFont });
+}
+
+export function setChatWidth(chatWidth: ChatWidth) {
+  persist(CHAT_WIDTH_STORAGE_KEY, chatWidth);
+  update({ ...currentTheme, chatWidth });
+}
+
 export function useTheme() {
-  return { ...useSyncExternalStore(subscribe, getSnapshot), setPreference, setPreset };
+  return {
+    ...useSyncExternalStore(subscribe, getSnapshot),
+    setPreference,
+    setPreset,
+    setProseFont,
+    setChatWidth,
+  };
 }
