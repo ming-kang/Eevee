@@ -156,6 +156,8 @@ function ContextMeterButton({
   const { open, setOpen, close, position, trigger, popover } = usePickerPopover<HTMLElement>(
     "up",
     300,
+    180,
+    "center",
   );
   const heading = t("Context used {percent}%", { percent });
 

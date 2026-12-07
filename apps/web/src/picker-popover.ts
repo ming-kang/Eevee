@@ -4,6 +4,7 @@ export function usePickerPopover<Panel extends HTMLElement = HTMLDivElement>(
   placement: "up" | "down",
   preferredWidth: number | "trigger",
   minWidth = 180,
+  align: "start" | "center" = "start",
 ) {
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState<CSSProperties>({});
@@ -24,7 +25,8 @@ export function usePickerPopover<Panel extends HTMLElement = HTMLDivElement>(
       const desired =
         preferredWidth === "trigger" ? Math.max(rect.width, minWidth) : preferredWidth;
       const width = Math.min(desired, viewport.clientWidth - 16);
-      const left = Math.max(8, Math.min(rect.left, viewport.clientWidth - width - 8));
+      const desiredLeft = align === "center" ? rect.left + rect.width / 2 - width / 2 : rect.left;
+      const left = Math.max(8, Math.min(desiredLeft, viewport.clientWidth - width - 8));
       const north = rect.top - 16;
       const south = viewport.clientHeight - rect.bottom - 16;
       const up = placement === "up" ? north >= Math.min(260, south) : south < Math.min(260, north);
@@ -56,6 +58,6 @@ export function usePickerPopover<Panel extends HTMLElement = HTMLDivElement>(
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);
     };
-  }, [open, placement, preferredWidth, minWidth]);
+  }, [open, placement, preferredWidth, minWidth, align]);
   return { open, setOpen, close, position, trigger, popover };
 }
