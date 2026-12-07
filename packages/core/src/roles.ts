@@ -30,7 +30,15 @@ export const WORKER_EXTENSIONS = [
   WORKER_EXTENSION,
 ] as const;
 
-export const ROUTER_COLLAB_TOOLS = ["note", "ticket", "worker", "ask_user"] as const;
+export const ROUTER_COLLAB_TOOLS = [
+  "note",
+  "ticket",
+  "dispatch_worker",
+  "message_worker",
+  "list_workers",
+  "stop_worker",
+  "ask_user",
+] as const;
 
 export const WORKER_COLLAB_TOOLS = ["ticket_progress"] as const;
 

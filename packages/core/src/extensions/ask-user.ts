@@ -1,5 +1,6 @@
+import { StringEnum } from "@earendil-works/pi-ai";
 import { defineTool, type ToolExecutionResult } from "@earendil-works/pi-durable";
-import { arr, obj, oneOf, opt, type Static, str } from "@earendil-works/pi-schema";
+import { arr, bool, obj, opt, type Static, str } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
 import {
   type AskUserToolDetails,
@@ -7,15 +8,27 @@ import {
   InboxItemSchema,
   InboxKindSchema,
   InboxStatusSchema,
-  QuestionItemSchema,
 } from "@eevee/protocol";
 import { ProjectError } from "../errors.ts";
 import { type CreateInboxItemInput, createInboxItem } from "../inbox-ops.ts";
 import { toolErrorResult } from "./tool-result.ts";
 
+const AskUserOptionSchema = obj({
+  label: str({ minLength: 1 }),
+  description: opt(str()),
+  preview: opt(str()),
+});
+
+const AskUserQuestionSchema = obj({
+  question: str({ minLength: 1 }),
+  options: opt(arr(AskUserOptionSchema)),
+  recommended: opt(str()),
+  multiSelect: opt(bool()),
+});
+
 const AskUserParameters = obj({
   kind: opt(
-    oneOf(["question", "review", "failure"], {
+    StringEnum(["question", "review", "failure"] as const, {
       description: "Inbox item kind: 'question' (default), 'review', or 'failure'",
     }),
   ),
@@ -26,7 +39,7 @@ const AskUserParameters = obj({
     }),
   ),
   questions: opt(
-    arr(QuestionItemSchema, {
+    arr(AskUserQuestionSchema, {
       minItems: 1,
       maxItems: 6,
       description: "Structured questions when kind='question'",
@@ -80,7 +93,14 @@ export function normalizeAskUserArgs(raw: unknown): Static<typeof AskUserParamet
         const entry = asObject(item) ?? (typeof item === "string" ? { question: item } : undefined);
         if (!entry) return item;
         const merged = items.length === 1 ? { ...flat, ...entry } : { ...entry };
-        if (merged.options !== undefined) merged.options = maybeJson(merged.options);
+        if (merged.options !== undefined) {
+          const parsedOptions = maybeJson(merged.options);
+          merged.options = Array.isArray(parsedOptions)
+            ? parsedOptions.map((option) =>
+                typeof option === "string" ? { label: option } : option,
+              )
+            : parsedOptions;
+        }
         if (merged.multiSelect === "true" || merged.multiSelect === "false") {
           merged.multiSelect = merged.multiSelect === "true";
         }

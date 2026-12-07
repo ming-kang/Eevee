@@ -77,6 +77,7 @@ export {
   createMcpResultSchema,
   type McpToolCaller,
   type McpToolDetails,
+  sanitizeMcpToolParameters,
 } from "./tools.ts";
 export {
   DEFAULT_TIMEOUT_MS as DEFAULT_MCP_TIMEOUT_MS,

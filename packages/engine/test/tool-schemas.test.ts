@@ -1,0 +1,124 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Tool } from "@earendil-works/pi-ai";
+import { makeStrictJsonSchema } from "@earendil-works/pi-ai/api/constrained-sampling";
+import type { ToolRegistration } from "@earendil-works/pi-durable";
+import {
+  createCodemodeExtension,
+  createCodingToolsExtension,
+  createReadonlyToolsExtension,
+  createTasksExtension,
+} from "@eevee/agent";
+import {
+  createRouterExtension,
+  createWorkerExtension,
+  DEFAULT_PROJECT_LIMITS,
+  type ProjectConfig,
+} from "@eevee/core";
+import { createMcpResourceTools, McpConnectionPool, McpView } from "@eevee/mcp";
+import { createMemoryExtension } from "@eevee/memory";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function findSchemaIssues(node: unknown, path = "$"): string[] {
+  if (!isRecord(node)) return [];
+  const issues: string[] = [];
+  if (typeof node.type !== "string") {
+    issues.push(`${path}: missing explicit string "type"`);
+  }
+  for (const forbidden of ["const", "anyOf", "oneOf", "allOf", "not"]) {
+    if (forbidden in node) issues.push(`${path}.${forbidden}`);
+  }
+  if (isRecord(node.properties)) {
+    for (const [key, value] of Object.entries(node.properties)) {
+      issues.push(...findSchemaIssues(value, `${path}.properties.${key}`));
+    }
+  }
+  if (node.items !== undefined) {
+    issues.push(...findSchemaIssues(node.items, `${path}.items`));
+  }
+  return issues;
+}
+
+function assertProviderCompatibleTool(tool: ToolRegistration): void {
+  const schema = tool.parameters as Record<string, unknown>;
+  assert.equal(
+    schema.type,
+    "object",
+    `tool "${tool.name}" must declare root type "object" (got ${JSON.stringify(schema.type)})`,
+  );
+  assert.ok(isRecord(schema.properties), `tool "${tool.name}" must declare root properties object`);
+  assert.deepEqual(
+    findSchemaIssues(schema),
+    [],
+    `tool "${tool.name}" has provider-incompatible schema nodes`,
+  );
+  assert.doesNotThrow(
+    () => makeStrictJsonSchema(tool.parameters as Tool["parameters"]),
+    `tool "${tool.name}" must be compatible with strict JSON-schema constrained sampling`,
+  );
+}
+
+test("all built-in Eevee tools expose cross-provider strict-compatible object parameter schemas", async () => {
+  const config = (): ProjectConfig => ({
+    title: "Schema Check",
+    workspaces: ["."],
+    limits: DEFAULT_PROJECT_LIMITS,
+    modelSlots: {},
+    modelProfiles: { profiles: [] },
+    skillPolicy: {},
+  });
+  const router = createRouterExtension({
+    config,
+    dispatch: async () => {
+      throw new Error("unused");
+    },
+    message: async () => {
+      throw new Error("unused");
+    },
+    stop: async () => {
+      throw new Error("unused");
+    },
+  });
+  const worker = createWorkerExtension({ config });
+  const coding = createCodingToolsExtension({ powerShell: true, searchTools: true });
+  const readonlyTools = createReadonlyToolsExtension();
+  const tasks = createTasksExtension();
+  const codemode = createCodemodeExtension();
+  const memory = createMemoryExtension({ resolve: () => undefined });
+  const pool = new McpConnectionPool({});
+  const mcpView = new McpView({ pool });
+  const mcpResources = createMcpResourceTools({
+    host: {
+      listResourceServers: () => [],
+      listResources: async () => [],
+      listResourcesPage: async () => ({ resources: [] }),
+      listResourceTemplates: async () => [],
+      listResourceTemplatesPage: async () => ({ resourceTemplates: [] }),
+      readResource: async () => ({ contents: [] }),
+    },
+  });
+
+  try {
+    const allTools: ToolRegistration[] = [
+      ...(router.tools ?? []),
+      ...(worker.tools ?? []),
+      ...(coding.tools ?? []),
+      ...(readonlyTools.tools ?? []),
+      ...(tasks.tools ?? []),
+      ...(codemode.tools ?? []),
+      ...(memory.tools ?? []),
+      ...(mcpView.extension().tools ?? []),
+      ...mcpResources,
+    ];
+    assert.ok(allTools.length >= 24, `expected at least 24 built-in tools, got ${allTools.length}`);
+    for (const tool of allTools) {
+      assertProviderCompatibleTool(tool);
+    }
+  } finally {
+    await mcpView.close();
+    await pool.close();
+  }
+});

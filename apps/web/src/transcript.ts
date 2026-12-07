@@ -431,6 +431,14 @@ export function toolSummary(step: ToolStep): string {
       return join(text("action"), text("title") ?? text("reference"));
     case "ticket":
       return join(text("action"), text("ticketId"), text("title"));
+    case "dispatch_worker":
+      return join(text("ticketId") ?? text("resume"), text("description") ?? text("prompt"));
+    case "message_worker":
+      return join(text("workerId"), text("content"));
+    case "list_workers":
+      return "";
+    case "stop_worker":
+      return join(text("workerId"));
     case "worker":
       return join(
         text("action"),
@@ -471,6 +479,10 @@ const toolActions = {
   ls: "List directory",
   note: "Manage notes",
   ticket: "Manage tickets",
+  dispatch_worker: "Dispatch Worker",
+  message_worker: "Message Worker",
+  list_workers: "List Workers",
+  stop_worker: "Stop Worker",
   worker: "Manage Workers",
   tasks: "Manage background tasks",
   tool_search: "Search tools",

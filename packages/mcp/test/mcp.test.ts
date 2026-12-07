@@ -37,6 +37,7 @@ import {
   resolveEffectiveMcpServers,
   resolveServerEnv,
   resolveServerHeaders,
+  sanitizeMcpToolParameters,
   synthesizeOfflineMcpSnapshots,
   validateMcpServerEntry,
 } from "../src/index.ts";
@@ -665,6 +666,68 @@ test("adaptMcpTools applies exposure, naming, replay hints, and converts transpo
   assert.deepEqual(required(calls[0]).args, { query: "pineapple" });
   assert.equal(required(calls[0]).timeoutMs, 1234);
   assert.equal(required(calls[0]).signal, controller.signal);
+});
+
+test("sanitizeMcpToolParameters guarantees a root object schema without top-level combinators", () => {
+  const fromAnyOf = sanitizeMcpToolParameters({
+    anyOf: [
+      {
+        type: "object",
+        properties: { action: { enum: ["a"] }, id: { type: "string" } },
+        required: ["action", "id"],
+      },
+      {
+        type: "object",
+        properties: { action: { enum: ["b"] }, query: { type: "string" } },
+        required: ["action"],
+      },
+    ],
+  });
+  assert.equal(fromAnyOf.type, "object");
+  assert.equal("anyOf" in fromAnyOf, false);
+  assert.deepEqual(Object.keys(fromAnyOf.properties as Record<string, unknown>).sort(), [
+    "action",
+    "id",
+    "query",
+  ]);
+  assert.equal(
+    (fromAnyOf.properties as Record<string, Record<string, unknown>>).action?.type,
+    "string",
+  );
+  assert.deepEqual(fromAnyOf.required, ["action"]);
+
+  const fromAllOf = sanitizeMcpToolParameters({
+    allOf: [
+      { type: "object", properties: { a: { type: "string" } }, required: ["a"] },
+      { type: "object", properties: { b: { type: "number" } }, required: ["b"] },
+    ],
+  });
+  assert.equal(fromAllOf.type, "object");
+  assert.equal("allOf" in fromAllOf, false);
+  assert.deepEqual(fromAllOf.required, ["a", "b"]);
+
+  const fromNonObject = sanitizeMcpToolParameters({ type: "string" });
+  assert.deepEqual(fromNonObject, { type: "object", properties: {} });
+
+  const [adapted] = adaptMcpTools({
+    server: "quirky",
+    config: { command: "x", exposure: "direct" },
+    tools: [
+      tool("union_tool", "Union tool", {
+        inputSchema: {
+          oneOf: [
+            { type: "object", properties: { x: { type: "string" } }, required: ["x"] },
+            { type: "object", properties: { y: { type: "number" } }, required: ["y"] },
+          ],
+        },
+      }),
+    ],
+    timeoutMs: 1000,
+    callTool: async () => ({ content: [] }),
+  });
+  const params = required(adapted).parameters as Record<string, unknown>;
+  assert.equal(params.type, "object");
+  assert.equal("oneOf" in params, false);
 });
 
 test("McpView renders no section without enabled servers", async () => {

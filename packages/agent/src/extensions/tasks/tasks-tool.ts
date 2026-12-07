@@ -1,4 +1,5 @@
 import type { Context } from "@earendil-works/chord/context";
+import { StringEnum } from "@earendil-works/pi-ai";
 import {
   type ConversationDocFamilyToken,
   type ConversationId,
@@ -8,7 +9,7 @@ import {
   type ToolExecutionResult,
   type Tx,
 } from "@earendil-works/pi-durable";
-import { arr, bool, num, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
+import { arr, bool, num, obj, opt, str } from "@earendil-works/pi-schema";
 import {
   BackgroundTaskRecordSchema,
   TASK_FILTER_MAX_CONTEXT_LINES,
@@ -313,14 +314,14 @@ export function createTasksTool(manager: TaskManager) {
       description: `Inspect and control background tasks started by bash or powershell. list shows active and recent finished background tasks; read returns a task's output (${TASK_READ_MIN_BYTES}..${TASK_READ_MAX_BYTES} bytes, default ${TASK_READ_DEFAULT_BYTES}, tail mode, with sinceBytes/endByte cursors and filter/contextLines search); kill stops an active task.`,
       parameters: obj(
         {
-          action: oneOf(["list", "read", "kill"], {
+          action: StringEnum(["list", "read", "kill"] as const, {
             description: "list tasks, read a task's output, or kill an active task",
           }),
           taskId: opt(
             str({ description: "Task id or unique prefix (required for read and kill)" }),
           ),
           status: opt(
-            oneOf(["all", "active", "finished"], {
+            StringEnum(["all", "active", "finished"] as const, {
               description: "Filter listed tasks by state (list, default all)",
             }),
           ),
@@ -330,7 +331,7 @@ export function createTasksTool(manager: TaskManager) {
             }),
           ),
           mode: opt(
-            oneOf(["head", "tail"], {
+            StringEnum(["head", "tail"] as const, {
               description: "Read from the start (head) or the end (tail, default)",
             }),
           ),

@@ -63,7 +63,15 @@ test("Router uses readonly tools and binary-forest memory in prompt-cache extens
   assert.equal(router.has(AGENT_EXTENSIONS.codingTools), false);
   assert.equal(router.has(AGENT_EXTENSIONS.tasks), false);
   assert.equal(router.has(AGENT_EXTENSIONS.cachedCompaction), false);
-  assert.deepEqual(ROUTER_COLLAB_TOOLS, ["note", "ticket", "worker", "ask_user"]);
+  assert.deepEqual(ROUTER_COLLAB_TOOLS, [
+    "note",
+    "ticket",
+    "dispatch_worker",
+    "message_worker",
+    "list_workers",
+    "stop_worker",
+    "ask_user",
+  ]);
 });
 
 test("Worker uses coding tools, tasks, and cached compaction", () => {

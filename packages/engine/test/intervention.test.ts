@@ -508,7 +508,7 @@ test("answerInbox and dismissInbox handle valid answers, 404, 400 count mismatch
           multiSelect: true,
           options: [
             { label: "Lint", description: "Check style", preview: "`npm run lint`" },
-            "Tests",
+            { label: "Tests" },
           ],
         });
       }

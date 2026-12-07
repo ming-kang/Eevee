@@ -77,6 +77,113 @@ export type AdaptMcpToolsOptions = {
   readonly saveOutput?: McpOutputSaver;
 };
 
+const ROOT_COMBINATORS = ["allOf", "anyOf", "oneOf"] as const;
+
+function mergeRootBranches(
+  branches: readonly unknown[],
+  mode: (typeof ROOT_COMBINATORS)[number],
+  targetProperties: Record<string, unknown>,
+  existingRequired: readonly string[],
+): string[] {
+  const objectBranches = branches.filter((branch): branch is Record<string, unknown> =>
+    isRecord(branch),
+  );
+  const branchRequiredSets: Set<string>[] = [];
+  for (const branch of objectBranches) {
+    if (isRecord(branch.properties)) {
+      for (const [key, propSchema] of Object.entries(branch.properties)) {
+        if (!(key in targetProperties)) targetProperties[key] = propSchema;
+      }
+    }
+    const req = Array.isArray(branch.required)
+      ? branch.required.filter((item): item is string => typeof item === "string")
+      : [];
+    branchRequiredSets.push(new Set(req));
+  }
+  const required = new Set(existingRequired);
+  if (mode === "allOf") {
+    for (const set of branchRequiredSets) {
+      for (const key of set) required.add(key);
+    }
+  } else if (branchRequiredSets.length > 0) {
+    const [first, ...rest] = branchRequiredSets;
+    for (const key of first ?? []) {
+      if (rest.every((set) => set.has(key))) required.add(key);
+    }
+  }
+  return [...required];
+}
+
+function inferEnumType(values: readonly unknown[]): string | undefined {
+  if (values.length === 0) return undefined;
+  const first = typeof values[0];
+  if (
+    (first === "string" || first === "number" || first === "boolean") &&
+    values.every((item) => typeof item === first)
+  ) {
+    return first;
+  }
+  return undefined;
+}
+
+function ensureTypedSubschemas(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map((item) => ensureTypedSubschemas(item));
+  if (!isRecord(node)) return node;
+  const copy: Record<string, unknown> = { ...node };
+  if (copy.type === undefined && Array.isArray(copy.enum)) {
+    const inferred = inferEnumType(copy.enum);
+    if (inferred !== undefined) copy.type = inferred;
+  }
+  if (isRecord(copy.properties)) {
+    const nextProps: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(copy.properties)) {
+      nextProps[key] = ensureTypedSubschemas(value);
+    }
+    copy.properties = nextProps;
+  }
+  if (copy.items !== undefined) copy.items = ensureTypedSubschemas(copy.items);
+  for (const key of ROOT_COMBINATORS) {
+    if (Array.isArray(copy[key])) copy[key] = copy[key].map((item) => ensureTypedSubschemas(item));
+  }
+  return copy;
+}
+
+export function sanitizeMcpToolParameters(
+  schema: Record<string, unknown>,
+): Record<string, unknown> {
+  const normalized = normalizeMcpInputSchema(schema);
+  const {
+    anyOf: rootAnyOf,
+    oneOf: rootOneOf,
+    allOf: rootAllOf,
+    not: _rootNot,
+    ...rest
+  } = normalized;
+  const properties: Record<string, unknown> = isRecord(rest.properties)
+    ? { ...rest.properties }
+    : {};
+  let required = Array.isArray(rest.required)
+    ? rest.required.filter((item): item is string => typeof item === "string")
+    : [];
+
+  for (const [mode, branches] of [
+    ["allOf", rootAllOf],
+    ["anyOf", rootAnyOf],
+    ["oneOf", rootOneOf],
+  ] as const) {
+    if (Array.isArray(branches)) {
+      required = mergeRootBranches(branches, mode, properties, required);
+    }
+  }
+
+  return ensureTypedSubschemas({
+    ...rest,
+    type: "object",
+    properties,
+    ...(required.length > 0 ? { required } : rest.required !== undefined ? { required: [] } : {}),
+  }) as Record<string, unknown>;
+}
+
 export function adaptMcpTools(options: AdaptMcpToolsOptions): ToolRegistration[] {
   const { server, config } = options;
   const taken = new Set<string>();
@@ -92,7 +199,7 @@ export function adaptMcpTools(options: AdaptMcpToolsOptions): ToolRegistration[]
       name,
       description:
         tool.description?.trim() || title || `MCP tool ${tool.name} from server ${server}`,
-      parameters: normalizeMcpInputSchema(tool.inputSchema),
+      parameters: sanitizeMcpToolParameters(tool.inputSchema),
       structuredOutputSchema: createMcpResultSchema(tool.outputSchema),
       ...(exposure === "deferred" ? { deferred: true } : {}),
       replay: tool.annotations?.readOnlyHint === true ? "safe" : "unsafe",

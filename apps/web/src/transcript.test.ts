@@ -50,6 +50,20 @@ test("uses concise semantic tool summaries without dumping argument bodies", () 
     ["note", { action: "read", reference: "n1" }, "Manage notes", "read · n1"],
     ["ticket", { action: "update", ticketId: "t1" }, "Manage tickets", "update · t1"],
     [
+      "dispatch_worker",
+      { ticketId: "tk-12345678", description: "Audit dependencies" },
+      "Dispatch Worker",
+      "tk-12345678 · Audit dependencies",
+    ],
+    [
+      "message_worker",
+      { workerId: "worker-2", content: "Check lint too" },
+      "Message Worker",
+      "worker-2 · Check lint too",
+    ],
+    ["list_workers", {}, "List Workers", ""],
+    ["stop_worker", { workerId: "worker-2" }, "Stop Worker", "worker-2"],
+    [
       "worker",
       { action: "dispatch", description: "Audit dependencies" },
       "Manage Workers",

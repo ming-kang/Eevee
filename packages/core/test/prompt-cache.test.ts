@@ -122,8 +122,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
         if (text.includes("router-turn-1")) {
           return fauxAssistantMessage(
             [
-              fauxToolCall("worker", {
-                action: "dispatch",
+              fauxToolCall("dispatch_worker", {
                 description: "cachew",
                 prompt: "worker-turn-1",
               }),
@@ -137,7 +136,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
         if (text.includes("worker-turn-2")) return fauxAssistantMessage("worker-done-2");
         if (text.includes("worker-done-2")) return fauxAssistantMessage("router-saw-worker-2");
       }
-      if (last?.role === "toolResult" && last.toolName === "worker")
+      if (last?.role === "toolResult" && last.toolName === "dispatch_worker")
         return fauxAssistantMessage("started cachew");
       throw new Error(`unexpected context: ${JSON.stringify(context.messages)}`);
     };
@@ -183,8 +182,12 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     ]);
     assert.equal(routerBaseline.sections?.preamble, ROUTER_PREAMBLE);
     assert.equal(routerBaseline.sections?.instructions, undefined);
-    assert.ok(routerBaseline.sections?.tools?.includes("- worker:"));
+    assert.ok(routerBaseline.sections?.tools?.includes("- dispatch_worker:"));
+    assert.ok(routerBaseline.sections?.tools?.includes("- message_worker:"));
+    assert.ok(routerBaseline.sections?.tools?.includes("- list_workers:"));
+    assert.ok(routerBaseline.sections?.tools?.includes("- stop_worker:"));
     assert.ok(routerBaseline.sections?.tools?.includes("- note:"));
+    assert.ok(routerBaseline.sections?.tools?.includes("- ticket:"));
     assert.ok(routerBaseline.sections?.tools?.includes("- ask_user:"));
     assert.ok(routerBaseline.sections?.rules?.includes("final decisions"));
 
