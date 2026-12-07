@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { translate } from "./i18n-core.ts";
-import { appendQuote, markdownQuote } from "./quote.ts";
+import { appendQuote, markdownQuote, splitLeadingQuote } from "./quote.ts";
 import { classifyFailure, retryCountdown } from "./run-feedback.ts";
 import { estimateTokens, settledTps, TpsTracker } from "./tps.ts";
 import { rememberFold } from "./worked-folds.ts";
@@ -53,6 +53,12 @@ test("formats multiline Markdown quotes and appends without touching the existin
   assert.equal(appendQuote("draft\n", "reply"), "draft\n\n> reply\n\n");
   assert.equal(appendQuote("", "reply"), "> reply\n\n");
   assert.equal(appendQuote("draft\n\n", " "), "draft\n\n");
+  assert.deepEqual(splitLeadingQuote("> quoted line\n> second\n\nMy reply"), {
+    quote: "quoted line\nsecond",
+    body: "My reply",
+  });
+  assert.deepEqual(splitLeadingQuote("Plain message"), { body: "Plain message" });
+  assert.deepEqual(splitLeadingQuote("> quote only"), { body: "> quote only" });
 });
 
 test("bounds remembered folds by recency, including closed choices", () => {

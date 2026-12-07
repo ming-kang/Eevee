@@ -18,6 +18,7 @@ import {
   Inbox as InboxIcon,
   Paperclip,
   Pencil,
+  Reply,
   Square,
   Ticket as TicketIcon,
   X,
@@ -45,7 +46,6 @@ import type { LocaleKey } from "./i18n-core.ts";
 import { ModelCascader } from "./model-picker.tsx";
 import { workspaceUrl } from "./preview.ts";
 import { ProjectAvatar } from "./projects.tsx";
-import { appendQuote } from "./quote.ts";
 import { refreshReadiness } from "./readiness.tsx";
 import { showToast } from "./toast.tsx";
 import { asRecord } from "./transcript.ts";
@@ -275,7 +275,13 @@ function Composer({
 }) {
   const { t } = useI18n();
   const { draft, store, busy, error, storageError } = state;
-  const { text, attachments } = draft;
+  const { text, attachments, quote: replyQuote } = draft;
+  useLayoutEffect(() => {
+    const node = textarea.current;
+    if (!node) return;
+    node.style.height = "auto";
+    node.style.height = text ? `${Math.min(node.scrollHeight, 224)}px` : "";
+  }, [text, textarea]);
   const [reference, setReference] = useState<Reference>();
   const [slash, setSlash] = useState<string>();
   const [active, setActive] = useState(0);
@@ -526,6 +532,29 @@ function Composer({
             ))}
           </fieldset>
         )}
+        {replyQuote && (
+          <div className="composer-reply" role="note" aria-label={t("Replying to")}>
+            <Reply aria-hidden="true" />
+            <div className="composer-reply-body">
+              <span className="composer-reply-label">
+                {replyQuote.label ? `${t("Replying to")} · ${replyQuote.label}` : t("Replying to")}
+              </span>
+              <span className="composer-reply-text" title={replyQuote.text}>
+                {replyQuote.text}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="composer-reply-dismiss"
+              aria-label={t("Dismiss reply")}
+              title={t("Dismiss reply")}
+              disabled={busy}
+              onClick={() => store.change(({ quote: _, ...rest }) => rest)}
+            >
+              <X />
+            </button>
+          </div>
+        )}
         {attachments.length > 0 && (
           <div className="attachments">
             {attachments.map((attachment, index) => {
@@ -581,7 +610,7 @@ function Composer({
           ref={textarea}
           id="routerMessage"
           name="routerMessage"
-          rows={3}
+          rows={1}
           aria-label={t("Message Router")}
           aria-controls={commands.length ? slashId : undefined}
           placeholder={t("Message Router…")}
@@ -644,6 +673,11 @@ function Composer({
               event.preventDefault();
               setReference(undefined);
               setSlash(undefined);
+              return;
+            }
+            if (event.key === "Escape" && replyQuote && !text.trim()) {
+              event.preventDefault();
+              store.change(({ quote: _, ...rest }) => rest);
               return;
             }
             if (count && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
@@ -712,7 +746,7 @@ function Composer({
             )}
             <button
               type="submit"
-              className="primary icon"
+              className="primary icon send-router"
               aria-label={t("Send message")}
               title={t("Send message")}
               disabled={picker.busy || busy || stopping || !sendable}
@@ -791,9 +825,11 @@ export function Router({
   useLayoutEffect(() => {
     if (!quoteRequest || hidden || state.busy || handledQuote.current === quoteRequest) return;
     handledQuote.current = quoteRequest;
+    const excerpt = quoteRequest.text.trim();
+    if (!excerpt) return;
     state.store.change((current) => ({
       ...current,
-      text: appendQuote(current.text, quoteRequest.text),
+      quote: { text: excerpt },
     }));
     textarea.current?.focus();
   }, [quoteRequest, state.store, state.busy, hidden]);

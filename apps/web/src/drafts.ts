@@ -1,7 +1,9 @@
 import type { MessageAttachment } from "@eevee/protocol";
+import { markdownQuote } from "./quote.ts";
 
 export type DraftAttachment = MessageAttachment | { kind: "paste"; name: string; text: string };
-export type Draft = { text: string; attachments: DraftAttachment[] };
+export type DraftQuote = { text: string; label?: string };
+export type Draft = { text: string; attachments: DraftAttachment[]; quote?: DraftQuote };
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem" | "removeItem">;
 
 export const emptyDraft = (): Draft => ({ text: "", attachments: [] });
@@ -49,7 +51,21 @@ export function readDraft(storage: Storage, key: string): Draft {
         "attachments" in draft && Array.isArray(draft.attachments)
           ? draft.attachments.filter(isAttachment)
           : [];
-      return { text: draft.text, attachments };
+      const rawQuote = "quote" in draft ? draft.quote : undefined;
+      const quote: DraftQuote | undefined =
+        rawQuote !== null &&
+        typeof rawQuote === "object" &&
+        "text" in rawQuote &&
+        typeof rawQuote.text === "string" &&
+        rawQuote.text.trim()
+          ? {
+              text: rawQuote.text,
+              ...("label" in rawQuote && typeof rawQuote.label === "string" && rawQuote.label
+                ? { label: rawQuote.label }
+                : {}),
+            }
+          : undefined;
+      return { text: draft.text, attachments, ...(quote ? { quote } : {}) };
     }
   } catch {
     return emptyDraft();
@@ -58,7 +74,8 @@ export function readDraft(storage: Storage, key: string): Draft {
 }
 
 export function writeDraft(storage: Storage, key: string, draft: Draft): void {
-  if (draft.text || draft.attachments.length) storage.setItem(key, JSON.stringify(draft));
+  if (draft.text || draft.attachments.length || draft.quote)
+    storage.setItem(key, JSON.stringify(draft));
   else storage.removeItem(key);
 }
 
@@ -79,7 +96,9 @@ export function isLongPaste(text: string): boolean {
 }
 
 export function routerDraftMessage(draft: Draft) {
+  const quote = draft.quote ? markdownQuote(draft.quote.text) : "";
   const text = [
+    quote,
     draft.text.trim(),
     ...draft.attachments.flatMap((item) => (item.kind === "paste" ? [item.text] : [])),
   ]

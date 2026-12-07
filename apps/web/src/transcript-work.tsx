@@ -1,4 +1,4 @@
-import { Check, ChevronRight, Copy, Quote, Wrench } from "lucide-react";
+import { Check, ChevronRight, Copy, Reply, Wrench } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "./i18n.tsx";
 import { showToast } from "./toast.tsx";
@@ -67,11 +67,11 @@ export function AssistantFooter({
         <button
           type="button"
           className="footer-icon-action"
-          title={t("Quote")}
-          aria-label={t("Quote")}
+          title={t("Reply")}
+          aria-label={t("Reply")}
           onClick={() => quote(text)}
         >
-          <Quote />
+          <Reply />
         </button>
       )}
       {!!meta.length && (

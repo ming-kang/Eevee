@@ -23,6 +23,7 @@ import {
 } from "./attachment-preview.tsx";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
+import { splitLeadingQuote } from "./quote.ts";
 import { SelectionQuote } from "./selection-quote.tsx";
 import { findMatches, type Prose, reduceTranscript } from "./transcript.ts";
 import { LivePhase, RunFeedback, Thoughts, useTranscriptTps } from "./transcript-awareness.tsx";
@@ -93,7 +94,20 @@ function Message({
               })}
             </div>
           )}
-          {item.text && <p className="whitespace-pre-wrap">{item.text}</p>}
+          {item.text &&
+            (() => {
+              const { quote: quoted, body } = splitLeadingQuote(item.text);
+              return (
+                <>
+                  {quoted && (
+                    <blockquote className="user-reply-quote" title={quoted}>
+                      <span>{quoted}</span>
+                    </blockquote>
+                  )}
+                  <p className="whitespace-pre-wrap">{body}</p>
+                </>
+              );
+            })()}
           {preview && <AttachmentPreview content={preview} close={() => setPreview(undefined)} />}
         </>
       ) : item.kind === "error" ? (
