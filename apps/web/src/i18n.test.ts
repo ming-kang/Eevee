@@ -60,6 +60,20 @@ test("interpolates numbers and text without altering missing parameters", () => 
   assert.equal(translate("en", "Switch theme: {theme}"), "Switch theme: {theme}");
 });
 
+test("memory chapter status, context, and drill-down labels read naturally", () => {
+  assert.equal(translate("zh-CN", "Memory synced"), "记忆已同步");
+  assert.equal(translate("zh-CN", "Organizing"), "正在整理");
+  assert.equal(translate("zh-CN", "Sync error"), "整理异常");
+  assert.equal(translate("en", "{count} turn", { count: 1 }), "1 turn");
+  assert.equal(translate("zh-CN", "{count} turns", { count: 18 }), "18 段对话");
+  assert.equal(translate("zh-CN", "Earlier · {count} turns", { count: 4 }), "前半段 · 4 段");
+  assert.equal(translate("en", "Later · {count} turns", { count: 4 }), "Later · 4 turns");
+  assert.equal(translate("zh-CN", "Parent summary"), "上一层摘要");
+  assert.equal(translate("zh-CN", "Original turns"), "原始对话");
+  assert.equal(translate("zh-CN", "View context"), "查看上下文");
+  assert.equal(translate("zh-CN", "Back to all memory"), "回到全部记忆");
+});
+
 test("localizes composer queue, slash commands, and rich Inbox controls", () => {
   const keys = [
     "Pending messages",

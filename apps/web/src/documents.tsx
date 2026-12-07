@@ -1,6 +1,7 @@
 import type { Note, ProjectSummary, WorkspaceFile } from "@eevee/protocol";
 import {
   Check,
+  ChevronDown,
   ChevronRight,
   Copy,
   Download,
@@ -8,6 +9,7 @@ import {
   File,
   FileText,
   Folder,
+  FolderOpen,
   Pencil,
   RefreshCw,
   Search,
@@ -32,6 +34,7 @@ import {
   documentTabId,
   openDocumentTab,
 } from "./document-tabs.ts";
+import { buildFileTree, type FileTreeNode, splitFilePath } from "./file-tree.ts";
 import { useI18n } from "./i18n.tsx";
 import { Code, Markdown } from "./markdown.tsx";
 import {
@@ -500,6 +503,91 @@ export function Documents({
   );
 }
 
+function FileRow({
+  file,
+  name,
+  directory,
+  open,
+}: {
+  file: WorkspaceFile;
+  name: string;
+  directory?: string;
+  open: (file: WorkspaceFile) => void;
+}) {
+  return (
+    <button type="button" className="row file-row" title={file.path} onClick={() => open(file)}>
+      {previewKind(file.mimeType) === "download" ? <File /> : <FileText />}
+      <span className="min-w-0">
+        <span className="block truncate">{name}</span>
+        {directory && <span className="file-result-path truncate">{directory}</span>}
+      </span>
+    </button>
+  );
+}
+
+function FileFolder({
+  name,
+  title,
+  expanded,
+  toggle,
+  children,
+}: {
+  name: string;
+  title: string;
+  expanded: boolean;
+  toggle: () => void;
+  children: React.ReactNode;
+}) {
+  const Chevron = expanded ? ChevronDown : ChevronRight;
+  const Icon = expanded ? FolderOpen : Folder;
+  return (
+    <>
+      <button
+        type="button"
+        className="row file-folder"
+        title={title}
+        aria-expanded={expanded}
+        onClick={toggle}
+      >
+        <Chevron />
+        <Icon />
+        <span className="truncate">{name}</span>
+      </button>
+      {expanded && <div className="file-branches">{children}</div>}
+    </>
+  );
+}
+
+function FileBranches({
+  nodes,
+  expanded,
+  toggle,
+  open,
+}: {
+  nodes: FileTreeNode<WorkspaceFile>[];
+  expanded: (path: string) => boolean;
+  toggle: (path: string) => void;
+  open: (file: WorkspaceFile) => void;
+}) {
+  return nodes.map((node) =>
+    node.kind === "file" ? (
+      <FileRow key={node.path} file={node.file} name={node.name} open={open} />
+    ) : (
+      <FileFolder
+        key={node.path}
+        name={node.name}
+        title={node.path}
+        expanded={expanded(node.path)}
+        toggle={() => toggle(node.path)}
+      >
+        <FileBranches nodes={node.children} expanded={expanded} toggle={toggle} open={open} />
+      </FileFolder>
+    ),
+  );
+}
+
+const FILE_LIMIT = 100;
+
 function FileBrowser({
   project,
   hidden,
@@ -513,26 +601,77 @@ function FileBrowser({
   const [query, setQuery] = useState("");
   const [settledQuery, setSettledQuery] = useState("");
   const [workspacePath, setWorkspacePath] = useState("");
+  const folderKey = `eevee:file-folders:${project.id}`;
+  const [toggled, setToggled] = useState<ReadonlySet<string>>(() => {
+    try {
+      const saved: unknown = JSON.parse(sessionStorage.getItem(folderKey) ?? "[]");
+      if (Array.isArray(saved)) return new Set(saved.filter((key) => typeof key === "string"));
+    } catch {}
+    return new Set();
+  });
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(folderKey, JSON.stringify([...toggled]));
+    } catch {}
+  }, [folderKey, toggled]);
   const selectedIndex = project.workspaces.indexOf(workspacePath);
   const selectedWorkspace = project.workspaces[selectedIndex];
+  const needle = query.trim();
+  const searching = needle.length > 0;
+  const loadTrees = useCallback(
+    async (signal: AbortSignal) => {
+      return Promise.all(
+        project.workspaces.map(async (directory, workspace) => {
+          const { files } = await api.listProjectFiles(project.id, {
+            workspace,
+            limit: FILE_LIMIT,
+            signal,
+          });
+          return {
+            directory,
+            workspace,
+            nodes: buildFileTree(files),
+            limited: files.length === FILE_LIMIT,
+          };
+        }),
+      );
+    },
+    [project.id, project.workspaces],
+  );
+  const trees = useQuery(loadTrees, project.updatedAt);
   useEffect(() => {
-    const timer = setTimeout(() => setSettledQuery(query.trim()), 150);
+    const timer = setTimeout(() => setSettledQuery(needle), 150);
     return () => clearTimeout(timer);
-  }, [query]);
-  const load = useCallback(
-    (signal: AbortSignal) =>
-      api.listProjectFiles(project.id, {
+  }, [needle]);
+  const loadSearch = useCallback(
+    async (signal: AbortSignal) => {
+      if (!settledQuery) return undefined;
+      const { files } = await api.listProjectFiles(project.id, {
         q: settledQuery,
         ...(selectedIndex < 0 ? {} : { workspace: selectedIndex }),
-        limit: 100,
+        limit: FILE_LIMIT,
         signal,
-      }),
+      });
+      return { query: settledQuery, workspace: selectedIndex, files };
+    },
     [project.id, selectedIndex, settledQuery],
   );
-  const result = useQuery(load, project.updatedAt);
-  const resultFiles = result.data?.files.filter(
-    ({ workspace }) => selectedIndex < 0 || selectedIndex === workspace,
+  const search = useQuery(loadSearch, project.updatedAt);
+  const resultFiles =
+    search.data?.query === needle && search.data.workspace === selectedIndex
+      ? search.data.files
+      : undefined;
+  const visibleTrees = trees.data?.filter(
+    ({ workspace }) => selectedIndex < 0 || workspace === selectedIndex,
   );
+  function toggle(directory: string, path: string) {
+    const key = JSON.stringify([directory, path]);
+    setToggled((current) => {
+      const next = new Set(current);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  }
   return (
     <section className="pane" hidden={hidden} aria-label={t("Workspace files")}>
       {project.workspaces.length > 1 && (
@@ -574,34 +713,69 @@ function FileBrowser({
         />
       </div>
       <div className="scroll file-list">
-        <ErrorLine message={result.error} />
-        {!resultFiles && !result.error && <Empty>{t("Loading…")}</Empty>}
-        {resultFiles && !resultFiles.length && <Empty>{t("No files found.")}</Empty>}
-        {project.workspaces.map((directory, index) => {
-          const matches = resultFiles?.filter((item) => item.workspace === index);
-          if (!matches?.length) return null;
-          return (
-            <section key={directory} className="file-group">
-              <h2 title={directory}>
-                <Folder />
-                <span className="truncate">{directoryName(directory)}</span>
-              </h2>
-              {matches.map((item) => (
-                <button
-                  className="row"
-                  type="button"
-                  key={item.path}
-                  title={item.path}
-                  onClick={() => open(item)}
-                >
-                  {previewKind(item.mimeType) === "download" ? <File /> : <FileText />}
-                  <span className="truncate">{item.path}</span>
-                </button>
-              ))}
-            </section>
-          );
-        })}
-        {resultFiles?.length === 100 && <Empty>{t("Showing 100 matches.")}</Empty>}
+        {searching ? (
+          <>
+            <ErrorLine message={needle === settledQuery ? search.error : undefined} />
+            {!resultFiles && !(needle === settledQuery && search.error) && (
+              <Empty>{t("Loading…")}</Empty>
+            )}
+            {resultFiles?.length === 0 && <Empty>{t("No files found.")}</Empty>}
+            {project.workspaces.map((directory, index) => {
+              const matches = resultFiles?.filter(({ workspace }) => workspace === index);
+              if (!matches?.length) return null;
+              return (
+                <section key={directory} className="file-group">
+                  {project.workspaces.length > 1 && selectedIndex < 0 && (
+                    <h2 title={directory}>
+                      <Folder /> <span className="truncate">{directoryName(directory)}</span>
+                    </h2>
+                  )}
+                  {matches.map((file) => {
+                    const { name, directory } = splitFilePath(file.path);
+                    return (
+                      <FileRow
+                        key={file.path}
+                        file={file}
+                        name={name}
+                        directory={directory}
+                        open={open}
+                      />
+                    );
+                  })}
+                </section>
+              );
+            })}
+            {resultFiles?.length === FILE_LIMIT && <Empty>{t("Showing 100 matches.")}</Empty>}
+          </>
+        ) : (
+          <>
+            <ErrorLine message={trees.error} />
+            {!visibleTrees && !trees.error && <Empty>{t("Loading…")}</Empty>}
+            {visibleTrees?.length === 0 && <Empty>{t("No files found.")}</Empty>}
+            {visibleTrees?.map(({ directory, nodes, limited }) => {
+              const changed = (path: string) => toggled.has(JSON.stringify([directory, path]));
+              return (
+                <section key={directory} className="file-group">
+                  <FileFolder
+                    name={directoryName(directory)}
+                    title={directory}
+                    expanded={!changed("")}
+                    toggle={() => toggle(directory, "")}
+                  >
+                    {!nodes.length && <Empty>{t("No files found.")}</Empty>}
+                    <FileBranches
+                      nodes={nodes}
+                      expanded={changed}
+                      toggle={(path) => toggle(directory, path)}
+                      open={open}
+                    />
+                    {limited && <Empty>{t("Showing 100 matches.")}</Empty>}
+                  </FileFolder>
+                </section>
+              );
+            })}
+          </>
+        )}
       </div>
     </section>
   );

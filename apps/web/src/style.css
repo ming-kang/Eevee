@@ -513,9 +513,14 @@
   .search svg { @apply pointer-events-none absolute left-5 size-4 text-subtle; }
   .search input { @apply py-1.5 pl-8; }
   .file-list { @apply p-3; }
-  .file-group { @apply mb-4; }
+  .file-group + .file-group { @apply mt-2; }
   .file-group h2 { @apply flex items-center gap-2 px-2.5 py-2 text-xs text-subtle; }
-  .file-group .row { @apply font-normal; }
+  .file-group .row { @apply min-h-8 gap-2 py-1; }
+  .file-folder { @apply font-medium; }
+  .file-folder > svg:first-child { @apply size-3; }
+  .file-branches { @apply ml-4 border-l border-line pl-1; }
+  .file-branches > .file-row { @apply pl-7; }
+  .file-result-path { @apply block text-xs text-muted; }
   .workspace-switcher { @apply grid gap-1.5 border-b border-line px-3 py-2; }
   .workspace-path { @apply pl-6 text-xs text-muted; }
   input.note-title { @apply grow border-0 px-1 font-semibold; }
@@ -598,11 +603,30 @@
   .worker-views .tab[aria-pressed="true"] { @apply bg-fill shadow-none; }
   .worker-report { @apply flex-1 px-4 py-4; }
   .board-list > .empty, .board-context > .empty { @apply rounded-lg border border-dashed border-line-strong bg-surface; }
-  .memory-node { @apply my-2 border-l border-line-strong pl-3; }
-  .memory-node > summary { @apply rounded-md px-2 py-1.5 font-medium; }
-  .memory-node > summary:hover { background: var(--ev-hover); }
-  .memory-node > summary .status { @apply ml-1; }
-  .memory-node > .markdown { @apply mt-1; }
+  .memory-status { @apply flex min-h-9 shrink-0 flex-wrap items-center gap-x-2 px-3 text-xs text-muted tabular-nums; }
+  .memory-budget { @apply ml-auto text-subtle; }
+  .memory-budget + .icon { @apply -mr-1 ml-0 size-7; }
+  .memory-ribbon { @apply relative mx-3 mb-2 h-[6px] shrink-0 overflow-hidden rounded-full bg-fill; }
+  .memory-ribbon-chapter, .memory-ribbon-focus { @apply absolute inset-y-0; }
+  .memory-ribbon-chapter { @apply rounded-full border-r border-canvas bg-line-strong; }
+  .memory-ribbon-focus {
+    @apply left-0 w-full rounded-full bg-subtle opacity-0;
+    transition: left 200ms var(--ev-ease-out), width 200ms var(--ev-ease-out), opacity 200ms var(--ev-ease-out);
+  }
+  .memory-ribbon-focus[data-focused="true"] { @apply opacity-70; }
+  @media (prefers-reduced-motion: reduce) { .memory-ribbon-focus { transition: none; } }
+  .memory-list { @apply flex flex-col gap-2.5 px-3 py-3; }
+  .memory-card { @apply grid shrink-0 gap-1.5 rounded-lg border border-line bg-canvas p-3; }
+  .memory-chapter { @apply text-left transition-colors hover:border-line-strong hover:bg-fill; }
+  .memory-chapter > strong { @apply line-clamp-2 wrap-anywhere; }
+  .memory-preview { @apply line-clamp-3 wrap-anywhere text-sm leading-relaxed text-muted; }
+  .memory-card-footer, .memory-detail-header { @apply flex flex-wrap items-center justify-between gap-2 text-xs text-muted; }
+  .memory-detail-header { @apply min-h-6 shrink-0; }
+  .memory-role { @apply text-xs font-medium text-muted; }
+  .memory-link { @apply inline-flex w-fit items-center gap-1 rounded-sm text-xs font-medium text-muted; }
+  button.memory-link:hover, .memory-chapter:hover .memory-link { @apply text-ink; }
+  .memory-link > svg { @apply size-3.5; }
+  .memory-card mark { @apply rounded-sm bg-fill font-semibold text-ink; }
 
   .welcome { @apply grid min-h-dvh place-content-center justify-items-center gap-4 bg-canvas p-6; }
   .welcome .project-avatar { @apply size-20; }
