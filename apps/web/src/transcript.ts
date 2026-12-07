@@ -11,8 +11,10 @@ export type ToolStep = {
   key: string;
   name: string;
   args?: Record<string, unknown>;
+  runsCode?: boolean;
   output: string;
   details?: unknown;
+  children?: ToolStep[];
   status:
     | "preparing"
     | "pending"
@@ -55,7 +57,7 @@ type Live = Pick<
   ParsedConversationLive,
   "busy" | "partialText" | "partialToolCalls" | "activeTools"
 > &
-  Partial<Pick<ParsedConversationLive, "partialThinking">>;
+  Partial<Pick<ParsedConversationLive, "partialThinking" | "nestedTools">>;
 
 export function asRecord(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -65,7 +67,36 @@ export function asRecord(value: unknown): Record<string, unknown> {
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI escape sequences contain control characters.
 const ansi = /\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-?]*[ -/]*[@-~]|[@-_])/g;
-const cleanOutput = (text: string) => text.replace(ansi, "").replace(/\r\n?/g, "\n").trimEnd();
+export const cleanOutput = (text: string) =>
+  text.replace(ansi, "").replace(/\r\n?/g, "\n").trimEnd();
+
+function nestedSteps(parent: string, details: unknown, live: Live["nestedTools"]): ToolStep[] {
+  const stored = asRecord(details).nestedTools;
+  const children = new Map<string, ToolStep>();
+  for (const raw of Array.isArray(stored) ? stored : []) {
+    const { callId, name, arguments: args, isError, error } = asRecord(raw);
+    if (typeof callId !== "string" || typeof name !== "string") continue;
+    children.set(callId, {
+      key: callId,
+      name,
+      args: asRecord(args),
+      status: isError === false ? "done" : "failed",
+      output: typeof error === "string" ? cleanOutput(error) : "",
+    });
+  }
+  for (const slot of live ?? []) {
+    if (slot.parentCallId !== parent) continue;
+    children.set(slot.callId, {
+      key: slot.callId,
+      name: slot.name,
+      args: slot.arguments ?? children.get(slot.callId)?.args,
+      status: slot.summary?.isError ? "failed" : slot.status,
+      output: cleanOutput(slot.output || slot.summary?.error || ""),
+      details: slot.details,
+    });
+  }
+  return [...children.values()];
+}
 
 export function reduceTranscript(
   entries: readonly EntryRecordPayload[],
@@ -122,7 +153,7 @@ export function reduceTranscript(
       items.push({
         kind: "error",
         key: `failed:${step.key}`,
-        text: `${step.name} failed${step.output ? `\n${step.output}` : ""}`,
+        text: `${step.name} failed${step.output && step.name !== "codemode" ? `\n${step.output}` : ""}`,
       });
     }
   }
@@ -161,6 +192,12 @@ export function reduceTranscript(
           : (slot?.status ?? (preparing ? "preparing" : "unpaired")),
         output: cleanOutput(result ? extractContentText(result.content) : (slot?.output ?? "")),
         details: result?.details ?? slot?.details,
+        ...(name === "codemode"
+          ? {
+              runsCode: typeof args?.code === "string",
+              children: nestedSteps(id, result?.details, live?.nestedTools),
+            }
+          : {}),
         at: result?.timestamp ?? at,
       },
       at,
@@ -249,6 +286,12 @@ export function reduceTranscript(
           name: message.toolName ?? "Tool",
           output: cleanOutput(text),
           details: message.details,
+          ...(message.toolName === "codemode" && message.toolCallId
+            ? {
+                runsCode: Array.isArray(asRecord(message.details).nestedTools),
+                children: nestedSteps(message.toolCallId, message.details, live?.nestedTools),
+              }
+            : {}),
           status: message.isError ? "failed" : "done",
           at,
         });
@@ -334,7 +377,74 @@ export function toolSummary(step: ToolStep): string {
         ? `${args.path} · from line ${start}`
         : args.path;
   }
+  const text = (key: string) => (typeof args[key] === "string" ? args[key] : undefined);
+  const join = (...parts: (string | undefined)[]) =>
+    parts.filter(Boolean).join(" · ").replace(/\s+/g, " ").trim();
+  switch (step.name) {
+    case "write":
+      return join(text("path"));
+    case "grep":
+      return join(text("pattern"), text("path"), text("glob"));
+    case "find":
+      return join(text("pattern"), text("path"));
+    case "ls":
+      return join(text("path") ?? ".");
+    case "note":
+      return join(text("action"), text("title") ?? text("reference"));
+    case "ticket":
+      return join(text("action"), text("ticketId"), text("title"));
+    case "worker":
+      return join(
+        text("action"),
+        text("workerId") ?? text("ticketId") ?? text("resume"),
+        text("description") ?? text("prompt"),
+      );
+    case "tasks":
+      return join(text("action"), text("taskId") ?? text("status"), text("filter"));
+    case "tool_search":
+      return join(text("query") ?? text("pattern"));
+    case "codemode":
+      return Array.isArray(args.inspect)
+        ? join(...args.inspect.filter((name) => typeof name === "string"))
+        : "";
+  }
+  if (step.name.startsWith("mcp__")) {
+    const [, server, ...tool] = step.name.split("__");
+    return join(
+      [server, tool.join(" ").replaceAll("_", " ")].filter(Boolean).join(" / "),
+      text("query") ??
+        text("path") ??
+        text("url") ??
+        text("title") ??
+        text("name") ??
+        text("value"),
+    );
+  }
   return summarizeArguments(step.args);
+}
+
+const toolActions = {
+  read: "Read file",
+  edit: "Edit file",
+  bash: "Run shell command",
+  write: "Write file",
+  grep: "Search file contents",
+  find: "Find files",
+  ls: "List directory",
+  note: "Manage notes",
+  ticket: "Manage tickets",
+  worker: "Manage Workers",
+  tasks: "Manage background tasks",
+  tool_search: "Search tools",
+  codemode: "Inspect tools",
+} as const;
+
+export function toolAction(name: string) {
+  return Object.hasOwn(toolActions, name)
+    ? toolActions[name as keyof typeof toolActions]
+    : name.startsWith("mcp__")
+      ? "Call MCP tool"
+      : undefined;
 }
 
 export type FindMatch = { key: string; groupKey?: string; occurrence: number };
@@ -357,9 +467,11 @@ export function findMatches(items: readonly TranscriptItem[], query: string): Fi
     if (item.kind !== "worked") collect(item.text, item.key);
     else {
       collect("Worked", item.key, item.key);
-      for (const step of item.steps) {
+      for (const step of item.steps.flatMap((step) => [step, ...(step.children ?? [])])) {
         collect(
-          [step.name, toolSummary(step), toolDiff(step), step.output].join("\n"),
+          [step.name, toolAction(step.name), toolSummary(step), toolDiff(step), step.output].join(
+            "\n",
+          ),
           step.key,
           item.key,
         );

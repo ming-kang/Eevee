@@ -73,6 +73,7 @@ export type PickDirectoryResponse = Static<typeof PickDirectoryResponseSchema>;
 export const DirectoryEntrySchema = obj({
   name: str({ minLength: 1 }),
   path: str({ minLength: 1 }),
+  git: opt(bool()),
 });
 export type DirectoryEntry = Static<typeof DirectoryEntrySchema>;
 
@@ -82,8 +83,16 @@ export const ListDirectoriesResponseSchema = obj({
   exactDirectory: nullable(str()),
   entries: arr(DirectoryEntrySchema),
   roots: arr(DirectoryEntrySchema),
+  drives: opt(arr(DirectoryEntrySchema)),
+  recent: opt(arr(DirectoryEntrySchema)),
 });
 export type ListDirectoriesResponse = Static<typeof ListDirectoriesResponseSchema>;
+
+export const CreateDirectoryRequestSchema = obj({
+  parent: str({ minLength: 1 }),
+  name: str({ minLength: 1, maxLength: 255 }),
+});
+export type CreateDirectoryRequest = Static<typeof CreateDirectoryRequestSchema>;
 
 export const ProjectDreamerStateSchema = oneOf([
   "running",

@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { EntryModelMessagePayload, EntryRecordPayload } from "@eevee/protocol";
-import { findMatches, reduceTranscript, toolDiff, workedOpen } from "./transcript.ts";
+import {
+  findMatches,
+  reduceTranscript,
+  toolAction,
+  toolDiff,
+  toolSummary,
+  workedOpen,
+} from "./transcript.ts";
 
 const entry = (
   id: number,
@@ -25,6 +32,89 @@ const reply = {
   timestamp: 5500,
   model: "example",
 };
+
+test("uses concise semantic tool summaries without dumping argument bodies", () => {
+  const cases = [
+    ["write", { path: "a.md", content: "private body" }, "Write file", "a.md"],
+    [
+      "grep",
+      { pattern: "needle", path: "src", glob: "*.ts" },
+      "Search file contents",
+      "needle · src · *.ts",
+    ],
+    ["find", { pattern: "*.ts", path: "src" }, "Find files", "*.ts · src"],
+    ["ls", {}, "List directory", "."],
+    ["note", { action: "read", reference: "n1" }, "Manage notes", "read · n1"],
+    ["ticket", { action: "update", ticketId: "t1" }, "Manage tickets", "update · t1"],
+    [
+      "worker",
+      { action: "dispatch", description: "Audit dependencies" },
+      "Manage Workers",
+      "dispatch · Audit dependencies",
+    ],
+    ["tasks", { action: "kill", taskId: "job" }, "Manage background tasks", "kill · job"],
+    ["tool_search", { query: "wiki" }, "Search tools", "wiki"],
+    ["mcp__docs__read_page", { path: "guide" }, "Call MCP tool", "docs / read page · guide"],
+  ] as const;
+  for (const [name, args, action, summary] of cases) {
+    assert.equal(toolAction(name), action);
+    assert.equal(toolSummary({ key: name, name, args, output: "", status: "done" }), summary);
+  }
+});
+
+test("groups live and persisted nested calls under their codemode parent", () => {
+  const child = { callId: "code/call-1", name: "grep", arguments: { pattern: "needle" } };
+  const assistant = entry(1, [
+    { role: "assistant", content: [call("code", "codemode", { code: "…" })] },
+  ]);
+  const running = reduceTranscript([assistant], {
+    busy: true,
+    partialText: "",
+    partialToolCalls: [],
+    activeTools: [{ callId: "code", name: "codemode", status: "running" }],
+    nestedTools: [
+      {
+        ...child,
+        parentCallId: "code",
+        parentTaskId: 1,
+        taskId: 2,
+        status: "running",
+        output: "partial",
+      },
+      {
+        ...child,
+        callId: "other/call-1",
+        parentCallId: "other",
+        parentTaskId: 3,
+        taskId: 4,
+        status: "running",
+      },
+    ],
+  });
+  const [group] = running;
+  assert.equal(group?.kind, "worked");
+  assert.equal(group.steps.length, 1);
+  assert.equal(group.steps[0]?.children?.length, 1);
+  assert.equal(group.steps[0]?.children?.[0]?.output, "partial");
+  const settled = reduceTranscript([
+    assistant,
+    entry(2, [
+      {
+        role: "toolResult",
+        toolCallId: "code",
+        toolName: "codemode",
+        content: "",
+        details: { nestedTools: [{ ...child, isError: true, error: "failed to search" }] },
+      },
+    ]),
+  ]);
+  const [completed] = settled;
+  assert.equal(completed?.kind, "worked");
+  assert.equal(completed.steps[0]?.children?.[0]?.status, "failed");
+  assert.deepEqual(findMatches(settled, "needle"), [
+    { key: child.callId, groupKey: completed.key, occurrence: 0 },
+  ]);
+});
 
 test("shows rolling thoughts while thinking, then keeps completed thoughts as a disclosure", () => {
   const live = {

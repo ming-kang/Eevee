@@ -5,6 +5,7 @@ import { showToast } from "./toast.tsx";
 import {
   asRecord,
   type ToolStep,
+  toolAction,
   toolDiff,
   toolSummary,
   type Worked,
@@ -111,9 +112,19 @@ function Diff({ source }: { source: string }) {
   );
 }
 
-function ToolView({ step, reveal }: { step: ToolStep; reveal: boolean }) {
+function ToolView({
+  step,
+  matchKey,
+  nested,
+}: {
+  step: ToolStep;
+  matchKey?: string;
+  nested?: boolean;
+}) {
   const { t } = useI18n();
   const common = step.name === "read" || step.name === "edit" || step.name === "bash";
+  const reveal = matchKey === step.key;
+  const action = toolAction(step.name);
   const summary = toolSummary(step);
   const diff = step.name === "edit" ? toolDiff(step) : "";
   const exit = step.name === "bash" ? asRecord(step.details).exitCode : undefined;
@@ -125,8 +136,14 @@ function ToolView({ step, reveal }: { step: ToolStep; reveal: boolean }) {
       data-match={reveal || undefined}
     >
       <header className="tool-heading">
-        <span className="tool-name">{step.name}</span>
-        {common && summary && <code className="tool-summary">{summary}</code>}
+        <span className="tool-name" title={step.name}>
+          {step.runsCode
+            ? t("Ran code · {count} tool calls", { count: step.children?.length ?? 0 })
+            : action
+              ? t(action)
+              : step.name}
+        </span>
+        {action && summary && <code className="tool-summary">{summary}</code>}
         {typeof exit === "number" ? (
           <span className="status tool-status" data-failed={exit !== 0}>
             {t("Exit {code}", { code: exit })}
@@ -137,10 +154,17 @@ function ToolView({ step, reveal }: { step: ToolStep; reveal: boolean }) {
           </span>
         ) : null}
       </header>
-      {!common && summary && <pre className="tool-arguments">{summary}</pre>}
+      {!action && summary && <pre className="tool-arguments">{summary}</pre>}
       {diff && <Diff source={diff} />}
+      {!!step.children?.length && (
+        <div className="tool-children">
+          {step.children.map((child) => (
+            <ToolView key={child.key} step={child} matchKey={matchKey} nested />
+          ))}
+        </div>
+      )}
       {step.output &&
-        (common ? (
+        (common && !nested ? (
           <pre className={diff ? "tool-arguments" : "tool-preview"}>{step.output}</pre>
         ) : (
           <div>
@@ -214,7 +238,7 @@ export function WorkedGroup({
       {open && (
         <div className="worked-steps">
           {item.steps.map((step) => (
-            <ToolView key={step.key} step={step} reveal={matchKey === step.key} />
+            <ToolView key={step.key} step={step} matchKey={matchKey} />
           ))}
         </div>
       )}

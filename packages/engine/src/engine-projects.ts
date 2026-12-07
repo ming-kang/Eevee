@@ -360,12 +360,19 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
     listFiles: guardAsync(assertOpen, async (projectId, params = {}) => {
       const project = deps.requireProject(projectId);
       const validated = parseQueryParams(ProjectFilesQuerySchema, params);
+      const { workspace } = validated;
+      const root = workspace === undefined ? undefined : project.workspaces[workspace];
+      if (workspace !== undefined && root === undefined) {
+        throw new EngineError(400, "invalid_workspace", `Unknown workspace index ${workspace}`);
+      }
       const files = await deps.workspaceIndex.search(
-        project.workspaces,
+        root === undefined ? project.workspaces : [root],
         validated.q ?? "",
         validated.limit,
       );
-      return { files };
+      return {
+        files: workspace === undefined ? files : files.map((file) => ({ ...file, workspace })),
+      };
     }),
 
     sendRouterMessage: guardAsync(assertOpen, async (projectId, input) => {

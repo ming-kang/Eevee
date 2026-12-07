@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { withAbortSignal } from "@earendil-works/chord/context";
 import { isJsonValue } from "@earendil-works/chord/json";
 import { type CodemodeJsonSchema, CodemodeSandbox } from "@earendil-works/pi-codemode";
-import { defineExtension, defineTool } from "@earendil-works/pi-durable";
+import { defineExtension, defineTool, type JsonObject } from "@earendil-works/pi-durable";
 import { arr, obj, opt, str } from "@earendil-works/pi-schema";
 import { AGENT_EXTENSIONS } from "../index.ts";
 
@@ -51,6 +51,7 @@ export function createCodemodeExtension(options: { readonly timeoutMs?: number }
       }
 
       let calls = 0;
+      const nestedTools: JsonObject[] = [];
       const sandbox = new CodemodeSandbox({
         timeoutMs: options.timeoutMs ?? 30_000,
         memoryLimitBytes: MEMORY_BYTES,
@@ -71,17 +72,35 @@ export function createCodemodeExtension(options: { readonly timeoutMs?: number }
             ) {
               throw new Error("Expected a bounded JSON object as the tool argument");
             }
+            const key = `call-${calls}`;
+            const displayArgs = Object.fromEntries(
+              Object.entries(input)
+                .slice(0, 24)
+                .flatMap<readonly [string, string | number | boolean]>(([name, value]) =>
+                  typeof value === "string"
+                    ? [[name.slice(0, 80), value.length > 240 ? `${value.slice(0, 239)}…` : value]]
+                    : typeof value === "number" || typeof value === "boolean"
+                      ? [[name.slice(0, 80), value]]
+                      : [],
+                ),
+            );
+            const child: JsonObject = {
+              callId: `${api.callId}/${key}`,
+              name: tool.name,
+              arguments: displayArgs,
+            };
+            nestedTools.push(child);
             const result = await api.executeTool(
               tool.name,
               input,
               withAbortSignal(signal, context),
-              { progress: false },
+              { key, progress: true },
             );
+            child.isError = result.isError;
             if (result.isError) {
-              throw new Error(
-                result.diagnostics.find((item) => item.severity === "error")?.message ??
-                  `${tool.name} failed`,
-              );
+              const message = result.diagnostics.find((item) => item.severity === "error")?.message;
+              if (message !== undefined) child.error = message.slice(0, 1024);
+              throw new Error(message ?? `${tool.name} failed`);
             }
             const output = result.structuredOutput ?? null;
             if (Buffer.byteLength(JSON.stringify(output)) > MAX_CALL_BYTES) {
@@ -100,6 +119,7 @@ export function createCodemodeExtension(options: { readonly timeoutMs?: number }
         );
         return {
           output: [{ type: "text", text: await limitOutput(text) }],
+          details: { nestedTools },
           ...(result.ok ? {} : { isError: true }),
         };
       } finally {

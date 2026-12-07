@@ -17,6 +17,7 @@ import { withFileMutationQueue } from "./file-mutation-queue.ts";
 import { findTool } from "./find.ts";
 import { grepTool } from "./grep.ts";
 import { lsTool } from "./ls.ts";
+import { createWriteGuard } from "./write-guard.ts";
 
 export const CODING_TOOLS_EXTENSION = "eevee.coding-tools";
 export const READONLY_TOOLS_EXTENSION = "eevee.readonly-tools";
@@ -39,8 +40,9 @@ function lazyPhotonImages(): ImageProcessor {
   };
 }
 
-function readTool(images: ImageProcessor | undefined) {
-  return withToolPromptMeta(createReadTool({ images: images ?? lazyPhotonImages() }), {
+function readTool(images: ImageProcessor | undefined, guard?: ReturnType<typeof createWriteGuard>) {
+  const read = createReadTool({ images: images ?? lazyPhotonImages() });
+  return withToolPromptMeta(guard?.read(read) ?? read, {
     promptSnippet: "Read file contents",
     promptGuidelines: [
       "Use read to inspect files before changing them, and instead of cat or sed.",
@@ -79,7 +81,8 @@ function queueLocalMutations<S extends object, D extends JsonValue>(
 }
 
 export function createCodingToolsExtension(options: CodingToolsOptions = {}) {
-  const writeTool = withToolPromptMeta(queueLocalMutations(createWriteTool()), {
+  const guard = createWriteGuard();
+  const writeTool = withToolPromptMeta(queueLocalMutations(guard.write(createWriteTool())), {
     promptSnippet: "Create or overwrite files",
     promptGuidelines: [
       "Use write only for new files or complete rewrites; prefer edit for changes to existing files.",
@@ -99,7 +102,12 @@ export function createCodingToolsExtension(options: CodingToolsOptions = {}) {
       "Use bash for builds, tests, and system commands. Quote paths with spaces, prefer non-interactive commands, and use POSIX shell syntax (/dev/null, not NUL or $null).",
     ],
   });
-  const tools: ToolRegistration[] = [readTool(options.images), writeTool, editTool, bashTool];
+  const tools: ToolRegistration[] = [
+    readTool(options.images, guard),
+    writeTool,
+    editTool,
+    bashTool,
+  ];
   if (options.powerShell !== undefined && options.powerShell !== false) {
     const powerShellTool = withToolPromptMeta(
       createPowerShellTool(options.powerShell === true ? {} : options.powerShell) as never,
@@ -117,6 +125,7 @@ export function createCodingToolsExtension(options: CodingToolsOptions = {}) {
   return defineExtension({
     name: CODING_TOOLS_EXTENSION,
     tools,
+    hooks: [guard.hook],
   });
 }
 

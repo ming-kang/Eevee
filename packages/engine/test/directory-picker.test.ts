@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -194,6 +194,44 @@ test("listDirectories resolves recentWorkspaces parent, expands ~, filters prefi
         overHttp.entries.map((entry) => entry.name),
         ["Eevee", "Elanor"],
       );
+      assert.equal(overHttp.recent?.[0]?.path, eeveeDir);
+      await mkdir(join(eeveeDir, ".git"));
+      await writeFile(join(elanorDir, ".git"), "gitdir: /worktrees/elanor\n");
+      assert.deepEqual((await client.listDirectories({ path: projectsDir, q: "eve" })).entries, [
+        { name: "Eevee", path: eeveeDir, git: true },
+      ]);
+      assert.ok(
+        (await client.listDirectories({ path: projectsDir })).entries.every(({ git }) => git),
+      );
+      const { path } = await client.createDirectory({ parent: projectsDir, name: "New workspace" });
+      assert.equal(path, join(await realpath(projectsDir), "New workspace"));
+      assert.equal((await client.listDirectories({ path })).exactDirectory, path);
+      await assert.rejects(
+        client.createDirectory({ parent: projectsDir, name: "New workspace" }),
+        /already has this name/,
+      );
+      for (const name of [
+        "..",
+        "../escape",
+        "..\\escape",
+        "NUL",
+        "COM1.txt",
+        "folder/child",
+        "x.",
+        "x:y",
+      ]) {
+        await assert.rejects(
+          client.createDirectory({ parent: projectsDir, name }),
+          /valid folder name/,
+        );
+      }
+      for (const parent of [
+        "relative",
+        join(projectsDir, "missing"),
+        join(projectsDir, "README.md"),
+      ]) {
+        await assert.rejects(client.createDirectory({ parent, name: "nope" }), /parent directory/);
+      }
     } finally {
       await server.close();
       await engine.close();

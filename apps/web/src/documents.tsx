@@ -24,6 +24,7 @@ import {
   useState,
 } from "react";
 import { api, useAction, useQuery } from "./api.ts";
+import { directoryBreadcrumbs } from "./directory-browser-core.ts";
 import {
   closeDocumentTab,
   type DocumentTab,
@@ -198,10 +199,7 @@ function Table({ source, delimiter }: { source: string; delimiter: "," | "\t" })
 const MAX_PREVIEW_BYTES = 1024 * 1024;
 const windowsDirectory = /^(?:[a-z]:|\\\\)/i;
 const directoryName = (directory: string) =>
-  directory
-    .split(windowsDirectory.test(directory) ? /[/\\]/ : "/")
-    .filter(Boolean)
-    .at(-1) ?? directory;
+  directoryBreadcrumbs(directory).at(-1)?.name ?? directory;
 
 function FilePreview({
   projectId,
@@ -513,6 +511,9 @@ function FileBrowser({
   const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [settledQuery, setSettledQuery] = useState("");
+  const [workspacePath, setWorkspacePath] = useState("");
+  const selectedIndex = project.workspaces.indexOf(workspacePath);
+  const selectedWorkspace = project.workspaces[selectedIndex];
   useEffect(() => {
     const timer = setTimeout(() => setSettledQuery(query.trim()), 150);
     return () => clearTimeout(timer);
@@ -521,15 +522,43 @@ function FileBrowser({
     (signal: AbortSignal) =>
       api.listProjectFiles(project.id, {
         q: settledQuery,
+        ...(selectedIndex < 0 ? {} : { workspace: selectedIndex }),
         limit: 100,
         signal,
       }),
-    [project.id, settledQuery],
+    [project.id, selectedIndex, settledQuery],
   );
   const result = useQuery(load, project.updatedAt);
-  const resultFiles = result.data?.files;
+  const resultFiles = result.data?.files.filter(
+    ({ workspace }) => selectedIndex < 0 || selectedIndex === workspace,
+  );
   return (
     <section className="pane" hidden={hidden} aria-label={t("Workspace files")}>
+      {project.workspaces.length > 1 && (
+        <div className="workspace-switcher">
+          <div className="flex items-center gap-2">
+            <Folder className="size-4 shrink-0 text-muted" aria-hidden="true" />
+            <select
+              className="input"
+              aria-label={t("Switch workspace")}
+              value={selectedWorkspace ?? ""}
+              onChange={(event) => setWorkspacePath(event.target.value)}
+            >
+              <option value="">{t("All workspaces")}</option>
+              {project.workspaces.map((directory) => (
+                <option key={directory} value={directory} title={directory}>
+                  {directoryName(directory)}
+                </option>
+              ))}
+            </select>
+          </div>
+          {selectedWorkspace && (
+            <div className="workspace-path truncate" title={selectedWorkspace}>
+              {selectedWorkspace}
+            </div>
+          )}
+        </div>
+      )}
       <div className="panel-tools search">
         <Search />
         <input

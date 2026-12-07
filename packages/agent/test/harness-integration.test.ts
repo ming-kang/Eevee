@@ -137,6 +137,53 @@ test("harness drives write then read through the coding-tools extension", async 
   }
 });
 
+test("write requires a successful read of existing files in the current context", async () => {
+  const th = await createTestHarness({
+    extensions: [createCodingToolsExtension()],
+    settings: { compaction: { enabled: true, keepRecentTokens: 10, backgroundTokens: 0 } },
+  });
+  try {
+    const path = join(th.dir, "existing.txt");
+    await writeFile(path, "original");
+    const conversation = await th.createConversation();
+    const other = await th.createConversation();
+    const run = async (target: Conversation, name: string, args: Record<string, string>) => {
+      th.faux.setResponses([
+        fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: "toolUse" }),
+        fauxAssistantMessage("done"),
+      ]);
+      const submission = await target.submit({ type: "input", content: name }, BACKGROUND_CONTEXT);
+      await submission.wait(BACKGROUND_CONTEXT);
+      return (await toolResults(target))[0] ?? {};
+    };
+    const overwrite = { path: "./existing.txt", content: "updated" };
+    const unread = await run(conversation, "write", overwrite);
+    assert.equal(unread.isError, true);
+    assert.match(resultText(unread), /read.*first/i);
+    assert.equal(await readFile(path, "utf8"), "original");
+    assert.equal((await run(conversation, "read", { path })).isError, false);
+    assert.equal((await run(other, "write", overwrite)).isError, true);
+    assert.equal((await run(conversation, "write", overwrite)).isError, false);
+    assert.equal(await readFile(path, "utf8"), "updated");
+
+    th.faux.setResponses([fauxAssistantMessage("Summary of the file work.")]);
+    const task = await conversation.compact(undefined, BACKGROUND_CONTEXT);
+    await th.harness.waitForTask(task, BACKGROUND_CONTEXT);
+    await conversation.waitForIdle(BACKGROUND_CONTEXT);
+    assert.ok(
+      (await conversation.context(BACKGROUND_CONTEXT)).entries.some(
+        (entry) => entry.kind === "pi.compaction",
+      ),
+    );
+    assert.equal((await run(conversation, "write", overwrite)).isError, true);
+    assert.equal((await run(conversation, "read", { path })).isError, false);
+    await conversation.reset(undefined, BACKGROUND_CONTEXT);
+    assert.equal((await run(conversation, "write", overwrite)).isError, true);
+  } finally {
+    await th.cleanup();
+  }
+});
+
 test("bash nonzero exit is an error result that keeps its output", async () => {
   const th = await createTestHarness({ extensions: [createCodingToolsExtension()] });
   try {

@@ -120,6 +120,57 @@ test("resolveFileMentions parses file paths, quotes spaces, and ignores refs and
   });
 });
 
+const pngHeader = Buffer.from(
+  "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489",
+  "hex",
+);
+
+test("buildUserMessageContent omits oversized, malformed, and unsupported images", async () => {
+  await withTempDir(async (dir) => {
+    await writeFile(join(dir, "vector.svg"), "<svg/>");
+    await writeFile(join(dir, "scan.tiff"), "scan");
+    const oversized = Buffer.from(pngHeader);
+    oversized.writeUInt32BE(8001, 16);
+    const parts = await buildUserMessageContent({
+      text: "Review @scan.tiff",
+      workspaces: [dir],
+      attachments: [
+        {
+          kind: "inline",
+          name: "large.png",
+          mimeType: "image/png",
+          data: oversized.toString("base64"),
+        },
+        {
+          kind: "inline",
+          name: "bad.jpg",
+          mimeType: "image/jpeg",
+          data: pngHeader.toString("base64"),
+        },
+        { kind: "workspace", workspace: 0, path: "vector.svg" },
+        { kind: "inline", name: "photo.bmp", mimeType: "image/bmp", data: "Qk0=" },
+      ],
+    });
+    assert.deepEqual(parts, [
+      {
+        type: "text",
+        text: "[Image omitted: large.png — 8001 × 1 pixels exceeds the 8000px per-side limit.]",
+      },
+      { type: "text", text: "[Image omitted: bad.jpg — invalid or unreadable image/jpeg header.]" },
+      {
+        type: "text",
+        text: "[Image omitted: vector.svg — unsupported image format (image/svg+xml).]",
+      },
+      { type: "text", text: "[Image omitted: photo.bmp — unsupported image format (image/bmp).]" },
+      { type: "text", text: "Review @scan.tiff" },
+    ]);
+    assert.deepEqual(await buildUserMessageContent({ text: "@scan.tiff", workspaces: [dir] }), [
+      { type: "text", text: "[Image omitted: scan.tiff — unsupported image format (image/tiff).]" },
+      { type: "text", text: "@scan.tiff" },
+    ]);
+  });
+});
+
 test("buildUserMessageContent handles inline images, text files, workspace files, and @ mentions", async () => {
   await withTempDir(async (dir) => {
     const ws = join(dir, "repo");
@@ -129,7 +180,7 @@ test("buildUserMessageContent handles inline images, text files, workspace files
     const plain = await buildUserMessageContent({ text: "hello", workspaces: [ws] });
     assert.equal(plain, "hello");
 
-    const pngBase64 = Buffer.from([137, 80, 78, 71]).toString("base64");
+    const pngBase64 = pngHeader.toString("base64");
     const noteBase64 = Buffer.from("note content", "utf8").toString("base64");
 
     const parts = await buildUserMessageContent({
@@ -180,8 +231,11 @@ test("HTTP API lists project files and accepts multimodal payloads larger than 2
   await withTempDir(async (dir) => {
     const dataDir = join(dir, "data");
     const ws = join(dir, "repo");
+    const docs = join(dir, "docs");
     await mkdir(join(ws, "src"), { recursive: true });
+    await mkdir(docs);
     await writeFile(join(ws, "src", "app.ts"), "export const ok = true;\n", "utf8");
+    await writeFile(join(docs, "guide.md"), "# Guide");
 
     const seenUserMessages: Message[] = [];
     const faux = fauxProvider({ models: [{ id: "faux-1", input: ["text", "image"] }] });
@@ -206,14 +260,21 @@ test("HTTP API lists project files and accepts multimodal payloads larger than 2
     });
     try {
       const client = new EeveeClient({ baseUrl: server.url });
-      const { project } = await client.createProject({ title: "Demo", workspaces: [ws] });
+      const { project } = await client.createProject({ title: "Demo", workspaces: [ws, docs] });
 
       const listed = await client.listProjectFiles(project.id, { q: "app", limit: 10 });
       assert.equal(listed.files.length, 1);
       assert.equal(listed.files[0]?.path, "src/app.ts");
+      const scoped = await client.listProjectFiles(project.id, { workspace: 1 });
+      assert.deepEqual(
+        scoped.files.map((file) => [file.workspace, file.path]),
+        [[1, "guide.md"]],
+      );
 
       // >2 MiB raw image (~2.9 MiB base64) to verify per-route message body cap
-      const largeImageBase64 = Buffer.alloc(2_200_000, 0x41).toString("base64");
+      const largeImage = Buffer.alloc(2_200_000, 0x41);
+      pngHeader.copy(largeImage);
+      const largeImageBase64 = largeImage.toString("base64");
       const sent = await client.sendRouterMessage(project.id, {
         text: "Review @src/app.ts",
         attachments: [

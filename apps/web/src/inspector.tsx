@@ -50,6 +50,7 @@ import { usePickerPopover } from "./picker-popover.ts";
 import { showToast } from "./toast.tsx";
 import { ConfirmDialog, Empty, ErrorLine } from "./ui.tsx";
 import { useDraft } from "./use-draft.ts";
+import { WorkerTasks } from "./worker-tasks.tsx";
 
 const tabs = [
   ["document", "Documents", FileText],
@@ -444,6 +445,12 @@ function WorkerExecution({
   return (
     <div className="pane worker-execution">
       <ErrorLine message={sendError || storageError || error} />
+      <WorkerTasks
+        key={`${projectId}:${worker.id}`}
+        projectId={projectId}
+        workerId={worker.id}
+        workerActive={worker.status === "running" || worker.status === "stopping"}
+      />
       {report && (
         <nav className="worker-views" aria-label={t("Worker views")}>
           <button

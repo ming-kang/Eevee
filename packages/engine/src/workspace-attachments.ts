@@ -9,6 +9,7 @@ import {
   type MessageAttachment,
 } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
+import { imageHeaderIssue } from "./image-header.ts";
 import { mimeForPath, resolveInsideWorkspace } from "./workspace-files.ts";
 
 export type ResolvedFileMention = {
@@ -156,6 +157,13 @@ function toContentPart(input: {
   readonly path?: string;
 }): TextContent | ImageContent {
   if (input.mimeType.startsWith("image/")) {
+    const issue = imageHeaderIssue(input.mimeType, input.data);
+    if (issue !== undefined) {
+      return {
+        type: "text",
+        text: `[Image omitted: ${input.path ?? input.name ?? "attachment"} — ${issue}.]`,
+      };
+    }
     return { type: "image", data: input.data, mimeType: input.mimeType };
   }
   return {

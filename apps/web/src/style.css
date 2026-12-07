@@ -244,6 +244,7 @@
   .tool-heading { @apply flex flex-wrap items-center gap-x-2.5 gap-y-1 px-3 py-2 text-xs; }
   .tool-name { @apply font-semibold text-ink; }
   .tool-summary { @apply min-w-0 break-all text-muted; }
+  .tool-children { @apply mx-3 mb-2 grid gap-1.5 border-l border-line pl-2; }
   .tool-status { @apply ml-auto capitalize; }
   .tool-status[data-failed="true"] { color: var(--ev-danger); }
   .tool-preview { @apply mx-2 mb-2 max-h-52 overflow-auto rounded-md p-2.5 font-mono text-xs leading-relaxed; background: var(--ev-code-bg); }
@@ -381,6 +382,8 @@
   .file-group { @apply mb-4; }
   .file-group h2 { @apply flex items-center gap-2 px-2.5 py-2 text-xs text-subtle; }
   .file-group .row { @apply font-normal; }
+  .workspace-switcher { @apply grid gap-1.5 border-b border-line px-3 py-2; }
+  .workspace-path { @apply pl-6 text-xs text-muted; }
   input.note-title { @apply grow border-0 px-1 font-semibold; }
   textarea.note-editor { @apply flex-1 resize-none rounded-none border-0 p-5 font-mono text-[13px] leading-relaxed; }
   textarea.note-editor:focus-visible { @apply outline-offset-[-2px]; }
@@ -438,6 +441,14 @@
   .worker-row { @apply mb-2 min-h-12 border border-line bg-canvas px-3; border-radius: var(--ev-radius-card); }
   .worker-row:hover { background: var(--ev-hover); }
   .worker-execution { @apply border-t border-line; }
+  .worker-tasks { @apply shrink-0 border-b border-line px-3 py-2; }
+  .worker-tasks-heading { @apply flex items-center gap-2 pb-1 text-xs font-medium text-muted; }
+  .worker-tasks-heading svg, .worker-task-row svg { @apply size-3.5 shrink-0; }
+  .worker-tasks-list { @apply max-h-[min(16rem,32dvh)] overflow-auto; }
+  .worker-task-row { @apply flex min-h-8 items-center gap-2 text-xs; }
+  .worker-task-toggle { @apply flex min-w-0 flex-1 items-center gap-1.5 rounded px-1 py-1 text-left hover:bg-fill; }
+  .worker-task-stop { @apply flex min-h-0 items-center gap-1 px-1.5 py-1; }
+  .worker-task-tail { @apply mx-1 my-1 min-h-16 max-h-32 overflow-auto rounded border border-line bg-surface p-2 text-xs; }
   .worker-execution .transcript-inner { @apply gap-4 px-4 py-4; }
   .board-detail[data-expanded="true"] .board-detail-title,
   .board-detail[data-expanded="true"] .board-context,
@@ -466,6 +477,25 @@
   .modal[open] { animation: ev-modal-fade var(--ev-fast) var(--ev-ease-out); }
   .modal { @apply inset-0 m-auto max-h-[90dvh] w-[min(34rem,calc(100vw-2rem))] rounded-2xl; }
   .modal::backdrop { background: var(--ev-backdrop); }
+  .directory-browser { @apply w-[min(46rem,calc(100vw-2rem))]; }
+  .directory-browser[open] { animation: none; }
+  .directory-panel { @apply grid gap-3; }
+  .directory-location, .directory-controls { @apply flex min-w-0 items-center gap-2; }
+  .directory-controls .search { @apply flex flex-1 items-center gap-2 text-muted; }
+  .directory-controls .search svg { @apply left-2.5; }
+  .directory-controls .button { @apply inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap; }
+  .directory-crumbs { @apply flex items-center gap-1 overflow-x-auto whitespace-nowrap text-sm; }
+  .directory-crumb { @apply flex shrink-0 items-center gap-1 text-muted; }
+  .directory-crumb svg { @apply size-3.5; }
+  .directory-crumb button { @apply rounded px-1 py-1 hover:bg-fill hover:text-ink; }
+  .directory-crumb button[aria-current] { @apply font-medium text-ink; }
+  .directory-contents { @apply grid h-[min(20rem,36dvh)] min-h-32 grid-cols-[min(34%,11rem)_1fr] overflow-hidden rounded-lg border border-line; }
+  .directory-shortcuts, .directory-entries { @apply min-w-0 overflow-y-auto p-1; }
+  .directory-shortcuts { @apply border-r border-line bg-surface; }
+  .directory-shortcuts h3 { @apply px-2 pb-1 pt-3 text-xs font-medium text-muted; }
+  .directory-contents .row { @apply min-h-8 gap-2 text-sm font-normal; }
+  .directory-git { @apply inline-flex items-center gap-1 rounded border border-line px-1.5 text-xs text-muted; }
+  .directory-git svg { @apply size-3; }
   .dialog-body { @apply p-4 sm:p-5; }
   .confirm-dialog { @apply w-[min(24rem,calc(100vw-2rem))]; }
   .confirm-dialog p { @apply text-sm text-muted; }

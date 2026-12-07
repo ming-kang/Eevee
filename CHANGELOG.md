@@ -6,6 +6,9 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 
 ### Added
 
+- Worker details show background shell tasks with elapsed time, live output, and a Stop control.
+- Browse and create folders when setting project workspaces, with recent paths and Git badges. Documents can switch between bound workspaces.
+
 - Router and Worker transcripts show live thinking and generation speed, keep settled thoughts expandable, and show token speed beneath completed replies.
 - Run failures show actionable details and live retry countdowns, and failed Router runs can be retried in one click.
 - Quote selected transcript text, whole assistant replies, or Worker reports into your Router draft.
@@ -23,6 +26,9 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 
 ### Changed
 
+- Tool cards summarize common actions, and code execution groups its nested tool calls in one card.
+- Workers must read an existing file in the current context before overwriting it with `write`.
+
 - Projects run up to four Workers at once by default (`maxActiveWorkers`) and start queued work in order. Router receives nearby completions together, with a short list of the files Workers edited.
 - Router's first user message each local day gets a date anchor, and new Workers get the local date at start. Folded Router memory includes a snapshot of active Workers and pending Inbox items.
 - Local content and file searches use `rg` and `fd` when installed, with a JavaScript fallback.
@@ -36,6 +42,8 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Updating a project's workspaces or `env` now returns only after the affected MCP servers have finished reconnecting.
 
 ### Fixed
+
+- Unsupported, unreadable, or oversized image attachments become text notes instead of being sent to the model.
 
 - Background task reminders survive failed requests after compaction; cached compaction retries transient failures, and Dreamer backs off longer on permanent provider errors.
 - Project idle is confirmed after completion reports have been admitted to Router. Recent daemon crashes are shown once at startup or in `ev status`.

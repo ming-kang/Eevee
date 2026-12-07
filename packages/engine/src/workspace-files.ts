@@ -82,6 +82,8 @@ const EXT_MIME: Readonly<Record<string, string>> = {
   jpg: "image/jpeg",
   png: "image/png",
   svg: "image/svg+xml",
+  tif: "image/tiff",
+  tiff: "image/tiff",
   webp: "image/webp",
   pdf: "application/pdf",
   wasm: "application/wasm",

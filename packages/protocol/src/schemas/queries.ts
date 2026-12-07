@@ -49,12 +49,14 @@ export type WindowQuery = Static<typeof WindowQuerySchema>;
 
 export const ProjectFilesQuerySchema = obj({
   q: opt(str()),
+  workspace: opt(int({ minimum: 0 })),
   limit: opt(int({ minimum: 1, maximum: 100 })),
 });
 export type ProjectFilesQuery = Static<typeof ProjectFilesQuerySchema>;
 
 export const ListDirectoriesQuerySchema = obj({
   path: opt(str()),
+  q: opt(str()),
   limit: opt(int({ minimum: 1, maximum: 200 })),
 });
 export type ListDirectoriesQuery = Static<typeof ListDirectoriesQuerySchema>;

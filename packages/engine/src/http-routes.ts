@@ -5,6 +5,7 @@ import {
   BuiltinModelMatchRequestSchema,
   CompactConversationRequestSchema,
   ConfigBundleSchema,
+  CreateDirectoryRequestSchema,
   CreateNoteRequestSchema,
   CreateProjectRequestSchema,
   CreateTicketRequestSchema,
@@ -41,7 +42,7 @@ import {
   WithdrawRouterInputRequestSchema,
 } from "@eevee/protocol";
 import { ENGINE_PROTOCOL_VERSION, ENGINE_VERSION } from "./constants.ts";
-import { listDirectories } from "./directory-list.ts";
+import { createDirectory, listDirectories } from "./directory-list.ts";
 import type { DirectoryPicker } from "./directory-picker.ts";
 import type { Engine, ScopedMcpHandle } from "./engine.ts";
 import { EngineError } from "./engine-error.ts";
@@ -207,8 +208,14 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     }),
     route("GET", "/fs/directories", async ({ res, url }) => {
       const query = parseListDirectoriesQuery(url);
-      const recentWorkspaces = projects.list().flatMap((project) => project.workspaces);
+      const recentWorkspaces = [...projects.list()]
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .flatMap((project) => project.workspaces);
       sendJson(res, 200, await listDirectories({ ...query, recentWorkspaces }));
+    }),
+    route("POST", "/fs/directories", async ({ req, res }) => {
+      const input = await readBody(req, CreateDirectoryRequestSchema, "CreateDirectoryRequest");
+      sendJson(res, 201, await createDirectory(input));
     }),
   ];
 

@@ -243,6 +243,7 @@ export function parseModelsQuery(url: URL): {
 export function parseProjectFilesQuery(url: URL): ProjectFilesQuery {
   return parseQueryWithSchema(url, ProjectFilesQuerySchema, {
     q: queryString,
+    workspace: queryInt,
     limit: queryInt,
   });
 }
@@ -250,6 +251,7 @@ export function parseProjectFilesQuery(url: URL): ProjectFilesQuery {
 export function parseListDirectoriesQuery(url: URL): ListDirectoriesQuery {
   return parseQueryWithSchema(url, ListDirectoriesQuerySchema, {
     path: queryString,
+    q: queryString,
     limit: queryInt,
   });
 }

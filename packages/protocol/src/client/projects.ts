@@ -66,6 +66,7 @@ export type StreamProjectSummariesOptions = { readonly signal?: AbortSignal };
 
 export type ListProjectFilesOptions = {
   readonly q?: string;
+  readonly workspace?: number;
   readonly limit?: number;
   readonly signal?: AbortSignal;
 };
@@ -279,7 +280,7 @@ export function createProjectsClient(transport: HttpTransport) {
       projectId: string,
       opts?: ListProjectFilesOptions,
     ): Promise<ListProjectFilesResponse> {
-      const query = buildQuery({ q: opts?.q, limit: opts?.limit });
+      const query = buildQuery({ q: opts?.q, limit: opts?.limit, workspace: opts?.workspace });
       return transport.get(
         `/projects/${encodeURIComponent(projectId)}/files${query}`,
         ListProjectFilesResponseSchema,

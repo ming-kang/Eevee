@@ -8,6 +8,9 @@ import type { ListDirectoriesQuery } from "../schemas/queries.ts";
 import {
   type ConfigBundle,
   ConfigBundleSchema,
+  type CreateDirectoryRequest,
+  type DirectoryEntry,
+  DirectoryEntrySchema,
   type EngineSettings,
   type EngineSettingsPatch,
   EngineSettingsSchema,
@@ -85,8 +88,12 @@ export function createSettingsClient(transport: HttpTransport) {
       params?: ListDirectoriesQuery,
       signal?: AbortSignal,
     ): Promise<ListDirectoriesResponse> {
-      const query = buildQuery({ path: params?.path, limit: params?.limit });
+      const query = buildQuery({ path: params?.path, limit: params?.limit, q: params?.q });
       return transport.get(`/fs/directories${query}`, ListDirectoriesResponseSchema, signal);
+    },
+
+    createDirectory(input: CreateDirectoryRequest, signal?: AbortSignal): Promise<DirectoryEntry> {
+      return transport.post("/fs/directories", DirectoryEntrySchema, input, signal);
     },
 
     getDiagnostics(signal?: AbortSignal): Promise<SystemDiagnosticsResponse> {
