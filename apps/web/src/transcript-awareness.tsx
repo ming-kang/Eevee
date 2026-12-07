@@ -97,9 +97,8 @@ export function Thoughts({ text, active }: { text: string; active?: boolean }) {
   );
 }
 
-export function LivePhase({ live, speed }: { live: ParsedConversationLive; speed?: number }) {
-  const { t } = useI18n();
-  const phase = live.compacting
+export function livePhaseLabel(live: ParsedConversationLive): LocaleKey {
+  return live.compacting
     ? "Compacting"
     : live.activeTools.some((tool) => tool.status !== "done") || live.partialToolCalls.length
       ? "Running tools"
@@ -108,12 +107,29 @@ export function LivePhase({ live, speed }: { live: ParsedConversationLive; speed
         : live.partialThinking
           ? "Thinking…"
           : "Waiting for model";
+}
+
+export function LivePhase({ live, speed }: { live: ParsedConversationLive; speed?: number }) {
+  const { t } = useI18n();
+  const phase = livePhaseLabel(live);
   return (
     <p className="activity tabular-nums" role="status">
       <span className="ev-dot" aria-hidden="true" />
       {t(phase)}
       {speed !== undefined && !live.compacting && <span>· {t("{speed} tok/s", { speed })}</span>}
     </p>
+  );
+}
+
+export function TypingDots({ live }: { live: ParsedConversationLive }) {
+  const { t } = useI18n();
+  const phase = livePhaseLabel(live);
+  return (
+    <div className="typing-dots" role="status" aria-label={t(phase)}>
+      <span aria-hidden="true" />
+      <span aria-hidden="true" />
+      <span aria-hidden="true" />
+    </div>
   );
 }
 

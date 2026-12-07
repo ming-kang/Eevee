@@ -15,9 +15,7 @@ import {
   ArrowUp,
   File,
   FileText,
-  Inbox as InboxIcon,
   Paperclip,
-  Pencil,
   Reply,
   Square,
   Ticket as TicketIcon,
@@ -49,6 +47,7 @@ import { ProjectAvatar } from "./projects.tsx";
 import { refreshReadiness } from "./readiness.tsx";
 import { showToast } from "./toast.tsx";
 import { asRecord } from "./transcript.ts";
+import { livePhaseLabel } from "./transcript-awareness.tsx";
 import { ErrorLine } from "./ui.tsx";
 import { useDraft } from "./use-draft.ts";
 
@@ -833,7 +832,12 @@ export function Router({
     }));
     textarea.current?.focus();
   }, [quoteRequest, state.store, state.busy, hidden]);
-  const queued = pendingUserInputs(parseConversationView(view).queuedInputs);
+  const parsed = parseConversationView(view);
+  const queued = pendingUserInputs(parsed.queuedInputs);
+  const presence =
+    parsed.live.busy && parsed.live.retryAt === undefined
+      ? t(livePhaseLabel(parsed.live))
+      : undefined;
   function restore(run: () => Promise<RestoreRouterInputsResponse>) {
     void action.run(async () => {
       const { restored } = await run();
@@ -848,10 +852,21 @@ export function Router({
   }
   return (
     <section className="pane router" hidden={hidden} aria-label={t("Router")}>
-      <header className="bar">
+      <header className="bar router-bar">
         <div className="header-lead">
           {start}
-          <h1>{t("Router")}</h1>
+          <div className="router-contact">
+            <ProjectAvatar icon={projectIcon} />
+            <div className="router-contact-info">
+              <h1 className="truncate">{project.title}</h1>
+              {presence && (
+                <span className="router-presence" role="status">
+                  <span className="ev-dot" aria-hidden="true" />
+                  {presence}
+                </span>
+              )}
+            </div>
+          </div>
         </div>
         <div className="header-actions">
           {activity}
@@ -861,7 +876,9 @@ export function Router({
       <ErrorLine message={action.error || error} />
       {pendingInbox > 0 && (
         <button className="pending-inbox" type="button" onClick={openInbox}>
-          <InboxIcon /> {t("{count} pending in Inbox", { count: pendingInbox })} <ArrowRight />
+          <span className="attention-dot" aria-hidden="true" />
+          <span className="truncate">{t("{count} pending in Inbox", { count: pendingInbox })}</span>
+          <ArrowRight className="pinned-bar-arrow" />
         </button>
       )}
       <Transcript
@@ -869,6 +886,10 @@ export function Router({
         projectId={projectId}
         view={view}
         hidden={hidden}
+        mode="chat"
+        queued={queued}
+        withdrawing={action.busy || state.busy}
+        onWithdrawQueued={(id) => restore(() => api.withdrawRouterInput(projectId, id))}
         quote={quote}
         retry={
           failed
@@ -912,29 +933,7 @@ export function Router({
           return { entries: [...result.entries].reverse() };
         }}
       />
-      <div className="composer-dock" data-has-messages={!!view?.entries.length}>
-        {queued.length > 0 && (
-          <ol className="composer-queue" aria-label={t("Pending messages")}>
-            {queued.map(({ id, text }) => (
-              <li key={id}>
-                <span className="composer-queue-label">{t("Pending")}</span>
-                <span className="truncate" title={text}>
-                  {text || t("Attachment")}
-                </span>
-                <button
-                  type="button"
-                  className="icon"
-                  title={t("Withdraw and edit")}
-                  aria-label={t("Withdraw and edit")}
-                  disabled={action.busy || state.busy}
-                  onClick={() => restore(() => api.withdrawRouterInput(projectId, id))}
-                >
-                  <Pencil />
-                </button>
-              </li>
-            ))}
-          </ol>
-        )}
+      <div className="composer-dock" data-has-messages={!!view?.entries.length || !!queued.length}>
         <Composer
           projectId={projectId}
           notes={notes}

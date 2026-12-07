@@ -538,6 +538,9 @@ const zhCN = {
   "Set up models": "设置模型",
   "Set up model": "设置模型",
   "{count} Workers running": "{count} 个 Worker 运行中",
+  "Jump to quoted message": "跳转到原消息",
+  "Worker update": "Worker 回报",
+  "{count} unread": "{count} 条未读",
 };
 
 export type LocaleKey = keyof typeof zhCN;

@@ -3,6 +3,9 @@ import { test } from "node:test";
 import type { EntryModelMessagePayload, EntryRecordPayload } from "@eevee/protocol";
 import {
   findMatches,
+  findQuotedTarget,
+  formatMessageTime,
+  isGroupedMessage,
   reduceTranscript,
   toolAction,
   toolDiff,
@@ -371,4 +374,43 @@ test("reduceTranscript turns date anchors into dividers and labels router/task c
     { kind: "notice", key: "2:0", text: "Inspect README.md", from: "router" },
     { kind: "notice", key: "3:0", text: "Background task exited with code 0." },
   ]);
+});
+
+test("formats message timestamps, groups consecutive same-sender turns, and locates quoted targets", () => {
+  const t0 = new Date(2026, 11, 7, 9, 5).getTime();
+  const t1 = t0 + 60_000;
+  const t2 = t0 + 10 * 60_000;
+  assert.equal(formatMessageTime(t0), "09:05");
+  assert.equal(formatMessageTime(undefined), "");
+
+  const items = reduceTranscript([
+    entry(1, [{ role: "user", content: "First message", timestamp: t0 }]),
+    entry(2, [{ role: "user", content: "Follow-up right after", timestamp: t1 }]),
+    entry(3, [{ role: "user", content: "Much later message", timestamp: t2 }]),
+    entry(4, [
+      {
+        role: "assistant",
+        content: "Here is the rollout plan for the weekend deploy.",
+        timestamp: t2 + 5000,
+      },
+    ]),
+    entry(5, [
+      {
+        role: "user",
+        content: "> rollout plan for the weekend deploy\n\nLooks good, ship it.",
+        timestamp: t2 + 20_000,
+      },
+    ]),
+  ]);
+
+  const [first, second, third, fourth, fifth] = items;
+  assert.ok(fourth && fifth);
+  assert.equal(isGroupedMessage(first, second), true);
+  assert.equal(isGroupedMessage(second, third), false);
+  assert.equal(isGroupedMessage(third, fourth), false);
+  assert.equal(
+    findQuotedTarget(items, "rollout plan for the weekend deploy", fifth.key),
+    fourth.key,
+  );
+  assert.equal(findQuotedTarget(items, "nonexistent quote", fifth.key), undefined);
 });

@@ -18,20 +18,7 @@ function duration(ms: number) {
   return `${ms < 1000 ? (ms / 1000).toFixed(1) : Math.round(ms / 1000)}s`;
 }
 
-export function AssistantFooter({
-  text,
-  model,
-  durationMs,
-  speed,
-  quote,
-}: {
-  text: string;
-  model?: string;
-  durationMs?: number;
-  speed?: number;
-  quote?: (text: string) => void;
-}) {
-  const { t } = useI18n();
+function useCopyFeedback(text: string) {
   const [feedback, setFeedback] = useState<"Copied" | "Copy failed">();
   const timeout = useRef<number>(undefined);
   useEffect(() => () => window.clearTimeout(timeout.current), []);
@@ -47,11 +34,93 @@ export function AssistantFooter({
     window.clearTimeout(timeout.current);
     timeout.current = window.setTimeout(() => setFeedback(undefined), 1500);
   }
-  const meta = [
+  return { feedback, copy };
+}
+
+function formatAssistantMeta(
+  t: ReturnType<typeof useI18n>["t"],
+  model?: string,
+  durationMs?: number,
+  speed?: number,
+) {
+  return [
     model,
     durationMs !== undefined ? duration(durationMs) : undefined,
     speed !== undefined ? t("{speed} tok/s", { speed }) : undefined,
   ].filter((part): part is string => Boolean(part));
+}
+
+export function MessageActions({ text, quote }: { text: string; quote?: (text: string) => void }) {
+  const { t } = useI18n();
+  const { feedback, copy } = useCopyFeedback(text);
+  return (
+    <div className="message-actions">
+      {quote && (
+        <button
+          type="button"
+          className="footer-icon-action"
+          title={t("Reply")}
+          aria-label={t("Reply")}
+          onClick={() => quote(text)}
+        >
+          <Reply />
+        </button>
+      )}
+      <button
+        className="footer-icon-action"
+        type="button"
+        title={t(feedback ?? "Copy")}
+        aria-label={t(feedback ?? "Copy")}
+        onClick={() => void copy()}
+      >
+        {feedback === "Copied" ? <Check /> : <Copy />}
+      </button>
+    </div>
+  );
+}
+
+export function AssistantChatMeta({
+  time,
+  model,
+  durationMs,
+  speed,
+}: {
+  time?: string;
+  model?: string;
+  durationMs?: number;
+  speed?: number;
+}) {
+  const { t } = useI18n();
+  const meta = formatAssistantMeta(t, model, durationMs, speed);
+  if (!time && !meta.length) return null;
+  return (
+    <footer className="message-meta tabular-nums">
+      {time && <span className="message-time">{time}</span>}
+      {!!meta.length && (
+        <span className="message-detail" title={meta.join(" · ")}>
+          {meta.join(" · ")}
+        </span>
+      )}
+    </footer>
+  );
+}
+
+export function AssistantFooter({
+  text,
+  model,
+  durationMs,
+  speed,
+  quote,
+}: {
+  text: string;
+  model?: string;
+  durationMs?: number;
+  speed?: number;
+  quote?: (text: string) => void;
+}) {
+  const { t } = useI18n();
+  const { feedback, copy } = useCopyFeedback(text);
+  const meta = formatAssistantMeta(t, model, durationMs, speed);
   return (
     <footer className="assistant-footer">
       <button

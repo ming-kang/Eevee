@@ -216,3 +216,13 @@
 @keyframes ev-dot {
   50% { opacity: 0.45; }
 }
+
+@keyframes ev-typing {
+  0%, 60%, 100% { opacity: 0.3; transform: translateY(0); }
+  30% { opacity: 1; transform: translateY(-2px); }
+}
+
+@keyframes ev-flash {
+  0% { box-shadow: 0 0 0 2px var(--ev-accent); background: var(--ev-accent-soft); }
+  100% { box-shadow: 0 0 0 2px transparent; }
+}

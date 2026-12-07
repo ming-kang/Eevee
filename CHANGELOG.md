@@ -26,6 +26,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 
 ### Changed
 
+- Router uses an IM-style chat layout with a project contact header and live presence, grouped bubbles with timestamps, scroll-triggered floating date pills, hover reply/copy actions, jumpable reply quotes, inline pending message bubbles, unread jump counts, and hairline Worker update cards, while keeping Worker transcripts in compact log mode.
 - Tool cards summarize common actions, and code execution groups its nested tool calls in one card.
 - Workers must read an existing file in the current context before overwriting it with `write`.
 

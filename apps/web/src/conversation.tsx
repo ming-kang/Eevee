@@ -4,7 +4,18 @@ import {
   parseConversationView,
 } from "@eevee/protocol";
 import type { ConversationStreamEvent } from "@eevee/protocol/client";
-import { ArrowDown, ArrowRight, ChevronDown, ChevronUp, List, Search, X } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowRight,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  List,
+  Pencil,
+  Reply,
+  Search,
+  X,
+} from "lucide-react";
 import { marked, type Tokens } from "marked";
 import {
   type ReactNode,
@@ -25,9 +36,27 @@ import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { splitLeadingQuote } from "./quote.ts";
 import { SelectionQuote } from "./selection-quote.tsx";
-import { findMatches, type Prose, reduceTranscript } from "./transcript.ts";
-import { LivePhase, RunFeedback, Thoughts, useTranscriptTps } from "./transcript-awareness.tsx";
-import { AssistantFooter, WorkedGroup } from "./transcript-work.tsx";
+import {
+  findMatches,
+  findQuotedTarget,
+  formatMessageTime,
+  isGroupedMessage,
+  type Prose,
+  reduceTranscript,
+} from "./transcript.ts";
+import {
+  LivePhase,
+  RunFeedback,
+  Thoughts,
+  TypingDots,
+  useTranscriptTps,
+} from "./transcript-awareness.tsx";
+import {
+  AssistantChatMeta,
+  AssistantFooter,
+  MessageActions,
+  WorkedGroup,
+} from "./transcript-work.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
 
 type Connection = (signal: AbortSignal) => AsyncIterable<ConversationStreamEvent>;
@@ -56,89 +85,182 @@ type NoticeAction = { label: string; open: () => void };
 
 function Message({
   item,
+  mode,
   match,
+  grouped,
+  groupedNext,
+  flashing,
+  onJumpQuote,
   noticeAction,
   quote,
   speed,
 }: {
   item: Prose;
+  mode: "chat" | "log";
   match: boolean;
+  grouped?: boolean;
+  groupedNext?: boolean;
+  flashing?: boolean;
+  onJumpQuote?: () => void;
   noticeAction?: NoticeAction;
   quote?: (text: string) => void;
   speed?: number;
 }) {
   const { t } = useI18n();
   const [preview, setPreview] = useState<AttachmentPreviewContent>();
+  const chat = mode === "chat";
+  const time = chat ? formatMessageTime(item.at) : "";
   const className =
     item.kind === "user" ? "message user-message" : item.kind === "notice" ? "notice" : "message";
   return (
-    <div className={className} data-transcript-key={item.key} data-match={match || undefined}>
+    <div
+      className={className}
+      data-transcript-key={item.key}
+      data-match={match || undefined}
+      data-grouped={grouped || undefined}
+      data-grouped-next={groupedNext || undefined}
+      data-flash={flashing || undefined}
+      data-worker-notice={(chat && item.kind === "notice" && Boolean(item.workerId)) || undefined}
+    >
       {item.kind === "user" ? (
-        <>
-          {!!item.images?.length && (
-            <div className="message-images">
-              {item.images.map(({ mimeType, data, index }) => {
-                const image = imagePreview(mimeType, data, `Image ${index + 1}`);
-                return (
-                  image && (
-                    <button
-                      key={index}
-                      type="button"
-                      aria-label={t("Preview {name}", { name: image.name })}
-                      onClick={() => setPreview(image)}
-                    >
-                      <img src={image.src} alt="" loading="lazy" />
-                    </button>
-                  )
-                );
-              })}
-            </div>
-          )}
-          {item.text &&
-            (() => {
-              const { quote: quoted, body } = splitLeadingQuote(item.text);
-              return (
+        (() => {
+          const split = item.text ? splitLeadingQuote(item.text) : { body: "" };
+          const copyText = split.body || item.text;
+          return (
+            <>
+              {chat && copyText.trim() && <MessageActions text={copyText} quote={quote} />}
+              {!!item.images?.length && (
+                <div className="message-images">
+                  {item.images.map(({ mimeType, data, index }) => {
+                    const image = imagePreview(mimeType, data, `Image ${index + 1}`);
+                    return (
+                      image && (
+                        <button
+                          key={index}
+                          type="button"
+                          aria-label={t("Preview {name}", { name: image.name })}
+                          onClick={() => setPreview(image)}
+                        >
+                          <img src={image.src} alt="" loading="lazy" />
+                        </button>
+                      )
+                    );
+                  })}
+                </div>
+              )}
+              {item.text && (
                 <>
-                  {quoted && (
-                    <blockquote className="user-reply-quote" title={quoted}>
-                      <span>{quoted}</span>
-                    </blockquote>
-                  )}
-                  <p className="whitespace-pre-wrap">{body}</p>
+                  {split.quote &&
+                    (chat && onJumpQuote ? (
+                      <button
+                        type="button"
+                        className="user-reply-quote"
+                        data-jumpable="true"
+                        title={t("Jump to quoted message")}
+                        onClick={onJumpQuote}
+                      >
+                        <Reply aria-hidden="true" />
+                        <span>{split.quote}</span>
+                      </button>
+                    ) : (
+                      <blockquote className="user-reply-quote" title={split.quote}>
+                        <span>{split.quote}</span>
+                      </blockquote>
+                    ))}
+                  <p className="whitespace-pre-wrap">{split.body}</p>
                 </>
-              );
-            })()}
-          {preview && <AttachmentPreview content={preview} close={() => setPreview(undefined)} />}
-        </>
+              )}
+              {chat && time && <span className="bubble-time tabular-nums">{time}</span>}
+              {preview && (
+                <AttachmentPreview content={preview} close={() => setPreview(undefined)} />
+              )}
+            </>
+          );
+        })()
       ) : item.kind === "error" ? (
         <ErrorLine message={item.text} />
       ) : (
         <>
-          {item.from === "router" && <span className="notice-from">Router</span>}
-          {item.thinking && (
-            <Thoughts
-              key={item.thinkingActive ? "thinking" : "settled"}
-              text={item.thinking}
-              active={item.thinkingActive}
-            />
+          {chat && item.kind === "assistant" && !item.streaming && item.text.trim() && (
+            <MessageActions text={item.text} quote={quote} />
           )}
-          {item.text && <Markdown source={item.text} />}
+          {item.kind === "notice" && chat && item.workerId ? (
+            <>
+              <header className="notice-header">
+                <span className="notice-kicker">
+                  <span className="notice-dot" aria-hidden="true" />
+                  {t("Worker update")}
+                </span>
+                <span className="notice-header-end">
+                  {time && <span className="notice-time tabular-nums">{time}</span>}
+                  {noticeAction && (
+                    <button
+                      type="button"
+                      className="notice-header-action"
+                      onClick={noticeAction.open}
+                    >
+                      {noticeAction.label} <ArrowRight />
+                    </button>
+                  )}
+                </span>
+              </header>
+              <div className="notice-body">
+                {item.thinking && (
+                  <Thoughts
+                    key={item.thinkingActive ? "thinking" : "settled"}
+                    text={item.thinking}
+                    active={item.thinkingActive}
+                  />
+                )}
+                {item.text && <Markdown source={item.text} />}
+              </div>
+            </>
+          ) : (
+            <>
+              {item.kind === "notice" && chat && (item.from === "router" || time) ? (
+                <header className="notice-header">
+                  {item.from === "router" ? <span className="notice-from">Router</span> : <span />}
+                  {time && <span className="notice-time tabular-nums">{time}</span>}
+                </header>
+              ) : (
+                item.from === "router" && <span className="notice-from">Router</span>
+              )}
+              {item.thinking && (
+                <Thoughts
+                  key={item.thinkingActive ? "thinking" : "settled"}
+                  text={item.thinking}
+                  active={item.thinkingActive}
+                />
+              )}
+              {item.text && <Markdown source={item.text} />}
+            </>
+          )}
         </>
       )}
-      {noticeAction && (
+      {noticeAction && !(chat && item.kind === "notice" && item.workerId) && (
         <button type="button" className="notice-action" onClick={noticeAction.open}>
           {noticeAction.label} <ArrowRight />
         </button>
       )}
-      {item.kind === "assistant" && !item.streaming && item.text.trim() && (
-        <AssistantFooter
-          text={item.text}
-          model={item.model}
-          durationMs={item.durationMs}
-          speed={speed ?? item.speed}
-          quote={quote}
-        />
-      )}
+      {item.kind === "assistant" &&
+        !item.streaming &&
+        item.text.trim() &&
+        (chat ? (
+          <AssistantChatMeta
+            time={time}
+            model={item.model}
+            durationMs={item.durationMs}
+            speed={speed ?? item.speed}
+          />
+        ) : (
+          <AssistantFooter
+            text={item.text}
+            model={item.model}
+            durationMs={item.durationMs}
+            speed={speed ?? item.speed}
+            quote={quote}
+          />
+        ))}
     </div>
   );
 }
@@ -220,6 +342,10 @@ export function Transcript({
   loadEarlier,
   empty,
   hidden = false,
+  mode = "log",
+  queued,
+  onWithdrawQueued,
+  withdrawing = false,
   workerNoticeAction,
   retry,
   quote,
@@ -229,6 +355,10 @@ export function Transcript({
   loadEarlier: (before: number) => Promise<{ entries: EntryRecordPayload[] }>;
   empty?: ReactNode;
   hidden?: boolean;
+  mode?: "chat" | "log";
+  queued?: readonly { id: number; text: string }[];
+  onWithdrawQueued?: (id: number) => void;
+  withdrawing?: boolean;
   workerNoticeAction?: (workerId: string) => NoticeAction | undefined;
   retry?: { run: () => void; busy: boolean };
   quote?: (text: string) => void;
@@ -242,6 +372,12 @@ export function Transcript({
   const nearEnd = useRef(true);
   const savedScroll = useRef(0);
   const [showJump, setShowJump] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [floatingDate, setFloatingDate] = useState<string>();
+  const [flashingKey, setFlashingKey] = useState<string>();
+  const flashTimer = useRef<number>(undefined);
+  const scrollIdleTimer = useRef<number>(undefined);
+  const seenIncoming = useRef<Set<string> | undefined>(undefined);
   const previousHeight = useRef<number>(0);
   const [findOpen, setFindOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -357,10 +493,55 @@ export function Transcript({
     return highlightMatch(target, query, occurrence);
   }, [matchKey, occurrence, query, hidden]);
 
+  useEffect(
+    () => () => {
+      window.clearTimeout(flashTimer.current);
+      window.clearTimeout(scrollIdleTimer.current);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (mode !== "chat" || !view) return;
+    const incoming = items.filter(
+      (item) => (item.kind === "assistant" && !item.streaming) || item.kind === "notice",
+    );
+    if (!seenIncoming.current) {
+      seenIncoming.current = new Set(incoming.map((item) => item.key));
+      return;
+    }
+    let added = 0;
+    for (const item of incoming) {
+      if (!seenIncoming.current.has(item.key)) {
+        seenIncoming.current.add(item.key);
+        added++;
+      }
+    }
+    if (added > 0 && !nearEnd.current) {
+      setUnreadCount((current) => current + added);
+    }
+  }, [items, mode, view]);
+
   function jumpToLatest() {
     nearEnd.current = true;
     follow();
     setShowJump(false);
+    setUnreadCount(0);
+  }
+  function jumpToMessage(key: string) {
+    const target = findTarget(ref.current, key);
+    if (!target) return;
+    nearEnd.current = false;
+    setShowJump(true);
+    target.scrollIntoView({
+      block: "center",
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "instant"
+        : "smooth",
+    });
+    setFlashingKey(key);
+    window.clearTimeout(flashTimer.current);
+    flashTimer.current = window.setTimeout(() => setFlashingKey(undefined), 1500);
   }
   function jumpToOutline(key: string, heading: number) {
     const target = findTarget(ref.current, key);
@@ -373,9 +554,25 @@ export function Transcript({
     scrollToItem(element, true);
   }
   const before = older[0]?.id ?? view?.entries[0]?.id;
+  const chat = mode === "chat";
+  const showTypingDots =
+    chat &&
+    Boolean(
+      live?.busy &&
+        live.retryAt === undefined &&
+        !live.partialText &&
+        !live.partialThinking &&
+        !live.activeTools.length &&
+        !live.partialToolCalls.length,
+    );
   return (
-    <div className="transcript-frame" ref={frame}>
+    <div className="transcript-frame" data-mode={mode} ref={frame}>
       {quote && !hidden && <SelectionQuote scope={ref} quote={quote} />}
+      {chat && floatingDate && (
+        <div className="floating-date-pill" aria-hidden="true">
+          <span className="tabular-nums">{floatingDate}</span>
+        </div>
+      )}
       {findOpen && (
         <search
           className="transcript-find"
@@ -444,6 +641,25 @@ export function Transcript({
           savedScroll.current = panel.scrollTop;
           nearEnd.current = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 80;
           setShowJump(!nearEnd.current);
+          if (nearEnd.current) setUnreadCount(0);
+          if (chat) {
+            const top = panel.getBoundingClientRect().top;
+            const dividers = panel.querySelectorAll<HTMLElement>(".date-divider");
+            let activeDate: string | undefined;
+            for (const divider of dividers) {
+              const rect = divider.getBoundingClientRect();
+              if (rect.bottom < top + 4) {
+                activeDate = divider.textContent?.trim() || undefined;
+              } else {
+                break;
+              }
+            }
+            setFloatingDate(activeDate);
+            window.clearTimeout(scrollIdleTimer.current);
+            if (activeDate) {
+              scrollIdleTimer.current = window.setTimeout(() => setFloatingDate(undefined), 1000);
+            }
+          }
         }}
       >
         <div className="transcript-inner" ref={inner}>
@@ -478,7 +694,7 @@ export function Transcript({
                 <span />
               </div>
             ))}
-          {items.map((item) =>
+          {items.map((item, itemIndex) =>
             item.kind === "worked" ? (
               <WorkedGroup
                 key={item.key}
@@ -492,7 +708,10 @@ export function Transcript({
               />
             ) : item.kind === "date" ? (
               <div className="date-divider" key={item.key} data-transcript-key={item.key}>
-                <span className="tabular-nums">{item.date}</span>
+                <span className="tabular-nums">
+                  {item.date}
+                  {chat && item.weekday ? ` · ${item.weekday}` : ""}
+                </span>
               </div>
             ) : item.kind === "compaction" ? (
               <details
@@ -513,17 +732,67 @@ export function Transcript({
                 {item.text && <Markdown source={item.text} />}
               </details>
             ) : item.kind === "error" && item.text === failureDetail ? null : (
-              <Message
-                key={item.key}
-                item={item}
-                match={matchKey === item.key}
-                noticeAction={item.workerId ? workerNoticeAction?.(item.workerId) : undefined}
-                quote={quote}
-                speed={settled.get(item.key)}
-              />
+              (() => {
+                const quoteText =
+                  chat && item.kind === "user" && item.text
+                    ? splitLeadingQuote(item.text).quote
+                    : undefined;
+                const quoteTarget = quoteText
+                  ? findQuotedTarget(items, quoteText, item.key)
+                  : undefined;
+                return (
+                  <Message
+                    key={item.key}
+                    item={item}
+                    mode={mode}
+                    match={matchKey === item.key}
+                    grouped={chat && isGroupedMessage(items[itemIndex - 1], item)}
+                    groupedNext={chat && isGroupedMessage(item, items[itemIndex + 1])}
+                    flashing={flashingKey === item.key}
+                    onJumpQuote={quoteTarget ? () => jumpToMessage(quoteTarget) : undefined}
+                    noticeAction={item.workerId ? workerNoticeAction?.(item.workerId) : undefined}
+                    quote={quote}
+                    speed={settled.get(item.key)}
+                  />
+                );
+              })()
             ),
           )}
-          {live?.busy && live.retryAt === undefined && <LivePhase live={live} speed={speed} />}
+          {chat &&
+            queued?.map(({ id, text }) => (
+              <div
+                className="message user-message pending-message"
+                key={`queued:${id}`}
+                data-pending="true"
+              >
+                <p className="whitespace-pre-wrap">{text || t("Attachment")}</p>
+                <div className="pending-meta">
+                  <span className="pending-status">
+                    <Clock aria-hidden="true" />
+                    {t("Pending")}
+                  </span>
+                  {onWithdrawQueued && (
+                    <button
+                      type="button"
+                      className="pending-edit"
+                      title={t("Withdraw and edit")}
+                      aria-label={t("Withdraw and edit")}
+                      disabled={withdrawing}
+                      onClick={() => onWithdrawQueued(id)}
+                    >
+                      <Pencil />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          {showTypingDots && live ? (
+            <TypingDots live={live} />
+          ) : (
+            !chat &&
+            live?.busy &&
+            live.retryAt === undefined && <LivePhase live={live} speed={speed} />
+          )}
           {(failure || live?.retryAt !== undefined || retry) && (
             <RunFeedback
               reason={failure?.reason}
@@ -539,10 +808,15 @@ export function Transcript({
         <button
           className="icon jump-latest"
           type="button"
-          aria-label={t("Jump to latest")}
+          aria-label={
+            unreadCount > 0
+              ? `${t("Jump to latest")} (${t("{count} unread", { count: unreadCount })})`
+              : t("Jump to latest")
+          }
           title={t("Jump to latest")}
           onClick={jumpToLatest}
         >
+          {unreadCount > 0 && <span className="jump-badge tabular-nums">{unreadCount}</span>}
           <ArrowDown />
         </button>
       )}

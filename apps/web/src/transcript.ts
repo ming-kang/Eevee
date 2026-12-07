@@ -41,6 +41,7 @@ export type Prose = {
   kind: "user" | "assistant" | "notice" | "error";
   key: string;
   text: string;
+  at?: number;
   images?: { mimeType: string; data: string; index: number }[];
   streaming?: boolean;
   model?: string;
@@ -54,7 +55,7 @@ export type Prose = {
 
 type Compaction = { kind: "compaction"; key: string; text: string; delta?: number };
 type DateAnchor = { kind: "date"; key: string; date: string; weekday?: string };
-type TranscriptItem = Worked | Prose | Compaction | DateAnchor;
+export type TranscriptItem = Worked | Prose | Compaction | DateAnchor;
 type Live = Pick<
   ParsedConversationLive,
   "busy" | "partialText" | "partialToolCalls" | "activeTools"
@@ -241,7 +242,13 @@ export function reduceTranscript(
       turnStartedAt = at;
       lastActivityAt = at;
       if (text.trim()) {
-        items.push({ kind: "notice", key, text, from: "router" });
+        items.push({
+          kind: "notice",
+          key,
+          text,
+          from: "router",
+          ...(at !== undefined ? { at } : {}),
+        });
       }
     } else if (notice) {
       if (text.trim()) {
@@ -250,6 +257,7 @@ export function reduceTranscript(
           kind: "notice",
           key,
           text,
+          ...(at !== undefined ? { at } : {}),
           ...(type === "worker_report" && typeof workerId === "string" && workerId
             ? { workerId }
             : {}),
@@ -268,7 +276,13 @@ export function reduceTranscript(
           })
         : [];
       if (text.trim() || images.length)
-        items.push({ kind: "user", key, text, ...(images.length ? { images } : {}) });
+        items.push({
+          kind: "user",
+          key,
+          text,
+          ...(at !== undefined ? { at } : {}),
+          ...(images.length ? { images } : {}),
+        });
     } else if (message.role === "assistant") {
       const calls = extractContentToolCalls(message.content);
       const thinking = extractContentThinking(message.content).trim();
@@ -291,6 +305,7 @@ export function reduceTranscript(
           text,
           model,
           durationMs,
+          ...(at !== undefined ? { at } : {}),
           ...(thinking ? { thinking } : {}),
           ...(speed === undefined ? {} : { speed }),
         });
@@ -507,4 +522,53 @@ export function findMatches(items: readonly TranscriptItem[], query: string): Fi
 
 export function workedOpen(item: Worked, userChoice?: boolean, revealingMatch = false): boolean {
   return revealingMatch || (userChoice ?? item.autoOpen);
+}
+
+const GROUP_WINDOW_MS = 3 * 60_000;
+
+export function formatMessageTime(at?: number): string {
+  if (at === undefined || !Number.isFinite(at)) return "";
+  const date = new Date(at);
+  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+
+export function isGroupedMessage(
+  previous: TranscriptItem | undefined,
+  current: TranscriptItem | undefined,
+): boolean {
+  if (!previous || !current) return false;
+  if (
+    (previous.kind !== "user" && previous.kind !== "assistant") ||
+    previous.kind !== current.kind
+  ) {
+    return false;
+  }
+  if (previous.at !== undefined && current.at !== undefined) {
+    const gap = current.at - previous.at;
+    return gap >= 0 && gap <= GROUP_WINDOW_MS;
+  }
+  return true;
+}
+
+function normalizeForQuoteMatch(text: string): string {
+  return text.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+export function findQuotedTarget(
+  items: readonly TranscriptItem[],
+  quote: string,
+  beforeKey: string,
+): string | undefined {
+  const needle = normalizeForQuoteMatch(quote);
+  if (!needle) return undefined;
+  const end = items.findIndex((item) => item.key === beforeKey);
+  const start = end === -1 ? items.length - 1 : end - 1;
+  for (let index = start; index >= 0; index--) {
+    const item = items[index];
+    if (!item || (item.kind !== "user" && item.kind !== "assistant" && item.kind !== "notice")) {
+      continue;
+    }
+    if (normalizeForQuoteMatch(item.text).includes(needle)) return item.key;
+  }
+  return undefined;
 }
