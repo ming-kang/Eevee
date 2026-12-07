@@ -1,5 +1,7 @@
 import type {
   MemoryForestNode,
+  MemoryLeafKind,
+  MemorySearchHit,
   ModelChoice,
   Note,
   ProjectSummary,
@@ -22,6 +24,7 @@ import {
   PanelRightClose,
   Plus,
   RefreshCw,
+  Search,
   Square,
   Trash2,
   Workflow,
@@ -37,7 +40,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { api, useAction, useQuery } from "./api.ts";
+import { api, errorMessage, useAction, useQuery } from "./api.ts";
 import type { BoardSelection } from "./board.ts";
 import { Transcript, useConversation } from "./conversation.tsx";
 import type { DocumentTabs } from "./document-tabs.ts";
@@ -45,6 +48,7 @@ import { Documents } from "./documents.tsx";
 import { workerDraftKey } from "./drafts.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
+import { defaultMemoryView, memorySearchLabel } from "./memory-view.ts";
 import { thinkingLevelLabel } from "./model-picker-core.ts";
 import { usePickerPopover } from "./picker-popover.ts";
 import { showToast } from "./toast.tsx";
@@ -675,7 +679,21 @@ function Board({
   );
 }
 
-function MemoryNode({ node, projectId }: { node: MemoryForestNode; projectId: string }) {
+const memoryKinds = {
+  user: "User",
+  assistant: "Assistant",
+  tool: "Tool",
+} as const satisfies Record<MemoryLeafKind, string>;
+
+function MemoryNode({
+  node,
+  projectId,
+  active,
+}: {
+  node: MemoryForestNode;
+  projectId: string;
+  active: ReadonlySet<string>;
+}) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const load = useCallback(
@@ -687,25 +705,18 @@ function MemoryNode({ node, projectId }: { node: MemoryForestNode; projectId: st
   return (
     <details className="memory-node" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>
-        {node.label}{" "}
+        {node.label}
         <span className="status">
-          {node.leafKind
-            ? t(
-                node.leafKind === "user"
-                  ? "User"
-                  : node.leafKind === "assistant"
-                    ? "Assistant"
-                    : "Tool",
-              )
-            : t("{count} leaves", { count: node.n })}
+          {node.leafKind ? t(memoryKinds[node.leafKind]) : t("{count} leaves", { count: node.n })}
         </span>
+        {active.has(node.label) && <span className="status text-accent">{t("Active view")}</span>}
       </summary>
       {open && (
         <>
           <ErrorLine message={result.error} />
           <Markdown source={result.data?.span.fullText ?? node.text} />
           {result.data?.children?.map((child) => (
-            <MemoryNode key={child.label} node={child} projectId={projectId} />
+            <MemoryNode key={child.label} node={child} projectId={projectId} active={active} />
           ))}
         </>
       )}
@@ -713,47 +724,165 @@ function MemoryNode({ node, projectId }: { node: MemoryForestNode; projectId: st
   );
 }
 
+function MemoryHits({ projectId, query }: { projectId: string; query: string }) {
+  const { t, locale } = useI18n();
+  const [result, setResult] = useState<{ hits?: MemorySearchHit[]; error?: string }>({});
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      void api.searchProjectMemory(projectId, query, undefined, controller.signal).then(
+        ({ hits }) => {
+          if (!controller.signal.aborted) setResult({ hits });
+        },
+        (error) => {
+          if (!controller.signal.aborted) setResult({ error: errorMessage(error) });
+        },
+      );
+    }, 250);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [projectId, query]);
+  const formatDate = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
+  return (
+    <>
+      <ErrorLine message={result.error} />
+      {!result.hits && !result.error && <Empty>{t("Loading…")}</Empty>}
+      {result.hits?.length === 0 && <Empty>{t("No memory matches.")}</Empty>}
+      {result.hits?.map((hit) => (
+        <article className="border-b border-line px-2 py-2.5 last:border-0" key={hit.id}>
+          <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2 text-xs text-muted">
+            <span>
+              {memorySearchLabel(hit.id)} · {t(memoryKinds[hit.kind])}
+            </span>
+            <time dateTime={new Date(hit.at).toISOString()}>{formatDate.format(hit.at)}</time>
+          </div>
+          <p className="whitespace-pre-wrap wrap-anywhere">{hit.snippet}</p>
+        </article>
+      ))}
+    </>
+  );
+}
+
 function Memory({ projectId }: { projectId: string }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [revision, setRevision] = useState(0);
+  const [query, setQuery] = useState("");
+  const [view, setView] = useState<"active" | "forest">();
   const load = useCallback(
     (signal: AbortSignal) => api.getProjectMemoryForest(projectId, signal),
     [projectId],
   );
   const { data, error } = useQuery(load, revision);
+  const selectedView = view ?? (data ? defaultMemoryView(data) : "forest");
+  const activeSpans = new Set(
+    selectedView === "forest" ? data?.activeView.map(({ label }) => label) : [],
+  );
+  const nodes = selectedView === "active" ? data?.activeView : data?.roots;
+  const formatTokens = new Intl.NumberFormat(locale, {
+    notation: "compact",
+    maximumFractionDigits: 1,
+  });
   return (
     <section className="pane" aria-label={t("Memory forest")}>
       <header className="panel-tools">
-        <h2 className="grow">{t("Dreamer")}</h2>
         {data && (
-          <span className="status">
-            {t(
-              data.dreamer.failing
-                ? "Failed"
-                : data.dreamer.inFlight
-                  ? "Running"
-                  : data.dreamer.active
-                    ? "Idle"
-                    : "Inactive",
-            )}
-          </span>
+          <div className="flex min-w-0 grow items-center gap-x-2 text-xs text-muted tabular-nums">
+            <span
+              className={data.dreamer.failing ? "shrink-0 text-[var(--ev-danger)]" : "shrink-0"}
+              title={data.dreamer.lastError ?? data.dreamer.reason}
+            >
+              {t(
+                data.dreamer.failing
+                  ? "Dreamer failing"
+                  : data.dreamer.inFlight
+                    ? "Dreaming"
+                    : "Dreamer idle",
+              )}
+            </span>
+            <span
+              className="truncate"
+              title={t("{leaves} leaves · {pending} pending", {
+                leaves: data.leafCount,
+                pending: data.pendingMerges,
+              })}
+            >
+              {t("{leaves} leaves · {pending} pending", {
+                leaves: data.leafCount,
+                pending: data.pendingMerges,
+              })}
+            </span>
+            <span className="ml-auto shrink-0">
+              {t("View {view} / {context}", {
+                view: formatTokens.format(data.budget.viewMaxTokens),
+                context: formatTokens.format(data.budget.effectiveTokens),
+              })}
+            </span>
+          </div>
         )}
         <button
           type="button"
-          className="icon"
+          className="icon ml-auto"
           aria-label={t("Refresh memory")}
+          title={t("Refresh memory")}
           onClick={() => setRevision(revision + 1)}
         >
           <RefreshCw />
         </button>
       </header>
-      <div className="scroll inset">
-        <ErrorLine message={error || data?.dreamer.lastError} />
-        {!data && !error && <Empty>{t("Loading…")}</Empty>}
-        {data && !data.roots.length && <Empty>{t("No memory yet.")}</Empty>}
-        {data?.roots.map((node) => (
-          <MemoryNode key={node.label} node={node} projectId={projectId} />
-        ))}
+      <div className="panel-tools search">
+        <Search />
+        <input
+          type="search"
+          name="projectMemorySearch"
+          aria-label={t("Search memory")}
+          placeholder={t("Search memory…")}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      </div>
+      <div className="panel-tools">
+        <fieldset
+          className="segments"
+          aria-label={t("Memory view")}
+          disabled={Boolean(query.trim())}
+        >
+          <button
+            type="button"
+            className="tab"
+            aria-pressed={selectedView === "active"}
+            onClick={() => setView("active")}
+          >
+            {t("Active view")}
+          </button>
+          <button
+            type="button"
+            className="tab"
+            aria-pressed={selectedView === "forest"}
+            onClick={() => setView("forest")}
+          >
+            {t("Full forest")}
+          </button>
+        </fieldset>
+      </div>
+      <div className="scroll px-3 py-2">
+        <ErrorLine message={error} />
+        {query.trim() ? (
+          <MemoryHits key={query.trim()} projectId={projectId} query={query.trim()} />
+        ) : (
+          <>
+            {!data && !error && <Empty>{t("Loading…")}</Empty>}
+            {nodes?.length === 0 && (
+              <Empty>
+                {t(selectedView === "active" ? "No active memory spans." : "No memory yet.")}
+              </Empty>
+            )}
+            {nodes?.map((node) => (
+              <MemoryNode key={node.label} node={node} projectId={projectId} active={activeSpans} />
+            ))}
+          </>
+        )}
       </div>
     </section>
   );

@@ -14,7 +14,6 @@ import {
   LiveDoc,
   type Registry,
   type Storage,
-  type UsageState,
   type UserInput,
 } from "@earendil-works/pi-durable";
 import type { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
@@ -434,7 +433,7 @@ export class ProjectRuntime {
     return conversation;
   }
 
-  async usage(context: Context): Promise<UsageState> {
+  async usageReport(context: Context) {
     await this.#compactionUsage.idle();
     return projectUsage(this.#requireHarness(), this.#requireRoot().id, context);
   }

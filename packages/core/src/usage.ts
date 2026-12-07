@@ -8,10 +8,14 @@ import {
   type EntryId,
   type Harness,
   ReadOnlySession,
+  UsageDoc,
   type UsageState,
 } from "@earendil-works/pi-durable";
 import { accumulateUsage, addUsage, MemoryMetaDoc } from "@eevee/memory";
-import type { DailyUsageBucket as ProtocolDailyUsageBucket } from "@eevee/protocol";
+import type {
+  ProjectUsageRoles,
+  DailyUsageBucket as ProtocolDailyUsageBucket,
+} from "@eevee/protocol";
 import {
   CompactionUsageDoc,
   type DailyUsageBucketStats,
@@ -254,13 +258,31 @@ export async function projectDailyUsage(
   }
 }
 
+function usageRoleTotals(buckets: Readonly<Record<string, JsonRepresentation<Usage>>>[]) {
+  return buckets.flatMap(Object.values).reduce(
+    (sum, usage) => ({
+      totalTokens: sum.totalTokens + usage.totalTokens,
+      cost: sum.cost + usage.cost.total,
+    }),
+    { totalTokens: 0, cost: 0 },
+  );
+}
+
 export async function projectUsage(
   harness: Harness,
   routerConversationId: ConversationId,
   context: Context,
-): Promise<UsageState> {
-  const [total, memoryMeta, compactionUsage] = await Promise.all([
+): Promise<{ usage: UsageState; byRole: ProjectUsageRoles }> {
+  const [total, router, workers, memoryMeta, compactionUsage] = await Promise.all([
     harness.usage(context),
+    harness.snapshot(UsageDoc, routerConversationId, context),
+    listWorkers(harness, context).then((workers) =>
+      Promise.all(
+        workers.map(({ conversationId }) =>
+          harness.snapshot(UsageDoc, conversationId as ConversationId, context),
+        ),
+      ),
+    ),
     harness.snapshot(MemoryMetaDoc, routerConversationId, context),
     harness.snapshot(CompactionUsageDoc, context),
   ]);
@@ -270,5 +292,15 @@ export async function projectUsage(
   };
   mergeModelUsage(combined.models, memoryMeta?.usage ?? {});
   mergeModelUsage(combined.models, compactionUsage?.models ?? {});
-  return combined;
+  return {
+    usage: combined,
+    byRole: {
+      router: usageRoleTotals([router?.models ?? {}, router?.tools ?? {}]),
+      worker: usageRoleTotals(
+        workers.flatMap((worker) => (worker ? [worker.models, worker.tools] : [])),
+      ),
+      dreamer: usageRoleTotals([memoryMeta?.usage ?? {}]),
+      compaction: usageRoleTotals([compactionUsage?.models ?? {}]),
+    },
+  };
 }

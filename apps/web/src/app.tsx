@@ -1,5 +1,5 @@
 import type { Note, ProjectState, ProjectSummary, ReadinessReport } from "@eevee/protocol";
-import type { ProjectStateStreamEvent } from "@eevee/protocol/client";
+import type { ProjectStateStreamEvent, ProjectSummariesStreamEvent } from "@eevee/protocol/client";
 import {
   BookOpen,
   ChevronDown,
@@ -42,6 +42,11 @@ import { useI18n } from "./i18n.tsx";
 import { Inbox } from "./inbox.tsx";
 import { BoardDetail, Inspector } from "./inspector.tsx";
 import { INSPECTOR_MIN } from "./layout.ts";
+import {
+  hasOtherPendingInbox,
+  type ProjectActivity,
+  updateProjectActivity,
+} from "./project-activity.ts";
 import { ProjectAvatar, ProjectEditor } from "./projects.tsx";
 import { refreshReadiness, useReadiness } from "./readiness.tsx";
 import { type ReadinessAttention, readinessAttention } from "./readiness-core.ts";
@@ -64,6 +69,7 @@ type AppDialog =
 function Workbench({
   project,
   projects,
+  activity,
   select,
   edit,
   create,
@@ -76,6 +82,7 @@ function Workbench({
 }: {
   project: ProjectSummary;
   projects: ProjectSummary[];
+  activity: ProjectActivity;
   select: (id: string) => void;
   edit: (id?: string) => void;
   create: () => void;
@@ -449,6 +456,16 @@ function Workbench({
                 <span ref={measure} className="project-name-measure" aria-hidden="true">
                   {project.title}
                 </span>
+                <span className="relative size-1.5 shrink-0">
+                  {hasOtherPendingInbox(activity, projects, project.id) && (
+                    <span
+                      className="attention-dot absolute inset-0"
+                      role="img"
+                      aria-label={t("Pending Inbox in another project")}
+                      title={t("Pending Inbox in another project")}
+                    />
+                  )}
+                </span>
                 <ChevronDown />
               </summary>
               <div className="project-popover">
@@ -465,6 +482,7 @@ function Workbench({
                   >
                     <ProjectAvatar icon={localStorage.getItem(iconKey(item.id)) ?? undefined} />
                     <span className="truncate">{item.title}</span>
+                    <ProjectBadges summary={activity[item.id]} />
                   </button>
                 ))}
                 <button
@@ -554,7 +572,7 @@ function Workbench({
               <SlidersHorizontal /> {t("Project settings")}
             </button>
             <div className="flex items-center gap-1">
-              <SettingsButton attention={attention} open={() => settings("appearance")} />
+              <SettingsButton attention={attention} open={() => settings("general")} />
               <button
                 type="button"
                 className="icon"
@@ -688,12 +706,51 @@ function Workbench({
   );
 }
 
+function ProjectBadges({ summary }: { summary: ProjectActivity[string] | undefined }) {
+  const { t } = useI18n();
+  if (!summary) return null;
+  const { runningWorkerCount, pendingInboxCount } = summary;
+  if (!runningWorkerCount && !pendingInboxCount) return null;
+  return (
+    <span className="ml-auto flex shrink-0 items-center gap-2 text-xs tabular-nums">
+      {runningWorkerCount > 0 && (
+        <span
+          className="flex items-center gap-1 text-muted"
+          title={t("{count} Workers running", { count: runningWorkerCount })}
+        >
+          <span className="size-1.5 rounded-full bg-accent" aria-hidden="true" />
+          {runningWorkerCount}
+        </span>
+      )}
+      {pendingInboxCount > 0 && (
+        <span
+          className="rounded bg-[var(--ev-warning-soft)] px-1.5 text-[var(--ev-warning-fg)]"
+          title={t("{count} pending Inbox items", { count: pendingInboxCount })}
+        >
+          {pendingInboxCount}
+        </span>
+      )}
+    </span>
+  );
+}
+
+const connectProjectSummaries = (signal: AbortSignal) => api.streamProjectSummaries({ signal });
+
 export function App() {
   const { t, locale, setLocale } = useI18n();
   const { scheme, setPreference, setPreset } = useTheme();
   const report = useReadiness();
-  const loaded = useQuery(api.listProjects);
+  const [projectsRevision, setProjectsRevision] = useState(0);
+  const loaded = useQuery(api.listProjects, projectsRevision);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [activity, setActivity] = useState<ProjectActivity>({});
+  useStream(
+    connectProjectSummaries,
+    useCallback((event: ProjectSummariesStreamEvent) => {
+      setActivity((current) => updateProjectActivity(current, event));
+      return undefined;
+    }, []),
+  );
   const [selected, setSelected] = useState(() => localStorage.getItem(projectKey));
   const [dialog, setDialog] = useState<AppDialog>();
   const [overlay, setOverlay] = useState<Overlay>();
@@ -707,8 +764,7 @@ export function App() {
   const editingProject =
     dialog?.kind === "project" ? projects.find(({ id }) => id === dialog.id) : undefined;
   const closeDialog = () => setDialog(undefined);
-  const openSettings = (tab: SettingsSection = "appearance") =>
-    setDialog({ kind: "settings", tab });
+  const openSettings = (tab: SettingsSection = "general") => setDialog({ kind: "settings", tab });
   const newProject = () => setDialog({ kind: "new" });
   const editProject = (id = project?.id) => {
     if (id) setDialog({ kind: "project", id });
@@ -776,6 +832,7 @@ export function App() {
           key={project.id}
           project={project}
           projects={projects}
+          activity={activity}
           select={select}
           edit={editProject}
           create={newProject}
@@ -791,7 +848,7 @@ export function App() {
           <ProjectAvatar logo />
           <h1>Eevee</h1>
           <ErrorLine message={loaded.error} />
-          {loaded.data ? (
+          {loaded.data || projectsRevision > 0 ? (
             <button type="button" className="primary" onClick={newProject}>
               <Plus /> {t("New project")}
             </button>
@@ -801,13 +858,13 @@ export function App() {
           <SettingsButton
             className="button"
             attention={readinessAttention(report, projects)}
-            open={() => openSettings("appearance")}
+            open={() => openSettings("general")}
           />
         </main>
       )}
       {(dialog?.kind === "new" || dialog?.kind === "project") && (
         <ProjectEditor
-          key={editingProject?.id ?? "new"}
+          key={`project-editor:${editingProject?.id ?? "new"}`}
           project={editingProject}
           icon={
             editingProject
@@ -815,6 +872,22 @@ export function App() {
               : undefined
           }
           close={closeDialog}
+          deleted={(id) => {
+            const index = projects.findIndex((item) => item.id === id);
+            const adjacent = projects[index + 1] ?? projects[index - 1];
+            setProjects((current) => current.filter((item) => item.id !== id));
+            localStorage.removeItem(iconKey(id));
+            if (project?.id === id) {
+              if (adjacent) select(adjacent.id);
+              else {
+                localStorage.removeItem(projectKey);
+                setSelected(null);
+              }
+            }
+            closeDialog();
+            setProjectsRevision((current) => current + 1);
+            refreshReadiness();
+          }}
           saved={(saved, icon) => {
             localStorage.setItem(iconKey(saved.id), icon);
             setProjects((current) =>
@@ -830,7 +903,13 @@ export function App() {
         />
       )}
       {dialog?.kind === "settings" && (
-        <Settings key={dialog.tab} initialTab={dialog.tab} close={closeDialog} />
+        <Settings
+          key={dialog.tab}
+          initialTab={dialog.tab}
+          projects={projects}
+          activeProjectId={project?.id}
+          close={closeDialog}
+        />
       )}
       {!project && overlay === "palette" && (
         <CommandPalette

@@ -210,12 +210,28 @@ export const DailyUsageBucketSchema = obj({
 });
 export type DailyUsageBucket = Static<typeof DailyUsageBucketSchema>;
 
+const UsageRoleTotalsSchema = obj({ totalTokens: num({ minimum: 0 }), cost: num({ minimum: 0 }) });
+export const ProjectUsageRolesSchema = obj({
+  router: UsageRoleTotalsSchema,
+  worker: UsageRoleTotalsSchema,
+  dreamer: UsageRoleTotalsSchema,
+  compaction: UsageRoleTotalsSchema,
+});
+export type ProjectUsageRoles = Static<typeof ProjectUsageRolesSchema>;
+
 export const ProjectUsageResponseSchema = obj({
   projectId: ProjectIdSchema,
   usage: UsageStateSchema,
+  byRole: opt(ProjectUsageRolesSchema),
   daily: opt(arr(DailyUsageBucketSchema)),
 });
 export type ProjectUsageResponse = Static<typeof ProjectUsageResponseSchema>;
+
+export const ProjectDailyUsageResponseSchema = obj({
+  projectId: ProjectIdSchema,
+  daily: arr(DailyUsageBucketSchema),
+});
+export type ProjectDailyUsageResponse = Static<typeof ProjectDailyUsageResponseSchema>;
 
 export const MemoryForestResponseSchema = obj({
   projectId: ProjectIdSchema,

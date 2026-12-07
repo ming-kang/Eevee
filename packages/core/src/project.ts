@@ -221,6 +221,7 @@ export type ProjectHandle = {
   state(context?: Context): Promise<ProjectState>;
   subscribeState(listener: (state: ProjectState) => void): () => void;
   usage(context?: Context): Promise<UsageState>;
+  usageReport(context?: Context): ReturnType<ProjectRuntime["usageReport"]>;
   dailyUsage(context?: Context): Promise<DailyUsageBucket[]>;
   configApplied(context?: Context): Promise<void>;
   close(): Promise<void>;
@@ -315,7 +316,8 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     inbox,
     state: (context = BACKGROUND_CONTEXT) => runtime.state(context),
     subscribeState: (listener) => runtime.subscribeState(listener),
-    usage: (context = BACKGROUND_CONTEXT) => runtime.usage(context),
+    usage: async (context = BACKGROUND_CONTEXT) => (await runtime.usageReport(context)).usage,
+    usageReport: (context = BACKGROUND_CONTEXT) => runtime.usageReport(context),
     dailyUsage: (context = BACKGROUND_CONTEXT) => runtime.dailyUsage(context),
     configApplied: (context = BACKGROUND_CONTEXT) => runtime.configApplied(context),
     close: () => runtime.close(),

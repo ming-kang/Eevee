@@ -10,13 +10,25 @@ import {
   type ModelChoice,
   type ModelInfo,
   type ModelProfilesDocument,
+  type ProjectSummary,
   parseWithSchema,
   type SkillTriggerMode,
 } from "@eevee/protocol";
-import { Cpu, Palette, Plug, Plus, Sparkles, Trash2, Workflow, X } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import {
+  BarChart3,
+  Cpu,
+  Plug,
+  Plus,
+  RefreshCw,
+  Settings2,
+  Sparkles,
+  Terminal,
+  Trash2,
+  Workflow,
+  X,
+} from "lucide-react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { api, useAction, useQuery } from "./api.ts";
-import { Appearance } from "./appearance.tsx";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 import { ModelCascader } from "./model-picker.tsx";
@@ -31,6 +43,8 @@ import { OAuthPanel } from "./providers/auth.tsx";
 import { ProvidersTab } from "./providers/workspace.tsx";
 import { refreshReadiness } from "./readiness.tsx";
 import { Select } from "./select.tsx";
+import { GeneralTab } from "./settings-general.tsx";
+import { UsageTab } from "./settings-usage.tsx";
 import { showToast } from "./toast.tsx";
 import { Dialog, Empty, ErrorLine } from "./ui.tsx";
 
@@ -485,6 +499,100 @@ const mcpExposures = {
 
 const globalMcp = api.mcp(undefined);
 
+function McpLogs({
+  name,
+  revision,
+  refresh,
+}: {
+  name: string;
+  revision: number;
+  refresh: () => void;
+}) {
+  const { t } = useI18n();
+  const load = useCallback((signal: AbortSignal) => globalMcp.getLogs(name, signal), [name]);
+  const { data, error } = useQuery(load, revision);
+  return (
+    <section
+      className="mt-1 rounded-lg border border-line bg-surface px-2.5 pb-2"
+      aria-label={t("Logs")}
+    >
+      <div className="flex items-center justify-between text-xs text-muted">
+        <span>{t("Logs")}</span>
+        <button
+          type="button"
+          className="icon"
+          aria-label={t("Refresh logs")}
+          title={t("Refresh logs")}
+          onClick={refresh}
+        >
+          <RefreshCw />
+        </button>
+      </div>
+      <ErrorLine message={error} />
+      {!data && !error && <p className="text-xs text-muted">{t("Loading…")}</p>}
+      {data &&
+        (data.lines.length ? (
+          <pre className="scroll max-h-56 whitespace-pre-wrap wrap-anywhere font-mono text-xs">
+            {data.lines.join("\n")}
+          </pre>
+        ) : (
+          <p className="text-xs text-muted">{t("No logs yet.")}</p>
+        ))}
+    </section>
+  );
+}
+
+function McpRowTools({
+  name,
+  refresh,
+  children,
+}: {
+  name: string;
+  refresh: () => void;
+  children: ReactNode;
+}) {
+  const { t } = useI18n();
+  const [logsOpen, setLogsOpen] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const reconnect = useAction();
+  const refreshLogs = () => setRevision((value) => value + 1);
+  return (
+    <>
+      <div className="flex min-w-0 items-center gap-1">
+        {children}
+        <button
+          type="button"
+          className="icon"
+          aria-label={t("Reconnect")}
+          title={t("Reconnect")}
+          disabled={reconnect.busy}
+          onClick={() =>
+            void reconnect.run(async () => {
+              await globalMcp.reconnect({ server: name });
+              refresh();
+              refreshLogs();
+            })
+          }
+        >
+          <RefreshCw />
+        </button>
+        <button
+          type="button"
+          className="icon"
+          aria-label={t("Logs")}
+          title={t("Logs")}
+          aria-expanded={logsOpen}
+          onClick={() => setLogsOpen(!logsOpen)}
+        >
+          <Terminal />
+        </button>
+      </div>
+      {logsOpen && <McpLogs name={name} revision={revision} refresh={refreshLogs} />}
+      <ErrorLine message={reconnect.error} />
+    </>
+  );
+}
+
 function McpForm({
   configs,
   servers,
@@ -523,7 +631,7 @@ function McpForm({
   }
   return (
     <div className="stack">
-      <div className="settings-cards scroll">
+      <div className="grid gap-2">
         {Array.from(
           new Set([...Object.keys(configs), ...servers.map((server) => server.name)]),
         ).map((id) => {
@@ -551,18 +659,20 @@ function McpForm({
           );
           return (
             <div key={id}>
-              {configs[id] ? (
-                <button
-                  type="button"
-                  className="row settings-choice"
-                  aria-current={selected === id}
-                  onClick={() => open(id)}
-                >
-                  {content}
-                </button>
-              ) : (
-                <div className="row settings-choice">{content}</div>
-              )}
+              <McpRowTools name={id} refresh={refresh}>
+                {configs[id] ? (
+                  <button
+                    type="button"
+                    className="row settings-choice"
+                    aria-current={selected === id}
+                    onClick={() => open(id)}
+                  >
+                    {content}
+                  </button>
+                ) : (
+                  <div className="row settings-choice">{content}</div>
+                )}
+              </McpRowTools>
               <ErrorLine message={server?.error} />
               {server?.status === "auth_required" && server.transport === "http" && (
                 <OAuthPanel
@@ -580,7 +690,7 @@ function McpForm({
         })}
         <button
           type="button"
-          className="row settings-choice"
+          className="button justify-self-start"
           aria-current={!selected}
           onClick={() => open("")}
         >
@@ -691,13 +801,18 @@ function McpForm({
 function McpTab() {
   const [revision, setRevision] = useState(0);
   const { data, error } = useQuery(globalMcp.getState, revision);
+  const [lastData, setLastData] = useState<typeof data>();
+  useEffect(() => {
+    if (data) setLastData(data);
+  }, [data]);
+  const visible = data ?? lastData;
   return (
     <div className="stack">
       <ErrorLine message={error} />
-      {data && (
+      {visible && (
         <McpForm
-          configs={data.servers}
-          servers={data.status}
+          configs={visible.servers}
+          servers={visible.status}
           refresh={() => setRevision((value) => value + 1)}
         />
       )}
@@ -706,20 +821,25 @@ function McpTab() {
 }
 
 const settingsTabs = [
-  ["appearance", "Appearance", Palette],
+  ["general", "General", Settings2],
   ["providers", "Providers", Cpu],
   ["models", "Models", Workflow],
   ["skills", "Skills", Sparkles],
   ["mcp", "MCP", Plug],
+  ["usage", "Usage", BarChart3],
 ] as const;
 
 export type SettingsSection = (typeof settingsTabs)[number][0];
 
 export function Settings({
-  initialTab = "appearance",
+  initialTab = "general",
+  projects,
+  activeProjectId,
   close,
 }: {
   initialTab?: SettingsSection;
+  projects: ProjectSummary[];
+  activeProjectId?: string;
   close: () => void;
 }) {
   const { t } = useI18n();
@@ -748,13 +868,14 @@ export function Settings({
         aria-labelledby="settings-section"
       >
         <h3 id="settings-section" className="settings-heading">
-          {t(settingsTabs.find(([id]) => id === tab)?.[1] ?? "Appearance")}
+          {t(settingsTabs.find(([id]) => id === tab)?.[1] ?? "General")}
         </h3>
-        {tab === "appearance" && <Appearance />}
+        {tab === "general" && <GeneralTab />}
         {tab === "providers" && <ProvidersTab />}
         {tab === "models" && <ModelsTab manage={() => setTab("providers")} />}
         {tab === "skills" && <SkillsTab />}
         {tab === "mcp" && <McpTab />}
+        {tab === "usage" && <UsageTab projects={projects} activeProjectId={activeProjectId} />}
       </section>
     </Dialog>
   );

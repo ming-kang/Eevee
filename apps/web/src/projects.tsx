@@ -12,11 +12,13 @@ export function ProjectEditor({
   icon,
   close,
   saved,
+  deleted,
 }: {
   project?: ProjectSummary;
   icon?: string;
   close: () => void;
   saved: (project: ProjectSummary, icon: string) => void;
+  deleted: (id: string) => void;
 }) {
   const { t } = useI18n();
   const [title, setTitle] = useState(project?.title ?? "");
@@ -27,6 +29,7 @@ export function ProjectEditor({
   );
   const [nextId, setNextId] = useState(paths.length);
   const action = useAction();
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [browsing, setBrowsing] = useState<{ id: number; value: string }>();
   const setPath = (id: number, value: string) =>
     setPaths((current) => current.map((item) => (item.id === id ? { id, value } : item)));
@@ -38,6 +41,7 @@ export function ProjectEditor({
           className="stack"
           onSubmit={(event) => {
             event.preventDefault();
+            if (confirmDelete || action.busy) return;
             void action.run(async () => {
               const fields = { title: title.trim(), workspaces };
               const result = project
@@ -122,13 +126,46 @@ export function ProjectEditor({
             />
           </label>
           <ErrorLine message={action.error} />
-          <button
-            type="submit"
-            className="primary self-end"
-            disabled={action.busy || !title.trim() || !workspaces.length}
-          >
-            {t(project ? "Save project" : "Create project")}
-          </button>
+          <div className="flex min-h-8 flex-wrap items-center gap-2">
+            {project && (
+              <>
+                <button
+                  type="button"
+                  className="button text-[var(--ev-danger)]"
+                  disabled={action.busy}
+                  onClick={() => {
+                    if (!confirmDelete) {
+                      setConfirmDelete(true);
+                      return;
+                    }
+                    void action.run(async () => {
+                      await api.deleteProject(project.id);
+                      deleted(project.id);
+                    });
+                  }}
+                >
+                  {t(confirmDelete ? "Confirm delete" : "Delete project")}
+                </button>
+                {confirmDelete && (
+                  <button
+                    type="button"
+                    className="button"
+                    disabled={action.busy}
+                    onClick={() => setConfirmDelete(false)}
+                  >
+                    {t("Cancel")}
+                  </button>
+                )}
+              </>
+            )}
+            <button
+              type="submit"
+              className="primary ml-auto"
+              disabled={action.busy || confirmDelete || !title.trim() || !workspaces.length}
+            >
+              {t(project ? "Save project" : "Create project")}
+            </button>
+          </div>
         </form>
       </Dialog>
       {browsing && (

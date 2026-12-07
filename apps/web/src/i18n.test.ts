@@ -81,10 +81,10 @@ test("localizes composer queue, slash commands, and rich Inbox controls", () => 
 
 test("settings labels, provider copy, and MCP states read naturally in Chinese", () => {
   assert.deepEqual(
-    (["Appearance", "Providers", "Models", "Skills", "MCP"] as const).map((key) =>
+    (["General", "Providers", "Models", "Skills", "MCP", "Usage"] as const).map((key) =>
       translate("zh-CN", key),
     ),
-    ["外观", "供应商", "模型", "技能", "MCP"],
+    ["通用", "供应商", "模型", "技能", "MCP", "用量"],
   );
   assert.equal(translate("zh-CN", "Manage providers…"), "管理供应商…");
   assert.equal(translate("zh-CN", "Reasoning"), "推理");

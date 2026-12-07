@@ -46,6 +46,7 @@ import {
   type MessageWorkerRequest,
   type NoteResponse,
   type OkResponse,
+  type ProjectDailyUsageResponse,
   type ProjectFilesQuery,
   ProjectFilesQuerySchema,
   type ProjectMemoryResponse,
@@ -115,6 +116,7 @@ export type ProjectsHandle = {
     options?: { readonly before?: number; readonly limit?: number },
   ): Promise<MemorySearchResponse>;
   getUsage(projectId: string): Promise<ProjectUsageResponse>;
+  getDailyUsage(projectId: string): Promise<ProjectDailyUsageResponse>;
   listFiles(projectId: string, params?: ProjectFilesQuery): Promise<ListProjectFilesResponse>;
 
   sendRouterMessage(projectId: string, input: SendMessageRequest): Promise<OkResponse>;
@@ -346,16 +348,22 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
 
     getUsage: (projectId) =>
       inProject(deps, projectId, async (handle) => {
-        const [usage, daily] = await Promise.all([
-          handle.usage(BACKGROUND_CONTEXT),
+        const [report, daily] = await Promise.all([
+          handle.usageReport(BACKGROUND_CONTEXT),
           handle.dailyUsage(BACKGROUND_CONTEXT),
         ]);
         return {
           projectId,
-          usage,
+          ...report,
           ...(daily.length > 0 ? { daily } : {}),
         };
       }),
+
+    getDailyUsage: (projectId) =>
+      inProject(deps, projectId, async (handle) => ({
+        projectId,
+        daily: await handle.dailyUsage(BACKGROUND_CONTEXT),
+      })),
 
     listFiles: guardAsync(assertOpen, async (projectId, params = {}) => {
       const project = deps.requireProject(projectId);

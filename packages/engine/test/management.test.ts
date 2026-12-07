@@ -1149,6 +1149,16 @@ test("project usage sums conversation pi.usage and Dreamer MemoryMetaDoc.usage",
       assert.ok((usageRes.usage.models[routerKey]?.totalTokens ?? 0) > 0);
       assert.equal(usageRes.usage.models["dreamer-provider/dreamer-mini"]?.totalTokens, 580);
       assert.equal(usageRes.usage.models["dreamer-provider/dreamer-mini"]?.cost.total, 0.09);
+      assert.deepEqual(usageRes.byRole?.dreamer, { totalTokens: 580, cost: 0.09 });
+      assert.equal(
+        usageRes.byRole?.router.totalTokens,
+        usageRes.usage.models[routerKey]?.totalTokens,
+      );
+      assert.deepEqual(usageRes.byRole?.worker, { totalTokens: 0, cost: 0 });
+      const daily = await client.getProjectDailyUsage(projectId);
+      assert.equal(daily.projectId, projectId);
+      assert.deepEqual(daily.daily, usageRes.daily);
+      assert.equal(daily.daily[0]?.totalTokens, usageRes.byRole?.router.totalTokens);
     } finally {
       await foreground.close();
     }

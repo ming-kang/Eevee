@@ -18,6 +18,8 @@ import {
   type MemorySpanZoomResponse,
   MemorySpanZoomResponseSchema,
   type ProjectActivitySummary,
+  type ProjectDailyUsageResponse,
+  ProjectDailyUsageResponseSchema,
   type ProjectMemoryResponse,
   ProjectMemoryResponseSchema,
   type ProjectState,
@@ -272,6 +274,14 @@ export function createProjectsClient(transport: HttpTransport) {
       return transport.get(
         `/projects/${encodeURIComponent(id)}/usage`,
         ProjectUsageResponseSchema,
+        signal,
+      );
+    },
+
+    getProjectDailyUsage(id: string, signal?: AbortSignal): Promise<ProjectDailyUsageResponse> {
+      return transport.get(
+        `/projects/${encodeURIComponent(id)}/usage/daily`,
+        ProjectDailyUsageResponseSchema,
         signal,
       );
     },

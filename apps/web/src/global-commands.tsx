@@ -30,7 +30,7 @@ export function compactConversationCommand(t: Translate, run: () => void): Comma
 export function settingsCommands(t: Translate, open: (tab: SettingsSection) => void): Command[] {
   return (
     [
-      ["appearance", "Open settings"],
+      ["general", "Open settings"],
       ["providers", "Open provider settings"],
       ["models", "Open model settings"],
     ] as const
