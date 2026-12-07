@@ -182,7 +182,6 @@ export class ProjectRuntime {
       const settings: HarnessSettings = {
         ...(this.#deps.settings ?? {}),
         steeringMode: this.#deps.settings?.steeringMode ?? "all",
-        followUpMode: this.#deps.settings?.followUpMode ?? "all",
       };
       const harness = await Harness.open(
         storage,

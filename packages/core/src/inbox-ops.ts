@@ -286,7 +286,6 @@ export async function answerInboxItem(
         ...(response === undefined ? {} : { response }),
       },
       requestId: `eevee.inbox.answered:${result.id}`,
-      whenBusy: "followUp",
       onAbort: "keep",
     });
     return result;
@@ -332,7 +331,6 @@ export async function dismissInboxItem(
         ...(result.workerId === undefined ? {} : { workerId: result.workerId }),
       },
       requestId: `eevee.inbox.dismissed:${result.id}`,
-      whenBusy: "followUp",
       onAbort: "keep",
     });
     return result;
