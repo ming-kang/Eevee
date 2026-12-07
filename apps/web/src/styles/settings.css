@@ -59,7 +59,7 @@
     border-radius: var(--ev-radius-card);
   }
   .settings-cards {
-    @apply grid max-h-32 grid-cols-[repeat(auto-fit,minmax(min(12rem,100%),1fr))] gap-2 p-0.5;
+    @apply grid max-h-48 grid-cols-[repeat(auto-fit,minmax(min(12rem,100%),1fr))] gap-2 p-0.5;
   }
   .settings-choice {
     @apply min-h-10 flex-wrap border border-line bg-surface;

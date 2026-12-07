@@ -1,5 +1,6 @@
 import { McpServerConnection } from "./connection.ts";
 import { McpServerLog } from "./log.ts";
+import type { McpOAuth } from "./oauth.ts";
 import {
   DEFAULT_CLIENT_INFO,
   DEFAULT_READY_TIMEOUT_MS,
@@ -16,6 +17,7 @@ export type McpConnectionPoolOptions = {
   readonly transientRetryDelayMs?: number;
   readonly sharedLogPath?: string;
   readonly createTransport?: McpTransportFactory;
+  readonly oauth?: McpOAuth;
 };
 
 export type McpLease = {
@@ -63,6 +65,7 @@ export class McpConnectionPool {
         transientRetryDelayMs:
           this.#options.transientRetryDelayMs ?? DEFAULT_TRANSIENT_RETRY_DELAY_MS,
         log: this.log(spec.transport === "stdio" ? spec.logPath : undefined),
+        oauth: this.#options.oauth,
         ...(this.#options.createTransport === undefined
           ? {}
           : { createTransport: this.#options.createTransport }),

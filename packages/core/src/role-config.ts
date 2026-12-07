@@ -79,16 +79,26 @@ export function roleToolFilterChanges(
         sameToolNames(currentTools.remove, desired.tools.remove);
 
   let modelTools: AgentChange["modelTools"];
+  const currentModelTools = state?.modelTools;
+  const discovered =
+    currentModelTools !== undefined && !Array.isArray(currentModelTools)
+      ? (currentModelTools.add ?? [])
+      : [];
+  const registrations = new Map(
+    extensions.flatMap((extension) =>
+      (extension.tools ?? []).map((tool) => [tool.name, tool] as const),
+    ),
+  );
+  const add = discovered.flatMap((name) => registrations.get(name) ?? []);
   if (desired.modelTools === null) {
-    modelTools = hasModelToolsRemoveFilter(state) ? null : undefined;
+    modelTools = hasModelToolsRemoveFilter(state) ? (add.length > 0 ? { add } : null) : undefined;
   } else {
-    const currentModelTools = state?.modelTools;
     const modelToolsUnchanged =
       hasModelToolsRemoveFilter(state) &&
       currentModelTools !== undefined &&
       !Array.isArray(currentModelTools) &&
       sameToolNames(currentModelTools.remove ?? [], desired.modelTools.remove);
-    modelTools = modelToolsUnchanged ? undefined : desired.modelTools;
+    modelTools = modelToolsUnchanged ? undefined : { ...desired.modelTools, add };
   }
   return {
     tools: toolsUnchanged ? undefined : desired.tools,

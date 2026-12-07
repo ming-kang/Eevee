@@ -50,12 +50,23 @@ function LoginEvent({ event }: { event: LoginAuthEvent }) {
   }
 }
 
-function OAuthPanel({
-  provider,
+export function OAuthPanel({
+  providerId,
+  label,
+  client,
   refresh,
+  promptLabel,
+  onComplete,
 }: {
-  provider: ProviderDetail;
-  refresh: () => Promise<void>;
+  providerId: string;
+  label: string;
+  client: Pick<
+    typeof api,
+    "startProviderLogin" | "streamLoginSession" | "submitLoginInput" | "cancelLoginSession"
+  >;
+  refresh: () => void | Promise<void>;
+  promptLabel?: string;
+  onComplete?: () => void;
 }) {
   const { t } = useI18n();
   const active = useRef<{ controller: AbortController; id?: string } | undefined>(undefined);
@@ -66,16 +77,15 @@ function OAuthPanel({
   const [error, setError] = useState("");
   const submit = useAction();
   const promptId = useId();
-  const providerId = provider.id;
 
   useEffect(
     () => () => {
       const session = active.current;
       active.current = undefined;
       session?.controller.abort();
-      if (session?.id) void api.cancelLoginSession(providerId, session.id).catch(() => {});
+      if (session?.id) void client.cancelLoginSession(providerId, session.id).catch(() => {});
     },
-    [providerId],
+    [client, providerId],
   );
 
   async function start() {
@@ -86,14 +96,14 @@ function OAuthPanel({
     setEvents([]);
     setPrompt(undefined);
     try {
-      const { sessionId } = await api.startProviderLogin(providerId, { type: "oauth" });
+      const { sessionId } = await client.startProviderLogin(providerId, { type: "oauth" });
       if (active.current !== session) {
-        await api.cancelLoginSession(providerId, sessionId);
+        await client.cancelLoginSession(providerId, sessionId);
         return;
       }
       session.id = sessionId;
       let eventId = 0;
-      for await (const event of api.streamLoginSession(providerId, sessionId, {
+      for await (const event of client.streamLoginSession(providerId, sessionId, {
         signal: session.controller.signal,
       })) {
         if (active.current !== session) return;
@@ -108,7 +118,7 @@ function OAuthPanel({
           setEvents([]);
           setStatus("completed");
           await refresh();
-          showToast("Provider saved");
+          onComplete?.();
           return;
         } else {
           throw new Error(event.error.message);
@@ -120,7 +130,7 @@ function OAuthPanel({
         setError(errorMessage(err));
         setPrompt(undefined);
         setStatus("idle");
-        if (session.id) void api.cancelLoginSession(providerId, session.id).catch(() => {});
+        if (session.id) void client.cancelLoginSession(providerId, session.id).catch(() => {});
       }
     } finally {
       if (active.current === session) active.current = undefined;
@@ -135,7 +145,7 @@ function OAuthPanel({
     setEvents([]);
     setStatus("cancelled");
     if (session?.id)
-      void api
+      void client
         .cancelLoginSession(providerId, session.id)
         .catch((err) => setError(errorMessage(err)));
   }
@@ -149,9 +159,7 @@ function OAuthPanel({
           </button>
         ) : (
           <button type="button" className="button" onClick={() => void start()}>
-            {provider.authMethods.oauthLabel
-              ? t("Sign in to {provider}", { provider: provider.name })
-              : t("Sign in with OAuth")}
+            {label}
           </button>
         )}
         {status !== "idle" && (
@@ -181,7 +189,7 @@ function OAuthPanel({
             const sessionId = active.current?.id;
             if (!sessionId) return;
             void submit.run(async () => {
-              await api.submitLoginInput(providerId, sessionId, {
+              await client.submitLoginInput(providerId, sessionId, {
                 promptId: prompt.promptId,
                 value: input,
               });
@@ -190,7 +198,7 @@ function OAuthPanel({
           }}
         >
           <label htmlFor={promptId}>
-            {prompt.message}
+            {promptLabel ?? prompt.message}
             {prompt.type === "select" ? (
               <select
                 id={promptId}
@@ -290,7 +298,19 @@ export function ProviderAuth({
           </button>
         </form>
       )}
-      {provider.authMethods.oauth && <OAuthPanel provider={provider} refresh={refresh} />}
+      {provider.authMethods.oauth && (
+        <OAuthPanel
+          providerId={provider.id}
+          label={
+            provider.authMethods.oauthLabel
+              ? t("Sign in to {provider}", { provider: provider.name })
+              : t("Sign in with OAuth")
+          }
+          client={api}
+          refresh={refresh}
+          onComplete={() => showToast("Provider saved")}
+        />
+      )}
       {provider.authSource === "auth.json" && (
         <button
           type="button"

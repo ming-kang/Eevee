@@ -34,6 +34,7 @@ export {
   McpServerLog,
   type McpServerLogOptions,
 } from "./log.ts";
+export { McpOAuth, McpOAuthCredentialStore } from "./oauth.ts";
 export {
   isMcpOverrideEntry,
   isMcpServerOverride,

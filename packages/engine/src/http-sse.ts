@@ -49,6 +49,7 @@ export type SseStreamHandlers = {
     res: ServerResponse,
     providerId: string,
     sessionId: string,
+    subscribe?: (onFrame: (frame: LoginSseFrame) => void) => () => void,
   ) => void;
 };
 
@@ -291,11 +292,13 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
     res: ServerResponse,
     providerId: string,
     sessionId: string,
+    subscribe = (onFrame: (frame: LoginSseFrame) => void) =>
+      engine.providers.subscribeLogin(providerId, sessionId, onFrame),
   ): void {
     streamBufferedSession<LoginSseFrame>(
       req,
       res,
-      (onFrame) => engine.providers.subscribeLogin(providerId, sessionId, onFrame),
+      subscribe,
       (frame) => ({
         event: frame.event,
         data: frame.data,

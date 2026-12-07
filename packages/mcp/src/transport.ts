@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
+  type AuthProvider,
   McpAbortError,
   McpAuthRequiredError,
   McpError,
@@ -14,6 +15,7 @@ import {
   StdioTransport,
   StreamableHttpTransport,
 } from "@earendil-works/pi-mcp";
+import { McpOAuthAuthorizationRequiredError } from "@earendil-works/pi-mcp/oauth";
 import { expandHome } from "@eevee/agent";
 import { resolveServerEnv, resolveServerHeaders } from "./config.ts";
 import type { TransportSpec } from "./transport-spec.ts";
@@ -36,7 +38,9 @@ const NETWORK_ERROR_CODES = new Set([
 ]);
 
 export function isAuthRequiredError(error: unknown): boolean {
-  return error instanceof McpAuthRequiredError;
+  return (
+    error instanceof McpAuthRequiredError || error instanceof McpOAuthAuthorizationRequiredError
+  );
 }
 
 function errorCodeOf(error: unknown): string | undefined {
@@ -85,11 +89,14 @@ export type McpTransportFactory = (spec: TransportSpec) => McpTransport;
 export function createDefaultTransport(
   spec: TransportSpec,
   onStderr: (chunk: string) => void,
+  authProvider?: AuthProvider,
 ): McpTransport {
   if (spec.transport === "http") {
+    const headers = resolveServerHeaders(spec.entry.config.headers, spec.env);
     return new StreamableHttpTransport({
       url: spec.entry.config.url,
-      headers: resolveServerHeaders(spec.entry.config.headers, spec.env),
+      headers,
+      authProvider: new Headers(headers).has("authorization") ? undefined : authProvider,
     });
   }
   const { config } = spec.entry;

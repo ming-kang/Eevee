@@ -48,6 +48,7 @@ export {
   reconstructConversationMessages,
   summaryInstruction,
 } from "./extensions/cached-compaction/index.ts";
+export { createCodemodeExtension } from "./extensions/codemode/index.ts";
 export {
   CODING_TOOLS_EXTENSION,
   type CodingToolsOptions,

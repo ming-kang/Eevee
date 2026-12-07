@@ -82,8 +82,8 @@ test("live tool policy reconfigures existing Workers, prompts, and newly dispatc
       assert.equal(toolNames(initial.agent).includes(name), false, `default disables ${name}`);
       assert.equal(
         initial.agent.callable.some((tool) => tool.name === name),
-        false,
-        `default removes ${name} from callable tools`,
+        name !== "powershell",
+        `only codemode's structured search tools stay callable by default: ${name}`,
       );
     }
     assert.ok(initial.sections.tools?.includes("- bash:"));

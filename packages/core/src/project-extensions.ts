@@ -10,6 +10,7 @@ import {
   type CachedCompactionEvent,
   createBaseExtension,
   createCachedCompactionExtension,
+  createCodemodeExtension,
   createCodingToolsExtension,
   createReadonlyToolsExtension,
   createShellPathsExtension,
@@ -98,6 +99,7 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
     }),
     createReadonlyToolsExtension(),
     createCodingToolsExtension({ powerShell: true, searchTools: true }),
+    createCodemodeExtension(),
     createShellPathsExtension(),
     createTasksExtension({
       manager: options.taskManager,

@@ -1,5 +1,7 @@
 import {
   type EngineSettings,
+  MCP_EXPOSURES,
+  type McpExposure,
   type McpServerEntryInput,
   McpServerEntryInputSchema,
   type McpServerSnapshot,
@@ -10,7 +12,7 @@ import {
   type SkillTriggerMode,
 } from "@eevee/protocol";
 import { Cpu, Palette, Plug, Plus, Sparkles, Trash2, Workflow, X } from "lucide-react";
-import { type ReactNode, useCallback, useState } from "react";
+import { type ReactNode, useCallback, useMemo, useState } from "react";
 import { api, useAction, useQuery } from "./api.ts";
 import { Appearance } from "./appearance.tsx";
 import { useI18n } from "./i18n.tsx";
@@ -23,6 +25,7 @@ import {
   updateBuiltinProfileModel,
   validateCustomProfiles,
 } from "./model-profiles-core.ts";
+import { OAuthPanel } from "./providers/auth.tsx";
 import { ProvidersTab } from "./providers/workspace.tsx";
 import { refreshReadiness } from "./readiness.tsx";
 import { showToast } from "./toast.tsx";
@@ -417,6 +420,11 @@ const mcpStatuses = {
   disabled: "Disabled",
   closed: "Closed",
 } as const satisfies Record<McpServerSnapshot["status"], LocaleKey>;
+const mcpExposures = {
+  direct: "Direct",
+  deferred: "Deferred",
+  hidden: "Hidden",
+} as const satisfies Record<McpExposure, LocaleKey>;
 
 function McpForm({
   scope,
@@ -433,7 +441,25 @@ function McpForm({
   const [selected, setSelected] = useState("");
   const [name, setName] = useState("");
   const [config, setConfig] = useState(format(mcpExamples.stdio));
+  const client = useMemo(() => api.mcp(scope), [scope]);
   const remove = useAction();
+  const exposure = useAction();
+  function setExposure(value: string) {
+    void exposure.run(async () => {
+      const input: unknown = JSON.parse(config);
+      if (typeof input !== "object" || input === null || Array.isArray(input)) {
+        throw new Error(t("Invalid MCP server configuration."));
+      }
+      setConfig(format({ ...input, exposure: value || undefined }));
+    });
+  }
+  let currentExposure: unknown;
+  try {
+    const input: unknown = JSON.parse(config);
+    if (typeof input === "object" && input !== null && "exposure" in input) {
+      currentExposure = input.exposure;
+    }
+  } catch {}
   function open(next: string) {
     setSelected(next);
     setName(next);
@@ -462,6 +488,9 @@ function McpForm({
                   {t(mcpStatuses[server.status])}
                 </span>
               )}
+              {server?.exposure && (
+                <span className="status">{t(mcpExposures[server.exposure])}</span>
+              )}
             </>
           );
           return (
@@ -479,6 +508,17 @@ function McpForm({
                 <div className="row settings-choice">{content}</div>
               )}
               <ErrorLine message={server?.error} />
+              {server?.status === "auth_required" && server.transport === "http" && (
+                <OAuthPanel
+                  providerId={id}
+                  label={t("Authenticate MCP server")}
+                  promptLabel={t(
+                    "Paste the redirect URL if the browser cannot reach the callback.",
+                  )}
+                  client={client}
+                  refresh={refresh}
+                />
+              )}
             </div>
           );
         })}
@@ -541,6 +581,22 @@ function McpForm({
             </button>
           </div>
         )}
+        <label>
+          {t("Tool exposure")}
+          <select
+            name="mcpExposure"
+            value={typeof currentExposure === "string" ? currentExposure : ""}
+            onChange={(event) => setExposure(event.target.value)}
+          >
+            <option value="">{t("Default")}</option>
+            {MCP_EXPOSURES.map((value) => (
+              <option key={value} value={value}>
+                {t(mcpExposures[value])}
+              </option>
+            ))}
+          </select>
+        </label>
+        <ErrorLine message={exposure.error} />
         <label>
           {t("Configuration")}
           <textarea

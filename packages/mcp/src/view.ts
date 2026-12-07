@@ -15,6 +15,7 @@ import { deepEqualJson } from "@eevee/protocol";
 import { assertUniqueMcpNamespaces, type McpServerEntry, resolveMcpServerRoles } from "./config.ts";
 import type { McpServerConnection } from "./connection.ts";
 import {
+  configuredExposures,
   createMcpExtension,
   createMcpServerExtensionEntry,
   MCP_EXTENSION,
@@ -83,7 +84,11 @@ export class McpView implements McpResourceHost {
   #bindings = new Map<string, ServerBinding>();
   #context: McpScopeContext | undefined;
   #mcpExtension:
-    | { readonly hasResourceServers: boolean; readonly extension: Extension }
+    | {
+        readonly hasResourceServers: boolean;
+        readonly hasDeferredServers: boolean;
+        readonly extension: Extension;
+      }
     | undefined;
   readonly #pendingAttempts = new Set<Promise<void>>();
   #closed = false;
@@ -245,7 +250,14 @@ export class McpView implements McpResourceHost {
 
   extension(): Extension {
     const hasResourceServers = this.#connections().some((connection) => connection.hasResources);
-    if (this.#mcpExtension?.hasResourceServers === hasResourceServers) {
+    const hasDeferredServers = this.#sources().some(
+      (connection) =>
+        connection.enabled && configuredExposures(connection.configEntry).has("deferred"),
+    );
+    if (
+      this.#mcpExtension?.hasResourceServers === hasResourceServers &&
+      this.#mcpExtension.hasDeferredServers === hasDeferredServers
+    ) {
       return this.#mcpExtension.extension;
     }
     const extension = createMcpExtension({
@@ -254,8 +266,9 @@ export class McpView implements McpResourceHost {
       saveOutput: this.#saveOutput,
       timeoutMs: this.#pool.defaultTimeoutMs,
       hasResourceServers,
+      hasDeferredServers,
     });
-    this.#mcpExtension = { hasResourceServers, extension };
+    this.#mcpExtension = { hasResourceServers, hasDeferredServers, extension };
     return extension;
   }
 

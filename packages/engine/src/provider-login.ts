@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AuthEvent, AuthPrompt, Models } from "@earendil-works/pi-ai";
+import type { AuthEvent, AuthPrompt, Models, ProviderAuthInteraction } from "@earendil-works/pi-ai";
 import type {
   AuthType,
   LoginAuthEvent,
@@ -116,33 +116,43 @@ export class LoginSessionManager {
   }
 
   async start(models: Models, providerId: string, type: AuthType): Promise<StartLoginResponse> {
-    const session = await this.#registry.start(providerId, () => {
-      const provider = models.getProvider(providerId);
-      if (provider === undefined) {
-        throw new EngineError(404, "provider_not_found", `Unknown provider ${providerId}`);
-      }
-      if (this.hasActiveForProvider(providerId)) {
+    const provider = models.getProvider(providerId);
+    if (provider === undefined) {
+      throw new EngineError(404, "provider_not_found", `Unknown provider ${providerId}`);
+    }
+    const method = type === "oauth" ? provider.auth.oauth : provider.auth.apiKey;
+    if (!method?.login) {
+      throw new EngineError(
+        400,
+        "auth_unsupported",
+        `Provider ${providerId} does not support ${type} login`,
+      );
+    }
+    return this.startInteraction(providerId, type, async (interaction) => {
+      await models.login(providerId, type, interaction, { agentName: "eevee" });
+    });
+  }
+
+  async startInteraction(
+    key: string,
+    type: AuthType,
+    login: (interaction: ProviderAuthInteraction) => Promise<void>,
+    providerId = key,
+  ): Promise<StartLoginResponse> {
+    const session = await this.#registry.start(key, () => {
+      if (this.hasActiveForProvider(key)) {
         throw new EngineError(
           409,
           "auth_in_progress",
-          `Authentication is already in progress for provider ${providerId}`,
+          `Authentication is already in progress for ${providerId}`,
         );
       }
-      const method = type === "oauth" ? provider.auth.oauth : provider.auth.apiKey;
-      if (!method?.login) {
-        throw new EngineError(
-          400,
-          "auth_unsupported",
-          `Provider ${providerId} does not support ${type} login`,
-        );
-      }
-
       const sessionId = randomUUID();
       const abortController = new AbortController();
       const stream = this.#registry.createStream(() => sessionId);
       const entry: LoginSession = {
         sessionId,
-        providerId,
+        providerId: key,
         type,
         abortController,
         stream,
@@ -152,61 +162,56 @@ export class LoginSessionManager {
       stream.track(
         (async () => {
           try {
-            await models.login(
-              providerId,
-              type,
-              {
-                signal: abortController.signal,
-                notify: (event) => {
-                  stream.emit({ event: "auth", data: serializeAuthEvent(event) });
-                },
-                prompt: (prompt) =>
-                  new Promise<string>((resolve, reject) => {
-                    if (abortController.signal.aborted || stream.terminal) {
-                      reject(new Error("Login cancelled"));
-                      return;
-                    }
-                    if (prompt.signal?.aborted) {
-                      reject(
-                        prompt.signal.reason instanceof Error
-                          ? prompt.signal.reason
-                          : new Error("Prompt aborted"),
-                      );
-                      return;
-                    }
-                    const promptId = randomUUID();
-                    let onPromptAbort: (() => void) | undefined;
-                    const cleanup = () => {
-                      if (prompt.signal !== undefined && onPromptAbort !== undefined) {
-                        prompt.signal.removeEventListener("abort", onPromptAbort);
-                      }
-                    };
-                    if (prompt.signal !== undefined) {
-                      onPromptAbort = () => {
-                        if (entry.pendingPrompt?.promptId === promptId) {
-                          entry.pendingPrompt = undefined;
-                        }
-                        const reason = prompt.signal?.reason;
-                        reject(reason instanceof Error ? reason : new Error("Prompt aborted"));
-                      };
-                      prompt.signal.addEventListener("abort", onPromptAbort, { once: true });
-                    }
-                    entry.pendingPrompt = {
-                      promptId,
-                      resolve: (value) => {
-                        cleanup();
-                        resolve(value);
-                      },
-                      reject: (error) => {
-                        cleanup();
-                        reject(error);
-                      },
-                    };
-                    stream.emit({ event: "prompt", data: serializePrompt(promptId, prompt) });
-                  }),
+            await login({
+              signal: abortController.signal,
+              notify: (event) => {
+                stream.emit({ event: "auth", data: serializeAuthEvent(event) });
               },
-              { agentName: "eevee" },
-            );
+              prompt: (prompt) =>
+                new Promise<string>((resolve, reject) => {
+                  if (abortController.signal.aborted || stream.terminal) {
+                    reject(new Error("Login cancelled"));
+                    return;
+                  }
+                  if (prompt.signal?.aborted) {
+                    reject(
+                      prompt.signal.reason instanceof Error
+                        ? prompt.signal.reason
+                        : new Error("Prompt aborted"),
+                    );
+                    return;
+                  }
+                  const promptId = randomUUID();
+                  let onPromptAbort: (() => void) | undefined;
+                  const cleanup = () => {
+                    if (prompt.signal !== undefined && onPromptAbort !== undefined) {
+                      prompt.signal.removeEventListener("abort", onPromptAbort);
+                    }
+                  };
+                  if (prompt.signal !== undefined) {
+                    onPromptAbort = () => {
+                      if (entry.pendingPrompt?.promptId === promptId) {
+                        entry.pendingPrompt = undefined;
+                      }
+                      const reason = prompt.signal?.reason;
+                      reject(reason instanceof Error ? reason : new Error("Prompt aborted"));
+                    };
+                    prompt.signal.addEventListener("abort", onPromptAbort, { once: true });
+                  }
+                  entry.pendingPrompt = {
+                    promptId,
+                    resolve: (value) => {
+                      cleanup();
+                      resolve(value);
+                    },
+                    reject: (error) => {
+                      cleanup();
+                      reject(error);
+                    },
+                  };
+                  stream.emit({ event: "prompt", data: serializePrompt(promptId, prompt) });
+                }),
+            });
 
             entry.pendingPrompt = undefined;
             stream.complete({ event: "complete", data: { providerId, type } });

@@ -1628,7 +1628,7 @@ test("Skills, MCP logs, and scoped mcp()/skills() clients dispatch global and pr
 
 test("conversation doc and Worker notice parsers, task helpers, and tightened MCP schemas behave accurately", () => {
   assert.deepEqual(THINKING_LEVELS, ["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
-  assert.deepEqual(MCP_EXPOSURES, ["direct", "hidden"]);
+  assert.deepEqual(MCP_EXPOSURES, ["direct", "deferred", "hidden"]);
 
   assert.equal(compile(ContentBlockSchema).check({ type: "text", text: "hi" }), true);
   assert.equal(

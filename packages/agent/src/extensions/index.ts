@@ -1,6 +1,7 @@
 export const AGENT_EXTENSIONS = {
   readonlyTools: "eevee.readonly-tools",
   codingTools: "eevee.coding-tools",
+  codemode: "eevee.codemode",
   shellPaths: "eevee.shell-paths",
   tasks: "eevee.tasks",
   cachedCompaction: "eevee.cached-compaction",

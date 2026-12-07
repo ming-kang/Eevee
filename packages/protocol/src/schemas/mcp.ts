@@ -28,7 +28,7 @@ export const McpServerStatusSchema = oneOf([
 export type McpServerStatusPayload = Static<typeof McpServerStatusSchema>;
 export type McpServerStatus = McpServerStatusPayload;
 
-export const MCP_EXPOSURES = ["direct", "hidden"] as const;
+export const MCP_EXPOSURES = ["direct", "deferred", "hidden"] as const;
 
 export const McpExposureSchema = oneOf(MCP_EXPOSURES);
 export type McpExposure = Static<typeof McpExposureSchema>;

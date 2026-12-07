@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import type { Conversation } from "@earendil-works/pi-durable";
+import { createCodemodeExtension } from "../src/extensions/codemode/index.ts";
 import {
   createCodingToolsExtension,
   createReadonlyToolsExtension,
@@ -42,6 +43,68 @@ function resultText(result: ToolResultEntry): string {
     )
     .join("");
 }
+
+async function runCodemode(code: string, timeoutMs?: number) {
+  const th = await createTestHarness({
+    extensions: [
+      createCodemodeExtension({ timeoutMs }),
+      createCodingToolsExtension({ searchTools: true }),
+    ],
+  });
+  try {
+    await writeFile(join(th.dir, "wave.txt"), "needle");
+    th.faux.setResponses([
+      fauxAssistantMessage([fauxToolCall("codemode", { code })], { stopReason: "toolUse" }),
+      fauxAssistantMessage("done"),
+    ]);
+    const conversation = await th.createConversation();
+    const submission = await conversation.submit(
+      { type: "input", content: "go" },
+      BACKGROUND_CONTEXT,
+    );
+    await submission.wait(BACKGROUND_CONTEXT);
+    const result = (await toolResults(conversation)).find((item) => item.toolName === "codemode");
+    assert.ok(result);
+    return { isError: result.isError, text: resultText(result) };
+  } finally {
+    await th.cleanup();
+  }
+}
+
+test("codemode runs structured tool calls with Promise.allSettled and reports errors", async () => {
+  const { isError, text } = await runCodemode(`
+    const [read, find, missing] = await Promise.allSettled([
+      tools.read({ path: "wave.txt" }),
+      tools.find({ pattern: "*.txt" }),
+      tools.read({ path: "missing.txt" }),
+    ]);
+    return { read, find, missing: missing.status };
+  `);
+  assert.equal(isError, false);
+  const { value } = JSON.parse(text);
+  assert.equal(value.read.value, "needle");
+  assert.match(JSON.stringify(value.find.value), /wave\.txt/);
+  assert.equal(value.missing, "rejected");
+  const failure = await runCodemode('throw new Error("script failure")');
+  assert.equal(failure.isError, true);
+  assert.match(failure.text, /script failure/);
+});
+
+test("codemode interrupts runaway scripts and spills large results", async () => {
+  const timeout = await runCodemode("while (true) {}", 1_000);
+  assert.equal(timeout.isError, true);
+  assert.match(timeout.text, /"kind":"timeout"/);
+  const large = await runCodemode('return "x".repeat(25000)');
+  assert.equal(large.isError, false);
+  assert.ok(Buffer.byteLength(large.text) <= 16 * 1024);
+  const path = large.text.match(/Full output: (.+)$/)?.[1];
+  assert.ok(path);
+  try {
+    assert.equal(JSON.parse(await readFile(path, "utf8")).value, "x".repeat(25_000));
+  } finally {
+    await rm(path);
+  }
+});
 
 test("harness drives write then read through the coding-tools extension", async () => {
   const th = await createTestHarness({ extensions: [createCodingToolsExtension()] });

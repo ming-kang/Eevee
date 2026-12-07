@@ -43,6 +43,7 @@ import { ENGINE_PROTOCOL_VERSION, ENGINE_VERSION } from "./constants.ts";
 import { listDirectories } from "./directory-list.ts";
 import type { DirectoryPicker } from "./directory-picker.ts";
 import type { Engine, ScopedMcpHandle } from "./engine.ts";
+import { EngineError } from "./engine-error.ts";
 import {
   MAX_MESSAGE_BODY_BYTES,
   type PathParamsFor,
@@ -98,6 +99,7 @@ function createScopedMcpRoutes<
     readonly upsertServerLabel: string;
   },
   getHandle: (projectId?: string) => ScopedMcpHandle<TState, TPutInput, TUpsertInput>,
+  streams: SseStreamHandlers,
 ): readonly Route[] {
   const mcpRoute = <Suffix extends string>(
     method: string,
@@ -134,6 +136,39 @@ function createScopedMcpRoutes<
     }),
     mcpRoute("GET", "/servers/:serverName/logs", ({ res, params }) => {
       sendJson(res, 200, getHandle(params.projectId).getLogs(params.serverName));
+    }),
+    mcpRoute("POST", "/servers/:serverName/auth/login", async ({ req, res, params }) => {
+      const input = await readOptionalBody(req, StartLoginRequestSchema, "StartLoginRequest");
+      if (input?.type === "api_key")
+        throw new EngineError(400, "auth_unsupported", "MCP sign-in requires OAuth");
+      sendJson(res, 201, await getHandle(params.projectId).startLogin(params.serverName));
+    }),
+    mcpRoute("GET", "/servers/:serverName/auth/login/:sessionId/stream", ({ req, res, params }) => {
+      streams.handleLoginStream(req, res, params.serverName, params.sessionId, (onFrame) =>
+        getHandle(params.projectId).subscribeLogin(params.serverName, params.sessionId, onFrame),
+      );
+    }),
+    mcpRoute(
+      "POST",
+      "/servers/:serverName/auth/login/:sessionId/input",
+      async ({ req, res, params }) => {
+        const input = await readBody(req, LoginInputRequestSchema, "LoginInputRequest");
+        sendJson(
+          res,
+          200,
+          getHandle(params.projectId).submitLoginInput(params.serverName, params.sessionId, input),
+        );
+      },
+    ),
+    mcpRoute("POST", "/servers/:serverName/auth/login/:sessionId/cancel", ({ res, params }) => {
+      sendJson(
+        res,
+        200,
+        getHandle(params.projectId).cancelLogin(params.serverName, params.sessionId),
+      );
+    }),
+    mcpRoute("DELETE", "/servers/:serverName/auth", async ({ res, params }) => {
+      sendJson(res, 200, await getHandle(params.projectId).logout(params.serverName));
     }),
   ];
 }
@@ -346,6 +381,7 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       upsertServerLabel: "UpsertGlobalMcpServerRequest",
     },
     () => engine.mcp(),
+    streams,
   );
 
   const settingsRoutes: readonly Route[] = [
@@ -457,6 +493,7 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
         upsertServerLabel: "UpsertMcpServerRequest",
       },
       (projectId) => engine.mcp(projectId ?? ""),
+      streams,
     ),
   ];
 

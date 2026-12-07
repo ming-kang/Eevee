@@ -1,0 +1,111 @@
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { withAbortSignal } from "@earendil-works/chord/context";
+import { isJsonValue } from "@earendil-works/chord/json";
+import { type CodemodeJsonSchema, CodemodeSandbox } from "@earendil-works/pi-codemode";
+import { defineExtension, defineTool } from "@earendil-works/pi-durable";
+import { arr, obj, opt, str } from "@earendil-works/pi-schema";
+import { AGENT_EXTENSIONS } from "../index.ts";
+
+const MEMORY_BYTES = 32 * 1024 * 1024;
+const OUTPUT_BYTES = 16 * 1024;
+const MAX_CALL_BYTES = 512 * 1024;
+const MAX_CALLS = 64;
+
+async function limitOutput(text: string): Promise<string> {
+  const bytes = Buffer.from(text);
+  if (bytes.length <= OUTPUT_BYTES) return text;
+  const path = join(await mkdtemp(join(tmpdir(), "eevee-codemode-")), "output.json");
+  await writeFile(path, bytes, { mode: 0o600 });
+  return `${bytes.subarray(0, OUTPUT_BYTES - 1024).toString("utf8")}\n… Output truncated. Full output: ${path}`;
+}
+
+export function createCodemodeExtension(options: { readonly timeoutMs?: number } = {}) {
+  const codemode = defineTool({
+    name: "codemode",
+    description:
+      "Run JavaScript in a sandbox using structured tools. Omit code to list tool names, or pass inspect to see selected schemas. Call tools with await tools[name](args); batch independently with Promise.allSettled. Return compact results.",
+    callers: ["model"],
+    executionMode: "sequential",
+    parameters: obj({
+      code: opt(str({ minLength: 1, maxLength: 32_768 })),
+      inspect: opt(arr(str(), { maxItems: 20 })),
+    }),
+    execute: async ({ code, inspect }, api, context) => {
+      const { callable } = await api.agent(context);
+      const tools = callable.filter((tool) => tool.structuredOutputSchema !== undefined);
+      if (code === undefined) {
+        const result =
+          inspect === undefined
+            ? tools.map(({ name, description }) => ({ name, description }))
+            : tools
+                .filter((tool) => inspect.includes(tool.name))
+                .map((tool) => ({
+                  name: tool.name,
+                  description: tool.description,
+                  parameters: tool.parameters,
+                  structuredOutputSchema: tool.structuredOutputSchema,
+                }));
+        return { output: [{ type: "text", text: await limitOutput(JSON.stringify(result)) }] };
+      }
+
+      let calls = 0;
+      const sandbox = new CodemodeSandbox({
+        timeoutMs: options.timeoutMs ?? 30_000,
+        memoryLimitBytes: MEMORY_BYTES,
+        tools: tools.map((tool) => ({
+          name: tool.name,
+          description: tool.description,
+          inputSchema: tool.parameters as CodemodeJsonSchema,
+          outputSchema: tool.structuredOutputSchema as CodemodeJsonSchema,
+          execute: async (args, { signal }) => {
+            if (++calls > MAX_CALLS) throw new Error("Codemode tool call limit exceeded");
+            const input = args ?? {};
+            if (
+              !isJsonValue(input) ||
+              typeof input !== "object" ||
+              input === null ||
+              Array.isArray(input) ||
+              Buffer.byteLength(JSON.stringify(input)) > MAX_CALL_BYTES
+            ) {
+              throw new Error("Expected a bounded JSON object as the tool argument");
+            }
+            const result = await api.executeTool(
+              tool.name,
+              input,
+              withAbortSignal(signal, context),
+              { progress: false },
+            );
+            if (result.isError) {
+              throw new Error(
+                result.diagnostics.find((item) => item.severity === "error")?.message ??
+                  `${tool.name} failed`,
+              );
+            }
+            const output = result.structuredOutput ?? null;
+            if (Buffer.byteLength(JSON.stringify(output)) > MAX_CALL_BYTES) {
+              throw new Error(`${tool.name} result exceeds the codemode tool result limit`);
+            }
+            return output;
+          },
+        })),
+      });
+      try {
+        const result = await sandbox.execute(code, { signal: context.abortSignal });
+        const text = JSON.stringify(
+          result.ok
+            ? { value: result.value, output: result.output }
+            : { error: result.error, output: result.output },
+        );
+        return {
+          output: [{ type: "text", text: await limitOutput(text) }],
+          ...(result.ok ? {} : { isError: true }),
+        };
+      } finally {
+        await sandbox.close();
+      }
+    },
+  });
+  return defineExtension({ name: AGENT_EXTENSIONS.codemode, tools: [codemode] });
+}

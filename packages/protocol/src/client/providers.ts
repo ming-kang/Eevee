@@ -63,8 +63,107 @@ export type LoginStreamEvent =
   | { readonly type: "complete"; readonly complete: LoginCompleteEvent }
   | { readonly type: "error"; readonly error: LoginErrorEvent };
 
+export function createLoginClient(transport: HttpTransport, serverPath: (id: string) => string) {
+  return {
+    logoutProvider(providerId: string, signal?: AbortSignal): Promise<OkResponse> {
+      return transport.del(`${serverPath(providerId)}/auth`, OkResponseSchema, signal);
+    },
+
+    startProviderLogin(
+      providerId: string,
+      input: StartLoginRequest,
+      signal?: AbortSignal,
+    ): Promise<StartLoginResponse> {
+      return transport.post(
+        `${serverPath(providerId)}/auth/login`,
+        StartLoginResponseSchema,
+        input,
+        signal,
+      );
+    },
+
+    streamLoginSession(
+      providerId: string,
+      sessionId: string,
+      opts?: StreamLoginOptions,
+    ): AsyncGenerator<LoginStreamEvent> {
+      const path = `${serverPath(providerId)}/auth/login/${encodeURIComponent(sessionId)}/stream`;
+      return transport.streamDecodedSse<LoginStreamEvent>(
+        path,
+        {
+          signal: opts?.signal,
+          isTerminal: (event) => event.type === "complete" || event.type === "error",
+        },
+        (sse) => {
+          if (sse.event === "auth") {
+            const event = transport.decodeSseEvent(
+              sse,
+              LoginAuthEventSchema,
+              "login auth SSE payload",
+            );
+            return { type: "auth", event };
+          }
+          if (sse.event === "prompt") {
+            const prompt = transport.decodeSseEvent(
+              sse,
+              LoginPromptEventSchema,
+              "login prompt SSE payload",
+            );
+            return { type: "prompt", prompt };
+          }
+          if (sse.event === "complete") {
+            const complete = transport.decodeSseEvent(
+              sse,
+              LoginCompleteEventSchema,
+              "login complete SSE payload",
+            );
+            return { type: "complete", complete };
+          }
+          if (sse.event === "error") {
+            const error = transport.decodeSseEvent(
+              sse,
+              LoginErrorEventSchema,
+              "login error SSE payload",
+            );
+            return { type: "error", error };
+          }
+          return undefined;
+        },
+      );
+    },
+
+    submitLoginInput(
+      providerId: string,
+      sessionId: string,
+      input: LoginInputRequest,
+      signal?: AbortSignal,
+    ): Promise<OkResponse> {
+      return transport.post(
+        `${serverPath(providerId)}/auth/login/${encodeURIComponent(sessionId)}/input`,
+        OkResponseSchema,
+        input,
+        signal,
+      );
+    },
+
+    cancelLoginSession(
+      providerId: string,
+      sessionId: string,
+      signal?: AbortSignal,
+    ): Promise<OkResponse> {
+      return transport.post(
+        `${serverPath(providerId)}/auth/login/${encodeURIComponent(sessionId)}/cancel`,
+        OkResponseSchema,
+        undefined,
+        signal,
+      );
+    },
+  };
+}
+
 export function createProvidersClient(transport: HttpTransport) {
   return {
+    ...createLoginClient(transport, (id) => `/providers/${encodeURIComponent(id)}`),
     listProviders(signal?: AbortSignal): Promise<ListProvidersResponse> {
       return transport.get("/providers", ListProvidersResponseSchema, signal);
     },
@@ -218,104 +317,6 @@ export function createProvidersClient(transport: HttpTransport) {
         `/providers/${encodeURIComponent(providerId)}/auth/api-key`,
         OkResponseSchema,
         input,
-        signal,
-      );
-    },
-
-    logoutProvider(providerId: string, signal?: AbortSignal): Promise<OkResponse> {
-      return transport.del(
-        `/providers/${encodeURIComponent(providerId)}/auth`,
-        OkResponseSchema,
-        signal,
-      );
-    },
-
-    startProviderLogin(
-      providerId: string,
-      input: StartLoginRequest,
-      signal?: AbortSignal,
-    ): Promise<StartLoginResponse> {
-      return transport.post(
-        `/providers/${encodeURIComponent(providerId)}/auth/login`,
-        StartLoginResponseSchema,
-        input,
-        signal,
-      );
-    },
-
-    streamLoginSession(
-      providerId: string,
-      sessionId: string,
-      opts?: StreamLoginOptions,
-    ): AsyncGenerator<LoginStreamEvent> {
-      const path = `/providers/${encodeURIComponent(providerId)}/auth/login/${encodeURIComponent(sessionId)}/stream`;
-      return transport.streamDecodedSse<LoginStreamEvent>(
-        path,
-        {
-          signal: opts?.signal,
-          isTerminal: (event) => event.type === "complete" || event.type === "error",
-        },
-        (sse) => {
-          if (sse.event === "auth") {
-            const event = transport.decodeSseEvent(
-              sse,
-              LoginAuthEventSchema,
-              "login auth SSE payload",
-            );
-            return { type: "auth", event };
-          }
-          if (sse.event === "prompt") {
-            const prompt = transport.decodeSseEvent(
-              sse,
-              LoginPromptEventSchema,
-              "login prompt SSE payload",
-            );
-            return { type: "prompt", prompt };
-          }
-          if (sse.event === "complete") {
-            const complete = transport.decodeSseEvent(
-              sse,
-              LoginCompleteEventSchema,
-              "login complete SSE payload",
-            );
-            return { type: "complete", complete };
-          }
-          if (sse.event === "error") {
-            const error = transport.decodeSseEvent(
-              sse,
-              LoginErrorEventSchema,
-              "login error SSE payload",
-            );
-            return { type: "error", error };
-          }
-          return undefined;
-        },
-      );
-    },
-
-    submitLoginInput(
-      providerId: string,
-      sessionId: string,
-      input: LoginInputRequest,
-      signal?: AbortSignal,
-    ): Promise<OkResponse> {
-      return transport.post(
-        `/providers/${encodeURIComponent(providerId)}/auth/login/${encodeURIComponent(sessionId)}/input`,
-        OkResponseSchema,
-        input,
-        signal,
-      );
-    },
-
-    cancelLoginSession(
-      providerId: string,
-      sessionId: string,
-      signal?: AbortSignal,
-    ): Promise<OkResponse> {
-      return transport.post(
-        `/providers/${encodeURIComponent(providerId)}/auth/login/${encodeURIComponent(sessionId)}/cancel`,
-        OkResponseSchema,
-        undefined,
         signal,
       );
     },

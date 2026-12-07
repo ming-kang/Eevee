@@ -9,6 +9,7 @@ import { errorMessage } from "@eevee/agent";
 import { deepEqualJson } from "@eevee/protocol";
 import type { McpServerEntry } from "./config.ts";
 import type { McpServerLog } from "./log.ts";
+import type { McpOAuth } from "./oauth.ts";
 import type { McpServerStatus } from "./snapshot.ts";
 import {
   createDefaultTransport,
@@ -62,6 +63,7 @@ export type McpServerConnectionOptions = {
   readonly transientRetryDelayMs: number;
   readonly log: McpServerLog;
   readonly createTransport?: McpTransportFactory;
+  readonly oauth?: McpOAuth;
   readonly onStateChange: () => void;
 };
 
@@ -389,9 +391,11 @@ export class McpServerConnection {
 
       const transport = this.options.createTransport
         ? this.options.createTransport(spec)
-        : createDefaultTransport(spec, (chunk) => {
-            this.options.log.recordStderr(entry.name, chunk);
-          });
+        : createDefaultTransport(
+            spec,
+            (chunk) => this.options.log.recordStderr(entry.name, chunk),
+            spec.transport === "http" ? this.options.oauth?.authProvider(spec) : undefined,
+          );
 
       await client.connect(transport);
       if (this.epoch !== epoch) throw new Error(`MCP server "${entry.name}" is closed`);

@@ -4,6 +4,12 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 
 ## [Unreleased]
 
+### Added
+
+- MCP tools can be deferred: `tool_search` finds them with ranked multilingual search and loads matching tools for the current conversation. MCP Settings lets you choose the exposure, and the server index in the prompt is bounded.
+- Sign in to protected HTTP MCP servers from Settings with OAuth 2.1 and PKCE. Credentials are stored locally and not included in configuration exports.
+- Workers can batch structured tool calls in a QuickJS WASM sandbox with `codemode`, including file searches and MCP tools. Large results are saved to disk with a bounded preview.
+
 ### Changed
 
 - Projects run up to four Workers at once by default (`maxActiveWorkers`) and start queued work in order. Router receives nearby completions together, with a short list of the files Workers edited.

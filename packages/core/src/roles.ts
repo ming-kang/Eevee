@@ -23,6 +23,7 @@ export const ROUTER_EXTENSIONS = [
 
 export const WORKER_EXTENSIONS = [
   AGENT_EXTENSIONS.codingTools,
+  AGENT_EXTENSIONS.codemode,
   AGENT_EXTENSIONS.shellPaths,
   AGENT_EXTENSIONS.tasks,
   AGENT_EXTENSIONS.cachedCompaction,
@@ -112,13 +113,27 @@ export function resolveRoleToolFilters(
 
   const disabled = new Set<string>(role === "worker" ? WORKER_DEFAULT_DISABLED_TOOLS : []);
   const overrides = role === "router" ? policy?.router : policy?.worker;
+  const nestedOnly = new Set<string>();
+  if (
+    role === "worker" &&
+    overrides?.codemode !== false &&
+    extensions.some((extension) => extension.name === AGENT_EXTENSIONS.codemode)
+  ) {
+    for (const name of ["ls", "find", "grep"]) {
+      if (overrides?.[name] === undefined && disabled.delete(name)) nestedOnly.add(name);
+    }
+  }
   for (const [name, enabled] of Object.entries(overrides ?? {})) {
     if (enabled) disabled.delete(name);
     else disabled.add(name);
   }
 
   const remove = [...registered.values()].filter((tool) => disabled.has(tool.name));
-  return { tools: remove.length > 0 ? { remove } : null, modelTools: null };
+  const modelRemove = [...registered.values()].filter((tool) => nestedOnly.has(tool.name));
+  return {
+    tools: remove.length > 0 ? { remove } : null,
+    modelTools: modelRemove.length > 0 ? { remove: modelRemove } : null,
+  };
 }
 
 export function buildRouterAgent(options: RoleAgentOptions): AgentChange {

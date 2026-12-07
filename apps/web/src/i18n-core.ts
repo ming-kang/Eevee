@@ -383,6 +383,13 @@ const zhCN = {
   stdio: "stdio",
   Connected: "已连接",
   "Authentication required": "需要身份验证",
+  "Authenticate MCP server": "验证 MCP 服务器身份",
+  "Paste the redirect URL if the browser cannot reach the callback.":
+    "如果浏览器无法访问回调地址，请粘贴重定向链接。",
+  "Tool exposure": "工具可见性",
+  Direct: "直接显示",
+  Deferred: "按需显示",
+  Hidden: "隐藏",
   Degraded: "部分功能不可用",
   Disconnected: "连接已断开",
   Closed: "已关闭",

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { createModels, fauxProvider } from "@earendil-works/pi-ai";
 import { createRegistry, defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { obj } from "@earendil-works/pi-schema";
-import { AGENT_EXTENSIONS, BASE_EXTENSION } from "@eevee/agent";
+import { AGENT_EXTENSIONS, BASE_EXTENSION, createCodemodeExtension } from "@eevee/agent";
 import { MEMORY_EXTENSION } from "@eevee/memory";
 import {
   DEFAULT_ROUTER_INSTRUCTIONS,
@@ -69,6 +69,7 @@ test("Router uses readonly tools and binary-forest memory in prompt-cache extens
 test("Worker uses coding tools, tasks, and cached compaction", () => {
   assert.deepEqual(WORKER_EXTENSIONS, [
     AGENT_EXTENSIONS.codingTools,
+    AGENT_EXTENSIONS.codemode,
     AGENT_EXTENSIONS.shellPaths,
     AGENT_EXTENSIONS.tasks,
     AGENT_EXTENSIONS.cachedCompaction,
@@ -142,6 +143,27 @@ test("resolveRoleToolFilters applies Worker defaults and per-tool overrides", ()
     worker: { grep: true },
   });
   assert.deepEqual(removedToolNames(withGrep.tools), ["powershell", "ls", "find"]);
+});
+
+test("codemode is Worker-only and searches can be called without advertising them", () => {
+  const registry = policyRegistry();
+  registry.install(createCodemodeExtension());
+  const selection = { snapshot: registry.snapshot() };
+  const router = resolveRoleExtensions("router", selection);
+  const worker = resolveRoleExtensions("worker", selection);
+  assert.equal(
+    router.some((extension) => extension.name === AGENT_EXTENSIONS.codemode),
+    false,
+  );
+  assert.ok(worker.some((extension) => extension.tools?.some((tool) => tool.name === "codemode")));
+  const filters = resolveRoleToolFilters("worker", worker);
+  assert.deepEqual(removedToolNames(filters.tools), ["powershell"]);
+  assert.deepEqual(removedToolNames(filters.modelTools), ["ls", "find", "grep"]);
+  const explicit = resolveRoleToolFilters("worker", worker, {
+    worker: { find: false, grep: true },
+  });
+  assert.deepEqual(removedToolNames(explicit.tools), ["powershell", "find"]);
+  assert.deepEqual(removedToolNames(explicit.modelTools), ["ls"]);
 });
 
 test("resolveRoleExtensions asks the MCP source for each role separately", () => {

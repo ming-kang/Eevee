@@ -10,13 +10,14 @@ import {
   ReconnectMcpResponseSchema,
   type UpsertMcpServerRequest,
 } from "../schemas/mcp.ts";
+import { createLoginClient } from "./providers.ts";
 import type { HttpTransport } from "./transport.ts";
 
 export type ScopedMcpClient<
   TState extends McpStateResponse | ProjectMcpStateResponse =
     | McpStateResponse
     | ProjectMcpStateResponse,
-> = {
+> = ReturnType<typeof createLoginClient> & {
   getState(signal?: AbortSignal): Promise<TState>;
   putConfig(input: PutMcpConfigRequest, signal?: AbortSignal): Promise<TState>;
   upsertServer(
@@ -41,6 +42,7 @@ export function createScopedMcpClient<
   const prefix =
     projectId === undefined ? "/mcp" : `/projects/${encodeURIComponent(projectId)}/mcp`;
   return {
+    ...createLoginClient(transport, (id) => `${prefix}/servers/${encodeURIComponent(id)}`),
     getState(signal?: AbortSignal): Promise<TState> {
       return transport.get(prefix, stateSchema, signal);
     },

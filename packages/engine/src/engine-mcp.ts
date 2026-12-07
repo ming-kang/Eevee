@@ -3,16 +3,19 @@ import {
   type McpServerSnapshot,
   normalizeMcpServerMap,
   parseMcpConfig,
+  resolveTransportSpec,
   synthesizeOfflineMcpSnapshots,
   validateMcpServerEntry,
 } from "@eevee/mcp";
 import {
+  type LoginInputRequest,
   type McpLogsResponse,
   type McpServerEntryInput,
   type McpServerSnapshotPayload,
   type McpStateResponse,
   mergeRedactedHeaders,
   mergeRedactedRecord,
+  type OkResponse,
   type PatchMcpServerRequest,
   PatchMcpServerRequestSchema,
   type ProjectMcpStateResponse,
@@ -21,6 +24,7 @@ import {
   parseWithSchema,
   type ReconnectMcpRequest,
   type ReconnectMcpResponse,
+  type StartLoginResponse,
   type UpsertGlobalMcpServerRequest,
   type UpsertMcpServerRequest,
 } from "@eevee/protocol";
@@ -47,6 +51,7 @@ import {
   readMcpScope,
   scopeProjectId,
 } from "./mcp-scope.ts";
+import type { LoginSseFrame } from "./provider-login.ts";
 
 export type { EngineMcpDeps };
 
@@ -64,6 +69,15 @@ export type ScopedMcpHandle<
   deleteServer(serverName: string): Promise<TState>;
   reconnect(input?: ReconnectMcpRequest): Promise<ReconnectMcpResponse>;
   getLogs(serverName: string): McpLogsResponse;
+  startLogin(serverName: string): Promise<StartLoginResponse>;
+  subscribeLogin(
+    serverName: string,
+    sessionId: string,
+    onFrame: (frame: LoginSseFrame) => void,
+  ): () => void;
+  submitLoginInput(serverName: string, sessionId: string, input: LoginInputRequest): OkResponse;
+  cancelLogin(serverName: string, sessionId: string): OkResponse;
+  logout(serverName: string): Promise<OkResponse>;
 };
 
 export type GlobalMcpHandle = ScopedMcpHandle<
@@ -489,13 +503,85 @@ function mutateProjectMcpServers(
   });
 }
 
-type ScopedMcpCommon = Pick<ScopedMcpHandle, "reconnect" | "getLogs">;
+type ScopedMcpCommon = Pick<
+  ScopedMcpHandle,
+  | "reconnect"
+  | "getLogs"
+  | "startLogin"
+  | "subscribeLogin"
+  | "submitLoginInput"
+  | "cancelLogin"
+  | "logout"
+>;
 
 function buildScopeCommon(deps: EngineMcpDeps, scope: McpScope): ScopedMcpCommon {
-  const { assertOpen } = deps;
+  const { assertOpen, runtime } = deps;
+  const key = (serverName: string) => JSON.stringify([scopeProjectId(scope), serverName]);
+  const authSpec = (serverName: string) => {
+    const state = readMcpScope(deps, scope);
+    const entry = findMcpServer(state, serverName);
+    if (entry === undefined)
+      throw new EngineError(404, "mcp_server_not_found", "Unknown MCP server");
+    const spec = resolveTransportSpec(entry, state.context);
+    if (
+      spec.transport !== "http" ||
+      Object.keys(spec.entry.config.headers ?? {}).some(
+        (name) => name.toLowerCase() === "authorization",
+      )
+    ) {
+      throw new EngineError(400, "auth_unsupported", "This MCP server does not use OAuth");
+    }
+    return { spec, entry };
+  };
   return {
     reconnect: guardAsync(assertOpen, (input = {}) => reconnectScope(deps, scope, input)),
     getLogs: guardSync(assertOpen, (serverName) => getScopeLogs(deps, scope, serverName)),
+    startLogin: guardAsync(assertOpen, async (serverName) => {
+      const { spec, entry } = authSpec(serverName);
+      if (entry.config.enabled === false)
+        throw new EngineError(409, "mcp_server_disabled", "MCP server is disabled");
+      return runtime.loginSessions.startInteraction(
+        key(serverName),
+        "oauth",
+        async (interaction) => {
+          try {
+            await runtime.oauth.signIn(spec, {
+              signal: interaction.signal,
+              open: (url) => interaction.notify({ type: "auth_url", url }),
+              prompt: (signal) =>
+                interaction.prompt({
+                  type: "secret",
+                  message: "Paste the redirect URL if the browser cannot reach the callback.",
+                  signal,
+                }),
+            });
+            await runtime.reconnectOAuth(spec);
+            await deps.configApplied(scopeProjectId(scope));
+          } catch {
+            throw new Error(
+              "MCP sign-in failed. Check the server's OAuth configuration and try again.",
+            );
+          }
+        },
+        serverName,
+      );
+    }),
+    subscribeLogin: guardSync(assertOpen, (name, id, onFrame) =>
+      runtime.loginSessions.subscribe(key(name), id, onFrame),
+    ),
+    submitLoginInput: guardSync(assertOpen, (name, id, input) =>
+      runtime.loginSessions.submitInput(key(name), id, input),
+    ),
+    cancelLogin: guardSync(assertOpen, (name, id) => runtime.loginSessions.cancel(key(name), id)),
+    logout: guardAsync(assertOpen, async (name) => {
+      const { spec } = authSpec(name);
+      if (runtime.loginSessions.hasActiveForProvider(key(name))) {
+        throw new EngineError(409, "auth_in_progress", "MCP sign-in is already in progress");
+      }
+      await runtime.oauth.signOut(spec);
+      await runtime.reconnectOAuth(spec);
+      return { ok: true } as const;
+    }),
   };
 }
 

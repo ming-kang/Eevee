@@ -12,13 +12,15 @@ import {
   mcpNamespace,
   mcpServerSummary,
 } from "@earendil-works/pi-mcp";
-import { DEFAULT_MCP_EXPOSURE, type McpServerEntry } from "./config.ts";
+import { DEFAULT_MCP_EXPOSURE, MCP_EXPOSURES, type McpServerEntry } from "./config.ts";
 import { createMcpResourceTools, type McpResourceHost } from "./resources.ts";
 import type { McpServerStatus } from "./snapshot.ts";
+import { toolSearch } from "./tool-search.ts";
 import { adaptMcpTools } from "./tools.ts";
 
 export const MCP_EXTENSION = "eevee.mcp";
 export const MCP_SERVER_EXTENSION_PREFIX = "eevee.mcp.";
+export const MCP_SERVERS_CHARACTER_BUDGET = 4096;
 
 export function mcpServerExtensionName(server: string): string {
   return `${MCP_SERVER_EXTENSION_PREFIX}${server}`;
@@ -50,7 +52,7 @@ function firstLine(text: string): string {
   return (text.split("\n", 1)[0] ?? "").trimEnd();
 }
 
-function configuredExposures(entry: McpServerEntry): Set<string> {
+export function configuredExposures(entry: McpServerEntry): Set<string> {
   return new Set([
     entry.config.exposure ?? DEFAULT_MCP_EXPOSURE,
     ...Object.values(entry.config.toolExposure ?? {}),
@@ -59,7 +61,7 @@ function configuredExposures(entry: McpServerEntry): Set<string> {
 
 function exposureText(entry: McpServerEntry): string {
   const exposures = configuredExposures(entry);
-  return ["direct", "hidden"].filter((exposure) => exposures.has(exposure)).join("+");
+  return MCP_EXPOSURES.filter((exposure) => exposures.has(exposure)).join("+");
 }
 
 export function renderMcpServersSection(
@@ -78,6 +80,9 @@ export function renderMcpServersSection(
   if (servers.length === 0) return undefined;
 
   const guidance = ["MCP servers available to this conversation."];
+  if (servers.some((conn) => configuredExposures(conn.configEntry).has("deferred"))) {
+    guidance.push("Use tool_search to discover deferred MCP tools.");
+  }
 
   const lines = servers.map((conn) => {
     const entry = conn.configEntry;
@@ -101,7 +106,10 @@ export function renderMcpServersSection(
     }
     return `- ${namespace} (${exposure}; ${state})${summary === "" ? "" : `: ${summary}`}`;
   });
-  return [...guidance, ...lines].join("\n");
+  const full = [...guidance, ...lines].join("\n");
+  if (full.length <= MCP_SERVERS_CHARACTER_BUDGET) return full;
+  const notice = "\n… MCP server index truncated.";
+  return full.slice(0, MCP_SERVERS_CHARACTER_BUDGET - notice.length) + notice;
 }
 
 export function createMcpExtension(options: {
@@ -110,21 +118,29 @@ export function createMcpExtension(options: {
   readonly saveOutput: McpOutputSaver;
   readonly timeoutMs: number;
   readonly hasResourceServers?: boolean;
+  readonly hasDeferredServers?: boolean;
 }): Extension {
   const hasResourceServers =
     options.hasResourceServers ??
     options.getConnections().some((conn) => conn.enabled && conn.hasResources);
+  const hasDeferredServers =
+    options.hasDeferredServers ??
+    options
+      .getConnections()
+      .some((conn) => conn.enabled && configuredExposures(conn.configEntry).has("deferred"));
+  const tools = [
+    ...(hasDeferredServers ? [toolSearch] : []),
+    ...(hasResourceServers
+      ? createMcpResourceTools({
+          host: options.host,
+          saveOutput: options.saveOutput,
+          timeoutMs: options.timeoutMs,
+        })
+      : []),
+  ];
   return defineExtension({
     name: MCP_EXTENSION,
-    ...(hasResourceServers
-      ? {
-          tools: createMcpResourceTools({
-            host: options.host,
-            saveOutput: options.saveOutput,
-            timeoutMs: options.timeoutMs,
-          }),
-        }
-      : {}),
+    ...(tools.length > 0 ? { tools } : {}),
     sections: [
       {
         key: "mcp_servers",

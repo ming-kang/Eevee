@@ -1,8 +1,10 @@
 import { join } from "node:path";
 import type { ProjectConfig } from "@eevee/core";
 import {
+  type HttpTransportSpec,
   McpConnectionPool,
   type McpEnv,
+  McpOAuth,
   type McpScopeContext,
   type McpTransportFactory,
   McpView,
@@ -10,6 +12,7 @@ import {
 import { type DataDirLayout, projectPaths } from "./data-dir.ts";
 import { globalMcpEntries } from "./mcp-config.ts";
 import type { EngineProjectConfigSource } from "./project-config-source.ts";
+import { LoginSessionManager } from "./provider-login.ts";
 import type { EngineStore } from "./store.ts";
 
 export type EngineMcpRuntimeOptions = {
@@ -28,6 +31,8 @@ export class EngineMcpRuntime {
   readonly global: McpView;
   readonly globalLogPath: string;
   readonly env: McpEnv;
+  readonly oauth: McpOAuth;
+  readonly loginSessions = new LoginSessionManager();
   readonly #layout: DataDirLayout;
   readonly #store: EngineStore;
   readonly #pool: McpConnectionPool;
@@ -38,8 +43,10 @@ export class EngineMcpRuntime {
     this.#store = options.store;
     this.env = options.env ?? process.env;
     this.globalLogPath = join(options.layout.root, "logs", "mcp.log");
+    this.oauth = new McpOAuth(options.layout.root);
     this.#pool = new McpConnectionPool({
       sharedLogPath: this.globalLogPath,
+      oauth: this.oauth,
       ...(options.createTransport === undefined
         ? {}
         : { createTransport: options.createTransport }),
@@ -88,8 +95,13 @@ export class EngineMcpRuntime {
 
   async close(): Promise<void> {
     this.#unsubscribe();
+    await this.loginSessions.close();
     await this.global.close();
     await this.#pool.close();
+  }
+
+  reconnectOAuth(spec: HttpTransportSpec): Promise<void> {
+    return this.#pool.reconnectWhere((candidate) => candidate.key === spec.key);
   }
 
   #applyGlobal(): void {

@@ -20,6 +20,7 @@ import {
   type McpTransport,
   PipeTransport,
 } from "@earendil-works/pi-mcp";
+import { MCP_SERVERS_CHARACTER_BUDGET, renderMcpServersSection } from "../src/extension.ts";
 import {
   adaptMcpTools,
   convertMcpResult,
@@ -674,6 +675,83 @@ test("McpView renders no section without enabled servers", async () => {
   assert.equal(await section?.render({} as never, BACKGROUND_CONTEXT), undefined);
   assert.deepEqual(view.extensionNamesFor("router"), [MCP_EXTENSION]);
   await view.close();
+});
+
+test("MCP prompt index stays within its character budget", () => {
+  const rendered = renderMcpServersSection(
+    Array.from({ length: 200 }, (_, i) => ({
+      name: `test${i}`,
+      enabled: true,
+      configEntry: stdioEntry(`test${i}`, {
+        exposure: "deferred",
+        description: "Long description ".repeat(30),
+      }),
+      status: "idle",
+      tools: [],
+      hasResources: false,
+      timeoutMs: () => 100,
+      callTool: async () => ({ content: [] }),
+    })),
+  );
+  assert.equal(rendered?.length, MCP_SERVERS_CHARACTER_BUDGET);
+  assert.match(rendered ?? "", /tool_search/);
+  assert.match(rendered ?? "", /index truncated/);
+});
+
+test("deferred MCP tools are discovered by a CJK query and loaded only in that conversation", async () => {
+  const server = new FakeMcpServer([tool("weather", "查询天气预报"), tool("notes", "保存笔记")]);
+  const view = createPipeView({ docs: server }, [
+    stdioEntry("docs", { exposure: "deferred", toolExposure: { notes: "hidden" } }),
+  ]);
+  const th = await createTestHarness();
+  const unbind = view.bindRegistry(th.registry);
+  try {
+    await view.ready();
+    const conversation = await th.createConversation({ extensions: null });
+    const before = await conversation.agent(BACKGROUND_CONTEXT);
+    assert.deepEqual(
+      before.tools.map((entry) => entry.name),
+      ["tool_search"],
+    );
+    assert.deepEqual(
+      before.callable.map((entry) => entry.name),
+      ["mcp__docs__weather"],
+    );
+    th.faux.setResponses([
+      fauxAssistantMessage([fauxToolCall("tool_search", { query: "天气", limit: 1 })], {
+        stopReason: "toolUse",
+      }),
+      fauxAssistantMessage([fauxToolCall("mcp__docs__weather", {})], { stopReason: "toolUse" }),
+      fauxAssistantMessage("done"),
+    ]);
+    const submission = await conversation.submit(
+      { type: "input", content: "go" },
+      BACKGROUND_CONTEXT,
+    );
+    await submission.wait(BACKGROUND_CONTEXT);
+    const results = await toolResults(conversation);
+    assert.match(
+      resultText(required(results.find((result) => result.toolName === "tool_search"))),
+      /"name":"mcp__docs__weather".*"parameters":/,
+    );
+    assert.equal(
+      results.find((result) => result.toolName === "mcp__docs__weather")?.isError,
+      false,
+    );
+    assert.deepEqual(
+      (await conversation.agent(BACKGROUND_CONTEXT)).tools.map((entry) => entry.name),
+      ["tool_search", "mcp__docs__weather"],
+    );
+    const other = await th.createConversation({ extensions: null });
+    assert.deepEqual(
+      (await other.agent(BACKGROUND_CONTEXT)).tools.map((entry) => entry.name),
+      ["tool_search"],
+    );
+  } finally {
+    unbind();
+    await view.close();
+    await th.cleanup();
+  }
 });
 
 test("MCP isError results reach the model as errors via direct exposure", async () => {
