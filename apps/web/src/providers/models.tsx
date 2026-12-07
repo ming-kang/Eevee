@@ -12,6 +12,7 @@ import { showToast } from "../toast.tsx";
 import { Dialog, Empty, ErrorLine } from "../ui.tsx";
 import { type DiscoveredModels, Discovery } from "./discovery.tsx";
 import { ModelEditor } from "./model-editor.tsx";
+import { formatContextWindow } from "./model-form.ts";
 
 type Change = (provider: ProviderDetail, roles?: AffectedModelReference[]) => void;
 
@@ -106,8 +107,8 @@ function ModelRow({ model, edit }: { model: ModelDetail; edit: () => void }) {
           {model.id}
         </code>
         <div className="mt-1.5 flex flex-wrap gap-1.5">
-          <span className="status">
-            {t("{count} context", { count: model.contextWindow.toLocaleString(locale) })}
+          <span className="status" title={model.contextWindow.toLocaleString(locale)}>
+            {t("{count} context", { count: formatContextWindow(model.contextWindow) })}
           </span>
           {model.reasoning && <span className="status">{t("Reasoning")}</span>}
           {model.isCustom && <span className="status">{t("Custom")}</span>}

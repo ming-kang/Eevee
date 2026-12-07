@@ -67,7 +67,9 @@ test("settings labels, provider copy, and MCP states read naturally in Chinese",
     ),
     ["外观", "供应商", "模型", "技能", "MCP"],
   );
-  assert.equal(translate("zh-CN", "Manage models…"), "管理供应商…");
+  assert.equal(translate("zh-CN", "Manage providers…"), "管理供应商…");
+  assert.equal(translate("zh-CN", "Reasoning"), "推理");
+  assert.equal(translate("zh-CN", "stdio"), "stdio");
   assert.equal(translate("zh-CN", "Import {count} models", { count: 3 }), "导入 3 个模型");
   assert.equal(translate("zh-CN", "New server"), "新建服务器");
   assert.equal(translate("zh-CN", "Authentication required"), "需要身份验证");

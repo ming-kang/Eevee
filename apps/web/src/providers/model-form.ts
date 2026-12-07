@@ -7,6 +7,12 @@ import {
 } from "@eevee/protocol";
 import { type Translate, translate } from "../i18n-core.ts";
 
+export function formatContextWindow(tokens: number): string {
+  if (tokens >= 1_000_000) return `${Number((tokens / 1_000_000).toFixed(1))}M`;
+  if (tokens >= 1_000) return `${Math.round(tokens / 1_000)}K`;
+  return String(tokens);
+}
+
 export function modelFields(model?: ModelDetail) {
   return {
     id: model?.id ?? "",

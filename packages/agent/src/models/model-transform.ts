@@ -18,8 +18,8 @@ import {
 import { normalizeThinkingLevelMapForRuntime } from "./thinking-map.ts";
 
 const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-const DEFAULT_CONTEXT_WINDOW = 128_000;
-const DEFAULT_MAX_TOKENS = 16_384;
+const DEFAULT_CONTEXT_WINDOW = 200_000;
+const DEFAULT_MAX_TOKENS = 64_000;
 
 const COMPAT_NESTED_KEYS = [
   "openRouterRouting",

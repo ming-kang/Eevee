@@ -1,6 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { emptyThinkingLevels, matchModelFields, modelFields, modelPatch } from "./model-form.ts";
+import {
+  emptyThinkingLevels,
+  formatContextWindow,
+  matchModelFields,
+  modelFields,
+  modelPatch,
+} from "./model-form.ts";
+
+test("formats context window token counts compactly", () => {
+  assert.equal(formatContextWindow(1_000_000), "1M");
+  assert.equal(formatContextWindow(1_500_000), "1.5M");
+  assert.equal(formatContextWindow(400_000), "400K");
+  assert.equal(formatContextWindow(200_000), "200K");
+  assert.equal(formatContextWindow(512), "512");
+});
 
 test("create includes only changed metadata and preserves an explicit token count of zero", () => {
   const fields = {

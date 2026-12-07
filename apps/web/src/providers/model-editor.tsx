@@ -153,7 +153,7 @@ export function ModelEditor({
                 min="0"
                 step="1"
                 value={fields.contextWindow}
-                placeholder={t("Default")}
+                placeholder="200000"
                 onChange={(event) => setFields({ ...fields, contextWindow: event.target.value })}
               />
             </label>
@@ -164,7 +164,7 @@ export function ModelEditor({
                 min="0"
                 step="1"
                 value={fields.maxTokens}
-                placeholder={t("Default")}
+                placeholder="64000"
                 onChange={(event) => setFields({ ...fields, maxTokens: event.target.value })}
               />
             </label>

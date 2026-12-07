@@ -377,7 +377,7 @@ export function ModelCascader({
               }}
             >
               <Settings2 />
-              {t("Manage models…")}
+              {t("Manage providers…")}
             </button>
           )}
           {submenu?.bridge && (

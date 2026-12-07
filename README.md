@@ -14,7 +14,7 @@ You talk to a single Router, which shapes work into Tickets (with Markdown speci
 - **Observable and steerable**: draft or edit Tickets, and inspect, guide, or stop any Worker or background task in real time.
 - **Long-term memory**: a silent Dreamer organizes Router conversations into a binary forest that can be expanded one level at a time.
 - **Projects**: each project can bind multiple working directories and has its own memory and durable session store.
-- **Models and MCP**: configure named model profiles (`Balanced`, `Precise`, `Fast`), providers, models, MCP servers, and skills from the Web UI.
+- **Models and MCP**: configure named model profiles (`Quick`, `Balanced`, `Precise`), providers, models, MCP servers, and skills from the Web UI.
 - **Local Engine**: one background process serving the same-origin Web UI on `127.0.0.1`, with no sign-in required.
 
 ## Getting Started

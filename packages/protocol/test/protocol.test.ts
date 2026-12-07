@@ -1694,7 +1694,7 @@ test("conversation doc and Worker notice parsers, task helpers, and tightened MC
   );
 
   const agentDoc = {
-    model: { provider: "openai", modelId: "gpt-4o" },
+    model: { provider: "openai", modelId: "example-model" },
     thinkingLevel: "high",
     extensions: { add: ["ext-a"] },
     tools: ["read", "bash"],
@@ -2036,7 +2036,7 @@ test("context-budget helpers, ProjectEnvSchema, and EngineSettingsPatchSchema en
   const checkPatch = compile(EngineSettingsPatchSchema);
   assert.equal(
     checkPatch.check({
-      models: { router: { provider: "anthropic", modelId: "claude-sonnet-4" }, worker: null },
+      models: { router: { provider: "anthropic", modelId: "example-router" }, worker: null },
       tools: null,
       merge: false,
       routerInstructions: null,
@@ -2511,7 +2511,7 @@ test("ConfigBundleSchema validates modelsConfig against ModelsConfigInputSchema"
           local: {
             baseUrl: "http://127.0.0.1:11434/v1",
             api: "openai-completions",
-            models: [{ id: "qwen2.5", contextWindow: 32_768 }],
+            models: [{ id: "local-model", contextWindow: 200_000 }],
           },
         },
       },

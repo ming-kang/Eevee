@@ -124,7 +124,7 @@ test("composeProviders adds a custom provider with documented defaults", () => {
         ollama: {
           baseUrl: "http://localhost:11434/v1",
           api: "openai-completions",
-          models: [{ id: "qwen2.5-coder:7b" }],
+          models: [{ id: "local-coder:7b" }],
         },
       },
     }),
@@ -132,13 +132,13 @@ test("composeProviders adds a custom provider with documented defaults", () => {
   const providers = composeProviders(config, { env: {} });
   const ollama = providers.find((provider) => provider.id === "ollama");
   assert.ok(ollama);
-  const model = ollama.getModels().find((entry) => entry.id === "qwen2.5-coder:7b");
+  const model = ollama.getModels().find((entry) => entry.id === "local-coder:7b");
   assert.ok(model);
   assert.equal(model.api, "openai-completions");
   assert.equal(model.baseUrl, "http://localhost:11434/v1");
   assert.equal(model.reasoning, false);
-  assert.equal(model.contextWindow, 128000);
-  assert.equal(model.maxTokens, 16384);
+  assert.equal(model.contextWindow, 200000);
+  assert.equal(model.maxTokens, 64000);
   assert.deepEqual(model.input, ["text"]);
   assert.equal(model.cost.input, 0);
   assert.equal(model.provider, "ollama");
@@ -211,14 +211,14 @@ test("composeProviders replaces a built-in model wholesale through a models entr
     ?.getModels()
     .find((model) => model.id === builtin.id);
   assert.ok(replaced);
-  assert.equal(replaced.contextWindow, 128000);
+  assert.equal(replaced.contextWindow, 200000);
   assert.equal(replaced.cost.input, 0);
   const untouched = providers
     .find((provider) => provider.id === "anthropic")
     ?.getModels()
     .find((model) => model.id !== builtin.id);
   assert.ok(untouched);
-  assert.ok(untouched.contextWindow !== 128000 || untouched.cost.input !== 0);
+  assert.ok(untouched.contextWindow !== 200000 || untouched.cost.input !== 0);
 });
 
 test("ModelRuntime resolves custom provider auth from models.json apiKey", async () => {
