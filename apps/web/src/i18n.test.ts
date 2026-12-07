@@ -60,6 +60,19 @@ test("interpolates numbers and text without altering missing parameters", () => 
   assert.equal(translate("en", "Switch theme: {theme}"), "Switch theme: {theme}");
 });
 
+test("settings labels, provider copy, and MCP states read naturally in Chinese", () => {
+  assert.deepEqual(
+    (["Appearance", "Providers", "Models", "Skills", "MCP"] as const).map((key) =>
+      translate("zh-CN", key),
+    ),
+    ["外观", "供应商", "模型", "技能", "MCP"],
+  );
+  assert.equal(translate("zh-CN", "Manage models…"), "管理供应商…");
+  assert.equal(translate("zh-CN", "Import {count} models", { count: 3 }), "导入 3 个模型");
+  assert.equal(translate("zh-CN", "New server"), "新建服务器");
+  assert.equal(translate("zh-CN", "Authentication required"), "需要身份验证");
+});
+
 test("thinking levels stay in English in both locales", () => {
   const labels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
   assert.deepEqual(THINKING_LEVELS.map(thinkingLevelLabel), labels);

@@ -2,7 +2,7 @@ import type { ProjectSummary, ReadinessIssue, ReadinessReport } from "@eevee/pro
 import type { LocaleKey } from "./i18n-core.ts";
 
 export type ReadinessTarget =
-  | { kind: "settings"; section: "providers" | "roles" }
+  | { kind: "settings"; section: "providers" | "models" }
   | { kind: "project"; projectId?: string };
 
 export type ReadinessAttention = {
@@ -14,6 +14,7 @@ export type ReadinessAttention = {
 };
 
 export function summarizeIssue(issue: ReadinessIssue): LocaleKey {
+  if (issue.code === "dreamer_model_unconfigured") return "Choose a default Dreamer model.";
   switch (issue.area) {
     case "router_model":
       return issue.code === "router_model_unconfigured"
@@ -48,7 +49,7 @@ export function readinessAttention(
         }
       : {
           kind: "settings",
-          section: issue.code.endsWith("_model_unconfigured") ? "roles" : "providers",
+          section: issue.code.endsWith("_model_unconfigured") ? "models" : "providers",
         };
   return {
     summary: summarizeIssue(issue),

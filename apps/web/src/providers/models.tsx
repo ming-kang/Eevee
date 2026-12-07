@@ -34,7 +34,7 @@ function ProbeModels({
   const { data, error } = useQuery(load, revision);
   const action = useAction();
   return (
-    <Dialog title="Probe & import models" className="provider-modal" onClose={close}>
+    <Dialog title={t("Probe & import models")} className="provider-modal" onClose={close}>
       <div className="provider-modal-body">
         <div className="flex items-center justify-between gap-2">
           <strong>{provider.name}</strong>
@@ -47,10 +47,10 @@ function ProbeModels({
               setRevision((value) => value + 1);
             }}
           >
-            <ScanSearch /> Probe again
+            <ScanSearch /> {t("Probe again")}
           </button>
         </div>
-        {!data && !error && <Empty>Discovering models…</Empty>}
+        {!data && !error && <Empty>{t("Discovering models…")}</Empty>}
         <ErrorLine message={error || action.error} />
         {data && <Discovery result={data} selected={selected} change={setSelected} />}
         <div className="provider-actions">
@@ -79,7 +79,9 @@ function ProbeModels({
               })
             }
           >
-            Import{selected.length > 0 ? ` ${selected.length}` : ""} models
+            {selected.length > 0
+              ? t("Import {count} models", { count: selected.length })
+              : t("Import models")}
           </button>
         </div>
       </div>
@@ -88,10 +90,12 @@ function ProbeModels({
 }
 
 function ModelRow({ model, edit }: { model: ModelDetail; edit: () => void }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [result, setResult] = useState<SmokeTestModelResponse>();
   const action = useAction();
-  const latency = result ? `${Math.round(result.totalMs).toLocaleString()} ms` : undefined;
+  const latency = result
+    ? t("{count} ms", { count: Math.round(result.totalMs).toLocaleString(locale) })
+    : undefined;
   return (
     <li className="provider-model-row">
       <div className="min-w-0">
@@ -102,17 +106,19 @@ function ModelRow({ model, edit }: { model: ModelDetail; edit: () => void }) {
           {model.id}
         </code>
         <div className="mt-1.5 flex flex-wrap gap-1.5">
-          <span className="status">{model.contextWindow.toLocaleString()} ctx</span>
+          <span className="status">
+            {t("{count} context", { count: model.contextWindow.toLocaleString(locale) })}
+          </span>
           {model.reasoning && <span className="status">{t("Reasoning")}</span>}
           {model.isCustom && <span className="status">{t("Custom")}</span>}
           {result && (
             <span className="status" role="status" data-status={result.ok ? "finished" : "failed"}>
-              {result.ok ? "Passed" : "Failed"} · {latency}
+              {t(result.ok ? "Passed" : "Failed")} · {latency}
             </span>
           )}
           {action.error && (
             <span className="status" role="status" data-status="failed">
-              Failed
+              {t("Failed")}
             </span>
           )}
         </div>
@@ -122,7 +128,7 @@ function ModelRow({ model, edit }: { model: ModelDetail; edit: () => void }) {
           type="button"
           className="button"
           disabled={action.busy}
-          aria-label={`Test ${model.name}`}
+          aria-label={t("Test {model}", { model: model.name })}
           onClick={() => {
             setResult(undefined);
             void action.run(async () =>
@@ -130,13 +136,13 @@ function ModelRow({ model, edit }: { model: ModelDetail; edit: () => void }) {
             );
           }}
         >
-          <FlaskConical /> {action.busy ? "Testing…" : "Test"}
+          <FlaskConical /> {t(action.busy ? "Testing…" : "Test")}
         </button>
         <button
           type="button"
           className="icon"
-          aria-label={`Edit ${model.name}`}
-          title={`Edit ${model.name}`}
+          aria-label={t("Edit {name}", { name: model.name })}
+          title={t("Edit {name}", { name: model.name })}
           onClick={edit}
         >
           <Pencil />
@@ -166,7 +172,7 @@ export function ProviderModels({ provider, change }: { provider: ProviderDetail;
         </h4>
         <div className="provider-actions">
           <button type="button" className="button" onClick={() => setProbe(true)}>
-            <ScanSearch /> Probe &amp; import
+            <ScanSearch /> {t("Probe & import")}
           </button>
           <button type="button" className="primary" onClick={() => setEditor("new")}>
             <Plus /> {t("Add model")}
@@ -177,8 +183,8 @@ export function ProviderModels({ provider, change }: { provider: ProviderDetail;
         <Search />
         <input
           type="search"
-          aria-label="Search models"
-          placeholder="Search models"
+          aria-label={t("Search models…")}
+          placeholder={t("Search models…")}
           value={search}
           onChange={(event) => setSearch(event.target.value)}
         />
@@ -190,7 +196,7 @@ export function ProviderModels({ provider, change }: { provider: ProviderDetail;
           ))}
         </ul>
       ) : (
-        <Empty>{provider.models.length ? "No matching models." : "No models yet."}</Empty>
+        <Empty>{t(provider.models.length ? "No matching models" : "No models yet.")}</Empty>
       )}
       {editor && (
         <ModelEditor

@@ -9,10 +9,8 @@ import {
   type ModelProfilesDocument,
   parseWithSchema,
   type SkillTriggerMode,
-  THINKING_LEVELS,
-  type ThinkingLevel,
 } from "@eevee/protocol";
-import { Blocks, Cpu, Palette, Plug, Plus, Sparkles, Trash2, Workflow } from "lucide-react";
+import { Cpu, Palette, Plug, Plus, Sparkles, Trash2, Workflow } from "lucide-react";
 import { type ReactNode, useCallback, useState } from "react";
 import { api, useAction, useQuery } from "./api.ts";
 import { Appearance } from "./appearance.tsx";
@@ -72,76 +70,11 @@ function SettingsForm({
   );
 }
 
-const modelKey = (model: ModelChoice) => `${model.provider}/${model.modelId}`;
-const choice = (model: ModelInfo): ModelChoice => ({ provider: model.provider, modelId: model.id });
-
-function ModelFields({
-  value,
-  models,
-  change,
-  allowDefault = false,
-}: {
-  value: ModelChoice | null;
-  models: ModelInfo[];
-  change: (value: ModelChoice | null) => void;
-  allowDefault?: boolean;
-}) {
-  const { t } = useI18n();
-  const key = value ? modelKey(value) : "";
-  const current = models.find((model) => modelKey(choice(model)) === key);
-  const levels = current?.supportedThinkingLevels ?? THINKING_LEVELS;
-  return (
-    <div className="grid grid-cols-[minmax(0,1fr)_7.5rem] gap-2">
-      <label>
-        {t("Model")}
-        <select
-          value={key}
-          required={!allowDefault}
-          onChange={(event) => {
-            const model = models.find((item) => modelKey(choice(item)) === event.target.value);
-            change(model ? choice(model) : null);
-          }}
-        >
-          <option value="">{allowDefault ? t("Default") : t("Select model")}</option>
-          {value && !current && <option value={key}>{key}</option>}
-          {models.map((model) => (
-            <option key={modelKey(choice(model))} value={modelKey(choice(model))}>
-              {model.name} · {model.provider}
-              {model.available ? "" : ` (${t("Unavailable")})`}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        {t("Reasoning")}
-        <select
-          value={value?.thinkingLevel ?? ""}
-          disabled={!value}
-          onChange={(event) =>
-            value &&
-            change({
-              provider: value.provider,
-              modelId: value.modelId,
-              ...(event.target.value ? { thinkingLevel: event.target.value as ThinkingLevel } : {}),
-            })
-          }
-        >
-          <option value="">{t("Default")}</option>
-          {value?.thinkingLevel && !levels.includes(value.thinkingLevel) && (
-            <option value={value.thinkingLevel}>{value.thinkingLevel}</option>
-          )}
-          {levels.map((level) => (
-            <option value={level} key={level}>
-              {level}
-            </option>
-          ))}
-        </select>
-      </label>
-    </div>
-  );
-}
-
-const roles = ["router", "worker", "dreamer"] as const;
+const roles = [
+  ["router", "Router", "Main conversation and coordination"],
+  ["worker", "Worker", "Background task execution"],
+  ["dreamer", "Dreamer", "Long-term memory consolidation"],
+] as const;
 
 function Roles({
   settings,
@@ -152,6 +85,7 @@ function Roles({
   models: ModelInfo[];
   manage: () => void;
 }) {
+  const { t } = useI18n();
   const [choices, setChoices] = useState({
     router: settings.models?.router ?? null,
     worker: settings.models?.worker ?? null,
@@ -159,50 +93,42 @@ function Roles({
   });
   return (
     <SettingsForm
+      label="Save default models"
       values={choices}
       save={async () => {
         await api.patchSettings({ models: choices });
       }}
     >
-      {roles.map((role) => (
-        <section className="settings-card stack" key={role}>
-          <h3 className="capitalize">{role}</h3>
-          <ModelCascader
-            value={choices[role]}
-            models={models}
-            placement="down"
-            allowDefault
-            manage={manage}
-            onChange={(model) => setChoices((current) => ({ ...current, [role]: model }))}
-          />
-        </section>
-      ))}
+      <div>
+        {roles.map(([role, label, description]) => (
+          <section className="settings-inline-row" key={role} aria-label={t(label)}>
+            <div>
+              <h4>{t(label)}</h4>
+              <p className="text-sm text-muted">{t(description)}</p>
+            </div>
+            <ModelCascader
+              value={choices[role]}
+              models={models}
+              placement="down"
+              allowDefault
+              manage={manage}
+              onChange={(model) => setChoices((current) => ({ ...current, [role]: model }))}
+            />
+          </section>
+        ))}
+      </div>
     </SettingsForm>
-  );
-}
-
-function RolesTab({ manage }: { manage: () => void }) {
-  const { t } = useI18n();
-  const { data, error } = useQuery(api.getSettings);
-  const { data: models, error: modelError } = useQuery(loadModels);
-  return (
-    <>
-      <ErrorLine message={error || modelError} />
-      {data && models ? (
-        <Roles settings={data} models={models.models} manage={manage} />
-      ) : (
-        !error && !modelError && <Empty>{t("Loading…")}</Empty>
-      )}
-    </>
   );
 }
 
 function ProfileEditor({
   document,
   models,
+  manage,
 }: {
   document: ModelProfilesDocument;
   models: ModelInfo[];
+  manage: () => void;
 }) {
   const { t } = useI18n();
   const [profiles, setProfiles] = useState<
@@ -211,40 +137,45 @@ function ProfileEditor({
   const [nextKey, setNextKey] = useState(profiles.length);
   return (
     <SettingsForm
+      label="Save profiles"
+      values={profiles}
       save={async () => {
         const values = profiles.map(({ id, description, model }): ModelProfile => {
           if (!model || !id.trim() || !description.trim())
-            throw new Error("Each profile needs a name, description and model.");
+            throw new Error(t("Each profile needs a name, description and model."));
           return { id: id.trim(), description: description.trim(), model };
         });
         await api.putModelProfiles({ ...document, profiles: values });
       }}
     >
+      <div className="settings-section-header">
+        <h3>{t("Worker Profiles")}</h3>
+        <button
+          type="button"
+          className="button"
+          onClick={() => {
+            setProfiles([...profiles, { key: nextKey, id: "", model: null, description: "" }]);
+            setNextKey(nextKey + 1);
+          }}
+        >
+          <Plus /> {t("Add profile")}
+        </button>
+      </div>
       {profiles.map((profile) => {
         const update = (fields: Partial<typeof profile>) =>
           setProfiles((current) =>
             current.map((item) => (item.key === profile.key ? { ...item, ...fields } : item)),
           );
         return (
-          <section key={profile.key} className="settings-card stack">
-            <div className="flex items-end gap-2">
-              <label className="grow">
-                {t("Profile name")}
-                <input
-                  required
-                  value={profile.id}
-                  onChange={(event) => update({ id: event.target.value })}
-                />
-              </label>
-              <button
-                className="icon"
-                type="button"
-                aria-label={t("Remove profile")}
-                onClick={() => setProfiles(profiles.filter((item) => item.key !== profile.key))}
-              >
-                <Trash2 />
-              </button>
-            </div>
+          <section key={profile.key} className="settings-profile">
+            <label>
+              {t("Profile name")}
+              <input
+                required
+                value={profile.id}
+                onChange={(event) => update({ id: event.target.value })}
+              />
+            </label>
             <label>
               {t("Description")}
               <input
@@ -253,45 +184,69 @@ function ProfileEditor({
                 onChange={(event) => update({ description: event.target.value })}
               />
             </label>
-            <ModelFields
-              value={profile.model}
-              models={models}
-              change={(model) => update({ model })}
-            />
+            <fieldset aria-label={t("Model")} className="settings-profile-model">
+              <span>{t("Model")}</span>
+              <ModelCascader
+                value={profile.model}
+                models={models}
+                placement="down"
+                manage={manage}
+                onChange={(model) => update({ model })}
+              />
+            </fieldset>
+            <button
+              className="icon"
+              type="button"
+              aria-label={t("Remove profile")}
+              onClick={() => setProfiles(profiles.filter((item) => item.key !== profile.key))}
+            >
+              <Trash2 />
+            </button>
           </section>
         );
       })}
-      <button
-        type="button"
-        className="button self-start"
-        onClick={() => {
-          setProfiles([...profiles, { key: nextKey, id: "", model: null, description: "" }]);
-          setNextKey(nextKey + 1);
-        }}
-      >
-        <Plus /> Add profile
-      </button>
     </SettingsForm>
   );
 }
 
 const loadModels = (signal: AbortSignal) => api.listModels({ signal });
 
-function ProfilesTab() {
+function ModelsTab({ manage }: { manage: () => void }) {
   const { t } = useI18n();
-  const { data, error } = useQuery(api.getModelProfiles);
+  const { data: settings, error: settingsError } = useQuery(api.getSettings);
+  const { data: profiles, error: profilesError } = useQuery(api.getModelProfiles);
   const { data: models, error: modelError } = useQuery(loadModels);
   return (
-    <>
-      <ErrorLine message={error || modelError} />
-      {data && models ? (
-        <ProfileEditor document={data} models={models.models} />
-      ) : (
-        !error && !modelError && <Empty>{t("Loading…")}</Empty>
-      )}
-    </>
+    <div className="settings-model-sections">
+      <section>
+        <h3>{t("Default Models")}</h3>
+        <ErrorLine message={settingsError || modelError} />
+        {settings && models ? (
+          <Roles settings={settings} models={models.models} manage={manage} />
+        ) : (
+          !settingsError && !modelError && <Empty>{t("Loading…")}</Empty>
+        )}
+      </section>
+      <section>
+        {profiles && models ? (
+          <ProfileEditor document={profiles} models={models.models} manage={manage} />
+        ) : (
+          <>
+            <h3>{t("Worker Profiles")}</h3>
+            <ErrorLine message={profilesError} />
+            {!profilesError && !modelError && <Empty>{t("Loading…")}</Empty>}
+          </>
+        )}
+      </section>
+    </div>
   );
 }
+
+const skillModes = {
+  model: "Model",
+  user: "User",
+  disabled: "Disabled",
+} as const satisfies Record<SkillTriggerMode, LocaleKey>;
 
 function SkillsTab({ projectId }: { projectId?: string }) {
   const { t } = useI18n();
@@ -333,10 +288,14 @@ function SkillsTab({ projectId }: { projectId?: string }) {
               });
             }}
           >
-            <option value="">Default ({skill.effectiveMode})</option>
+            <option value="">
+              {t("Default ({mode})", {
+                mode: t(skillModes[skill.effectiveMode]),
+              })}
+            </option>
             <option value="model">{t("Model")}</option>
             <option value="user">{t("User")}</option>
-            <option value="disabled">Disabled</option>
+            <option value="disabled">{t("Disabled")}</option>
           </select>
         </label>
       ))}
@@ -352,6 +311,17 @@ const mcpExamples = {
   http: { type: "http", url: "", headers: {} },
 };
 const format = (value: unknown) => JSON.stringify(value, null, 2);
+const mcpStatuses = {
+  idle: "Idle",
+  connecting: "Connecting…",
+  connected: "Connected",
+  auth_required: "Authentication required",
+  degraded: "Degraded",
+  disconnected: "Disconnected",
+  failed: "Failed",
+  disabled: "Disabled",
+  closed: "Closed",
+} as const satisfies Record<McpServerSnapshot["status"], LocaleKey>;
 
 function McpForm({
   scope,
@@ -390,11 +360,11 @@ function McpForm({
               <Plug />
               <span className="grow truncate">{id}</span>
               {transport && (
-                <span className="status">{transport === "http" ? "HTTP" : transport}</span>
+                <span className="status">{t(transport === "http" ? "HTTP" : "stdio")}</span>
               )}
               {server && (
                 <span className="status" data-status={server.status}>
-                  {server.status}
+                  {t(mcpStatuses[server.status])}
                 </span>
               )}
             </>
@@ -423,19 +393,26 @@ function McpForm({
           aria-current={!selected}
           onClick={() => open("")}
         >
-          <Plus /> New server
+          <Plus /> {t("New server")}
         </button>
       </div>
       <SettingsForm
         label="Save server"
         save={async () => {
           const id = name.trim();
-          if (!id) throw new Error("Server name is required.");
-          const parsed = parseWithSchema(
-            McpServerEntryInputSchema,
-            JSON.parse(config),
-            "MCP configuration",
-          );
+          if (!id) throw new Error(t("Server name is required."));
+          let input: unknown;
+          try {
+            input = JSON.parse(config);
+          } catch (cause) {
+            throw new Error(t("Enter valid JSON for the MCP configuration."), { cause });
+          }
+          let parsed: McpServerEntryInput;
+          try {
+            parsed = parseWithSchema(McpServerEntryInputSchema, input, "MCP configuration");
+          } catch (cause) {
+            throw new Error(t("Invalid MCP server configuration."), { cause });
+          }
           await api.mcp(scope).upsertServer(id, { config: parsed });
           setSelected(id);
           refresh();
@@ -457,14 +434,14 @@ function McpForm({
               type="button"
               onClick={() => setConfig(format(mcpExamples.stdio))}
             >
-              stdio
+              {t("stdio")}
             </button>
             <button
               className="button"
               type="button"
               onClick={() => setConfig(format(mcpExamples.http))}
             >
-              HTTP
+              {t("HTTP")}
             </button>
           </div>
         )}
@@ -495,7 +472,7 @@ function McpForm({
             })
           }
         >
-          <Trash2 /> Remove server
+          <Trash2 /> {t("Remove server")}
         </button>
       )}
       <ErrorLine message={remove.error} />
@@ -538,10 +515,9 @@ function McpTab({ projectId }: { projectId?: string }) {
 }
 
 const settingsTabs = [
-  ["providers", "Models & Providers", Cpu],
   ["appearance", "Appearance", Palette],
-  ["roles", "Roles", Workflow],
-  ["profiles", "Profiles", Blocks],
+  ["providers", "Providers", Cpu],
+  ["models", "Models", Workflow],
   ["skills", "Skills", Sparkles],
   ["mcp", "MCP", Plug],
 ] as const;
@@ -550,7 +526,7 @@ export type SettingsSection = (typeof settingsTabs)[number][0];
 
 export function Settings({
   projectId,
-  initialTab = "providers",
+  initialTab = "appearance",
   close,
 }: {
   projectId?: string;
@@ -583,12 +559,11 @@ export function Settings({
         aria-labelledby="settings-section"
       >
         <h3 id="settings-section" className="settings-heading">
-          {t(settingsTabs.find(([id]) => id === tab)?.[1] ?? "Models & Providers")}
+          {t(settingsTabs.find(([id]) => id === tab)?.[1] ?? "Appearance")}
         </h3>
-        {tab === "roles" && <RolesTab manage={() => setTab("providers")} />}
         {tab === "appearance" && <Appearance />}
         {tab === "providers" && <ProvidersTab />}
-        {tab === "profiles" && <ProfilesTab />}
+        {tab === "models" && <ModelsTab manage={() => setTab("providers")} />}
         {tab === "skills" && <SkillsTab projectId={projectId} />}
         {tab === "mcp" && <McpTab projectId={projectId} />}
       </section>

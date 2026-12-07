@@ -57,7 +57,7 @@ export function ProviderConfig({
           void action.run(async () => {
             const patch = providerFieldPatch(fields, initial);
             if (authHeader !== provider.config?.authHeader) patch.authHeader = authHeader ?? null;
-            const nextHeaders = headerValues(headers);
+            const nextHeaders = headerValues(headers, t);
             const previous = provider.config?.headers ?? {};
             if (
               Object.keys(nextHeaders).length !== Object.keys(previous).length ||
@@ -65,7 +65,7 @@ export function ProviderConfig({
             )
               patch.headers = Object.keys(nextHeaders).length ? nextHeaders : null;
             if (compat.trim() !== initialCompat)
-              patch.compat = jsonObject(compat, "Compatibility options");
+              patch.compat = jsonObject(compat, t("Compatibility options"), t);
             if (Object.keys(patch).length) {
               const response = await api.updateProvider(provider.id, patch);
               const config = response.provider.config;
@@ -87,7 +87,7 @@ export function ProviderConfig({
         <fieldset className="grid gap-3" disabled={action.busy}>
           <div className="provider-fields">
             <label>
-              Base URL
+              {t("Base URL")}
               <input
                 type="url"
                 placeholder={defaults.baseUrl ?? "https://api.example.com/v1"}
@@ -98,15 +98,15 @@ export function ProviderConfig({
             <ApiSelect
               apis={catalog?.supportedApis ?? []}
               value={fields.api}
-              fallback={defaults.api ? `Default · ${defaults.api}` : "Use model default"}
+              fallback={defaults.api ? `${t("Default")} · ${defaults.api}` : t("Use model default")}
               change={(value) => setFields({ ...fields, api: value })}
             />
           </div>
           <details className="provider-advanced">
-            <summary>Advanced options</summary>
+            <summary>{t("Advanced options")}</summary>
             <div className="provider-fields">
               <label>
-                Display name
+                {t("Display name")}
                 <input
                   value={fields.name}
                   placeholder={provider.name}
@@ -114,7 +114,7 @@ export function ProviderConfig({
                 />
               </label>
               <label>
-                Auth header
+                {t("Auth header")}
                 <select
                   value={authHeader === undefined ? "" : String(authHeader)}
                   onChange={(event) =>
@@ -124,13 +124,13 @@ export function ProviderConfig({
                   }
                 >
                   <option value="">{t("Default")}</option>
-                  <option value="true">Force Bearer authorization</option>
-                  <option value="false">Use API authentication</option>
+                  <option value="true">{t("Force Bearer authorization")}</option>
+                  <option value="false">{t("Use API authentication")}</option>
                 </select>
               </label>
             </div>
             <label>
-              Compatibility options (JSON)
+              {t("Compatibility options (JSON)")}
               <textarea
                 className="font-mono"
                 rows={3}
@@ -142,7 +142,7 @@ export function ProviderConfig({
             {compatFields.length > 0 && (
               <p className="text-xs text-muted">{compatFields.map(({ key }) => key).join(", ")}</p>
             )}
-            <p className="font-medium">Custom headers</p>
+            <p className="font-medium">{t("Custom headers")}</p>
             <HeadersEditor rows={headers} change={setHeaders} />
           </details>
         </fieldset>
@@ -157,7 +157,7 @@ export function ProviderConfig({
             </span>
           )}
           <button type="submit" className="primary" disabled={action.busy}>
-            Save configuration
+            {t("Save configuration")}
           </button>
         </div>
       </form>

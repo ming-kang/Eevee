@@ -96,7 +96,10 @@ export function ProvidersTab() {
               <span className="provider-list-name">
                 <span className="provider-dot" data-configured={provider.configured} />
                 <span className="truncate">{provider.name}</span>
-                <span className="provider-count" title={`${provider.modelCount} models`}>
+                <span
+                  className="provider-count"
+                  title={t("{count} models", { count: provider.modelCount })}
+                >
                   {provider.modelCount}
                 </span>
               </span>
@@ -261,7 +264,12 @@ function ProviderPane({
       {confirm && (
         <div className="provider-diagnostics flex flex-wrap items-center justify-between gap-2">
           <p>
-            {deleteLabel} for {provider.name}? This may affect assigned roles.
+            {t(
+              provider.kind === "custom"
+                ? "Delete {provider}? This may affect assigned roles."
+                : "Revert overrides for {provider}? This may affect assigned roles.",
+              { provider: provider.name },
+            )}
           </p>
           <div className="provider-actions">
             <button

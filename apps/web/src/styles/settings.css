@@ -16,18 +16,39 @@
   .settings-tabs .row[aria-current="true"] > svg { @apply text-accent; }
   .settings-content { @apply px-(--ev-gutter) pt-6 pb-7; }
   .settings-heading { @apply mb-5 text-xl tracking-tight; }
-  .appearance h3:not(:first-child) { @apply mt-3; }
-  .appearance-modes { @apply max-w-sm; }
+  .appearance-theme { @apply mb-5 grid gap-2.5; }
+  .appearance .segments { @apply flex-none; }
+  .appearance-modes { @apply w-fit; }
+  .appearance .segments .tab { @apply min-w-18; }
   .segments.appearance-pair { @apply w-fit grid-cols-2; }
+  .settings-inline-row {
+    @apply flex min-h-14 flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2.5;
+    box-shadow: inset 0 var(--ev-hairline) 0 var(--ev-border);
+  }
+  .settings-inline-row > :is(.segments, .picker-trigger) { @apply ml-auto max-w-full; }
   .appearance-presets { @apply grid grid-cols-2 gap-3 lg:grid-cols-4; }
   .appearance-preset {
-    @apply grid min-w-0 gap-4 border border-line-strong p-3 text-left font-semibold;
+    @apply grid min-w-0 gap-2.5 border border-line-strong p-3 text-left font-semibold;
     border-radius: var(--ev-radius-card);
   }
   .appearance-preset:hover { @apply border-accent; }
   .appearance-preset[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--ev-accent); }
   .appearance-swatches { @apply grid h-8 grid-cols-5 overflow-hidden rounded border border-line-strong; }
   .settings-content h3:not(.settings-heading) { @apply text-sm; }
+  .settings-model-sections { @apply grid gap-4; }
+  .settings-model-sections > section + section {
+    @apply pt-4;
+    box-shadow: inset 0 var(--ev-hairline) 0 var(--ev-border);
+  }
+  .settings-model-sections > section > h3 { @apply mb-2.5; }
+  .settings-section-header { @apply flex flex-wrap items-center justify-between gap-2; }
+  .settings-profile {
+    @apply grid grid-cols-[minmax(0,1fr)_minmax(0,1.8fr)_minmax(0,1.35fr)_auto] items-end gap-2.5 p-2.5;
+    box-shadow: var(--ev-shadow-stroke);
+    border-radius: var(--ev-radius-card);
+  }
+  .settings-profile-model { @apply grid min-w-0 gap-1.5 text-sm font-medium; }
+  .settings-profile-model > .picker-trigger { @apply min-h-9 w-full justify-between; }
   .settings-form + .settings-form { @apply border-t border-line pt-3; }
   .settings-card, .skill-row {
     @apply border border-line bg-surface p-3.5;
@@ -130,5 +151,7 @@
   }
   @media (max-width: 450px) {
     .provider-fields { @apply grid-cols-1; }
+    .settings-profile { @apply grid-cols-[minmax(0,1fr)_auto]; }
+    .settings-profile > label { @apply col-span-full; }
   }
 }

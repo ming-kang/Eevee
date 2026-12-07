@@ -20,7 +20,7 @@ test("ignores a ready report and transient engine recovery", () => {
   );
 });
 
-test("points an unconfigured Router model at Roles and blocks sending", () => {
+test("points an unconfigured Router model at Models and blocks sending", () => {
   const attention = readinessAttention(
     {
       ready: false,
@@ -37,8 +37,35 @@ test("points an unconfigured Router model at Roles and blocks sending", () => {
     detail: "No Router model.\nNo Worker model.",
     extra: 1,
     blocksRouter: true,
-    target: { kind: "settings", section: "roles" },
+    target: { kind: "settings", section: "models" },
   });
+});
+
+test("points unconfigured Worker and Dreamer models at Models without blocking sending", () => {
+  for (const [code, area] of [
+    ["worker_model_unconfigured", "worker_model"],
+    ["dreamer_model_unconfigured", "engine"],
+  ] as const) {
+    const attention = readinessAttention(
+      { ready: false, issues: [{ code, area, message: "Model not configured." }] },
+      projects,
+    );
+    assert.equal(attention?.blocksRouter, false);
+    assert.deepEqual(attention?.target, { kind: "settings", section: "models" });
+  }
+});
+
+test("points missing provider configuration and authentication at Providers", () => {
+  for (const [code, area] of [
+    ["router_provider_missing", "router_model"],
+    ["provider_unauthenticated", "auth"],
+  ] as const) {
+    const attention = readinessAttention(
+      { ready: false, issues: [{ code, area, message: "Provider not configured." }] },
+      projects,
+    );
+    assert.deepEqual(attention?.target, { kind: "settings", section: "providers" });
+  }
 });
 
 test("points a workspace issue at the affected project without blocking the Router", () => {

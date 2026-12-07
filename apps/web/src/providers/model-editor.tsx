@@ -37,7 +37,7 @@ export function ModelEditor({
   const query = matchQuery.trim() || fields.id.trim();
   return (
     <Dialog
-      title={model ? `Edit ${model.name}` : t("Add model")}
+      title={model ? t("Edit {name}", { name: model.name }) : t("Add model")}
       className="provider-modal"
       onClose={close}
     >
@@ -46,7 +46,7 @@ export function ModelEditor({
         onSubmit={(event) => {
           event.preventDefault();
           void action.run(async () => {
-            const input = modelPatch(fields, model);
+            const input = modelPatch(fields, model, t);
             const response = model
               ? await api.updateProviderModel(provider.id, model.id, input)
               : await api.createProviderModel(provider.id, input);
@@ -58,7 +58,7 @@ export function ModelEditor({
         <fieldset className="grid gap-3" disabled={busy}>
           <div className="provider-fields">
             <label>
-              Model ID
+              {t("Model ID")}
               <input
                 value={fields.id}
                 readOnly={!!model}
@@ -70,10 +70,10 @@ export function ModelEditor({
               />
             </label>
             <label>
-              Display name
+              {t("Display name")}
               <input
                 value={fields.name}
-                placeholder={fields.id || "Optional"}
+                placeholder={fields.id || t("Optional")}
                 onChange={(event) => setFields({ ...fields, name: event.target.value })}
               />
             </label>
@@ -82,8 +82,8 @@ export function ModelEditor({
             <div className="provider-discovery-tools">
               <input
                 type="search"
-                aria-label="Built-in model search"
-                placeholder={fields.id.trim() || "Built-in model name or ID"}
+                aria-label={t("Built-in model search")}
+                placeholder={fields.id.trim() || t("Built-in model name or ID")}
                 value={matchQuery}
                 onChange={(event) => {
                   setMatchQuery(event.target.value);
@@ -102,7 +102,7 @@ export function ModelEditor({
                       const { models } = await api.listModels();
                       anchor = models.find((item) => item.api === provider.api) ?? models[0];
                     }
-                    if (!anchor) throw new Error("No catalog models available to match.");
+                    if (!anchor) throw new Error(t("No catalog models available to match."));
                     setCandidates(
                       (await api.matchBuiltinModel(anchor.provider, anchor.id, { query, limit: 6 }))
                         .candidates,
@@ -111,11 +111,11 @@ export function ModelEditor({
                 }
               >
                 <ScanSearch />
-                {match.busy ? "Matching…" : "Match built-in model"}
+                {t(match.busy ? "Matching…" : "Match built-in model")}
               </button>
             </div>
             {candidates?.length === 0 && (
-              <span className="text-xs text-muted">No matches found</span>
+              <span className="text-xs text-muted">{t("No matches found")}</span>
             )}
           </div>
           {!!candidates?.length && (
@@ -139,7 +139,7 @@ export function ModelEditor({
                       setCandidates(undefined);
                     }}
                   >
-                    Auto-fill
+                    {t("Auto-fill")}
                   </button>
                 </div>
               ))}
@@ -147,7 +147,7 @@ export function ModelEditor({
           )}
           <div className="provider-fields">
             <label>
-              Context window
+              {t("Context window")}
               <input
                 type="number"
                 min="0"
@@ -158,7 +158,7 @@ export function ModelEditor({
               />
             </label>
             <label>
-              Max output tokens
+              {t("Max output tokens")}
               <input
                 type="number"
                 min="0"
@@ -171,7 +171,7 @@ export function ModelEditor({
           </div>
           <div className="provider-fields">
             <fieldset>
-              <legend>Input types</legend>
+              <legend>{t("Input types")}</legend>
               <div className="flex gap-4">
                 {(["text", "image"] as const).map((type) => (
                   <label key={type} className="flex items-center capitalize">
@@ -187,13 +187,13 @@ export function ModelEditor({
                         })
                       }
                     />{" "}
-                    {type}
+                    {t(type === "text" ? "Text" : "Image")}
                   </label>
                 ))}
               </div>
             </fieldset>
             <fieldset>
-              <legend>Capabilities</legend>
+              <legend>{t("Capabilities")}</legend>
               <label className="flex items-center">
                 <input
                   type="checkbox"
@@ -205,15 +205,15 @@ export function ModelEditor({
             </fieldset>
           </div>
           <details className="provider-advanced">
-            <summary>Thinking levels</summary>
+            <summary>{t("Thinking levels")}</summary>
             <div className="provider-thinking">
               {THINKING_LEVELS.map((level) => {
                 const rule = thinking[level];
                 return (
                   <div key={level}>
-                    <span className="capitalize">{level}</span>
+                    <span>{level}</span>
                     <select
-                      aria-label={`${level} behavior`}
+                      aria-label={t("{level} behavior", { level })}
                       value={rule.inherited ? "inherit" : rule.enabled ? "enabled" : "disabled"}
                       onChange={(event) => {
                         const value = event.target.value;
@@ -233,15 +233,15 @@ export function ModelEditor({
                         });
                       }}
                     >
-                      <option value="inherit">Inherit</option>
-                      <option value="enabled">Enabled</option>
-                      <option value="disabled">Disabled</option>
+                      <option value="inherit">{t("Inherit")}</option>
+                      <option value="enabled">{t("Enabled")}</option>
+                      <option value="disabled">{t("Disabled")}</option>
                     </select>
                     {rule.enabled && !rule.inherited && (
                       <input
                         value={rule.mappedTo ?? ""}
-                        aria-label={`Map ${level} to`}
-                        placeholder="Mapping"
+                        aria-label={t("Map {level} to", { level })}
+                        placeholder={t("Mapping")}
                         onChange={(event) =>
                           setFields({
                             ...fields,
@@ -261,8 +261,11 @@ export function ModelEditor({
         </fieldset>
         {confirm && (
           <p role="status" className="provider-diagnostics">
-            {model?.isCustom ? "Delete this model?" : "Remove this model’s overrides?"} Assigned
-            roles may be affected.
+            {t(
+              model?.isCustom
+                ? "Delete this model? Assigned roles may be affected."
+                : "Remove this model’s overrides? Assigned roles may be affected.",
+            )}
           </p>
         )}
         <ErrorLine message={action.error || match.error} />
@@ -280,11 +283,9 @@ export function ModelEditor({
               }}
             >
               <Trash2 />
-              {confirm
-                ? "Confirm removal"
-                : model.isCustom
-                  ? "Delete model"
-                  : t("Revert overrides")}
+              {t(
+                confirm ? "Confirm removal" : model.isCustom ? "Delete model" : "Revert overrides",
+              )}
             </button>
           )}
           <button
@@ -295,7 +296,7 @@ export function ModelEditor({
             {t("Cancel")}
           </button>
           <button className="primary" type="submit" disabled={busy || confirm}>
-            {model ? "Save model" : t("Add model")}
+            {t(model ? "Save model" : "Add model")}
           </button>
         </div>
       </form>

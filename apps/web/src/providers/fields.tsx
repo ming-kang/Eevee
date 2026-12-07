@@ -1,5 +1,6 @@
 import { Eye, EyeOff, Plus, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
+import { useI18n } from "../i18n.tsx";
 import type { HeaderRow } from "../provider-form.ts";
 
 export function SecretInput({
@@ -11,13 +12,14 @@ export function SecretInput({
   change: (value: string) => void;
   placeholder?: string;
 }) {
+  const { t } = useI18n();
   const [revealed, setRevealed] = useState(false);
-  const label = revealed ? "Hide API key" : "Reveal API key";
+  const label = t(revealed ? "Hide API key" : "Reveal API key");
   return (
     <div className="provider-secret">
       <input
         type={revealed ? "text" : "password"}
-        aria-label="API key"
+        aria-label={t("API key")}
         value={value}
         placeholder={placeholder}
         autoComplete="off"
@@ -48,15 +50,16 @@ export function ApiSelect({
   change: (value: string) => void;
   fallback?: string;
 }) {
+  const { t } = useI18n();
   return (
     <label>
-      API type
+      {t("API type")}
       <select
         required={fallback === undefined}
         value={value}
         onChange={(event) => change(event.target.value)}
       >
-        <option value="">{fallback ?? "Select API type"}</option>
+        <option value="">{fallback ?? t("Select API type")}</option>
         {[...new Set([...apis, ...(value ? [value] : [])])].map((api) => (
           <option key={api}>{api}</option>
         ))}
@@ -72,14 +75,15 @@ export function HeadersEditor({
   rows: HeaderRow[];
   change: (rows: HeaderRow[]) => void;
 }) {
+  const { t } = useI18n();
   const next = useRef(rows.length);
   return (
     <div className="grid gap-2">
       {rows.map((row, index) => (
         <div className="provider-header-row" key={row.id}>
           <input
-            aria-label={`Header ${index + 1} name`}
-            placeholder="Header name"
+            aria-label={t("Header {count} name", { count: index + 1 })}
+            placeholder={t("Header name")}
             value={row.name}
             onChange={(event) =>
               change(
@@ -90,8 +94,8 @@ export function HeadersEditor({
             }
           />
           <input
-            aria-label={`Header ${index + 1} value`}
-            placeholder="Value"
+            aria-label={t("Header {count} value", { count: index + 1 })}
+            placeholder={t("Value")}
             value={row.value}
             onChange={(event) =>
               change(
@@ -104,7 +108,7 @@ export function HeadersEditor({
           <button
             type="button"
             className="icon"
-            aria-label={`Remove header ${index + 1}`}
+            aria-label={t("Remove header {count}", { count: index + 1 })}
             onClick={() => change(rows.filter((item) => item.id !== row.id))}
           >
             <Trash2 />
@@ -119,7 +123,7 @@ export function HeadersEditor({
           change([...rows, { id: next.current++, name: "", value: "" }]);
         }}
       >
-        <Plus /> Add header
+        <Plus /> {t("Add header")}
       </button>
     </div>
   );

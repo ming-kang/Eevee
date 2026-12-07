@@ -18,21 +18,22 @@ function LoginLink({ url, label }: { url: string; label: string }) {
 }
 
 function LoginEvent({ event }: { event: LoginAuthEvent }) {
+  const { t } = useI18n();
   switch (event.type) {
     case "auth_url":
       return (
         <>
           {event.instructions && <p>{event.instructions}</p>}
-          <LoginLink url={event.url} label="Open authorization page" />
+          <LoginLink url={event.url} label={t("Open authorization page")} />
         </>
       );
     case "device_code":
       return (
         <>
           <p>
-            Device code: <code className="status font-mono">{event.userCode}</code>
+            {t("Device code:")} <code className="status font-mono">{event.userCode}</code>
           </p>
-          <LoginLink url={event.verificationUri} label="Open verification page" />
+          <LoginLink url={event.verificationUri} label={t("Open verification page")} />
         </>
       );
     case "info":
@@ -40,7 +41,7 @@ function LoginEvent({ event }: { event: LoginAuthEvent }) {
         <>
           <p>{event.message}</p>
           {event.links?.map(({ url, label }) => (
-            <LoginLink key={url} url={url} label={label ?? "Open link"} />
+            <LoginLink key={url} url={url} label={label ?? t("Open link")} />
           ))}
         </>
       );
@@ -56,6 +57,7 @@ function OAuthPanel({
   provider: ProviderDetail;
   refresh: () => Promise<void>;
 }) {
+  const { t } = useI18n();
   const active = useRef<{ controller: AbortController; id?: string } | undefined>(undefined);
   const [status, setStatus] = useState<"idle" | "active" | "completed" | "cancelled">("idle");
   const [events, setEvents] = useState<Array<{ id: number; event: LoginAuthEvent }>>([]);
@@ -112,7 +114,7 @@ function OAuthPanel({
           throw new Error(event.error.message);
         }
       }
-      throw new Error("The login connection closed before completion.");
+      throw new Error(t("The login connection closed before completion."));
     } catch (err) {
       if (active.current === session) {
         setError(errorMessage(err));
@@ -143,11 +145,13 @@ function OAuthPanel({
       <div className="flex flex-wrap items-center gap-2">
         {status === "active" ? (
           <button type="button" className="button" onClick={cancel}>
-            Cancel login
+            {t("Cancel login")}
           </button>
         ) : (
           <button type="button" className="button" onClick={() => void start()}>
-            {provider.authMethods.oauthLabel ?? "Sign in with OAuth"}
+            {provider.authMethods.oauthLabel
+              ? t("Sign in to {provider}", { provider: provider.name })
+              : t("Sign in with OAuth")}
           </button>
         )}
         {status !== "idle" && (
@@ -156,11 +160,13 @@ function OAuthPanel({
             className="status"
             data-status={status === "completed" ? "finished" : undefined}
           >
-            {status === "active"
-              ? "Sign-in in progress"
-              : status === "completed"
-                ? "Signed in"
-                : "Login cancelled"}
+            {t(
+              status === "active"
+                ? "Sign-in in progress"
+                : status === "completed"
+                  ? "Signed in"
+                  : "Login cancelled",
+            )}
           </span>
         )}
       </div>
@@ -213,7 +219,7 @@ function OAuthPanel({
             type="submit"
             disabled={submit.busy || !input}
           >
-            Submit
+            {t("Submit")}
           </button>
           <ErrorLine message={submit.error} />
         </form>
@@ -232,26 +238,26 @@ export function ProviderAuth({
 }) {
   const { t } = useI18n();
   const [key, setKey] = useState("");
-  const [saved, setSaved] = useState("");
+  const [saved, setSaved] = useState<"Key saved" | "Signed out">();
   const action = useAction();
   const source = credentialSource(provider);
   return (
     <section className="provider-card">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4>
-          <KeyRound /> Authentication
+          <KeyRound /> {t("Authentication")}
         </h4>
         <span className="status" data-status={provider.configured ? "finished" : undefined}>
           {provider.configured
             ? provider.authType === "oauth"
-              ? "OAuth connected"
+              ? t("OAuth connected")
               : t("Configured")
             : t("Not configured")}
         </span>
       </div>
       {source && (
         <p className="text-xs text-muted">
-          Credential source: <code>{source}</code>
+          {t("Credential source:")} <code>{source}</code>
         </p>
       )}
       {provider.authAccountLabel && (
@@ -275,12 +281,12 @@ export function ProviderAuth({
             value={key}
             change={(value) => {
               setKey(value);
-              setSaved("");
+              setSaved(undefined);
             }}
-            placeholder={provider.authPreview ?? "Enter API key"}
+            placeholder={provider.authPreview ?? t("Enter API key")}
           />
           <button type="submit" className="button" disabled={action.busy || !key.trim()}>
-            Save key
+            {t("Save key")}
           </button>
         </form>
       )}
@@ -298,12 +304,12 @@ export function ProviderAuth({
             })
           }
         >
-          Sign out
+          {t("Sign out")}
         </button>
       )}
       {saved && (
         <span role="status" className="text-xs text-muted">
-          {saved}
+          {t(saved)}
         </span>
       )}
       <ErrorLine message={action.error} />

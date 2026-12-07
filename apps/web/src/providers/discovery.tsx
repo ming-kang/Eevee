@@ -1,6 +1,7 @@
 import type { ImportProviderModelsRequest, ProbeProviderResponse } from "@eevee/protocol";
 import { Search } from "lucide-react";
 import { useState } from "react";
+import { useI18n } from "../i18n.tsx";
 import { Empty, ErrorLine } from "../ui.tsx";
 
 export type DiscoveredModels = ImportProviderModelsRequest["models"];
@@ -14,8 +15,9 @@ export function Discovery({
   selected: DiscoveredModels;
   change: (models: DiscoveredModels) => void;
 }) {
+  const { t } = useI18n();
   const [search, setSearch] = useState("");
-  if (!result.ok) return <ErrorLine message={result.error ?? "Could not discover models."} />;
+  if (!result.ok) return <ErrorLine message={result.error ?? t("Could not discover models.")} />;
   const query = search.trim().toLowerCase();
   const matches = result.models.filter(({ id, name }) =>
     `${id} ${name ?? ""}`.toLowerCase().includes(query),
@@ -30,8 +32,8 @@ export function Discovery({
           <Search />
           <input
             type="search"
-            aria-label="Filter discovered models"
-            placeholder="Filter models"
+            aria-label={t("Filter discovered models")}
+            placeholder={t("Filter models")}
             value={search}
             onChange={(event) => setSearch(event.target.value)}
           />
@@ -49,11 +51,11 @@ export function Discovery({
             );
           }}
         >
-          {all ? "Clear visible" : "Select visible"}
+          {t(all ? "Clear visible" : "Select visible")}
         </button>
       </div>
       {result.truncated && (
-        <p className="text-xs text-muted">Only part of the catalog was returned.</p>
+        <p className="text-xs text-muted">{t("Only part of the catalog was returned.")}</p>
       )}
       <div className="provider-discovery-list scroll">
         {matches.map((model) => (
@@ -76,10 +78,10 @@ export function Discovery({
                 <code className="block text-xs text-muted">{model.id}</code>
               )}
             </span>
-            {model.exists && <span className="status">Added</span>}
+            {model.exists && <span className="status">{t("Added")}</span>}
           </label>
         ))}
-        {!matches.length && <Empty>No matching models.</Empty>}
+        {!matches.length && <Empty>{t("No matching models")}</Empty>}
       </div>
     </div>
   );

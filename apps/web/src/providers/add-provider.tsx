@@ -26,7 +26,7 @@ export function AddProvider({
   return (
     <Dialog title={t("Add provider")} className="provider-modal" onClose={close}>
       <div className="provider-modal-body">
-        <fieldset className="segments provider-mode" aria-label="Provider source">
+        <fieldset className="segments provider-mode" aria-label={t("Provider source")}>
           <button
             className="tab"
             type="button"
@@ -82,7 +82,7 @@ function Builtin({
       }}
     >
       <label>
-        Provider
+        {t("Provider")}
         <select
           required
           disabled={action.busy}
@@ -92,11 +92,11 @@ function Builtin({
             setKey("");
           }}
         >
-          <option value="">Select from catalog</option>
+          <option value="">{t("Select from catalog")}</option>
           {candidates.map((item) => (
             <option key={item.id} value={item.id}>
               {item.name}
-              {item.configured ? " · Configured" : ""}
+              {item.configured ? ` · ${t("Configured")}` : ""}
             </option>
           ))}
         </select>
@@ -104,7 +104,7 @@ function Builtin({
       {provider && (
         <>
           <div className="flex flex-wrap gap-2">
-            <span className="status">{provider.modelCount} models</span>
+            <span className="status">{t("{count} models", { count: provider.modelCount })}</span>
             {provider.apis.map((apiType) => (
               <span className="status" key={apiType}>
                 {apiType}
@@ -114,7 +114,7 @@ function Builtin({
           {provider.authMethods.apiKey && (
             <div className="grid gap-1.5">
               <p className="font-medium">{t("API key")}</p>
-              <SecretInput key={id} value={key} change={setKey} placeholder="Optional" />
+              <SecretInput key={id} value={key} change={setKey} placeholder={t("Optional")} />
             </div>
           )}
         </>
@@ -125,7 +125,7 @@ function Builtin({
         className="primary justify-self-end"
         disabled={!provider || action.busy}
       >
-        {key.trim() ? "Save and open" : "Open provider"}
+        {t(key.trim() ? "Save and open" : "Open provider")}
       </button>
     </form>
   );
@@ -155,7 +155,7 @@ function Custom({
     api: apiType,
     apiKey: key.trim() || undefined,
     authHeader: authHeader || undefined,
-    headers: headerValues(headers),
+    headers: headerValues(headers, t),
   });
   function resetProbe() {
     setResult(undefined);
@@ -189,24 +189,24 @@ function Custom({
       <fieldset className="grid gap-3" disabled={action.busy || probe.busy} onChange={resetProbe}>
         <div className="provider-fields">
           <label>
-            Provider ID
+            {t("Provider ID")}
             <input
               value={id}
               required
-              placeholder="local-gateway"
+              placeholder="example-provider"
               onChange={(event) => setId(event.target.value)}
             />
           </label>
           <label>
-            Display name
+            {t("Display name")}
             <input
               value={name}
-              placeholder="Local Gateway"
+              placeholder={t("Provider name")}
               onChange={(event) => setName(event.target.value)}
             />
           </label>
           <label>
-            Base URL
+            {t("Base URL")}
             <input
               type="url"
               required
@@ -219,19 +219,19 @@ function Custom({
         </div>
         <div className="grid gap-1.5">
           <p className="font-medium">{t("API key")}</p>
-          <SecretInput value={key} change={setKey} placeholder="Optional" />
+          <SecretInput value={key} change={setKey} placeholder={t("Optional")} />
         </div>
         <details className="provider-advanced">
-          <summary>Advanced options</summary>
+          <summary>{t("Advanced options")}</summary>
           <label className="flex items-center">
             <input
               type="checkbox"
               checked={authHeader}
               onChange={(event) => setAuthHeader(event.target.checked)}
             />{" "}
-            Send authorization header
+            {t("Send authorization header")}
           </label>
-          <p className="font-medium">Custom headers</p>
+          <p className="font-medium">{t("Custom headers")}</p>
           <HeadersEditor
             rows={headers}
             change={(rows) => {
@@ -255,11 +255,11 @@ function Custom({
             });
           }}
         >
-          <ScanSearch /> {probe.busy ? "Probing…" : "Probe draft"}
+          <ScanSearch /> {t(probe.busy ? "Probing…" : "Probe draft")}
         </button>
         <button type="submit" className="primary" disabled={action.busy || probe.busy}>
           {t("Add provider")}
-          {selected.length ? ` + ${selected.length} models` : ""}
+          {selected.length > 0 && ` + ${t("{count} models", { count: selected.length })}`}
         </button>
       </div>
     </form>

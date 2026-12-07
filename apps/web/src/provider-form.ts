@@ -1,4 +1,5 @@
 import type { ProviderDetail, ProviderSummary, UpsertProviderRequest } from "@eevee/protocol";
+import { type Translate, translate } from "./i18n-core.ts";
 
 type ProviderFormSource = Pick<ProviderDetail, "name" | "baseUrl" | "api" | "config"> & {
   models: readonly Pick<ProviderDetail["models"][number], "baseUrl" | "api">[];
@@ -79,25 +80,35 @@ export function headerRows(headers?: Record<string, string>): HeaderRow[] {
   return Object.entries(headers ?? {}).map(([name, value], id) => ({ id, name, value }));
 }
 
-export function headerValues(rows: HeaderRow[]) {
+export function headerValues(rows: HeaderRow[], t: Translate = translate.bind(undefined, "en")) {
   const entries = new Map<string, string>();
   const usedNames = new Set<string>();
   for (const { name, value } of rows) {
     const key = name.trim();
     if (!key && !value.trim()) continue;
     if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(key))
-      throw new Error("Enter a valid HTTP header name.");
-    if (usedNames.has(key.toLowerCase())) throw new Error(`Duplicate HTTP header: ${key}`);
+      throw new Error(t("Enter a valid HTTP header name."));
+    if (usedNames.has(key.toLowerCase()))
+      throw new Error(t("Duplicate HTTP header: {name}", { name: key }));
     usedNames.add(key.toLowerCase());
     entries.set(key, value.trim());
   }
   return Object.fromEntries(entries);
 }
 
-export function jsonObject(text: string, label: string): Record<string, unknown> | null {
+export function jsonObject(
+  text: string,
+  label: string,
+  t: Translate = translate.bind(undefined, "en"),
+): Record<string, unknown> | null {
   if (!text.trim()) return null;
-  const value: unknown = JSON.parse(text);
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch (cause) {
+    throw new Error(t("{label} must be valid JSON.", { label }), { cause });
+  }
   if (!value || typeof value !== "object" || Array.isArray(value))
-    throw new Error(`${label} must be a JSON object.`);
+    throw new Error(t("{label} must be a JSON object.", { label }));
   return value as Record<string, unknown>;
 }

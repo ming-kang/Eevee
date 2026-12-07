@@ -635,6 +635,7 @@ function Board({
 }
 
 function MemoryNode({ node, projectId }: { node: MemoryForestNode; projectId: string }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const load = useCallback(
     (signal: AbortSignal) =>
@@ -645,7 +646,18 @@ function MemoryNode({ node, projectId }: { node: MemoryForestNode; projectId: st
   return (
     <details className="memory-node" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>
-        {node.label} <span className="status">{node.leafKind ?? `${node.n} leaves`}</span>
+        {node.label}{" "}
+        <span className="status">
+          {node.leafKind
+            ? t(
+                node.leafKind === "user"
+                  ? "User"
+                  : node.leafKind === "assistant"
+                    ? "Assistant"
+                    : "Tool",
+              )
+            : t("{count} leaves", { count: node.n })}
+        </span>
       </summary>
       {open && (
         <>
@@ -671,7 +683,7 @@ function Memory({ projectId }: { projectId: string }) {
   return (
     <section className="pane" aria-label={t("Memory forest")}>
       <header className="panel-tools">
-        <h2 className="grow">Dreamer</h2>
+        <h2 className="grow">{t("Dreamer")}</h2>
         {data && (
           <span className="status">
             {t(

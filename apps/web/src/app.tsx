@@ -31,7 +31,12 @@ import {
   parseDocumentTabs,
   pruneDocumentTabs,
 } from "./document-tabs.ts";
-import { type Command, CommandPalette, ShortcutsDialog } from "./global-commands.tsx";
+import {
+  type Command,
+  CommandPalette,
+  ShortcutsDialog,
+  settingsCommands,
+} from "./global-commands.tsx";
 import { useI18n } from "./i18n.tsx";
 import { Inbox } from "./inbox.tsx";
 import { BoardDetail, Inspector } from "./inspector.tsx";
@@ -325,13 +330,7 @@ function Workbench({
       run: () => togglePane(true),
     },
     ...appearance,
-    {
-      id: "settings",
-      group: t("Settings"),
-      label: t("Open settings"),
-      keywords: "Open Settings",
-      run: () => settings(),
-    },
+    ...settingsCommands(t, settings),
     {
       id: "project-settings",
       group: t("Settings"),
@@ -567,12 +566,14 @@ function Workbench({
             hidden={center === "inbox" || detailExpanded}
             start={openNav}
             end={openInspector}
-            openModels={() => settings("providers")}
+            openModels={settings}
             settingsOpen={settingsOpen}
             readiness={
               attention && {
                 summary: attention.summary,
                 blocksRouter: attention.blocksRouter,
+                section:
+                  attention.target.kind === "settings" ? attention.target.section : undefined,
               }
             }
             activity={
@@ -686,7 +687,8 @@ export function App() {
   const editingProject =
     dialog?.kind === "project" ? projects.find(({ id }) => id === dialog.id) : undefined;
   const closeDialog = () => setDialog(undefined);
-  const openSettings = (tab: SettingsSection = "providers") => setDialog({ kind: "settings", tab });
+  const openSettings = (tab: SettingsSection = "appearance") =>
+    setDialog({ kind: "settings", tab });
   const newProject = () => setDialog({ kind: "new" });
   const editProject = (id = project?.id) => {
     if (id) setDialog({ kind: "project", id });
@@ -829,13 +831,7 @@ export function App() {
               run: newProject,
             },
             ...appearance,
-            {
-              id: "settings",
-              group: t("Settings"),
-              label: t("Open settings"),
-              keywords: "Open Settings",
-              run: () => openSettings(),
-            },
+            ...settingsCommands(t, openSettings),
             {
               id: "shortcuts",
               group: t("Settings"),

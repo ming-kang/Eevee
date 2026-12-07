@@ -5,6 +5,7 @@ import {
   type ThinkingLevelConfig,
   type UpsertProviderModelRequest,
 } from "@eevee/protocol";
+import { type Translate, translate } from "../i18n-core.ts";
 
 export function modelFields(model?: ModelDetail) {
   return {
@@ -41,6 +42,7 @@ export function matchModelFields(
 export function modelPatch(
   fields: ReturnType<typeof modelFields>,
   model?: ModelDetail,
+  t: Translate = translate.bind(undefined, "en"),
 ): UpsertProviderModelRequest {
   const initial = modelFields(model);
   const request: UpsertProviderModelRequest = model ? {} : { id: fields.id.trim() };
@@ -49,12 +51,12 @@ export function modelPatch(
     if (fields[key] !== initial[key]) {
       const value = fields[key] === "" ? null : Number(fields[key]);
       if (value !== null && (!Number.isSafeInteger(value) || value < 0))
-        throw new Error("Token counts must be nonnegative integers.");
+        throw new Error(t("Token counts must be nonnegative integers."));
       request[key] = value;
     }
   }
   if (JSON.stringify(fields.input) !== JSON.stringify(initial.input)) {
-    if (!fields.input.length) throw new Error("Select at least one input type.");
+    if (!fields.input.length) throw new Error(t("Select at least one input type."));
     request.input = fields.input;
   }
   if (fields.reasoning !== initial.reasoning) request.reasoning = fields.reasoning;

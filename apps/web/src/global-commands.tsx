@@ -2,7 +2,8 @@ import { Search } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { filterCommands } from "./command-palette.ts";
 import { useI18n } from "./i18n.tsx";
-import type { LocaleKey } from "./i18n-core.ts";
+import type { LocaleKey, Translate } from "./i18n-core.ts";
+import type { SettingsSection } from "./settings.tsx";
 import { ToastHost } from "./toast.tsx";
 import { Dialog } from "./ui.tsx";
 
@@ -15,6 +16,22 @@ export type Command = {
   keys?: string;
   run: () => void;
 };
+
+export function settingsCommands(t: Translate, open: (tab: SettingsSection) => void): Command[] {
+  return (
+    [
+      ["appearance", "Open settings"],
+      ["providers", "Open provider settings"],
+      ["models", "Open model settings"],
+    ] as const
+  ).map(([tab, label]) => ({
+    id: `settings-${tab}`,
+    group: t("Settings"),
+    label: t(label),
+    keywords: label,
+    run: () => open(tab),
+  }));
+}
 
 export function CommandPalette({ items, close }: { items: readonly Command[]; close: () => void }) {
   const { t } = useI18n();

@@ -150,7 +150,7 @@ function RouterModelPicker({
 }: {
   view?: ConversationViewPayload;
   readiness?: RouterReadiness;
-  openModels: () => void;
+  openModels: (section: "models" | "providers") => void;
   settingsOpen: boolean;
 }) {
   const { t } = useI18n();
@@ -173,7 +173,7 @@ function RouterModelPicker({
         type="button"
         className="composer-hint"
         title={readiness && t(readiness.summary)}
-        onClick={openModels}
+        onClick={() => openModels(readiness?.section ?? "providers")}
       >
         <span className="attention-dot" aria-hidden="true" />
         {t("Set up model")}
@@ -185,7 +185,7 @@ function RouterModelPicker({
       models={data.models}
       value={(saved ?? settings)?.models?.router ?? active ?? null}
       placement="up"
-      manage={openModels}
+      manage={() => openModels("providers")}
       disabled={action.busy}
       onChange={(router) =>
         void action.run(async () => {
@@ -226,7 +226,7 @@ function Composer({
   stop?: () => void;
   stopping: boolean;
   readiness?: RouterReadiness;
-  openModels: () => void;
+  openModels: (section: "models" | "providers") => void;
   settingsOpen: boolean;
 }) {
   const { t } = useI18n();
@@ -276,8 +276,8 @@ function Composer({
       void picker.run(async () => {
         throw new Error(
           file.size > MAX_ATTACHMENT_BYTES
-            ? `${file.name} exceeds 4 MiB.`
-            : "Remove an attachment before adding another file.",
+            ? t("{name} exceeds 4 MiB.", { name: file.name })
+            : t("Remove an attachment before adding another file."),
         );
       });
       return;
@@ -309,9 +309,9 @@ function Composer({
     if (busy || picker.busy || !chosen.length) return;
     void picker.run(async () => {
       if (chosen.length + attachments.length > MAX_MESSAGE_ATTACHMENTS)
-        throw new Error("Attach up to four files.");
+        throw new Error(t("Attach up to four files."));
       const oversized = chosen.find((file) => file.size > MAX_ATTACHMENT_BYTES);
-      if (oversized) throw new Error(`${oversized.name} exceeds 4 MiB.`);
+      if (oversized) throw new Error(t("{name} exceeds 4 MiB.", { name: oversized.name }));
       const encoded = await Promise.all(chosen.map(encodeFile));
       store.change((current) => ({
         ...current,
@@ -480,7 +480,7 @@ function Composer({
             if (picker.busy) return;
             if (attachments.length >= MAX_MESSAGE_ATTACHMENTS) {
               void picker.run(async () => {
-                throw new Error("Remove an attachment before pasting long text.");
+                throw new Error(t("Remove an attachment before pasting long text."));
               });
               return;
             }
@@ -587,6 +587,7 @@ function Composer({
 export type RouterReadiness = {
   summary: LocaleKey;
   blocksRouter: boolean;
+  section?: "models" | "providers";
 };
 
 export function Router({
@@ -615,7 +616,7 @@ export function Router({
   hidden: boolean;
   activity?: ReactNode;
   readiness?: RouterReadiness;
-  openModels: () => void;
+  openModels: (section: "models" | "providers") => void;
   settingsOpen: boolean;
   start?: ReactNode;
   end?: ReactNode;

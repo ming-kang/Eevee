@@ -33,93 +33,103 @@ export function Appearance() {
     setChatWidth,
   } = useTheme();
   return (
-    <div className="appearance stack">
-      <h3 id="appearance-mode">{t("Color scheme")}</h3>
-      <fieldset className="segments appearance-modes" aria-labelledby="appearance-mode">
-        {modes.map(([value, label, Icon]) => (
+    <div className="appearance">
+      <section className="appearance-theme">
+        <h3 id="appearance-preset">{t("Theme preset")}</h3>
+        <fieldset className="appearance-presets" aria-labelledby="appearance-preset">
+          {THEME_PRESETS.map(({ id, swatches }) => (
+            <button
+              key={id}
+              type="button"
+              className="appearance-preset"
+              aria-pressed={preset === id}
+              onClick={() => setPreset(id)}
+              style={{ background: swatches[scheme][0], color: swatches[scheme][3] }}
+            >
+              <span className="flex justify-between gap-2 capitalize">
+                {id}
+                {preset === id && <Check className="size-4" />}
+              </span>
+              <span className="appearance-swatches" aria-hidden="true">
+                {swatches[scheme].map((color) => (
+                  <span key={color} style={{ background: color }} />
+                ))}
+              </span>
+            </button>
+          ))}
+        </fieldset>
+      </section>
+      <div className="settings-inline-row">
+        <h3 id="appearance-mode">{t("Color scheme")}</h3>
+        <fieldset className="segments appearance-modes" aria-labelledby="appearance-mode">
+          {modes.map(([value, label, Icon]) => (
+            <button
+              key={value}
+              type="button"
+              className="tab"
+              aria-pressed={preference === value}
+              onClick={() => setPreference(value)}
+            >
+              <Icon /> {t(label)}
+            </button>
+          ))}
+        </fieldset>
+      </div>
+      <div className="settings-inline-row">
+        <h3 id="appearance-font">{t("Reading Font")}</h3>
+        <fieldset className="segments appearance-modes" aria-labelledby="appearance-font">
+          {readingFonts.map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              className="tab"
+              aria-pressed={proseFont === value}
+              onClick={() => setProseFont(value)}
+            >
+              {t(label)}
+            </button>
+          ))}
+        </fieldset>
+      </div>
+      <div className="settings-inline-row">
+        <h3 id="appearance-width">{t("Chat Width")}</h3>
+        <fieldset className="segments appearance-pair" aria-labelledby="appearance-width">
+          {chatWidths.map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              className="tab"
+              aria-pressed={chatWidth === value}
+              onClick={() => setChatWidth(value)}
+            >
+              {t(label)}
+            </button>
+          ))}
+        </fieldset>
+      </div>
+      <div className="settings-inline-row">
+        <h3 id="appearance-language">{t("Language / 语言")}</h3>
+        <fieldset className="segments appearance-pair" aria-labelledby="appearance-language">
           <button
-            key={value}
             type="button"
             className="tab"
-            aria-pressed={preference === value}
-            onClick={() => setPreference(value)}
+            lang="zh-CN"
+            aria-pressed={locale === "zh-CN"}
+            onClick={() => setLocale("zh-CN")}
           >
-            <Icon /> {t(label)}
+            中文
           </button>
-        ))}
-      </fieldset>
-      <h3 id="appearance-preset">{t("Theme preset")}</h3>
-      <fieldset className="appearance-presets" aria-labelledby="appearance-preset">
-        {THEME_PRESETS.map(({ id, swatches }) => (
           <button
-            key={id}
-            type="button"
-            className="appearance-preset"
-            aria-pressed={preset === id}
-            onClick={() => setPreset(id)}
-            style={{ background: swatches[scheme][0], color: swatches[scheme][3] }}
-          >
-            <span className="flex justify-between gap-2 capitalize">
-              {id}
-              {preset === id && <Check className="size-4" />}
-            </span>
-            <span className="appearance-swatches" aria-hidden="true">
-              {swatches[scheme].map((color) => (
-                <span key={color} style={{ background: color }} />
-              ))}
-            </span>
-          </button>
-        ))}
-      </fieldset>
-      <h3 id="appearance-font">{t("Reading Font")}</h3>
-      <fieldset className="segments appearance-modes" aria-labelledby="appearance-font">
-        {readingFonts.map(([value, label]) => (
-          <button
-            key={value}
             type="button"
             className="tab"
-            aria-pressed={proseFont === value}
-            onClick={() => setProseFont(value)}
+            lang="en"
+            aria-pressed={locale === "en"}
+            onClick={() => setLocale("en")}
           >
-            {t(label)}
+            English
           </button>
-        ))}
-      </fieldset>
-      <h3 id="appearance-width">{t("Chat Width")}</h3>
-      <fieldset className="segments appearance-pair" aria-labelledby="appearance-width">
-        {chatWidths.map(([value, label]) => (
-          <button
-            key={value}
-            type="button"
-            className="tab"
-            aria-pressed={chatWidth === value}
-            onClick={() => setChatWidth(value)}
-          >
-            {t(label)}
-          </button>
-        ))}
-      </fieldset>
-      <h3 id="appearance-language">{t("Language / 语言")}</h3>
-      <fieldset className="segments appearance-pair" aria-labelledby="appearance-language">
-        <button
-          type="button"
-          className="tab"
-          lang="zh-CN"
-          aria-pressed={locale === "zh-CN"}
-          onClick={() => setLocale("zh-CN")}
-        >
-          中文
-        </button>
-        <button
-          type="button"
-          className="tab"
-          lang="en"
-          aria-pressed={locale === "en"}
-          onClick={() => setLocale("en")}
-        >
-          English
-        </button>
-      </fieldset>
+        </fieldset>
+      </div>
     </div>
   );
 }
