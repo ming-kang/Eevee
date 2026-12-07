@@ -1,0 +1,54 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { ProjectSummary } from "@eevee/protocol";
+import { readinessAttention } from "./readiness-core.ts";
+
+const projects = [{ id: "alpha" }] as ProjectSummary[];
+
+test("ignores a ready report and transient engine recovery", () => {
+  assert.equal(readinessAttention(undefined, projects), undefined);
+  assert.equal(readinessAttention({ ready: true, issues: [] }, projects), undefined);
+  assert.equal(
+    readinessAttention(
+      {
+        ready: false,
+        issues: [{ code: "recovery_pending", area: "engine", message: "Recovering." }],
+      },
+      projects,
+    ),
+    undefined,
+  );
+});
+
+test("points an unconfigured Router model at Roles and blocks sending", () => {
+  const attention = readinessAttention(
+    {
+      ready: false,
+      issues: [
+        { code: "recovery_pending", area: "engine", message: "Recovering." },
+        { code: "router_model_unconfigured", area: "router_model", message: "No Router model." },
+        { code: "worker_model_unconfigured", area: "worker_model", message: "No Worker model." },
+      ],
+    },
+    projects,
+  );
+  assert.deepEqual(attention, {
+    summary: "Choose a default Router model.",
+    detail: "No Router model.\nNo Worker model.",
+    extra: 1,
+    blocksRouter: true,
+    target: { kind: "settings", section: "roles" },
+  });
+});
+
+test("points a workspace issue at the affected project without blocking the Router", () => {
+  const attention = readinessAttention(
+    {
+      ready: false,
+      issues: [{ code: "workspace_missing", area: "workspace", message: 'Project "alpha": gone' }],
+    },
+    projects,
+  );
+  assert.equal(attention?.blocksRouter, false);
+  assert.deepEqual(attention?.target, { kind: "project", projectId: "alpha" });
+});

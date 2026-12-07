@@ -1,18 +1,4 @@
 @layer components {
-  .readiness-banner {
-    @apply flex min-w-0 shrink-0 items-center gap-2 border-b px-3 py-1.5 text-sm;
-    background: var(--ev-warning-soft);
-    border-color: var(--ev-border);
-    color: var(--ev-warning-fg);
-  }
-  .readiness-banner > svg { @apply size-4 shrink-0; }
-  .readiness-banner > span { @apply grow font-medium; }
-  .readiness-banner .button { @apply min-h-7 py-1 text-xs; }
-  .readiness-banner .icon { @apply size-7; }
-  .welcome .readiness-banner {
-    @apply fixed inset-x-0 top-0;
-  }
-
   .command-palette.modal {
     @apply inset-x-0 top-[12dvh] bottom-auto mx-auto my-0 w-[min(36rem,calc(100vw-2rem))] overflow-hidden;
   }

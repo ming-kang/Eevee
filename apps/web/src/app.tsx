@@ -3,7 +3,6 @@ import type { ProjectStateStreamEvent } from "@eevee/protocol/client";
 import {
   BookOpen,
   ChevronDown,
-  ChevronRight,
   Command as CommandIcon,
   FileText,
   Inbox as InboxIcon,
@@ -38,7 +37,8 @@ import { Inbox } from "./inbox.tsx";
 import { BoardDetail, Inspector } from "./inspector.tsx";
 import { INSPECTOR_MIN } from "./layout.ts";
 import { ProjectAvatar, ProjectEditor } from "./projects.tsx";
-import { ReadinessBanner, refreshReadiness, useReadiness } from "./readiness.tsx";
+import { refreshReadiness, useReadiness } from "./readiness.tsx";
+import { type ReadinessAttention, readinessAttention } from "./readiness-core.ts";
 import { Router } from "./router.tsx";
 import { Sash } from "./sash.tsx";
 import { Settings, type SettingsSection } from "./settings.tsx";
@@ -351,14 +351,8 @@ function Workbench({
     nextFocus.current = "right-open";
     layout.closeInspector();
   }
-  const readiness = (
-    <ReadinessBanner
-      report={report}
-      projects={projects}
-      editProject={edit}
-      openSettings={settings}
-    />
-  );
+  const attention = readinessAttention(report, projects);
+  const fixReadiness = () => openAttention(attention, settings, edit);
 
   const openNav = layout.navClosed && (
     <button
@@ -545,9 +539,7 @@ function Workbench({
               <SlidersHorizontal /> {t("Project settings")}
             </button>
             <div className="flex items-center gap-1">
-              <button className="row" type="button" onClick={() => settings()}>
-                <SettingsIcon /> {t("Settings")}
-              </button>
+              <SettingsButton attention={attention} open={fixReadiness} />
               <button
                 type="button"
                 className="icon"
@@ -562,7 +554,6 @@ function Workbench({
           </div>
         </aside>
         <div className="center pane" inert={drawerOpen || detailExpanded}>
-          {!detailExpanded && readiness}
           <Router
             project={project}
             projectIcon={localStorage.getItem(iconKey(project.id)) ?? undefined}
@@ -574,23 +565,23 @@ function Workbench({
             hidden={center === "inbox" || detailExpanded}
             start={openNav}
             end={openInspector}
+            readiness={
+              attention && {
+                summary: attention.summary,
+                blocksRouter: attention.blocksRouter,
+                open: fixReadiness,
+              }
+            }
             activity={
               activeWork && (
                 <button
                   type="button"
-                  className="running-strip"
-                  data-status="running"
+                  className="running-pill"
+                  title={[activeWork.title, activeWork.progress].filter(Boolean).join(" · ")}
                   onClick={() => openBoardItem(activeWork.selection, false)}
                 >
                   <span className="ev-dot" aria-hidden="true" />
-                  <span className="running-count">
-                    {t("{count} running", { count: activeWork.count })}
-                  </span>
-                  <span className="truncate running-ticket">{activeWork.title}</span>
-                  {activeWork.progress && (
-                    <span className="truncate running-progress">{activeWork.progress}</span>
-                  )}
-                  <ChevronRight aria-hidden="true" />
+                  {t("{count} running", { count: activeWork.count })}
                 </button>
               )
             }
@@ -623,7 +614,6 @@ function Workbench({
             {...detail}
             expanded={detailExpanded}
             inactive={detailExpanded ? drawerOpen : layout.inspectorClosed}
-            notice={detailExpanded ? readiness : undefined}
             start={detailExpanded && openNav}
             close={() => (detailExpanded ? navigate("router") : setSelection(undefined))}
             togglePlacement={() => openBoardItem(selection, !detailExpanded)}
@@ -772,12 +762,6 @@ export function App() {
         />
       ) : (
         <main className="welcome">
-          <ReadinessBanner
-            report={report}
-            projects={projects}
-            editProject={editProject}
-            openSettings={openSettings}
-          />
           <ProjectAvatar logo />
           <h1>Eevee</h1>
           <ErrorLine message={loaded.error} />
@@ -788,9 +772,13 @@ export function App() {
           ) : (
             !loaded.error && <Empty>{t("Connecting…")}</Empty>
           )}
-          <button type="button" className="button" onClick={() => openSettings()}>
-            <SettingsIcon /> {t("Settings")}
-          </button>
+          <SettingsButton
+            className="button"
+            attention={readinessAttention(report, projects)}
+            open={() =>
+              openAttention(readinessAttention(report, projects), openSettings, editProject)
+            }
+          />
         </main>
       )}
       {(dialog?.kind === "new" || dialog?.kind === "project") && (
@@ -857,5 +845,45 @@ export function App() {
       )}
       {overlay === "shortcuts" && <ShortcutsDialog close={() => setOverlay(undefined)} />}
     </>
+  );
+}
+
+function openAttention(
+  attention: ReadinessAttention | undefined,
+  settings: (section?: SettingsSection) => void,
+  edit: (id?: string) => void,
+) {
+  if (!attention) return settings();
+  const { target } = attention;
+  if (target.kind === "settings") settings(target.section);
+  else edit(target.projectId);
+}
+
+function SettingsButton({
+  attention,
+  open,
+  className = "row",
+}: {
+  attention?: ReadinessAttention;
+  open: () => void;
+  className?: string;
+}) {
+  const { t } = useI18n();
+  const summary =
+    attention &&
+    (attention.extra
+      ? t("{summary} (+{count} more)", { summary: t(attention.summary), count: attention.extra })
+      : t(attention.summary));
+  return (
+    <button
+      className={className}
+      type="button"
+      title={summary}
+      aria-description={summary}
+      onClick={open}
+    >
+      <SettingsIcon /> {t("Settings")}
+      {attention && <span className="attention-dot" aria-hidden="true" />}
+    </button>
   );
 }

@@ -420,8 +420,14 @@ export function Transcript({
             !live?.busy &&
             (view && empty !== undefined && typeof empty !== "string" ? (
               empty
+            ) : view ? (
+              <Empty>{empty ?? t("No messages yet.")}</Empty>
             ) : (
-              <Empty>{view ? (empty ?? t("No messages yet.")) : t("Connecting…")}</Empty>
+              <div className="transcript-skeleton" role="status" aria-label={t("Connecting…")}>
+                <span />
+                <span />
+                <span />
+              </div>
             ))}
           {items.map((item) =>
             item.kind === "worked" ? (
@@ -446,15 +452,21 @@ export function Transcript({
           {live?.busy && (
             <p className="activity" role="status">
               <span className="ev-dot" aria-hidden="true" />
-              {live.compacting ? "Compacting" : "Working"}
+              {t(live.compacting ? "Compacting" : "Working")}
             </p>
           )}
           <ErrorLine message={failure?.detail ?? failure?.reason ?? live?.retryError} />
         </div>
       </div>
       {showJump && (
-        <button className="button jump-latest" type="button" onClick={jumpToLatest}>
-          <ArrowDown /> {t("Jump to latest")}
+        <button
+          className="icon jump-latest"
+          type="button"
+          aria-label={t("Jump to latest")}
+          title={t("Jump to latest")}
+          onClick={jumpToLatest}
+        >
+          <ArrowDown />
         </button>
       )}
       {outline.length > 1 && (

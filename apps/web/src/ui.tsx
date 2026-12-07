@@ -1,12 +1,9 @@
 import { X } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef } from "react";
 import { useI18n } from "./i18n.tsx";
-import { showToast, ToastHost } from "./toast.tsx";
+import { ToastHost } from "./toast.tsx";
 
 export function ErrorLine({ message }: { message?: string }) {
-  useEffect(() => {
-    if (message) showToast("Action failed: {message}", message);
-  }, [message]);
   return message ? (
     <p role="alert" className="error">
       {message}
@@ -55,5 +52,34 @@ export function Dialog({
       <div className="dialog-body">{children}</div>
       <ToastHost inDialog />
     </dialog>
+  );
+}
+
+export function ConfirmDialog({
+  title,
+  message,
+  confirm,
+  onConfirm,
+  onClose,
+}: {
+  title: string;
+  message: string;
+  confirm: string;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <Dialog title={title} onClose={onClose} className="confirm-dialog">
+      <p>{message}</p>
+      <div className="dialog-actions">
+        <button type="button" className="button" onClick={onClose}>
+          {t("Cancel")}
+        </button>
+        <button type="button" className="button danger" onClick={onConfirm}>
+          {confirm}
+        </button>
+      </div>
+    </Dialog>
   );
 }

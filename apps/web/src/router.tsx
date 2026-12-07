@@ -22,8 +22,10 @@ import { mentionGroups, type Suggestion } from "./composer-mentions.ts";
 import { Transcript, useConversation } from "./conversation.tsx";
 import { hasDraft, isLongPaste, routerDraftKey, routerDraftMessage } from "./drafts.ts";
 import { useI18n } from "./i18n.tsx";
+import type { LocaleKey } from "./i18n-core.ts";
 import { workspaceUrl } from "./preview.ts";
 import { ProjectAvatar } from "./projects.tsx";
+import { showToast } from "./toast.tsx";
 import { asRecord } from "./transcript.ts";
 import { ErrorLine } from "./ui.tsx";
 import { useDraft } from "./use-draft.ts";
@@ -145,6 +147,7 @@ function Composer({
   textarea,
   stop,
   stopping,
+  readiness,
 }: {
   projectId: string;
   notes: Note[];
@@ -154,6 +157,7 @@ function Composer({
   textarea: React.RefObject<HTMLTextAreaElement | null>;
   stop?: () => void;
   stopping: boolean;
+  readiness?: RouterReadiness;
 }) {
   const { t } = useI18n();
   const { draft, store, busy, error, storageError } = state;
@@ -248,6 +252,10 @@ function Composer({
 
   function send() {
     if (picker.busy || !sendable || busy) return;
+    if (readiness?.blocksRouter) {
+      showToast(readiness.summary);
+      return;
+    }
     setReference(undefined);
     void store.send((submitted) => api.sendRouterMessage(projectId, routerDraftMessage(submitted)));
   }
@@ -466,31 +474,40 @@ function Composer({
           >
             <Paperclip />
           </button>
+          {readiness?.blocksRouter && (
+            <button
+              type="button"
+              className="composer-hint"
+              title={t(readiness.summary)}
+              onClick={readiness.open}
+            >
+              <span className="attention-dot" aria-hidden="true" />
+              {t("Set up models")}
+            </button>
+          )}
           <div className="composer-actions">
             <ContextUsageMeter view={view} />
             {stop && (
               <button
                 type="button"
-                className={sendable ? "button icon" : "button stop-router"}
+                className="icon stop-router"
                 aria-label={t("Stop Router")}
-                title={t("Stop Router")}
+                title={t("Stop")}
                 disabled={stopping}
                 onClick={stop}
               >
-                <Square /> {!sendable && "Stop"}
+                <Square />
               </button>
             )}
-            {(!stop || sendable) && (
-              <button
-                type="submit"
-                className="primary icon"
-                aria-label={t("Send message")}
-                title={t("Send message")}
-                disabled={picker.busy || busy || !sendable}
-              >
-                <ArrowUp />
-              </button>
-            )}
+            <button
+              type="submit"
+              className="primary icon"
+              aria-label={t("Send message")}
+              title={t("Send message")}
+              disabled={picker.busy || busy || !sendable}
+            >
+              <ArrowUp />
+            </button>
           </div>
         </div>
       </fieldset>
@@ -502,6 +519,12 @@ function Composer({
   );
 }
 
+export type RouterReadiness = {
+  summary: LocaleKey;
+  blocksRouter: boolean;
+  open: () => void;
+};
+
 export function Router({
   project,
   projectIcon,
@@ -512,6 +535,7 @@ export function Router({
   running,
   hidden,
   activity,
+  readiness,
   start,
   end,
 }: {
@@ -524,6 +548,7 @@ export function Router({
   running: boolean;
   hidden: boolean;
   activity?: ReactNode;
+  readiness?: RouterReadiness;
   start?: ReactNode;
   end?: ReactNode;
 }) {
@@ -544,9 +569,11 @@ export function Router({
           {start}
           <h1>{t("Router")}</h1>
         </div>
-        {end}
+        <div className="header-actions">
+          {activity}
+          {end}
+        </div>
       </header>
-      {activity}
       <ErrorLine message={action.error || error} />
       <Transcript
         key={view?.conversation.id}
@@ -591,6 +618,7 @@ export function Router({
         textarea={textarea}
         view={view}
         stopping={action.busy}
+        readiness={readiness}
         stop={
           running
             ? () =>

@@ -276,10 +276,13 @@ const zhCN = {
   "The Worker model or provider is unavailable.": "Worker 的模型或服务商不可用。",
   "The model provider needs authentication.": "模型服务商需要验证身份。",
   "A project workspace is unavailable.": "有项目的工作区无法访问。",
-  "The engine is still starting.": "引擎正在启动。",
   "The engine could not recover a project.": "引擎未能恢复项目。",
-  "Eevee isn’t ready yet.": "Eevee 尚未就绪。",
   "{summary} (+{count} more)": "{summary}（另有 {count} 项）",
+  Stop: "停止",
+  Working: "处理中",
+  Compacting: "正在压缩上下文",
+  "Set up models": "设置模型",
+  "{count} Workers running": "{count} 个 Worker 运行中",
 };
 
 export type LocaleKey = keyof typeof zhCN;

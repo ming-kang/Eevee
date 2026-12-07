@@ -35,7 +35,7 @@ import { workerDraftKey } from "./drafts.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { showToast } from "./toast.tsx";
-import { Empty, ErrorLine } from "./ui.tsx";
+import { ConfirmDialog, Empty, ErrorLine } from "./ui.tsx";
 import { useDraft } from "./use-draft.ts";
 
 const tabs = [
@@ -92,7 +92,6 @@ export function BoardDetail({
   ticket,
   expanded,
   inactive,
-  notice,
   start,
   close,
   togglePlacement,
@@ -102,7 +101,6 @@ export function BoardDetail({
   ticket?: Ticket;
   expanded: boolean;
   inactive: boolean;
-  notice?: ReactNode;
   start?: ReactNode;
   close: () => void;
   togglePlacement: () => void;
@@ -113,6 +111,7 @@ export function BoardDetail({
   const placementLabel = t(expanded ? "Dock to right" : "Expand to center");
   const title = ticket?.title ?? (worker?.description || worker?.id);
   const [contextOpen, setContextOpen] = useState<boolean>();
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const body = ticket?.body;
   const showContext = contextOpen ?? !worker;
 
@@ -124,7 +123,6 @@ export function BoardDetail({
       aria-hidden={inactive || undefined}
       inert={inactive}
     >
-      {notice}
       <header className={expanded ? "bar board-detail-tools" : "board-detail-tools"}>
         {start}
         <button
@@ -146,17 +144,26 @@ export function BoardDetail({
             aria-label={t("Delete ticket")}
             title={t("Delete ticket")}
             disabled={action.busy}
-            onClick={() => {
-              if (!window.confirm(t("Delete this ticket?"))) return;
+            onClick={() => setConfirmingDelete(true)}
+          >
+            <Trash2 />
+          </button>
+        )}
+        {ticket && confirmingDelete && (
+          <ConfirmDialog
+            title={t("Delete ticket")}
+            message={t("Delete this ticket?")}
+            confirm={t("Delete")}
+            onClose={() => setConfirmingDelete(false)}
+            onConfirm={() => {
+              setConfirmingDelete(false);
               void action.run(async () => {
                 await api.deleteTicket(projectId, ticket.id);
                 showToast("Ticket deleted");
                 close();
               });
             }}
-          >
-            <Trash2 />
-          </button>
+          />
         )}
         {worker?.status === "running" && (
           <button
