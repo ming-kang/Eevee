@@ -161,6 +161,8 @@
   .router-welcome .button { @apply rounded-full px-3.5 text-xs text-muted hover:text-ink; }
   .message { @apply min-w-0 break-words; }
   .notice { @apply min-w-0 rounded-lg border border-line bg-surface px-3 py-2 text-muted; }
+  .notice-action { @apply mt-2 inline-flex min-h-7 items-center gap-1 rounded-md px-2 text-xs font-semibold text-accent hover:bg-fill; }
+  .notice-action > svg { @apply size-3.5; }
   .user-message { @apply max-w-[88%] self-end rounded-2xl rounded-br-md bg-fill px-4 py-2.5 leading-relaxed; }
   .message-images { @apply flex flex-wrap gap-2; }
   .message-images + p { @apply mt-2; }
@@ -250,6 +252,26 @@
   .inbox-card { @apply rounded-xl border border-line bg-canvas p-4; box-shadow: var(--ev-shadow-panel); }
   .inbox-card + .inbox-card, details > .inbox-card { @apply mt-3; }
 
+  .document-tabs { @apply flex min-w-0 shrink-0 items-center gap-1.5 border-b border-line bg-surface px-2; }
+  .document-tab-strip { @apply flex min-w-0 items-center gap-1 overflow-x-auto px-0.5 py-1.5; }
+  .document-tab, .document-files {
+    @apply flex h-8 shrink-0 items-center rounded-md border border-transparent text-xs text-muted;
+  }
+  .document-tab { @apply max-w-36; }
+  .document-files { @apply gap-1.5 px-2 font-medium hover:bg-fill hover:text-ink; }
+  .document-tab:hover { @apply bg-fill text-ink; }
+  .document-tab[data-active="true"], .document-files[aria-pressed="true"] {
+    @apply border-line-strong bg-canvas font-medium text-ink;
+  }
+  .document-tab > button:first-child { @apply flex h-full min-w-0 items-center gap-1.5 rounded-md pl-2 pr-1; }
+  .document-tabs button:focus-visible { @apply outline-offset-[-2px]; }
+  .document-tabs button > svg { @apply size-3.5; }
+  .document-tab-close { @apply mr-0.5 grid size-6 shrink-0 place-items-center rounded-sm hover:bg-fill hover:text-ink; }
+  .preview-tools { @apply gap-0.5; }
+  .file-breadcrumb { @apply flex min-w-0 flex-1 items-center gap-1.5 pr-1.5 text-xs text-muted; }
+  .file-breadcrumb > span { @apply max-w-1/3; }
+  .file-breadcrumb > svg { @apply size-3.5 shrink-0 text-subtle; }
+  .file-breadcrumb h2 { @apply text-ink; }
   .search { @apply relative; }
   .search svg { @apply pointer-events-none absolute left-5 size-4 text-subtle; }
   .search input { @apply py-1.5 pl-8; }
@@ -278,14 +300,14 @@
   .ticket-form { @apply mb-3 grid gap-2 rounded-xl border border-line bg-canvas p-2.5; }
   .ticket-form textarea { @apply resize-y; }
   .ticket-form .primary { @apply justify-self-end; }
-  .ticket-card { @apply mb-2 flex items-start gap-0.5 border border-line bg-canvas px-1.5 transition-colors; border-radius: var(--ev-radius-card); }
+  .ticket-card { @apply mb-2 flex items-start gap-1 border border-line bg-surface px-2 transition-colors; border-radius: var(--ev-radius-card); }
   .ticket-card:hover { @apply border-line-strong; }
   .ticket-card:has(.ticket-open[aria-current="true"]) { background: var(--ev-accent-soft); }
   .ticket-head { @apply flex min-h-6 items-center justify-between gap-2; }
   .ticket-toggle { @apply rounded-full hover:text-accent; }
   .ticket-toggle[data-status="done"] { @apply text-accent; }
   .ticket-card .ticket-toggle { @apply mt-1; }
-  .ticket-open { @apply min-w-0 flex-1 rounded-lg py-2 pr-1.5 text-left; }
+  .ticket-open { @apply min-w-0 flex-1 rounded-lg py-2.5 pr-1 text-left; }
   .ticket-title { @apply text-sm font-semibold text-ink; }
   .ticket-card[data-status="done"] .ticket-title { @apply text-muted; }
   .ticket-progress { @apply mt-0.5 line-clamp-2 wrap-anywhere text-xs leading-relaxed text-muted; }
@@ -296,8 +318,8 @@
   .board-done .ticket-disclosure { @apply mb-1.5; }
   .board-detail { @apply overflow-hidden bg-canvas; }
   .board-detail-tools { @apply flex shrink-0 items-center gap-1.5; }
-  .board-detail:not([data-expanded="true"]) .board-detail-tools { @apply px-3 pt-2; }
-  .board-detail-title { @apply flex items-start gap-1 px-4 pt-2 pb-3; }
+  .board-detail:not([data-expanded="true"]) .board-detail-tools { @apply min-h-11 border-b border-line bg-surface px-3; }
+  .board-detail-title { @apply flex items-start gap-1.5 px-4 pt-3 pb-3; }
   .board-detail-title h2 { @apply min-w-0 py-1 wrap-anywhere text-lg leading-tight tracking-tight; }
   .board-back { @apply gap-1 rounded-lg pr-2 text-xs text-muted hover:bg-fill; }
   .board-context { @apply grid grid-cols-1 gap-2 px-4 pb-3; }
@@ -327,6 +349,7 @@
   .worker-views { @apply flex shrink-0 gap-1 px-4 pt-2; }
   .worker-views .tab[aria-pressed="true"] { @apply bg-fill shadow-none; }
   .worker-report { @apply flex-1 px-4 py-4; }
+  .board-list > .empty, .board-context > .empty { @apply rounded-lg border border-dashed border-line-strong bg-surface; }
   .running-strip {
     @apply mx-(--ev-gutter) mt-3 flex min-h-8 min-w-0 shrink-0 items-center gap-2 rounded-lg border border-line bg-surface px-2.5 text-left text-xs hover:border-line-strong hover:bg-fill;
   }

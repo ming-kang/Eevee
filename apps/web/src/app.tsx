@@ -25,6 +25,12 @@ import {
 import { api, useAction, useQuery, useStream } from "./api.ts";
 import { ThemeToggle } from "./appearance.tsx";
 import { activeBoardWork, type BoardSelection, resolveBoardSelection } from "./board.ts";
+import {
+  documentTabsKey,
+  openDocumentTab,
+  parseDocumentTabs,
+  pruneDocumentTabs,
+} from "./document-tabs.ts";
 import { Inbox } from "./inbox.tsx";
 import { BoardDetail, Inspector } from "./inspector.tsx";
 import { INSPECTOR_MIN } from "./layout.ts";
@@ -57,7 +63,9 @@ function Workbench({
   const [removed, setRemoved] = useState(false);
   const [center, setCenter] = useState<"router" | "inbox">("router");
   const [surface, setSurface] = useState<"sidebar" | "center" | "inspector">("center");
-  const [note, setNote] = useState<Note>();
+  const [documents, setDocuments] = useState(() =>
+    parseDocumentTabs(localStorage.getItem(documentTabsKey(project.id))),
+  );
   const [tab, setTab] = useState<"document" | "board" | "memory">("document");
   const [selection, setSelection] = useState<BoardSelection>();
   const [expanded, setExpanded] = useState(false);
@@ -84,6 +92,16 @@ function Workbench({
     }, []),
   );
   const notes = state?.notes ?? [];
+  const loadedNotes = state?.notes;
+  useEffect(() => {
+    if (!loadedNotes) return;
+    const noteIds = new Set(loadedNotes.map((note) => note.id));
+    const workspaceIds = new Set(project.workspaces);
+    setDocuments((current) => pruneDocumentTabs(current, noteIds, workspaceIds));
+  }, [loadedNotes, project.workspaces]);
+  useEffect(() => {
+    localStorage.setItem(documentTabsKey(project.id), JSON.stringify(documents));
+  }, [project.id, documents]);
   const items = state?.inbox ?? [];
   const tickets = state?.tickets ?? [];
   const workers = state?.workers ?? [];
@@ -201,7 +219,7 @@ function Workbench({
   }
 
   function openNote(next: Note) {
-    setNote(next);
+    setDocuments((current) => openDocumentTab(current, { kind: "note", noteId: next.id }));
     setTab("document");
     setSurface("inspector");
     if (layout.drawer && layout.inspectorClosed) nextFocus.current = "right-close";
@@ -384,7 +402,7 @@ function Workbench({
                   className="row"
                   type="button"
                   key={item.id}
-                  aria-current={tab === "document" && note?.id === item.id}
+                  aria-current={tab === "document" && documents.active === `note:${item.id}`}
                   onClick={() => openNote(item)}
                 >
                   <FileText />
@@ -414,6 +432,8 @@ function Workbench({
             projectIcon={localStorage.getItem(iconKey(project.id)) ?? undefined}
             notes={notes}
             tickets={tickets}
+            workers={workers}
+            openBoardItem={(next) => openBoardItem(next, expanded)}
             running={state?.router.activity === "running"}
             hidden={center === "inbox" || detailExpanded}
             start={openNav}
@@ -443,8 +463,9 @@ function Workbench({
         </div>
         <Inspector
           project={project}
-          note={note && (notes.find((item) => item.id === note.id) ?? note)}
-          closeNote={() => setNote(undefined)}
+          notes={notes}
+          documents={documents}
+          setDocuments={setDocuments}
           tickets={tickets}
           workers={workers}
           tab={tab}

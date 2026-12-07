@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Ticket, Worker } from "@eevee/protocol";
-import { activeBoardWork, resolveBoardSelection } from "./board.ts";
+import { activeBoardWork, resolveBoardSelection, workerNoticeSelection } from "./board.ts";
 
 const ticket: Ticket = {
   id: "tk-demo0001",
@@ -28,6 +28,22 @@ test("a ticket selection follows its current linked worker without losing ticket
   assert.deepEqual(resolveBoardSelection(selection, [ticket], [worker]), { ticket, worker });
   assert.deepEqual(resolveBoardSelection(selection, [ticket], []), { ticket, worker: undefined });
   assert.equal(resolveBoardSelection(selection, [], [worker]), undefined);
+});
+
+test("a worker notice opens its linked ticket, or the worker when no ticket exists", () => {
+  assert.deepEqual(workerNoticeSelection(worker.id, [ticket], [worker]), {
+    kind: "ticket",
+    id: ticket.id,
+  });
+  assert.deepEqual(workerNoticeSelection(worker.id, [ticket], []), {
+    kind: "ticket",
+    id: ticket.id,
+  });
+  assert.deepEqual(workerNoticeSelection(worker.id, [], [worker]), {
+    kind: "worker",
+    id: worker.id,
+  });
+  assert.equal(workerNoticeSelection("worker-missing", [ticket], [worker]), undefined);
 });
 
 test("the Router strip counts running and stopping workers and opens the latest active ticket", () => {

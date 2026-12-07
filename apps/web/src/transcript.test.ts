@@ -26,6 +26,22 @@ const reply = {
   model: "example",
 };
 
+test("carries the worker ID only from structured worker report notices", () => {
+  const notice = entry(1, [{ role: "user", content: "Worker finished" }], "eevee.notice");
+  assert.deepEqual(
+    reduceTranscript([
+      { ...notice, data: { type: "worker_report", workerId: "w1", ticketId: "T1" } },
+      { ...notice, id: 2, data: { type: "inbox_answered", workerId: "w1" } },
+      { ...notice, id: 3, data: { type: "worker_report", workerId: 1 } },
+    ]),
+    [
+      { kind: "notice", key: "1:0", text: "Worker finished", workerId: "w1" },
+      { kind: "notice", key: "2:0", text: "Worker finished" },
+      { kind: "notice", key: "3:0", text: "Worker finished" },
+    ],
+  );
+});
+
 test("preserves image-only user turns and images alongside user text", () => {
   const image = { type: "image", mimeType: "image/png", data: "AQID" };
   const imagePart = { mimeType: "image/png", data: "AQID", index: 0 };

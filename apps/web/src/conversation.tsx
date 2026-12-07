@@ -4,7 +4,7 @@ import {
   parseConversationView,
 } from "@eevee/protocol";
 import type { ConversationStreamEvent } from "@eevee/protocol/client";
-import { ArrowDown, ChevronDown, ChevronUp, List, Search, X } from "lucide-react";
+import { ArrowDown, ArrowRight, ChevronDown, ChevronUp, List, Search, X } from "lucide-react";
 import { marked, type Tokens } from "marked";
 import {
   type ReactNode,
@@ -48,7 +48,17 @@ export function useConversation(connect: Connection) {
   return { view, error: failed || error };
 }
 
-function Message({ item, match }: { item: Prose; match: boolean }) {
+type NoticeAction = { label: string; open: () => void };
+
+function Message({
+  item,
+  match,
+  noticeAction,
+}: {
+  item: Prose;
+  match: boolean;
+  noticeAction?: NoticeAction;
+}) {
   const [preview, setPreview] = useState<AttachmentPreviewContent>();
   const className =
     item.kind === "user" ? "message user-message" : item.kind === "notice" ? "notice" : "message";
@@ -82,6 +92,11 @@ function Message({ item, match }: { item: Prose; match: boolean }) {
         <ErrorLine message={item.text} />
       ) : (
         <Markdown source={item.text} />
+      )}
+      {noticeAction && (
+        <button type="button" className="notice-action" onClick={noticeAction.open}>
+          {noticeAction.label} <ArrowRight />
+        </button>
       )}
       {item.kind === "assistant" && !item.streaming && (
         <AssistantFooter text={item.text} model={item.model} durationMs={item.durationMs} />
@@ -166,11 +181,13 @@ export function Transcript({
   loadEarlier,
   empty = "No messages yet.",
   hidden = false,
+  workerNoticeAction,
 }: {
   view?: ConversationViewPayload;
   loadEarlier: (before: number) => Promise<{ entries: EntryRecordPayload[] }>;
   empty?: ReactNode;
   hidden?: boolean;
+  workerNoticeAction?: (workerId: string) => NoticeAction | undefined;
 }) {
   const [older, setOlder] = useState<EntryRecordPayload[]>([]);
   const [exhausted, setExhausted] = useState(false);
@@ -415,7 +432,12 @@ export function Transcript({
                 }}
               />
             ) : (
-              <Message key={item.key} item={item} match={matchKey === item.key} />
+              <Message
+                key={item.key}
+                item={item}
+                match={matchKey === item.key}
+                noticeAction={item.workerId ? workerNoticeAction?.(item.workerId) : undefined}
+              />
             ),
           )}
           {live?.busy && (

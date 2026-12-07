@@ -7,6 +7,7 @@ import {
   type ProjectSummary,
   parseConversationView,
   type Ticket,
+  type Worker,
 } from "@eevee/protocol";
 import { ArrowUp, File, FileText, Paperclip, Square, Ticket as TicketIcon, X } from "lucide-react";
 import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from "react";
@@ -16,6 +17,7 @@ import {
   type AttachmentPreviewContent,
   imagePreview,
 } from "./attachment-preview.tsx";
+import { type BoardSelection, workerNoticeSelection } from "./board.ts";
 import { mentionGroups, type Suggestion } from "./composer-mentions.ts";
 import { Transcript, useConversation } from "./conversation.tsx";
 import { hasDraft, isLongPaste, routerDraftKey, routerDraftMessage } from "./drafts.ts";
@@ -498,6 +500,8 @@ export function Router({
   projectIcon,
   notes,
   tickets,
+  workers,
+  openBoardItem,
   running,
   hidden,
   activity,
@@ -508,6 +512,8 @@ export function Router({
   projectIcon?: string;
   notes: Note[];
   tickets: Ticket[];
+  workers: Worker[];
+  openBoardItem: (selection: BoardSelection) => void;
   running: boolean;
   hidden: boolean;
   activity?: ReactNode;
@@ -538,6 +544,15 @@ export function Router({
         key={view?.conversation.id}
         view={view}
         hidden={hidden}
+        workerNoticeAction={(workerId) => {
+          const selection = workerNoticeSelection(workerId, tickets, workers);
+          return (
+            selection && {
+              label: selection.kind === "ticket" ? "Open ticket" : "Open worker",
+              open: () => openBoardItem(selection),
+            }
+          );
+        }}
         empty={
           <WelcomeEmptySurface
             title={project.title}

@@ -41,6 +41,7 @@ export type Prose = {
   streaming?: boolean;
   model?: string;
   durationMs?: number;
+  workerId?: string;
 };
 
 type TranscriptItem = Worked | Prose;
@@ -68,6 +69,7 @@ export function reduceTranscript(
       message,
       key: `${entry.id}:${index}`,
       notice: entry.kind === "eevee.notice",
+      data: entry.data,
     })),
   );
   const isResult = (role: string) => role === "toolResult" || role === "tool";
@@ -156,11 +158,21 @@ export function reduceTranscript(
     );
   }
 
-  for (const { message, key, notice } of messages) {
+  for (const { message, key, notice, data } of messages) {
     const text = extractContentText(message.content);
     const at = message.timestamp;
     if (notice) {
-      if (text.trim()) items.push({ kind: "notice", key, text });
+      if (text.trim()) {
+        const { type, workerId } = asRecord(data);
+        items.push({
+          kind: "notice",
+          key,
+          text,
+          ...(type === "worker_report" && typeof workerId === "string" && workerId
+            ? { workerId }
+            : {}),
+        });
+      }
     } else if (message.role === "user") {
       finishGroup(false);
       turnStartedAt = at;

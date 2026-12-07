@@ -16,10 +16,11 @@ import {
   Square,
   Workflow,
 } from "lucide-react";
-import { type ReactNode, useCallback, useState } from "react";
+import { type Dispatch, type ReactNode, type SetStateAction, useCallback, useState } from "react";
 import { api, useAction, useQuery } from "./api.ts";
 import type { BoardSelection } from "./board.ts";
 import { Transcript, useConversation } from "./conversation.tsx";
+import type { DocumentTabs } from "./document-tabs.ts";
 import { Documents } from "./documents.tsx";
 import { workerDraftKey } from "./drafts.ts";
 import { Markdown } from "./markdown.tsx";
@@ -484,8 +485,9 @@ function Memory({ projectId }: { projectId: string }) {
 
 export function Inspector({
   project,
-  note,
-  closeNote,
+  notes,
+  documents,
+  setDocuments,
   tickets,
   workers,
   tab,
@@ -497,8 +499,9 @@ export function Inspector({
   closePane,
 }: {
   project: ProjectSummary;
-  note?: Note;
-  closeNote: () => void;
+  notes: Note[];
+  documents: DocumentTabs;
+  setDocuments: Dispatch<SetStateAction<DocumentTabs>>;
   tickets: Ticket[];
   workers: Worker[];
   tab: Tab;
@@ -547,7 +550,12 @@ export function Inspector({
         )}
       </nav>
       <div className="pane" hidden={tab !== "document"}>
-        <Documents project={project} note={note} closeNote={closeNote} />
+        <Documents
+          project={project}
+          notes={notes}
+          documents={documents}
+          setDocuments={setDocuments}
+        />
       </div>
       {tab === "board" && (
         <div className="pane" hidden={detailDocked}>

@@ -2,6 +2,17 @@ import type { Ticket, Worker } from "@eevee/protocol";
 
 export type BoardSelection = { kind: "ticket" | "worker"; id: string };
 
+export function workerNoticeSelection(
+  workerId: string,
+  tickets: Ticket[],
+  workers: Worker[],
+): BoardSelection | undefined {
+  const worker = workers.find((item) => item.id === workerId);
+  const ticket = tickets.find((item) => item.id === worker?.ticketId || item.workerId === workerId);
+  if (ticket) return { kind: "ticket", id: ticket.id };
+  if (worker) return { kind: "worker", id: worker.id };
+}
+
 export function resolveBoardSelection(
   selection: BoardSelection,
   tickets: Ticket[],
