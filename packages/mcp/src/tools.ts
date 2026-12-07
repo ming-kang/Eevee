@@ -126,24 +126,60 @@ function inferEnumType(values: readonly unknown[]): string | undefined {
   return undefined;
 }
 
+function normalizeUnion(branches: unknown): Record<string, unknown> {
+  if (!Array.isArray(branches)) return {};
+  const variants = branches.map(ensureTypedSubschemas);
+  if (
+    variants.length === 2 &&
+    variants.some((variant) => isRecord(variant) && variant.type === "null")
+  ) {
+    const concrete = variants.find(
+      (variant) => isRecord(variant) && typeof variant.type === "string" && variant.type !== "null",
+    );
+    if (isRecord(concrete)) return concrete;
+  }
+  if (variants.length === 0 || !variants.every(isRecord)) return {};
+  const firstType = variants[0]?.type;
+  const type = variants.every((variant) => variant.type === firstType)
+    ? firstType
+    : variants.every((variant) => variant.type === "integer" || variant.type === "number")
+      ? "number"
+      : undefined;
+  if (type !== "string" && type !== "number" && type !== "integer" && type !== "boolean") return {};
+  return variants.every((variant) => Array.isArray(variant.enum))
+    ? { type, enum: [...new Set(variants.flatMap((variant) => variant.enum as unknown[]))] }
+    : { type };
+}
+
 function ensureTypedSubschemas(node: unknown): unknown {
   if (Array.isArray(node)) return node.map((item) => ensureTypedSubschemas(item));
   if (!isRecord(node)) return node;
-  const copy: Record<string, unknown> = { ...node };
+  const { const: constant, anyOf, oneOf, allOf: _allOf, not: _not, ...keywords } = node;
+  let copy: Record<string, unknown> = keywords;
+  const constantType = inferEnumType([constant]);
+  if (constantType !== undefined) {
+    copy.enum = [constant];
+    copy.type ??= constantType;
+  }
   if (copy.type === undefined && Array.isArray(copy.enum)) {
     const inferred = inferEnumType(copy.enum);
     if (inferred !== undefined) copy.type = inferred;
   }
-  if (isRecord(copy.properties)) {
-    const nextProps: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(copy.properties)) {
-      nextProps[key] = ensureTypedSubschemas(value);
-    }
-    copy.properties = nextProps;
+  if (copy.type === undefined) {
+    if (isRecord(copy.properties)) copy.type = "object";
+    else if (copy.items !== undefined) copy.type = "array";
   }
-  if (copy.items !== undefined) copy.items = ensureTypedSubschemas(copy.items);
-  for (const key of ROOT_COMBINATORS) {
-    if (Array.isArray(copy[key])) copy[key] = copy[key].map((item) => ensureTypedSubschemas(item));
+  if (isRecord(copy.properties)) {
+    copy.properties = Object.fromEntries(
+      Object.entries(copy.properties).map(([key, value]) => [key, ensureTypedSubschemas(value)]),
+    );
+  }
+  for (const key of ["items", "additionalProperties"]) {
+    if (copy[key] !== undefined) copy[key] = ensureTypedSubschemas(copy[key]);
+  }
+  for (const branches of [anyOf, oneOf]) {
+    const union = normalizeUnion(branches);
+    if (copy.type === undefined || copy.type === union.type) copy = { ...union, ...copy };
   }
   return copy;
 }

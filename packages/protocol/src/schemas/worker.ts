@@ -24,11 +24,26 @@ export const WorkerSchema = obj({
 export type Worker = Static<typeof WorkerSchema>;
 
 export const DispatchWorkerProperties = {
-  ticketId: opt(TicketIdSchema),
-  description: opt(str({ minLength: 1 })),
-  prompt: str({ minLength: 1 }),
-  resume: opt(WorkerIdSchema),
-  profile: opt(str({ minLength: 1 })),
+  ticketId: opt<typeof TicketIdSchema>({
+    ...TicketIdSchema,
+    description: "Existing Ticket to assign to the Worker.",
+  }),
+  description: opt(str({ minLength: 1, description: "Short, user-facing label for the task." })),
+  prompt: str({
+    minLength: 1,
+    description: "Self-contained task briefing. The Worker cannot see the Router's conversation.",
+  }),
+  resume: opt<typeof WorkerIdSchema>({
+    ...WorkerIdSchema,
+    description: "ID of a finished, stopped, or failed Worker to continue.",
+  }),
+  profile: opt(
+    str({
+      minLength: 1,
+      description:
+        "Model profile for the Worker. Omit when dispatching a Ticket to honor its draft profile.",
+    }),
+  ),
 } as const;
 export const DispatchWorkerRequestSchema = obj(DispatchWorkerProperties);
 export type DispatchWorkerRequest = Static<typeof DispatchWorkerRequestSchema>;

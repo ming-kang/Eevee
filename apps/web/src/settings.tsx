@@ -1,4 +1,6 @@
 import {
+  DEFAULT_ROUTER_CONTEXT_TOKENS,
+  DEFAULT_WORKER_CONTEXT_TOKENS,
   type EngineSettings,
   MCP_EXPOSURES,
   type McpExposure,
@@ -12,7 +14,7 @@ import {
   type SkillTriggerMode,
 } from "@eevee/protocol";
 import { Cpu, Palette, Plug, Plus, Sparkles, Trash2, Workflow, X } from "lucide-react";
-import { type ReactNode, useCallback, useMemo, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { api, useAction, useQuery } from "./api.ts";
 import { Appearance } from "./appearance.tsx";
 import { useI18n } from "./i18n.tsx";
@@ -308,6 +310,70 @@ function ProfileEditor({
 
 const loadModels = (signal: AbortSignal) => api.listModels({ available: true, signal });
 
+const contextBudgetFields = [
+  ["routerContextTokens", "Router context tokens", DEFAULT_ROUTER_CONTEXT_TOKENS],
+  ["workerContextTokens", "Worker context tokens", DEFAULT_WORKER_CONTEXT_TOKENS],
+] as const;
+
+function ContextBudget({ settings }: { settings: EngineSettings }) {
+  const { t } = useI18n();
+  const initial = {
+    routerContextTokens: settings.routerContextTokens?.toString() ?? "",
+    workerContextTokens: settings.workerContextTokens?.toString() ?? "",
+  };
+  const [saved, setSaved] = useState(initial);
+  const [values, setValues] = useState(initial);
+  const dirty = contextBudgetFields.some(([field]) => values[field] !== saved[field]);
+
+  function parseTokens(value: string) {
+    const text = value.trim();
+    if (!text) return null;
+    const count = Number(text);
+    if (!/^\d+$/.test(text) || !Number.isSafeInteger(count) || count <= 0) {
+      throw new Error(t("Enter a positive whole number of tokens."));
+    }
+    return count;
+  }
+
+  return (
+    <section>
+      <h3>{t("Context Budget")}</h3>
+      <SettingsForm
+        disabled={!dirty}
+        values={values}
+        save={async () => {
+          const patch = {
+            ...(values.routerContextTokens !== saved.routerContextTokens
+              ? { routerContextTokens: parseTokens(values.routerContextTokens) }
+              : {}),
+            ...(values.workerContextTokens !== saved.workerContextTokens
+              ? { workerContextTokens: parseTokens(values.workerContextTokens) }
+              : {}),
+          };
+          await api.patchSettings(patch);
+          setSaved(values);
+        }}
+      >
+        <div className="grid gap-3 sm:grid-cols-2">
+          {contextBudgetFields.map(([field, label, defaultTokens]) => (
+            <label key={field}>
+              {t(label)}
+              <input
+                name={field}
+                inputMode="numeric"
+                placeholder={defaultTokens.toLocaleString()}
+                value={values[field]}
+                onChange={(event) => setValues({ ...values, [field]: event.target.value })}
+              />
+            </label>
+          ))}
+        </div>
+        <p className="text-xs text-muted">{t("Leave blank to use the 400k token default.")}</p>
+      </SettingsForm>
+    </section>
+  );
+}
+
 function ModelsTab({ manage }: { manage: () => void }) {
   const { t } = useI18n();
   const { data: settings, error: settingsError } = useQuery(api.getSettings);
@@ -335,6 +401,7 @@ function ModelsTab({ manage }: { manage: () => void }) {
           </>
         )}
       </section>
+      {settings && <ContextBudget settings={settings} />}
     </div>
   );
 }
@@ -345,38 +412,15 @@ const skillModes = {
   disabled: "Disabled",
 } as const satisfies Record<SkillTriggerMode, LocaleKey>;
 
-function SkillsTab({ projectId }: { projectId?: string }) {
+const globalSkills = api.skills(undefined);
+
+function SkillsTab() {
   const { t } = useI18n();
-  const [scope, setScope] = useState(projectId);
   const [revision, setRevision] = useState(0);
   const action = useAction();
-  const load = useCallback((signal: AbortSignal) => api.skills(scope).list(signal), [scope]);
-  const { data, error } = useQuery(load, revision);
+  const { data, error } = useQuery(globalSkills.list, revision);
   return (
     <div className="stack">
-      {projectId && (
-        <div className="settings-scope-row">
-          <span className="text-sm font-medium">{t("Scope")}</span>
-          <fieldset className="segments appearance-pair" aria-label={t("Scope")}>
-            <button
-              type="button"
-              className="tab"
-              aria-pressed={scope === projectId}
-              onClick={() => setScope(projectId)}
-            >
-              {t("Project")}
-            </button>
-            <button
-              type="button"
-              className="tab"
-              aria-pressed={!scope}
-              onClick={() => setScope(undefined)}
-            >
-              {t("Global")}
-            </button>
-          </fieldset>
-        </div>
-      )}
       <ErrorLine message={action.error || error} />
       {data && !data.skills.length && <Empty>{t("No skills found.")}</Empty>}
       {data?.skills.map((skill) => (
@@ -385,7 +429,7 @@ function SkillsTab({ projectId }: { projectId?: string }) {
           <Select
             ariaLabel={skill.name}
             disabled={action.busy}
-            value={(scope ? skill.projectOverride : skill.globalOverride) ?? ""}
+            value={skill.globalOverride ?? ""}
             options={[
               {
                 value: "",
@@ -400,10 +444,10 @@ function SkillsTab({ projectId }: { projectId?: string }) {
             onChange={(selectedValue) => {
               const mode = (selectedValue || null) as SkillTriggerMode | null;
               void action.run(async () => {
-                const policy = { ...(scope ? data.projectPolicy : data.globalPolicy) };
+                const policy = { ...data.globalPolicy };
                 if (mode) policy[skill.name] = mode;
                 else delete policy[skill.name];
-                await api.skills(scope).putPolicy({ policy });
+                await globalSkills.putPolicy({ policy });
                 setRevision((value) => value + 1);
               });
             }}
@@ -439,13 +483,13 @@ const mcpExposures = {
   hidden: "Hidden",
 } as const satisfies Record<McpExposure, LocaleKey>;
 
+const globalMcp = api.mcp(undefined);
+
 function McpForm({
-  scope,
   configs,
   servers,
   refresh,
 }: {
-  scope?: string;
   configs: Record<string, McpServerEntryInput>;
   servers: McpServerSnapshot[];
   refresh: () => void;
@@ -454,7 +498,6 @@ function McpForm({
   const [selected, setSelected] = useState("");
   const [name, setName] = useState("");
   const [config, setConfig] = useState(format(mcpExamples.stdio));
-  const client = useMemo(() => api.mcp(scope), [scope]);
   const remove = useAction();
   const exposure = useAction();
   function setExposure(value: string) {
@@ -528,7 +571,7 @@ function McpForm({
                   promptLabel={t(
                     "Paste the redirect URL if the browser cannot reach the callback.",
                   )}
-                  client={client}
+                  client={globalMcp}
                   refresh={refresh}
                 />
               )}
@@ -562,7 +605,7 @@ function McpForm({
           } catch (cause) {
             throw new Error(t("Invalid MCP server configuration."), { cause });
           }
-          await api.mcp(scope).upsertServer(id, { config: parsed });
+          await globalMcp.upsertServer(id, { config: parsed });
           setSelected(id);
           refresh();
         }}
@@ -629,7 +672,7 @@ function McpForm({
           disabled={remove.busy}
           onClick={() =>
             void remove.run(async () => {
-              await api.mcp(scope).deleteServer(selected);
+              await globalMcp.deleteServer(selected);
               setSelected("");
               setName("");
               setConfig(format(mcpExamples.stdio));
@@ -645,43 +688,15 @@ function McpForm({
   );
 }
 
-function McpTab({ projectId }: { projectId?: string }) {
-  const { t } = useI18n();
-  const [scope, setScope] = useState<string>();
+function McpTab() {
   const [revision, setRevision] = useState(0);
-  const load = useCallback((signal: AbortSignal) => api.mcp(scope).getState(signal), [scope]);
-  const { data, error } = useQuery(load, revision);
+  const { data, error } = useQuery(globalMcp.getState, revision);
   return (
     <div className="stack">
-      {projectId && (
-        <div className="settings-scope-row">
-          <span className="text-sm font-medium">{t("Scope")}</span>
-          <fieldset className="segments appearance-pair" aria-label={t("Scope")}>
-            <button
-              type="button"
-              className="tab"
-              aria-pressed={scope === projectId}
-              onClick={() => setScope(projectId)}
-            >
-              {t("Project")}
-            </button>
-            <button
-              type="button"
-              className="tab"
-              aria-pressed={!scope}
-              onClick={() => setScope(undefined)}
-            >
-              {t("Global")}
-            </button>
-          </fieldset>
-        </div>
-      )}
       <ErrorLine message={error} />
       {data && (
         <McpForm
-          key={scope ?? "global"}
-          scope={scope}
-          configs={"servers" in data ? data.servers : data.projectServers}
+          configs={data.servers}
           servers={data.status}
           refresh={() => setRevision((value) => value + 1)}
         />
@@ -701,11 +716,9 @@ const settingsTabs = [
 export type SettingsSection = (typeof settingsTabs)[number][0];
 
 export function Settings({
-  projectId,
   initialTab = "appearance",
   close,
 }: {
-  projectId?: string;
   initialTab?: SettingsSection;
   close: () => void;
 }) {
@@ -740,8 +753,8 @@ export function Settings({
         {tab === "appearance" && <Appearance />}
         {tab === "providers" && <ProvidersTab />}
         {tab === "models" && <ModelsTab manage={() => setTab("providers")} />}
-        {tab === "skills" && <SkillsTab projectId={projectId} />}
-        {tab === "mcp" && <McpTab projectId={projectId} />}
+        {tab === "skills" && <SkillsTab />}
+        {tab === "mcp" && <McpTab />}
       </section>
     </Dialog>
   );

@@ -241,10 +241,10 @@ export function createRouterExtension(deps: {
   const messageWorkerTool = withToolPromptMeta(
     defineTool({
       name: "message_worker",
-      description: "Send a follow-up or steer message to an active or recently finished Worker.",
+      description: "Steer an active or recently finished Worker.",
       parameters: obj({
-        workerId: WorkerIdSchema,
-        content: str({ minLength: 1 }),
+        workerId: { ...WorkerIdSchema, description: "ID of the Worker to steer." },
+        content: str({ minLength: 1, description: "New instructions or context for the Worker." }),
       }),
       structuredOutputSchema: WorkerResponseSchema,
       execute: async (args, _api, context) => {
@@ -255,7 +255,7 @@ export function createRouterExtension(deps: {
         }
       },
     }),
-    { promptSnippet: "Send a follow-up or steer message to a Worker" },
+    { promptSnippet: "Steer a Worker" },
   );
 
   const listWorkersTool = withToolPromptMeta(
@@ -279,7 +279,9 @@ export function createRouterExtension(deps: {
     defineTool({
       name: "stop_worker",
       description: "Stop a running background Worker.",
-      parameters: obj({ workerId: WorkerIdSchema }),
+      parameters: obj({
+        workerId: { ...WorkerIdSchema, description: "ID of the running Worker to stop." },
+      }),
       structuredOutputSchema: WorkerResponseSchema,
       execute: async (args, _api, context) => {
         try {

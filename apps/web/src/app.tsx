@@ -830,12 +830,7 @@ export function App() {
         />
       )}
       {dialog?.kind === "settings" && (
-        <Settings
-          key={dialog.tab}
-          projectId={project?.id}
-          initialTab={dialog.tab}
-          close={closeDialog}
-        />
+        <Settings key={dialog.tab} initialTab={dialog.tab} close={closeDialog} />
       )}
       {!project && overlay === "palette" && (
         <CommandPalette

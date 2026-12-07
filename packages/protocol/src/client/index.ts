@@ -83,7 +83,7 @@ export type GlobalMcpFlatMethods = {
 };
 
 export type ScopedMcpAccessor = {
-  (): ScopedMcpClient<McpStateResponse>;
+  (projectId?: undefined): ScopedMcpClient<McpStateResponse>;
   (projectId: string): ScopedMcpClient<ProjectMcpStateResponse>;
   (projectId?: string): ScopedMcpClient<McpStateResponse | ProjectMcpStateResponse>;
 };
@@ -115,7 +115,7 @@ export function createEeveeClient(options: EeveeClientOptions): EeveeClient {
   const globalMcp = createScopedMcpClient<McpStateResponse>(transport, McpStateResponseSchema);
   const globalSkills = createScopedSkillsClient(transport);
 
-  function mcp(): ScopedMcpClient<McpStateResponse>;
+  function mcp(projectId?: undefined): ScopedMcpClient<McpStateResponse>;
   function mcp(projectId: string): ScopedMcpClient<ProjectMcpStateResponse>;
   function mcp(projectId?: string): ScopedMcpClient<McpStateResponse | ProjectMcpStateResponse>;
   function mcp(projectId?: string): ScopedMcpClient<McpStateResponse | ProjectMcpStateResponse> {

@@ -109,6 +109,14 @@ export function mergeEngineSettings(
           : undefined
         : current.routerInstructions;
   const maxActiveWorkers = validated.maxActiveWorkers ?? current.maxActiveWorkers;
+  const routerContextTokens =
+    validated.routerContextTokens === null
+      ? undefined
+      : (validated.routerContextTokens ?? current.routerContextTokens);
+  const workerContextTokens =
+    validated.workerContextTokens === null
+      ? undefined
+      : (validated.workerContextTokens ?? current.workerContextTokens);
   return {
     ...(maxActiveWorkers === undefined ? {} : { maxActiveWorkers }),
     ...(validated.backgroundAfterMs !== undefined
@@ -116,21 +124,13 @@ export function mergeEngineSettings(
       : current.backgroundAfterMs !== undefined
         ? { backgroundAfterMs: current.backgroundAfterMs }
         : {}),
-    ...(validated.routerContextTokens !== undefined
-      ? { routerContextTokens: validated.routerContextTokens }
-      : current.routerContextTokens !== undefined
-        ? { routerContextTokens: current.routerContextTokens }
-        : {}),
+    ...(routerContextTokens === undefined ? {} : { routerContextTokens }),
     ...(validated.routerMemoryViewRatio !== undefined
       ? { routerMemoryViewRatio: validated.routerMemoryViewRatio }
       : current.routerMemoryViewRatio !== undefined
         ? { routerMemoryViewRatio: current.routerMemoryViewRatio }
         : {}),
-    ...(validated.workerContextTokens !== undefined
-      ? { workerContextTokens: validated.workerContextTokens }
-      : current.workerContextTokens !== undefined
-        ? { workerContextTokens: current.workerContextTokens }
-        : {}),
+    ...(workerContextTokens === undefined ? {} : { workerContextTokens }),
     ...(validated.workerKeepRecentRatio !== undefined
       ? { workerKeepRecentRatio: validated.workerKeepRecentRatio }
       : current.workerKeepRecentRatio !== undefined

@@ -1,6 +1,6 @@
 import { type CSSProperties, useLayoutEffect, useRef, useState } from "react";
 
-export function usePickerPopover(
+export function usePickerPopover<Panel extends HTMLElement = HTMLDivElement>(
   placement: "up" | "down",
   preferredWidth: number | "trigger",
   minWidth = 180,
@@ -8,7 +8,7 @@ export function usePickerPopover(
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState<CSSProperties>({});
   const trigger = useRef<HTMLButtonElement>(null);
-  const popover = useRef<HTMLDivElement>(null);
+  const popover = useRef<Panel>(null);
   function close(restoreFocus = false) {
     setOpen(false);
     if (restoreFocus) trigger.current?.focus({ preventScroll: true });

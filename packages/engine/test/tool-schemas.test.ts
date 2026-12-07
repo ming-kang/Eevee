@@ -15,7 +15,7 @@ import {
   DEFAULT_PROJECT_LIMITS,
   type ProjectConfig,
 } from "@eevee/core";
-import { createMcpResourceTools, McpConnectionPool, McpView } from "@eevee/mcp";
+import { adaptMcpTools, createMcpResourceTools, McpConnectionPool, McpView } from "@eevee/mcp";
 import { createMemoryExtension } from "@eevee/memory";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -116,9 +116,51 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
     assert.ok(allTools.length >= 24, `expected at least 24 built-in tools, got ${allTools.length}`);
     for (const tool of allTools) {
       assertProviderCompatibleTool(tool);
+      if (
+        ["dispatch_worker", "message_worker", "stop_worker", "ticket_progress"].includes(tool.name)
+      ) {
+        const parameters = tool.parameters;
+        assert.ok(isRecord(parameters) && isRecord(parameters.properties));
+        for (const [field, schema] of Object.entries(parameters.properties)) {
+          assert.ok(
+            isRecord(schema) && typeof schema.description === "string" && schema.description,
+            `${tool.name}.${field} must describe its parameter`,
+          );
+        }
+      }
     }
   } finally {
     await mcpView.close();
     await pool.close();
   }
+});
+
+test("adapted MCP tools expose cross-provider strict-compatible nested parameter schemas", () => {
+  const tools = adaptMcpTools({
+    server: "fixtures",
+    config: { command: "unused", exposure: "direct" },
+    timeoutMs: 1_000,
+    callTool: async () => ({ content: [] }),
+    tools: [
+      {
+        name: "nested_schema",
+        inputSchema: {
+          type: "object",
+          properties: {
+            records: {
+              items: {
+                properties: {
+                  label: { anyOf: [{ type: "string" }, { type: "null" }] },
+                  action: { const: "edit" },
+                  mode: { enum: ["fast", "safe"] },
+                },
+              },
+            },
+          },
+        },
+      },
+    ],
+  });
+  assert.equal(tools.length, 1);
+  for (const tool of tools) assertProviderCompatibleTool(tool);
 });

@@ -37,7 +37,11 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
       name: "ticket_progress",
       description: "Update the brief progress note on your linked Ticket on the project board.",
       parameters: obj({
-        progress: str({ minLength: 1 }),
+        progress: str({
+          minLength: 1,
+          description:
+            "Short note for the project board: current milestone, next step, or blocker.",
+        }),
       }),
       structuredOutputSchema: TicketResponseSchema,
       execute: async (args, api, context) => {

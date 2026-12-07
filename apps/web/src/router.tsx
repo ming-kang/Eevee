@@ -37,11 +37,13 @@ import {
   type SlashCommand,
   slashQuery,
 } from "./composer-slash.ts";
+import { contextMeterState } from "./context-meter.ts";
 import { Transcript, useConversation } from "./conversation.tsx";
 import { hasDraft, isLongPaste, routerDraftKey, routerDraftMessage } from "./drafts.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 import { ModelCascader } from "./model-picker.tsx";
+import { usePickerPopover } from "./picker-popover.ts";
 import { workspaceUrl } from "./preview.ts";
 import { ProjectAvatar } from "./projects.tsx";
 import { refreshReadiness } from "./readiness.tsx";
@@ -79,6 +81,7 @@ function encodeFile(file: File): Promise<MessageAttachment> {
 }
 
 const tokens = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+const compactTokens = (value: number) => tokens.format(value).toLowerCase();
 
 function ContextUsageMeter({ view }: { view?: ConversationViewPayload }) {
   const { t } = useI18n();
@@ -93,7 +96,7 @@ function ContextUsageMeter({ view }: { view?: ConversationViewPayload }) {
     [provider],
   );
   const { data } = useQuery(load);
-  const window = data?.models.find(
+  const contextWindow = data?.models.find(
     (item) => item.provider === provider && item.id === model?.modelId,
   )?.contextWindow;
   const response = view?.entries
@@ -107,40 +110,128 @@ function ContextUsageMeter({ view }: { view?: ConversationViewPayload }) {
         asRecord(message).model === model?.modelId,
     );
   const used = response?.usage?.totalTokens;
-  if (!window || used === undefined || used <= 0)
+  if (!model || !contextWindow || used === undefined || used <= 0)
     return live.compacting ? (
       <span className="context-meter" data-warm="true">
         {t("Compacting")}
       </span>
     ) : null;
-  const percent = Math.round((used / window) * 100);
   const policy = asRecord(asRecord(view?.docs?.["pi.agent"]).compaction);
-  const override = asRecord(asRecord(policy.modelOverrides)[`${provider}/${model?.modelId}`]);
-  const reserve = override.reserveTokens ?? policy.reserveTokens;
-  const threshold = typeof reserve === "number" && reserve < window ? window - reserve : window;
-  const warm = live.compacting || (policy.enabled !== false && used >= threshold * 0.9);
+  const state = contextMeterState({
+    used,
+    contextWindow,
+    provider: model.provider,
+    modelId: model.modelId,
+    compacting: live.compacting,
+    compactionPolicy: {
+      ...policy,
+      modelOverrides: asRecord(policy.modelOverrides),
+    },
+  });
   return (
-    <span
-      className="context-meter"
-      data-warm={warm || undefined}
-      aria-busy={live.compacting}
-      title={
-        live.compacting
-          ? t("Compacting")
-          : t("Context used: {used} / {limit} tokens", {
-              used: used.toLocaleString(),
-              limit: window.toLocaleString(),
-            })
-      }
-    >
-      <progress aria-label={t("Context usage")} value={Math.min(used, window)} max={window} />
-      <span className="context-meter-value">
-        <span className={live.compacting ? "invisible" : undefined}>
-          {percent}% · {tokens.format(used).toLowerCase()} / {tokens.format(window).toLowerCase()}
-        </span>
-        {live.compacting && <span className="context-meter-label">{t("Compacting")}</span>}
-      </span>
-    </span>
+    <ContextMeterButton
+      {...state}
+      used={used}
+      contextWindow={contextWindow}
+      compacting={live.compacting}
+    />
+  );
+}
+
+function ContextMeterButton({
+  used,
+  contextWindow,
+  compacting,
+  limit,
+  percent,
+  warm,
+  capped,
+}: ReturnType<typeof contextMeterState> & {
+  used: number;
+  contextWindow: number;
+  compacting: boolean;
+}) {
+  const { t } = useI18n();
+  const id = useId();
+  const { open, setOpen, close, position, trigger, popover } = usePickerPopover<HTMLElement>(
+    "up",
+    300,
+  );
+  const heading = t("Context used {percent}%", { percent });
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    function dismiss(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      setOpen(false);
+      trigger.current?.focus({ preventScroll: true });
+    }
+    document.addEventListener("keydown", dismiss);
+    return () => document.removeEventListener("keydown", dismiss);
+  }, [open, setOpen, trigger]);
+
+  return (
+    <>
+      <button
+        type="button"
+        className="context-meter"
+        ref={trigger}
+        data-warm={warm || undefined}
+        aria-busy={compacting}
+        aria-label={compacting ? t("Compacting") : heading}
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        onClick={() => (open ? close() : setOpen(true))}
+      >
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="none">
+          <circle className="context-meter-track" cx="7" cy="7" r="5.5" strokeWidth="2" />
+          {percent > 0 && (
+            <circle
+              cx="7"
+              cy="7"
+              r="5.5"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              transform="rotate(-90 7 7)"
+              pathLength="100"
+              strokeDasharray={`${percent} 100`}
+            />
+          )}
+        </svg>
+        {compacting ? t("Compacting") : `${percent}%`}
+      </button>
+      {open && (
+        <section
+          id={id}
+          className="picker-surface picker-popover context-meter-popover"
+          data-warm={warm || undefined}
+          popover="manual"
+          ref={popover}
+          style={position}
+          aria-label={t("Context usage")}
+        >
+          <div className="flex items-baseline justify-between gap-2">
+            <strong>{heading}</strong>
+            <span className="text-muted whitespace-nowrap">
+              {compactTokens(used)} / {compactTokens(limit)}
+            </span>
+          </div>
+          <div className="context-meter-bar" aria-hidden="true">
+            <div style={{ width: `${Math.min(100, (used / limit) * 100)}%` }} />
+          </div>
+          {capped && (
+            <div className="text-xs text-muted">
+              {t("Model window {window} · Auto-compact at {limit}", {
+                window: compactTokens(contextWindow),
+                limit: compactTokens(limit),
+              })}
+            </div>
+          )}
+        </section>
+      )}
+    </>
   );
 }
 

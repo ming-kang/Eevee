@@ -1817,6 +1817,16 @@ test("memory settings defaults, ratio validation, forest inspection, and memory 
       assert.equal(search.projectId, projectId);
       assert.ok(search.hits.length >= 1);
       assert.ok(search.hits.some((hit) => hit.snippet.includes("SQLite WAL")));
+
+      const resetRouter = await client.patchSettings({ routerContextTokens: null });
+      assert.equal(resetRouter.routerContextTokens, undefined);
+      assert.equal(resetRouter.workerContextTokens, 320_000);
+      assert.equal((await client.getProjectMemoryForest(projectId)).budget.targetTokens, 400_000);
+
+      const resetWorker = await client.patchSettings({ workerContextTokens: null });
+      assert.equal(resetWorker.workerContextTokens, undefined);
+      assert.equal(resetWorker.workerKeepRecentRatio, 0.1);
+      assert.deepEqual(await client.getSettings(), resetWorker);
     } finally {
       await foreground.close();
     }

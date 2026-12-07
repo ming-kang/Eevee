@@ -3,7 +3,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT, type Context, withAbortSignal } from "@earendil-works/chord/context";
-import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxToolCall, type Tool } from "@earendil-works/pi-ai";
+import { makeStrictJsonSchema } from "@earendil-works/pi-ai/api/constrained-sampling";
 import {
   type Conversation,
   defineExtension,
@@ -728,6 +729,74 @@ test("sanitizeMcpToolParameters guarantees a root object schema without top-leve
   const params = required(adapted).parameters as Record<string, unknown>;
   assert.equal(params.type, "object");
   assert.equal("oneOf" in params, false);
+});
+
+test("sanitizes nested nullable, const, array, object, and enum tool parameters for strict providers", () => {
+  const schema = {
+    type: "object",
+    properties: {
+      edits: {
+        items: {
+          properties: {
+            path: {
+              anyOf: [{ type: "string", description: "Branch description" }, { type: "null" }],
+              description: "Path to edit",
+            },
+            enabled: { oneOf: [{ type: "null" }, { const: true, description: "Toggle" }] },
+            count: { type: "integer", const: 2 },
+            op: { const: "write" },
+            mode: { enum: ["fast", "safe"] },
+          },
+        },
+      },
+    },
+  };
+  const original = structuredClone(schema);
+  const sanitized = sanitizeMcpToolParameters(schema);
+  assert.deepEqual(sanitized, {
+    type: "object",
+    properties: {
+      edits: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            path: { type: "string", description: "Path to edit" },
+            enabled: { type: "boolean", enum: [true], description: "Toggle" },
+            count: { type: "integer", enum: [2] },
+            op: { type: "string", enum: ["write"] },
+            mode: { type: "string", enum: ["fast", "safe"] },
+          },
+        },
+      },
+    },
+  });
+  assert.deepEqual(schema, original);
+  assert.doesNotThrow(() => makeStrictJsonSchema(sanitized as Tool["parameters"]));
+});
+
+test("normalizes compatible primitive unions and drops unsupported combinators without replacing explicit types", () => {
+  const sanitized = sanitizeMcpToolParameters({
+    properties: {
+      choice: {
+        oneOf: [{ const: "a" }, { enum: ["b", "c"] }, { type: "string", enum: ["d"] }],
+      },
+      numeric: { anyOf: [{ type: "number" }, { const: 2 }, { enum: [3, 4] }] },
+      constrained: {
+        type: "string",
+        minLength: 2,
+        anyOf: [{ type: "string" }, { type: "number" }],
+        allOf: [{ type: "string", maxLength: 10 }],
+        not: { const: "excluded" },
+      },
+    },
+  });
+  assert.deepEqual(sanitized.properties, {
+    choice: { type: "string", enum: ["a", "b", "c", "d"] },
+    numeric: { type: "number" },
+    constrained: { type: "string", minLength: 2 },
+  });
+  assert.doesNotThrow(() => makeStrictJsonSchema(sanitized as Tool["parameters"]));
 });
 
 test("McpView renders no section without enabled servers", async () => {

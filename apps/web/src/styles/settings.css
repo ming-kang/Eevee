@@ -54,11 +54,6 @@
   .settings-profile-model { @apply min-w-0; }
   .settings-profile-model > .picker-trigger { @apply min-h-9 w-full justify-between; }
   .settings-form + .settings-form { @apply border-t border-line pt-3; }
-  .settings-scope-row {
-    @apply flex items-center justify-between gap-4 pb-1;
-  }
-  .settings-scope-row .segments { @apply flex-none; }
-  .settings-scope-row .segments .tab { @apply min-w-18; }
   .settings-card, .skill-row {
     @apply border border-line bg-surface p-3.5;
     border-radius: var(--ev-radius-card);

@@ -37,9 +37,9 @@ export type EngineSettings = Static<typeof EngineSettingsSchema>;
 export const EngineSettingsPatchSchema = obj({
   maxActiveWorkers: opt(int({ minimum: 1 })),
   backgroundAfterMs: opt(int({ minimum: 0 })),
-  routerContextTokens: opt(int({ minimum: 1 })),
+  routerContextTokens: opt(nullable(int({ minimum: 1 }))),
   routerMemoryViewRatio: opt(CONTEXT_RATIO_SCHEMA),
-  workerContextTokens: opt(int({ minimum: 1 })),
+  workerContextTokens: opt(nullable(int({ minimum: 1 }))),
   workerKeepRecentRatio: opt(CONTEXT_RATIO_SCHEMA),
   models: opt(nullable(ModelSlotsPatchSchema)),
   tools: opt(nullable(ToolsSettingsSchema)),

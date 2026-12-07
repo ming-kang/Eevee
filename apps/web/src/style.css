@@ -434,12 +434,10 @@
   .composer-actions > .icon { @apply size-8 shrink-0; }
   .composer-actions > .send-router { @apply rounded-full; }
   .composer-hint { @apply flex h-8 min-w-0 items-center gap-1.5 truncate rounded-(--ev-radius) px-2 text-xs text-muted hover:bg-fill hover:text-ink; }
-  .context-meter { @apply flex items-center gap-1.5 rounded-full bg-fill px-2 py-1 text-xs whitespace-nowrap text-muted tabular-nums; }
-  .context-meter progress { @apply h-1 w-7 accent-accent; }
-  .context-meter-value { @apply relative grid; }
-  .context-meter-label { @apply absolute inset-0 truncate text-center; }
-  .context-meter[data-warm] { color: var(--ev-warning-fg); background: var(--ev-warning-soft); }
-  .context-meter[data-warm] progress { accent-color: var(--ev-warning); }
+  .context-meter { @apply inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-2 text-xs whitespace-nowrap text-muted tabular-nums; }
+  button.context-meter { @apply bg-transparent hover:bg-fill aria-expanded:bg-fill; }
+  .context-meter-track { stroke: currentColor; opacity: 0.24; }
+  .context-meter[data-warm] { color: var(--ev-warning-fg); }
   .pending-inbox { @apply relative flex min-h-9 items-center gap-2 border-b border-line bg-surface/60 px-(--ev-gutter) text-left text-xs font-medium text-ink tabular-nums transition-colors hover:bg-fill; }
   .pinned-bar-arrow { @apply ml-auto size-3.5 text-subtle; }
   .pending-inbox svg:last-child { @apply ml-auto; }

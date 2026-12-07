@@ -18,6 +18,10 @@
     display: flex;
     animation: ev-rise var(--ev-fast) var(--ev-ease-out);
   }
+  .context-meter-popover { @apply gap-2.5 p-3.5 text-sm tabular-nums; }
+  .context-meter-bar { @apply h-1.5 overflow-hidden rounded-full bg-fill; }
+  .context-meter-bar > div { @apply h-full rounded-full bg-accent; }
+  .context-meter-popover[data-warm] .context-meter-bar > div { background: var(--ev-warning); }
   .select-trigger { @apply justify-between; }
   .select-trigger-field {
     @apply min-h-[38px] w-full px-3 py-2 text-sm font-normal;
