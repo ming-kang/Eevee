@@ -3,6 +3,7 @@ import type { ProjectStateStreamEvent } from "@eevee/protocol/client";
 import {
   BookOpen,
   ChevronDown,
+  ChevronRight,
   FileText,
   Inbox as InboxIcon,
   MessageSquare,
@@ -12,8 +13,9 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, useAction, useQuery, useStream } from "./api.ts";
+import { activeBoardWork, type BoardSelection, resolveBoardSelection } from "./board.ts";
 import { Inbox } from "./inbox.tsx";
-import { Inspector } from "./inspector.tsx";
+import { BoardDetail, Inspector } from "./inspector.tsx";
 import { ProjectAvatar, ProjectEditor } from "./projects.tsx";
 import { Router } from "./router.tsx";
 import { Settings } from "./settings.tsx";
@@ -43,6 +45,8 @@ function Workbench({
   const [surface, setSurface] = useState<"sidebar" | "center" | "inspector">("center");
   const [note, setNote] = useState<Note>();
   const [tab, setTab] = useState<"document" | "board" | "memory">("document");
+  const [selection, setSelection] = useState<BoardSelection>();
+  const [expanded, setExpanded] = useState(false);
   const menu = useRef<HTMLDetailsElement>(null);
   const action = useAction();
   const connect = useCallback(
@@ -62,7 +66,33 @@ function Workbench({
   );
   const notes = state?.notes ?? [];
   const items = state?.inbox ?? [];
+  const tickets = state?.tickets ?? [];
+  const workers = state?.workers ?? [];
   const pending = items.filter((item) => item.status === "pending").length;
+  const activeWork = activeBoardWork(tickets, workers);
+  const detail =
+    selection && (expanded || tab === "board")
+      ? resolveBoardSelection(selection, tickets, workers)
+      : undefined;
+  const detailExpanded = Boolean(detail && expanded);
+  const detailDocked = Boolean(detail && !expanded);
+
+  function navigate(next: "router" | "inbox") {
+    if (expanded) {
+      setExpanded(false);
+      setSelection(undefined);
+    }
+    setCenter(next);
+    setSurface("center");
+  }
+
+  function openBoardItem(next: BoardSelection, expand: boolean) {
+    setSelection(next);
+    setExpanded(expand);
+    setTab("board");
+    setSurface(expand ? "center" : "inspector");
+  }
+
   function openNote(next: Note) {
     setNote(next);
     setTab("document");
@@ -83,7 +113,7 @@ function Workbench({
           </button>
         ))}
       </nav>
-      <main className="workbench" data-surface={surface}>
+      <main className="workbench" data-surface={surface} data-detail-expanded={detailExpanded}>
         <aside className="sidebar pane" aria-label="Project navigation">
           <details className="project-menu" ref={menu}>
             <summary>
@@ -124,22 +154,16 @@ function Workbench({
               <button
                 className="row"
                 type="button"
-                aria-current={center === "router"}
-                onClick={() => {
-                  setCenter("router");
-                  setSurface("center");
-                }}
+                aria-current={!detailExpanded && center === "router"}
+                onClick={() => navigate("router")}
               >
                 <MessageSquare /> Router
               </button>
               <button
                 className="row"
                 type="button"
-                aria-current={center === "inbox"}
-                onClick={() => {
-                  setCenter("inbox");
-                  setSurface("center");
-                }}
+                aria-current={!detailExpanded && center === "inbox"}
+                onClick={() => navigate("inbox")}
               >
                 <InboxIcon /> Inbox{pending > 0 && <span className="badge">{pending}</span>}
               </button>
@@ -194,19 +218,50 @@ function Workbench({
             projectId={project.id}
             notes={notes}
             running={state?.router.activity === "running"}
-            hidden={center === "inbox"}
+            hidden={center === "inbox" || detailExpanded}
+            activity={
+              activeWork && (
+                <button
+                  type="button"
+                  className="running-strip"
+                  data-status="running"
+                  onClick={() => openBoardItem(activeWork.selection, false)}
+                >
+                  <span className="ev-dot" aria-hidden="true" />
+                  <span className="running-count">{activeWork.count} running</span>
+                  <span className="truncate running-ticket">{activeWork.title}</span>
+                  {activeWork.progress && (
+                    <span className="truncate running-progress">{activeWork.progress}</span>
+                  )}
+                  <ChevronRight aria-hidden="true" />
+                </button>
+              )
+            }
           />
-          {center === "inbox" && <Inbox projectId={project.id} items={items} />}
+          {center === "inbox" && !detailExpanded && <Inbox projectId={project.id} items={items} />}
         </div>
         <Inspector
           project={project}
           note={note && (notes.find((item) => item.id === note.id) ?? note)}
           closeNote={() => setNote(undefined)}
-          tickets={state?.tickets ?? []}
-          workers={state?.workers ?? []}
+          tickets={tickets}
+          workers={workers}
           tab={tab}
           setTab={setTab}
+          selection={selection}
+          detailDocked={detailDocked}
+          openBoardItem={(next) => openBoardItem(next, detailExpanded)}
         />
+        {selection && detail && (
+          <BoardDetail
+            key={selection.id}
+            projectId={project.id}
+            {...detail}
+            expanded={detailExpanded}
+            close={() => (detailExpanded ? navigate("router") : setSelection(undefined))}
+            togglePlacement={() => openBoardItem(selection, !detailExpanded)}
+          />
+        )}
       </main>
     </>
   );

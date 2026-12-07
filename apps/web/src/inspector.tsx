@@ -3,16 +3,21 @@ import {
   ArrowLeft,
   ArrowUp,
   CheckCircle2,
+  ChevronRight,
   Circle,
   FileText,
   GitFork,
   KanbanSquare,
+  Maximize2,
+  Minimize2,
+  Plus,
   RefreshCw,
   Square,
   Workflow,
 } from "lucide-react";
 import { useCallback, useState } from "react";
 import { api, useAction, useQuery } from "./api.ts";
+import type { BoardSelection } from "./board.ts";
 import { Transcript, useConversation } from "./conversation.tsx";
 import { Documents } from "./documents.tsx";
 import { Markdown } from "./markdown.tsx";
@@ -25,17 +30,152 @@ const tabs = [
 ] as const;
 type Tab = (typeof tabs)[number][0];
 
-function WorkerDetail({
+function WorkerStatus({ worker }: { worker: Worker }) {
+  return (
+    <span className="status" data-status={worker.status}>
+      <span className="ev-dot" aria-hidden="true" />
+      {worker.status}
+    </span>
+  );
+}
+
+function TicketToggle({
+  ticket,
+  projectId,
+  action,
+}: {
+  ticket: Ticket;
+  projectId: string;
+  action: ReturnType<typeof useAction>;
+}) {
+  const done = ticket.status === "done";
+  const label = done ? "Reopen ticket" : "Mark ticket done";
+  return (
+    <button
+      type="button"
+      className="icon ticket-toggle"
+      data-status={ticket.status}
+      aria-label={label}
+      title={label}
+      disabled={action.busy}
+      onClick={() =>
+        void action.run(async () => {
+          await api.updateTicket(projectId, ticket.id, { status: done ? "open" : "done" });
+        })
+      }
+    >
+      {done ? <CheckCircle2 /> : <Circle />}
+    </button>
+  );
+}
+
+export function BoardDetail({
   projectId,
   worker,
   ticket,
+  expanded,
   close,
+  togglePlacement,
 }: {
   projectId: string;
-  worker: Worker;
+  worker?: Worker;
   ticket?: Ticket;
+  expanded: boolean;
   close: () => void;
+  togglePlacement: () => void;
 }) {
+  const action = useAction();
+  const backLabel = expanded ? "Back to Router" : "Back to Board";
+  const placementLabel = expanded ? "Dock to right" : "Expand to center";
+  const title = ticket?.title ?? (worker?.description || worker?.id);
+  const [contextOpen, setContextOpen] = useState<boolean>();
+  const body = ticket?.body;
+  const showContext = contextOpen ?? !worker;
+
+  return (
+    <section className="pane board-detail" data-expanded={expanded} aria-label="Board detail">
+      <header className="board-detail-header">
+        <div className="board-detail-tools">
+          <button
+            type="button"
+            className={expanded ? "button board-back" : "icon"}
+            aria-label={backLabel}
+            title={backLabel}
+            onClick={close}
+          >
+            <ArrowLeft />
+            {expanded && "Router"}
+          </button>
+          <div className="grow" />
+          {worker && <WorkerStatus worker={worker} />}
+          {worker?.status === "running" && (
+            <button
+              type="button"
+              className="icon"
+              aria-label="Stop worker"
+              title="Stop worker"
+              disabled={action.busy}
+              onClick={() =>
+                void action.run(async () => {
+                  await api.stopWorker(projectId, worker.id);
+                })
+              }
+            >
+              <Square />
+            </button>
+          )}
+          <button
+            type="button"
+            className="icon"
+            aria-label={placementLabel}
+            title={placementLabel}
+            onClick={togglePlacement}
+          >
+            {expanded ? <Minimize2 /> : <Maximize2 />}
+          </button>
+        </div>
+        <div className="board-detail-title">
+          {ticket && <TicketToggle ticket={ticket} projectId={projectId} action={action} />}
+          <h2>{title}</h2>
+        </div>
+      </header>
+      <ErrorLine message={action.error || worker?.failure?.detail || worker?.failure?.reason} />
+      <div className={worker ? "board-context board-context-linked" : "board-context scroll"}>
+        {body &&
+          (worker ? (
+            <div className="ticket-context">
+              <button
+                type="button"
+                className="ticket-disclosure"
+                aria-expanded={showContext}
+                onClick={() => setContextOpen(!showContext)}
+              >
+                <ChevronRight />
+                <span>Ticket context</span>
+                {!showContext && (
+                  <span className="truncate ticket-summary">
+                    {body.trim().split(/\r?\n/, 1)[0]}
+                  </span>
+                )}
+              </button>
+              {showContext && (
+                <div className="ticket-context-body scroll">
+                  <Markdown source={body} />
+                </div>
+              )}
+            </div>
+          ) : (
+            <Markdown source={body} />
+          ))}
+        {ticket?.progress?.trim() && <div className="ticket-banner">{ticket.progress}</div>}
+        {!worker && !body && !ticket?.progress?.trim() && <Empty>No details.</Empty>}
+      </div>
+      {worker && <WorkerExecution key={worker.id} projectId={projectId} worker={worker} />}
+    </section>
+  );
+}
+
+function WorkerExecution({ projectId, worker }: { projectId: string; worker: Worker }) {
   const connect = useCallback(
     (signal: AbortSignal) => api.streamWorker(projectId, worker.id, { signal }),
     [projectId, worker.id],
@@ -44,6 +184,8 @@ function WorkerDetail({
   const action = useAction();
   const [showTranscript, setShowTranscript] = useState(false);
   const [draft, setDraft] = useState("");
+  const report =
+    worker.status === "running" || worker.status === "stopping" ? undefined : worker.report;
 
   async function send() {
     const content = draft.trim();
@@ -55,38 +197,10 @@ function WorkerDetail({
   }
 
   return (
-    <section className="pane worker-detail" aria-label="Worker transcript">
-      <header className="panel-tools">
-        <button type="button" className="icon" aria-label="Back to board" onClick={close}>
-          <ArrowLeft />
-        </button>
-        <h2 className="truncate grow">{ticket?.title || worker.description || worker.id}</h2>
-        <span className="status" data-status={worker.status}>
-          <span className="ev-dot" aria-hidden="true" />
-          {worker.status}
-        </span>
-        {(worker.status === "running" || worker.status === "stopping") && (
-          <button
-            type="button"
-            className="icon"
-            aria-label="Stop worker"
-            disabled={action.busy || worker.status === "stopping"}
-            onClick={() =>
-              void action.run(async () => {
-                await api.stopWorker(projectId, worker.id);
-              })
-            }
-          >
-            <Square />
-          </button>
-        )}
-      </header>
-      <ErrorLine
-        message={action.error || worker.failure?.detail || worker.failure?.reason || error}
-      />
-      {ticket?.progress && <div className="ticket-banner">{ticket.progress}</div>}
-      {worker.report && (
-        <nav className="panel-tools worker-views" aria-label="Worker views">
+    <div className="pane worker-execution">
+      <ErrorLine message={action.error || error} />
+      {report && (
+        <nav className="worker-views" aria-label="Worker views">
           <button
             type="button"
             className="tab"
@@ -105,9 +219,9 @@ function WorkerDetail({
           </button>
         </nav>
       )}
-      {worker.report && !showTranscript ? (
-        <div className="report scroll">
-          <Markdown source={worker.report} />
+      {report && !showTranscript ? (
+        <div className="worker-report scroll">
+          <Markdown source={report} />
         </div>
       ) : (
         <Transcript
@@ -151,47 +265,7 @@ function WorkerDetail({
           </button>
         </form>
       )}
-    </section>
-  );
-}
-
-function TicketDetail({
-  projectId,
-  ticket,
-  close,
-}: {
-  projectId: string;
-  ticket: Ticket;
-  close: () => void;
-}) {
-  const action = useAction();
-  const nextStatus = ticket.status === "done" ? "open" : "done";
-  return (
-    <section className="pane worker-detail" aria-label="Ticket detail">
-      <header className="panel-tools">
-        <button type="button" className="icon" aria-label="Back to board" onClick={close}>
-          <ArrowLeft />
-        </button>
-        <h2 className="truncate grow">{ticket.title}</h2>
-        <button
-          type="button"
-          className="button"
-          disabled={action.busy}
-          onClick={() =>
-            void action.run(async () => {
-              await api.updateTicket(projectId, ticket.id, { status: nextStatus });
-            })
-          }
-        >
-          {ticket.status === "done" ? "Reopen" : "Done"}
-        </button>
-      </header>
-      <ErrorLine message={action.error} />
-      {ticket.progress && <div className="ticket-banner">{ticket.progress}</div>}
-      <div className="report scroll">
-        {ticket.body ? <Markdown source={ticket.body} /> : <Empty>No details.</Empty>}
-      </div>
-    </section>
+    </div>
   );
 }
 
@@ -199,109 +273,127 @@ function Board({
   projectId,
   tickets,
   workers,
+  selection,
+  open,
 }: {
   projectId: string;
   tickets: Ticket[];
   workers: Worker[];
+  selection?: BoardSelection;
+  open: (selection: BoardSelection) => void;
 }) {
-  const [selectedWorkerId, setSelectedWorkerId] = useState("");
-  const [selectedTicketId, setSelectedTicketId] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [title, setTitle] = useState("");
+  const [body, setBody] = useState("");
+  const [doneOpen, setDoneOpen] = useState<boolean>();
   const action = useAction();
   const workerMap = new Map(workers.map((item) => [item.id, item]));
-  const ticketMap = new Map(tickets.map((item) => [item.id, item]));
+  const linkedWorkers = new Set(tickets.map((ticket) => ticket.workerId));
+  const ordered = [...tickets].sort((a, b) => b.updatedAt - a.updatedAt);
+  const openTickets = ordered.filter((ticket) => ticket.status === "open");
+  const doneTickets = ordered.filter((ticket) => ticket.status === "done");
+  const orphanWorkers = workers.filter((worker) => !linkedWorkers.has(worker.id));
+  const showDone = doneOpen ?? !openTickets.length;
 
-  const selectedWorker = workers.find((item) => item.id === selectedWorkerId);
-  if (selectedWorker) {
+  function ticketCard(ticket: Ticket) {
+    const worker = ticket.workerId ? workerMap.get(ticket.workerId) : undefined;
+    const preview = ticket.progress?.trim() || ticket.body;
     return (
-      <WorkerDetail
-        key={selectedWorker.id}
-        projectId={projectId}
-        worker={selectedWorker}
-        ticket={selectedWorker.ticketId ? ticketMap.get(selectedWorker.ticketId) : undefined}
-        close={() => setSelectedWorkerId("")}
-      />
+      <article className="ticket-card" data-status={ticket.status} key={ticket.id}>
+        <TicketToggle ticket={ticket} projectId={projectId} action={action} />
+        <button
+          type="button"
+          className="ticket-open"
+          aria-current={selection?.kind === "ticket" && selection.id === ticket.id}
+          onClick={() => open({ kind: "ticket", id: ticket.id })}
+        >
+          <span className="ticket-head">
+            <span className="ticket-title truncate">{ticket.title}</span>
+            {worker && <WorkerStatus worker={worker} />}
+          </span>
+          {preview && <span className="ticket-progress">{preview}</span>}
+        </button>
+      </article>
     );
   }
-
-  const selectedTicket = tickets.find((item) => item.id === selectedTicketId);
-  if (selectedTicket) {
-    return (
-      <TicketDetail
-        key={selectedTicket.id}
-        projectId={projectId}
-        ticket={selectedTicket}
-        close={() => setSelectedTicketId("")}
-      />
-    );
-  }
-
-  const orderedTickets = [...tickets].sort((a, b) => {
-    if (a.status !== b.status) return a.status === "open" ? -1 : 1;
-    return b.updatedAt - a.updatedAt;
-  });
-  const orphanWorkers = workers.filter((item) => !item.ticketId || !ticketMap.has(item.ticketId));
 
   return (
-    <section className="scroll inset" aria-label="Board">
+    <section className="board-list scroll" aria-label="Board">
+      <div className="board-toolbar">
+        <h2>Tickets</h2>
+        <button
+          type="button"
+          className="icon button"
+          aria-label="New ticket"
+          title="New ticket"
+          aria-expanded={creating}
+          onClick={() => setCreating(!creating)}
+        >
+          <Plus />
+        </button>
+      </div>
+      {creating && (
+        <form
+          className="ticket-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!title.trim()) return;
+            void action.run(async () => {
+              await api.createTicket(projectId, { title: title.trim(), body: body || undefined });
+              setTitle("");
+              setBody("");
+              setCreating(false);
+            });
+          }}
+        >
+          <input
+            aria-label="Ticket title"
+            placeholder="Title"
+            required
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+          />
+          <textarea
+            aria-label="Ticket description"
+            placeholder="Description (optional)"
+            rows={2}
+            value={body}
+            onChange={(event) => setBody(event.target.value)}
+          />
+          <button type="submit" className="primary" disabled={!title.trim() || action.busy}>
+            Create ticket
+          </button>
+        </form>
+      )}
       <ErrorLine message={action.error} />
-      {!orderedTickets.length && !orphanWorkers.length && <Empty>No tickets yet.</Empty>}
-      {orderedTickets.map((ticket) => {
-        const linked = ticket.workerId ? workerMap.get(ticket.workerId) : undefined;
-        const preview = ticket.progress || ticket.body;
-        return (
-          <article className="ticket-card" data-status={ticket.status} key={ticket.id}>
-            <div className="ticket-head">
-              <button
-                type="button"
-                className="icon ticket-toggle"
-                aria-label={ticket.status === "done" ? "Reopen ticket" : "Mark ticket done"}
-                disabled={action.busy}
-                onClick={() =>
-                  void action.run(async () => {
-                    await api.updateTicket(projectId, ticket.id, {
-                      status: ticket.status === "done" ? "open" : "done",
-                    });
-                  })
-                }
-              >
-                {ticket.status === "done" ? <CheckCircle2 /> : <Circle />}
-              </button>
-              <button
-                type="button"
-                className="ticket-open grow"
-                onClick={() => {
-                  if (linked) setSelectedWorkerId(linked.id);
-                  else setSelectedTicketId(ticket.id);
-                }}
-              >
-                <span className="ticket-title truncate">{ticket.title}</span>
-                {linked && (
-                  <span className="status" data-status={linked.status}>
-                    <span className="ev-dot" aria-hidden="true" />
-                    {linked.status}
-                  </span>
-                )}
-              </button>
-            </div>
-            {preview && <p className="ticket-progress">{preview}</p>}
-          </article>
-        );
-      })}
+      {!ordered.length && !orphanWorkers.length && <Empty>No tickets yet.</Empty>}
+      {openTickets.map(ticketCard)}
       {orphanWorkers.map((item) => (
         <button
           type="button"
           className="row worker-row"
           key={item.id}
-          onClick={() => setSelectedWorkerId(item.id)}
+          aria-current={selection?.kind === "worker" && selection.id === item.id}
+          onClick={() => open({ kind: "worker", id: item.id })}
         >
           <Workflow />
           <span className="grow truncate">{item.description || item.id}</span>
-          <span className="status" data-status={item.status}>
-            <span className="ev-dot" aria-hidden="true" />
-            {item.status}
-          </span>
+          <WorkerStatus worker={item} />
         </button>
       ))}
+      {doneTickets.length > 0 && (
+        <section className="board-done" aria-label="Done tickets">
+          <button
+            type="button"
+            className="ticket-disclosure"
+            aria-expanded={showDone}
+            onClick={() => setDoneOpen(!showDone)}
+          >
+            <ChevronRight /> Done ({doneTickets.length})
+          </button>
+          {showDone && doneTickets.map(ticketCard)}
+        </section>
+      )}
     </section>
   );
 }
@@ -383,6 +475,9 @@ export function Inspector({
   workers,
   tab,
   setTab,
+  selection,
+  detailDocked,
+  openBoardItem,
 }: {
   project: ProjectSummary;
   note?: Note;
@@ -391,6 +486,9 @@ export function Inspector({
   workers: Worker[];
   tab: Tab;
   setTab: (tab: Tab) => void;
+  selection?: BoardSelection;
+  detailDocked: boolean;
+  openBoardItem: (selection: BoardSelection) => void;
 }) {
   return (
     <aside className="inspector pane" aria-label="Inspector">
@@ -413,7 +511,17 @@ export function Inspector({
       <div className="pane" hidden={tab !== "document"}>
         <Documents project={project} note={note} closeNote={closeNote} />
       </div>
-      {tab === "board" && <Board projectId={project.id} tickets={tickets} workers={workers} />}
+      {tab === "board" && (
+        <div className="pane" hidden={detailDocked}>
+          <Board
+            projectId={project.id}
+            tickets={tickets}
+            workers={workers}
+            selection={selection}
+            open={openBoardItem}
+          />
+        </div>
+      )}
       {tab === "memory" && <Memory projectId={project.id} />}
     </aside>
   );

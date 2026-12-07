@@ -6,7 +6,7 @@ import {
   type WorkspaceFile,
 } from "@eevee/protocol";
 import { ArrowUp, Paperclip, Square, X } from "lucide-react";
-import { useCallback, useRef, useState } from "react";
+import { type ReactNode, useCallback, useRef, useState } from "react";
 import { api, useAction, useQuery } from "./api.ts";
 import { Transcript, useConversation } from "./conversation.tsx";
 import { ErrorLine } from "./ui.tsx";
@@ -270,11 +270,13 @@ export function Router({
   notes,
   running,
   hidden,
+  activity,
 }: {
   projectId: string;
   notes: Note[];
   running: boolean;
   hidden: boolean;
+  activity?: ReactNode;
 }) {
   const connect = useCallback(
     (signal: AbortSignal) => api.streamRouter(projectId, { signal }),
@@ -287,6 +289,7 @@ export function Router({
       <header className="bar">
         <h1>Router</h1>
       </header>
+      {activity}
       <ErrorLine message={action.error || error} />
       <Transcript
         key={view?.conversation.id}

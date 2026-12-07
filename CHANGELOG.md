@@ -6,6 +6,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 
 ### Changed
 
+- The Web Board can create tickets inline and collapse completed tickets. Ticket details combine the ticket and its Worker, dock in the Inspector or expand into the center pane, and are directly accessible from the Router while work is active.
 - MCP stdio servers now run once per project, with the project's primary workspace as cwd, all workspaces as roots, and `project.env` applied. Changing only additional workspaces updates roots without restarting the server.
 - MCP HTTP servers with the same URL, headers, and referenced environment variables share one connection across global and project scopes, so one sign-in covers all of them.
 - Changing an MCP server's `enabled`, `description`, `timeout`, `exposure`, `toolExposure`, or `roles` no longer reconnects it.
