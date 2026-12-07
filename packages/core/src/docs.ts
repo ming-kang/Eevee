@@ -15,6 +15,8 @@ import type {
 export type { InboxId, InboxItem, InboxPayload, QuestionItem } from "@eevee/protocol";
 
 export const NOTICE_ENTRY_KIND = "eevee.notice";
+export const DATE_ANCHOR_ENTRY_KIND = "eevee.date-anchor";
+export const ROUTER_MESSAGE_ENTRY_KIND = "eevee.router-message";
 
 export type ProjectIndexState = {
   workerIds: Worker["id"][];
@@ -54,6 +56,7 @@ export const WorkerDoc = defineDocFamily<
   {
     worker: Worker | null;
     pendingPrompt?: string;
+    pendingPromptFrom?: "router";
     queueSeq?: number;
     today?: string;
   },

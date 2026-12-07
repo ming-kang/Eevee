@@ -341,3 +341,34 @@ test("edit diff falls back to old and new arguments when result details are miss
     "@@\n-before\n+after\n+next",
   );
 });
+
+test("reduceTranscript turns date anchors into dividers and labels router/task custom entries", () => {
+  const items = reduceTranscript([
+    {
+      id: 1,
+      conversationId: 1,
+      kind: "eevee.date-anchor",
+      data: { date: "2026-12-07", weekday: "Mon", timeZone: "Asia/Shanghai" },
+      model: [{ role: "user", content: "[Date: 2026-12-07 Mon, Asia/Shanghai]" }],
+    },
+    {
+      id: 2,
+      conversationId: 1,
+      kind: "eevee.router-message",
+      data: { from: "router" },
+      model: [{ role: "user", content: "Inspect README.md" }],
+    },
+    {
+      id: 3,
+      conversationId: 1,
+      kind: "eevee.task-notification",
+      data: { taskId: "task-1" },
+      model: [{ role: "user", content: "Background task exited with code 0." }],
+    },
+  ]);
+  assert.deepEqual(items, [
+    { kind: "date", key: "1:0", date: "2026-12-07", weekday: "Mon" },
+    { kind: "notice", key: "2:0", text: "Inspect README.md", from: "router" },
+    { kind: "notice", key: "3:0", text: "Background task exited with code 0." },
+  ]);
+});

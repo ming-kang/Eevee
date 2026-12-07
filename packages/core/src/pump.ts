@@ -8,7 +8,13 @@ import {
 } from "@earendil-works/pi-durable";
 import type { Worker, WorkerReportNoticeData } from "@eevee/protocol";
 import { localCalendarDate } from "./date-anchor.ts";
-import { readProjectIndex, WorkerDoc, WorkerReportsDoc } from "./docs.ts";
+import {
+  DATE_ANCHOR_ENTRY_KIND,
+  ROUTER_MESSAGE_ENTRY_KIND,
+  readProjectIndex,
+  WorkerDoc,
+  WorkerReportsDoc,
+} from "./docs.ts";
 import { appendInboxItem } from "./inbox-ops.ts";
 import { admitNotice } from "./notice.ts";
 import { DEFAULT_PROJECT_LIMITS } from "./project-config.ts";
@@ -187,6 +193,26 @@ export class ProjectPump {
       }, context);
       return false;
     }
+    const needsDateAnchor = await harness.commit(async (tx) => {
+      const doc = await tx.doc(WorkerDoc, worker.id, null);
+      if (doc.worker?.status !== "running" || doc.pendingPrompt === undefined || !admit) {
+        return false;
+      }
+      const live = await tx.doc(LiveDoc, conversation.id);
+      if (live.run !== undefined || doc.today !== undefined) return false;
+      const { date, weekday, timeZone } = localCalendarDate();
+      doc.today = date;
+      await conversation.admit(tx, {
+        type: "write",
+        entry: {
+          kind: DATE_ANCHOR_ENTRY_KIND,
+          model: [{ role: "user", content: `Today: ${date} (${timeZone})`, timestamp: Date.now() }],
+          data: { date, timeZone, ...(weekday === undefined ? {} : { weekday }) },
+        },
+      });
+      return true;
+    }, context);
+    void needsDateAnchor;
     return harness.commit(async (tx) => {
       const doc = await tx.doc(WorkerDoc, worker.id, null);
       const current = doc.worker;
@@ -195,14 +221,16 @@ export class ProjectPump {
       if (live.run !== undefined) return false;
       if (doc.pendingPrompt !== undefined) {
         if (!admit) return false;
-        let content = doc.pendingPrompt;
-        if (doc.today === undefined) {
-          const { date, timeZone } = localCalendarDate();
-          doc.today = date;
-          content = `Today: ${date} (${timeZone})\n\n${content}`;
-        }
-        await conversation.admit(tx, { type: "input", content });
+        const content = doc.pendingPrompt;
+        await conversation.admit(tx, {
+          type: "input",
+          content,
+          ...(doc.pendingPromptFrom === "router"
+            ? { entry: { kind: ROUTER_MESSAGE_ENTRY_KIND, data: { from: "router" } } }
+            : {}),
+        });
         delete doc.pendingPrompt;
+        delete doc.pendingPromptFrom;
         delete doc.queueSeq;
         return true;
       }

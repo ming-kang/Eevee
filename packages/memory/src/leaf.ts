@@ -33,7 +33,7 @@ const KINDS: Record<Exclude<Message["role"], "system">, LeafKind> = {
 };
 
 export function leafOf(entry: EntryRecord): LeafDraft | undefined {
-  if (entry.head !== undefined) return undefined;
+  if (entry.head !== undefined || entry.kind === "eevee.date-anchor") return undefined;
   const messages = (entry.model ?? []).filter(
     (message): message is Exclude<Message, { role: "system" }> =>
       message.role !== "system" &&

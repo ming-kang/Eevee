@@ -100,6 +100,7 @@ function Message({
         <ErrorLine message={item.text} />
       ) : (
         <>
+          {item.from === "router" && <span className="notice-from">Router</span>}
           {item.thinking && (
             <Thoughts
               key={item.thinkingActive ? "thinking" : "settled"}
@@ -475,6 +476,10 @@ export function Transcript({
                   setShowJump(true);
                 }}
               />
+            ) : item.kind === "date" ? (
+              <div className="date-divider" key={item.key} data-transcript-key={item.key}>
+                <span className="tabular-nums">{item.date}</span>
+              </div>
             ) : item.kind === "compaction" ? (
               <details
                 className="compaction-row"

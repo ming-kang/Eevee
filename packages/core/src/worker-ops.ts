@@ -7,7 +7,7 @@ import {
   LiveDoc,
 } from "@earendil-works/pi-durable";
 import type { DispatchWorkerRequest, Worker } from "@eevee/protocol";
-import { ProjectIndexDoc, readProjectIndex, WorkerDoc } from "./docs.ts";
+import { ProjectIndexDoc, ROUTER_MESSAGE_ENTRY_KIND, readProjectIndex, WorkerDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { bindTicketInTx, createTicketInTx, deriveTicketTitle, readTicket } from "./ticket-ops.ts";
 import type { WorkerLauncher } from "./worker-launcher.ts";
@@ -90,6 +90,7 @@ export async function dispatchWorker(
       worker.updatedAt = now;
       delete worker.failure;
       doc.pendingPrompt = input.prompt;
+      doc.pendingPromptFrom = "router";
       doc.queueSeq = queueSeq;
       return copyWorker(worker);
     }
@@ -126,6 +127,7 @@ export async function dispatchWorker(
     await configure(tx, conversation.id, plan.agent);
     doc.worker = worker;
     doc.pendingPrompt = input.prompt;
+    doc.pendingPromptFrom = "router";
     doc.queueSeq = queueSeq;
     index.workerIds.push(id);
     return copyWorker(worker);
@@ -137,6 +139,7 @@ export async function messageWorker(
   id: string,
   content: string,
   context: Context,
+  options?: { readonly from?: "router" },
 ): Promise<Worker> {
   if (content.trim() === "") {
     throw new ProjectError("invalid_message", "Worker message must not be empty.");
@@ -160,11 +163,21 @@ export async function messageWorker(
     const live = await tx.doc(LiveDoc, conversation.id);
     if (worker.status === "running") {
       if (live.run !== undefined) {
-        await conversation.admit(tx, { type: "input", content, whenBusy: "steer" });
+        await conversation.admit(tx, {
+          type: "input",
+          content,
+          whenBusy: "steer",
+          ...(options?.from === "router"
+            ? { entry: { kind: ROUTER_MESSAGE_ENTRY_KIND, data: { from: "router" } } }
+            : {}),
+        });
       } else if (doc.pendingPrompt !== undefined) {
         doc.pendingPrompt = `${doc.pendingPrompt}\n\n${content}`;
+        if (options?.from !== "router") delete doc.pendingPromptFrom;
       } else {
         doc.pendingPrompt = content;
+        if (options?.from === "router") doc.pendingPromptFrom = "router";
+        else delete doc.pendingPromptFrom;
         const index = await tx.doc(ProjectIndexDoc);
         doc.queueSeq = index.nextWorkerQueueSeq = (index.nextWorkerQueueSeq ?? 0) + 1;
       }
@@ -175,6 +188,8 @@ export async function messageWorker(
     worker.updatedAt = now;
     delete worker.failure;
     doc.pendingPrompt = content;
+    if (options?.from === "router") doc.pendingPromptFrom = "router";
+    else delete doc.pendingPromptFrom;
     const index = await tx.doc(ProjectIndexDoc);
     doc.queueSeq = index.nextWorkerQueueSeq = (index.nextWorkerQueueSeq ?? 0) + 1;
     return copyWorker(worker);

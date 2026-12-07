@@ -46,13 +46,15 @@ export type Prose = {
   model?: string;
   durationMs?: number;
   workerId?: string;
+  from?: "router";
   thinking?: string;
   thinkingActive?: boolean;
   speed?: number;
 };
 
 type Compaction = { kind: "compaction"; key: string; text: string; delta?: number };
-type TranscriptItem = Worked | Prose | Compaction;
+type DateAnchor = { kind: "date"; key: string; date: string; weekday?: string };
+type TranscriptItem = Worked | Prose | Compaction | DateAnchor;
 type Live = Pick<
   ParsedConversationLive,
   "busy" | "partialText" | "partialToolCalls" | "activeTools"
@@ -106,7 +108,8 @@ export function reduceTranscript(
     (entry.model?.length ? entry.model : [{ role: "" }]).map((message, index) => ({
       message,
       key: `${entry.id}:${index}`,
-      notice: entry.kind === "eevee.notice",
+      kind: entry.kind,
+      notice: entry.kind === "eevee.notice" || entry.kind === "eevee.task-notification",
       compaction: entry.kind === "pi.compaction",
       first: index === 0,
       data: entry.data,
@@ -204,10 +207,23 @@ export function reduceTranscript(
     );
   }
 
-  for (const { message, key, notice, compaction, first, data } of messages) {
+  for (const { message, key, kind, notice, compaction, first, data } of messages) {
     const text = extractContentText(message.content);
     const at = message.timestamp;
-    if (compaction) {
+    if (kind === "eevee.date-anchor") {
+      if (!first) continue;
+      finishGroup(false);
+      const { date, weekday } = asRecord(data);
+      const label = typeof date === "string" && date.trim() ? date.trim() : text.trim();
+      if (label) {
+        items.push({
+          kind: "date",
+          key,
+          date: label,
+          ...(typeof weekday === "string" && weekday ? { weekday } : {}),
+        });
+      }
+    } else if (compaction) {
       if (!first) continue;
       finishGroup(false);
       const { tokensBefore, tokensAfter } = asRecord(data);
@@ -220,6 +236,13 @@ export function reduceTranscript(
             ? tokensBefore - tokensAfter
             : undefined,
       });
+    } else if (kind === "eevee.router-message") {
+      finishGroup(false);
+      turnStartedAt = at;
+      lastActivityAt = at;
+      if (text.trim()) {
+        items.push({ kind: "notice", key, text, from: "router" });
+      }
     } else if (notice) {
       if (text.trim()) {
         const { type, workerId } = asRecord(data);
@@ -464,6 +487,7 @@ export function findMatches(items: readonly TranscriptItem[], query: string): Fi
     }
   }
   for (const item of items) {
+    if (item.kind === "date") continue;
     if (item.kind !== "worked") collect(item.text, item.key);
     else {
       collect("Worked", item.key, item.key);

@@ -789,7 +789,7 @@ test("failed and stopped Workers can resume their transcript, and failure feeds 
     const brain: FauxResponseFactory = async (context, options) => {
       const last = lastMessage(context);
       const prompt = last === undefined ? "" : messageText(last);
-      if (/^Today: [^\n]+\n\nfirst attempt$/.test(prompt)) {
+      if (prompt === "first attempt") {
         return fauxAssistantMessage("", {
           stopReason: "error",
           errorMessage: "worker fixture failure",

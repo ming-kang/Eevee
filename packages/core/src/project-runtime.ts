@@ -37,7 +37,7 @@ import {
   type Worker,
 } from "@eevee/protocol";
 import { localCalendarDate } from "./date-anchor.ts";
-import { ProjectIndexDoc, readInboxItems } from "./docs.ts";
+import { DATE_ANCHOR_ENTRY_KIND, ProjectIndexDoc, readInboxItems } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import type { OpenProjectDeps, ProjectMemoryHandle } from "./project.ts";
 import { defaultWorkerModel, type ProjectConfig } from "./project-config.ts";
@@ -168,7 +168,8 @@ export class ProjectRuntime {
         registry: this.#registry,
         config: () => this.#config(),
         dispatch: (input, context) => this.dispatch(input, context),
-        message: (id, content, context) => this.messageWorker(id, content, context),
+        message: (id, content, context) =>
+          this.messageWorker(id, content, context, { from: "router" }),
         stop: (id, context) => stopWorker(this.#requireHarness(), id, context),
         contextDirs: this.#deps.contextDirs,
         extensions: this.#deps.extensions,
@@ -321,19 +322,24 @@ export class ProjectRuntime {
     await this.#deps.assertReady?.("router");
     const harness = this.#requireHarness();
     const root = this.#requireRoot();
+    const { date, weekday, timeZone } = localCalendarDate();
     await harness.commit(async (tx) => {
       const index = await tx.doc(ProjectIndexDoc);
-      const { date, weekday, timeZone } = localCalendarDate();
-      let input = content;
       if (index.routerInputDate !== date) {
         const anchor = `[Date: ${date} ${weekday}, ${timeZone}]`;
-        input =
-          typeof content === "string"
-            ? `${anchor}\n\n${content}`
-            : [{ type: "text", text: anchor }, ...content];
+        await root.admit(tx, {
+          type: "write",
+          entry: {
+            kind: DATE_ANCHOR_ENTRY_KIND,
+            model: [{ role: "user", content: anchor, timestamp: Date.now() }],
+            data: { date, timeZone, ...(weekday === undefined ? {} : { weekday }) },
+          },
+        });
         index.routerInputDate = date;
       }
-      await root.admit(tx, { type: "input", content: input, whenBusy: "steer" });
+    }, context);
+    await harness.commit(async (tx) => {
+      await root.admit(tx, { type: "input", content, whenBusy: "steer" });
     }, context);
     return readRouterSummary(harness, context);
   }
@@ -407,8 +413,13 @@ export class ProjectRuntime {
     return dispatchWorker(this.#requireHarness(), this.#launcher, input, context);
   }
 
-  messageWorker(id: string, content: string, context: Context): Promise<Worker> {
-    return messageWorker(this.#requireHarness(), id, content, context);
+  messageWorker(
+    id: string,
+    content: string,
+    context: Context,
+    options?: { readonly from?: "router" },
+  ): Promise<Worker> {
+    return messageWorker(this.#requireHarness(), id, content, context, options);
   }
 
   async resolveWorkerConversation(id: string, context: Context): Promise<Conversation> {

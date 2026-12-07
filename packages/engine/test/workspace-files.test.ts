@@ -291,13 +291,10 @@ test("HTTP API lists project files and accepts multimodal payloads larger than 2
       const userMsg = seenUserMessages[0];
       assert.equal(userMsg?.role, "user");
       assert.ok(Array.isArray(userMsg.content));
-      const [date, ...content] = userMsg.content;
-      assert.equal(date?.type, "text");
-      assert.match(date.text, /^\[Date: \d{4}-\d{2}-\d{2} [A-Za-z]+, [^\]]+\]$/);
-      assert.equal(content[0]?.type, "image");
-      assert.equal(content[1]?.type, "text");
-      assert.equal(parseFilePart(content[1]?.text ?? "")?.path, "src/app.ts");
-      assert.deepEqual(content[2], { type: "text", text: "Review @src/app.ts" });
+      assert.equal(userMsg.content[0]?.type, "image");
+      assert.equal(userMsg.content[1]?.type, "text");
+      assert.equal(parseFilePart(userMsg.content[1]?.text ?? "")?.path, "src/app.ts");
+      assert.deepEqual(userMsg.content[2], { type: "text", text: "Review @src/app.ts" });
     } finally {
       await server.close();
       await engine.close();

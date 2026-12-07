@@ -47,32 +47,38 @@ export function AssistantFooter({
     window.clearTimeout(timeout.current);
     timeout.current = window.setTimeout(() => setFeedback(undefined), 1500);
   }
+  const meta = [
+    model,
+    durationMs !== undefined ? duration(durationMs) : undefined,
+    speed !== undefined ? t("{speed} tok/s", { speed }) : undefined,
+  ].filter((part): part is string => Boolean(part));
   return (
     <footer className="assistant-footer">
       <button
-        className="transcript-action"
+        className="footer-icon-action"
         type="button"
-        aria-label={t("Copy reply Markdown")}
+        title={t(feedback ?? "Copy")}
+        aria-label={t(feedback ?? "Copy reply Markdown")}
         onClick={() => void copy()}
       >
         {feedback === "Copied" ? <Check /> : <Copy />}
-        <span aria-live="polite">{t(feedback ?? "Copy")}</span>
       </button>
       {quote && (
-        <button type="button" className="transcript-action" onClick={() => quote(text)}>
-          <Quote /> {t("Quote")}
+        <button
+          type="button"
+          className="footer-icon-action"
+          title={t("Quote")}
+          aria-label={t("Quote")}
+          onClick={() => quote(text)}
+        >
+          <Quote />
         </button>
       )}
-      {speed !== undefined && (
-        <span className="assistant-speed tabular-nums">{t("{speed} tok/s", { speed })}</span>
-      )}
-      {model && (
-        <span className="truncate" title={model}>
-          {model}
+      {!!meta.length && (
+        <span className="assistant-meta tabular-nums" title={meta.join(" · ")}>
+          {meta.join(" · ")}
         </span>
       )}
-      {model && durationMs !== undefined && <span aria-hidden="true">·</span>}
-      {durationMs !== undefined && <span className="tabular-nums">{duration(durationMs)}</span>}
     </footer>
   );
 }

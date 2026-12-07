@@ -25,7 +25,12 @@ import {
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import { parseNoticeData } from "@eevee/protocol";
 import { localCalendarDate } from "../src/date-anchor.ts";
-import { NOTICE_ENTRY_KIND, WorkerReportsDoc } from "../src/docs.ts";
+import {
+  DATE_ANCHOR_ENTRY_KIND,
+  NOTICE_ENTRY_KIND,
+  ROUTER_MESSAGE_ENTRY_KIND,
+  WorkerReportsDoc,
+} from "../src/docs.ts";
 import { openProject } from "../src/index.ts";
 import { routerOpening } from "../src/project-runtime.ts";
 import { QuiescenceLatch } from "../src/quiescence-latch.ts";
@@ -64,9 +69,14 @@ test("Worker pump admits FIFO up to its cap, batches completion, and keeps the p
       return fauxAssistantMessage("Acknowledged.");
     }
     if (message?.role === "toolResult") return fauxAssistantMessage("Worker A done.");
-    const id = text.match(/Run ([A-D])$/)?.[1];
+    const id = text.match(/^Run ([A-D])$/)?.[1];
     if (id === undefined) return fauxAssistantMessage("Unexpected input.");
-    assert.match(text, /^Today: \d{4}-\d{2}-\d{2} \([^)]+\)/);
+    assert.ok(
+      context.messages.some(
+        (item) =>
+          item.role === "user" && /^Today: \d{4}-\d{2}-\d{2} \([^)]+\)$/.test(messageText(item)),
+      ),
+    );
     starts.push(id);
     await (id === "A" || id === "B" ? first.promise : later.promise);
     return id === "A"
@@ -191,15 +201,36 @@ test("Router anchors only the first user message of each local calendar day", as
       await waitFor(async () => (await project.state()).quiescent === true, "Router reply");
     }
     const entries = await project.router.entries({ order: "ascending" }, 100);
+    const { timeZone } = localCalendarDate(firstDay);
+    const anchors = entries.items.filter((entry) => entry.kind === DATE_ANCHOR_ENTRY_KIND);
+    assert.deepEqual(
+      anchors.map((entry) => entry.data),
+      [
+        { date: "2026-12-07", weekday: "Mon", timeZone },
+        { date: "2026-12-08", weekday: "Tue", timeZone },
+      ],
+    );
     const users = entries.items
       .flatMap((entry) => entry.model ?? [])
       .filter((message) => message.role === "user");
-    const { timeZone } = localCalendarDate(firstDay);
     assert.deepEqual(users.map(messageText), [
-      `[Date: 2026-12-07 Mon, ${timeZone}]\n\nfirst`,
+      `[Date: 2026-12-07 Mon, ${timeZone}]`,
+      "first",
       "second",
-      `[Date: 2026-12-08 Tue, ${timeZone}]\n\nthird`,
+      `[Date: 2026-12-08 Tue, ${timeZone}]`,
+      "third",
     ]);
+    const worker = await project.workers.dispatch({ prompt: "Check date entry" });
+    await waitFor(
+      async () =>
+        (await project.workers.entries(worker.id, { order: "ascending" }, 20)).items.some(
+          (entry) => entry.kind === ROUTER_MESSAGE_ENTRY_KIND,
+        ),
+      "worker router message entry",
+    );
+    const workerEntries = await project.workers.entries(worker.id, { order: "ascending" }, 20);
+    assert.ok(workerEntries.items.some((entry) => entry.kind === DATE_ANCHOR_ENTRY_KIND));
+    assert.ok(workerEntries.items.some((entry) => entry.kind === ROUTER_MESSAGE_ENTRY_KIND));
     assert.ok(
       !entries.items
         .filter((entry) => SystemEntry.is(entry))
