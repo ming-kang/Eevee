@@ -11,6 +11,7 @@ import {
   Pencil,
   RefreshCw,
   Search,
+  Trash2,
   X,
 } from "lucide-react";
 import {
@@ -30,8 +31,10 @@ import {
   documentTabId,
   openDocumentTab,
 } from "./document-tabs.ts";
+import { useI18n } from "./i18n.tsx";
 import { Code, Markdown } from "./markdown.tsx";
 import { languageFor, parseTable, previewKind, workspaceUrl } from "./preview.ts";
+import { showToast } from "./toast.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
 
 function NoteEditor({
@@ -43,6 +46,7 @@ function NoteEditor({
   note: Note;
   onDirty: (id: string, dirty: boolean) => void;
 }) {
+  const { t } = useI18n();
   const [base, setBase] = useState(note);
   const [title, setTitle] = useState(note.title);
   const [content, setContent] = useState(note.content);
@@ -73,6 +77,7 @@ function NoteEditor({
       setBase(result.note);
       setTitle(result.note.title);
       setContent(result.note.content);
+      showToast("Note saved");
     });
   }
   return (
@@ -92,7 +97,7 @@ function NoteEditor({
       <div className="panel-tools">
         <input
           className="note-title"
-          aria-label="Note title"
+          aria-label={t("Note title")}
           value={title}
           disabled={action.busy}
           onChange={(event) => setTitle(event.target.value)}
@@ -101,15 +106,31 @@ function NoteEditor({
         <button
           type="button"
           className="icon"
-          aria-label={preview ? "Edit Markdown" : "Preview Markdown"}
-          title={preview ? "Edit Markdown" : "Preview Markdown"}
+          aria-label={preview ? t("Edit Markdown") : t("Preview Markdown")}
+          title={preview ? t("Edit Markdown") : t("Preview Markdown")}
           aria-pressed={preview}
           onClick={() => setPreview(!preview)}
         >
           {preview ? <Pencil /> : <Eye />}
         </button>
         <button type="submit" className="primary" disabled={!dirty || action.busy || !title.trim()}>
-          Save
+          {t("Save")}
+        </button>
+        <button
+          type="button"
+          className="icon"
+          aria-label={t("Delete note")}
+          title={t("Delete note")}
+          disabled={action.busy}
+          onClick={() => {
+            if (!window.confirm(t("Delete this note?"))) return;
+            void action.run(async () => {
+              await api.deleteNote(projectId, note.id);
+              showToast("Note deleted");
+            });
+          }}
+        >
+          <Trash2 />
         </button>
       </div>
       <ErrorLine message={action.error} />
@@ -120,8 +141,8 @@ function NoteEditor({
       ) : (
         <textarea
           className="note-editor"
-          aria-label="Note Markdown"
-          placeholder="Write a note…"
+          aria-label={t("Note Markdown")}
+          placeholder={t("Write a note…")}
           value={content}
           disabled={action.busy}
           onChange={(event) => setContent(event.target.value)}
@@ -132,9 +153,10 @@ function NoteEditor({
 }
 
 function Table({ source, delimiter }: { source: string; delimiter: "," | "\t" }) {
+  const { t } = useI18n();
   const rows = useMemo(() => parseTable(source, delimiter, 251), [source, delimiter]);
   const [headers, ...body] = rows;
-  if (!headers) return <Empty>Empty table.</Empty>;
+  if (!headers) return <Empty>{t("Empty table.")}</Empty>;
   return (
     <div className="table-preview scroll">
       <table>
@@ -160,7 +182,7 @@ function Table({ source, delimiter }: { source: string; delimiter: "," | "\t" })
           ))}
         </tbody>
       </table>
-      {rows.length > 250 && <Empty>Showing the first 250 rows.</Empty>}
+      {rows.length > 250 && <Empty>{t("Showing the first 250 rows.")}</Empty>}
     </div>
   );
 }
@@ -182,6 +204,7 @@ function FilePreview({
   file: WorkspaceFile;
   directory: string;
 }) {
+  const { t } = useI18n();
   const url = workspaceUrl(projectId, file);
   const separator = windowsDirectory.test(directory) ? "\\" : "/";
   const fullPath = `${directory.endsWith(separator) ? directory : directory + separator}${file.path.replaceAll("/", separator)}`;
@@ -217,7 +240,7 @@ function FilePreview({
   const refreshing =
     revision > 0 && (media ? loadedMedia !== revision : !result.error && result.data === undefined);
   return (
-    <section className="pane" aria-label="File preview">
+    <section className="pane" aria-label={t("File preview")}>
       <header className="panel-tools preview-tools">
         <div className="file-breadcrumb" title={fullPath}>
           <span className="truncate">{directoryName(directory)}</span>
@@ -229,8 +252,8 @@ function FilePreview({
         <button
           type="button"
           className="icon"
-          aria-label="Refresh file"
-          title="Refresh file"
+          aria-label={t("Refresh file")}
+          title={t("Refresh file")}
           disabled={kind === "download" || refreshing}
           aria-busy={refreshing}
           onClick={() => {
@@ -243,13 +266,14 @@ function FilePreview({
         <button
           type="button"
           className="icon"
-          aria-label={copied ? "Path copied" : "Copy path"}
-          title={copied ? "Path copied" : "Copy path"}
+          aria-label={copied ? t("Path copied") : t("Copy path")}
+          title={copied ? t("Path copied") : t("Copy path")}
           disabled={copy.busy}
           onClick={() =>
             void copy.run(async () => {
               await navigator.clipboard.writeText(fullPath);
               setCopied(true);
+              showToast("Path copied");
             })
           }
         >
@@ -259,8 +283,8 @@ function FilePreview({
           className="icon"
           href={url}
           download={file.name}
-          aria-label={`Download ${file.name}`}
-          title="Download file"
+          aria-label={t("Download {name}", { name: file.name })}
+          title={t("Download file")}
         >
           <Download />
         </a>
@@ -268,8 +292,8 @@ function FilePreview({
       <ErrorLine
         message={copy.error || result.error || (imageError ? "Image is unavailable." : undefined)}
       />
-      {kind === "download" && <Empty>No preview available.</Empty>}
-      {tooLarge && <Empty>File is too large to preview.</Empty>}
+      {kind === "download" && <Empty>{t("No preview available.")}</Empty>}
+      {tooLarge && <Empty>{t("File is too large to preview.")}</Empty>}
       {kind === "pdf" && (
         <iframe
           key={mediaUrl}
@@ -297,7 +321,7 @@ function FilePreview({
         !tooLarge &&
         !result.error &&
         (result.data === undefined ? (
-          <Empty>Loading…</Empty>
+          <Empty>{t("Loading…")}</Empty>
         ) : kind === "markdown" ? (
           <div className="scroll document-prose">
             <Markdown source={result.data} />
@@ -324,6 +348,7 @@ export function Documents({
   documents: DocumentTabs;
   setDocuments: Dispatch<SetStateAction<DocumentTabs>>;
 }) {
+  const { t } = useI18n();
   const dirtyNotes = useRef(new Set<string>());
   const onDirty = useCallback((id: string, dirty: boolean) => {
     if (dirty) dirtyNotes.current.add(id);
@@ -336,21 +361,21 @@ export function Documents({
     if (
       tab.kind === "note" &&
       dirtyNotes.current.has(tab.noteId) &&
-      !window.confirm("Discard unsaved changes?")
+      !window.confirm(t("Discard unsaved changes?"))
     )
       return;
     setDocuments((current) => closeDocumentTab(current, documentTabId(tab)));
   }
   return (
     <>
-      <nav className="document-tabs" aria-label="Open documents">
+      <nav className="document-tabs" aria-label={t("Open documents")}>
         <button
           type="button"
           className="document-files"
           aria-pressed={documents.active === null}
           onClick={() => setDocuments((current) => ({ ...current, active: null }))}
         >
-          <Folder /> Files
+          <Folder /> {t("Files")}
         </button>
         <div className="document-tab-strip">
           {documents.tabs.map((tab) => {
@@ -382,8 +407,8 @@ export function Documents({
                 <button
                   type="button"
                   className="document-tab-close"
-                  aria-label={`Close ${title}`}
-                  title={`Close ${title}`}
+                  aria-label={t("Close {name}", { name: title })}
+                  title={t("Close {name}", { name: title })}
                   onClick={() => close(tab)}
                 >
                   <X />
@@ -416,7 +441,7 @@ export function Documents({
               {note ? (
                 <NoteEditor projectId={project.id} note={note} onDirty={onDirty} />
               ) : (
-                <Empty>Loading note…</Empty>
+                <Empty>{t("Loading note…")}</Empty>
               )}
             </div>
           );
@@ -444,6 +469,7 @@ function FileBrowser({
   hidden: boolean;
   open: (file: WorkspaceFile) => void;
 }) {
+  const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [settledQuery, setSettledQuery] = useState("");
   useEffect(() => {
@@ -462,21 +488,21 @@ function FileBrowser({
   const result = useQuery(load, project.updatedAt);
   const resultFiles = result.data?.files;
   return (
-    <section className="pane" hidden={hidden} aria-label="Workspace files">
+    <section className="pane" hidden={hidden} aria-label={t("Workspace files")}>
       <div className="panel-tools search">
         <Search />
         <input
           type="search"
-          aria-label="Search workspace files"
-          placeholder="Search files…"
+          aria-label={t("Search workspace files")}
+          placeholder={t("Search files…")}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
       </div>
       <div className="scroll file-list">
         <ErrorLine message={result.error} />
-        {!resultFiles && !result.error && <Empty>Loading…</Empty>}
-        {resultFiles && !resultFiles.length && <Empty>No files found.</Empty>}
+        {!resultFiles && !result.error && <Empty>{t("Loading…")}</Empty>}
+        {resultFiles && !resultFiles.length && <Empty>{t("No files found.")}</Empty>}
         {project.workspaces.map((directory, index) => {
           const matches = resultFiles?.filter((item) => item.workspace === index);
           if (!matches?.length) return null;
@@ -501,7 +527,7 @@ function FileBrowser({
             </section>
           );
         })}
-        {resultFiles?.length === 100 && <Empty>Showing 100 matches.</Empty>}
+        {resultFiles?.length === 100 && <Empty>{t("Showing 100 matches.")}</Empty>}
       </div>
     </section>
   );

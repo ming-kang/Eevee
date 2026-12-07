@@ -1,7 +1,10 @@
 import { type MouseEvent, useMemo } from "react";
+import { useI18n } from "./i18n.tsx";
+import type { Translate } from "./i18n-core.ts";
 import { highlightCode, renderMarkdown } from "./render-markdown.ts";
+import { showToast } from "./toast.tsx";
 
-async function handleCodeAction(event: MouseEvent<HTMLDivElement>) {
+async function handleCodeAction(event: MouseEvent<HTMLDivElement>, t: Translate) {
   if (!(event.target instanceof Element)) return;
   const button = event.target.closest<HTMLButtonElement>("button[data-code-action]");
   const fence = button?.closest(".fenced-code");
@@ -15,24 +18,27 @@ async function handleCodeAction(event: MouseEvent<HTMLDivElement>) {
   if (code === undefined || code === null) return;
   try {
     await navigator.clipboard.writeText(code);
-    button.textContent = "✓ Copied";
+    button.textContent = `✓ ${t("Copied")}`;
+    showToast("Code copied");
   } catch {
-    button.textContent = "Copy failed";
+    button.textContent = t("Copy failed");
+    showToast("Copy failed");
   }
   button.setAttribute("aria-label", button.textContent);
   window.setTimeout(() => {
-    button.textContent = "Copy";
-    button.setAttribute("aria-label", "Copy code");
+    button.textContent = t("Copy");
+    button.setAttribute("aria-label", t("Copy code"));
   }, 1500);
 }
 
 export function Markdown({ source }: { source: string }) {
-  const html = useMemo(() => ({ __html: renderMarkdown(source) }), [source]);
+  const { locale, t } = useI18n();
+  const html = useMemo(() => ({ __html: renderMarkdown(source, locale) }), [source, locale]);
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: delegates native button activation.
     <div
       className="markdown"
-      onClick={(event) => void handleCodeAction(event)}
+      onClick={(event) => void handleCodeAction(event, t)}
       // biome-ignore lint/security/noDangerouslySetInnerHtml: rendered by our restricted Markdown renderer.
       dangerouslySetInnerHTML={html}
     />

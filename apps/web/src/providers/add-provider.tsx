@@ -6,6 +6,7 @@ import type {
 import { ScanSearch } from "lucide-react";
 import { useState } from "react";
 import { api, useAction } from "../api.ts";
+import { useI18n } from "../i18n.tsx";
 import { headerRows, headerValues } from "../provider-form.ts";
 import { Dialog, ErrorLine } from "../ui.tsx";
 import { type DiscoveredModels, Discovery } from "./discovery.tsx";
@@ -20,9 +21,10 @@ export function AddProvider({
   close: () => void;
   added: (provider: ProviderDetail) => void;
 }) {
+  const { t } = useI18n();
   const [mode, setMode] = useState<"builtin" | "custom">("builtin");
   return (
-    <Dialog title="Add provider" className="provider-modal" onClose={close}>
+    <Dialog title={t("Add provider")} className="provider-modal" onClose={close}>
       <div className="provider-modal-body">
         <fieldset className="segments provider-mode" aria-label="Provider source">
           <button
@@ -31,7 +33,7 @@ export function AddProvider({
             aria-pressed={mode === "builtin"}
             onClick={() => setMode("builtin")}
           >
-            Built-in
+            {t("Built-in")}
           </button>
           <button
             className="tab"
@@ -39,7 +41,7 @@ export function AddProvider({
             aria-pressed={mode === "custom"}
             onClick={() => setMode("custom")}
           >
-            Custom
+            {t("Custom")}
           </button>
         </fieldset>
         {mode === "builtin" ? (
@@ -59,6 +61,7 @@ function Builtin({
   catalog?: ProviderCatalogResponse;
   added: (provider: ProviderDetail) => void;
 }) {
+  const { t } = useI18n();
   const [id, setId] = useState("");
   const [key, setKey] = useState("");
   const action = useAction();
@@ -110,7 +113,7 @@ function Builtin({
           </div>
           {provider.authMethods.apiKey && (
             <div className="grid gap-1.5">
-              <p className="font-medium">API key</p>
+              <p className="font-medium">{t("API key")}</p>
               <SecretInput key={id} value={key} change={setKey} placeholder="Optional" />
             </div>
           )}
@@ -135,6 +138,7 @@ function Custom({
   catalog?: ProviderCatalogResponse;
   added: (provider: ProviderDetail) => void;
 }) {
+  const { t } = useI18n();
   const [id, setId] = useState("");
   const [name, setName] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
@@ -214,7 +218,7 @@ function Custom({
           <ApiSelect apis={catalog?.supportedApis ?? []} value={apiType} change={setApiType} />
         </div>
         <div className="grid gap-1.5">
-          <p className="font-medium">API key</p>
+          <p className="font-medium">{t("API key")}</p>
           <SecretInput value={key} change={setKey} placeholder="Optional" />
         </div>
         <details className="provider-advanced">
@@ -254,7 +258,8 @@ function Custom({
           <ScanSearch /> {probe.busy ? "Probing…" : "Probe draft"}
         </button>
         <button type="submit" className="primary" disabled={action.busy || probe.busy}>
-          Add provider{selected.length ? ` + ${selected.length} models` : ""}
+          {t("Add provider")}
+          {selected.length ? ` + ${selected.length} models` : ""}
         </button>
       </div>
     </form>

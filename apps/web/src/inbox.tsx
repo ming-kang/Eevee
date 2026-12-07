@@ -2,10 +2,12 @@ import type { InboxItem } from "@eevee/protocol";
 import { Inbox as InboxIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { api, useAction } from "./api.ts";
+import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
 
 function Item({ projectId, item }: { projectId: string; item: InboxItem }) {
+  const { t } = useI18n();
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [response, setResponse] = useState("");
   const action = useAction();
@@ -57,8 +59,8 @@ function Item({ projectId, item }: { projectId: string; item: InboxItem }) {
                   </div>
                 )}
                 <input
-                  aria-label={`Answer ${index + 1}`}
-                  placeholder="Answer"
+                  aria-label={t("Answer {count}", { count: index + 1 })}
+                  placeholder={t("Answer")}
                   value={answers[index] ?? ""}
                   onChange={(event) => setAnswers({ ...answers, [index]: event.target.value })}
                 />
@@ -73,8 +75,8 @@ function Item({ projectId, item }: { projectId: string; item: InboxItem }) {
           <Markdown source={payload.summary} />
           {pending ? (
             <textarea
-              aria-label="Response"
-              placeholder="Response"
+              aria-label={t("Response")}
+              placeholder={t("Response")}
               rows={3}
               value={response}
               onChange={(event) => setResponse(event.target.value)}
@@ -103,11 +105,11 @@ function Item({ projectId, item }: { projectId: string; item: InboxItem }) {
               })
             }
           >
-            Dismiss
+            {t("Dismiss")}
           </button>
           {payload.kind !== "failure" && (
             <button type="submit" className="primary" disabled={!canAnswer || action.busy}>
-              Answer
+              {t("Answer")}
             </button>
           )}
         </div>
@@ -127,21 +129,22 @@ export function Inbox({
   start?: ReactNode;
   end?: ReactNode;
 }) {
+  const { t } = useI18n();
   const pending = items.filter((item) => item.status === "pending");
   const resolved = items.filter((item) => item.status !== "pending");
   return (
-    <section className="pane" aria-label="Inbox">
+    <section className="pane" aria-label={t("Inbox")}>
       <header className="bar">
         <div className="header-lead">
           {start}
           <h1>
-            <InboxIcon /> Inbox
+            <InboxIcon /> {t("Inbox")}
           </h1>
         </div>
         {end}
       </header>
       <div className="scroll inset stack">
-        {!pending.length && <Empty>Inbox is clear.</Empty>}
+        {!pending.length && <Empty>{t("Inbox is clear.")}</Empty>}
         {pending.map((item) => (
           <Item key={item.id} projectId={projectId} item={item} />
         ))}

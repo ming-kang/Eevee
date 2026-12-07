@@ -2,6 +2,7 @@
 
 @import "./styles/tokens.css";
 @import "./styles/settings.css";
+@import "./styles/global-commands.css";
 
 @layer base {
   html { font-size: 15px; }
@@ -368,7 +369,7 @@
   .welcome .project-avatar { @apply size-20; }
   .welcome h1 { @apply text-2xl tracking-tight; }
   .modal { @apply fixed overflow-auto border border-line bg-canvas text-ink; box-shadow: var(--ev-shadow-prominent); }
-  .modal[open] { animation: ev-rise var(--ev-fast) var(--ev-ease-out); }
+  .modal[open] { animation: ev-modal-fade var(--ev-fast) var(--ev-ease-out); }
   .modal { @apply inset-0 m-auto max-h-[90dvh] w-[min(34rem,calc(100vw-2rem))] rounded-2xl; }
   .modal::backdrop { background: var(--ev-backdrop); }
   .dialog-body { @apply p-4 sm:p-5; }
@@ -411,6 +412,10 @@
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+@keyframes ev-modal-fade {
+  from { opacity: 0; }
 }
 
 @media (880px < width <= 1200px) {

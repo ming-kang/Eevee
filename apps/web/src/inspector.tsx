@@ -14,16 +14,27 @@ import {
   Plus,
   RefreshCw,
   Square,
+  Trash2,
   Workflow,
 } from "lucide-react";
-import { type Dispatch, type ReactNode, type SetStateAction, useCallback, useState } from "react";
+import {
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { api, useAction, useQuery } from "./api.ts";
 import type { BoardSelection } from "./board.ts";
 import { Transcript, useConversation } from "./conversation.tsx";
 import type { DocumentTabs } from "./document-tabs.ts";
 import { Documents } from "./documents.tsx";
 import { workerDraftKey } from "./drafts.ts";
+import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
+import { showToast } from "./toast.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
 import { useDraft } from "./use-draft.ts";
 
@@ -35,10 +46,11 @@ const tabs = [
 type Tab = (typeof tabs)[number][0];
 
 function WorkerStatus({ worker }: { worker: Worker }) {
+  const { t } = useI18n();
   return (
     <span className="status" data-status={worker.status}>
       <span className="ev-dot" aria-hidden="true" />
-      {worker.status}
+      {t(worker.status)}
     </span>
   );
 }
@@ -52,8 +64,9 @@ function TicketToggle({
   projectId: string;
   action: ReturnType<typeof useAction>;
 }) {
+  const { t } = useI18n();
   const done = ticket.status === "done";
-  const label = done ? "Reopen ticket" : "Mark ticket done";
+  const label = t(done ? "Reopen ticket" : "Mark ticket done");
   return (
     <button
       type="button"
@@ -79,6 +92,7 @@ export function BoardDetail({
   ticket,
   expanded,
   inactive,
+  notice,
   start,
   close,
   togglePlacement,
@@ -88,13 +102,15 @@ export function BoardDetail({
   ticket?: Ticket;
   expanded: boolean;
   inactive: boolean;
+  notice?: ReactNode;
   start?: ReactNode;
   close: () => void;
   togglePlacement: () => void;
 }) {
+  const { t } = useI18n();
   const action = useAction();
-  const backLabel = expanded ? "Back to Router" : "Back to Board";
-  const placementLabel = expanded ? "Dock to right" : "Expand to center";
+  const backLabel = t(expanded ? "Back to Router" : "Back to Board");
+  const placementLabel = t(expanded ? "Dock to right" : "Expand to center");
   const title = ticket?.title ?? (worker?.description || worker?.id);
   const [contextOpen, setContextOpen] = useState<boolean>();
   const body = ticket?.body;
@@ -104,10 +120,11 @@ export function BoardDetail({
     <section
       className="pane board-detail"
       data-expanded={expanded}
-      aria-label="Board detail"
+      aria-label={t("Board detail")}
       aria-hidden={inactive || undefined}
       inert={inactive}
     >
+      {notice}
       <header className={expanded ? "bar board-detail-tools" : "board-detail-tools"}>
         {start}
         <button
@@ -118,16 +135,35 @@ export function BoardDetail({
           onClick={close}
         >
           <ArrowLeft />
-          {expanded && "Router"}
+          {expanded && t("Router")}
         </button>
         <div className="grow" />
         {worker && <WorkerStatus worker={worker} />}
+        {ticket && (
+          <button
+            type="button"
+            className="icon"
+            aria-label={t("Delete ticket")}
+            title={t("Delete ticket")}
+            disabled={action.busy}
+            onClick={() => {
+              if (!window.confirm(t("Delete this ticket?"))) return;
+              void action.run(async () => {
+                await api.deleteTicket(projectId, ticket.id);
+                showToast("Ticket deleted");
+                close();
+              });
+            }}
+          >
+            <Trash2 />
+          </button>
+        )}
         {worker?.status === "running" && (
           <button
             type="button"
             className="icon"
-            aria-label="Stop worker"
-            title="Stop worker"
+            aria-label={t("Stop worker")}
+            title={t("Stop worker")}
             disabled={action.busy}
             onClick={() =>
               void action.run(async () => {
@@ -164,7 +200,7 @@ export function BoardDetail({
                 onClick={() => setContextOpen(!showContext)}
               >
                 <ChevronRight />
-                <span>Ticket context</span>
+                <span>{t("Ticket context")}</span>
                 {!showContext && (
                   <span className="truncate ticket-summary">
                     {body.trim().split(/\r?\n/, 1)[0]}
@@ -181,7 +217,7 @@ export function BoardDetail({
             <Markdown source={body} />
           ))}
         {ticket?.progress?.trim() && <div className="ticket-banner">{ticket.progress}</div>}
-        {!worker && !body && !ticket?.progress?.trim() && <Empty>No details.</Empty>}
+        {!worker && !body && !ticket?.progress?.trim() && <Empty>{t("No details.")}</Empty>}
       </div>
       {worker && <WorkerExecution key={worker.id} projectId={projectId} worker={worker} />}
     </section>
@@ -189,6 +225,7 @@ export function BoardDetail({
 }
 
 function WorkerExecution({ projectId, worker }: { projectId: string; worker: Worker }) {
+  const { t } = useI18n();
   const connect = useCallback(
     (signal: AbortSignal) => api.streamWorker(projectId, worker.id, { signal }),
     [projectId, worker.id],
@@ -209,14 +246,14 @@ function WorkerExecution({ projectId, worker }: { projectId: string; worker: Wor
     <div className="pane worker-execution">
       <ErrorLine message={sendError || storageError || error} />
       {report && (
-        <nav className="worker-views" aria-label="Worker views">
+        <nav className="worker-views" aria-label={t("Worker views")}>
           <button
             type="button"
             className="tab"
             aria-pressed={!showTranscript}
             onClick={() => setShowTranscript(false)}
           >
-            Report
+            {t("Report")}
           </button>
           <button
             type="button"
@@ -224,7 +261,7 @@ function WorkerExecution({ projectId, worker }: { projectId: string; worker: Wor
             aria-pressed={showTranscript}
             onClick={() => setShowTranscript(true)}
           >
-            Transcript
+            {t("Transcript")}
           </button>
         </nav>
       )}
@@ -236,7 +273,7 @@ function WorkerExecution({ projectId, worker }: { projectId: string; worker: Wor
         <Transcript
           key={view?.conversation.id}
           view={view}
-          empty="No worker messages."
+          empty={t("No worker messages.")}
           loadEarlier={async (before) => {
             const result = await api.listWorkerEntries(projectId, worker.id, {
               maxEntryId: before - 1,
@@ -264,8 +301,8 @@ function WorkerExecution({ projectId, worker }: { projectId: string; worker: Wor
             className="input grow"
             value={draft.text}
             readOnly={busy}
-            placeholder="Message worker…"
-            aria-label="Message worker"
+            placeholder={t("Message worker…")}
+            aria-label={t("Message worker")}
             onChange={(event) => {
               const text = event.target.value;
               store.change((current) => ({ ...current, text }));
@@ -274,7 +311,7 @@ function WorkerExecution({ projectId, worker }: { projectId: string; worker: Wor
           <button
             type="submit"
             className="icon primary"
-            aria-label="Send message to worker"
+            aria-label={t("Send message to worker")}
             disabled={busy || !draft.text.trim()}
           >
             <ArrowUp />
@@ -291,17 +328,25 @@ function Board({
   workers,
   selection,
   open,
+  creating,
+  setCreating,
 }: {
   projectId: string;
   tickets: Ticket[];
   workers: Worker[];
   selection?: BoardSelection;
   open: (selection: BoardSelection) => void;
+  creating: boolean;
+  setCreating: (creating: boolean) => void;
 }) {
-  const [creating, setCreating] = useState(false);
+  const { t } = useI18n();
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [doneOpen, setDoneOpen] = useState<boolean>();
+  const titleInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (creating) titleInput.current?.focus({ preventScroll: true });
+  }, [creating]);
   const action = useAction();
   const workerMap = new Map(workers.map((item) => [item.id, item]));
   const linkedWorkers = new Set(tickets.map((ticket) => ticket.workerId));
@@ -334,14 +379,14 @@ function Board({
   }
 
   return (
-    <section className="board-list scroll" aria-label="Board">
+    <section className="board-list scroll" aria-label={t("Board")}>
       <div className="board-toolbar">
-        <h2>Tickets</h2>
+        <h2>{t("Tickets")}</h2>
         <button
           type="button"
           className="icon button"
-          aria-label="New ticket"
-          title="New ticket"
+          aria-label={t("New ticket")}
+          title={t("New ticket")}
           aria-expanded={creating}
           onClick={() => setCreating(!creating)}
         >
@@ -356,6 +401,7 @@ function Board({
             if (!title.trim()) return;
             void action.run(async () => {
               await api.createTicket(projectId, { title: title.trim(), body: body || undefined });
+              showToast("Ticket created");
               setTitle("");
               setBody("");
               setCreating(false);
@@ -363,26 +409,27 @@ function Board({
           }}
         >
           <input
-            aria-label="Ticket title"
-            placeholder="Title"
+            ref={titleInput}
+            aria-label={t("Ticket title")}
+            placeholder={t("Title")}
             required
             value={title}
             onChange={(event) => setTitle(event.target.value)}
           />
           <textarea
-            aria-label="Ticket description"
-            placeholder="Description (optional)"
+            aria-label={t("Ticket description")}
+            placeholder={t("Description (optional)")}
             rows={2}
             value={body}
             onChange={(event) => setBody(event.target.value)}
           />
           <button type="submit" className="primary" disabled={!title.trim() || action.busy}>
-            Create ticket
+            {t("Create ticket")}
           </button>
         </form>
       )}
       <ErrorLine message={action.error} />
-      {!ordered.length && !orphanWorkers.length && <Empty>No tickets yet.</Empty>}
+      {!ordered.length && !orphanWorkers.length && <Empty>{t("No tickets yet.")}</Empty>}
       {openTickets.map(ticketCard)}
       {orphanWorkers.map((item) => (
         <button
@@ -398,14 +445,14 @@ function Board({
         </button>
       ))}
       {doneTickets.length > 0 && (
-        <section className="board-done" aria-label="Done tickets">
+        <section className="board-done" aria-label={t("Done tickets")}>
           <button
             type="button"
             className="ticket-disclosure"
             aria-expanded={showDone}
             onClick={() => setDoneOpen(!showDone)}
           >
-            <ChevronRight /> Done ({doneTickets.length})
+            <ChevronRight /> {t("Done ({count})", { count: doneTickets.length })}
           </button>
           {showDone && doneTickets.map(ticketCard)}
         </section>
@@ -441,6 +488,7 @@ function MemoryNode({ node, projectId }: { node: MemoryForestNode; projectId: st
 }
 
 function Memory({ projectId }: { projectId: string }) {
+  const { t } = useI18n();
   const [revision, setRevision] = useState(0);
   const load = useCallback(
     (signal: AbortSignal) => api.getProjectMemoryForest(projectId, signal),
@@ -448,24 +496,26 @@ function Memory({ projectId }: { projectId: string }) {
   );
   const { data, error } = useQuery(load, revision);
   return (
-    <section className="pane" aria-label="Memory forest">
+    <section className="pane" aria-label={t("Memory forest")}>
       <header className="panel-tools">
         <h2 className="grow">Dreamer</h2>
         {data && (
           <span className="status">
-            {data.dreamer.failing
-              ? "Failed"
-              : data.dreamer.inFlight
-                ? "Running"
-                : data.dreamer.active
-                  ? "Idle"
-                  : "Inactive"}
+            {t(
+              data.dreamer.failing
+                ? "Failed"
+                : data.dreamer.inFlight
+                  ? "Running"
+                  : data.dreamer.active
+                    ? "Idle"
+                    : "Inactive",
+            )}
           </span>
         )}
         <button
           type="button"
           className="icon"
-          aria-label="Refresh memory"
+          aria-label={t("Refresh memory")}
           onClick={() => setRevision(revision + 1)}
         >
           <RefreshCw />
@@ -473,8 +523,8 @@ function Memory({ projectId }: { projectId: string }) {
       </header>
       <div className="scroll inset">
         <ErrorLine message={error || data?.dreamer.lastError} />
-        {!data && !error && <Empty>Loading…</Empty>}
-        {data && !data.roots.length && <Empty>No memory yet.</Empty>}
+        {!data && !error && <Empty>{t("Loading…")}</Empty>}
+        {data && !data.roots.length && <Empty>{t("No memory yet.")}</Empty>}
         {data?.roots.map((node) => (
           <MemoryNode key={node.label} node={node} projectId={projectId} />
         ))}
@@ -492,6 +542,8 @@ export function Inspector({
   workers,
   tab,
   setTab,
+  creatingTicket,
+  setCreatingTicket,
   selection,
   detailDocked,
   openBoardItem,
@@ -506,21 +558,24 @@ export function Inspector({
   workers: Worker[];
   tab: Tab;
   setTab: (tab: Tab) => void;
+  creatingTicket: boolean;
+  setCreatingTicket: (creating: boolean) => void;
   selection?: BoardSelection;
   detailDocked: boolean;
   openBoardItem: (selection: BoardSelection) => void;
   closed: boolean;
   closePane?: () => void;
 }) {
+  const { t } = useI18n();
   return (
     <aside
       id="workbench-inspector"
       className="inspector pane"
-      aria-label="Inspector"
+      aria-label={t("Inspector")}
       aria-hidden={closed || undefined}
       inert={closed}
     >
-      <nav className="bar tabs" aria-label="Inspector views">
+      <nav className="bar tabs" aria-label={t("Inspector views")}>
         <div className="segments">
           {tabs.map(([id, label, Icon]) => (
             <button
@@ -531,7 +586,7 @@ export function Inspector({
               onClick={() => setTab(id)}
             >
               <Icon />
-              {label}
+              {t(label)}
             </button>
           ))}
         </div>
@@ -540,8 +595,8 @@ export function Inspector({
             type="button"
             className="icon"
             data-pane-control="right-close"
-            aria-label="Collapse inspector"
-            title="Collapse inspector"
+            aria-label={t("Collapse inspector")}
+            title={t("Collapse inspector")}
             aria-controls="workbench-inspector"
             onClick={closePane}
           >
@@ -565,6 +620,8 @@ export function Inspector({
             workers={workers}
             selection={selection}
             open={openBoardItem}
+            creating={creatingTicket}
+            setCreating={setCreatingTicket}
           />
         </div>
       )}

@@ -16,7 +16,11 @@ import { Blocks, Cpu, Palette, Plug, Plus, Sparkles, Trash2, Workflow } from "lu
 import { type ReactNode, useCallback, useState } from "react";
 import { api, useAction, useQuery } from "./api.ts";
 import { Appearance } from "./appearance.tsx";
+import { useI18n } from "./i18n.tsx";
+import type { LocaleKey } from "./i18n-core.ts";
 import { ProvidersTab } from "./providers/workspace.tsx";
+import { refreshReadiness } from "./readiness.tsx";
+import { showToast } from "./toast.tsx";
 import { Dialog, Empty, ErrorLine } from "./ui.tsx";
 
 function SettingsForm({
@@ -28,8 +32,9 @@ function SettingsForm({
   save: () => Promise<void>;
   children: ReactNode;
   disabled?: boolean;
-  label?: string;
+  label?: LocaleKey;
 }) {
+  const { t } = useI18n();
   const action = useAction();
   const [saved, setSaved] = useState(false);
   return (
@@ -41,6 +46,8 @@ function SettingsForm({
         void action.run(async () => {
           await save();
           setSaved(true);
+          refreshReadiness();
+          showToast("Settings saved");
         });
       }}
     >
@@ -51,11 +58,11 @@ function SettingsForm({
       <div className="flex items-center justify-end gap-2">
         {saved && (
           <span className="status" role="status">
-            Saved
+            {t("Saved")}
           </span>
         )}
         <button className="primary" type="submit" disabled={action.busy || disabled}>
-          {label}
+          {t(label)}
         </button>
       </div>
     </form>
@@ -76,13 +83,14 @@ function ModelFields({
   change: (value: ModelChoice | null) => void;
   allowDefault?: boolean;
 }) {
+  const { t } = useI18n();
   const key = value ? modelKey(value) : "";
   const current = models.find((model) => modelKey(choice(model)) === key);
   const levels = current?.supportedThinkingLevels ?? THINKING_LEVELS;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_7.5rem] gap-2">
       <label>
-        Model
+        {t("Model")}
         <select
           value={key}
           required={!allowDefault}
@@ -91,18 +99,18 @@ function ModelFields({
             change(model ? choice(model) : null);
           }}
         >
-          <option value="">{allowDefault ? "Default" : "Select model"}</option>
+          <option value="">{allowDefault ? t("Default") : t("Select model")}</option>
           {value && !current && <option value={key}>{key}</option>}
           {models.map((model) => (
             <option key={modelKey(choice(model))} value={modelKey(choice(model))}>
               {model.name} · {model.provider}
-              {model.available ? "" : " (unavailable)"}
+              {model.available ? "" : ` (${t("Unavailable")})`}
             </option>
           ))}
         </select>
       </label>
       <label>
-        Reasoning
+        {t("Reasoning")}
         <select
           value={value?.thinkingLevel ?? ""}
           disabled={!value}
@@ -115,7 +123,7 @@ function ModelFields({
             })
           }
         >
-          <option value="">Default</option>
+          <option value="">{t("Default")}</option>
           {value?.thinkingLevel && !levels.includes(value.thinkingLevel) && (
             <option value={value.thinkingLevel}>{value.thinkingLevel}</option>
           )}
@@ -160,6 +168,7 @@ function Roles({ settings, models }: { settings: EngineSettings; models: ModelIn
 }
 
 function RolesTab() {
+  const { t } = useI18n();
   const { data, error } = useQuery(api.getSettings);
   const { data: models, error: modelError } = useQuery(loadModels);
   return (
@@ -168,7 +177,7 @@ function RolesTab() {
       {data && models ? (
         <Roles settings={data} models={models.models} />
       ) : (
-        !error && !modelError && <Empty>Loading…</Empty>
+        !error && !modelError && <Empty>{t("Loading…")}</Empty>
       )}
     </>
   );
@@ -181,6 +190,7 @@ function ProfileEditor({
   document: ModelProfilesDocument;
   models: ModelInfo[];
 }) {
+  const { t } = useI18n();
   const [profiles, setProfiles] = useState<
     { key: number; id: string; model: ModelChoice | null; description: string }[]
   >(document.profiles.map((profile, key) => ({ ...profile, key })));
@@ -205,7 +215,7 @@ function ProfileEditor({
           <section key={profile.key} className="settings-card stack">
             <div className="flex items-end gap-2">
               <label className="grow">
-                Profile name
+                {t("Profile name")}
                 <input
                   required
                   value={profile.id}
@@ -215,14 +225,14 @@ function ProfileEditor({
               <button
                 className="icon"
                 type="button"
-                aria-label="Remove profile"
+                aria-label={t("Remove profile")}
                 onClick={() => setProfiles(profiles.filter((item) => item.key !== profile.key))}
               >
                 <Trash2 />
               </button>
             </div>
             <label>
-              Description
+              {t("Description")}
               <input
                 required
                 value={profile.description}
@@ -254,6 +264,7 @@ function ProfileEditor({
 const loadModels = (signal: AbortSignal) => api.listModels({ signal });
 
 function ProfilesTab() {
+  const { t } = useI18n();
   const { data, error } = useQuery(api.getModelProfiles);
   const { data: models, error: modelError } = useQuery(loadModels);
   return (
@@ -262,13 +273,14 @@ function ProfilesTab() {
       {data && models ? (
         <ProfileEditor document={data} models={models.models} />
       ) : (
-        !error && !modelError && <Empty>Loading…</Empty>
+        !error && !modelError && <Empty>{t("Loading…")}</Empty>
       )}
     </>
   );
 }
 
 function SkillsTab({ projectId }: { projectId?: string }) {
+  const { t } = useI18n();
   const [scope, setScope] = useState(projectId);
   const [revision, setRevision] = useState(0);
   const action = useAction();
@@ -278,18 +290,18 @@ function SkillsTab({ projectId }: { projectId?: string }) {
     <div className="stack">
       {projectId && (
         <label>
-          Scope
+          {t("Scope")}
           <select
             value={scope ?? ""}
             onChange={(event) => setScope(event.target.value || undefined)}
           >
-            <option value={projectId}>Project</option>
-            <option value="">Global</option>
+            <option value={projectId}>{t("Project")}</option>
+            <option value="">{t("Global")}</option>
           </select>
         </label>
       )}
       <ErrorLine message={action.error || error} />
-      {data && !data.skills.length && <Empty>No skills found.</Empty>}
+      {data && !data.skills.length && <Empty>{t("No skills found.")}</Empty>}
       {data?.skills.map((skill) => (
         <label className="skill-row" key={skill.path} title={skill.description}>
           <span className="truncate">{skill.name}</span>
@@ -308,8 +320,8 @@ function SkillsTab({ projectId }: { projectId?: string }) {
             }}
           >
             <option value="">Default ({skill.effectiveMode})</option>
-            <option value="model">Model</option>
-            <option value="user">User</option>
+            <option value="model">{t("Model")}</option>
+            <option value="user">{t("User")}</option>
             <option value="disabled">Disabled</option>
           </select>
         </label>
@@ -338,6 +350,7 @@ function McpForm({
   servers: McpServerSnapshot[];
   refresh: () => void;
 }) {
+  const { t } = useI18n();
   const [selected, setSelected] = useState("");
   const [name, setName] = useState("");
   const [config, setConfig] = useState(format(mcpExamples.stdio));
@@ -415,7 +428,7 @@ function McpForm({
         }}
       >
         <label>
-          Server name
+          {t("Server name")}
           <input
             required
             value={name}
@@ -442,7 +455,7 @@ function McpForm({
           </div>
         )}
         <label>
-          Configuration
+          {t("Configuration")}
           <textarea
             className="font-mono"
             spellCheck={false}
@@ -477,6 +490,7 @@ function McpForm({
 }
 
 function McpTab({ projectId }: { projectId?: string }) {
+  const { t } = useI18n();
   const [scope, setScope] = useState<string>();
   const [revision, setRevision] = useState(0);
   const load = useCallback((signal: AbortSignal) => api.mcp(scope).getState(signal), [scope]);
@@ -485,13 +499,13 @@ function McpTab({ projectId }: { projectId?: string }) {
     <div className="stack">
       {projectId && (
         <label>
-          Scope
+          {t("Scope")}
           <select
             value={scope ?? ""}
             onChange={(event) => setScope(event.target.value || undefined)}
           >
-            <option value="">Global</option>
-            <option value={projectId}>Project</option>
+            <option value="">{t("Global")}</option>
+            <option value={projectId}>{t("Project")}</option>
           </select>
         </label>
       )}
@@ -510,20 +524,31 @@ function McpTab({ projectId }: { projectId?: string }) {
 }
 
 const settingsTabs = [
-  ["Models & Providers", Cpu],
-  ["Appearance", Palette],
-  ["Roles", Workflow],
-  ["Profiles", Blocks],
-  ["Skills", Sparkles],
-  ["MCP", Plug],
+  ["providers", "Models & Providers", Cpu],
+  ["appearance", "Appearance", Palette],
+  ["roles", "Roles", Workflow],
+  ["profiles", "Profiles", Blocks],
+  ["skills", "Skills", Sparkles],
+  ["mcp", "MCP", Plug],
 ] as const;
 
-export function Settings({ projectId, close }: { projectId?: string; close: () => void }) {
-  const [tab, setTab] = useState<(typeof settingsTabs)[number][0]>("Models & Providers");
+export type SettingsSection = (typeof settingsTabs)[number][0];
+
+export function Settings({
+  projectId,
+  initialTab = "providers",
+  close,
+}: {
+  projectId?: string;
+  initialTab?: SettingsSection;
+  close: () => void;
+}) {
+  const { t } = useI18n();
+  const [tab, setTab] = useState(initialTab);
   return (
-    <Dialog wide title="Settings" onClose={close}>
-      <nav className="settings-tabs" aria-label="Settings sections">
-        {settingsTabs.map(([item, Icon]) => (
+    <Dialog wide title={t("Settings")} onClose={close}>
+      <nav className="settings-tabs" aria-label={t("Settings sections")}>
+        {settingsTabs.map(([item, label, Icon]) => (
           <button
             type="button"
             className="row"
@@ -532,28 +557,26 @@ export function Settings({ projectId, close }: { projectId?: string; close: () =
             onClick={() => setTab(item)}
           >
             <Icon aria-hidden="true" />
-            {item}
+            {t(label)}
           </button>
         ))}
       </nav>
       <section
         className={
-          tab === "Models & Providers"
-            ? "settings-content provider-content"
-            : "settings-content scroll"
+          tab === "providers" ? "settings-content provider-content" : "settings-content scroll"
         }
         key={tab}
         aria-labelledby="settings-section"
       >
         <h3 id="settings-section" className="settings-heading">
-          {tab}
+          {t(settingsTabs.find(([id]) => id === tab)?.[1] ?? "Models & Providers")}
         </h3>
-        {tab === "Roles" && <RolesTab />}
-        {tab === "Appearance" && <Appearance />}
-        {tab === "Models & Providers" && <ProvidersTab />}
-        {tab === "Profiles" && <ProfilesTab />}
-        {tab === "Skills" && <SkillsTab projectId={projectId} />}
-        {tab === "MCP" && <McpTab projectId={projectId} />}
+        {tab === "roles" && <RolesTab />}
+        {tab === "appearance" && <Appearance />}
+        {tab === "providers" && <ProvidersTab />}
+        {tab === "profiles" && <ProfilesTab />}
+        {tab === "skills" && <SkillsTab projectId={projectId} />}
+        {tab === "mcp" && <McpTab projectId={projectId} />}
       </section>
     </Dialog>
   );

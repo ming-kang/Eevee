@@ -8,7 +8,11 @@ import type {
 import { CircleAlert, Plus, RefreshCw, RotateCcw, Search, Trash2 } from "lucide-react";
 import { useCallback, useState } from "react";
 import { api, useAction, useQuery } from "../api.ts";
+import { useI18n } from "../i18n.tsx";
+import type { LocaleKey } from "../i18n-core.ts";
 import { type ProviderCategory, providerCategories, visibleProviders } from "../provider-form.ts";
+import { refreshReadiness } from "../readiness.tsx";
+import { showToast } from "../toast.tsx";
 import { Empty, ErrorLine } from "../ui.tsx";
 import { AddProvider } from "./add-provider.tsx";
 import { ProviderAuth } from "./auth.tsx";
@@ -16,23 +20,25 @@ import { ProviderConfig } from "./config.tsx";
 import { ProviderModels } from "./models.tsx";
 
 function ProviderBadges({ provider }: { provider: ProviderSummary }) {
+  const { t } = useI18n();
   return (
     <>
-      <span className="status">{provider.kind === "custom" ? "Custom" : "Built-in"}</span>
+      <span className="status">{provider.kind === "custom" ? t("Custom") : t("Built-in")}</span>
       <span className="status" data-status={provider.configured ? "finished" : undefined}>
         {provider.configured
           ? provider.authType === "oauth"
             ? "OAuth"
             : provider.authType === "api_key"
-              ? "API key"
-              : "Configured"
-          : "Not configured"}
+              ? t("API key")
+              : t("Configured")
+          : t("Not configured")}
       </span>
     </>
   );
 }
 
 export function ProvidersTab() {
+  const { t } = useI18n();
   const [selection, setSelection] = useState<string>();
   const [created, setCreated] = useState<ProviderDetail>();
   const [added, setAdded] = useState(false);
@@ -48,21 +54,21 @@ export function ProvidersTab() {
   const reloadList = async () => setLatest(await api.listProviders());
   return (
     <div className="provider-workspace">
-      <aside className="provider-sidebar" aria-label="Providers">
+      <aside className="provider-sidebar" aria-label={t("Providers")}>
         <button type="button" className="primary" onClick={() => setAdded(true)}>
-          <Plus /> Add provider
+          <Plus /> {t("Add provider")}
         </button>
         <div className="provider-search">
           <Search />
           <input
             type="search"
-            aria-label="Search providers"
-            placeholder="Search providers"
+            aria-label={t("Search providers")}
+            placeholder={t("Search providers")}
             value={search}
             onChange={(event) => setSearch(event.target.value)}
           />
         </div>
-        <fieldset className="provider-filters" aria-label="Provider category">
+        <fieldset className="provider-filters" aria-label={t("Provider category")}>
           {providerCategories.map((item) => (
             <button
               className="tab"
@@ -71,7 +77,7 @@ export function ProvidersTab() {
               aria-pressed={category === item}
               onClick={() => setCategory(item)}
             >
-              {item}
+              {t(item)}
             </button>
           ))}
         </fieldset>
@@ -99,7 +105,9 @@ export function ProvidersTab() {
               </span>
             </button>
           ))}
-          {!items.length && <Empty>{data ? "No matching providers." : "Loading providers…"}</Empty>}
+          {!items.length && (
+            <Empty>{data ? t("No matching providers.") : t("Loading providers…")}</Empty>
+          )}
         </div>
       </aside>
       <div className="provider-detail scroll">
@@ -107,7 +115,7 @@ export function ProvidersTab() {
         {!!data?.diagnostics?.length && (
           <aside className="provider-diagnostics" role="status">
             <p className="flex items-center gap-2 font-semibold">
-              <CircleAlert className="size-4" /> Configuration diagnostics
+              <CircleAlert className="size-4" /> {t("Configuration diagnostics")}
             </p>
             <ul>
               {data.diagnostics.map(({ path, message, line, column }) => (
@@ -142,6 +150,8 @@ export function ProvidersTab() {
           catalog={catalog.data}
           close={() => setAdded(false)}
           added={(provider) => {
+            refreshReadiness();
+            showToast("Provider saved");
             setCreated(provider);
             setSelection(provider.id);
             setSearch("");
@@ -168,8 +178,9 @@ function ProviderPane({
   reloadList: () => Promise<void>;
   deleted: () => Promise<void>;
 }) {
+  const { t } = useI18n();
   const [updated, setUpdated] = useState<ProviderDetail>();
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<LocaleKey>();
   const [configRevision, setConfigRevision] = useState(0);
   const [confirm, setConfirm] = useState(false);
   const [affected, setAffected] = useState<AffectedModelReference[]>([]);
@@ -178,17 +189,20 @@ function ProviderPane({
   const action = useAction();
   const provider = updated ?? data?.provider ?? created;
   async function refresh() {
+    refreshReadiness();
     const [detail] = await Promise.all([api.getProviderDetail(id), reloadList()]);
     setUpdated(detail.provider);
   }
   function change(next: ProviderDetail, roles?: AffectedModelReference[]) {
+    refreshReadiness();
     setUpdated(next);
     setAffected(roles ?? []);
     void reloadList().catch(() => {});
   }
-  if (!provider) return error ? <ErrorLine message={error} /> : <Empty>Loading provider…</Empty>;
+  if (!provider)
+    return error ? <ErrorLine message={error} /> : <Empty>{t("Loading provider…")}</Empty>;
   const removable = provider.kind === "custom" || provider.hasConfigOverride;
-  const deleteLabel = provider.kind === "custom" ? "Delete" : "Revert overrides";
+  const deleteLabel = t(provider.kind === "custom" ? "Delete" : "Revert overrides");
   return (
     <>
       <header className="provider-detail-head">
@@ -206,7 +220,7 @@ function ProviderPane({
             disabled={action.busy}
             onClick={() =>
               void action.run(async () => {
-                setNotice("");
+                setNotice(undefined);
                 await api.reloadModels();
                 await refresh();
                 setConfigRevision((value) => value + 1);
@@ -214,7 +228,7 @@ function ProviderPane({
               })
             }
           >
-            <RotateCcw /> Reload
+            <RotateCcw /> {t("Reload")}
           </button>
           <button
             type="button"
@@ -222,7 +236,7 @@ function ProviderPane({
             disabled={action.busy}
             onClick={() =>
               void action.run(async () => {
-                setNotice("");
+                setNotice(undefined);
                 const response = await api.refreshModels({ providers: [id], force: true });
                 await refresh();
                 if (response.errors[id]) throw new Error(response.errors[id]);
@@ -230,7 +244,7 @@ function ProviderPane({
               })
             }
           >
-            <RefreshCw /> Refresh models
+            <RefreshCw /> {t("Refresh models")}
           </button>
           {removable && (
             <button
@@ -256,7 +270,7 @@ function ProviderPane({
               disabled={action.busy}
               onClick={() => setConfirm(false)}
             >
-              Cancel
+              {t("Cancel")}
             </button>
             <button
               type="button"
@@ -265,6 +279,7 @@ function ProviderPane({
               onClick={() =>
                 void action.run(async () => {
                   const response = await api.deleteProvider(id);
+                  refreshReadiness();
                   setConfirm(false);
                   if (provider.kind === "custom") await deleted();
                   else {
@@ -275,7 +290,7 @@ function ProviderPane({
                 })
               }
             >
-              Confirm
+              {t("Confirm")}
             </button>
           </div>
         </div>
@@ -283,7 +298,7 @@ function ProviderPane({
       <ErrorLine message={action.error} />
       {notice && (
         <p role="status" className="text-xs text-muted">
-          {notice}
+          {t(notice)}
         </p>
       )}
       {affected.length > 0 && (

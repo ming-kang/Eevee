@@ -1,0 +1,59 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  dictionaries,
+  LOCALE_STORAGE_KEY,
+  readLocale,
+  translate,
+  writeLocale,
+} from "./i18n-core.ts";
+
+test("resolves the locale using a valid preference or the browser language", () => {
+  assert.equal(readLocale(undefined, "ZH-Hant-TW"), "zh-CN");
+  assert.equal(readLocale(undefined, "en-GB"), "en");
+  assert.equal(readLocale({ getItem: () => "fr" }, "zh-SG"), "zh-CN");
+  assert.equal(readLocale({ getItem: () => "en" }, "zh-CN"), "en");
+  assert.equal(
+    readLocale(
+      {
+        getItem: () => {
+          throw new Error("blocked");
+        },
+      },
+      "fr",
+    ),
+    "en",
+  );
+});
+
+test("persists and restores the chosen language", () => {
+  const values = new Map<string, string>();
+  const storage = {
+    setItem: (key: string, value: string) => values.set(key, value),
+    getItem: (key: string) => values.get(key) ?? null,
+  };
+  writeLocale(storage, "zh-CN");
+  assert.equal(values.get(LOCALE_STORAGE_KEY), "zh-CN");
+  assert.equal(readLocale(storage, "en"), "zh-CN");
+  writeLocale(storage, "en");
+  assert.equal(readLocale(storage, "zh"), "en");
+});
+
+test("both locales have the same keys and interpolation placeholders", () => {
+  assert.deepEqual(Object.keys(dictionaries.en).sort(), Object.keys(dictionaries["zh-CN"]).sort());
+  for (const key of Object.keys(dictionaries.en) as (keyof typeof dictionaries.en)[]) {
+    assert.deepEqual(
+      dictionaries.en[key].match(/\{\w+\}/g)?.sort(),
+      dictionaries["zh-CN"][key].match(/\{\w+\}/g)?.sort(),
+      key,
+    );
+  }
+});
+
+test("interpolates numbers and text without altering missing parameters", () => {
+  assert.equal(
+    translate("zh-CN", "{summary} (+{count} more)", { summary: "工作区", count: 0 }),
+    "工作区（另有 0 项）",
+  );
+  assert.equal(translate("en", "Switch theme: {theme}"), "Switch theme: {theme}");
+});

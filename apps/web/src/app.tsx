@@ -1,9 +1,10 @@
-import type { Note, ProjectState, ProjectSummary } from "@eevee/protocol";
+import type { Note, ProjectState, ProjectSummary, ReadinessReport } from "@eevee/protocol";
 import type { ProjectStateStreamEvent } from "@eevee/protocol/client";
 import {
   BookOpen,
   ChevronDown,
   ChevronRight,
+  Command as CommandIcon,
   FileText,
   Inbox as InboxIcon,
   MessageSquare,
@@ -31,18 +32,28 @@ import {
   parseDocumentTabs,
   pruneDocumentTabs,
 } from "./document-tabs.ts";
+import { type Command, CommandPalette, ShortcutsDialog } from "./global-commands.tsx";
+import { useI18n } from "./i18n.tsx";
 import { Inbox } from "./inbox.tsx";
 import { BoardDetail, Inspector } from "./inspector.tsx";
 import { INSPECTOR_MIN } from "./layout.ts";
 import { ProjectAvatar, ProjectEditor } from "./projects.tsx";
+import { ReadinessBanner, refreshReadiness, useReadiness } from "./readiness.tsx";
 import { Router } from "./router.tsx";
 import { Sash } from "./sash.tsx";
-import { Settings } from "./settings.tsx";
+import { Settings, type SettingsSection } from "./settings.tsx";
+import { THEME_PRESETS, useTheme } from "./theme.ts";
+import { showToast } from "./toast.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
 import { useWorkbenchLayout } from "./workbench-layout.ts";
 
 const projectKey = "eevee:selected-project";
 const iconKey = (id: string) => `eevee:project-icon:${id}`;
+type Overlay = "palette" | "shortcuts";
+type AppDialog =
+  | { kind: "new" }
+  | { kind: "project"; id: string }
+  | { kind: "settings"; tab: SettingsSection };
 
 function Workbench({
   project,
@@ -51,14 +62,23 @@ function Workbench({
   edit,
   create,
   settings,
+  report,
+  overlay,
+  setOverlay,
+  appearance,
 }: {
   project: ProjectSummary;
   projects: ProjectSummary[];
   select: (id: string) => void;
-  edit: () => void;
+  edit: (id?: string) => void;
   create: () => void;
-  settings: () => void;
+  settings: (section?: SettingsSection) => void;
+  report?: ReadinessReport;
+  overlay?: Overlay;
+  setOverlay: (overlay?: Overlay) => void;
+  appearance: Command[];
 }) {
+  const { t } = useI18n();
   const [state, setState] = useState<ProjectState>();
   const [removed, setRemoved] = useState(false);
   const [center, setCenter] = useState<"router" | "inbox">("router");
@@ -67,6 +87,7 @@ function Workbench({
     parseDocumentTabs(localStorage.getItem(documentTabsKey(project.id))),
   );
   const [tab, setTab] = useState<"document" | "board" | "memory">("document");
+  const [creatingTicket, setCreatingTicket] = useState(false);
   const [selection, setSelection] = useState<BoardSelection>();
   const [expanded, setExpanded] = useState(false);
   const [titleWidth, setTitleWidth] = useState(0);
@@ -145,9 +166,47 @@ function Workbench({
     nextFocus.current = null;
   });
 
+  const togglePane = useCallback(
+    (inspector: boolean, target?: EventTarget | null) => {
+      if (layout.mobile) {
+        setSurface((current) => {
+          const next = inspector ? "inspector" : "sidebar";
+          return current === next ? "center" : next;
+        });
+      } else if (inspector) {
+        if (layout.inspectorClosed) {
+          if (layout.drawer) nextFocus.current = "right-close";
+          layout.openInspector();
+        } else {
+          if (
+            layout.drawer ||
+            (target instanceof Element &&
+              target.closest(".inspector, .board-detail[data-expanded='false']"))
+          ) {
+            nextFocus.current = "right-open";
+          }
+          layout.closeInspector();
+        }
+      } else {
+        if (!layout.navClosed && target instanceof Element && target.closest(".sidebar")) {
+          nextFocus.current = "left-open";
+        }
+        if (menu.current) menu.current.open = false;
+        layout.toggleNav();
+      }
+    },
+    [layout],
+  );
+
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.repeat || event.isComposing) return;
+      if (
+        event.defaultPrevented ||
+        event.repeat ||
+        event.isComposing ||
+        document.querySelector("dialog[open]")
+      )
+        return;
       if (drawerOpen && event.key === "Escape") {
         event.preventDefault();
         nextFocus.current = "right-open";
@@ -161,40 +220,11 @@ function Workbench({
       )
         return;
       event.preventDefault();
-      if (layout.mobile) {
-        setSurface((current) => {
-          const target = event.altKey ? "inspector" : "sidebar";
-          return current === target ? "center" : target;
-        });
-      } else if (event.altKey) {
-        if (layout.inspectorClosed) {
-          if (layout.drawer) nextFocus.current = "right-close";
-          layout.openInspector();
-        } else {
-          if (
-            layout.drawer ||
-            (event.target instanceof Element &&
-              event.target.closest(".inspector, .board-detail[data-expanded='false']"))
-          ) {
-            nextFocus.current = "right-open";
-          }
-          layout.closeInspector();
-        }
-      } else {
-        if (
-          !layout.navClosed &&
-          event.target instanceof Element &&
-          event.target.closest(".sidebar")
-        ) {
-          nextFocus.current = "left-open";
-        }
-        if (menu.current) menu.current.open = false;
-        layout.toggleNav();
-      }
+      togglePane(event.altKey, event.target);
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [drawerOpen, layout]);
+  }, [drawerOpen, layout, togglePane]);
 
   function navigate(next: "router" | "inbox") {
     if (expanded) {
@@ -220,24 +250,123 @@ function Workbench({
 
   function openNote(next: Note) {
     setDocuments((current) => openDocumentTab(current, { kind: "note", noteId: next.id }));
-    setTab("document");
+    showInspector("document");
+  }
+
+  function showInspector(next: typeof tab) {
+    if (expanded) setExpanded(false);
+    setSelection(undefined);
+    setTab(next);
     setSurface("inspector");
     if (layout.drawer && layout.inspectorClosed) nextFocus.current = "right-close";
     layout.openInspector();
   }
 
+  function newNote() {
+    if (action.busy || removed) return;
+    void action.run(async () => {
+      openNote((await api.createNote(project.id, { title: t("Untitled") })).note);
+      showToast("Note created");
+    });
+  }
+
+  const commands: Command[] = [
+    ...projects.map((item) => ({
+      id: `project:${item.id}`,
+      group: t("Projects"),
+      label: item.title,
+      keywords: "switch project 项目",
+      icon: <ProjectAvatar icon={localStorage.getItem(iconKey(item.id)) ?? undefined} />,
+      run: () => select(item.id),
+    })),
+    ...(
+      [
+        ["Router", () => navigate("router")],
+        ["Inbox", () => navigate("inbox")],
+        ["Documents", () => showInspector("document")],
+        ["Board", () => showInspector("board")],
+        ["Memory", () => showInspector("memory")],
+      ] as const
+    ).map(([key, run]) => ({ id: key, group: t("Navigate"), label: t(key), keywords: key, run })),
+    { id: "note", group: t("Create"), label: t("New note"), keywords: "New Note", run: newNote },
+    {
+      id: "ticket",
+      group: t("Create"),
+      label: t("New ticket"),
+      keywords: "New Ticket",
+      run: () => {
+        showInspector("board");
+        setCreatingTicket(true);
+      },
+    },
+    {
+      id: "project",
+      group: t("Create"),
+      label: t("New project"),
+      keywords: "New Project",
+      run: create,
+    },
+    {
+      id: "sidebar",
+      group: t("Layout"),
+      label: t("Toggle sidebar"),
+      keys: "Mod+B",
+      keywords: "Toggle sidebar",
+      run: () => togglePane(false),
+    },
+    {
+      id: "inspector",
+      group: t("Layout"),
+      label: t("Toggle inspector"),
+      keys: "Mod+Alt+B",
+      keywords: "Toggle inspector",
+      run: () => togglePane(true),
+    },
+    ...appearance,
+    {
+      id: "settings",
+      group: t("Settings"),
+      label: t("Open settings"),
+      keywords: "Open Settings",
+      run: () => settings(),
+    },
+    {
+      id: "project-settings",
+      group: t("Settings"),
+      label: t("Open project settings"),
+      keywords: "Open Project Settings",
+      run: () => edit(),
+    },
+    {
+      id: "shortcuts",
+      group: t("Settings"),
+      label: t("Keyboard shortcuts"),
+      keys: "?",
+      keywords: "Keyboard shortcuts",
+      run: () => setOverlay("shortcuts"),
+    },
+  ];
+
   function dismissInspector() {
     nextFocus.current = "right-open";
     layout.closeInspector();
   }
+  const readiness = (
+    <ReadinessBanner
+      report={report}
+      projects={projects}
+      editProject={edit}
+      openSettings={settings}
+    />
+  );
 
   const openNav = layout.navClosed && (
     <button
       type="button"
       className="icon"
       data-pane-control="left-open"
-      aria-label="Expand sidebar"
-      title="Expand sidebar"
+      aria-label={t("Expand sidebar")}
+      title={t("Expand sidebar")}
       aria-controls="workbench-sidebar"
       onClick={() => {
         nextFocus.current = "left-close";
@@ -252,8 +381,8 @@ function Workbench({
       type="button"
       className="icon"
       data-pane-control="right-open"
-      aria-label="Open inspector"
-      title="Open inspector"
+      aria-label={t("Open inspector")}
+      title={t("Open inspector")}
       aria-controls="workbench-inspector"
       onClick={() => {
         nextFocus.current = "right-close";
@@ -266,7 +395,7 @@ function Workbench({
 
   return (
     <>
-      <nav className="mobile-nav" aria-label="Workbench columns">
+      <nav className="mobile-nav" aria-label={t("Workbench columns")}>
         {(["sidebar", "center", "inspector"] as const).map((column, index) => (
           <button
             type="button"
@@ -275,7 +404,7 @@ function Workbench({
             aria-pressed={surface === column}
             onClick={() => setSurface(column)}
           >
-            {["Project", "Conversation", "Inspector"][index]}
+            {t((["Project", "Conversation", "Inspector"] as const)[index] ?? "Conversation")}
           </button>
         ))}
       </nav>
@@ -297,7 +426,7 @@ function Workbench({
         <aside
           id="workbench-sidebar"
           className="sidebar pane"
-          aria-label="Project navigation"
+          aria-label={t("Project navigation")}
           aria-hidden={layout.navClosed || drawerOpen || undefined}
           inert={layout.navClosed || drawerOpen}
         >
@@ -337,7 +466,7 @@ function Workbench({
                     create();
                   }}
                 >
-                  <Plus /> New project
+                  <Plus /> {t("New project")}
                 </button>
               </div>
             </details>
@@ -346,8 +475,8 @@ function Workbench({
                 type="button"
                 className="icon"
                 data-pane-control="left-close"
-                aria-label="Collapse sidebar"
-                title="Collapse sidebar"
+                aria-label={t("Collapse sidebar")}
+                title={t("Collapse sidebar")}
                 aria-controls="workbench-sidebar"
                 onClick={() => {
                   if (menu.current) menu.current.open = false;
@@ -360,14 +489,14 @@ function Workbench({
             )}
           </header>
           <div className="sidebar-content scroll">
-            <nav className="side-nav" aria-label="Conversation">
+            <nav className="side-nav" aria-label={t("Conversation")}>
               <button
                 className="row"
                 type="button"
                 aria-current={!detailExpanded && center === "router"}
                 onClick={() => navigate("router")}
               >
-                <MessageSquare /> Router
+                <MessageSquare /> {t("Router")}
               </button>
               <button
                 className="row"
@@ -375,23 +504,20 @@ function Workbench({
                 aria-current={!detailExpanded && center === "inbox"}
                 onClick={() => navigate("inbox")}
               >
-                <InboxIcon /> Inbox{pending > 0 && <span className="badge">{pending}</span>}
+                <InboxIcon /> {t("Inbox")}
+                {pending > 0 && <span className="badge">{pending}</span>}
               </button>
             </nav>
             <div className="notes-heading">
               <h2>
-                <BookOpen /> Notes
+                <BookOpen /> {t("Notes")}
               </h2>
               <button
                 className="icon"
                 type="button"
-                aria-label="New note"
+                aria-label={t("New note")}
                 disabled={action.busy || removed}
-                onClick={() =>
-                  void action.run(async () =>
-                    openNote((await api.createNote(project.id, { title: "Untitled" })).note),
-                  )
-                }
+                onClick={newNote}
               >
                 <Plus />
               </button>
@@ -411,22 +537,32 @@ function Workbench({
               ))}
             </div>
             <ErrorLine
-              message={action.error || error || (removed ? "Project was removed." : undefined)}
+              message={action.error || error || (removed ? t("Project was removed.") : undefined)}
             />
           </div>
           <div className="sidebar-footer">
-            <button className="row" type="button" onClick={edit}>
-              <SlidersHorizontal /> Project settings
+            <button className="row" type="button" onClick={() => edit()}>
+              <SlidersHorizontal /> {t("Project settings")}
             </button>
             <div className="flex items-center gap-1">
-              <button className="row" type="button" onClick={settings}>
-                <SettingsIcon /> Settings
+              <button className="row" type="button" onClick={() => settings()}>
+                <SettingsIcon /> {t("Settings")}
+              </button>
+              <button
+                type="button"
+                className="icon"
+                aria-label={t("Open command palette")}
+                title={t("Open command palette")}
+                onClick={() => setOverlay("palette")}
+              >
+                <CommandIcon />
               </button>
               <ThemeToggle />
             </div>
           </div>
         </aside>
         <div className="center pane" inert={drawerOpen || detailExpanded}>
+          {!detailExpanded && readiness}
           <Router
             project={project}
             projectIcon={localStorage.getItem(iconKey(project.id)) ?? undefined}
@@ -447,7 +583,9 @@ function Workbench({
                   onClick={() => openBoardItem(activeWork.selection, false)}
                 >
                   <span className="ev-dot" aria-hidden="true" />
-                  <span className="running-count">{activeWork.count} running</span>
+                  <span className="running-count">
+                    {t("{count} running", { count: activeWork.count })}
+                  </span>
                   <span className="truncate running-ticket">{activeWork.title}</span>
                   {activeWork.progress && (
                     <span className="truncate running-progress">{activeWork.progress}</span>
@@ -470,6 +608,8 @@ function Workbench({
           workers={workers}
           tab={tab}
           setTab={setTab}
+          creatingTicket={creatingTicket}
+          setCreatingTicket={setCreatingTicket}
           selection={selection}
           detailDocked={detailDocked}
           openBoardItem={(next) => openBoardItem(next, detailExpanded)}
@@ -483,6 +623,7 @@ function Workbench({
             {...detail}
             expanded={detailExpanded}
             inactive={detailExpanded ? drawerOpen : layout.inspectorClosed}
+            notice={detailExpanded ? readiness : undefined}
             start={detailExpanded && openNav}
             close={() => (detailExpanded ? navigate("router") : setSelection(undefined))}
             togglePlacement={() => openBoardItem(selection, !detailExpanded)}
@@ -492,7 +633,7 @@ function Workbench({
           <button
             type="button"
             className="drawer-backdrop"
-            aria-label="Dismiss inspector"
+            aria-label={t("Dismiss inspector")}
             tabIndex={-1}
             onClick={dismissInspector}
           />
@@ -500,7 +641,7 @@ function Workbench({
         {!layout.mobile && !layout.navClosed && !drawerOpen && (
           <Sash
             side="left"
-            label="Resize sidebar"
+            label={t("Resize sidebar")}
             controls="workbench-sidebar"
             min={layout.navMin}
             max={layout.navMax}
@@ -514,7 +655,7 @@ function Workbench({
         {!layout.mobile && !layout.drawer && !layout.inspectorClosed && (
           <Sash
             side="right"
-            label="Resize inspector"
+            label={t("Resize inspector")}
             controls="workbench-inspector"
             min={INSPECTOR_MIN}
             max={layout.inspectorMax}
@@ -526,19 +667,89 @@ function Workbench({
           />
         )}
       </main>
+      {overlay === "palette" && (
+        <CommandPalette items={commands} close={() => setOverlay(undefined)} />
+      )}
     </>
   );
 }
 
 export function App() {
+  const { t, locale, setLocale } = useI18n();
+  const { scheme, setPreference, setPreset } = useTheme();
+  const report = useReadiness();
   const loaded = useQuery(api.listProjects);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [selected, setSelected] = useState(() => localStorage.getItem(projectKey));
-  const [dialog, setDialog] = useState<"new" | "project" | "settings">();
+  const [dialog, setDialog] = useState<AppDialog>();
+  const [overlay, setOverlay] = useState<Overlay>();
+  useEffect(() => {
+    if (dialog?.kind === "settings") return refreshReadiness;
+  }, [dialog?.kind]);
   useEffect(() => {
     if (loaded.data) setProjects(loaded.data.projects);
   }, [loaded.data]);
   const project = projects.find((item) => item.id === selected) ?? projects[0];
+  const editingProject =
+    dialog?.kind === "project" ? projects.find(({ id }) => id === dialog.id) : undefined;
+  const closeDialog = () => setDialog(undefined);
+  const openSettings = (tab: SettingsSection = "providers") => setDialog({ kind: "settings", tab });
+  const newProject = () => setDialog({ kind: "new" });
+  const editProject = (id = project?.id) => {
+    if (id) setDialog({ kind: "project", id });
+  };
+  const nextLocale = locale === "en" ? "zh-CN" : "en";
+  const appearance: Command[] = [
+    ...THEME_PRESETS.map(({ id }) => ({
+      id,
+      group: t("Appearance"),
+      label: t("Switch theme: {theme}", { theme: id[0]?.toUpperCase() + id.slice(1) }),
+      keywords: `Theme ${id}`,
+      run: () => setPreset(id),
+    })),
+    {
+      id: "scheme",
+      group: t("Appearance"),
+      label: t(scheme === "dark" ? "Switch to light mode" : "Switch to dark mode"),
+      keywords: "Toggle light dark color scheme",
+      run: () => setPreference(scheme === "dark" ? "light" : "dark"),
+    },
+    {
+      id: "locale",
+      group: t("Appearance"),
+      label: t("Switch to {language}", { language: nextLocale === "en" ? "English" : "中文" }),
+      keywords: "Language 语言 中文 English",
+      run: () => setLocale(nextLocale),
+    },
+  ];
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.repeat || event.isComposing) return;
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.shiftKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === "k"
+      ) {
+        event.preventDefault();
+        setOverlay((current) => (current === "palette" ? undefined : "palette"));
+      } else if (
+        event.key === "?" &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !(
+          event.target instanceof HTMLElement &&
+          (event.target.isContentEditable || event.target.closest("input, textarea, select"))
+        )
+      ) {
+        event.preventDefault();
+        setOverlay("shortcuts");
+      }
+    }
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, []);
   function select(id: string) {
     localStorage.setItem(projectKey, id);
     setSelected(id);
@@ -551,36 +762,47 @@ export function App() {
           project={project}
           projects={projects}
           select={select}
-          edit={() => setDialog("project")}
-          create={() => setDialog("new")}
-          settings={() => setDialog("settings")}
+          edit={editProject}
+          create={newProject}
+          settings={openSettings}
+          report={report}
+          overlay={overlay}
+          setOverlay={setOverlay}
+          appearance={appearance}
         />
       ) : (
         <main className="welcome">
+          <ReadinessBanner
+            report={report}
+            projects={projects}
+            editProject={editProject}
+            openSettings={openSettings}
+          />
           <ProjectAvatar logo />
           <h1>Eevee</h1>
           <ErrorLine message={loaded.error} />
           {loaded.data ? (
-            <button type="button" className="primary" onClick={() => setDialog("new")}>
-              <Plus /> New project
+            <button type="button" className="primary" onClick={newProject}>
+              <Plus /> {t("New project")}
             </button>
           ) : (
-            !loaded.error && <Empty>Connecting…</Empty>
+            !loaded.error && <Empty>{t("Connecting…")}</Empty>
           )}
-          <button type="button" className="button" onClick={() => setDialog("settings")}>
-            <SettingsIcon /> Settings
+          <button type="button" className="button" onClick={() => openSettings()}>
+            <SettingsIcon /> {t("Settings")}
           </button>
         </main>
       )}
-      {(dialog === "new" || dialog === "project") && (
+      {(dialog?.kind === "new" || dialog?.kind === "project") && (
         <ProjectEditor
-          project={dialog === "project" ? project : undefined}
+          key={editingProject?.id ?? "new"}
+          project={editingProject}
           icon={
-            dialog === "project" && project
-              ? (localStorage.getItem(iconKey(project.id)) ?? undefined)
+            editingProject
+              ? (localStorage.getItem(iconKey(editingProject.id)) ?? undefined)
               : undefined
           }
-          close={() => setDialog(undefined)}
+          close={closeDialog}
           saved={(saved, icon) => {
             localStorage.setItem(iconKey(saved.id), icon);
             setProjects((current) =>
@@ -589,13 +811,51 @@ export function App() {
                 : [...current, saved],
             );
             select(saved.id);
-            setDialog(undefined);
+            closeDialog();
+            refreshReadiness();
+            showToast("Project saved");
           }}
         />
       )}
-      {dialog === "settings" && (
-        <Settings projectId={project?.id} close={() => setDialog(undefined)} />
+      {dialog?.kind === "settings" && (
+        <Settings
+          key={dialog.tab}
+          projectId={project?.id}
+          initialTab={dialog.tab}
+          close={closeDialog}
+        />
       )}
+      {!project && overlay === "palette" && (
+        <CommandPalette
+          close={() => setOverlay(undefined)}
+          items={[
+            {
+              id: "project",
+              group: t("Create"),
+              label: t("New project"),
+              keywords: "New project",
+              run: newProject,
+            },
+            ...appearance,
+            {
+              id: "settings",
+              group: t("Settings"),
+              label: t("Open settings"),
+              keywords: "Open Settings",
+              run: () => openSettings(),
+            },
+            {
+              id: "shortcuts",
+              group: t("Settings"),
+              label: t("Keyboard shortcuts"),
+              keys: "?",
+              keywords: "Keyboard shortcuts",
+              run: () => setOverlay("shortcuts"),
+            },
+          ]}
+        />
+      )}
+      {overlay === "shortcuts" && <ShortcutsDialog close={() => setOverlay(undefined)} />}
     </>
   );
 }

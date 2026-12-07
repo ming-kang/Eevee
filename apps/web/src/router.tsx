@@ -21,6 +21,7 @@ import { type BoardSelection, workerNoticeSelection } from "./board.ts";
 import { mentionGroups, type Suggestion } from "./composer-mentions.ts";
 import { Transcript, useConversation } from "./conversation.tsx";
 import { hasDraft, isLongPaste, routerDraftKey, routerDraftMessage } from "./drafts.ts";
+import { useI18n } from "./i18n.tsx";
 import { workspaceUrl } from "./preview.ts";
 import { ProjectAvatar } from "./projects.tsx";
 import { asRecord } from "./transcript.ts";
@@ -57,6 +58,7 @@ function encodeFile(file: File): Promise<MessageAttachment> {
 const tokens = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 
 function ContextUsageMeter({ view }: { view?: ConversationViewPayload }) {
+  const { t } = useI18n();
   const model = parseConversationView(view).agent.model;
   const provider = model?.provider;
   const load = useCallback(
@@ -84,9 +86,12 @@ function ContextUsageMeter({ view }: { view?: ConversationViewPayload }) {
   return (
     <span
       className="context-meter"
-      title={`Context used: ${used.toLocaleString()} / ${window.toLocaleString()} tokens`}
+      title={t("Context used: {used} / {limit} tokens", {
+        used: used.toLocaleString(),
+        limit: window.toLocaleString(),
+      })}
     >
-      <progress aria-label="Context usage" value={Math.min(used, window)} max={window} />
+      <progress aria-label={t("Context usage")} value={Math.min(used, window)} max={window} />
       {percent}% · {tokens.format(used).toLowerCase()} / {tokens.format(window).toLowerCase()}
     </span>
   );
@@ -102,7 +107,7 @@ const starters = [
     label: "Plan next steps",
     prompt: "Help me make a short plan for the next steps in this project.",
   },
-];
+] as const;
 
 function WelcomeEmptySurface({
   title,
@@ -113,14 +118,15 @@ function WelcomeEmptySurface({
   icon?: string;
   onStart: (prompt: string) => void;
 }) {
+  const { t } = useI18n();
   return (
-    <section className="router-welcome" aria-label="Start a conversation">
+    <section className="router-welcome" aria-label={t("Start a conversation")}>
       <ProjectAvatar icon={icon} />
       <h2>{title}</h2>
       <div>
         {starters.map(({ label, prompt }) => (
-          <button key={label} type="button" className="button" onClick={() => onStart(prompt)}>
-            {label}
+          <button key={label} type="button" className="button" onClick={() => onStart(t(prompt))}>
+            {t(label)}
           </button>
         ))}
       </div>
@@ -149,6 +155,7 @@ function Composer({
   stop?: () => void;
   stopping: boolean;
 }) {
+  const { t } = useI18n();
   const { draft, store, busy, error, storageError } = state;
   const { text, attachments } = draft;
   const [reference, setReference] = useState<Reference>();
@@ -255,7 +262,7 @@ function Composer({
     >
       <fieldset
         className="composer-box"
-        aria-label="Router composer"
+        aria-label={t("Router composer")}
         data-drag-over={dragOver || undefined}
         onDragEnter={(event) => {
           if (!event.dataTransfer.types.includes("Files")) return;
@@ -283,18 +290,18 @@ function Composer({
       >
         {dragOver && (
           <span className="composer-drop-label">
-            <Paperclip /> Drop to attach
+            <Paperclip /> {t("Drop to attach")}
           </span>
         )}
         {suggestions.length > 0 && (
-          <fieldset className="suggestions" aria-label="References" ref={popup}>
+          <fieldset className="suggestions" aria-label={t("References")} ref={popup}>
             {groups.map(({ label, kind, items }) => {
               if (!items.length) return null;
               const Icon = categoryIcons[kind];
               return (
-                <section className="suggestion-group" aria-label={label} key={kind}>
+                <section className="suggestion-group" aria-label={t(label)} key={kind}>
                   <h2>
-                    <Icon /> {label}
+                    <Icon /> {t(label)}
                   </h2>
                   {items.map((item) => (
                     <button
@@ -316,7 +323,7 @@ function Composer({
         {attachments.length > 0 && (
           <div className="attachments">
             {attachments.map((attachment, index) => {
-              const name = attachment.name ?? "Attachment";
+              const name = attachment.name ?? t("Attachment");
               const content: AttachmentPreviewContent | undefined =
                 attachment.kind === "paste"
                   ? { name, text: attachment.text }
@@ -332,7 +339,7 @@ function Composer({
                     <button
                       className="attachment-open"
                       type="button"
-                      aria-label={`Preview ${name}`}
+                      aria-label={t("Preview {name}", { name })}
                       onClick={() => setPreview(content)}
                     >
                       {content.src ? <img src={content.src} alt="" /> : <FileText />}
@@ -349,7 +356,7 @@ function Composer({
                     className="attachment-remove"
                     type="button"
                     disabled={picker.busy || busy}
-                    aria-label={`Remove ${name}`}
+                    aria-label={t("Remove {name}", { name })}
                     onClick={() =>
                       store.change((current) => ({
                         ...current,
@@ -367,8 +374,8 @@ function Composer({
         <textarea
           ref={textarea}
           rows={3}
-          aria-label="Message Router"
-          placeholder="Message Router…"
+          aria-label={t("Message Router")}
+          placeholder={t("Message Router…")}
           value={text}
           readOnly={busy}
           onChange={(event) => {
@@ -403,7 +410,7 @@ function Composer({
               ...current,
               attachments: [
                 ...current.attachments,
-                { kind: "paste", name: "Pasted text", text: pasted },
+                { kind: "paste", name: t("Pasted text"), text: pasted },
               ],
             }));
           }}
@@ -453,7 +460,7 @@ function Composer({
           <button
             type="button"
             className="icon"
-            aria-label="Attach files"
+            aria-label={t("Attach files")}
             disabled={picker.busy || busy}
             onClick={() => files.current?.click()}
           >
@@ -465,8 +472,8 @@ function Composer({
               <button
                 type="button"
                 className={sendable ? "button icon" : "button stop-router"}
-                aria-label="Stop Router"
-                title="Stop Router"
+                aria-label={t("Stop Router")}
+                title={t("Stop Router")}
                 disabled={stopping}
                 onClick={stop}
               >
@@ -477,8 +484,8 @@ function Composer({
               <button
                 type="submit"
                 className="primary icon"
-                aria-label="Send message"
-                title="Send message"
+                aria-label={t("Send message")}
+                title={t("Send message")}
                 disabled={picker.busy || busy || !sendable}
               >
                 <ArrowUp />
@@ -520,6 +527,7 @@ export function Router({
   start?: ReactNode;
   end?: ReactNode;
 }) {
+  const { t } = useI18n();
   const projectId = project.id;
   const connect = useCallback(
     (signal: AbortSignal) => api.streamRouter(projectId, { signal }),
@@ -530,11 +538,11 @@ export function Router({
   const state = useDraft(routerDraftKey(projectId));
   const textarea = useRef<HTMLTextAreaElement>(null);
   return (
-    <section className="pane router" hidden={hidden} aria-label="Router">
+    <section className="pane router" hidden={hidden} aria-label={t("Router")}>
       <header className="bar">
         <div className="header-lead">
           {start}
-          <h1>Router</h1>
+          <h1>{t("Router")}</h1>
         </div>
         {end}
       </header>
@@ -548,7 +556,7 @@ export function Router({
           const selection = workerNoticeSelection(workerId, tickets, workers);
           return (
             selection && {
-              label: selection.kind === "ticket" ? "Open ticket" : "Open worker",
+              label: t(selection.kind === "ticket" ? "Open ticket" : "Open worker"),
               open: () => openBoardItem(selection),
             }
           );

@@ -7,6 +7,8 @@ import {
 import { ScanSearch, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { api, useAction } from "../api.ts";
+import { useI18n } from "../i18n.tsx";
+import { showToast } from "../toast.tsx";
 import { Dialog, ErrorLine } from "../ui.tsx";
 import { emptyThinkingLevels, matchModelFields, modelFields, modelPatch } from "./model-form.ts";
 
@@ -23,6 +25,7 @@ export function ModelEditor({
   close: () => void;
   changed: ProviderChange;
 }) {
+  const { t } = useI18n();
   const [fields, setFields] = useState(() => modelFields(model));
   const [matchQuery, setMatchQuery] = useState("");
   const [candidates, setCandidates] = useState<BuiltinModelCandidate[]>();
@@ -34,7 +37,7 @@ export function ModelEditor({
   const query = matchQuery.trim() || fields.id.trim();
   return (
     <Dialog
-      title={model ? `Edit ${model.name}` : "Add model"}
+      title={model ? `Edit ${model.name}` : t("Add model")}
       className="provider-modal"
       onClose={close}
     >
@@ -48,6 +51,7 @@ export function ModelEditor({
               ? await api.updateProviderModel(provider.id, model.id, input)
               : await api.createProviderModel(provider.id, input);
             changed(response);
+            showToast("Model saved");
           });
         }}
       >
@@ -149,7 +153,7 @@ export function ModelEditor({
                 min="0"
                 step="1"
                 value={fields.contextWindow}
-                placeholder="Default"
+                placeholder={t("Default")}
                 onChange={(event) => setFields({ ...fields, contextWindow: event.target.value })}
               />
             </label>
@@ -160,7 +164,7 @@ export function ModelEditor({
                 min="0"
                 step="1"
                 value={fields.maxTokens}
-                placeholder="Default"
+                placeholder={t("Default")}
                 onChange={(event) => setFields({ ...fields, maxTokens: event.target.value })}
               />
             </label>
@@ -196,7 +200,7 @@ export function ModelEditor({
                   checked={fields.reasoning}
                   onChange={(event) => setFields({ ...fields, reasoning: event.target.checked })}
                 />{" "}
-                Reasoning
+                {t("Reasoning")}
               </label>
             </fieldset>
           </div>
@@ -276,7 +280,11 @@ export function ModelEditor({
               }}
             >
               <Trash2 />
-              {confirm ? "Confirm removal" : model.isCustom ? "Delete model" : "Revert overrides"}
+              {confirm
+                ? "Confirm removal"
+                : model.isCustom
+                  ? "Delete model"
+                  : t("Revert overrides")}
             </button>
           )}
           <button
@@ -284,10 +292,10 @@ export function ModelEditor({
             type="button"
             onClick={confirm ? () => setConfirm(false) : close}
           >
-            Cancel
+            {t("Cancel")}
           </button>
           <button className="primary" type="submit" disabled={busy || confirm}>
-            {model ? "Save model" : "Add model"}
+            {model ? "Save model" : t("Add model")}
           </button>
         </div>
       </form>

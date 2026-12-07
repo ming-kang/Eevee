@@ -1,4 +1,5 @@
 import { Check, Monitor, Moon, Sun } from "lucide-react";
+import { useI18n } from "./i18n.tsx";
 import { THEME_PRESETS, useTheme } from "./theme.ts";
 
 const modes = [
@@ -8,10 +9,11 @@ const modes = [
 ] as const;
 
 export function Appearance() {
+  const { t, locale, setLocale } = useI18n();
   const { preference, scheme, preset, setPreference, setPreset } = useTheme();
   return (
     <div className="appearance stack">
-      <h3 id="appearance-mode">Color scheme</h3>
+      <h3 id="appearance-mode">{t("Color scheme")}</h3>
       <fieldset className="segments appearance-modes" aria-labelledby="appearance-mode">
         {modes.map(([value, label, Icon]) => (
           <button
@@ -21,11 +23,11 @@ export function Appearance() {
             aria-pressed={preference === value}
             onClick={() => setPreference(value)}
           >
-            <Icon /> {label}
+            <Icon /> {t(label)}
           </button>
         ))}
       </fieldset>
-      <h3 id="appearance-preset">Theme preset</h3>
+      <h3 id="appearance-preset">{t("Theme preset")}</h3>
       <fieldset className="appearance-presets" aria-labelledby="appearance-preset">
         {THEME_PRESETS.map(({ id, swatches }) => (
           <button
@@ -48,14 +50,36 @@ export function Appearance() {
           </button>
         ))}
       </fieldset>
+      <h3 id="appearance-language">{t("Language / 语言")}</h3>
+      <fieldset className="segments appearance-languages" aria-labelledby="appearance-language">
+        <button
+          type="button"
+          className="tab"
+          lang="zh-CN"
+          aria-pressed={locale === "zh-CN"}
+          onClick={() => setLocale("zh-CN")}
+        >
+          中文
+        </button>
+        <button
+          type="button"
+          className="tab"
+          lang="en"
+          aria-pressed={locale === "en"}
+          onClick={() => setLocale("en")}
+        >
+          English
+        </button>
+      </fieldset>
     </div>
   );
 }
 
 export function ThemeToggle() {
+  const { t } = useI18n();
   const { scheme, setPreference } = useTheme();
   const dark = scheme === "dark";
-  const label = dark ? "Switch to light mode" : "Switch to dark mode";
+  const label = t(dark ? "Switch to light mode" : "Switch to dark mode");
   return (
     <button
       type="button"

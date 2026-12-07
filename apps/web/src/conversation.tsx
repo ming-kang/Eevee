@@ -21,6 +21,7 @@ import {
   type AttachmentPreviewContent,
   imagePreview,
 } from "./attachment-preview.tsx";
+import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { findMatches, type Prose, reduceTranscript } from "./transcript.ts";
 import { AssistantFooter, WorkedGroup } from "./transcript-work.tsx";
@@ -59,6 +60,7 @@ function Message({
   match: boolean;
   noticeAction?: NoticeAction;
 }) {
+  const { t } = useI18n();
   const [preview, setPreview] = useState<AttachmentPreviewContent>();
   const className =
     item.kind === "user" ? "message user-message" : item.kind === "notice" ? "notice" : "message";
@@ -75,7 +77,7 @@ function Message({
                     <button
                       key={index}
                       type="button"
-                      aria-label={`Preview ${image.name.toLowerCase()}`}
+                      aria-label={t("Preview {name}", { name: image.name })}
                       onClick={() => setPreview(image)}
                     >
                       <img src={image.src} alt="" loading="lazy" />
@@ -179,7 +181,7 @@ function outlineItems(items: ReturnType<typeof reduceTranscript>) {
 export function Transcript({
   view,
   loadEarlier,
-  empty = "No messages yet.",
+  empty,
   hidden = false,
   workerNoticeAction,
 }: {
@@ -189,6 +191,7 @@ export function Transcript({
   hidden?: boolean;
   workerNoticeAction?: (workerId: string) => NoticeAction | undefined;
 }) {
+  const { t } = useI18n();
   const [older, setOlder] = useState<EntryRecordPayload[]>([]);
   const [exhausted, setExhausted] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -344,8 +347,8 @@ export function Transcript({
           <input
             ref={findInput}
             type="search"
-            aria-label="Find in conversation"
-            placeholder="Find in conversation"
+            aria-label={t("Find in conversation")}
+            placeholder={t("Find in conversation")}
             value={query}
             onChange={(event) => {
               setQuery(event.target.value);
@@ -358,7 +361,7 @@ export function Transcript({
           <button
             className="transcript-action"
             type="button"
-            aria-label="Previous match"
+            aria-label={t("Previous match")}
             disabled={!matches.length}
             onClick={() => moveMatch(-1)}
           >
@@ -367,7 +370,7 @@ export function Transcript({
           <button
             className="transcript-action"
             type="button"
-            aria-label="Next match"
+            aria-label={t("Next match")}
             disabled={!matches.length}
             onClick={() => moveMatch(1)}
           >
@@ -376,7 +379,7 @@ export function Transcript({
           <button
             className="transcript-action"
             type="button"
-            aria-label="Close find"
+            aria-label={t("Close find")}
             onClick={closeFind}
           >
             <X />
@@ -409,16 +412,16 @@ export function Transcript({
                 })
               }
             >
-              <ChevronUp /> Earlier messages
+              <ChevronUp /> {t("Earlier messages")}
             </button>
           ) : null}
           <ErrorLine message={history.error} />
           {!entries.length &&
             !live?.busy &&
-            (view && typeof empty !== "string" ? (
+            (view && empty !== undefined && typeof empty !== "string" ? (
               empty
             ) : (
-              <Empty>{view ? empty : "Connecting…"}</Empty>
+              <Empty>{view ? (empty ?? t("No messages yet.")) : t("Connecting…")}</Empty>
             ))}
           {items.map((item) =>
             item.kind === "worked" ? (
@@ -451,16 +454,16 @@ export function Transcript({
       </div>
       {showJump && (
         <button className="button jump-latest" type="button" onClick={jumpToLatest}>
-          <ArrowDown /> Jump to latest
+          <ArrowDown /> {t("Jump to latest")}
         </button>
       )}
       {outline.length > 1 && (
         <details className="conversation-outline">
-          <summary aria-label="Conversation outline" title="Conversation outline">
+          <summary aria-label={t("Conversation outline")} title={t("Conversation outline")}>
             <List />
           </summary>
-          <nav aria-label="Conversation outline">
-            <span>Outline</span>
+          <nav aria-label={t("Conversation outline")}>
+            <span>{t("Outline")}</span>
             {outline.map(({ key, text, heading }) => (
               <button
                 key={`${key}:${heading}`}

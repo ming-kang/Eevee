@@ -7,6 +7,8 @@ import type {
 import { FlaskConical, Pencil, Plus, ScanSearch, Search } from "lucide-react";
 import { useCallback, useState } from "react";
 import { api, useAction, useQuery } from "../api.ts";
+import { useI18n } from "../i18n.tsx";
+import { showToast } from "../toast.tsx";
 import { Dialog, Empty, ErrorLine } from "../ui.tsx";
 import { type DiscoveredModels, Discovery } from "./discovery.tsx";
 import { ModelEditor } from "./model-editor.tsx";
@@ -22,6 +24,7 @@ function ProbeModels({
   close: () => void;
   change: Change;
 }) {
+  const { t } = useI18n();
   const [revision, setRevision] = useState(0);
   const [selected, setSelected] = useState<DiscoveredModels>([]);
   const load = useCallback(
@@ -52,7 +55,7 @@ function ProbeModels({
         {data && <Discovery result={data} selected={selected} change={setSelected} />}
         <div className="provider-actions">
           <button type="button" className="button" onClick={close}>
-            Cancel
+            {t("Cancel")}
           </button>
           <button
             type="button"
@@ -71,6 +74,7 @@ function ProbeModels({
                   }),
                 );
                 change((await api.importProviderModels(provider.id, { models })).provider);
+                showToast("Model saved");
                 close();
               })
             }
@@ -84,6 +88,7 @@ function ProbeModels({
 }
 
 function ModelRow({ model, edit }: { model: ModelDetail; edit: () => void }) {
+  const { t } = useI18n();
   const [result, setResult] = useState<SmokeTestModelResponse>();
   const action = useAction();
   const latency = result ? `${Math.round(result.totalMs).toLocaleString()} ms` : undefined;
@@ -98,8 +103,8 @@ function ModelRow({ model, edit }: { model: ModelDetail; edit: () => void }) {
         </code>
         <div className="mt-1.5 flex flex-wrap gap-1.5">
           <span className="status">{model.contextWindow.toLocaleString()} ctx</span>
-          {model.reasoning && <span className="status">Reasoning</span>}
-          {model.isCustom && <span className="status">Custom</span>}
+          {model.reasoning && <span className="status">{t("Reasoning")}</span>}
+          {model.isCustom && <span className="status">{t("Custom")}</span>}
           {result && (
             <span className="status" role="status" data-status={result.ok ? "finished" : "failed"}>
               {result.ok ? "Passed" : "Failed"} · {latency}
@@ -145,6 +150,7 @@ function ModelRow({ model, edit }: { model: ModelDetail; edit: () => void }) {
 }
 
 export function ProviderModels({ provider, change }: { provider: ProviderDetail; change: Change }) {
+  const { t } = useI18n();
   const [search, setSearch] = useState("");
   const [editor, setEditor] = useState<ModelDetail | "new">();
   const [probe, setProbe] = useState(false);
@@ -156,14 +162,14 @@ export function ProviderModels({ provider, change }: { provider: ProviderDetail;
     <section className="provider-card provider-models">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4>
-          Models <span className="status">{provider.models.length}</span>
+          {t("Models")} <span className="status">{provider.models.length}</span>
         </h4>
         <div className="provider-actions">
           <button type="button" className="button" onClick={() => setProbe(true)}>
             <ScanSearch /> Probe &amp; import
           </button>
           <button type="button" className="primary" onClick={() => setEditor("new")}>
-            <Plus /> Add model
+            <Plus /> {t("Add model")}
           </button>
         </div>
       </div>

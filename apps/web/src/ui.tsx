@@ -1,7 +1,12 @@
 import { X } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef } from "react";
+import { useI18n } from "./i18n.tsx";
+import { showToast, ToastHost } from "./toast.tsx";
 
 export function ErrorLine({ message }: { message?: string }) {
+  useEffect(() => {
+    if (message) showToast("Action failed: {message}", message);
+  }, [message]);
   return message ? (
     <p role="alert" className="error">
       {message}
@@ -26,6 +31,7 @@ export function Dialog({
   wide?: boolean;
   className?: string;
 }) {
+  const { t } = useI18n();
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   useEffect(() => {
@@ -42,11 +48,12 @@ export function Dialog({
     >
       <header className="bar">
         <h2 id={titleId}>{title}</h2>
-        <button type="button" className="icon" aria-label="Close" onClick={onClose}>
+        <button type="button" className="icon" aria-label={t("Close")} onClick={onClose}>
           <X />
         </button>
       </header>
       <div className="dialog-body">{children}</div>
+      <ToastHost inDialog />
     </dialog>
   );
 }

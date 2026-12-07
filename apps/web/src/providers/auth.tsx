@@ -2,7 +2,9 @@ import type { LoginAuthEvent, LoginPromptEvent, ProviderDetail } from "@eevee/pr
 import { ExternalLink, KeyRound } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { api, errorMessage, useAction } from "../api.ts";
+import { useI18n } from "../i18n.tsx";
 import { credentialSource } from "../provider-form.ts";
+import { showToast } from "../toast.tsx";
 import { ErrorLine } from "../ui.tsx";
 import { SecretInput } from "./fields.tsx";
 
@@ -104,6 +106,7 @@ function OAuthPanel({
           setEvents([]);
           setStatus("completed");
           await refresh();
+          showToast("Provider saved");
           return;
         } else {
           throw new Error(event.error.message);
@@ -227,6 +230,7 @@ export function ProviderAuth({
   provider: ProviderDetail;
   refresh: () => Promise<void>;
 }) {
+  const { t } = useI18n();
   const [key, setKey] = useState("");
   const [saved, setSaved] = useState("");
   const action = useAction();
@@ -241,8 +245,8 @@ export function ProviderAuth({
           {provider.configured
             ? provider.authType === "oauth"
               ? "OAuth connected"
-              : "Configured"
-            : "Not configured"}
+              : t("Configured")
+            : t("Not configured")}
         </span>
       </div>
       {source && (
@@ -263,6 +267,7 @@ export function ProviderAuth({
               setKey("");
               await refresh();
               setSaved("Key saved");
+              showToast("Provider saved");
             });
           }}
         >

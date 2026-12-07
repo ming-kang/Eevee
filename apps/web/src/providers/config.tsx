@@ -6,6 +6,7 @@ import type {
 import { Settings2 } from "lucide-react";
 import { useState } from "react";
 import { api, useAction } from "../api.ts";
+import { useI18n } from "../i18n.tsx";
 import {
   connectionDefaults,
   headerRows,
@@ -13,6 +14,7 @@ import {
   jsonObject,
   providerFieldPatch,
 } from "../provider-form.ts";
+import { showToast } from "../toast.tsx";
 import { ErrorLine } from "../ui.tsx";
 import { ApiSelect, HeadersEditor } from "./fields.tsx";
 
@@ -25,6 +27,7 @@ export function ProviderConfig({
   catalog?: ProviderCatalogResponse;
   change: (provider: ProviderDetail, roles?: AffectedModelReference[]) => void;
 }) {
+  const { t } = useI18n();
   const initial = {
     name: provider.config?.name ?? "",
     baseUrl: provider.config?.baseUrl ?? "",
@@ -44,7 +47,7 @@ export function ProviderConfig({
   return (
     <section className="provider-card">
       <h4>
-        <Settings2 /> Configuration
+        <Settings2 /> {t("Configuration")}
       </h4>
       <form
         className="grid gap-3"
@@ -77,6 +80,7 @@ export function ProviderConfig({
               change(response.provider, response.affectedRoles);
             }
             setSaved(true);
+            showToast("Provider saved");
           });
         }}
       >
@@ -119,7 +123,7 @@ export function ProviderConfig({
                     )
                   }
                 >
-                  <option value="">Default</option>
+                  <option value="">{t("Default")}</option>
                   <option value="true">Force Bearer authorization</option>
                   <option value="false">Use API authentication</option>
                 </select>
@@ -149,7 +153,7 @@ export function ProviderConfig({
         <div className="provider-actions">
           {saved && (
             <span className="status" role="status" data-status="finished">
-              Saved
+              {t("Saved")}
             </span>
           )}
           <button type="submit" className="primary" disabled={action.busy}>

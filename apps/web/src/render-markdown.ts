@@ -1,5 +1,6 @@
 import { common, createLowlight } from "lowlight";
 import { Marked, Renderer } from "marked";
+import { type Locale, translate } from "./i18n-core.ts";
 
 const escapeHtml = (text: string) =>
   text.replace(
@@ -15,26 +16,6 @@ const escapeHtml = (text: string) =>
   );
 
 const highlighter = createLowlight(common);
-const renderer = new Renderer();
-const renderTable = renderer.table;
-renderer.table = function (table) {
-  return `<div class="markdown-table">${renderTable.call(this, table)}</div>`;
-};
-renderer.html = ({ text }) => escapeHtml(text);
-renderer.link = function ({ href, tokens }) {
-  const label = this.parser.parseInline(tokens);
-  return /^(https?:\/\/|mailto:)/i.test(href)
-    ? `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${label}</a>`
-    : label;
-};
-renderer.image = ({ href, text }) =>
-  /^https:\/\//i.test(href)
-    ? '<img src="' +
-      escapeHtml(href) +
-      '" alt="' +
-      escapeHtml(text) +
-      '" loading="lazy" referrerpolicy="no-referrer">'
-    : escapeHtml(text);
 
 export function highlightCode(text: string, language?: string) {
   if (!language || !highlighter.registered(language)) return escapeHtml(text);
@@ -58,14 +39,38 @@ export function highlightCode(text: string, language?: string) {
   return render(tree.children);
 }
 
-renderer.code = ({ lang, text }) => {
-  const language = lang?.trim().split(/\s+/)[0];
-  return `<div class="fenced-code"><div class="fence-toolbar">
-    <span>${escapeHtml(language || "code")}</span>
-    <button type="button" class="transcript-action" data-code-action="wrap" aria-pressed="false">Wrap</button>
-    <button type="button" class="transcript-action" data-code-action="copy" aria-label="Copy code" aria-live="polite">Copy</button>
-  </div><pre><code>${highlightCode(text, language)}</code></pre></div>`;
-};
+function createMarkdown(locale: Locale) {
+  const renderer = new Renderer();
+  const renderTable = renderer.table;
+  renderer.table = function (table) {
+    return `<div class="markdown-table">${renderTable.call(this, table)}</div>`;
+  };
+  renderer.html = ({ text }) => escapeHtml(text);
+  renderer.link = function ({ href, tokens }) {
+    const label = this.parser.parseInline(tokens);
+    return /^(https?:\/\/|mailto:)/i.test(href)
+      ? `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${label}</a>`
+      : label;
+  };
+  renderer.image = ({ href, text }) =>
+    /^https:\/\//i.test(href)
+      ? '<img src="' +
+        escapeHtml(href) +
+        '" alt="' +
+        escapeHtml(text) +
+        '" loading="lazy" referrerpolicy="no-referrer">'
+      : escapeHtml(text);
+  renderer.code = ({ lang, text }) => {
+    const language = lang?.trim().split(/\s+/)[0];
+    return `<div class="fenced-code"><div class="fence-toolbar">
+      <span>${escapeHtml(language || "code")}</span>
+      <button type="button" class="transcript-action" data-code-action="wrap" aria-pressed="false" aria-label="${escapeHtml(translate(locale, "Wrap code"))}">${escapeHtml(translate(locale, "Wrap"))}</button>
+      <button type="button" class="transcript-action" data-code-action="copy" aria-label="${escapeHtml(translate(locale, "Copy code"))}" aria-live="polite">${escapeHtml(translate(locale, "Copy"))}</button>
+    </div><pre><code>${highlightCode(text, language)}</code></pre></div>`;
+  };
+  return new Marked({ renderer, gfm: true });
+}
 
-const marked = new Marked({ renderer, gfm: true });
-export const renderMarkdown = (source: string) => marked.parse(source, { async: false });
+const markdown = { en: createMarkdown("en"), "zh-CN": createMarkdown("zh-CN") };
+export const renderMarkdown = (source: string, locale: Locale = "en") =>
+  markdown[locale].parse(source, { async: false });

@@ -34,6 +34,7 @@ test("adds copy and wrap controls and escapes the fenced code language label", (
   assert.match(html, /class="fence-toolbar"/);
   assert.match(html, /data-code-action="wrap" aria-pressed="false"/);
   assert.match(html, /data-code-action="copy" aria-label="Copy code"/);
+  assert.match(renderMarkdown("```\nhello\n```", "zh-CN"), /aria-label="复制代码"[^>]*>复制</);
   assert.match(html, /&quot;&gt;&lt;img\/src=x&gt;/);
   assert.doesNotMatch(html, /<img/);
 });

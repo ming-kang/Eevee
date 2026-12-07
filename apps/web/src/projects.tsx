@@ -3,6 +3,7 @@ import { FolderOpen, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { api, useAction } from "./api.ts";
 import { character, characters } from "./characters.ts";
+import { useI18n } from "./i18n.tsx";
 import { Dialog, ErrorLine } from "./ui.tsx";
 
 export function ProjectEditor({
@@ -16,6 +17,7 @@ export function ProjectEditor({
   close: () => void;
   saved: (project: ProjectSummary, icon: string) => void;
 }) {
+  const { t } = useI18n();
   const [title, setTitle] = useState(project?.title ?? "");
   const [memory, setMemory] = useState(project?.memory ?? "");
   const [selected, setSelected] = useState(icon ?? "eevee");
@@ -29,7 +31,7 @@ export function ProjectEditor({
     setPaths((current) => current.map((item) => (item.id === id ? { id, value } : item)));
   const workspaces = [...new Set(paths.map(({ value }) => value.trim()).filter(Boolean))];
   return (
-    <Dialog title={project ? "Edit project" : "New project"} onClose={close}>
+    <Dialog title={project ? t("Edit project") : t("New project")} onClose={close}>
       <form
         className="stack"
         onSubmit={(event) => {
@@ -43,7 +45,7 @@ export function ProjectEditor({
           });
         }}
       >
-        <fieldset className="grid grid-cols-9 gap-1" aria-label="Character">
+        <fieldset className="grid grid-cols-9 gap-1" aria-label={t("Character")}>
           {characters.map((item) => (
             <button
               key={item.id}
@@ -59,23 +61,23 @@ export function ProjectEditor({
           ))}
         </fieldset>
         <label>
-          Project name
+          {t("Project name")}
           <input value={title} onChange={(event) => setTitle(event.target.value)} required />
         </label>
         <fieldset className="stack">
-          <legend>Workspace directories</legend>
+          <legend>{t("Workspace directories")}</legend>
           {paths.map(({ id, value }, index) => (
             <div key={id} className="flex items-center gap-2">
               <input
-                aria-label={`Directory ${index + 1}`}
+                aria-label={t("Directory {count}", { count: index + 1 })}
                 value={value}
                 onChange={(event) => setPath(id, event.target.value)}
-                placeholder="Absolute path"
+                placeholder={t("Absolute path")}
               />
               <button
                 type="button"
                 className="icon"
-                aria-label={`Browse for directory ${index + 1}`}
+                aria-label={t("Browse for directory {count}", { count: index + 1 })}
                 disabled={picker.busy}
                 onClick={() =>
                   void picker.run(async () => {
@@ -90,7 +92,7 @@ export function ProjectEditor({
                 type="button"
                 className="icon"
                 disabled={paths.length === 1}
-                aria-label={`Remove directory ${index + 1}`}
+                aria-label={t("Remove directory {count}", { count: index + 1 })}
                 onClick={() => setPaths(paths.filter((item) => item.id !== id))}
               >
                 <Trash2 />
@@ -105,11 +107,11 @@ export function ProjectEditor({
               setNextId(nextId + 1);
             }}
           >
-            <Plus /> Add directory
+            <Plus /> {t("Add directory")}
           </button>
         </fieldset>
         <label>
-          Project memory
+          {t("Project memory")}
           <textarea rows={6} value={memory} onChange={(event) => setMemory(event.target.value)} />
         </label>
         <ErrorLine message={action.error || picker.error} />
@@ -118,7 +120,7 @@ export function ProjectEditor({
           className="primary self-end"
           disabled={action.busy || !title.trim() || !workspaces.length}
         >
-          {project ? "Save project" : "Create project"}
+          {t(project ? "Save project" : "Create project")}
         </button>
       </form>
     </Dialog>

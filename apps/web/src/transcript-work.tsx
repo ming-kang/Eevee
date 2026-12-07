@@ -1,5 +1,7 @@
 import { Check, ChevronRight, Copy, Wrench } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useI18n } from "./i18n.tsx";
+import { showToast } from "./toast.tsx";
 import {
   asRecord,
   type ToolStep,
@@ -23,29 +25,32 @@ export function AssistantFooter({
   model?: string;
   durationMs?: number;
 }) {
-  const [feedback, setFeedback] = useState("");
+  const { t } = useI18n();
+  const [feedback, setFeedback] = useState<"Copied" | "Copy failed">();
   const timeout = useRef<number>(undefined);
   useEffect(() => () => window.clearTimeout(timeout.current), []);
   async function copy() {
     try {
       await navigator.clipboard.writeText(text);
       setFeedback("Copied");
+      showToast("Reply copied");
     } catch {
       setFeedback("Copy failed");
+      showToast("Copy failed");
     }
     window.clearTimeout(timeout.current);
-    timeout.current = window.setTimeout(() => setFeedback(""), 1500);
+    timeout.current = window.setTimeout(() => setFeedback(undefined), 1500);
   }
   return (
     <footer className="assistant-footer">
       <button
         className="transcript-action"
         type="button"
-        aria-label="Copy reply Markdown"
+        aria-label={t("Copy reply Markdown")}
         onClick={() => void copy()}
       >
         {feedback === "Copied" ? <Check /> : <Copy />}
-        <span aria-live="polite">{feedback || "Copy"}</span>
+        <span aria-live="polite">{t(feedback ?? "Copy")}</span>
       </button>
       {model && (
         <span className="truncate" title={model}>
@@ -94,6 +99,7 @@ function Diff({ source }: { source: string }) {
 }
 
 function ToolView({ step, reveal }: { step: ToolStep; reveal: boolean }) {
+  const { t } = useI18n();
   const common = step.name === "read" || step.name === "edit" || step.name === "bash";
   const summary = toolSummary(step);
   const diff = step.name === "edit" ? toolDiff(step) : "";
@@ -110,11 +116,11 @@ function ToolView({ step, reveal }: { step: ToolStep; reveal: boolean }) {
         {common && summary && <code className="tool-summary">{summary}</code>}
         {typeof exit === "number" ? (
           <span className="status tool-status" data-failed={exit !== 0}>
-            Exit {exit}
+            {t("Exit {code}", { code: exit })}
           </span>
         ) : step.status !== "done" ? (
           <span className="status tool-status" data-failed={step.status === "failed"}>
-            {step.status === "unpaired" ? "No result" : step.status}
+            {t(step.status === "unpaired" ? "No result" : step.status)}
           </span>
         ) : null}
       </header>
@@ -131,7 +137,7 @@ function ToolView({ step, reveal }: { step: ToolStep; reveal: boolean }) {
               aria-expanded={reveal || expanded}
               onClick={() => setExpanded(!expanded)}
             >
-              <ChevronRight className={reveal || expanded ? "rotate-90" : ""} /> Output
+              <ChevronRight className={reveal || expanded ? "rotate-90" : ""} /> {t("Output")}
             </button>
             {(reveal || expanded) && <pre className="tool-preview">{step.output}</pre>}
           </div>
@@ -149,6 +155,7 @@ export function WorkedGroup({
   matchKey?: string;
   onExpand: () => void;
 }) {
+  const { t } = useI18n();
   const [choice, setChoice] = useState<boolean>();
   const open = workedOpen(item, choice, matchKey !== undefined);
   return (
@@ -168,10 +175,12 @@ export function WorkedGroup({
       >
         <ChevronRight className={open ? "rotate-90" : ""} />
         <Wrench />
-        <span>Worked</span>
+        <span>{t("Worked")}</span>
         <span aria-hidden="true">·</span>
         <span>
-          {item.steps.length} {item.steps.length === 1 ? "step" : "steps"}
+          {t(item.steps.length === 1 ? "{count} step" : "{count} steps", {
+            count: item.steps.length,
+          })}
         </span>
         {(item.live || item.durationMs !== undefined) && (
           <>
