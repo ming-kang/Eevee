@@ -719,6 +719,8 @@ test("Notes persist independently of Workers and workspace raw previews stay wit
     const extra = join(dir, "extra");
     await Promise.all([mkdir(main), mkdir(extra)]);
     await writeFile(join(extra, "sample.csv"), "name,count\napple,2\n");
+    await writeFile(join(extra, "report.html"), "<p>Workspace report</p>");
+    await writeFile(join(extra, "report.htm"), "<p>Workspace report</p>");
     await writeFile(join(dir, "outside.md"), "# private fixture");
     if (process.platform !== "win32") {
       await symlink(join(dir, "outside.md"), join(extra, "linked.md"));
@@ -747,6 +749,17 @@ test("Notes persist independently of Workers and workspace raw previews stay wit
       assert.equal(preview.status, 200);
       assert.equal(preview.headers.get("content-type"), "text/csv");
       assert.equal(await preview.text(), "name,count\napple,2\n");
+      for (const name of ["report.html", "report.htm"]) {
+        const html = await raw(name);
+        assert.equal(html.headers.get("content-type"), "text/html");
+        assert.equal(html.headers.get("content-disposition"), "inline");
+        assert.match(
+          html.headers.get("content-security-policy") ?? "",
+          /^sandbox allow-scripts allow-forms allow-modals allow-downloads;/,
+        );
+        assert.equal(html.headers.get("referrer-policy"), "no-referrer");
+        assert.equal(await html.text(), "<p>Workspace report</p>");
+      }
       assert.equal((await raw("../outside.md")).status, 400);
       if (process.platform !== "win32") assert.equal((await raw("linked.md")).status, 400);
     } finally {

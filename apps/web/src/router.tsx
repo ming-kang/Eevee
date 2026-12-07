@@ -11,9 +11,11 @@ import {
   type Worker,
 } from "@eevee/protocol";
 import {
+  ArrowRight,
   ArrowUp,
   File,
   FileText,
+  Inbox as InboxIcon,
   Paperclip,
   Pencil,
   Square,
@@ -43,6 +45,7 @@ import type { LocaleKey } from "./i18n-core.ts";
 import { ModelCascader } from "./model-picker.tsx";
 import { workspaceUrl } from "./preview.ts";
 import { ProjectAvatar } from "./projects.tsx";
+import { appendQuote } from "./quote.ts";
 import { refreshReadiness } from "./readiness.tsx";
 import { showToast } from "./toast.tsx";
 import { asRecord } from "./transcript.ts";
@@ -80,7 +83,10 @@ const tokens = new Intl.NumberFormat("en", { notation: "compact", maximumFractio
 
 function ContextUsageMeter({ view }: { view?: ConversationViewPayload }) {
   const { t } = useI18n();
-  const model = parseConversationView(view).agent.model;
+  const {
+    agent: { model },
+    live,
+  } = parseConversationView(view);
   const provider = model?.provider;
   const load = useCallback(
     (signal: AbortSignal) =>
@@ -102,18 +108,39 @@ function ContextUsageMeter({ view }: { view?: ConversationViewPayload }) {
         asRecord(message).model === model?.modelId,
     );
   const used = response?.usage?.totalTokens;
-  if (!window || used === undefined || used <= 0) return null;
+  if (!window || used === undefined || used <= 0)
+    return live.compacting ? (
+      <span className="context-meter" data-warm="true">
+        {t("Compacting")}
+      </span>
+    ) : null;
   const percent = Math.round((used / window) * 100);
+  const policy = asRecord(asRecord(view?.docs?.["pi.agent"]).compaction);
+  const override = asRecord(asRecord(policy.modelOverrides)[`${provider}/${model?.modelId}`]);
+  const reserve = override.reserveTokens ?? policy.reserveTokens;
+  const threshold = typeof reserve === "number" && reserve < window ? window - reserve : window;
+  const warm = live.compacting || (policy.enabled !== false && used >= threshold * 0.9);
   return (
     <span
       className="context-meter"
-      title={t("Context used: {used} / {limit} tokens", {
-        used: used.toLocaleString(),
-        limit: window.toLocaleString(),
-      })}
+      data-warm={warm || undefined}
+      aria-busy={live.compacting}
+      title={
+        live.compacting
+          ? t("Compacting")
+          : t("Context used: {used} / {limit} tokens", {
+              used: used.toLocaleString(),
+              limit: window.toLocaleString(),
+            })
+      }
     >
       <progress aria-label={t("Context usage")} value={Math.min(used, window)} max={window} />
-      {percent}% · {tokens.format(used).toLowerCase()} / {tokens.format(window).toLowerCase()}
+      <span className="context-meter-value">
+        <span className={live.compacting ? "invisible" : undefined}>
+          {percent}% · {tokens.format(used).toLowerCase()} / {tokens.format(window).toLowerCase()}
+        </span>
+        {live.compacting && <span className="context-meter-label">{t("Compacting")}</span>}
+      </span>
     </span>
   );
 }
@@ -717,6 +744,11 @@ export function Router({
   workers,
   openBoardItem,
   running,
+  failed,
+  pendingInbox,
+  openInbox,
+  quote,
+  quoteRequest,
   hidden,
   activity,
   readiness,
@@ -732,6 +764,11 @@ export function Router({
   workers: Worker[];
   openBoardItem: (selection: BoardSelection) => void;
   running: boolean;
+  failed: boolean;
+  pendingInbox: number;
+  openInbox: () => void;
+  quote: (text: string) => void;
+  quoteRequest?: { text: string };
   hidden: boolean;
   activity?: ReactNode;
   readiness?: RouterReadiness;
@@ -750,6 +787,16 @@ export function Router({
   const action = useAction();
   const state = useDraft(routerDraftKey(projectId));
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const handledQuote = useRef(quoteRequest);
+  useLayoutEffect(() => {
+    if (!quoteRequest || hidden || state.busy || handledQuote.current === quoteRequest) return;
+    handledQuote.current = quoteRequest;
+    state.store.change((current) => ({
+      ...current,
+      text: appendQuote(current.text, quoteRequest.text),
+    }));
+    textarea.current?.focus();
+  }, [quoteRequest, state.store, state.busy, hidden]);
   const queued = pendingUserInputs(parseConversationView(view).queuedInputs);
   function restore(run: () => Promise<RestoreRouterInputsResponse>) {
     void action.run(async () => {
@@ -776,10 +823,28 @@ export function Router({
         </div>
       </header>
       <ErrorLine message={action.error || error} />
+      {pendingInbox > 0 && (
+        <button className="pending-inbox" type="button" onClick={openInbox}>
+          <InboxIcon /> {t("{count} pending in Inbox", { count: pendingInbox })} <ArrowRight />
+        </button>
+      )}
       <Transcript
         key={view?.conversation.id}
+        projectId={projectId}
         view={view}
         hidden={hidden}
+        quote={quote}
+        retry={
+          failed
+            ? {
+                busy: action.busy,
+                run: () =>
+                  void action.run(async () => {
+                    await api.retryRouter(projectId);
+                  }),
+              }
+            : undefined
+        }
         workerNoticeAction={(workerId) => {
           const selection = workerNoticeSelection(workerId, tickets, workers);
           return (

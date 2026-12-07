@@ -262,6 +262,7 @@ export function BoardDetail({
   start,
   close,
   togglePlacement,
+  quote,
 }: {
   projectId: string;
   worker?: Worker;
@@ -271,6 +272,7 @@ export function BoardDetail({
   start?: ReactNode;
   close: () => void;
   togglePlacement: () => void;
+  quote: (text: string) => void;
 }) {
   const { t } = useI18n();
   const action = useAction();
@@ -406,12 +408,22 @@ export function BoardDetail({
         {ticket?.progress?.trim() && <div className="ticket-banner">{ticket.progress}</div>}
         {!worker && !body && !ticket?.progress?.trim() && <Empty>{t("No details.")}</Empty>}
       </div>
-      {worker && <WorkerExecution key={worker.id} projectId={projectId} worker={worker} />}
+      {worker && (
+        <WorkerExecution key={worker.id} projectId={projectId} worker={worker} quote={quote} />
+      )}
     </section>
   );
 }
 
-function WorkerExecution({ projectId, worker }: { projectId: string; worker: Worker }) {
+function WorkerExecution({
+  projectId,
+  worker,
+  quote,
+}: {
+  projectId: string;
+  worker: Worker;
+  quote: (text: string) => void;
+}) {
   const { t } = useI18n();
   const connect = useCallback(
     (signal: AbortSignal) => api.streamWorker(projectId, worker.id, { signal }),
@@ -455,11 +467,16 @@ function WorkerExecution({ projectId, worker }: { projectId: string; worker: Wor
       {report && !showTranscript ? (
         <div className="worker-report scroll">
           <Markdown source={report} />
+          <button type="button" className="transcript-action mt-2" onClick={() => quote(report)}>
+            {t("Quote")}
+          </button>
         </div>
       ) : (
         <Transcript
           key={view?.conversation.id}
+          projectId={projectId}
           view={view}
+          quote={quote}
           empty={t("No worker messages.")}
           loadEarlier={async (before) => {
             const result = await api.listWorkerEntries(projectId, worker.id, {

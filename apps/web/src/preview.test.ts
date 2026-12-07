@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseTable, previewKind, workspaceUrl } from "./preview.ts";
+import { htmlPreviewAttributes, parseTable, previewKind, workspaceUrl } from "./preview.ts";
 
 test("parses CSV records with escaped quotes, line breaks, and empty cells", () => {
   const source = '\ufeffName,Note,Extra\r\nEevee,"Hello, ""world""\r\nnext line",\r\n';
@@ -41,4 +41,12 @@ test("raw file URLs encode paths without losing workspace identity", () => {
   assert.equal(url.pathname, "/api/projects/project%20%231/files/raw");
   assert.equal(url.searchParams.get("workspace"), "2");
   assert.equal(url.searchParams.get("relPath"), "docs/A+B #1.md");
+});
+
+test("HTML uses an opaque sandbox and never forwards the referrer", () => {
+  assert.equal(previewKind("text/html"), "html");
+  assert.deepEqual(htmlPreviewAttributes, {
+    sandbox: "allow-scripts allow-forms allow-modals allow-downloads",
+    referrerPolicy: "no-referrer",
+  });
 });

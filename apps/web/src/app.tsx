@@ -90,6 +90,7 @@ function Workbench({
   const [state, setState] = useState<ProjectState>();
   const [removed, setRemoved] = useState(false);
   const [center, setCenter] = useState<"router" | "inbox">("router");
+  const [quoteRequest, setQuoteRequest] = useState<{ text: string }>();
   const [surface, setSurface] = useState<"sidebar" | "center" | "inspector">("center");
   const [documents, setDocuments] = useState(() =>
     parseDocumentTabs(localStorage.getItem(documentTabsKey(project.id))),
@@ -241,6 +242,12 @@ function Workbench({
     }
     setCenter(next);
     setSurface("center");
+  }
+
+  function quote(text: string) {
+    if (drawerOpen) layout.closeInspector();
+    navigate("router");
+    setQuoteRequest({ text });
   }
 
   function openBoardItem(next: BoardSelection, expand: boolean) {
@@ -570,6 +577,11 @@ function Workbench({
             workers={workers}
             openBoardItem={(next) => openBoardItem(next, expanded)}
             running={state?.router.activity === "running"}
+            failed={state?.router.activity === "failed"}
+            pendingInbox={pending}
+            openInbox={() => navigate("inbox")}
+            quote={quote}
+            quoteRequest={quoteRequest}
             hidden={center === "inbox" || detailExpanded}
             start={openNav}
             end={openInspector}
@@ -628,6 +640,7 @@ function Workbench({
             start={detailExpanded && openNav}
             close={() => (detailExpanded ? navigate("router") : setSelection(undefined))}
             togglePlacement={() => openBoardItem(selection, !detailExpanded)}
+            quote={quote}
           />
         )}
         {drawerOpen && (

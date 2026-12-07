@@ -26,6 +26,55 @@ const reply = {
   model: "example",
 };
 
+test("shows rolling thoughts while thinking, then keeps completed thoughts as a disclosure", () => {
+  const live = {
+    busy: true,
+    partialText: "",
+    partialThinking: "Consider both options",
+    partialToolCalls: [],
+    activeTools: [],
+  };
+  assert.deepEqual(reduceTranscript([], live), [
+    {
+      kind: "assistant",
+      key: "streaming",
+      text: "",
+      streaming: true,
+      thinking: "Consider both options",
+      thinkingActive: true,
+    },
+  ]);
+  assert.equal(reduceTranscript([], { ...live, partialText: "Answer" })[0]?.kind, "assistant");
+  const [settled] = reduceTranscript([
+    entry(1, [
+      {
+        role: "assistant",
+        content: [
+          { type: "thinking", thinking: live.partialThinking },
+          { type: "text", text: "Answer" },
+        ],
+        durationMs: 1000,
+        usage: { output: 30 },
+      },
+    ]),
+  ]);
+  assert.ok(settled?.kind === "assistant");
+  assert.equal(settled.thinking, live.partialThinking);
+  assert.equal(settled.speed, 30);
+});
+
+test("renders compaction as a row with the raw summary wrapper removed", () => {
+  const compacted = entry(
+    1,
+    [{ role: "user", content: "Summary wrapper\n\n<summary>\nKept the decisions.\n</summary>" }],
+    "pi.compaction",
+  );
+  assert.deepEqual(
+    reduceTranscript([{ ...compacted, data: { tokensBefore: 6000, tokensAfter: 1000 } }]),
+    [{ kind: "compaction", key: "1:0", text: "Kept the decisions.", delta: 5000 }],
+  );
+});
+
 test("carries the worker ID only from structured worker report notices", () => {
   const notice = entry(1, [{ role: "user", content: "Worker finished" }], "eevee.notice");
   assert.deepEqual(

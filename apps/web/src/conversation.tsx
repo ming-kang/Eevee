@@ -23,7 +23,9 @@ import {
 } from "./attachment-preview.tsx";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
+import { SelectionQuote } from "./selection-quote.tsx";
 import { findMatches, type Prose, reduceTranscript } from "./transcript.ts";
+import { LivePhase, RunFeedback, Thoughts, useTranscriptTps } from "./transcript-awareness.tsx";
 import { AssistantFooter, WorkedGroup } from "./transcript-work.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
 
@@ -55,10 +57,14 @@ function Message({
   item,
   match,
   noticeAction,
+  quote,
+  speed,
 }: {
   item: Prose;
   match: boolean;
   noticeAction?: NoticeAction;
+  quote?: (text: string) => void;
+  speed?: number;
 }) {
   const { t } = useI18n();
   const [preview, setPreview] = useState<AttachmentPreviewContent>();
@@ -93,15 +99,30 @@ function Message({
       ) : item.kind === "error" ? (
         <ErrorLine message={item.text} />
       ) : (
-        <Markdown source={item.text} />
+        <>
+          {item.thinking && (
+            <Thoughts
+              key={item.thinkingActive ? "thinking" : "settled"}
+              text={item.thinking}
+              active={item.thinkingActive}
+            />
+          )}
+          {item.text && <Markdown source={item.text} />}
+        </>
       )}
       {noticeAction && (
         <button type="button" className="notice-action" onClick={noticeAction.open}>
           {noticeAction.label} <ArrowRight />
         </button>
       )}
-      {item.kind === "assistant" && !item.streaming && (
-        <AssistantFooter text={item.text} model={item.model} durationMs={item.durationMs} />
+      {item.kind === "assistant" && !item.streaming && item.text.trim() && (
+        <AssistantFooter
+          text={item.text}
+          model={item.model}
+          durationMs={item.durationMs}
+          speed={speed ?? item.speed}
+          quote={quote}
+        />
       )}
     </div>
   );
@@ -180,16 +201,22 @@ function outlineItems(items: ReturnType<typeof reduceTranscript>) {
 
 export function Transcript({
   view,
+  projectId,
   loadEarlier,
   empty,
   hidden = false,
   workerNoticeAction,
+  retry,
+  quote,
 }: {
   view?: ConversationViewPayload;
+  projectId: string;
   loadEarlier: (before: number) => Promise<{ entries: EntryRecordPayload[] }>;
   empty?: ReactNode;
   hidden?: boolean;
   workerNoticeAction?: (workerId: string) => NoticeAction | undefined;
+  retry?: { run: () => void; busy: boolean };
+  quote?: (text: string) => void;
 }) {
   const { t } = useI18n();
   const [older, setOlder] = useState<EntryRecordPayload[]>([]);
@@ -208,7 +235,12 @@ export function Transcript({
   const previousFocus = useRef<HTMLElement | null>(null);
   const history = useAction();
   const live = useMemo(() => view && parseConversationView(view).live, [view]);
-  const failure = live?.runFailure?.reason === "aborted" ? undefined : live?.runFailure;
+  const { speed, settled } = useTranscriptTps(view, live);
+  const failure =
+    live?.busy || live?.runFailure?.reason === "aborted" || live?.runFailure?.reason === "reset"
+      ? undefined
+      : live?.runFailure;
+  const failureDetail = failure?.detail ?? live?.retryError;
   const entries = useMemo(() => {
     const current = view?.entries ?? [];
     const seen = new Set(current.map((entry) => entry.id));
@@ -328,6 +360,7 @@ export function Transcript({
   const before = older[0]?.id ?? view?.entries[0]?.id;
   return (
     <div className="transcript-frame" ref={frame}>
+      {quote && !hidden && <SelectionQuote scope={ref} quote={quote} />}
       {findOpen && (
         <search
           className="transcript-find"
@@ -435,28 +468,52 @@ export function Transcript({
               <WorkedGroup
                 key={item.key}
                 item={item}
+                foldKey={JSON.stringify([projectId, view?.conversation.id, item.key])}
                 matchKey={match?.groupKey === item.key ? match.key : undefined}
                 onExpand={() => {
                   nearEnd.current = false;
                   setShowJump(true);
                 }}
               />
-            ) : (
+            ) : item.kind === "compaction" ? (
+              <details
+                className="compaction-row"
+                key={item.key}
+                data-transcript-key={item.key}
+                open={matchKey === item.key || undefined}
+              >
+                <summary>
+                  {t("Context compacted")}
+                  {item.delta !== undefined && item.delta > 0 && (
+                    <span className="tabular-nums">
+                      {" "}
+                      · {t("{count} tokens saved", { count: item.delta })}
+                    </span>
+                  )}
+                </summary>
+                {item.text && <Markdown source={item.text} />}
+              </details>
+            ) : item.kind === "error" && item.text === failureDetail ? null : (
               <Message
                 key={item.key}
                 item={item}
                 match={matchKey === item.key}
                 noticeAction={item.workerId ? workerNoticeAction?.(item.workerId) : undefined}
+                quote={quote}
+                speed={settled.get(item.key)}
               />
             ),
           )}
-          {live?.busy && (
-            <p className="activity" role="status">
-              <span className="ev-dot" aria-hidden="true" />
-              {t(live.compacting ? "Compacting" : "Working")}
-            </p>
+          {live?.busy && live.retryAt === undefined && <LivePhase live={live} speed={speed} />}
+          {(failure || live?.retryAt !== undefined || retry) && (
+            <RunFeedback
+              reason={failure?.reason}
+              detail={failureDetail}
+              retryAt={live?.retryAt}
+              attempt={live?.attempt}
+              retry={retry}
+            />
           )}
-          <ErrorLine message={failure?.detail ?? failure?.reason ?? live?.retryError} />
         </div>
       </div>
       {showJump && (

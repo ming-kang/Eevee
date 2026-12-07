@@ -1,4 +1,4 @@
-import { Check, ChevronRight, Copy, Wrench } from "lucide-react";
+import { Check, ChevronRight, Copy, Quote, Wrench } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "./i18n.tsx";
 import { showToast } from "./toast.tsx";
@@ -10,6 +10,7 @@ import {
   type Worked,
   workedOpen,
 } from "./transcript.ts";
+import { storeWorkedFold, workedFold } from "./worked-folds.ts";
 
 function duration(ms: number) {
   if (ms > 0 && ms < 100) return "<0.1s";
@@ -20,10 +21,14 @@ export function AssistantFooter({
   text,
   model,
   durationMs,
+  speed,
+  quote,
 }: {
   text: string;
   model?: string;
   durationMs?: number;
+  speed?: number;
+  quote?: (text: string) => void;
 }) {
   const { t } = useI18n();
   const [feedback, setFeedback] = useState<"Copied" | "Copy failed">();
@@ -52,13 +57,21 @@ export function AssistantFooter({
         {feedback === "Copied" ? <Check /> : <Copy />}
         <span aria-live="polite">{t(feedback ?? "Copy")}</span>
       </button>
+      {quote && (
+        <button type="button" className="transcript-action" onClick={() => quote(text)}>
+          <Quote /> {t("Quote")}
+        </button>
+      )}
+      {speed !== undefined && (
+        <span className="assistant-speed tabular-nums">{t("{speed} tok/s", { speed })}</span>
+      )}
       {model && (
         <span className="truncate" title={model}>
           {model}
         </span>
       )}
       {model && durationMs !== undefined && <span aria-hidden="true">·</span>}
-      {durationMs !== undefined && <span>{duration(durationMs)}</span>}
+      {durationMs !== undefined && <span className="tabular-nums">{duration(durationMs)}</span>}
     </footer>
   );
 }
@@ -148,15 +161,17 @@ function ToolView({ step, reveal }: { step: ToolStep; reveal: boolean }) {
 
 export function WorkedGroup({
   item,
+  foldKey,
   matchKey,
   onExpand,
 }: {
   item: Worked;
+  foldKey: string;
   matchKey?: string;
   onExpand: () => void;
 }) {
   const { t } = useI18n();
-  const [choice, setChoice] = useState<boolean>();
+  const [choice, setChoice] = useState(() => workedFold(foldKey));
   const open = workedOpen(item, choice, matchKey !== undefined);
   return (
     <section
@@ -171,6 +186,7 @@ export function WorkedGroup({
         onClick={() => {
           if (!open) onExpand();
           setChoice(!open);
+          storeWorkedFold(foldKey, !open);
         }}
       >
         <ChevronRight className={open ? "rotate-90" : ""} />

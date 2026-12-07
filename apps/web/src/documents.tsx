@@ -33,7 +33,13 @@ import {
 } from "./document-tabs.ts";
 import { useI18n } from "./i18n.tsx";
 import { Code, Markdown } from "./markdown.tsx";
-import { languageFor, parseTable, previewKind, workspaceUrl } from "./preview.ts";
+import {
+  htmlPreviewAttributes,
+  languageFor,
+  parseTable,
+  previewKind,
+  workspaceUrl,
+} from "./preview.ts";
 import { showToast } from "./toast.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
 
@@ -211,8 +217,11 @@ function FilePreview({
   const separator = windowsDirectory.test(directory) ? "\\" : "/";
   const fullPath = `${directory.endsWith(separator) ? directory : directory + separator}${file.path.replaceAll("/", separator)}`;
   const kind = previewKind(file.mimeType);
-  const textKind = kind === "markdown" || kind === "table" || kind === "text";
-  const media = kind === "pdf" || kind === "image";
+  const [sourceMode, setSourceMode] = useState(false);
+  const htmlPreview = kind === "html" && !sourceMode;
+  const textKind =
+    kind === "markdown" || kind === "table" || kind === "text" || (kind === "html" && sourceMode);
+  const media = kind === "pdf" || kind === "image" || htmlPreview;
   const [revision, setRevision] = useState(0);
   const [loadedMedia, setLoadedMedia] = useState(-1);
   const [imageError, setImageError] = useState(false);
@@ -291,6 +300,26 @@ function FilePreview({
           <Download />
         </a>
       </header>
+      {kind === "html" && (
+        <div className="html-preview-modes">
+          <button
+            className="tab"
+            type="button"
+            aria-pressed={!sourceMode}
+            onClick={() => setSourceMode(false)}
+          >
+            {t("Preview")}
+          </button>
+          <button
+            className="tab"
+            type="button"
+            aria-pressed={sourceMode}
+            onClick={() => setSourceMode(true)}
+          >
+            {t("Source")}
+          </button>
+        </div>
+      )}
       <ErrorLine
         message={copy.error || result.error || (imageError ? "Image is unavailable." : undefined)}
       />
@@ -302,6 +331,16 @@ function FilePreview({
           className="pdf-preview"
           title={file.name}
           src={mediaUrl}
+          onLoad={() => setLoadedMedia(revision)}
+        />
+      )}
+      {htmlPreview && (
+        <iframe
+          key={mediaUrl}
+          className="pdf-preview"
+          title={file.name}
+          src={mediaUrl}
+          {...htmlPreviewAttributes}
           onLoad={() => setLoadedMedia(revision)}
         />
       )}

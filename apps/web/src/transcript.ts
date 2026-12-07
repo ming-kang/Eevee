@@ -1,9 +1,11 @@
 import {
   type EntryRecordPayload,
   extractContentText,
+  extractContentThinking,
   extractContentToolCalls,
   type ParsedConversationLive,
 } from "@eevee/protocol";
+import { settledTps } from "./tps.ts";
 
 export type ToolStep = {
   key: string;
@@ -42,13 +44,18 @@ export type Prose = {
   model?: string;
   durationMs?: number;
   workerId?: string;
+  thinking?: string;
+  thinkingActive?: boolean;
+  speed?: number;
 };
 
-type TranscriptItem = Worked | Prose;
+type Compaction = { kind: "compaction"; key: string; text: string; delta?: number };
+type TranscriptItem = Worked | Prose | Compaction;
 type Live = Pick<
   ParsedConversationLive,
   "busy" | "partialText" | "partialToolCalls" | "activeTools"
->;
+> &
+  Partial<Pick<ParsedConversationLive, "partialThinking">>;
 
 export function asRecord(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -65,10 +72,12 @@ export function reduceTranscript(
   live?: Live,
 ): TranscriptItem[] {
   const messages = entries.flatMap((entry) =>
-    (entry.model ?? []).map((message, index) => ({
+    (entry.model?.length ? entry.model : [{ role: "" }]).map((message, index) => ({
       message,
       key: `${entry.id}:${index}`,
       notice: entry.kind === "eevee.notice",
+      compaction: entry.kind === "pi.compaction",
+      first: index === 0,
       data: entry.data,
     })),
   );
@@ -158,10 +167,23 @@ export function reduceTranscript(
     );
   }
 
-  for (const { message, key, notice, data } of messages) {
+  for (const { message, key, notice, compaction, first, data } of messages) {
     const text = extractContentText(message.content);
     const at = message.timestamp;
-    if (notice) {
+    if (compaction) {
+      if (!first) continue;
+      finishGroup(false);
+      const { tokensBefore, tokensAfter } = asRecord(data);
+      items.push({
+        kind: "compaction",
+        key,
+        text: text.replace(/^[\s\S]*?<summary>\s*|\s*<\/summary>\s*$/g, "").trim(),
+        delta:
+          typeof tokensBefore === "number" && typeof tokensAfter === "number"
+            ? tokensBefore - tokensAfter
+            : undefined,
+      });
+    } else if (notice) {
       if (text.trim()) {
         const { type, workerId } = asRecord(data);
         items.push({
@@ -189,8 +211,9 @@ export function reduceTranscript(
         items.push({ kind: "user", key, text, ...(images.length ? { images } : {}) });
     } else if (message.role === "assistant") {
       const calls = extractContentToolCalls(message.content);
-      if (text.trim()) {
-        if (!calls.length) finishGroup(!message.errorMessage);
+      const thinking = extractContentThinking(message.content).trim();
+      if (text.trim() || thinking) {
+        if (!calls.length) finishGroup(!!text.trim() && !message.errorMessage);
         const rawModel = asRecord(message).model;
         const model = typeof rawModel === "string" ? rawModel : undefined;
         const durationMs =
@@ -198,7 +221,19 @@ export function reduceTranscript(
           (at !== undefined && lastActivityAt !== undefined && at > lastActivityAt
             ? at - lastActivityAt
             : undefined);
-        items.push({ kind: "assistant", key, text, model, durationMs });
+        const speed =
+          message.errorMessage || message.stopReason === "aborted"
+            ? undefined
+            : settledTps(message.usage?.output, message.durationMs);
+        items.push({
+          kind: "assistant",
+          key,
+          text,
+          model,
+          durationMs,
+          ...(thinking ? { thinking } : {}),
+          ...(speed === undefined ? {} : { speed }),
+        });
       }
       for (const call of calls) addCall(call.id, call.name, call.arguments, at);
       if (!calls.length && text.trim()) turnStartedAt = undefined;
@@ -225,6 +260,18 @@ export function reduceTranscript(
       items.push({ kind: "error", key: `error:${key}`, text: message.errorMessage });
   }
 
+  if (live?.partialThinking?.trim()) {
+    if (group?.steps.every((step) => step.status === "done")) finishGroup(true);
+    items.push({
+      kind: "assistant",
+      key: "streaming",
+      text: live.partialText,
+      streaming: true,
+      thinking: live.partialThinking,
+      thinkingActive:
+        live.busy && !live.partialText && !live.partialToolCalls.length && !live.activeTools.length,
+    });
+  }
   for (const call of live?.partialToolCalls ?? [])
     addCall(call.id, call.name, call.arguments, undefined, true);
   for (const slot of live?.activeTools ?? []) addCall(slot.callId, slot.name);
@@ -232,7 +279,7 @@ export function reduceTranscript(
     false,
     Boolean(live?.busy || live?.activeTools.some((slot) => slot.status !== "done")),
   );
-  if (live?.partialText.trim())
+  if (live?.partialText.trim() && !live.partialThinking?.trim())
     items.push({ kind: "assistant", key: "streaming", text: live.partialText, streaming: true });
   return items;
 }

@@ -2,6 +2,7 @@ import type { WorkspaceFile } from "@eevee/protocol";
 
 export function previewKind(mime: string) {
   if (mime === "application/pdf") return "pdf";
+  if (mime === "text/html") return "html";
   if (mime.startsWith("image/")) return "image";
   if (mime === "text/markdown") return "markdown";
   if (mime === "text/csv" || mime === "text/tab-separated-values") return "table";
@@ -9,6 +10,11 @@ export function previewKind(mime: string) {
     return "text";
   return "download";
 }
+
+export const htmlPreviewAttributes = {
+  sandbox: "allow-scripts allow-forms allow-modals allow-downloads",
+  referrerPolicy: "no-referrer",
+} as const;
 
 const languages: Record<string, string> = {
   htm: "xml",

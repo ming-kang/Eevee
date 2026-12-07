@@ -7,6 +7,7 @@ import { mimeForPath, resolveInsideWorkspace } from "./workspace-files.ts";
 
 const PREVIEW_TYPES = new Set([
   "text/plain",
+  "text/html",
   "text/markdown",
   "text/csv",
   "text/tab-separated-values",
@@ -54,6 +55,13 @@ export async function serveWorkspaceFile(
       "X-Content-Type-Options": "nosniff",
       ...(mime === "image/svg+xml"
         ? { "Content-Security-Policy": "sandbox; default-src 'none'" }
+        : {}),
+      ...(mime === "text/html"
+        ? {
+            "Content-Security-Policy":
+              "sandbox allow-scripts allow-forms allow-modals allow-downloads; default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; base-uri 'none'",
+            "Referrer-Policy": "no-referrer",
+          }
         : {}),
     });
     await pipeline(file.createReadStream({ autoClose: false }), res);

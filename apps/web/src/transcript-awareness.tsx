@@ -1,0 +1,183 @@
+import type { ConversationViewPayload, ParsedConversationLive } from "@eevee/protocol";
+import { ChevronRight } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useI18n } from "./i18n.tsx";
+import type { LocaleKey } from "./i18n-core.ts";
+import { classifyFailure, retryCountdown } from "./run-feedback.ts";
+import { settledTps, TpsTracker } from "./tps.ts";
+
+export function useTranscriptTps(view?: ConversationViewPayload, live?: ParsedConversationLive) {
+  const tracker = useRef(new TpsTracker());
+  const lastEntry = useRef<number>(undefined);
+  const [speed, setSpeed] = useState<number>();
+  const [settled, setSettled] = useState<ReadonlyMap<string, number>>(() => new Map());
+  useLayoutEffect(() => {
+    if (!view || !live) return;
+    const now = performance.now();
+    const latest = view.entries.at(-1)?.id ?? 0;
+    if (lastEntry.current !== undefined && latest > lastEntry.current) {
+      const assistant = view.entries
+        .filter((entry) => entry.id > (lastEntry.current ?? 0) && entry.kind !== "eevee.notice")
+        .flatMap((entry) =>
+          (entry.model ?? []).map((message, index) => ({ message, key: `${entry.id}:${index}` })),
+        )
+        .find(({ message }) => message.role === "assistant");
+      if (assistant) {
+        const { message, key } = assistant;
+        const observation = tracker.current.finish(now);
+        const rate = settledTps(message.usage?.output, message.durationMs, observation);
+        if (
+          observation &&
+          rate !== undefined &&
+          !message.errorMessage &&
+          message.stopReason !== "aborted"
+        ) {
+          setSettled((current) => {
+            const next = new Map(current).set(key, rate);
+            const oldest = next.keys().next().value;
+            if (next.size > 500 && oldest !== undefined) next.delete(oldest);
+            return next;
+          });
+        }
+        tracker.current = new TpsTracker();
+      }
+    }
+    lastEntry.current = latest;
+    if (!live.busy || live.retryAt !== undefined) {
+      tracker.current = new TpsTracker();
+      setSpeed(undefined);
+    } else {
+      setSpeed(
+        tracker.current.observe(
+          [
+            live.partialThinking,
+            live.partialText,
+            ...live.partialToolCalls.map((call) => JSON.stringify(call.arguments)),
+          ],
+          now,
+        ),
+      );
+    }
+  }, [view, live]);
+  return { speed, settled };
+}
+
+export function Thoughts({ text, active }: { text: string; active?: boolean }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="thoughts">
+      <button
+        className={active && !open ? "thoughts-toggle" : "transcript-action"}
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        <span className="thoughts-label">
+          <ChevronRight className={open ? "rotate-90" : ""} />
+          {t(active ? "Thinking…" : "Thoughts")}
+        </span>
+        {active && !open && (
+          <span className="thinking-preview" aria-hidden="true">
+            {text
+              .trimEnd()
+              .split(/\r?\n/)
+              .slice(-3)
+              .map((line, index) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: rolling preview rows are visual slots.
+                <span className="block truncate" key={index}>
+                  {line || "\u00a0"}
+                </span>
+              ))}
+          </span>
+        )}
+      </button>
+      {open && <p className="thoughts-body scroll">{text}</p>}
+    </div>
+  );
+}
+
+export function LivePhase({ live, speed }: { live: ParsedConversationLive; speed?: number }) {
+  const { t } = useI18n();
+  const phase = live.compacting
+    ? "Compacting"
+    : live.activeTools.some((tool) => tool.status !== "done") || live.partialToolCalls.length
+      ? "Running tools"
+      : live.partialText
+        ? "Generating"
+        : live.partialThinking
+          ? "Thinking…"
+          : "Waiting for model";
+  return (
+    <p className="activity tabular-nums" role="status">
+      <span className="ev-dot" aria-hidden="true" />
+      {t(phase)}
+      {speed !== undefined && !live.compacting && <span>· {t("{speed} tok/s", { speed })}</span>}
+    </p>
+  );
+}
+
+const failureCopy = {
+  rateLimit: ["Rate limited", "Wait a moment or switch models."],
+  auth: ["Authentication failed", "Check the provider credentials in Settings."],
+  context: [
+    "Context too large",
+    "Compact the conversation or switch to a model with more context.",
+  ],
+  network: ["Connection problem", "Check your connection, then try again."],
+  model: ["Model error", "Try again or switch models."],
+  noModel: ["No model configured", "Choose a model in Settings."],
+  turnLimit: ["Turn limit reached", "Retry to continue from the current state."],
+  interrupted: ["Run interrupted", "Retry to continue from the current state."],
+} satisfies Record<ReturnType<typeof classifyFailure>, [LocaleKey, LocaleKey]>;
+
+function Countdown({ at, attempt }: { at: number; attempt?: number }) {
+  const { t } = useI18n();
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 200);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <span className="tabular-nums">
+      {t("Retrying (attempt {attempt}) in {seconds}s…", retryCountdown(at, attempt, now))}
+    </span>
+  );
+}
+
+export function RunFeedback({
+  reason,
+  detail,
+  retryAt,
+  attempt,
+  retry,
+}: {
+  reason?: string;
+  detail?: string;
+  retryAt?: number;
+  attempt?: number;
+  retry?: { run: () => void; busy: boolean };
+}) {
+  const { t } = useI18n();
+  const [label, hint] = failureCopy[classifyFailure(reason, detail)];
+  return (
+    <aside className="run-feedback">
+      <div>
+        <strong>{t(label)}</strong>
+        {retryAt !== undefined && <Countdown at={retryAt} attempt={attempt} />}
+        {retry && (
+          <button className="button" type="button" disabled={retry.busy} onClick={retry.run}>
+            {t("Retry")}
+          </button>
+        )}
+      </div>
+      <p>{t(hint)}</p>
+      {(detail || reason) && (
+        <details>
+          <summary>{t("Technical details")}</summary>
+          <p>{detail || reason}</p>
+        </details>
+      )}
+    </aside>
+  );
+}

@@ -6,6 +6,13 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 
 ### Added
 
+- Router and Worker transcripts show live thinking and generation speed, keep settled thoughts expandable, and show token speed beneath completed replies.
+- Run failures show actionable details and live retry countdowns, and failed Router runs can be retried in one click.
+- Quote selected transcript text, whole assistant replies, or Worker reports into your Router draft.
+- Documents can render sandboxed HTML previews and switch to the source.
+- Transcript compaction summaries are expandable, the Router warns near its context limit, and Worked sections remember their fold state.
+- The Router links directly to pending Inbox items, and single-choice questions without notes can be answered in one click.
+
 - The Router composer suggests slash commands for skills, conversation compaction, and Markdown prompt templates. Add templates to `EEVEE_HOME/prompts` or a workspace's `.eevee/prompts` or `.agents/prompts` directory.
 - The Router shows pending messages while it works. Withdraw a message to edit it, or stop the run to return its pending messages to the draft.
 - Inbox questions support options with descriptions and Markdown previews, and can allow choosing more than one option.

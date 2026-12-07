@@ -14,14 +14,14 @@ function Item({ projectId, item }: { projectId: string; item: InboxItem }) {
   const action = useAction();
   const { payload } = item;
   const pending = item.status === "pending";
-  const answer =
+  const questionAnswers = (choices = selections) =>
     payload.kind === "question"
-      ? {
-          answers: payload.items.map((_, index) =>
-            [...(selections[index] ?? []), answers[index]?.trim()].filter(Boolean).join(", "),
-          ),
-        }
-      : { response: response.trim() };
+      ? payload.items.map((_, index) =>
+          [...(choices[index] ?? []), answers[index]?.trim()].filter(Boolean).join(", "),
+        )
+      : [];
+  const answer =
+    payload.kind === "question" ? { answers: questionAnswers() } : { response: response.trim() };
   const canAnswer =
     payload.kind === "question"
       ? (answer.answers?.every(Boolean) ?? false)
@@ -55,6 +55,7 @@ function Item({ projectId, item }: { projectId: string; item: InboxItem }) {
                 {question.options && (
                   <fieldset
                     className="inbox-options"
+                    disabled={action.busy}
                     aria-label={t(
                       question.multiSelect ? "Choose one or more options" : "Choose an option",
                     )}
@@ -63,9 +64,7 @@ function Item({ projectId, item }: { projectId: string; item: InboxItem }) {
                       const { label, description, preview } =
                         typeof option === "string" ? { label: option } : option;
                       const id = `${item.id}-question-${index}-option-${optionIndex}`;
-                      const selected = question.multiSelect
-                        ? (selections[index]?.includes(label) ?? false)
-                        : answers[index] === label;
+                      const selected = selections[index]?.includes(label) ?? false;
                       return (
                         <div className="inbox-option" key={id}>
                           <label htmlFor={id}>
@@ -76,7 +75,18 @@ function Item({ projectId, item }: { projectId: string; item: InboxItem }) {
                               checked={selected}
                               onChange={() => {
                                 if (!question.multiSelect) {
-                                  setAnswers((current) => ({ ...current, [index]: label }));
+                                  const choices = { ...selections, [index]: [label] };
+                                  setSelections(choices);
+                                  const next = questionAnswers(choices);
+                                  if (
+                                    payload.items.every((item) => !item.multiSelect) &&
+                                    !Object.values(answers).some((note) => note.trim()) &&
+                                    next.every(Boolean) &&
+                                    !action.busy
+                                  )
+                                    void action.run(async () => {
+                                      await api.answerInbox(projectId, item.id, { answers: next });
+                                    });
                                   return;
                                 }
                                 setSelections((current) => {
@@ -112,6 +122,7 @@ function Item({ projectId, item }: { projectId: string; item: InboxItem }) {
                   aria-label={t("Answer {count}", { count: index + 1 })}
                   placeholder={t("Answer")}
                   value={answers[index] ?? ""}
+                  disabled={action.busy}
                   onChange={(event) => setAnswers({ ...answers, [index]: event.target.value })}
                 />
               </>
