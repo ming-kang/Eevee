@@ -1,0 +1,70 @@
+import { Check, Monitor, Moon, Sun } from "lucide-react";
+import { THEME_PRESETS, useTheme } from "./theme.ts";
+
+const modes = [
+  ["system", "System", Monitor],
+  ["light", "Light", Sun],
+  ["dark", "Dark", Moon],
+] as const;
+
+export function Appearance() {
+  const { preference, scheme, preset, setPreference, setPreset } = useTheme();
+  return (
+    <div className="appearance stack">
+      <h3 id="appearance-mode">Color scheme</h3>
+      <fieldset className="segments appearance-modes" aria-labelledby="appearance-mode">
+        {modes.map(([value, label, Icon]) => (
+          <button
+            key={value}
+            type="button"
+            className="tab"
+            aria-pressed={preference === value}
+            onClick={() => setPreference(value)}
+          >
+            <Icon /> {label}
+          </button>
+        ))}
+      </fieldset>
+      <h3 id="appearance-preset">Theme preset</h3>
+      <fieldset className="appearance-presets" aria-labelledby="appearance-preset">
+        {THEME_PRESETS.map(({ id, swatches }) => (
+          <button
+            key={id}
+            type="button"
+            className="appearance-preset"
+            aria-pressed={preset === id}
+            onClick={() => setPreset(id)}
+            style={{ background: swatches[scheme][0], color: swatches[scheme][3] }}
+          >
+            <span className="flex justify-between gap-2 capitalize">
+              {id}
+              {preset === id && <Check className="size-4" />}
+            </span>
+            <span className="appearance-swatches" aria-hidden="true">
+              {swatches[scheme].map((color) => (
+                <span key={color} style={{ background: color }} />
+              ))}
+            </span>
+          </button>
+        ))}
+      </fieldset>
+    </div>
+  );
+}
+
+export function ThemeToggle() {
+  const { scheme, setPreference } = useTheme();
+  const dark = scheme === "dark";
+  const label = dark ? "Switch to light mode" : "Switch to dark mode";
+  return (
+    <button
+      type="button"
+      className="icon"
+      aria-label={label}
+      title={label}
+      onClick={() => setPreference(dark ? "light" : "dark")}
+    >
+      {dark ? <Sun /> : <Moon />}
+    </button>
+  );
+}

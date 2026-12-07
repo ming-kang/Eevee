@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, useAction, useQuery, useStream } from "./api.ts";
+import { ThemeToggle } from "./appearance.tsx";
 import { activeBoardWork, type BoardSelection, resolveBoardSelection } from "./board.ts";
 import { Inbox } from "./inbox.tsx";
 import { BoardDetail, Inspector } from "./inspector.tsx";
@@ -208,9 +209,12 @@ function Workbench({
             <button className="row" type="button" onClick={edit}>
               <SlidersHorizontal /> Project settings
             </button>
-            <button className="row" type="button" onClick={settings}>
-              <SettingsIcon /> Settings
-            </button>
+            <div className="flex items-center gap-1">
+              <button className="row" type="button" onClick={settings}>
+                <SettingsIcon /> Settings
+              </button>
+              <ThemeToggle />
+            </div>
           </div>
         </aside>
         <div className="center pane">

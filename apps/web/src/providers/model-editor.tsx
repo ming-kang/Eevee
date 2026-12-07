@@ -1,0 +1,296 @@
+import {
+  type BuiltinModelCandidate,
+  type ModelDetail,
+  type ProviderDetail,
+  THINKING_LEVELS,
+} from "@eevee/protocol";
+import { ScanSearch, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { api, useAction } from "../api.ts";
+import { Dialog, ErrorLine } from "../ui.tsx";
+import { emptyThinkingLevels, matchModelFields, modelFields, modelPatch } from "./model-form.ts";
+
+type ProviderChange = (response: Awaited<ReturnType<typeof api.createProviderModel>>) => void;
+
+export function ModelEditor({
+  provider,
+  model,
+  close,
+  changed,
+}: {
+  provider: ProviderDetail;
+  model?: ModelDetail;
+  close: () => void;
+  changed: ProviderChange;
+}) {
+  const [fields, setFields] = useState(() => modelFields(model));
+  const [matchQuery, setMatchQuery] = useState("");
+  const [candidates, setCandidates] = useState<BuiltinModelCandidate[]>();
+  const [confirm, setConfirm] = useState(false);
+  const action = useAction();
+  const match = useAction();
+  const busy = action.busy || match.busy;
+  const thinking = fields.thinkingLevels ?? emptyThinkingLevels();
+  const query = matchQuery.trim() || fields.id.trim();
+  return (
+    <Dialog
+      title={model ? `Edit ${model.name}` : "Add model"}
+      className="provider-modal"
+      onClose={close}
+    >
+      <form
+        className="provider-modal-body"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void action.run(async () => {
+            const input = modelPatch(fields, model);
+            const response = model
+              ? await api.updateProviderModel(provider.id, model.id, input)
+              : await api.createProviderModel(provider.id, input);
+            changed(response);
+          });
+        }}
+      >
+        <fieldset className="grid gap-3" disabled={busy}>
+          <div className="provider-fields">
+            <label>
+              Model ID
+              <input
+                value={fields.id}
+                readOnly={!!model}
+                required
+                onChange={(event) => {
+                  setFields({ ...fields, id: event.target.value });
+                  setCandidates(undefined);
+                }}
+              />
+            </label>
+            <label>
+              Display name
+              <input
+                value={fields.name}
+                placeholder={fields.id || "Optional"}
+                onChange={(event) => setFields({ ...fields, name: event.target.value })}
+              />
+            </label>
+          </div>
+          <div className="grid gap-2">
+            <div className="provider-discovery-tools">
+              <input
+                type="search"
+                aria-label="Built-in model search"
+                placeholder={fields.id.trim() || "Built-in model name or ID"}
+                value={matchQuery}
+                onChange={(event) => {
+                  setMatchQuery(event.target.value);
+                  setCandidates(undefined);
+                }}
+              />
+              <button
+                type="button"
+                className="button"
+                disabled={!query}
+                onClick={() =>
+                  void match.run(async () => {
+                    let anchor: Pick<ModelDetail, "provider" | "id"> | undefined =
+                      model ?? provider.models[0];
+                    if (!anchor) {
+                      const { models } = await api.listModels();
+                      anchor = models.find((item) => item.api === provider.api) ?? models[0];
+                    }
+                    if (!anchor) throw new Error("No catalog models available to match.");
+                    setCandidates(
+                      (await api.matchBuiltinModel(anchor.provider, anchor.id, { query, limit: 6 }))
+                        .candidates,
+                    );
+                  })
+                }
+              >
+                <ScanSearch />
+                {match.busy ? "Matching…" : "Match built-in model"}
+              </button>
+            </div>
+            {candidates?.length === 0 && (
+              <span className="text-xs text-muted">No matches found</span>
+            )}
+          </div>
+          {!!candidates?.length && (
+            <div className="provider-discovery-list">
+              {candidates.map((candidate) => (
+                <div
+                  className="provider-match"
+                  key={`${candidate.providerId}/${candidate.modelId}`}
+                >
+                  <span className="min-w-0 break-all font-medium">
+                    {candidate.name}
+                    <code className="block text-xs text-muted">
+                      {candidate.providerId}/{candidate.modelId}
+                    </code>
+                  </span>
+                  <button
+                    type="button"
+                    className="button"
+                    onClick={() => {
+                      setFields(matchModelFields(fields, candidate));
+                      setCandidates(undefined);
+                    }}
+                  >
+                    Auto-fill
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="provider-fields">
+            <label>
+              Context window
+              <input
+                type="number"
+                min="0"
+                step="1"
+                value={fields.contextWindow}
+                placeholder="Default"
+                onChange={(event) => setFields({ ...fields, contextWindow: event.target.value })}
+              />
+            </label>
+            <label>
+              Max output tokens
+              <input
+                type="number"
+                min="0"
+                step="1"
+                value={fields.maxTokens}
+                placeholder="Default"
+                onChange={(event) => setFields({ ...fields, maxTokens: event.target.value })}
+              />
+            </label>
+          </div>
+          <div className="provider-fields">
+            <fieldset>
+              <legend>Input types</legend>
+              <div className="flex gap-4">
+                {(["text", "image"] as const).map((type) => (
+                  <label key={type} className="flex items-center capitalize">
+                    <input
+                      type="checkbox"
+                      checked={fields.input.includes(type)}
+                      onChange={(event) =>
+                        setFields({
+                          ...fields,
+                          input: event.target.checked
+                            ? [...fields.input, type]
+                            : fields.input.filter((item) => item !== type),
+                        })
+                      }
+                    />{" "}
+                    {type}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>Capabilities</legend>
+              <label className="flex items-center">
+                <input
+                  type="checkbox"
+                  checked={fields.reasoning}
+                  onChange={(event) => setFields({ ...fields, reasoning: event.target.checked })}
+                />{" "}
+                Reasoning
+              </label>
+            </fieldset>
+          </div>
+          <details className="provider-advanced">
+            <summary>Thinking levels</summary>
+            <div className="provider-thinking">
+              {THINKING_LEVELS.map((level) => {
+                const rule = thinking[level];
+                return (
+                  <div key={level}>
+                    <span className="capitalize">{level}</span>
+                    <select
+                      aria-label={`${level} behavior`}
+                      value={rule.inherited ? "inherit" : rule.enabled ? "enabled" : "disabled"}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setFields({
+                          ...fields,
+                          thinkingLevels: {
+                            ...thinking,
+                            [level]: {
+                              enabled:
+                                value === "inherit"
+                                  ? (model?.thinkingLevels[level].enabled ?? level === "off")
+                                  : value === "enabled",
+                              inherited: value === "inherit",
+                              mappedTo: value === "enabled" ? rule.mappedTo : undefined,
+                            },
+                          },
+                        });
+                      }}
+                    >
+                      <option value="inherit">Inherit</option>
+                      <option value="enabled">Enabled</option>
+                      <option value="disabled">Disabled</option>
+                    </select>
+                    {rule.enabled && !rule.inherited && (
+                      <input
+                        value={rule.mappedTo ?? ""}
+                        aria-label={`Map ${level} to`}
+                        placeholder="Mapping"
+                        onChange={(event) =>
+                          setFields({
+                            ...fields,
+                            thinkingLevels: {
+                              ...thinking,
+                              [level]: { ...rule, mappedTo: event.target.value || undefined },
+                            },
+                          })
+                        }
+                      />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </details>
+        </fieldset>
+        {confirm && (
+          <p role="status" className="provider-diagnostics">
+            {model?.isCustom ? "Delete this model?" : "Remove this model’s overrides?"} Assigned
+            roles may be affected.
+          </p>
+        )}
+        <ErrorLine message={action.error || match.error} />
+        <div className="provider-actions">
+          {(model?.isCustom || model?.hasOverride) && (
+            <button
+              className="button provider-danger mr-auto"
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                if (!confirm) return setConfirm(true);
+                void action.run(async () =>
+                  changed(await api.deleteProviderModel(provider.id, model.id)),
+                );
+              }}
+            >
+              <Trash2 />
+              {confirm ? "Confirm removal" : model.isCustom ? "Delete model" : "Revert overrides"}
+            </button>
+          )}
+          <button
+            className="button"
+            type="button"
+            onClick={confirm ? () => setConfirm(false) : close}
+          >
+            Cancel
+          </button>
+          <button className="primary" type="submit" disabled={busy || confirm}>
+            {model ? "Save model" : "Add model"}
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}

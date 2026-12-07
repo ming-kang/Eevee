@@ -1,41 +1,174 @@
 :root {
-  --ev-canvas: oklch(100% 0 0);
-  --ev-sidebar: oklch(97.2% 0 0);
-  --ev-surface: oklch(98.5% 0 0);
-  --ev-fill: oklch(94.2% 0 0);
-  --ev-fg: oklch(18% 0 0);
-  --ev-muted: oklch(42% 0 0);
-  --ev-subtle: oklch(53.5% 0 0);
-  --ev-border: oklch(24% 0 0 / 0.095);
-  --ev-border-strong: oklch(24% 0 0 / 0.17);
+  --ev-canvas: oklch(97.4% 0.005 88);
+  --ev-sidebar: oklch(94.9% 0.006 84);
+  --ev-surface: oklch(99.4% 0.002 90);
+  --ev-fill: oklch(93.2% 0.007 82);
+  --ev-code-bg: color-mix(in oklab, var(--ev-sidebar) 65%, var(--ev-surface));
+  --ev-fg: oklch(21.5% 0.008 72);
+  --ev-muted: oklch(44% 0.009 74);
+  --ev-subtle: oklch(54% 0.008 76);
+  --ev-border: oklch(24% 0.008 72 / 0.095);
+  --ev-border-strong: oklch(24% 0.008 72 / 0.17);
+  --ev-control-bg: var(--ev-surface);
+  --ev-segment-track: var(--ev-fill);
+  --ev-segment-active: var(--ev-surface);
   --ev-separator: color-mix(in oklab, var(--ev-fg) 6.5%, transparent);
   --ev-hover: color-mix(in oklab, var(--ev-fg) 4.5%, transparent);
   --ev-selected: color-mix(in oklab, var(--ev-fg) 7.5%, transparent);
-  --ev-accent: oklch(49% 0.125 248);
-  --ev-accent-soft: color-mix(in oklab, var(--ev-accent) 11%, transparent);
-  --ev-positive: oklch(49% 0.14 152);
+  --ev-accent: oklch(53.5% 0.115 44);
+  --ev-accent-fg: oklch(99% 0.003 88);
   --ev-warning: oklch(69.02% 0.1368 82.36);
-  --ev-warning-fg: oklch(49% 0.105 76);
-  --ev-danger: oklch(54% 0.17 24);
+  --ev-accent-soft: color-mix(in oklab, var(--ev-accent) 11%, transparent);
+  --ev-danger-soft: color-mix(in oklab, var(--ev-danger) 10%, transparent);
   --ev-positive-soft: color-mix(in oklab, var(--ev-positive) 10%, transparent);
   --ev-warning-soft: color-mix(in oklab, var(--ev-warning) 16%, transparent);
-  --ev-danger-soft: color-mix(in oklab, var(--ev-danger) 10%, transparent);
+  --ev-ansi-green: oklch(49% 0.14 152);
+  --ev-ansi-blue: oklch(50% 0.15 252);
+  --ev-ansi-magenta: oklch(52% 0.15 322);
   --ev-backdrop: rgb(0 0 0 / 0.28);
-  --ev-shadow-panel: 0 1px 2px rgb(0 0 0 / 0.027), 0 6px 16px rgb(0 0 0 / 0.031);
-  --ev-shadow-prominent: 0 2px 8px rgb(0 0 0 / 0.043), 0 16px 32px -8px rgb(0 0 0 / 0.066);
+  --ev-shadow-strength: 0.78;
   --ev-radius-card: 11px;
+  --ev-danger: oklch(54% 0.17 24);
+  --ev-positive: oklch(49% 0.14 152);
+  --ev-warning-fg: oklch(49% 0.105 76);
+  --ev-shadow-panel: 0 1px 2px rgb(0 0 0 / calc(0.035 * var(--ev-shadow-strength))), 0 6px 16px rgb(0 0 0 / calc(0.04 * var(--ev-shadow-strength)));
+  --ev-shadow-prominent: 0 2px 8px rgb(0 0 0 / calc(0.055 * var(--ev-shadow-strength))), 0 16px 32px -8px rgb(0 0 0 / calc(0.085 * var(--ev-shadow-strength)));
   --ev-header-h: 56px;
   --ev-chat-max: 760px;
   --ev-gutter: clamp(16px, 4vw, 32px);
   --ev-fast: 120ms;
   --ev-ease-out: cubic-bezier(0.165, 0.84, 0.44, 1);
-  --ev-font-ui:
-    Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei",
-    system-ui, sans-serif;
-  --ev-font-mono:
-    "Maple Mono NF CN", "Maple Mono NF", "Commit Mono", ui-monospace, "Cascadia Code", Consolas,
-    monospace;
+  --ev-font-ui: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --ev-font-mono: "Maple Mono NF CN", "Maple Mono NF", "Commit Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
   color-scheme: light;
+}
+
+:root[data-theme="dark"],
+:root[data-color-scheme="dark"] {
+  --ev-canvas: oklch(26.8% 0.007 72);
+  --ev-sidebar: oklch(23.5% 0.006 70);
+  --ev-surface: oklch(30.8% 0.008 74);
+  --ev-fill: oklch(35.2% 0.009 74);
+  --ev-code-bg: color-mix(in oklab, var(--ev-canvas) 52%, var(--ev-surface));
+  --ev-fg: oklch(91% 0.007 84);
+  --ev-muted: oklch(78.5% 0.007 78);
+  --ev-subtle: oklch(68% 0.006 76);
+  --ev-border: oklch(95% 0.006 84 / 0.13);
+  --ev-border-strong: oklch(95% 0.006 84 / 0.22);
+  --ev-control-bg: color-mix(in oklab, var(--ev-canvas) 42%, var(--ev-surface));
+  --ev-segment-track: color-mix(in oklab, var(--ev-canvas) 82%, var(--ev-sidebar));
+  --ev-segment-active: var(--ev-fill);
+  --ev-separator: color-mix(in oklab, var(--ev-fg) 9%, transparent);
+  --ev-hover: color-mix(in oklab, var(--ev-fg) 6.5%, transparent);
+  --ev-selected: color-mix(in oklab, var(--ev-fg) 10.5%, transparent);
+  --ev-accent: oklch(74.5% 0.105 52);
+  --ev-accent-fg: oklch(21% 0.01 58);
+  --ev-danger: oklch(75% 0.135 22);
+  --ev-positive: oklch(78% 0.115 158);
+  --ev-warning: oklch(82% 0.125 80);
+  --ev-warning-fg: oklch(87% 0.105 82);
+  --ev-accent-soft: color-mix(in oklab, var(--ev-accent) 16%, transparent);
+  --ev-danger-soft: color-mix(in oklab, var(--ev-danger) 15%, transparent);
+  --ev-positive-soft: color-mix(in oklab, var(--ev-positive) 15%, transparent);
+  --ev-warning-soft: color-mix(in oklab, var(--ev-warning) 18%, transparent);
+  --ev-ansi-green: oklch(75% 0.13 152);
+  --ev-ansi-blue: oklch(74% 0.13 248);
+  --ev-ansi-magenta: oklch(76% 0.14 320);
+  --ev-backdrop: rgb(0 0 0 / 0.42);
+  --ev-shadow-strength: 1.5;
+  color-scheme: dark;
+}
+
+:root[data-theme-preset="slate"] {
+  --ev-canvas: oklch(95.6% 0.012 245);
+  --ev-sidebar: oklch(92.4% 0.016 245);
+  --ev-surface: oklch(98.6% 0.005 245);
+  --ev-fill: oklch(90.2% 0.019 245);
+  --ev-fg: oklch(22% 0.016 250);
+  --ev-muted: oklch(43.5% 0.018 248);
+  --ev-subtle: oklch(53% 0.016 248);
+  --ev-border: oklch(26% 0.02 250 / 0.11);
+  --ev-border-strong: oklch(26% 0.02 250 / 0.19);
+  --ev-accent: oklch(49% 0.125 248);
+  --ev-accent-fg: oklch(98.5% 0.004 245);
+  --ev-radius-card: 10px;
+}
+
+:root[data-theme-preset="slate"][data-theme="dark"],
+:root[data-theme-preset="slate"][data-color-scheme="dark"] {
+  --ev-canvas: oklch(26.8% 0.022 250);
+  --ev-sidebar: oklch(23.2% 0.02 250);
+  --ev-surface: oklch(31.2% 0.024 250);
+  --ev-fill: oklch(35.6% 0.025 250);
+  --ev-fg: oklch(91.5% 0.01 245);
+  --ev-muted: oklch(79% 0.014 248);
+  --ev-subtle: oklch(68.6% 0.014 248);
+  --ev-border: oklch(94% 0.014 246 / 0.14);
+  --ev-border-strong: oklch(94% 0.014 246 / 0.23);
+  --ev-accent: oklch(74.5% 0.115 242);
+  --ev-accent-fg: oklch(20.5% 0.02 250);
+}
+
+:root[data-theme-preset="graphite"] {
+  --ev-canvas: oklch(97.2% 0 0);
+  --ev-sidebar: oklch(94.2% 0 0);
+  --ev-surface: oklch(100% 0 0);
+  --ev-fill: oklch(91.8% 0 0);
+  --ev-fg: oklch(18% 0 0);
+  --ev-muted: oklch(42% 0 0);
+  --ev-subtle: oklch(53.5% 0 0);
+  --ev-border: oklch(16% 0 0 / 0.12);
+  --ev-border-strong: oklch(16% 0 0 / 0.22);
+  --ev-accent: oklch(22% 0 0);
+  --ev-accent-fg: oklch(99% 0 0);
+  --ev-shadow-strength: 0.6;
+  --ev-radius-card: 7px;
+}
+
+:root[data-theme-preset="graphite"][data-theme="dark"],
+:root[data-theme-preset="graphite"][data-color-scheme="dark"] {
+  --ev-canvas: oklch(26.5% 0 0);
+  --ev-sidebar: oklch(23% 0 0);
+  --ev-surface: oklch(30.8% 0 0);
+  --ev-fill: oklch(35.2% 0 0);
+  --ev-fg: oklch(92% 0 0);
+  --ev-muted: oklch(78.8% 0 0);
+  --ev-subtle: oklch(68.2% 0 0);
+  --ev-border: oklch(98% 0 0 / 0.15);
+  --ev-border-strong: oklch(98% 0 0 / 0.25);
+  --ev-accent: oklch(87% 0 0);
+  --ev-accent-fg: oklch(20% 0 0);
+  --ev-shadow-strength: 1.2;
+}
+
+:root[data-theme-preset="lagoon"] {
+  --ev-canvas: oklch(95.6% 0.013 155);
+  --ev-sidebar: oklch(92.4% 0.018 155);
+  --ev-surface: oklch(98.5% 0.006 155);
+  --ev-fill: oklch(90.2% 0.021 155);
+  --ev-fg: oklch(22% 0.016 162);
+  --ev-muted: oklch(43.5% 0.018 160);
+  --ev-subtle: oklch(53% 0.016 160);
+  --ev-border: oklch(26% 0.02 162 / 0.11);
+  --ev-border-strong: oklch(26% 0.02 162 / 0.19);
+  --ev-accent: oklch(48% 0.105 160);
+  --ev-accent-fg: oklch(98.5% 0.005 155);
+  --ev-radius-card: 13px;
+}
+
+:root[data-theme-preset="lagoon"][data-theme="dark"],
+:root[data-theme-preset="lagoon"][data-color-scheme="dark"] {
+  --ev-canvas: oklch(26.8% 0.022 166);
+  --ev-sidebar: oklch(23.2% 0.02 166);
+  --ev-surface: oklch(31.2% 0.024 166);
+  --ev-fill: oklch(35.6% 0.025 166);
+  --ev-fg: oklch(91.2% 0.012 162);
+  --ev-muted: oklch(78.8% 0.014 164);
+  --ev-subtle: oklch(68.4% 0.014 164);
+  --ev-border: oklch(94% 0.014 162 / 0.14);
+  --ev-border-strong: oklch(94% 0.014 162 / 0.23);
+  --ev-accent: oklch(75.5% 0.115 160);
+  --ev-accent-fg: oklch(20% 0.018 166);
 }
 
 @theme inline {

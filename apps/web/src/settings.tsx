@@ -7,16 +7,16 @@ import {
   type ModelInfo,
   type ModelProfile,
   type ModelProfilesDocument,
-  type ProviderDetail,
   parseWithSchema,
   type SkillTriggerMode,
   THINKING_LEVELS,
   type ThinkingLevel,
 } from "@eevee/protocol";
-import { Blocks, Cpu, Plug, Plus, Sparkles, Trash2, Workflow } from "lucide-react";
+import { Blocks, Cpu, Palette, Plug, Plus, Sparkles, Trash2, Workflow } from "lucide-react";
 import { type ReactNode, useCallback, useState } from "react";
 import { api, useAction, useQuery } from "./api.ts";
-import { modelDefaultPlaceholder, providerFieldPatch, providerFields } from "./provider-form.ts";
+import { Appearance } from "./appearance.tsx";
+import { ProvidersTab } from "./providers/workspace.tsx";
 import { Dialog, Empty, ErrorLine } from "./ui.tsx";
 
 function SettingsForm({
@@ -268,208 +268,6 @@ function ProfilesTab() {
   );
 }
 
-function ProviderForm({
-  provider,
-  saved,
-}: {
-  provider?: ProviderDetail;
-  saved: (id: string) => void;
-}) {
-  const [id, setId] = useState(provider?.id ?? "");
-  const initial = providerFields(provider);
-  const [fields, setFields] = useState(initial);
-  const input = providerFieldPatch(fields, provider ? initial : undefined);
-  return (
-    <SettingsForm
-      disabled={provider !== undefined && Object.keys(input).length === 0}
-      save={async () => {
-        const result = provider
-          ? await api.updateProvider(provider.id, input)
-          : await api.createProvider({ id: id.trim(), ...input });
-        saved(result.provider.id);
-      }}
-      label={provider ? "Save provider" : "Add provider"}
-    >
-      {!provider && (
-        <label>
-          Provider ID
-          <input value={id} onChange={(event) => setId(event.target.value)} required />
-        </label>
-      )}
-      <label>
-        Name
-        <input
-          value={fields.name}
-          onChange={(event) => setFields({ ...fields, name: event.target.value })}
-        />
-      </label>
-      <label>
-        Base URL
-        <input
-          type="url"
-          required={!provider}
-          value={fields.baseUrl}
-          placeholder={provider ? modelDefaultPlaceholder(provider, "baseUrl") : undefined}
-          onChange={(event) => setFields({ ...fields, baseUrl: event.target.value })}
-        />
-      </label>
-      <label>
-        API type
-        <input
-          required={!provider}
-          value={fields.api}
-          placeholder={provider ? modelDefaultPlaceholder(provider, "api") : "openai-completions"}
-          onChange={(event) => setFields({ ...fields, api: event.target.value })}
-        />
-      </label>
-    </SettingsForm>
-  );
-}
-
-function ProviderDetailForm({
-  provider,
-  refresh,
-}: {
-  provider: ProviderDetail;
-  refresh: (id: string) => void;
-}) {
-  const [key, setKey] = useState("");
-  const [modelId, setModelId] = useState("");
-  const [modelName, setModelName] = useState("");
-  const remove = useAction();
-  return (
-    <div className="stack">
-      <ProviderForm provider={provider} saved={refresh} />
-      <SettingsForm
-        disabled={!key.trim()}
-        label="Set key"
-        save={async () => {
-          await api.setProviderApiKey(provider.id, { key: key.trim() });
-          setKey("");
-          refresh(provider.id);
-        }}
-      >
-        <label>
-          API key
-          <input
-            type="password"
-            autoComplete="off"
-            value={key}
-            onChange={(event) => setKey(event.target.value)}
-          />
-        </label>
-      </SettingsForm>
-      <div className="settings-models">
-        <h3>
-          Models <span className="status">{provider.models.length}</span>
-        </h3>
-        {provider.models.map((model) => (
-          <div className="settings-model" key={model.id}>
-            <span className="grow truncate">{model.name}</span>
-            {model.isCustom && (
-              <button
-                type="button"
-                className="icon"
-                aria-label={`Remove model ${model.name}`}
-                disabled={remove.busy}
-                onClick={() => {
-                  if (!window.confirm(`Remove ${model.name}?`)) return;
-                  void remove.run(async () => {
-                    await api.deleteProviderModel(provider.id, model.id);
-                    refresh(provider.id);
-                  });
-                }}
-              >
-                <Trash2 />
-              </button>
-            )}
-          </div>
-        ))}
-      </div>
-      <ErrorLine message={remove.error} />
-      <SettingsForm
-        label="Add model"
-        save={async () => {
-          await api.createProviderModel(provider.id, {
-            id: modelId.trim(),
-            name: modelName.trim() || null,
-          });
-          setModelId("");
-          setModelName("");
-          refresh(provider.id);
-        }}
-      >
-        <label>
-          Model ID
-          <input value={modelId} onChange={(event) => setModelId(event.target.value)} required />
-        </label>
-        <label>
-          Model name
-          <input value={modelName} onChange={(event) => setModelName(event.target.value)} />
-        </label>
-      </SettingsForm>
-    </div>
-  );
-}
-
-function ProvidersTab() {
-  const [selection, setSelection] = useState<string>();
-  const [revision, setRevision] = useState(0);
-  const providers = useQuery(api.listProviders, revision);
-  const items = [...(providers.data?.providers ?? [])].sort(
-    (a, b) => Number(b.configured) - Number(a.configured),
-  );
-  const id = selection ?? items.find((provider) => provider.configured)?.id ?? "";
-  const load = useCallback(
-    (signal: AbortSignal) => (id ? api.getProviderDetail(id, signal) : Promise.resolve(undefined)),
-    [id],
-  );
-  const detail = useQuery(load, revision);
-  const refresh = (providerId: string) => {
-    setSelection(providerId);
-    setRevision((value) => value + 1);
-  };
-  return (
-    <div className="stack">
-      <div className="settings-cards scroll">
-        <button
-          type="button"
-          className="row settings-choice"
-          aria-current={!id}
-          onClick={() => setSelection("")}
-        >
-          <Plus /> New provider
-        </button>
-        {items.map((provider) => (
-          <button
-            type="button"
-            className="row settings-choice"
-            key={provider.id}
-            aria-current={provider.id === id}
-            onClick={() => setSelection(provider.id)}
-          >
-            <Cpu />
-            <span className="grow truncate">{provider.name}</span>
-            {provider.configured && (
-              <span className="status" data-status="finished">
-                Configured
-              </span>
-            )}
-          </button>
-        ))}
-      </div>
-      <ErrorLine message={providers.error || detail.error} />
-      {!id ? (
-        <ProviderForm saved={refresh} />
-      ) : (
-        detail.data?.provider.id === id && (
-          <ProviderDetailForm key={id} provider={detail.data.provider} refresh={refresh} />
-        )
-      )}
-    </div>
-  );
-}
-
 function SkillsTab({ projectId }: { projectId?: string }) {
   const [scope, setScope] = useState(projectId);
   const [revision, setRevision] = useState(0);
@@ -713,6 +511,7 @@ function McpTab({ projectId }: { projectId?: string }) {
 
 const settingsTabs = [
   ["Models & Providers", Cpu],
+  ["Appearance", Palette],
   ["Roles", Workflow],
   ["Profiles", Blocks],
   ["Skills", Sparkles],
@@ -737,11 +536,20 @@ export function Settings({ projectId, close }: { projectId?: string; close: () =
           </button>
         ))}
       </nav>
-      <section className="settings-content scroll" key={tab} aria-labelledby="settings-section">
+      <section
+        className={
+          tab === "Models & Providers"
+            ? "settings-content provider-content"
+            : "settings-content scroll"
+        }
+        key={tab}
+        aria-labelledby="settings-section"
+      >
         <h3 id="settings-section" className="settings-heading">
           {tab}
         </h3>
         {tab === "Roles" && <RolesTab />}
+        {tab === "Appearance" && <Appearance />}
         {tab === "Models & Providers" && <ProvidersTab />}
         {tab === "Profiles" && <ProfilesTab />}
         {tab === "Skills" && <SkillsTab projectId={projectId} />}

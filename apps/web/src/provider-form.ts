@@ -1,4 +1,4 @@
-import type { ProviderDetail, UpsertProviderRequest } from "@eevee/protocol";
+import type { ProviderDetail, ProviderSummary, UpsertProviderRequest } from "@eevee/protocol";
 
 type ProviderFormSource = Pick<ProviderDetail, "name" | "baseUrl" | "api" | "config"> & {
   models: readonly Pick<ProviderDetail["models"][number], "baseUrl" | "api">[];
@@ -28,4 +28,76 @@ export function providerFieldPatch(fields: Fields, original?: Fields): UpsertPro
     if (value !== original?.[field].trim()) input[field] = value || null;
   }
   return input;
+}
+
+export function connectionDefaults(provider: ProviderFormSource) {
+  const uniform = (field: "baseUrl" | "api") => {
+    const value = provider.models[0]?.[field];
+    return (
+      provider[field] ??
+      (value && provider.models.every((model) => model[field] === value) ? value : undefined)
+    );
+  };
+  return { baseUrl: uniform("baseUrl"), api: uniform("api") };
+}
+
+export function credentialSource(provider: Pick<ProviderDetail, "authSource" | "config">) {
+  return provider.authSource === "models.json"
+    ? (provider.config?.apiKeyRef ?? provider.authSource)
+    : provider.authSource;
+}
+
+export const providerCategories = ["All", "Configured", "Built-in", "Custom"] as const;
+export type ProviderCategory = (typeof providerCategories)[number];
+
+export function visibleProviders(
+  providers: ProviderSummary[],
+  category: ProviderCategory,
+  search: string,
+) {
+  const query = search.trim().toLowerCase();
+  return providers
+    .filter(
+      (provider) =>
+        (category === "All" ||
+          (category === "Configured" && provider.configured) ||
+          (category === "Built-in" && provider.kind === "builtin") ||
+          (category === "Custom" && provider.kind === "custom")) &&
+        [provider.name, provider.id].some((value) => value.toLowerCase().includes(query)),
+    )
+    .sort(
+      (a, b) =>
+        Number(b.configured) - Number(a.configured) ||
+        a.name.localeCompare(b.name) ||
+        a.id.localeCompare(b.id),
+    );
+}
+
+export type HeaderRow = { id: number; name: string; value: string };
+
+export function headerRows(headers?: Record<string, string>): HeaderRow[] {
+  return Object.entries(headers ?? {}).map(([name, value], id) => ({ id, name, value }));
+}
+
+export function headerValues(rows: HeaderRow[]) {
+  const entries = new Map<string, string>();
+  const usedNames = new Set<string>();
+  for (const { name, value } of rows) {
+    const key = name.trim();
+    if (!key && !value.trim()) continue;
+    if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(key))
+      throw new Error("Enter a valid HTTP header name.");
+    if (usedNames.has(key.toLowerCase())) throw new Error(`Duplicate HTTP header: ${key}`);
+    usedNames.add(key.toLowerCase());
+    entries.set(key, value.trim());
+  }
+  return Object.fromEntries(entries);
+}
+
+export function jsonObject(text: string, label: string): Record<string, unknown> | null {
+  if (!text.trim()) return null;
+  const value: unknown = JSON.parse(text);
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new Error(`${label} must be a JSON object.`);
+  return value as Record<string, unknown>;
 }

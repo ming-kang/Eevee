@@ -1,0 +1,262 @@
+import type {
+  ProbeProviderResponse,
+  ProviderCatalogResponse,
+  ProviderDetail,
+} from "@eevee/protocol";
+import { ScanSearch } from "lucide-react";
+import { useState } from "react";
+import { api, useAction } from "../api.ts";
+import { headerRows, headerValues } from "../provider-form.ts";
+import { Dialog, ErrorLine } from "../ui.tsx";
+import { type DiscoveredModels, Discovery } from "./discovery.tsx";
+import { ApiSelect, HeadersEditor, SecretInput } from "./fields.tsx";
+
+export function AddProvider({
+  catalog,
+  close,
+  added,
+}: {
+  catalog?: ProviderCatalogResponse;
+  close: () => void;
+  added: (provider: ProviderDetail) => void;
+}) {
+  const [mode, setMode] = useState<"builtin" | "custom">("builtin");
+  return (
+    <Dialog title="Add provider" className="provider-modal" onClose={close}>
+      <div className="provider-modal-body">
+        <fieldset className="segments provider-mode" aria-label="Provider source">
+          <button
+            className="tab"
+            type="button"
+            aria-pressed={mode === "builtin"}
+            onClick={() => setMode("builtin")}
+          >
+            Built-in
+          </button>
+          <button
+            className="tab"
+            type="button"
+            aria-pressed={mode === "custom"}
+            onClick={() => setMode("custom")}
+          >
+            Custom
+          </button>
+        </fieldset>
+        {mode === "builtin" ? (
+          <Builtin catalog={catalog} added={added} />
+        ) : (
+          <Custom catalog={catalog} added={added} />
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
+function Builtin({
+  catalog,
+  added,
+}: {
+  catalog?: ProviderCatalogResponse;
+  added: (provider: ProviderDetail) => void;
+}) {
+  const [id, setId] = useState("");
+  const [key, setKey] = useState("");
+  const action = useAction();
+  const candidates = [...(catalog?.providers ?? [])].sort(
+    (a, b) => Number(a.configured) - Number(b.configured) || a.name.localeCompare(b.name),
+  );
+  const provider = candidates.find((item) => item.id === id);
+  return (
+    <form
+      className="grid gap-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!provider) return;
+        void action.run(async () => {
+          if (key.trim()) await api.setProviderApiKey(id, { key: key.trim() });
+          added((await api.getProviderDetail(id)).provider);
+        });
+      }}
+    >
+      <label>
+        Provider
+        <select
+          required
+          disabled={action.busy}
+          value={id}
+          onChange={(event) => {
+            setId(event.target.value);
+            setKey("");
+          }}
+        >
+          <option value="">Select from catalog</option>
+          {candidates.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.name}
+              {item.configured ? " · Configured" : ""}
+            </option>
+          ))}
+        </select>
+      </label>
+      {provider && (
+        <>
+          <div className="flex flex-wrap gap-2">
+            <span className="status">{provider.modelCount} models</span>
+            {provider.apis.map((apiType) => (
+              <span className="status" key={apiType}>
+                {apiType}
+              </span>
+            ))}
+          </div>
+          {provider.authMethods.apiKey && (
+            <div className="grid gap-1.5">
+              <p className="font-medium">API key</p>
+              <SecretInput key={id} value={key} change={setKey} placeholder="Optional" />
+            </div>
+          )}
+        </>
+      )}
+      <ErrorLine message={action.error} />
+      <button
+        type="submit"
+        className="primary justify-self-end"
+        disabled={!provider || action.busy}
+      >
+        {key.trim() ? "Save and open" : "Open provider"}
+      </button>
+    </form>
+  );
+}
+
+function Custom({
+  catalog,
+  added,
+}: {
+  catalog?: ProviderCatalogResponse;
+  added: (provider: ProviderDetail) => void;
+}) {
+  const [id, setId] = useState("");
+  const [name, setName] = useState("");
+  const [baseUrl, setBaseUrl] = useState("");
+  const [apiType, setApiType] = useState("");
+  const [key, setKey] = useState("");
+  const [authHeader, setAuthHeader] = useState(false);
+  const [headers, setHeaders] = useState(headerRows);
+  const [result, setResult] = useState<ProbeProviderResponse>();
+  const [selected, setSelected] = useState<DiscoveredModels>([]);
+  const action = useAction();
+  const probe = useAction();
+  const connection = () => ({
+    baseUrl: baseUrl.trim(),
+    api: apiType,
+    apiKey: key.trim() || undefined,
+    authHeader: authHeader || undefined,
+    headers: headerValues(headers),
+  });
+  function resetProbe() {
+    setResult(undefined);
+    setSelected([]);
+  }
+  return (
+    <form
+      className="grid gap-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void action.run(async () => {
+          const response = await api.createProvider({
+            ...connection(),
+            id: id.trim(),
+            name: name.trim() || undefined,
+            models: selected.map(
+              ({ id: modelId, name: modelName, contextWindow, maxTokens, input, reasoning }) => ({
+                id: modelId,
+                name: modelName,
+                contextWindow,
+                maxTokens,
+                input,
+                reasoning,
+              }),
+            ),
+          });
+          added(response.provider);
+        });
+      }}
+    >
+      <fieldset className="grid gap-3" disabled={action.busy || probe.busy} onChange={resetProbe}>
+        <div className="provider-fields">
+          <label>
+            Provider ID
+            <input
+              value={id}
+              required
+              placeholder="local-gateway"
+              onChange={(event) => setId(event.target.value)}
+            />
+          </label>
+          <label>
+            Display name
+            <input
+              value={name}
+              placeholder="Local Gateway"
+              onChange={(event) => setName(event.target.value)}
+            />
+          </label>
+          <label>
+            Base URL
+            <input
+              type="url"
+              required
+              value={baseUrl}
+              placeholder="https://api.example.com/v1"
+              onChange={(event) => setBaseUrl(event.target.value)}
+            />
+          </label>
+          <ApiSelect apis={catalog?.supportedApis ?? []} value={apiType} change={setApiType} />
+        </div>
+        <div className="grid gap-1.5">
+          <p className="font-medium">API key</p>
+          <SecretInput value={key} change={setKey} placeholder="Optional" />
+        </div>
+        <details className="provider-advanced">
+          <summary>Advanced options</summary>
+          <label className="flex items-center">
+            <input
+              type="checkbox"
+              checked={authHeader}
+              onChange={(event) => setAuthHeader(event.target.checked)}
+            />{" "}
+            Send authorization header
+          </label>
+          <p className="font-medium">Custom headers</p>
+          <HeadersEditor
+            rows={headers}
+            change={(rows) => {
+              setHeaders(rows);
+              resetProbe();
+            }}
+          />
+        </details>
+      </fieldset>
+      <ErrorLine message={probe.error || action.error} />
+      {result && <Discovery result={result} selected={selected} change={setSelected} />}
+      <div className="provider-actions">
+        <button
+          type="button"
+          className="button"
+          disabled={!baseUrl.trim() || !apiType || action.busy || probe.busy}
+          onClick={() => {
+            void probe.run(async () => {
+              resetProbe();
+              setResult(await api.probeDraftProvider(connection()));
+            });
+          }}
+        >
+          <ScanSearch /> {probe.busy ? "Probing…" : "Probe draft"}
+        </button>
+        <button type="submit" className="primary" disabled={action.busy || probe.busy}>
+          Add provider{selected.length ? ` + ${selected.length} models` : ""}
+        </button>
+      </div>
+    </form>
+  );
+}
