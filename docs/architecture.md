@@ -1,6 +1,6 @@
 # 架构
 
-本文档只保留代码与静态检查脚本无法直接一眼看出的高空地图与构建约定；愿景与核心概念见 [DESIGN.md](../DESIGN.md)，依赖与边界规则以 `scripts/check-deps.ts` 和 `scripts/check-boundaries.ts` 为准。
+本文档只记录高层视角与构建约定，依赖与边界规则以 `scripts/check-deps.ts` 和 `scripts/check-boundaries.ts` 为准。
 
 ## 包划分与依赖
 

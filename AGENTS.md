@@ -21,9 +21,8 @@
 
 ## Docs
 
-- `DESIGN.md`: High-level design. Omit anything already evident in code.
-- `docs/architecture.md`: Workspace boundaries and subsystem architecture.
-- `CHANGELOG.md`: Log only user-visible changes since the last release under `## [Unreleased]`.
+- Omit anything already evident in code.
+- `CHANGELOG.md`: Log only user-visible changes since the last release.
 
 ## Git
 
