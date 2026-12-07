@@ -7,20 +7,33 @@ import {
   FileText,
   Inbox as InboxIcon,
   MessageSquare,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightOpen,
   Plus,
   Settings as SettingsIcon,
   SlidersHorizontal,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { api, useAction, useQuery, useStream } from "./api.ts";
 import { ThemeToggle } from "./appearance.tsx";
 import { activeBoardWork, type BoardSelection, resolveBoardSelection } from "./board.ts";
 import { Inbox } from "./inbox.tsx";
 import { BoardDetail, Inspector } from "./inspector.tsx";
+import { INSPECTOR_MIN } from "./layout.ts";
 import { ProjectAvatar, ProjectEditor } from "./projects.tsx";
 import { Router } from "./router.tsx";
+import { Sash } from "./sash.tsx";
 import { Settings } from "./settings.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
+import { useWorkbenchLayout } from "./workbench-layout.ts";
 
 const projectKey = "eevee:selected-project";
 const iconKey = (id: string) => `eevee:project-icon:${id}`;
@@ -48,7 +61,12 @@ function Workbench({
   const [tab, setTab] = useState<"document" | "board" | "memory">("document");
   const [selection, setSelection] = useState<BoardSelection>();
   const [expanded, setExpanded] = useState(false);
+  const [titleWidth, setTitleWidth] = useState(0);
+  const layout = useWorkbenchLayout(titleWidth);
   const menu = useRef<HTMLDetailsElement>(null);
+  const measure = useRef<HTMLSpanElement>(null);
+  const shell = useRef<HTMLElement>(null);
+  const nextFocus = useRef<string>(null);
   const action = useAction();
   const connect = useCallback(
     (signal: AbortSignal) => api.streamProjectState(project.id, { signal }),
@@ -77,6 +95,88 @@ function Workbench({
       : undefined;
   const detailExpanded = Boolean(detail && expanded);
   const detailDocked = Boolean(detail && !expanded);
+  const drawerOpen = layout.drawer && !layout.inspectorClosed;
+
+  useLayoutEffect(() => {
+    const title = measure.current;
+    if (!title || !project.title) return;
+    function report() {
+      if (title) setTitleWidth(title.getBoundingClientRect().width);
+    }
+    report();
+    const observer = new ResizeObserver(report);
+    observer.observe(title);
+    let cancelled = false;
+    void document.fonts.ready.then(() => {
+      if (!cancelled) report();
+    });
+    return () => {
+      cancelled = true;
+      observer.disconnect();
+    };
+  }, [project.title]);
+
+  useLayoutEffect(() => {
+    if (!nextFocus.current) return;
+    const controls = shell.current?.querySelectorAll<HTMLButtonElement>(
+      `[data-pane-control="${nextFocus.current}"]`,
+    );
+    Array.from(controls ?? [])
+      .find((control) => control.getClientRects().length > 0)
+      ?.focus();
+    nextFocus.current = null;
+  });
+
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.repeat || event.isComposing) return;
+      if (drawerOpen && event.key === "Escape") {
+        event.preventDefault();
+        nextFocus.current = "right-open";
+        layout.closeInspector();
+        return;
+      }
+      if (
+        !(event.metaKey || event.ctrlKey) ||
+        event.shiftKey ||
+        (event.key.toLowerCase() !== "b" && event.code !== "KeyB")
+      )
+        return;
+      event.preventDefault();
+      if (layout.mobile) {
+        setSurface((current) => {
+          const target = event.altKey ? "inspector" : "sidebar";
+          return current === target ? "center" : target;
+        });
+      } else if (event.altKey) {
+        if (layout.inspectorClosed) {
+          if (layout.drawer) nextFocus.current = "right-close";
+          layout.openInspector();
+        } else {
+          if (
+            layout.drawer ||
+            (event.target instanceof Element &&
+              event.target.closest(".inspector, .board-detail[data-expanded='false']"))
+          ) {
+            nextFocus.current = "right-open";
+          }
+          layout.closeInspector();
+        }
+      } else {
+        if (
+          !layout.navClosed &&
+          event.target instanceof Element &&
+          event.target.closest(".sidebar")
+        ) {
+          nextFocus.current = "left-open";
+        }
+        if (menu.current) menu.current.open = false;
+        layout.toggleNav();
+      }
+    }
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, [drawerOpen, layout]);
 
   function navigate(next: "router" | "inbox") {
     if (expanded) {
@@ -92,13 +192,60 @@ function Workbench({
     setExpanded(expand);
     setTab("board");
     setSurface(expand ? "center" : "inspector");
+    if (!expand) {
+      if (layout.drawer && layout.inspectorClosed) nextFocus.current = "right-close";
+      layout.openInspector();
+    } else if (drawerOpen) {
+      layout.closeInspector();
+    }
   }
 
   function openNote(next: Note) {
     setNote(next);
     setTab("document");
     setSurface("inspector");
+    if (layout.drawer && layout.inspectorClosed) nextFocus.current = "right-close";
+    layout.openInspector();
   }
+
+  function dismissInspector() {
+    nextFocus.current = "right-open";
+    layout.closeInspector();
+  }
+
+  const openNav = layout.navClosed && (
+    <button
+      type="button"
+      className="icon"
+      data-pane-control="left-open"
+      aria-label="Expand sidebar"
+      title="Expand sidebar"
+      aria-controls="workbench-sidebar"
+      onClick={() => {
+        nextFocus.current = "left-close";
+        layout.toggleNav();
+      }}
+    >
+      <PanelLeftOpen />
+    </button>
+  );
+  const openInspector = layout.inspectorClosed && (
+    <button
+      type="button"
+      className="icon"
+      data-pane-control="right-open"
+      aria-label="Open inspector"
+      title="Open inspector"
+      aria-controls="workbench-inspector"
+      onClick={() => {
+        nextFocus.current = "right-close";
+        layout.openInspector();
+      }}
+    >
+      <PanelRightOpen />
+    </button>
+  );
+
   return (
     <>
       <nav className="mobile-nav" aria-label="Workbench columns">
@@ -114,42 +261,86 @@ function Workbench({
           </button>
         ))}
       </nav>
-      <main className="workbench" data-surface={surface} data-detail-expanded={detailExpanded}>
-        <aside className="sidebar pane" aria-label="Project navigation">
-          <details className="project-menu" ref={menu}>
-            <summary>
-              <ProjectAvatar icon={localStorage.getItem(iconKey(project.id)) ?? undefined} />
-              <span className="truncate">{project.title}</span>
-              <ChevronDown />
-            </summary>
-            <div className="project-popover">
-              {projects.map((item) => (
+      <main
+        ref={shell}
+        className="workbench"
+        data-surface={surface}
+        data-nav-closed={layout.navClosed}
+        data-inspector-closed={layout.inspectorClosed}
+        data-resizing={layout.resizing}
+        style={
+          {
+            "--nav-width": `${layout.nav}px`,
+            "--inspector-width": `${layout.inspector}px`,
+            "--drawer-width": `${layout.drawerWidth}px`,
+          } as CSSProperties
+        }
+      >
+        <aside
+          id="workbench-sidebar"
+          className="sidebar pane"
+          aria-label="Project navigation"
+          aria-hidden={layout.navClosed || drawerOpen || undefined}
+          inert={layout.navClosed || drawerOpen}
+        >
+          <header className="bar sidebar-header">
+            <details className="project-menu" ref={menu}>
+              <summary>
+                <ProjectAvatar icon={localStorage.getItem(iconKey(project.id)) ?? undefined} />
+                <span className="truncate" title={project.title}>
+                  {project.title}
+                </span>
+                <span ref={measure} className="project-name-measure" aria-hidden="true">
+                  {project.title}
+                </span>
+                <ChevronDown />
+              </summary>
+              <div className="project-popover">
+                {projects.map((item) => (
+                  <button
+                    className="row"
+                    type="button"
+                    key={item.id}
+                    aria-current={project.id === item.id}
+                    onClick={() => {
+                      if (menu.current) menu.current.open = false;
+                      select(item.id);
+                    }}
+                  >
+                    <ProjectAvatar icon={localStorage.getItem(iconKey(item.id)) ?? undefined} />
+                    <span className="truncate">{item.title}</span>
+                  </button>
+                ))}
                 <button
                   className="row"
                   type="button"
-                  key={item.id}
-                  aria-current={project.id === item.id}
                   onClick={() => {
                     if (menu.current) menu.current.open = false;
-                    select(item.id);
+                    create();
                   }}
                 >
-                  <ProjectAvatar icon={localStorage.getItem(iconKey(item.id)) ?? undefined} />
-                  <span className="truncate">{item.title}</span>
+                  <Plus /> New project
                 </button>
-              ))}
+              </div>
+            </details>
+            {!layout.mobile && (
               <button
-                className="row"
                 type="button"
+                className="icon"
+                data-pane-control="left-close"
+                aria-label="Collapse sidebar"
+                title="Collapse sidebar"
+                aria-controls="workbench-sidebar"
                 onClick={() => {
                   if (menu.current) menu.current.open = false;
-                  create();
+                  nextFocus.current = "left-open";
+                  layout.toggleNav();
                 }}
               >
-                <Plus /> New project
+                <PanelLeftClose />
               </button>
-            </div>
-          </details>
+            )}
+          </header>
           <div className="sidebar-content scroll">
             <nav className="side-nav" aria-label="Conversation">
               <button
@@ -217,12 +408,14 @@ function Workbench({
             </div>
           </div>
         </aside>
-        <div className="center pane">
+        <div className="center pane" inert={drawerOpen || detailExpanded}>
           <Router
             projectId={project.id}
             notes={notes}
             running={state?.router.activity === "running"}
             hidden={center === "inbox" || detailExpanded}
+            start={openNav}
+            end={openInspector}
             activity={
               activeWork && (
                 <button
@@ -242,7 +435,9 @@ function Workbench({
               )
             }
           />
-          {center === "inbox" && !detailExpanded && <Inbox projectId={project.id} items={items} />}
+          {center === "inbox" && !detailExpanded && (
+            <Inbox projectId={project.id} items={items} start={openNav} end={openInspector} />
+          )}
         </div>
         <Inspector
           project={project}
@@ -255,6 +450,8 @@ function Workbench({
           selection={selection}
           detailDocked={detailDocked}
           openBoardItem={(next) => openBoardItem(next, detailExpanded)}
+          closed={layout.inspectorClosed}
+          closePane={layout.mobile ? undefined : dismissInspector}
         />
         {selection && detail && (
           <BoardDetail
@@ -262,8 +459,47 @@ function Workbench({
             projectId={project.id}
             {...detail}
             expanded={detailExpanded}
+            inactive={detailExpanded ? drawerOpen : layout.inspectorClosed}
+            start={detailExpanded && openNav}
             close={() => (detailExpanded ? navigate("router") : setSelection(undefined))}
             togglePlacement={() => openBoardItem(selection, !detailExpanded)}
+          />
+        )}
+        {drawerOpen && (
+          <button
+            type="button"
+            className="drawer-backdrop"
+            aria-label="Dismiss inspector"
+            tabIndex={-1}
+            onClick={dismissInspector}
+          />
+        )}
+        {!layout.mobile && !layout.navClosed && !drawerOpen && (
+          <Sash
+            side="left"
+            label="Resize sidebar"
+            controls="workbench-sidebar"
+            min={layout.navMin}
+            max={layout.navMax}
+            width={layout.nav}
+            preview={layout.previewNav}
+            commit={layout.commitNav}
+            reset={layout.resetNav}
+            stop={layout.stopResize}
+          />
+        )}
+        {!layout.mobile && !layout.drawer && !layout.inspectorClosed && (
+          <Sash
+            side="right"
+            label="Resize inspector"
+            controls="workbench-inspector"
+            min={INSPECTOR_MIN}
+            max={layout.inspectorMax}
+            width={layout.inspector}
+            preview={layout.previewInspector}
+            commit={layout.commitInspector}
+            reset={layout.resetInspector}
+            stop={layout.stopResize}
           />
         )}
       </main>

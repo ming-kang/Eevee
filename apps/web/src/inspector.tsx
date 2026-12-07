@@ -10,12 +10,13 @@ import {
   KanbanSquare,
   Maximize2,
   Minimize2,
+  PanelRightClose,
   Plus,
   RefreshCw,
   Square,
   Workflow,
 } from "lucide-react";
-import { useCallback, useState } from "react";
+import { type ReactNode, useCallback, useState } from "react";
 import { api, useAction, useQuery } from "./api.ts";
 import type { BoardSelection } from "./board.ts";
 import { Transcript, useConversation } from "./conversation.tsx";
@@ -74,6 +75,8 @@ export function BoardDetail({
   worker,
   ticket,
   expanded,
+  inactive,
+  start,
   close,
   togglePlacement,
 }: {
@@ -81,6 +84,8 @@ export function BoardDetail({
   worker?: Worker;
   ticket?: Ticket;
   expanded: boolean;
+  inactive: boolean;
+  start?: ReactNode;
   close: () => void;
   togglePlacement: () => void;
 }) {
@@ -93,52 +98,57 @@ export function BoardDetail({
   const showContext = contextOpen ?? !worker;
 
   return (
-    <section className="pane board-detail" data-expanded={expanded} aria-label="Board detail">
-      <header className="board-detail-header">
-        <div className="board-detail-tools">
-          <button
-            type="button"
-            className={expanded ? "button board-back" : "icon"}
-            aria-label={backLabel}
-            title={backLabel}
-            onClick={close}
-          >
-            <ArrowLeft />
-            {expanded && "Router"}
-          </button>
-          <div className="grow" />
-          {worker && <WorkerStatus worker={worker} />}
-          {worker?.status === "running" && (
-            <button
-              type="button"
-              className="icon"
-              aria-label="Stop worker"
-              title="Stop worker"
-              disabled={action.busy}
-              onClick={() =>
-                void action.run(async () => {
-                  await api.stopWorker(projectId, worker.id);
-                })
-              }
-            >
-              <Square />
-            </button>
-          )}
+    <section
+      className="pane board-detail"
+      data-expanded={expanded}
+      aria-label="Board detail"
+      aria-hidden={inactive || undefined}
+      inert={inactive}
+    >
+      <header className={expanded ? "bar board-detail-tools" : "board-detail-tools"}>
+        {start}
+        <button
+          type="button"
+          className={expanded ? "button board-back" : "icon"}
+          aria-label={backLabel}
+          title={backLabel}
+          onClick={close}
+        >
+          <ArrowLeft />
+          {expanded && "Router"}
+        </button>
+        <div className="grow" />
+        {worker && <WorkerStatus worker={worker} />}
+        {worker?.status === "running" && (
           <button
             type="button"
             className="icon"
-            aria-label={placementLabel}
-            title={placementLabel}
-            onClick={togglePlacement}
+            aria-label="Stop worker"
+            title="Stop worker"
+            disabled={action.busy}
+            onClick={() =>
+              void action.run(async () => {
+                await api.stopWorker(projectId, worker.id);
+              })
+            }
           >
-            {expanded ? <Minimize2 /> : <Maximize2 />}
+            <Square />
           </button>
-        </div>
-        <div className="board-detail-title">
-          {ticket && <TicketToggle ticket={ticket} projectId={projectId} action={action} />}
-          <h2>{title}</h2>
-        </div>
+        )}
+        <button
+          type="button"
+          className="icon"
+          aria-label={placementLabel}
+          title={placementLabel}
+          onClick={togglePlacement}
+        >
+          {expanded ? <Minimize2 /> : <Maximize2 />}
+        </button>
       </header>
+      <div className="board-detail-title">
+        {ticket && <TicketToggle ticket={ticket} projectId={projectId} action={action} />}
+        <h2>{title}</h2>
+      </div>
       <ErrorLine message={action.error || worker?.failure?.detail || worker?.failure?.reason} />
       <div className={worker ? "board-context board-context-linked" : "board-context scroll"}>
         {body &&
@@ -478,6 +488,8 @@ export function Inspector({
   selection,
   detailDocked,
   openBoardItem,
+  closed,
+  closePane,
 }: {
   project: ProjectSummary;
   note?: Note;
@@ -489,9 +501,17 @@ export function Inspector({
   selection?: BoardSelection;
   detailDocked: boolean;
   openBoardItem: (selection: BoardSelection) => void;
+  closed: boolean;
+  closePane?: () => void;
 }) {
   return (
-    <aside className="inspector pane" aria-label="Inspector">
+    <aside
+      id="workbench-inspector"
+      className="inspector pane"
+      aria-label="Inspector"
+      aria-hidden={closed || undefined}
+      inert={closed}
+    >
       <nav className="bar tabs" aria-label="Inspector views">
         <div className="segments">
           {tabs.map(([id, label, Icon]) => (
@@ -507,6 +527,19 @@ export function Inspector({
             </button>
           ))}
         </div>
+        {closePane && (
+          <button
+            type="button"
+            className="icon"
+            data-pane-control="right-close"
+            aria-label="Collapse inspector"
+            title="Collapse inspector"
+            aria-controls="workbench-inspector"
+            onClick={closePane}
+          >
+            <PanelRightClose />
+          </button>
+        )}
       </nav>
       <div className="pane" hidden={tab !== "document"}>
         <Documents project={project} note={note} closeNote={closeNote} />

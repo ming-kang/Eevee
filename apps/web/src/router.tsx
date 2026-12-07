@@ -271,12 +271,16 @@ export function Router({
   running,
   hidden,
   activity,
+  start,
+  end,
 }: {
   projectId: string;
   notes: Note[];
   running: boolean;
   hidden: boolean;
   activity?: ReactNode;
+  start?: ReactNode;
+  end?: ReactNode;
 }) {
   const connect = useCallback(
     (signal: AbortSignal) => api.streamRouter(projectId, { signal }),
@@ -287,7 +291,11 @@ export function Router({
   return (
     <section className="pane router" hidden={hidden} aria-label="Router">
       <header className="bar">
-        <h1>Router</h1>
+        <div className="header-lead">
+          {start}
+          <h1>Router</h1>
+        </div>
+        {end}
       </header>
       {activity}
       <ErrorLine message={action.error || error} />

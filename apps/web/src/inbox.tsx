@@ -1,6 +1,6 @@
 import type { InboxItem } from "@eevee/protocol";
 import { Inbox as InboxIcon } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { api, useAction } from "./api.ts";
 import { Markdown } from "./markdown.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
@@ -116,15 +116,29 @@ function Item({ projectId, item }: { projectId: string; item: InboxItem }) {
   );
 }
 
-export function Inbox({ projectId, items }: { projectId: string; items: InboxItem[] }) {
+export function Inbox({
+  projectId,
+  items,
+  start,
+  end,
+}: {
+  projectId: string;
+  items: InboxItem[];
+  start?: ReactNode;
+  end?: ReactNode;
+}) {
   const pending = items.filter((item) => item.status === "pending");
   const resolved = items.filter((item) => item.status !== "pending");
   return (
     <section className="pane" aria-label="Inbox">
       <header className="bar">
-        <h1>
-          <InboxIcon /> Inbox
-        </h1>
+        <div className="header-lead">
+          {start}
+          <h1>
+            <InboxIcon /> Inbox
+          </h1>
+        </div>
+        {end}
       </header>
       <div className="scroll inset stack">
         {!pending.length && <Empty>Inbox is clear.</Empty>}
