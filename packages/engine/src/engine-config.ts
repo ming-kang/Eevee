@@ -60,6 +60,7 @@ export const KV_SKILLS_POLICY = "skills_policy";
 
 export type EngineDefaults = {
   readonly defaultModelSlots?: ModelSlots;
+  readonly maxActiveWorkers?: number;
   readonly backgroundAfterMs?: number;
   readonly routerContextTokens?: number;
   readonly routerMemoryViewRatio?: number;
@@ -107,7 +108,9 @@ export function mergeEngineSettings(
           ? validated.routerInstructions
           : undefined
         : current.routerInstructions;
+  const maxActiveWorkers = validated.maxActiveWorkers ?? current.maxActiveWorkers;
   return {
+    ...(maxActiveWorkers === undefined ? {} : { maxActiveWorkers }),
     ...(validated.backgroundAfterMs !== undefined
       ? { backgroundAfterMs: validated.backgroundAfterMs }
       : current.backgroundAfterMs !== undefined

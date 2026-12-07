@@ -28,6 +28,7 @@ export type StartForegroundEngineOptions = {
   readonly openProjectStorage?: OpenProjectStorage;
   readonly createMcpTransport?: McpTransportFactory;
   readonly defaultModelSlots?: ModelSlots;
+  readonly maxActiveWorkers?: number;
   readonly backgroundAfterMs?: number;
   readonly routerContextTokens?: number;
   readonly routerMemoryViewRatio?: number;
@@ -96,6 +97,7 @@ async function startEngine(
     openProjectStorage: options.openProjectStorage,
     createMcpTransport: options.createMcpTransport,
     defaultModelSlots: options.defaultModelSlots,
+    maxActiveWorkers: options.maxActiveWorkers,
     backgroundAfterMs: options.backgroundAfterMs,
     routerContextTokens: options.routerContextTokens,
     routerMemoryViewRatio: options.routerMemoryViewRatio,

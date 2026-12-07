@@ -11,6 +11,20 @@ import {
   startForegroundEngine,
 } from "@eevee/engine";
 import { EeveeClient } from "@eevee/protocol/client";
+import { recordCrash, takeCrashNotices } from "./crashes.ts";
+
+export function showCrashNotices(env: NodeJS.ProcessEnv): void {
+  try {
+    const layout = dataDirLayout(resolveDataDir(env));
+    for (const crash of takeCrashNotices(layout.root)) {
+      console.warn(
+        `Eevee daemon crashed at ${new Date(crash.at).toISOString()} (pid ${crash.pid}, ${crash.kind}); see ${layout.daemonLogFile}`,
+      );
+    }
+  } catch {
+    console.warn("Could not read the Eevee daemon crash log");
+  }
+}
 
 function openBrowser(url: string): void {
   const [command, ...args] =
@@ -40,24 +54,43 @@ export async function getEngineStatus(
 
 export async function runForegroundEngine(env: NodeJS.ProcessEnv, port: number): Promise<void> {
   const background = env.EEVEE_BACKGROUND === "1";
+  const { root } = dataDirLayout(resolveDataDir(env));
   const stop = Promise.withResolvers<void>();
-  const handle = await startForegroundEngine({
-    env,
-    port,
-    onShutdown: () => stop.resolve(),
-    onRecoveryError: (error) => console.error("Project recovery failed:", error),
-  });
+  const fatal = (kind: "uncaughtException" | "unhandledRejection") => {
+    try {
+      recordCrash(root, kind);
+    } catch {
+      console.error("Could not record the Eevee daemon crash");
+    }
+    console.error(`Eevee daemon terminated: ${kind}`);
+    process.exit(1);
+  };
+  const onException = () => fatal("uncaughtException");
+  const onRejection = () => fatal("unhandledRejection");
+  process.on("uncaughtException", onException);
+  process.on("unhandledRejection", onRejection);
   const shutdown = () => stop.resolve();
-  process.on("SIGINT", shutdown);
-  process.on("SIGTERM", shutdown);
   try {
+    const handle = await startForegroundEngine({
+      env,
+      port,
+      onShutdown: () => stop.resolve(),
+      onRecoveryError: (error) => console.error("Project recovery failed:", error),
+    });
+    process.on("SIGINT", shutdown);
+    process.on("SIGTERM", shutdown);
     console.log(`Eevee is running at ${handle.url} (pid ${handle.state.pid})`);
-    if (!background) openBrowser(handle.url);
+    if (!background) {
+      showCrashNotices(env);
+      openBrowser(handle.url);
+    }
     await stop.promise;
     await handle.close();
   } finally {
     process.off("SIGINT", shutdown);
     process.off("SIGTERM", shutdown);
+    process.off("uncaughtException", onException);
+    process.off("unhandledRejection", onRejection);
   }
 }
 
@@ -106,6 +139,7 @@ export async function startEngine(
     if (!state) throw new Error(`Eevee did not start; see ${layout.daemonLogFile}`);
   }
   console.log(`Eevee is running at ${state.url} (pid ${state.pid})`);
+  showCrashNotices(env);
   openBrowser(state.url);
 }
 

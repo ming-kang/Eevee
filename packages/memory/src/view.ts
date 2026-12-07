@@ -77,7 +77,7 @@ export function parseMemorySpans(entry: EntryRecord | undefined): Span[] | undef
     .map((message) => contentText(message.content))
     .join("\n");
   const match = MEMORY_BLOCK.exec(text);
-  const body = match?.[1];
+  const body = match?.[1]?.split("\n<opening>\n", 1)[0];
   if (!body) return undefined;
   const spans: Span[] = [];
   for (const line of body.split("\n")) {

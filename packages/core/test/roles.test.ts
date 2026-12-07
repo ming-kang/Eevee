@@ -85,9 +85,8 @@ test("role preambles define identity concisely and default instructions omit red
   assert.ok(WORKER_PREAMBLE.startsWith("You are a background Worker."));
   assert.equal(DEFAULT_ROUTER_INSTRUCTIONS.includes("You are"), false);
   assert.equal(DEFAULT_WORKER_INSTRUCTIONS.includes("You are"), false);
-  assert.ok(DEFAULT_ROUTER_INSTRUCTIONS.includes("note("));
-  assert.ok(DEFAULT_ROUTER_INSTRUCTIONS.includes("ticket("));
-  assert.ok(DEFAULT_ROUTER_INSTRUCTIONS.includes("ask_user"));
+  assert.doesNotMatch(DEFAULT_ROUTER_INSTRUCTIONS, /\b(?:note|ticket|worker)\(/);
+  assert.ok(DEFAULT_ROUTER_INSTRUCTIONS.includes("Workers report back automatically"));
   assert.ok(DEFAULT_WORKER_INSTRUCTIONS.includes("Router"));
   assert.equal(DEFAULT_WORKER_INSTRUCTIONS.includes("message_router"), false);
 });

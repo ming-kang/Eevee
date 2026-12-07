@@ -6,13 +6,22 @@ import {
   LiveDoc,
 } from "@earendil-works/pi-durable";
 import type { ProjectId, ProjectState } from "@eevee/protocol";
-import { InboxItemDoc, NotesDoc, ProjectIndexDoc, TicketsDoc, WorkerDoc } from "./docs.ts";
+import {
+  InboxItemDoc,
+  NotesDoc,
+  ProjectIndexDoc,
+  TicketsDoc,
+  WorkerDoc,
+  WorkerReportsDoc,
+} from "./docs.ts";
+import { QuiescenceLatch } from "./quiescence-latch.ts";
 import { SerialPass } from "./serial-pass.ts";
 import { readProjectState } from "./views.ts";
 
 const STATE_WATCHED_KINDS = new Set([
   ProjectIndexDoc.definition.kind,
   WorkerDoc.definition.kind,
+  WorkerReportsDoc.definition.kind,
   InboxItemDoc.definition.kind,
   LiveDoc.definition.kind,
   NotesDoc.definition.kind,
@@ -28,6 +37,7 @@ function stateSignature(state: ProjectState): string {
     tickets: state.tickets,
     workers: state.workers,
     inbox: state.inbox,
+    quiescent: state.quiescent,
   });
 }
 
@@ -38,6 +48,8 @@ export class ProjectStateFeed {
   readonly #listeners = new Set<(state: ProjectState) => void>();
   readonly #pass: SerialPass;
   readonly #observation: CommitObservation;
+  readonly #pumpActive: () => boolean;
+  readonly #latch = new QuiescenceLatch();
   #version = 0;
   #current: ProjectState | undefined;
   #signature: string | undefined;
@@ -48,29 +60,50 @@ export class ProjectStateFeed {
     options: {
       readonly context?: Context;
       readonly onError?: (error: unknown) => void;
+      readonly pumpActive?: () => boolean;
     } = {},
   ) {
     this.#harness = harness;
     this.#projectId = projectId;
     this.#context = options.context ?? BACKGROUND_CONTEXT;
+    this.#pumpActive = options.pumpActive ?? (() => false);
     this.#pass = new SerialPass(() => this.#refresh(), {
       ...(options.onError === undefined ? {} : { onError: options.onError }),
     });
     this.#observation = harness.observeCommits({
       advance: (publication) => {
-        if (this.#listeners.size === 0) return;
         const relevant = publication.changes.some(
           (change) => change.type === "document" && STATE_WATCHED_KINDS.has(change.record.kind),
         );
-        if (relevant) this.#pass.request();
+        if (relevant) this.request();
       },
       end: () => undefined,
     });
   }
 
   async read(context: Context = this.#context): Promise<ProjectState> {
-    const next = await readProjectState(this.#harness, this.#projectId, this.#version, context);
-    return this.#adopt(next);
+    const revision = this.#latch.revision;
+    const [next, reports] = await Promise.all([
+      readProjectState(this.#harness, this.#projectId, this.#version, context),
+      this.#harness.snapshot(WorkerReportsDoc, context),
+    ]);
+    const quiescent = await this.#latch.update(
+      {
+        routerActive: next.router.activity !== "idle" && next.router.activity !== "failed",
+        workersActive: next.workers.some(
+          (worker) => worker.status === "running" || worker.status === "stopping",
+        ),
+        pumpActive: this.#pumpActive(),
+        reportsPending: (reports?.pending.length ?? 0) > 0,
+      },
+      revision,
+    );
+    return this.#adopt({ ...next, quiescent });
+  }
+
+  request(): void {
+    this.#latch.invalidate();
+    if (this.#listeners.size > 0) this.#pass.request();
   }
 
   subscribe(listener: (state: ProjectState) => void): () => void {
@@ -95,13 +128,7 @@ export class ProjectStateFeed {
 
   async #refresh(): Promise<void> {
     if (this.#listeners.size === 0) return;
-    const next = await readProjectState(
-      this.#harness,
-      this.#projectId,
-      this.#version,
-      this.#context,
-    );
-    this.#adopt(next);
+    await this.read(this.#context);
   }
 
   #adopt(next: ProjectState): ProjectState {

@@ -231,6 +231,7 @@ test("Router compaction replaces history with <memory> forest view and usage() i
     await project.memory.dreamer.sync();
     await project.memory.dreamer.idle();
 
+    const item = await project.inbox.create({ kind: "failure", message: "Pending decision." });
     const compactTask = await project.root.compact(undefined, BACKGROUND_CONTEXT);
     const settled = await project.harness.waitForTask(compactTask, BACKGROUND_CONTEXT);
     assert.equal(settled.state.outcome.status, "completed");
@@ -242,6 +243,11 @@ test("Router compaction replaces history with <memory> forest view and usage() i
     const summaryText = entryText(compactions[0] as EntryRecord);
     assert.ok(summaryText.includes("<memory>\n"));
     assert.ok(summaryText.includes("\n</memory>"));
+    assert.ok(
+      summaryText.includes(
+        `<opening>\nActive Workers: none\nPending Inbox: ${item.id} (failure)\n</opening>\n</memory>`,
+      ),
+    );
 
     const totalUsage = await project.usage();
     assert.ok(totalUsage.models[`${faux.provider.id}/${MODEL_ID}`] !== undefined);

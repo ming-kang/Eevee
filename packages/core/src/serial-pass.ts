@@ -29,6 +29,10 @@ export class SerialPass {
     this.#flushIdle();
   }
 
+  get active(): boolean {
+    return this.#running;
+  }
+
   async idle(): Promise<void> {
     if (!this.#running) return;
     await new Promise<void>((resolve) => {

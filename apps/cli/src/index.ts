@@ -3,7 +3,13 @@ import { realpathSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ENGINE_VERSION } from "@eevee/engine";
 import { Command } from "commander";
-import { getEngineStatus, runForegroundEngine, startEngine, stopEngine } from "./lifecycle.ts";
+import {
+  getEngineStatus,
+  runForegroundEngine,
+  showCrashNotices,
+  startEngine,
+  stopEngine,
+} from "./lifecycle.ts";
 import { update } from "./update.ts";
 
 export function createProgram(env: NodeJS.ProcessEnv = process.env): Command {
@@ -37,6 +43,7 @@ export function createProgram(env: NodeJS.ProcessEnv = process.env): Command {
     .description("Show the local Engine status")
     .action(async () => {
       const state = await getEngineStatus(env);
+      showCrashNotices(env);
       console.log(
         state ? `Eevee is running at ${state.url} (pid ${state.pid})` : "Eevee is stopped",
       );

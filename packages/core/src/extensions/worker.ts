@@ -1,26 +1,32 @@
 import { contentText } from "@earendil-works/pi-ai";
 import {
+  type Cursor,
   defineExtension,
   defineTask,
   defineTool,
   type EntryId,
+  type EntryRecord,
   GenerationTask,
   hook,
   hookTask,
-  ROOT_CONVERSATION_ID,
   section,
   wrapSection,
 } from "@earendil-works/pi-durable";
 import { obj, str } from "@earendil-works/pi-schema";
-import { countActiveTasksInTx, withToolPromptMeta } from "@eevee/agent";
+import {
+  computeFileLists,
+  countActiveTasksInTx,
+  extractFileOps,
+  withToolPromptMeta,
+} from "@eevee/agent";
 import { TicketResponseSchema } from "@eevee/protocol";
-import { WorkerDoc } from "../docs.ts";
+import { WorkerDoc, WorkerReportsDoc } from "../docs.ts";
 import { ProjectError } from "../errors.ts";
-import { admitNotice } from "../notice.ts";
 import type { ProjectConfig } from "../project-config.ts";
 import { DEFAULT_WORKER_INSTRUCTIONS, WORKER_EXTENSION, WORKER_PREAMBLE } from "../roles.ts";
 import { updateWorkerTicketProgress } from "../ticket-ops.ts";
 import { workerIdFor } from "../worker-ops.ts";
+import { formatEditedPaths } from "../worker-report.ts";
 import { toolErrorResult } from "./tool-result.ts";
 
 const MAX_REPORT_CHARS = 4000;
@@ -51,16 +57,32 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
     { promptSnippet: "Update progress on your linked Ticket" },
   );
 
-  const reportTask = defineTask<{ answer: EntryId }, { phase: "deliver" }, null>({
+  const reportTask = defineTask<{ answer: EntryId; first?: EntryId }, { phase: "deliver" }, null>({
     name: "eevee.worker-report",
     version: 1,
     initial: () => ({ phase: "deliver" }),
     phases: {
       deliver: async (task, runtime, context) => {
         const answer = await runtime.entry(task.input.answer, context);
-        const root = await runtime.conversation(ROOT_CONVERSATION_ID, context);
         const message = answer?.model?.find((entry) => entry.role === "assistant");
         const report = message?.role === "assistant" ? contentText(message.content).trim() : "";
+        const entries: EntryRecord[] = [];
+        let cursor: Cursor | undefined;
+        do {
+          const page = await runtime.entries(
+            {
+              ...(task.input.first === undefined ? {} : { minEntryId: task.input.first }),
+              maxEntryId: task.input.answer,
+              order: "ascending",
+            },
+            64,
+            cursor,
+            context,
+          );
+          entries.push(...page.items);
+          cursor = page.next;
+        } while (cursor !== undefined);
+        const edited = formatEditedPaths(computeFileLists(extractFileOps(entries)).modifiedFiles);
         const workerId = workerIdFor(runtime.conversationId);
         await runtime.commit(async (tx) => {
           const { worker } = await tx.doc(WorkerDoc, workerId, null);
@@ -75,26 +97,18 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
               conversationId: worker.conversationId,
               entryId: task.input.answer,
             };
-            if (root !== undefined) {
-              const text = report.slice(0, MAX_REPORT_CHARS) || "(empty final reply)";
-              const suffix =
-                report.length > MAX_REPORT_CHARS
-                  ? "\n\n[Truncated; see the Worker transcript.]"
-                  : "";
-              const label =
-                worker.ticketId === undefined ? workerId : `${workerId} (${worker.ticketId})`;
-              await admitNotice(tx, root, {
-                content: `Worker ${label} finished:\n\n${text}${suffix}`,
-                data: {
-                  type: "worker_report",
-                  workerId,
-                  ...(worker.ticketId === undefined ? {} : { ticketId: worker.ticketId }),
-                  conversationId: worker.conversationId,
-                  answerEntryId: task.input.answer,
-                },
-                requestId: `eevee.worker.report:${task.input.answer}`,
-              });
-            }
+            const reports = await tx.doc(WorkerReportsDoc);
+            const text = report.slice(0, MAX_REPORT_CHARS) || "(empty final reply)";
+            const suffix =
+              report.length > MAX_REPORT_CHARS ? "\n\n[Truncated; see the Worker transcript.]" : "";
+            reports.pending.push({
+              workerId,
+              ...(worker.ticketId === undefined ? {} : { ticketId: worker.ticketId }),
+              conversationId: worker.conversationId,
+              answerEntryId: task.input.answer,
+              content: text + suffix + (edited === "" ? "" : `\n\n${edited}`),
+              finishedAt: worker.updatedAt,
+            });
           }
           return { status: "terminal", outcome: { status: "completed", result: null } } as const;
         }, context);
@@ -128,7 +142,9 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
     tasks: [reportTask],
     hooks: [
       hook(GenerationTask, {
-        afterRun: (run) => ({ tasks: [hookTask(reportTask, { answer: run.answer })] }),
+        afterRun: (run) => ({
+          tasks: [hookTask(reportTask, { answer: run.answer, first: run.first })],
+        }),
       }),
     ],
   });

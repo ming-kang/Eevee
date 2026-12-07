@@ -10,6 +10,7 @@ import {
 import type { ModelSlots, ToolPolicy } from "./roles.ts";
 
 export type ProjectLimits = {
+  readonly maxActiveWorkers: number;
   readonly backgroundAfterMs: number;
   readonly routerContextTokens: number;
   readonly routerMemoryViewRatio: number;
@@ -18,6 +19,7 @@ export type ProjectLimits = {
 };
 
 export const PROJECT_LIMIT_KEYS = [
+  "maxActiveWorkers",
   "backgroundAfterMs",
   "routerContextTokens",
   "routerMemoryViewRatio",
@@ -26,6 +28,7 @@ export const PROJECT_LIMIT_KEYS = [
 ] as const satisfies readonly (keyof ProjectLimits)[];
 
 export const DEFAULT_PROJECT_LIMITS: ProjectLimits = {
+  maxActiveWorkers: 4,
   backgroundAfterMs: DEFAULT_BACKGROUND_AFTER_MS,
   routerContextTokens: DEFAULT_ROUTER_CONTEXT_TOKENS,
   routerMemoryViewRatio: DEFAULT_ROUTER_MEMORY_VIEW_RATIO,

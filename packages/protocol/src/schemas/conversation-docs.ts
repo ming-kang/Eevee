@@ -248,6 +248,7 @@ export const WorkerReportNoticeDataSchema = obj({
   workerId: WorkerIdSchema,
   conversationId: int({ minimum: 1 }),
   answerEntryId: int({ minimum: 1 }),
+  ticketId: opt(str()),
 });
 export type WorkerReportNoticeData = Static<typeof WorkerReportNoticeDataSchema>;
 
@@ -277,6 +278,7 @@ export type InboxDismissedNoticeData = Static<typeof InboxDismissedNoticeDataSch
 
 export const NoticeDataSchema = union([
   WorkerReportNoticeDataSchema,
+  obj({ type: lit("worker_reports"), reports: arr(WorkerReportNoticeDataSchema) }),
   InboxAnsweredNoticeDataSchema,
   InboxDismissedNoticeDataSchema,
 ]);

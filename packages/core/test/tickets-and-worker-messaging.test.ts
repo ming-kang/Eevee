@@ -15,9 +15,21 @@ import {
   type SystemMessage,
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
-import { type Conversation, type ConversationId, SystemEntry } from "@earendil-works/pi-durable";
+import {
+  type Conversation,
+  type ConversationId,
+  createRegistry,
+  Harness,
+  SystemEntry,
+} from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
+import { parseNoticeData } from "@eevee/protocol";
+import { localCalendarDate } from "../src/date-anchor.ts";
+import { NOTICE_ENTRY_KIND, WorkerReportsDoc } from "../src/docs.ts";
 import { openProject } from "../src/index.ts";
+import { routerOpening } from "../src/project-runtime.ts";
+import { QuiescenceLatch } from "../src/quiescence-latch.ts";
+import { formatEditedPaths } from "../src/worker-report.ts";
 import { createProjectConfigCell } from "./project-config-fixture.ts";
 
 const MODEL_ID = "faux-1";
@@ -32,6 +44,255 @@ function messageText(message: Message): string {
   }
   return "";
 }
+
+test("Worker pump admits FIFO up to its cap, batches completion, and keeps the project busy", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "eevee-core-worker-pump-"));
+  const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const starts: string[] = [];
+  const first = Promise.withResolvers<void>();
+  const later = Promise.withResolvers<void>();
+  const router = Promise.withResolvers<void>();
+  const notices: string[] = [];
+  const responder: FauxResponseFactory = async (context) => {
+    const message = lastNonSystem(context);
+    const text = message === undefined ? "" : messageText(message);
+    if (text.startsWith("Worker worker-")) {
+      notices.push(text);
+      await router.promise;
+      return fauxAssistantMessage("Acknowledged.");
+    }
+    if (message?.role === "toolResult") return fauxAssistantMessage("Worker A done.");
+    const id = text.match(/Run ([A-D])$/)?.[1];
+    if (id === undefined) return fauxAssistantMessage("Unexpected input.");
+    assert.match(text, /^Today: \d{4}-\d{2}-\d{2} \([^)]+\)/);
+    starts.push(id);
+    await (id === "A" || id === "B" ? first.promise : later.promise);
+    return id === "A"
+      ? fauxAssistantMessage(
+          [
+            fauxToolCall("write", { path: "z.txt", content: "z" }),
+            fauxToolCall("write", { path: "a.txt", content: "a" }),
+          ],
+          { stopReason: "toolUse" },
+        )
+      : fauxAssistantMessage(`Worker ${id} done.`);
+  };
+  faux.setResponses(Array.from({ length: 20 }, () => responder));
+  const config = createProjectConfigCell({
+    title: "Worker batching",
+    workspaces: [dir],
+    limits: { maxActiveWorkers: 2 },
+    modelSlots: { router: { provider: faux.provider.id, modelId: MODEL_ID } },
+  });
+  const storage = new MemoryStorage();
+  const project = await openProject(storage, { projectId: "batch", config, models: () => models });
+  const quiescence: boolean[] = [];
+  const unsubscribe = project.subscribeState((state) => quiescence.push(state.quiescent === true));
+  try {
+    const a = await project.workers.dispatch({ prompt: "Run A" });
+    const b = await project.workers.dispatch({ prompt: "Run B" });
+    const c = await project.workers.dispatch({ prompt: "Run C" });
+    const d = await project.workers.dispatch({ prompt: "Run D" });
+    await waitFor(() => starts.length >= 2, "first two Workers");
+    assert.deepEqual([...starts].sort(), ["A", "B"]);
+    const inbox = await project.inbox.create({ kind: "failure", message: "Pending failure." });
+    const opening = await routerOpening(project.harness, BACKGROUND_CONTEXT);
+    assert.match(opening, new RegExp(`Active Workers:.*${a.id}.*${c.id}`));
+    assert.match(opening, new RegExp(`Pending Inbox:.*${inbox.id}`));
+    quiescence.length = 0;
+    first.resolve();
+    await waitFor(
+      () => starts.length >= 4 && notices.length >= 1,
+      "queued admissions and a batched notice",
+    );
+    assert.deepEqual([...starts.slice(2)].sort(), ["C", "D"]);
+    const entryIds: number[] = [];
+    for (const worker of [a, b, c, d]) {
+      const conversation = await project.harness.conversation(
+        worker.conversationId as ConversationId,
+        BACKGROUND_CONTEXT,
+      );
+      const page = await conversation?.entries(
+        { order: "ascending" },
+        100,
+        undefined,
+        BACKGROUND_CONTEXT,
+      );
+      const input = page?.items.find((entry) =>
+        entry.model?.some((message) => message.role === "user"),
+      );
+      assert.ok(input);
+      entryIds.push(input.id);
+    }
+    assert.deepEqual(
+      entryIds,
+      [...entryIds].sort((left, right) => left - right),
+    );
+    assert.equal(notices.length, 1);
+    assert.ok(notices[0]?.includes(a.id) && notices[0].includes(b.id));
+    assert.match(notices[0] ?? "", /Edited \(edit\/write\): a\.txt, z\.txt/);
+    later.resolve();
+    await waitFor(
+      async () => (await project.workers.list()).every((worker) => worker.status === "finished"),
+      "last two Workers finish",
+    );
+    assert.equal((await project.state()).quiescent, false);
+    assert.ok(!quiescence.includes(true));
+    router.resolve();
+    await waitFor(async () => (await project.state()).quiescent === true, "confirmed idle");
+    const entries = await project.router.entries({ order: "ascending" }, 100);
+    const batches = entries.items.filter((item) => item.kind === NOTICE_ENTRY_KIND);
+    assert.equal(batches.length, 2);
+    assert.ok(batches.every((item) => parseNoticeData(item.data)?.type === "worker_reports"));
+    assert.deepEqual(
+      (await project.harness.snapshot(WorkerReportsDoc, BACKGROUND_CONTEXT))?.pending,
+      [],
+    );
+  } finally {
+    first.resolve();
+    later.resolve();
+    router.resolve();
+    unsubscribe();
+    await project.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("Router anchors only the first user message of each local calendar day", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "eevee-core-dates-"));
+  const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
+  const models = createModels();
+  models.setProvider(faux.provider);
+  faux.setResponses(Array.from({ length: 5 }, () => fauxAssistantMessage("Acknowledged.")));
+  const config = createProjectConfigCell({
+    title: "Date anchors",
+    workspaces: [dir],
+    modelSlots: { router: { provider: faux.provider.id, modelId: MODEL_ID } },
+  });
+  const firstDay = new Date(2026, 11, 7, 12);
+  const nextDay = new Date(2026, 11, 8, 12);
+  t.mock.timers.enable({ apis: ["Date"], now: firstDay });
+  const project = await openProject(new MemoryStorage(), {
+    projectId: "dates",
+    config,
+    models: () => models,
+  });
+  try {
+    for (const [message, now] of [
+      ["first", firstDay],
+      ["second", firstDay],
+      ["third", nextDay],
+    ] as const) {
+      t.mock.timers.setTime(now.getTime());
+      await project.router.send(message);
+      await project.root.waitForIdle(BACKGROUND_CONTEXT);
+      await waitFor(async () => (await project.state()).quiescent === true, "Router reply");
+    }
+    const entries = await project.router.entries({ order: "ascending" }, 100);
+    const users = entries.items
+      .flatMap((entry) => entry.model ?? [])
+      .filter((message) => message.role === "user");
+    const { timeZone } = localCalendarDate(firstDay);
+    assert.deepEqual(users.map(messageText), [
+      `[Date: 2026-12-07 Mon, ${timeZone}]\n\nfirst`,
+      "second",
+      `[Date: 2026-12-08 Tue, ${timeZone}]\n\nthird`,
+    ]);
+    assert.ok(
+      !entries.items
+        .filter((entry) => SystemEntry.is(entry))
+        .some((entry) => JSON.stringify(entry.model).includes("[Date:")),
+    );
+    assert.equal(
+      localCalendarDate(new Date("2026-12-06T16:05:00Z"), "Asia/Shanghai").date,
+      "2026-12-07",
+    );
+  } finally {
+    await project.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("opening a project recovers undelivered Worker reports exactly once", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "eevee-core-report-recovery-"));
+  const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
+  const models = createModels();
+  models.setProvider(faux.provider);
+  faux.setResponses([fauxAssistantMessage("Recovered notice acknowledged.")]);
+  const storage = new MemoryStorage();
+  storage.close = () => Promise.resolve();
+  const config = createProjectConfigCell({
+    title: "Recovery",
+    workspaces: [dir],
+    modelSlots: { router: { provider: faux.provider.id, modelId: MODEL_ID } },
+  });
+  try {
+    const previous = await Harness.open(
+      storage,
+      { models, registry: createRegistry() },
+      BACKGROUND_CONTEXT,
+    );
+    try {
+      await previous.commit(async (tx) => {
+        const reports = await tx.doc(WorkerReportsDoc);
+        reports.pending.push({
+          workerId: "worker-2",
+          conversationId: 2,
+          answerEntryId: 10,
+          finishedAt: Date.now(),
+          content: "Recovered report.",
+        });
+      }, BACKGROUND_CONTEXT);
+    } finally {
+      await previous.close(BACKGROUND_CONTEXT);
+    }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const project = await openProject(storage, {
+        projectId: "report-recovery",
+        config,
+        models: () => models,
+      });
+      try {
+        await waitFor(
+          async () => (await project.state()).quiescent === true,
+          "report recovery and idle",
+        );
+        const entries = await project.router.entries({ order: "ascending" }, 100);
+        const recovered = entries.items.filter((item) => item.kind === NOTICE_ENTRY_KIND);
+        assert.equal(recovered.length, 1);
+        assert.equal(parseNoticeData(recovered[0]?.data)?.type, "worker_report");
+      } finally {
+        await project.close();
+      }
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("pending reports and a microtask activity change prevent quiescence", async () => {
+  const latch = new QuiescenceLatch();
+  const idle = {
+    routerActive: false,
+    workersActive: false,
+    pumpActive: false,
+    reportsPending: false,
+  };
+  assert.equal(await latch.update({ ...idle, reportsPending: true }), false);
+  const candidate = latch.update(idle);
+  queueMicrotask(() => latch.invalidate());
+  assert.equal(await candidate, false);
+  assert.equal(await latch.update(idle), true);
+  assert.equal(await latch.update({ ...idle, pumpActive: true }), false);
+});
+
+test("edited path tail never exceeds one KiB, including UTF-8 paths and omitted count", () => {
+  const tail = formatEditedPaths(["a", "猫".repeat(400), "z"]);
+  assert.equal(tail, "Edited (edit/write): a (+2 more)");
+  assert.ok(Buffer.byteLength(tail) <= 1024);
+});
 
 async function waitFor(
   check: () => Promise<boolean> | boolean,

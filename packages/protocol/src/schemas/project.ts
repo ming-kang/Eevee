@@ -97,6 +97,7 @@ export const ProjectStateSchema = obj({
   tickets: arr(TicketSchema),
   workers: arr(WorkerSchema),
   inbox: arr(InboxItemSchema),
+  quiescent: opt(bool()),
 });
 export type ProjectState = Static<typeof ProjectStateSchema>;
 
@@ -111,6 +112,7 @@ export const ProjectActivitySummarySchema = obj({
   runningWorkerCount: int({ minimum: 0 }),
   pendingInboxCount: int({ minimum: 0 }),
   failedCount: int({ minimum: 0 }),
+  quiescent: opt(bool()),
 });
 export type ProjectActivitySummary = Static<typeof ProjectActivitySummarySchema>;
 

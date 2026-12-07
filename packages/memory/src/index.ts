@@ -388,7 +388,9 @@ export function createMemoryExtension(options: MemoryExtensionOptions): Extensio
     tools: [zoom, search],
     sections: [
       section("memory", (input) =>
-        options.resolve(input.conversationId) === undefined ? undefined : GUIDE,
+        options.resolve(input.conversationId) === undefined
+          ? undefined
+          : "Recover earlier details with search, zoom(id, n) for a span, or zoom(id) for a message.",
       ),
     ],
     hooks: [
@@ -413,10 +415,10 @@ export function createMemoryExtension(options: MemoryExtensionOptions): Extensio
           const view = composeView(binding.store, compaction.firstKept, previous, budget);
           if (view.spans.length === 0 || view.tokens > budget.max * OVERFLOW) return undefined;
           const opening = await binding.opening?.(api, context);
-          const body = `<memory>\n${view.lines.join("\n")}\n</memory>`;
+          const snapshot = opening ? `\n<opening>\n${opening}\n</opening>` : "";
           return {
             kind: "summary",
-            summary: opening ? `${body}\n\n${opening}` : body,
+            summary: `<memory>\n${view.lines.join("\n")}${snapshot}\n</memory>\n\n${GUIDE}`,
           };
         },
       }),

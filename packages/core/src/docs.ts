@@ -12,6 +12,8 @@ export type ProjectIndexState = {
   workerIds: Worker["id"][];
   inboxOrder: InboxId[];
   nextInboxSeq: number;
+  nextWorkerQueueSeq?: number;
+  routerInputDate?: string;
 };
 
 export type InboxItemDocState = InboxItem;
@@ -40,12 +42,37 @@ export const TicketsDoc = defineDoc<{ tickets: Ticket[] }>({
   checkpointWhen: () => true,
 });
 
-export const WorkerDoc = defineDocFamily<{ worker: Worker | null; pendingPrompt?: string }, null>({
+export const WorkerDoc = defineDocFamily<
+  {
+    worker: Worker | null;
+    pendingPrompt?: string;
+    queueSeq?: number;
+    today?: string;
+  },
+  null
+>({
   kind: "eevee.worker",
   version: 1,
   scope: "session",
   family: true,
   initial: () => ({ worker: null }),
+  checkpointWhen: () => true,
+});
+
+export type PendingWorkerReport = {
+  workerId: string;
+  ticketId?: string;
+  conversationId: number;
+  answerEntryId: number;
+  content: string;
+  finishedAt: number;
+};
+
+export const WorkerReportsDoc = defineDoc<{ pending: PendingWorkerReport[] }>({
+  kind: "eevee.worker-reports",
+  version: 1,
+  scope: "session",
+  initial: () => ({ pending: [] }),
   checkpointWhen: () => true,
 });
 
@@ -155,6 +182,10 @@ export async function readProjectIndex(
     workerIds: [...index.workerIds],
     inboxOrder: [...index.inboxOrder],
     nextInboxSeq: index.nextInboxSeq,
+    ...(index.nextWorkerQueueSeq === undefined
+      ? {}
+      : { nextWorkerQueueSeq: index.nextWorkerQueueSeq }),
+    ...(index.routerInputDate === undefined ? {} : { routerInputDate: index.routerInputDate }),
   };
 }
 

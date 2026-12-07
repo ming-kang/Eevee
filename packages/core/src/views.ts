@@ -88,6 +88,7 @@ export function deriveProjectActivitySummary(state: ProjectState): ProjectActivi
   return {
     projectId: state.projectId,
     routerActivity: state.router.activity,
+    ...(state.quiescent === undefined ? {} : { quiescent: state.quiescent }),
     runningWorkerCount: state.workers.filter(
       (worker) => worker.status === "running" || worker.status === "stopping",
     ).length,

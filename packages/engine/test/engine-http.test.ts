@@ -776,7 +776,7 @@ test("failed and stopped Workers can resume their transcript, and failure feeds 
     const brain: FauxResponseFactory = async (context, options) => {
       const last = lastMessage(context);
       const prompt = last === undefined ? "" : messageText(last);
-      if (prompt === "first attempt") {
+      if (/^Today: [^\n]+\n\nfirst attempt$/.test(prompt)) {
         return fauxAssistantMessage("", {
           stopReason: "error",
           errorMessage: "worker fixture failure",
@@ -831,6 +831,13 @@ test("failed and stopped Workers can resume their transcript, and failure feeds 
       const transcript = JSON.stringify(entries);
       assert.match(transcript, /first attempt/);
       assert.match(transcript, /recovered report/);
+      await waitFor(
+        async () =>
+          JSON.stringify((await client.listRouterEntries(projectId)).entries).includes(
+            "recovered report",
+          ),
+        "Router receives the resumed Worker report",
+      );
       const router = JSON.stringify((await client.listRouterEntries(projectId)).entries);
       assert.match(router, /recovered report/);
       assert.doesNotMatch(router, /first attempt/);

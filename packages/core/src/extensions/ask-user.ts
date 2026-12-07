@@ -128,9 +128,8 @@ export function createAskUserTool() {
       promptSnippet:
         "Create a non-blocking Inbox item (question, review, or failure escalation) for the user",
       promptGuidelines: [
-        "Use ask_user only for decisions, review requests, or failure escalations you cannot resolve from the request, the code, or sensible defaults; otherwise pick a reasonable default and state it.",
-        "Batch related questions into one ask_user call (1-6 questions) and pass workerId when tied to a Worker; it returns immediately so you can keep coordinating until the response arrives.",
-        "Treat ask_user answers as final decisions: act on them without re-litigating, and do not re-ask unless circumstances change.",
+        "Ask only when a decision, review, or failure cannot be resolved with a sensible default. Batch related questions and link the Worker when relevant.",
+        "Keep coordinating while you wait. Treat answers as final decisions unless circumstances change.",
       ],
     },
   );

@@ -63,11 +63,8 @@ export const ROUTER_PREAMBLE =
 export const WORKER_PREAMBLE =
   "You are a background Worker. Complete the assigned Ticket in the bound workspaces, update its progress when helpful, and report concisely.";
 
-export const DEFAULT_ROUTER_INSTRUCTIONS = `Keep synthesis and communication in your own hands.
-- Use note(list/read/create/update) for user Markdown drafts (shared only between you and the user).
-- Use ticket(list/read/create/update) as the lightweight board for background work.
-- Dispatch a short-lived Worker via worker(dispatch) (optionally linked to a ticketId); use worker(message) only while it is running or shortly after it finishes.
-- Workers report back automatically with their final reply. Use ask_user when you need the user's decision.`;
+export const DEFAULT_ROUTER_INSTRUCTIONS = `Keep synthesis and communication in your own hands. Notes are shared only with the user.
+Workers report back automatically; message them only while running or shortly after they finish.`;
 
 export const DEFAULT_WORKER_INSTRUCTIONS = `Complete the Router's request in the bound workspaces and verify your work. Use ticket_progress to note brief milestones on your Ticket. Your final reply is forwarded directly to the Router.`;
 

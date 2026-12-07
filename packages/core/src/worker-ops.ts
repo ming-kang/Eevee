@@ -63,6 +63,9 @@ export async function dispatchWorker(
   });
   return harness.commit(async (tx) => {
     const now = Date.now();
+    const index = await tx.doc(ProjectIndexDoc);
+    const queueSeq = (index.nextWorkerQueueSeq ?? 0) + 1;
+    index.nextWorkerQueueSeq = queueSeq;
     if (existing !== undefined) {
       const doc = await tx.doc(WorkerDoc, existing.id, null);
       const worker = doc.worker;
@@ -87,10 +90,10 @@ export async function dispatchWorker(
       worker.updatedAt = now;
       delete worker.failure;
       doc.pendingPrompt = input.prompt;
+      doc.queueSeq = queueSeq;
       return copyWorker(worker);
     }
 
-    const index = await tx.doc(ProjectIndexDoc);
     const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
     const id = workerIdFor(conversation.id);
     const ticket =
@@ -123,6 +126,7 @@ export async function dispatchWorker(
     await configure(tx, conversation.id, plan.agent);
     doc.worker = worker;
     doc.pendingPrompt = input.prompt;
+    doc.queueSeq = queueSeq;
     index.workerIds.push(id);
     return copyWorker(worker);
   }, context);
@@ -161,6 +165,8 @@ export async function messageWorker(
         doc.pendingPrompt = `${doc.pendingPrompt}\n\n${content}`;
       } else {
         doc.pendingPrompt = content;
+        const index = await tx.doc(ProjectIndexDoc);
+        doc.queueSeq = index.nextWorkerQueueSeq = (index.nextWorkerQueueSeq ?? 0) + 1;
       }
       worker.updatedAt = now;
       return copyWorker(worker);
@@ -169,6 +175,8 @@ export async function messageWorker(
     worker.updatedAt = now;
     delete worker.failure;
     doc.pendingPrompt = content;
+    const index = await tx.doc(ProjectIndexDoc);
+    doc.queueSeq = index.nextWorkerQueueSeq = (index.nextWorkerQueueSeq ?? 0) + 1;
     return copyWorker(worker);
   }, context);
 }
@@ -182,6 +190,7 @@ export async function stopWorker(harness: Harness, id: string, context: Context)
       worker.status = doc.pendingPrompt === undefined ? "stopping" : "stopped";
       worker.updatedAt = Date.now();
       delete doc.pendingPrompt;
+      delete doc.queueSeq;
     }
     return copyWorker(worker);
   }, context);

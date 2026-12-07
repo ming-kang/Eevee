@@ -7,6 +7,7 @@ import {
   ConversationBusy,
   type ConversationId,
   createRegistry,
+  type DocumentReader,
   Harness,
   type HarnessSettings,
   LiveDoc,
@@ -32,6 +33,8 @@ import {
   type RouterSummary,
   type Worker,
 } from "@eevee/protocol";
+import { localCalendarDate } from "./date-anchor.ts";
+import { ProjectIndexDoc, readInboxItems } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import type { OpenProjectDeps, ProjectMemoryHandle } from "./project.ts";
 import { defaultWorkerModel, type ProjectConfig } from "./project-config.ts";
@@ -53,7 +56,34 @@ import { ProjectStateFeed } from "./state-feed.ts";
 import { type DailyUsageBucket, projectDailyUsage, projectUsage } from "./usage.ts";
 import { deriveRouterActivity, readRouterSummary } from "./views.ts";
 import { WorkerLauncher } from "./worker-launcher.ts";
-import { dispatchWorker, messageWorker, readWorker, stopWorker } from "./worker-ops.ts";
+import {
+  dispatchWorker,
+  listWorkers,
+  messageWorker,
+  readWorker,
+  stopWorker,
+} from "./worker-ops.ts";
+
+export async function routerOpening(reader: DocumentReader, context: Context): Promise<string> {
+  const [workers, inbox] = await Promise.all([
+    listWorkers(reader, context),
+    readInboxItems(reader, context),
+  ]);
+  const active = workers
+    .filter((worker) => worker.status === "running" || worker.status === "stopping")
+    .map(
+      (worker) =>
+        `${worker.id}${worker.ticketId === undefined ? "" : `/${worker.ticketId}`} (${worker.status})`,
+    );
+  const pending = inbox
+    .filter((item) => item.status === "pending")
+    .map((item) => `${item.id} (${item.kind})`);
+  const brief = (items: string[]) =>
+    items.length === 0
+      ? "none"
+      : items.slice(0, 6).join(", ") + (items.length > 6 ? ` (+${items.length - 6} more)` : "");
+  return `Active Workers: ${brief(active)}\nPending Inbox: ${brief(pending)}`;
+}
 
 function routerModelChanged(previous: ProjectConfig, next: ProjectConfig): boolean {
   return (
@@ -215,15 +245,19 @@ export class ProjectRuntime {
           });
         },
         sync: (context) => dreamer.sync(context),
+        opening: routerOpening,
       };
 
       const onError = this.#reportUnlessClosed();
       this.#stateFeed = new ProjectStateFeed(harness, this.projectId, {
         context: this.#livingContext,
+        pumpActive: () => this.#pump?.active ?? false,
         ...(this.#deps.onError === undefined ? {} : { onError: this.#deps.onError }),
       });
       this.#pump = new ProjectPump(harness, {
         context: this.#livingContext,
+        maxActiveWorkers: () => this.#config().limits.maxActiveWorkers,
+        onActivityChange: () => this.#stateFeed?.request(),
         ...(this.#deps.onError === undefined ? {} : { onError: this.#deps.onError }),
       });
 
@@ -283,8 +317,23 @@ export class ProjectRuntime {
       throw new ProjectError("invalid_message", "Message content must not be empty.");
     }
     await this.#deps.assertReady?.("router");
-    await this.#requireRoot().submit({ type: "input", content, whenBusy: "steer" }, context);
-    return readRouterSummary(this.#requireHarness(), context);
+    const harness = this.#requireHarness();
+    const root = this.#requireRoot();
+    await harness.commit(async (tx) => {
+      const index = await tx.doc(ProjectIndexDoc);
+      const { date, weekday, timeZone } = localCalendarDate();
+      let input = content;
+      if (index.routerInputDate !== date) {
+        const anchor = `[Date: ${date} ${weekday}, ${timeZone}]`;
+        input =
+          typeof content === "string"
+            ? `${anchor}\n\n${content}`
+            : [{ type: "text", text: anchor }, ...content];
+        index.routerInputDate = date;
+      }
+      await root.admit(tx, { type: "input", content: input, whenBusy: "steer" });
+    }, context);
+    return readRouterSummary(harness, context);
   }
 
   async pauseRouter(context: Context): Promise<RouterSummary> {
@@ -392,6 +441,7 @@ export class ProjectRuntime {
     if (workerCompactionChanged(previous, next)) {
       await reconfigureWorkerCompactions(this.#requireHarness(), this.#launcher, context);
     }
+    if (previous.limits.maxActiveWorkers !== next.limits.maxActiveWorkers) this.#pump?.request();
     if (routerChanged || !deepEqualJson(previous.modelSlots?.dreamer, next.modelSlots?.dreamer)) {
       this.#dreamer?.wake();
     }
