@@ -28,3 +28,12 @@ test("wraps GFM tables so wide content can scroll within the pane", () => {
   assert.match(html, /<td>Router<\/td>/);
   assert.match(html, /<\/table>\s*<\/div>/);
 });
+
+test("adds copy and wrap controls and escapes the fenced code language label", () => {
+  const html = renderMarkdown('```"><img/src=x>\nhello\n```');
+  assert.match(html, /class="fence-toolbar"/);
+  assert.match(html, /data-code-action="wrap" aria-pressed="false"/);
+  assert.match(html, /data-code-action="copy" aria-label="Copy code"/);
+  assert.match(html, /&quot;&gt;&lt;img\/src=x&gt;/);
+  assert.doesNotMatch(html, /<img/);
+});

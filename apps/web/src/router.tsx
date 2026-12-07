@@ -302,6 +302,7 @@ export function Router({
       <Transcript
         key={view?.conversation.id}
         view={view}
+        hidden={hidden}
         loadEarlier={async (before) => {
           const result = await api.listRouterEntries(projectId, {
             maxEntryId: before - 1,

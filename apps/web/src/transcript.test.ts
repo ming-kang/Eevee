@@ -1,0 +1,173 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { EntryModelMessagePayload, EntryRecordPayload } from "@eevee/protocol";
+import { findMatches, reduceTranscript, toolDiff, workedOpen } from "./transcript.ts";
+
+const entry = (
+  id: number,
+  model: EntryModelMessagePayload[],
+  kind = "message",
+): EntryRecordPayload => ({ id, conversationId: 1, kind, model });
+const call = (id: string, name: string, args = {}) => ({
+  type: "toolCall",
+  id,
+  name,
+  arguments: args,
+});
+const user: EntryModelMessagePayload = {
+  role: "user",
+  content: "Check the release",
+  timestamp: 1000,
+};
+const reply = {
+  role: "assistant",
+  content: "Release is ready. Release notes follow.",
+  timestamp: 5500,
+  model: "example",
+};
+
+test("pairs out-of-order results by ID, keeps missing calls, and shows orphan results", () => {
+  const items = reduceTranscript([
+    entry(1, [
+      user,
+      { role: "assistant", content: [call("a", "read"), call("b", "bash"), call("c", "list")] },
+    ]),
+    entry(2, [
+      {
+        role: "toolResult",
+        toolCallId: "b",
+        content: "\u001b[32mready\u001b[0m\r\n",
+        details: { exitCode: 0 },
+        timestamp: 4500,
+      },
+      { role: "toolResult", toolCallId: "a", content: "read result", timestamp: 3000 },
+      { role: "tool", toolCallId: "orphan", toolName: "write", content: "orphan result" },
+    ]),
+    entry(3, [reply]),
+  ]);
+  assert.deepEqual(
+    items.map((item) => item.kind),
+    ["user", "worked", "assistant"],
+  );
+  const group = items.find((item) => item.kind === "worked");
+  assert.ok(group);
+  assert.equal(group.durationMs, 3500);
+  assert.deepEqual(
+    group.steps.map(({ key, output, status }) => [key, output, status]),
+    [
+      ["a", "read result", "done"],
+      ["b", "ready", "done"],
+      ["c", "", "unpaired"],
+      ["orphan", "orphan result", "done"],
+    ],
+  );
+  assert.deepEqual(group.steps[1]?.details, { exitCode: 0 });
+  assert.equal(workedOpen(group), false);
+});
+
+test("groups multiple rounds until a final reply and leaves notices and failures outside", () => {
+  const items = reduceTranscript([
+    entry(1, [user, { role: "assistant", content: [call("read", "read")] }]),
+    entry(2, [{ role: "user", content: "Worker finished" }], "eevee.notice"),
+    entry(3, [{ role: "assistant", content: [call("edit", "edit")] }]),
+    entry(4, [
+      { role: "toolResult", toolCallId: "edit", content: "Patch rejected", isError: true },
+    ]),
+    entry(5, [reply, user, { role: "assistant", content: [call("bash", "bash")] }]),
+  ]);
+  assert.deepEqual(
+    items.map((item) => item.kind),
+    ["user", "worked", "notice", "error", "assistant", "user", "worked"],
+  );
+  const groups = items.filter((item) => item.kind === "worked");
+  assert.deepEqual(
+    groups.map(({ live, autoOpen, steps }) => [live, autoOpen, steps.length]),
+    [
+      [false, false, 2],
+      [false, true, 1],
+    ],
+  );
+});
+
+test("live calls merge with durable calls and keep the same disclosure key after settling", () => {
+  const draft = reduceTranscript([entry(1, [user])], {
+    busy: true,
+    partialText: "Working on it",
+    partialToolCalls: [{ id: "a", name: "read", arguments: { path: "README.md" } }],
+    activeTools: [{ callId: "a", name: "read", status: "running", output: "partial" }],
+  });
+  const live = draft.find((item) => item.kind === "worked");
+  assert.ok(live);
+  assert.equal(live.steps.length, 1);
+  assert.equal(live.steps[0]?.status, "running");
+  assert.deepEqual(live.steps[0]?.args, { path: "README.md" });
+  assert.equal(live.live, true);
+  assert.equal(workedOpen(live), true);
+  assert.equal(workedOpen(live, false), false);
+
+  const durable = entry(2, [{ role: "assistant", content: [call("a", "read")] }]);
+  const continuing = reduceTranscript([entry(1, [user]), durable], {
+    busy: true,
+    partialText: "",
+    partialToolCalls: [],
+    activeTools: [{ callId: "a", name: "read", status: "waiting" }],
+  }).find((item) => item.kind === "worked");
+  assert.equal(continuing?.steps[0]?.status, "waiting");
+  const settled = reduceTranscript([entry(1, [user]), durable, entry(3, [reply])]).find(
+    (item) => item.kind === "worked",
+  );
+  assert.ok(settled);
+  assert.equal(settled.key, live.key);
+  assert.equal(workedOpen(settled), false);
+  assert.equal(workedOpen(settled, true), true);
+  assert.equal(workedOpen(settled, false, true), true);
+});
+
+test("find matches prose occurrences, tool names, arguments, diffs, and clean output", () => {
+  const items = reduceTranscript([
+    entry(1, [
+      user,
+      {
+        role: "assistant",
+        content: [
+          call("a", "read", { path: "release.md" }),
+          call("b", "edit", { path: "notes.md" }),
+        ],
+      },
+    ]),
+    entry(2, [
+      { role: "toolResult", toolCallId: "a", content: "release checklist" },
+      { role: "toolResult", toolCallId: "b", content: "updated", details: { diff: "+ship it" } },
+      reply,
+    ]),
+  ]);
+  assert.deepEqual(
+    findMatches(items, " RELEASE ").map(({ key, occurrence }) => [key, occurrence]),
+    [
+      ["1:0", 0],
+      ["a", 0],
+      ["a", 1],
+      ["2:2", 0],
+      ["2:2", 1],
+    ],
+  );
+  assert.deepEqual(findMatches(items, "ship it"), [
+    { key: "b", groupKey: "worked:a", occurrence: 0 },
+  ]);
+  assert.equal(findMatches(items, "read")[0]?.key, "a");
+  assert.deepEqual(findMatches(items, "  "), []);
+  assert.deepEqual(findMatches(items, "absent"), []);
+});
+
+test("edit diff falls back to old and new arguments when result details are missing", () => {
+  assert.equal(
+    toolDiff({
+      key: "a",
+      name: "edit",
+      args: { edits: [{ oldText: "before", newText: "after\nnext" }] },
+      output: "",
+      status: "done",
+    }),
+    "@@\n-before\n+after\n+next",
+  );
+});

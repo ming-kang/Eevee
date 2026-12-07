@@ -1,0 +1,198 @@
+import { Check, ChevronRight, Copy, Wrench } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import {
+  asRecord,
+  type ToolStep,
+  toolDiff,
+  toolSummary,
+  type Worked,
+  workedOpen,
+} from "./transcript.ts";
+
+function duration(ms: number) {
+  if (ms > 0 && ms < 100) return "<0.1s";
+  return `${ms < 1000 ? (ms / 1000).toFixed(1) : Math.round(ms / 1000)}s`;
+}
+
+export function AssistantFooter({
+  text,
+  model,
+  durationMs,
+}: {
+  text: string;
+  model?: string;
+  durationMs?: number;
+}) {
+  const [feedback, setFeedback] = useState("");
+  const timeout = useRef<number>(undefined);
+  useEffect(() => () => window.clearTimeout(timeout.current), []);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setFeedback("Copied");
+    } catch {
+      setFeedback("Copy failed");
+    }
+    window.clearTimeout(timeout.current);
+    timeout.current = window.setTimeout(() => setFeedback(""), 1500);
+  }
+  return (
+    <footer className="assistant-footer">
+      <button
+        className="transcript-action"
+        type="button"
+        aria-label="Copy reply Markdown"
+        onClick={() => void copy()}
+      >
+        {feedback === "Copied" ? <Check /> : <Copy />}
+        <span aria-live="polite">{feedback || "Copy"}</span>
+      </button>
+      {model && (
+        <span className="truncate" title={model}>
+          {model}
+        </span>
+      )}
+      {model && durationMs !== undefined && <span aria-hidden="true">·</span>}
+      {durationMs !== undefined && <span>{duration(durationMs)}</span>}
+    </footer>
+  );
+}
+
+function LiveDuration({ startedAt }: { startedAt?: number }) {
+  const [mountedAt] = useState(Date.now);
+  const [now, setNow] = useState(mountedAt);
+  useEffect(() => {
+    const interval = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(interval);
+  }, []);
+  return `${Math.max(0, Math.floor((now - (startedAt ?? mountedAt)) / 1000))}s`;
+}
+
+function Diff({ source }: { source: string }) {
+  return (
+    <pre className="tool-preview">
+      {source.split("\n").map((line, index) => (
+        <span
+          // biome-ignore lint/suspicious/noArrayIndexKey: diff lines are ordered and can repeat.
+          key={index}
+          data-change={
+            line.startsWith("@@") || /^(?:---|\+\+\+) /.test(line)
+              ? "header"
+              : line.startsWith("+")
+                ? "added"
+                : line.startsWith("-")
+                  ? "removed"
+                  : undefined
+          }
+        >
+          {line}
+          {"\n"}
+        </span>
+      ))}
+    </pre>
+  );
+}
+
+function ToolView({ step, reveal }: { step: ToolStep; reveal: boolean }) {
+  const common = step.name === "read" || step.name === "edit" || step.name === "bash";
+  const summary = toolSummary(step);
+  const diff = step.name === "edit" ? toolDiff(step) : "";
+  const exit = step.name === "bash" ? asRecord(step.details).exitCode : undefined;
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <article
+      className="worked-step"
+      data-transcript-key={step.key}
+      data-match={reveal || undefined}
+    >
+      <header className="tool-heading">
+        <span className="tool-name">{step.name}</span>
+        {common && summary && <code className="tool-summary">{summary}</code>}
+        {typeof exit === "number" ? (
+          <span className="status tool-status" data-failed={exit !== 0}>
+            Exit {exit}
+          </span>
+        ) : step.status !== "done" ? (
+          <span className="status tool-status" data-failed={step.status === "failed"}>
+            {step.status === "unpaired" ? "No result" : step.status}
+          </span>
+        ) : null}
+      </header>
+      {!common && summary && <pre className="tool-arguments">{summary}</pre>}
+      {diff && <Diff source={diff} />}
+      {step.output &&
+        (common ? (
+          <pre className={diff ? "tool-arguments" : "tool-preview"}>{step.output}</pre>
+        ) : (
+          <div>
+            <button
+              className="transcript-action"
+              type="button"
+              aria-expanded={reveal || expanded}
+              onClick={() => setExpanded(!expanded)}
+            >
+              <ChevronRight className={reveal || expanded ? "rotate-90" : ""} /> Output
+            </button>
+            {(reveal || expanded) && <pre className="tool-preview">{step.output}</pre>}
+          </div>
+        ))}
+    </article>
+  );
+}
+
+export function WorkedGroup({
+  item,
+  matchKey,
+  onExpand,
+}: {
+  item: Worked;
+  matchKey?: string;
+  onExpand: () => void;
+}) {
+  const [choice, setChoice] = useState<boolean>();
+  const open = workedOpen(item, choice, matchKey !== undefined);
+  return (
+    <section
+      className="worked"
+      data-transcript-key={item.key}
+      data-match={matchKey === item.key || undefined}
+    >
+      <button
+        className="worked-toggle"
+        type="button"
+        aria-expanded={open}
+        onClick={() => {
+          if (!open) onExpand();
+          setChoice(!open);
+        }}
+      >
+        <ChevronRight className={open ? "rotate-90" : ""} />
+        <Wrench />
+        <span>Worked</span>
+        <span aria-hidden="true">·</span>
+        <span>
+          {item.steps.length} {item.steps.length === 1 ? "step" : "steps"}
+        </span>
+        {(item.live || item.durationMs !== undefined) && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums">
+              {item.live ? (
+                <LiveDuration startedAt={item.startedAt} />
+              ) : (
+                duration(item.durationMs ?? 0)
+              )}
+            </span>
+          </>
+        )}
+      </button>
+      {open && (
+        <div className="worked-steps">
+          {item.steps.map((step) => (
+            <ToolView key={step.key} step={step} reveal={matchKey === step.key} />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}

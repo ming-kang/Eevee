@@ -58,8 +58,14 @@ export function highlightCode(text: string, language?: string) {
   return render(tree.children);
 }
 
-renderer.code = ({ lang, text }) =>
-  `<pre><code>${highlightCode(text, lang?.split(/\s+/)[0])}</code></pre>`;
+renderer.code = ({ lang, text }) => {
+  const language = lang?.trim().split(/\s+/)[0];
+  return `<div class="fenced-code"><div class="fence-toolbar">
+    <span>${escapeHtml(language || "code")}</span>
+    <button type="button" class="transcript-action" data-code-action="wrap" aria-pressed="false">Wrap</button>
+    <button type="button" class="transcript-action" data-code-action="copy" aria-label="Copy code" aria-live="polite">Copy</button>
+  </div><pre><code>${highlightCode(text, language)}</code></pre></div>`;
+};
 
 const marked = new Marked({ renderer, gfm: true });
 export const renderMarkdown = (source: string) => marked.parse(source, { async: false });

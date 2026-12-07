@@ -1,16 +1,16 @@
 import {
   type ConversationViewPayload,
-  type EntryModelMessagePayload,
   type EntryRecordPayload,
-  extractContentText,
-  extractContentToolCalls,
   parseConversationView,
 } from "@eevee/protocol";
 import type { ConversationStreamEvent } from "@eevee/protocol/client";
-import { ChevronRight, ChevronUp, Wrench } from "lucide-react";
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArrowDown, ChevronDown, ChevronUp, List, Search, X } from "lucide-react";
+import { marked, type Tokens } from "marked";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAction, useStream } from "./api.ts";
 import { Markdown } from "./markdown.tsx";
+import { findMatches, type Prose, reduceTranscript } from "./transcript.ts";
+import { AssistantFooter, WorkedGroup } from "./transcript-work.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
 
 type Connection = (signal: AbortSignal) => AsyncIterable<ConversationStreamEvent>;
@@ -35,68 +35,121 @@ export function useConversation(connect: Connection) {
   return { view, error: failed || error };
 }
 
-function Tool({ name, status, output }: { name: string; status?: string; output?: string }) {
+function Message({ item, match }: { item: Prose; match: boolean }) {
+  const className =
+    item.kind === "user" ? "message user-message" : item.kind === "notice" ? "notice" : "message";
   return (
-    <details className="tool">
-      <summary>
-        <ChevronRight aria-hidden="true" /> <Wrench aria-hidden="true" /> {name}
-        {status && <span className="status">{status}</span>}
-      </summary>
-      {output && <pre>{output}</pre>}
-    </details>
+    <div className={className} data-transcript-key={item.key} data-match={match || undefined}>
+      {item.kind === "user" ? (
+        <p className="whitespace-pre-wrap">{item.text}</p>
+      ) : item.kind === "error" ? (
+        <ErrorLine message={item.text} />
+      ) : (
+        <Markdown source={item.text} />
+      )}
+      {item.kind === "assistant" && !item.streaming && (
+        <AssistantFooter text={item.text} model={item.model} durationMs={item.durationMs} />
+      )}
+    </div>
   );
 }
 
-function Message({ message, notice }: { message: EntryModelMessagePayload; notice: boolean }) {
-  const text = extractContentText(message.content);
-  const calls = extractContentToolCalls(message.content);
-  if (notice)
-    return text ? (
-      <div className="notice">
-        <Markdown source={text} />
-      </div>
-    ) : null;
-  if (message.role === "toolResult" || message.role === "tool") {
-    return (
-      <Tool
-        name={message.toolName ?? "Tool"}
-        status={message.isError ? "Failed" : "Result"}
-        output={text}
-      />
-    );
+function scrollToItem(target: HTMLElement, smooth = false) {
+  target.scrollIntoView({
+    block: "nearest",
+    behavior:
+      smooth && !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "smooth"
+        : "instant",
+  });
+}
+
+function highlightMatch(target: HTMLElement, query: string, occurrence: number) {
+  const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT, {
+    acceptNode: (node) =>
+      node.parentElement?.closest("button, .assistant-footer, .tool-status, .fence-toolbar") &&
+      !node.parentElement?.closest(".worked-toggle > span:first-of-type")
+        ? NodeFilter.FILTER_REJECT
+        : NodeFilter.FILTER_ACCEPT,
+  });
+  const needle = query.trim().toLowerCase();
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = (node.textContent ?? "").toLowerCase();
+    for (
+      let start = text.indexOf(needle);
+      start !== -1;
+      start = text.indexOf(needle, start + needle.length)
+    ) {
+      if (occurrence-- !== 0) continue;
+      const range = new Range();
+      range.setStart(node, start);
+      range.setEnd(node, Math.min(node.textContent?.length ?? start, start + needle.length));
+      const pre = node.parentElement?.closest("pre");
+      if (pre) {
+        const hit = range.getBoundingClientRect();
+        const box = pre.getBoundingClientRect();
+        if (hit.bottom > box.bottom || hit.top < box.top) pre.scrollTop += hit.top - box.top - 12;
+        if (hit.right > box.right || hit.left < box.left)
+          pre.scrollLeft += hit.left - box.left - 12;
+      }
+      if (CSS.highlights) {
+        const highlight = new Highlight(range);
+        CSS.highlights.set("transcript-find", highlight);
+        return () => {
+          if (CSS.highlights.get("transcript-find") === highlight)
+            CSS.highlights.delete("transcript-find");
+        };
+      }
+      return;
+    }
   }
-  if (message.role !== "user" && message.role !== "assistant") return null;
-  if (!text && !calls.length && !message.errorMessage) return null;
-  return (
-    <div className={message.role === "user" ? "message user-message" : "message"}>
-      {text &&
-        (message.role === "user" ? (
-          <p className="whitespace-pre-wrap">{text}</p>
-        ) : (
-          <Markdown source={text} />
-        ))}
-      {calls.map((call) => (
-        <Tool key={call.id} name={call.name} output={JSON.stringify(call.arguments, null, 2)} />
-      ))}
-      <ErrorLine message={message.errorMessage} />
-    </div>
-  );
+}
+
+function findTarget(panel: HTMLElement | null, key: string) {
+  return panel?.querySelector<HTMLElement>(`[data-transcript-key="${CSS.escape(key)}"]`);
+}
+
+function outlineItems(items: ReturnType<typeof reduceTranscript>) {
+  return items.flatMap((item) => {
+    if (item.kind === "user")
+      return [{ key: item.key, text: item.text.trim().split("\n")[0] ?? "", heading: -1 }];
+    if (item.kind !== "assistant" || item.streaming) return [];
+    return marked
+      .lexer(item.text)
+      .filter((token): token is Tokens.Heading => token.type === "heading")
+      .map((token, heading) => ({
+        key: item.key,
+        text: token.text,
+        heading,
+      }));
+  });
 }
 
 export function Transcript({
   view,
   loadEarlier,
   empty = "No messages yet.",
+  hidden = false,
 }: {
   view?: ConversationViewPayload;
   loadEarlier: (before: number) => Promise<{ entries: EntryRecordPayload[] }>;
   empty?: string;
+  hidden?: boolean;
 }) {
   const [older, setOlder] = useState<EntryRecordPayload[]>([]);
   const [exhausted, setExhausted] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const inner = useRef<HTMLDivElement>(null);
+  const frame = useRef<HTMLDivElement>(null);
   const nearEnd = useRef(true);
+  const savedScroll = useRef(0);
+  const [showJump, setShowJump] = useState(false);
   const previousHeight = useRef<number>(0);
+  const [findOpen, setFindOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [index, setIndex] = useState(0);
+  const findInput = useRef<HTMLInputElement>(null);
+  const previousFocus = useRef<HTMLElement | null>(null);
   const history = useAction();
   const live = useMemo(() => view && parseConversationView(view).live, [view]);
   const failure = live?.runFailure?.reason === "aborted" ? undefined : live?.runFailure;
@@ -105,79 +158,262 @@ export function Transcript({
     const seen = new Set(current.map((entry) => entry.id));
     return [...older.filter((entry) => !seen.has(entry.id)), ...current];
   }, [view, older]);
+  const items = useMemo(() => reduceTranscript(entries, live), [entries, live]);
+  const outline = useMemo(() => outlineItems(items), [items]);
+  const matches = useMemo(
+    () => (findOpen ? findMatches(items, query) : []),
+    [findOpen, items, query],
+  );
+  const currentIndex = Math.min(index, Math.max(0, matches.length - 1));
+  const match = matches[currentIndex];
+  const matchKey = match?.key;
+  const occurrence = match?.occurrence;
+
+  function moveMatch(direction: number) {
+    if (matches.length) setIndex((currentIndex + matches.length + direction) % matches.length);
+  }
+
+  function closeFind() {
+    setFindOpen(false);
+    previousFocus.current?.focus({ preventScroll: true });
+  }
+
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        (!event.ctrlKey && !event.metaKey) ||
+        event.altKey ||
+        event.shiftKey ||
+        event.key.toLowerCase() !== "f"
+      )
+        return;
+      const visible = [...document.querySelectorAll<HTMLElement>(".transcript-frame")].filter(
+        (element) => !element.closest("[hidden], [inert]") && element.clientHeight > 0,
+      );
+      const focused = visible.find((element) =>
+        element.parentElement?.contains(document.activeElement),
+      );
+      if ((focused ?? visible[0]) !== frame.current) return;
+      if (document.activeElement?.closest("dialog[open]")) return;
+      event.preventDefault();
+      if (findInput.current) {
+        findInput.current.focus();
+        findInput.current.select();
+      } else {
+        previousFocus.current =
+          document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        setFindOpen(true);
+      }
+    }
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, []);
+  useLayoutEffect(() => {
+    if (findOpen) {
+      findInput.current?.focus();
+      findInput.current?.select();
+    }
+  }, [findOpen]);
+
+  const follow = useCallback(() => {
+    const panel = ref.current;
+    if (!panel?.clientHeight || hidden) return;
+    if (nearEnd.current) {
+      panel.scrollTop = panel.scrollHeight;
+      savedScroll.current = panel.scrollTop;
+    }
+  }, [hidden]);
+
   useLayoutEffect(() => {
     const panel = ref.current;
-    if (!panel) return;
+    const content = inner.current;
+    if (!panel || !content || hidden) return;
+    panel.scrollTop = nearEnd.current ? panel.scrollHeight : savedScroll.current;
+    const observer = new ResizeObserver(follow);
+    observer.observe(panel);
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [follow, hidden]);
+  useLayoutEffect(() => {
+    const panel = ref.current;
+    if (!panel?.clientHeight || hidden) return;
     if (previousHeight.current) {
-      panel.scrollTop += panel.scrollHeight - previousHeight.current;
+      panel.scrollTop = savedScroll.current + panel.scrollHeight - previousHeight.current;
       previousHeight.current = 0;
-    } else if (nearEnd.current) {
-      panel.scrollTop = panel.scrollHeight;
-    }
+      savedScroll.current = panel.scrollTop;
+    } else follow();
   });
+  useLayoutEffect(() => {
+    if (matchKey === undefined || occurrence === undefined || hidden) return;
+    const target = findTarget(ref.current, matchKey);
+    if (!target?.clientHeight) return;
+    nearEnd.current = false;
+    scrollToItem(target);
+    return highlightMatch(target, query, occurrence);
+  }, [matchKey, occurrence, query, hidden]);
+
+  function jumpToLatest() {
+    nearEnd.current = true;
+    follow();
+    setShowJump(false);
+  }
+  function jumpToOutline(key: string, heading: number) {
+    const target = findTarget(ref.current, key);
+    const element =
+      heading < 0
+        ? target
+        : target?.querySelectorAll<HTMLElement>(".markdown > :is(h1, h2, h3, h4, h5, h6)")[heading];
+    if (!element) return;
+    nearEnd.current = false;
+    scrollToItem(element, true);
+  }
   const before = older[0]?.id ?? view?.entries[0]?.id;
   return (
-    <div
-      className="transcript scroll"
-      ref={ref}
-      onScroll={(event) => {
-        const panel = event.currentTarget;
-        nearEnd.current = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 80;
-      }}
-    >
-      <div className="transcript-inner">
-        {view?.before && before && !exhausted ? (
-          <button
-            className="button self-center"
-            type="button"
-            disabled={history.busy}
-            onClick={() =>
-              void history.run(async () => {
-                const result = await loadEarlier(before);
-                previousHeight.current = ref.current?.scrollHeight ?? 0;
-                if (!result.entries.length) setExhausted(true);
-                setOlder((current) => [...result.entries, ...current]);
-              })
+    <div className="transcript-frame" ref={frame}>
+      {findOpen && (
+        <search
+          className="transcript-find"
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              closeFind();
+            } else if (event.key === "Enter" && event.target === findInput.current) {
+              event.preventDefault();
+              moveMatch(event.shiftKey ? -1 : 1);
             }
+          }}
+        >
+          <Search aria-hidden="true" />
+          <input
+            ref={findInput}
+            type="search"
+            aria-label="Find in conversation"
+            placeholder="Find in conversation"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setIndex(0);
+            }}
+          />
+          <span aria-live="polite">
+            {query.trim() ? `${matches.length ? currentIndex + 1 : 0} / ${matches.length}` : ""}
+          </span>
+          <button
+            className="transcript-action"
+            type="button"
+            aria-label="Previous match"
+            disabled={!matches.length}
+            onClick={() => moveMatch(-1)}
           >
-            <ChevronUp /> Earlier messages
+            <ChevronUp />
           </button>
-        ) : null}
-        <ErrorLine message={history.error} />
-        {!entries.length && !live?.busy && <Empty>{view ? empty : "Connecting…"}</Empty>}
-        {entries.map((entry) => {
-          const notice = entry.kind === "eevee.notice";
-          return entry.model?.map((message, index) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: each durable entry owns an ordered message array.
-            <Message key={`${entry.id}:${index}`} message={message} notice={notice} />
-          ));
-        })}
-        {live?.partialText && (
-          <div className="message">
-            <Markdown source={live.partialText} />
-          </div>
-        )}
-        {live?.partialToolCalls
-          .filter((call) => !live.activeTools.some((tool) => tool.callId === call.id))
-          .map((call) => (
-            <Tool
-              key={call.id}
-              name={call.name}
-              status="Preparing"
-              output={JSON.stringify(call.arguments, null, 2)}
-            />
-          ))}
-        {live?.activeTools.map((tool) => (
-          <Tool key={tool.callId} name={tool.name} status={tool.status} output={tool.output} />
-        ))}
-        {live?.busy && (
-          <p className="activity" role="status">
-            <span className="ev-dot" aria-hidden="true" />
-            {live.compacting ? "Compacting" : "Working"}
-          </p>
-        )}
-        <ErrorLine message={failure?.detail ?? failure?.reason ?? live?.retryError} />
+          <button
+            className="transcript-action"
+            type="button"
+            aria-label="Next match"
+            disabled={!matches.length}
+            onClick={() => moveMatch(1)}
+          >
+            <ChevronDown />
+          </button>
+          <button
+            className="transcript-action"
+            type="button"
+            aria-label="Close find"
+            onClick={closeFind}
+          >
+            <X />
+          </button>
+        </search>
+      )}
+      <div
+        className="transcript scroll"
+        ref={ref}
+        onScroll={(event) => {
+          const panel = event.currentTarget;
+          if (!panel.clientHeight || hidden) return;
+          savedScroll.current = panel.scrollTop;
+          nearEnd.current = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 80;
+          setShowJump(!nearEnd.current);
+        }}
+      >
+        <div className="transcript-inner" ref={inner}>
+          {view?.before && before && !exhausted ? (
+            <button
+              className="button self-center"
+              type="button"
+              disabled={history.busy}
+              onClick={() =>
+                void history.run(async () => {
+                  const result = await loadEarlier(before);
+                  previousHeight.current = ref.current?.scrollHeight ?? 0;
+                  if (!result.entries.length) setExhausted(true);
+                  setOlder((current) => [...result.entries, ...current]);
+                })
+              }
+            >
+              <ChevronUp /> Earlier messages
+            </button>
+          ) : null}
+          <ErrorLine message={history.error} />
+          {!entries.length && !live?.busy && <Empty>{view ? empty : "Connecting…"}</Empty>}
+          {items.map((item) =>
+            item.kind === "worked" ? (
+              <WorkedGroup
+                key={item.key}
+                item={item}
+                matchKey={match?.groupKey === item.key ? match.key : undefined}
+                onExpand={() => {
+                  nearEnd.current = false;
+                  setShowJump(true);
+                }}
+              />
+            ) : (
+              <Message key={item.key} item={item} match={matchKey === item.key} />
+            ),
+          )}
+          {live?.busy && (
+            <p className="activity" role="status">
+              <span className="ev-dot" aria-hidden="true" />
+              {live.compacting ? "Compacting" : "Working"}
+            </p>
+          )}
+          <ErrorLine message={failure?.detail ?? failure?.reason ?? live?.retryError} />
+        </div>
       </div>
+      {showJump && (
+        <button className="button jump-latest" type="button" onClick={jumpToLatest}>
+          <ArrowDown /> Jump to latest
+        </button>
+      )}
+      {outline.length > 1 && (
+        <details className="conversation-outline">
+          <summary aria-label="Conversation outline" title="Conversation outline">
+            <List />
+          </summary>
+          <nav aria-label="Conversation outline">
+            <span>Outline</span>
+            {outline.map(({ key, text, heading }) => (
+              <button
+                key={`${key}:${heading}`}
+                type="button"
+                data-heading={heading >= 0 || undefined}
+                title={text}
+                onClick={(event) => {
+                  event.currentTarget.closest("details")?.removeAttribute("open");
+                  jumpToOutline(key, heading);
+                }}
+              >
+                {text}
+              </button>
+            ))}
+          </nav>
+        </details>
+      )}
     </div>
   );
 }

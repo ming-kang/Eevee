@@ -150,19 +150,53 @@
   .sash:is(:hover, :focus-visible, [data-active="true"])::after { opacity: 1; }
   .sash:focus-visible { outline: none; }
 
+  .transcript-frame { @apply relative flex min-h-0 min-w-0 flex-1 flex-col; container-type: inline-size; }
   .transcript { @apply flex-1 overscroll-contain; overflow-anchor: none; }
   .transcript-inner { @apply mx-auto flex max-w-(--ev-chat-max) flex-col gap-5 px-(--ev-gutter) py-7; }
   .message { @apply min-w-0 break-words; }
   .notice { @apply min-w-0 rounded-lg border border-line bg-surface px-3 py-2 text-muted; }
   .user-message { @apply max-w-[88%] self-end rounded-2xl rounded-br-md bg-fill px-4 py-2.5 leading-relaxed; }
   .activity { @apply flex items-center gap-2 text-xs font-medium text-muted; }
-  .tool { @apply rounded-lg border border-line bg-surface px-3 py-2 text-xs text-muted; }
-  .message > .tool { @apply mt-2; }
-  .tool summary { @apply flex list-none items-center gap-2 font-medium; }
-  .tool summary > svg:first-child { @apply size-3.5 transition-transform; }
-  .tool[open] summary > svg:first-child { @apply rotate-90; }
-  .tool summary .status { @apply ml-auto; }
-  .tool pre { @apply mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded p-2; background: var(--ev-code-bg); }
+  .worked { @apply min-w-0 rounded-xl border border-line bg-surface text-sm; }
+  .worked-toggle { @apply flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-xs text-muted hover:bg-fill; }
+  .worked-toggle > svg { @apply size-3.5 shrink-0 transition-transform; }
+  .worked-toggle > span:first-of-type { @apply font-semibold text-ink; }
+  .worked-steps { @apply grid min-w-0 gap-2 px-2 pb-2; }
+  .worked-step { @apply min-w-0 rounded-lg border border-line bg-canvas; scroll-margin: 12px; }
+  .tool-heading { @apply flex flex-wrap items-center gap-x-2.5 gap-y-1 px-3 py-2 text-xs; }
+  .tool-name { @apply font-semibold text-ink; }
+  .tool-summary { @apply min-w-0 break-all text-muted; }
+  .tool-status { @apply ml-auto capitalize; }
+  .tool-status[data-failed="true"] { color: var(--ev-danger); }
+  .tool-preview { @apply max-h-52 overflow-auto border-t border-line p-2.5 font-mono text-xs leading-relaxed; background: var(--ev-code-bg); }
+  .tool-arguments { @apply max-h-36 overflow-auto whitespace-pre-wrap break-all px-3 pb-2 text-xs text-muted; }
+  .tool-preview > span { display: block; min-width: max-content; }
+  .tool-preview > [data-change="header"] { @apply text-muted; }
+  .tool-preview > [data-change="added"] { color: light-dark(#205737, #a5e4b7); background: light-dark(#e6f4eb, #193629); }
+  .tool-preview > [data-change="removed"] { color: light-dark(#8c2f38, #ffc0c4); background: light-dark(#fae9ea, #40262d); }
+  .worked-step > div > .transcript-action { @apply mx-2 mb-1; }
+  .transcript-action { @apply inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted hover:bg-fill hover:text-ink disabled:opacity-40; }
+  .transcript-action > svg { @apply size-3.5; }
+  .transcript-action[aria-pressed="true"] { @apply text-accent; background: var(--ev-accent-soft); }
+  .assistant-footer { @apply mt-2 flex min-w-0 items-center gap-2 text-xs text-muted; }
+  .assistant-footer > .transcript-action { @apply -ml-1; }
+  .transcript-find { @apply z-10 mx-auto my-1 flex w-[min(calc(100%-1rem),24rem)] shrink-0 items-center gap-1 rounded-lg border border-line-strong bg-canvas px-1.5 py-1 text-muted shadow-sm; }
+  .transcript-find > svg { @apply mx-1 size-4 shrink-0; }
+  .transcript-find > input { @apply min-w-0 flex-1 bg-transparent py-1 text-sm text-ink outline-none; }
+  .transcript-find > span { @apply min-w-9 whitespace-nowrap text-right text-xs tabular-nums; }
+  .transcript-frame [data-match="true"] { outline: 1px solid var(--ev-accent); outline-offset: 3px; }
+  ::highlight(transcript-find) { color: var(--ev-fg); background-color: var(--ev-accent-soft); text-decoration: underline; }
+  .jump-latest { @apply absolute bottom-3 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-full bg-canvas shadow-md; }
+  .conversation-outline { display: none; }
+  @container (min-width: 860px) {
+    .conversation-outline { @apply absolute right-3 top-12 z-10 block text-xs; }
+    .conversation-outline > summary { @apply ml-auto grid size-8 list-none place-items-center rounded-lg border border-line bg-canvas text-muted hover:bg-fill; }
+    .conversation-outline > summary > svg { @apply size-4; }
+    .conversation-outline > nav { @apply absolute right-0 mt-1 grid max-h-[55vh] w-56 overflow-auto rounded-lg border border-line-strong bg-canvas p-1 shadow-md; }
+    .conversation-outline > nav > span { @apply px-2 py-1.5 font-semibold text-muted; }
+    .conversation-outline button { @apply truncate rounded px-2 py-1.5 text-left text-ink hover:bg-fill; }
+    .conversation-outline button[data-heading="true"] { @apply pl-4 text-muted; }
+  }
   .composer { @apply mx-auto w-full max-w-(--ev-chat-max) shrink-0 px-(--ev-gutter) pb-5 pt-2; }
   .composer-box {
     @apply relative rounded-2xl border border-line-strong bg-canvas transition-shadow;
@@ -305,6 +339,11 @@
   .markdown .markdown-table { @apply my-3 overflow-auto rounded-lg border border-line-strong; }
   .markdown .markdown-table table { @apply m-0; }
   .markdown pre code { @apply bg-transparent p-0 text-inherit; }
+  .markdown .fenced-code { @apply my-3 min-w-0 overflow-hidden rounded-lg border border-line; }
+  .markdown .fenced-code > pre { @apply m-0 rounded-none border-0 border-t border-line; }
+  .fence-toolbar { @apply flex items-center gap-1 bg-surface px-2 py-1; }
+  .fence-toolbar > span { @apply mr-auto truncate px-1 font-mono text-xs text-muted; }
+  .fenced-code.is-wrapped > pre { @apply whitespace-pre-wrap break-words; }
   .hljs-keyword, .hljs-selector-tag { color: var(--ev-ansi-magenta); }
   .hljs-string, .hljs-attr { color: var(--ev-ansi-green); }
   .hljs-number, .hljs-literal { color: var(--ev-ansi-blue); }
