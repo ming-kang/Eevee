@@ -1,15 +1,9 @@
 import type { Message } from "@earendil-works/pi-ai";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 
-export const ZOOM_TOOL = "zoom";
-export const SEARCH_TOOL = "search";
+export const MEMORY_TOOL = "memory";
 
-export const MEMORY_TOOLS = {
-  zoom: ZOOM_TOOL,
-  search: SEARCH_TOOL,
-} as const;
-
-const LOOKUPS: ReadonlySet<string> = new Set([ZOOM_TOOL, SEARCH_TOOL]);
+const LOOKUPS: ReadonlySet<string> = new Set([MEMORY_TOOL, "search", "zoom"]);
 const EXCLUDED_STOP_REASONS: ReadonlySet<string> = new Set(["aborted", "error", "deferred"]);
 const CALL_MARK = "→ ";
 

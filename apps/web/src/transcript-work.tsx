@@ -199,7 +199,7 @@ function ToolView({
   const { t } = useI18n();
   const common = step.name === "read" || step.name === "edit" || step.name === "bash";
   const reveal = matchKey === step.key;
-  const action = toolAction(step.name);
+  const action = toolAction(step.name, step);
   const summary = toolSummary(step);
   const diff = step.name === "edit" ? toolDiff(step) : "";
   const exit = step.name === "bash" ? asRecord(step.details).exitCode : undefined;

@@ -164,7 +164,7 @@ test("updating projectMemory appends only one incremental pi.system entry on the
     assert.deepEqual(Object.keys(routerDelta.sections ?? {}), ["project-memory"]);
 
     const workers = project.workers;
-    await workers.dispatch({ resume: started.id, prompt: "worker-turn-2" });
+    await workers.message(started.id, "worker-turn-2");
     await waitFor(
       async () => (await workers.get(started.id)).status === "finished",
       "resumed Worker",

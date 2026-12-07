@@ -4,14 +4,12 @@ import { arr, bool, obj, opt, type Static, str } from "@earendil-works/pi-schema
 import { withToolPromptMeta } from "@eevee/agent";
 import {
   type AskUserToolDetails,
-  EntryRefSchema,
   InboxItemSchema,
   InboxKindSchema,
   InboxStatusSchema,
 } from "@eevee/protocol";
-import { ProjectError } from "../errors.ts";
 import { type CreateInboxItemInput, createInboxItem } from "../inbox-ops.ts";
-import { toolErrorResult } from "./tool-result.ts";
+import { projectToolError, toolErrorResult } from "./tool-result.ts";
 
 const AskUserOptionSchema = obj({
   label: str({ minLength: 1 }),
@@ -29,7 +27,8 @@ const AskUserQuestionSchema = obj({
 const AskUserParameters = obj({
   kind: opt(
     StringEnum(["question", "review", "failure"] as const, {
-      description: "Inbox item kind: 'question' (default), 'review', or 'failure'",
+      description:
+        "Inbox item kind: 'question', 'review' (inferred from summary), or 'failure' (inferred from message)",
     }),
   ),
   workerId: opt(
@@ -48,7 +47,6 @@ const AskUserParameters = obj({
   summary: opt(
     str({ minLength: 1, description: "Work summary for user review when kind='review'" }),
   ),
-  answerRef: opt(EntryRefSchema),
   message: opt(
     str({ minLength: 1, description: "Failure message to escalate when kind='failure'" }),
   ),
@@ -72,6 +70,10 @@ function maybeJson(value: unknown): unknown {
 
 export function normalizeAskUserArgs(raw: unknown): Static<typeof AskUserParameters> {
   const root = asObject(raw);
+  if (root?.kind === undefined && root !== undefined) {
+    if (typeof root.summary === "string") return { ...root, kind: "review" };
+    if (typeof root.message === "string") return { ...root, kind: "failure" };
+  }
   if (!root || (root.kind !== undefined && root.kind !== "question")) {
     return raw as Static<typeof AskUserParameters>;
   }
@@ -148,7 +150,6 @@ export function createAskUserTool() {
             kind: "review",
             ...(args.workerId === undefined ? {} : { workerId: args.workerId }),
             summary: args.summary,
-            ...(args.answerRef === undefined ? {} : { answerRef: args.answerRef }),
           };
         } else {
           if (args.message === undefined || args.message.trim() === "") {
@@ -183,8 +184,7 @@ export function createAskUserTool() {
             details,
           };
         } catch (error) {
-          if (error instanceof ProjectError) return toolErrorResult(error.message);
-          throw error;
+          return projectToolError(error, api, context);
         }
       },
     }),

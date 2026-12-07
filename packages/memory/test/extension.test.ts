@@ -156,10 +156,16 @@ test("compaction replaces old turns with a <memory> forest view and supports zoo
         description: "Invoke memory tools as nested calls to inspect structuredOutput.",
         parameters: obj({ query: str() }),
         async execute(args, api, context) {
-          nestedResults.push(await api.executeTool("zoom", { id: 0, n: 4 }, context));
-          nestedResults.push(await api.executeTool("zoom", { id: 0 }, context));
           nestedResults.push(
-            await api.executeTool("search", { query: args.query, limit: 1 }, context),
+            await api.executeTool("memory", { action: "zoom", id: 0, n: 4 }, context),
+          );
+          nestedResults.push(await api.executeTool("memory", { action: "zoom", id: 0 }, context));
+          nestedResults.push(
+            await api.executeTool(
+              "memory",
+              { action: "search", query: args.query, limit: 1 },
+              context,
+            ),
           );
           return { output: [{ type: "text", text: "probe done" }] };
         },
@@ -251,12 +257,12 @@ test("compaction replaces old turns with a <memory> forest view and supports zoo
       capture(
         fauxAssistantMessage(
           [
-            fauxToolCall("zoom", { id: 0, n: 4 }),
-            fauxToolCall("zoom", { id: 0, n: 2 }),
-            fauxToolCall("zoom", { id: 0 }),
-            fauxToolCall("zoom", { id: 1, n: 2 }),
-            fauxToolCall("search", { query: "orion-42 alpha", limit: 1 }),
-            fauxToolCall("search", { query: "ORION-42", limit: 2 }),
+            fauxToolCall("memory", { action: "zoom", id: 0, n: 4 }),
+            fauxToolCall("memory", { action: "zoom", id: 0, n: 2 }),
+            fauxToolCall("memory", { action: "zoom", id: 0 }),
+            fauxToolCall("memory", { action: "zoom", id: 1, n: 2 }),
+            fauxToolCall("memory", { action: "search", query: "orion-42 alpha", limit: 1 }),
+            fauxToolCall("memory", { action: "search", query: "ORION-42", limit: 2 }),
           ],
           { stopReason: "toolUse" },
         ),
@@ -264,7 +270,7 @@ test("compaction replaces old turns with a <memory> forest view and supports zoo
       capture(
         fauxAssistantMessage(
           [
-            fauxToolCall("search", { query: "ORION-42", before: 2, limit: 2 }),
+            fauxToolCall("memory", { action: "search", query: "ORION-42", before: 2, limit: 2 }),
             fauxToolCall("probe_memory", { query: "ORION-42" }),
           ],
           { stopReason: "toolUse" },
@@ -281,8 +287,8 @@ test("compaction replaces old turns with a <memory> forest view and supports zoo
     assert.ok(postCompactCall);
     const sysMessage = postCompactCall.messages[0] as SystemMessage;
     assert.equal(sysMessage.role, "system");
-    assert.ok(sysMessage.sections?.memory?.includes("zoom(id, n)"));
-    assert.ok(sysMessage.sections?.memory?.includes("zoom(id)"));
+    assert.ok(sysMessage.sections?.memory?.includes('memory(action="zoom")'));
+    assert.ok(sysMessage.sections?.memory?.includes('memory(action="search")'));
     assert.ok(
       postCompactCall.messages.some(
         (m) => m.role === "user" && contentText(m.content).includes("<memory>"),
@@ -371,10 +377,7 @@ test("compaction replaces old turns with a <memory> forest view and supports zoo
       addedLeaves.push(store.leaf(i));
     }
     assert.equal(
-      addedLeaves.some(
-        (leaf) =>
-          leaf?.kind === "tool" && (leaf.text.startsWith("zoom") || leaf.text.startsWith("search")),
-      ),
+      addedLeaves.some((leaf) => leaf?.kind === "tool" && leaf.text.startsWith("memory:")),
       false,
     );
   } finally {
@@ -538,7 +541,10 @@ test("unattached conversations hide memory prompt, fail memory tools, and fall b
     faux.setResponses([
       capture(
         fauxAssistantMessage(
-          [fauxToolCall("zoom", { id: 0, n: 1 }), fauxToolCall("search", { query: "anything" })],
+          [
+            fauxToolCall("memory", { action: "zoom", id: 0, n: 1 }),
+            fauxToolCall("memory", { action: "search", query: "anything" }),
+          ],
           { stopReason: "toolUse" },
         ),
       ),
@@ -672,8 +678,16 @@ test("large toolResult preserves middle content for leafOf, search, and zoom(id,
         description: "Invoke zoom(id, 1) on the large toolResult and user leaves.",
         parameters: obj({}),
         async execute(_args, api, context) {
-          zoomToolResult = await api.executeTool("zoom", { id: toolLeafIndex, n: 1 }, context);
-          zoomUserResult = await api.executeTool("zoom", { id: userLeafIndex, n: 1 }, context);
+          zoomToolResult = await api.executeTool(
+            "memory",
+            { action: "zoom", id: toolLeafIndex, n: 1 },
+            context,
+          );
+          zoomUserResult = await api.executeTool(
+            "memory",
+            { action: "zoom", id: userLeafIndex, n: 1 },
+            context,
+          );
           return { output: [{ type: "text", text: "probed" }] };
         },
       }),
@@ -775,7 +789,10 @@ test("large toolResult preserves middle content for leafOf, search, and zoom(id,
 
     faux.setResponses([
       fauxAssistantMessage(
-        [fauxToolCall("zoom", { id: toolLeafIndex, n: 1 }), fauxToolCall("probe_zoom_large", {})],
+        [
+          fauxToolCall("memory", { action: "zoom", id: toolLeafIndex, n: 1 }),
+          fauxToolCall("probe_zoom_large", {}),
+        ],
         { stopReason: "toolUse" },
       ),
       capture(fauxAssistantMessage("Zoom verification complete.")),
@@ -784,7 +801,7 @@ test("large toolResult preserves middle content for leafOf, search, and zoom(id,
 
     const zoomToolMsg = calls[0]?.messages.find(
       (message): message is ToolResultMessage =>
-        message.role === "toolResult" && message.toolName === "zoom",
+        message.role === "toolResult" && message.toolName === "memory",
     );
     assert.ok(zoomToolMsg, "expected direct zoom(id, 1) toolResult message");
     assert.equal(zoomToolMsg.isError, false);
@@ -843,26 +860,30 @@ test("zoom and search populate structured UI details for leaves, branches with p
         description: "Invoke zoom and search tools and capture their UI details.",
         parameters: obj({}),
         async execute(_args, api, context) {
-          captured.zoomLeaf = await api.executeTool("zoom", { id: 0 }, context);
-          captured.zoomBranchLeafChildren = await api.executeTool("zoom", { id: 0, n: 2 }, context);
+          captured.zoomLeaf = await api.executeTool("memory", { action: "zoom", id: 0 }, context);
+          captured.zoomBranchLeafChildren = await api.executeTool(
+            "memory",
+            { action: "zoom", id: 0, n: 2 },
+            context,
+          );
           captured.zoomBranchSubtreeChildren = await api.executeTool(
-            "zoom",
-            { id: 0, n: 4 },
+            "memory",
+            { action: "zoom", id: 0, n: 4 },
             context,
           );
           captured.searchEmpty = await api.executeTool(
-            "search",
-            { query: "ABSENT_QUERY_999" },
+            "memory",
+            { action: "search", query: "ABSENT_QUERY_999" },
             context,
           );
           captured.searchPaginated = await api.executeTool(
-            "search",
-            { query: "ALPHA_KEY", limit: 1 },
+            "memory",
+            { action: "search", query: "ALPHA_KEY", limit: 1 },
             context,
           );
           captured.searchAll = await api.executeTool(
-            "search",
-            { query: "ALPHA_KEY", limit: 10 },
+            "memory",
+            { action: "search", query: "ALPHA_KEY", limit: 10 },
             context,
           );
           return { output: [{ type: "text", text: "ok" }] };

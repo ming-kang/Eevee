@@ -20,6 +20,7 @@ import {
   type ConversationId,
   createRegistry,
   Harness,
+  InboxDoc,
   SystemEntry,
 } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
@@ -32,6 +33,7 @@ import {
   WorkerReportsDoc,
 } from "../src/docs.ts";
 import { openProject } from "../src/index.ts";
+import { admitNotice } from "../src/notice.ts";
 import { routerOpening } from "../src/project-runtime.ts";
 import { QuiescenceLatch } from "../src/quiescence-latch.ts";
 import { formatEditedPaths } from "../src/worker-report.ts";
@@ -319,6 +321,126 @@ test("pending reports and a microtask activity change prevent quiescence", async
   assert.equal(await latch.update({ ...idle, pumpActive: true }), false);
 });
 
+test("messaging and stopping invalidate linked Inbox items and undelivered reports", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "eevee-core-stale-handoff-"));
+  const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const releaseRouter = Promise.withResolvers<void>();
+  const routerEntered = Promise.withResolvers<void>();
+  const releaseWorker = Promise.withResolvers<void>();
+  const workerEntered = Promise.withResolvers<void>();
+  const responder: FauxResponseFactory = async (context) => {
+    const last = lastNonSystem(context);
+    if (last?.role === "user" && messageText(last) === "hold router") {
+      routerEntered.resolve();
+      await releaseRouter.promise;
+    }
+    if (last?.role === "user" && messageText(last) === "hold worker") {
+      workerEntered.resolve();
+      await releaseWorker.promise;
+    }
+    return fauxAssistantMessage("Acknowledged.");
+  };
+  faux.setResponses(Array.from({ length: 30 }, () => responder));
+  const project = await openProject(new MemoryStorage(), {
+    projectId: "stale-handoffs",
+    config: createProjectConfigCell({
+      title: "Handoffs",
+      workspaces: [dir],
+      modelSlots: {
+        router: { provider: faux.provider.id, modelId: MODEL_ID },
+        worker: { provider: faux.provider.id, modelId: MODEL_ID },
+      },
+    }),
+    models: () => models,
+  });
+  try {
+    const resume = await project.workers.dispatch({ prompt: "initial resume worker" });
+    const stop = await project.workers.dispatch({ prompt: "initial stop worker" });
+    const keep = await project.workers.dispatch({ prompt: "unrelated worker" });
+    await waitFor(
+      async () => (await project.state()).quiescent === true,
+      "initial reports delivered",
+    );
+    await project.workers.message(stop.id, "hold worker");
+    await workerEntered.promise;
+    await project.router.send("hold router");
+    await routerEntered.promise;
+    const reviews = await Promise.all(
+      [resume, stop, keep].map((worker) =>
+        project.inbox.create({
+          kind: "review",
+          workerId: worker.id,
+          summary: `Review ${worker.id}`,
+        }),
+      ),
+    );
+    const reportData = (workerId: string, conversationId: number, answerEntryId: number) => ({
+      type: "worker_report" as const,
+      workerId,
+      conversationId,
+      answerEntryId,
+    });
+    const resumedData = reportData(resume.id, resume.conversationId, 9001);
+    const stoppedData = reportData(stop.id, stop.conversationId, 9002);
+    const keptData = reportData(keep.id, keep.conversationId, 9003);
+    const batchId = await project.harness.commit(
+      (tx) =>
+        admitNotice(tx, project.root, {
+          data: { type: "worker_reports", reports: [resumedData, keptData] },
+          content: `Worker ${resume.id} finished:\n\nstale resume report\n\n---\n\nWorker ${keep.id} finished:\n\nkeep this report`,
+        }),
+      BACKGROUND_CONTEXT,
+    );
+    const stopId = await project.harness.commit(
+      (tx) => admitNotice(tx, project.root, { data: stoppedData, content: "stale stop report" }),
+      BACKGROUND_CONTEXT,
+    );
+    const initialInbox = await project.harness.snapshot(
+      InboxDoc,
+      project.root.id,
+      BACKGROUND_CONTEXT,
+    );
+    assert.deepEqual(
+      initialInbox?.items.map((item) => item.id),
+      [batchId, stopId],
+    );
+
+    await project.workers.message(resume.id, "resume with new work");
+    assert.equal((await project.workers.stop(stop.id)).status, "stopping");
+
+    const inbox = await project.inbox.list();
+    assert.deepEqual(
+      reviews.map((review) => inbox.find((item) => item.id === review.id)?.status),
+      ["dismissed", "dismissed", "pending"],
+    );
+    const remaining = await project.harness.snapshot(InboxDoc, project.root.id, BACKGROUND_CONTEXT);
+    assert.ok(remaining);
+    assert.ok(remaining.items.some((item) => item.id === batchId));
+    assert.ok(!remaining.items.some((item) => item.id === stopId));
+    releaseRouter.resolve();
+    releaseWorker.resolve();
+    await waitFor(
+      async () => (await project.state()).quiescent === true,
+      "Router handles surviving report",
+    );
+    const entries = await project.router.entries({ order: "ascending" }, 100);
+    const reportTranscript = entries.items
+      .filter((entry) => entry.kind === NOTICE_ENTRY_KIND)
+      .flatMap((entry) => entry.model ?? [])
+      .map(messageText)
+      .join("\n");
+    assert.match(reportTranscript, /keep this report/);
+    assert.doesNotMatch(reportTranscript, /stale (resume|stop) report/);
+  } finally {
+    releaseRouter.resolve();
+    releaseWorker.resolve();
+    await project.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("edited path tail never exceeds one KiB, including UTF-8 paths and omitted count", () => {
   const tail = formatEditedPaths(["a", "猫".repeat(400), "z"]);
   assert.equal(tail, "Edited (edit/write): a (+2 more)");
@@ -403,6 +525,44 @@ test("Ticket board CRUD, auto-bind on dispatch, Worker workspace injection, tick
     });
     assert.equal(manual.status, "open");
     assert.equal((await project.tickets.list()).length, 1);
+
+    const bound = await project.workers.dispatch({
+      ticketId: manual.id,
+      prompt: "Check one more thing",
+    });
+    const boundConversation = await project.harness.conversation(
+      bound.conversationId as ConversationId,
+      BACKGROUND_CONTEXT,
+    );
+    assert.ok(boundConversation);
+    await waitFor(
+      async () => (await project.workers.get(bound.id)).status === "finished",
+      "existing Ticket work",
+    );
+    const boundEntries = await boundConversation.entries(
+      { order: "ascending" },
+      100,
+      undefined,
+      BACKGROUND_CONTEXT,
+    );
+    assert.ok(
+      boundEntries.items.some((entry) =>
+        entry.model?.some(
+          (message) =>
+            message.role === "user" &&
+            messageText(message) ===
+              `<ticket id="${manual.id}" title="Draft outline">\nCollect citations from both directories\n</ticket>\n\nCheck one more thing`,
+        ),
+      ),
+    );
+    const review = await project.inbox.create({
+      kind: "review",
+      workerId: bound.id,
+      summary: "Review the check",
+    });
+    assert.equal(review.payload.kind, "review");
+    assert.ok(review.payload.answerRef);
+    assert.deepEqual(review.payload.answerRef, (await project.workers.get(bound.id)).reportRef);
 
     const updated = await project.tickets.update(manual.id, { status: "done" });
     assert.equal(updated.status, "done");

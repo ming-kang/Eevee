@@ -436,7 +436,7 @@ export function toolSummary(step: ToolStep): string {
     case "message_worker":
       return join(text("workerId"), text("content"));
     case "list_workers":
-      return "";
+      return join(text("workerId"));
     case "stop_worker":
       return join(text("workerId"));
     case "worker":
@@ -449,6 +449,14 @@ export function toolSummary(step: ToolStep): string {
       return join(text("action"), text("taskId") ?? text("status"), text("filter"));
     case "tool_search":
       return join(text("query") ?? text("pattern"));
+    case "memory":
+    case "search":
+    case "zoom":
+      return (text("action") ?? step.name) === "search"
+        ? join(text("query"))
+        : typeof args.id === "number"
+          ? `${args.id}+${typeof args.n === "number" ? args.n : 1}`
+          : "";
     case "codemode":
       return Array.isArray(args.inspect)
         ? join(...args.inspect.filter((name) => typeof name === "string"))
@@ -489,7 +497,14 @@ const toolActions = {
   codemode: "Inspect tools",
 } as const;
 
-export function toolAction(name: string) {
+export function toolAction(name: string, step?: Pick<ToolStep, "args" | "details">) {
+  if (name === "memory" || name === "search" || name === "zoom") {
+    const kind = asRecord(step?.details).kind;
+    const action = asRecord(step?.args).action ?? name;
+    if (kind === "memory_search" || action === "search") return "Search memory";
+    if (kind === "memory_zoom" || action === "zoom") return "Open memory";
+    return "Recall memory";
+  }
   return Object.hasOwn(toolActions, name)
     ? toolActions[name as keyof typeof toolActions]
     : name.startsWith("mcp__")
@@ -520,9 +535,13 @@ export function findMatches(items: readonly TranscriptItem[], query: string): Fi
       collect("Worked", item.key, item.key);
       for (const step of item.steps.flatMap((step) => [step, ...(step.children ?? [])])) {
         collect(
-          [step.name, toolAction(step.name), toolSummary(step), toolDiff(step), step.output].join(
-            "\n",
-          ),
+          [
+            step.name,
+            toolAction(step.name, step),
+            toolSummary(step),
+            toolDiff(step),
+            step.output,
+          ].join("\n"),
           step.key,
           item.key,
         );

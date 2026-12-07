@@ -533,7 +533,7 @@ test("settings, model profiles, project update, and memory take effect live on t
       assert.ok(secondPrompt.includes("Project: Beta"));
       assert.ok(
         secondPrompt.includes(
-          "Configured Worker model profiles (pass `profile` to `worker` `dispatch`):",
+          "Configured Worker model profiles (pass `profile` to `dispatch_worker`):",
         ),
       );
       assert.ok(secondPrompt.includes("- fast-worker: Quick edits"));

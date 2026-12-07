@@ -934,7 +934,7 @@ test("listWorkerTasks, filtered/paged readWorkerTask, ambiguous prefix 400, and 
         async () => (await client.getWorker(projectId, workerId)).worker.status === "finished",
         "prior Worker turn to finish",
       );
-      await client.dispatchWorker(projectId, { resume: workerId, prompt: "launch-live-stream" });
+      await client.messageWorker(projectId, workerId, { content: "launch-live-stream" });
       await waitFor(async () => {
         const res = await client.listWorkerTasks(projectId, workerId, { status: "active" });
         return res.tasks.some((t) => t.id === "task-2");
@@ -986,7 +986,7 @@ test("listWorkerTasks, filtered/paged readWorkerTask, ambiguous prefix 400, and 
         async () => (await client.getWorker(projectId, workerId)).worker.status === "finished",
         "prior Worker turn to finish",
       );
-      await client.dispatchWorker(projectId, { resume: workerId, prompt: "launch-kill-stream" });
+      await client.messageWorker(projectId, workerId, { content: "launch-kill-stream" });
       await waitFor(async () => {
         const res = await client.listWorkerTasks(projectId, workerId, { status: "active" });
         return res.tasks.some((t) => t.id === "task-3");
@@ -1031,7 +1031,7 @@ test("listWorkerTasks, filtered/paged readWorkerTask, ambiguous prefix 400, and 
           async () => (await client.getWorker(projectId, workerId)).worker.status === "finished",
           "prior Worker turn to finish",
         );
-        await client.dispatchWorker(projectId, { resume: workerId, prompt: "launch-extra-task" });
+        await client.messageWorker(projectId, workerId, { content: "launch-extra-task" });
         await waitFor(async () => {
           const res = await client.listWorkerTasks(projectId, workerId, {
             status: "finished",

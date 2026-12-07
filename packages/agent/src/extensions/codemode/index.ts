@@ -6,6 +6,7 @@ import { isJsonValue } from "@earendil-works/chord/json";
 import { type CodemodeJsonSchema, CodemodeSandbox } from "@earendil-works/pi-codemode";
 import { defineExtension, defineTool, type JsonObject } from "@earendil-works/pi-durable";
 import { arr, obj, opt, str } from "@earendil-works/pi-schema";
+import { withToolPromptMeta } from "../../context/tool-meta.ts";
 import { AGENT_EXTENSIONS } from "../index.ts";
 
 const MEMORY_BYTES = 32 * 1024 * 1024;
@@ -126,6 +127,13 @@ export function createCodemodeExtension(options: { readonly timeoutMs?: number }
         await sandbox.close();
       }
     },
+  });
+  withToolPromptMeta(codemode, {
+    promptSnippet: "Run JavaScript in a sandbox with access to nested tools",
+    promptGuidelines: [
+      "In codemode scripts, call nested tools with await tools[name](args). Pass inspect with tool names to see their schemas.",
+      "Use codemode for nested ls, find, and grep operations. Batch independent calls with Promise.allSettled and return only what you need.",
+    ],
   });
   return defineExtension({ name: AGENT_EXTENSIONS.codemode, tools: [codemode] });
 }

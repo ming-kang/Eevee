@@ -9,6 +9,7 @@ import {
   GenerationTask,
   hook,
   hookTask,
+  InboxDoc,
   section,
   wrapSection,
 } from "@earendil-works/pi-durable";
@@ -21,13 +22,12 @@ import {
 } from "@eevee/agent";
 import { TicketResponseSchema } from "@eevee/protocol";
 import { WorkerDoc, WorkerReportsDoc } from "../docs.ts";
-import { ProjectError } from "../errors.ts";
 import type { ProjectConfig } from "../project-config.ts";
 import { DEFAULT_WORKER_INSTRUCTIONS, WORKER_EXTENSION, WORKER_PREAMBLE } from "../roles.ts";
 import { updateWorkerTicketProgress } from "../ticket-ops.ts";
 import { workerIdFor } from "../worker-ops.ts";
 import { formatEditedPaths } from "../worker-report.ts";
-import { toolErrorResult } from "./tool-result.ts";
+import { projectToolError, toolResult } from "./tool-result.ts";
 
 const MAX_REPORT_CHARS = 4000;
 
@@ -48,13 +48,12 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
         try {
           const workerId = workerIdFor(api.conversationId);
           const ticket = await updateWorkerTicketProgress(api, workerId, args.progress, context);
-          return {
-            output: [{ type: "text", text: JSON.stringify({ ticket }) }],
-            structuredOutput: { ticket },
-          };
+          return toolResult(
+            `Updated progress on ${ticket.id} [${ticket.status}] for ${workerId}.`,
+            { ticket },
+          );
         } catch (error) {
-          if (error instanceof ProjectError) return toolErrorResult(error.message);
-          throw error;
+          return projectToolError(error, api, context);
         }
       },
     }),
@@ -90,8 +89,10 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
         const workerId = workerIdFor(runtime.conversationId);
         await runtime.commit(async (tx) => {
           const { worker } = await tx.doc(WorkerDoc, workerId, null);
+          const inbox = await tx.doc(InboxDoc, runtime.conversationId);
           if (
             worker?.status === "running" &&
+            !inbox.items.some((item) => item.mode === "steer") &&
             (await countActiveTasksInTx(tx, runtime.conversationId)) === 0
           ) {
             worker.status = "finished";

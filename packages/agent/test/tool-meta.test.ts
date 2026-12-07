@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { defineTool } from "@earendil-works/pi-durable";
 import { obj, str } from "@earendil-works/pi-schema";
+import { createCodemodeExtension } from "../src/extensions/codemode/index.ts";
 import {
   createBaseExtension,
   createCodingToolsExtension,
@@ -80,6 +81,14 @@ test("Router readonly tools produce accurate tools/rules without false ls claims
   assert.ok(rulesText.includes("offset and limit"));
   assert.ok(rulesText.includes(".gitignore"));
   assert.equal(rulesText.includes("Use bash for file operations"), false);
+});
+
+test("Codemode replaces shell file-operation fallback guidance", () => {
+  const tools = [dummyTool("bash"), ...(createCodemodeExtension().tools ?? [])];
+  assert.match(renderToolsSection(tools) ?? "", /codemode: Run JavaScript/);
+  const rules = renderRulesSection(tools) ?? "";
+  assert.match(rules, /Use codemode for nested ls, find, and grep/);
+  assert.doesNotMatch(rules, /Use bash for file operations/);
 });
 
 test("Worker coding tools + tasks + PowerShell produce accurate wrapped bash, PowerShell, and tasks rules", async () => {

@@ -33,10 +33,6 @@ export const DispatchWorkerProperties = {
     minLength: 1,
     description: "Self-contained task briefing. The Worker cannot see the Router's conversation.",
   }),
-  resume: opt<typeof WorkerIdSchema>({
-    ...WorkerIdSchema,
-    description: "ID of a finished, stopped, or failed Worker to continue.",
-  }),
   profile: opt(
     str({
       minLength: 1,

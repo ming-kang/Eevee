@@ -862,9 +862,9 @@ test("deferred MCP tools are discovered by a CJK query and loaded only in that c
     );
     await submission.wait(BACKGROUND_CONTEXT);
     const results = await toolResults(conversation);
-    assert.match(
+    assert.equal(
       resultText(required(results.find((result) => result.toolName === "tool_search"))),
-      /"name":"mcp__docs__weather".*"parameters":/,
+      "Loaded 1 tools:\n- mcp__docs__weather: 查询天气预报",
     );
     assert.equal(
       results.find((result) => result.toolName === "mcp__docs__weather")?.isError,

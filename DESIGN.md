@@ -44,7 +44,7 @@ Eevee 是一个面向长期工作的 Personal Agent：主对话保持清醒，�
 
 ## 记忆与压缩
 
-- **Router**：原始消息完整保留，`Dreamer` 静默将其整理为完美二叉树节点；上下文达到阈值时以缓存前缀友好的方式折叠视图，需要细节时用 `zoom` 逐层探查或用 `search` 检索原文。
+- **Router**：原始消息完整保留，`Dreamer` 静默将其整理为完美二叉树节点；上下文达到阈值时以缓存前缀友好的方式折叠视图，需要细节时用 `memory(action="zoom")` 逐层探查或用 `memory(action="search")` 检索原文。
 - **Worker**：上下文压缩优先复用实时对话前缀以命中缓存，异常时回退 `pi-durable` 原生压缩。
 - **项目记忆**：由用户编写，自动注入 Router 与 Worker。
 

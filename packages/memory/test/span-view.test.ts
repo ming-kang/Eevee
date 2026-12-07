@@ -290,6 +290,7 @@ test("leafOf skips head markers, system, failed assistants, thinking, and memory
       { type: "thinking", thinking: "secret chain of thought" },
       { type: "toolCall", id: "c1", name: "zoom", arguments: { id: 0, n: 2 } },
       { type: "toolCall", id: "c2", name: "search", arguments: { query: "foo" } },
+      { type: "toolCall", id: "c5", name: "memory", arguments: { action: "search", query: "foo" } },
     ]),
   ]);
   assert.equal(leafOf(thinkingAndLookupOnly), undefined);
@@ -303,6 +304,14 @@ test("leafOf skips head markers, system, failed assistants, thinking, and memory
     toolResultMsg("search", [{ type: "text", text: "hits..." }]),
   ]);
   assert.equal(leafOf(searchResult), undefined);
+  assert.equal(
+    leafOf(
+      makeEntry(10, "pi.tool-result", [
+        toolResultMsg("memory", [{ type: "text", text: "hits..." }]),
+      ]),
+    ),
+    undefined,
+  );
 
   const richAssistant = makeEntry(7, "pi.assistant", [
     assistantMsg([

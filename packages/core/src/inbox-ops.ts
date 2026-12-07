@@ -17,10 +17,10 @@ import {
   ProjectIndexDoc,
   type QuestionItem,
   readInboxItem,
+  WorkerDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { admitNotice } from "./notice.ts";
-import { readWorker } from "./worker-ops.ts";
 
 export type InboxMutationHost = DocumentReader & {
   commit<T>(change: (tx: Tx) => T | Promise<T>, context: Context): Promise<T>;
@@ -83,10 +83,7 @@ export async function createInboxItem(
   input: CreateInboxItemInput,
   context: Context = BACKGROUND_CONTEXT,
 ): Promise<InboxItem> {
-  const workerId =
-    input.workerId === undefined || input.workerId.trim() === ""
-      ? undefined
-      : (await readWorker(host, input.workerId, context)).id;
+  const workerId = input.workerId?.trim();
 
   let payload: InboxPayload;
   if (input.kind === "question") {
@@ -120,14 +117,6 @@ export async function createInboxItem(
     payload = {
       kind: "review",
       summary,
-      ...(input.answerRef === undefined
-        ? {}
-        : {
-            answerRef: {
-              conversationId: input.answerRef.conversationId,
-              entryId: input.answerRef.entryId,
-            },
-          }),
     };
   } else {
     const message = input.message.trim();
@@ -141,10 +130,35 @@ export async function createInboxItem(
     };
   }
 
-  return host.commit(
-    (tx) => appendInboxItem(tx, payload, workerId, host.now?.() ?? Date.now()),
-    context,
-  );
+  return host.commit(async (tx) => {
+    let answerRef = input.kind === "review" ? input.answerRef : undefined;
+    if (workerId !== undefined) {
+      const { worker } = await tx.doc(WorkerDoc, workerId, null);
+      if (worker === null)
+        throw new ProjectError("worker_not_found", `Unknown Worker ${workerId}.`);
+      answerRef ??= worker.reportRef;
+    }
+    const linked =
+      payload.kind === "review" && answerRef !== undefined
+        ? { ...payload, answerRef: { ...answerRef } }
+        : payload;
+    return appendInboxItem(tx, linked, workerId, host.now?.() ?? Date.now());
+  }, context);
+}
+
+export async function invalidateWorkerInboxInTx(
+  tx: Tx,
+  workerId: string,
+  now: number,
+): Promise<void> {
+  const index = await tx.doc(ProjectIndexDoc);
+  for (const id of index.inboxOrder) {
+    const item = await tx.doc(InboxItemDoc, id, null);
+    if (item.workerId === workerId && item.status === "pending") {
+      item.status = "dismissed";
+      item.updatedAt = now;
+    }
+  }
 }
 
 export async function appendInboxItem(

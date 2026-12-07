@@ -16,7 +16,7 @@ import {
   WorkerReportsDoc,
 } from "./docs.ts";
 import { appendInboxItem } from "./inbox-ops.ts";
-import { admitNotice } from "./notice.ts";
+import { admitNotice, workerReportContent } from "./notice.ts";
 import { DEFAULT_PROJECT_LIMITS } from "./project-config.ts";
 import { SerialPass } from "./serial-pass.ts";
 import { DELIBERATE_FAILURE_REASONS } from "./views.ts";
@@ -146,7 +146,8 @@ export class ProjectPump {
     await harness.commit(async (tx) => {
       const doc = await tx.doc(WorkerReportsDoc);
       const batch = doc.pending.slice(0, MAX_REPORTS_PER_NOTICE);
-      if (batch.length === 0) return;
+      const currentFirst = batch[0];
+      if (currentFirst === undefined) return;
       const reports = batch.map(
         ({ workerId, ticketId, conversationId, answerEntryId }): WorkerReportNoticeData => ({
           type: "worker_report",
@@ -156,12 +157,12 @@ export class ProjectPump {
           answerEntryId,
         }),
       );
-      const content = batch
-        .map(
+      const content = workerReportContent(
+        batch.map(
           ({ workerId, ticketId, content }) =>
             `Worker ${ticketId === undefined ? workerId : `${workerId} (${ticketId})`} finished:\n\n${content}`,
-        )
-        .join("\n\n---\n\n");
+        ),
+      );
       const report = reports[0];
       await admitNotice(tx, root, {
         content,
@@ -169,7 +170,7 @@ export class ProjectPump {
           reports.length === 1 && report !== undefined
             ? report
             : { type: "worker_reports", reports },
-        requestId: `eevee.worker.report:${first.answerEntryId}`,
+        requestId: `eevee.worker.report:${currentFirst.answerEntryId}`,
       });
       doc.pending.splice(0, batch.length);
     }, context);

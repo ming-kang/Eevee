@@ -115,6 +115,7 @@ export function renderRulesSection(
   const hasPowerShell = offered.has("powershell");
   if (
     (hasBash || hasPowerShell) &&
+    !offered.has("codemode") &&
     !offered.has("grep") &&
     !offered.has("find") &&
     !offered.has("ls")

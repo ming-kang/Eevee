@@ -224,7 +224,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     const routerMemDelta = routerSysAfter.at(-1)?.model?.[0] as SystemMessage;
     assert.deepEqual(Object.keys(routerMemDelta.sections ?? {}), ["project-memory"]);
 
-    await project.workers.dispatch({ resume: worker.id, prompt: "worker-turn-2" });
+    await project.workers.message(worker.id, "worker-turn-2");
     await waitFor(
       async () => (await systemEntries(workerConv)).length > workerSysCountBefore,
       "Worker prompt delta",

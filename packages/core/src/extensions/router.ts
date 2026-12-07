@@ -1,13 +1,6 @@
 import type { Context } from "@earendil-works/chord/context";
-import type { JsonValue } from "@earendil-works/chord/json";
 import { StringEnum } from "@earendil-works/pi-ai";
-import {
-  defineExtension,
-  defineTool,
-  section,
-  type ToolExecutionResult,
-  wrapSection,
-} from "@earendil-works/pi-durable";
+import { defineExtension, defineTool, section, wrapSection } from "@earendil-works/pi-durable";
 import { obj, opt, type Static, str, union } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
 import {
@@ -17,27 +10,34 @@ import {
   ListTicketsResponseSchema,
   ListWorkersResponseSchema,
   NoteResponseSchema,
+  type Ticket,
   TicketResponseSchema,
   type Worker,
-  WorkerIdSchema,
   WorkerResponseSchema,
 } from "@eevee/protocol";
-import { ProjectError } from "../errors.ts";
 import { createNote, listNotes, readNote, updateNote } from "../note-ops.ts";
 import { formatModelProfiles, type ProjectConfig } from "../project-config.ts";
 import { DEFAULT_ROUTER_INSTRUCTIONS, ROUTER_EXTENSION, ROUTER_PREAMBLE } from "../roles.ts";
 import { createTicket, listTickets, readTicket, updateTicket } from "../ticket-ops.ts";
-import { listWorkers } from "../worker-ops.ts";
+import { listWorkers, readWorker } from "../worker-ops.ts";
 import { createAskUserTool } from "./ask-user.ts";
-import { toolErrorResult } from "./tool-result.ts";
+import { projectToolError, singleLine, toolErrorResult, toolResult } from "./tool-result.ts";
 
-function result<T extends Record<string, JsonValue>>(data: T): ToolExecutionResult {
-  return { output: [{ type: "text", text: JSON.stringify(data) }], structuredOutput: data };
-}
+const ticketLabel = (ticket: Ticket) =>
+  `${ticket.id} | [${ticket.status}] ${singleLine(ticket.title)}`;
 
-function toolError(error: unknown): ToolExecutionResult {
-  if (error instanceof ProjectError) return toolErrorResult(error.message);
-  throw error;
+const workerLabel = (worker: Worker) =>
+  `${worker.id} | [${worker.status}] ${singleLine(worker.description ?? "")} | ticket=${worker.ticketId ?? "none"} | profile=${worker.profile ?? "default"}`;
+
+function workerDetails(worker: Worker): string {
+  return [
+    ...(worker.failure === undefined
+      ? []
+      : [`Failure: ${worker.failure.reason}`, worker.failure.detail ?? ""]),
+    ...(worker.report ? [`Report: ${worker.report}`] : []),
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 export function createRouterExtension(deps: {
@@ -75,45 +75,57 @@ export function createRouterExtension(deps: {
       execute: async (args, api, context) => {
         try {
           switch (args.action) {
-            case "list":
-              return result({ notes: await listNotes(api, context) });
-            case "read":
+            case "list": {
+              const notes = await listNotes(api, context);
+              return toolResult(
+                notes
+                  .map(
+                    (note) =>
+                      `- ${note.id} | ${singleLine(note.title)} | updated ${new Date(note.updatedAt).toISOString()}`,
+                  )
+                  .join("\n") || "No notes.",
+                { notes },
+              );
+            }
+            case "read": {
               if (args.reference === undefined) {
                 return toolErrorResult("reference is required when action='read'.");
               }
-              return result({ note: await readNote(api, args.reference, context) });
-            case "create":
+              const note = await readNote(api, args.reference, context);
+              return toolResult(`# ${singleLine(note.title)}\n\n${note.content}`, { note });
+            }
+            case "create": {
               if (args.title === undefined) {
                 return toolErrorResult("title is required when action='create'.");
               }
-              return result({
-                note: await createNote(
-                  api,
-                  {
-                    title: args.title,
-                    ...(args.content === undefined ? {} : { content: args.content }),
-                  },
-                  context,
-                ),
-              });
-            case "update":
+              const note = await createNote(
+                api,
+                {
+                  title: args.title,
+                  ...(args.content === undefined ? {} : { content: args.content }),
+                },
+                context,
+              );
+              return toolResult(`Created ${note.id} | ${singleLine(note.title)}`, { note });
+            }
+            case "update": {
               if (args.reference === undefined) {
                 return toolErrorResult("reference is required when action='update'.");
               }
-              return result({
-                note: await updateNote(
-                  api,
-                  args.reference,
-                  {
-                    ...(args.title === undefined ? {} : { title: args.title }),
-                    ...(args.content === undefined ? {} : { content: args.content }),
-                  },
-                  context,
-                ),
-              });
+              const note = await updateNote(
+                api,
+                args.reference,
+                {
+                  ...(args.title === undefined ? {} : { title: args.title }),
+                  ...(args.content === undefined ? {} : { content: args.content }),
+                },
+                context,
+              );
+              return toolResult(`Updated ${note.id} | ${singleLine(note.title)}`, { note });
+            }
           }
         } catch (error) {
-          return toolError(error);
+          return projectToolError(error, api, context);
         }
       },
     }),
@@ -127,7 +139,7 @@ export function createRouterExtension(deps: {
     }),
     ticketId: opt(
       str({
-        pattern: "^tk-[a-z0-9]{8}$",
+        minLength: 1,
         description: "Ticket id (required for read and update)",
       }),
     ),
@@ -169,51 +181,64 @@ export function createRouterExtension(deps: {
       execute: async (args, api, context) => {
         try {
           switch (args.action) {
-            case "list":
-              return result({ tickets: await listTickets(api, context) });
-            case "read":
+            case "list": {
+              const tickets = await listTickets(api, context);
+              return toolResult(
+                tickets
+                  .map((ticket) => `- ${ticketLabel(ticket)} | worker=${ticket.workerId ?? "none"}`)
+                  .join("\n") || "No tickets.",
+                { tickets },
+              );
+            }
+            case "read": {
               if (args.ticketId === undefined) {
                 return toolErrorResult("ticketId is required when action='read'.");
               }
-              return result({ ticket: await readTicket(api, args.ticketId, context) });
+              const ticket = await readTicket(api, args.ticketId, context);
+              return toolResult(
+                `${ticketLabel(ticket)} | worker=${ticket.workerId ?? "none"} | profile=${ticket.profile ?? "default"}` +
+                  (ticket.body ? `\n\n${ticket.body}` : "") +
+                  (ticket.progress ? `\n\nProgress: ${ticket.progress}` : ""),
+                { ticket },
+              );
+            }
             case "create": {
               if (args.title === undefined) {
                 return toolErrorResult("title is required when action='create'.");
               }
               const profile = args.profile?.trim() || undefined;
-              return result({
-                ticket: await createTicket(
-                  api,
-                  {
-                    title: args.title,
-                    ...(args.body === undefined ? {} : { body: args.body }),
-                    ...(profile === undefined ? {} : { profile }),
-                  },
-                  context,
-                ),
-              });
+              const ticket = await createTicket(
+                api,
+                {
+                  title: args.title,
+                  ...(args.body === undefined ? {} : { body: args.body }),
+                  ...(profile === undefined ? {} : { profile }),
+                },
+                context,
+              );
+              return toolResult(`Created ${ticketLabel(ticket)}`, { ticket });
             }
-            case "update":
+            case "update": {
               if (args.ticketId === undefined) {
                 return toolErrorResult("ticketId is required when action='update'.");
               }
-              return result({
-                ticket: await updateTicket(
-                  api,
-                  args.ticketId,
-                  {
-                    ...(args.title === undefined ? {} : { title: args.title }),
-                    ...(args.body === undefined ? {} : { body: args.body }),
-                    ...(args.progress === undefined ? {} : { progress: args.progress }),
-                    ...(args.profile === undefined ? {} : { profile: args.profile || null }),
-                    ...(args.status === undefined ? {} : { status: args.status }),
-                  },
-                  context,
-                ),
-              });
+              const ticket = await updateTicket(
+                api,
+                args.ticketId,
+                {
+                  ...(args.title === undefined ? {} : { title: args.title }),
+                  ...(args.body === undefined ? {} : { body: args.body }),
+                  ...(args.progress === undefined ? {} : { progress: args.progress }),
+                  ...(args.profile === undefined ? {} : { profile: args.profile || null }),
+                  ...(args.status === undefined ? {} : { status: args.status }),
+                },
+                context,
+              );
+              return toolResult(`Updated ${ticketLabel(ticket)}`, { ticket });
+            }
           }
         } catch (error) {
-          return toolError(error);
+          return projectToolError(error, api, context);
         }
       },
     }),
@@ -225,13 +250,22 @@ export function createRouterExtension(deps: {
       name: "dispatch_worker",
       description:
         "Dispatch a background Worker. When dispatching a Ticket, omit profile to honor its draft profile. Final replies arrive automatically.",
-      parameters: obj(DispatchWorkerProperties),
+      parameters: obj({
+        ...DispatchWorkerProperties,
+        ticketId: opt(
+          str({ minLength: 1, description: "Existing Ticket to assign to the Worker." }),
+        ),
+      }),
       structuredOutputSchema: WorkerResponseSchema,
-      execute: async (args, _api, context) => {
+      execute: async (args, api, context) => {
         try {
-          return result({ worker: await deps.dispatch(args, context) });
+          const worker = await deps.dispatch(args, context);
+          return toolResult(
+            `Dispatched ${worker.id} [${worker.status}] | ticket=${worker.ticketId ?? "none"}`,
+            { worker },
+          );
         } catch (error) {
-          return toolError(error);
+          return projectToolError(error, api, context);
         }
       },
     }),
@@ -241,34 +275,56 @@ export function createRouterExtension(deps: {
   const messageWorkerTool = withToolPromptMeta(
     defineTool({
       name: "message_worker",
-      description: "Steer an active or recently finished Worker.",
+      description: "Steer an active Worker or resume a finished, failed, or stopped Worker.",
       parameters: obj({
-        workerId: { ...WorkerIdSchema, description: "ID of the Worker to steer." },
+        workerId: str({ minLength: 1, description: "ID of the Worker to steer or resume." }),
         content: str({ minLength: 1, description: "New instructions or context for the Worker." }),
       }),
       structuredOutputSchema: WorkerResponseSchema,
-      execute: async (args, _api, context) => {
+      execute: async (args, api, context) => {
         try {
-          return result({ worker: await deps.message(args.workerId, args.content, context) });
+          const worker = await deps.message(args.workerId, args.content, context);
+          return toolResult(`Messaged ${worker.id} [${worker.status}].`, { worker });
         } catch (error) {
-          return toolError(error);
+          return projectToolError(error, api, context);
         }
       },
     }),
-    { promptSnippet: "Steer a Worker" },
+    { promptSnippet: "Steer or resume a Worker" },
   );
 
   const listWorkersTool = withToolPromptMeta(
     defineTool({
       name: "list_workers",
       description: "List background Workers for this project.",
-      parameters: obj({}),
+      parameters: obj({
+        workerId: opt(
+          str({
+            minLength: 1,
+            description:
+              "ID of one Worker whose full report and failure details you want to inspect.",
+          }),
+        ),
+      }),
+      replay: "safe",
       structuredOutputSchema: ListWorkersResponseSchema,
-      execute: async (_args, api, context) => {
+      execute: async ({ workerId }, api, context) => {
         try {
-          return result({ workers: await listWorkers(api, context) });
+          if (workerId !== undefined) {
+            const worker = await readWorker(api, workerId, context);
+            return toolResult(
+              [workerLabel(worker), workerDetails(worker)].filter(Boolean).join("\n\n"),
+              { workers: [worker] },
+            );
+          }
+          const workers = await listWorkers(api, context);
+          const lines = workers.map((worker) => {
+            const preview = singleLine(workerDetails(worker));
+            return `- ${workerLabel(worker)}${preview ? ` | ${preview.length <= 120 ? preview : `${preview.slice(0, 119)}…`}` : ""}`;
+          });
+          return toolResult(lines.join("\n") || "No workers.", { workers });
         } catch (error) {
-          return toolError(error);
+          return projectToolError(error, api, context);
         }
       },
     }),
@@ -280,14 +336,15 @@ export function createRouterExtension(deps: {
       name: "stop_worker",
       description: "Stop a running background Worker.",
       parameters: obj({
-        workerId: { ...WorkerIdSchema, description: "ID of the running Worker to stop." },
+        workerId: str({ minLength: 1, description: "ID of the running Worker to stop." }),
       }),
       structuredOutputSchema: WorkerResponseSchema,
-      execute: async (args, _api, context) => {
+      execute: async (args, api, context) => {
         try {
-          return result({ worker: await deps.stop(args.workerId, context) });
+          const worker = await deps.stop(args.workerId, context);
+          return toolResult(`Stop requested for ${worker.id} [${worker.status}].`, { worker });
         } catch (error) {
-          return toolError(error);
+          return projectToolError(error, api, context);
         }
       },
     }),

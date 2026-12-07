@@ -62,6 +62,11 @@ test("uses concise semantic tool summaries without dumping argument bodies", () 
       "worker-2 · Check lint too",
     ],
     ["list_workers", {}, "List Workers", ""],
+    ["list_workers", { workerId: "worker-2" }, "List Workers", "worker-2"],
+    ["memory", { action: "search", query: "baseline" }, "Search memory", "baseline"],
+    ["memory", { action: "zoom", id: 0, n: 2 }, "Open memory", "0+2"],
+    ["search", { query: "baseline" }, "Search memory", "baseline"],
+    ["zoom", { id: 0 }, "Open memory", "0+1"],
     ["stop_worker", { workerId: "worker-2" }, "Stop Worker", "worker-2"],
     [
       "worker",
@@ -74,7 +79,7 @@ test("uses concise semantic tool summaries without dumping argument bodies", () 
     ["mcp__docs__read_page", { path: "guide" }, "Call MCP tool", "docs / read page · guide"],
   ] as const;
   for (const [name, args, action, summary] of cases) {
-    assert.equal(toolAction(name), action);
+    assert.equal(toolAction(name, { args }), action);
     assert.equal(toolSummary({ key: name, name, args, output: "", status: "done" }), summary);
   }
 });

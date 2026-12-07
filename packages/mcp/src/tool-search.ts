@@ -104,7 +104,7 @@ export const toolSearch = defineTool({
         name: tool.name,
         text: [tool.description, ...schemaTerms(tool.parameters)].join(" "),
         namespace: namespaces.get(tool.name),
-        tool,
+        description: tool.description,
       })),
       limit ?? 5,
     );
@@ -115,13 +115,13 @@ export const toolSearch = defineTool({
           text:
             matches.length === 0
               ? "No deferred tools matched."
-              : JSON.stringify(
-                  matches.map(({ tool }) => ({
-                    name: tool.name,
-                    description: tool.description,
-                    parameters: tool.parameters,
-                  })),
-                ),
+              : [
+                  `Loaded ${matches.length} tools:`,
+                  ...matches.map(({ name, description }) => {
+                    const firstLine = description.trim().split(/\r?\n/, 1)[0];
+                    return firstLine ? `- ${name}: ${firstLine}` : `- ${name}`;
+                  }),
+                ].join("\n"),
         },
       ],
       control: { addTools: matches.map(({ name }) => name) },

@@ -42,3 +42,22 @@ test("normalizes flattened, stringified, and string-option question arguments be
     false,
   );
 });
+
+test("infers review and failure without overriding an explicit kind", () => {
+  assert.deepEqual(normalizeAskUserArgs({ summary: "Review this" }), {
+    kind: "review",
+    summary: "Review this",
+  });
+  assert.deepEqual(normalizeAskUserArgs({ message: "Something failed" }), {
+    kind: "failure",
+    message: "Something failed",
+  });
+  assert.deepEqual(
+    normalizeAskUserArgs({ kind: "failure", summary: "Not a review", message: "Failed" }),
+    {
+      kind: "failure",
+      summary: "Not a review",
+      message: "Failed",
+    },
+  );
+});

@@ -831,11 +831,11 @@ test("failed and stopped Workers can resume their transcript, and failure feeds 
       assert.equal(inbox[0]?.workerId, worker.id);
       assert.equal(inbox[0]?.kind, "failure");
       assert.equal(inbox[0]?.status, "pending");
-      const resumed = await client.dispatchWorker(projectId, {
-        resume: worker.id,
-        prompt: "follow up",
+      const resumed = await client.messageWorker(projectId, worker.id, {
+        content: "follow up",
       });
       assert.equal(resumed.worker.conversationId, worker.conversationId);
+      assert.equal((await client.listInbox(projectId)).inbox[0]?.status, "dismissed");
       await waitFor(
         async () => (await client.getWorker(projectId, worker.id)).worker.status === "finished",
         "resumed Worker report",
@@ -855,16 +855,15 @@ test("failed and stopped Workers can resume their transcript, and failure feeds 
       assert.match(router, /recovered report/);
       assert.doesNotMatch(router, /first attempt/);
 
-      await client.dispatchWorker(projectId, { resume: worker.id, prompt: "interrupt me" });
+      await client.messageWorker(projectId, worker.id, { content: "interrupt me" });
       await waitFor(() => entered, "interruptible Worker turn");
       assert.equal((await client.stopWorker(projectId, worker.id)).worker.status, "stopping");
       await waitFor(
         async () => (await client.getWorker(projectId, worker.id)).worker.status === "stopped",
         "Worker stopped",
       );
-      const afterStop = await client.dispatchWorker(projectId, {
-        resume: worker.id,
-        prompt: "after stop",
+      const afterStop = await client.messageWorker(projectId, worker.id, {
+        content: "after stop",
       });
       assert.equal(afterStop.worker.conversationId, worker.conversationId);
       await waitFor(
