@@ -26,7 +26,7 @@
   :focus-visible { @apply outline-2 outline-offset-2 outline-accent; }
   h1, h2, h3 { @apply font-semibold; }
   label { @apply grid gap-1.5 min-w-0 text-sm font-medium; }
-  input:not([type="file"], [type="checkbox"]), select, textarea {
+  input:not([type="file"], [type="checkbox"], [type="radio"]), select, textarea {
     @apply w-full min-w-0 rounded-lg border border-line-strong px-3 py-2 text-sm text-ink;
     background: var(--ev-control-bg);
   }
@@ -263,8 +263,8 @@
     .conversation-outline button[data-heading="true"] { @apply pl-4 text-muted; }
   }
   .router { container-type: inline-size; }
-  .composer-dock { @apply relative shrink-0; }
-  .composer-dock[data-has-messages="true"]::before {
+  .composer-dock { display: contents; }
+  .composer-dock[data-has-messages="true"]:not(:has(.composer-queue)) .composer::before {
     content: "";
     position: absolute;
     inset: -26px 0 auto;
@@ -272,7 +272,12 @@
     pointer-events: none;
     background: linear-gradient(to top, var(--ev-bg) 16%, transparent);
   }
-  .composer { @apply mx-auto w-full max-w-(--ev-chat-max) px-(--ev-gutter) pb-5 pt-2; }
+  .composer { @apply relative mx-auto w-full max-w-(--ev-chat-max) shrink-0 px-(--ev-gutter) pb-5 pt-2; }
+  .composer-queue { @apply mx-auto max-h-36 w-full max-w-(--ev-chat-max) shrink-0 overflow-auto px-(--ev-gutter); }
+  .composer-queue li { @apply flex min-w-0 items-center gap-2 border-b border-line px-1 text-xs; border-bottom-width: 0.5px; }
+  .composer-queue-label { @apply shrink-0 text-muted; }
+  .composer-queue .icon { @apply ml-auto size-7 shrink-0; }
+  .composer-queue svg { @apply size-3; }
   .composer-box {
     @apply relative min-w-0 rounded-2xl border border-transparent bg-surface transition-colors;
     box-shadow: var(--ev-shadow-panel);
@@ -286,7 +291,8 @@
     @apply block max-h-64 min-h-16 resize-none rounded-2xl border-0 bg-transparent px-4 py-3.5 outline-none;
   }
   .composer-footer { @apply flex items-center gap-1 px-2 pb-2; }
-  .composer-actions { @apply ml-auto flex items-center gap-1.5; }
+  .composer-actions { display: contents; }
+  .composer-actions::before { content: ""; flex: 1; }
   .composer-actions > .icon { @apply size-8 shrink-0; }
   .composer-hint { @apply flex h-8 min-w-0 items-center gap-1.5 truncate rounded-(--ev-radius) px-2 text-xs text-muted hover:bg-fill hover:text-ink; }
   .context-meter { @apply flex items-center gap-1.5 rounded-full bg-fill px-2 py-1 text-xs whitespace-nowrap text-muted tabular-nums; }
@@ -308,6 +314,8 @@
   .suggestion-group h2 { @apply flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-muted; }
   .suggestion-group h2 svg { @apply size-3.5; }
   .suggestion-group .row { @apply min-h-8 pl-8 text-sm; }
+  .slash-command { @apply grid min-h-8 gap-0.5 px-2.5 py-1.5 text-left text-sm; }
+  .slash-command small { @apply text-xs text-muted; }
   .attachment-preview { @apply fixed inset-0 m-auto max-h-[90dvh] max-w-[min(54rem,calc(100vw-2rem))] overflow-hidden rounded-2xl bg-canvas text-ink; box-shadow: var(--ev-shadow-prominent); }
   .attachment-preview::backdrop { background: rgb(7 11 17 / 86%); }
   .attachment-preview-panel { @apply grid max-h-[90dvh] min-w-[min(19rem,calc(100vw-2rem))] grid-rows-[auto_minmax(0,1fr)]; }
@@ -317,6 +325,12 @@
   .attachment-preview pre { @apply m-0 overflow-auto p-4 text-sm break-words whitespace-pre-wrap; }
   .inbox-card { @apply rounded-xl border border-line bg-canvas p-4; box-shadow: var(--ev-shadow-panel); }
   .inbox-card + .inbox-card, details > .inbox-card { @apply mt-3; }
+  .inbox-options { @apply grid gap-2; }
+  .inbox-option label { @apply flex cursor-pointer items-start gap-2; }
+  .inbox-option input { @apply mt-1 shrink-0; }
+  .inbox-option small, .inbox-option summary { @apply text-muted; }
+  .inbox-option small { @apply block; }
+  .inbox-option details { @apply ml-6 text-sm; }
 
   .document-tabs { @apply flex h-(--ev-subheader-h) min-w-0 shrink-0 items-center gap-1.5 border-b border-line bg-canvas px-2; }
   .document-tab-strip { @apply flex h-full min-w-0 items-center gap-1 overflow-x-auto px-0.5; }

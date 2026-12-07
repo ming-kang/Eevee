@@ -6,6 +6,10 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 
 ### Added
 
+- The Router composer suggests slash commands for skills, conversation compaction, and Markdown prompt templates. Add templates to `EEVEE_HOME/prompts` or a workspace's `.eevee/prompts` or `.agents/prompts` directory.
+- The Router shows pending messages while it works. Withdraw a message to edit it, or stop the run to return its pending messages to the draft.
+- Inbox questions support options with descriptions and Markdown previews, and can allow choosing more than one option.
+
 - MCP tools can be deferred: `tool_search` finds them with ranked multilingual search and loads matching tools for the current conversation. MCP Settings lets you choose the exposure, and the server index in the prompt is bounded.
 - Sign in to protected HTTP MCP servers from Settings with OAuth 2.1 and PKCE. Credentials are stored locally and not included in configuration exports.
 - Workers can batch structured tool calls in a QuickJS WASM sandbox with `codemode`, including file searches and MCP tools. Large results are saved to disk with a bounded preview.

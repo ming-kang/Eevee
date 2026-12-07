@@ -39,6 +39,7 @@ import type {
   ProjectId,
   ProjectState,
   ProjectTaskItem,
+  RestoreRouterInputsResponse,
   RouterSummary,
   Ticket,
   UpdateNoteRequest,
@@ -119,6 +120,7 @@ export type ProjectMemoryHandle = {
 export type ProjectRouterHandle = {
   send(content: UserInput, context?: Context): Promise<RouterSummary>;
   pause(context?: Context): Promise<RouterSummary>;
+  restoreInputs(id?: number, context?: Context): Promise<RestoreRouterInputsResponse>;
   retry(context?: Context): Promise<RouterSummary>;
   compact(instructions?: string, context?: Context): Promise<void>;
   entries(
@@ -231,6 +233,7 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
   const router: ProjectRouterHandle = {
     send: (content, context = BACKGROUND_CONTEXT) => runtime.sendRouterMessage(content, context),
     pause: (context = BACKGROUND_CONTEXT) => runtime.pauseRouter(context),
+    restoreInputs: (id, context = BACKGROUND_CONTEXT) => runtime.restoreRouterInputs(id, context),
     retry: (context = BACKGROUND_CONTEXT) => runtime.retryRouter(context),
     compact: async (instructions, context = BACKGROUND_CONTEXT) => {
       await root.compact(instructions, context);

@@ -11,6 +11,7 @@ import type {
   EntryRecord,
   Page,
 } from "@earendil-works/pi-durable";
+import { discoverPromptTemplates, expandPromptTemplate } from "@eevee/agent";
 import type { ListWorkerTasksOptions, OutputReadOptions } from "@eevee/core";
 import {
   type AnswerInboxRequest,
@@ -34,6 +35,7 @@ import {
   type ListNotesResponse,
   type ListProjectFilesResponse,
   type ListProjectTasksResponse,
+  type ListPromptTemplatesResponse,
   ListTasksQuerySchema,
   type ListTicketsResponse,
   type ListWorkersResponse,
@@ -52,6 +54,7 @@ import {
   type ProjectUsageResponse,
   type PutProjectMemoryRequest,
   type ReadWorkerTaskResponse,
+  type RestoreRouterInputsResponse,
   type ScanOrder,
   type SendMessageRequest,
   type TicketResponse,
@@ -84,6 +87,7 @@ import {
 } from "./engine-task-stream.ts";
 import { inProject, type ProjectOpsDeps } from "./project-ops-deps.ts";
 import { assertWorkspacesReady } from "./readiness.ts";
+import { KeyedSerialQueue } from "./serial-queue.ts";
 import { buildUserMessageContent } from "./workspace-attachments.ts";
 
 export type ListEntriesParams = {
@@ -114,7 +118,9 @@ export type ProjectsHandle = {
   listFiles(projectId: string, params?: ProjectFilesQuery): Promise<ListProjectFilesResponse>;
 
   sendRouterMessage(projectId: string, input: SendMessageRequest): Promise<OkResponse>;
+  listPromptTemplates(projectId: string): Promise<ListPromptTemplatesResponse>;
   pauseRouter(projectId: string): Promise<OkResponse>;
+  restoreRouterInputs(projectId: string, id?: number): Promise<RestoreRouterInputsResponse>;
   retryRouter(projectId: string): Promise<OkResponse>;
   compactRouter(projectId: string, input?: CompactConversationRequest): Promise<OkResponse>;
   listRouterEntries(projectId: string, params?: ListEntriesParams): Promise<ListEntriesResponse>;
@@ -257,7 +263,11 @@ async function prepareMessageContent(
   input: SendMessageRequest,
 ) {
   const project = deps.requireProject(projectId);
-  const rawText = input.text ?? "";
+  const rawText = await expandPromptTemplate(
+    deps.layout.root,
+    project.workspaces,
+    input.text ?? "",
+  );
   const expandedText =
     rawText.length > 0 ? await expandMessageSkills(deps.skills, projectId, rawText) : "";
   return buildUserMessageContent({
@@ -269,6 +279,7 @@ async function prepareMessageContent(
 
 export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
   const { assertOpen } = deps;
+  const routerInputQueue = new KeyedSerialQueue();
 
   return {
     create: guardAsync(assertOpen, async (input) => {
@@ -359,14 +370,35 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
 
     sendRouterMessage: guardAsync(assertOpen, async (projectId, input) => {
       const content = await prepareMessageContent(deps, projectId, input);
-      await inProject(deps, projectId, (handle) => handle.router.send(content, BACKGROUND_CONTEXT));
+      await routerInputQueue.enqueue(projectId, () =>
+        inProject(deps, projectId, (handle) => handle.router.send(content, BACKGROUND_CONTEXT)),
+      );
       return { ok: true };
     }),
 
+    listPromptTemplates: guardAsync(assertOpen, async (projectId) => {
+      const project = deps.requireProject(projectId);
+      const templates = await discoverPromptTemplates(deps.layout.root, project.workspaces);
+      return {
+        templates: templates.map(({ name, description, argumentHint }) => ({
+          name,
+          description,
+          ...(argumentHint === undefined ? {} : { argumentHint }),
+        })),
+      };
+    }),
+
     pauseRouter: async (projectId) => {
-      await inProject(deps, projectId, (handle) => handle.router.pause(BACKGROUND_CONTEXT));
+      await routerInputQueue.enqueue(projectId, () =>
+        inProject(deps, projectId, (handle) => handle.router.pause(BACKGROUND_CONTEXT)),
+      );
       return { ok: true };
     },
+
+    restoreRouterInputs: (projectId, id) =>
+      routerInputQueue.enqueue(projectId, () =>
+        inProject(deps, projectId, (handle) => handle.router.restoreInputs(id, BACKGROUND_CONTEXT)),
+      ),
 
     retryRouter: async (projectId) => {
       await inProject(deps, projectId, (handle) => handle.router.retry(BACKGROUND_CONTEXT));

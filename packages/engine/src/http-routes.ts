@@ -38,6 +38,7 @@ import {
   UpsertMcpServerRequestSchema,
   UpsertProviderModelRequestSchema,
   UpsertProviderRequestSchema,
+  WithdrawRouterInputRequestSchema,
 } from "@eevee/protocol";
 import { ENGINE_PROTOCOL_VERSION, ENGINE_VERSION } from "./constants.ts";
 import { listDirectories } from "./directory-list.ts";
@@ -498,6 +499,9 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
   ];
 
   const routerRoutes: readonly Route[] = [
+    route("GET", "/projects/:projectId/router/prompt-templates", async ({ res, params }) => {
+      sendJson(res, 200, await projects.listPromptTemplates(params.projectId));
+    }),
     route("POST", "/projects/:projectId/router/messages", async ({ req, res, params }) => {
       const input = await readBody(
         req,
@@ -507,8 +511,22 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       );
       sendJson(res, 202, await projects.sendRouterMessage(params.projectId, input));
     }),
-    route("POST", "/projects/:projectId/router/pause", async ({ res, params }) => {
-      sendJson(res, 200, await projects.pauseRouter(params.projectId));
+    route("POST", "/projects/:projectId/router/pause", async ({ res, params, url }) => {
+      sendJson(
+        res,
+        200,
+        await (url.searchParams.get("restore") === "true"
+          ? projects.restoreRouterInputs(params.projectId)
+          : projects.pauseRouter(params.projectId)),
+      );
+    }),
+    route("POST", "/projects/:projectId/router/queue/withdraw", async ({ req, res, params }) => {
+      const { id } = await readBody(
+        req,
+        WithdrawRouterInputRequestSchema,
+        "WithdrawRouterInputRequest",
+      );
+      sendJson(res, 200, await projects.restoreRouterInputs(params.projectId, id));
     }),
     route("POST", "/projects/:projectId/router/retry", async ({ res, params }) => {
       sendJson(res, 202, await projects.retryRouter(params.projectId));

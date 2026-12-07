@@ -10,6 +10,7 @@ import {
   type DocumentReader,
   Harness,
   type HarnessSettings,
+  InboxDoc,
   LiveDoc,
   type Registry,
   type Storage,
@@ -28,8 +29,10 @@ import {
 import {
   type DispatchWorkerRequest,
   deepEqualJson,
+  extractContentText,
   type ProjectId,
   type ProjectState,
+  type RestoreRouterInputsResponse,
   type RouterSummary,
   type Worker,
 } from "@eevee/protocol";
@@ -339,6 +342,42 @@ export class ProjectRuntime {
   async pauseRouter(context: Context): Promise<RouterSummary> {
     await this.#requireRoot().abort(context);
     return readRouterSummary(this.#requireHarness(), context);
+  }
+
+  async restoreRouterInputs(
+    id: number | undefined,
+    context: Context,
+  ): Promise<RestoreRouterInputsResponse> {
+    const harness = this.#requireHarness();
+    const root = this.#requireRoot();
+    const inbox = await harness.snapshot(InboxDoc, root.id, context);
+    const inputs = (inbox?.items ?? []).flatMap((item) =>
+      item.mode !== "write" && (item.entry === undefined || item.entry.kind === "pi.user")
+        ? [{ id: item.id, text: extractContentText(item.content) }]
+        : [],
+    );
+    if (id !== undefined) {
+      const input = inputs.find((item) => item.id === id);
+      const result = input && (await harness.abortSubmission(input.id, context, root.id));
+      return { restored: result === "aborted" && input ? [input] : [] };
+    }
+    await root.abort(context);
+    const records = await Promise.all(
+      inputs.map(async (input) => ({
+        input,
+        record: await (await harness.submission(input.id, context))?.status(context),
+      })),
+    );
+    return {
+      restored: records.flatMap(({ input, record }) =>
+        record?.type === "input" &&
+        record.status === "unanswered" &&
+        record.reason === "aborted" &&
+        record.entry === undefined
+          ? [input]
+          : [],
+      ),
+    };
   }
 
   async retryRouter(context: Context): Promise<RouterSummary> {

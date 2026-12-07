@@ -1,5 +1,5 @@
 import { defineTool, type ToolExecutionResult } from "@earendil-works/pi-durable";
-import { arr, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
+import { arr, obj, oneOf, opt, type Static, str } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
 import {
   type AskUserToolDetails,
@@ -7,10 +7,88 @@ import {
   InboxItemSchema,
   InboxKindSchema,
   InboxStatusSchema,
+  QuestionItemSchema,
 } from "@eevee/protocol";
 import { ProjectError } from "../errors.ts";
 import { type CreateInboxItemInput, createInboxItem } from "../inbox-ops.ts";
 import { toolErrorResult } from "./tool-result.ts";
+
+const AskUserParameters = obj({
+  kind: opt(
+    oneOf(["question", "review", "failure"], {
+      description: "Inbox item kind: 'question' (default), 'review', or 'failure'",
+    }),
+  ),
+  workerId: opt(
+    str({
+      minLength: 1,
+      description: "Optional Worker id tied to this Inbox item",
+    }),
+  ),
+  questions: opt(
+    arr(QuestionItemSchema, {
+      minItems: 1,
+      maxItems: 6,
+      description: "Structured questions when kind='question'",
+    }),
+  ),
+  summary: opt(
+    str({ minLength: 1, description: "Work summary for user review when kind='review'" }),
+  ),
+  answerRef: opt(EntryRefSchema),
+  message: opt(
+    str({ minLength: 1, description: "Failure message to escalate when kind='failure'" }),
+  ),
+  detail: opt(str({ description: "Optional failure detail when kind='failure'" })),
+});
+
+function asObject(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+function maybeJson(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value;
+  }
+}
+
+export function normalizeAskUserArgs(raw: unknown): Static<typeof AskUserParameters> {
+  const root = asObject(raw);
+  if (!root || (root.kind !== undefined && root.kind !== "question")) {
+    return raw as Static<typeof AskUserParameters>;
+  }
+  const { question, options, recommended, multiSelect, ...args } = root;
+  const fields = { question, options, recommended, multiSelect };
+  const flat = Object.fromEntries(
+    Object.entries(fields).filter(([, value]) => value !== undefined),
+  );
+  const parsed = maybeJson(args.questions);
+  const list =
+    parsed === undefined && typeof question === "string"
+      ? [flat]
+      : asObject(parsed)
+        ? [parsed]
+        : parsed;
+  if (list === undefined) return raw as Static<typeof AskUserParameters>;
+  args.questions = Array.isArray(list)
+    ? list.map((item, _, items) => {
+        const entry = asObject(item) ?? (typeof item === "string" ? { question: item } : undefined);
+        if (!entry) return item;
+        const merged = items.length === 1 ? { ...flat, ...entry } : { ...entry };
+        if (merged.options !== undefined) merged.options = maybeJson(merged.options);
+        if (merged.multiSelect === "true" || merged.multiSelect === "false") {
+          merged.multiSelect = merged.multiSelect === "true";
+        }
+        return merged;
+      })
+    : list;
+  return args as Static<typeof AskUserParameters>;
+}
 
 export function createAskUserTool() {
   return withToolPromptMeta(
@@ -18,42 +96,8 @@ export function createAskUserTool() {
       name: "ask_user",
       description:
         "Create a non-blocking Inbox item for the user: ask structured questions, request a review, or escalate an execution failure. Returns immediately; the user's answer or dismissal arrives as a notice.",
-      parameters: obj({
-        kind: opt(
-          oneOf(["question", "review", "failure"], {
-            description: "Inbox item kind: 'question' (default), 'review', or 'failure'",
-          }),
-        ),
-        workerId: opt(
-          str({
-            minLength: 1,
-            description: "Optional Worker id tied to this Inbox item",
-          }),
-        ),
-        questions: opt(
-          arr(
-            obj({
-              question: str({ minLength: 1, description: "Clear question for the user" }),
-              options: opt(
-                arr(str({ minLength: 1 }), {
-                  minItems: 1,
-                  description: "Optional suggested choices",
-                }),
-              ),
-              recommended: opt(str({ minLength: 1, description: "Optional recommended choice" })),
-            }),
-            { minItems: 1, maxItems: 6, description: "Structured questions when kind='question'" },
-          ),
-        ),
-        summary: opt(
-          str({ minLength: 1, description: "Work summary for user review when kind='review'" }),
-        ),
-        answerRef: opt(EntryRefSchema),
-        message: opt(
-          str({ minLength: 1, description: "Failure message to escalate when kind='failure'" }),
-        ),
-        detail: opt(str({ description: "Optional failure detail when kind='failure'" })),
-      }),
+      parameters: AskUserParameters,
+      prepareArguments: normalizeAskUserArgs,
       structuredOutputSchema: obj(
         {
           inboxId: str(),

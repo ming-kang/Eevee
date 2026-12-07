@@ -2,7 +2,15 @@ import type { Context } from "@earendil-works/chord/context";
 import type { JsonRepresentation } from "@earendil-works/chord/json";
 import type { Usage } from "@earendil-works/pi-ai";
 import { type DocumentReader, defineDoc, defineDocFamily } from "@earendil-works/pi-durable";
-import type { InboxId, InboxItem, InboxPayload, Note, Ticket, Worker } from "@eevee/protocol";
+import type {
+  InboxId,
+  InboxItem,
+  InboxPayload,
+  Note,
+  QuestionItem,
+  Ticket,
+  Worker,
+} from "@eevee/protocol";
 
 export type { InboxId, InboxItem, InboxPayload, QuestionItem } from "@eevee/protocol";
 
@@ -127,16 +135,25 @@ export const DailyUsageDoc = defineDoc<DailyUsageState>({
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 20,
 });
 
+export function cloneQuestionItem(question: QuestionItem): QuestionItem {
+  return {
+    ...question,
+    ...(question.options === undefined
+      ? {}
+      : {
+          options: question.options.map((option) =>
+            typeof option === "string" ? option : { ...option },
+          ),
+        }),
+  };
+}
+
 export function cloneInboxItemDoc(item: Readonly<InboxItemDocState>): InboxItem {
   let payload: InboxPayload;
   if (item.payload.kind === "question") {
     payload = {
       kind: "question",
-      items: item.payload.items.map((q) => ({
-        question: q.question,
-        ...(q.options === undefined ? {} : { options: [...q.options] }),
-        ...(q.recommended === undefined ? {} : { recommended: q.recommended }),
-      })),
+      items: item.payload.items.map(cloneQuestionItem),
       ...(item.payload.answers === undefined ? {} : { answers: [...item.payload.answers] }),
     };
   } else if (item.payload.kind === "review") {

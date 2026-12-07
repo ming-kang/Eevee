@@ -34,6 +34,7 @@ import {
 import {
   type Command,
   CommandPalette,
+  compactConversationCommand,
   ShortcutsDialog,
   settingsCommands,
 } from "./global-commands.tsx";
@@ -295,6 +296,13 @@ function Workbench({
         ["Memory", () => showInspector("memory")],
       ] as const
     ).map(([key, run]) => ({ id: key, group: t("Navigate"), label: t(key), keywords: key, run })),
+    compactConversationCommand(t, () => {
+      if (action.busy || removed) return;
+      navigate("router");
+      void action.run(async () => {
+        await api.compactRouter(project.id);
+      });
+    }),
     { id: "note", group: t("Create"), label: t("New note"), keywords: "New Note", run: newNote },
     {
       id: "ticket",

@@ -17,6 +17,16 @@ export type Command = {
   run: () => void;
 };
 
+export function compactConversationCommand(t: Translate, run: () => void): Command {
+  return {
+    id: "compact-conversation",
+    group: t("Router"),
+    label: t("Compact conversation"),
+    keywords: "compact conversation context",
+    run,
+  };
+}
+
 export function settingsCommands(t: Translate, open: (tab: SettingsSection) => void): Command[] {
   return (
     [

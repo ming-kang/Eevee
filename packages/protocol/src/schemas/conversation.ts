@@ -170,6 +170,19 @@ export const CompactConversationRequestSchema = obj({
 });
 export type CompactConversationRequest = Static<typeof CompactConversationRequestSchema>;
 
+export const WithdrawRouterInputRequestSchema = obj({
+  id: int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
+});
+export const RestoreRouterInputsResponseSchema = obj({
+  restored: arr(obj({ id: int({ minimum: 1 }), text: str() })),
+});
+export type RestoreRouterInputsResponse = Static<typeof RestoreRouterInputsResponseSchema>;
+
+export const ListPromptTemplatesResponseSchema = obj({
+  templates: arr(obj({ name: str(), description: str(), argumentHint: opt(str()) })),
+});
+export type ListPromptTemplatesResponse = Static<typeof ListPromptTemplatesResponseSchema>;
+
 export const SendMessageRequestSchema = union([
   obj({
     text: str({ minLength: 1 }),

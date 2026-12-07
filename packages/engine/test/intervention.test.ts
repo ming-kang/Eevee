@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -21,6 +21,7 @@ import {
   KillWorkerTaskResponseSchema,
   ListEntriesResponseSchema,
   ListWorkerTasksResponseSchema,
+  parseConversationView,
   parseWithSchema,
   ReadWorkerTaskResponseSchema,
 } from "@eevee/protocol";
@@ -61,6 +62,78 @@ async function withTempDir(fn: (dir: string) => Promise<void>): Promise<void> {
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
+
+test("withdraws a queued steer without stopping the Router, and restores remaining steers on Stop", async () => {
+  await withTempDir(async (dir) => {
+    const ws = join(dir, "ws");
+    const prompts = join(ws, ".agents", "prompts");
+    await mkdir(prompts, { recursive: true });
+    await writeFile(join(prompts, "hold.md"), "Hold the run for $1");
+    const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
+    const models = createModels();
+    models.setProvider(faux.provider);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let routedText = "";
+    faux.setResponses([
+      async (context) => {
+        const last = lastMessage(context);
+        routedText = last ? messageText(last) : "";
+        await held;
+        return fauxAssistantMessage("Finished");
+      },
+    ]);
+    const foreground = await startForegroundEngine({
+      dataDir: join(dir, "home"),
+      port: 0,
+      models,
+      defaultModelSlots: { router: { provider: faux.provider.id, modelId: MODEL_ID } },
+    });
+    try {
+      const client = new EeveeClient({ baseUrl: foreground.url });
+      const { project } = await client.createProject({ title: "Queue", workspaces: [ws] });
+      const handle = await foreground.engine.openProject(project.id);
+      assert.deepEqual(await client.listPromptTemplates(project.id), {
+        templates: [{ name: "hold", description: "Hold the run for $1" }],
+      });
+      await client.sendRouterMessage(project.id, { text: "/hold testing" });
+      await waitFor(() => routedText !== "", "generation to start");
+      assert.match(routedText, /Hold the run for testing/);
+      await client.sendRouterMessage(project.id, { text: "First steer" });
+      await client.sendRouterMessage(project.id, { text: "Second steer" });
+      const watch = await handle.router.watch();
+      const [first, second] = parseConversationView(
+        JSON.parse(JSON.stringify(watch.value)),
+      ).queuedInputs;
+      await watch.stop();
+      assert.equal(first?.mode, "steer");
+      assert.equal(second?.mode, "steer");
+      assert.deepEqual(await client.withdrawRouterInput(project.id, first.id), {
+        restored: [{ id: first.id, text: "First steer" }],
+      });
+      assert.deepEqual(await client.withdrawRouterInput(project.id, first.id), { restored: [] });
+      assert.equal((await client.getProjectState(project.id)).router.activity, "running");
+      const stopping = client.stopRouter(project.id);
+      await waitFor(async () => {
+        const view = await handle.router.watch();
+        try {
+          return (
+            parseConversationView(JSON.parse(JSON.stringify(view.value))).queuedInputs.length === 0
+          );
+        } finally {
+          await view.stop();
+        }
+      }, "Stop to withdraw queued input");
+      release();
+      assert.deepEqual(await stopping, { restored: [{ id: second.id, text: "Second steer" }] });
+    } finally {
+      release();
+      await foreground.close();
+    }
+  });
+});
 
 test("router, worker, inbox, and task routes enforce 405 Allow headers and strict param/query validation", async () => {
   await withTempDir(async (dir) => {
@@ -348,6 +421,14 @@ test("answerInbox and dismissInbox handle valid answers, 404, 400 count mismatch
                 questions: [
                   { question: "Port?", options: ["3000", "8080"], recommended: "3000" },
                   { question: "Host?" },
+                  {
+                    question: "Checks?",
+                    multiSelect: true,
+                    options: [
+                      { label: "Lint", description: "Check style", preview: "`npm run lint`" },
+                      "Tests",
+                    ],
+                  },
                 ],
               }),
             ],
@@ -414,18 +495,26 @@ test("answerInbox and dismissInbox handle valid answers, 404, 400 count mismatch
       );
 
       const answered = await client.answerInbox(projectId, "inb-1", {
-        answers: ["8080", "localhost"],
+        answers: ["8080", "localhost", "Lint, Tests"],
       });
       parseWithSchema(InboxItemResponseSchema, answered);
       assert.equal(answered.item.id, "inb-1");
       assert.equal(answered.item.status, "answered");
       assert.equal(answered.item.payload.kind, "question");
       if (answered.item.payload.kind === "question") {
-        assert.deepEqual(answered.item.payload.answers, ["8080", "localhost"]);
+        assert.deepEqual(answered.item.payload.answers, ["8080", "localhost", "Lint, Tests"]);
+        assert.deepEqual(answered.item.payload.items[2], {
+          question: "Checks?",
+          multiSelect: true,
+          options: [
+            { label: "Lint", description: "Check style", preview: "`npm run lint`" },
+            "Tests",
+          ],
+        });
       }
 
       await assert.rejects(
-        client.answerInbox(projectId, "inb-1", { answers: ["8080", "localhost"] }),
+        client.answerInbox(projectId, "inb-1", { answers: ["8080", "localhost", "Lint, Tests"] }),
         (err: unknown) =>
           err instanceof EeveeApiError && err.status === 409 && err.error.code === "inbox_closed",
       );

@@ -9,6 +9,7 @@ import {
 import type { AnswerInboxRequest, EntryRef } from "@eevee/protocol";
 import {
   cloneInboxItemDoc,
+  cloneQuestionItem,
   type InboxId,
   type InboxItem,
   InboxItemDoc,
@@ -97,11 +98,18 @@ export async function createInboxItem(
       if (question === "") {
         throw new ProjectError("invalid_message", "Question text must not be empty.");
       }
-      return {
-        question,
-        ...(item.options === undefined ? {} : { options: [...item.options] }),
-        ...(item.recommended === undefined ? {} : { recommended: item.recommended }),
-      };
+      const labels = new Set<string>();
+      for (const option of item.options ?? []) {
+        const label = (typeof option === "string" ? option : option.label).trim().toLowerCase();
+        if (!label || label === "other" || labels.has(label)) {
+          throw new ProjectError(
+            "invalid_message",
+            "Option labels must be non-empty, unique, and not use the reserved label 'Other'.",
+          );
+        }
+        labels.add(label);
+      }
+      return { ...cloneQuestionItem(item), question };
     });
     payload = { kind: "question", items };
   } else if (input.kind === "review") {
@@ -186,11 +194,7 @@ function validateAndApplyInboxAnswer(
     return {
       nextPayload: {
         kind: "question",
-        items: payload.items.map((item) => ({
-          question: item.question,
-          ...(item.options === undefined ? {} : { options: [...item.options] }),
-          ...(item.recommended === undefined ? {} : { recommended: item.recommended }),
-        })),
+        items: payload.items.map(cloneQuestionItem),
         answers,
       },
       answers,

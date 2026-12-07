@@ -9,17 +9,22 @@ import { Empty, ErrorLine } from "./ui.tsx";
 function Item({ projectId, item }: { projectId: string; item: InboxItem }) {
   const { t } = useI18n();
   const [answers, setAnswers] = useState<Record<number, string>>({});
+  const [selections, setSelections] = useState<Record<number, string[]>>({});
   const [response, setResponse] = useState("");
   const action = useAction();
   const { payload } = item;
   const pending = item.status === "pending";
   const answer =
     payload.kind === "question"
-      ? { answers: payload.items.map((_, index) => answers[index]?.trim() ?? "") }
+      ? {
+          answers: payload.items.map((_, index) =>
+            [...(selections[index] ?? []), answers[index]?.trim()].filter(Boolean).join(", "),
+          ),
+        }
       : { response: response.trim() };
   const canAnswer =
     payload.kind === "question"
-      ? payload.items.every((_, index) => answers[index]?.trim())
+      ? (answer.answers?.every(Boolean) ?? false)
       : payload.kind === "review" && response.trim();
   return (
     <form
@@ -33,8 +38,12 @@ function Item({ projectId, item }: { projectId: string; item: InboxItem }) {
       }}
     >
       <header className="flex items-center justify-between">
-        <h2 className="capitalize">{item.kind}</h2>
-        {!pending && <span className="status">{item.status}</span>}
+        <h2>
+          {t(item.kind === "question" ? "Question" : item.kind === "review" ? "Review" : "Failure")}
+        </h2>
+        {!pending && (
+          <span className="status">{t(item.status === "answered" ? "Answered" : "Dismissed")}</span>
+        )}
       </header>
       {payload.kind === "question" &&
         payload.items.map((question, index) => (
@@ -44,21 +53,61 @@ function Item({ projectId, item }: { projectId: string; item: InboxItem }) {
             {pending ? (
               <>
                 {question.options && (
-                  <div className="flex flex-wrap gap-2">
-                    {question.options.map((option) => (
-                      <button
-                        type="button"
-                        className="button"
-                        key={option}
-                        aria-pressed={answers[index] === option}
-                        onClick={() => setAnswers({ ...answers, [index]: option })}
-                      >
-                        {option}
-                      </button>
-                    ))}
-                  </div>
+                  <fieldset
+                    className="inbox-options"
+                    aria-label={t(
+                      question.multiSelect ? "Choose one or more options" : "Choose an option",
+                    )}
+                  >
+                    {question.options.map((option, optionIndex) => {
+                      const { label, description, preview } =
+                        typeof option === "string" ? { label: option } : option;
+                      const id = `${item.id}-question-${index}-option-${optionIndex}`;
+                      const selected = question.multiSelect
+                        ? (selections[index]?.includes(label) ?? false)
+                        : answers[index] === label;
+                      return (
+                        <div className="inbox-option" key={id}>
+                          <label htmlFor={id}>
+                            <input
+                              id={id}
+                              name={`${item.id}-question-${index}`}
+                              type={question.multiSelect ? "checkbox" : "radio"}
+                              checked={selected}
+                              onChange={() => {
+                                if (!question.multiSelect) {
+                                  setAnswers((current) => ({ ...current, [index]: label }));
+                                  return;
+                                }
+                                setSelections((current) => {
+                                  const before = current[index] ?? [];
+                                  return {
+                                    ...current,
+                                    [index]: before.includes(label)
+                                      ? before.filter((choice) => choice !== label)
+                                      : [...before, label],
+                                  };
+                                });
+                              }}
+                            />
+                            <span>
+                              {label}
+                              {description && <small>{description}</small>}
+                            </span>
+                          </label>
+                          {preview && (
+                            <details open={selected}>
+                              <summary>{t("Preview")}</summary>
+                              <Markdown source={preview} />
+                            </details>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </fieldset>
                 )}
                 <input
+                  id={`${item.id}-answer-${index}`}
                   name={`inboxAnswer-${index}`}
                   aria-label={t("Answer {count}", { count: index + 1 })}
                   placeholder={t("Answer")}
@@ -76,6 +125,7 @@ function Item({ projectId, item }: { projectId: string; item: InboxItem }) {
           <Markdown source={payload.summary} />
           {pending ? (
             <textarea
+              id={`${item.id}-review-response`}
               name="inboxReviewResponse"
               aria-label={t("Response")}
               placeholder={t("Response")}
@@ -152,7 +202,7 @@ export function Inbox({
         ))}
         {resolved.length > 0 && (
           <details className="stack">
-            <summary>Resolved ({resolved.length})</summary>
+            <summary>{t("Resolved ({count})", { count: resolved.length })}</summary>
             {resolved.map((item) => (
               <Item key={item.id} projectId={projectId} item={item} />
             ))}

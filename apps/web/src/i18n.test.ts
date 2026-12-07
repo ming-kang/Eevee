@@ -60,6 +60,25 @@ test("interpolates numbers and text without altering missing parameters", () => 
   assert.equal(translate("en", "Switch theme: {theme}"), "Switch theme: {theme}");
 });
 
+test("localizes composer queue, slash commands, and rich Inbox controls", () => {
+  const keys = [
+    "Pending messages",
+    "Withdraw and edit",
+    "Slash commands",
+    "Compact conversation",
+    "Choose one or more options",
+    "Preview",
+  ] as const;
+  assert.deepEqual(
+    keys.map((key) => translate("en", key)),
+    keys,
+  );
+  assert.deepEqual(
+    keys.map((key) => translate("zh-CN", key)),
+    ["待发送消息", "撤回并编辑", "斜杠命令", "压缩对话", "可选择一项或多项", "预览"],
+  );
+});
+
 test("settings labels, provider copy, and MCP states read naturally in Chinese", () => {
   assert.deepEqual(
     (["Appearance", "Providers", "Models", "Skills", "MCP"] as const).map((key) =>

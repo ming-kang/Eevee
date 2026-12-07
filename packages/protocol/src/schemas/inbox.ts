@@ -1,4 +1,15 @@
-import { arr, int, lit, num, obj, opt, type Static, str, union } from "@earendil-works/pi-schema";
+import {
+  arr,
+  bool,
+  int,
+  lit,
+  num,
+  obj,
+  opt,
+  type Static,
+  str,
+  union,
+} from "@earendil-works/pi-schema";
 import { InboxIdSchema, InboxKindSchema, InboxStatusSchema, WorkerIdSchema } from "./common.ts";
 
 export const EntryRefSchema = obj({
@@ -7,10 +18,21 @@ export const EntryRefSchema = obj({
 });
 export type EntryRef = Static<typeof EntryRefSchema>;
 
+export const QuestionOptionSchema = union([
+  str({ minLength: 1 }),
+  obj({
+    label: str({ minLength: 1 }),
+    description: opt(str()),
+    preview: opt(str()),
+  }),
+]);
+export type QuestionOption = Static<typeof QuestionOptionSchema>;
+
 export const QuestionItemSchema = obj({
   question: str({ minLength: 1 }),
-  options: opt(arr(str({ minLength: 1 }))),
+  options: opt(arr(QuestionOptionSchema)),
   recommended: opt(str()),
+  multiSelect: opt(bool()),
 });
 export type QuestionItem = Static<typeof QuestionItemSchema>;
 

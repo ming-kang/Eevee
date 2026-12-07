@@ -6,11 +6,21 @@ import {
   type Note,
   type ProjectSummary,
   parseConversationView,
+  type RestoreRouterInputsResponse,
   type Ticket,
   type Worker,
 } from "@eevee/protocol";
-import { ArrowUp, File, FileText, Paperclip, Square, Ticket as TicketIcon, X } from "lucide-react";
-import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from "react";
+import {
+  ArrowUp,
+  File,
+  FileText,
+  Paperclip,
+  Pencil,
+  Square,
+  Ticket as TicketIcon,
+  X,
+} from "lucide-react";
+import { type ReactNode, useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import { api, useAction, useQuery } from "./api.ts";
 import {
   AttachmentPreview,
@@ -19,6 +29,13 @@ import {
 } from "./attachment-preview.tsx";
 import { type BoardSelection, workerNoticeSelection } from "./board.ts";
 import { mentionGroups, type Suggestion } from "./composer-mentions.ts";
+import { pendingUserInputs, restoreQueuedText } from "./composer-queue.ts";
+import {
+  compactInvocation,
+  filterSlashCommands,
+  type SlashCommand,
+  slashQuery,
+} from "./composer-slash.ts";
 import { Transcript, useConversation } from "./conversation.tsx";
 import { hasDraft, isLongPaste, routerDraftKey, routerDraftMessage } from "./drafts.ts";
 import { useI18n } from "./i18n.tsx";
@@ -233,13 +250,54 @@ function Composer({
   const { draft, store, busy, error, storageError } = state;
   const { text, attachments } = draft;
   const [reference, setReference] = useState<Reference>();
+  const [slash, setSlash] = useState<string>();
   const [active, setActive] = useState(0);
   const [dragOver, setDragOver] = useState(false);
   const dragDepth = useRef(0);
   const [preview, setPreview] = useState<AttachmentPreviewContent>();
   const files = useRef<HTMLInputElement>(null);
   const popup = useRef<HTMLFieldSetElement>(null);
+  const slashId = useId();
   const picker = useAction();
+  const slashOpen = slash !== undefined;
+  const loadSlash = useCallback(
+    async (signal: AbortSignal) => {
+      if (!slashOpen) return undefined;
+      const [skills, templates] = await Promise.allSettled([
+        api.skills(projectId).list(signal),
+        api.listPromptTemplates(projectId, signal),
+      ]);
+      return [
+        ...(templates.status === "fulfilled"
+          ? templates.value.templates.map((template) => ({
+              ...template,
+              token: `/${template.name}`,
+            }))
+          : []),
+        ...(skills.status === "fulfilled"
+          ? skills.value.skills
+              .filter((skill) => skill.effectiveMode !== "disabled")
+              .map(({ name, description }) => ({ token: `/skill:${name}`, description }))
+          : []),
+      ];
+    },
+    [projectId, slashOpen],
+  );
+  const slashData = useQuery(loadSlash);
+  const commands =
+    slash === undefined
+      ? []
+      : filterSlashCommands(
+          [
+            {
+              token: "/compact",
+              description: t("Compact conversation"),
+              argumentHint: t("[focus]"),
+            },
+            ...(slashData.data ?? []),
+          ],
+          slash,
+        );
   const query = reference?.query;
   const load = useCallback(
     async (signal: AbortSignal) =>
@@ -258,13 +316,25 @@ function Composer({
       )
     : [];
   const suggestions = groups.flatMap((group) => group.items);
-  const selected = Math.min(active, suggestions.length - 1);
+  const count = slashOpen ? commands.length : suggestions.length;
+  const selected = Math.min(active, count - 1);
   const sendable = hasDraft(draft);
   useLayoutEffect(() => {
     if (selected >= 0) {
       popup.current?.querySelector("[aria-current=true]")?.scrollIntoView({ block: "nearest" });
     }
   }, [selected]);
+
+  function insertSlash(command: SlashCommand) {
+    if (busy || picker.busy) return;
+    const text = `${command.token} `;
+    store.change((current) => ({ ...current, text }));
+    setSlash(undefined);
+    requestAnimationFrame(() => {
+      textarea.current?.focus();
+      textarea.current?.setSelectionRange(text.length, text.length);
+    });
+  }
 
   function insert(item: Suggestion) {
     if (!reference || picker.busy || busy) return;
@@ -321,13 +391,19 @@ function Composer({
   }
 
   function send() {
-    if (picker.busy || !sendable || busy) return;
+    if (picker.busy || !sendable || busy || stopping) return;
     if (readiness?.blocksRouter) {
       showToast(readiness.summary);
       return;
     }
     setReference(undefined);
-    void store.send((submitted) => api.sendRouterMessage(projectId, routerDraftMessage(submitted)));
+    setSlash(undefined);
+    void store.send((submitted) => {
+      const compact = compactInvocation(submitted.text);
+      if (!compact) return api.sendRouterMessage(projectId, routerDraftMessage(submitted));
+      if (submitted.attachments.length) throw new Error(t("Remove attachments before compacting."));
+      return api.compactRouter(projectId, compact);
+    });
   }
 
   return (
@@ -398,6 +474,31 @@ function Composer({
             })}
           </fieldset>
         )}
+        {commands.length > 0 && (
+          <fieldset
+            className="suggestions"
+            aria-label={t("Slash commands")}
+            ref={popup}
+            id={slashId}
+          >
+            {commands.map((command, index) => (
+              <button
+                className="row slash-command"
+                type="button"
+                key={command.token}
+                aria-current={index === selected}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => insertSlash(command)}
+              >
+                <span className="truncate">
+                  {command.token}
+                  {command.argumentHint && <small> {command.argumentHint}</small>}
+                </span>
+                <small className="truncate">{command.description}</small>
+              </button>
+            ))}
+          </fieldset>
+        )}
         {attachments.length > 0 && (
           <div className="attachments">
             {attachments.map((attachment, index) => {
@@ -451,16 +552,22 @@ function Composer({
         )}
         <textarea
           ref={textarea}
+          id="routerMessage"
           name="routerMessage"
           rows={3}
           aria-label={t("Message Router")}
+          aria-controls={commands.length ? slashId : undefined}
           placeholder={t("Message Router…")}
           value={text}
           readOnly={busy}
           onChange={(event) => {
             const next = event.target.value;
             store.change((current) => ({ ...current, text: next }));
-            setReference(referenceAt(next, event.target.selectionStart));
+            const query = slashQuery(next, event.target.selectionStart);
+            setSlash(query);
+            setReference(
+              query === undefined ? referenceAt(next, event.target.selectionStart) : undefined,
+            );
             setActive(0);
           }}
           onPaste={(event) => {
@@ -472,12 +579,14 @@ function Composer({
               event.preventDefault();
               addFiles(images);
               setReference(undefined);
+              setSlash(undefined);
               return;
             }
             const pasted = event.clipboardData.getData("text/plain");
             if (!isLongPaste(pasted)) return;
             event.preventDefault();
             setReference(undefined);
+            setSlash(undefined);
             if (picker.busy) return;
             if (attachments.length >= MAX_MESSAGE_ATTACHMENTS) {
               void picker.run(async () => {
@@ -495,26 +604,33 @@ function Composer({
           }}
           onSelect={(event) => {
             if (reference) setReference(referenceAt(text, event.currentTarget.selectionStart));
+            if (slashOpen && event.currentTarget.selectionStart !== text.length)
+              setSlash(undefined);
           }}
-          onBlur={() => setReference(undefined)}
+          onBlur={() => {
+            setReference(undefined);
+            setSlash(undefined);
+          }}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-            if (event.key === "Escape" && reference) {
+            if (event.key === "Escape" && (reference || slashOpen)) {
               event.preventDefault();
               setReference(undefined);
+              setSlash(undefined);
               return;
             }
-            if (suggestions.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+            if (count && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
               event.preventDefault();
-              setActive(
-                (selected + (event.key === "ArrowDown" ? 1 : -1) + suggestions.length) %
-                  suggestions.length,
-              );
+              setActive((selected + (event.key === "ArrowDown" ? 1 : -1) + count) % count);
               return;
             }
             if (!event.shiftKey && (event.key === "Enter" || event.key === "Tab")) {
+              const command = commands[selected];
               const item = suggestions[selected];
-              if (item) {
+              if (command) {
+                event.preventDefault();
+                insertSlash(command);
+              } else if (item) {
                 event.preventDefault();
                 insert(item);
               } else if (event.key === "Enter") {
@@ -527,6 +643,7 @@ function Composer({
         <div className="composer-footer">
           <input
             ref={files}
+            id="routerAttachments"
             name="routerAttachments"
             type="file"
             hidden
@@ -560,7 +677,7 @@ function Composer({
                 className="icon stop-router"
                 aria-label={t("Stop Router")}
                 title={t("Stop")}
-                disabled={stopping}
+                disabled={stopping || busy}
                 onClick={stop}
               >
                 <Square />
@@ -571,7 +688,7 @@ function Composer({
               className="primary icon"
               aria-label={t("Send message")}
               title={t("Send message")}
-              disabled={picker.busy || busy || !sendable}
+              disabled={picker.busy || busy || stopping || !sendable}
             >
               <ArrowUp />
             </button>
@@ -633,6 +750,19 @@ export function Router({
   const action = useAction();
   const state = useDraft(routerDraftKey(projectId));
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const queued = pendingUserInputs(parseConversationView(view).queuedInputs);
+  function restore(run: () => Promise<RestoreRouterInputsResponse>) {
+    void action.run(async () => {
+      const { restored } = await run();
+      if (restored.length) {
+        state.store.change((current) => ({
+          ...current,
+          text: restoreQueuedText(current.text, restored),
+        }));
+        textarea.current?.focus();
+      }
+    });
+  }
   return (
     <section className="pane router" hidden={hidden} aria-label={t("Router")}>
       <header className="bar">
@@ -682,6 +812,28 @@ export function Router({
         }}
       />
       <div className="composer-dock" data-has-messages={!!view?.entries.length}>
+        {queued.length > 0 && (
+          <ol className="composer-queue" aria-label={t("Pending messages")}>
+            {queued.map(({ id, text }) => (
+              <li key={id}>
+                <span className="composer-queue-label">{t("Pending")}</span>
+                <span className="truncate" title={text}>
+                  {text || t("Attachment")}
+                </span>
+                <button
+                  type="button"
+                  className="icon"
+                  title={t("Withdraw and edit")}
+                  aria-label={t("Withdraw and edit")}
+                  disabled={action.busy || state.busy}
+                  onClick={() => restore(() => api.withdrawRouterInput(projectId, id))}
+                >
+                  <Pencil />
+                </button>
+              </li>
+            ))}
+          </ol>
+        )}
         <Composer
           projectId={projectId}
           notes={notes}
@@ -693,14 +845,7 @@ export function Router({
           readiness={readiness}
           openModels={openModels}
           settingsOpen={settingsOpen}
-          stop={
-            running
-              ? () =>
-                  void action.run(async () => {
-                    await api.pauseRouter(projectId);
-                  })
-              : undefined
-          }
+          stop={running ? () => restore(() => api.stopRouter(projectId)) : undefined}
         />
       </div>
     </section>

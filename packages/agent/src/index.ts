@@ -31,6 +31,7 @@ export {
   type ToolPromptMeta,
   withToolPromptMeta,
 } from "./context/index.ts";
+export { discoverPromptTemplates, expandPromptTemplate } from "./context/prompt-templates.ts";
 export {
   CACHED_COMPACTION_EXTENSION,
   type CachedCompactionEvent,
