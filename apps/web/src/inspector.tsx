@@ -105,9 +105,11 @@ function TicketProfilePicker({
 }) {
   const { t } = useI18n();
   const { data, error } = useQuery(api.getModelProfiles);
+  const { data: settings } = useQuery(api.getSettings);
   const { open, setOpen, close, position, trigger, popover } = usePickerPopover("down", 340);
   const id = useId();
   const label = ticket.profile ?? t("Default");
+  const defaultWorkerModel = settings?.models?.worker ?? null;
   useLayoutEffect(() => {
     if (!open) return;
     const panel = popover.current;
@@ -173,7 +175,19 @@ function TicketProfilePicker({
               onClick={() => select(null)}
             >
               <span className="picker-check">{!ticket.profile && <Check />}</span>
-              {t("Default")}
+              <span className="profile-row-heading grow">
+                <span className="truncate">{t("Default")}</span>
+                <span
+                  className="profile-model truncate"
+                  title={
+                    defaultWorkerModel
+                      ? modelLabel(defaultWorkerModel, true)
+                      : t("Default Worker model")
+                  }
+                >
+                  {defaultWorkerModel ? modelLabel(defaultWorkerModel) : t("Not set")}
+                </span>
+              </span>
             </button>
             {data?.profiles.map((profile) => (
               <button
@@ -471,6 +485,7 @@ function WorkerExecution({ projectId, worker }: { projectId: string; worker: Wor
         >
           <input
             type="text"
+            name="workerMessage"
             className="input grow"
             value={draft.text}
             readOnly={busy}
@@ -583,6 +598,7 @@ function Board({
         >
           <input
             ref={titleInput}
+            name="ticketTitle"
             aria-label={t("Ticket title")}
             placeholder={t("Title")}
             required
@@ -590,6 +606,7 @@ function Board({
             onChange={(event) => setTitle(event.target.value)}
           />
           <textarea
+            name="ticketDescription"
             aria-label={t("Ticket description")}
             placeholder={t("Description (optional)")}
             rows={2}

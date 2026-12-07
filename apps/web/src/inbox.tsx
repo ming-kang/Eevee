@@ -59,6 +59,7 @@ function Item({ projectId, item }: { projectId: string; item: InboxItem }) {
                   </div>
                 )}
                 <input
+                  name={`inboxAnswer-${index}`}
                   aria-label={t("Answer {count}", { count: index + 1 })}
                   placeholder={t("Answer")}
                   value={answers[index] ?? ""}
@@ -75,6 +76,7 @@ function Item({ projectId, item }: { projectId: string; item: InboxItem }) {
           <Markdown source={payload.summary} />
           {pending ? (
             <textarea
+              name="inboxReviewResponse"
               aria-label={t("Response")}
               placeholder={t("Response")}
               rows={3}

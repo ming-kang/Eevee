@@ -62,6 +62,7 @@ export function ProvidersTab() {
           <Search />
           <input
             type="search"
+            name="providerSearch"
             aria-label={t("Search providers")}
             placeholder={t("Search providers")}
             value={search}

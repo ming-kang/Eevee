@@ -62,13 +62,19 @@ export function ProjectEditor({
         </fieldset>
         <label>
           {t("Project name")}
-          <input value={title} onChange={(event) => setTitle(event.target.value)} required />
+          <input
+            name="projectTitle"
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+            required
+          />
         </label>
         <fieldset className="stack">
           <legend>{t("Workspace directories")}</legend>
           {paths.map(({ id, value }, index) => (
             <div key={id} className="flex items-center gap-2">
               <input
+                name={`workspace-${id}`}
                 aria-label={t("Directory {count}", { count: index + 1 })}
                 value={value}
                 onChange={(event) => setPath(id, event.target.value)}
@@ -112,7 +118,12 @@ export function ProjectEditor({
         </fieldset>
         <label>
           {t("Project memory")}
-          <textarea rows={6} value={memory} onChange={(event) => setMemory(event.target.value)} />
+          <textarea
+            name="projectMemory"
+            rows={6}
+            value={memory}
+            onChange={(event) => setMemory(event.target.value)}
+          />
         </label>
         <ErrorLine message={action.error || picker.error} />
         <button

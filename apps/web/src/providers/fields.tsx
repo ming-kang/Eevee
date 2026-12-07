@@ -7,10 +7,12 @@ export function SecretInput({
   value,
   change,
   placeholder,
+  name = "apiKey",
 }: {
   value: string;
   change: (value: string) => void;
   placeholder?: string;
+  name?: string;
 }) {
   const { t } = useI18n();
   const [revealed, setRevealed] = useState(false);
@@ -18,14 +20,27 @@ export function SecretInput({
   return (
     <div className="provider-secret">
       <input
-        type={revealed ? "text" : "password"}
+        type="text"
+        name={name}
         aria-label={t("API key")}
         value={value}
         placeholder={placeholder}
+        data-masked={!revealed}
         autoComplete="off"
         spellCheck={false}
+        autoCapitalize="off"
+        autoCorrect="off"
+        data-1p-ignore="true"
+        data-lpignore="true"
+        data-bwignore="true"
+        data-form-type="other"
         onChange={(event) => change(event.target.value)}
       />
+      {!revealed && value && (
+        <span className="provider-secret-mask" aria-hidden="true">
+          {"•".repeat(value.length)}
+        </span>
+      )}
       <button
         type="button"
         className="icon"
@@ -55,6 +70,7 @@ export function ApiSelect({
     <label>
       {t("API type")}
       <select
+        name="apiType"
         required={fallback === undefined}
         value={value}
         onChange={(event) => change(event.target.value)}
@@ -82,6 +98,7 @@ export function HeadersEditor({
       {rows.map((row, index) => (
         <div className="provider-header-row" key={row.id}>
           <input
+            name={`headerName-${row.id}`}
             aria-label={t("Header {count} name", { count: index + 1 })}
             placeholder={t("Header name")}
             value={row.name}
@@ -94,6 +111,7 @@ export function HeadersEditor({
             }
           />
           <input
+            name={`headerValue-${row.id}`}
             aria-label={t("Header {count} value", { count: index + 1 })}
             placeholder={t("Value")}
             value={row.value}

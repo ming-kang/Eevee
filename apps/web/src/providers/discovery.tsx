@@ -32,6 +32,7 @@ export function Discovery({
           <Search />
           <input
             type="search"
+            name="discoveredModelSearch"
             aria-label={t("Filter discovered models")}
             placeholder={t("Filter models")}
             value={search}
@@ -62,6 +63,7 @@ export function Discovery({
           <label key={model.id} className="provider-discovery-row">
             <input
               type="checkbox"
+              name={`discoverModel-${model.id}`}
               checked={model.exists || selectedIds.has(model.id)}
               disabled={model.exists}
               onChange={(event) =>

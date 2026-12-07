@@ -411,15 +411,15 @@ export type ModelProfilePreset = {
 
 export const DEFAULT_MODEL_PROFILE_PRESETS: readonly ModelProfilePreset[] = [
   {
+    id: "Quick",
+    description: "Fast, lightweight model for simple, well-scoped tasks.",
+  },
+  {
     id: "Balanced",
-    description: "Standard feature implementation, general refactoring, and test authoring.",
+    description: "General-purpose model for everyday research, writing, and execution.",
   },
   {
     id: "Precise",
-    description: "Complex architecture design, deep bug diagnosis, and high-risk core changes.",
-  },
-  {
-    id: "Fast",
-    description: "Quick code exploration, simple mechanical edits, and documentation cleanup.",
+    description: "High-capability model for complex reasoning and high-stakes work.",
   },
 ] as const;

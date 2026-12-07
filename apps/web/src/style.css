@@ -165,7 +165,12 @@
     transition: visibility 0s linear 180ms;
   }
   .tabs { @apply gap-1 px-2; }
-  .segments { @apply grid min-w-0 flex-1 grid-cols-3 gap-0.5 rounded-lg p-0.5; background: var(--ev-segment-track); }
+  .segments {
+    @apply grid min-w-0 flex-1 gap-0.5 rounded-lg p-0.5;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    background: var(--ev-segment-track);
+  }
   .tab { @apply min-w-0 gap-1 px-1.5 py-1.5 text-xs text-muted hover:text-ink; }
   .tab:hover { background: var(--ev-hover); }
   .tab[aria-pressed="true"] { @apply font-medium text-ink; background: var(--ev-segment-active); }

@@ -20,12 +20,13 @@
   .appearance .segments { @apply flex-none; }
   .appearance-modes { @apply w-fit; }
   .appearance .segments .tab { @apply min-w-18; }
-  .segments.appearance-pair { @apply w-fit grid-cols-2; }
+  .segments.appearance-pair { @apply w-fit; }
   .settings-inline-row {
     @apply flex min-h-14 flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2.5;
     box-shadow: inset 0 var(--ev-hairline) 0 var(--ev-border);
   }
-  .settings-inline-row > :is(.segments, .picker-trigger) { @apply ml-auto max-w-full; }
+  .settings-inline-row > :is(.segments, .picker-trigger, .settings-profile-actions) { @apply ml-auto max-w-full; }
+  .settings-profile-actions { @apply flex items-center gap-1.5; }
   .appearance-presets { @apply grid grid-cols-2 gap-3 lg:grid-cols-4; }
   .appearance-preset {
     @apply grid min-w-0 gap-2.5 border border-line-strong p-3 text-left font-semibold;
@@ -42,12 +43,15 @@
   }
   .settings-model-sections > section > h3 { @apply mb-2.5; }
   .settings-section-header { @apply flex flex-wrap items-center justify-between gap-2; }
-  .settings-profile {
-    @apply grid grid-cols-[minmax(0,1fr)_minmax(0,1.8fr)_minmax(0,1.35fr)_auto] items-end gap-2.5 p-2.5;
-    box-shadow: var(--ev-shadow-stroke);
-    border-radius: var(--ev-radius-card);
+  .settings-custom-profiles { @apply grid gap-2.5 pt-2; }
+  .settings-custom-profiles h4 { @apply text-xs font-semibold text-muted; }
+  .settings-profile-head {
+    @apply grid grid-cols-[minmax(0,1fr)_minmax(0,1.8fr)_minmax(0,1.35fr)_2rem] gap-2 px-1 text-xs font-medium text-muted;
   }
-  .settings-profile-model { @apply grid min-w-0 gap-1.5 text-sm font-medium; }
+  .settings-profile {
+    @apply grid grid-cols-[minmax(0,1fr)_minmax(0,1.8fr)_minmax(0,1.35fr)_auto] items-center gap-2;
+  }
+  .settings-profile-model { @apply min-w-0; }
   .settings-profile-model > .picker-trigger { @apply min-h-9 w-full justify-between; }
   .settings-form + .settings-form { @apply border-t border-line pt-3; }
   .settings-card, .skill-row {
@@ -118,6 +122,27 @@
   .provider-key-form { @apply grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2; }
   .provider-secret { @apply relative min-w-0; }
   .provider-secret input { @apply pr-10; }
+  .provider-secret input[data-masked="true"] { -webkit-text-security: disc; }
+  .provider-secret-mask { display: none; }
+  @supports not (-webkit-text-security: disc) {
+    .provider-secret input[data-masked="true"] {
+      color: transparent;
+      caret-color: var(--ev-fg);
+    }
+    .provider-secret input[data-masked="true"]::placeholder { color: var(--ev-subtle); }
+    .provider-secret-mask {
+      position: absolute;
+      inset: 0 2.5rem 0 0;
+      display: flex;
+      align-items: center;
+      overflow: hidden;
+      padding: 0 0.75rem;
+      white-space: nowrap;
+      pointer-events: none;
+      color: var(--ev-fg);
+      font-size: 0.875rem;
+    }
+  }
   .provider-secret .icon { @apply absolute top-1/2 right-1 -translate-y-1/2; }
   .provider-oauth { @apply grid gap-2 border-t border-line pt-2; }
   .provider-advanced > summary { @apply rounded py-1 text-sm font-medium text-muted hover:text-ink; }
@@ -129,7 +154,6 @@
   .provider-modal.modal { width: min(39rem, 94vw); }
   .provider-modal .bar { @apply sticky top-0 z-10 bg-canvas; }
   .provider-modal-body { @apply grid gap-4; }
-  .provider-mode { @apply grid-cols-2; }
   .provider-discovery-tools { @apply grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2; }
   .provider-discovery-list { @apply max-h-52 overflow-auto rounded-lg border border-line bg-surface; }
   .provider-discovery-row { @apply grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 border-b border-line px-2.5 py-2 last:border-b-0; }
@@ -151,7 +175,8 @@
   }
   @media (max-width: 450px) {
     .provider-fields { @apply grid-cols-1; }
+    .settings-profile-head { @apply hidden; }
     .settings-profile { @apply grid-cols-[minmax(0,1fr)_auto]; }
-    .settings-profile > label { @apply col-span-full; }
+    .settings-profile > input { @apply col-span-full; }
   }
 }

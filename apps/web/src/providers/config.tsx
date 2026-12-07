@@ -90,6 +90,7 @@ export function ProviderConfig({
               {t("Base URL")}
               <input
                 type="url"
+                name="baseUrl"
                 placeholder={defaults.baseUrl ?? "https://api.example.com/v1"}
                 value={fields.baseUrl}
                 onChange={(event) => setFields({ ...fields, baseUrl: event.target.value })}
@@ -108,6 +109,7 @@ export function ProviderConfig({
               <label>
                 {t("Display name")}
                 <input
+                  name="displayName"
                   value={fields.name}
                   placeholder={provider.name}
                   onChange={(event) => setFields({ ...fields, name: event.target.value })}
@@ -116,6 +118,7 @@ export function ProviderConfig({
               <label>
                 {t("Auth header")}
                 <select
+                  name="authHeader"
                   value={authHeader === undefined ? "" : String(authHeader)}
                   onChange={(event) =>
                     setAuthHeader(
@@ -132,6 +135,7 @@ export function ProviderConfig({
             <label>
               {t("Compatibility options (JSON)")}
               <textarea
+                name="compatOptions"
                 className="font-mono"
                 rows={3}
                 value={compat}

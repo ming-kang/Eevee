@@ -87,6 +87,7 @@ export function CommandPalette({ items, close }: { items: readonly Command[]; cl
       <div className="palette-input">
         <Search aria-hidden="true" />
         <input
+          name="commandSearch"
           role="combobox"
           aria-expanded="true"
           aria-controls={listId}

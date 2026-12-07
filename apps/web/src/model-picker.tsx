@@ -11,6 +11,7 @@ import {
   useState,
 } from "react";
 import { useI18n } from "./i18n.tsx";
+import type { LocaleKey } from "./i18n-core.ts";
 import {
   directModelChoice,
   groupModels,
@@ -41,6 +42,7 @@ export function ModelCascader({
   onChange,
   placement,
   allowDefault,
+  emptyLabel,
   manage,
   disabled,
 }: {
@@ -49,6 +51,7 @@ export function ModelCascader({
   onChange: (choice: ModelChoice | null) => void;
   placement: "up" | "down";
   allowDefault?: boolean;
+  emptyLabel?: LocaleKey;
   manage?: () => void;
   disabled?: boolean;
 }) {
@@ -71,7 +74,7 @@ export function ModelCascader({
     (model) => model.provider === value?.provider && model.id === value.modelId,
   );
   const label = [
-    current?.name ?? value?.modelId ?? t(allowDefault ? "Default" : "Choose model"),
+    current?.name ?? value?.modelId ?? t(emptyLabel ?? (allowDefault ? "Default" : "Choose model")),
     value?.thinkingLevel && current?.reasoning
       ? thinkingLevelLabel(value.thinkingLevel)
       : undefined,
@@ -340,6 +343,7 @@ export function ModelCascader({
             <input
               ref={search}
               type="search"
+              name="modelSearch"
               aria-label={t("Search models…")}
               placeholder={t("Search models…")}
               value={query}

@@ -451,6 +451,7 @@ function Composer({
         )}
         <textarea
           ref={textarea}
+          name="routerMessage"
           rows={3}
           aria-label={t("Message Router")}
           placeholder={t("Message Router…")}
@@ -526,6 +527,7 @@ function Composer({
         <div className="composer-footer">
           <input
             ref={files}
+            name="routerAttachments"
             type="file"
             hidden
             multiple

@@ -60,6 +60,7 @@ export function ModelEditor({
             <label>
               {t("Model ID")}
               <input
+                name="modelId"
                 value={fields.id}
                 readOnly={!!model}
                 required
@@ -72,6 +73,7 @@ export function ModelEditor({
             <label>
               {t("Display name")}
               <input
+                name="modelName"
                 value={fields.name}
                 placeholder={fields.id || t("Optional")}
                 onChange={(event) => setFields({ ...fields, name: event.target.value })}
@@ -82,6 +84,7 @@ export function ModelEditor({
             <div className="provider-discovery-tools">
               <input
                 type="search"
+                name="builtinModelSearch"
                 aria-label={t("Built-in model search")}
                 placeholder={fields.id.trim() || t("Built-in model name or ID")}
                 value={matchQuery}
@@ -150,6 +153,7 @@ export function ModelEditor({
               {t("Context window")}
               <input
                 type="number"
+                name="contextWindow"
                 min="0"
                 step="1"
                 value={fields.contextWindow}
@@ -161,6 +165,7 @@ export function ModelEditor({
               {t("Max output tokens")}
               <input
                 type="number"
+                name="maxTokens"
                 min="0"
                 step="1"
                 value={fields.maxTokens}
@@ -177,6 +182,7 @@ export function ModelEditor({
                   <label key={type} className="flex items-center capitalize">
                     <input
                       type="checkbox"
+                      name={`inputType-${type}`}
                       checked={fields.input.includes(type)}
                       onChange={(event) =>
                         setFields({
@@ -197,6 +203,7 @@ export function ModelEditor({
               <label className="flex items-center">
                 <input
                   type="checkbox"
+                  name="reasoning"
                   checked={fields.reasoning}
                   onChange={(event) => setFields({ ...fields, reasoning: event.target.checked })}
                 />{" "}
@@ -213,6 +220,7 @@ export function ModelEditor({
                   <div key={level}>
                     <span>{level}</span>
                     <select
+                      name={`thinking-${level}`}
                       aria-label={t("{level} behavior", { level })}
                       value={rule.inherited ? "inherit" : rule.enabled ? "enabled" : "disabled"}
                       onChange={(event) => {
@@ -239,6 +247,7 @@ export function ModelEditor({
                     </select>
                     {rule.enabled && !rule.inherited && (
                       <input
+                        name={`thinkingMap-${level}`}
                         value={rule.mappedTo ?? ""}
                         aria-label={t("Map {level} to", { level })}
                         placeholder={t("Mapping")}

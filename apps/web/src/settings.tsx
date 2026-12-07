@@ -5,18 +5,24 @@ import {
   type McpServerSnapshot,
   type ModelChoice,
   type ModelInfo,
-  type ModelProfile,
   type ModelProfilesDocument,
   parseWithSchema,
   type SkillTriggerMode,
 } from "@eevee/protocol";
-import { Cpu, Palette, Plug, Plus, Sparkles, Trash2, Workflow } from "lucide-react";
+import { Cpu, Palette, Plug, Plus, Sparkles, Trash2, Workflow, X } from "lucide-react";
 import { type ReactNode, useCallback, useState } from "react";
 import { api, useAction, useQuery } from "./api.ts";
 import { Appearance } from "./appearance.tsx";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 import { ModelCascader } from "./model-picker.tsx";
+import {
+  type BuiltinProfileId,
+  replaceCustomModelProfiles,
+  splitModelProfiles,
+  updateBuiltinProfileModel,
+  validateCustomProfiles,
+} from "./model-profiles-core.ts";
 import { ProvidersTab } from "./providers/workspace.tsx";
 import { refreshReadiness } from "./readiness.tsx";
 import { showToast } from "./toast.tsx";
@@ -86,19 +92,31 @@ function Roles({
   manage: () => void;
 }) {
   const { t } = useI18n();
+  const action = useAction();
   const [choices, setChoices] = useState({
     router: settings.models?.router ?? null,
     worker: settings.models?.worker ?? null,
     dreamer: settings.models?.dreamer ?? null,
   });
+
+  function updateRole(role: (typeof roles)[number][0], model: ModelChoice | null) {
+    const previous = choices;
+    const next = { ...choices, [role]: model };
+    setChoices(next);
+    void action.run(async () => {
+      try {
+        await api.patchSettings({ models: next });
+        refreshReadiness();
+        showToast("Settings saved");
+      } catch (error) {
+        setChoices(previous);
+        throw error;
+      }
+    });
+  }
+
   return (
-    <SettingsForm
-      label="Save default models"
-      values={choices}
-      save={async () => {
-        await api.patchSettings({ models: choices });
-      }}
-    >
+    <div className="stack">
       <div>
         {roles.map(([role, label, description]) => (
           <section className="settings-inline-row" key={role} aria-label={t(label)}>
@@ -111,13 +129,15 @@ function Roles({
               models={models}
               placement="down"
               allowDefault
+              disabled={action.busy}
               manage={manage}
-              onChange={(model) => setChoices((current) => ({ ...current, [role]: model }))}
+              onChange={(model) => updateRole(role, model)}
             />
           </section>
         ))}
       </div>
-    </SettingsForm>
+      <ErrorLine message={action.error} />
+    </div>
   );
 }
 
@@ -131,81 +151,154 @@ function ProfileEditor({
   manage: () => void;
 }) {
   const { t } = useI18n();
-  const [profiles, setProfiles] = useState<
+  const builtinAction = useAction();
+  const [persisted, setPersisted] = useState(document);
+  const { builtins, custom: persistedCustom } = splitModelProfiles(persisted.profiles);
+  const [custom, setCustom] = useState<
     { key: number; id: string; model: ModelChoice | null; description: string }[]
-  >(document.profiles.map((profile, key) => ({ ...profile, key })));
-  const [nextKey, setNextKey] = useState(profiles.length);
+  >(() => persistedCustom.map((profile, key) => ({ ...profile, key })));
+  const [nextKey, setNextKey] = useState(persistedCustom.length);
+
+  function saveBuiltin(id: BuiltinProfileId, model: ModelChoice | null) {
+    const previous = persisted;
+    const next = updateBuiltinProfileModel(previous, id, model);
+    setPersisted(next);
+    void builtinAction.run(async () => {
+      try {
+        const saved = await api.putModelProfiles(next);
+        setPersisted(saved);
+        refreshReadiness();
+        showToast("Settings saved");
+      } catch (error) {
+        setPersisted(previous);
+        throw error;
+      }
+    });
+  }
+
+  const showCustomForm = custom.length > 0 || persistedCustom.length > 0;
+
   return (
-    <SettingsForm
-      label="Save profiles"
-      values={profiles}
-      save={async () => {
-        const values = profiles.map(({ id, description, model }): ModelProfile => {
-          if (!model || !id.trim() || !description.trim())
-            throw new Error(t("Each profile needs a name, description and model."));
-          return { id: id.trim(), description: description.trim(), model };
-        });
-        await api.putModelProfiles({ ...document, profiles: values });
-      }}
-    >
-      <div className="settings-section-header">
-        <h3>{t("Worker Profiles")}</h3>
-        <button
-          type="button"
-          className="button"
-          onClick={() => {
-            setProfiles([...profiles, { key: nextKey, id: "", model: null, description: "" }]);
-            setNextKey(nextKey + 1);
-          }}
-        >
-          <Plus /> {t("Add profile")}
-        </button>
-      </div>
-      {profiles.map((profile) => {
-        const update = (fields: Partial<typeof profile>) =>
-          setProfiles((current) =>
-            current.map((item) => (item.key === profile.key ? { ...item, ...fields } : item)),
-          );
-        return (
-          <section key={profile.key} className="settings-profile">
-            <label>
-              {t("Profile name")}
-              <input
-                required
-                value={profile.id}
-                onChange={(event) => update({ id: event.target.value })}
-              />
-            </label>
-            <label>
-              {t("Description")}
-              <input
-                required
-                value={profile.description}
-                onChange={(event) => update({ description: event.target.value })}
-              />
-            </label>
-            <fieldset aria-label={t("Model")} className="settings-profile-model">
-              <span>{t("Model")}</span>
+    <div className="stack">
+      <h3>{t("Worker Profiles")}</h3>
+      <div>
+        {builtins.map((profile) => (
+          <section className="settings-inline-row" key={profile.id} aria-label={profile.id}>
+            <div className="min-w-0">
+              <h4>{profile.id}</h4>
+              <p className="text-sm text-muted">{profile.description}</p>
+            </div>
+            <div className="settings-profile-actions">
               <ModelCascader
                 value={profile.model}
                 models={models}
                 placement="down"
+                emptyLabel="Not set"
+                disabled={builtinAction.busy}
                 manage={manage}
-                onChange={(model) => update({ model })}
+                onChange={(model) => saveBuiltin(profile.id, model)}
               />
-            </fieldset>
-            <button
-              className="icon"
-              type="button"
-              aria-label={t("Remove profile")}
-              onClick={() => setProfiles(profiles.filter((item) => item.key !== profile.key))}
-            >
-              <Trash2 />
-            </button>
+              <button
+                type="button"
+                className="icon"
+                aria-label={`${t("Clear model")}: ${profile.id}`}
+                title={t("Clear model")}
+                disabled={!profile.model || builtinAction.busy}
+                onClick={() => saveBuiltin(profile.id, null)}
+              >
+                <X />
+              </button>
+            </div>
           </section>
-        );
-      })}
-    </SettingsForm>
+        ))}
+      </div>
+      <ErrorLine message={builtinAction.error} />
+      <div className="settings-custom-profiles">
+        <div className="settings-section-header">
+          <h4>{t("Custom Profiles")}</h4>
+          <button
+            type="button"
+            className="button"
+            onClick={() => {
+              setCustom([...custom, { key: nextKey, id: "", model: null, description: "" }]);
+              setNextKey(nextKey + 1);
+            }}
+          >
+            <Plus /> {t("Add profile")}
+          </button>
+        </div>
+        {showCustomForm && (
+          <SettingsForm
+            label="Save profiles"
+            values={custom}
+            disabled={builtinAction.busy}
+            save={async () => {
+              const validated = validateCustomProfiles(custom, t);
+              const next = replaceCustomModelProfiles(persisted, validated);
+              const saved = await api.putModelProfiles(next);
+              setPersisted(saved);
+            }}
+          >
+            {custom.length > 0 && (
+              <>
+                <div className="settings-profile-head" aria-hidden="true">
+                  <span>{t("Profile name")}</span>
+                  <span>{t("Description")}</span>
+                  <span>{t("Model")}</span>
+                  <span />
+                </div>
+                {custom.map((profile) => {
+                  const update = (fields: Partial<typeof profile>) =>
+                    setCustom((current) =>
+                      current.map((item) =>
+                        item.key === profile.key ? { ...item, ...fields } : item,
+                      ),
+                    );
+                  return (
+                    <section key={profile.key} className="settings-profile">
+                      <input
+                        name={`customProfileId-${profile.key}`}
+                        aria-label={t("Profile name")}
+                        placeholder={t("Profile name")}
+                        required
+                        value={profile.id}
+                        onChange={(event) => update({ id: event.target.value })}
+                      />
+                      <input
+                        name={`customProfileDescription-${profile.key}`}
+                        aria-label={t("Description")}
+                        placeholder={t("Description")}
+                        required
+                        value={profile.description}
+                        onChange={(event) => update({ description: event.target.value })}
+                      />
+                      <div className="settings-profile-model">
+                        <ModelCascader
+                          value={profile.model}
+                          models={models}
+                          placement="down"
+                          manage={manage}
+                          onChange={(model) => update({ model })}
+                        />
+                      </div>
+                      <button
+                        className="icon"
+                        type="button"
+                        aria-label={t("Remove profile")}
+                        title={t("Remove profile")}
+                        onClick={() => setCustom(custom.filter((item) => item.key !== profile.key))}
+                      >
+                        <Trash2 />
+                      </button>
+                    </section>
+                  );
+                })}
+              </>
+            )}
+          </SettingsForm>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -261,6 +354,7 @@ function SkillsTab({ projectId }: { projectId?: string }) {
         <label>
           {t("Scope")}
           <select
+            name="skillsScope"
             value={scope ?? ""}
             onChange={(event) => setScope(event.target.value || undefined)}
           >
@@ -275,6 +369,7 @@ function SkillsTab({ projectId }: { projectId?: string }) {
         <label className="skill-row" key={skill.path} title={skill.description}>
           <span className="truncate">{skill.name}</span>
           <select
+            name={`skillPolicy-${skill.name}`}
             disabled={action.busy}
             value={(scope ? skill.projectOverride : skill.globalOverride) ?? ""}
             onChange={(event) => {
@@ -421,6 +516,7 @@ function McpForm({
         <label>
           {t("Server name")}
           <input
+            name="mcpServerName"
             required
             value={name}
             readOnly={Boolean(selected)}
@@ -448,6 +544,7 @@ function McpForm({
         <label>
           {t("Configuration")}
           <textarea
+            name="mcpServerConfig"
             className="font-mono"
             spellCheck={false}
             rows={9}
@@ -492,6 +589,7 @@ function McpTab({ projectId }: { projectId?: string }) {
         <label>
           {t("Scope")}
           <select
+            name="mcpScope"
             value={scope ?? ""}
             onChange={(event) => setScope(event.target.value || undefined)}
           >

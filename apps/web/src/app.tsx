@@ -353,7 +353,6 @@ function Workbench({
     layout.closeInspector();
   }
   const attention = readinessAttention(report, projects);
-  const fixReadiness = () => openAttention(attention, settings, edit);
 
   const openNav = layout.navClosed && (
     <button
@@ -540,7 +539,7 @@ function Workbench({
               <SlidersHorizontal /> {t("Project settings")}
             </button>
             <div className="flex items-center gap-1">
-              <SettingsButton attention={attention} open={fixReadiness} />
+              <SettingsButton attention={attention} open={() => settings("appearance")} />
               <button
                 type="button"
                 className="icon"
@@ -781,9 +780,7 @@ export function App() {
           <SettingsButton
             className="button"
             attention={readinessAttention(report, projects)}
-            open={() =>
-              openAttention(readinessAttention(report, projects), openSettings, editProject)
-            }
+            open={() => openSettings("appearance")}
           />
         </main>
       )}
@@ -846,17 +843,6 @@ export function App() {
       {overlay === "shortcuts" && <ShortcutsDialog close={() => setOverlay(undefined)} />}
     </>
   );
-}
-
-function openAttention(
-  attention: ReadinessAttention | undefined,
-  settings: (section?: SettingsSection) => void,
-  edit: (id?: string) => void,
-) {
-  if (!attention) return settings();
-  const { target } = attention;
-  if (target.kind === "settings") settings(target.section);
-  else edit(target.projectId);
 }
 
 function SettingsButton({

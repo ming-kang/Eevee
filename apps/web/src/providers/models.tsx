@@ -184,6 +184,7 @@ export function ProviderModels({ provider, change }: { provider: ProviderDetail;
         <Search />
         <input
           type="search"
+          name="providerModelSearch"
           aria-label={t("Search models…")}
           placeholder={t("Search models…")}
           value={search}

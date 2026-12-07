@@ -347,6 +347,7 @@ export function Transcript({
           <input
             ref={findInput}
             type="search"
+            name="conversationFind"
             aria-label={t("Find in conversation")}
             placeholder={t("Find in conversation")}
             value={query}

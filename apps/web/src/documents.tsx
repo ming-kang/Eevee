@@ -96,6 +96,7 @@ function NoteEditor({
     >
       <div className="panel-tools">
         <input
+          name="noteTitle"
           className="note-title"
           aria-label={t("Note title")}
           value={title}
@@ -140,6 +141,7 @@ function NoteEditor({
         </div>
       ) : (
         <textarea
+          name="noteContent"
           className="note-editor"
           aria-label={t("Note Markdown")}
           placeholder={t("Write a note…")}
@@ -493,6 +495,7 @@ function FileBrowser({
         <Search />
         <input
           type="search"
+          name="workspaceFileSearch"
           aria-label={t("Search workspace files")}
           placeholder={t("Search files…")}
           value={query}

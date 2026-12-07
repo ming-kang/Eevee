@@ -84,6 +84,7 @@ function Builtin({
       <label>
         {t("Provider")}
         <select
+          name="builtinProvider"
           required
           disabled={action.busy}
           value={id}
@@ -191,6 +192,7 @@ function Custom({
           <label>
             {t("Provider ID")}
             <input
+              name="providerId"
               value={id}
               required
               placeholder="example-provider"
@@ -200,6 +202,7 @@ function Custom({
           <label>
             {t("Display name")}
             <input
+              name="displayName"
               value={name}
               placeholder={t("Provider name")}
               onChange={(event) => setName(event.target.value)}
@@ -209,6 +212,7 @@ function Custom({
             {t("Base URL")}
             <input
               type="url"
+              name="baseUrl"
               required
               value={baseUrl}
               placeholder="https://api.example.com/v1"
@@ -226,6 +230,7 @@ function Custom({
           <label className="flex items-center">
             <input
               type="checkbox"
+              name="authHeader"
               checked={authHeader}
               onChange={(event) => setAuthHeader(event.target.checked)}
             />{" "}

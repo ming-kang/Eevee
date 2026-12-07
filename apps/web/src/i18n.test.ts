@@ -73,6 +73,10 @@ test("settings labels, provider copy, and MCP states read naturally in Chinese",
   assert.equal(translate("zh-CN", "Import {count} models", { count: 3 }), "导入 3 个模型");
   assert.equal(translate("zh-CN", "New server"), "新建服务器");
   assert.equal(translate("zh-CN", "Authentication required"), "需要身份验证");
+  assert.equal(translate("zh-CN", "Not set"), "未设置");
+  assert.equal(translate("zh-CN", "Clear model"), "清除模型");
+  assert.equal(translate("zh-CN", "Custom Profiles"), "自定义配置");
+  assert.equal(translate("zh-CN", "Default Worker model"), "默认 Worker 模型");
 });
 
 test("thinking levels stay in English in both locales", () => {
