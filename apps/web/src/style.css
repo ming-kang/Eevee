@@ -213,7 +213,7 @@
   .notice { @apply min-w-0 rounded-lg border border-line bg-surface px-3 py-2 text-muted; }
   .notice-from { @apply mb-1 inline-block text-[11px] font-medium tracking-wide text-muted/80 uppercase; }
   .date-divider { @apply my-1 flex items-center gap-3 text-[11px] text-muted/65 select-none; }
-  .date-divider::before, .date-divider::after { content: ""; @apply h-px flex-1; background: var(--ev-line); }
+  .date-divider::before, .date-divider::after { content: ""; @apply h-px flex-1; background: var(--ev-border); }
   .notice-action { @apply mt-2 inline-flex min-h-7 items-center gap-1 rounded-md px-2 text-xs font-semibold text-accent hover:bg-fill; }
   .notice-action > svg { @apply size-3.5; }
   .user-message { @apply max-w-[88%] self-end rounded-2xl rounded-br-md bg-fill px-4 py-2.5 leading-relaxed; font-family: var(--ev-font-prose); }
