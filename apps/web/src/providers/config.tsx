@@ -14,6 +14,7 @@ import {
   jsonObject,
   providerFieldPatch,
 } from "../provider-form.ts";
+import { Select } from "../select.tsx";
 import { showToast } from "../toast.tsx";
 import { ErrorLine } from "../ui.tsx";
 import { ApiSelect, HeadersEditor } from "./fields.tsx";
@@ -115,22 +116,20 @@ export function ProviderConfig({
                   onChange={(event) => setFields({ ...fields, name: event.target.value })}
                 />
               </label>
-              <label>
-                {t("Auth header")}
-                <select
-                  name="authHeader"
+              <div className="field">
+                <span>{t("Auth header")}</span>
+                <Select
+                  variant="field"
+                  ariaLabel={t("Auth header")}
                   value={authHeader === undefined ? "" : String(authHeader)}
-                  onChange={(event) =>
-                    setAuthHeader(
-                      event.target.value === "" ? undefined : event.target.value === "true",
-                    )
-                  }
-                >
-                  <option value="">{t("Default")}</option>
-                  <option value="true">{t("Force Bearer authorization")}</option>
-                  <option value="false">{t("Use API authentication")}</option>
-                </select>
-              </label>
+                  options={[
+                    { value: "", label: t("Default") },
+                    { value: "true", label: t("Force Bearer authorization") },
+                    { value: "false", label: t("Use API authentication") },
+                  ]}
+                  onChange={(next) => setAuthHeader(next === "" ? undefined : next === "true")}
+                />
+              </div>
             </div>
             <label>
               {t("Compatibility options (JSON)")}

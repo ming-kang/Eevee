@@ -1,6 +1,10 @@
 import { type CSSProperties, useLayoutEffect, useRef, useState } from "react";
 
-export function usePickerPopover(placement: "up" | "down", preferredWidth: number) {
+export function usePickerPopover(
+  placement: "up" | "down",
+  preferredWidth: number | "trigger",
+  minWidth = 180,
+) {
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState<CSSProperties>({});
   const trigger = useRef<HTMLButtonElement>(null);
@@ -17,7 +21,9 @@ export function usePickerPopover(placement: "up" | "down", preferredWidth: numbe
       if (!button) return;
       const rect = button.getBoundingClientRect();
       const viewport = document.documentElement;
-      const width = Math.min(preferredWidth, viewport.clientWidth - 16);
+      const desired =
+        preferredWidth === "trigger" ? Math.max(rect.width, minWidth) : preferredWidth;
+      const width = Math.min(desired, viewport.clientWidth - 16);
       const left = Math.max(8, Math.min(rect.left, viewport.clientWidth - width - 8));
       const north = rect.top - 16;
       const south = viewport.clientHeight - rect.bottom - 16;
@@ -50,6 +56,6 @@ export function usePickerPopover(placement: "up" | "down", preferredWidth: numbe
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);
     };
-  }, [open, placement, preferredWidth]);
+  }, [open, placement, preferredWidth, minWidth]);
   return { open, setOpen, close, position, trigger, popover };
 }

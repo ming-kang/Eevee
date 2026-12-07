@@ -28,6 +28,7 @@ import {
 import { OAuthPanel } from "./providers/auth.tsx";
 import { ProvidersTab } from "./providers/workspace.tsx";
 import { refreshReadiness } from "./readiness.tsx";
+import { Select } from "./select.tsx";
 import { showToast } from "./toast.tsx";
 import { Dialog, Empty, ErrorLine } from "./ui.tsx";
 
@@ -305,7 +306,7 @@ function ProfileEditor({
   );
 }
 
-const loadModels = (signal: AbortSignal) => api.listModels({ signal });
+const loadModels = (signal: AbortSignal) => api.listModels({ available: true, signal });
 
 function ModelsTab({ manage }: { manage: () => void }) {
   const { t } = useI18n();
@@ -354,29 +355,50 @@ function SkillsTab({ projectId }: { projectId?: string }) {
   return (
     <div className="stack">
       {projectId && (
-        <label>
-          {t("Scope")}
-          <select
-            name="skillsScope"
-            value={scope ?? ""}
-            onChange={(event) => setScope(event.target.value || undefined)}
-          >
-            <option value={projectId}>{t("Project")}</option>
-            <option value="">{t("Global")}</option>
-          </select>
-        </label>
+        <div className="settings-scope-row">
+          <span className="text-sm font-medium">{t("Scope")}</span>
+          <fieldset className="segments appearance-pair" aria-label={t("Scope")}>
+            <button
+              type="button"
+              className="tab"
+              aria-pressed={scope === projectId}
+              onClick={() => setScope(projectId)}
+            >
+              {t("Project")}
+            </button>
+            <button
+              type="button"
+              className="tab"
+              aria-pressed={!scope}
+              onClick={() => setScope(undefined)}
+            >
+              {t("Global")}
+            </button>
+          </fieldset>
+        </div>
       )}
       <ErrorLine message={action.error || error} />
       {data && !data.skills.length && <Empty>{t("No skills found.")}</Empty>}
       {data?.skills.map((skill) => (
-        <label className="skill-row" key={skill.path} title={skill.description}>
-          <span className="truncate">{skill.name}</span>
-          <select
-            name={`skillPolicy-${skill.name}`}
+        <div className="skill-row" key={skill.path} title={skill.description}>
+          <span className="truncate font-medium">{skill.name}</span>
+          <Select
+            ariaLabel={skill.name}
             disabled={action.busy}
             value={(scope ? skill.projectOverride : skill.globalOverride) ?? ""}
-            onChange={(event) => {
-              const mode = (event.target.value || null) as SkillTriggerMode | null;
+            options={[
+              {
+                value: "",
+                label: t("Default ({mode})", {
+                  mode: t(skillModes[skill.effectiveMode]),
+                }),
+              },
+              { value: "model", label: t("Model") },
+              { value: "user", label: t("User") },
+              { value: "disabled", label: t("Disabled") },
+            ]}
+            onChange={(selectedValue) => {
+              const mode = (selectedValue || null) as SkillTriggerMode | null;
               void action.run(async () => {
                 const policy = { ...(scope ? data.projectPolicy : data.globalPolicy) };
                 if (mode) policy[skill.name] = mode;
@@ -385,17 +407,8 @@ function SkillsTab({ projectId }: { projectId?: string }) {
                 setRevision((value) => value + 1);
               });
             }}
-          >
-            <option value="">
-              {t("Default ({mode})", {
-                mode: t(skillModes[skill.effectiveMode]),
-              })}
-            </option>
-            <option value="model">{t("Model")}</option>
-            <option value="user">{t("User")}</option>
-            <option value="disabled">{t("Disabled")}</option>
-          </select>
-        </label>
+          />
+        </div>
       ))}
       {data?.diagnostics.map((diagnostic) => (
         <ErrorLine key={diagnostic.path + diagnostic.message} message={diagnostic.message} />
@@ -533,6 +546,7 @@ function McpForm({
       </div>
       <SettingsForm
         label="Save server"
+        values={config}
         save={async () => {
           const id = name.trim();
           if (!id) throw new Error(t("Server name is required."));
@@ -581,21 +595,19 @@ function McpForm({
             </button>
           </div>
         )}
-        <label>
-          {t("Tool exposure")}
-          <select
-            name="mcpExposure"
+        <div className="field">
+          <span>{t("Tool exposure")}</span>
+          <Select
+            variant="field"
+            ariaLabel={t("Tool exposure")}
             value={typeof currentExposure === "string" ? currentExposure : ""}
-            onChange={(event) => setExposure(event.target.value)}
-          >
-            <option value="">{t("Default")}</option>
-            {MCP_EXPOSURES.map((value) => (
-              <option key={value} value={value}>
-                {t(mcpExposures[value])}
-              </option>
-            ))}
-          </select>
-        </label>
+            options={[
+              { value: "", label: t("Default") },
+              ...MCP_EXPOSURES.map((value) => ({ value, label: t(mcpExposures[value]) })),
+            ]}
+            onChange={setExposure}
+          />
+        </div>
         <ErrorLine message={exposure.error} />
         <label>
           {t("Configuration")}
@@ -642,17 +654,27 @@ function McpTab({ projectId }: { projectId?: string }) {
   return (
     <div className="stack">
       {projectId && (
-        <label>
-          {t("Scope")}
-          <select
-            name="mcpScope"
-            value={scope ?? ""}
-            onChange={(event) => setScope(event.target.value || undefined)}
-          >
-            <option value="">{t("Global")}</option>
-            <option value={projectId}>{t("Project")}</option>
-          </select>
-        </label>
+        <div className="settings-scope-row">
+          <span className="text-sm font-medium">{t("Scope")}</span>
+          <fieldset className="segments appearance-pair" aria-label={t("Scope")}>
+            <button
+              type="button"
+              className="tab"
+              aria-pressed={scope === projectId}
+              onClick={() => setScope(projectId)}
+            >
+              {t("Project")}
+            </button>
+            <button
+              type="button"
+              className="tab"
+              aria-pressed={!scope}
+              onClick={() => setScope(undefined)}
+            >
+              {t("Global")}
+            </button>
+          </fieldset>
+        </div>
       )}
       <ErrorLine message={error} />
       {data && (

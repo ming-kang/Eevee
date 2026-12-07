@@ -8,6 +8,7 @@ import { useState } from "react";
 import { api, useAction } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 import { headerRows, headerValues } from "../provider-form.ts";
+import { Select } from "../select.tsx";
 import { Dialog, ErrorLine } from "../ui.tsx";
 import { type DiscoveredModels, Discovery } from "./discovery.tsx";
 import { ApiSelect, HeadersEditor, SecretInput } from "./fields.tsx";
@@ -81,27 +82,27 @@ function Builtin({
         });
       }}
     >
-      <label>
-        {t("Provider")}
-        <select
-          name="builtinProvider"
-          required
+      <div className="field">
+        <span>{t("Provider")}</span>
+        <Select
+          variant="field"
+          searchable
+          searchPlaceholder={t("Search providers")}
+          ariaLabel={t("Provider")}
+          placeholder={t("Select from catalog")}
           disabled={action.busy}
           value={id}
-          onChange={(event) => {
-            setId(event.target.value);
+          options={candidates.map((item) => ({
+            value: item.id,
+            label: item.name,
+            ...(item.configured ? { hint: t("Configured") } : {}),
+          }))}
+          onChange={(next) => {
+            setId(next);
             setKey("");
           }}
-        >
-          <option value="">{t("Select from catalog")}</option>
-          {candidates.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.name}
-              {item.configured ? ` · ${t("Configured")}` : ""}
-            </option>
-          ))}
-        </select>
-      </label>
+        />
+      </div>
       {provider && (
         <>
           <div className="flex flex-wrap gap-2">
@@ -219,7 +220,14 @@ function Custom({
               onChange={(event) => setBaseUrl(event.target.value)}
             />
           </label>
-          <ApiSelect apis={catalog?.supportedApis ?? []} value={apiType} change={setApiType} />
+          <ApiSelect
+            apis={catalog?.supportedApis ?? []}
+            value={apiType}
+            change={(next) => {
+              setApiType(next);
+              resetProbe();
+            }}
+          />
         </div>
         <div className="grid gap-1.5">
           <p className="font-medium">{t("API key")}</p>
@@ -262,7 +270,7 @@ function Custom({
         >
           <ScanSearch /> {t(probe.busy ? "Probing…" : "Probe draft")}
         </button>
-        <button type="submit" className="primary" disabled={action.busy || probe.busy}>
+        <button type="submit" className="primary" disabled={!apiType || action.busy || probe.busy}>
           {t("Add provider")}
           {selected.length > 0 && ` + ${t("{count} models", { count: selected.length })}`}
         </button>

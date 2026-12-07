@@ -41,6 +41,7 @@ import {
   previewKind,
   workspaceUrl,
 } from "./preview.ts";
+import { Select } from "./select.tsx";
 import { showToast } from "./toast.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
 
@@ -538,19 +539,21 @@ function FileBrowser({
         <div className="workspace-switcher">
           <div className="flex items-center gap-2">
             <Folder className="size-4 shrink-0 text-muted" aria-hidden="true" />
-            <select
-              className="input"
-              aria-label={t("Switch workspace")}
+            <Select
+              variant="compact"
+              className="min-w-0 flex-1"
+              ariaLabel={t("Switch workspace")}
               value={selectedWorkspace ?? ""}
-              onChange={(event) => setWorkspacePath(event.target.value)}
-            >
-              <option value="">{t("All workspaces")}</option>
-              {project.workspaces.map((directory) => (
-                <option key={directory} value={directory} title={directory}>
-                  {directoryName(directory)}
-                </option>
-              ))}
-            </select>
+              options={[
+                { value: "", label: t("All workspaces") },
+                ...project.workspaces.map((directory) => ({
+                  value: directory,
+                  label: directoryName(directory),
+                  title: directory,
+                })),
+              ]}
+              onChange={setWorkspacePath}
+            />
           </div>
           {selectedWorkspace && (
             <div className="workspace-path truncate" title={selectedWorkspace}>

@@ -8,6 +8,7 @@ import { ScanSearch, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { api, useAction } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
+import { Select } from "../select.tsx";
 import { showToast } from "../toast.tsx";
 import { Dialog, ErrorLine } from "../ui.tsx";
 import { emptyThinkingLevels, matchModelFields, modelFields, modelPatch } from "./model-form.ts";
@@ -219,12 +220,17 @@ export function ModelEditor({
                 return (
                   <div key={level}>
                     <span>{level}</span>
-                    <select
-                      name={`thinking-${level}`}
-                      aria-label={t("{level} behavior", { level })}
+                    <Select
+                      variant="compact"
+                      minWidth={136}
+                      ariaLabel={t("{level} behavior", { level })}
                       value={rule.inherited ? "inherit" : rule.enabled ? "enabled" : "disabled"}
-                      onChange={(event) => {
-                        const value = event.target.value;
+                      options={[
+                        { value: "inherit", label: t("Inherit") },
+                        { value: "enabled", label: t("Enabled") },
+                        { value: "disabled", label: t("Disabled") },
+                      ]}
+                      onChange={(value) => {
                         setFields({
                           ...fields,
                           thinkingLevels: {
@@ -240,11 +246,7 @@ export function ModelEditor({
                           },
                         });
                       }}
-                    >
-                      <option value="inherit">{t("Inherit")}</option>
-                      <option value="enabled">{t("Enabled")}</option>
-                      <option value="disabled">{t("Disabled")}</option>
-                    </select>
+                    />
                     {rule.enabled && !rule.inherited && (
                       <input
                         name={`thinkingMap-${level}`}

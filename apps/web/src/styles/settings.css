@@ -54,6 +54,11 @@
   .settings-profile-model { @apply min-w-0; }
   .settings-profile-model > .picker-trigger { @apply min-h-9 w-full justify-between; }
   .settings-form + .settings-form { @apply border-t border-line pt-3; }
+  .settings-scope-row {
+    @apply flex items-center justify-between gap-4 pb-1;
+  }
+  .settings-scope-row .segments { @apply flex-none; }
+  .settings-scope-row .segments .tab { @apply min-w-18; }
   .settings-card, .skill-row {
     @apply border border-line bg-surface p-3.5;
     border-radius: var(--ev-radius-card);
@@ -66,7 +71,8 @@
     border-radius: var(--ev-radius-card);
   }
   .settings-choice[aria-current="true"] { @apply border-accent; background: var(--ev-accent-soft); }
-  .skill-row { @apply grid grid-cols-[minmax(0,1fr)_10rem] items-center gap-2; }
+  .skill-row { @apply flex min-h-13 items-center justify-between gap-3 py-2; }
+  .skill-row > .select-trigger { @apply max-w-full shrink-0; }
   .settings-content textarea.font-mono { @apply bg-surface text-[13px] leading-relaxed; }
   .settings-content .status[data-status="connected"] { background: var(--ev-positive-soft); color: var(--ev-positive); }
   .settings-content .status[data-status="auth_required"], .settings-content .status[data-status="degraded"] {

@@ -5,12 +5,13 @@ export function modelKey(model: Pick<ModelInfo, "provider" | "id">) {
 }
 
 export function groupModels(models: readonly ModelInfo[], query: string) {
+  const available = models.filter((model) => model.available);
   const search = query.trim().toLowerCase();
   if (search) {
     return [
       {
         provider: null,
-        models: models.filter((model) =>
+        models: available.filter((model) =>
           [model.name, model.id, model.provider].some((part) =>
             part.toLowerCase().includes(search),
           ),
@@ -19,7 +20,7 @@ export function groupModels(models: readonly ModelInfo[], query: string) {
     ];
   }
   const groups = new Map<string, ModelInfo[]>();
-  for (const model of models) {
+  for (const model of available) {
     const group = groups.get(model.provider);
     if (group) group.push(model);
     else groups.set(model.provider, [model]);

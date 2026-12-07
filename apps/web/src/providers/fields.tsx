@@ -2,6 +2,7 @@ import { Eye, EyeOff, Plus, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { useI18n } from "../i18n.tsx";
 import type { HeaderRow } from "../provider-form.ts";
+import { Select } from "../select.tsx";
 
 export function SecretInput({
   value,
@@ -66,21 +67,26 @@ export function ApiSelect({
   fallback?: string;
 }) {
   const { t } = useI18n();
+  const placeholder = fallback ?? t("Select API type");
+  const options = [
+    ...(fallback !== undefined ? [{ value: "", label: fallback }] : []),
+    ...[...new Set([...apis, ...(value ? [value] : [])])].map((api) => ({
+      value: api,
+      label: api,
+    })),
+  ];
   return (
-    <label>
-      {t("API type")}
-      <select
-        name="apiType"
-        required={fallback === undefined}
+    <div className="field">
+      <span>{t("API type")}</span>
+      <Select
+        variant="field"
+        ariaLabel={t("API type")}
         value={value}
-        onChange={(event) => change(event.target.value)}
-      >
-        <option value="">{fallback ?? t("Select API type")}</option>
-        {[...new Set([...apis, ...(value ? [value] : [])])].map((api) => (
-          <option key={api}>{api}</option>
-        ))}
-      </select>
-    </label>
+        placeholder={fallback === undefined ? placeholder : undefined}
+        options={options}
+        onChange={change}
+      />
+    </div>
   );
 }
 

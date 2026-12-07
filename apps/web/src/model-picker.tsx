@@ -75,7 +75,7 @@ export function ModelCascader({
   );
   const label = [
     current?.name ?? value?.modelId ?? t(emptyLabel ?? (allowDefault ? "Default" : "Choose model")),
-    value?.thinkingLevel && current?.reasoning
+    value?.thinkingLevel && (current ? current.reasoning : true)
       ? thinkingLevelLabel(value.thinkingLevel)
       : undefined,
   ]
@@ -368,7 +368,11 @@ export function ModelCascader({
                 {group.map((model) => renderRow(model, rows.indexOf(model)))}
               </div>
             ))}
-            {!rows.length && <div className="picker-group">{t("No matching models")}</div>}
+            {!groups.some((group) => group.models.length) && (
+              <div className="picker-group">
+                {t(query.trim() ? "No matching models" : "No model configured")}
+              </div>
+            )}
           </div>
           {manage && (
             <button

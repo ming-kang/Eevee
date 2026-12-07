@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { api, errorMessage, useAction } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 import { credentialSource } from "../provider-form.ts";
+import { Select } from "../select.tsx";
 import { showToast } from "../toast.tsx";
 import { ErrorLine } from "../ui.tsx";
 import { SecretInput } from "./fields.tsx";
@@ -197,21 +198,21 @@ export function OAuthPanel({
             });
           }}
         >
-          <label htmlFor={promptId}>
-            {promptLabel ?? prompt.message}
-            {prompt.type === "select" ? (
-              <select
+          {prompt.type === "select" ? (
+            <div className="field">
+              <span>{promptLabel ?? prompt.message}</span>
+              <Select
                 id={promptId}
+                variant="field"
+                ariaLabel={promptLabel ?? prompt.message}
                 value={input}
-                onChange={(event) => setInput(event.target.value)}
-              >
-                {prompt.options.map(({ id, label }) => (
-                  <option key={id} value={id}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            ) : (
+                options={prompt.options.map(({ id, label }) => ({ value: id, label }))}
+                onChange={setInput}
+              />
+            </div>
+          ) : (
+            <label htmlFor={promptId}>
+              {promptLabel ?? prompt.message}
               <input
                 id={promptId}
                 type={prompt.type === "secret" ? "password" : "text"}
@@ -220,8 +221,8 @@ export function OAuthPanel({
                 value={input}
                 onChange={(event) => setInput(event.target.value)}
               />
-            )}
-          </label>
+            </label>
+          )}
           <button
             className="primary justify-self-start"
             type="submit"

@@ -1,6 +1,10 @@
 @layer components {
   .picker-trigger { @apply inline-flex min-w-0 items-center gap-1.5; }
-  .picker-trigger > svg { @apply size-3 text-subtle; }
+  .picker-trigger > svg {
+    @apply size-3 shrink-0 text-subtle;
+    transition: transform var(--ev-fast) var(--ev-ease-out);
+  }
+  .picker-trigger[aria-expanded="true"] > svg { transform: rotate(180deg); }
   .composer-footer .picker-trigger { max-width: min(18rem, 55%); }
   .picker-surface {
     @apply rounded-(--ev-radius) bg-surface text-ink;
@@ -10,7 +14,21 @@
     @apply fixed m-0 min-h-0 flex-col overflow-visible border-0 p-1;
     inset: auto;
   }
-  .picker-popover:popover-open { display: flex; }
+  .picker-popover:popover-open {
+    display: flex;
+    animation: ev-rise var(--ev-fast) var(--ev-ease-out);
+  }
+  .select-trigger { @apply justify-between; }
+  .select-trigger-field {
+    @apply min-h-[38px] w-full px-3 py-2 text-sm font-normal;
+    background: var(--ev-control-bg);
+  }
+  .select-trigger-compact {
+    @apply min-h-8 w-full px-2.5 py-1 text-xs font-medium;
+    background: var(--ev-control-bg);
+  }
+  .select-option[aria-selected="true"] { @apply font-medium text-ink; }
+  .select-hint { @apply shrink-0 text-[11px] text-subtle; }
   .picker-scroll { @apply max-h-[min(24rem,50vh)] flex-auto overscroll-contain; }
   .model-search { @apply relative shrink-0 px-1 pt-1 pb-2; }
   .model-search > svg { @apply pointer-events-none absolute top-3.5 left-3.5 size-3.5 text-subtle; }

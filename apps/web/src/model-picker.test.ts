@@ -43,7 +43,11 @@ test("model search matches names, ids, and providers while empty search groups b
   const opus = fixture("anthropic", "c-46", "Claude Opus");
   const flash = fixture("google", "g-flash", "Gemini Flash");
   const haiku = fixture("anthropic", "c-45", "Claude Haiku");
-  const models = [opus, flash, haiku];
+  const unavailable: ModelInfo = {
+    ...fixture("openai", "gpt-5", "GPT-5"),
+    available: false,
+  };
+  const models = [opus, unavailable, flash, haiku];
   assert.deepEqual(groupModels(models, " "), [
     { provider: "anthropic", models: [opus, haiku] },
     { provider: "google", models: [flash] },
@@ -51,6 +55,7 @@ test("model search matches names, ids, and providers while empty search groups b
   assert.deepEqual(groupModels(models, " CLAUDE "), [{ provider: null, models: [opus, haiku] }]);
   assert.deepEqual(groupModels(models, "g-flash"), [{ provider: null, models: [flash] }]);
   assert.deepEqual(groupModels(models, "ANTHROPIC"), [{ provider: null, models: [opus, haiku] }]);
+  assert.deepEqual(groupModels(models, "gpt"), [{ provider: null, models: [] }]);
   assert.deepEqual(groupModels(models, "missing"), [{ provider: null, models: [] }]);
 });
 
