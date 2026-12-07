@@ -22,17 +22,20 @@ export function createProgram(env: NodeJS.ProcessEnv = process.env): Command {
     .description("Start Eevee and open the Web UI")
     .option("--foreground", "Run in the foreground")
     .option("--port <port>", "Port to listen on", env.EEVEE_PORT ?? "4173")
-    .action(async ({ foreground, port }: { foreground?: boolean; port: string }) => {
-      const parsedPort = Number(port);
-      if (!/^\d+$/.test(port) || !Number.isInteger(parsedPort) || parsedPort > 65535) {
-        throw new Error("Port must be an integer between 0 and 65535");
-      }
-      if (foreground) {
-        await runForegroundEngine(env, parsedPort);
-      } else {
-        await startEngine(entry, env, parsedPort);
-      }
-    });
+    .option("--no-open", "Do not open the Web UI in a browser")
+    .action(
+      async ({ foreground, port, open }: { foreground?: boolean; port: string; open: boolean }) => {
+        const parsedPort = Number(port);
+        if (!/^\d+$/.test(port) || !Number.isInteger(parsedPort) || parsedPort > 65535) {
+          throw new Error("Port must be an integer between 0 and 65535");
+        }
+        if (foreground) {
+          await runForegroundEngine(env, parsedPort, { open });
+        } else {
+          await startEngine(entry, env, parsedPort, { open });
+        }
+      },
+    );
 
   program
     .command("stop")

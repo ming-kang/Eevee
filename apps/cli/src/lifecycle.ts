@@ -52,7 +52,45 @@ export async function getEngineStatus(
   }
 }
 
-export async function runForegroundEngine(env: NodeJS.ProcessEnv, port: number): Promise<void> {
+export type StartOptions = {
+  readonly open?: boolean;
+};
+
+export function extractStartupFailureDetail(logChunk: string): string | undefined {
+  const lines = logChunk
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (lines.length === 0) return undefined;
+  const nonFrames = lines.filter((line) => !line.startsWith("at "));
+  const detail = nonFrames.at(-1) ?? lines[0];
+  return detail && detail.length > 240 ? `${detail.slice(0, 237)}...` : detail;
+}
+
+async function readAppendedLog(filePath: string, offset: number): Promise<string> {
+  try {
+    const handle = await open(filePath, "r");
+    try {
+      const { size } = await handle.stat();
+      const start = size >= offset ? offset : 0;
+      const length = Math.min(size - start, 8192);
+      if (length <= 0) return "";
+      const buffer = Buffer.alloc(length);
+      const { bytesRead } = await handle.read(buffer, 0, length, start);
+      return buffer.subarray(0, bytesRead).toString("utf8");
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return "";
+  }
+}
+
+export async function runForegroundEngine(
+  env: NodeJS.ProcessEnv,
+  port: number,
+  options: StartOptions = {},
+): Promise<void> {
   const background = env.EEVEE_BACKGROUND === "1";
   const { root } = dataDirLayout(resolveDataDir(env));
   const stop = Promise.withResolvers<void>();
@@ -82,7 +120,7 @@ export async function runForegroundEngine(env: NodeJS.ProcessEnv, port: number):
     console.log(`Eevee is running at ${handle.url} (pid ${handle.state.pid})`);
     if (!background) {
       showCrashNotices(env);
-      openBrowser(handle.url);
+      if (options.open !== false) openBrowser(handle.url);
     }
     await stop.promise;
     await handle.close();
@@ -98,14 +136,17 @@ export async function startEngine(
   entry: string,
   env: NodeJS.ProcessEnv,
   port: number,
+  options: StartOptions = {},
 ): Promise<void> {
   const layout = dataDirLayout(resolveDataDir(env));
   let state = await getEngineStatus(env);
   if (state === undefined) {
     await mkdir(layout.root, { recursive: true });
     const log = await open(layout.daemonLogFile, "a", 0o600);
-    const child = (() => {
+    let logOffset = 0;
+    const child = await (async () => {
       try {
+        logOffset = (await log.stat()).size;
         return spawn(
           process.execPath,
           [...process.execArgv, entry, "start", "--foreground", "--port", String(port)],
@@ -117,7 +158,7 @@ export async function startEngine(
           },
         );
       } finally {
-        void log.close();
+        await log.close();
       }
     })();
     let spawnError: Error | undefined;
@@ -136,11 +177,20 @@ export async function startEngine(
         if (pid === undefined || !isProcessAlive(pid)) break;
       }
     } while (Date.now() < deadline);
-    if (!state) throw new Error(`Eevee did not start; see ${layout.daemonLogFile}`);
+    if (!state) {
+      const detail = extractStartupFailureDetail(
+        await readAppendedLog(layout.daemonLogFile, logOffset),
+      );
+      throw new Error(
+        detail
+          ? `Eevee did not start: ${detail} (see ${layout.daemonLogFile})`
+          : `Eevee did not start; see ${layout.daemonLogFile}`,
+      );
+    }
   }
   console.log(`Eevee is running at ${state.url} (pid ${state.pid})`);
   showCrashNotices(env);
-  openBrowser(state.url);
+  if (options.open !== false) openBrowser(state.url);
 }
 
 export async function stopEngine(env: NodeJS.ProcessEnv): Promise<void> {
