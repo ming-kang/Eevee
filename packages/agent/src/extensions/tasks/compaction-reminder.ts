@@ -41,20 +41,26 @@ export async function findLatestCompaction(
 
 export function createCompactionReminderHook(): HookRegistration {
   const remindedCompaction = new Map<ConversationId, EntryId>();
+  const pending = new Map<ConversationId, EntryId>();
 
-  const remember = (conversationId: ConversationId, entryId: EntryId): void => {
-    remindedCompaction.delete(conversationId);
-    remindedCompaction.set(conversationId, entryId);
-    if (remindedCompaction.size > MAX_REMINDED_CONVERSATIONS) {
-      const oldest = remindedCompaction.keys().next().value;
+  const remember = (
+    entries: Map<ConversationId, EntryId>,
+    conversationId: ConversationId,
+    entryId: EntryId,
+  ): void => {
+    entries.delete(conversationId);
+    entries.set(conversationId, entryId);
+    if (entries.size > MAX_REMINDED_CONVERSATIONS) {
+      const oldest = entries.keys().next().value;
       if (oldest !== undefined) {
-        remindedCompaction.delete(oldest);
+        entries.delete(oldest);
       }
     }
   };
 
   return hook(GenerationTask, {
     beforeRequest: async (request, api, context) => {
+      pending.delete(api.conversationId);
       const records = await listConversationTasks(api, api.conversationId, context);
       const active = records.filter((record) => isTaskActiveStatus(record.status));
       if (active.length === 0) return undefined;
@@ -65,17 +71,17 @@ export function createCompactionReminderHook(): HookRegistration {
         return undefined;
       }
       if (remindedCompaction.get(api.conversationId) === latestCompaction.id) {
-        remember(api.conversationId, latestCompaction.id);
+        remember(remindedCompaction, api.conversationId, latestCompaction.id);
         return undefined;
       }
 
-      remember(api.conversationId, latestCompaction.id);
       const compactionTime = latestCompaction.model?.[0]?.timestamp;
       const preCompactionActive =
         compactionTime === undefined
           ? active
           : active.filter((record) => record.startedAt <= compactionTime);
       if (preCompactionActive.length === 0) return undefined;
+      remember(pending, api.conversationId, latestCompaction.id);
 
       const reminder =
         "Active background tasks from before compaction are still running in this conversation. " +
@@ -91,6 +97,17 @@ export function createCompactionReminderHook(): HookRegistration {
           },
         ],
       };
+    },
+    afterResponse: (message, api) => {
+      const entryId = pending.get(api.conversationId);
+      pending.delete(api.conversationId);
+      if (
+        entryId !== undefined &&
+        message.stopReason !== "error" &&
+        message.stopReason !== "aborted"
+      ) {
+        remember(remindedCompaction, api.conversationId, entryId);
+      }
     },
   });
 }

@@ -1,4 +1,10 @@
-import { contentText, getCurrentSystemMessage, type Usage } from "@earendil-works/pi-ai";
+import {
+  type Context,
+  contentText,
+  getCurrentSystemMessage,
+  retryAssistantCall,
+  type Usage,
+} from "@earendil-works/pi-ai";
 import {
   AgentDoc,
   type CompactionReason,
@@ -96,29 +102,31 @@ export function createCachedCompactionExtension(options?: CachedCompactionOption
               model.maxTokens > 0 ? Math.min(requestedMax, model.maxTokens) : requestedMax;
 
             const { deferred: _deferred, ...forwarded } = options?.streamOptions ?? {};
-            const response = await api.models.completeSimple(
-              model,
-              {
-                messages: [
-                  ...messages,
-                  {
-                    role: "user",
-                    content: [
-                      { type: "text", text: summaryInstruction(kept, compaction.instructions) },
-                    ],
-                    timestamp: api.now(),
-                  },
-                ],
-              },
-              {
-                ...forwarded,
-                maxTokens,
-                signal: context.abortSignal,
-                telemetry: context.telemetry,
-                disableContinuation: true,
-                ...(sessionId === undefined ? {} : { sessionId }),
-                ...(thinkingLevel === "off" ? {} : { reasoning: thinkingLevel }),
-              },
+            const summaryContext: Context = {
+              messages: [
+                ...messages,
+                {
+                  role: "user",
+                  content: [
+                    { type: "text", text: summaryInstruction(kept, compaction.instructions) },
+                  ],
+                  timestamp: api.now(),
+                },
+              ],
+            };
+            const response = await retryAssistantCall(
+              () =>
+                api.models.completeSimple(model, summaryContext, {
+                  ...forwarded,
+                  maxTokens,
+                  signal: context.abortSignal,
+                  telemetry: context.telemetry,
+                  disableContinuation: true,
+                  ...(sessionId === undefined ? {} : { sessionId }),
+                  ...(thinkingLevel === "off" ? {} : { reasoning: thinkingLevel }),
+                }),
+              { enabled: true, maxRetries: 2, baseDelayMs: 200 },
+              context.abortSignal,
             );
             if (context.abortSignal?.aborted === true || response.stopReason === "aborted") {
               return undefined;

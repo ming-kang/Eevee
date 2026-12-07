@@ -1,4 +1,4 @@
-import type { Models, ModelThinkingLevel, Usage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Models, ModelThinkingLevel, Usage } from "@earendil-works/pi-ai";
 import { fitTokens, oneLine } from "./text.ts";
 import { LINE_TOKENS } from "./view.ts";
 
@@ -25,6 +25,15 @@ export type Summarize = (
 ) => Promise<SummaryResult>;
 
 const MAX_TOKENS = 32_000;
+
+export class SummaryResponseError extends Error {
+  readonly response: AssistantMessage;
+
+  constructor(response: AssistantMessage) {
+    super(response.errorMessage ?? `The summary ended ${response.stopReason}`);
+    this.response = response;
+  }
+}
 
 export const SUMMARY_PROMPT = `Compress <input> into one line of at most about ${LINE_TOKENS} tokens (about ${LINE_TOKENS} CJK characters or ${LINE_TOKENS * 4} other characters).
 
@@ -66,7 +75,7 @@ export function createSummarizer(
       },
     );
     if (reply.stopReason === "error" || reply.stopReason === "aborted") {
-      throw new Error(reply.errorMessage ?? `The summary ended ${reply.stopReason}`);
+      throw new SummaryResponseError(reply);
     }
     const text = oneLine(
       reply.content.map((part) => (part.type === "text" ? part.text : "")).join(""),

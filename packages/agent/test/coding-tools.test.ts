@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import type { ToolDiagnostic, ToolExecutionApi } from "@earendil-works/pi-durable";
 import type { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { parseGrepToolDetails } from "@eevee/protocol";
+import { withFileMutationQueue } from "../src/extensions/coding-tools/file-mutation-queue.ts";
 import {
   createCodingToolsExtension,
   createReadonlyToolsExtension,
@@ -36,6 +37,64 @@ async function withEnv(
     await fixture.cleanup();
   }
 }
+
+test("file mutation queue serializes normalized paths, not other files, and survives failure", async () => {
+  await withEnv(async (env) => {
+    const path = join(env.cwd, "target.txt");
+    const gate = Promise.withResolvers<void>();
+    const entered: string[] = [];
+    const first = withFileMutationQueue(path, async () => {
+      entered.push("first");
+      await gate.promise;
+      throw new Error("mutation failed");
+    });
+    const firstFailed = assert.rejects(first, /mutation failed/);
+    const second = withFileMutationQueue(`${env.cwd}/folder/../target.txt`, () =>
+      entered.push("second"),
+    );
+    await withFileMutationQueue(join(env.cwd, "different.txt"), () => entered.push("parallel"));
+    assert.deepEqual(entered, ["first", "parallel"]);
+    gate.resolve();
+    await Promise.all([firstFailed, second]);
+    assert.deepEqual(entered, ["first", "parallel", "second"]);
+  });
+});
+
+test("native searches and a non-local execution environment agree on matches and ignored paths", async () => {
+  await withEnv(async (env) => {
+    await writeFile(join(env.cwd, "visible.txt"), "needle\n");
+    await writeFile(join(env.cwd, "ignored.txt"), "needle\n");
+    await writeFile(join(env.cwd, ".gitignore"), "ignored.txt\n");
+    const simulatedRemote = new Proxy(env, {
+      getPrototypeOf: () => Object.prototype,
+      get(target, key) {
+        const value = Reflect.get(target, key, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    for (const search of [
+      (api: ToolExecutionApi) => findTool.execute({ pattern: "*.txt" }, api, BACKGROUND_CONTEXT),
+      (api: ToolExecutionApi) => grepTool.execute({ pattern: "needle" }, api, BACKGROUND_CONTEXT),
+    ]) {
+      const local = outputText(await search(apiFor(env)));
+      assert.match(local, /visible\.txt/);
+      assert.doesNotMatch(local, /ignored\.txt/);
+      assert.equal(outputText(await search(apiFor(simulatedRemote))), local);
+    }
+    const aborted = withAbortSignal(
+      AbortSignal.abort(new Error("search cancelled")),
+      BACKGROUND_CONTEXT,
+    );
+    await assert.rejects(
+      grepTool.execute({ pattern: "needle" }, apiFor(env), aborted),
+      /search cancelled/,
+    );
+    await assert.rejects(
+      findTool.execute({ pattern: "*.txt" }, apiFor(env), aborted),
+      /search cancelled/,
+    );
+  });
+});
 
 test("ls lists entries sorted case-insensitively with directory suffixes", async () => {
   await withEnv(async (env) => {

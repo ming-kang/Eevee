@@ -105,6 +105,7 @@ export async function walkFiles(
     base: string,
     inherited: readonly IgnoreRule[],
   ): Promise<void> {
+    context.abortSignal?.throwIfAborted();
     if (truncated) return;
     let rules = inherited;
     if (respectGitignore && base !== "") {
@@ -114,6 +115,7 @@ export async function walkFiles(
     const listing = await env.listDir(dir, context);
     if (!listing.ok) return;
     for (const entry of [...listing.value].sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      context.abortSignal?.throwIfAborted();
       if (truncated) return;
       if (entry.name === ".git") continue;
       const relative = base === "" ? entry.name : `${base}/${entry.name}`;

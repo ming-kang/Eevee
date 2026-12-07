@@ -34,6 +34,7 @@ import {
   type Summarize,
   type SummaryTask,
 } from "../src/index.ts";
+import { SummaryResponseError } from "../src/summarizer.ts";
 
 function makeUsage(input: number, output: number, extra?: Partial<Usage>): Usage {
   return {
@@ -701,6 +702,53 @@ function deferred<T = void>() {
   });
   return { promise, resolve, reject };
 }
+
+test("Dreamer retries transient provider failures before permanent provider failures", async () => {
+  const { harness } = await openHarness(new MemoryStorage());
+  try {
+    const conv = await harness.createConversation(
+      { ownership: { kind: "ownerless" } },
+      BACKGROUND_CONTEXT,
+    );
+    const store = await MemoryStore.open(harness, conv.id, BACKGROUND_CONTEXT);
+    const order: string[] = [];
+    const dreamer = new Dreamer({
+      store,
+      pager: pagerFor(conv),
+      context: BACKGROUND_CONTEXT,
+      retryBaseMs: 20,
+      retryMaxMs: 100,
+      onError: () => {},
+      summarizer:
+        () =>
+        async ({ input }) => {
+          const label = input[0]?.includes("auth") ? "auth" : "transient";
+          const retried = order.includes(label);
+          order.push(label);
+          if (!retried)
+            throw new SummaryResponseError(
+              fauxAssistantMessage("", {
+                stopReason: "error",
+                errorMessage: label === "auth" ? "401 Invalid API key" : "503 Service Unavailable",
+              }),
+            );
+          return { text: label };
+        },
+    });
+    try {
+      await writeUserEntry(conv, `auth ${"token ".repeat(220)}`);
+      await writeUserEntry(conv, `transient ${"token ".repeat(220)}`);
+      dreamer.wake();
+      await waitUntil(() => store.node(leafSpan(1)) === "transient");
+      assert.deepEqual(order.slice(0, 3), ["auth", "transient", "transient"]);
+      assert.equal(dreamer.status().lastError, "401 Invalid API key");
+    } finally {
+      await dreamer.close();
+    }
+  } finally {
+    await harness.close(BACKGROUND_CONTEXT);
+  }
+});
 
 test("Dreamer.status() tracks failing and lastError across summarize retries and clears on recovery", async () => {
   const storage = new MemoryStorage();

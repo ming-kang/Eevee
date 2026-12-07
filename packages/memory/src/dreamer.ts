@@ -1,4 +1,5 @@
 import type { Context } from "@earendil-works/chord/context";
+import { isRetryableAssistantError } from "@earendil-works/pi-ai";
 import type {
   CommitObservation,
   Cursor,
@@ -10,7 +11,7 @@ import type {
 import { leafOf, proseOf, sourceOf } from "./leaf.ts";
 import { labelOf, leafSpan, mergeDue, parentOf, partnerOf, type Span, splitSpan } from "./span.ts";
 import type { MemoryStore, NodeUsage } from "./store.ts";
-import type { Summarize, SummaryTask } from "./summarizer.ts";
+import { type Summarize, SummaryResponseError, type SummaryTask } from "./summarizer.ts";
 import { clipMiddle, estimateTokens, fitTokens, oneLine } from "./text.ts";
 import { LINE_TOKENS, leafPreview } from "./view.ts";
 
@@ -439,7 +440,9 @@ export class Dreamer {
     const retryCount = (existing?.retryCount ?? 0) + 1;
     const baseMs = this.#deps.retryBaseMs ?? RETRY_MS;
     const maxMs = this.#deps.retryMaxMs ?? MAX_RETRY_MS;
-    const delay = Math.min(baseMs * 2 ** (retryCount - 1), maxMs);
+    const permanent =
+      error instanceof SummaryResponseError && !isRetryableAssistantError(error.response);
+    const delay = permanent ? maxMs : Math.min(baseMs * 2 ** (retryCount - 1), maxMs);
     const message = errorMessage(error);
     const seq = ++this.#errorSeq;
     if (existing !== undefined) {

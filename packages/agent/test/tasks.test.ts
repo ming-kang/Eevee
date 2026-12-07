@@ -2055,7 +2055,9 @@ test("compaction reminder hook clears conversation state on ResetEntry and bound
   const hookReg = createCompactionReminderHook();
   const handlers = hookReg.handlers as Partial<GenerationHooks>;
   assert.ok(handlers.beforeRequest);
+  assert.ok(handlers.afterResponse);
   const beforeRequest = handlers.beforeRequest;
+  const afterResponse = handlers.afterResponse;
 
   const entriesByConv = new Map<ConversationId, EntryRecord[]>();
   const tasksByConv = new Map<ConversationId, BackgroundTaskRecord[]>();
@@ -2093,6 +2095,13 @@ test("compaction reminder hook clears conversation state on ResetEntry and bound
 
   const first = await beforeRequest({ messages: [] }, makeApi(c1), BACKGROUND_CONTEXT);
   assert.ok(first !== undefined);
+  await afterResponse(
+    fauxAssistantMessage("", { stopReason: "error", errorMessage: "429 Too Many Requests" }),
+    makeApi(c1),
+    BACKGROUND_CONTEXT,
+  );
+  assert.ok(await beforeRequest({ messages: [] }, makeApi(c1), BACKGROUND_CONTEXT));
+  await afterResponse(fauxAssistantMessage("done"), makeApi(c1), BACKGROUND_CONTEXT);
   assert.equal(
     await beforeRequest({ messages: [] }, makeApi(c1), BACKGROUND_CONTEXT),
     undefined,
@@ -2122,6 +2131,7 @@ test("compaction reminder hook clears conversation state on ResetEntry and bound
     (await beforeRequest({ messages: [] }, makeApi(c1), BACKGROUND_CONTEXT)) !== undefined,
     "clearing on ResetEntry allows reminding again after reset",
   );
+  await afterResponse(fauxAssistantMessage("done"), makeApi(c1), BACKGROUND_CONTEXT);
 
   for (let i = 2; i <= MAX_REMINDED_CONVERSATIONS + 5; i += 1) {
     const cid = i as ConversationId;
@@ -2135,6 +2145,7 @@ test("compaction reminder hook clears conversation state on ResetEntry and bound
       },
     ]);
     await beforeRequest({ messages: [] }, makeApi(cid), BACKGROUND_CONTEXT);
+    await afterResponse(fauxAssistantMessage("done"), makeApi(cid), BACKGROUND_CONTEXT);
   }
 
   assert.ok(

@@ -10,8 +10,10 @@ import {
   formatTruncatedListing,
   matchGlob,
   requireEnv,
+  WALK_MAX_ENTRIES,
   walkFiles,
 } from "./listings.ts";
+import { nativeSearch } from "./native-search.ts";
 
 const DEFAULT_LIMIT = 100;
 const MAX_FILE_BYTES = 32 * 1024 * 1024;
@@ -104,6 +106,7 @@ export const grepTool = withToolPromptMeta(
     replay: "safe",
     structuredOutputSchema: grepStructuredOutput,
     execute: async (args, api, context) => {
+      context.abortSignal?.throwIfAborted();
       const checked = requireEnv(api);
       if (!checked.ok) return checked.result;
       const { env } = checked;
@@ -118,7 +121,10 @@ export const grepTool = withToolPromptMeta(
           "invalid_regex",
         );
       }
-      const effectiveLimit = Math.max(1, Math.floor(args.limit ?? DEFAULT_LIMIT));
+      const effectiveLimit = Math.min(
+        WALK_MAX_ENTRIES,
+        Math.max(1, Math.floor(args.limit ?? DEFAULT_LIMIT)),
+      );
       const contextLines = Math.max(0, Math.floor(args.context ?? 0));
 
       const resolved = await env.absolutePath(args.path ?? ".", context);
@@ -131,12 +137,53 @@ export const grepTool = withToolPromptMeta(
       if (info.value.kind === "file") {
         targets.push({ path: resolved.value, display: resolved.value });
       } else if (info.value.kind === "directory") {
-        const listing = await walkFiles(env, args.path ?? ".", context);
+        const accepts = (path: string) => args.glob === undefined || matchGlob(args.glob, path);
+        const native =
+          args.pattern !== "" &&
+          !/\r|\n/.test(args.pattern) &&
+          (args.literal === true || !/[\\^$?]/.test(args.pattern))
+            ? await nativeSearch(
+                env,
+                resolved.value,
+                "rg",
+                [
+                  "--no-config",
+                  "--files-with-matches",
+                  "--text",
+                  "--null",
+                  "--sort",
+                  "path",
+                  "--hidden",
+                  "--no-require-git",
+                  "--no-ignore-global",
+                  "--glob",
+                  "!.git",
+                  "--max-filesize",
+                  String(MAX_FILE_BYTES),
+                  ...(args.literal === true ? ["--fixed-strings"] : []),
+                  ...(args.ignoreCase === true ? ["--ignore-case"] : []),
+                  "--",
+                  args.pattern,
+                  ".",
+                ],
+                accepts,
+                WALK_MAX_ENTRIES,
+                context,
+              )
+            : undefined;
+        const listing =
+          native === undefined
+            ? await walkFiles(env, args.path ?? ".", context)
+            : {
+                ok: true as const,
+                truncated: native.truncated,
+                entries: native.paths.map((path) => ({ path, kind: "file" as const })),
+              };
         if (!listing.ok) return errorResult(listing.error, "walk_error");
         listingTruncated = listing.truncated;
         for (const entry of listing.entries) {
           if (entry.kind !== "file") continue;
-          if (args.glob !== undefined && !matchGlob(args.glob, entry.path)) continue;
+          if (!accepts(entry.path)) continue;
           const joined = await env.joinPath([resolved.value, ...entry.path.split("/")], context);
           targets.push({
             path: joined.ok ? joined.value : `${resolved.value}/${entry.path}`,
@@ -181,6 +228,7 @@ export const grepTool = withToolPromptMeta(
       };
 
       for (const target of targets) {
+        context.abortSignal?.throwIfAborted();
         if (doneScanning) break;
         if (limitHit && matchLimitReached) break;
         const read = await readSearchableLines(env, target.path, context);

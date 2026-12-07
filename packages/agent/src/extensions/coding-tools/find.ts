@@ -7,8 +7,10 @@ import {
   formatTruncatedListing,
   matchGlob,
   requireEnv,
+  WALK_MAX_ENTRIES,
   walkFiles,
 } from "./listings.ts";
+import { nativeSearch } from "./native-search.ts";
 
 const DEFAULT_LIMIT = 1000;
 
@@ -34,18 +36,50 @@ export const findTool = withToolPromptMeta(
     replay: "safe",
     structuredOutputSchema: findStructuredOutput,
     execute: async (args, api, context) => {
+      context.abortSignal?.throwIfAborted();
       const checked = requireEnv(api);
       if (!checked.ok) return checked.result;
       const { env } = checked;
 
-      const effectiveLimit = Math.max(1, Math.floor(args.limit ?? DEFAULT_LIMIT));
-      const listing = await walkFiles(env, args.path ?? ".", context);
+      const effectiveLimit = Math.min(
+        WALK_MAX_ENTRIES,
+        Math.max(1, Math.floor(args.limit ?? DEFAULT_LIMIT)),
+      );
+      const root = await env.absolutePath(args.path || ".", context);
+      const accepts = (path: string) => matchGlob(args.pattern, path);
+      const native = root.ok
+        ? await nativeSearch(
+            env,
+            root.value,
+            "fd",
+            ["--print0", "--hidden", "--no-require-git", "--exclude", ".git", "--", "."],
+            accepts,
+            effectiveLimit + 1,
+            context,
+          )
+        : undefined;
+      const listing =
+        native === undefined || !root.ok
+          ? await walkFiles(env, args.path ?? ".", context)
+          : {
+              ok: true as const,
+              truncated: native.truncated && native.paths.length <= effectiveLimit,
+              entries: await Promise.all(
+                native.paths.slice(0, effectiveLimit + 1).map(async (path) => {
+                  const fullPath = await env.joinPath([root.value, ...path.split("/")], context);
+                  const info = fullPath.ok
+                    ? await env.fileInfo(fullPath.value, context)
+                    : undefined;
+                  return { path, kind: info?.ok ? info.value.kind : "file" };
+                }),
+              ),
+            };
       if (!listing.ok) return errorResult(listing.error, "walk_error");
 
       const matched: string[] = [];
       let resultLimitReached = false;
       for (const entry of listing.entries) {
-        if (!matchGlob(args.pattern, entry.path)) continue;
+        if (!accepts(entry.path)) continue;
         if (matched.length >= effectiveLimit) {
           resultLimitReached = true;
           break;

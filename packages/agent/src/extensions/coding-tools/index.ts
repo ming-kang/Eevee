@@ -1,4 +1,6 @@
+import type { JsonValue } from "@earendil-works/chord/json";
 import { defineExtension, type ToolRegistration } from "@earendil-works/pi-durable";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import {
   type BashToolOptions,
@@ -11,6 +13,7 @@ import {
   type PowerShellToolOptions,
 } from "@earendil-works/pi-durable/tools";
 import { withToolPromptMeta } from "../../context/tool-meta.ts";
+import { withFileMutationQueue } from "./file-mutation-queue.ts";
 import { findTool } from "./find.ts";
 import { grepTool } from "./grep.ts";
 import { lsTool } from "./ls.ts";
@@ -53,14 +56,36 @@ export function createReadonlyToolsExtension(options?: { images?: ImageProcessor
   });
 }
 
+function queueLocalMutations<S extends object, D extends JsonValue>(
+  tool: ToolRegistration<S, D>,
+): ToolRegistration<S, D> {
+  return {
+    ...tool,
+    async execute(args, api, context) {
+      const execute = () => tool.execute(args, api, context);
+      if (
+        !(api.env instanceof NodeExecutionEnv) ||
+        typeof args !== "object" ||
+        args === null ||
+        !("path" in args) ||
+        typeof args.path !== "string"
+      )
+        return execute();
+      const absolute = await api.env.absolutePath(args.path, context);
+      if (!absolute.ok) return execute();
+      return withFileMutationQueue(absolute.value, execute);
+    },
+  };
+}
+
 export function createCodingToolsExtension(options: CodingToolsOptions = {}) {
-  const writeTool = withToolPromptMeta(createWriteTool(), {
+  const writeTool = withToolPromptMeta(queueLocalMutations(createWriteTool()), {
     promptSnippet: "Create or overwrite files",
     promptGuidelines: [
       "Use write only for new files or complete rewrites; prefer edit for changes to existing files.",
     ],
   });
-  const editTool = withToolPromptMeta(createEditTool(), {
+  const editTool = withToolPromptMeta(queueLocalMutations(createEditTool()), {
     promptSnippet:
       "Make precise file edits with exact text replacement, including multiple disjoint edits in one call",
     promptGuidelines: [

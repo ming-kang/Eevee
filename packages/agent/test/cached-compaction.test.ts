@@ -535,6 +535,41 @@ test("toolCall or error responses during cached compaction fall back cleanly to 
   }
 });
 
+test("cached compaction retries a transient provider response before falling back", async () => {
+  const events: CachedCompactionEvent[] = [];
+  const th = await createTestHarness({
+    extensions: [
+      createCodingToolsExtension(),
+      createCachedCompactionExtension({ onCompact: (event) => events.push(event) }),
+    ],
+    settings: {
+      compaction: { enabled: true, keepRecentTokens: 15, reserveTokens: 1000, backgroundTokens: 0 },
+    },
+  });
+  try {
+    th.faux.setResponses([
+      fauxAssistantMessage("First turn response with enough words to compact."),
+      fauxAssistantMessage("Second turn stays kept in the tail."),
+      fauxAssistantMessage("", { stopReason: "error", errorMessage: "503 Service Unavailable" }),
+      fauxAssistantMessage("Recovered cached summary."),
+    ]);
+    const conversation = await th.createConversation();
+    await submitAndWait(conversation, "Turn one prompt");
+    await submitAndWait(conversation, "Turn two prompt");
+    const taskId = await conversation.compact(undefined, BACKGROUND_CONTEXT);
+    await th.harness.waitForTask(taskId, BACKGROUND_CONTEXT);
+    await conversation.waitForIdle(BACKGROUND_CONTEXT);
+    assert.equal(events.length, 1);
+    assert.ok(
+      (await compactionEntries(conversation)).some((entry) =>
+        entryText(entry).includes("Recovered cached summary."),
+      ),
+    );
+  } finally {
+    await th.cleanup();
+  }
+});
+
 test("overflow compaction bypasses cached compaction and uses native compaction immediately", async () => {
   const events: CachedCompactionEvent[] = [];
   const calls: CapturedCall[] = [];
