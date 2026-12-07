@@ -21,8 +21,10 @@ import { api, useAction, useQuery } from "./api.ts";
 import type { BoardSelection } from "./board.ts";
 import { Transcript, useConversation } from "./conversation.tsx";
 import { Documents } from "./documents.tsx";
+import { workerDraftKey } from "./drafts.ts";
 import { Markdown } from "./markdown.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
+import { useDraft } from "./use-draft.ts";
 
 const tabs = [
   ["document", "Documents", FileText],
@@ -191,24 +193,20 @@ function WorkerExecution({ projectId, worker }: { projectId: string; worker: Wor
     [projectId, worker.id],
   );
   const { view, error } = useConversation(connect);
-  const action = useAction();
+  const {
+    draft,
+    store,
+    busy,
+    error: sendError,
+    storageError,
+  } = useDraft(workerDraftKey(projectId, worker.id));
   const [showTranscript, setShowTranscript] = useState(false);
-  const [draft, setDraft] = useState("");
   const report =
     worker.status === "running" || worker.status === "stopping" ? undefined : worker.report;
 
-  async function send() {
-    const content = draft.trim();
-    if (!content) return;
-    await action.run(async () => {
-      await api.messageWorker(projectId, worker.id, { content });
-      setDraft("");
-    });
-  }
-
   return (
     <div className="pane worker-execution">
-      <ErrorLine message={action.error || error} />
+      <ErrorLine message={sendError || storageError || error} />
       {report && (
         <nav className="worker-views" aria-label="Worker views">
           <button
@@ -253,23 +251,30 @@ function WorkerExecution({ projectId, worker }: { projectId: string; worker: Wor
           className="worker-composer"
           onSubmit={(event) => {
             event.preventDefault();
-            void send();
+            if (draft.text.trim()) {
+              void store.send((submitted) =>
+                api.messageWorker(projectId, worker.id, { content: submitted.text.trim() }),
+              );
+            }
           }}
         >
           <input
             type="text"
             className="input grow"
-            value={draft}
-            disabled={action.busy}
+            value={draft.text}
+            readOnly={busy}
             placeholder="Message worker…"
             aria-label="Message worker"
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={(event) => {
+              const text = event.target.value;
+              store.change((current) => ({ ...current, text }));
+            }}
           />
           <button
             type="submit"
             className="icon primary"
             aria-label="Send message to worker"
-            disabled={action.busy || !draft.trim()}
+            disabled={busy || !draft.text.trim()}
           >
             <ArrowUp />
           </button>

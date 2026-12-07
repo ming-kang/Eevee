@@ -1,18 +1,31 @@
 import {
+  type ConversationViewPayload,
   MAX_ATTACHMENT_BYTES,
   MAX_MESSAGE_ATTACHMENTS,
   type MessageAttachment,
   type Note,
-  type WorkspaceFile,
+  type ProjectSummary,
+  parseConversationView,
+  type Ticket,
 } from "@eevee/protocol";
-import { ArrowUp, Paperclip, Square, X } from "lucide-react";
-import { type ReactNode, useCallback, useRef, useState } from "react";
+import { ArrowUp, File, FileText, Paperclip, Square, Ticket as TicketIcon, X } from "lucide-react";
+import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { api, useAction, useQuery } from "./api.ts";
+import {
+  AttachmentPreview,
+  type AttachmentPreviewContent,
+  imagePreview,
+} from "./attachment-preview.tsx";
+import { mentionGroups, type Suggestion } from "./composer-mentions.ts";
 import { Transcript, useConversation } from "./conversation.tsx";
+import { hasDraft, isLongPaste, routerDraftKey, routerDraftMessage } from "./drafts.ts";
+import { workspaceUrl } from "./preview.ts";
+import { ProjectAvatar } from "./projects.tsx";
+import { asRecord } from "./transcript.ts";
 import { ErrorLine } from "./ui.tsx";
+import { useDraft } from "./use-draft.ts";
 
 type Reference = { start: number; end: number; query: string };
-type Suggestion = { label: string; note: Note } | { label: string; file: WorkspaceFile };
 
 function referenceAt(text: string, end: number): Reference | undefined {
   const match = /(?:^|\s)@([^\s@]*)$/.exec(text.slice(0, end));
@@ -39,71 +52,169 @@ function encodeFile(file: File): Promise<MessageAttachment> {
   });
 }
 
+const tokens = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+
+function ContextUsageMeter({ view }: { view?: ConversationViewPayload }) {
+  const model = parseConversationView(view).agent.model;
+  const provider = model?.provider;
+  const load = useCallback(
+    (signal: AbortSignal) =>
+      provider ? api.listModels({ provider, signal }) : Promise.resolve({ models: [] }),
+    [provider],
+  );
+  const { data } = useQuery(load);
+  const window = data?.models.find(
+    (item) => item.provider === provider && item.id === model?.modelId,
+  )?.contextWindow;
+  const response = view?.entries
+    .flatMap((entry) => entry.model ?? [])
+    .findLast(
+      (message) =>
+        message.role === "assistant" &&
+        message.stopReason !== "error" &&
+        message.stopReason !== "aborted" &&
+        asRecord(message).provider === provider &&
+        asRecord(message).model === model?.modelId,
+    );
+  const used = response?.usage?.totalTokens;
+  if (!window || used === undefined || used <= 0) return null;
+  const percent = Math.round((used / window) * 100);
+  return (
+    <span
+      className="context-meter"
+      title={`Context used: ${used.toLocaleString()} / ${window.toLocaleString()} tokens`}
+    >
+      <progress aria-label="Context usage" value={Math.min(used, window)} max={window} />
+      {percent}% · {tokens.format(used).toLowerCase()} / {tokens.format(window).toLowerCase()}
+    </span>
+  );
+}
+
+const starters = [
+  { label: "Explore the workspace", prompt: "Give me a quick tour of this workspace." },
+  {
+    label: "Review open tickets",
+    prompt: "Summarize the open tickets and suggest what to tackle next.",
+  },
+  {
+    label: "Plan next steps",
+    prompt: "Help me make a short plan for the next steps in this project.",
+  },
+];
+
+function WelcomeEmptySurface({
+  title,
+  icon,
+  onStart,
+}: {
+  title: string;
+  icon?: string;
+  onStart: (prompt: string) => void;
+}) {
+  return (
+    <section className="router-welcome" aria-label="Start a conversation">
+      <ProjectAvatar icon={icon} />
+      <h2>{title}</h2>
+      <div>
+        {starters.map(({ label, prompt }) => (
+          <button key={label} type="button" className="button" onClick={() => onStart(prompt)}>
+            {label}
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+const categoryIcons = { note: FileText, ticket: TicketIcon, file: File };
+
 function Composer({
   projectId,
   notes,
+  tickets,
+  view,
+  state,
+  textarea,
   stop,
   stopping,
 }: {
   projectId: string;
   notes: Note[];
+  tickets: Ticket[];
+  view?: ConversationViewPayload;
+  state: ReturnType<typeof useDraft>;
+  textarea: React.RefObject<HTMLTextAreaElement | null>;
   stop?: () => void;
   stopping: boolean;
 }) {
-  const [text, setText] = useState("");
+  const { draft, store, busy, error, storageError } = state;
+  const { text, attachments } = draft;
   const [reference, setReference] = useState<Reference>();
   const [active, setActive] = useState(0);
-  const [attachments, setAttachments] = useState<MessageAttachment[]>([]);
-  const textarea = useRef<HTMLTextAreaElement>(null);
+  const [dragOver, setDragOver] = useState(false);
+  const dragDepth = useRef(0);
+  const [preview, setPreview] = useState<AttachmentPreviewContent>();
   const files = useRef<HTMLInputElement>(null);
-  const action = useAction();
+  const popup = useRef<HTMLFieldSetElement>(null);
   const picker = useAction();
   const query = reference?.query;
   const load = useCallback(
-    (signal: AbortSignal) =>
+    async (signal: AbortSignal) =>
       query === undefined
-        ? Promise.resolve({ files: [] })
-        : api.listProjectFiles(projectId, { q: query, limit: 6, signal }),
+        ? undefined
+        : { query, ...(await api.listProjectFiles(projectId, { q: query, limit: 12, signal })) },
     [projectId, query],
   );
   const matches = useQuery(load);
-  const suggestions: Suggestion[] = reference
-    ? [
-        ...notes
-          .filter((note) =>
-            `${note.title} ${note.id}`.toLowerCase().includes(reference.query.toLowerCase()),
-          )
-          .slice(0, 5)
-          .map((note) => ({ label: note.title, note })),
-        ...(matches.data?.files ?? []).map((file) => ({ label: file.label, file })),
-      ]
+  const groups = reference
+    ? mentionGroups(
+        reference.query,
+        notes,
+        tickets,
+        matches.data?.query === query ? (matches.data?.files ?? []) : [],
+      )
     : [];
+  const suggestions = groups.flatMap((group) => group.items);
   const selected = Math.min(active, suggestions.length - 1);
+  const sendable = hasDraft(draft);
+  useLayoutEffect(() => {
+    if (selected >= 0) {
+      popup.current?.querySelector("[aria-current=true]")?.scrollIntoView({ block: "nearest" });
+    }
+  }, [selected]);
 
   function insert(item: Suggestion) {
-    if (!reference) return;
-    const file = "file" in item ? item.file : undefined;
-    const token = "note" in item ? `@${item.note.id}` : `@"${item.file.label}"`;
-    if (picker.busy || action.busy) return;
-    if (file && attachments.length >= MAX_MESSAGE_ATTACHMENTS) {
+    if (!reference || picker.busy || busy) return;
+    const file = item.kind === "file" ? item.file : undefined;
+    if (
+      file &&
+      (attachments.length >= MAX_MESSAGE_ATTACHMENTS || file.size > MAX_ATTACHMENT_BYTES)
+    ) {
       void picker.run(async () => {
-        throw new Error("Remove an attachment before adding another file.");
+        throw new Error(
+          file.size > MAX_ATTACHMENT_BYTES
+            ? `${file.name} exceeds 4 MiB.`
+            : "Remove an attachment before adding another file.",
+        );
       });
       return;
     }
-    if (file && file.size > MAX_ATTACHMENT_BYTES) {
-      void picker.run(async () => {
-        throw new Error(`${file.name} exceeds 4 MiB.`);
-      });
-      return;
-    }
-    if (file)
-      setAttachments([
-        ...attachments,
-        { kind: "workspace", workspace: file.workspace, path: file.path, name: file.name },
-      ]);
-    setText(`${text.slice(0, reference.start) + token} ${text.slice(reference.end)}`);
-    const cursor = reference.start + token.length + 1;
+    store.change((current) => ({
+      text: `${text.slice(0, reference.start) + item.token} ${text.slice(reference.end)}`,
+      attachments: file
+        ? [
+            ...current.attachments,
+            {
+              kind: "workspace",
+              workspace: file.workspace,
+              path: file.path,
+              name: file.name,
+              mimeType: file.mimeType,
+            },
+          ]
+        : current.attachments,
+    }));
+    const cursor = reference.start + item.token.length + 1;
     setReference(undefined);
     requestAnimationFrame(() => {
       textarea.current?.focus();
@@ -111,14 +222,25 @@ function Composer({
     });
   }
 
-  function send() {
-    if (action.busy || picker.busy || (!text.trim() && !attachments.length)) return;
-    void action.run(async () => {
-      await api.sendRouterMessage(projectId, { text: text.trim(), attachments });
-      setText("");
-      setReference(undefined);
-      setAttachments([]);
+  function addFiles(chosen: File[]) {
+    if (busy || picker.busy || !chosen.length) return;
+    void picker.run(async () => {
+      if (chosen.length + attachments.length > MAX_MESSAGE_ATTACHMENTS)
+        throw new Error("Attach up to four files.");
+      const oversized = chosen.find((file) => file.size > MAX_ATTACHMENT_BYTES);
+      if (oversized) throw new Error(`${oversized.name} exceeds 4 MiB.`);
+      const encoded = await Promise.all(chosen.map(encodeFile));
+      store.change((current) => ({
+        ...current,
+        attachments: [...current.attachments, ...encoded],
+      }));
     });
+  }
+
+  function send() {
+    if (picker.busy || !sendable || busy) return;
+    setReference(undefined);
+    void store.send((submitted) => api.sendRouterMessage(projectId, routerDraftMessage(submitted)));
   }
 
   return (
@@ -129,40 +251,115 @@ function Composer({
         send();
       }}
     >
-      <div className="composer-box">
+      <fieldset
+        className="composer-box"
+        aria-label="Router composer"
+        data-drag-over={dragOver || undefined}
+        onDragEnter={(event) => {
+          if (!event.dataTransfer.types.includes("Files")) return;
+          event.preventDefault();
+          dragDepth.current += 1;
+          if (!busy) setDragOver(true);
+        }}
+        onDragOver={(event) => {
+          if (!event.dataTransfer.types.includes("Files")) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = busy || picker.busy ? "none" : "copy";
+        }}
+        onDragLeave={(event) => {
+          if (!event.dataTransfer.types.includes("Files")) return;
+          dragDepth.current = Math.max(0, dragDepth.current - 1);
+          if (!dragDepth.current) setDragOver(false);
+        }}
+        onDrop={(event) => {
+          if (!event.dataTransfer.types.includes("Files")) return;
+          event.preventDefault();
+          dragDepth.current = 0;
+          setDragOver(false);
+          addFiles(Array.from(event.dataTransfer.files));
+        }}
+      >
+        {dragOver && (
+          <span className="composer-drop-label">
+            <Paperclip /> Drop to attach
+          </span>
+        )}
         {suggestions.length > 0 && (
-          <fieldset className="suggestions" aria-label="References">
-            {suggestions.map((item, index) => (
-              <button
-                key={"note" in item ? item.note.id : `${item.file.workspace}:${item.file.path}`}
-                type="button"
-                className="row"
-                aria-current={index === selected}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => insert(item)}
-              >
-                <span className="truncate">{item.label}</span>
-                <span className="status">{"note" in item ? "Note" : "File"}</span>
-              </button>
-            ))}
+          <fieldset className="suggestions" aria-label="References" ref={popup}>
+            {groups.map(({ label, kind, items }) => {
+              if (!items.length) return null;
+              const Icon = categoryIcons[kind];
+              return (
+                <section className="suggestion-group" aria-label={label} key={kind}>
+                  <h2>
+                    <Icon /> {label}
+                  </h2>
+                  {items.map((item) => (
+                    <button
+                      key={item.key}
+                      type="button"
+                      className="row"
+                      aria-current={item === suggestions[selected]}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => insert(item)}
+                    >
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  ))}
+                </section>
+              );
+            })}
           </fieldset>
         )}
         {attachments.length > 0 && (
           <div className="attachments">
-            {attachments.map((attachment, index) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: duplicate file names are possible and attachment rows have no state.
-              <span className="attachment" key={`${index}:${attachment.name}`}>
-                {attachment.name}
-                <button
-                  type="button"
-                  disabled={picker.busy || action.busy}
-                  aria-label={`Remove ${attachment.name}`}
-                  onClick={() => setAttachments(attachments.filter((_, i) => i !== index))}
-                >
-                  <X />
-                </button>
-              </span>
-            ))}
+            {attachments.map((attachment, index) => {
+              const name = attachment.name ?? "Attachment";
+              const content: AttachmentPreviewContent | undefined =
+                attachment.kind === "paste"
+                  ? { name, text: attachment.text }
+                  : attachment.kind === "inline"
+                    ? imagePreview(attachment.mimeType, attachment.data, name)
+                    : attachment.mimeType?.startsWith("image/")
+                      ? { name, src: workspaceUrl(projectId, attachment) }
+                      : undefined;
+              return (
+                // biome-ignore lint/suspicious/noArrayIndexKey: identical attachments can be added more than once.
+                <span className="attachment" key={`${index}:${name}`}>
+                  {content ? (
+                    <button
+                      className="attachment-open"
+                      type="button"
+                      aria-label={`Preview ${name}`}
+                      onClick={() => setPreview(content)}
+                    >
+                      {content.src ? <img src={content.src} alt="" /> : <FileText />}
+                      <span className="truncate">
+                        {name}
+                        {attachment.kind === "paste" &&
+                          ` · ${(new TextEncoder().encode(attachment.text).length / 1_000).toFixed(1)} KB`}
+                      </span>
+                    </button>
+                  ) : (
+                    <span className="truncate">{name}</span>
+                  )}
+                  <button
+                    className="attachment-remove"
+                    type="button"
+                    disabled={picker.busy || busy}
+                    aria-label={`Remove ${name}`}
+                    onClick={() =>
+                      store.change((current) => ({
+                        ...current,
+                        attachments: current.attachments.filter((_, i) => i !== index),
+                      }))
+                    }
+                  >
+                    <X />
+                  </button>
+                </span>
+              );
+            })}
           </div>
         )}
         <textarea
@@ -171,19 +368,54 @@ function Composer({
           aria-label="Message Router"
           placeholder="Message Router…"
           value={text}
-          disabled={action.busy}
+          readOnly={busy}
           onChange={(event) => {
-            setText(event.target.value);
-            setReference(referenceAt(event.target.value, event.target.selectionStart));
+            const next = event.target.value;
+            store.change((current) => ({ ...current, text: next }));
+            setReference(referenceAt(next, event.target.selectionStart));
             setActive(0);
+          }}
+          onPaste={(event) => {
+            if (busy) return;
+            const images = Array.from(event.clipboardData.files).filter((file) =>
+              file.type.startsWith("image/"),
+            );
+            if (images.length) {
+              event.preventDefault();
+              addFiles(images);
+              setReference(undefined);
+              return;
+            }
+            const pasted = event.clipboardData.getData("text/plain");
+            if (!isLongPaste(pasted)) return;
+            event.preventDefault();
+            setReference(undefined);
+            if (picker.busy) return;
+            if (attachments.length >= MAX_MESSAGE_ATTACHMENTS) {
+              void picker.run(async () => {
+                throw new Error("Remove an attachment before pasting long text.");
+              });
+              return;
+            }
+            store.change((current) => ({
+              ...current,
+              attachments: [
+                ...current.attachments,
+                { kind: "paste", name: "Pasted text", text: pasted },
+              ],
+            }));
           }}
           onSelect={(event) => {
             if (reference) setReference(referenceAt(text, event.currentTarget.selectionStart));
           }}
           onBlur={() => setReference(undefined)}
           onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) return;
-            if (event.key === "Escape") setReference(undefined);
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+            if (event.key === "Escape" && reference) {
+              event.preventDefault();
+              setReference(undefined);
+              return;
+            }
             if (suggestions.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
               event.preventDefault();
               setActive(
@@ -204,7 +436,7 @@ function Composer({
             }
           }}
         />
-        <div className="flex items-center justify-between px-2 pb-2">
+        <div className="composer-footer">
           <input
             ref={files}
             type="file"
@@ -213,81 +445,84 @@ function Composer({
             onChange={(event) => {
               const chosen = Array.from(event.currentTarget.files ?? []);
               event.currentTarget.value = "";
-              if (!chosen.length) return;
-              void picker.run(async () => {
-                if (chosen.length + attachments.length > MAX_MESSAGE_ATTACHMENTS)
-                  throw new Error("Attach up to four files.");
-                const oversized = chosen.find((file) => file.size > MAX_ATTACHMENT_BYTES);
-                if (oversized) throw new Error(`${oversized.name} exceeds 4 MiB.`);
-                const encoded = await Promise.all(chosen.map(encodeFile));
-                setAttachments([...attachments, ...encoded]);
-              });
+              addFiles(chosen);
             }}
           />
           <button
             type="button"
             className="icon"
             aria-label="Attach files"
-            disabled={picker.busy || action.busy}
+            disabled={picker.busy || busy}
             onClick={() => files.current?.click()}
           >
             <Paperclip />
           </button>
-          <div className="flex items-center gap-1.5">
+          <div className="composer-actions">
+            <ContextUsageMeter view={view} />
             {stop && (
               <button
                 type="button"
-                className="button icon"
+                className={sendable ? "button icon" : "button stop-router"}
                 aria-label="Stop Router"
                 title="Stop Router"
                 disabled={stopping}
                 onClick={stop}
               >
-                <Square />
+                <Square /> {!sendable && "Stop"}
               </button>
             )}
-            <button
-              type="submit"
-              className="primary icon"
-              aria-label="Send message"
-              title="Send message"
-              disabled={picker.busy || action.busy || (!text.trim() && !attachments.length)}
-            >
-              <ArrowUp />
-            </button>
+            {(!stop || sendable) && (
+              <button
+                type="submit"
+                className="primary icon"
+                aria-label="Send message"
+                title="Send message"
+                disabled={picker.busy || busy || !sendable}
+              >
+                <ArrowUp />
+              </button>
+            )}
           </div>
         </div>
-      </div>
+      </fieldset>
       <ErrorLine
-        message={action.error || picker.error || (reference ? matches.error : undefined)}
+        message={error || picker.error || storageError || (reference ? matches.error : undefined)}
       />
+      {preview && <AttachmentPreview content={preview} close={() => setPreview(undefined)} />}
     </form>
   );
 }
 
 export function Router({
-  projectId,
+  project,
+  projectIcon,
   notes,
+  tickets,
   running,
   hidden,
   activity,
   start,
   end,
 }: {
-  projectId: string;
+  project: ProjectSummary;
+  projectIcon?: string;
   notes: Note[];
+  tickets: Ticket[];
   running: boolean;
   hidden: boolean;
   activity?: ReactNode;
   start?: ReactNode;
   end?: ReactNode;
 }) {
+  const projectId = project.id;
   const connect = useCallback(
     (signal: AbortSignal) => api.streamRouter(projectId, { signal }),
     [projectId],
   );
   const { view, error } = useConversation(connect);
   const action = useAction();
+  const state = useDraft(routerDraftKey(projectId));
+  const textarea = useRef<HTMLTextAreaElement>(null);
   return (
     <section className="pane router" hidden={hidden} aria-label="Router">
       <header className="bar">
@@ -303,6 +538,19 @@ export function Router({
         key={view?.conversation.id}
         view={view}
         hidden={hidden}
+        empty={
+          <WelcomeEmptySurface
+            title={project.title}
+            icon={projectIcon}
+            onStart={(prompt) => {
+              state.store.change((current) => ({
+                ...current,
+                text: current.text ? `${current.text}\n\n${prompt}` : prompt,
+              }));
+              textarea.current?.focus();
+            }}
+          />
+        }
         loadEarlier={async (before) => {
           const result = await api.listRouterEntries(projectId, {
             maxEntryId: before - 1,
@@ -315,6 +563,10 @@ export function Router({
       <Composer
         projectId={projectId}
         notes={notes}
+        tickets={tickets}
+        state={state}
+        textarea={textarea}
+        view={view}
         stopping={action.busy}
         stop={
           running

@@ -153,9 +153,19 @@
   .transcript-frame { @apply relative flex min-h-0 min-w-0 flex-1 flex-col; container-type: inline-size; }
   .transcript { @apply flex-1 overscroll-contain; overflow-anchor: none; }
   .transcript-inner { @apply mx-auto flex max-w-(--ev-chat-max) flex-col gap-5 px-(--ev-gutter) py-7; }
+  .transcript-inner:has(> .router-welcome) { @apply h-full; }
+  .router-welcome { @apply m-auto grid justify-items-center gap-4 text-center; }
+  .router-welcome .project-avatar { @apply size-16 rounded-2xl p-1; box-shadow: var(--ev-shadow-panel); }
+  .router-welcome h2 { @apply text-2xl font-semibold tracking-tight; }
+  .router-welcome > div { @apply flex flex-wrap justify-center gap-2; }
+  .router-welcome .button { @apply rounded-full px-3.5 text-xs text-muted hover:text-ink; }
   .message { @apply min-w-0 break-words; }
   .notice { @apply min-w-0 rounded-lg border border-line bg-surface px-3 py-2 text-muted; }
   .user-message { @apply max-w-[88%] self-end rounded-2xl rounded-br-md bg-fill px-4 py-2.5 leading-relaxed; }
+  .message-images { @apply flex flex-wrap gap-2; }
+  .message-images + p { @apply mt-2; }
+  .message-images button { @apply overflow-hidden rounded-lg border border-line bg-surface; }
+  .message-images img { @apply max-h-40 max-w-full object-contain; }
   .activity { @apply flex items-center gap-2 text-xs font-medium text-muted; }
   .worked { @apply min-w-0 rounded-xl border border-line bg-surface text-sm; }
   .worked-toggle { @apply flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-xs text-muted hover:bg-fill; }
@@ -199,22 +209,44 @@
   }
   .composer { @apply mx-auto w-full max-w-(--ev-chat-max) shrink-0 px-(--ev-gutter) pb-5 pt-2; }
   .composer-box {
-    @apply relative rounded-2xl border border-line-strong bg-canvas transition-shadow;
+    @apply relative min-w-0 rounded-2xl border border-line-strong bg-canvas transition-shadow;
     box-shadow: var(--ev-shadow-panel);
   }
   .composer-box:focus-within { box-shadow: 0 0 0 2px var(--ev-accent-soft), var(--ev-shadow-panel); border-color: var(--ev-accent); }
+  .composer-box[data-drag-over="true"] { @apply border-dashed border-accent; box-shadow: 0 0 0 3px var(--ev-accent-soft); }
+  .composer-drop-label { @apply pointer-events-none absolute right-2 top-2 z-20 flex items-center gap-1.5 rounded-lg border border-line bg-canvas px-2.5 py-1.5 text-xs font-semibold text-accent; }
+  .composer-drop-label svg, .stop-router svg { @apply size-3.5; }
   .composer-box textarea {
     @apply block max-h-64 min-h-16 resize-none rounded-2xl border-0 px-4 py-3.5 outline-none;
   }
+  .composer-footer { @apply flex items-center justify-between px-2 pb-2; }
+  .composer-actions { @apply flex items-center gap-1.5; }
+  .context-meter { @apply flex items-center gap-1.5 rounded-full bg-fill px-2 py-1 text-xs whitespace-nowrap text-muted tabular-nums; }
+  .context-meter progress { @apply h-1 w-7 accent-accent; }
+  .stop-router { @apply gap-1.5; }
   .attachments { @apply flex flex-wrap gap-1.5 px-2.5 pt-2.5; }
-  .attachment { @apply inline-flex max-w-full items-center gap-1.5 rounded-md bg-fill px-2 py-1 text-xs break-all; }
-  .attachment button svg { @apply size-3; }
+  .attachment { @apply inline-flex min-w-0 max-w-full items-center gap-1 rounded-lg border border-line bg-fill py-1 pr-1 pl-2 text-xs; }
+  .attachment-open { @apply inline-flex min-w-0 items-center gap-1.5 rounded-md text-left hover:text-accent; }
+  .attachment-open img { @apply size-8 shrink-0 rounded object-cover; }
+  .attachment-open svg { @apply size-3.5 shrink-0 text-muted; }
+  .attachment-remove { @apply grid size-6 shrink-0 place-items-center rounded-md text-muted hover:bg-canvas hover:text-ink; }
+  .attachment-remove svg { @apply size-3; }
   .suggestions {
-    @apply absolute bottom-full z-10 mb-2 max-h-72 w-full overflow-auto rounded-xl border border-line bg-canvas p-1.5;
+    @apply absolute bottom-full z-10 mb-2 max-h-[min(22rem,43dvh)] w-full overflow-auto rounded-xl border border-line bg-canvas p-1.5;
     box-shadow: var(--ev-shadow-prominent);
     animation: ev-rise var(--ev-fast) var(--ev-ease-out);
   }
-  .suggestions .status { @apply ml-auto; }
+  .suggestion-group + .suggestion-group { @apply mt-1 border-t border-line pt-1; }
+  .suggestion-group h2 { @apply flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-muted; }
+  .suggestion-group h2 svg { @apply size-3.5; }
+  .suggestion-group .row { @apply min-h-8 pl-8 text-sm; }
+  .attachment-preview { @apply fixed inset-0 m-auto max-h-[90dvh] max-w-[min(54rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-line-strong bg-canvas text-ink; box-shadow: var(--ev-shadow-prominent); }
+  .attachment-preview::backdrop { background: rgb(7 11 17 / 86%); }
+  .attachment-preview-panel { @apply grid max-h-[90dvh] min-w-[min(19rem,calc(100vw-2rem))] grid-rows-[auto_minmax(0,1fr)]; }
+  .attachment-preview header { @apply flex items-center gap-1 border-b border-line px-2 py-1.5; }
+  .attachment-preview header > span { @apply flex-1 px-2 text-sm font-medium; }
+  .attachment-preview img { @apply m-auto block max-h-[min(70dvh,42rem)] max-w-full object-contain; }
+  .attachment-preview pre { @apply m-0 overflow-auto p-4 text-sm break-words whitespace-pre-wrap; }
   .inbox-card { @apply rounded-xl border border-line bg-canvas p-4; box-shadow: var(--ev-shadow-panel); }
   .inbox-card + .inbox-card, details > .inbox-card { @apply mt-3; }
 

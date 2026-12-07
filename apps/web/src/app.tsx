@@ -410,8 +410,10 @@ function Workbench({
         </aside>
         <div className="center pane" inert={drawerOpen || detailExpanded}>
           <Router
-            projectId={project.id}
+            project={project}
+            projectIcon={localStorage.getItem(iconKey(project.id)) ?? undefined}
             notes={notes}
+            tickets={tickets}
             running={state?.router.activity === "running"}
             hidden={center === "inbox" || detailExpanded}
             start={openNav}

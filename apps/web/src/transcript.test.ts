@@ -26,6 +26,21 @@ const reply = {
   model: "example",
 };
 
+test("preserves image-only user turns and images alongside user text", () => {
+  const image = { type: "image", mimeType: "image/png", data: "AQID" };
+  const imagePart = { mimeType: "image/png", data: "AQID", index: 0 };
+  assert.deepEqual(
+    reduceTranscript([
+      entry(1, [{ role: "user", content: [image] }]),
+      entry(2, [{ role: "user", content: [image, { type: "text", text: "A screenshot" }] }]),
+    ]),
+    [
+      { kind: "user", key: "1:0", text: "", images: [imagePart] },
+      { kind: "user", key: "2:0", text: "A screenshot", images: [imagePart] },
+    ],
+  );
+});
+
 test("pairs out-of-order results by ID, keeps missing calls, and shows orphan results", () => {
   const items = reduceTranscript([
     entry(1, [

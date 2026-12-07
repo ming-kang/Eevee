@@ -37,6 +37,7 @@ export type Prose = {
   kind: "user" | "assistant" | "notice" | "error";
   key: string;
   text: string;
+  images?: { mimeType: string; data: string; index: number }[];
   streaming?: boolean;
   model?: string;
   durationMs?: number;
@@ -164,7 +165,16 @@ export function reduceTranscript(
       finishGroup(false);
       turnStartedAt = at;
       lastActivityAt = at;
-      if (text.trim()) items.push({ kind: "user", key, text });
+      const images = Array.isArray(message.content)
+        ? message.content.flatMap((part, index) => {
+            const { type, mimeType, data } = asRecord(part);
+            return type === "image" && typeof mimeType === "string" && typeof data === "string"
+              ? [{ mimeType, data, index }]
+              : [];
+          })
+        : [];
+      if (text.trim() || images.length)
+        items.push({ kind: "user", key, text, ...(images.length ? { images } : {}) });
     } else if (message.role === "assistant") {
       const calls = extractContentToolCalls(message.content);
       if (text.trim()) {

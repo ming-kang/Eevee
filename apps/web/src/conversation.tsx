@@ -6,8 +6,21 @@ import {
 import type { ConversationStreamEvent } from "@eevee/protocol/client";
 import { ArrowDown, ChevronDown, ChevronUp, List, Search, X } from "lucide-react";
 import { marked, type Tokens } from "marked";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useAction, useStream } from "./api.ts";
+import {
+  AttachmentPreview,
+  type AttachmentPreviewContent,
+  imagePreview,
+} from "./attachment-preview.tsx";
 import { Markdown } from "./markdown.tsx";
 import { findMatches, type Prose, reduceTranscript } from "./transcript.ts";
 import { AssistantFooter, WorkedGroup } from "./transcript-work.tsx";
@@ -36,12 +49,35 @@ export function useConversation(connect: Connection) {
 }
 
 function Message({ item, match }: { item: Prose; match: boolean }) {
+  const [preview, setPreview] = useState<AttachmentPreviewContent>();
   const className =
     item.kind === "user" ? "message user-message" : item.kind === "notice" ? "notice" : "message";
   return (
     <div className={className} data-transcript-key={item.key} data-match={match || undefined}>
       {item.kind === "user" ? (
-        <p className="whitespace-pre-wrap">{item.text}</p>
+        <>
+          {!!item.images?.length && (
+            <div className="message-images">
+              {item.images.map(({ mimeType, data, index }) => {
+                const image = imagePreview(mimeType, data, `Image ${index + 1}`);
+                return (
+                  image && (
+                    <button
+                      key={index}
+                      type="button"
+                      aria-label={`Preview ${image.name.toLowerCase()}`}
+                      onClick={() => setPreview(image)}
+                    >
+                      <img src={image.src} alt="" loading="lazy" />
+                    </button>
+                  )
+                );
+              })}
+            </div>
+          )}
+          {item.text && <p className="whitespace-pre-wrap">{item.text}</p>}
+          {preview && <AttachmentPreview content={preview} close={() => setPreview(undefined)} />}
+        </>
       ) : item.kind === "error" ? (
         <ErrorLine message={item.text} />
       ) : (
@@ -111,7 +147,7 @@ function findTarget(panel: HTMLElement | null, key: string) {
 
 function outlineItems(items: ReturnType<typeof reduceTranscript>) {
   return items.flatMap((item) => {
-    if (item.kind === "user")
+    if (item.kind === "user" && item.text.trim())
       return [{ key: item.key, text: item.text.trim().split("\n")[0] ?? "", heading: -1 }];
     if (item.kind !== "assistant" || item.streaming) return [];
     return marked
@@ -133,7 +169,7 @@ export function Transcript({
 }: {
   view?: ConversationViewPayload;
   loadEarlier: (before: number) => Promise<{ entries: EntryRecordPayload[] }>;
-  empty?: string;
+  empty?: ReactNode;
   hidden?: boolean;
 }) {
   const [older, setOlder] = useState<EntryRecordPayload[]>([]);
@@ -360,7 +396,13 @@ export function Transcript({
             </button>
           ) : null}
           <ErrorLine message={history.error} />
-          {!entries.length && !live?.busy && <Empty>{view ? empty : "Connecting…"}</Empty>}
+          {!entries.length &&
+            !live?.busy &&
+            (view && typeof empty !== "string" ? (
+              empty
+            ) : (
+              <Empty>{view ? empty : "Connecting…"}</Empty>
+            ))}
           {items.map((item) =>
             item.kind === "worked" ? (
               <WorkedGroup
