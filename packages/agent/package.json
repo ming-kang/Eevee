@@ -36,13 +36,13 @@
     "test": "node ../../scripts/test.ts packages/agent"
   },
   "dependencies": {
-    "@earendil-works/chord": "1.7.0",
-    "@earendil-works/pi-ai": "1.7.0",
-    "@earendil-works/pi-durable": "1.7.0",
-    "@earendil-works/pi-schema": "1.7.0",
+    "@earendil-works/chord": "1.8.0",
+    "@earendil-works/pi-ai": "1.8.0",
+    "@earendil-works/pi-durable": "1.8.0",
+    "@earendil-works/pi-schema": "1.8.0",
     "@eevee/protocol": "0.0.1",
-    "ignore": "7.0.16",
+    "ignore": "7.0.17",
     "jsonc-parser": "3.3.1",
-    "yaml": "2.9.0"
+    "yaml": "2.9.1"
   }
 }
