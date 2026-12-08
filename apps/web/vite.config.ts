@@ -28,7 +28,22 @@ export default defineConfig({
       "/api": {
         target: engineTarget,
         changeOrigin: true,
-        headers: { origin: engineTarget },
+        configure(proxy) {
+          proxy.on("proxyReq", (request, incoming) => {
+            if (incoming.headers.origin === `http://${incoming.headers.host}`) {
+              request.setHeader("origin", engineTarget);
+            }
+          });
+          proxy.on("proxyRes", (response, request) => {
+            const policy = response.headers["content-security-policy"];
+            if (typeof policy === "string") {
+              response.headers["content-security-policy"] = policy.replaceAll(
+                new URL(engineTarget).origin,
+                `http://${request.headers.host}`,
+              );
+            }
+          });
+        },
       },
     },
   },
@@ -39,7 +54,14 @@ export default defineConfig({
     rolldownOptions: {
       output: {
         codeSplitting: {
-          groups: [{ name: "vendor", test: /node_modules[\\/]/, maxSize: 450_000, priority: 1 }],
+          groups: [
+            {
+              name: "vendor",
+              test: /node_modules[\\/](?!(?:@codemirror|@lezer|@marijn|@e965|crelt|style-mod|w3c-keyname)[\\/])/,
+              maxSize: 450_000,
+              priority: 1,
+            },
+          ],
         },
       },
     },

@@ -1,0 +1,147 @@
+import { Minus, Plus } from "lucide-react";
+import { type PointerEvent, useEffect, useRef, useState } from "react";
+import { useI18n } from "./i18n.tsx";
+
+type Point = { x: number; y: number };
+type ImageView = Point & { scale: number };
+const fit = { x: 0, y: 0, scale: 1 };
+
+function zoomAt(view: ImageView, factor: number, anchor: Point): ImageView {
+  const scale = Math.max(0.25, Math.min(5, view.scale * factor));
+  if (scale <= 1) return { ...fit, scale };
+  const ratio = scale / view.scale;
+  return {
+    scale,
+    x: anchor.x + (view.x - anchor.x) * ratio,
+    y: anchor.y + (view.y - anchor.y) * ratio,
+  };
+}
+
+export function ImagePreview({
+  url,
+  name,
+  onLoad,
+  onError,
+}: {
+  url: string;
+  name: string;
+  onLoad: () => void;
+  onError: () => void;
+}) {
+  const { t } = useI18n();
+  const [view, setView] = useState(fit);
+  const [dragging, setDragging] = useState(false);
+  const viewport = useRef<HTMLDivElement>(null);
+  const pointers = useRef(new Map<number, Point>());
+  useEffect(() => {
+    const node = viewport.current;
+    if (!node) return;
+    const wheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const delta =
+        event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? node.clientHeight : 1);
+      const rect = node.getBoundingClientRect();
+      const anchor = {
+        x: event.clientX - rect.x - rect.width / 2,
+        y: event.clientY - rect.y - rect.height / 2,
+      };
+      setView((current) => zoomAt(current, Math.exp(-delta * 0.002), anchor));
+    };
+    node.addEventListener("wheel", wheel, { passive: false });
+    return () => node.removeEventListener("wheel", wheel);
+  }, []);
+  const control = (factor: number) => setView((current) => zoomAt(current, factor, fit));
+  function release(event: PointerEvent) {
+    pointers.current.delete(event.pointerId);
+    setDragging(pointers.current.size > 0);
+  }
+  return (
+    <div className="image-preview">
+      <div
+        className="image-viewport"
+        data-zoomed={view.scale > 1}
+        data-dragging={dragging}
+        ref={viewport}
+        onPointerDown={(event) => {
+          if (event.button !== 0 || pointers.current.size >= 2) return;
+          pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+          event.currentTarget.setPointerCapture(event.pointerId);
+          setDragging(true);
+        }}
+        onLostPointerCapture={release}
+        onPointerUp={release}
+        onPointerCancel={release}
+        onPointerMove={(event) => {
+          const previous = pointers.current.get(event.pointerId);
+          if (!previous) return;
+          const next = { x: event.clientX, y: event.clientY };
+          const other = [...pointers.current].find(([id]) => id !== event.pointerId)?.[1];
+          pointers.current.set(event.pointerId, next);
+          if (other) {
+            const distance = Math.hypot(previous.x - other.x, previous.y - other.y);
+            const rect = event.currentTarget.getBoundingClientRect();
+            if (distance > 0) {
+              const anchor = {
+                x: (next.x + other.x - rect.width) / 2 - rect.x,
+                y: (next.y + other.y - rect.height) / 2 - rect.y,
+              };
+              setView((current) =>
+                zoomAt(current, Math.hypot(next.x - other.x, next.y - other.y) / distance, anchor),
+              );
+            }
+          } else {
+            setView((current) =>
+              current.scale > 1
+                ? {
+                    ...current,
+                    x: current.x + next.x - previous.x,
+                    y: current.y + next.y - previous.y,
+                  }
+                : current,
+            );
+          }
+        }}
+      >
+        <img
+          src={url}
+          alt={name}
+          draggable={false}
+          onLoad={onLoad}
+          onError={onError}
+          style={{ transform: `translate(${view.x}px,${view.y}px) scale(${view.scale})` }}
+        />
+      </div>
+      <fieldset className="image-zoom" aria-label={t("Image zoom")}>
+        <button
+          className="icon"
+          type="button"
+          disabled={view.scale <= 0.25}
+          title={t("Zoom out")}
+          aria-label={t("Zoom out")}
+          onClick={() => control(0.8)}
+        >
+          <Minus />
+        </button>
+        <button
+          className="tab"
+          type="button"
+          title={t("Fit image")}
+          aria-label={t("Fit image")}
+          onClick={() => setView(fit)}
+        >
+          {Math.round(view.scale * 100)}%
+        </button>
+        <button
+          className="icon"
+          type="button"
+          disabled={view.scale >= 5}
+          title={t("Zoom in")}
+          aria-label={t("Zoom in")}
+          onClick={() => control(1.25)}
+        >
+          <Plus />
+        </button>
+      </fieldset>
+    </div>
+  );
+}

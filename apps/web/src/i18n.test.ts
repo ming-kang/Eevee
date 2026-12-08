@@ -124,3 +124,22 @@ test("thinking levels stay in English in both locales", () => {
     }
   }
 });
+
+test("localizes document editing and preview controls", () => {
+  const labels = [
+    "Edit file",
+    "Unsaved changes",
+    "Reload from disk",
+    "Overwrite",
+    "Workbook sheets",
+    "Fit image",
+  ] as const;
+  assert.deepEqual(
+    labels.map((label) => translate("en", label)),
+    labels,
+  );
+  assert.deepEqual(
+    labels.map((label) => translate("zh-CN", label)),
+    ["编辑文件", "有未保存的更改", "从磁盘重新加载", "覆盖", "工作表", "适应窗口"],
+  );
+});

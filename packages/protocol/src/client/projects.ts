@@ -32,6 +32,9 @@ import {
   ProjectUsageResponseSchema,
   type PutProjectMemoryRequest,
   type UpdateProjectRequest,
+  type WorkspaceFile,
+  type WriteWorkspaceFileResponse,
+  WriteWorkspaceFileResponseSchema,
 } from "../schemas/project.ts";
 import { type ListProjectTasksResponse, ListProjectTasksResponseSchema } from "../schemas/tasks.ts";
 import { buildQuery, type HttpTransport } from "./transport.ts";
@@ -306,6 +309,25 @@ export function createProjectsClient(transport: HttpTransport) {
       return transport.get(
         `/projects/${encodeURIComponent(projectId)}/tasks${query}`,
         ListProjectTasksResponseSchema,
+        opts?.signal,
+      );
+    },
+
+    writeWorkspaceFile(
+      projectId: string,
+      file: Pick<WorkspaceFile, "workspace" | "path">,
+      content: string,
+      opts?: { readonly expectedMtime?: number; readonly signal?: AbortSignal },
+    ): Promise<WriteWorkspaceFileResponse> {
+      const query = buildQuery({
+        workspace: file.workspace,
+        relPath: file.path,
+        expectedMtime: opts?.expectedMtime,
+      });
+      return transport.putText(
+        `/projects/${encodeURIComponent(projectId)}/files/raw${query}`,
+        WriteWorkspaceFileResponseSchema,
+        content,
         opts?.signal,
       );
     },

@@ -264,6 +264,14 @@ export const WorkspaceFileSchema = obj({
 });
 export type WorkspaceFile = Static<typeof WorkspaceFileSchema>;
 
+export const MAX_PREVIEW_BYTES = 1024 * 1024;
+
+export const WriteWorkspaceFileResponseSchema = obj({
+  size: int({ minimum: 0 }),
+  mtimeMs: num(),
+});
+export type WriteWorkspaceFileResponse = Static<typeof WriteWorkspaceFileResponseSchema>;
+
 export const ListProjectFilesResponseSchema = obj({
   files: arr(WorkspaceFileSchema),
 });

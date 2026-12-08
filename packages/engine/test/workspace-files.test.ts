@@ -1,5 +1,16 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -20,6 +31,7 @@ import {
   searchWorkspaceFiles,
   startEngineHttpServer,
 } from "../src/index.ts";
+import { writeWorkspaceFile } from "../src/workspace-preview.ts";
 
 async function withTempDir(fn: (dir: string) => Promise<void>): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), "eevee-ws-files-"));
@@ -29,6 +41,37 @@ async function withTempDir(fn: (dir: string) => Promise<void>): Promise<void> {
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
+
+test("writeWorkspaceFile replaces the file atomically and only one matching write wins", async () => {
+  await withTempDir(async (workspace) => {
+    const path = join(workspace, "draft.txt");
+    await writeFile(path, "before");
+    await utimes(path, 100, 100);
+    if (process.platform !== "win32") await chmod(path, 0o640);
+    const before = await stat(path);
+    const query = new URLSearchParams({
+      workspace: "0",
+      relPath: "draft.txt",
+      expectedMtime: String(before.mtimeMs),
+    });
+    const candidates = ["left", "right"];
+    const results = await Promise.allSettled(
+      candidates.map((text) => writeWorkspaceFile([workspace], query, Buffer.from(text))),
+    );
+    const [saved] = results.filter((result) => result.status === "fulfilled");
+    const [conflict] = results.filter((result) => result.status === "rejected");
+    assert.ok(saved);
+    assert.ok(conflict?.reason instanceof EngineError && conflict.reason.status === 409);
+    assert.equal(await readFile(path, "utf8"), candidates[results.indexOf(saved)]);
+    const after = await stat(path);
+    assert.deepEqual(saved.value, { size: after.size, mtimeMs: after.mtimeMs });
+    if (process.platform !== "win32") {
+      assert.notEqual(before.ino, after.ino);
+      assert.equal(after.mode & 0o777, 0o640);
+    }
+    assert.deepEqual(await readdir(workspace), ["draft.txt"]);
+  });
+});
 
 test("searchWorkspaceFiles respects ignore rules, skips vendor dirs, and ranks matches", async () => {
   await withTempDir(async (dir) => {

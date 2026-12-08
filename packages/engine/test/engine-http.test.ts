@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -773,6 +773,107 @@ test("Notes persist independently of Workers and workspace raw previews stay wit
       assert.deepEqual(await client.listNotes(projectId), { notes: [] });
     } finally {
       await reopened.close();
+    }
+  });
+});
+
+test("workspace write-back preserves UTF-8 and rejects stale and unsafe writes", async () => {
+  await withTempDir(async (dir) => {
+    const workspace = join(dir, "workspace");
+    await mkdir(workspace);
+    const textFile = join(workspace, "notes.md");
+    const outside = join(dir, "outside.md");
+    await writeFile(textFile, "old");
+    await writeFile(outside, "outside");
+    if (process.platform !== "win32") await symlink(outside, join(workspace, "escape.md"));
+    const engine = await startForegroundEngine({ dataDir: join(dir, "home"), port: 0 });
+    try {
+      const client = new EeveeClient({ baseUrl: engine.url });
+      const { project } = await client.createProject({ workspaces: [workspace] });
+      const raw = (path: string) =>
+        `${engine.url}/api/projects/${project.id}/files/raw?workspace=0&relPath=${encodeURIComponent(path)}`;
+      const read = await fetch(raw("notes.md"));
+      const mtime = read.headers.get("X-File-Mtime");
+      assert.ok(mtime);
+      assert.equal(await read.text(), "old");
+      const file = { workspace: 0, path: "notes.md" };
+      const content = "  实验\n\n";
+      const updated = await client.writeWorkspaceFile(project.id, file, content, {
+        expectedMtime: Number(mtime),
+      });
+      assert.equal(updated.size, Buffer.byteLength(content));
+      assert.equal(await readFile(textFile, "utf8"), content);
+      await writeFile(textFile, "Worker update");
+      await utimes(textFile, new Date(1000), new Date(1000));
+      const put = (
+        path: string,
+        body: string | Uint8Array<ArrayBuffer>,
+        headers?: Record<string, string>,
+      ) => fetch(raw(path), { method: "PUT", body, headers: headers ?? {} });
+      assert.equal(
+        (await put("notes.md", "stale", { "If-Match": `"${updated.mtimeMs}"` })).status,
+        409,
+      );
+      assert.equal(await readFile(textFile, "utf8"), "Worker update");
+      assert.equal((await put("notes.md", new Uint8Array([255]))).status, 400);
+      assert.equal((await put("notes.md", "a".repeat(1024 * 1024 + 1))).status, 413);
+      assert.equal((await put("../outside.md", "no")).status, 400);
+      assert.equal((await put(".", "no")).status, 400);
+      if (process.platform !== "win32") assert.equal((await put("escape.md", "no")).status, 400);
+      assert.equal(await readFile(outside, "utf8"), "outside");
+      assert.equal((await client.writeWorkspaceFile(project.id, file, "")).size, 0);
+    } finally {
+      await engine.close();
+    }
+  });
+});
+
+test("workspace serve resolves relative assets without opening CORS on other paths", async () => {
+  await withTempDir(async (dir) => {
+    const workspace = join(dir, "workspace");
+    const report = join(workspace, "report");
+    await mkdir(report, { recursive: true });
+    const outside = join(dir, "outside.js");
+    await writeFile(outside, "outside");
+    await writeFile(join(report, "index.html"), '<script type="module" src="./chart.js"></script>');
+    await writeFile(join(report, "chart.js"), "export const number = 21;");
+    await writeFile(join(workspace, "style.css"), "body { color: navy; }");
+    if (process.platform !== "win32") await symlink(outside, join(report, "escape.js"));
+    const engine = await startForegroundEngine({ dataDir: join(dir, "home"), port: 0 });
+    try {
+      const client = new EeveeClient({ baseUrl: engine.url });
+      const { project } = await client.createProject({ workspaces: [workspace] });
+      const serve = `${engine.url}/api/projects/${project.id}/files/serve/0/`;
+      const html = await fetch(`${serve}report/index.html`);
+      assert.equal(html.status, 200);
+      assert.match(html.headers.get("content-security-policy") ?? "", /sandbox allow-scripts/);
+      assert.match(await html.text(), /\.\/chart\.js/);
+      const script = await fetch(new URL("./chart.js", html.url), { headers: { Origin: "null" } });
+      assert.equal(script.headers.get("access-control-allow-origin"), "null");
+      assert.equal(script.headers.get("content-type"), "text/javascript");
+      assert.equal(await script.text(), "export const number = 21;");
+      const css = await fetch(new URL("../style.css", html.url));
+      assert.equal(css.headers.get("content-type"), "text/css");
+      await css.text();
+      const crossSite = await fetch(`${serve}report/chart.js`, {
+        headers: { "Sec-Fetch-Site": "same-site" },
+      });
+      assert.equal(crossSite.status, 403);
+      assert.equal(
+        (await fetch(`${serve}report/chart.js`, { headers: { Origin: "null" } })).status,
+        403,
+      );
+      assert.equal(
+        (await fetch(`${serve}~${"a".repeat(64)}/report/chart.js`, { headers: { Origin: "null" } }))
+          .status,
+        403,
+      );
+      assert.equal((await fetch(`${serve}%2e%2e%2foutside.js`)).status, 400);
+      assert.equal((await fetch(`${serve}report`)).status, 400);
+      if (process.platform !== "win32")
+        assert.equal((await fetch(`${serve}report/escape.js`)).status, 400);
+    } finally {
+      await engine.close();
     }
   });
 });

@@ -60,10 +60,7 @@ export function sendMethodNotAllowed(res: ServerResponse, method: string, allow:
   );
 }
 
-async function readRawBodyText(
-  req: IncomingMessage,
-  maxBytes = MAX_JSON_BODY_BYTES,
-): Promise<string> {
+async function readRawBody(req: IncomingMessage, maxBytes = MAX_JSON_BODY_BYTES): Promise<Buffer> {
   const contentLengthHeader = req.headers["content-length"];
   if (contentLengthHeader !== undefined) {
     const contentLength = Number(contentLengthHeader);
@@ -92,9 +89,22 @@ async function readRawBodyText(
     throw new EngineError(413, "payload_too_large", `Request body exceeds ${maxBytes} bytes`);
   }
 
-  return Buffer.concat(chunks).toString("utf8").trim();
+  return Buffer.concat(chunks);
 }
 
+async function readRawBodyText(req: IncomingMessage, maxBytes?: number): Promise<string> {
+  return (await readRawBody(req, maxBytes)).toString("utf8").trim();
+}
+
+export async function readUtf8Body(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
+  const body = await readRawBody(req, maxBytes);
+  try {
+    new TextDecoder("utf-8", { fatal: true }).decode(body);
+  } catch {
+    throw new EngineError(400, "invalid_request", "Workspace file body must be UTF-8");
+  }
+  return body;
+}
 async function readJsonBody(req: IncomingMessage, maxBytes?: number): Promise<unknown> {
   const text = await readRawBodyText(req, maxBytes);
   if (text.length === 0) {
@@ -331,6 +341,8 @@ function parseNonEmptySegment(raw: string, label: string): string {
 
 type PathParams = {
   readonly projectId: string;
+  readonly workspace: string;
+  readonly filePath: string;
   readonly noteId: string;
   readonly ticketId: string;
   readonly workerId: string;
@@ -345,6 +357,8 @@ type PathParams = {
 
 const PATH_PARAM_PARSERS: { readonly [K in keyof PathParams]: (raw: string) => PathParams[K] } = {
   projectId: (raw) => parseWithSchema(ProjectIdSchema, raw, "projectId"),
+  workspace: (raw) => raw,
+  filePath: (raw) => raw,
   noteId: (raw) => parseNonEmptySegment(raw, "noteId"),
   ticketId: (raw) => parseNonEmptySegment(raw, "ticketId"),
   workerId: (raw) => parseNonEmptySegment(raw, "workerId"),
@@ -357,9 +371,9 @@ const PATH_PARAM_PARSERS: { readonly [K in keyof PathParams]: (raw: string) => P
   span: (raw) => parseNonEmptySegment(raw, "span"),
 };
 
-type ParamName<Path extends string> = Path extends `${string}:${infer Name}/${infer Rest}`
-  ? Name | ParamName<Rest>
-  : Path extends `${string}:${infer Name}`
+type ParamName<Path extends string> = Path extends `${infer Part}/${infer Rest}`
+  ? ParamName<Part> | ParamName<Rest>
+  : Path extends `:${infer Name}` | `*${infer Name}`
     ? Name
     : never;
 
@@ -420,6 +434,7 @@ export function prefixedRoute<Prefix extends string, Suffix extends string>(
 type TrieNode = {
   readonly children: Map<string, TrieNode>;
   paramChild?: { readonly name: string; readonly node: TrieNode };
+  wildcardChild?: TrieNode;
   readonly routes: Map<string, Route>;
 };
 
@@ -443,8 +458,12 @@ export class RouteTrie {
 
   add(entry: Route): void {
     let node = this.#root;
-    for (const part of entry.pattern) {
-      if (part.startsWith(":")) {
+    for (const [index, part] of entry.pattern.entries()) {
+      if (part.startsWith("*")) {
+        if (index !== entry.pattern.length - 1) throw new Error("Wildcard must end its route");
+        node.wildcardChild ??= createTrieNode();
+        node = node.wildcardChild;
+      } else if (part.startsWith(":")) {
         const name = part.slice(1);
         if (node.paramChild === undefined) {
           node.paramChild = { name, node: createTrieNode() };
@@ -492,10 +511,11 @@ export class RouteTrie {
     }
 
     if (node.paramChild !== undefined) {
-      return this.#matchNode(node.paramChild.node, segments, index + 1);
+      const matched = this.#matchNode(node.paramChild.node, segments, index + 1);
+      if (matched !== undefined) return matched;
     }
 
-    return undefined;
+    return node.wildcardChild;
   }
 }
 
@@ -505,6 +525,14 @@ export function parsePathParams(
 ): RouteContext<string>["params"] {
   const params: Record<string, unknown> = {};
   pattern.forEach((part, index) => {
+    if (part.startsWith("*")) {
+      const tail = segments.slice(index);
+      if (tail.some((segment) => /[\\/]/.test(segment) || segment === "." || segment === "..")) {
+        throw new EngineError(400, "invalid_path", "Invalid workspace file path");
+      }
+      params[part.slice(1)] = tail.join("/");
+      return;
+    }
     if (!part.startsWith(":")) return;
     const name = part.slice(1) as keyof PathParams;
     params[name] = PATH_PARAM_PARSERS[name](segments[index] ?? "");

@@ -65,10 +65,7 @@ export async function startEngineHttpServer(
 
     const authority = `${host}:${boundPort}`;
     const origin = req.headers.origin;
-    if (
-      req.headers.host !== authority ||
-      (origin !== undefined && origin !== `http://${authority}`)
-    ) {
+    if (req.headers.host !== authority) {
       sendApiError(res, 403, { code: "cross_origin", message: "Cross-origin request rejected" });
       return;
     }
@@ -91,6 +88,19 @@ export async function startEngineHttpServer(
     }
 
     const method = req.method ?? "GET";
+    const isSandboxAsset =
+      method === "GET" &&
+      origin === "null" &&
+      segments[0] === API_PREFIX.slice(1) &&
+      segments[1] === "projects" &&
+      segments[3] === "files" &&
+      segments[4] === "serve" &&
+      /^~[a-f0-9]{64}$/.test(segments[6] ?? "") &&
+      segments.length >= 8;
+    if (origin !== undefined && origin !== `http://${authority}` && !isSandboxAsset) {
+      sendApiError(res, 403, { code: "cross_origin", message: "Cross-origin request rejected" });
+      return;
+    }
 
     try {
       const isApiPath = url.pathname === API_PREFIX || url.pathname.startsWith(`${API_PREFIX}/`);

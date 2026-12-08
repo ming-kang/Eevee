@@ -33,6 +33,7 @@ const MAX_SEARCH_LIMIT = 100;
 const EXT_MIME: Readonly<Record<string, string>> = {
   c: "text/x-c",
   cc: "text/x-c++",
+  cjs: "text/javascript",
   cpp: "text/x-c++",
   cs: "text/x-csharp",
   css: "text/css",
@@ -86,6 +87,12 @@ const EXT_MIME: Readonly<Record<string, string>> = {
   tiff: "image/tiff",
   webp: "image/webp",
   pdf: "application/pdf",
+  woff: "font/woff",
+  woff2: "font/woff2",
+  ttf: "font/ttf",
+  otf: "font/otf",
+  xls: "application/vnd.ms-excel",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   wasm: "application/wasm",
   zip: "application/zip",
 };

@@ -524,13 +524,30 @@
   .workspace-switcher { @apply grid gap-1.5 border-b border-line px-3 py-2; }
   .workspace-path { @apply pl-6 text-xs text-muted; }
   input.note-title { @apply grow border-0 px-1 font-semibold; }
-  textarea.note-editor { @apply flex-1 resize-none rounded-none border-0 p-5 font-mono text-[13px] leading-relaxed; }
-  textarea.note-editor:focus-visible { @apply outline-offset-[-2px]; }
+  .document-editor { @apply min-h-0 flex-1 text-[13px]; }
+  .document-dirty { @apply size-1.5 shrink-0 rounded-full bg-accent; }
+  .file-conflict { @apply flex flex-wrap items-center gap-2 border-b border-line bg-surface px-3 py-2 text-sm; }
+  .file-conflict span { @apply mr-auto; color: var(--ev-warning-fg); }
   .document-prose { @apply grow bg-canvas px-5 py-5; }
+  .markdown-metadata { @apply mb-5 flex flex-wrap gap-2; }
+  .markdown-metadata > div { @apply flex max-w-full flex-wrap items-baseline gap-x-2 rounded-md border border-line bg-surface px-2.5 py-1 text-xs; }
+  .markdown-metadata dt { @apply font-medium text-muted; }
+  .markdown-metadata dd { @apply min-w-0 wrap-anywhere text-ink; }
+  .markdown .katex-display { @apply overflow-x-auto overflow-y-hidden py-1; }
   .pdf-preview { @apply mx-3 my-3 min-h-0 w-auto flex-1 rounded-lg border border-line-strong bg-canvas; }
   .html-preview-modes { @apply flex items-center gap-1 border-b border-line px-3 py-1; }
-  .image-preview { @apply grid flex-1 place-items-center p-4; }
-  .image-preview img { @apply max-h-full max-w-full rounded-lg border border-line bg-canvas object-contain; box-shadow: var(--ev-shadow-panel); }
+  .image-preview { @apply relative min-h-0 flex-1; }
+  .image-viewport { @apply absolute inset-0 grid touch-none place-items-center overflow-hidden; }
+  .image-viewport[data-zoomed="true"] { @apply cursor-grab; }
+  .image-viewport[data-zoomed="true"][data-dragging="true"] { @apply cursor-grabbing; }
+  .image-viewport img { @apply absolute max-h-[calc(100%-2rem)] max-w-[calc(100%-2rem)] rounded-lg border border-line bg-canvas object-contain select-none; box-shadow: var(--ev-shadow-panel); }
+  .image-zoom { @apply absolute right-3 bottom-3 flex items-center rounded-lg border border-line bg-surface p-0.5; box-shadow: var(--ev-shadow-panel); }
+  .image-zoom .tab { @apply min-w-12 tabular-nums; }
+  .sheet-strip { @apply flex shrink-0 gap-1 overflow-auto border-t border-line px-3 py-1; }
+  .sheet-strip button { @apply shrink-0; }
+  .spreadsheet-table { @apply min-h-0 flex-1; }
+  .spreadsheet-table td { @apply min-w-24; }
+  .spreadsheet-caption { @apply px-3 pb-2 text-xs text-muted; }
   .table-preview { @apply m-3 rounded-lg border border-line-strong bg-canvas; }
   .table-preview table, .markdown table { @apply w-full border-separate border-spacing-0 text-left text-sm; }
   .table-preview th, .table-preview td, .markdown th, .markdown td { @apply border-b border-r border-line px-2.5 py-2; }

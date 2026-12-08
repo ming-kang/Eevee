@@ -1,4 +1,10 @@
-import type { Note, ProjectSummary, WorkspaceFile } from "@eevee/protocol";
+import {
+  MAX_PREVIEW_BYTES,
+  type Note,
+  type ProjectSummary,
+  type WorkspaceFile,
+} from "@eevee/protocol";
+import { EeveeApiError } from "@eevee/protocol/client";
 import {
   Check,
   ChevronDown,
@@ -18,11 +24,12 @@ import {
 } from "lucide-react";
 import {
   type Dispatch,
+  lazy,
   type SetStateAction,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
 } from "react";
 import { api, useAction, useQuery } from "./api.ts";
@@ -36,17 +43,32 @@ import {
 } from "./document-tabs.ts";
 import { buildFileTree, type FileTreeNode, splitFilePath } from "./file-tree.ts";
 import { useI18n } from "./i18n.tsx";
-import { Code, Markdown } from "./markdown.tsx";
+import { ImagePreview } from "./image-preview.tsx";
+import { Code, DocumentMarkdown } from "./markdown.tsx";
 import {
   htmlPreviewAttributes,
   languageFor,
   parseTable,
   previewKind,
+  workspaceImageUrl,
+  workspaceServeUrl,
   workspaceUrl,
 } from "./preview.ts";
 import { Select } from "./select.tsx";
 import { showToast } from "./toast.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
+
+const CodeEditor = lazy(() => import("./code-editor.tsx"));
+const Spreadsheet = lazy(() => import("./spreadsheet.tsx"));
+
+function useDirtyWarning(dirty: boolean) {
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+}
 
 function NoteEditor({
   projectId,
@@ -75,12 +97,7 @@ function NoteEditor({
     onDirty(note.id, dirty);
     return () => onDirty(note.id, false);
   }, [onDirty, note.id, dirty]);
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+  useDirtyWarning(dirty);
   function save() {
     if (!dirty || !title.trim() || action.busy) return;
     void action.run(async () => {
@@ -99,7 +116,7 @@ function NoteEditor({
         save();
       }}
       onKeyDown={(event) => {
-        if ((event.metaKey || event.ctrlKey) && event.key === "s") {
+        if (!event.defaultPrevented && (event.metaKey || event.ctrlKey) && event.key === "s") {
           event.preventDefault();
           save();
         }
@@ -148,18 +165,20 @@ function NoteEditor({
       <ErrorLine message={action.error} />
       {preview ? (
         <div className="scroll document-prose">
-          <Markdown source={content} />
+          <DocumentMarkdown source={content} />
         </div>
       ) : (
-        <textarea
-          name="noteContent"
-          className="note-editor"
-          aria-label={t("Note Markdown")}
-          placeholder={t("Write a note…")}
-          value={content}
-          disabled={action.busy}
-          onChange={(event) => setContent(event.target.value)}
-        />
+        <Suspense fallback={<Empty>{t("Loading…")}</Empty>}>
+          <CodeEditor
+            value={content}
+            onChange={setContent}
+            onSave={save}
+            language="markdown"
+            label={t("Note Markdown")}
+            hint={t("Write a note…")}
+            disabled={action.busy}
+          />
+        </Suspense>
       )}
     </form>
   );
@@ -200,7 +219,7 @@ function Table({ source, delimiter }: { source: string; delimiter: "," | "\t" })
   );
 }
 
-const MAX_PREVIEW_BYTES = 1024 * 1024;
+const MAX_SPREADSHEET_BYTES = 16 * MAX_PREVIEW_BYTES;
 const windowsDirectory = /^(?:[a-z]:|\\\\)/i;
 const directoryName = (directory: string) =>
   directoryBreadcrumbs(directory).at(-1)?.name ?? directory;
@@ -209,13 +228,23 @@ function FilePreview({
   projectId,
   file,
   directory,
+  id,
+  onDirty,
 }: {
   projectId: string;
   file: WorkspaceFile;
   directory: string;
+  id: string;
+  onDirty: (id: string, dirty: boolean) => void;
 }) {
   const { t } = useI18n();
   const url = workspaceUrl(projectId, file);
+  const serveUrl = workspaceServeUrl(projectId, file);
+  const resolveImage = useCallback(
+    (href: string) =>
+      workspaceImageUrl(projectId, { path: file.path, workspace: file.workspace }, href),
+    [projectId, file.path, file.workspace],
+  );
   const separator = windowsDirectory.test(directory) ? "\\" : "/";
   const fullPath = `${directory.endsWith(separator) ? directory : directory + separator}${file.path.replaceAll("/", separator)}`;
   const kind = previewKind(file.mimeType);
@@ -228,30 +257,85 @@ function FilePreview({
   const [loadedMedia, setLoadedMedia] = useState(-1);
   const [imageError, setImageError] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [draft, setDraft] = useState<{ content: string; saved: string; mtimeMs: number }>();
+  const [conflict, setConflict] = useState(false);
+  const write = useAction();
+  const dirty = draft !== undefined && draft.content !== draft.saved;
+  const oversizedDraft =
+    dirty && new TextEncoder().encode(draft.content).length > MAX_PREVIEW_BYTES;
   const copy = useAction();
+  useEffect(() => {
+    onDirty(id, dirty);
+    return () => onDirty(id, false);
+  }, [dirty, id, onDirty]);
+  useDirtyWarning(dirty);
   useEffect(() => {
     if (!copied) return;
     const timer = setTimeout(() => setCopied(false), 1600);
     return () => clearTimeout(timer);
   }, [copied]);
   const tooLarge = textKind && !revision && file.size > MAX_PREVIEW_BYTES;
-  const mediaUrl = revision ? `${url}&refresh=${revision}` : url;
+  const mediaUrl = htmlPreview ? `${serveUrl}?refresh=${revision}` : `${url}&refresh=${revision}`;
+  const loadSpreadsheet = useCallback(
+    async (signal: AbortSignal) => {
+      const response = await fetch(url, { signal });
+      if (!response.ok) throw new Error(t("Workbook is unavailable."));
+      if (Number(response.headers.get("Content-Length")) > MAX_SPREADSHEET_BYTES) {
+        await response.body?.cancel();
+        throw new Error(t("File is too large to preview."));
+      }
+      return response.arrayBuffer();
+    },
+    [url, t],
+  );
   const load = useCallback(
     async (signal: AbortSignal) => {
-      if (!textKind || tooLarge) return "";
+      if (!textKind || tooLarge) return;
       const response = await fetch(url, { signal, cache: "no-cache" });
       if (!response.ok) throw new Error(`File is unavailable (${response.status}).`);
       if (Number(response.headers.get("Content-Length")) > MAX_PREVIEW_BYTES) {
         await response.body?.cancel();
         throw new Error("File is too large to preview.");
       }
-      return response.text();
+      const mtime = response.headers.get("X-File-Mtime");
+      const content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+        await response.arrayBuffer(),
+      );
+      return { content, mtimeMs: mtime === null ? undefined : Number(mtime) };
     },
     [textKind, tooLarge, url],
   );
   const result = useQuery(load, revision);
   const refreshing =
-    revision > 0 && (media ? loadedMedia !== revision : !result.error && result.data === undefined);
+    revision > 0 &&
+    (media ? loadedMedia !== revision : textKind && !result.error && result.data === undefined);
+  function leaveEditor() {
+    if (dirty && !window.confirm(t("Discard unsaved changes?"))) return false;
+    setDraft(undefined);
+    setConflict(false);
+    return true;
+  }
+  function save(overwrite = false) {
+    if (!draft || !dirty || oversizedDraft || write.busy || (conflict && !overwrite)) return;
+    const { content, mtimeMs } = draft;
+    void write.run(async () => {
+      try {
+        const next = await api.writeWorkspaceFile(
+          projectId,
+          file,
+          content,
+          overwrite ? {} : { expectedMtime: mtimeMs },
+        );
+        setDraft({ saved: content, content, mtimeMs: next.mtimeMs });
+        setConflict(false);
+        setRevision((current) => current + 1);
+        showToast("File saved");
+      } catch (error) {
+        if (error instanceof EeveeApiError && error.status === 409) setConflict(true);
+        else throw error;
+      }
+    });
+  }
   return (
     <section className="pane" aria-label={t("File preview")}>
       <header className="panel-tools preview-tools">
@@ -267,7 +351,7 @@ function FilePreview({
           className="icon"
           aria-label={t("Refresh file")}
           title={t("Refresh file")}
-          disabled={kind === "download" || refreshing}
+          disabled={kind === "download" || refreshing || draft !== undefined}
           aria-busy={refreshing}
           onClick={() => {
             setImageError(false);
@@ -276,6 +360,35 @@ function FilePreview({
         >
           <RefreshCw className={refreshing ? "motion-safe:animate-spin" : undefined} />
         </button>
+        {textKind && (
+          <button
+            type="button"
+            className="icon"
+            aria-label={draft ? t("Exit edit mode") : t("Edit file")}
+            title={draft ? t("Exit edit mode") : t("Edit file")}
+            aria-pressed={draft !== undefined}
+            disabled={write.busy || (!draft && !Number.isFinite(result.data?.mtimeMs))}
+            onClick={() => {
+              if (draft) leaveEditor();
+              else if (result.data?.mtimeMs !== undefined) {
+                const { content, mtimeMs } = result.data;
+                setDraft({ saved: content, content, mtimeMs });
+              }
+            }}
+          >
+            {draft ? <Eye /> : <Pencil />}
+          </button>
+        )}
+        {draft && (
+          <button
+            className="primary"
+            type="button"
+            disabled={!dirty || write.busy || conflict || oversizedDraft}
+            onClick={() => save()}
+          >
+            {t("Save")}
+          </button>
+        )}
         <button
           type="button"
           className="icon"
@@ -308,7 +421,10 @@ function FilePreview({
             className="tab"
             type="button"
             aria-pressed={!sourceMode}
-            onClick={() => setSourceMode(false)}
+            disabled={write.busy}
+            onClick={() => {
+              if (leaveEditor()) setSourceMode(false);
+            }}
           >
             {t("Preview")}
           </button>
@@ -322,8 +438,39 @@ function FilePreview({
           </button>
         </div>
       )}
+      {conflict && (
+        <div className="file-conflict" role="alert">
+          <span>{t("File changed on disk. Reload or overwrite with your edits.")}</span>
+          <button
+            className="tab"
+            type="button"
+            disabled={write.busy}
+            onClick={() => {
+              setDraft(undefined);
+              setConflict(false);
+              setRevision((current) => current + 1);
+            }}
+          >
+            {t("Reload from disk")}
+          </button>
+          <button
+            className="tab"
+            type="button"
+            disabled={write.busy || !dirty || oversizedDraft}
+            onClick={() => save(true)}
+          >
+            {t("Overwrite")}
+          </button>
+        </div>
+      )}
       <ErrorLine
-        message={copy.error || result.error || (imageError ? "Image is unavailable." : undefined)}
+        message={
+          copy.error ||
+          write.error ||
+          result.error ||
+          (oversizedDraft ? t("File is too large to save.") : undefined) ||
+          (imageError ? "Image is unavailable." : undefined)
+        }
       />
       {kind === "download" && <Empty>{t("No preview available.")}</Empty>}
       {tooLarge && <Empty>{t("File is too large to preview.")}</Empty>}
@@ -347,35 +494,54 @@ function FilePreview({
         />
       )}
       {kind === "image" && (
-        <div className="image-preview scroll">
-          <img
-            key={mediaUrl}
-            src={mediaUrl}
-            alt={file.name}
-            onLoad={() => setLoadedMedia(revision)}
-            onError={() => {
-              setLoadedMedia(revision);
-              setImageError(true);
-            }}
-          />
-        </div>
+        <ImagePreview
+          key={mediaUrl}
+          url={mediaUrl}
+          name={file.name}
+          onLoad={() => setLoadedMedia(revision)}
+          onError={() => {
+            setLoadedMedia(revision);
+            setImageError(true);
+          }}
+        />
       )}
-      {textKind &&
+      {kind === "spreadsheet" && (
+        <Suspense fallback={<Empty>{t("Loading…")}</Empty>}>
+          <Spreadsheet key={revision} load={loadSpreadsheet} />
+        </Suspense>
+      )}
+      {draft ? (
+        <Suspense fallback={<Empty>{t("Loading…")}</Empty>}>
+          <CodeEditor
+            value={draft.content}
+            onChange={(content) => setDraft((current) => current && { ...current, content })}
+            onSave={() => save()}
+            label={t("Edit file")}
+            disabled={write.busy}
+            language={languageFor(file.name)}
+          />
+        </Suspense>
+      ) : (
+        textKind &&
         !tooLarge &&
         !result.error &&
         (result.data === undefined ? (
           <Empty>{t("Loading…")}</Empty>
         ) : kind === "markdown" ? (
           <div className="scroll document-prose">
-            <Markdown source={result.data} />
+            <DocumentMarkdown source={result.data.content} resolveImage={resolveImage} />
           </div>
         ) : kind === "table" ? (
-          <Table source={result.data} delimiter={file.mimeType === "text/csv" ? "," : "\t"} />
+          <Table
+            source={result.data.content}
+            delimiter={file.mimeType === "text/csv" ? "," : "\t"}
+          />
         ) : (
           <div className="scroll inset">
-            <Code source={result.data} language={languageFor(file.name)} />
+            <Code source={result.data.content} language={languageFor(file.name)} />
           </div>
-        ))}
+        ))
+      )}
     </section>
   );
 }
@@ -392,18 +558,22 @@ export function Documents({
   setDocuments: Dispatch<SetStateAction<DocumentTabs>>;
 }) {
   const { t } = useI18n();
-  const dirtyNotes = useRef(new Set<string>());
+  const [dirtyTabs, setDirtyTabs] = useState<ReadonlySet<string>>(() => new Set());
   const onDirty = useCallback((id: string, dirty: boolean) => {
-    if (dirty) dirtyNotes.current.add(id);
-    else dirtyNotes.current.delete(id);
+    setDirtyTabs((tabs) => {
+      if (tabs.has(id) === dirty) return tabs;
+      const next = new Set(tabs);
+      if (dirty) next.add(id);
+      else next.delete(id);
+      return next;
+    });
   }, []);
   const revealTab = useCallback((button: HTMLButtonElement | null) => {
     button?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, []);
   function close(tab: DocumentTab) {
     if (
-      tab.kind === "note" &&
-      dirtyNotes.current.has(tab.noteId) &&
+      dirtyTabs.has(tab.kind === "note" ? tab.noteId : documentTabId(tab)) &&
       !window.confirm(t("Discard unsaved changes?"))
     )
       return;
@@ -428,6 +598,7 @@ export function Documents({
                 ? (notes.find((note) => note.id === tab.noteId)?.title ?? "Note")
                 : tab.file.name;
             const selected = documents.active === id;
+            const dirty = dirtyTabs.has(tab.kind === "note" ? tab.noteId : id);
             const Icon = tab.kind === "note" ? FileText : File;
             return (
               <div className="document-tab" key={id} data-active={selected}>
@@ -446,6 +617,14 @@ export function Documents({
                 >
                   <Icon />
                   <span className="truncate">{title}</span>
+                  {dirty && (
+                    <span
+                      className="document-dirty"
+                      title={t("Unsaved changes")}
+                      aria-label={t("Unsaved changes")}
+                      role="img"
+                    />
+                  )}
                 </button>
                 <button
                   type="button"
@@ -490,13 +669,16 @@ export function Documents({
           );
         }
         const workspace = project.workspaces.indexOf(tab.workspaceId);
-        return selected && workspace >= 0 ? (
-          <FilePreview
-            key={id}
-            projectId={project.id}
-            directory={tab.workspaceId}
-            file={{ ...tab.file, workspace }}
-          />
+        return (selected || dirtyTabs.has(id)) && workspace >= 0 ? (
+          <div key={id} className="pane" hidden={!selected}>
+            <FilePreview
+              projectId={project.id}
+              directory={tab.workspaceId}
+              file={{ ...tab.file, workspace }}
+              id={id}
+              onDirty={onDirty}
+            />
+          </div>
         ) : null;
       })}
     </>

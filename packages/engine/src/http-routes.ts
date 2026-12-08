@@ -14,6 +14,7 @@ import {
   EngineSettingsSchema,
   ImportProviderModelsRequestSchema,
   LoginInputRequestSchema,
+  MAX_PREVIEW_BYTES,
   type McpStateResponse,
   MessageWorkerRequestSchema,
   ModelProfilesDocumentSchema,
@@ -64,11 +65,16 @@ import {
   readBody,
   readOptionalBody,
   readOptionalJsonBody,
+  readUtf8Body,
   route,
   sendJson,
 } from "./http-io.ts";
 import type { SseStreamHandlers } from "./http-sse.ts";
-import { serveWorkspaceFile } from "./workspace-preview.ts";
+import {
+  serveWorkspaceFile,
+  workspaceServeCapability,
+  writeWorkspaceFile,
+} from "./workspace-preview.ts";
 
 async function withDisconnectSignal(
   req: IncomingMessage,
@@ -474,8 +480,50 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       sendJson(res, 200, await projects.getDailyUsage(params.projectId));
     }),
     route("GET", "/projects/:projectId/files/raw", async ({ res, url, params }) => {
-      await serveWorkspaceFile(res, projects.get(params.projectId).workspaces, url.searchParams);
+      await serveWorkspaceFile(
+        res,
+        projects.get(params.projectId).workspaces,
+        url.searchParams.get("workspace"),
+        url.searchParams.get("relPath"),
+      );
     }),
+    route("PUT", "/projects/:projectId/files/raw", async ({ req, res, url, params }) => {
+      const workspaces = projects.get(params.projectId).workspaces;
+      const body = await readUtf8Body(req, MAX_PREVIEW_BYTES);
+      sendJson(
+        res,
+        200,
+        await writeWorkspaceFile(workspaces, url.searchParams, body, req.headers["if-match"]),
+      );
+    }),
+    route(
+      "GET",
+      "/projects/:projectId/files/serve/:workspace/*filePath",
+      async ({ req, res, params }) => {
+        const { projectId, workspace, filePath } = params;
+        const workspaces = projects.get(projectId).workspaces;
+        const root = /^\d+$/.test(workspace) ? workspaces[Number(workspace)] : undefined;
+        if (root === undefined)
+          throw new EngineError(400, "invalid_workspace", "Unknown workspace index");
+        const capability = workspaceServeCapability(projectId, workspace, root);
+        const authorized = filePath.startsWith(`${capability}/`);
+        const fetchSite = req.headers["sec-fetch-site"];
+        const crossSite =
+          req.headers.origin === "null" || fetchSite === "cross-site" || fetchSite === "same-site";
+        const scope = `http://${req.headers.host}/api/projects/${encodeURIComponent(projectId)}/files/serve/${workspace}/${capability}/`;
+        await serveWorkspaceFile(
+          res,
+          workspaces,
+          workspace,
+          authorized ? filePath.slice(capability.length + 1) : filePath,
+          {
+            scope,
+            authorized,
+            crossSite,
+          },
+        );
+      },
+    ),
     route("GET", "/projects/:projectId/files", async ({ res, url, params }) => {
       const query = parseProjectFilesQuery(url);
       sendJson(res, 200, await projects.listFiles(params.projectId, query));

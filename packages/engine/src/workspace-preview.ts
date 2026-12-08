@@ -1,7 +1,10 @@
-import { constants } from "node:fs";
-import { open } from "node:fs/promises";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { constants, lstatSync, renameSync, statSync } from "node:fs";
+import { open, rm } from "node:fs/promises";
 import type { ServerResponse } from "node:http";
+import { dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
+import type { WriteWorkspaceFileResponse } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
 import { mimeForPath, resolveInsideWorkspace } from "./workspace-files.ts";
 
@@ -22,15 +25,20 @@ const PREVIEW_TYPES = new Set([
   "image/webp",
 ]);
 
-export async function serveWorkspaceFile(
-  res: ServerResponse,
+// An opaque sandbox's CORS requests cannot prove their origin. Give each workspace an unguessable asset prefix instead.
+const serveSecret = randomBytes(32);
+const sandbox = "sandbox allow-scripts allow-forms allow-modals allow-downloads";
+
+async function openWorkspaceFile(
   workspaces: readonly string[],
-  query: URLSearchParams,
-): Promise<void> {
-  const workspace = query.get("workspace");
-  const relPath = query.get("relPath");
+  workspace: string | null,
+  relPath: string | null,
+) {
   if (workspace === null || !/^\d+$/.test(workspace) || relPath === null) {
     throw new EngineError(400, "invalid_request", "workspace index and relPath are required");
+  }
+  if (relPath.split(/[/\\]/).includes("..")) {
+    throw new EngineError(400, "invalid_path", "Invalid workspace file path");
   }
   const root = workspaces[Number(workspace)];
   if (root === undefined)
@@ -45,21 +53,74 @@ export async function serveWorkspaceFile(
   try {
     const stat = await file.stat();
     if (!stat.isFile()) throw new EngineError(400, "invalid_path", "Workspace path is not a file");
+    return { root, path, stat, file };
+  } catch (error) {
+    await file.close();
+    throw error;
+  }
+}
+
+export function workspaceServeCapability(projectId: string, workspace: string, root: string) {
+  return (
+    "~" +
+    createHmac("sha256", serveSecret)
+      .update(JSON.stringify([projectId, workspace, root]))
+      .digest("hex")
+  );
+}
+
+export async function serveWorkspaceFile(
+  res: ServerResponse,
+  workspaces: readonly string[],
+  workspace: string | null,
+  relPath: string | null,
+  asset?: { scope: string; authorized: boolean; crossSite: boolean },
+): Promise<void> {
+  if (asset?.crossSite && !asset.authorized) {
+    throw new EngineError(403, "cross_origin", "Cross-origin request rejected");
+  }
+  const { file, path, stat } = await openWorkspaceFile(workspaces, workspace, relPath);
+  try {
     const mime = mimeForPath(path);
-    const preview = PREVIEW_TYPES.has(mime);
+    if (mime === "text/html" && asset && !asset.authorized) {
+      const suffix = relPath?.split("/").map(encodeURIComponent).join("/");
+      res.writeHead(302, {
+        Location: `${new URL(asset.scope).pathname}${suffix}`,
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer",
+      });
+      res.end();
+      return;
+    }
+    const preview =
+      PREVIEW_TYPES.has(mime) || (asset !== undefined && mime !== "application/octet-stream");
+    const sources = asset ? ` ${asset.scope}` : "";
     res.writeHead(200, {
       "Content-Type": preview ? mime : "application/octet-stream",
       "Content-Length": stat.size,
       "Content-Disposition": preview ? "inline" : "attachment",
       "Cache-Control": "no-store",
+      "X-File-Mtime": String(stat.mtimeMs),
       "X-Content-Type-Options": "nosniff",
-      ...(mime === "image/svg+xml"
+      ...(asset?.authorized ? { "Access-Control-Allow-Origin": "null" } : {}),
+      ...(mime === "image/svg+xml" || (asset !== undefined && mime !== "text/html")
         ? { "Content-Security-Policy": "sandbox; default-src 'none'" }
         : {}),
       ...(mime === "text/html"
         ? {
-            "Content-Security-Policy":
-              "sandbox allow-scripts allow-forms allow-modals allow-downloads; default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; base-uri 'none'",
+            "Content-Security-Policy": [
+              sandbox,
+              "default-src 'none'",
+              `script-src 'unsafe-inline' blob:${sources}`,
+              `style-src 'unsafe-inline'${sources}`,
+              `img-src data: blob:${sources}`,
+              `font-src data:${sources}`,
+              `media-src data: blob:${sources}`,
+              ...(asset
+                ? [`connect-src${sources}`, `form-action${sources}`, "frame-ancestors 'self'"]
+                : []),
+              "base-uri 'none'",
+            ].join("; "),
             "Referrer-Policy": "no-referrer",
           }
         : {}),
@@ -67,5 +128,54 @@ export async function serveWorkspaceFile(
     await pipeline(file.createReadStream({ autoClose: false }), res);
   } finally {
     await file.close();
+  }
+}
+
+export async function writeWorkspaceFile(
+  workspaces: readonly string[],
+  query: URLSearchParams,
+  body: Buffer,
+  ifMatch?: string,
+): Promise<WriteWorkspaceFileResponse> {
+  const expected = query.get("expectedMtime") ?? ifMatch?.replace(/^"([^"]+)"$/, "$1");
+  if (
+    expected !== null &&
+    expected !== undefined &&
+    (!expected.trim() || !Number.isFinite(Number(expected)))
+  ) {
+    throw new EngineError(400, "invalid_request", "expectedMtime must be a number");
+  }
+  const workspace = query.get("workspace");
+  const relPath = query.get("relPath");
+  const { file, root, path, stat } = await openWorkspaceFile(workspaces, workspace, relPath);
+  await file.close();
+  const conflict = () => new EngineError(409, "file_conflict", "Workspace file changed on disk");
+  const guarded = expected !== undefined && expected !== null;
+  if (guarded && Number(expected) !== stat.mtimeMs) throw conflict();
+  const temporary = join(dirname(path), `.eevee-write-${randomUUID()}.tmp`);
+  const output = await open(temporary, "wx", stat.mode & 0o777);
+  try {
+    try {
+      await output.writeFile(body);
+      if (process.platform !== "win32") await output.chmod(stat.mode & 0o777);
+    } finally {
+      await output.close();
+    }
+    if ((await resolveInsideWorkspace(root, relPath ?? "")) !== path) throw conflict();
+    const current = lstatSync(path);
+    if (
+      !current.isFile() ||
+      (guarded &&
+        (current.mtimeMs !== stat.mtimeMs ||
+          current.ctimeMs !== stat.ctimeMs ||
+          current.ino !== stat.ino))
+    ) {
+      throw conflict();
+    }
+    renameSync(temporary, path);
+    const updated = statSync(path);
+    return { size: updated.size, mtimeMs: updated.mtimeMs };
+  } finally {
+    await rm(temporary, { force: true });
   }
 }

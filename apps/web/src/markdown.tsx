@@ -1,7 +1,8 @@
+import "katex/dist/katex.min.css";
 import { type MouseEvent, useMemo } from "react";
 import { useI18n } from "./i18n.tsx";
 import type { Translate } from "./i18n-core.ts";
-import { highlightCode, renderMarkdown } from "./render-markdown.ts";
+import { highlightCode, parseFrontmatter, renderMarkdown } from "./render-markdown.ts";
 import { showToast } from "./toast.tsx";
 
 async function handleCodeAction(event: MouseEvent<HTMLDivElement>, t: Translate) {
@@ -31,9 +32,18 @@ async function handleCodeAction(event: MouseEvent<HTMLDivElement>, t: Translate)
   }, 1500);
 }
 
-export function Markdown({ source }: { source: string }) {
+export function Markdown({
+  source,
+  resolveImage,
+}: {
+  source: string;
+  resolveImage?: ((href: string) => string | undefined) | undefined;
+}) {
   const { locale, t } = useI18n();
-  const html = useMemo(() => ({ __html: renderMarkdown(source, locale) }), [source, locale]);
+  const html = useMemo(
+    () => ({ __html: renderMarkdown(source, locale, resolveImage) }),
+    [source, locale, resolveImage],
+  );
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: delegates native button activation.
     <div
@@ -42,6 +52,31 @@ export function Markdown({ source }: { source: string }) {
       // biome-ignore lint/security/noDangerouslySetInnerHtml: rendered by our restricted Markdown renderer.
       dangerouslySetInnerHTML={html}
     />
+  );
+}
+
+export function DocumentMarkdown({
+  source,
+  resolveImage,
+}: {
+  source: string;
+  resolveImage?: (href: string) => string | undefined;
+}) {
+  const { metadata, body } = useMemo(() => parseFrontmatter(source), [source]);
+  return (
+    <>
+      {metadata.length > 0 && (
+        <dl className="markdown-metadata">
+          {metadata.map(([key, value]) => (
+            <div key={key}>
+              <dt>{key}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      <Markdown source={body} resolveImage={resolveImage} />
+    </>
   );
 }
 

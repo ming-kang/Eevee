@@ -105,11 +105,41 @@ export class HttpTransport {
     body?: unknown,
     signal?: AbortSignal,
   ): Promise<Static<S>> {
-    const hasBody = body !== undefined;
+    return this.#requestJson(
+      method,
+      path,
+      schema,
+      body === undefined ? undefined : JSON.stringify(body),
+      "application/json",
+      signal,
+    );
+  }
+
+  putText<S extends Schema>(
+    path: string,
+    schema: S,
+    body: string,
+    signal?: AbortSignal,
+  ): Promise<Static<S>> {
+    return this.#requestJson("PUT", path, schema, body, "text/plain; charset=utf-8", signal);
+  }
+
+  async #requestJson<S extends Schema>(
+    method: string,
+    path: string,
+    schema: S,
+    body: string | undefined,
+    contentType: string,
+    signal?: AbortSignal,
+  ): Promise<Static<S>> {
     const response = await this.#fetch(this.#url(path), {
       method,
-      headers: this.#headers("application/json", hasBody),
-      ...(hasBody ? { body: JSON.stringify(body) } : {}),
+      headers: this.#headers(
+        "application/json",
+        false,
+        body === undefined ? undefined : { "Content-Type": contentType },
+      ),
+      ...(body === undefined ? {} : { body }),
       ...(signal === undefined ? {} : { signal }),
     });
 

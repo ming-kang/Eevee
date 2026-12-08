@@ -10,6 +10,9 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Browse memory as chapters on a timeline, drill down to original turns, and search highlighted snippets with a shortcut to their context.
 - Export and import configuration and inspect system diagnostics in General settings. View project token usage, estimated costs, and daily trends in Usage settings.
 - Reconnect MCP servers and inspect their logs directly in Settings.
+- Edit and save workspace text files, including Markdown, CSV, and HTML source, with conflict detection for changes made on disk. Workspace files and Notes use a searchable code editor.
+- Markdown previews render math, summarize frontmatter, and display local workspace images. HTML previews load relative assets in a sandbox.
+- Preview multiple sheets in Excel workbooks, and zoom and pan workspace images.
 
 ### Changed
 
