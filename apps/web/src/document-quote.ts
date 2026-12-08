@@ -42,18 +42,23 @@ export function composedSelectionRange(
   );
   if (shadows.length) {
     const composed = selection.getComposedRanges?.({ shadowRoots: shadows })[0];
-    if (composed && composed.startContainer.getRootNode() === composed.endContainer.getRootNode()) {
+    if (
+      composed &&
+      !composed.collapsed &&
+      composed.startContainer.getRootNode() === composed.endContainer.getRootNode()
+    ) {
       const root = composed.startContainer.getRootNode();
       if (root instanceof ShadowRoot && shadows.includes(root)) {
         const range = document.createRange();
         range.setStart(composed.startContainer, composed.startOffset);
         range.setEnd(composed.endContainer, composed.endOffset);
-        return range;
+        if (!range.collapsed) return range;
       }
     }
   }
-  if (!selection.rangeCount) return undefined;
+  if (!selection.rangeCount || selection.isCollapsed) return undefined;
   const range = selection.getRangeAt(0);
+  if (range.collapsed) return undefined;
   if (panel.contains(range.startContainer) && panel.contains(range.endContainer)) return range;
   if (
     shadows.some((root) => root.contains(range.startContainer) && root.contains(range.endContainer))

@@ -30,7 +30,7 @@ export function SelectionQuote({
     function update() {
       rafId = undefined;
       const selection = window.getSelection();
-      if (!selection?.rangeCount || selection.isCollapsed) {
+      if (!selection) {
         clearSelection();
         return;
       }
@@ -40,8 +40,8 @@ export function SelectionQuote({
         return;
       }
       const range = composedSelectionRange(selection, panel);
-      const text = selection.toString().trim();
-      if (!range || !text) {
+      const text = (range?.toString() || selection.toString()).trim();
+      if (!range || range.collapsed || !text) {
         clearSelection();
         return;
       }
@@ -61,10 +61,7 @@ export function SelectionQuote({
     }
 
     function scheduleUpdate() {
-      if (!hasSelection.current) {
-        const selection = window.getSelection();
-        if (!selection?.rangeCount || selection.isCollapsed) return;
-      }
+      if (!hasSelection.current && !window.getSelection()) return;
       if (rafId === undefined) rafId = requestAnimationFrame(update);
     }
 
