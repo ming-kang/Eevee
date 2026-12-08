@@ -134,10 +134,7 @@ async function serveTarball(tarball: string) {
 
 function runBin(binPath: string, args: readonly string[]): string {
   const command = process.platform === "win32" ? (process.env.ComSpec ?? "cmd.exe") : binPath;
-  const commandArgs =
-    process.platform === "win32"
-      ? ["/d", "/s", "/c", `""${binPath}" ${args.join(" ")}"`]
-      : [...args];
+  const commandArgs = process.platform === "win32" ? ["/d", "/c", binPath, ...args] : [...args];
   return execFileSync(command, commandArgs, {
     cwd: installDirectory,
     encoding: "utf8",
@@ -288,7 +285,7 @@ async function verifyInstallation(): Promise<void> {
         // Best-effort cleanup of smoke daemon before deleting temp dir.
       }
     }
-    rmSync(installDirectory, { force: true, recursive: true });
+    rmSync(installDirectory, { force: true, recursive: true, maxRetries: 10, retryDelay: 100 });
   }
 }
 
