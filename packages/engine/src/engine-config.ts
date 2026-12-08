@@ -117,6 +117,14 @@ export function mergeEngineSettings(
     validated.workerContextTokens === null
       ? undefined
       : (validated.workerContextTokens ?? current.workerContextTokens);
+  const routerMemoryViewRatio =
+    validated.routerMemoryViewRatio === null
+      ? undefined
+      : (validated.routerMemoryViewRatio ?? current.routerMemoryViewRatio);
+  const workerKeepRecentRatio =
+    validated.workerKeepRecentRatio === null
+      ? undefined
+      : (validated.workerKeepRecentRatio ?? current.workerKeepRecentRatio);
   return {
     ...(maxActiveWorkers === undefined ? {} : { maxActiveWorkers }),
     ...(validated.backgroundAfterMs !== undefined
@@ -125,17 +133,9 @@ export function mergeEngineSettings(
         ? { backgroundAfterMs: current.backgroundAfterMs }
         : {}),
     ...(routerContextTokens === undefined ? {} : { routerContextTokens }),
-    ...(validated.routerMemoryViewRatio !== undefined
-      ? { routerMemoryViewRatio: validated.routerMemoryViewRatio }
-      : current.routerMemoryViewRatio !== undefined
-        ? { routerMemoryViewRatio: current.routerMemoryViewRatio }
-        : {}),
+    ...(routerMemoryViewRatio === undefined ? {} : { routerMemoryViewRatio }),
     ...(workerContextTokens === undefined ? {} : { workerContextTokens }),
-    ...(validated.workerKeepRecentRatio !== undefined
-      ? { workerKeepRecentRatio: validated.workerKeepRecentRatio }
-      : current.workerKeepRecentRatio !== undefined
-        ? { workerKeepRecentRatio: current.workerKeepRecentRatio }
-        : {}),
+    ...(workerKeepRecentRatio === undefined ? {} : { workerKeepRecentRatio }),
     ...(mergedModels !== undefined ? { models: mergedModels } : {}),
     ...(mergedTools !== undefined ? { tools: mergedTools } : {}),
     ...(nextInstructions !== undefined ? { routerInstructions: nextInstructions } : {}),

@@ -1,12 +1,16 @@
 import {
   DEFAULT_ROUTER_CONTEXT_TOKENS,
+  DEFAULT_ROUTER_MEMORY_VIEW_RATIO,
   DEFAULT_WORKER_CONTEXT_TOKENS,
+  DEFAULT_WORKER_KEEP_RECENT_RATIO,
   type EngineSettings,
+  MAX_CONTEXT_RATIO,
   MCP_EXPOSURES,
   type McpExposure,
   type McpServerEntryInput,
   McpServerEntryInputSchema,
   type McpServerSnapshot,
+  MIN_CONTEXT_RATIO,
   type ModelChoice,
   type ModelInfo,
   type ModelProfilesDocument,
@@ -325,19 +329,69 @@ function ProfileEditor({
 const loadModels = (signal: AbortSignal) => api.listModels({ available: true, signal });
 
 const contextBudgetFields = [
-  ["routerContextTokens", "Router context tokens", DEFAULT_ROUTER_CONTEXT_TOKENS],
-  ["workerContextTokens", "Worker context tokens", DEFAULT_WORKER_CONTEXT_TOKENS],
-] as const;
+  {
+    field: "routerContextTokens",
+    label: "Router context tokens",
+    kind: "tokens",
+    placeholder: DEFAULT_ROUTER_CONTEXT_TOKENS.toLocaleString(),
+  },
+  {
+    field: "routerMemoryViewRatio",
+    label: "Router memory view ratio",
+    kind: "ratio",
+    placeholder: formatPercent(DEFAULT_ROUTER_MEMORY_VIEW_RATIO),
+  },
+  {
+    field: "workerContextTokens",
+    label: "Worker context tokens",
+    kind: "tokens",
+    placeholder: DEFAULT_WORKER_CONTEXT_TOKENS.toLocaleString(),
+  },
+  {
+    field: "workerKeepRecentRatio",
+    label: "Worker keep recent ratio",
+    kind: "ratio",
+    placeholder: formatPercent(DEFAULT_WORKER_KEEP_RECENT_RATIO),
+  },
+] as const satisfies readonly {
+  field: keyof EngineSettings;
+  label: LocaleKey;
+  kind: "tokens" | "ratio";
+  placeholder: string;
+}[];
+
+type ContextBudgetField = (typeof contextBudgetFields)[number]["field"];
+
+function formatPercent(ratio: number) {
+  return String(Number((ratio * 100).toFixed(2)));
+}
+
+function validPercent(text: string) {
+  const percent = Number(text);
+  return (
+    /^\d+(\.\d{1,2})?$/.test(text) &&
+    percent >= MIN_CONTEXT_RATIO * 100 &&
+    percent <= MAX_CONTEXT_RATIO * 100
+  );
+}
 
 function ContextBudget({ settings }: { settings: EngineSettings }) {
   const { t } = useI18n();
-  const initial = {
+  const initial: Record<ContextBudgetField, string> = {
     routerContextTokens: settings.routerContextTokens?.toString() ?? "",
+    routerMemoryViewRatio:
+      settings.routerMemoryViewRatio === undefined
+        ? ""
+        : formatPercent(settings.routerMemoryViewRatio),
     workerContextTokens: settings.workerContextTokens?.toString() ?? "",
+    workerKeepRecentRatio:
+      settings.workerKeepRecentRatio === undefined
+        ? ""
+        : formatPercent(settings.workerKeepRecentRatio),
   };
   const [saved, setSaved] = useState(initial);
   const [values, setValues] = useState(initial);
-  const dirty = contextBudgetFields.some(([field]) => values[field] !== saved[field]);
+  const dirty = contextBudgetFields.some(({ field }) => values[field] !== saved[field]);
 
   function parseTokens(value: string) {
     const text = value.trim();
@@ -349,6 +403,13 @@ function ContextBudget({ settings }: { settings: EngineSettings }) {
     return count;
   }
 
+  function parseRatio(value: string) {
+    const text = value.trim().replace(/%$/, "").trim();
+    if (!text) return null;
+    if (!validPercent(text)) throw new Error(t("Enter a percentage from 1 to 85."));
+    return Number((Number(text) / 100).toFixed(4));
+  }
+
   return (
     <section>
       <h3>{t("Context Budget")}</h3>
@@ -356,33 +417,41 @@ function ContextBudget({ settings }: { settings: EngineSettings }) {
         disabled={!dirty}
         values={values}
         save={async () => {
-          const patch = {
-            ...(values.routerContextTokens !== saved.routerContextTokens
-              ? { routerContextTokens: parseTokens(values.routerContextTokens) }
-              : {}),
-            ...(values.workerContextTokens !== saved.workerContextTokens
-              ? { workerContextTokens: parseTokens(values.workerContextTokens) }
-              : {}),
-          };
+          const patch = Object.fromEntries(
+            contextBudgetFields
+              .filter(({ field }) => values[field] !== saved[field])
+              .map(({ field, kind }) => [
+                field,
+                kind === "ratio" ? parseRatio(values[field]) : parseTokens(values[field]),
+              ]),
+          );
           await api.patchSettings(patch);
           setSaved(values);
         }}
       >
         <div className="grid gap-3 sm:grid-cols-2">
-          {contextBudgetFields.map(([field, label, defaultTokens]) => (
-            <label key={field}>
-              {t(label)}
-              <input
-                name={field}
-                inputMode="numeric"
-                placeholder={defaultTokens.toLocaleString()}
-                value={values[field]}
-                onChange={(event) => setValues({ ...values, [field]: event.target.value })}
-              />
-            </label>
-          ))}
+          {contextBudgetFields.map(({ field, label, kind, placeholder }) => {
+            const text = values[field].trim().replace(/%$/, "").trim();
+            const invalid = kind === "ratio" && text !== "" && !validPercent(text);
+            return (
+              <label key={field} className={kind === "ratio" ? "settings-percent" : undefined}>
+                {t(label)}
+                <input
+                  name={field}
+                  inputMode={kind === "ratio" ? "decimal" : "numeric"}
+                  placeholder={placeholder}
+                  aria-invalid={invalid || undefined}
+                  value={values[field]}
+                  onChange={(event) => setValues({ ...values, [field]: event.target.value })}
+                />
+                {kind === "ratio" && <span aria-hidden="true">%</span>}
+              </label>
+            );
+          })}
         </div>
-        <p className="text-xs text-muted">{t("Leave blank to use the 400k token default.")}</p>
+        <p className="text-xs text-muted">
+          {t("Leave blank to use the defaults: 400k tokens and 10% (1–85%).")}
+        </p>
       </SettingsForm>
     </section>
   );

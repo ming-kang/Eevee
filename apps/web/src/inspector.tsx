@@ -681,6 +681,7 @@ export function Inspector({
   openBoardItem,
   closed,
   closePane,
+  quote,
 }: {
   project: ProjectSummary;
   notes: Note[];
@@ -697,6 +698,7 @@ export function Inspector({
   openBoardItem: (selection: BoardSelection) => void;
   closed: boolean;
   closePane?: () => void;
+  quote?: (text: string) => void;
 }) {
   const { t } = useI18n();
   return (
@@ -742,6 +744,7 @@ export function Inspector({
           notes={notes}
           documents={documents}
           setDocuments={setDocuments}
+          quote={quote}
         />
       </div>
       {tab === "board" && (

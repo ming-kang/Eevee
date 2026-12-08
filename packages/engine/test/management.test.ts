@@ -1827,6 +1827,40 @@ test("memory settings defaults, ratio validation, forest inspection, and memory 
       assert.equal(search.projectId, projectId);
       assert.ok(search.hits.length >= 1);
       assert.ok(search.hits.some((hit) => hit.snippet.includes("SQLite WAL")));
+      const userHits = await client.searchProjectMemory(projectId, "sqlite", { kind: "user" });
+      assert.deepEqual(
+        userHits.hits.map((hit) => [hit.id, hit.kind]),
+        [[0, "user"]],
+      );
+      const userAt = userHits.hits[0]?.at ?? 0;
+      assert.equal(
+        (await client.searchProjectMemory(projectId, "sqlite", { kind: "user", since: userAt + 1 }))
+          .hits.length,
+        0,
+      );
+      assert.equal(
+        (await client.searchProjectMemory(projectId, "sqlite", { kind: "user", until: userAt }))
+          .hits.length,
+        1,
+      );
+      assert.equal(
+        (await client.searchProjectMemory(projectId, "sqlite zebra-unmatched")).hits.length,
+        0,
+      );
+      assert.ok(
+        (await client.searchProjectMemory(projectId, "sqlite zebra-unmatched", { match: "any" }))
+          .hits.length >= 1,
+      );
+      const paged = await client.searchProjectMemory(projectId, "sqlite", {
+        kind: "user",
+        before: 1,
+        limit: 1,
+      });
+      assert.deepEqual(
+        paged.hits.map((hit) => hit.id),
+        [0],
+      );
+      assert.equal(paged.nextBefore, undefined);
 
       const resetRouter = await client.patchSettings({ routerContextTokens: null });
       assert.equal(resetRouter.routerContextTokens, undefined);
@@ -1837,6 +1871,20 @@ test("memory settings defaults, ratio validation, forest inspection, and memory 
       assert.equal(resetWorker.workerContextTokens, undefined);
       assert.equal(resetWorker.workerKeepRecentRatio, 0.1);
       assert.deepEqual(await client.getSettings(), resetWorker);
+
+      const resetRatios = await client.patchSettings({
+        routerMemoryViewRatio: null,
+        workerKeepRecentRatio: null,
+      });
+      assert.equal(resetRatios.routerMemoryViewRatio, undefined);
+      assert.equal(resetRatios.workerKeepRecentRatio, undefined);
+      assert.equal((await client.getProjectMemoryForest(projectId)).budget.memoryViewRatio, 0.1);
+      const keptRatio = await client.patchSettings({ routerMemoryViewRatio: 0.2 });
+      assert.equal(keptRatio.routerMemoryViewRatio, 0.2);
+      assert.equal(
+        (await client.patchSettings({ workerContextTokens: 1000 })).routerMemoryViewRatio,
+        0.2,
+      );
     } finally {
       await foreground.close();
     }

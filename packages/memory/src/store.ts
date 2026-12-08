@@ -9,6 +9,13 @@ import {
 } from "@earendil-works/pi-durable";
 import type { Leaf, LeafDraft } from "./leaf.ts";
 import {
+  type MemorySearchOptions,
+  type MemorySearchPage,
+  pageSearch,
+  type SearchHit,
+  searchLeaves,
+} from "./search.ts";
+import {
   isLeftHalf,
   labelOf,
   leafSpan,
@@ -17,11 +24,6 @@ import {
   partnerOf,
   type Span,
 } from "./span.ts";
-import { oneLine } from "./text.ts";
-
-export type SearchHit = Leaf & {
-  readonly snippet: string;
-};
 
 export type NodeUsage = {
   readonly modelKey: string;
@@ -38,7 +40,6 @@ export type MemoryBucketState = {
 };
 
 const BUCKET_SIZE = 64;
-const SNIPPET_CHARS = 240;
 
 export const MemoryMetaDoc = defineDoc<MemoryMetaState>({
   kind: "eevee.memory-meta",
@@ -252,29 +253,11 @@ export class MemoryStore {
     return pending;
   }
 
-  search(query: string, limit: number, before?: number): SearchHit[] {
-    const words = query.split(/\s+/).filter(Boolean);
-    if (words.length === 0 || limit <= 0) return [];
-    const lower = words.map((word) => word.toLowerCase());
-    const hits: SearchHit[] = [];
-    for (
-      let at = Math.min(this.#leaves.length, before ?? this.#leaves.length) - 1;
-      at >= 0 && hits.length < limit;
-      at--
-    ) {
-      const leaf = this.#leaves[at] as Leaf;
-      const text = leaf.text.toLowerCase();
-      if (lower.every((word) => text.includes(word))) {
-        hits.push({ ...leaf, snippet: snippetOf(leaf.text, words[0] as string) });
-      }
-    }
-    return hits;
+  search(options: MemorySearchOptions): SearchHit[] {
+    return searchLeaves(this.#leaves, options);
   }
-}
 
-function snippetOf(text: string, word: string): string {
-  const at = text.toLowerCase().indexOf(word.toLowerCase());
-  const start = Math.max(0, Math.floor(at - SNIPPET_CHARS / 2));
-  const slice = text.slice(start, start + SNIPPET_CHARS);
-  return `${start > 0 ? "…" : ""}${oneLine(slice)}${start + SNIPPET_CHARS < text.length ? "…" : ""}`;
+  searchPage(options: MemorySearchOptions): MemorySearchPage {
+    return pageSearch((paged) => this.search(paged), options);
+  }
 }

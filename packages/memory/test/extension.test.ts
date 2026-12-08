@@ -332,8 +332,10 @@ test("compaction replaces old turns with a <memory> forest view and supports zoo
 
     assert.equal(resultTexts[5]?.isError, false);
     assert.ok(
-      resultTexts[5]?.text.includes("Older hits may remain: search again with before="),
-      `Expected pagination hint in:\n${resultTexts[5]?.text}`,
+      resultTexts[5]?.text.includes(
+        "More hits may remain: narrow the query, raise limit, or page newest-first with before=",
+      ),
+      `Expected ranked overflow hint in:\n${resultTexts[5]?.text}`,
     );
 
     assert.equal(nestedResults.length, 3);
@@ -366,11 +368,13 @@ test("compaction replaces old turns with a <memory> forest view and supports zoo
     const searchStructured = searchProbe.structuredOutput as {
       query: string;
       hits: { id: number }[];
+      more?: true;
       nextBefore?: number;
     };
     assert.equal(searchStructured.query, "ORION-42");
     assert.equal(searchStructured.hits.length, 1);
-    assert.equal(typeof searchStructured.nextBefore, "number");
+    assert.equal(searchStructured.more, true);
+    assert.equal(searchStructured.nextBefore, undefined);
 
     const addedLeaves = [];
     for (let i = leafCountBeforeLookups; i < store.leafCount(); i++) {
@@ -757,14 +761,14 @@ test("large toolResult preserves middle content for leafOf, search, and zoom(id,
     assert.equal(rawToolLeaf.text, `dump_large_output: ${largeToolOutput}`);
     assert.ok(rawToolLeaf.text.includes(toolMiddleToken));
 
-    const toolHits = store.search(toolMiddleToken, 10);
+    const toolHits = store.search({ query: toolMiddleToken, limit: 10 });
     assert.equal(toolHits.length, 1);
     assert.equal(toolHits[0]?.kind, "tool");
     assert.ok(toolHits[0]?.snippet.includes(toolMiddleToken));
     toolLeafIndex = toolHits[0]?.index ?? -1;
     assert.ok(toolLeafIndex >= 0);
 
-    const userHits = store.search(userMiddleToken, 10);
+    const userHits = store.search({ query: userMiddleToken, limit: 10 });
     assert.equal(userHits.length, 1);
     assert.equal(userHits[0]?.kind, "user");
     userLeafIndex = userHits[0]?.index ?? -1;
@@ -932,7 +936,7 @@ test("zoom and search populate structured UI details for leaves, branches with p
     const leaf3 = store.leaf(3);
     assert.ok(leaf0 && leaf1 && leaf3);
 
-    const expectedHits = store.search("ALPHA_KEY", 10);
+    const expectedHits = store.search({ query: "ALPHA_KEY", limit: 10 });
     assert.equal(expectedHits.length, 3);
 
     faux.setResponses([
@@ -1047,22 +1051,22 @@ test("zoom and search populate structured UI details for leaves, branches with p
     assert.equal("nextBefore" in (searchEmpty.details as Record<string, unknown>), false);
 
     assert.equal(searchPaginated.isError, false);
-    const newestHit = expectedHits[0];
-    assert.ok(newestHit);
+    const bestHit = expectedHits[0];
+    assert.ok(bestHit);
     const paginatedDetails: MemorySearchToolDetails = {
       kind: "memory_search",
       query: "ALPHA_KEY",
       hits: [
         {
-          start: newestHit.index,
+          start: bestHit.index,
           size: 1,
-          span: `${newestHit.index}+1`,
-          kind: newestHit.kind,
-          at: newestHit.at,
-          text: newestHit.snippet,
+          span: `${bestHit.index}+1`,
+          kind: bestHit.kind,
+          at: bestHit.at,
+          text: bestHit.snippet,
         },
       ],
-      nextBefore: newestHit.index,
+      more: true,
     };
     assert.deepEqual(searchPaginated.details, paginatedDetails);
 

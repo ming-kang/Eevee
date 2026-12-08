@@ -256,7 +256,7 @@ test("reopening Storage restores the exact summary forest across 64-slot buckets
 
     assert.equal(summarizeCalls, 0, "all persisted nodes should be reused after reopen");
     assert.equal(reopened.leafCount(), 66);
-    const hits = reopened.search("entry-payload-65", 5);
+    const hits = reopened.search({ query: "entry-payload-65", limit: 5 });
     assert.equal(hits.length, 1);
     assert.equal(hits[0]?.index, 65);
   } finally {

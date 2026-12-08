@@ -1,17 +1,20 @@
-import { Quote } from "lucide-react";
+import { BookOpen, FileText, Quote } from "lucide-react";
 import { type RefObject, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useI18n } from "./i18n.tsx";
+import { type QuoteAnchor, quoteAnchorLabel } from "./quote.ts";
 
 export function SelectionQuote({
   scope,
   quote,
+  format,
 }: {
-  scope: RefObject<HTMLDivElement | null>;
+  scope: RefObject<HTMLElement | null>;
   quote: (text: string) => void;
+  format?: (range: Range, text: string) => string;
 }) {
   const { t } = useI18n();
-  const [selected, setSelected] = useState<{ text: string; x: number; y: number }>();
+  const [selected, setSelected] = useState<{ text: string; range: Range; x: number; y: number }>();
   useEffect(() => {
     function update() {
       const selection = window.getSelection();
@@ -39,6 +42,7 @@ export function SelectionQuote({
       }
       setSelected({
         text,
+        range: range.cloneRange(),
         x: Math.max(48, Math.min(window.innerWidth - 48, rect.left + rect.width / 2)),
         y: Math.max(bounds.top + 28, rect.top - 6),
       });
@@ -60,7 +64,7 @@ export function SelectionQuote({
       style={{ left: selected.x, top: selected.y }}
       onPointerDown={(event) => event.preventDefault()}
       onClick={() => {
-        quote(selected.text);
+        quote(format ? format(selected.range, selected.text) : selected.text);
         window.getSelection()?.removeAllRanges();
         setSelected(undefined);
       }}
@@ -68,5 +72,40 @@ export function SelectionQuote({
       <Quote /> {t("Quote")}
     </button>,
     document.body,
+  );
+}
+
+export function QuoteAnchorLabel({
+  anchor,
+  open,
+}: {
+  anchor: QuoteAnchor;
+  open?: (anchor: QuoteAnchor) => void;
+}) {
+  const { t } = useI18n();
+  const label = quoteAnchorLabel(anchor);
+  const Icon = anchor.kind === "note" ? BookOpen : FileText;
+  const content = (
+    <>
+      <Icon aria-hidden="true" />
+      <span>{label}</span>
+    </>
+  );
+  return open ? (
+    <button
+      type="button"
+      className="quote-anchor"
+      title={t("Open {source}", { source: label })}
+      onClick={(event) => {
+        event.stopPropagation();
+        open(anchor);
+      }}
+    >
+      {content}
+    </button>
+  ) : (
+    <span className="quote-anchor" title={label}>
+      {content}
+    </span>
   );
 }

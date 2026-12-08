@@ -190,10 +190,20 @@ export const MemorySearchHitSchema = obj({
 });
 export type MemorySearchHit = Static<typeof MemorySearchHitSchema>;
 
+export type MemorySearchQueryOptions = {
+  readonly before?: number;
+  readonly limit?: number;
+  readonly kind?: MemoryLeafKind;
+  readonly since?: string | number;
+  readonly until?: string | number;
+  readonly match?: "all" | "any";
+};
+
 export const MemorySearchResponseSchema = obj({
   projectId: ProjectIdSchema,
   query: str(),
   hits: arr(MemorySearchHitSchema),
+  more: opt(lit(true)),
   nextBefore: opt(int({ minimum: 1 })),
 });
 export type MemorySearchResponse = Static<typeof MemorySearchResponseSchema>;

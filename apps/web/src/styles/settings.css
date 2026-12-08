@@ -37,6 +37,12 @@
   .appearance-swatches { @apply grid h-8 grid-cols-5 overflow-hidden rounded border border-line-strong; }
   .settings-content h3:not(.settings-heading) { @apply text-sm; }
   .settings-model-sections { @apply grid gap-4; }
+  .settings-percent > input { @apply col-start-1 row-start-2 pr-7; }
+  .settings-percent > span {
+    @apply pointer-events-none col-start-1 row-start-2 self-center justify-self-end pr-3 text-xs;
+    color: var(--ev-muted);
+  }
+  .settings-form input[aria-invalid="true"] { border-color: var(--ev-danger); }
   .settings-model-sections > section + section {
     @apply pt-4;
     box-shadow: inset 0 var(--ev-hairline) 0 var(--ev-border);

@@ -55,6 +55,7 @@ import {
   updateProjectActivity,
 } from "./project-activity.ts";
 import { ProjectAvatar, ProjectEditor } from "./projects.tsx";
+import { type QuoteAnchor, quoteAnchorLabel as quoteAnchorText } from "./quote.ts";
 import { refreshReadiness, useReadiness } from "./readiness.tsx";
 import { type ReadinessAttention, readinessAttention } from "./readiness-core.ts";
 import { Router } from "./router.tsx";
@@ -290,6 +291,28 @@ function Workbench({
       openDocumentTab(current, { kind: "file", workspaceId, file: metadata }),
     );
     showInspector("document");
+  }
+
+  function openQuoteAnchor(anchor: QuoteAnchor) {
+    if (anchor.kind === "note") {
+      const note = notes.find((item) => item.id === anchor.id || item.id === `note-${anchor.id}`);
+      if (note) openNote(note);
+      else showToast("Quoted source is unavailable", quoteAnchorText(anchor));
+      return;
+    }
+    const target = anchor.path.replaceAll("\\", "/");
+    void api.listProjectFiles(project.id, { q: target, limit: 50 }).then(
+      ({ files }) => {
+        const file = files.find((item) => item.label === target || item.path === target);
+        if (file) openFile(file);
+        else showToast("Quoted source is unavailable", target);
+      },
+      (error: unknown) =>
+        showToast(
+          "Quoted source is unavailable",
+          error instanceof Error ? error.message : String(error),
+        ),
+    );
   }
 
   function showInspector(next: typeof tab) {
@@ -624,6 +647,7 @@ function Workbench({
             openInbox={() => navigate("inbox")}
             quote={quote}
             quoteRequest={quoteRequest}
+            openQuoteAnchor={openQuoteAnchor}
             hidden={center === "inbox" || detailExpanded}
             start={openNav}
             end={openInspector}
@@ -671,6 +695,7 @@ function Workbench({
           openBoardItem={(next) => openBoardItem(next, detailExpanded)}
           closed={layout.inspectorClosed}
           closePane={layout.mobile ? undefined : dismissInspector}
+          quote={quote}
         />
         {selection && detail && (
           <BoardDetail

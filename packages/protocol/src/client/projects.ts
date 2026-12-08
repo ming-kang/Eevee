@@ -13,6 +13,7 @@ import {
   ListProjectsResponseSchema,
   type MemoryForestResponse,
   MemoryForestResponseSchema,
+  type MemorySearchQueryOptions,
   type MemorySearchResponse,
   MemorySearchResponseSchema,
   type MemorySpanZoomResponse,
@@ -264,12 +265,16 @@ export function createProjectsClient(transport: HttpTransport) {
     searchProjectMemory(
       id: string,
       query: string,
-      options?: { readonly before?: number; readonly limit?: number },
+      options?: MemorySearchQueryOptions,
       signal?: AbortSignal,
     ): Promise<MemorySearchResponse> {
       const qs = new URLSearchParams({ q: query });
       if (options?.before !== undefined) qs.set("before", String(options.before));
       if (options?.limit !== undefined) qs.set("limit", String(options.limit));
+      if (options?.kind !== undefined) qs.set("kind", options.kind);
+      if (options?.since !== undefined) qs.set("since", String(options.since));
+      if (options?.until !== undefined) qs.set("until", String(options.until));
+      if (options?.match !== undefined) qs.set("match", options.match);
       return transport.get(
         `/projects/${encodeURIComponent(id)}/memory/search?${qs.toString()}`,
         MemorySearchResponseSchema,

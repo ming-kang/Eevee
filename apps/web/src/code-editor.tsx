@@ -11,6 +11,7 @@ import {
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { useEffect, useEffectEvent, useRef } from "react";
+import { editorSelections } from "./document-quote.ts";
 import { useI18n } from "./i18n.tsx";
 
 function editorLanguage(language: string): Promise<Extension> | undefined {
@@ -136,11 +137,12 @@ export default function CodeEditor({
   const save = useEffectEvent(onSave);
   const change = useEffectEvent(onChange);
   useEffect(() => {
-    if (!parent.current) return;
+    const element = parent.current;
+    if (!element) return;
     const initialState = initial();
     const syntaxLanguage = new Compartment();
     const instance = new EditorView({
-      parent: parent.current,
+      parent: element,
       state: EditorState.create({
         doc: initialState.value,
         extensions: [
@@ -183,6 +185,17 @@ export default function CodeEditor({
       }),
     });
     view.current = instance;
+    editorSelections.set(element, () => {
+      const { from, to } = instance.state.selection.main;
+      if (from === to) return undefined;
+      const doc = instance.state.doc;
+      const last = doc.lineAt(to).from === to ? to - 1 : to;
+      return {
+        text: instance.state.sliceDoc(from, to),
+        start: doc.lineAt(from).number,
+        end: doc.lineAt(last).number,
+      };
+    });
     void editorLanguage(language)?.then(
       (extension) => {
         if (view.current === instance) {
@@ -193,6 +206,7 @@ export default function CodeEditor({
     );
     return () => {
       view.current = null;
+      editorSelections.delete(element);
       instance.destroy();
     };
   }, [language, label, locale, hint]);

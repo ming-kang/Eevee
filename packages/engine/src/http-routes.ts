@@ -464,15 +464,8 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       sendJson(res, 200, await projects.getMemorySpan(params.projectId, params.span));
     }),
     route("GET", "/projects/:projectId/memory/search", async ({ res, url, params }) => {
-      const { q, before, limit } = parseMemorySearchQuery(url);
-      sendJson(
-        res,
-        200,
-        await projects.searchMemory(params.projectId, q, {
-          ...(before === undefined ? {} : { before }),
-          ...(limit === undefined ? {} : { limit }),
-        }),
-      );
+      const { q, ...options } = parseMemorySearchQuery(url);
+      sendJson(res, 200, await projects.searchMemory(params.projectId, q, options));
     }),
     route("GET", "/projects/:projectId/usage", async ({ res, params }) => {
       sendJson(res, 200, await projects.getUsage(params.projectId));

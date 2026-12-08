@@ -1263,6 +1263,25 @@ test("HTTP controls: settings patch without promptTemplates, env validation, and
         {},
       );
       assert.equal(badMemLimit.status, 400);
+
+      const memSearch = (query: string) =>
+        fetch(
+          `${foreground.url}/api/projects/${encodeURIComponent(projectId)}/memory/search?q=hi&${query}`,
+        );
+      for (const query of [
+        "kind=system",
+        "match=some",
+        "since=yesterday",
+        "until=2026-02-30",
+        "since=2026-12-08&until=2026-12-07",
+      ]) {
+        assert.equal((await memSearch(query)).status, 400, query);
+      }
+      const goodFilters = await memSearch(
+        "kind=user&since=2026-12-07&until=1900000000000&match=any&limit=5",
+      );
+      assert.equal(goodFilters.status, 200);
+      assert.deepEqual(((await goodFilters.json()) as { hits: unknown[] }).hits, []);
     } finally {
       await foreground.close();
     }

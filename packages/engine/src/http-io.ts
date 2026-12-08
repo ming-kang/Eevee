@@ -1,7 +1,17 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ConversationWindow, EntryId } from "@earendil-works/pi-durable";
-import { bool, int, obj, opt, type Schema, type Static, str } from "@earendil-works/pi-schema";
+import {
+  bool,
+  int,
+  obj,
+  oneOf,
+  opt,
+  type Schema,
+  type Static,
+  str,
+} from "@earendil-works/pi-schema";
 import type { ListWorkerTasksOptions, OutputReadOptions } from "@eevee/core";
+import { parseTimeBound } from "@eevee/memory";
 import {
   type ApiError,
   EntriesQuerySchema,
@@ -10,6 +20,7 @@ import {
   type ListDirectoriesQuery,
   ListDirectoriesQuerySchema,
   ListTasksQuerySchema,
+  MemoryLeafKindSchema,
   ModelsQuerySchema,
   type ProjectFilesQuery,
   ProjectFilesQuerySchema,
@@ -22,6 +33,7 @@ import {
 } from "@eevee/protocol";
 import { EngineError, type ListEntriesParams } from "./engine.ts";
 import { parseQueryParams } from "./engine-error.ts";
+import type { ProjectMemorySearchOptions } from "./engine-memory.ts";
 
 const MAX_JSON_BODY_BYTES = 2 * 1024 * 1024;
 export const MAX_MESSAGE_BODY_BYTES = 24 * 1024 * 1024;
@@ -281,22 +293,54 @@ const MemorySearchQuerySchema = obj({
   q: opt(str()),
   before: opt(int({ minimum: 0 })),
   limit: opt(int({ minimum: 1, maximum: 50 })),
+  kind: opt(MemoryLeafKindSchema),
+  since: opt(str()),
+  until: opt(str()),
+  match: opt(oneOf(["all", "any"])),
 });
 
-export function parseMemorySearchQuery(url: URL): {
-  readonly q: string;
-  readonly before?: number;
-  readonly limit?: number;
-} {
+function queryTimeBound(key: "since" | "until", raw: string | undefined): number | undefined {
+  if (raw === undefined) return undefined;
+  const bound = parseTimeBound(raw, key);
+  if (bound === undefined) {
+    throw new EngineError(
+      400,
+      "invalid_query",
+      `Query parameter ${key} must be an ISO date, datetime or epoch ms`,
+    );
+  }
+  return bound;
+}
+
+export function parseMemorySearchQuery(
+  url: URL,
+): ProjectMemorySearchOptions & { readonly q: string } {
   const parsed = parseQueryWithSchema(url, MemorySearchQuerySchema, {
     q: queryString,
     before: queryInt,
     limit: queryInt,
+    kind: queryString,
+    since: queryString,
+    until: queryString,
+    match: queryString,
   });
+  const since = queryTimeBound("since", parsed.since);
+  const until = queryTimeBound("until", parsed.until);
+  if (since !== undefined && until !== undefined && since > until) {
+    throw new EngineError(
+      400,
+      "invalid_query",
+      "Query parameter since must not be later than until",
+    );
+  }
   return {
     q: parsed.q ?? "",
     ...(parsed.before === undefined ? {} : { before: parsed.before }),
     ...(parsed.limit === undefined ? {} : { limit: parsed.limit }),
+    ...(parsed.kind === undefined ? {} : { kind: parsed.kind }),
+    ...(since === undefined ? {} : { since }),
+    ...(until === undefined ? {} : { until }),
+    ...(parsed.match === undefined ? {} : { match: parsed.match }),
   };
 }
 

@@ -46,7 +46,9 @@ import { ModelCascader } from "./model-picker.tsx";
 import { usePickerPopover } from "./picker-popover.ts";
 import { workspaceUrl } from "./preview.ts";
 import { ProjectAvatar } from "./projects.tsx";
+import { parseQuoteAnchor, type QuoteAnchor } from "./quote.ts";
 import { refreshReadiness } from "./readiness.tsx";
+import { QuoteAnchorLabel } from "./selection-quote.tsx";
 import { showToast } from "./toast.tsx";
 import { asRecord } from "./transcript.ts";
 import { livePhaseLabel } from "./transcript-awareness.tsx";
@@ -352,6 +354,7 @@ function Composer({
   readiness,
   openModels,
   settingsOpen,
+  openQuoteAnchor,
 }: {
   projectId: string;
   notes: Note[];
@@ -364,10 +367,12 @@ function Composer({
   readiness?: RouterReadiness;
   openModels: (section: "models" | "providers") => void;
   settingsOpen: boolean;
+  openQuoteAnchor?: (anchor: QuoteAnchor) => void;
 }) {
   const { t } = useI18n();
   const { draft, store, busy, error, storageError } = state;
   const { text, attachments, quote: replyQuote } = draft;
+  const replyParts = replyQuote ? parseQuoteAnchor(replyQuote.text) : undefined;
   useLayoutEffect(() => {
     const node = textarea.current;
     if (!node) return;
@@ -629,11 +634,22 @@ function Composer({
             <Reply aria-hidden="true" />
             <div className="composer-reply-body">
               <span className="composer-reply-label">
-                {replyQuote.label ? `${t("Replying to")} · ${replyQuote.label}` : t("Replying to")}
+                {replyParts?.anchor ? (
+                  <QuoteAnchorLabel anchor={replyParts.anchor} open={openQuoteAnchor} />
+                ) : replyQuote.label ? (
+                  `${t("Replying to")} · ${replyQuote.label}`
+                ) : (
+                  t("Replying to")
+                )}
               </span>
-              <span className="composer-reply-text" title={replyQuote.text}>
-                {replyQuote.text}
-              </span>
+              {(!replyParts?.anchor || replyParts.excerpt) && (
+                <span
+                  className="composer-reply-text"
+                  title={replyParts?.anchor ? replyParts.excerpt : replyQuote.text}
+                >
+                  {replyParts?.anchor ? replyParts.excerpt : replyQuote.text}
+                </span>
+              )}
             </div>
             <button
               type="button"
@@ -875,6 +891,7 @@ export function Router({
   openInbox,
   quote,
   quoteRequest,
+  openQuoteAnchor,
   hidden,
   activity,
   readiness,
@@ -895,6 +912,7 @@ export function Router({
   openInbox: () => void;
   quote: (text: string) => void;
   quoteRequest?: { text: string };
+  openQuoteAnchor?: (anchor: QuoteAnchor) => void;
   hidden: boolean;
   activity?: ReactNode;
   readiness?: RouterReadiness;
@@ -984,6 +1002,7 @@ export function Router({
         withdrawing={action.busy || state.busy}
         onWithdrawQueued={(id) => restore(() => api.withdrawRouterInput(projectId, id))}
         quote={quote}
+        openQuoteAnchor={openQuoteAnchor}
         retry={
           failed
             ? {
@@ -1038,6 +1057,7 @@ export function Router({
           readiness={readiness}
           openModels={openModels}
           settingsOpen={settingsOpen}
+          openQuoteAnchor={openQuoteAnchor}
           stop={running ? () => restore(() => api.stopRouter(projectId)) : undefined}
         />
       </div>

@@ -281,7 +281,8 @@
     background: color-mix(in oklab, var(--ev-canvas) 88%, transparent);
   }
   .user-reply-quote[data-jumpable="true"] > svg { @apply mt-0.5 size-3 shrink-0 text-subtle; }
-  .user-reply-quote > span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .user-reply-quote[data-anchored="true"] { @apply grid gap-1; }
+  .user-reply-quote > span:not(.quote-anchor) { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
   .message-actions {
     @apply absolute -top-2 right-0 z-10 flex -translate-y-1/2 items-center gap-0.5 rounded-full border border-line bg-canvas/95 p-0.5 opacity-0 transition-opacity;
     box-shadow: var(--ev-shadow-panel);
@@ -454,6 +455,14 @@
     transform: translate(-50%, -100%);
   }
   .quote-selection svg { @apply size-3; }
+  .quote-anchor {
+    @apply inline-flex min-w-0 max-w-full items-center gap-1 justify-self-start text-[11px] leading-4 text-muted;
+    font-family: var(--ev-font-mono);
+  }
+  .quote-anchor > svg { @apply size-3 shrink-0 text-subtle; }
+  .quote-anchor > span { @apply truncate; }
+  button.quote-anchor { @apply rounded-sm text-left transition-colors hover:text-accent; }
+  button.quote-anchor:hover > svg { color: var(--ev-accent); }
 
   .attachments { @apply flex flex-wrap gap-1.5 px-2.5 pt-2.5; }
   .attachment { @apply inline-flex min-w-0 max-w-full items-center gap-1 rounded-lg border border-line bg-fill py-1 pr-1 pl-2 text-xs; }

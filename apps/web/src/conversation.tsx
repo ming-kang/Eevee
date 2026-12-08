@@ -34,8 +34,8 @@ import {
 } from "./attachment-preview.tsx";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
-import { splitLeadingQuote } from "./quote.ts";
-import { SelectionQuote } from "./selection-quote.tsx";
+import { parseQuoteAnchor, type QuoteAnchor, splitLeadingQuote } from "./quote.ts";
+import { QuoteAnchorLabel, SelectionQuote } from "./selection-quote.tsx";
 import {
   findMatches,
   findQuotedTarget,
@@ -93,6 +93,7 @@ function Message({
   onJumpQuote,
   noticeAction,
   quote,
+  openQuoteAnchor,
   speed,
 }: {
   item: Prose;
@@ -104,6 +105,7 @@ function Message({
   onJumpQuote?: () => void;
   noticeAction?: NoticeAction;
   quote?: (text: string) => void;
+  openQuoteAnchor?: (anchor: QuoteAnchor) => void;
   speed?: number;
 }) {
   const { t } = useI18n();
@@ -125,6 +127,7 @@ function Message({
       {item.kind === "user" ? (
         (() => {
           const split = item.text ? splitLeadingQuote(item.text) : { body: "" };
+          const anchored = split.quote ? parseQuoteAnchor(split.quote) : undefined;
           const copyText = split.body || item.text;
           return (
             <>
@@ -151,7 +154,16 @@ function Message({
               {item.text && (
                 <>
                   {split.quote &&
-                    (chat && onJumpQuote ? (
+                    (anchored?.anchor ? (
+                      <blockquote
+                        className="user-reply-quote"
+                        data-anchored="true"
+                        title={anchored.excerpt || undefined}
+                      >
+                        <QuoteAnchorLabel anchor={anchored.anchor} open={openQuoteAnchor} />
+                        {anchored.excerpt && <span>{anchored.excerpt}</span>}
+                      </blockquote>
+                    ) : chat && onJumpQuote ? (
                       <button
                         type="button"
                         className="user-reply-quote"
@@ -349,6 +361,7 @@ export function Transcript({
   workerNoticeAction,
   retry,
   quote,
+  openQuoteAnchor,
 }: {
   view?: ConversationViewPayload;
   projectId: string;
@@ -362,6 +375,7 @@ export function Transcript({
   workerNoticeAction?: (workerId: string) => NoticeAction | undefined;
   retry?: { run: () => void; busy: boolean };
   quote?: (text: string) => void;
+  openQuoteAnchor?: (anchor: QuoteAnchor) => void;
 }) {
   const { t } = useI18n();
   const [older, setOlder] = useState<EntryRecordPayload[]>([]);
@@ -752,6 +766,7 @@ export function Transcript({
                     onJumpQuote={quoteTarget ? () => jumpToMessage(quoteTarget) : undefined}
                     noticeAction={item.workerId ? workerNoticeAction?.(item.workerId) : undefined}
                     quote={quote}
+                    openQuoteAnchor={openQuoteAnchor}
                     speed={settled.get(item.key)}
                   />
                 );

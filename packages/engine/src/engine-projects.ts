@@ -78,6 +78,7 @@ import {
   getProjectMemory,
   getProjectMemoryForest,
   getProjectMemorySpan,
+  type ProjectMemorySearchOptions,
   putProjectMemory,
   searchProjectMemory,
 } from "./engine-memory.ts";
@@ -113,7 +114,7 @@ export type ProjectsHandle = {
   searchMemory(
     projectId: string,
     query: string,
-    options?: { readonly before?: number; readonly limit?: number },
+    options?: ProjectMemorySearchOptions,
   ): Promise<MemorySearchResponse>;
   getUsage(projectId: string): Promise<ProjectUsageResponse>;
   getDailyUsage(projectId: string): Promise<ProjectDailyUsageResponse>;

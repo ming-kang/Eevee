@@ -5,7 +5,9 @@ import {
   type DreamerStatus,
   effectiveContextTokens,
   endOf,
+  type LeafKind,
   labelOf,
+  type MemorySearchMatch,
   type MemoryStore,
   maximalSpans,
   PENDING_LINE,
@@ -289,11 +291,20 @@ export async function getProjectMemorySpan(
   });
 }
 
+export type ProjectMemorySearchOptions = {
+  readonly before?: number;
+  readonly limit?: number;
+  readonly kind?: LeafKind;
+  readonly since?: number;
+  readonly until?: number;
+  readonly match?: MemorySearchMatch;
+};
+
 export async function searchProjectMemory(
   deps: ProjectOpsDeps,
   projectId: string,
   query: string,
-  options?: { readonly before?: number; readonly limit?: number },
+  options?: ProjectMemorySearchOptions,
 ): Promise<MemorySearchResponse> {
   const trimmed = query.trim();
   if (trimmed === "") {
@@ -302,11 +313,11 @@ export async function searchProjectMemory(
   const limit = Math.min(50, Math.max(1, options?.limit ?? 20));
   return inProject(deps, projectId, async (handle) => {
     await handle.memory.dreamer.sync(BACKGROUND_CONTEXT);
-    const found = handle.memory.store.search(trimmed, limit + 1, options?.before);
-    const hasMore = found.length > limit;
-    const hits = hasMore ? found.slice(0, limit) : found;
-    const oldest = hits.at(-1)?.index;
-    const nextBefore = hasMore && oldest !== undefined && oldest > 0 ? oldest : undefined;
+    const { hits, ranked, more, nextBefore } = handle.memory.store.searchPage({
+      ...options,
+      query: trimmed,
+      limit,
+    });
     return {
       projectId,
       query: trimmed,
@@ -316,6 +327,7 @@ export async function searchProjectMemory(
         at: hit.at,
         snippet: hit.snippet,
       })),
+      ...(ranked && more ? { more: true as const } : {}),
       ...(nextBefore === undefined ? {} : { nextBefore }),
     };
   });

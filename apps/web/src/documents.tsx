@@ -32,10 +32,12 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { api, useAction, useQuery } from "./api.ts";
 import { directoryBreadcrumbs } from "./directory-browser-core.ts";
+import { selectedSource } from "./document-quote.ts";
 import {
   closeDocumentTab,
   type DocumentTab,
@@ -63,7 +65,9 @@ import {
   workspaceServeUrl,
   workspaceUrl,
 } from "./preview.ts";
+import { anchoredQuote } from "./quote.ts";
 import { Select } from "./select.tsx";
+import { SelectionQuote } from "./selection-quote.tsx";
 import { showToast } from "./toast.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
 
@@ -83,12 +87,15 @@ function NoteEditor({
   projectId,
   note,
   onDirty,
+  quote,
 }: {
   projectId: string;
   note: Note;
   onDirty: (id: string, dirty: boolean) => void;
+  quote?: (text: string) => void;
 }) {
   const { t } = useI18n();
+  const scope = useRef<HTMLFormElement>(null);
   const [base, setBase] = useState(note);
   const [title, setTitle] = useState(note.title);
   const [content, setContent] = useState(note.content);
@@ -119,6 +126,7 @@ function NoteEditor({
   }
   return (
     <form
+      ref={scope}
       className="pane"
       onSubmit={(event) => {
         event.preventDefault();
@@ -188,6 +196,18 @@ function NoteEditor({
             disabled={action.busy}
           />
         </Suspense>
+      )}
+      {quote && (
+        <SelectionQuote
+          scope={scope}
+          quote={quote}
+          format={(range, text) =>
+            anchoredQuote(
+              { kind: "note", id: note.id, title: base.title },
+              selectedSource(range, text).text,
+            )
+          }
+        />
       )}
     </form>
   );
@@ -287,7 +307,12 @@ function DiffView({
               const newNum = line.kind === "del" ? "" : String(line.newLine);
               const sign = line.kind === "add" ? "+" : line.kind === "del" ? "-" : " ";
               return (
-                <tr className="diff-line" data-kind={line.kind} key={key}>
+                <tr
+                  className="diff-line"
+                  data-kind={line.kind}
+                  data-line={line.kind === "del" ? line.oldLine : line.newLine}
+                  key={key}
+                >
                   <td className="diff-gutter">{oldNum}</td>
                   <td className="diff-gutter">{newNum}</td>
                   <td className="diff-sign" aria-hidden="true">
@@ -312,6 +337,7 @@ function FilePreview({
   gitStatus,
   onGitRefresh,
   onDirty,
+  quote,
 }: {
   projectId: string;
   file: WorkspaceFile;
@@ -320,8 +346,10 @@ function FilePreview({
   gitStatus?: GitFileStatusCode;
   onGitRefresh?: () => void;
   onDirty: (id: string, dirty: boolean) => void;
+  quote?: (text: string) => void;
 }) {
   const { t } = useI18n();
+  const scope = useRef<HTMLElement>(null);
   const url = workspaceUrl(projectId, file);
   const serveUrl = workspaceServeUrl(projectId, file);
   const resolveImage = useCallback(
@@ -425,7 +453,7 @@ function FilePreview({
     });
   }
   return (
-    <section className="pane" aria-label={t("File preview")}>
+    <section ref={scope} className="pane" aria-label={t("File preview")}>
       <header className="panel-tools preview-tools">
         <div className="file-breadcrumb" title={fullPath}>
           <span className="truncate">{directoryName(directory)}</span>
@@ -653,6 +681,23 @@ function FilePreview({
           )}
         </>
       )}
+      {quote && (
+        <SelectionQuote
+          scope={scope}
+          quote={quote}
+          format={(range, text) => {
+            const { text: source, start, end } = selectedSource(range, text);
+            return anchoredQuote(
+              {
+                kind: "file",
+                path: file.label || file.path,
+                ...(start === undefined ? {} : { start, end }),
+              },
+              source,
+            );
+          }}
+        />
+      )}
     </section>
   );
 }
@@ -662,11 +707,13 @@ export function Documents({
   notes,
   documents,
   setDocuments,
+  quote,
 }: {
   project: ProjectSummary;
   notes: Note[];
   documents: DocumentTabs;
   setDocuments: Dispatch<SetStateAction<DocumentTabs>>;
+  quote?: (text: string) => void;
 }) {
   const { t } = useI18n();
   const [dirtyTabs, setDirtyTabs] = useState<ReadonlySet<string>>(() => new Set());
@@ -796,7 +843,7 @@ export function Documents({
           return (
             <div className="pane" key={id} hidden={!selected}>
               {note ? (
-                <NoteEditor projectId={project.id} note={note} onDirty={onDirty} />
+                <NoteEditor projectId={project.id} note={note} onDirty={onDirty} quote={quote} />
               ) : (
                 <Empty>{t("Loading note…")}</Empty>
               )}
@@ -816,6 +863,7 @@ export function Documents({
               gitStatus={gitStatus}
               onGitRefresh={wsGit?.isGitRepo ? refreshGit : undefined}
               onDirty={onDirty}
+              quote={quote}
             />
           </div>
         ) : null;
