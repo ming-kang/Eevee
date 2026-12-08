@@ -99,7 +99,7 @@
   .row[aria-current="true"] { @apply font-semibold text-ink; background: var(--ev-selected); }
   .row[aria-current="true"] > svg { @apply text-ink; }
   .status { @apply inline-flex shrink-0 items-center gap-1.5 text-xs text-muted; }
-  .status > .ev-dot { color: var(--ev-fg-subtle); }
+  .status > .ev-dot { color: var(--ev-subtle); }
   .status[data-status="running"] > .ev-dot { color: var(--ev-accent); }
   .status[data-status="failed"] { color: var(--ev-danger); }
   .status[data-status="failed"] > .ev-dot { color: var(--ev-danger); }

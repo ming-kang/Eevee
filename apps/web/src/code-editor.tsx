@@ -43,28 +43,31 @@ function editorLanguage(language: string): Promise<Extension> | undefined {
 }
 
 const editorTheme = EditorView.theme({
-  "&": { height: "100%", backgroundColor: "var(--ev-bg)", color: "var(--ev-ink)" },
+  "&": { height: "100%", backgroundColor: "var(--ev-bg)", color: "var(--ev-fg)" },
   "&.cm-focused": { outline: "none" },
   ".cm-scroller": { fontFamily: "var(--ev-font-mono)", lineHeight: "1.65" },
-  ".cm-content": { caretColor: "var(--ev-ink)", paddingBlock: "0.75rem" },
-  ".cm-line": { paddingInline: "0.65rem" },
+  ".cm-content": { caretColor: "var(--ev-fg)", paddingBlock: "0.75rem" },
+  ".cm-line": { paddingInline: "0.75rem" },
   ".cm-gutters": {
-    backgroundColor: "var(--ev-surface)",
-    color: "var(--ev-muted)",
-    borderRightColor: "var(--ev-line)",
+    backgroundColor: "transparent",
+    color: "var(--ev-subtle)",
+    borderRight: "none",
+    paddingLeft: "0.5rem",
+    paddingRight: "0.25rem",
   },
-  ".cm-activeLineGutter": { backgroundColor: "var(--ev-accent-soft)", color: "var(--ev-ink)" },
-  ".cm-cursor": { borderLeftColor: "var(--ev-ink)" },
+  ".cm-lineNumbers .cm-gutterElement": { minWidth: "2.25rem", paddingRight: "0.5rem" },
+  ".cm-activeLineGutter": { backgroundColor: "transparent", color: "var(--ev-fg)" },
+  ".cm-cursor": { borderLeftColor: "var(--ev-fg)" },
   ".cm-content ::selection": { backgroundColor: "var(--ev-accent-soft)" },
   ".cm-panels": {
     backgroundColor: "var(--ev-surface)",
-    color: "var(--ev-ink)",
-    borderColor: "var(--ev-line)",
+    color: "var(--ev-fg)",
+    borderColor: "var(--ev-border)",
   },
   ".cm-panel input, .cm-panel button": {
     background: "var(--ev-bg)",
-    borderColor: "var(--ev-line)",
-    color: "var(--ev-ink)",
+    borderColor: "var(--ev-border)",
+    color: "var(--ev-fg)",
     borderRadius: "4px",
   },
   ".cm-searchMatch": {
