@@ -9,6 +9,7 @@ import {
 const BACKGROUND_TASK_RECORD_PROPERTIES = {
   id: str({ minLength: 1 }),
   durableTaskId: opt(int({ minimum: 1 })),
+  pid: opt(int({ minimum: 1 })),
   shell: opt(TaskShellSchema),
   command: str(),
   cwd: opt(str()),

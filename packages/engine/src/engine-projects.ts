@@ -1,4 +1,3 @@
-import { rm } from "node:fs/promises";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { Message } from "@earendil-works/pi-ai";
 import type {
@@ -47,6 +46,7 @@ import {
   type NoteResponse,
   type OkResponse,
   type ProjectDailyUsageResponse,
+  type ProjectDetail,
   type ProjectFilesQuery,
   ProjectFilesQuerySchema,
   type ProjectFileTreeQuery,
@@ -69,7 +69,12 @@ import {
   type WorkerResponse,
 } from "@eevee/protocol";
 import { decodeCursor, encodeCursor } from "./cursor.ts";
-import { projectPaths } from "./data-dir.ts";
+import {
+  type DataDirLayout,
+  prepareProjectDirectory,
+  removeTrash,
+  trashProjectDirectory,
+} from "./data-dir.ts";
 import {
   EngineError,
   guardAsync,
@@ -93,6 +98,7 @@ import {
 import { inProject, type ProjectOpsDeps } from "./project-ops-deps.ts";
 import { assertWorkspacesReady } from "./readiness.ts";
 import { KeyedSerialQueue } from "./serial-queue.ts";
+import type { EngineStore, ProjectDeletion } from "./store.ts";
 import { buildUserMessageContent } from "./workspace-attachments.ts";
 
 export type ListEntriesParams = {
@@ -106,7 +112,7 @@ export type ListEntriesParams = {
 export type ProjectsHandle = {
   create(input: CreateProjectRequest): Promise<ProjectSummary>;
   list(): ProjectSummary[];
-  get(projectId: string): ProjectSummary;
+  get(projectId: string): ProjectDetail;
   update(projectId: string, patch: UpdateProjectRequest): Promise<GetProjectResponse>;
   delete(projectId: string): Promise<DeleteProjectResponse>;
   getState(projectId: string): Promise<ProjectState>;
@@ -284,6 +290,30 @@ async function prepareMessageContent(
   });
 }
 
+async function finishProjectDeletion(
+  layout: DataDirLayout,
+  store: EngineStore,
+  deletion: ProjectDeletion,
+): Promise<string | undefined> {
+  const trash = await trashProjectDirectory(layout, deletion);
+  store.finishProjectDeletion(deletion);
+  return trash;
+}
+
+export async function sweepDeletedProjects(
+  layout: DataDirLayout,
+  store: EngineStore,
+): Promise<void> {
+  for (const deletion of store.listDeletingProjects()) {
+    try {
+      await finishProjectDeletion(layout, store, deletion);
+    } catch (error) {
+      console.warn(`Could not finish deletion of project "${deletion.id}":`, error);
+    }
+  }
+  await removeTrash(layout.trashDir);
+}
+
 export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
   const { assertOpen } = deps;
   const routerInputQueue = new KeyedSerialQueue();
@@ -293,7 +323,13 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       await assertWorkspacesReady(input.workspaces);
       let created: ProjectSummary;
       try {
-        created = deps.store.createProject(input);
+        created = deps.store.transaction(() => {
+          const project = deps.store.createProject(input);
+          const storageId = deps.store.getProjectStorageId(project.id);
+          if (storageId === undefined) throw new Error("Missing project storage ID");
+          prepareProjectDirectory(deps.layout, storageId, "create");
+          return project;
+        });
       } catch (error) {
         throw toEngineError(error);
       }
@@ -310,7 +346,7 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       if (patch.workspaces !== undefined) {
         await assertWorkspacesReady(patch.workspaces);
       }
-      let updated: ProjectSummary | undefined;
+      let updated: ProjectDetail | undefined;
       try {
         updated = deps.store.updateProject(projectId, patch);
       } catch (error) {
@@ -327,11 +363,10 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
 
     delete: guardAsync(assertOpen, async (projectId) => {
       deps.requireProject(projectId);
-      await deps.pool.deleteProject(projectId, async () => {
-        deps.store.deleteProject(projectId);
-        const paths = projectPaths(deps.layout, projectId);
-        await rm(paths.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-      });
+      const trash = await deps.pool.deleteProject(projectId, (deletion) =>
+        finishProjectDeletion(deps.layout, deps.store, deletion),
+      );
+      if (trash !== undefined) await removeTrash(trash);
       return { ok: true, id: projectId };
     }),
 

@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { createModels, fauxProvider } from "@earendil-works/pi-ai";
+import { dataDirLayout, projectPaths } from "../src/data-dir.ts";
 import { Engine, EngineError } from "../src/index.ts";
 
 async function withEngine(
@@ -37,4 +40,102 @@ test("deleting a project while it opens rejects the open and leaves nothing open
     assert.equal(engine.isProjectOpen(project.id), false);
     await assert.rejects(engine.openProject(project.id), isNotFound);
   });
+});
+
+for (const phase of ["marked", "renamed"] as const) {
+  test(`startup resumes deletion after the project was ${phase} and recreates an empty session`, async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), "eevee-project-delete-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const layout = dataDirLayout(join(dir, "home"));
+    const input = { workspaces: [dir], title: "CON" };
+    const engine = await Engine.open({ dataDir: layout.root, userHomeDir: null });
+    let oldStorageId: string;
+    try {
+      const project = await engine.projects.create(input);
+      assert.equal(project.id, "con");
+      const storageId = engine.store.getProjectStorageId(project.id);
+      assert.ok(storageId);
+      assert.match(storageId, /^p_[a-f0-9-]+$/);
+      oldStorageId = storageId;
+      const oldPaths = projectPaths(layout, storageId);
+      assert.equal(await readFile(join(oldPaths.dir, ".owner"), "utf8"), storageId);
+      await engine.projects.createNote(project.id, { title: "Old project data" });
+      assert.equal((await engine.projects.listNotes(project.id)).notes.length, 1);
+      const deletion = engine.store.markProjectDeleting(project.id);
+      assert.ok(deletion);
+      assert.deepEqual(engine.projects.list(), []);
+      assert.throws(() => engine.projects.get(project.id), isNotFound);
+      await assert.rejects(engine.openProject(project.id), isNotFound);
+      if (phase === "renamed") {
+        await engine.close();
+        await mkdir(layout.trashDir);
+        await rename(oldPaths.dir, join(layout.trashDir, `${storageId}-${deletion.deletingAt}`));
+      }
+    } finally {
+      await engine.close();
+    }
+    const reopened = await Engine.open({ dataDir: layout.root, userHomeDir: null });
+    try {
+      assert.deepEqual(reopened.store.listDeletingProjects(), []);
+      assert.deepEqual(await readdir(layout.projectsDir), []);
+      await assert.rejects(readdir(layout.trashDir), { code: "ENOENT" });
+      const recreated = await reopened.projects.create(input);
+      assert.equal(recreated.id, "con");
+      assert.notEqual(reopened.store.getProjectStorageId(recreated.id), oldStorageId);
+      assert.deepEqual(await reopened.projects.listNotes(recreated.id), { notes: [] });
+    } finally {
+      await reopened.close();
+    }
+  });
+}
+
+test("opening a project refuses a directory with a mismatched owner", async () => {
+  await withEngine(async (engine, workspace) => {
+    const project = await engine.projects.create({ workspaces: [workspace] });
+    const storageId = engine.store.getProjectStorageId(project.id);
+    assert.ok(storageId);
+    const layout = dataDirLayout(join(workspace, "..", "home"));
+    const paths = projectPaths(layout, storageId);
+    await writeFile(join(paths.dir, ".owner"), "another-project");
+    await assert.rejects(engine.openProject(project.id), /storage ownership mismatch/);
+    assert.equal(await readFile(join(paths.dir, ".owner"), "utf8"), "another-project");
+    await assert.rejects(readFile(paths.sessionDb), { code: "ENOENT" });
+  });
+});
+
+test("unreadable project documents are isolated from listing, recovery and readiness", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "eevee-project-docs-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const layout = dataDirLayout(dir);
+  const seed = await Engine.open({ dataDir: dir, userHomeDir: null });
+  const healthy = await seed.projects.create({ title: "Healthy", workspaces: [dir] });
+  await seed.close();
+  {
+    using db = new DatabaseSync(layout.engineDb);
+    const insert = db.prepare(
+      "INSERT INTO projects (id, storage_id, doc_json, created_at, updated_at) VALUES (?, ?, ?, 1, 1)",
+    );
+    insert.run("corrupt", "corrupt", "{");
+    insert.run("invalid", "invalid", '{"title":42}');
+    insert.run("newer", "newer", JSON.stringify({ v: 2, title: "Newer", workspaces: [dir] }));
+  }
+  const models = createModels();
+  const faux = fauxProvider({ models: [{ id: "faux-1" }] });
+  models.setProvider(faux.provider);
+  const engine = await Engine.open({
+    dataDir: dir,
+    userHomeDir: null,
+    models,
+    defaultModelSlots: { router: { provider: faux.provider.id, modelId: "faux-1" } },
+  });
+  try {
+    assert.throws(() => engine.projects.get("corrupt"), isNotFound);
+    assert.deepEqual(engine.projects.list(), [healthy]);
+    await engine.recoverProjects();
+    assert.deepEqual(await engine.ready(), { ready: true, issues: [] });
+    assert.deepEqual(await engine.projects.listNotes(healthy.id), { notes: [] });
+    await assert.rejects(engine.openProject("newer"), isNotFound);
+  } finally {
+    await engine.close();
+  }
 });

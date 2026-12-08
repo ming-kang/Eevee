@@ -1,6 +1,6 @@
 import type { ProjectConfig, ProjectConfigSource } from "@eevee/core";
 import type { McpServerEntry } from "@eevee/mcp";
-import type { ProjectSummary } from "@eevee/protocol";
+import type { ProjectDetail } from "@eevee/protocol";
 import {
   type EngineKnobs,
   effectiveSkillsPolicy,
@@ -21,7 +21,7 @@ export type EngineProjectConfigSource = ProjectConfigSource & {
   close(): void;
 };
 
-function routerInstructions(store: EngineStore, project: ProjectSummary): string | undefined {
+function routerInstructions(store: EngineStore, project: ProjectDetail): string | undefined {
   return (
     project.instructions?.trim() ||
     readEngineSettings(store).routerInstructions?.trim() ||
@@ -32,7 +32,7 @@ function routerInstructions(store: EngineStore, project: ProjectSummary): string
 function readProjectConfig(
   store: EngineStore,
   knobs: EngineKnobs,
-  project: ProjectSummary,
+  project: ProjectDetail,
 ): ProjectConfig {
   const [primary, ...rest] = project.workspaces;
   if (primary === undefined) {
@@ -58,7 +58,7 @@ function readProjectConfig(
 export function readEngineProjectSnapshot(
   store: EngineStore,
   knobs: EngineKnobs,
-  project: ProjectSummary,
+  project: ProjectDetail,
 ): EngineProjectSnapshot {
   return {
     config: readProjectConfig(store, knobs, project),

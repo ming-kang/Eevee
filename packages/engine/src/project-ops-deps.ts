@@ -1,6 +1,6 @@
 import type { Models } from "@earendil-works/pi-ai";
 import type { ProjectHandle } from "@eevee/core";
-import type { ProjectSummary } from "@eevee/protocol";
+import type { ProjectDetail } from "@eevee/protocol";
 import type { DataDirLayout } from "./data-dir.ts";
 import type { EngineKnobs } from "./engine-config.ts";
 import { toEngineError } from "./engine-error.ts";
@@ -20,7 +20,7 @@ export type ProjectOpsDeps = {
   readonly skills: SkillsDeps;
   readonly workspaceIndex: WorkspaceFileIndex;
   readonly assertOpen: () => void;
-  readonly requireProject: (projectId: string) => ProjectSummary;
+  readonly requireProject: (projectId: string) => ProjectDetail;
 };
 
 export async function inProject<T>(

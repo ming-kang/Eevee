@@ -5,7 +5,7 @@ import type { Report } from "@earendil-works/pi-durable";
 import { MODELS_FILE, ModelRuntime } from "@eevee/agent/models";
 import type { ModelSlots } from "@eevee/core";
 import type { McpTransportFactory } from "@eevee/mcp";
-import type { ProjectSummary } from "@eevee/protocol";
+import type { ProjectDetail } from "@eevee/protocol";
 import { type DataDirLayout, dataDirLayout, resolveDataDir } from "./data-dir.ts";
 import {
   createSettingsHandle,
@@ -16,7 +16,11 @@ import {
 import { EngineError } from "./engine-error.ts";
 import { createEngineMcpAccessor, type EngineMcpAccessor } from "./engine-mcp.ts";
 import type { EngineMcpDeps } from "./engine-mcp-deps.ts";
-import { createProjectsHandle, type ProjectsHandle } from "./engine-projects.ts";
+import {
+  createProjectsHandle,
+  type ProjectsHandle,
+  sweepDeletedProjects,
+} from "./engine-projects.ts";
 import type { ProviderDeps } from "./engine-providers.ts";
 import { createProvidersHandle, type ProvidersHandle } from "./engine-providers-manage.ts";
 import { createSkillsHandle, type SkillsDeps, type SkillsHandle } from "./engine-skills.ts";
@@ -90,6 +94,7 @@ export async function openEngineContext(
   const store = EngineStore.open(layout.engineDb);
   let mcpRuntime: EngineMcpRuntime | undefined;
   try {
+    await sweepDeletedProjects(layout, store);
     const modelRuntime = await ModelRuntime.open({ dir: layout.root, env: options.env });
     mcpRuntime = new EngineMcpRuntime({
       layout,
@@ -131,9 +136,9 @@ export async function openEngineContext(
     const workspaceIndex = new WorkspaceFileIndex();
 
     let poolRef: ProjectPool | undefined;
-    const findProject = (projectId: string): ProjectSummary | undefined =>
+    const findProject = (projectId: string): ProjectDetail | undefined =>
       poolRef?.isDeleting(projectId) ? undefined : store.getProject(projectId);
-    const requireProject = (projectId: string): ProjectSummary => {
+    const requireProject = (projectId: string): ProjectDetail => {
       const project = findProject(projectId);
       if (project === undefined) {
         throw new EngineError(404, "project_not_found", `Unknown project ${projectId}`);

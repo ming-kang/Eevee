@@ -1551,7 +1551,9 @@ test("getProjectMcpLogs uses the project log for stdio servers and the global lo
       const globalLogs = await client.mcp().getLogs("local");
       assert.equal(globalLogs.logPath, join(home, "logs", "mcp.log"));
       const stdioLogs = await client.mcp(project.id).getLogs("local");
-      assert.equal(stdioLogs.logPath, join(home, "projects", project.id, "logs", "mcp.log"));
+      const storageId = foreground.engine.store.getProjectStorageId(project.id);
+      assert.ok(storageId);
+      assert.equal(stdioLogs.logPath, join(home, "projects", storageId, "logs", "mcp.log"));
       const httpLogs = await client.mcp(project.id).getLogs("remote");
       assert.equal(httpLogs.logPath, globalLogs.logPath);
     } finally {

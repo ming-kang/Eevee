@@ -18,6 +18,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 
 ### Changed
 
+- Project lists no longer expose environment variable values; project detail still includes them.
 - Browse workspace files in a collapsible directory tree or search them in a flat list.
 - Router tools return compact summaries and can retrieve a single Worker's full report on demand. Memory recall uses one `memory` tool, and MCP discovery lists loaded tools without repeating their schemas.
 - Dispatching a Worker on an existing Ticket includes the Ticket body in the initial briefing. Use `message_worker` (or the Worker messages endpoint) to resume a Worker; dispatch now starts new Workers only.
@@ -26,3 +27,9 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 ### Removed
 
 - Removed the Memory tab from the right-sidebar Inspector while keeping backend memory endpoints intact.
+
+### Fixed
+
+- Back up and upgrade both older Engine database layouts, refuse newer schemas, and skip unreadable project records without blocking healthy projects.
+- Deleting and recreating a project no longer risks reusing its old session; interrupted deletions resume on startup.
+- Recovered background shell tasks report an unknown outcome instead of assuming the process stopped.

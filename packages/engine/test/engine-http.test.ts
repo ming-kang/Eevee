@@ -1227,17 +1227,32 @@ test("HTTP controls: settings patch without promptTemplates, env validation, and
       );
 
       const updatedProject = await client.updateProject(projectId, {
-        env: { EEVEE_TEST_ENV: "42" },
+        env: { EEVEE_TEST_ENV: "project-env-value-not-for-summaries" },
         instructions: "Project-specific Router rule",
       });
-      assert.deepEqual(updatedProject.project.env, { EEVEE_TEST_ENV: "42" });
+      assert.deepEqual(updatedProject.project.env, {
+        EEVEE_TEST_ENV: "project-env-value-not-for-summaries",
+      });
       assert.equal(updatedProject.project.instructions, "Project-specific Router rule");
+      const rawProjects = await fetch(new URL("/api/projects", foreground.url));
+      assert.equal(rawProjects.status, 200);
+      const rawList: unknown = await rawProjects.json();
+      const summaries = parseWithSchema(ListProjectsResponseSchema, rawList);
+      assert.ok(summaries.projects.some(({ id }) => id === projectId));
+      assert.doesNotMatch(
+        JSON.stringify(rawList),
+        /"env"|EEVEE_TEST_ENV|project-env-value-not-for-summaries/,
+      );
+      assert.deepEqual((await client.getProject(projectId)).project.env, {
+        EEVEE_TEST_ENV: "project-env-value-not-for-summaries",
+      });
       const clearedProject = await client.updateProject(projectId, {
         env: null,
         instructions: null,
       });
       assert.equal(clearedProject.project.env, undefined);
       assert.equal(clearedProject.project.instructions, undefined);
+      assert.equal((await client.getProject(projectId)).project.env, undefined);
 
       const diagAfterCancel = await client.getDiagnostics();
       assert.ok(diagAfterCancel.uptimeMs >= 0);

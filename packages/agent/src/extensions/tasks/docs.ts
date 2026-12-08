@@ -16,6 +16,8 @@ import {
 export const TASKS_EXTENSION = "eevee.tasks";
 export const TASKS_TOOL_NAME = "tasks";
 export const TASK_NOTIFICATION_ENTRY_KIND = "eevee.task-notification";
+export const LOST_TASK_HANDLE_DETAIL =
+  "Eevee restarted and lost this task's execution handle. Outcome unknown — the process may still be running or may have partially modified external state. Check logs/state before re-running.";
 
 export {
   type BackgroundTaskRecord,
@@ -140,7 +142,7 @@ export function describeTaskOutcome(record: BackgroundTaskRecord): string {
     case "cancelled":
       return record.cancelReason === "user" ? "cancelled by user" : "cancelled";
     case "interrupted":
-      return record.error ?? "interrupted by host restart";
+      return record.error ?? LOST_TASK_HANDLE_DETAIL;
   }
 }
 

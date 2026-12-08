@@ -599,7 +599,9 @@ test("a background task orphaned by a host restart recovers as interrupted", asy
   // Harness.close() closes its storage; a reopened host would get a fresh handle
   // onto the same backend, so keep this shared instance open for the restart.
   storage.close = () => Promise.resolve();
-  const manager1 = new TaskManager();
+  const logRoot = await mkdtemp(join(tmpdir(), "eevee-task-recovery-"));
+  const logPath = join(logRoot, "task.log");
+  const manager1 = new TaskManager({ logPath: () => logPath });
   const th1 = await createTestHarness({
     storage,
     extensions: [createCodingToolsExtension(), createTasksExtension({ manager: manager1 })],
@@ -615,9 +617,14 @@ test("a background task orphaned by a host restart recovers as interrupted", asy
   const submission = await first.submit({ type: "input", content: "go" }, BACKGROUND_CONTEXT);
   await submission.wait(BACKGROUND_CONTEXT);
   await waitForRecord(th1, conversationId, "task-1", "running");
+  await th1.harness.commit(async (tx) => {
+    const doc = await tx.doc(TaskRecordDoc, conversationId, "task-1", null);
+    doc.pid = 12345;
+  }, BACKGROUND_CONTEXT);
 
   await th1.harness.close(BACKGROUND_CONTEXT);
   manager1.killAll();
+  await writeFile(logPath, "partial log\n");
 
   const manager2 = new TaskManager();
   const th2 = await createTestHarness({
@@ -629,7 +636,9 @@ test("a background task orphaned by a host restart recovers as interrupted", asy
     th2.faux.setResponses([fauxAssistantMessage("recovered")]);
     th2.harness.resume();
     const record = await waitForRecord(th2, conversationId, "task-1", "interrupted");
-    assert.match(record.error ?? "", /restart/i);
+    assert.match(record.error ?? "", /restarted.*lost.*handle.*Outcome unknown/);
+    assert.equal(record.logPath, logPath);
+    assert.equal(record.pid, 12345);
 
     const conversation = await th2.harness.conversation(conversationId, BACKGROUND_CONTEXT);
     assert.ok(conversation);
@@ -639,12 +648,25 @@ test("a background task orphaned by a host restart recovers as interrupted", asy
     const data = notification?.data as { status?: string; taskId?: string } | undefined;
     assert.equal(data?.status, "interrupted");
     assert.equal(data?.taskId, "task-1");
+    const notice = JSON.stringify(notification?.model ?? []);
+    assert.match(
+      notice,
+      /process may still be running or may have partially modified external state/,
+    );
+    assert.match(notice, /Check logs\/state before re-running/);
+    assert.ok(notice.includes(JSON.stringify(logPath).slice(1, -1)));
+    assert.match(notice, /12 bytes at recovery/);
+    assert.match(notice, /Last known PID: 12345/);
+    assert.doesNotMatch(notice, /no longer running/i);
+    assert.equal(await readFile(logPath, "utf8"), "partial log\n");
+    assert.equal(manager2.get(conversationId, "task-1"), undefined);
     await conversation.waitForIdle(BACKGROUND_CONTEXT);
     assert.equal(th2.faux.state.callCount, 1);
   } finally {
     manager2.killAll();
     await th2.cleanup();
     await th1.cleanup();
+    await rm(logRoot, { recursive: true, force: true });
   }
 });
 

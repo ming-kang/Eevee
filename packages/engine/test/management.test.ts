@@ -848,7 +848,7 @@ test("global MCP config changes propagate live to multiple open projects and sup
   });
 });
 
-test("project deletion closes open handle, removes projects/<id>/, and leaves workspace files untouched", async () => {
+test("project deletion closes open handle, removes its storage directory, and leaves workspace files untouched", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
     const ws = join(dir, "workspace");
@@ -878,7 +878,9 @@ test("project deletion closes open handle, removes projects/<id>/, and leaves wo
       await client.sendRouterMessage(projectId, { text: "hi" });
       await handle.root.waitForIdle(BACKGROUND_CONTEXT);
 
-      const projectDataDir = join(home, "projects", projectId);
+      const storageId = foreground.engine.store.getProjectStorageId(projectId);
+      assert.ok(storageId);
+      const projectDataDir = join(home, "projects", storageId);
       assert.equal(existsSync(projectDataDir), true);
 
       const deleted = await client.deleteProject(projectId);
@@ -1223,7 +1225,7 @@ test("updateProject workspaces reconfigures an already-open project cwd and AGEN
   });
 });
 
-test("EngineStore uses frozen v1 document schema, evolves optional project fields without DDL migrations, and surfaces corrupt docs", async () => {
+test("EngineStore uses v2 layout, evolves optional project fields without DDL migrations, and isolates corrupt project docs", async () => {
   await withTempDir(async (dir) => {
     const freshDb = join(dir, "fresh.sqlite");
     const store1 = EngineStore.open(freshDb);
@@ -1251,8 +1253,8 @@ test("EngineStore uses frozen v1 document schema, evolves optional project field
     };
 
     assert.deepEqual(inspectDb(freshDb), {
-      userVersion: 1,
-      columns: ["id", "doc_json", "created_at", "updated_at"],
+      userVersion: 2,
+      columns: ["id", "doc_json", "created_at", "updated_at", "storage_id", "deleting_at"],
     });
 
     const store1Reopened = EngineStore.open(freshDb);
@@ -1260,7 +1262,7 @@ test("EngineStore uses frozen v1 document schema, evolves optional project field
     assert.deepEqual(store1Reopened.getProject(created.id)?.env, { API_MODE: "local" });
     assert.equal(store1Reopened.getProject(created.id)?.instructions, "Follow rules");
     store1Reopened.close();
-    assert.equal(inspectDb(freshDb).userVersion, 1);
+    assert.equal(inspectDb(freshDb).userVersion, 2);
 
     const minimalDocDb = join(dir, "minimal-doc.sqlite");
     const rawMinimal = EngineStore.open(minimalDocDb);
@@ -1268,8 +1270,10 @@ test("EngineStore uses frozen v1 document schema, evolves optional project field
     const rawDb = new DatabaseSync(minimalDocDb);
     try {
       rawDb
-        .prepare("INSERT INTO projects (id, doc_json, created_at, updated_at) VALUES (?, ?, 1, 1)")
-        .run("minimal-1", JSON.stringify({ title: "Minimal One", workspaces: [dir] }));
+        .prepare(
+          "INSERT INTO projects (id, storage_id, doc_json, created_at, updated_at) VALUES (?, ?, ?, 1, 1)",
+        )
+        .run("minimal-1", "minimal-1", JSON.stringify({ title: "Minimal One", workspaces: [dir] }));
     } finally {
       rawDb.close();
     }
@@ -1321,7 +1325,7 @@ test("EngineStore uses frozen v1 document schema, evolves optional project field
 
     const readCorrupt = EngineStore.open(corruptDb);
     try {
-      assert.throws(() => readCorrupt.getProject(brokenProj.id), /Corrupt JSON in project/);
+      assert.equal(readCorrupt.getProject(brokenProj.id), undefined);
       assert.throws(() => readEngineSettings(readCorrupt), /Invalid stored kv "settings"/);
       assert.throws(() => readGlobalSkillsPolicy(readCorrupt), /Invalid stored kv "skills_policy"/);
     } finally {
@@ -1598,7 +1602,9 @@ test("EngineStore caches isolate callers, invalidate on writes/rollbacks, expose
       assert.equal(store.setProjectMcpServers(p2.id, {}), true);
       assert.equal(store.getProjectMcpServers(p2.id), undefined);
 
-      assert.equal(store.deleteProject(p2.id), true);
+      const deletion = store.markProjectDeleting(p2.id);
+      assert.ok(deletion);
+      assert.equal(store.finishProjectDeletion(deletion), true);
       assert.equal(store.getProject(p2.id), undefined);
       assert.equal(store.getProjectMcpServers(p2.id), undefined);
       assert.deepEqual(store.listProjectIds(), [p1.id]);

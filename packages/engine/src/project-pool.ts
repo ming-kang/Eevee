@@ -13,11 +13,12 @@ import {
 import type { McpView } from "@eevee/mcp";
 import type {
   ProjectActivitySummary,
+  ProjectDetail,
   ProjectId,
   ProjectState,
   ProjectSummary,
 } from "@eevee/protocol";
-import { type DataDirLayout, projectPaths } from "./data-dir.ts";
+import { type DataDirLayout, prepareProjectDirectory } from "./data-dir.ts";
 import type { EngineKnobs } from "./engine-config.ts";
 import { EngineError } from "./engine-error.ts";
 import type { EngineMcpRuntime, ProjectMcpBinding } from "./mcp-runtime.ts";
@@ -29,7 +30,7 @@ import {
 } from "./project-config-source.ts";
 import { type PoolStateEvent, ProjectStateHub } from "./project-state-hub.ts";
 import { createProjectAssertReady } from "./readiness.ts";
-import type { EngineStore } from "./store.ts";
+import type { EngineStore, ProjectDeletion } from "./store.ts";
 
 const POOL_CONCURRENCY = 4;
 
@@ -165,12 +166,11 @@ export class ProjectPool {
   }
 
   async openProject(projectId: string): Promise<ProjectHandle> {
+    this.#requireProject(projectId);
     const existing = this.#slots.get(projectId);
-    this.#assertLive(projectId);
     if (existing?.open !== undefined) {
       return existing.open.handle;
     }
-    this.#requireProject(projectId);
     const slot = existing ?? this.#slot(projectId);
     return this.#openTransition(projectId, slot, async () => {
       if (slot.open === undefined) {
@@ -181,15 +181,20 @@ export class ProjectPool {
     });
   }
 
-  async deleteProject(projectId: string, remove: () => Promise<void>): Promise<void> {
+  async deleteProject<T>(
+    projectId: string,
+    remove: (deletion: ProjectDeletion) => Promise<T>,
+  ): Promise<T> {
     const slot = this.#slot(projectId);
     if (slot.deleting) throw projectNotFound(projectId);
     slot.deleting = true;
     try {
-      await slot.run(async () => {
+      const deletion = this.#deps.store.markProjectDeleting(projectId);
+      if (deletion === undefined) throw projectNotFound(projectId);
+      this.#states.remove(projectId);
+      return await slot.run(async () => {
         await this.#close(projectId, slot);
-        await remove();
-        this.#states.remove(projectId);
+        return remove(deletion);
       });
     } finally {
       slot.deleting = false;
@@ -305,7 +310,7 @@ export class ProjectPool {
     if (this.isDeleting(projectId)) throw projectNotFound(projectId);
   }
 
-  #requireProject(projectId: string): ProjectSummary {
+  #requireProject(projectId: string): ProjectDetail {
     this.#assertLive(projectId);
     const project = this.#deps.store.getProject(projectId);
     if (project === undefined) throw projectNotFound(projectId);
@@ -327,8 +332,13 @@ export class ProjectPool {
 
   async #openNow(project: ProjectSummary): Promise<OpenProject> {
     const { layout, store, mcp, knobs } = this.#deps;
-    const paths = projectPaths(layout, project.id);
-    await mkdir(paths.dir, { recursive: true });
+    const storageId = store.getProjectStorageId(project.id);
+    if (storageId === undefined) throw projectNotFound(project.id);
+    const paths = prepareProjectDirectory(
+      layout,
+      storageId,
+      storageId === project.id ? "legacy" : "open",
+    );
     await mkdir(paths.logsDir, { recursive: true });
 
     const openStorage: OpenProjectStorage =
@@ -341,9 +351,11 @@ export class ProjectPool {
       config.close();
       throw error;
     }
-    const storage = await openStorage(paths.sessionDb, project);
+    let storage: Storage | undefined;
     let mcpBinding: ProjectMcpBinding | undefined;
     try {
+      storage = await openStorage(paths.sessionDb, project);
+      this.#assertLive(project.id);
       mcpBinding = mcp.bindProject(project.id, config);
       const handle = await openCoreProject(storage, {
         projectId: project.id,
@@ -373,7 +385,7 @@ export class ProjectPool {
     } catch (error) {
       config.close();
       await mcpBinding?.close();
-      await storage.close(BACKGROUND_CONTEXT).catch(() => undefined);
+      await storage?.close(BACKGROUND_CONTEXT).catch(() => undefined);
       throw error;
     }
   }

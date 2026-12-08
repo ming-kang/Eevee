@@ -9,7 +9,8 @@ import {
   type McpTransportFactory,
   McpView,
 } from "@eevee/mcp";
-import { type DataDirLayout, projectPaths } from "./data-dir.ts";
+import { type DataDirLayout, prepareProjectDirectory } from "./data-dir.ts";
+import { EngineError } from "./engine-error.ts";
 import { globalMcpEntries } from "./mcp-config.ts";
 import type { EngineProjectConfigSource } from "./project-config-source.ts";
 import { LoginSessionManager } from "./provider-login.ts";
@@ -63,12 +64,21 @@ export class EngineMcpRuntime {
   }
 
   projectContext(projectId: string, config: ProjectConfig): McpScopeContext {
+    const storageId = this.#store.getProjectStorageId(projectId);
+    if (storageId === undefined) {
+      throw new EngineError(404, "project_not_found", `Unknown project ${projectId}`);
+    }
+    const { logsDir } = prepareProjectDirectory(
+      this.#layout,
+      storageId,
+      storageId === projectId ? "legacy" : "open",
+    );
     return {
       scope: `project:${projectId}`,
       cwd: config.workspaces[0],
       env: config.env === undefined ? this.env : { ...this.env, ...config.env },
       roots: config.workspaces,
-      logPath: join(projectPaths(this.#layout, projectId).logsDir, "mcp.log"),
+      logPath: join(logsDir, "mcp.log"),
     };
   }
 

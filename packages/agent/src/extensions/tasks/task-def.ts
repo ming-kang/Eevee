@@ -1,3 +1,4 @@
+import { stat } from "node:fs/promises";
 import type { Context } from "@earendil-works/chord/context";
 import {
   type ConversationHandle,
@@ -13,6 +14,7 @@ import {
   describeTaskOutcome,
   isTaskActiveStatus,
   isTaskTerminalStatus,
+  LOST_TASK_HANDLE_DETAIL,
   TASK_NOTIFICATION_ENTRY_KIND,
   TaskRecordDoc,
   TasksBoardDoc,
@@ -162,17 +164,26 @@ function signalAborted(signal: AbortSignal): Promise<void> {
     : new Promise((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
 }
 
-function buildCompletionNotice(record: BackgroundTaskRecord, tail: string): string {
+function buildCompletionNotice(
+  record: BackgroundTaskRecord,
+  tail: string,
+  logBytes?: number,
+): string {
   const headline =
     record.status === "cancelled" && record.cancelReason === "user"
       ? `Background task ${record.id} was cancelled by the user.`
       : record.status === "interrupted"
-        ? `Background task ${record.id} was interrupted when the host restarted; the process is no longer running.`
+        ? `Background task ${record.id}: ${describeTaskOutcome(record)}`
         : `Background task ${record.id} ${describeTaskOutcome(record)}.`;
 
   const lines = [headline, `Command: ${record.command}`];
+  if (record.status === "interrupted" && record.pid !== undefined) {
+    lines.push(`Last known PID: ${record.pid}`);
+  }
   if (record.logPath !== undefined) {
-    lines.push(`Log: ${record.logPath}`);
+    lines.push(
+      `Log: ${record.logPath}${logBytes === undefined ? "" : ` (${logBytes} bytes at recovery)`}`,
+    );
   }
   if (record.logTruncated === true) {
     lines.push("Warning: output exceeded the background log size limit and was truncated.");
@@ -237,6 +248,7 @@ async function commitTerminalState(
     readonly terminalState: TerminalState;
     readonly evictInPhase?: boolean;
     readonly conv?: ConversationHandle;
+    readonly logBytes?: number;
     readonly updateDoc: (doc: BackgroundTaskRecord) => TerminalNotification | undefined;
   },
 ): Promise<void> {
@@ -250,7 +262,7 @@ async function commitTerminalState(
       if (notice !== undefined && conv !== undefined) {
         await conv.admit(tx, {
           type: "input",
-          content: buildCompletionNotice({ ...doc }, notice.tail),
+          content: buildCompletionNotice({ ...doc }, notice.tail, options.logBytes),
           whenBusy: "steer",
           onAbort: "keep",
           requestId: `eevee.task.done:${taskId}`,
@@ -400,18 +412,31 @@ export function createBackgroundShellTask(manager: TaskManager): BackgroundShell
               return;
             }
             const conv = await runtime.conversation(conversationId, context);
+            const log =
+              record.logPath === undefined
+                ? undefined
+                : await stat(record.logPath).catch(() => undefined);
+            const logBytes = log?.isFile() ? log.size : undefined;
             await commitTerminalState(runtime, context, manager, {
               taskId,
               terminalState: TERMINAL_COMPLETED,
               ...(conv === undefined ? {} : { conv }),
+              logBytes,
               updateDoc: (doc) => {
-                if (doc.status === "queued") delete doc.logPath;
                 doc.status = "interrupted";
-                doc.error = "Interrupted by host restart";
+                doc.error = LOST_TASK_HANDLE_DETAIL;
                 doc.endedAt = runtime.now();
                 return {
                   tail: "",
-                  data: { taskId, status: "interrupted", command },
+                  data: {
+                    taskId,
+                    status: "interrupted",
+                    command,
+                    error: doc.error,
+                    ...(doc.pid === undefined ? {} : { pid: doc.pid }),
+                    ...(doc.logPath === undefined ? {} : { logPath: doc.logPath }),
+                    ...(logBytes === undefined ? {} : { logBytes }),
+                  },
                 };
               },
             });

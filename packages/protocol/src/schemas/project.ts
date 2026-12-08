@@ -36,18 +36,24 @@ export const ProjectEnvSchema = unsafe<Record<string, string>>({
 });
 export type ProjectEnv = Static<typeof ProjectEnvSchema>;
 
-export const ProjectSummarySchema = obj({
+const PROJECT_SUMMARY_PROPERTIES = {
   id: ProjectIdSchema,
   title: str({ minLength: 1 }),
   workspaces: arr(str({ minLength: 1 }), { minItems: 1 }),
   memory: opt(str()),
   tools: opt(ToolsSettingsSchema),
-  env: opt(ProjectEnvSchema),
   instructions: opt(str()),
   createdAt: num({ minimum: 0 }),
   updatedAt: num({ minimum: 0 }),
-});
+};
+export const ProjectSummarySchema = obj(PROJECT_SUMMARY_PROPERTIES);
 export type ProjectSummary = Static<typeof ProjectSummarySchema>;
+
+export const ProjectDetailSchema = obj({
+  ...PROJECT_SUMMARY_PROPERTIES,
+  env: opt(ProjectEnvSchema),
+});
+export type ProjectDetail = Static<typeof ProjectDetailSchema>;
 
 export const CreateProjectRequestSchema = obj({
   title: opt(str({ minLength: 1 })),
@@ -65,7 +71,7 @@ export type CreateProjectResponse = Static<typeof CreateProjectResponseSchema>;
 export const ListProjectsResponseSchema = obj({ projects: arr(ProjectSummarySchema) });
 export type ListProjectsResponse = Static<typeof ListProjectsResponseSchema>;
 
-export const GetProjectResponseSchema = obj({ project: ProjectSummarySchema });
+export const GetProjectResponseSchema = obj({ project: ProjectDetailSchema });
 export type GetProjectResponse = Static<typeof GetProjectResponseSchema>;
 
 export const UpdateProjectRequestSchema = obj({

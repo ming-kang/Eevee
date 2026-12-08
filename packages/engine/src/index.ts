@@ -67,6 +67,7 @@ export {
 } from "./server.ts";
 export {
   EngineStore,
+  IncompatibleStoreError,
   mergeModelSlots,
   mergeToolsSettings,
   normalizeWorkspaces,
