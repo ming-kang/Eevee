@@ -1,5 +1,15 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -1444,6 +1454,45 @@ test("Notes and Tickets carry revisions, ETags, and reject stale expectedRevisio
       const ticketGet = await fetch(`${base}/tickets/${ticket.id}`);
       assert.equal(ticketGet.headers.get("etag"), '"r2"');
       assert.equal((await client.getTicket(projectId, ticket.id)).ticket.body, "details");
+    } finally {
+      await foreground.close();
+    }
+  });
+});
+
+test("recreating a deleted project stores blobs in the new project directory", async () => {
+  await withTempDir(async (dir) => {
+    const ws = join(dir, "ws");
+    await mkdir(ws);
+    const foreground = await startForegroundEngine({ dataDir: join(dir, "home"), port: 0 });
+    try {
+      const { projects } = foreground.engine;
+      const { projectsDir } = foreground.layout;
+      const projectImage = (projectId: string, marker: number) => {
+        const data = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, marker]);
+        const projected: unknown = projects.conversationBlobs(projectId).project({
+          type: "image",
+          mimeType: "image/png",
+          data: data.toString("base64"),
+        });
+        return { blobId: (projected as { blobId: string }).blobId, data };
+      };
+
+      const first = await projects.create({ title: "Blobs", workspaces: [ws] });
+      const [oldStorage] = await readdir(projectsDir);
+      projectImage(first.id, 1);
+      await projects.delete(first.id);
+
+      const second = await projects.create({ title: "Blobs", workspaces: [ws] });
+      assert.equal(second.id, first.id);
+      const [newStorage] = await readdir(projectsDir);
+      assert.notEqual(newStorage, oldStorage);
+      assert.ok(newStorage !== undefined);
+
+      const { blobId, data } = projectImage(second.id, 2);
+      assert.deepEqual(await readdir(projectsDir), [newStorage]);
+      assert.deepEqual(await readdir(join(projectsDir, newStorage, "blobs")), [blobId]);
+      assert.deepEqual((await projects.readBlob(second.id, blobId)).data, data);
     } finally {
       await foreground.close();
     }

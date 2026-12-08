@@ -368,16 +368,15 @@ export async function sweepDeletedProjects(
 export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
   const { assertOpen } = deps;
   const routerInputQueue = new KeyedSerialQueue();
-  const blobStores = new Map<string, ProjectBlobStore>();
+  const blobStores = new Map<string, { storageId: string; blobs: ProjectBlobStore }>();
   const blobsFor = (projectId: string): ProjectBlobStore => {
     deps.requireProject(projectId);
-    let blobs = blobStores.get(projectId);
-    if (blobs === undefined) {
-      const storageId = deps.store.getProjectStorageId(projectId);
-      if (storageId === undefined) throw new Error("Missing project storage ID");
-      blobs = new ProjectBlobStore(projectPaths(deps.layout, storageId).dir, projectId);
-      blobStores.set(projectId, blobs);
-    }
+    const storageId = deps.store.getProjectStorageId(projectId);
+    if (storageId === undefined) throw new Error("Missing project storage ID");
+    const cached = blobStores.get(projectId);
+    if (cached?.storageId === storageId) return cached.blobs;
+    const blobs = new ProjectBlobStore(projectPaths(deps.layout, storageId).dir, projectId);
+    blobStores.set(projectId, { storageId, blobs });
     return blobs;
   };
 
@@ -429,6 +428,7 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       const trash = await deps.pool.deleteProject(projectId, (deletion) =>
         finishProjectDeletion(deps.layout, deps.store, deletion),
       );
+      blobStores.delete(projectId);
       if (trash !== undefined) await removeTrash(trash);
       return { ok: true, id: projectId };
     }),
