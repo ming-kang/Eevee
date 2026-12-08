@@ -59,6 +59,7 @@ test("Worker pump admits FIFO up to its cap, batches completion, and keeps the p
   models.setProvider(faux.provider);
   const starts: string[] = [];
   const first = Promise.withResolvers<void>();
+  const aReadyToFinish = Promise.withResolvers<void>();
   const later = Promise.withResolvers<void>();
   const router = Promise.withResolvers<void>();
   const notices: string[] = [];
@@ -70,7 +71,10 @@ test("Worker pump admits FIFO up to its cap, batches completion, and keeps the p
       await router.promise;
       return fauxAssistantMessage("Acknowledged.");
     }
-    if (message?.role === "toolResult") return fauxAssistantMessage("Worker A done.");
+    if (message?.role === "toolResult") {
+      aReadyToFinish.resolve();
+      return fauxAssistantMessage("Worker A done.");
+    }
     const id = text.match(/^Run ([A-D])$/)?.[1];
     if (id === undefined) return fauxAssistantMessage("Unexpected input.");
     assert.ok(
@@ -81,6 +85,7 @@ test("Worker pump admits FIFO up to its cap, batches completion, and keeps the p
     );
     starts.push(id);
     await (id === "A" || id === "B" ? first.promise : later.promise);
+    if (id === "B") await aReadyToFinish.promise;
     return id === "A"
       ? fauxAssistantMessage(
           [
@@ -164,6 +169,7 @@ test("Worker pump admits FIFO up to its cap, batches completion, and keeps the p
     );
   } finally {
     first.resolve();
+    aReadyToFinish.resolve();
     later.resolve();
     router.resolve();
     unsubscribe();
