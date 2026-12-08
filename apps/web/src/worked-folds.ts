@@ -1,3 +1,5 @@
+import { readStorageJson, writeStorage } from "./storage.ts";
+
 const storageKey = "eevee:worked-folds";
 const limit = 500;
 
@@ -12,16 +14,14 @@ export function rememberFold(folds: Map<string, boolean>, key: string, open: boo
 
 function readFolds(): Map<string, boolean> {
   const folds = new Map<string, boolean>();
-  try {
-    const stored: unknown = JSON.parse(localStorage.getItem(storageKey) ?? "[]");
-    if (Array.isArray(stored)) {
-      for (const pair of stored) {
-        if (Array.isArray(pair) && typeof pair[0] === "string" && typeof pair[1] === "boolean") {
-          rememberFold(folds, pair[0], pair[1]);
-        }
+  const stored = readStorageJson(storageKey);
+  if (Array.isArray(stored)) {
+    for (const pair of stored) {
+      if (Array.isArray(pair) && typeof pair[0] === "string" && typeof pair[1] === "boolean") {
+        rememberFold(folds, pair[0], pair[1]);
       }
     }
-  } catch {}
+  }
   return folds;
 }
 
@@ -37,7 +37,5 @@ export function workedFold(key: string) {
 export function storeWorkedFold(key: string, open: boolean) {
   folds ??= readFolds();
   rememberFold(folds, key, open);
-  try {
-    localStorage.setItem(storageKey, JSON.stringify([...folds]));
-  } catch {}
+  writeStorage(storageKey, JSON.stringify([...folds]));
 }

@@ -30,6 +30,8 @@ const zhCN = {
   "{count} pending Inbox items": "{count} 个待处理收件箱事项",
   "{count} running": "{count} 项运行中",
   "Connecting…": "正在连接…",
+  "This panel encountered an error": "此面板遇到了错误",
+  "Reload panel": "重新加载面板",
   Documents: "文档",
   Files: "文件",
   "Browse directories": "浏览目录",

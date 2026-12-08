@@ -20,6 +20,7 @@ import {
 import {
   accumulateUsage,
   addUsage,
+  CURRENT_EXTRACTOR_VERSION,
   createSummarizer,
   Dreamer,
   type DreamerErrorInfo,
@@ -279,8 +280,8 @@ test("node write and Dreamer usage accumulate atomically in the same commit with
     );
     const longA = `alpha detail ${"word ".repeat(220)}`;
     const longB = `beta detail ${"word ".repeat(220)}`;
-    await writeUserEntry(conv, longA);
-    await writeUserEntry(conv, longB);
+    const first = await writeUserEntry(conv, longA);
+    const last = await writeUserEntry(conv, longB);
 
     faux.setResponses([
       fauxAssistantMessage(
@@ -309,6 +310,18 @@ test("node write and Dreamer usage accumulate atomically in the same commit with
     await dreamer.sync();
     await dreamer.idle();
     await dreamer.close();
+
+    const reopened = await MemoryStore.open(harness, conv.id, BACKGROUND_CONTEXT);
+    assert.deepEqual(reopened.nodeProvenance(leafSpan(0)), {
+      fromEntryId: String(first),
+      toEntryId: String(first),
+      extractorVersion: CURRENT_EXTRACTOR_VERSION,
+    });
+    assert.deepEqual(reopened.nodeProvenance({ start: 0, size: 2 }), {
+      fromEntryId: String(first),
+      toEntryId: String(last),
+      extractorVersion: CURRENT_EXTRACTOR_VERSION,
+    });
 
     const bucketCommits = publications.filter((pub) =>
       pub.changes.some(

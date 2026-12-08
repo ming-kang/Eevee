@@ -10,7 +10,7 @@ import type {
 } from "@earendil-works/pi-durable";
 import { leafOf, proseOf, sourceOf } from "./leaf.ts";
 import { labelOf, leafSpan, mergeDue, parentOf, partnerOf, type Span, splitSpan } from "./span.ts";
-import type { MemoryStore, NodeUsage } from "./store.ts";
+import { CURRENT_EXTRACTOR_VERSION, type MemoryStore, type NodeUsage } from "./store.ts";
 import { type Summarize, SummaryResponseError, type SummaryTask } from "./summarizer.ts";
 import { clipMiddle, estimateTokens, fitTokens, oneLine } from "./text.ts";
 import { LINE_TOKENS, leafPreview } from "./view.ts";
@@ -70,6 +70,7 @@ export async function ingestEntries(
     const page = await pager(from, cursor, context);
     const newest = page.items.at(-1)?.id;
     if (newest !== undefined) {
+      for (const entry of page.items) store.observeHead(entry);
       store.append(
         page.items.flatMap((entry) => leafOf(entry) ?? []),
         newest,
@@ -77,6 +78,7 @@ export async function ingestEntries(
     }
     cursor = page.next;
   } while (cursor !== undefined);
+  await store.syncActiveView(context);
 }
 
 type PendingNode = {
@@ -429,7 +431,10 @@ export class Dreamer {
 
   async #settle(span: Span, text: string, usage?: NodeUsage): Promise<void> {
     const { store } = this.#deps;
-    await store.putNode(span, text, this.#deps.context, usage);
+    await store.putNode(span, text, this.#deps.context, usage, {
+      ...store.sourceAnchors(span),
+      extractorVersion: CURRENT_EXTRACTOR_VERSION,
+    });
     this.#pending.delete(labelOf(span));
     const parent = parentOf(span);
     if (store.node(partnerOf(span)) !== undefined && store.node(parent) === undefined) {

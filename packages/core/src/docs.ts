@@ -30,7 +30,10 @@ export type ProjectIndexState = {
 export type InboxItemDocState = InboxItem;
 
 export type StoredNote = Omit<Note, "revision"> & { revision?: number };
-export type StoredTicket = Omit<Ticket, "revision"> & { revision?: number };
+export type StoredTicket = Omit<Ticket, "revision" | "assignmentGeneration"> & {
+  revision?: number;
+  assignmentGeneration?: number;
+};
 
 export type RouterSubmissionMode = "steer" | "followUp";
 

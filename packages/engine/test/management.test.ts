@@ -20,6 +20,7 @@ import {
   type Provider,
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
+import { CompactionEntry, configure, UserEntry } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import {
   LATEST_PROTOCOL_VERSION,
@@ -1867,6 +1868,63 @@ test("memory settings defaults, ratio validation, forest inspection, and memory 
         [0],
       );
       assert.equal(paged.nextBefore, undefined);
+
+      await handle.harness.commit(async (tx) => {
+        const head = await tx.latestEntryId(handle.root.id);
+        assert.ok(head);
+        await tx.appendEntry(handle.root.id, {
+          kind: CompactionEntry.kind,
+          head,
+          data: { reason: "manual" },
+          model: [
+            {
+              role: "user",
+              content: "<memory>\n0+1|Legacy summary\n</memory>",
+              timestamp: Date.now(),
+            },
+          ],
+        });
+        for (let i = 0; i < 101; i++) {
+          await tx.appendEntry(handle.root.id, {
+            kind: UserEntry.kind,
+            model: [{ role: "user", content: `Later message ${i}`, timestamp: Date.now() }],
+          });
+        }
+      }, BACKGROUND_CONTEXT);
+      assert.equal(handle.memory.store.activeView(), undefined);
+      assert.deepEqual(
+        (await client.getProjectMemoryForest(projectId)).activeView.map((node) => node.label),
+        ["0+1"],
+      );
+
+      await handle.harness.commit(
+        (tx) => configure(tx, handle.root.id, { compaction: { keepRecentTokens: 15 } }),
+        BACKGROUND_CONTEXT,
+      );
+      const compaction = await handle.root.compact(undefined, BACKGROUND_CONTEXT);
+      await handle.harness.waitForTask(compaction, BACKGROUND_CONTEXT);
+      const committedForest = await client.getProjectMemoryForest(projectId);
+      const committedView = handle.memory.store.activeView();
+      assert.ok(committedView && committedView.spans.length > 1);
+      const expectedSpans = committedView.spans.map(({ start, size }) => [start, size]);
+      assert.deepEqual(
+        committedForest.activeView.map(({ id, n }) => [id, n]),
+        expectedSpans,
+      );
+
+      await handle.harness.commit(async (tx) => {
+        for (let i = 0; i < 101; i++) {
+          await tx.appendEntry(handle.root.id, {
+            kind: UserEntry.kind,
+            model: [{ role: "user", content: `After compaction ${i}`, timestamp: Date.now() }],
+          });
+        }
+      }, BACKGROUND_CONTEXT);
+      const continued = await client.getProjectMemoryForest(projectId);
+      assert.deepEqual(
+        continued.activeView.map(({ id, n }) => [id, n]),
+        expectedSpans,
+      );
 
       const resetRouter = await client.patchSettings({ routerContextTokens: null });
       assert.equal(resetRouter.routerContextTokens, undefined);

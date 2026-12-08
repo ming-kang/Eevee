@@ -11,6 +11,7 @@ import {
 } from "react";
 import { api, useQuery } from "./api.ts";
 import { filterCommands, filterQuickOpen, type QuickOpenCandidate } from "./command-palette.ts";
+import { useEscapeLayer } from "./escape-stack.ts";
 import type { Command } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
@@ -34,6 +35,7 @@ export function CommandPalette({ items, close }: { items: readonly Command[]; cl
   const filtered = filterCommands(items, query);
   const selected = Math.min(index, filtered.length - 1);
   const scrollSelected = useRef(false);
+  useEscapeLayer(true, close);
 
   useEffect(() => {
     const element = dialog.current;
@@ -151,6 +153,7 @@ export function QuickOpen({
   const [settledQuery, setSettledQuery] = useState("");
   const [index, setIndex] = useState(0);
   const scrollSelected = useRef(false);
+  useEscapeLayer(true, close);
 
   useEffect(() => {
     const element = dialog.current;

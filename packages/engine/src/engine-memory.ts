@@ -1,6 +1,5 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
-import { CompactionEntry } from "@earendil-works/pi-durable";
 import {
   type DreamerStatus,
   effectiveContextTokens,
@@ -12,7 +11,6 @@ import {
   maximalSpans,
   PENDING_LINE,
   parseLabel,
-  parseMemorySpans,
   recallBudget,
   type Span,
   spanText,
@@ -174,6 +172,7 @@ function buildForestNode(
     label: labelOf(span),
     text,
     summarized: built !== undefined,
+    ...store.nodeProvenance(span),
     ...(span.size === 1 && firstLeaf !== undefined
       ? {
           leafKind: firstLeaf.kind,
@@ -207,14 +206,7 @@ export async function getProjectMemoryForest(
     const budget = recallBudget(contextWindow, targetTokens, memoryViewRatio);
     const headroomTokens = Math.max(0, effectiveTokens - budget.view.max);
 
-    const recentPage = await handle.root.entries(
-      { order: "descending" },
-      100,
-      undefined,
-      BACKGROUND_CONTEXT,
-    );
-    const latestCompaction = recentPage.items.find((entry) => CompactionEntry.is(entry));
-    const activeSpans = parseMemorySpans(latestCompaction) ?? [];
+    const activeSpans = store.activeSpans() ?? [];
 
     const dreamerStatus = dreamer.status();
     const dreamerChoice = knobs.modelSlots.dreamer;

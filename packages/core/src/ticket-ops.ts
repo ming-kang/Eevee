@@ -7,10 +7,12 @@ import type {
   Ticket,
   TicketId,
   UpdateTicketRequest,
+  Worker,
   WorkerId,
 } from "@eevee/protocol";
 import { type StoredTicket, TicketsDoc, WorkerDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
+import { invalidateWorkerReportsInTx } from "./notice.ts";
 import { assertExpectedRevision, bumpRevision, withRevision } from "./revision.ts";
 
 type TicketHost = DocumentReader & {
@@ -18,7 +20,7 @@ type TicketHost = DocumentReader & {
 };
 
 function copyTicket(ticket: StoredTicket): Ticket {
-  return withRevision(ticket);
+  return { ...withRevision(ticket), assignmentGeneration: ticket.assignmentGeneration ?? 0 };
 }
 
 function ticketTitle(title: string): string {
@@ -71,6 +73,7 @@ export async function createTicketInTx(
     createdAt: now,
     updatedAt: now,
     revision: 1,
+    assignmentGeneration: input.workerId === undefined ? 0 : 1,
   };
   doc.tickets.push(ticket);
   return copyTicket(ticket);
@@ -86,7 +89,13 @@ export async function bindTicketInTx(
   const ticket = tickets.find((item) => item.id === ticketId);
   if (ticket === undefined)
     throw new ProjectError("ticket_not_found", `Unknown Ticket ${ticketId}.`);
+  if (ticket.workerId !== undefined) {
+    for (const submission of await invalidateWorkerReportsInTx(tx, ticket.workerId)) {
+      tx.settleSubmission(submission, { status: "unanswered", reason: "invalidated" });
+    }
+  }
   ticket.workerId = workerId;
+  ticket.assignmentGeneration = (ticket.assignmentGeneration ?? 0) + 1;
   ticket.status = "open";
   bumpRevision(ticket, now);
   return copyTicket(ticket);
@@ -162,13 +171,25 @@ export function updateWorkerTicketProgress(
     if (worker.ticketId === undefined) {
       throw new ProjectError("ticket_not_found", `Worker ${workerId} is not linked to a Ticket.`);
     }
-    const { tickets } = await tx.doc(TicketsDoc);
-    const ticket = tickets.find((item) => item.id === worker.ticketId);
-    if (ticket === undefined) {
-      throw new ProjectError("ticket_not_found", `Unknown Ticket ${worker.ticketId}.`);
-    }
+    const ticket = await requireTicketAssignmentInTx(tx, worker);
     ticket.progress = trimmed;
     bumpRevision(ticket);
     return copyTicket(ticket);
   }, context);
+}
+
+export async function requireTicketAssignmentInTx(tx: Tx, worker: Worker): Promise<StoredTicket> {
+  const { tickets } = await tx.doc(TicketsDoc);
+  const ticket = tickets.find((item) => item.id === worker.ticketId);
+  if (
+    ticket === undefined ||
+    ticket.workerId !== worker.id ||
+    (ticket.assignmentGeneration ?? 0) !== (worker.assignmentGeneration ?? 0)
+  ) {
+    throw new ProjectError(
+      "stale_assignment",
+      `stale_assignment: Worker ${worker.id} no longer owns Ticket ${worker.ticketId}.`,
+    );
+  }
+  return ticket;
 }

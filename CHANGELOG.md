@@ -30,6 +30,10 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 
 ### Fixed
 
+- The Memory Forest keeps showing the active view after new messages arrive and exposes source entry anchors for newly summarized nodes.
+- Reassigning a Ticket prevents the previous Worker from overwriting its progress or delivering a report against the reassigned Ticket.
+- Workbench panel errors no longer blank the app. Escape only dismisses the topmost open layer, and unavailable browser storage no longer blocks the workbench.
+
 - Back up and upgrade both older Engine database layouts, refuse newer schemas, and skip unreadable project records without blocking healthy projects.
 - Deleting and recreating a project no longer risks reusing its old session; interrupted deletions resume on startup.
 - Recovered background shell tasks report an unknown outcome instead of assuming the process stopped.

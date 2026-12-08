@@ -33,17 +33,9 @@ function ensureFlushHooks() {
 }
 
 function openDraft(key: string) {
-  let draft: Draft;
-  let storageError = "";
-  let overflow = false;
-  try {
-    draft = readDraft(localStorage, key);
-    overflow = readDraftOverflow(localStorage, key);
-  } catch {
-    draft = emptyDraft();
-    storageError = "Draft storage is unavailable.";
-  }
-  let state = { draft, busy: overflow, error: "", storageError };
+  const draft = readDraft(undefined, key);
+  let overflow = readDraftOverflow(undefined, key);
+  let state = { draft, busy: overflow, error: "", storageError: "" };
   const listeners = new Set<() => void>();
   let persistTimer: ReturnType<typeof setTimeout> | undefined;
   let dirty = false;
@@ -59,8 +51,7 @@ function openDraft(key: string) {
       persistTimer = undefined;
     }
     dirty = false;
-    try {
-      writeDraft(localStorage, key, target);
+    if (writeDraft(undefined, key, target)) {
       if (overflow) {
         overflow = false;
         void storeOverflow(key).catch(() => undefined);
@@ -68,19 +59,16 @@ function openDraft(key: string) {
       if (state.draft === target && state.storageError !== "") {
         update({ storageError: "" });
       }
-    } catch {
-      try {
-        writeDraftOverflow(localStorage, key, target.text);
-        overflow = true;
-        if (state.draft === target && state.storageError !== "") {
-          update({ storageError: "" });
-        }
-        void storeOverflow(key, target).catch(() => {
-          if (state.draft === target) update({ storageError: unsaved });
-        });
-      } catch {
-        if (state.draft === target) update({ storageError: unsaved });
+    } else if (writeDraftOverflow(undefined, key, target.text)) {
+      overflow = true;
+      if (state.draft === target && state.storageError !== "") {
+        update({ storageError: "" });
       }
+      void storeOverflow(key, target).catch(() => {
+        if (state.draft === target) update({ storageError: unsaved });
+      });
+    } else if (state.draft === target) {
+      update({ storageError: unsaved });
     }
   }
 

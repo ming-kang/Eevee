@@ -3,6 +3,7 @@ import { ChevronsDownUp, Folder, LocateFixed, RefreshCw, Search } from "lucide-r
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, invalidateWorkspaceFiles, useQuery } from "./api.ts";
 import { directoryBreadcrumbs } from "./directory-browser-core.ts";
+import { useEscapeLayer } from "./escape-stack.ts";
 import { buildPierreTreeData, type WorkspaceGitInfo } from "./file-tree.ts";
 import { useI18n } from "./i18n.tsx";
 import type { PierreFileTreeHandle } from "./pierre-file-tree.tsx";
@@ -33,6 +34,8 @@ export const FileExplorer = memo(function FileExplorer({
 }) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
+  const [searchFocused, setSearchFocused] = useState(false);
+  useEscapeLayer(active && searchFocused && Boolean(query), () => setQuery(""));
   const [workspacePath, setWorkspacePath] = useState("");
   const [changedOnly, setChangedOnly] = useState(false);
   const [reveal, setReveal] = useState<{ workspace: number; path: string }>();
@@ -246,15 +249,14 @@ export const FileExplorer = memo(function FileExplorer({
             aria-label={t("Search workspace files")}
             placeholder={t("Search files…")}
             value={query}
+            onFocus={() => setSearchFocused(true)}
+            onBlur={() => setSearchFocused(false)}
             onChange={(event) => {
               setReveal(undefined);
               setQuery(event.target.value);
             }}
             onKeyDown={(event) => {
-              if (event.key === "Escape" && query) {
-                event.preventDefault();
-                setQuery("");
-              } else if (event.key === "Enter" && rankedFiles?.length === 1 && rankedFiles[0]) {
+              if (event.key === "Enter" && rankedFiles?.length === 1 && rankedFiles[0]) {
                 event.preventDefault();
                 open(rankedFiles[0]);
               } else if (event.key === "ArrowDown" && rankedFiles) {

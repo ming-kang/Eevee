@@ -6,6 +6,7 @@ export type ProjectErrorCode =
   | "ticket_not_found"
   | "worker_not_found"
   | "worker_busy"
+  | "stale_assignment"
   | "invalid_profile"
   | "invalid_model"
   | "invalid_message"

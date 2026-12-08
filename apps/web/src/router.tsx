@@ -50,9 +50,11 @@ import {
 import { contextMeterState } from "./context-meter.ts";
 import { Transcript, useConversation, type WorkerNoticeResolver } from "./conversation.tsx";
 import { hasDraft, isLongPaste, routerDraftKey, routerDraftMessage } from "./drafts.ts";
+import { useEscapeLayer } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 import { ModelCascader } from "./model-picker.tsx";
+import { PanelBoundary } from "./panel-boundary.tsx";
 import { usePickerPopover } from "./picker-popover.ts";
 import { workspaceUrl } from "./preview.ts";
 import { ProjectAvatar } from "./project-avatar.tsx";
@@ -197,18 +199,6 @@ function ContextMeterButton({
     "center",
   );
   const heading = t("Context used {percent}%", { percent });
-
-  useLayoutEffect(() => {
-    if (!open) return;
-    function dismiss(event: KeyboardEvent) {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      event.preventDefault();
-      setOpen(false);
-      trigger.current?.focus({ preventScroll: true });
-    }
-    document.addEventListener("keydown", dismiss);
-    return () => document.removeEventListener("keydown", dismiss);
-  }, [open, setOpen, trigger]);
 
   return (
     <>
@@ -438,6 +428,18 @@ const Composer = memo(function Composer({
   const slashId = useId();
   const picker = useAction();
   const slashOpen = slash !== undefined;
+  const [focused, setFocused] = useState(false);
+  useEscapeLayer(
+    !hidden && focused && Boolean(reference || slashOpen || (replyQuote && !text.trim())),
+    () => {
+      if (reference || slashOpen) {
+        setReference(undefined);
+        setSlash(undefined);
+      } else {
+        store.change(({ quote: _, ...rest }) => rest);
+      }
+    },
+  );
   const loadSlash = useCallback(
     async (signal: AbortSignal) => {
       const [skills, templates] = await Promise.allSettled([
@@ -818,23 +820,14 @@ const Composer = memo(function Composer({
             if (slashOpen && event.currentTarget.selectionStart !== text.length)
               setSlash(undefined);
           }}
+          onFocus={() => setFocused(true)}
           onBlur={() => {
+            setFocused(false);
             setReference(undefined);
             setSlash(undefined);
           }}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-            if (event.key === "Escape" && (reference || slashOpen)) {
-              event.preventDefault();
-              setReference(undefined);
-              setSlash(undefined);
-              return;
-            }
-            if (event.key === "Escape" && replyQuote && !text.trim()) {
-              event.preventDefault();
-              store.change(({ quote: _, ...rest }) => rest);
-              return;
-            }
             if (count && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
               event.preventDefault();
               setActive((selected + (event.key === "ArrowDown" ? 1 : -1) + count) % count);
@@ -1094,22 +1087,24 @@ export const Router = memo(function Router({
           <ArrowRight className="pinned-bar-arrow" />
         </button>
       )}
-      <Transcript
-        key={view?.conversation.id}
-        projectId={projectId}
-        view={view}
-        hidden={hidden}
-        mode="chat"
-        queued={queued}
-        withdrawing={busy}
-        onWithdrawQueued={withdrawQueued}
-        quote={quote}
-        openQuoteAnchor={openQuoteAnchor}
-        retry={retryConfig}
-        workerNotice={workerNotice}
-        empty={emptySurface}
-        loadEarlier={loadEarlier}
-      />
+      <PanelBoundary resetKeys={[projectId, view?.conversation.id]}>
+        <Transcript
+          key={view?.conversation.id}
+          projectId={projectId}
+          view={view}
+          hidden={hidden}
+          mode="chat"
+          queued={queued}
+          withdrawing={busy}
+          onWithdrawQueued={withdrawQueued}
+          quote={quote}
+          openQuoteAnchor={openQuoteAnchor}
+          retry={retryConfig}
+          workerNotice={workerNotice}
+          empty={emptySurface}
+          loadEarlier={loadEarlier}
+        />
+      </PanelBoundary>
       <div className="composer-dock" data-has-messages={!!view?.entries.length || !!queued.length}>
         <Composer
           projectId={projectId}

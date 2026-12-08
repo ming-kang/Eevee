@@ -26,6 +26,7 @@ export const TicketSchema = obj({
   profile: opt(str({ minLength: 1 })),
   status: TicketStatusSchema,
   workerId: opt(WorkerIdSchema),
+  assignmentGeneration: int({ minimum: 0 }),
   createdAt: num(),
   updatedAt: num(),
   revision: int({ minimum: 1 }),

@@ -10,6 +10,7 @@ export const WorkerSchema = obj({
   id: WorkerIdSchema,
   conversationId: int({ minimum: 1 }),
   ticketId: opt(TicketIdSchema),
+  assignmentGeneration: opt(int({ minimum: 0 })),
   description: opt(str()),
   status: WorkerStatusSchema,
   cwd: str({ minLength: 1 }),

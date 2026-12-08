@@ -33,6 +33,7 @@ import {
   type AttachmentPreviewContent,
   imagePreview,
 } from "./attachment-preview.tsx";
+import { useEscapeLayer } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { parseQuoteAnchor, type QuoteAnchor, splitLeadingQuote } from "./quote.ts";
@@ -496,6 +497,7 @@ export const Transcript = memo(function Transcript({
     setFindOpen(false);
     previousFocus.current?.focus({ preventScroll: true });
   }
+  useEscapeLayer(findOpen && !hidden, closeFind);
 
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
@@ -755,11 +757,7 @@ export const Transcript = memo(function Transcript({
           className="transcript-find"
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing) return;
-            if (event.key === "Escape") {
-              event.preventDefault();
-              event.stopPropagation();
-              closeFind();
-            } else if (event.key === "Enter" && event.target === findInput.current) {
+            if (event.key === "Enter" && event.target === findInput.current) {
               event.preventDefault();
               moveMatch(event.shiftKey ? -1 : 1);
             }

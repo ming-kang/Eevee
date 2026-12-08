@@ -40,6 +40,7 @@ import {
   parseDocumentTabs,
   pruneDocumentTabs,
 } from "./document-tabs.ts";
+import { useEscapeLayer } from "./escape-stack.ts";
 import {
   type Command,
   compactConversationCommand,
@@ -48,6 +49,7 @@ import {
 import { useI18n } from "./i18n.tsx";
 import { Inspector } from "./inspector.tsx";
 import { INSPECTOR_MIN } from "./layout.ts";
+import { PanelBoundary } from "./panel-boundary.tsx";
 import {
   hasOtherPendingInbox,
   type ProjectActivity,
@@ -60,6 +62,7 @@ import { type ReadinessAttention, readinessAttention } from "./readiness-core.ts
 import { Router } from "./router.tsx";
 import { Sash } from "./sash.tsx";
 import type { SettingsSection } from "./settings.tsx";
+import { readStorage, removeStorage, writeStorage } from "./storage.ts";
 import { THEME_PRESETS, useTheme } from "./theme.ts";
 import { showToast } from "./toast.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
@@ -88,16 +91,16 @@ const iconKey = (id: string) => `eevee:project-icon:${id}`;
 const iconCache = new Map<string, string | undefined>();
 function getProjectIcon(id: string): string | undefined {
   if (iconCache.has(id)) return iconCache.get(id);
-  const value = localStorage.getItem(iconKey(id)) ?? undefined;
+  const value = readStorage(iconKey(id)) ?? undefined;
   iconCache.set(id, value);
   return value;
 }
 function setProjectIcon(id: string, icon: string) {
-  localStorage.setItem(iconKey(id), icon);
+  writeStorage(iconKey(id), icon);
   iconCache.set(id, icon);
 }
 function clearProjectIcon(id: string) {
-  localStorage.removeItem(iconKey(id));
+  removeStorage(iconKey(id));
   iconCache.delete(id);
 }
 
@@ -144,7 +147,7 @@ function Workbench({
   const [quoteRequest, setQuoteRequest] = useState<{ text: string }>();
   const [surface, setSurface] = useState<"sidebar" | "center" | "inspector">("center");
   const [documents, setDocuments] = useState(() =>
-    parseDocumentTabs(localStorage.getItem(documentTabsKey(project.id))),
+    parseDocumentTabs(readStorage(documentTabsKey(project.id))),
   );
   const [tab, setTab] = useState<"document" | "board">("document");
   const [creatingTicket, setCreatingTicket] = useState(false);
@@ -181,7 +184,7 @@ function Workbench({
     setDocuments((current) => pruneDocumentTabs(current, noteIds, workspaceIds));
   }, [loadedNotes, project.workspaces]);
   useEffect(() => {
-    localStorage.setItem(documentTabsKey(project.id), JSON.stringify(documents));
+    writeStorage(documentTabsKey(project.id), JSON.stringify(documents));
   }, [project.id, documents]);
   const items = state?.inbox ?? EMPTY_INBOX;
   const tickets = state?.tickets ?? EMPTY_TICKETS;
@@ -286,12 +289,6 @@ function Workbench({
         document.querySelector("dialog[open]")
       )
         return;
-      if (drawerOpen && event.key === "Escape") {
-        event.preventDefault();
-        nextFocus.current = "right-open";
-        layout.closeInspector();
-        return;
-      }
       if (
         !(event.metaKey || event.ctrlKey) ||
         event.shiftKey ||
@@ -303,7 +300,7 @@ function Workbench({
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [drawerOpen, layout, togglePane]);
+  }, [togglePane]);
 
   const navigate = useCallback((next: "router" | "inbox") => {
     setExpanded((wasExpanded) => {
@@ -512,6 +509,13 @@ function Workbench({
     nextFocus.current = "right-open";
     layout.closeInspector();
   }, [layout.closeInspector]);
+  const closeBoardDetail = useCallback(() => {
+    if (detailExpanded) navigate("router");
+    else setSelection(undefined);
+  }, [detailExpanded, navigate]);
+  useEscapeLayer(drawerOpen, dismissInspector);
+  const detailInactive = detailExpanded ? drawerOpen : layout.inspectorClosed;
+  useEscapeLayer(detail !== undefined && !detailInactive, closeBoardDetail);
   const attention = useMemo(() => readinessAttention(report, projects), [report, projects]);
   const routerReadiness = useMemo(
     () =>
@@ -758,65 +762,79 @@ function Workbench({
           </div>
         </aside>
         <div className="center pane" inert={drawerOpen || detailExpanded}>
-          <Router
-            project={project}
-            projectIcon={projectIcon}
-            notes={notes}
-            tickets={tickets}
-            workers={workers}
-            openBoardItem={routerOpenBoardItem}
-            running={state?.router.activity === "running"}
-            failed={state?.router.activity === "failed"}
-            pendingInbox={pending}
-            openInbox={openInbox}
-            quote={quote}
-            quoteRequest={quoteRequest}
-            openQuoteAnchor={openQuoteAnchor}
+          <PanelBoundary
+            resetKeys={[project.id, center]}
             hidden={center === "inbox" || detailExpanded}
-            start={openNav}
-            end={openInspector}
-            openModels={settings}
-            readiness={routerReadiness}
-            activity={activityPill}
-          />
+          >
+            <Router
+              project={project}
+              projectIcon={projectIcon}
+              notes={notes}
+              tickets={tickets}
+              workers={workers}
+              openBoardItem={routerOpenBoardItem}
+              running={state?.router.activity === "running"}
+              failed={state?.router.activity === "failed"}
+              pendingInbox={pending}
+              openInbox={openInbox}
+              quote={quote}
+              quoteRequest={quoteRequest}
+              openQuoteAnchor={openQuoteAnchor}
+              hidden={center === "inbox" || detailExpanded}
+              start={openNav}
+              end={openInspector}
+              openModels={settings}
+              readiness={routerReadiness}
+              activity={activityPill}
+            />
+          </PanelBoundary>
           {center === "inbox" && !detailExpanded && (
-            <Suspense fallback={null}>
-              <Inbox projectId={project.id} items={items} start={openNav} end={openInspector} />
-            </Suspense>
+            <PanelBoundary resetKeys={[project.id]}>
+              <Suspense fallback={null}>
+                <Inbox projectId={project.id} items={items} start={openNav} end={openInspector} />
+              </Suspense>
+            </PanelBoundary>
           )}
         </div>
-        <Inspector
-          project={project}
-          notes={notes}
-          documents={documents}
-          setDocuments={setDocuments}
-          tickets={tickets}
-          workers={workers}
-          tab={tab}
-          setTab={setTab}
-          creatingTicket={creatingTicket}
-          setCreatingTicket={setCreatingTicket}
-          selection={selection}
-          detailDocked={detailDocked}
-          openBoardItem={inspectorOpenBoardItem}
-          closed={layout.inspectorClosed}
-          closePane={layout.mobile ? undefined : dismissInspector}
-          quote={quote}
-        />
+        <PanelBoundary resetKeys={[project.id, tab, documents.active]}>
+          <Inspector
+            project={project}
+            notes={notes}
+            documents={documents}
+            setDocuments={setDocuments}
+            tickets={tickets}
+            workers={workers}
+            tab={tab}
+            setTab={setTab}
+            creatingTicket={creatingTicket}
+            setCreatingTicket={setCreatingTicket}
+            selection={selection}
+            detailDocked={detailDocked}
+            openBoardItem={inspectorOpenBoardItem}
+            closed={layout.inspectorClosed}
+            closePane={layout.mobile ? undefined : dismissInspector}
+            quote={quote}
+          />
+        </PanelBoundary>
         {selection && detail && (
-          <Suspense fallback={null}>
-            <BoardDetail
-              key={selection.id}
-              projectId={project.id}
-              {...detail}
-              expanded={detailExpanded}
-              inactive={detailExpanded ? drawerOpen : layout.inspectorClosed}
-              start={detailExpanded && openNav}
-              close={() => (detailExpanded ? navigate("router") : setSelection(undefined))}
-              togglePlacement={() => openBoardItem(selection, !detailExpanded)}
-              quote={quote}
-            />
-          </Suspense>
+          <PanelBoundary
+            resetKeys={[project.id, selection.id, detailExpanded]}
+            hidden={detailInactive}
+          >
+            <Suspense fallback={null}>
+              <BoardDetail
+                key={selection.id}
+                projectId={project.id}
+                {...detail}
+                expanded={detailExpanded}
+                inactive={detailInactive}
+                start={detailExpanded && openNav}
+                close={closeBoardDetail}
+                togglePlacement={() => openBoardItem(selection, !detailExpanded)}
+                quote={quote}
+              />
+            </Suspense>
+          </PanelBoundary>
         )}
         {drawerOpen && (
           <button
@@ -922,7 +940,7 @@ export function App() {
       return undefined;
     }, []),
   );
-  const [selected, setSelected] = useState(() => localStorage.getItem(projectKey));
+  const [selected, setSelected] = useState(() => readStorage(projectKey));
   const [dialog, setDialog] = useState<AppDialog>();
   const [overlay, setOverlay] = useState<Overlay>();
   useEffect(() => {
@@ -1029,7 +1047,7 @@ export function App() {
     return () => window.removeEventListener("keydown", shortcut);
   }, []);
   const select = useCallback((id: string) => {
-    localStorage.setItem(projectKey, id);
+    writeStorage(projectKey, id);
     setSelected(id);
   }, []);
   return (
@@ -1084,7 +1102,7 @@ export function App() {
               if (project?.id === id) {
                 if (adjacent) select(adjacent.id);
                 else {
-                  localStorage.removeItem(projectKey);
+                  removeStorage(projectKey);
                   setSelected(null);
                 }
               }
@@ -1109,15 +1127,17 @@ export function App() {
         </Suspense>
       )}
       {dialog?.kind === "settings" && (
-        <Suspense fallback={null}>
-          <Settings
-            key={dialog.tab}
-            initialTab={dialog.tab}
-            projects={projects}
-            activeProjectId={project?.id}
-            close={closeDialog}
-          />
-        </Suspense>
+        <PanelBoundary resetKeys={[project?.id, dialog.tab]}>
+          <Suspense fallback={null}>
+            <Settings
+              key={dialog.tab}
+              initialTab={dialog.tab}
+              projects={projects}
+              activeProjectId={project?.id}
+              close={closeDialog}
+            />
+          </Suspense>
+        </PanelBoundary>
       )}
       {!project && overlay === "palette" && (
         <Suspense fallback={null}>

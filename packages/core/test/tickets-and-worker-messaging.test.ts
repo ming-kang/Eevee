@@ -36,6 +36,7 @@ import { openProject } from "../src/index.ts";
 import { admitNotice } from "../src/notice.ts";
 import { routerOpening } from "../src/project-runtime.ts";
 import { QuiescenceLatch } from "../src/quiescence-latch.ts";
+import { updateWorkerTicketProgress } from "../src/ticket-ops.ts";
 import { formatEditedPaths } from "../src/worker-report.ts";
 import { createProjectConfigCell } from "./project-config-fixture.ts";
 
@@ -507,7 +508,7 @@ test("Ticket board CRUD, auto-bind on dispatch, Worker workspace injection, tick
     }
     return fauxAssistantMessage("Router acknowledged.");
   };
-  faux.setResponses([responder, responder, responder, responder, responder, responder]);
+  faux.setResponses(Array.from({ length: 10 }, () => responder));
 
   const config = createProjectConfigCell({
     title: "Thesis",
@@ -605,6 +606,27 @@ test("Ticket board CRUD, auto-bind on dispatch, Worker workspace injection, tick
       async () => (await project.workers.get(worker.id)).report === "Follow-up check complete.",
       "follow-up worker report",
     );
+
+    const rebound = await project.workers.dispatch({
+      ticketId: manual.id,
+      prompt: "Check one more thing",
+    });
+    assert.equal(bound.assignmentGeneration, 1);
+    assert.equal(rebound.assignmentGeneration, 2);
+    await updateWorkerTicketProgress(
+      project.harness,
+      rebound.id,
+      "Current progress",
+      BACKGROUND_CONTEXT,
+    );
+    await assert.rejects(
+      updateWorkerTicketProgress(project.harness, bound.id, "Stale progress", BACKGROUND_CONTEXT),
+      { code: "stale_assignment" },
+    );
+    const reassigned = await project.tickets.get(manual.id);
+    assert.equal(reassigned.assignmentGeneration, 2);
+    assert.equal(reassigned.workerId, rebound.id);
+    assert.equal(reassigned.progress, "Current progress");
 
     const deletedId = await project.tickets.delete(manual.id);
     assert.equal(deletedId, manual.id);

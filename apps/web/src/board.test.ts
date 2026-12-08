@@ -4,6 +4,7 @@ import type { Ticket, Worker } from "@eevee/protocol";
 import { activeBoardWork, resolveBoardSelection, workerNoticeSelection } from "./board.ts";
 
 const ticket: Ticket = {
+  assignmentGeneration: 0,
   id: "tk-demo0001",
   title: "Verify exports",
   body: "Compare against the reference.",

@@ -22,9 +22,10 @@ import {
 } from "@eevee/agent";
 import { TicketResponseSchema } from "@eevee/protocol";
 import { WorkerDoc, WorkerReportsDoc } from "../docs.ts";
+import { ProjectError } from "../errors.ts";
 import type { ProjectConfig } from "../project-config.ts";
 import { DEFAULT_WORKER_INSTRUCTIONS, WORKER_EXTENSION, WORKER_PREAMBLE } from "../roles.ts";
-import { updateWorkerTicketProgress } from "../ticket-ops.ts";
+import { requireTicketAssignmentInTx, updateWorkerTicketProgress } from "../ticket-ops.ts";
 import { workerIdFor } from "../worker-ops.ts";
 import { formatEditedPaths } from "../worker-report.ts";
 import { projectToolError, toolResult } from "./tool-result.ts";
@@ -102,6 +103,21 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
               conversationId: worker.conversationId,
               entryId: task.input.answer,
             };
+            if (worker.ticketId !== undefined) {
+              try {
+                await requireTicketAssignmentInTx(tx, worker);
+              } catch (error) {
+                if (!(error instanceof ProjectError) || error.code !== "stale_assignment")
+                  throw error;
+                return {
+                  status: "terminal",
+                  outcome: {
+                    status: "failed",
+                    error: { message: error.message, detail: { code: error.code } },
+                  },
+                } as const;
+              }
+            }
             const reports = await tx.doc(WorkerReportsDoc);
             const text = report.slice(0, MAX_REPORT_CHARS) || "(empty final reply)";
             const suffix =

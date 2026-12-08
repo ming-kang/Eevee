@@ -92,6 +92,7 @@ export async function dispatchWorker(
       id,
       conversationId: conversation.id,
       ticketId: ticket.id,
+      assignmentGeneration: ticket.assignmentGeneration,
       ...(input.description === undefined
         ? { description: ticket.title }
         : { description: input.description }),

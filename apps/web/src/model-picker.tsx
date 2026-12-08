@@ -191,7 +191,7 @@ export function ModelCascader({
 
   function keyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (!(event.target instanceof HTMLElement)) return;
-    if (event.target.closest("[data-picker-action]") && event.key !== "Escape") return;
+    if (event.target.closest("[data-picker-action]")) return;
     const inLevels = event.target.dataset.level;
     const row =
       inLevels !== undefined ? (submenu?.row ?? -1) : Number(event.target.dataset.modelRow ?? -1);
@@ -216,8 +216,7 @@ export function ModelCascader({
     event.preventDefault();
     event.stopPropagation();
     clearTimeout(pending.current);
-    if (command.kind === "close") close(true);
-    else if (command.kind === "select") {
+    if (command.kind === "select") {
       choose(
         command.focus.row,
         command.focus.level === null ? undefined : levels[command.focus.level],

@@ -8,14 +8,7 @@ import {
   useState,
 } from "react";
 import { type Locale, readLocale, type Translate, translate, writeLocale } from "./i18n-core.ts";
-
-function browserStorage() {
-  try {
-    return window.localStorage;
-  } catch {
-    return undefined;
-  }
-}
+import { readStorage, writeStorage } from "./storage.ts";
 
 const I18n = createContext<{ locale: Locale; setLocale: (locale: Locale) => void; t: Translate }>({
   locale: "en",
@@ -24,10 +17,12 @@ const I18n = createContext<{ locale: Locale; setLocale: (locale: Locale) => void
 });
 
 export function I18nProvider({ children }: { children: ReactNode }) {
-  const [locale, setLocaleState] = useState(() => readLocale(browserStorage(), navigator.language));
+  const [locale, setLocaleState] = useState(() =>
+    readLocale({ getItem: readStorage }, navigator.language),
+  );
   const t = useCallback<Translate>((key, params) => translate(locale, key, params), [locale]);
   const setLocale = useCallback((next: Locale) => {
-    writeLocale(browserStorage(), next);
+    writeLocale({ setItem: writeStorage }, next);
     setLocaleState(next);
   }, []);
   useEffect(() => {

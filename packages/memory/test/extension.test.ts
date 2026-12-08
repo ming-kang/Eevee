@@ -28,9 +28,11 @@ import {
   type HarnessSettings,
   MemoryStorage,
   type NestedToolExecutionResult,
+  UserEntry,
 } from "@earendil-works/pi-durable";
 import { obj, str } from "@earendil-works/pi-schema";
 import {
+  CURRENT_EXTRACTOR_VERSION,
   clipMiddle,
   createMemoryExtension,
   Dreamer,
@@ -42,7 +44,6 @@ import {
   leafSpan,
   MEMORY_EXTENSION,
   type MemoryBinding,
-  MemoryBucketDoc,
   MemoryMetaDoc,
   type MemorySearchToolDetails,
   MemoryStore,
@@ -390,7 +391,7 @@ test("compaction replaces old turns with a <memory> forest view and supports zoo
   }
 });
 
-test("sequential compactions reuse previous <memory> prefix from CompactionEntry without writing extra memory docs", async () => {
+test("sequential compactions persist the active view only after committing the compaction entry", async () => {
   const bindings = new Map<ConversationId, MemoryBinding>();
   const { harness, faux, memoryExt } = await createMemoryHarness({
     bindings,
@@ -462,17 +463,22 @@ test("sequential compactions reuse previous <memory> prefix from CompactionEntry
     await conv.waitForIdle(BACKGROUND_CONTEXT);
     recording = false;
 
-    const memoryDocWrites = compactionPublications.flatMap((pub) =>
-      pub.changes.filter(
-        (change) =>
-          change.type === "document" &&
-          change.kind === "change" &&
-          (change.record.kind === MemoryMetaDoc.definition.kind ||
-            change.record.kind === MemoryBucketDoc.definition.kind ||
-            change.record.kind.startsWith("eevee.memory")),
+    await dreamer.sync();
+    const firstSummary = (await compactionEntries(conv))[0];
+    assert.ok(firstSummary);
+    const firstView = (await harness.snapshot(MemoryMetaDoc, conv.id, BACKGROUND_CONTEXT))
+      ?.activeView;
+    assert.ok(firstView);
+    assert.equal(firstView.compactionEntryId, firstSummary.id);
+    assert.equal(firstView.firstKeptEntryId, firstSummary.head);
+    assert.equal(firstView.extractorVersion, CURRENT_EXTRACTOR_VERSION);
+    assert.ok(
+      compactionPublications.some((pub) =>
+        pub.changes.some(
+          (change) => change.type === "entry" && change.value.id === firstView.compactionEntryId,
+        ),
       ),
     );
-    assert.equal(memoryDocWrites.length, 0, "beforeCompact must not write any memory documents");
 
     for (let i = 7; i < 10; i++) {
       await submitAndWait(conv, `User turn ${i}: ${pad}`);
@@ -501,6 +507,33 @@ test("sequential compactions reuse previous <memory> prefix from CompactionEntry
       lines2.slice(0, 2),
       lines1.slice(0, 2),
       `Expected prefix lines to stay verbatim.\nView 1:\n${lines1.join("\n")}\nView 2:\n${lines2.join("\n")}`,
+    );
+    await dreamer.sync();
+    const reopened = await MemoryStore.open(harness, conv.id, BACKGROUND_CONTEXT);
+    assert.equal(reopened.activeView()?.compactionEntryId, summaries[1]?.id);
+    assert.deepEqual(
+      reopened.activeView()?.spans.map(({ start, size }) => `${start}+${size}`),
+      lines2.filter((line) => line.includes("|")).map((line) => line.split("|")[0]),
+    );
+    assert.ok(reopened.activeView()?.spans.every((span) => span.fromEntryId && span.toEntryId));
+    await harness.commit(async (tx) => {
+      for (let i = 0; i < 101; i++) {
+        await tx.appendEntry(conv.id, {
+          kind: UserEntry.kind,
+          model: [{ role: "user", content: `New message ${i}`, timestamp: Date.now() }],
+        });
+      }
+    }, BACKGROUND_CONTEXT);
+    await ingestEntries(reopened, pagerFor(conv), BACKGROUND_CONTEXT);
+    assert.deepEqual(reopened.activeSpans(), reopened.activeView()?.spans);
+    const latest = summaries[1];
+    assert.ok(latest?.model);
+    assert.deepEqual(
+      reopened.activeSpans({
+        ...latest,
+        model: [{ role: "user", content: "No memory prose here.", timestamp: Date.now() }],
+      }),
+      reopened.activeView()?.spans,
     );
   } finally {
     obs.detach();

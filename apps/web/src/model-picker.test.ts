@@ -97,5 +97,5 @@ test("keyboard moves between search, model rows, and only nontrivial submenus", 
   });
   assert.deepEqual(pickerKey("Enter", level, 4, 3), { kind: "select", focus: level });
   assert.deepEqual(pickerKey("ArrowLeft", level, 4, 3), { kind: "focus", focus: row });
-  assert.deepEqual(pickerKey("Escape", search, 0, 0), { kind: "close" });
+  assert.equal(pickerKey("Escape", search, 0, 0), undefined);
 });

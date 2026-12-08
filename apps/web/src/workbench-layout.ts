@@ -14,23 +14,16 @@ import {
   parseStoredWidth,
   resolveEffectivePanelWidths,
 } from "./layout.ts";
+import { readStorage, writeStorage } from "./storage.ts";
 
 function usePreference<T>(
   key: string,
   parse: (value: string | null) => T,
   serialize: (value: T) => string,
 ) {
-  const [value, setValue] = useState(() => {
-    try {
-      return parse(localStorage.getItem(key));
-    } catch {
-      return parse(null);
-    }
-  });
+  const [value, setValue] = useState(() => parse(readStorage(key)));
   useEffect(() => {
-    try {
-      localStorage.setItem(key, serialize(value));
-    } catch {}
+    writeStorage(key, serialize(value));
   }, [key, serialize, value]);
   return [value, setValue] as const;
 }

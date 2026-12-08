@@ -1,5 +1,6 @@
 import { Download, X } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
+import { useEscapeLayer } from "./escape-stack.ts";
 
 export type AttachmentPreviewContent =
   | { name: string; src: string; text?: never }
@@ -23,6 +24,7 @@ export function AttachmentPreview({
   close: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  useEscapeLayer(true, () => ref.current?.close());
   useLayoutEffect(() => {
     ref.current?.showModal();
   }, []);

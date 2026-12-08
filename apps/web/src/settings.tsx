@@ -44,6 +44,7 @@ import {
   updateBuiltinProfileModel,
   validateCustomProfiles,
 } from "./model-profiles-core.ts";
+import { PanelBoundary } from "./panel-boundary.tsx";
 import { OAuthPanel } from "./providers/auth.tsx";
 import { ProvidersTab } from "./providers/workspace.tsx";
 import { refreshReadiness } from "./readiness.tsx";
@@ -948,12 +949,14 @@ export function Settings({
         <h3 id="settings-section" className="settings-heading">
           {t(settingsTabs.find(([id]) => id === tab)?.[1] ?? "General")}
         </h3>
-        {tab === "general" && <GeneralTab />}
-        {tab === "providers" && <ProvidersTab />}
-        {tab === "models" && <ModelsTab manage={() => setTab("providers")} />}
-        {tab === "skills" && <SkillsTab />}
-        {tab === "mcp" && <McpTab />}
-        {tab === "usage" && <UsageTab projects={projects} activeProjectId={activeProjectId} />}
+        <PanelBoundary resetKeys={[activeProjectId, tab]}>
+          {tab === "general" && <GeneralTab />}
+          {tab === "providers" && <ProvidersTab />}
+          {tab === "models" && <ModelsTab manage={() => setTab("providers")} />}
+          {tab === "skills" && <SkillsTab />}
+          {tab === "mcp" && <McpTab />}
+          {tab === "usage" && <UsageTab projects={projects} activeProjectId={activeProjectId} />}
+        </PanelBoundary>
       </section>
     </Dialog>
   );

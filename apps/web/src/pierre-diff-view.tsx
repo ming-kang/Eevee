@@ -28,6 +28,7 @@ import {
 import { useI18n } from "./i18n.tsx";
 import { pierreCacheKey, readPatchSections } from "./pierre-preview.ts";
 import { anchoredQuote, type QuoteAnchor } from "./quote.ts";
+import { readStorage, writeStorage } from "./storage.ts";
 import { useTheme } from "./theme.ts";
 
 const DIFF_STYLE_STORAGE_KEY = "eevee-diff-style";
@@ -85,17 +86,11 @@ const EEVEE_DIFFS_UNSAFE_CSS = `
 `;
 
 function readStoredDiffStyle(): "unified" | "split" {
-  try {
-    return window.localStorage.getItem(DIFF_STYLE_STORAGE_KEY) === "split" ? "split" : "unified";
-  } catch {
-    return "unified";
-  }
+  return readStorage(DIFF_STYLE_STORAGE_KEY) === "split" ? "split" : "unified";
 }
 
 function persistDiffStyle(style: "unified" | "split") {
-  try {
-    window.localStorage.setItem(DIFF_STYLE_STORAGE_KEY, style);
-  } catch {}
+  writeStorage(DIFF_STYLE_STORAGE_KEY, style);
 }
 
 function useSyncDiffsLocale() {

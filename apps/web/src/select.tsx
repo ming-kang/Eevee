@@ -72,12 +72,6 @@ export function Select<T extends string>({
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      close(true);
-      return;
-    }
     if (!(event.target instanceof HTMLElement)) return;
     const isSearch = event.target === searchRef.current;
     if (isSearch && (event.key === "Home" || event.key === "End")) return;

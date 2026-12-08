@@ -23,7 +23,6 @@ import {
   LINE_TOKENS,
   lineOf,
   PENDING_LINE,
-  parseMemorySpans,
   type RecallBudget,
   spanText,
 } from "./view.ts";
@@ -72,8 +71,10 @@ export {
   splitSpan,
 } from "./span.ts";
 export {
+  type ActiveView,
   accumulateUsage,
   addUsage,
+  CURRENT_EXTRACTOR_VERSION,
   MemoryBucketDoc,
   type MemoryBucketState,
   MemoryMetaDoc,
@@ -554,10 +555,24 @@ export function createMemoryExtension(options: MemoryExtensionOptions): Extensio
               ),
             context,
           );
-          const previous = parseMemorySpans(compaction.entries[0]);
+          const previous = binding.store.activeSpans(compaction.entries[0]);
           const budget = binding.budget().view;
           const view = composeView(binding.store, compaction.firstKept, previous, budget);
-          if (view.spans.length === 0 || view.tokens > budget.max * OVERFLOW) return undefined;
+          const fallbackReason =
+            view.spans.length === 0
+              ? "empty"
+              : view.tokens > budget.max * OVERFLOW
+                ? "overflow"
+                : undefined;
+          await binding.store.prepareView(
+            api.taskId,
+            compaction.firstKept,
+            fallbackReason === undefined ? view.spans : [],
+            budget,
+            fallbackReason,
+            context,
+          );
+          if (fallbackReason !== undefined) return undefined;
           const opening = await binding.opening?.(api, context);
           const snapshot = opening ? `\n<opening>\n${opening}\n</opening>` : "";
           return {

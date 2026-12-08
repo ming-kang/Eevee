@@ -83,6 +83,7 @@ const PROJECT_ERROR_HTTP: Record<ProjectErrorCode, readonly [status: number, cod
   task_not_running: [409, "task_not_running"],
   log_unavailable: [410, "log_unavailable"],
   revision_conflict: [409, "conflict"],
+  stale_assignment: [409, "stale_assignment"],
   idempotency_mismatch: [422, "idempotency_mismatch"],
 };
 

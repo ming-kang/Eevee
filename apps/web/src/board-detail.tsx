@@ -18,6 +18,7 @@ import { workerDraftKey } from "./drafts.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { thinkingLevelLabel } from "./model-picker-core.ts";
+import { PanelBoundary } from "./panel-boundary.tsx";
 import { usePickerPopover } from "./picker-popover.ts";
 import { showToast } from "./toast.tsx";
 import { ConfirmDialog, Empty, ErrorLine } from "./ui.tsx";
@@ -116,11 +117,6 @@ function TicketProfilePicker({
           aria-label={t("Model profile")}
           style={position}
           onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              event.preventDefault();
-              event.stopPropagation();
-              close(true);
-            }
             if (event.key === "ArrowDown" || event.key === "ArrowUp") {
               event.preventDefault();
               const buttons = Array.from(popover.current?.querySelectorAll("button") ?? []);
@@ -469,7 +465,9 @@ export function BoardDetail({
         {!worker && !body && !ticket?.progress?.trim() && <Empty>{t("No details.")}</Empty>}
       </div>
       {worker && (
-        <WorkerExecution key={worker.id} projectId={projectId} worker={worker} quote={quote} />
+        <PanelBoundary resetKeys={[projectId, worker.id]}>
+          <WorkerExecution key={worker.id} projectId={projectId} worker={worker} quote={quote} />
+        </PanelBoundary>
       )}
     </section>
   );

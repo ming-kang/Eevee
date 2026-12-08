@@ -49,6 +49,7 @@ import type { WorkspaceGitInfo } from "./file-tree.ts";
 import { useI18n } from "./i18n.tsx";
 import { ImagePreview } from "./image-preview.tsx";
 import { DocumentMarkdown } from "./markdown.tsx";
+import { PanelBoundary } from "./panel-boundary.tsx";
 import {
   htmlPreviewAttributes,
   languageFor,
@@ -936,15 +937,17 @@ export function Documents({
           })}
         </div>
       </nav>
-      <FileExplorer
-        project={project}
-        hidden={documents.active !== null}
-        active={active && documents.active === null}
-        activeFile={activeExplorerFile}
-        gitByWorkspace={gitByWorkspace}
-        onRefreshGit={refreshGit}
-        open={openExplorerFile}
-      />
+      <PanelBoundary resetKeys={[project.id, documents.active]} hidden={documents.active !== null}>
+        <FileExplorer
+          project={project}
+          hidden={documents.active !== null}
+          active={active && documents.active === null}
+          activeFile={activeExplorerFile}
+          gitByWorkspace={gitByWorkspace}
+          onRefreshGit={refreshGit}
+          open={openExplorerFile}
+        />
+      </PanelBoundary>
       {documents.tabs.map((tab) => {
         const id = documentTabId(tab);
         const selected = id === documents.active;
@@ -952,11 +955,13 @@ export function Documents({
           const note = notes.find((item) => item.id === tab.noteId);
           return (
             <div className="pane" key={id} hidden={!selected}>
-              {note ? (
-                <NoteEditor projectId={project.id} note={note} onDirty={onDirty} quote={quote} />
-              ) : (
-                <Empty>{t("Loading note…")}</Empty>
-              )}
+              <PanelBoundary resetKeys={[project.id, documents.active]}>
+                {note ? (
+                  <NoteEditor projectId={project.id} note={note} onDirty={onDirty} quote={quote} />
+                ) : (
+                  <Empty>{t("Loading note…")}</Empty>
+                )}
+              </PanelBoundary>
             </div>
           );
         }
@@ -966,16 +971,18 @@ export function Documents({
         const gitStatus = wsGit?.isGitRepo ? wsGit.statusByPath.get(tab.file.path) : undefined;
         return selected || dirtyTabs.has(id) || mountedFileSet.has(id) ? (
           <div key={id} className="pane" hidden={!selected}>
-            <FilePreview
-              projectId={project.id}
-              directory={tab.workspaceId}
-              file={file}
-              id={id}
-              gitStatus={gitStatus}
-              onGitRefresh={wsGit?.isGitRepo ? refreshGit : undefined}
-              onDirty={onDirty}
-              quote={quote}
-            />
+            <PanelBoundary resetKeys={[project.id, documents.active]}>
+              <FilePreview
+                projectId={project.id}
+                directory={tab.workspaceId}
+                file={file}
+                id={id}
+                gitStatus={gitStatus}
+                onGitRefresh={wsGit?.isGitRepo ? refreshGit : undefined}
+                onDirty={onDirty}
+                quote={quote}
+              />
+            </PanelBoundary>
           </div>
         ) : null;
       })}

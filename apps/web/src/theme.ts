@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { readStorage, writeStorage } from "./storage.ts";
 
 export type ThemePreference = "system" | "light" | "dark";
 export type ThemeScheme = "light" | "dark";
@@ -120,10 +121,7 @@ function resolveAppearance(storage: Pick<Storage, "getItem"> | undefined, prefer
 
 const media =
   typeof window === "undefined" ? undefined : window.matchMedia("(prefers-color-scheme: dark)");
-let currentTheme = resolveAppearance(undefined, media?.matches ?? false);
-try {
-  if (media) currentTheme = resolveAppearance(window.localStorage, media.matches);
-} catch {}
+let currentTheme = resolveAppearance({ getItem: readStorage }, media?.matches ?? false);
 
 const listeners = new Set<() => void>();
 function subscribe(listener: () => void) {
@@ -157,30 +155,24 @@ media?.addEventListener("change", ({ matches }) => {
     update({ ...currentTheme, scheme: matches ? "dark" : "light" });
 });
 
-function persist(key: string, value: string) {
-  try {
-    window.localStorage.setItem(key, value);
-  } catch {}
-}
-
 function setPreference(preference: ThemePreference) {
-  persist(THEME_STORAGE_KEY, preference);
+  writeStorage(THEME_STORAGE_KEY, preference);
   const scheme = preference === "system" ? (media?.matches ? "dark" : "light") : preference;
   update({ ...currentTheme, preference, scheme });
 }
 
 function setPreset(preset: ThemePreset) {
-  persist(THEME_PRESET_STORAGE_KEY, preset);
+  writeStorage(THEME_PRESET_STORAGE_KEY, preset);
   update({ ...currentTheme, preset });
 }
 
 export function setProseFont(proseFont: ProseFont) {
-  persist(PROSE_FONT_STORAGE_KEY, proseFont);
+  writeStorage(PROSE_FONT_STORAGE_KEY, proseFont);
   update({ ...currentTheme, proseFont });
 }
 
 export function setChatWidth(chatWidth: ChatWidth) {
-  persist(CHAT_WIDTH_STORAGE_KEY, chatWidth);
+  writeStorage(CHAT_WIDTH_STORAGE_KEY, chatWidth);
   update({ ...currentTheme, chatWidth });
 }
 

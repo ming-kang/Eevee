@@ -60,7 +60,7 @@ export function isPointInSafeTriangle(point: Point, anchor: Point, submenuRect: 
 }
 
 export type PickerFocus = { row: number; level: number | null };
-type PickerCommand = { kind: "focus" | "select"; focus: PickerFocus } | { kind: "close" };
+type PickerCommand = { kind: "focus" | "select"; focus: PickerFocus };
 
 export function pickerKey(
   key: string,
@@ -69,7 +69,6 @@ export function pickerKey(
   levelCount: number,
   selectedLevel = 0,
 ): PickerCommand | undefined {
-  if (key === "Escape") return { kind: "close" };
   if (!rowCount) return;
   const { row, level } = focus;
   switch (key) {

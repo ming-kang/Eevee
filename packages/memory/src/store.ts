@@ -2,10 +2,15 @@ import type { Context } from "@earendil-works/chord/context";
 import { copyJson, type JsonRepresentation } from "@earendil-works/chord/json";
 import type { Usage } from "@earendil-works/pi-ai";
 import {
+  CompactionEntry,
   type ConversationId,
   defineDoc,
   defineDocFamily,
+  type EntryId,
+  type EntryRecord,
   type Harness,
+  type SubmissionId,
+  type TaskId,
 } from "@earendil-works/pi-durable";
 import type { Leaf, LeafDraft } from "./leaf.ts";
 import {
@@ -16,6 +21,7 @@ import {
   searchLeaves,
 } from "./search.ts";
 import {
+  endOf,
   isLeftHalf,
   labelOf,
   leafSpan,
@@ -24,6 +30,29 @@ import {
   partnerOf,
   type Span,
 } from "./span.ts";
+import { type Budget, parseMemorySpans } from "./view.ts";
+
+export const CURRENT_EXTRACTOR_VERSION = 1;
+
+export type SourceAnchors = {
+  fromEntryId?: string;
+  toEntryId?: string;
+};
+
+type NodeProvenance = SourceAnchors & { extractorVersion?: number };
+
+type PreparedView = {
+  spans: (Span & SourceAnchors)[];
+  firstKeptEntryId: number;
+  extractorVersion: number;
+  budget: Budget;
+  fallbackReason?: string;
+};
+
+export type ActiveView = PreparedView & {
+  compactionEntryId: number;
+  committedAt: number;
+};
 
 export type NodeUsage = {
   readonly modelKey: string;
@@ -33,10 +62,13 @@ export type NodeUsage = {
 export type MemoryMetaState = {
   buckets: string[];
   usage: Record<string, JsonRepresentation<Usage>>;
+  activeView?: ActiveView;
+  preparedViews?: Record<string, PreparedView>;
 };
 
 export type MemoryBucketState = {
   nodes: Record<string, string>;
+  provenance?: Record<string, NodeProvenance>;
 };
 
 const BUCKET_SIZE = 64;
@@ -124,9 +156,13 @@ export class MemoryStore {
   readonly conversationId: ConversationId;
   readonly #harness: Pick<Harness, "snapshot" | "commit">;
   readonly #nodes = new Map<string, string>();
+  readonly #provenance = new Map<string, NodeProvenance>();
+  readonly #preparedTasks = new Set<string>();
   readonly #usage: Record<string, JsonRepresentation<Usage>> = {};
   readonly #leaves: Leaf[] = [];
   #scanned: number | undefined;
+  #head: EntryRecord | undefined;
+  #activeView: ActiveView | undefined;
 
   private constructor(
     harness: Pick<Harness, "snapshot" | "commit">,
@@ -147,6 +183,8 @@ export class MemoryStore {
       keys.map((key) => harness.snapshot(MemoryBucketDoc, conversationId, key, context)),
     );
     const store = new MemoryStore(harness, conversationId);
+    store.#activeView = meta?.activeView;
+    for (const id of Object.keys(meta?.preparedViews ?? {})) store.#preparedTasks.add(id);
     for (const [modelKey, usage] of Object.entries(meta?.usage ?? {})) {
       store.#usage[modelKey] = structuredClone(usage);
     }
@@ -155,12 +193,106 @@ export class MemoryStore {
       for (const [label, text] of Object.entries(bucket.nodes)) {
         store.#nodes.set(label, text);
       }
+      for (const [label, provenance] of Object.entries(bucket.provenance ?? {})) {
+        store.#provenance.set(label, provenance);
+      }
     }
     return store;
   }
 
   scannedThrough(): number | undefined {
     return this.#scanned;
+  }
+
+  observeHead(entry: EntryRecord): void {
+    if (entry.head !== undefined && (this.#head === undefined || this.#head.id < entry.id)) {
+      this.#head = entry;
+    }
+  }
+
+  activeView(): ActiveView | undefined {
+    return this.#activeView;
+  }
+
+  activeSpans(...boundary: [] | [EntryRecord | undefined]): readonly Span[] | undefined {
+    const view = this.#activeView;
+    if (view === undefined)
+      return parseMemorySpans(boundary.length === 0 ? this.#head : boundary[0]);
+    return boundary.length === 0 || boundary[0]?.id === view.compactionEntryId
+      ? view.spans
+      : undefined;
+  }
+
+  async prepareView(
+    taskId: TaskId,
+    firstKeptEntryId: EntryId,
+    spans: readonly Span[],
+    budget: Budget,
+    fallbackReason: string | undefined,
+    context: Context,
+  ): Promise<void> {
+    const key = String(taskId);
+    const candidate = {
+      firstKeptEntryId,
+      spans: spans.map((span) => ({ ...span, ...this.sourceAnchors(span) })),
+      budget,
+      extractorVersion: CURRENT_EXTRACTOR_VERSION,
+      ...(fallbackReason === undefined ? {} : { fallbackReason }),
+    };
+    await this.#harness.commit(async (tx) => {
+      const meta = await tx.doc(MemoryMetaDoc, this.conversationId);
+      meta.preparedViews ??= {};
+      meta.preparedViews[key] = candidate;
+    }, context);
+    this.#preparedTasks.add(key);
+  }
+
+  async syncActiveView(context: Context): Promise<void> {
+    if (this.#preparedTasks.size === 0) return;
+    const result = await this.#harness.commit(async (tx) => {
+      const meta = await tx.doc(MemoryMetaDoc, this.conversationId);
+      const resolved: string[] = [];
+      for (const [id, view] of Object.entries(meta.preparedViews ?? {})) {
+        const task = await tx.task(Number(id) as TaskId);
+        if (task !== undefined && task.state.outcome === undefined) continue;
+        const outcome = task?.state.outcome;
+        const result = outcome?.status === "completed" ? outcome.result : undefined;
+        let entryId: EntryId | undefined;
+        if (result && typeof result === "object" && !Array.isArray(result)) {
+          if (typeof result.entryId === "number") entryId = result.entryId as EntryId;
+          if (typeof result.submissionId === "number") {
+            const submission = await tx.submission(result.submissionId as SubmissionId);
+            if (submission?.status === "queued") continue;
+            if (submission?.type === "write" && submission.status === "done") {
+              entryId = submission.entry;
+            }
+          }
+        }
+        const entry = entryId === undefined ? undefined : await tx.entry(CompactionEntry, entryId);
+        const message = entry?.model?.[0];
+        if (
+          entry !== undefined &&
+          entry.conversationId === this.conversationId &&
+          entry.head === view.firstKeptEntryId &&
+          message !== undefined &&
+          (meta.activeView === undefined || entry.id > meta.activeView.compactionEntryId)
+        ) {
+          meta.activeView = {
+            ...(copyJson(view) as PreparedView),
+            compactionEntryId: entry.id,
+            committedAt: message.timestamp,
+          };
+        }
+        resolved.push(id);
+        delete meta.preparedViews?.[id];
+      }
+      return {
+        resolved,
+        view: meta.activeView === undefined ? undefined : (copyJson(meta.activeView) as ActiveView),
+      };
+    }, context);
+    for (const id of result.resolved) this.#preparedTasks.delete(id);
+    this.#activeView = result.view;
   }
 
   append(drafts: readonly LeafDraft[], scannedThrough: number): Leaf[] {
@@ -200,6 +332,19 @@ export class MemoryStore {
     return this.#nodes.get(labelOf(span));
   }
 
+  sourceAnchors(span: Span): SourceAnchors {
+    const from = this.leaf(span.start);
+    const to = this.leaf(endOf(span) - 1);
+    return {
+      ...(from === undefined ? {} : { fromEntryId: String(from.entry) }),
+      ...(to === undefined ? {} : { toEntryId: String(to.entry) }),
+    };
+  }
+
+  nodeProvenance(span: Span): NodeProvenance | undefined {
+    return this.#provenance.get(labelOf(span));
+  }
+
   nodeCount(): number {
     return this.#nodes.size;
   }
@@ -208,7 +353,13 @@ export class MemoryStore {
     return structuredClone(this.#usage);
   }
 
-  async putNode(span: Span, text: string, context: Context, usage?: NodeUsage): Promise<void> {
+  async putNode(
+    span: Span,
+    text: string,
+    context: Context,
+    usage?: NodeUsage,
+    provenance?: NodeProvenance,
+  ): Promise<void> {
     const label = labelOf(span);
     if (this.#nodes.has(label)) return;
     const key = bucketKey(span);
@@ -217,13 +368,23 @@ export class MemoryStore {
       const inserted = bucket.nodes[label] === undefined;
       if (inserted) {
         bucket.nodes[label] = text;
+        if (provenance !== undefined) {
+          bucket.provenance ??= {};
+          bucket.provenance[label] = provenance;
+        }
         const meta = await tx.doc(MemoryMetaDoc, this.conversationId);
         if (!meta.buckets.includes(key)) meta.buckets.push(key);
         if (usage !== undefined) accumulateUsage(meta.usage, usage.modelKey, usage.usage);
       }
-      return { text: bucket.nodes[label] as string, inserted };
+      const anchors = bucket.provenance?.[label];
+      return {
+        text: bucket.nodes[label] as string,
+        inserted,
+        provenance: anchors === undefined ? undefined : { ...anchors },
+      };
     }, context);
     this.#nodes.set(label, result.text);
+    if (result.provenance !== undefined) this.#provenance.set(label, result.provenance);
     if (result.inserted && usage !== undefined) {
       accumulateUsage(this.#usage, usage.modelKey, usage.usage);
     }

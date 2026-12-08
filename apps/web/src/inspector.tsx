@@ -22,6 +22,7 @@ import { TicketToggle, WorkerStatus } from "./board-shared.tsx";
 import type { DocumentTabs } from "./document-tabs.ts";
 import { Documents } from "./documents.tsx";
 import { useI18n } from "./i18n.tsx";
+import { PanelBoundary } from "./panel-boundary.tsx";
 import { showToast } from "./toast.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
 
@@ -260,26 +261,30 @@ export const Inspector = memo(function Inspector({
         )}
       </nav>
       <div className="pane" hidden={tab !== "document"}>
-        <Documents
-          project={project}
-          notes={notes}
-          documents={documents}
-          setDocuments={setDocuments}
-          active={!closed && tab === "document"}
-          quote={quote}
-        />
+        <PanelBoundary resetKeys={[project.id, tab, documents.active]}>
+          <Documents
+            project={project}
+            notes={notes}
+            documents={documents}
+            setDocuments={setDocuments}
+            active={!closed && tab === "document"}
+            quote={quote}
+          />
+        </PanelBoundary>
       </div>
       {tab === "board" && (
         <div className="pane" hidden={detailDocked}>
-          <Board
-            projectId={project.id}
-            tickets={tickets}
-            workers={workers}
-            selection={selection}
-            open={openBoardItem}
-            creating={creatingTicket}
-            setCreating={setCreatingTicket}
-          />
+          <PanelBoundary resetKeys={[project.id, tab]}>
+            <Board
+              projectId={project.id}
+              tickets={tickets}
+              workers={workers}
+              selection={selection}
+              open={openBoardItem}
+              creating={creatingTicket}
+              setCreating={setCreatingTicket}
+            />
+          </PanelBoundary>
         </div>
       )}
     </aside>

@@ -151,6 +151,9 @@ export const MemoryLeafKindSchema = oneOf(["user", "assistant", "tool"]);
 export type MemoryLeafKind = Static<typeof MemoryLeafKindSchema>;
 
 export const MemoryForestNodeSchema = obj({
+  fromEntryId: opt(str()),
+  toEntryId: opt(str()),
+  extractorVersion: opt(int({ minimum: 1 })),
   id: int({ minimum: 0 }),
   n: int({ minimum: 1 }),
   label: str({ minLength: 1 }),

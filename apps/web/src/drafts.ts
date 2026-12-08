@@ -1,5 +1,6 @@
 import type { MessageAttachment } from "@eevee/protocol";
 import { markdownQuote } from "./quote.ts";
+import { readStorage, readStorageJson, removeStorage, writeStorage } from "./storage.ts";
 
 export type DraftAttachment = MessageAttachment | { kind: "paste"; name: string; text: string };
 export type DraftQuote = { text: string; label?: string };
@@ -41,66 +42,64 @@ function isAttachment(value: unknown): value is DraftAttachment {
   }
 }
 
-export function readDraft(storage: Storage, key: string): Draft {
-  try {
-    const raw = storage.getItem(key);
-    if (!raw) return emptyDraft();
-    const draft: unknown = JSON.parse(raw);
-    if (
-      draft !== null &&
-      typeof draft === "object" &&
-      "text" in draft &&
-      typeof draft.text === "string"
-    ) {
-      const attachments =
-        "attachments" in draft && Array.isArray(draft.attachments)
-          ? draft.attachments.filter(isAttachment)
-          : [];
-      const rawQuote = "quote" in draft ? draft.quote : undefined;
-      const quote: DraftQuote | undefined =
-        rawQuote !== null &&
-        typeof rawQuote === "object" &&
-        "text" in rawQuote &&
-        typeof rawQuote.text === "string" &&
-        rawQuote.text.trim()
-          ? {
-              text: rawQuote.text,
-              ...("label" in rawQuote && typeof rawQuote.label === "string" && rawQuote.label
-                ? { label: rawQuote.label }
-                : {}),
-            }
-          : undefined;
-      const requestId =
-        "requestId" in draft &&
-        typeof draft.requestId === "string" &&
-        /^[A-Za-z0-9._:-]{1,128}$/.test(draft.requestId)
-          ? draft.requestId
-          : undefined;
-      return {
-        text: draft.text,
-        attachments,
-        ...(quote ? { quote } : {}),
-        ...(requestId ? { requestId } : {}),
-      };
-    }
-  } catch {
-    return emptyDraft();
+export function readDraft(storage: Storage | undefined, key: string): Draft {
+  const draft = readStorageJson(key, storage);
+  if (
+    draft !== null &&
+    typeof draft === "object" &&
+    "text" in draft &&
+    typeof draft.text === "string"
+  ) {
+    const attachments =
+      "attachments" in draft && Array.isArray(draft.attachments)
+        ? draft.attachments.filter(isAttachment)
+        : [];
+    const rawQuote = "quote" in draft ? draft.quote : undefined;
+    const quote: DraftQuote | undefined =
+      rawQuote !== null &&
+      typeof rawQuote === "object" &&
+      "text" in rawQuote &&
+      typeof rawQuote.text === "string" &&
+      rawQuote.text.trim()
+        ? {
+            text: rawQuote.text,
+            ...("label" in rawQuote && typeof rawQuote.label === "string" && rawQuote.label
+              ? { label: rawQuote.label }
+              : {}),
+          }
+        : undefined;
+    const requestId =
+      "requestId" in draft &&
+      typeof draft.requestId === "string" &&
+      /^[A-Za-z0-9._:-]{1,128}$/.test(draft.requestId)
+        ? draft.requestId
+        : undefined;
+    return {
+      text: draft.text,
+      attachments,
+      ...(quote ? { quote } : {}),
+      ...(requestId ? { requestId } : {}),
+    };
   }
   return emptyDraft();
 }
 
-export function writeDraft(storage: Storage, key: string, draft: Draft): void {
+export function writeDraft(storage: Storage | undefined, key: string, draft: Draft): boolean {
   if (draft.text || draft.attachments.length || draft.quote)
-    storage.setItem(key, JSON.stringify(draft));
-  else storage.removeItem(key);
+    return writeStorage(key, JSON.stringify(draft), storage);
+  return removeStorage(key, storage);
 }
 
-export function readDraftOverflow(storage: Storage, key: string): boolean {
-  return storage.getItem(key)?.startsWith('{"overflow":true,') ?? false;
+export function readDraftOverflow(storage: Storage | undefined, key: string): boolean {
+  return readStorage(key, storage)?.startsWith('{"overflow":true,') ?? false;
 }
 
-export function writeDraftOverflow(storage: Storage, key: string, text: string): void {
-  storage.setItem(key, JSON.stringify({ overflow: true, text }));
+export function writeDraftOverflow(
+  storage: Storage | undefined,
+  key: string,
+  text: string,
+): boolean {
+  return writeStorage(key, JSON.stringify({ overflow: true, text }), storage);
 }
 
 export function hasDraft(draft: Draft): boolean {
