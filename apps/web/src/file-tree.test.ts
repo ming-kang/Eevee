@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildFileTree, splitFilePath } from "./file-tree.ts";
+import {
+  buildFileTree,
+  collectDirtyFolders,
+  filterFileTree,
+  parseUnifiedDiff,
+  splitFilePath,
+} from "./file-tree.ts";
 
 test("sorts folders first and files second, ignoring case at each depth", () => {
   const paths = ["Beta\\Alpha.txt", "z.txt", "a.txt", "apple/Nested/test.ts", "Beta/a.txt"];
@@ -63,4 +69,50 @@ test("ignores non-relative paths and directory-only entries", () => {
     ),
     [],
   );
+});
+
+test("collectDirtyFolders marks ancestor folders and root", () => {
+  const dirty = collectDirtyFolders(["src/components/button.tsx", "README.md"]);
+  assert.deepEqual([...dirty].sort(), ["", "src", "src/components"]);
+  assert.deepEqual([...collectDirtyFolders([])], []);
+});
+
+test("filterFileTree keeps only matching files and their ancestor folders", () => {
+  const tree = buildFileTree([
+    { path: "src/a.ts", changed: true },
+    { path: "src/b.ts", changed: false },
+    { path: "docs/readme.md", changed: false },
+  ]);
+  const filtered = filterFileTree(tree, (item) => item.changed);
+  assert.equal(filtered.length, 1);
+  assert.equal(filtered[0]?.kind, "folder");
+  assert.equal(filtered[0]?.path, "src");
+  assert.deepEqual(filtered[0]?.kind === "folder" ? filtered[0].children.map((c) => c.path) : [], [
+    "src/a.ts",
+  ]);
+});
+
+test("parseUnifiedDiff tracks old and new line numbers across hunks", () => {
+  const diff = [
+    "diff --git a/a.ts b/a.ts",
+    "index 111..222 100644",
+    "--- a/a.ts",
+    "+++ b/a.ts",
+    "@@ -2,3 +2,4 @@ export function demo() {",
+    " const keep = 1;",
+    "-const oldVal = 2;",
+    "+const newVal = 3;",
+    "+const extra = 4;",
+    " return keep;",
+    "",
+  ].join("\n");
+
+  assert.deepEqual(parseUnifiedDiff(diff), [
+    { kind: "hunk", text: "@@ -2,3 +2,4 @@ export function demo() {" },
+    { kind: "ctx", text: "const keep = 1;", oldLine: 2, newLine: 2 },
+    { kind: "del", text: "const oldVal = 2;", oldLine: 3 },
+    { kind: "add", text: "const newVal = 3;", newLine: 3 },
+    { kind: "add", text: "const extra = 4;", newLine: 4 },
+    { kind: "ctx", text: "return keep;", oldLine: 4, newLine: 5 },
+  ]);
 });

@@ -60,20 +60,6 @@ test("interpolates numbers and text without altering missing parameters", () => 
   assert.equal(translate("en", "Switch theme: {theme}"), "Switch theme: {theme}");
 });
 
-test("memory chapter status, context, and drill-down labels read naturally", () => {
-  assert.equal(translate("zh-CN", "Memory synced"), "记忆已同步");
-  assert.equal(translate("zh-CN", "Organizing"), "正在整理");
-  assert.equal(translate("zh-CN", "Sync error"), "整理异常");
-  assert.equal(translate("en", "{count} turn", { count: 1 }), "1 turn");
-  assert.equal(translate("zh-CN", "{count} turns", { count: 18 }), "18 段对话");
-  assert.equal(translate("zh-CN", "Earlier · {count} turns", { count: 4 }), "前半段 · 4 段");
-  assert.equal(translate("en", "Later · {count} turns", { count: 4 }), "Later · 4 turns");
-  assert.equal(translate("zh-CN", "Parent summary"), "上一层摘要");
-  assert.equal(translate("zh-CN", "Original turns"), "原始对话");
-  assert.equal(translate("zh-CN", "View context"), "查看上下文");
-  assert.equal(translate("zh-CN", "Back to all memory"), "回到全部记忆");
-});
-
 test("localizes composer queue, slash commands, and rich Inbox controls", () => {
   const keys = [
     "Pending messages",
@@ -142,4 +128,12 @@ test("localizes document editing and preview controls", () => {
     labels.map((label) => translate("zh-CN", label)),
     ["编辑文件", "有未保存的更改", "从磁盘重新加载", "覆盖", "工作表", "适应窗口"],
   );
+});
+
+test("localizes quick open, command palette settings, and Git diff controls", () => {
+  assert.equal(translate("zh-CN", "Quick open file or note"), "快速打开文件或笔记");
+  assert.equal(translate("zh-CN", "Open profile settings"), "打开配置设置");
+  assert.equal(translate("zh-CN", "Changed ({count})", { count: 3 }), "已变更（3）");
+  assert.equal(translate("zh-CN", "Diff"), "差异");
+  assert.equal(translate("zh-CN", "Binary file changed."), "二进制文件已变更。");
 });

@@ -13,6 +13,8 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Edit and save workspace text files, including Markdown, CSV, and HTML source, with conflict detection for changes made on disk. Workspace files and Notes use a searchable code editor.
 - Markdown previews render math, summarize frontmatter, and display local workspace images. HTML previews load relative assets in a sandbox.
 - Preview multiple sheets in Excel workbooks, and zoom and pan workspace images.
+- Open Quick Open (`Cmd/Ctrl+P`) to fuzzy-search workspace files and Notes, and open the expanded Command Palette with `Cmd/Ctrl+Shift+P` (alongside `Cmd/Ctrl+K`).
+- View Git status badges (`M`, `A`, `D`, `R`, `U`), folder change indicators, a Changed files filter, and inline unified diffs for Git workspaces in the Files panel.
 
 ### Changed
 
@@ -20,3 +22,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Router tools return compact summaries and can retrieve a single Worker's full report on demand. Memory recall uses one `memory` tool, and MCP discovery lists loaded tools without repeating their schemas.
 - Dispatching a Worker on an existing Ticket includes the Ticket body in the initial briefing. Use `message_worker` (or the Worker messages endpoint) to resume a Worker; dispatch now starts new Workers only.
 - Review requests automatically link to the Worker's report when available. Messaging or stopping a Worker dismisses its pending Inbox requests and cancels undelivered reports from its previous work.
+
+### Removed
+
+- Removed the Memory tab from the right-sidebar Inspector while keeping backend memory endpoints intact.

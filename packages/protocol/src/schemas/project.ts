@@ -276,3 +276,34 @@ export const ListProjectFilesResponseSchema = obj({
   files: arr(WorkspaceFileSchema),
 });
 export type ListProjectFilesResponse = Static<typeof ListProjectFilesResponseSchema>;
+
+export const GitFileStatusCodeSchema = oneOf(["M", "A", "D", "R", "U"]);
+export type GitFileStatusCode = Static<typeof GitFileStatusCodeSchema>;
+
+export const WorkspaceGitEntrySchema = obj({
+  relPath: str({ minLength: 1 }),
+  status: GitFileStatusCodeSchema,
+});
+export type WorkspaceGitEntry = Static<typeof WorkspaceGitEntrySchema>;
+
+export const WorkspaceGitStatusSchema = obj({
+  workspace: int({ minimum: 0 }),
+  isGitRepo: bool(),
+  entries: arr(WorkspaceGitEntrySchema),
+});
+export type WorkspaceGitStatus = Static<typeof WorkspaceGitStatusSchema>;
+
+export const ProjectGitStatusResponseSchema = obj({
+  workspaces: arr(WorkspaceGitStatusSchema),
+});
+export type ProjectGitStatusResponse = Static<typeof ProjectGitStatusResponseSchema>;
+
+export const WorkspaceGitDiffResponseSchema = obj({
+  workspace: int({ minimum: 0 }),
+  relPath: str({ minLength: 1 }),
+  status: opt(GitFileStatusCodeSchema),
+  diff: str(),
+  binary: bool(),
+  truncated: bool(),
+});
+export type WorkspaceGitDiffResponse = Static<typeof WorkspaceGitDiffResponseSchema>;

@@ -1,4 +1,10 @@
-import type { Note, ProjectState, ProjectSummary, ReadinessReport } from "@eevee/protocol";
+import type {
+  Note,
+  ProjectState,
+  ProjectSummary,
+  ReadinessReport,
+  WorkspaceFile,
+} from "@eevee/protocol";
 import type { ProjectStateStreamEvent, ProjectSummariesStreamEvent } from "@eevee/protocol/client";
 import {
   BookOpen,
@@ -35,6 +41,7 @@ import {
   type Command,
   CommandPalette,
   compactConversationCommand,
+  QuickOpen,
   ShortcutsDialog,
   settingsCommands,
 } from "./global-commands.tsx";
@@ -60,7 +67,7 @@ import { useWorkbenchLayout } from "./workbench-layout.ts";
 
 const projectKey = "eevee:selected-project";
 const iconKey = (id: string) => `eevee:project-icon:${id}`;
-type Overlay = "palette" | "shortcuts";
+type Overlay = "palette" | "quick-open" | "shortcuts";
 type AppDialog =
   | { kind: "new" }
   | { kind: "project"; id: string }
@@ -102,7 +109,7 @@ function Workbench({
   const [documents, setDocuments] = useState(() =>
     parseDocumentTabs(localStorage.getItem(documentTabsKey(project.id))),
   );
-  const [tab, setTab] = useState<"document" | "board" | "memory">("document");
+  const [tab, setTab] = useState<"document" | "board">("document");
   const [creatingTicket, setCreatingTicket] = useState(false);
   const [selection, setSelection] = useState<BoardSelection>();
   const [expanded, setExpanded] = useState(false);
@@ -275,6 +282,16 @@ function Workbench({
     showInspector("document");
   }
 
+  function openFile(file: WorkspaceFile) {
+    const { workspace, ...metadata } = file;
+    const workspaceId = project.workspaces[workspace];
+    if (!workspaceId) return;
+    setDocuments((current) =>
+      openDocumentTab(current, { kind: "file", workspaceId, file: metadata }),
+    );
+    showInspector("document");
+  }
+
   function showInspector(next: typeof tab) {
     if (expanded) setExpanded(false);
     setSelection(undefined);
@@ -301,13 +318,20 @@ function Workbench({
       icon: <ProjectAvatar icon={localStorage.getItem(iconKey(item.id)) ?? undefined} />,
       run: () => select(item.id),
     })),
+    {
+      id: "quick-open",
+      group: t("Navigate"),
+      label: t("Quick open file or note"),
+      keys: "Mod+P",
+      keywords: "quick open file note go to",
+      run: () => setOverlay("quick-open"),
+    },
     ...(
       [
         ["Router", () => navigate("router")],
         ["Inbox", () => navigate("inbox")],
         ["Documents", () => showInspector("document")],
         ["Board", () => showInspector("board")],
-        ["Memory", () => showInspector("memory")],
       ] as const
     ).map(([key, run]) => ({ id: key, group: t("Navigate"), label: t(key), keywords: key, run })),
     compactConversationCommand(t, () => {
@@ -702,6 +726,15 @@ function Workbench({
       {overlay === "palette" && (
         <CommandPalette items={commands} close={() => setOverlay(undefined)} />
       )}
+      {overlay === "quick-open" && (
+        <QuickOpen
+          projectId={project.id}
+          notes={notes}
+          openFile={openFile}
+          openNote={openNote}
+          close={() => setOverlay(undefined)}
+        />
+      )}
     </>
   );
 }
@@ -738,7 +771,7 @@ const connectProjectSummaries = (signal: AbortSignal) => api.streamProjectSummar
 
 export function App() {
   const { t, locale, setLocale } = useI18n();
-  const { scheme, setPreference, setPreset } = useTheme();
+  const { setPreference, setPreset } = useTheme();
   const report = useReadiness();
   const [projectsRevision, setProjectsRevision] = useState(0);
   const loaded = useQuery(api.listProjects, projectsRevision);
@@ -779,11 +812,25 @@ export function App() {
       run: () => setPreset(id),
     })),
     {
-      id: "scheme",
+      id: "scheme-light",
       group: t("Appearance"),
-      label: t(scheme === "dark" ? "Switch to light mode" : "Switch to dark mode"),
-      keywords: "Toggle light dark color scheme",
-      run: () => setPreference(scheme === "dark" ? "light" : "dark"),
+      label: t("Switch to light mode"),
+      keywords: "theme light color scheme",
+      run: () => setPreference("light"),
+    },
+    {
+      id: "scheme-dark",
+      group: t("Appearance"),
+      label: t("Switch to dark mode"),
+      keywords: "theme dark color scheme",
+      run: () => setPreference("dark"),
+    },
+    {
+      id: "scheme-system",
+      group: t("Appearance"),
+      label: t("Use system theme"),
+      keywords: "theme system auto color scheme",
+      run: () => setPreference("system"),
     },
     {
       id: "locale",
@@ -796,14 +843,22 @@ export function App() {
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
       if (event.defaultPrevented || event.repeat || event.isComposing) return;
-      if (
-        (event.metaKey || event.ctrlKey) &&
-        !event.shiftKey &&
-        !event.altKey &&
-        event.key.toLowerCase() === "k"
-      ) {
+      const mod = event.metaKey || event.ctrlKey;
+      const key = event.key.toLowerCase();
+      if (mod && !event.altKey && !event.shiftKey && key === "k") {
         event.preventDefault();
         setOverlay((current) => (current === "palette" ? undefined : "palette"));
+      } else if (mod && !event.altKey && event.shiftKey && (key === "p" || event.code === "KeyP")) {
+        event.preventDefault();
+        setOverlay((current) => (current === "palette" ? undefined : "palette"));
+      } else if (
+        mod &&
+        !event.altKey &&
+        !event.shiftKey &&
+        (key === "p" || event.code === "KeyP")
+      ) {
+        event.preventDefault();
+        setOverlay((current) => (current === "quick-open" ? undefined : "quick-open"));
       } else if (
         event.key === "?" &&
         !event.metaKey &&

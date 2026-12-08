@@ -70,6 +70,7 @@ import {
   sendJson,
 } from "./http-io.ts";
 import type { SseStreamHandlers } from "./http-sse.ts";
+import { getProjectGitStatus, getWorkspaceGitDiff } from "./workspace-git.ts";
 import {
   serveWorkspaceFile,
   workspaceServeCapability,
@@ -478,6 +479,20 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     }),
     route("GET", "/projects/:projectId/usage/daily", async ({ res, params }) => {
       sendJson(res, 200, await projects.getDailyUsage(params.projectId));
+    }),
+    route("GET", "/projects/:projectId/files/git-status", async ({ res, params }) => {
+      sendJson(res, 200, await getProjectGitStatus(projects.get(params.projectId).workspaces));
+    }),
+    route("GET", "/projects/:projectId/files/git-diff", async ({ res, url, params }) => {
+      sendJson(
+        res,
+        200,
+        await getWorkspaceGitDiff(
+          projects.get(params.projectId).workspaces,
+          url.searchParams.get("workspace"),
+          url.searchParams.get("relPath"),
+        ),
+      );
     }),
     route("GET", "/projects/:projectId/files/raw", async ({ res, url, params }) => {
       await serveWorkspaceFile(
