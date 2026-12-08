@@ -12,6 +12,7 @@ const ticket: Ticket = {
   workerId: "worker-2",
   createdAt: 1,
   updatedAt: 3,
+  revision: 1,
 };
 const worker: Worker = {
   id: "worker-2",

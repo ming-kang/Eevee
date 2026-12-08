@@ -14,6 +14,7 @@ import {
   type ModelChoice,
   type ModelInfo,
   type ModelProfilesDocument,
+  type ModelSlotsPatch,
   type ProjectSummary,
   parseWithSchema,
   type SkillTriggerMode,
@@ -124,17 +125,21 @@ function Roles({
   });
 
   function updateRole(role: (typeof roles)[number][0], model: ModelChoice | null) {
-    const previous = choices;
-    const next = { ...choices, [role]: model };
-    setChoices(next);
+    const previous = choices[role];
+    setChoices((current) => ({ ...current, [role]: model }));
     void action.run(async () => {
       try {
-        await api.patchSettings({ models: next });
+        const saved = await api.patchSettings({ models: { [role]: model } as ModelSlotsPatch });
+        setChoices({
+          router: saved.models?.router ?? null,
+          worker: saved.models?.worker ?? null,
+          dreamer: saved.models?.dreamer ?? null,
+        });
         invalidateQueryCache("settings");
         refreshReadiness();
         showToast("Settings saved");
       } catch (error) {
-        setChoices(previous);
+        setChoices((current) => ({ ...current, [role]: previous }));
         throw error;
       }
     });

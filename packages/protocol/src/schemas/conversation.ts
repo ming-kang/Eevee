@@ -9,6 +9,7 @@ import {
   nul,
   num,
   obj,
+  oneOf,
   opt,
   recursive,
   type Static,
@@ -183,10 +184,21 @@ export const ListPromptTemplatesResponseSchema = obj({
 });
 export type ListPromptTemplatesResponse = Static<typeof ListPromptTemplatesResponseSchema>;
 
+export const RouterInputModeSchema = oneOf(["steer", "followUp"]);
+export type RouterInputMode = Static<typeof RouterInputModeSchema>;
+
+export const RequestIdSchema = str({ pattern: "^[A-Za-z0-9._:-]{1,128}$" });
+
+const SubmissionOptions = {
+  requestId: opt(RequestIdSchema),
+  mode: opt(RouterInputModeSchema),
+} as const;
+
 export const SendMessageRequestSchema = union([
   obj({
     text: str({ minLength: 1 }),
     attachments: opt(arr(MessageAttachmentSchema, { maxItems: MAX_MESSAGE_ATTACHMENTS })),
+    ...SubmissionOptions,
   }),
   obj({
     text: opt(str()),
@@ -194,6 +206,16 @@ export const SendMessageRequestSchema = union([
       minItems: 1,
       maxItems: MAX_MESSAGE_ATTACHMENTS,
     }),
+    ...SubmissionOptions,
   }),
 ]);
 export type SendMessageRequest = Static<typeof SendMessageRequestSchema>;
+
+export const SendRouterMessageResponseSchema = obj({
+  ok: lit(true),
+  requestId: opt(RequestIdSchema),
+  submissionId: opt(int({ minimum: 1 })),
+  mode: opt(RouterInputModeSchema),
+  deduplicated: opt(bool()),
+});
+export type SendRouterMessageResponse = Static<typeof SendRouterMessageResponseSchema>;

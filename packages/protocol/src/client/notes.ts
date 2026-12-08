@@ -1,6 +1,7 @@
 import {
   type CreateNoteRequest,
   DeleteNoteResponseSchema,
+  type DeleteRequest,
   ListNotesResponseSchema,
   NoteResponseSchema,
   type UpdateNoteRequest,
@@ -24,8 +25,14 @@ export function createNotesClient(transport: HttpTransport) {
       input: UpdateNoteRequest,
       signal?: AbortSignal,
     ) => transport.patch(path(projectId, noteId), NoteResponseSchema, input, signal),
-    deleteNote: (projectId: string, noteId: string, signal?: AbortSignal) =>
-      transport.del(path(projectId, noteId), DeleteNoteResponseSchema, signal),
+    deleteNote: (projectId: string, noteId: string, input?: DeleteRequest, signal?: AbortSignal) =>
+      transport.requestJson(
+        "DELETE",
+        path(projectId, noteId),
+        DeleteNoteResponseSchema,
+        input,
+        signal,
+      ),
   };
 }
 

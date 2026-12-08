@@ -7,7 +7,9 @@ import {
   hasDraft,
   readDraft,
   readDraftOverflow,
+  reviseDraft,
   submitDraft,
+  withRequestId,
   writeDraft,
   writeDraftOverflow,
 } from "./drafts.ts";
@@ -116,12 +118,13 @@ function openDraft(key: string) {
     },
     snapshot: () => state,
     change(next: (draft: Draft) => Draft) {
-      if (!state.busy) schedulePersist(next(state.draft));
+      if (!state.busy) schedulePersist(reviseDraft(state.draft, next(state.draft)));
     },
     async send(send: (draft: Draft) => Promise<unknown>) {
       if (state.busy || !hasDraft(state.draft)) return;
-      const submitted = state.draft;
-      update({ busy: true, error: "" });
+      const submitted = withRequestId(state.draft, () => crypto.randomUUID());
+      if (submitted !== state.draft) persistNow(submitted);
+      update({ draft: submitted, busy: true, error: "" });
       try {
         await submitDraft(submitted, send, () => {
           const cleared = emptyDraft();

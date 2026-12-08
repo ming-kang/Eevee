@@ -1,5 +1,6 @@
 import {
   arr,
+  int,
   lit,
   nullable,
   num,
@@ -27,6 +28,7 @@ export const TicketSchema = obj({
   workerId: opt(WorkerIdSchema),
   createdAt: num(),
   updatedAt: num(),
+  revision: int({ minimum: 1 }),
 });
 export type Ticket = Static<typeof TicketSchema>;
 
@@ -45,7 +47,10 @@ export const UpdateTicketProperties = {
   profile: opt(nullable(str())),
   status: opt(TicketStatusSchema),
 } as const;
-export const UpdateTicketRequestSchema = obj(UpdateTicketProperties);
+export const UpdateTicketRequestSchema = obj({
+  ...UpdateTicketProperties,
+  expectedRevision: opt(int({ minimum: 1 })),
+});
 export type UpdateTicketRequest = Static<typeof UpdateTicketRequestSchema>;
 
 export const TicketResponseSchema = obj({ ticket: TicketSchema });

@@ -1,9 +1,10 @@
 import { randomBytes } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import type { DocumentReader, Tx } from "@earendil-works/pi-durable";
-import type { CreateNoteRequest, Note, UpdateNoteRequest } from "@eevee/protocol";
-import { NotesDoc } from "./docs.ts";
+import type { CreateNoteRequest, DeleteRequest, Note, UpdateNoteRequest } from "@eevee/protocol";
+import { NotesDoc, type StoredNote } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
+import { assertExpectedRevision, bumpRevision, withRevision } from "./revision.ts";
 
 type NoteHost = DocumentReader & {
   commit<T>(change: (tx: Tx) => T | Promise<T>, context: Context): Promise<T>;
@@ -11,15 +12,15 @@ type NoteHost = DocumentReader & {
 
 export async function listNotes(reader: DocumentReader, context: Context): Promise<Note[]> {
   const doc = await reader.snapshot(NotesDoc, context);
-  return doc?.notes.map((note) => ({ ...note })) ?? [];
+  return doc?.notes.map(withRevision) ?? [];
 }
 
-function resolveNote(notes: readonly Note[], reference: string): Note {
+function resolveNote<T extends StoredNote>(notes: readonly T[], reference: string): T {
   const name = reference.trim().replace(/^@/, "");
   const exact = notes.find((note) => note.id === name);
   if (exact !== undefined) return exact;
   const lower = name.toLowerCase();
-  let match: Note | undefined;
+  let match: T | undefined;
   for (const note of notes) {
     if (note.title.toLowerCase() !== lower) continue;
     if (match !== undefined) {
@@ -37,7 +38,7 @@ export async function readNote(
   context: Context,
 ): Promise<Note> {
   const doc = await reader.snapshot(NotesDoc, context);
-  return { ...resolveNote(doc?.notes ?? [], reference) };
+  return withRevision(resolveNote(doc?.notes ?? [], reference));
 }
 
 function noteTitle(title: string): string {
@@ -58,7 +59,14 @@ export function createNote(
     do id = `note-${randomBytes(6).toString("hex")}`;
     while (doc.notes.some((note) => note.id === id));
     const now = Date.now();
-    const note: Note = { id, title, content: input.content ?? "", createdAt: now, updatedAt: now };
+    const note: Note = {
+      id,
+      title,
+      content: input.content ?? "",
+      createdAt: now,
+      updatedAt: now,
+      revision: 1,
+    };
     doc.notes.push(note);
     return { ...note };
   }, context);
@@ -73,17 +81,24 @@ export function updateNote(
   return host.commit(async (tx) => {
     const { notes } = await tx.doc(NotesDoc);
     const note = resolveNote(notes, reference);
+    assertExpectedRevision(`Note ${note.id}`, note, input.expectedRevision);
     if (input.title !== undefined) note.title = noteTitle(input.title);
     if (input.content !== undefined) note.content = input.content;
-    note.updatedAt = Date.now();
-    return { ...note };
+    bumpRevision(note);
+    return withRevision(note);
   }, context);
 }
 
-export function deleteNote(host: NoteHost, reference: string, context: Context): Promise<string> {
+export function deleteNote(
+  host: NoteHost,
+  reference: string,
+  context: Context,
+  input: DeleteRequest = {},
+): Promise<string> {
   return host.commit(async (tx) => {
     const { notes } = await tx.doc(NotesDoc);
     const note = resolveNote(notes, reference);
+    assertExpectedRevision(`Note ${note.id}`, note, input.expectedRevision);
     notes.splice(
       notes.findIndex((item) => item.id === note.id),
       1,

@@ -29,6 +29,30 @@ export type ProjectIndexState = {
 
 export type InboxItemDocState = InboxItem;
 
+export type StoredNote = Omit<Note, "revision"> & { revision?: number };
+export type StoredTicket = Omit<Ticket, "revision"> & { revision?: number };
+
+export type RouterSubmissionMode = "steer" | "followUp";
+
+export type RouterSubmissionReceipt = {
+  requestId: string;
+  fingerprint: string;
+  submissionId: number;
+  mode: RouterSubmissionMode;
+  createdAt: number;
+};
+
+export const ROUTER_SUBMISSION_RECEIPT_LIMIT = 200;
+export const ROUTER_SUBMISSION_RECEIPT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+export const RouterSubmissionsDoc = defineDoc<{ receipts: RouterSubmissionReceipt[] }>({
+  kind: "eevee.router-submissions",
+  version: 1,
+  scope: "session",
+  initial: () => ({ receipts: [] }),
+  checkpointWhen: () => true,
+});
+
 export const ProjectIndexDoc = defineDoc<ProjectIndexState>({
   kind: "eevee.project-index",
   version: 1,
@@ -37,7 +61,7 @@ export const ProjectIndexDoc = defineDoc<ProjectIndexState>({
   checkpointWhen: () => true,
 });
 
-export const NotesDoc = defineDoc<{ notes: Note[] }>({
+export const NotesDoc = defineDoc<{ notes: StoredNote[] }>({
   kind: "eevee.notes",
   version: 1,
   scope: "session",
@@ -45,7 +69,7 @@ export const NotesDoc = defineDoc<{ notes: Note[] }>({
   checkpointWhen: () => true,
 });
 
-export const TicketsDoc = defineDoc<{ tickets: Ticket[] }>({
+export const TicketsDoc = defineDoc<{ tickets: StoredTicket[] }>({
   kind: "eevee.tickets",
   version: 1,
   scope: "session",

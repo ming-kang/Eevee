@@ -3,7 +3,12 @@ import { markdownQuote } from "./quote.ts";
 
 export type DraftAttachment = MessageAttachment | { kind: "paste"; name: string; text: string };
 export type DraftQuote = { text: string; label?: string };
-export type Draft = { text: string; attachments: DraftAttachment[]; quote?: DraftQuote };
+export type Draft = {
+  text: string;
+  attachments: DraftAttachment[];
+  quote?: DraftQuote;
+  requestId?: string;
+};
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem" | "removeItem">;
 
 export const emptyDraft = (): Draft => ({ text: "", attachments: [] });
@@ -65,7 +70,18 @@ export function readDraft(storage: Storage, key: string): Draft {
                 : {}),
             }
           : undefined;
-      return { text: draft.text, attachments, ...(quote ? { quote } : {}) };
+      const requestId =
+        "requestId" in draft &&
+        typeof draft.requestId === "string" &&
+        /^[A-Za-z0-9._:-]{1,128}$/.test(draft.requestId)
+          ? draft.requestId
+          : undefined;
+      return {
+        text: draft.text,
+        attachments,
+        ...(quote ? { quote } : {}),
+        ...(requestId ? { requestId } : {}),
+      };
     }
   } catch {
     return emptyDraft();
@@ -105,7 +121,24 @@ export function routerDraftMessage(draft: Draft) {
     .filter(Boolean)
     .join("\n\n");
   const attachments = draft.attachments.filter((item) => item.kind !== "paste");
-  return { text, attachments };
+  return { text, attachments, ...(draft.requestId ? { requestId: draft.requestId } : {}) };
+}
+
+export function withRequestId(draft: Draft, createId: () => string): Draft {
+  return draft.requestId ? draft : { ...draft, requestId: createId() };
+}
+
+export function reviseDraft(previous: Draft, next: Draft): Draft {
+  if (
+    !next.requestId ||
+    (next.text === previous.text &&
+      next.attachments === previous.attachments &&
+      next.quote === previous.quote)
+  ) {
+    return next;
+  }
+  const { requestId: _requestId, ...rest } = next;
+  return rest;
 }
 
 export async function submitDraft(

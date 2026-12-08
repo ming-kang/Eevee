@@ -7,6 +7,8 @@ import {
   type RestoreRouterInputsResponse,
   RestoreRouterInputsResponseSchema,
   type SendMessageRequest,
+  type SendRouterMessageResponse,
+  SendRouterMessageResponseSchema,
 } from "../schemas/conversation.ts";
 import {
   type ConversationStreamEvent,
@@ -33,10 +35,10 @@ export function createRouterClient(transport: HttpTransport) {
       projectId: string,
       input: SendMessageRequest,
       signal?: AbortSignal,
-    ): Promise<OkResponse> {
+    ): Promise<SendRouterMessageResponse> {
       return transport.post(
         `/projects/${encodeURIComponent(projectId)}/router/messages`,
-        OkResponseSchema,
+        SendRouterMessageResponseSchema,
         input,
         signal,
       );

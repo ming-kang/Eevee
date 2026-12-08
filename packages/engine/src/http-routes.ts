@@ -9,6 +9,7 @@ import {
   CreateNoteRequestSchema,
   CreateProjectRequestSchema,
   CreateTicketRequestSchema,
+  DeleteRequestSchema,
   DispatchWorkerRequestSchema,
   EngineSettingsPatchSchema,
   EngineSettingsSchema,
@@ -77,6 +78,27 @@ import {
   workspaceServeCapability,
   writeWorkspaceFile,
 } from "./workspace-preview.ts";
+
+function revisionHeaders(revision: number): Record<string, string> {
+  return { ETag: `"r${revision}"` };
+}
+
+function expectedRevisionFrom(
+  req: IncomingMessage,
+  bodyRevision: number | undefined,
+): number | undefined {
+  const header = req.headers["if-match"]?.trim();
+  if (header === undefined || header === "*") return bodyRevision;
+  const match = /^(?:W\/)?"r([1-9][0-9]{0,15})"$/.exec(header);
+  const revision = match?.[1] === undefined ? Number.NaN : Number(match[1]);
+  if (!Number.isSafeInteger(revision)) {
+    throw new EngineError(400, "invalid_request", 'If-Match must be an ETag like "r3"');
+  }
+  if (bodyRevision !== undefined && bodyRevision !== revision) {
+    throw new EngineError(400, "invalid_request", "If-Match and expectedRevision disagree");
+  }
+  return revision;
+}
 
 async function withDisconnectSignal(
   req: IncomingMessage,
@@ -488,6 +510,18 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
         ),
       );
     }),
+    route("GET", "/projects/:projectId/blobs/:blobId", async ({ res, params }) => {
+      const blob = await projects.readBlob(params.projectId, params.blobId);
+      res.writeHead(200, {
+        "Content-Type": blob.mimeType,
+        "Content-Length": String(blob.data.length),
+        "Cache-Control": "private, max-age=31536000, immutable",
+        ETag: `"${params.blobId}"`,
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+      });
+      res.end(blob.data);
+    }),
     route("GET", "/projects/:projectId/files/raw", async ({ res, url, params }) => {
       await serveWorkspaceFile(
         res,
@@ -580,7 +614,8 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
         "SendMessageRequest",
         MAX_MESSAGE_BODY_BYTES,
       );
-      sendJson(res, 202, await projects.sendRouterMessage(params.projectId, input));
+      const result = await projects.sendRouterMessage(params.projectId, input);
+      sendJson(res, result.deduplicated ? 200 : 202, result);
     }),
     route("POST", "/projects/:projectId/router/pause", async ({ res, params, url }) => {
       sendJson(
@@ -629,14 +664,30 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       sendJson(res, 201, await projects.createNote(params.projectId, input));
     }),
     route("GET", "/projects/:projectId/notes/:noteId", async ({ res, params }) => {
-      sendJson(res, 200, await projects.getNote(params.projectId, params.noteId));
+      const result = await projects.getNote(params.projectId, params.noteId);
+      sendJson(res, 200, result, revisionHeaders(result.note.revision));
     }),
     route("PATCH", "/projects/:projectId/notes/:noteId", async ({ req, res, params }) => {
       const input = await readBody(req, UpdateNoteRequestSchema, "UpdateNoteRequest");
-      sendJson(res, 200, await projects.updateNote(params.projectId, params.noteId, input));
+      const expectedRevision = expectedRevisionFrom(req, input.expectedRevision);
+      const result = await projects.updateNote(params.projectId, params.noteId, {
+        ...input,
+        ...(expectedRevision === undefined ? {} : { expectedRevision }),
+      });
+      sendJson(res, 200, result, revisionHeaders(result.note.revision));
     }),
-    route("DELETE", "/projects/:projectId/notes/:noteId", async ({ res, params }) => {
-      sendJson(res, 200, await projects.deleteNote(params.projectId, params.noteId));
+    route("DELETE", "/projects/:projectId/notes/:noteId", async ({ req, res, params }) => {
+      const input = await readOptionalBody(req, DeleteRequestSchema, "DeleteRequest");
+      const expectedRevision = expectedRevisionFrom(req, input.expectedRevision);
+      sendJson(
+        res,
+        200,
+        await projects.deleteNote(
+          params.projectId,
+          params.noteId,
+          expectedRevision === undefined ? {} : { expectedRevision },
+        ),
+      );
     }),
   ];
 
@@ -649,14 +700,30 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       sendJson(res, 201, await projects.createTicket(params.projectId, input));
     }),
     route("GET", "/projects/:projectId/tickets/:ticketId", async ({ res, params }) => {
-      sendJson(res, 200, await projects.getTicket(params.projectId, params.ticketId));
+      const result = await projects.getTicket(params.projectId, params.ticketId);
+      sendJson(res, 200, result, revisionHeaders(result.ticket.revision));
     }),
     route("PATCH", "/projects/:projectId/tickets/:ticketId", async ({ req, res, params }) => {
       const input = await readBody(req, UpdateTicketRequestSchema, "UpdateTicketRequest");
-      sendJson(res, 200, await projects.updateTicket(params.projectId, params.ticketId, input));
+      const expectedRevision = expectedRevisionFrom(req, input.expectedRevision);
+      const result = await projects.updateTicket(params.projectId, params.ticketId, {
+        ...input,
+        ...(expectedRevision === undefined ? {} : { expectedRevision }),
+      });
+      sendJson(res, 200, result, revisionHeaders(result.ticket.revision));
     }),
-    route("DELETE", "/projects/:projectId/tickets/:ticketId", async ({ res, params }) => {
-      sendJson(res, 200, await projects.deleteTicket(params.projectId, params.ticketId));
+    route("DELETE", "/projects/:projectId/tickets/:ticketId", async ({ req, res, params }) => {
+      const input = await readOptionalBody(req, DeleteRequestSchema, "DeleteRequest");
+      const expectedRevision = expectedRevisionFrom(req, input.expectedRevision);
+      sendJson(
+        res,
+        200,
+        await projects.deleteTicket(
+          params.projectId,
+          params.ticketId,
+          expectedRevision === undefined ? {} : { expectedRevision },
+        ),
+      );
     }),
   ];
 

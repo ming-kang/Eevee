@@ -8,9 +8,11 @@ import {
   isLongPaste,
   readDraft,
   readDraftOverflow,
+  reviseDraft,
   routerDraftKey,
   routerDraftMessage,
   submitDraft,
+  withRequestId,
   workerDraftKey,
   writeDraft,
   writeDraftOverflow,
@@ -156,4 +158,25 @@ test("mention groups rank exact then prefix then substring, omitting closed tick
   const initial = mentionGroups("", [{ id: "id", title: "Note" }], [], []);
   assert.equal(initial[0].items.length, 1);
   assert.equal(initial[1].items.length, 0);
+});
+
+test("a send attempt keeps one requestId across retries until the draft content changes", () => {
+  const storage = memoryStorage();
+  const key = routerDraftKey("a");
+  let ids = 0;
+  const draft = withRequestId({ text: "hello", attachments: [] }, () => `req-${++ids}`);
+  assert.equal(
+    withRequestId(draft, () => `req-${++ids}`),
+    draft,
+  );
+  writeDraft(storage, key, draft);
+  const restored = readDraft(storage, key);
+  assert.equal(restored.requestId, "req-1");
+  assert.deepEqual(routerDraftMessage(restored), {
+    text: "hello",
+    attachments: [],
+    requestId: "req-1",
+  });
+  assert.equal(reviseDraft(restored, { ...restored }).requestId, "req-1");
+  assert.equal(reviseDraft(restored, { ...restored, text: "hello!" }).requestId, undefined);
 });

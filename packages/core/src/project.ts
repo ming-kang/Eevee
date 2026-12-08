@@ -32,6 +32,7 @@ import type {
   AnswerInboxRequest,
   CreateNoteRequest,
   CreateTicketRequest,
+  DeleteRequest,
   DispatchWorkerRequest,
   InboxId,
   InboxItem,
@@ -46,7 +47,7 @@ import type {
   UpdateTicketRequest,
   Worker,
 } from "@eevee/protocol";
-import { readInboxItems } from "./docs.ts";
+import { type RouterSubmissionReceipt, readInboxItems } from "./docs.ts";
 import {
   answerInboxItem,
   type CreateInboxItemInput,
@@ -56,7 +57,19 @@ import {
 import type { McpToolSource } from "./mcp-source.ts";
 import { createNote, deleteNote, listNotes, readNote, updateNote } from "./note-ops.ts";
 import type { ProjectConfigSource } from "./project-config.ts";
-import { ProjectRuntime } from "./project-runtime.ts";
+import {
+  ProjectRuntime,
+  type RouterSendOptions,
+  type RouterSendResult,
+} from "./project-runtime.ts";
+
+export {
+  deduplicatedReceipt,
+  type RouterSendOptions,
+  type RouterSendResult,
+  type RouterSubmissionResult,
+} from "./project-runtime.ts";
+
 import {
   killWorkerTask,
   type ListWorkerTasksOptions,
@@ -118,7 +131,12 @@ export type ProjectMemoryHandle = {
 };
 
 export type ProjectRouterHandle = {
-  send(content: UserInput, context?: Context): Promise<RouterSummary>;
+  send(
+    content: UserInput,
+    context?: Context,
+    options?: RouterSendOptions,
+  ): Promise<RouterSendResult>;
+  submission(requestId: string, context?: Context): Promise<RouterSubmissionReceipt | undefined>;
   pause(context?: Context): Promise<RouterSummary>;
   restoreInputs(id?: number, context?: Context): Promise<RestoreRouterInputsResponse>;
   retry(context?: Context): Promise<RouterSummary>;
@@ -142,7 +160,7 @@ export type ProjectNotesHandle = {
   get(reference: string, context?: Context): Promise<Note>;
   create(input: CreateNoteRequest, context?: Context): Promise<Note>;
   update(reference: string, input: UpdateNoteRequest, context?: Context): Promise<Note>;
-  delete(reference: string, context?: Context): Promise<string>;
+  delete(reference: string, context?: Context, input?: DeleteRequest): Promise<string>;
 };
 
 export type ProjectTicketsHandle = {
@@ -150,7 +168,7 @@ export type ProjectTicketsHandle = {
   get(ticketId: string, context?: Context): Promise<Ticket>;
   create(input: CreateTicketRequest, context?: Context): Promise<Ticket>;
   update(ticketId: string, input: UpdateTicketRequest, context?: Context): Promise<Ticket>;
-  delete(ticketId: string, context?: Context): Promise<string>;
+  delete(ticketId: string, context?: Context, input?: DeleteRequest): Promise<string>;
 };
 
 export type ProjectWorkersHandle = {
@@ -232,7 +250,10 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
   const { harness, root, memory } = await runtime.start(storage);
 
   const router: ProjectRouterHandle = {
-    send: (content, context = BACKGROUND_CONTEXT) => runtime.sendRouterMessage(content, context),
+    send: (content, context = BACKGROUND_CONTEXT, options) =>
+      runtime.sendRouterMessage(content, context, options),
+    submission: (requestId, context = BACKGROUND_CONTEXT) =>
+      runtime.findRouterSubmission(requestId, context),
     pause: (context = BACKGROUND_CONTEXT) => runtime.pauseRouter(context),
     restoreInputs: (id, context = BACKGROUND_CONTEXT) => runtime.restoreRouterInputs(id, context),
     retry: (context = BACKGROUND_CONTEXT) => runtime.retryRouter(context),
@@ -252,7 +273,8 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     create: (input, context = BACKGROUND_CONTEXT) => createNote(harness, input, context),
     update: (reference, input, context = BACKGROUND_CONTEXT) =>
       updateNote(harness, reference, input, context),
-    delete: (reference, context = BACKGROUND_CONTEXT) => deleteNote(harness, reference, context),
+    delete: (reference, context = BACKGROUND_CONTEXT, input) =>
+      deleteNote(harness, reference, context, input),
   };
 
   const tickets: ProjectTicketsHandle = {
@@ -261,7 +283,8 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     create: (input, context = BACKGROUND_CONTEXT) => createTicket(harness, input, context),
     update: (ticketId, input, context = BACKGROUND_CONTEXT) =>
       updateTicket(harness, ticketId, input, context),
-    delete: (ticketId, context = BACKGROUND_CONTEXT) => deleteTicket(harness, ticketId, context),
+    delete: (ticketId, context = BACKGROUND_CONTEXT, input) =>
+      deleteTicket(harness, ticketId, context, input),
   };
 
   const workers: ProjectWorkersHandle = {

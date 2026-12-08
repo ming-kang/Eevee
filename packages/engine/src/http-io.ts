@@ -35,6 +35,7 @@ import {
   StreamTaskQuerySchema,
   WindowQuerySchema,
 } from "@eevee/protocol";
+import { isBlobId } from "./conversation-blobs.ts";
 import { EngineError, type ListEntriesParams } from "./engine.ts";
 import { parseQueryParams } from "./engine-error.ts";
 import type { ProjectMemorySearchOptions } from "./engine-memory.ts";
@@ -416,6 +417,7 @@ type PathParams = {
   readonly serverName: string;
   readonly taskId: string;
   readonly span: string;
+  readonly blobId: string;
 };
 
 const PATH_PARAM_PARSERS: { readonly [K in keyof PathParams]: (raw: string) => PathParams[K] } = {
@@ -432,6 +434,10 @@ const PATH_PARAM_PARSERS: { readonly [K in keyof PathParams]: (raw: string) => P
   serverName: (raw) => parseNonEmptySegment(raw, "serverName"),
   taskId: (raw) => parseNonEmptySegment(raw, "taskId"),
   span: (raw) => parseNonEmptySegment(raw, "span"),
+  blobId: (raw) => {
+    if (!isBlobId(raw)) throw new EngineError(400, "invalid_request", "Invalid blob ID");
+    return raw;
+  },
 };
 
 type ParamName<Path extends string> = Path extends `${infer Part}/${infer Rest}`

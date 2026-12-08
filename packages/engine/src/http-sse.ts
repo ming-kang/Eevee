@@ -1,6 +1,10 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { BACKGROUND_CONTEXT, type Context, withAbortSignal } from "@earendil-works/chord/context";
-import type { ConversationWatch, ConversationWindow } from "@earendil-works/pi-durable";
+import type {
+  ConversationView,
+  ConversationWatch,
+  ConversationWindow,
+} from "@earendil-works/pi-durable";
 import { deriveProjectActivitySummary } from "@eevee/core";
 import type { Engine, LoginSseFrame, PoolStateEvent } from "./engine.ts";
 import type { StreamTaskQuery } from "./http-io.ts";
@@ -9,6 +13,8 @@ const SSE_KEEPALIVE_MS = 20_000;
 const SSE_STALL_TIMEOUT_MS = 5_000;
 const SSE_MAX_BUFFERED_FRAMES = 256;
 const SSE_MAX_BUFFERED_BYTES = 4 * 1024 * 1024;
+export const SSE_MAX_FRAME_BYTES = SSE_MAX_BUFFERED_BYTES;
+const SNAPSHOT_TARGET_BYTES = SSE_MAX_FRAME_BYTES / 2;
 
 export type SseStreamDeps = {
   readonly engine: Engine;
@@ -206,8 +212,20 @@ class SseStream {
       data,
       ...(id === undefined ? {} : { id }),
     });
+    const bytes = Buffer.byteLength(text);
+    if (bytes > SSE_MAX_FRAME_BYTES) {
+      if (!this.#opened) {
+        this.disconnect();
+        return;
+      }
+      this.#buffered.length = 0;
+      void this.finish({
+        event: "reset",
+        data: { reason: "too_large", bytes, limit: SSE_MAX_FRAME_BYTES },
+      });
+      return;
+    }
     if (!this.#ready) {
-      const bytes = Buffer.byteLength(text);
       if (
         this.#buffered.length >= SSE_MAX_BUFFERED_FRAMES ||
         this.#bufferedBytes + bytes > SSE_MAX_BUFFERED_BYTES
@@ -275,6 +293,21 @@ class SseStream {
 }
 
 const END_CLOSED_FRAME: SseFrame = { event: "end", data: { reason: "closed" } };
+
+function snapshotBytes(view: ConversationView): number {
+  return Buffer.byteLength(JSON.stringify({ view }));
+}
+
+function entriesWithinBudget(view: ConversationView, budget: number): number {
+  let used = snapshotBytes({ ...view, entries: [] });
+  let count = 0;
+  for (let index = view.entries.length - 1; index >= 0; index--) {
+    used += Buffer.byteLength(JSON.stringify(view.entries[index])) + 1;
+    if (used > budget) break;
+    count += 1;
+  }
+  return Math.max(1, count);
+}
 
 function conversationEndFrame(
   watchEnd: Awaited<ConversationWatch["closed"]>,
@@ -445,13 +478,16 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
   async function handleWatchStream(
     req: IncomingMessage,
     res: ServerResponse,
-    _projectId: string,
-    openWatch: (context: Context) => Promise<ConversationWatch>,
+    projectId: string,
+    openWatch: (context: Context, window?: ConversationWindow) => Promise<ConversationWatch>,
+    window: ConversationWindow | undefined,
   ): Promise<void> {
     await new SseStream(req, res, deps).run(async (stream) => {
       let watchClosed = false;
       const watchAbort = new AbortController();
-      const watch = await openWatch(withAbortSignal(watchAbort.signal, BACKGROUND_CONTEXT));
+      const context = withAbortSignal(watchAbort.signal, BACKGROUND_CONTEXT);
+      const blobs = engine.projects.conversationBlobs(projectId);
+      let watch = await openWatch(context, window);
       stream.addDisposer(async () => {
         if (!watchClosed) {
           watchAbort.abort();
@@ -459,18 +495,27 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
         }
       });
 
+      let view = blobs.project(watch.value);
+      if (snapshotBytes(view) > SSE_MAX_FRAME_BYTES && view.entries.length > 1) {
+        const min = entriesWithinBudget(view, SNAPSHOT_TARGET_BYTES);
+        const oversized = watch;
+        watch = await openWatch(context, { min, max: min * 2 });
+        await oversized.stop().catch(() => undefined);
+        view = blobs.project(watch.value);
+      }
+
       if (!stream.open({ onServerClose: () => END_CLOSED_FRAME })) return;
 
       stream.flush();
-      const initialId = watch.value.entries.at(-1)?.id ?? watch.value.before;
-      stream.send("snapshot", { view: watch.value }, initialId);
+      const initialId = view.entries.at(-1)?.id ?? view.before;
+      stream.send("snapshot", { view }, initialId);
       if (stream.ended) return;
 
       watch.start(async (call) => {
         if (stream.ended) return;
         if (call.kind === "value") {
           const entryId = call.value.entries.at(-1)?.id ?? call.value.before;
-          stream.send("patch", { ops: call.ops, retired: call.retired }, entryId);
+          stream.send("patch", { ops: blobs.project(call.ops), retired: call.retired }, entryId);
         } else {
           const message = call.error instanceof Error ? call.error.message : String(call.error);
           stream.send("failed", { message: message || "Conversation watch failed" });
@@ -492,8 +537,12 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
     projectId: string,
     window: ConversationWindow | undefined,
   ): Promise<void> {
-    return handleWatchStream(req, res, projectId, (ctx) =>
-      engine.projects.watchRouter(projectId, ctx, window),
+    return handleWatchStream(
+      req,
+      res,
+      projectId,
+      (ctx, scope) => engine.projects.watchRouter(projectId, ctx, scope),
+      window,
     );
   }
 
@@ -504,8 +553,12 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
     workerId: string,
     window: ConversationWindow | undefined,
   ): Promise<void> {
-    return handleWatchStream(req, res, projectId, (ctx) =>
-      engine.projects.watchWorker(projectId, workerId, ctx, window),
+    return handleWatchStream(
+      req,
+      res,
+      projectId,
+      (ctx, scope) => engine.projects.watchWorker(projectId, workerId, ctx, scope),
+      window,
     );
   }
 

@@ -132,6 +132,9 @@ const zhCN = {
   "File changed on disk. Reload or overwrite with your edits.":
     "磁盘上的文件已更改。请重新加载或用你的编辑覆盖。",
   "Reload from disk": "从磁盘重新加载",
+  "Reload note": "重新加载笔记",
+  "Note changed elsewhere. Reload or overwrite with your edits.":
+    "笔记已在别处修改。请重新加载，或用你的编辑覆盖。",
   Overwrite: "覆盖",
   "Exit edit mode": "退出编辑",
   "File saved": "文件已保存",

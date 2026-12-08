@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { Message } from "@earendil-works/pi-ai";
 import type {
@@ -11,7 +12,12 @@ import type {
   Page,
 } from "@earendil-works/pi-durable";
 import { discoverPromptTemplates, expandPromptTemplate } from "@eevee/agent";
-import type { ListWorkerTasksOptions, OutputReadOptions } from "@eevee/core";
+import {
+  deduplicatedReceipt,
+  type ListWorkerTasksOptions,
+  type OutputReadOptions,
+  type RouterSubmissionResult,
+} from "@eevee/core";
 import {
   type AnswerInboxRequest,
   type CompactConversationRequest,
@@ -20,6 +26,7 @@ import {
   type CreateTicketRequest,
   type DeleteNoteResponse,
   type DeleteProjectResponse,
+  type DeleteRequest,
   type DeleteTicketResponse,
   type DispatchWorkerRequest,
   EntriesQuerySchema,
@@ -61,6 +68,7 @@ import {
   type RestoreRouterInputsResponse,
   type ScanOrder,
   type SendMessageRequest,
+  type SendRouterMessageResponse,
   type TicketResponse,
   type UpdateNoteRequest,
   type UpdateProjectRequest,
@@ -68,10 +76,12 @@ import {
   validateTaskReadOptions as validateProtocolTaskReadOptions,
   type WorkerResponse,
 } from "@eevee/protocol";
+import { type BlobContent, ProjectBlobStore } from "./conversation-blobs.ts";
 import { decodeCursor, encodeCursor } from "./cursor.ts";
 import {
   type DataDirLayout,
   prepareProjectDirectory,
+  projectPaths,
   removeTrash,
   trashProjectDirectory,
 } from "./data-dir.ts";
@@ -130,7 +140,10 @@ export type ProjectsHandle = {
   listFiles(projectId: string, params?: ProjectFilesQuery): Promise<ListProjectFilesResponse>;
   listFileTree(projectId: string, params?: ProjectFileTreeQuery): Promise<ProjectFileTreeResponse>;
 
-  sendRouterMessage(projectId: string, input: SendMessageRequest): Promise<OkResponse>;
+  sendRouterMessage(
+    projectId: string,
+    input: SendMessageRequest,
+  ): Promise<SendRouterMessageResponse>;
   listPromptTemplates(projectId: string): Promise<ListPromptTemplatesResponse>;
   pauseRouter(projectId: string): Promise<OkResponse>;
   restoreRouterInputs(projectId: string, id?: number): Promise<RestoreRouterInputsResponse>;
@@ -147,7 +160,7 @@ export type ProjectsHandle = {
   getNote(projectId: string, noteId: string): Promise<NoteResponse>;
   createNote(projectId: string, input: CreateNoteRequest): Promise<NoteResponse>;
   updateNote(projectId: string, noteId: string, input: UpdateNoteRequest): Promise<NoteResponse>;
-  deleteNote(projectId: string, noteId: string): Promise<DeleteNoteResponse>;
+  deleteNote(projectId: string, noteId: string, input?: DeleteRequest): Promise<DeleteNoteResponse>;
   listTickets(projectId: string): Promise<ListTicketsResponse>;
   getTicket(projectId: string, ticketId: string): Promise<TicketResponse>;
   createTicket(projectId: string, input: CreateTicketRequest): Promise<TicketResponse>;
@@ -156,7 +169,13 @@ export type ProjectsHandle = {
     ticketId: string,
     input: UpdateTicketRequest,
   ): Promise<TicketResponse>;
-  deleteTicket(projectId: string, ticketId: string): Promise<DeleteTicketResponse>;
+  deleteTicket(
+    projectId: string,
+    ticketId: string,
+    input?: DeleteRequest,
+  ): Promise<DeleteTicketResponse>;
+  conversationBlobs(projectId: string): ProjectBlobStore;
+  readBlob(projectId: string, blobId: string): Promise<BlobContent>;
   listWorkers(projectId: string): Promise<ListWorkersResponse>;
   getWorker(projectId: string, workerId: string): Promise<WorkerResponse>;
   dispatchWorker(projectId: string, input: DispatchWorkerRequest): Promise<WorkerResponse>;
@@ -270,6 +289,38 @@ function validateTaskReadOptions(options?: OutputReadOptions): void {
   }
 }
 
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (typeof value === "object" && value !== null) {
+    const record = value as Record<string, unknown>;
+    const fields = Object.keys(record)
+      .filter((key) => record[key] !== undefined)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`);
+    return `{${fields.join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+export function submissionFingerprint(input: SendMessageRequest): string {
+  const payload = {
+    text: input.text ?? "",
+    attachments: input.attachments ?? [],
+    mode: input.mode ?? "steer",
+  };
+  return createHash("sha256").update(canonicalJson(payload)).digest("hex");
+}
+
+function submissionResponse(result: RouterSubmissionResult): SendRouterMessageResponse {
+  return {
+    ok: true,
+    ...(result.requestId === undefined ? {} : { requestId: result.requestId }),
+    submissionId: result.submissionId,
+    mode: result.mode,
+    ...(result.deduplicated ? { deduplicated: true } : {}),
+  };
+}
+
 async function prepareMessageContent(
   deps: ProjectOpsDeps,
   projectId: string,
@@ -317,6 +368,18 @@ export async function sweepDeletedProjects(
 export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
   const { assertOpen } = deps;
   const routerInputQueue = new KeyedSerialQueue();
+  const blobStores = new Map<string, ProjectBlobStore>();
+  const blobsFor = (projectId: string): ProjectBlobStore => {
+    deps.requireProject(projectId);
+    let blobs = blobStores.get(projectId);
+    if (blobs === undefined) {
+      const storageId = deps.store.getProjectStorageId(projectId);
+      if (storageId === undefined) throw new Error("Missing project storage ID");
+      blobs = new ProjectBlobStore(projectPaths(deps.layout, storageId).dir, projectId);
+      blobStores.set(projectId, blobs);
+    }
+    return blobs;
+  };
 
   return {
     create: guardAsync(assertOpen, async (input) => {
@@ -432,11 +495,29 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
     }),
 
     sendRouterMessage: guardAsync(assertOpen, async (projectId, input) => {
+      const mode = input.mode ?? "steer";
+      const request =
+        input.requestId === undefined
+          ? undefined
+          : { requestId: input.requestId, fingerprint: submissionFingerprint(input) };
+      if (request !== undefined) {
+        const receipt = await inProject(deps, projectId, (handle) =>
+          handle.router.submission(request.requestId, BACKGROUND_CONTEXT),
+        );
+        if (receipt !== undefined) {
+          return submissionResponse(deduplicatedReceipt(receipt, request.fingerprint));
+        }
+      }
       const content = await prepareMessageContent(deps, projectId, input);
-      await routerInputQueue.enqueue(projectId, () =>
-        inProject(deps, projectId, (handle) => handle.router.send(content, BACKGROUND_CONTEXT)),
+      const result = await routerInputQueue.enqueue(projectId, () =>
+        inProject(deps, projectId, (handle) =>
+          handle.router.send(content, BACKGROUND_CONTEXT, {
+            mode,
+            ...(request === undefined ? {} : { request }),
+          }),
+        ),
       );
-      return { ok: true };
+      return request === undefined ? { ok: true } : submissionResponse(result);
     }),
 
     listPromptTemplates: guardAsync(assertOpen, async (projectId) => {
@@ -479,7 +560,9 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
     listRouterEntries: guardAsync(assertOpen, async (projectId, params = {}) => {
       const { query, limit, cursor } = prepareEntriesQuery(params);
       return inProject(deps, projectId, async (handle) =>
-        toEntriesPage(await handle.router.entries(query, limit, cursor, BACKGROUND_CONTEXT)),
+        blobsFor(projectId).project(
+          toEntriesPage(await handle.router.entries(query, limit, cursor, BACKGROUND_CONTEXT)),
+        ),
       );
     }),
 
@@ -496,10 +579,10 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       inProject(deps, projectId, async (handle) => ({
         note: await handle.notes.update(id, input),
       })),
-    deleteNote: (projectId, id) =>
+    deleteNote: (projectId, id, input) =>
       inProject(deps, projectId, async (handle) => ({
         ok: true,
-        id: await handle.notes.delete(id),
+        id: await handle.notes.delete(id, BACKGROUND_CONTEXT, input),
       })),
     listTickets: (projectId) =>
       inProject(deps, projectId, async (handle) => ({ tickets: await handle.tickets.list() })),
@@ -513,11 +596,13 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       inProject(deps, projectId, async (handle) => ({
         ticket: await handle.tickets.update(id, input),
       })),
-    deleteTicket: (projectId, id) =>
+    deleteTicket: (projectId, id, input) =>
       inProject(deps, projectId, async (handle) => ({
         ok: true,
-        id: await handle.tickets.delete(id),
+        id: await handle.tickets.delete(id, BACKGROUND_CONTEXT, input),
       })),
+    conversationBlobs: guardSync(assertOpen, (projectId) => blobsFor(projectId)),
+    readBlob: guardAsync(assertOpen, (projectId, blobId) => blobsFor(projectId).read(blobId)),
     listWorkers: (projectId) =>
       inProject(deps, projectId, async (handle) => ({ workers: await handle.workers.list() })),
     getWorker: (projectId, id) =>
@@ -538,8 +623,10 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
     listWorkerEntries: guardAsync(assertOpen, async (projectId, workerId, params = {}) => {
       const { query, limit, cursor } = prepareEntriesQuery(params);
       return inProject(deps, projectId, async (handle) =>
-        toEntriesPage(
-          await handle.workers.entries(workerId, query, limit, cursor, BACKGROUND_CONTEXT),
+        blobsFor(projectId).project(
+          toEntriesPage(
+            await handle.workers.entries(workerId, query, limit, cursor, BACKGROUND_CONTEXT),
+          ),
         ),
       );
     }),

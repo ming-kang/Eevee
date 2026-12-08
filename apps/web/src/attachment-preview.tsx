@@ -7,11 +7,12 @@ export type AttachmentPreviewContent =
 
 export function imagePreview(
   mimeType: string,
-  data: string,
+  source: string | { readonly blobUrl: string },
   name?: string,
 ): (AttachmentPreviewContent & { src: string }) | undefined {
   if (!/^image\/[a-z0-9.+-]+$/i.test(mimeType)) return undefined;
-  return { src: `data:${mimeType};base64,${data}`, name: name ?? "Attached image" };
+  const src = typeof source === "string" ? `data:${mimeType};base64,${source}` : source.blobUrl;
+  return { src, name: name ?? "Attached image" };
 }
 
 export function AttachmentPreview({

@@ -42,7 +42,7 @@ export type Prose = {
   key: string;
   text: string;
   at?: number;
-  images?: { mimeType: string; data: string; index: number }[];
+  images?: TranscriptUserImages;
   streaming?: boolean;
   model?: string;
   durationMs?: number;
@@ -55,6 +55,8 @@ export type Prose = {
 
 type Compaction = { kind: "compaction"; key: string; text: string; delta?: number };
 type DateAnchor = { kind: "date"; key: string; date: string; weekday?: string };
+type TranscriptUserImages = { mimeType: string; index: number; data?: string; blobUrl?: string }[];
+
 export type TranscriptItem = Worked | Prose | Compaction | DateAnchor;
 type Live = Pick<
   ParsedConversationLive,
@@ -295,10 +297,12 @@ function reduceMessagesSlice(
       turnStartedAt = at;
       lastActivityAt = at;
       const images = Array.isArray(message.content)
-        ? message.content.flatMap((part, index) => {
-            const { type, mimeType, data } = asRecord(part);
-            return type === "image" && typeof mimeType === "string" && typeof data === "string"
-              ? [{ mimeType, data, index }]
+        ? message.content.flatMap((part, index): TranscriptUserImages => {
+            const { type, mimeType, data, blobUrl } = asRecord(part);
+            if (type !== "image" || typeof mimeType !== "string") return [];
+            if (typeof data === "string") return [{ mimeType, data, index }];
+            return typeof blobUrl === "string" && blobUrl.startsWith("/api/projects/")
+              ? [{ mimeType, blobUrl, index }]
               : [];
           })
         : [];

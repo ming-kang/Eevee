@@ -36,7 +36,16 @@ import {
   type Worker,
 } from "@eevee/protocol";
 import { localCalendarDate } from "./date-anchor.ts";
-import { DATE_ANCHOR_ENTRY_KIND, ProjectIndexDoc, readInboxItems } from "./docs.ts";
+import {
+  DATE_ANCHOR_ENTRY_KIND,
+  ProjectIndexDoc,
+  ROUTER_SUBMISSION_RECEIPT_LIMIT,
+  ROUTER_SUBMISSION_RECEIPT_TTL_MS,
+  type RouterSubmissionMode,
+  type RouterSubmissionReceipt,
+  RouterSubmissionsDoc,
+  readInboxItems,
+} from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import type { OpenProjectDeps, ProjectMemoryHandle } from "./project.ts";
 import { defaultWorkerModel, type ProjectConfig } from "./project-config.ts";
@@ -101,6 +110,38 @@ function workerCompactionChanged(previous: ProjectConfig, next: ProjectConfig): 
     previous.limits.workerContextTokens !== next.limits.workerContextTokens ||
     previous.limits.workerKeepRecentRatio !== next.limits.workerKeepRecentRatio
   );
+}
+
+export type RouterSendOptions = {
+  readonly mode?: RouterSubmissionMode;
+  readonly request?: { readonly requestId: string; readonly fingerprint: string };
+};
+
+export type RouterSubmissionResult = {
+  readonly submissionId: number;
+  readonly mode: RouterSubmissionMode;
+  readonly requestId?: string;
+  readonly deduplicated: boolean;
+};
+
+export type RouterSendResult = RouterSubmissionResult & { readonly summary: RouterSummary };
+
+export function deduplicatedReceipt(
+  receipt: RouterSubmissionReceipt,
+  fingerprint: string,
+): RouterSubmissionResult {
+  if (receipt.fingerprint !== fingerprint) {
+    throw new ProjectError(
+      "idempotency_mismatch",
+      `Request ID ${receipt.requestId} was already used for a different message.`,
+    );
+  }
+  return {
+    requestId: receipt.requestId,
+    submissionId: receipt.submissionId,
+    mode: receipt.mode,
+    deduplicated: true,
+  };
 }
 
 export class ProjectRuntime {
@@ -315,12 +356,36 @@ export class ProjectRuntime {
     if (this.#configError !== undefined) throw this.#configError;
   }
 
-  async sendRouterMessage(content: UserInput, context: Context): Promise<RouterSummary> {
+  async findRouterSubmission(
+    requestId: string,
+    context: Context,
+  ): Promise<RouterSubmissionReceipt | undefined> {
+    const doc = await this.#requireHarness().snapshot(RouterSubmissionsDoc, context);
+    const receipt = doc?.receipts.find((item) => item.requestId === requestId);
+    return receipt === undefined ? undefined : { ...receipt };
+  }
+
+  async sendRouterMessage(
+    content: UserInput,
+    context: Context,
+    options: RouterSendOptions = {},
+  ): Promise<RouterSendResult> {
     if (typeof content === "string" ? content.trim() === "" : content.length === 0) {
       throw new ProjectError("invalid_message", "Message content must not be empty.");
     }
-    await this.#deps.assertReady?.("router");
     const harness = this.#requireHarness();
+    const mode = options.mode ?? "steer";
+    const request = options.request;
+    if (request !== undefined) {
+      const existing = await this.findRouterSubmission(request.requestId, context);
+      if (existing !== undefined) {
+        return {
+          ...deduplicatedReceipt(existing, request.fingerprint),
+          summary: await readRouterSummary(harness, context),
+        };
+      }
+    }
+    await this.#deps.assertReady?.("router");
     const root = this.#requireRoot();
     const { date, weekday, timeZone } = localCalendarDate();
     const indexSnapshot = await harness.snapshot(ProjectIndexDoc, context);
@@ -341,10 +406,28 @@ export class ProjectRuntime {
         }
       }, context);
     }
-    await harness.commit(async (tx) => {
-      await root.admit(tx, { type: "input", content, whenBusy: "steer" });
+    const result = await harness.commit(async (tx): Promise<RouterSubmissionResult> => {
+      if (request === undefined) {
+        const submissionId = await root.admit(tx, { type: "input", content, whenBusy: mode });
+        return { submissionId, mode, deduplicated: false };
+      }
+      const submissions = await tx.doc(RouterSubmissionsDoc);
+      const existing = submissions.receipts.find((item) => item.requestId === request.requestId);
+      if (existing !== undefined) return deduplicatedReceipt(existing, request.fingerprint);
+      const submissionId = await root.admit(tx, {
+        type: "input",
+        content,
+        whenBusy: mode,
+        requestId: request.requestId,
+      });
+      const createdAt = Date.now();
+      const cutoff = createdAt - ROUTER_SUBMISSION_RECEIPT_TTL_MS;
+      const kept = submissions.receipts.filter((item) => item.createdAt >= cutoff);
+      kept.push({ ...request, submissionId, mode, createdAt });
+      submissions.receipts = kept.slice(-ROUTER_SUBMISSION_RECEIPT_LIMIT);
+      return { requestId: request.requestId, submissionId, mode, deduplicated: false };
     }, context);
-    return readRouterSummary(harness, context);
+    return { ...result, summary: await readRouterSummary(harness, context) };
   }
 
   async pauseRouter(context: Context): Promise<RouterSummary> {

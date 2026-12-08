@@ -1,3 +1,4 @@
+import type { DeleteRequest } from "../schemas/note.ts";
 import {
   type CreateTicketRequest,
   DeleteTicketResponseSchema,
@@ -24,8 +25,19 @@ export function createTicketsClient(transport: HttpTransport) {
       input: UpdateTicketRequest,
       signal?: AbortSignal,
     ) => transport.patch(path(projectId, ticketId), TicketResponseSchema, input, signal),
-    deleteTicket: (projectId: string, ticketId: string, signal?: AbortSignal) =>
-      transport.del(path(projectId, ticketId), DeleteTicketResponseSchema, signal),
+    deleteTicket: (
+      projectId: string,
+      ticketId: string,
+      input?: DeleteRequest,
+      signal?: AbortSignal,
+    ) =>
+      transport.requestJson(
+        "DELETE",
+        path(projectId, ticketId),
+        DeleteTicketResponseSchema,
+        input,
+        signal,
+      ),
   };
 }
 

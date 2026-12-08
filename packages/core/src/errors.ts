@@ -15,17 +15,23 @@ export type ProjectErrorCode =
   | "task_not_found"
   | "task_ambiguous"
   | "task_not_running"
-  | "log_unavailable";
+  | "log_unavailable"
+  | "revision_conflict"
+  | "idempotency_mismatch";
 
 export type ProjectErrorOptions = {
   readonly retryable?: boolean;
   readonly detail?: string;
+  readonly currentRevision?: number;
+  readonly current?: unknown;
 };
 
 export class ProjectError extends Error {
   readonly code: ProjectErrorCode;
   readonly retryable?: boolean;
   readonly detail?: string;
+  readonly currentRevision?: number;
+  readonly current?: unknown;
 
   constructor(code: ProjectErrorCode, message: string, options: ProjectErrorOptions = {}) {
     super(message);
@@ -33,5 +39,7 @@ export class ProjectError extends Error {
     this.code = code;
     if (options.retryable !== undefined) this.retryable = options.retryable;
     if (options.detail !== undefined) this.detail = options.detail;
+    if (options.currentRevision !== undefined) this.currentRevision = options.currentRevision;
+    if (options.current !== undefined) this.current = options.current;
   }
 }

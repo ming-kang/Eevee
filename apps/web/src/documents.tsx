@@ -125,29 +125,47 @@ const NoteEditor = memo(function NoteEditor({
   const [title, setTitle] = useState(note.title);
   const [content, setContent] = useState(note.content);
   const [preview, setPreview] = useState(false);
+  const [conflict, setConflict] = useState<Note>();
   const action = useAction();
   const dirty = title !== base.title || content !== base.content;
   useEffect(() => {
-    if (!dirty && note.updatedAt > base.updatedAt) {
+    if (!dirty && note.revision > base.revision) {
       setBase(note);
       setTitle(note.title);
       setContent(note.content);
     }
-  }, [note, dirty, base.updatedAt]);
+  }, [note, dirty, base.revision]);
   useEffect(() => {
     onDirty(note.id, dirty);
     return () => onDirty(note.id, false);
   }, [onDirty, note.id, dirty]);
   useDirtyWarning(dirty);
-  function save() {
-    if (!dirty || !title.trim() || action.busy) return;
+  function save(overwrite = false) {
+    if (!dirty || !title.trim() || action.busy || (conflict && !overwrite)) return;
+    const expectedRevision = overwrite && conflict ? conflict.revision : base.revision;
     void action.run(async () => {
-      const result = await api.updateNote(projectId, note.id, { title: title.trim(), content });
-      setBase(result.note);
-      setTitle(result.note.title);
-      setContent(result.note.content);
-      showToast("Note saved");
+      try {
+        const result = await api.updateNote(projectId, note.id, {
+          title: title.trim(),
+          content,
+          expectedRevision,
+        });
+        setBase(result.note);
+        setTitle(result.note.title);
+        setContent(result.note.content);
+        setConflict(undefined);
+        showToast("Note saved");
+      } catch (error) {
+        if (!(error instanceof EeveeApiError) || error.status !== 409) throw error;
+        setConflict((await api.getNote(projectId, note.id)).note);
+      }
     });
+  }
+  function reload(current: Note) {
+    setBase(current);
+    setTitle(current.title);
+    setContent(current.content);
+    setConflict(undefined);
   }
   return (
     <form
@@ -184,7 +202,11 @@ const NoteEditor = memo(function NoteEditor({
         >
           {preview ? <Pencil /> : <Eye />}
         </button>
-        <button type="submit" className="primary" disabled={!dirty || action.busy || !title.trim()}>
+        <button
+          type="submit"
+          className="primary"
+          disabled={!dirty || action.busy || !title.trim() || !!conflict}
+        >
           {t("Save")}
         </button>
         <button
@@ -205,6 +227,27 @@ const NoteEditor = memo(function NoteEditor({
         </button>
       </div>
       <ErrorLine message={action.error} />
+      {conflict && (
+        <div className="file-conflict" role="alert">
+          <span>{t("Note changed elsewhere. Reload or overwrite with your edits.")}</span>
+          <button
+            className="tab"
+            type="button"
+            disabled={action.busy}
+            onClick={() => reload(conflict)}
+          >
+            {t("Reload note")}
+          </button>
+          <button
+            className="tab"
+            type="button"
+            disabled={action.busy || !dirty || !title.trim()}
+            onClick={() => save(true)}
+          >
+            {t("Overwrite")}
+          </button>
+        </div>
+      )}
       {preview ? (
         <div className="scroll document-prose">
           <DocumentMarkdown source={content} />

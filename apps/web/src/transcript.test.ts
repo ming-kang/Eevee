@@ -222,6 +222,15 @@ test("preserves image-only user turns and images alongside user text", () => {
   );
 });
 
+test("user images accept legacy inline data and project-scoped blob references", () => {
+  const blobUrl = `/api/projects/demo/blobs/${"a".repeat(64)}`;
+  const blob = { type: "image", mimeType: "image/png", blobId: "a".repeat(64), blobUrl };
+  const foreign = { type: "image", mimeType: "image/png", blobUrl: "https://example.com/x.png" };
+  assert.deepEqual(reduceTranscript([entry(1, [{ role: "user", content: [blob, foreign] }])]), [
+    { kind: "user", key: "1:0", text: "", images: [{ mimeType: "image/png", blobUrl, index: 0 }] },
+  ]);
+});
+
 test("pairs out-of-order results by ID, keeps missing calls, and shows orphan results", () => {
   const items = reduceTranscript([
     entry(1, [

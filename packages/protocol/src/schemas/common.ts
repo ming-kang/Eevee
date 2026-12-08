@@ -14,6 +14,7 @@ import {
   type Schema,
   type Static,
   str,
+  unknown,
   type ValidationError,
   Validator,
 } from "@earendil-works/pi-schema";
@@ -145,6 +146,8 @@ export const ApiErrorSchema = obj({
   message: str({ minLength: 1 }),
   retryable: opt(bool()),
   detail: opt(str()),
+  currentRevision: opt(int({ minimum: 1 })),
+  current: opt(unknown()),
 });
 export type ApiError = Static<typeof ApiErrorSchema>;
 
@@ -194,6 +197,13 @@ export const StreamEndEventSchema = obj({
   message: opt(str()),
 });
 export type StreamEndEvent = Static<typeof StreamEndEventSchema>;
+
+export const StreamResetEventSchema = obj({
+  reason: oneOf(["too_large"]),
+  bytes: opt(int({ minimum: 0 })),
+  limit: opt(int({ minimum: 0 })),
+});
+export type StreamResetEvent = Static<typeof StreamResetEventSchema>;
 
 export function formatValidationErrors(errors: readonly ValidationError[]): string {
   return errors.map((err) => `${err.path || "<root>"}: ${err.message}`).join("; ");

@@ -105,6 +105,8 @@ export function useConversation(connect: Connection, enabled = true) {
           pendingView.current = undefined;
         }
         setFailed(event.message);
+      } else if (event.type === "reset") {
+        return undefined;
       } else if (event.reason === "terminal" || event.reason === "completed") {
         cancelRaf();
         if (pendingView.current) {
@@ -188,8 +190,9 @@ const Message = memo(function Message({
               {chat && copyText.trim() && <MessageActions text={copyText} quote={quote} />}
               {!!item.images?.length && (
                 <div className="message-images">
-                  {item.images.map(({ mimeType, data, index }) => {
-                    const image = imagePreview(mimeType, data, `Image ${index + 1}`);
+                  {item.images.map(({ mimeType, data, blobUrl, index }) => {
+                    const source = data ?? (blobUrl ? { blobUrl } : undefined);
+                    const image = source && imagePreview(mimeType, source, `Image ${index + 1}`);
                     return (
                       image && (
                         <button

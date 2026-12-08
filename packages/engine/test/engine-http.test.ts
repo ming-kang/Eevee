@@ -1302,3 +1302,193 @@ test("HTTP controls: settings patch without promptTemplates, env validation, and
     }
   });
 });
+
+test("Router message requestIds deduplicate identical retries and reject reused IDs with different payloads", async () => {
+  await withTempDir(async (dir) => {
+    const ws = join(dir, "ws");
+    await mkdir(ws);
+    const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
+    faux.setResponses(Array.from({ length: 10 }, () => () => fauxAssistantMessage("ok")));
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const foreground = await startForegroundEngine({ dataDir: join(dir, "home"), port: 0, models });
+    try {
+      const client = new EeveeClient({ baseUrl: foreground.url });
+      const projectId = (await client.createProject({ workspaces: [ws] })).project.id;
+      await client.patchSettings({
+        models: { router: { provider: faux.provider.id, modelId: MODEL_ID } },
+      });
+      const handle = await foreground.engine.openProject(projectId);
+      const routerText = async () =>
+        JSON.stringify(await client.listRouterEntries(projectId, { limit: 200 }));
+      const occurrences = (text: string, needle: string) => text.split(needle).length - 1;
+
+      const first = await client.sendRouterMessage(projectId, {
+        text: "idempotent hello",
+        requestId: "req-1",
+      });
+      assert.equal(first.ok, true);
+      assert.equal(first.requestId, "req-1");
+      assert.equal(first.mode, "steer");
+      assert.equal(first.deduplicated, undefined);
+      await handle.root.waitForIdle(BACKGROUND_CONTEXT);
+
+      const retry = await fetch(`${foreground.url}/api/projects/${projectId}/router/messages`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ requestId: "req-1", text: "idempotent hello" }),
+      });
+      assert.equal(retry.status, 200);
+      assert.deepEqual(await retry.json(), { ...first, deduplicated: true });
+      await handle.root.waitForIdle(BACKGROUND_CONTEXT);
+      assert.equal(occurrences(await routerText(), "idempotent hello"), 1);
+
+      await assert.rejects(
+        client.sendRouterMessage(projectId, { text: "different payload", requestId: "req-1" }),
+        (err: unknown) =>
+          err instanceof EeveeApiError &&
+          err.status === 422 &&
+          err.error.code === "idempotency_mismatch",
+      );
+      assert.equal(occurrences(await routerText(), "different payload"), 0);
+
+      assert.deepEqual(await client.sendRouterMessage(projectId, { text: "legacy send" }), {
+        ok: true,
+      });
+      await handle.root.waitForIdle(BACKGROUND_CONTEXT);
+      assert.deepEqual(await client.sendRouterMessage(projectId, { text: "legacy send" }), {
+        ok: true,
+      });
+      await handle.root.waitForIdle(BACKGROUND_CONTEXT);
+      assert.equal(occurrences(await routerText(), "legacy send"), 2);
+    } finally {
+      await foreground.close();
+    }
+  });
+});
+
+test("Notes and Tickets carry revisions, ETags, and reject stale expectedRevision or If-Match without overwriting", async () => {
+  await withTempDir(async (dir) => {
+    const ws = join(dir, "ws");
+    await mkdir(ws);
+    const foreground = await startForegroundEngine({ dataDir: join(dir, "home"), port: 0 });
+    try {
+      const client = new EeveeClient({ baseUrl: foreground.url });
+      const projectId = (await client.createProject({ workspaces: [ws] })).project.id;
+      const base = `${foreground.url}/api/projects/${projectId}`;
+      const { note } = await client.createNote(projectId, { title: "Plan", content: "v1" });
+      assert.equal(note.revision, 1);
+
+      const fresh = await client.updateNote(projectId, note.id, {
+        content: "v2",
+        expectedRevision: 1,
+      });
+      assert.equal(fresh.note.revision, 2);
+      const got = await fetch(`${base}/notes/${note.id}`);
+      assert.equal(got.headers.get("etag"), '"r2"');
+
+      await assert.rejects(
+        client.updateNote(projectId, note.id, { content: "stale", expectedRevision: 1 }),
+        (err: unknown) =>
+          err instanceof EeveeApiError &&
+          err.status === 409 &&
+          err.error.code === "conflict" &&
+          err.error.currentRevision === 2 &&
+          (err.error.current as { content: string }).content === "v2",
+      );
+      const staleHeader = await fetch(`${base}/notes/${note.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", "If-Match": '"r1"' },
+        body: JSON.stringify({ content: "stale header" }),
+      });
+      assert.equal(staleHeader.status, 409);
+      assert.equal((await client.getNote(projectId, note.id)).note.content, "v2");
+
+      const matched = await fetch(`${base}/notes/${note.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", "If-Match": '"r2"' },
+        body: JSON.stringify({ content: "v3" }),
+      });
+      assert.equal(matched.status, 200);
+      assert.equal(matched.headers.get("etag"), '"r3"');
+      const malformed = await fetch(`${base}/notes/${note.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", "If-Match": "3" },
+        body: JSON.stringify({ content: "bad" }),
+      });
+      assert.equal(malformed.status, 400);
+      assert.equal(
+        (await client.updateNote(projectId, note.id, { content: "lww" })).note.revision,
+        4,
+      );
+
+      await assert.rejects(client.deleteNote(projectId, note.id, { expectedRevision: 3 }), {
+        status: 409,
+      });
+      assert.deepEqual(await client.deleteNote(projectId, note.id, { expectedRevision: 4 }), {
+        ok: true,
+        id: note.id,
+      });
+
+      const { ticket } = await client.createTicket(projectId, { title: "Ship it" });
+      assert.equal(ticket.revision, 1);
+      const updated = await client.updateTicket(projectId, ticket.id, {
+        body: "details",
+        expectedRevision: 1,
+      });
+      assert.equal(updated.ticket.revision, 2);
+      await assert.rejects(
+        client.updateTicket(projectId, ticket.id, { body: "stale", expectedRevision: 1 }),
+        { status: 409 },
+      );
+      const ticketGet = await fetch(`${base}/tickets/${ticket.id}`);
+      assert.equal(ticketGet.headers.get("etag"), '"r2"');
+      assert.equal((await client.getTicket(projectId, ticket.id)).ticket.body, "details");
+    } finally {
+      await foreground.close();
+    }
+  });
+});
+
+test("partial role PATCH keeps other roles, and project blobs validate IDs and cache immutably", async () => {
+  await withTempDir(async (dir) => {
+    const ws = join(dir, "ws");
+    await mkdir(ws);
+    const foreground = await startForegroundEngine({ dataDir: join(dir, "home"), port: 0 });
+    try {
+      const client = new EeveeClient({ baseUrl: foreground.url });
+      const projectId = (await client.createProject({ workspaces: [ws] })).project.id;
+      const worker = { provider: "p", modelId: "worker-model" };
+      const router = { provider: "p", modelId: "router-model" };
+      await client.patchSettings({ models: { worker } });
+      const saved = await client.patchSettings({ models: { router } });
+      assert.deepEqual(saved.models?.worker, worker);
+      assert.deepEqual(saved.models?.router, router);
+
+      const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+      const projected: unknown = foreground.engine.projects.conversationBlobs(projectId).project({
+        type: "image",
+        mimeType: "image/png",
+        data: bytes.toString("base64"),
+      });
+      assert.ok(typeof projected === "object" && projected !== null);
+      const { blobId, blobUrl } = projected as { blobId: string; blobUrl: string };
+      const blob = await fetch(`${foreground.url}${blobUrl}`);
+      assert.equal(blob.status, 200);
+      assert.equal(blob.headers.get("content-type"), "image/png");
+      assert.equal(blob.headers.get("cache-control"), "private, max-age=31536000, immutable");
+      assert.deepEqual(Buffer.from(await blob.arrayBuffer()), bytes);
+      const blobs = `${foreground.url}/api/projects/${projectId}/blobs`;
+      for (const id of ["abc", blobId.toUpperCase(), "..%2F..%2Fstore.sqlite"]) {
+        assert.equal((await fetch(`${blobs}/${id}`)).status, 400, id);
+      }
+      assert.equal((await fetch(`${blobs}/${"0".repeat(64)}`)).status, 404);
+      assert.equal(
+        (await fetch(`${foreground.url}/api/projects/missing/blobs/${blobId}`)).status,
+        404,
+      );
+    } finally {
+      await foreground.close();
+    }
+  });
+});

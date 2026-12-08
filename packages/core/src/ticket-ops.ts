@@ -3,20 +3,22 @@ import type { Context } from "@earendil-works/chord/context";
 import type { DocumentReader, Tx } from "@earendil-works/pi-durable";
 import type {
   CreateTicketRequest,
+  DeleteRequest,
   Ticket,
   TicketId,
   UpdateTicketRequest,
   WorkerId,
 } from "@eevee/protocol";
-import { TicketsDoc, WorkerDoc } from "./docs.ts";
+import { type StoredTicket, TicketsDoc, WorkerDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
+import { assertExpectedRevision, bumpRevision, withRevision } from "./revision.ts";
 
 type TicketHost = DocumentReader & {
   commit<T>(change: (tx: Tx) => T | Promise<T>, context: Context): Promise<T>;
 };
 
-function copyTicket(ticket: Ticket): Ticket {
-  return { ...ticket };
+function copyTicket(ticket: StoredTicket): Ticket {
+  return withRevision(ticket);
 }
 
 function ticketTitle(title: string): string {
@@ -68,6 +70,7 @@ export async function createTicketInTx(
     ...(input.workerId === undefined ? {} : { workerId: input.workerId }),
     createdAt: now,
     updatedAt: now,
+    revision: 1,
   };
   doc.tickets.push(ticket);
   return copyTicket(ticket);
@@ -85,7 +88,7 @@ export async function bindTicketInTx(
     throw new ProjectError("ticket_not_found", `Unknown Ticket ${ticketId}.`);
   ticket.workerId = workerId;
   ticket.status = "open";
-  ticket.updatedAt = now;
+  bumpRevision(ticket, now);
   return copyTicket(ticket);
 }
 
@@ -108,6 +111,7 @@ export function updateTicket(
     const { tickets } = await tx.doc(TicketsDoc);
     const ticket = tickets.find((item) => item.id === id);
     if (ticket === undefined) throw new ProjectError("ticket_not_found", `Unknown Ticket ${id}.`);
+    assertExpectedRevision(`Ticket ${id}`, ticket, input.expectedRevision);
     if (input.title !== undefined) ticket.title = ticketTitle(input.title);
     if (input.body !== undefined) ticket.body = input.body;
     if (input.progress !== undefined) ticket.progress = input.progress;
@@ -117,7 +121,7 @@ export function updateTicket(
       else delete ticket.profile;
     }
     if (input.status !== undefined) ticket.status = input.status;
-    ticket.updatedAt = Date.now();
+    bumpRevision(ticket);
     return copyTicket(ticket);
   }, context);
 }
@@ -126,12 +130,15 @@ export function deleteTicket(
   host: TicketHost,
   ticketId: string,
   context: Context,
+  input: DeleteRequest = {},
 ): Promise<string> {
   const id = ticketId.trim();
   return host.commit(async (tx) => {
     const { tickets } = await tx.doc(TicketsDoc);
     const index = tickets.findIndex((item) => item.id === id);
-    if (index === -1) throw new ProjectError("ticket_not_found", `Unknown Ticket ${id}.`);
+    const ticket = tickets[index];
+    if (ticket === undefined) throw new ProjectError("ticket_not_found", `Unknown Ticket ${id}.`);
+    assertExpectedRevision(`Ticket ${id}`, ticket, input.expectedRevision);
     tickets.splice(index, 1);
     return id;
   }, context);
@@ -161,7 +168,7 @@ export function updateWorkerTicketProgress(
       throw new ProjectError("ticket_not_found", `Unknown Ticket ${worker.ticketId}.`);
     }
     ticket.progress = trimmed;
-    ticket.updatedAt = Date.now();
+    bumpRevision(ticket);
     return copyTicket(ticket);
   }, context);
 }

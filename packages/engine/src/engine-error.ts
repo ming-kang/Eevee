@@ -19,6 +19,8 @@ export class StoreValidationError extends Error {
 export type EngineErrorOptions = {
   readonly retryable?: boolean;
   readonly detail?: string;
+  readonly currentRevision?: number;
+  readonly current?: unknown;
 };
 
 export class EngineError extends Error {
@@ -26,6 +28,8 @@ export class EngineError extends Error {
   readonly code: string;
   readonly retryable?: boolean;
   readonly detail?: string;
+  readonly currentRevision?: number;
+  readonly current?: unknown;
   readonly #rawMessage: string;
 
   constructor(
@@ -35,7 +39,8 @@ export class EngineError extends Error {
     detailOrOptions?: string | EngineErrorOptions,
   ) {
     const detail = typeof detailOrOptions === "string" ? detailOrOptions : detailOrOptions?.detail;
-    const retryable = typeof detailOrOptions === "string" ? undefined : detailOrOptions?.retryable;
+    const options = typeof detailOrOptions === "string" ? undefined : detailOrOptions;
+    const retryable = options?.retryable;
     super(detail ? `${message}: ${detail}` : message);
     this.name = "EngineError";
     this.status = status;
@@ -43,6 +48,8 @@ export class EngineError extends Error {
     this.#rawMessage = message;
     if (retryable !== undefined) this.retryable = retryable;
     if (detail !== undefined) this.detail = detail;
+    if (options?.currentRevision !== undefined) this.currentRevision = options.currentRevision;
+    if (options?.current !== undefined) this.current = options.current;
   }
 
   toApiError(): ApiError {
@@ -51,6 +58,8 @@ export class EngineError extends Error {
       message: this.#rawMessage,
       ...(this.retryable === undefined ? {} : { retryable: this.retryable }),
       ...(this.detail === undefined ? {} : { detail: this.detail }),
+      ...(this.currentRevision === undefined ? {} : { currentRevision: this.currentRevision }),
+      ...(this.current === undefined ? {} : { current: this.current }),
     };
   }
 }
@@ -73,6 +82,8 @@ const PROJECT_ERROR_HTTP: Record<ProjectErrorCode, readonly [status: number, cod
   task_ambiguous: [400, "task_ambiguous"],
   task_not_running: [409, "task_not_running"],
   log_unavailable: [410, "log_unavailable"],
+  revision_conflict: [409, "conflict"],
+  idempotency_mismatch: [422, "idempotency_mismatch"],
 };
 
 export function toEngineError(error: unknown): unknown {
@@ -87,6 +98,8 @@ export function toEngineError(error: unknown): unknown {
     return new EngineError(status, code, error.message, {
       ...(error.retryable === undefined ? {} : { retryable: error.retryable }),
       ...(error.detail === undefined ? {} : { detail: error.detail }),
+      ...(error.currentRevision === undefined ? {} : { currentRevision: error.currentRevision }),
+      ...(error.current === undefined ? {} : { current: error.current }),
     });
   }
   if (error instanceof ConversationBusy) {

@@ -4,6 +4,8 @@ import {
   type ScanOrder,
   type StreamEndEvent,
   StreamEndEventSchema,
+  type StreamResetEvent,
+  StreamResetEventSchema,
 } from "../schemas/common.ts";
 import {
   ConversationFailedEventSchema,
@@ -101,6 +103,7 @@ export type ConversationStreamEvent =
       readonly eventId?: string;
     }
   | { readonly type: "failed"; readonly message: string }
+  | ({ readonly type: "reset" } & StreamResetEvent)
   | {
       readonly type: "end";
       readonly reason: StreamEndEvent["reason"];
@@ -192,6 +195,16 @@ export function streamConversationView(
           "conversation failed SSE payload",
         );
         return { type: "failed", message: parsed.message };
+      }
+      if (sse.event === "reset") {
+        return {
+          type: "reset",
+          ...transport.decodeSseEvent(
+            sse,
+            StreamResetEventSchema,
+            "conversation reset SSE payload",
+          ),
+        };
       }
       if (sse.event === "end") {
         const parsed = transport.decodeSseEvent(

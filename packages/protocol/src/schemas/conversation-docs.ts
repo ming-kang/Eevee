@@ -42,8 +42,18 @@ export const ThinkingContentBlockSchema = obj(
 );
 export type ThinkingContentBlock = Static<typeof ThinkingContentBlockSchema>;
 
+export const BLOB_ID_PATTERN = "^[a-f0-9]{64}$";
+export const BlobIdSchema = str({ pattern: BLOB_ID_PATTERN });
+
 export const ImageContentBlockSchema = obj(
-  { type: lit("image"), data: str(), mimeType: str() },
+  {
+    type: lit("image"),
+    mimeType: str(),
+    data: opt(str()),
+    blobId: opt(BlobIdSchema),
+    blobUrl: opt(str({ minLength: 1 })),
+    size: opt(int({ minimum: 0 })),
+  },
   { open: true },
 );
 export type ImageContentBlock = Static<typeof ImageContentBlockSchema>;
