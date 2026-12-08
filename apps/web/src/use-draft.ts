@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { errorMessage } from "./api.ts";
-import { loadOverflow, storeOverflow } from "./draft-overflow.ts";
+import { clearOverflowPrefix, loadOverflow, storeOverflow } from "./draft-overflow.ts";
 import {
   type Draft,
   emptyDraft,
@@ -158,6 +158,7 @@ export function clearProjectDrafts(projectId: string) {
   removeStorage(routerKey);
   removeStoragePrefix(workerPrefix);
   void storeOverflow(routerKey).catch(() => undefined);
+  void clearOverflowPrefix(workerPrefix).catch(() => undefined);
 }
 
 export function getDraftStore(key: string): DraftStore {

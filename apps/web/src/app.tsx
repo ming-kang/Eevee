@@ -41,6 +41,7 @@ import {
   pruneDocumentTabs,
 } from "./document-tabs.ts";
 import { useEscapeLayer } from "./escape-stack.ts";
+import { clearProjectTreeExpansion } from "./file-tree.ts";
 import {
   type Command,
   compactConversationCommand,
@@ -68,6 +69,7 @@ import { showToast } from "./toast.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
 import { clearProjectDrafts } from "./use-draft.ts";
 import { useWorkbenchLayout } from "./workbench-layout.ts";
+import { clearProjectWorkedFolds } from "./worked-folds.ts";
 
 const BoardDetail = lazy(() =>
   import("./board-detail.tsx").then((m) => ({ default: m.BoardDetail })),
@@ -103,6 +105,14 @@ function setProjectIcon(id: string, icon: string) {
 function clearProjectIcon(id: string) {
   removeStorage(iconKey(id));
   iconCache.delete(id);
+}
+function cleanupProjectClientState(id: string) {
+  invalidateWorkspaceFiles(id);
+  clearProjectIcon(id);
+  clearProjectDrafts(id);
+  clearProjectTreeExpansion(id);
+  clearProjectWorkedFolds(id);
+  removeStorage(documentTabsKey(id));
 }
 
 const EMPTY_NOTES: Note[] = [];
@@ -171,8 +181,7 @@ function Workbench({
       (event: ProjectStateStreamEvent) => {
         if (event.type === "state") setState(event.state);
         if (event.type === "removed") {
-          clearProjectDrafts(project.id);
-          removeStorage(documentTabsKey(project.id));
+          cleanupProjectClientState(project.id);
           setRemoved(true);
           return true;
         }
@@ -190,8 +199,9 @@ function Workbench({
     setDocuments((current) => pruneDocumentTabs(current, noteIds, workspaceIds));
   }, [loadedNotes, project.workspaces]);
   useEffect(() => {
+    if (removed) return;
     writeStorage(documentTabsKey(project.id), JSON.stringify(documents));
-  }, [project.id, documents]);
+  }, [project.id, documents, removed]);
   const items = state?.inbox ?? EMPTY_INBOX;
   const tickets = state?.tickets ?? EMPTY_TICKETS;
   const workers = state?.workers ?? EMPTY_WORKERS;
@@ -774,6 +784,7 @@ function Workbench({
           >
             <Router
               project={project}
+              enabled={!removed}
               projectIcon={projectIcon}
               notes={notes}
               tickets={tickets}
@@ -1100,13 +1111,10 @@ export function App() {
             icon={editingProject ? getProjectIcon(editingProject.id) : undefined}
             close={closeDialog}
             deleted={(id) => {
-              invalidateWorkspaceFiles(id);
               const index = projects.findIndex((item) => item.id === id);
               const adjacent = projects[index + 1] ?? projects[index - 1];
               setProjects((current) => current.filter((item) => item.id !== id));
-              clearProjectIcon(id);
-              clearProjectDrafts(id);
-              removeStorage(documentTabsKey(id));
+              cleanupProjectClientState(id);
               if (project?.id === id) {
                 if (adjacent) select(adjacent.id);
                 else {

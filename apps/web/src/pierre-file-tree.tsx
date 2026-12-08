@@ -20,9 +20,12 @@ import {
   ancestorDirPaths,
   collectAllAncestorDirPaths,
   type PierreGitStatusEntry,
+  treeExpansionStorageKey,
 } from "./file-tree.ts";
 import { useI18n } from "./i18n.tsx";
 import { useTheme } from "./theme.ts";
+
+export { clearProjectTreeExpansion } from "./file-tree.ts";
 
 export type PierreFileTreeHandle = {
   collapseAll(): void;
@@ -111,7 +114,7 @@ export default function PierreFileTree({
 }: PierreFileTreeProps) {
   const { t } = useI18n();
   const { scheme } = useTheme();
-  const storageKey = `eevee:pierre-tree-open:${expansionKey}`;
+  const storageKey = treeExpansionStorageKey(expansionKey);
 
   const onOpenPathRef = useRef(onOpenPath);
   onOpenPathRef.current = onOpenPath;

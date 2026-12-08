@@ -39,3 +39,12 @@ export function storeWorkedFold(key: string, open: boolean) {
   rememberFold(folds, key, open);
   writeStorage(storageKey, JSON.stringify([...folds]));
 }
+
+export function clearProjectWorkedFolds(projectId: string) {
+  folds ??= readFolds();
+  const prefix = `[${JSON.stringify(projectId)},`;
+  const stale = [...folds.keys()].filter((key) => key.startsWith(prefix));
+  if (stale.length === 0) return;
+  for (const key of stale) folds.delete(key);
+  writeStorage(storageKey, JSON.stringify([...folds]));
+}

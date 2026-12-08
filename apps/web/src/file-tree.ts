@@ -5,6 +5,7 @@ import type {
   WorkspaceTreeSnapshot,
 } from "@eevee/protocol";
 import { mimeForFilename } from "./preview.ts";
+import { removeStorage, removeStoragePrefix } from "./storage.ts";
 
 export type WorkspaceGitInfo = {
   readonly isGitRepo: boolean;
@@ -224,4 +225,27 @@ export function buildPierreTreeData(params: {
     resolveFile,
     toTreePath,
   };
+}
+
+type TreeExpansionStorage = Pick<Storage, "length" | "key" | "removeItem">;
+
+export function treeExpansionStorageKey(expansionKey: string) {
+  return `eevee:pierre-tree-open:${expansionKey}`;
+}
+
+function sessionStore(): TreeExpansionStorage | undefined {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+export function clearProjectTreeExpansion(
+  projectId: string,
+  storage: TreeExpansionStorage | undefined = sessionStore(),
+) {
+  if (storage === undefined) return;
+  removeStorage(treeExpansionStorageKey(projectId), storage);
+  removeStoragePrefix(treeExpansionStorageKey(`[${JSON.stringify(projectId)},`), storage);
 }

@@ -32,3 +32,20 @@ export async function storeOverflow(key: string, draft?: Draft): Promise<void> {
     transaction.onabort = () => reject(transaction.error);
   });
 }
+
+export async function clearOverflowPrefix(prefix: string): Promise<void> {
+  const db = await openOverflow();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction("drafts", "readwrite");
+    const drafts = transaction.objectStore("drafts");
+    const request = drafts.openKeyCursor(IDBKeyRange.bound(prefix, `${prefix}\uffff`));
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) return;
+      drafts.delete(cursor.primaryKey);
+      cursor.continue();
+    };
+    transaction.oncomplete = () => resolve();
+    transaction.onabort = () => reject(transaction.error);
+  });
+}

@@ -921,6 +921,7 @@ export type RouterReadiness = {
 
 export const Router = memo(function Router({
   project,
+  enabled = true,
   projectIcon,
   notes,
   tickets,
@@ -941,6 +942,7 @@ export const Router = memo(function Router({
   end,
 }: {
   project: ProjectSummary;
+  enabled?: boolean;
   projectIcon?: string;
   notes: Note[];
   tickets: Ticket[];
@@ -967,7 +969,7 @@ export const Router = memo(function Router({
     (signal: AbortSignal) => api.streamRouter(projectId, { signal }),
     [projectId],
   );
-  const { view, error } = useConversation(connect);
+  const { view, error } = useConversation(connect, enabled);
   const { run, busy, error: actionError } = useAction();
   const textarea = useRef<HTMLTextAreaElement>(null);
   const parsed = parseConversationView(view);

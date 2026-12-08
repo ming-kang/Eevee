@@ -9,6 +9,7 @@ import {
 import {
   ancestorDirPaths,
   buildPierreTreeData,
+  clearProjectTreeExpansion,
   collectAllAncestorDirPaths,
   type WorkspaceGitInfo,
 } from "./file-tree.ts";
@@ -262,4 +263,34 @@ test("extractSelectedFileLines and extractSelectedDiffLines handle reversed rang
     ),
     { text: "newCall();\nextraCall();", start: 11, end: 12 },
   );
+});
+
+test("clears the deleted project's tree expansion keys only", () => {
+  const values = new Map([
+    ["eevee:pierre-tree-open:alpha", "[]"],
+    [`eevee:pierre-tree-open:${JSON.stringify(["alpha", "/ws/a"])}`, "[]"],
+    [`eevee:pierre-tree-open:${JSON.stringify(["alpha", "/ws/b"])}`, "[]"],
+    ["eevee:pierre-tree-open:alpha-2", "[]"],
+    [`eevee:pierre-tree-open:${JSON.stringify(["alpha-2", "/ws/a"])}`, "[]"],
+    ["eevee:other", "kept"],
+  ]);
+  const storage = {
+    get length() {
+      return values.size;
+    },
+    key: (index: number) => [...values.keys()][index] ?? null,
+    removeItem: (key: string) => {
+      values.delete(key);
+    },
+  };
+  clearProjectTreeExpansion("alpha", storage);
+  assert.deepEqual(
+    [...values.keys()],
+    [
+      "eevee:pierre-tree-open:alpha-2",
+      `eevee:pierre-tree-open:${JSON.stringify(["alpha-2", "/ws/a"])}`,
+      "eevee:other",
+    ],
+  );
+  assert.doesNotThrow(() => clearProjectTreeExpansion("alpha"));
 });
