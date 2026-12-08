@@ -3,6 +3,7 @@ import { mkdir, open, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   dataDirLayout,
+  ENGINE_VERSION,
   type EngineRuntimeState,
   isProcessAlive,
   readEnginePid,
@@ -10,6 +11,29 @@ import {
   resolveDataDir,
 } from "@eevee/engine/runtime";
 import { recordCrash, takeCrashNotices } from "./crashes.ts";
+
+export function parsePort(value: string): number {
+  const parsedPort = Number(value);
+  if (!/^\d+$/.test(value) || !Number.isInteger(parsedPort) || parsedPort > 65535) {
+    throw new Error("Port must be an integer between 0 and 65535");
+  }
+  return parsedPort;
+}
+
+export function resolveDefaultPort(env: NodeJS.ProcessEnv): number {
+  return parsePort(env.EEVEE_PORT ?? "4173");
+}
+
+export function portFromUrl(url: string): number | undefined {
+  try {
+    const parsed = new URL(url);
+    if (!parsed.port) return undefined;
+    const port = Number(parsed.port);
+    return Number.isInteger(port) && port >= 0 && port <= 65535 ? port : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 export function showCrashNotices(env: NodeJS.ProcessEnv): void {
   try {
@@ -24,7 +48,7 @@ export function showCrashNotices(env: NodeJS.ProcessEnv): void {
   }
 }
 
-function openBrowser(url: string): void {
+export function openBrowser(url: string): void {
   const [command, ...args] =
     process.platform === "win32"
       ? ["rundll32.exe", "url.dll,FileProtocolHandler", url]
@@ -55,8 +79,65 @@ export async function getEngineStatus(
   }
 }
 
+export type EngineStatusReport = {
+  readonly running: boolean;
+  readonly version: string;
+  readonly dataDir: string;
+  readonly pid?: number;
+  readonly url?: string;
+  readonly port?: number;
+};
+
+export async function buildStatusReport(
+  env: NodeJS.ProcessEnv,
+  getStatus: (env: NodeJS.ProcessEnv) => Promise<EngineRuntimeState | undefined> = getEngineStatus,
+): Promise<EngineStatusReport> {
+  const dataDir = dataDirLayout(resolveDataDir(env)).root;
+  const state = await getStatus(env);
+  if (!state) {
+    return {
+      running: false,
+      version: ENGINE_VERSION,
+      dataDir,
+    };
+  }
+  const port = portFromUrl(state.url);
+  return {
+    running: true,
+    version: ENGINE_VERSION,
+    dataDir,
+    pid: state.pid,
+    url: state.url,
+    ...(port !== undefined ? { port } : {}),
+  };
+}
+
+export async function printEngineStatus(
+  env: NodeJS.ProcessEnv,
+  options: {
+    readonly json?: boolean;
+    readonly getStatus?: (env: NodeJS.ProcessEnv) => Promise<EngineRuntimeState | undefined>;
+  } = {},
+): Promise<EngineStatusReport> {
+  const report = await buildStatusReport(env, options.getStatus);
+  if (options.json) {
+    console.log(JSON.stringify(report));
+    return report;
+  }
+  showCrashNotices(env);
+  if (report.running) {
+    console.log(`Eevee is running at ${report.url} (pid ${report.pid})`);
+  } else {
+    console.log("Eevee is stopped");
+  }
+  console.log(`Version: ${report.version}`);
+  console.log(`Data dir: ${report.dataDir}`);
+  return report;
+}
+
 export type StartOptions = {
   readonly open?: boolean;
+  readonly openBrowser?: (url: string) => void;
 };
 
 export function extractStartupFailureDetail(logChunk: string): string | undefined {
@@ -95,6 +176,7 @@ export async function runForegroundEngine(
   options: StartOptions = {},
 ): Promise<void> {
   const background = env.EEVEE_BACKGROUND === "1";
+  const openUrl = options.openBrowser ?? openBrowser;
   const { root } = dataDirLayout(resolveDataDir(env));
   const stop = Promise.withResolvers<void>();
   const fatal = (kind: "uncaughtException" | "unhandledRejection") => {
@@ -124,7 +206,7 @@ export async function runForegroundEngine(
     console.log(`Eevee is running at ${handle.url} (pid ${handle.state.pid})`);
     if (!background) {
       showCrashNotices(env);
-      if (options.open !== false) openBrowser(handle.url);
+      if (options.open !== false) openUrl(handle.url);
     }
     await stop.promise;
     await handle.close();
@@ -141,7 +223,8 @@ export async function startEngine(
   env: NodeJS.ProcessEnv,
   port: number,
   options: StartOptions = {},
-): Promise<void> {
+): Promise<EngineRuntimeState> {
+  const openUrl = options.openBrowser ?? openBrowser;
   const layout = dataDirLayout(resolveDataDir(env));
   let state = await getEngineStatus(env);
   if (state === undefined) {
@@ -196,15 +279,16 @@ export async function startEngine(
   }
   console.log(`Eevee is running at ${state.url} (pid ${state.pid})`);
   showCrashNotices(env);
-  if (options.open !== false) openBrowser(state.url);
+  if (options.open !== false) openUrl(state.url);
+  return state;
 }
 
-export async function stopEngine(env: NodeJS.ProcessEnv): Promise<void> {
+export async function stopEngine(env: NodeJS.ProcessEnv): Promise<boolean> {
   const layout = dataDirLayout(resolveDataDir(env));
   const pid = await readEnginePid(layout.pidFile);
   if (pid === undefined || !isProcessAlive(pid)) {
     console.log("Eevee is already stopped");
-    return;
+    return false;
   }
   await writeFile(layout.engineStopFile, String(pid), { mode: 0o600 });
   const deadline = Date.now() + 15_000;
@@ -215,4 +299,78 @@ export async function stopEngine(env: NodeJS.ProcessEnv): Promise<void> {
     pollMs = Math.min(100, pollMs * 2);
   }
   console.log("Stopped Eevee");
+  return true;
+}
+
+export type RestartOptions = {
+  readonly port?: number;
+  readonly open?: boolean;
+  readonly openBrowser?: (url: string) => void;
+  readonly getStatus?: (env: NodeJS.ProcessEnv) => Promise<EngineRuntimeState | undefined>;
+  readonly stop?: (env: NodeJS.ProcessEnv) => Promise<boolean>;
+  readonly start?: (
+    entry: string,
+    env: NodeJS.ProcessEnv,
+    port: number,
+    options?: StartOptions,
+  ) => Promise<EngineRuntimeState>;
+};
+
+export async function restartEngine(
+  entry: string,
+  env: NodeJS.ProcessEnv,
+  options: RestartOptions = {},
+): Promise<EngineRuntimeState> {
+  const getStatus = options.getStatus ?? getEngineStatus;
+  const stop = options.stop ?? stopEngine;
+  const start = options.start ?? startEngine;
+  const previous = await getStatus(env);
+  const targetPort =
+    options.port ?? (previous ? portFromUrl(previous.url) : undefined) ?? resolveDefaultPort(env);
+  if (previous !== undefined) {
+    await stop(env);
+  } else {
+    const layout = dataDirLayout(resolveDataDir(env));
+    const pid = await readEnginePid(layout.pidFile);
+    if (pid !== undefined && isProcessAlive(pid)) {
+      await stop(env);
+    }
+  }
+  return start(entry, env, targetPort, {
+    open: options.open === true,
+    openBrowser: options.openBrowser,
+  });
+}
+
+export type OpenOptions = {
+  readonly port?: number;
+  readonly openBrowser?: (url: string) => void;
+  readonly getStatus?: (env: NodeJS.ProcessEnv) => Promise<EngineRuntimeState | undefined>;
+  readonly start?: (
+    entry: string,
+    env: NodeJS.ProcessEnv,
+    port: number,
+    options?: StartOptions,
+  ) => Promise<EngineRuntimeState>;
+};
+
+export async function openEngine(
+  entry: string,
+  env: NodeJS.ProcessEnv,
+  options: OpenOptions = {},
+): Promise<EngineRuntimeState> {
+  const getStatus = options.getStatus ?? getEngineStatus;
+  const start = options.start ?? startEngine;
+  const openUrl = options.openBrowser ?? openBrowser;
+  const state = await getStatus(env);
+  if (state !== undefined) {
+    console.log(`Opening ${state.url}`);
+    openUrl(state.url);
+    return state;
+  }
+  const targetPort = options.port ?? resolveDefaultPort(env);
+  return start(entry, env, targetPort, {
+    open: true,
+    openBrowser: options.openBrowser,
+  });
 }

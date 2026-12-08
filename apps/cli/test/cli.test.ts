@@ -1,23 +1,447 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { recordCrash, takeCrashNotices } from "../src/crashes.ts";
+import { ENGINE_VERSION, type EngineRuntimeState } from "@eevee/engine/runtime";
+import { listRecentCrashes, recordCrash, takeCrashNotices } from "../src/crashes.ts";
+import { formatDoctorReport, printDoctor, runDoctor } from "../src/doctor.ts";
 import { createProgram } from "../src/index.ts";
-import { extractStartupFailureDetail, startEngine } from "../src/lifecycle.ts";
+import {
+  extractStartupFailureDetail,
+  openEngine,
+  parsePort,
+  portFromUrl,
+  printEngineStatus,
+  restartEngine,
+  startEngine,
+} from "../src/lifecycle.ts";
+import { parseLineCount, showLogs, tailLines } from "../src/logs.ts";
+import { compareVersions, NPM_PACKAGE_NAME, update } from "../src/update.ts";
 
-test("only exposes the local launcher commands and defaults to start", () => {
+test("exposes all redesigned CLI commands and options with start as default", () => {
   const program = createProgram();
   assert.deepEqual(
     program.commands.map((command) => command.name()),
-    ["start", "stop", "status", "update"],
+    ["start", "stop", "restart", "open", "status", "logs", "doctor", "update"],
   );
-  const start = program.commands[0];
-  assert.ok(start?.options.some((option) => option.long === "--foreground"));
+  const byName = new Map(program.commands.map((command) => [command.name(), command]));
+
+  const start = byName.get("start");
+  assert.ok(
+    start?.options.some((option) => option.short === "-f" && option.long === "--foreground"),
+  );
+  assert.ok(start?.options.some((option) => option.short === "-p" && option.long === "--port"));
   assert.ok(start?.options.some((option) => option.long === "--no-open"));
+
+  const restart = byName.get("restart");
+  assert.ok(restart?.options.some((option) => option.short === "-p" && option.long === "--port"));
+  assert.ok(restart?.options.some((option) => option.long === "--open"));
+
+  const openCmd = byName.get("open");
+  assert.ok(openCmd?.options.some((option) => option.short === "-p" && option.long === "--port"));
+
+  const status = byName.get("status");
+  assert.ok(status?.options.some((option) => option.long === "--json"));
+
+  const logs = byName.get("logs");
+  assert.ok(logs?.options.some((option) => option.short === "-f" && option.long === "--follow"));
+  assert.ok(logs?.options.some((option) => option.short === "-n" && option.long === "--lines"));
+
+  const doctor = byName.get("doctor");
+  assert.ok(doctor?.options.some((option) => option.long === "--json"));
+
+  const updateCmd = byName.get("update");
+  assert.ok(updateCmd?.options.some((option) => option.long === "--check"));
+  assert.ok(updateCmd?.options.some((option) => option.long === "--npm"));
+});
+
+test("CLI entry and command modules keep heavy @eevee/engine imports lazy for fast cold startup", async () => {
+  const indexSource = await readFile(new URL("../src/index.ts", import.meta.url), "utf8");
+  const staticImports = [...indexSource.matchAll(/^\s*import\s+[^;]+from\s+"([^"]+)"/gm)].map(
+    (match) => match[1],
+  );
+  assert.deepEqual(
+    staticImports.sort(),
+    ["@eevee/engine/runtime", "commander", "node:fs", "node:url"].sort(),
+  );
+
+  for (const file of ["index.ts", "lifecycle.ts", "logs.ts", "doctor.ts", "update.ts"]) {
+    const source = await readFile(new URL(`../src/${file}`, import.meta.url), "utf8");
+    const eagerEngine = /^\s*import\s+(?!type\b)[^;]+from\s+"@eevee\/engine"/m.test(source);
+    assert.equal(eagerEngine, false, `${file} must not statically import @eevee/engine`);
+  }
+});
+
+test("parsePort and portFromUrl validate ports across commands", async () => {
+  assert.equal(parsePort("0"), 0);
+  assert.equal(parsePort("4173"), 4173);
+  assert.equal(parsePort("65535"), 65535);
+  for (const invalid of ["", "-1", "65536", "abc", "4173.5", "4173a"]) {
+    assert.throws(() => parsePort(invalid), /Port must be an integer between 0 and 65535/);
+  }
+  assert.equal(portFromUrl("http://127.0.0.1:4173"), 4173);
+  assert.equal(portFromUrl("http://127.0.0.1"), undefined);
+  assert.equal(portFromUrl("not-a-url"), undefined);
+
+  await assert.rejects(
+    () => createProgram().parseAsync(["start", "--port", "70000"], { from: "user" }),
+    /Port must be an integer between 0 and 65535/,
+  );
+  await assert.rejects(
+    () => createProgram().parseAsync(["restart", "--port", "nope"], { from: "user" }),
+    /Port must be an integer between 0 and 65535/,
+  );
+  await assert.rejects(
+    () => createProgram().parseAsync(["open", "--port", "-5"], { from: "user" }),
+    /Port must be an integer between 0 and 65535/,
+  );
+});
+
+test("restartEngine preserves previous port, defaults open to false, and honors --open/--port", async () => {
+  const root = await mkdtemp(join(tmpdir(), "eevee-restart-"));
+  const env = { EEVEE_HOME: root };
+  try {
+    const calls: string[] = [];
+    let startedPort: number | undefined;
+    let startedOpen: boolean | undefined;
+
+    await restartEngine("entry.ts", env, {
+      getStatus: async () => ({ pid: 1234, url: "http://127.0.0.1:4999" }),
+      stop: async () => {
+        calls.push("stop");
+        return true;
+      },
+      start: async (_entry, _env, port, options) => {
+        calls.push("start");
+        startedPort = port;
+        startedOpen = options?.open;
+        return { pid: 5678, url: `http://127.0.0.1:${port}` };
+      },
+    });
+    assert.deepEqual(calls, ["stop", "start"]);
+    assert.equal(startedPort, 4999);
+    assert.equal(startedOpen, false);
+
+    let explicitPort: number | undefined;
+    let explicitOpen: boolean | undefined;
+    await restartEngine("entry.ts", env, {
+      port: 4321,
+      open: true,
+      getStatus: async () => ({ pid: 1234, url: "http://127.0.0.1:4999" }),
+      stop: async () => true,
+      start: async (_entry, _env, port, options) => {
+        explicitPort = port;
+        explicitOpen = options?.open;
+        return { pid: 5679, url: `http://127.0.0.1:${port}` };
+      },
+    });
+    assert.equal(explicitPort, 4321);
+    assert.equal(explicitOpen, true);
+
+    let stoppedCalled = false;
+    let fallbackPort: number | undefined;
+    await restartEngine(
+      "entry.ts",
+      { EEVEE_HOME: root, EEVEE_PORT: "4200" },
+      {
+        getStatus: async () => undefined,
+        stop: async () => {
+          stoppedCalled = true;
+          return false;
+        },
+        start: async (_entry, _env, port) => {
+          fallbackPort = port;
+          return { pid: 5680, url: `http://127.0.0.1:${port}` };
+        },
+      },
+    );
+    assert.equal(stoppedCalled, false);
+    assert.equal(fallbackPort, 4200);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("openEngine opens running Engine URL or starts Engine when stopped", async (t) => {
+  t.mock.method(console, "log", () => {});
+  const root = await mkdtemp(join(tmpdir(), "eevee-open-"));
+  const env = { EEVEE_HOME: root };
+  try {
+    const openedUrls: string[] = [];
+    let startCalled = false;
+    const runningState = await openEngine("entry.ts", env, {
+      getStatus: async () => ({ pid: 99, url: "http://127.0.0.1:4173" }),
+      openBrowser: (url) => openedUrls.push(url),
+      start: async () => {
+        startCalled = true;
+        return { pid: 100, url: "http://127.0.0.1:4173" };
+      },
+    });
+    assert.equal(startCalled, false);
+    assert.deepEqual(openedUrls, ["http://127.0.0.1:4173"]);
+    assert.equal(runningState.pid, 99);
+
+    let startedWith: { port: number; open?: boolean } | undefined;
+    await openEngine("entry.ts", env, {
+      port: 4444,
+      getStatus: async () => undefined,
+      start: async (_entry, _env, port, options) => {
+        startedWith = { port, open: options?.open };
+        return { pid: 101, url: `http://127.0.0.1:${port}` };
+      },
+    });
+    assert.deepEqual(startedWith, { port: 4444, open: true });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("status --json prints clean machine-readable JSON without consuming crash notices", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "eevee-status-json-"));
+  const logs: string[] = [];
+  const warning = t.mock.method(console, "warn", () => {});
+  t.mock.method(console, "log", (...args: unknown[]) => {
+    logs.push(args.map(String).join(" "));
+  });
+  try {
+    recordCrash(root, "uncaughtException");
+    const env = { EEVEE_HOME: root };
+
+    await createProgram(env).parseAsync(["status", "--json"], { from: "user" });
+    assert.equal(warning.mock.callCount(), 0);
+    assert.equal(logs.length, 1);
+    const stoppedJson = JSON.parse(logs[0] ?? "") as Record<string, unknown>;
+    assert.deepEqual(stoppedJson, {
+      running: false,
+      version: ENGINE_VERSION,
+      dataDir: root,
+    });
+    assert.equal(listRecentCrashes(root).filter((c) => !c.reported).length, 1);
+
+    logs.length = 0;
+    await printEngineStatus(env, {
+      json: true,
+      getStatus: async () => ({ pid: 4242, url: "http://127.0.0.1:4888" }),
+    });
+    const runningJson = JSON.parse(logs[0] ?? "") as Record<string, unknown>;
+    assert.deepEqual(runningJson, {
+      running: true,
+      version: ENGINE_VERSION,
+      dataDir: root,
+      pid: 4242,
+      url: "http://127.0.0.1:4888",
+      port: 4888,
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("logs handles missing log file, -n line slicing, and -f follow tailing", async () => {
+  assert.equal(parseLineCount("50"), 50);
+  assert.equal(parseLineCount("0"), 0);
+  assert.throws(() => parseLineCount("-1"), /non-negative integer/);
+  assert.throws(() => parseLineCount("abc"), /non-negative integer/);
+  assert.equal(tailLines("a\r\nb\r\nc\r\n", 2), "b\nc\n");
+  assert.equal(tailLines("a\nb\nc", 0), "");
+
+  const root = await mkdtemp(join(tmpdir(), "eevee-logs-"));
+  const env = { EEVEE_HOME: root };
+  try {
+    const missingChunks: string[] = [];
+    await showLogs(env, { lines: 10, write: (chunk) => missingChunks.push(chunk) });
+    assert.match(missingChunks.join(""), /No daemon log found/);
+
+    const logFile = join(root, "daemon.log");
+    await writeFile(logFile, "line1\nline2\nline3\nline4\n", "utf8");
+
+    const sliced: string[] = [];
+    await showLogs(env, { lines: 2, write: (chunk) => sliced.push(chunk) });
+    assert.equal(sliced.join(""), "line3\nline4\n");
+
+    const followed: string[] = [];
+    const controller = new AbortController();
+    const followPromise = showLogs(env, {
+      lines: 1,
+      follow: true,
+      signal: controller.signal,
+      write: (chunk) => followed.push(chunk),
+    });
+    await delay(50);
+    await appendFile(logFile, "line5\n", "utf8");
+    const deadline = Date.now() + 2_000;
+    while (!followed.join("").includes("line5") && Date.now() < deadline) {
+      await delay(30);
+    }
+    controller.abort();
+    await followPromise;
+    assert.equal(followed.join(""), "line4\nline5\n");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("doctor checks Node version, dataDir, engine, non-destructive crashes, and /api/ready", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "eevee-doctor-"));
+  const env = { EEVEE_HOME: root };
+  const logs: string[] = [];
+  t.mock.method(console, "log", (...args: unknown[]) => {
+    logs.push(args.map(String).join(" "));
+  });
+  try {
+    recordCrash(root, "unhandledRejection");
+    const stoppedReport = await runDoctor(env, {
+      nodeVersion: "v26.1.0",
+      getStatus: async () => undefined,
+    });
+    assert.equal(stoppedReport.ok, true);
+    assert.equal(stoppedReport.node.ok, true);
+    assert.equal(stoppedReport.dataDir.exists, true);
+    assert.equal(stoppedReport.engine.running, false);
+    assert.equal(stoppedReport.crashes.length, 1);
+    assert.equal(stoppedReport.crashes[0]?.reported, false);
+    assert.deepEqual(stoppedReport.readiness, { checked: false, reason: "Engine is stopped" });
+    assert.equal(listRecentCrashes(root).filter((c) => !c.reported).length, 1);
+
+    let requestedUrl: string | undefined;
+    const runningReport = await printDoctor(env, {
+      json: true,
+      nodeVersion: "v26.2.0",
+      getStatus: async () => ({ pid: 777, url: "http://127.0.0.1:4173" }),
+      fetch: async (input) => {
+        requestedUrl = String(input);
+        return Response.json({
+          ready: false,
+          issues: [
+            {
+              code: "provider_unauthenticated",
+              message: 'Provider "openai" is not authenticated.',
+              area: "auth",
+            },
+          ],
+        });
+      },
+    });
+    assert.equal(requestedUrl, "http://127.0.0.1:4173/api/ready");
+    assert.equal(runningReport.ok, false);
+    assert.equal(runningReport.engine.running, true);
+    assert.equal(runningReport.engine.port, 4173);
+    assert.equal(runningReport.readiness.checked, true);
+    if (runningReport.readiness.checked) {
+      assert.equal(runningReport.readiness.ready, false);
+      assert.equal(runningReport.readiness.issues.length, 1);
+    }
+    const parsedJson = JSON.parse(logs[0] ?? "") as typeof runningReport;
+    assert.equal(parsedJson.engine.pid, 777);
+
+    const formatted = formatDoctorReport(runningReport);
+    assert.match(formatted, /\[ok\] Node\.js v26\.2\.0/);
+    assert.match(formatted, /\[warn\] Crash log: 1 recent crash/);
+    assert.match(formatted, /\[auth\] Provider "openai" is not authenticated/);
+
+    const oldNodeReport = await runDoctor(env, {
+      nodeVersion: "v22.14.0",
+      getStatus: async () => undefined,
+    });
+    assert.equal(oldNodeReport.node.ok, false);
+    assert.equal(oldNodeReport.ok, false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("update supports semver comparison, npm mode (--check and install + no-open restart), and git mode", async (t) => {
+  t.mock.method(console, "log", () => {});
+  assert.equal(compareVersions("0.0.1", "0.0.2"), -1);
+  assert.equal(compareVersions("0.10.0", "0.2.0"), 1);
+  assert.equal(compareVersions("1.0.0-alpha.1", "1.0.0"), -1);
+  assert.equal(compareVersions("1.2.3", "1.2.3"), 0);
+
+  const nonGitDir = await mkdtemp(join(tmpdir(), "eevee-update-npm-"));
+  const gitDir = await mkdtemp(join(tmpdir(), "eevee-update-git-"));
+  await mkdir(join(gitDir, ".git"));
+  try {
+    const checkResult = await update({
+      check: true,
+      repoRoot: nonGitDir,
+      currentVersion: "0.0.1",
+      fetch: async () => Response.json({ version: "0.0.2" }),
+    });
+    assert.equal(checkResult.mode, "npm");
+    if (checkResult.mode === "npm") {
+      assert.equal(checkResult.checkedOnly, true);
+      assert.equal(checkResult.updateAvailable, true);
+      assert.equal(checkResult.updated, false);
+    }
+
+    const upToDateCommands: string[] = [];
+    const upToDate = await update({
+      repoRoot: nonGitDir,
+      currentVersion: "0.0.2",
+      fetch: async () => Response.json({ version: "0.0.2" }),
+      runCommand: (cmd, args) => upToDateCommands.push(`${cmd} ${args.join(" ")}`),
+    });
+    assert.deepEqual(upToDateCommands, []);
+    assert.equal(upToDate.updated, false);
+
+    const npmCommands: string[] = [];
+    const npmRestartCalls: Array<{ open?: boolean }> = [];
+    const npmUpdated = await update({
+      repoRoot: nonGitDir,
+      currentVersion: "0.0.1",
+      fetch: async () => Response.json({ version: "0.1.0" }),
+      runCommand: (cmd, args) => npmCommands.push(`${cmd} ${args.join(" ")}`),
+      getStatus: async (): Promise<EngineRuntimeState> => ({
+        pid: 321,
+        url: "http://127.0.0.1:4173",
+      }),
+      restart: async (_entry, _env, options) => {
+        npmRestartCalls.push({ open: options?.open });
+        return { pid: 654, url: "http://127.0.0.1:4173" };
+      },
+    });
+    assert.deepEqual(npmCommands, [`npm install -g ${NPM_PACKAGE_NAME}@latest --ignore-scripts`]);
+    assert.deepEqual(npmRestartCalls, [{ open: false }]);
+    assert.equal(npmUpdated.updated, true);
+    assert.equal(npmUpdated.restarted, true);
+
+    const gitCheck = await update({
+      check: true,
+      repoRoot: gitDir,
+      currentVersion: "0.0.1",
+    });
+    assert.equal(gitCheck.mode, "git");
+    assert.equal(gitCheck.checkedOnly, true);
+    assert.equal(gitCheck.updated, false);
+
+    const gitCommands: string[] = [];
+    const gitRestartCalls: Array<{ open?: boolean }> = [];
+    const gitUpdated = await update({
+      repoRoot: gitDir,
+      currentVersion: "0.0.1",
+      runCommand: (cmd, args) => gitCommands.push(`${cmd} ${args.join(" ")}`),
+      getStatus: async (): Promise<EngineRuntimeState> => ({
+        pid: 111,
+        url: "http://127.0.0.1:4173",
+      }),
+      restart: async (_entry, _env, options) => {
+        gitRestartCalls.push({ open: options?.open });
+        return { pid: 222, url: "http://127.0.0.1:4173" };
+      },
+    });
+    assert.deepEqual(gitCommands, ["npm ci --ignore-scripts", "npm run build"]);
+    assert.deepEqual(gitRestartCalls, [{ open: false }]);
+    assert.equal(gitUpdated.mode, "git");
+    assert.equal(gitUpdated.updated, true);
+    assert.equal(gitUpdated.restarted, true);
+  } finally {
+    await rm(nonGitDir, { recursive: true, force: true });
+    await rm(gitDir, { recursive: true, force: true });
+  }
 });
 
 test("extractStartupFailureDetail ignores stack frames and caps length", () => {

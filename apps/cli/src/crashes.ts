@@ -4,7 +4,7 @@ import { join } from "node:path";
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_CRASHES = 5;
 
-type Crash = {
+export type Crash = {
   at: number;
   pid: number;
   kind: "uncaughtException" | "unhandledRejection";
@@ -51,6 +51,10 @@ export function recordCrash(root: string, kind: Crash["kind"], now = Date.now())
       -MAX_CRASHES,
     ),
   );
+}
+
+export function listRecentCrashes(root: string, now = Date.now()): Crash[] {
+  return recentCrashes(readCrashes(root), now);
 }
 
 export function takeCrashNotices(root: string, now = Date.now()): Crash[] {
