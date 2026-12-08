@@ -1,0 +1,182 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { promisify } from "node:util";
+import { EeveeApiError, EeveeClient } from "@eevee/protocol/client";
+import { startForegroundEngine } from "../src/server.ts";
+import { parseGitStatusPorcelain, synthesizeUntrackedDiff } from "../src/workspace-git.ts";
+
+const execFileAsync = promisify(execFile);
+
+async function withTempDir<T>(run: (dir: string) => Promise<T>): Promise<T> {
+  const dir = await mkdtemp(join(tmpdir(), "eevee-git-test-"));
+  try {
+    return await run(dir);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+async function git(cwd: string, ...args: string[]): Promise<void> {
+  await execFileAsync("git", args, {
+    cwd,
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: "Test",
+      GIT_AUTHOR_EMAIL: "test@example.com",
+      GIT_COMMITTER_NAME: "Test",
+      GIT_COMMITTER_EMAIL: "test@example.com",
+    },
+  });
+}
+
+test("parseGitStatusPorcelain maps status codes, handles renames, and strips repo prefix", () => {
+  const raw = [
+    " M src/app.ts",
+    "A  src/new file.ts",
+    " D src/old.ts",
+    "R  src/renamed.ts",
+    "src/original.ts",
+    "?? src/untracked.md",
+    "!! ignored.log",
+    "",
+  ].join("\0");
+
+  assert.deepEqual(parseGitStatusPorcelain(raw), [
+    { relPath: "src/app.ts", status: "M" },
+    { relPath: "src/new file.ts", status: "A" },
+    { relPath: "src/old.ts", status: "D" },
+    { relPath: "src/renamed.ts", status: "R" },
+    { relPath: "src/untracked.md", status: "U" },
+  ]);
+
+  assert.deepEqual(parseGitStatusPorcelain(raw, "src/"), [
+    { relPath: "app.ts", status: "M" },
+    { relPath: "new file.ts", status: "A" },
+    { relPath: "old.ts", status: "D" },
+    { relPath: "renamed.ts", status: "R" },
+    { relPath: "untracked.md", status: "U" },
+  ]);
+});
+
+test("synthesizeUntrackedDiff formats unified diff for text and empty files", () => {
+  const result = synthesizeUntrackedDiff("notes/hello.txt", "line 1\r\nline 2\r\n");
+  assert.equal(result.truncated, false);
+  assert.equal(
+    result.diff,
+    "--- /dev/null\n+++ b/notes/hello.txt\n@@ -0,0 +1,2 @@\n+line 1\n+line 2\n",
+  );
+
+  const empty = synthesizeUntrackedDiff("empty.txt", "");
+  assert.equal(empty.truncated, false);
+  assert.equal(empty.diff, "--- /dev/null\n+++ b/empty.txt\n");
+});
+
+test("git status and diff HTTP endpoints handle non-git workspaces, changes, and path traversal", async () => {
+  await withTempDir(async (dir) => {
+    const plainWs = join(dir, "plain");
+    const gitWs = join(dir, "repo");
+    const outside = join(dir, "outside.txt");
+    await mkdir(plainWs, { recursive: true });
+    await mkdir(join(gitWs, "src"), { recursive: true });
+    await writeFile(join(plainWs, "readme.txt"), "plain workspace\n");
+    await writeFile(outside, "secret\n");
+
+    await git(gitWs, "init");
+    await writeFile(join(gitWs, "src", "tracked.ts"), "export const v = 1;\n");
+    await writeFile(join(gitWs, "src", "deleted.ts"), "export const gone = true;\n");
+    await git(gitWs, "add", ".");
+    await git(gitWs, "commit", "-m", "initial");
+
+    await writeFile(join(gitWs, "src", "tracked.ts"), "export const v = 2;\n");
+    await unlink(join(gitWs, "src", "deleted.ts"));
+    await writeFile(join(gitWs, "src", "untracked.ts"), "export const fresh = 1;\n");
+    await writeFile(join(gitWs, "bin.dat"), Buffer.from([0x00, 0x01, 0x02, 0xff]));
+    if (process.platform !== "win32") {
+      await symlink(outside, join(gitWs, "escape.txt"));
+    }
+
+    const engine = await startForegroundEngine({ dataDir: join(dir, "home"), port: 0 });
+    try {
+      const client = new EeveeClient({ baseUrl: engine.url });
+      const { project } = await client.createProject({ workspaces: [plainWs, gitWs] });
+
+      const status = await client.getProjectGitStatus(project.id);
+      assert.equal(status.workspaces.length, 2);
+      assert.deepEqual(status.workspaces[0], { workspace: 0, isGitRepo: false, entries: [] });
+      assert.equal(status.workspaces[1]?.isGitRepo, true);
+
+      const entries = new Map(status.workspaces[1]?.entries.map((e) => [e.relPath, e.status]));
+      assert.equal(entries.get("src/tracked.ts"), "M");
+      assert.equal(entries.get("src/deleted.ts"), "D");
+      assert.equal(entries.get("src/untracked.ts"), "U");
+      assert.equal(entries.get("bin.dat"), "U");
+
+      const plainDiff = await client.getWorkspaceGitDiff(project.id, {
+        workspace: 0,
+        relPath: "readme.txt",
+      });
+      assert.deepEqual(plainDiff, {
+        workspace: 0,
+        relPath: "readme.txt",
+        diff: "",
+        binary: false,
+        truncated: false,
+      });
+
+      const modifiedDiff = await client.getWorkspaceGitDiff(project.id, {
+        workspace: 1,
+        relPath: "src/tracked.ts",
+      });
+      assert.equal(modifiedDiff.status, "M");
+      assert.equal(modifiedDiff.binary, false);
+      assert.equal(modifiedDiff.truncated, false);
+      assert.match(modifiedDiff.diff, /-export const v = 1;/);
+      assert.match(modifiedDiff.diff, /\+export const v = 2;/);
+
+      const deletedDiff = await client.getWorkspaceGitDiff(project.id, {
+        workspace: 1,
+        relPath: "src/deleted.ts",
+      });
+      assert.equal(deletedDiff.status, "D");
+      assert.match(deletedDiff.diff, /-export const gone = true;/);
+
+      const untrackedDiff = await client.getWorkspaceGitDiff(project.id, {
+        workspace: 1,
+        relPath: "src/untracked.ts",
+      });
+      assert.equal(untrackedDiff.status, "U");
+      assert.equal(untrackedDiff.binary, false);
+      assert.match(untrackedDiff.diff, /\+\+\+ b\/src\/untracked\.ts/);
+      assert.match(untrackedDiff.diff, /\+export const fresh = 1;/);
+
+      const binaryDiff = await client.getWorkspaceGitDiff(project.id, {
+        workspace: 1,
+        relPath: "bin.dat",
+      });
+      assert.equal(binaryDiff.status, "U");
+      assert.equal(binaryDiff.binary, true);
+      assert.equal(binaryDiff.diff, "");
+
+      await assert.rejects(
+        () => client.getWorkspaceGitDiff(project.id, { workspace: 1, relPath: "../outside.txt" }),
+        (err) => err instanceof EeveeApiError && err.status === 400,
+      );
+      await assert.rejects(
+        () => client.getWorkspaceGitDiff(project.id, { workspace: 9, relPath: "src/tracked.ts" }),
+        (err) => err instanceof EeveeApiError && err.status === 400,
+      );
+      if (process.platform !== "win32") {
+        await assert.rejects(
+          () => client.getWorkspaceGitDiff(project.id, { workspace: 1, relPath: "escape.txt" }),
+          (err) => err instanceof EeveeApiError && err.status === 400,
+        );
+      }
+    } finally {
+      await engine.close();
+    }
+  });
+});

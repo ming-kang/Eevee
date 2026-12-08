@@ -49,6 +49,8 @@ const SPAWNING_FNS = new Set([
   "spawnSync",
 ]);
 
+const GIT_ALLOWED_SOURCES = new Set(["@eevee/engine:src/workspace-git.ts"]);
+
 const posix = (value: string): string => value.split(sep).join("/");
 
 export function extractSpecifiers(sourceText: string, fileName = "source.ts"): string[] {
@@ -247,7 +249,7 @@ export function checkSource(input: SourceCheckInput): string[] {
     }
   }
 
-  if (isSrc) {
+  if (isSrc && !GIT_ALLOWED_SOURCES.has(label)) {
     for (const command of extractGitInvocations(sourceText, file)) {
       violations.push(`${label}: production source must not invoke git ("${command}")`);
     }

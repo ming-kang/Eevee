@@ -521,6 +521,66 @@
   .file-branches { @apply ml-4 border-l border-line pl-1; }
   .file-branches > .file-row { @apply pl-7; }
   .file-result-path { @apply block text-xs text-muted; }
+  .git-badge {
+    @apply ml-auto shrink-0 font-mono text-[11px] font-semibold leading-none;
+  }
+  .git-badge[data-git="M"] { color: var(--ev-warning-fg); }
+  .git-badge[data-git="A"], .git-badge[data-git="U"] { color: var(--ev-positive); }
+  .git-badge[data-git="D"] { color: var(--ev-danger); }
+  .git-badge[data-git="R"] { color: var(--ev-ansi-blue); }
+  .git-folder-dot {
+    @apply ml-auto size-1.5 shrink-0 rounded-full;
+    background: var(--ev-warning-fg);
+    opacity: 0.7;
+  }
+  .git-changed-chip {
+    @apply inline-flex shrink-0 items-center rounded-md border border-line bg-surface px-2 py-1 text-xs font-medium text-muted tabular-nums whitespace-nowrap transition-colors hover:border-line-strong hover:text-ink;
+  }
+  .git-changed-chip[aria-pressed="true"] {
+    border-color: var(--ev-accent);
+    background: var(--ev-accent-soft);
+    color: var(--ev-fg);
+  }
+  .file-diff-toggle { @apply shrink-0 px-2 py-1 text-xs font-medium; }
+  .file-diff-banner {
+    @apply border-b border-line bg-surface px-3 py-1.5 text-xs text-muted;
+  }
+  .diff-view {
+    @apply min-h-0 flex-1 overflow-auto bg-canvas font-mono text-[12.5px] leading-relaxed;
+  }
+  .diff-table {
+    @apply w-full border-collapse;
+  }
+  .diff-line td {
+    @apply px-2 py-0.5 align-top whitespace-pre;
+  }
+  .diff-gutter {
+    @apply w-10 select-none text-right text-[11px] text-subtle tabular-nums;
+  }
+  .diff-sign {
+    @apply w-5 select-none text-center;
+  }
+  .diff-code {
+    @apply w-full pr-4;
+  }
+  .diff-line[data-kind="hunk"] td {
+    @apply border-y border-line bg-surface py-1 text-xs text-muted;
+  }
+  .diff-line[data-kind="meta"] td {
+    @apply text-xs text-subtle italic;
+  }
+  .diff-line[data-kind="add"] {
+    background: var(--ev-positive-soft);
+  }
+  .diff-line[data-kind="add"] .diff-sign {
+    color: var(--ev-positive);
+  }
+  .diff-line[data-kind="del"] {
+    background: var(--ev-danger-soft);
+  }
+  .diff-line[data-kind="del"] .diff-sign {
+    color: var(--ev-danger);
+  }
   .workspace-switcher { @apply grid gap-1.5 border-b border-line px-3 py-2; }
   .workspace-path { @apply pl-6 text-xs text-muted; }
   input.note-title { @apply grow border-0 px-1 font-semibold; }
@@ -620,30 +680,6 @@
   .worker-views .tab[aria-pressed="true"] { @apply bg-fill shadow-none; }
   .worker-report { @apply flex-1 px-4 py-4; }
   .board-list > .empty, .board-context > .empty { @apply rounded-lg border border-dashed border-line-strong bg-surface; }
-  .memory-status { @apply flex min-h-9 shrink-0 flex-wrap items-center gap-x-2 px-3 text-xs text-muted tabular-nums; }
-  .memory-budget { @apply ml-auto text-subtle; }
-  .memory-budget + .icon { @apply -mr-1 ml-0 size-7; }
-  .memory-ribbon { @apply relative mx-3 mb-2 h-[6px] shrink-0 overflow-hidden rounded-full bg-fill; }
-  .memory-ribbon-chapter, .memory-ribbon-focus { @apply absolute inset-y-0; }
-  .memory-ribbon-chapter { @apply rounded-full border-r border-canvas bg-line-strong; }
-  .memory-ribbon-focus {
-    @apply left-0 w-full rounded-full bg-subtle opacity-0;
-    transition: left 200ms var(--ev-ease-out), width 200ms var(--ev-ease-out), opacity 200ms var(--ev-ease-out);
-  }
-  .memory-ribbon-focus[data-focused="true"] { @apply opacity-70; }
-  @media (prefers-reduced-motion: reduce) { .memory-ribbon-focus { transition: none; } }
-  .memory-list { @apply flex flex-col gap-2.5 px-3 py-3; }
-  .memory-card { @apply grid shrink-0 gap-1.5 rounded-lg border border-line bg-canvas p-3; }
-  .memory-chapter { @apply text-left transition-colors hover:border-line-strong hover:bg-fill; }
-  .memory-chapter > strong { @apply line-clamp-2 wrap-anywhere; }
-  .memory-preview { @apply line-clamp-3 wrap-anywhere text-sm leading-relaxed text-muted; }
-  .memory-card-footer, .memory-detail-header { @apply flex flex-wrap items-center justify-between gap-2 text-xs text-muted; }
-  .memory-detail-header { @apply min-h-6 shrink-0; }
-  .memory-role { @apply text-xs font-medium text-muted; }
-  .memory-link { @apply inline-flex w-fit items-center gap-1 rounded-sm text-xs font-medium text-muted; }
-  button.memory-link:hover, .memory-chapter:hover .memory-link { @apply text-ink; }
-  .memory-link > svg { @apply size-3.5; }
-  .memory-card mark { @apply rounded-sm bg-fill font-semibold text-ink; }
 
   .welcome { @apply grid min-h-dvh place-content-center justify-items-center gap-4 bg-canvas p-6; }
   .welcome .project-avatar { @apply size-20; }

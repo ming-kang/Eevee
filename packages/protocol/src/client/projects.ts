@@ -20,6 +20,8 @@ import {
   type ProjectActivitySummary,
   type ProjectDailyUsageResponse,
   ProjectDailyUsageResponseSchema,
+  type ProjectGitStatusResponse,
+  ProjectGitStatusResponseSchema,
   type ProjectMemoryResponse,
   ProjectMemoryResponseSchema,
   type ProjectState,
@@ -33,6 +35,8 @@ import {
   type PutProjectMemoryRequest,
   type UpdateProjectRequest,
   type WorkspaceFile,
+  type WorkspaceGitDiffResponse,
+  WorkspaceGitDiffResponseSchema,
   type WriteWorkspaceFileResponse,
   WriteWorkspaceFileResponseSchema,
 } from "../schemas/project.ts";
@@ -329,6 +333,30 @@ export function createProjectsClient(transport: HttpTransport) {
         WriteWorkspaceFileResponseSchema,
         content,
         opts?.signal,
+      );
+    },
+
+    getProjectGitStatus(
+      projectId: string,
+      signal?: AbortSignal,
+    ): Promise<ProjectGitStatusResponse> {
+      return transport.get(
+        `/projects/${encodeURIComponent(projectId)}/files/git-status`,
+        ProjectGitStatusResponseSchema,
+        signal,
+      );
+    },
+
+    getWorkspaceGitDiff(
+      projectId: string,
+      file: { readonly workspace: number; readonly relPath: string },
+      signal?: AbortSignal,
+    ): Promise<WorkspaceGitDiffResponse> {
+      const query = buildQuery({ workspace: file.workspace, relPath: file.relPath });
+      return transport.get(
+        `/projects/${encodeURIComponent(projectId)}/files/git-diff${query}`,
+        WorkspaceGitDiffResponseSchema,
+        signal,
       );
     },
   };

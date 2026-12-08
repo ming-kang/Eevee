@@ -191,3 +191,28 @@ test("git invocation detection covers direct, aliased, and namespace child_proce
     [],
   );
 });
+
+test("git invocation boundary allows only @eevee/engine:src/workspace-git.ts", () => {
+  const engineDir = ws("engine");
+  const gitSource = 'import { execFile } from "node:child_process"; execFile("git", ["status"]);';
+  assert.deepEqual(
+    checkSource({
+      workspaceName: "@eevee/engine",
+      workspaceDir: engineDir,
+      file: join(engineDir, "src/workspace-git.ts"),
+      sourceText: gitSource,
+      declaredDeps: new Set(),
+    }),
+    [],
+  );
+  assert.match(
+    checkSource({
+      workspaceName: "@eevee/engine",
+      workspaceDir: engineDir,
+      file: join(engineDir, "src/workspace-files.ts"),
+      sourceText: gitSource,
+      declaredDeps: new Set(),
+    })[0] ?? "",
+    /production source must not invoke git/,
+  );
+});

@@ -1,8 +1,10 @@
 import {
+  type GitFileStatusCode,
   MAX_PREVIEW_BYTES,
   type Note,
   type ProjectSummary,
   type WorkspaceFile,
+  type WorkspaceGitEntry,
 } from "@eevee/protocol";
 import { EeveeApiError } from "@eevee/protocol/client";
 import {
@@ -41,7 +43,14 @@ import {
   documentTabId,
   openDocumentTab,
 } from "./document-tabs.ts";
-import { buildFileTree, type FileTreeNode, splitFilePath } from "./file-tree.ts";
+import {
+  buildFileTree,
+  collectDirtyFolders,
+  type FileTreeNode,
+  filterFileTree,
+  parseUnifiedDiff,
+  splitFilePath,
+} from "./file-tree.ts";
 import { useI18n } from "./i18n.tsx";
 import { ImagePreview } from "./image-preview.tsx";
 import { Code, DocumentMarkdown } from "./markdown.tsx";
@@ -224,17 +233,92 @@ const windowsDirectory = /^(?:[a-z]:|\\\\)/i;
 const directoryName = (directory: string) =>
   directoryBreadcrumbs(directory).at(-1)?.name ?? directory;
 
+type WorkspaceGitLookup = {
+  readonly isGitRepo: boolean;
+  readonly statusByPath: ReadonlyMap<string, GitFileStatusCode>;
+  readonly dirtyFolders: ReadonlySet<string>;
+  readonly entries: readonly WorkspaceGitEntry[];
+};
+
+function DiffView({
+  projectId,
+  file,
+  revision,
+}: {
+  projectId: string;
+  file: WorkspaceFile;
+  revision: number;
+}) {
+  const { t } = useI18n();
+  const loadDiff = useCallback(
+    (signal: AbortSignal) =>
+      api.getWorkspaceGitDiff(projectId, { workspace: file.workspace, relPath: file.path }, signal),
+    [projectId, file.workspace, file.path],
+  );
+  const diffResult = useQuery(loadDiff, revision);
+  const lines = useMemo(
+    () => (diffResult.data?.diff ? parseUnifiedDiff(diffResult.data.diff) : []),
+    [diffResult.data?.diff],
+  );
+
+  if (diffResult.error) return <ErrorLine message={diffResult.error} />;
+  if (!diffResult.data) return <Empty>{t("Loading…")}</Empty>;
+  if (diffResult.data.binary) return <Empty>{t("Binary file changed.")}</Empty>;
+  if (!lines.length) return <Empty>{t("No changes.")}</Empty>;
+
+  return (
+    <>
+      {diffResult.data.truncated && (
+        <div className="file-diff-banner">{t("Diff truncated at 512 KiB.")}</div>
+      )}
+      <section className="diff-view scroll" aria-label={t("Diff")}>
+        <table className="diff-table">
+          <tbody>
+            {lines.map((line, index) => {
+              const key = `${index}:${line.kind}`;
+              if (line.kind === "hunk" || line.kind === "meta") {
+                return (
+                  <tr className="diff-line" data-kind={line.kind} key={key}>
+                    <td colSpan={4}>{line.text}</td>
+                  </tr>
+                );
+              }
+              const oldNum = line.kind === "add" ? "" : String(line.oldLine);
+              const newNum = line.kind === "del" ? "" : String(line.newLine);
+              const sign = line.kind === "add" ? "+" : line.kind === "del" ? "-" : " ";
+              return (
+                <tr className="diff-line" data-kind={line.kind} key={key}>
+                  <td className="diff-gutter">{oldNum}</td>
+                  <td className="diff-gutter">{newNum}</td>
+                  <td className="diff-sign" aria-hidden="true">
+                    {sign}
+                  </td>
+                  <td className="diff-code">{line.text}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </section>
+    </>
+  );
+}
+
 function FilePreview({
   projectId,
   file,
   directory,
   id,
+  gitStatus,
+  onGitRefresh,
   onDirty,
 }: {
   projectId: string;
   file: WorkspaceFile;
   directory: string;
   id: string;
+  gitStatus?: GitFileStatusCode;
+  onGitRefresh?: () => void;
   onDirty: (id: string, dirty: boolean) => void;
 }) {
   const { t } = useI18n();
@@ -249,10 +333,13 @@ function FilePreview({
   const fullPath = `${directory.endsWith(separator) ? directory : directory + separator}${file.path.replaceAll("/", separator)}`;
   const kind = previewKind(file.mimeType);
   const [sourceMode, setSourceMode] = useState(false);
-  const htmlPreview = kind === "html" && !sourceMode;
+  const [diffMode, setDiffMode] = useState(gitStatus === "D");
+  const showDiff = Boolean(gitStatus) && (diffMode || gitStatus === "D");
+  const htmlPreview = !showDiff && kind === "html" && !sourceMode;
   const textKind =
-    kind === "markdown" || kind === "table" || kind === "text" || (kind === "html" && sourceMode);
-  const media = kind === "pdf" || kind === "image" || htmlPreview;
+    !showDiff &&
+    (kind === "markdown" || kind === "table" || kind === "text" || (kind === "html" && sourceMode));
+  const media = !showDiff && (kind === "pdf" || kind === "image" || htmlPreview);
   const [revision, setRevision] = useState(0);
   const [loadedMedia, setLoadedMedia] = useState(-1);
   const [imageError, setImageError] = useState(false);
@@ -329,6 +416,7 @@ function FilePreview({
         setDraft({ saved: content, content, mtimeMs: next.mtimeMs });
         setConflict(false);
         setRevision((current) => current + 1);
+        onGitRefresh?.();
         showToast("File saved");
       } catch (error) {
         if (error instanceof EeveeApiError && error.status === 409) setConflict(true);
@@ -351,15 +439,32 @@ function FilePreview({
           className="icon"
           aria-label={t("Refresh file")}
           title={t("Refresh file")}
-          disabled={kind === "download" || refreshing || draft !== undefined}
+          disabled={(!showDiff && kind === "download") || refreshing || draft !== undefined}
           aria-busy={refreshing}
           onClick={() => {
             setImageError(false);
             setRevision((current) => current + 1);
+            onGitRefresh?.();
           }}
         >
           <RefreshCw className={refreshing ? "motion-safe:animate-spin" : undefined} />
         </button>
+        {gitStatus && gitStatus !== "D" && (
+          <button
+            type="button"
+            className="tab file-diff-toggle"
+            aria-label={showDiff ? t("Exit diff mode") : t("View Git diff")}
+            title={showDiff ? t("Exit diff mode") : t("View Git diff")}
+            aria-pressed={showDiff}
+            disabled={write.busy}
+            onClick={() => {
+              if (!showDiff && draft && !leaveEditor()) return;
+              setDiffMode((current) => !current);
+            }}
+          >
+            {t("Diff")}
+          </button>
+        )}
         {textKind && (
           <button
             type="button"
@@ -415,7 +520,7 @@ function FilePreview({
           <Download />
         </a>
       </header>
-      {kind === "html" && (
+      {!showDiff && kind === "html" && (
         <div className="html-preview-modes">
           <button
             className="tab"
@@ -463,84 +568,90 @@ function FilePreview({
           </button>
         </div>
       )}
-      <ErrorLine
-        message={
-          copy.error ||
-          write.error ||
-          result.error ||
-          (oversizedDraft ? t("File is too large to save.") : undefined) ||
-          (imageError ? "Image is unavailable." : undefined)
-        }
-      />
-      {kind === "download" && <Empty>{t("No preview available.")}</Empty>}
-      {tooLarge && <Empty>{t("File is too large to preview.")}</Empty>}
-      {kind === "pdf" && (
-        <iframe
-          key={mediaUrl}
-          className="pdf-preview"
-          title={file.name}
-          src={mediaUrl}
-          onLoad={() => setLoadedMedia(revision)}
-        />
-      )}
-      {htmlPreview && (
-        <iframe
-          key={mediaUrl}
-          className="pdf-preview"
-          title={file.name}
-          src={mediaUrl}
-          {...htmlPreviewAttributes}
-          onLoad={() => setLoadedMedia(revision)}
-        />
-      )}
-      {kind === "image" && (
-        <ImagePreview
-          key={mediaUrl}
-          url={mediaUrl}
-          name={file.name}
-          onLoad={() => setLoadedMedia(revision)}
-          onError={() => {
-            setLoadedMedia(revision);
-            setImageError(true);
-          }}
-        />
-      )}
-      {kind === "spreadsheet" && (
-        <Suspense fallback={<Empty>{t("Loading…")}</Empty>}>
-          <Spreadsheet key={revision} load={loadSpreadsheet} />
-        </Suspense>
-      )}
-      {draft ? (
-        <Suspense fallback={<Empty>{t("Loading…")}</Empty>}>
-          <CodeEditor
-            value={draft.content}
-            onChange={(content) => setDraft((current) => current && { ...current, content })}
-            onSave={() => save()}
-            label={t("Edit file")}
-            disabled={write.busy}
-            language={languageFor(file.name)}
-          />
-        </Suspense>
+      {showDiff ? (
+        <DiffView projectId={projectId} file={file} revision={revision} />
       ) : (
-        textKind &&
-        !tooLarge &&
-        !result.error &&
-        (result.data === undefined ? (
-          <Empty>{t("Loading…")}</Empty>
-        ) : kind === "markdown" ? (
-          <div className="scroll document-prose">
-            <DocumentMarkdown source={result.data.content} resolveImage={resolveImage} />
-          </div>
-        ) : kind === "table" ? (
-          <Table
-            source={result.data.content}
-            delimiter={file.mimeType === "text/csv" ? "," : "\t"}
+        <>
+          <ErrorLine
+            message={
+              copy.error ||
+              write.error ||
+              result.error ||
+              (oversizedDraft ? t("File is too large to save.") : undefined) ||
+              (imageError ? "Image is unavailable." : undefined)
+            }
           />
-        ) : (
-          <div className="scroll inset">
-            <Code source={result.data.content} language={languageFor(file.name)} />
-          </div>
-        ))
+          {kind === "download" && <Empty>{t("No preview available.")}</Empty>}
+          {tooLarge && <Empty>{t("File is too large to preview.")}</Empty>}
+          {kind === "pdf" && (
+            <iframe
+              key={mediaUrl}
+              className="pdf-preview"
+              title={file.name}
+              src={mediaUrl}
+              onLoad={() => setLoadedMedia(revision)}
+            />
+          )}
+          {htmlPreview && (
+            <iframe
+              key={mediaUrl}
+              className="pdf-preview"
+              title={file.name}
+              src={mediaUrl}
+              {...htmlPreviewAttributes}
+              onLoad={() => setLoadedMedia(revision)}
+            />
+          )}
+          {kind === "image" && (
+            <ImagePreview
+              key={mediaUrl}
+              url={mediaUrl}
+              name={file.name}
+              onLoad={() => setLoadedMedia(revision)}
+              onError={() => {
+                setLoadedMedia(revision);
+                setImageError(true);
+              }}
+            />
+          )}
+          {kind === "spreadsheet" && (
+            <Suspense fallback={<Empty>{t("Loading…")}</Empty>}>
+              <Spreadsheet key={revision} load={loadSpreadsheet} />
+            </Suspense>
+          )}
+          {draft ? (
+            <Suspense fallback={<Empty>{t("Loading…")}</Empty>}>
+              <CodeEditor
+                value={draft.content}
+                onChange={(content) => setDraft((current) => current && { ...current, content })}
+                onSave={() => save()}
+                label={t("Edit file")}
+                disabled={write.busy}
+                language={languageFor(file.name)}
+              />
+            </Suspense>
+          ) : (
+            textKind &&
+            !tooLarge &&
+            !result.error &&
+            (result.data === undefined ? (
+              <Empty>{t("Loading…")}</Empty>
+            ) : kind === "markdown" ? (
+              <div className="scroll document-prose">
+                <DocumentMarkdown source={result.data.content} resolveImage={resolveImage} />
+              </div>
+            ) : kind === "table" ? (
+              <Table
+                source={result.data.content}
+                delimiter={file.mimeType === "text/csv" ? "," : "\t"}
+              />
+            ) : (
+              <div className="scroll inset">
+                <Code source={result.data.content} language={languageFor(file.name)} />
+              </div>
+            ))
+          )}
+        </>
       )}
     </section>
   );
@@ -559,6 +670,29 @@ export function Documents({
 }) {
   const { t } = useI18n();
   const [dirtyTabs, setDirtyTabs] = useState<ReadonlySet<string>>(() => new Set());
+  const [gitRevision, setGitRevision] = useState(0);
+  const refreshGit = useCallback(() => setGitRevision((current) => current + 1), []);
+  const loadGitStatus = useCallback(
+    (signal: AbortSignal) => api.getProjectGitStatus(project.id, signal),
+    [project.id],
+  );
+  const gitQuery = useQuery(loadGitStatus, project.updatedAt + gitRevision);
+  const gitByWorkspace = useMemo(() => {
+    const map = new Map<number, WorkspaceGitLookup>();
+    for (const ws of gitQuery.data?.workspaces ?? []) {
+      const statusByPath = new Map<string, GitFileStatusCode>();
+      for (const entry of ws.entries) {
+        statusByPath.set(entry.relPath, entry.status);
+      }
+      map.set(ws.workspace, {
+        isGitRepo: ws.isGitRepo,
+        statusByPath,
+        dirtyFolders: ws.isGitRepo ? collectDirtyFolders(statusByPath.keys()) : new Set(),
+        entries: ws.entries,
+      });
+    }
+    return map;
+  }, [gitQuery.data]);
   const onDirty = useCallback((id: string, dirty: boolean) => {
     setDirtyTabs((tabs) => {
       if (tabs.has(id) === dirty) return tabs;
@@ -643,6 +777,7 @@ export function Documents({
       <FileBrowser
         project={project}
         hidden={documents.active !== null}
+        gitByWorkspace={gitByWorkspace}
         open={(file) => {
           const { workspace, ...metadata } = file;
           const workspaceId = project.workspaces[workspace];
@@ -669,6 +804,8 @@ export function Documents({
           );
         }
         const workspace = project.workspaces.indexOf(tab.workspaceId);
+        const wsGit = workspace >= 0 ? gitByWorkspace.get(workspace) : undefined;
+        const gitStatus = wsGit?.isGitRepo ? wsGit.statusByPath.get(tab.file.path) : undefined;
         return (selected || dirtyTabs.has(id)) && workspace >= 0 ? (
           <div key={id} className="pane" hidden={!selected}>
             <FilePreview
@@ -676,6 +813,8 @@ export function Documents({
               directory={tab.workspaceId}
               file={{ ...tab.file, workspace }}
               id={id}
+              gitStatus={gitStatus}
+              onGitRefresh={wsGit?.isGitRepo ? refreshGit : undefined}
               onDirty={onDirty}
             />
           </div>
@@ -689,20 +828,27 @@ function FileRow({
   file,
   name,
   directory,
+  gitStatus,
   open,
 }: {
   file: WorkspaceFile;
   name: string;
   directory?: string;
+  gitStatus?: GitFileStatusCode;
   open: (file: WorkspaceFile) => void;
 }) {
   return (
     <button type="button" className="row file-row" title={file.path} onClick={() => open(file)}>
       {previewKind(file.mimeType) === "download" ? <File /> : <FileText />}
-      <span className="min-w-0">
+      <span className="min-w-0 grow">
         <span className="block truncate">{name}</span>
         {directory && <span className="file-result-path truncate">{directory}</span>}
       </span>
+      {gitStatus && (
+        <span className="git-badge" data-git={gitStatus}>
+          {gitStatus}
+        </span>
+      )}
     </button>
   );
 }
@@ -711,12 +857,14 @@ function FileFolder({
   name,
   title,
   expanded,
+  hasChanges,
   toggle,
   children,
 }: {
   name: string;
   title: string;
   expanded: boolean;
+  hasChanges?: boolean;
   toggle: () => void;
   children: React.ReactNode;
 }) {
@@ -734,6 +882,7 @@ function FileFolder({
         <Chevron />
         <Icon />
         <span className="truncate">{name}</span>
+        {hasChanges && <span className="git-folder-dot" aria-hidden="true" />}
       </button>
       {expanded && <div className="file-branches">{children}</div>}
     </>
@@ -743,26 +892,41 @@ function FileFolder({
 function FileBranches({
   nodes,
   expanded,
+  git,
   toggle,
   open,
 }: {
   nodes: FileTreeNode<WorkspaceFile>[];
   expanded: (path: string) => boolean;
+  git?: WorkspaceGitLookup;
   toggle: (path: string) => void;
   open: (file: WorkspaceFile) => void;
 }) {
   return nodes.map((node) =>
     node.kind === "file" ? (
-      <FileRow key={node.path} file={node.file} name={node.name} open={open} />
+      <FileRow
+        key={node.path}
+        file={node.file}
+        name={node.name}
+        gitStatus={git?.isGitRepo ? git.statusByPath.get(node.file.path) : undefined}
+        open={open}
+      />
     ) : (
       <FileFolder
         key={node.path}
         name={node.name}
         title={node.path}
         expanded={expanded(node.path)}
+        hasChanges={git?.isGitRepo ? git.dirtyFolders.has(node.path) : undefined}
         toggle={() => toggle(node.path)}
       >
-        <FileBranches nodes={node.children} expanded={expanded} toggle={toggle} open={open} />
+        <FileBranches
+          nodes={node.children}
+          expanded={expanded}
+          git={git}
+          toggle={toggle}
+          open={open}
+        />
       </FileFolder>
     ),
   );
@@ -770,19 +934,41 @@ function FileBranches({
 
 const FILE_LIMIT = 100;
 
+function syntheticDeletedFile(
+  workspace: number,
+  directory: string,
+  relPath: string,
+  prefixed: boolean,
+): WorkspaceFile {
+  const { name, directory: relDir } = splitFilePath(relPath);
+  const rootName = directoryName(directory);
+  return {
+    workspace,
+    path: relPath,
+    name,
+    dir: prefixed ? (relDir ? `${rootName}/${relDir}` : rootName) : relDir,
+    label: prefixed ? `${rootName}/${relPath}` : relPath,
+    mimeType: "text/plain",
+    size: 0,
+  };
+}
+
 function FileBrowser({
   project,
   hidden,
+  gitByWorkspace,
   open,
 }: {
   project: ProjectSummary;
   hidden: boolean;
+  gitByWorkspace: ReadonlyMap<number, WorkspaceGitLookup>;
   open: (file: WorkspaceFile) => void;
 }) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [settledQuery, setSettledQuery] = useState("");
   const [workspacePath, setWorkspacePath] = useState("");
+  const [changedOnly, setChangedOnly] = useState(false);
   const folderKey = `eevee:file-folders:${project.id}`;
   const [toggled, setToggled] = useState<ReadonlySet<string>>(() => {
     try {
@@ -800,6 +986,16 @@ function FileBrowser({
   const selectedWorkspace = project.workspaces[selectedIndex];
   const needle = query.trim();
   const searching = needle.length > 0;
+  const changedCount = useMemo(() => {
+    let total = 0;
+    for (const [workspace, info] of gitByWorkspace) {
+      if (!info.isGitRepo) continue;
+      if (selectedIndex >= 0 && workspace !== selectedIndex) continue;
+      total += info.entries.length;
+    }
+    return total;
+  }, [gitByWorkspace, selectedIndex]);
+  const filterChanged = changedOnly && changedCount > 0;
   const loadTrees = useCallback(
     async (signal: AbortSignal) => {
       return Promise.all(
@@ -812,6 +1008,7 @@ function FileBrowser({
           return {
             directory,
             workspace,
+            files,
             nodes: buildFileTree(files),
             limited: files.length === FILE_LIMIT,
           };
@@ -839,13 +1036,46 @@ function FileBrowser({
     [project.id, selectedIndex, settledQuery],
   );
   const search = useQuery(loadSearch, project.updatedAt);
-  const resultFiles =
-    search.data?.query === needle && search.data.workspace === selectedIndex
-      ? search.data.files
-      : undefined;
-  const visibleTrees = trees.data?.filter(
-    ({ workspace }) => selectedIndex < 0 || workspace === selectedIndex,
-  );
+  const resultFiles = useMemo(() => {
+    const raw =
+      search.data?.query === needle && search.data.workspace === selectedIndex
+        ? search.data.files
+        : undefined;
+    if (!raw || !filterChanged) return raw;
+    return raw.filter((file) => {
+      const wsGit = gitByWorkspace.get(file.workspace);
+      return Boolean(wsGit?.isGitRepo && wsGit.statusByPath.has(file.path));
+    });
+  }, [search.data, needle, selectedIndex, filterChanged, gitByWorkspace]);
+  const visibleTrees = useMemo(() => {
+    const base = trees.data?.filter(
+      ({ workspace }) => selectedIndex < 0 || workspace === selectedIndex,
+    );
+    if (!base || !filterChanged) return base;
+    const prefixed = project.workspaces.length > 1;
+    return base
+      .map((tree) => {
+        const wsGit = gitByWorkspace.get(tree.workspace);
+        if (!wsGit?.isGitRepo || wsGit.entries.length === 0) {
+          return { ...tree, nodes: [] as FileTreeNode<WorkspaceFile>[], limited: false };
+        }
+        const existing = new Set(tree.files.map((file) => file.path));
+        const deletedFiles = wsGit.entries
+          .filter((entry) => entry.status === "D" && !existing.has(entry.relPath))
+          .map((entry) =>
+            syntheticDeletedFile(tree.workspace, tree.directory, entry.relPath, prefixed),
+          );
+        const combined = deletedFiles.length
+          ? buildFileTree([...tree.files, ...deletedFiles])
+          : tree.nodes;
+        return {
+          ...tree,
+          nodes: filterFileTree(combined, (file) => wsGit.statusByPath.has(file.path)),
+          limited: false,
+        };
+      })
+      .filter((tree) => tree.nodes.length > 0);
+  }, [trees.data, selectedIndex, filterChanged, gitByWorkspace, project.workspaces.length]);
   function toggle(directory: string, path: string) {
     const key = JSON.stringify([directory, path]);
     setToggled((current) => {
@@ -893,6 +1123,17 @@ function FileBrowser({
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
+        {changedCount > 0 && (
+          <button
+            type="button"
+            className="git-changed-chip"
+            aria-label={t("Show only changed files")}
+            aria-pressed={filterChanged}
+            onClick={() => setChangedOnly((current) => !current)}
+          >
+            {t("Changed ({count})", { count: changedCount })}
+          </button>
+        )}
       </div>
       <div className="scroll file-list">
         {searching ? (
@@ -905,6 +1146,7 @@ function FileBrowser({
             {project.workspaces.map((directory, index) => {
               const matches = resultFiles?.filter(({ workspace }) => workspace === index);
               if (!matches?.length) return null;
+              const wsGit = gitByWorkspace.get(index);
               return (
                 <section key={directory} className="file-group">
                   {project.workspaces.length > 1 && selectedIndex < 0 && (
@@ -920,6 +1162,7 @@ function FileBrowser({
                         file={file}
                         name={name}
                         directory={directory}
+                        gitStatus={wsGit?.isGitRepo ? wsGit.statusByPath.get(file.path) : undefined}
                         open={open}
                       />
                     );
@@ -934,20 +1177,24 @@ function FileBrowser({
             <ErrorLine message={trees.error} />
             {!visibleTrees && !trees.error && <Empty>{t("Loading…")}</Empty>}
             {visibleTrees?.length === 0 && <Empty>{t("No files found.")}</Empty>}
-            {visibleTrees?.map(({ directory, nodes, limited }) => {
-              const changed = (path: string) => toggled.has(JSON.stringify([directory, path]));
+            {visibleTrees?.map(({ directory, workspace, nodes, limited }) => {
+              const wsGit = gitByWorkspace.get(workspace);
+              const changed = (path: string) =>
+                filterChanged ? true : toggled.has(JSON.stringify([directory, path]));
               return (
                 <section key={directory} className="file-group">
                   <FileFolder
                     name={directoryName(directory)}
                     title={directory}
-                    expanded={!changed("")}
+                    expanded={filterChanged ? true : !toggled.has(JSON.stringify([directory, ""]))}
+                    hasChanges={wsGit?.isGitRepo ? wsGit.dirtyFolders.has("") : undefined}
                     toggle={() => toggle(directory, "")}
                   >
                     {!nodes.length && <Empty>{t("No files found.")}</Empty>}
                     <FileBranches
                       nodes={nodes}
                       expanded={changed}
+                      git={wsGit}
                       toggle={(path) => toggle(directory, path)}
                       open={open}
                     />

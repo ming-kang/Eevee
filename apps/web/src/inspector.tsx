@@ -8,7 +8,6 @@ import {
   ChevronRight,
   Circle,
   FileText,
-  GitFork,
   KanbanSquare,
   Maximize2,
   Minimize2,
@@ -37,7 +36,6 @@ import { Documents } from "./documents.tsx";
 import { workerDraftKey } from "./drafts.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
-import { Memory } from "./memory.tsx";
 import { thinkingLevelLabel } from "./model-picker-core.ts";
 import { usePickerPopover } from "./picker-popover.ts";
 import { showToast } from "./toast.tsx";
@@ -48,7 +46,6 @@ import { WorkerTasks } from "./worker-tasks.tsx";
 const tabs = [
   ["document", "Documents", FileText],
   ["board", "Board", KanbanSquare],
-  ["memory", "Memory", GitFork],
 ] as const;
 type Tab = (typeof tabs)[number][0];
 
@@ -760,7 +757,6 @@ export function Inspector({
           />
         </div>
       )}
-      {tab === "memory" && <Memory projectId={project.id} />}
     </aside>
   );
 }
