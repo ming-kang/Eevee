@@ -38,13 +38,13 @@ import { Markdown } from "./markdown.tsx";
 import { parseQuoteAnchor, type QuoteAnchor, splitLeadingQuote } from "./quote.ts";
 import { QuoteAnchorLabel, SelectionQuote } from "./selection-quote.tsx";
 import {
-  applyLiveTranscript,
   buildQuotedTargets,
   findMatches,
   formatMessageTime,
   isGroupedMessage,
   type Prose,
   reduceSettledTranscript,
+  splitLiveTranscript,
   type TranscriptItem,
 } from "./transcript.ts";
 import {
@@ -388,6 +388,10 @@ function outlineItems(items: readonly TranscriptItem[]) {
 
 const extractLeadingQuote = (text: string) => splitLeadingQuote(text).quote;
 
+const SettledRows = memo(function SettledRows({ rows }: { rows: readonly ReactNode[] }) {
+  return rows;
+});
+
 export const Transcript = memo(function Transcript({
   view,
   projectId,
@@ -455,8 +459,8 @@ export const Transcript = memo(function Transcript({
     return [...older.filter((entry) => !seen.has(entry.id)), ...current];
   }, [viewEntries, older]);
   const settledTranscript = useMemo(() => reduceSettledTranscript(entries), [entries]);
-  const items = useMemo(
-    () => applyLiveTranscript(settledTranscript, live),
+  const { prefix, tail } = useMemo(
+    () => splitLiveTranscript(settledTranscript, live),
     [settledTranscript, live],
   );
   const outline = useMemo(() => outlineItems(settledTranscript.finalItems), [settledTranscript]);
@@ -467,17 +471,22 @@ export const Transcript = memo(function Transcript({
         : undefined,
     [mode, settledTranscript],
   );
-  const matches = useMemo(
-    () => (findOpen ? findMatches(items, query) : []),
-    [findOpen, items, query],
+  const prefixMatches = useMemo(
+    () => (findOpen ? findMatches(prefix, query) : []),
+    [findOpen, prefix, query],
   );
-  const currentIndex = Math.min(index, Math.max(0, matches.length - 1));
-  const match = matches[currentIndex];
+  const tailMatches = useMemo(
+    () => (findOpen ? findMatches(tail, query) : []),
+    [findOpen, tail, query],
+  );
+  const matchCount = prefixMatches.length + tailMatches.length;
+  const currentIndex = Math.min(index, Math.max(0, matchCount - 1));
+  const match = prefixMatches[currentIndex] ?? tailMatches[currentIndex - prefixMatches.length];
   const matchKey = match?.key;
   const occurrence = match?.occurrence;
 
   function moveMatch(direction: number) {
-    if (matches.length) setIndex((currentIndex + matches.length + direction) % matches.length);
+    if (matchCount) setIndex((currentIndex + matchCount + direction) % matchCount);
   }
 
   function closeFind() {
@@ -568,8 +577,9 @@ export const Transcript = memo(function Transcript({
     [],
   );
 
+  const loaded = view !== undefined;
   useEffect(() => {
-    if (mode !== "chat" || !view) return;
+    if (mode !== "chat" || !loaded) return;
     const settledItems = settledTranscript.finalItems;
     if (!seenIncoming.current) {
       const initial = new Set<string>();
@@ -593,7 +603,7 @@ export const Transcript = memo(function Transcript({
     if (added > 0 && !nearEnd.current) {
       setUnreadCount((current) => current + added);
     }
-  }, [settledTranscript, mode, view]);
+  }, [settledTranscript, mode, loaded]);
 
   const handleWorkedExpand = useCallback(() => {
     nearEnd.current = false;
@@ -633,6 +643,92 @@ export const Transcript = memo(function Transcript({
   }
   const before = older[0]?.id ?? view?.entries[0]?.id;
   const chat = mode === "chat";
+  const conversationId = view?.conversation.id;
+  const matchGroupKey = match?.groupKey;
+  const groupedBoundary = isGroupedMessage(prefix.at(-1), tail[0]);
+  const renderRow = useCallback(
+    (item: TranscriptItem, grouped: boolean, groupedNext: boolean) =>
+      item.kind === "worked" ? (
+        <WorkedGroup
+          key={item.key}
+          item={item}
+          foldKey={JSON.stringify([projectId, conversationId, item.key])}
+          matchKey={matchGroupKey === item.key ? matchKey : undefined}
+          onExpand={handleWorkedExpand}
+        />
+      ) : item.kind === "date" ? (
+        <div className="date-divider" key={item.key} data-transcript-key={item.key}>
+          <span className="tabular-nums">
+            {item.date}
+            {chat && item.weekday ? ` · ${item.weekday}` : ""}
+          </span>
+        </div>
+      ) : item.kind === "compaction" ? (
+        <details
+          className="compaction-row"
+          key={item.key}
+          data-transcript-key={item.key}
+          open={matchKey === item.key || undefined}
+        >
+          <summary>
+            {t("Context compacted")}
+            {item.delta !== undefined && item.delta > 0 && (
+              <span className="tabular-nums">
+                {" "}
+                · {t("{count} tokens saved", { count: item.delta })}
+              </span>
+            )}
+          </summary>
+          {item.text && <Markdown source={item.text} />}
+        </details>
+      ) : item.kind === "error" && item.text === failureDetail ? null : (
+        <Message
+          key={item.key}
+          item={item}
+          mode={mode}
+          match={matchKey === item.key}
+          grouped={chat && grouped}
+          groupedNext={chat && groupedNext}
+          flashing={flashingKey === item.key}
+          quoteTarget={quoteTargets?.get(item.key)}
+          onJumpQuote={quoteTargets ? jumpToMessage : undefined}
+          noticeLabel={item.workerId ? workerNotice?.labelFor(item.workerId) : undefined}
+          onOpenNotice={workerNotice?.open}
+          quote={quote}
+          openQuoteAnchor={openQuoteAnchor}
+          speed={settled.get(item.key)}
+        />
+      ),
+    [
+      projectId,
+      conversationId,
+      matchGroupKey,
+      matchKey,
+      handleWorkedExpand,
+      chat,
+      t,
+      failureDetail,
+      mode,
+      flashingKey,
+      quoteTargets,
+      jumpToMessage,
+      workerNotice,
+      quote,
+      openQuoteAnchor,
+      settled,
+    ],
+  );
+  const prefixRows = useMemo(
+    () =>
+      prefix.map((item, i) =>
+        renderRow(
+          item,
+          isGroupedMessage(prefix[i - 1], item),
+          i === prefix.length - 1 ? groupedBoundary : isGroupedMessage(item, prefix[i + 1]),
+        ),
+      ),
+    [prefix, renderRow, groupedBoundary],
+  );
   const showTypingDots =
     chat &&
     Boolean(
@@ -680,13 +776,13 @@ export const Transcript = memo(function Transcript({
             }}
           />
           <span aria-live="polite">
-            {query.trim() ? `${matches.length ? currentIndex + 1 : 0} / ${matches.length}` : ""}
+            {query.trim() ? `${matchCount ? currentIndex + 1 : 0} / ${matchCount}` : ""}
           </span>
           <button
             className="transcript-action"
             type="button"
             aria-label={t("Previous match")}
-            disabled={!matches.length}
+            disabled={!matchCount}
             onClick={() => moveMatch(-1)}
           >
             <ChevronUp />
@@ -695,7 +791,7 @@ export const Transcript = memo(function Transcript({
             className="transcript-action"
             type="button"
             aria-label={t("Next match")}
-            disabled={!matches.length}
+            disabled={!matchCount}
             onClick={() => moveMatch(1)}
           >
             <ChevronDown />
@@ -777,57 +873,12 @@ export const Transcript = memo(function Transcript({
                 <span />
               </div>
             ))}
-          {items.map((item, itemIndex) =>
-            item.kind === "worked" ? (
-              <WorkedGroup
-                key={item.key}
-                item={item}
-                foldKey={JSON.stringify([projectId, view?.conversation.id, item.key])}
-                matchKey={match?.groupKey === item.key ? match.key : undefined}
-                onExpand={handleWorkedExpand}
-              />
-            ) : item.kind === "date" ? (
-              <div className="date-divider" key={item.key} data-transcript-key={item.key}>
-                <span className="tabular-nums">
-                  {item.date}
-                  {chat && item.weekday ? ` · ${item.weekday}` : ""}
-                </span>
-              </div>
-            ) : item.kind === "compaction" ? (
-              <details
-                className="compaction-row"
-                key={item.key}
-                data-transcript-key={item.key}
-                open={matchKey === item.key || undefined}
-              >
-                <summary>
-                  {t("Context compacted")}
-                  {item.delta !== undefined && item.delta > 0 && (
-                    <span className="tabular-nums">
-                      {" "}
-                      · {t("{count} tokens saved", { count: item.delta })}
-                    </span>
-                  )}
-                </summary>
-                {item.text && <Markdown source={item.text} />}
-              </details>
-            ) : item.kind === "error" && item.text === failureDetail ? null : (
-              <Message
-                key={item.key}
-                item={item}
-                mode={mode}
-                match={matchKey === item.key}
-                grouped={chat && isGroupedMessage(items[itemIndex - 1], item)}
-                groupedNext={chat && isGroupedMessage(item, items[itemIndex + 1])}
-                flashing={flashingKey === item.key}
-                quoteTarget={quoteTargets?.get(item.key)}
-                onJumpQuote={quoteTargets ? jumpToMessage : undefined}
-                noticeLabel={item.workerId ? workerNotice?.labelFor(item.workerId) : undefined}
-                onOpenNotice={workerNotice?.open}
-                quote={quote}
-                openQuoteAnchor={openQuoteAnchor}
-                speed={settled.get(item.key)}
-              />
+          <SettledRows rows={prefixRows} />
+          {tail.map((item, i) =>
+            renderRow(
+              item,
+              i === 0 ? groupedBoundary : isGroupedMessage(tail[i - 1], item),
+              isGroupedMessage(item, tail[i + 1]),
             ),
           )}
           {chat &&

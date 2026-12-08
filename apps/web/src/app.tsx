@@ -31,7 +31,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { api, invalidateQueryCache, useAction, useQuery, useStream } from "./api.ts";
+import { api, invalidateWorkspaceFiles, useAction, useQuery, useStream } from "./api.ts";
 import { ThemeToggle } from "./appearance.tsx";
 import { activeBoardWork, type BoardSelection, resolveBoardSelection } from "./board.ts";
 import {
@@ -120,7 +120,6 @@ function Workbench({
   edit,
   create,
   settings,
-  settingsOpen,
   report,
   overlay,
   setOverlay,
@@ -133,7 +132,6 @@ function Workbench({
   edit: (id?: string) => void;
   create: () => void;
   settings: (section?: SettingsSection) => void;
-  settingsOpen: boolean;
   report?: ReadinessReport;
   overlay?: Overlay;
   setOverlay: (overlay?: Overlay) => void;
@@ -399,6 +397,7 @@ function Workbench({
         else showToast("Quoted source is unavailable", quoteAnchorText(anchor));
         return;
       }
+      if (anchor.revision) return;
       const target = anchor.path.replaceAll("\\", "/");
       void api.listProjectFiles(project.id, { q: target, limit: 50 }).then(
         ({ files }) => {
@@ -777,7 +776,6 @@ function Workbench({
             start={openNav}
             end={openInspector}
             openModels={settings}
-            settingsOpen={settingsOpen}
             readiness={routerReadiness}
             activity={activityPill}
           />
@@ -930,7 +928,6 @@ export function App() {
   useEffect(() => {
     if (dialog?.kind === "settings") {
       return () => {
-        invalidateQueryCache();
         refreshReadiness();
       };
     }
@@ -1047,7 +1044,6 @@ export function App() {
           edit={editProject}
           create={newProject}
           settings={openSettings}
-          settingsOpen={dialog?.kind === "settings"}
           report={report}
           overlay={overlay}
           setOverlay={setOverlay}
@@ -1080,6 +1076,7 @@ export function App() {
             icon={editingProject ? getProjectIcon(editingProject.id) : undefined}
             close={closeDialog}
             deleted={(id) => {
+              invalidateWorkspaceFiles(id);
               const index = projects.findIndex((item) => item.id === id);
               const adjacent = projects[index + 1] ?? projects[index - 1];
               setProjects((current) => current.filter((item) => item.id !== id));
@@ -1096,6 +1093,7 @@ export function App() {
               refreshReadiness();
             }}
             saved={(saved, icon) => {
+              invalidateWorkspaceFiles(saved.id);
               setProjectIcon(saved.id, icon);
               setProjects((current) =>
                 current.some((item) => item.id === saved.id)

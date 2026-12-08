@@ -1,7 +1,7 @@
 import { type ConfigBundle, ConfigBundleSchema, parseWithSchema } from "@eevee/protocol";
 import { ChevronRight, Download, RefreshCw, Upload } from "lucide-react";
 import { useRef, useState } from "react";
-import { api, useAction, useQuery } from "./api.ts";
+import { api, invalidateModelCatalog, invalidateQueryCache, useAction, useQuery } from "./api.ts";
 import { Appearance } from "./appearance.tsx";
 import { useI18n } from "./i18n.tsx";
 import { refreshReadiness } from "./readiness.tsx";
@@ -93,6 +93,8 @@ function ConfigBackup() {
               onClick={() =>
                 void action.run(async () => {
                   await api.importConfig(pending.bundle);
+                  invalidateModelCatalog();
+                  invalidateQueryCache("model-profiles");
                   setPending(undefined);
                   setFeedback("Config imported");
                   refreshReadiness();

@@ -14,6 +14,7 @@ import {
   useImperativeHandle,
   useMemo,
   useRef,
+  useState,
 } from "react";
 import {
   ancestorDirPaths,
@@ -24,47 +25,40 @@ import { useI18n } from "./i18n.tsx";
 import { useTheme } from "./theme.ts";
 
 export type PierreFileTreeHandle = {
-  revealPath(path: string): void;
   collapseAll(): void;
   focusTree(): void;
 };
 
 export type PierreFileTreeProps = {
   readonly ref?: Ref<PierreFileTreeHandle>;
-  readonly projectId: string;
+  readonly expansionKey: string;
   readonly paths: readonly string[];
   readonly gitStatus: readonly PierreGitStatusEntry[];
   readonly rootDirs: readonly string[];
   readonly activePath?: string;
+  readonly reveal?: object;
+  readonly revealPath?: string;
   readonly searchQuery: string;
   readonly changedOnly: boolean;
   readonly onOpenPath: (path: string) => void;
   readonly onExpandedCountChange?: (hasExpanded: boolean) => void;
 };
 
-function readStoredExpanded(storageKey: string): string[] {
+function readStoredExpanded(storageKey: string): string[] | undefined {
   try {
     const raw = sessionStorage.getItem(storageKey);
-    if (!raw) return [];
+    if (!raw) return;
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
+    if (!Array.isArray(parsed)) return;
     return parsed.filter((item): item is string => typeof item === "string" && item.endsWith("/"));
-  } catch {
-    return [];
-  }
+  } catch {}
 }
 
-function collectExpandedDirectories(model: FileTreeModel): string[] {
+function visibleDirectories(model: FileTreeModel) {
   const count = model.getVisibleCount();
-  if (count === 0) return [];
-  const rows = model.getVisibleRows(0, count - 1);
-  const expanded: string[] = [];
-  for (const row of rows) {
-    if (row.kind === "directory" && row.isExpanded) {
-      expanded.push(row.path);
-    }
-  }
-  return expanded;
+  return count === 0
+    ? []
+    : model.getVisibleRows(0, count - 1).filter((row) => row.kind === "directory");
 }
 
 function pathsEqual(a: readonly string[], b: readonly string[]): boolean {
@@ -79,13 +73,37 @@ function isDirectoryHandle(item: FileTreeItemHandle | null): item is FileTreeDir
   return item !== null && "toggle" in item;
 }
 
+function collapseImplicitAncestors(model: FileTreeModel, expanded: ReadonlySet<string>) {
+  const collapsed = new Set<string>();
+  for (const path of expanded) {
+    for (const ancestor of ancestorDirPaths(path)) {
+      if (!expanded.has(ancestor)) collapsed.add(ancestor);
+    }
+  }
+  for (const path of collapsed) {
+    const item = model.getItem(path);
+    if (isDirectoryHandle(item)) item.collapse();
+  }
+}
+
+function focusTreeRow(model: FileTreeModel, path: string | null) {
+  const tree = model
+    .getFileTreeContainer()
+    ?.shadowRoot?.querySelector<HTMLElement>('[role="tree"]');
+  const row =
+    path && tree?.querySelector<HTMLElement>(`button[data-item-path="${CSS.escape(path)}"]`);
+  (row || tree)?.focus({ preventScroll: true });
+}
+
 export default function PierreFileTree({
   ref,
-  projectId,
+  expansionKey,
   paths,
   gitStatus,
   rootDirs,
   activePath,
+  reveal,
+  revealPath,
   searchQuery,
   changedOnly,
   onOpenPath,
@@ -93,18 +111,16 @@ export default function PierreFileTree({
 }: PierreFileTreeProps) {
   const { t } = useI18n();
   const { scheme } = useTheme();
-  const storageKey = `eevee:pierre-tree-open:${projectId}`;
+  const storageKey = `eevee:pierre-tree-open:${expansionKey}`;
 
   const onOpenPathRef = useRef(onOpenPath);
   onOpenPathRef.current = onOpenPath;
   const onExpandedCountChangeRef = useRef(onExpandedCountChange);
   onExpandedCountChangeRef.current = onExpandedCountChange;
-  const suppressSelectionOpenRef = useRef(false);
-  const lastOpenedViaSelectionRef = useRef<string | undefined>(undefined);
   const prevPathsRef = useRef<readonly string[]>(paths);
   const prevChangedOnlyRef = useRef(changedOnly);
-  const prevProjectIdRef = useRef(projectId);
-  const savedExpandedRef = useRef<string[] | undefined>(undefined);
+  const [savedExpanded] = useState(() => new Set(readStoredExpanded(storageKey) ?? rootDirs));
+  const restoringExpansion = useRef(false);
   const rootDirSet = useMemo(() => new Set(rootDirs), [rootDirs]);
   const rootDirSetRef = useRef(rootDirSet);
   rootDirSetRef.current = rootDirSet;
@@ -116,7 +132,7 @@ export default function PierreFileTree({
   const labels = useMemo<FileTreeLabelsOption>(
     () => ({
       searchPlaceholder: t("Search files…"),
-      containsGitStatusTitle: t("Contains modified files"),
+      containsGitStatusTitle: t("Contains changed files"),
       gitStatusTitles: {
         added: t("Added"),
         deleted: t("Deleted"),
@@ -131,9 +147,8 @@ export default function PierreFileTree({
 
   const initialExpandedPaths = useMemo(() => {
     if (changedOnly) return collectAllAncestorDirPaths(paths);
-    const merged = new Set<string>([...rootDirs, ...readStoredExpanded(storageKey)]);
-    return [...merged];
-  }, [changedOnly, paths, rootDirs, storageKey]);
+    return [...savedExpanded];
+  }, [changedOnly, paths, savedExpanded]);
 
   const { model } = useFileTree({
     paths,
@@ -146,20 +161,25 @@ export default function PierreFileTree({
     icons: { set: "complete", colored: true },
     fileTreeSearchMode: "hide-non-matches",
     labels,
-    onSelectionChange(selectedPaths) {
-      if (suppressSelectionOpenRef.current) return;
-      if (selectedPaths.length !== 1) return;
-      const selected = selectedPaths[0];
-      if (!selected || selected.endsWith("/")) return;
-      lastOpenedViaSelectionRef.current = selected;
-      queueMicrotask(() => {
-        if (lastOpenedViaSelectionRef.current === selected) {
-          lastOpenedViaSelectionRef.current = undefined;
-        }
-      });
-      onOpenPathRef.current(selected);
-    },
   });
+
+  const treeLabel = t("Workspace files");
+  useEffect(() => {
+    let observer: MutationObserver | undefined;
+    const frame = requestAnimationFrame(() => {
+      const shadow = model.getFileTreeContainer()?.shadowRoot;
+      if (!shadow) return;
+      const labelTree = () =>
+        shadow.querySelector('[role="tree"]')?.setAttribute("aria-label", treeLabel);
+      labelTree();
+      observer = new MutationObserver(labelTree);
+      observer.observe(shadow, { childList: true, subtree: true });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      observer?.disconnect();
+    };
+  }, [model, treeLabel]);
 
   useEffect(() => {
     model.setLabels(labels);
@@ -170,43 +190,32 @@ export default function PierreFileTree({
   }, [model, gitStatus]);
 
   useEffect(() => {
+    if (!prevChangedOnlyRef.current) collapseImplicitAncestors(model, savedExpanded);
+  }, [model, savedExpanded]);
+
+  useEffect(() => {
     const pathsChanged = !pathsEqual(prevPathsRef.current, paths);
     const modeChanged = prevChangedOnlyRef.current !== changedOnly;
-    const projectChanged = prevProjectIdRef.current !== projectId;
-    if (!pathsChanged && !modeChanged && !projectChanged) return;
-
-    let nextExpanded: string[];
-    if (changedOnly) {
-      if (!prevChangedOnlyRef.current && !projectChanged) {
-        savedExpandedRef.current = collectExpandedDirectories(model);
+    if (pathsChanged || modeChanged) {
+      const nextExpanded = changedOnly ? collectAllAncestorDirPaths(paths) : [...savedExpanded];
+      prevPathsRef.current = paths;
+      prevChangedOnlyRef.current = changedOnly;
+      restoringExpansion.current = true;
+      try {
+        model.resetPaths(paths, { initialExpandedPaths: nextExpanded });
+        if (!changedOnly) collapseImplicitAncestors(model, savedExpanded);
+      } finally {
+        restoringExpansion.current = false;
       }
-      nextExpanded = collectAllAncestorDirPaths(paths);
-    } else if (projectChanged) {
-      savedExpandedRef.current = undefined;
-      nextExpanded = [...new Set([...rootDirs, ...readStoredExpanded(storageKey)])];
-    } else if (modeChanged && savedExpandedRef.current) {
-      nextExpanded = [...new Set([...rootDirs, ...savedExpandedRef.current])];
-      savedExpandedRef.current = undefined;
-    } else {
-      const currentExpanded = collectExpandedDirectories(model);
-      nextExpanded = [...new Set([...rootDirs, ...currentExpanded])];
     }
-
-    prevPathsRef.current = paths;
-    prevChangedOnlyRef.current = changedOnly;
-    prevProjectIdRef.current = projectId;
-
-    suppressSelectionOpenRef.current = true;
-    try {
-      model.resetPaths(paths, { initialExpandedPaths: nextExpanded });
-      if (activePath) {
-        const item = model.getItem(activePath);
-        if (item && !item.isDirectory()) item.select();
-      }
-    } finally {
-      suppressSelectionOpenRef.current = false;
+    const currentSelected = model.getSelectedPaths();
+    if (currentSelected.length === 1 && currentSelected[0] === activePath) return;
+    for (const selected of currentSelected) {
+      if (selected !== activePath) model.getItem(selected)?.deselect();
     }
-  }, [model, paths, changedOnly, projectId, rootDirs, storageKey, activePath]);
+    const item = activePath ? model.getItem(activePath) : null;
+    if (item && !item.isDirectory()) item.select();
+  }, [model, activePath, paths, changedOnly, savedExpanded]);
 
   useEffect(() => {
     const trimmed = searchQuery.trim();
@@ -214,101 +223,70 @@ export default function PierreFileTree({
   }, [model, searchQuery]);
 
   useEffect(() => {
-    const currentSelected = model.getSelectedPaths();
-    if (!activePath) {
-      if (currentSelected.length === 0) return;
-      suppressSelectionOpenRef.current = true;
-      try {
-        for (const selected of currentSelected) {
-          model.getItem(selected)?.deselect();
-        }
-      } finally {
-        suppressSelectionOpenRef.current = false;
-      }
-      return;
-    }
-    if (currentSelected.length === 1 && currentSelected[0] === activePath) return;
-    const item = model.getItem(activePath);
-    if (!item || item.isDirectory()) return;
-    suppressSelectionOpenRef.current = true;
-    try {
-      for (const selected of currentSelected) {
-        if (selected !== activePath) model.getItem(selected)?.deselect();
-      }
-      item.select();
-    } finally {
-      suppressSelectionOpenRef.current = false;
-    }
-  }, [model, activePath]);
-
-  useEffect(() => {
-    let persistTimer: ReturnType<typeof setTimeout> | undefined;
-
+    let previous = "";
     const notifyAndPersist = () => {
-      const expanded = collectExpandedDirectories(model);
-      const hasSubfolders = expanded.some((dir) => !rootDirSetRef.current.has(dir));
+      const dirs = visibleDirectories(model);
+      const hasSubfolders = dirs.some(
+        (dir) => dir.isExpanded && !rootDirSetRef.current.has(dir.path),
+      );
       onExpandedCountChangeRef.current?.(hasSubfolders);
 
-      if (!changedOnlyRef.current && searchQueryRef.current.trim().length === 0) {
-        if (persistTimer !== undefined) clearTimeout(persistTimer);
-        persistTimer = setTimeout(() => {
-          persistTimer = undefined;
+      if (
+        !restoringExpansion.current &&
+        !changedOnlyRef.current &&
+        searchQueryRef.current.trim().length === 0
+      ) {
+        for (const dir of dirs) {
+          if (dir.isExpanded) savedExpanded.add(dir.path);
+          else savedExpanded.delete(dir.path);
+        }
+        const next = JSON.stringify([...savedExpanded]);
+        if (next !== previous) {
+          previous = next;
           try {
-            sessionStorage.setItem(storageKey, JSON.stringify(expanded));
+            sessionStorage.setItem(storageKey, next);
           } catch {}
-        }, 250);
+        }
       }
     };
 
     notifyAndPersist();
-    const unsubscribe = model.subscribe(notifyAndPersist);
+    return model.subscribe(notifyAndPersist);
+  }, [model, storageKey, savedExpanded]);
+
+  useEffect(() => {
+    if (!reveal || !revealPath) return;
+    let focusFrame: number | undefined;
+    const frame = requestAnimationFrame(() => {
+      for (const ancestor of ancestorDirPaths(revealPath)) {
+        const item = model.getItem(ancestor);
+        if (isDirectoryHandle(item) && !item.isExpanded()) item.expand();
+      }
+      model.scrollToPath(revealPath, { focus: true, offset: "center" });
+      focusFrame = requestAnimationFrame(() => focusTreeRow(model, revealPath));
+    });
     return () => {
-      unsubscribe();
-      if (persistTimer !== undefined) clearTimeout(persistTimer);
+      cancelAnimationFrame(frame);
+      if (focusFrame !== undefined) cancelAnimationFrame(focusFrame);
     };
-  }, [model, storageKey]);
+  }, [model, reveal, revealPath]);
 
   useImperativeHandle(
     ref,
     () => ({
-      revealPath(targetPath: string) {
-        for (const ancestor of ancestorDirPaths(targetPath)) {
-          const item = model.getItem(ancestor);
-          if (isDirectoryHandle(item) && !item.isExpanded()) {
-            item.expand();
-          }
-        }
-        const target = model.getItem(targetPath);
-        if (target && !target.isDirectory()) {
-          suppressSelectionOpenRef.current = true;
-          try {
-            for (const selected of model.getSelectedPaths()) {
-              if (selected !== targetPath) model.getItem(selected)?.deselect();
-            }
-            target.select();
-          } finally {
-            suppressSelectionOpenRef.current = false;
-          }
-        }
-        model.scrollToPath(targetPath, { focus: true, offset: "center" });
-      },
       collapseAll() {
-        suppressSelectionOpenRef.current = true;
-        try {
-          model.resetPaths(prevPathsRef.current, { initialExpandedPaths: rootDirs });
-        } finally {
-          suppressSelectionOpenRef.current = false;
+        if (!changedOnlyRef.current) {
+          savedExpanded.clear();
+          for (const root of rootDirs) savedExpanded.add(root);
         }
+        model.resetPaths(prevPathsRef.current, { initialExpandedPaths: rootDirs });
       },
       focusTree() {
-        const container = model.getFileTreeContainer();
-        const focused = container?.shadowRoot?.querySelector<HTMLElement>(
-          'button[data-item-focused="true"], button[data-type="item"]',
-        );
-        focused?.focus();
+        if (!model.getFocusedItem()) model.focusFirstItem();
+        focusTreeRow(model, model.getFocusedPath());
       },
     }),
-    [model, rootDirs],
+    [model, rootDirs, savedExpanded],
   );
 
   const handleHostClick = (event: MouseEvent<HTMLElement>) => {
@@ -318,10 +296,6 @@ export default function PierreFileTree({
       if (node.dataset.type !== "item") continue;
       const itemPath = node.dataset.itemPath;
       if (!itemPath || itemPath.endsWith("/")) return;
-      if (lastOpenedViaSelectionRef.current === itemPath) {
-        lastOpenedViaSelectionRef.current = undefined;
-        return;
-      }
       onOpenPathRef.current(itemPath);
       return;
     }
@@ -332,6 +306,7 @@ export default function PierreFileTree({
     const focused = model.getFocusedItem();
     if (!focused) return;
     event.preventDefault();
+    event.stopPropagation();
     if (isDirectoryHandle(focused)) {
       focused.toggle();
     } else {
@@ -351,7 +326,7 @@ export default function PierreFileTree({
       className="pierre-file-tree"
       style={hostStyle}
       onClick={handleHostClick}
-      onKeyDown={handleHostKeyDown}
+      onKeyDownCapture={handleHostKeyDown}
     />
   );
 }

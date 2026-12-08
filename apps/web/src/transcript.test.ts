@@ -10,6 +10,7 @@ import {
   isGroupedMessage,
   reduceSettledTranscript,
   reduceTranscript,
+  splitLiveTranscript,
   toolAction,
   toolDiff,
   toolSummary,
@@ -476,4 +477,14 @@ test("applyLiveTranscript preserves settled prefix identities across streaming t
       activeTools: [],
     }),
   );
+});
+
+test("live frames share the entire settled prefix array without rebuilding it", () => {
+  const settled = reduceSettledTranscript([entry(1, [user]), entry(2, [reply])]);
+  const live = { busy: true, partialText: "One", partialToolCalls: [], activeTools: [] };
+  const first = splitLiveTranscript(settled, live);
+  const second = splitLiveTranscript(settled, { ...live, partialText: "One more" });
+  assert.equal(first.prefix, settled.prefixItems);
+  assert.equal(second.prefix, first.prefix);
+  assert.notDeepEqual(first.tail, second.tail);
 });

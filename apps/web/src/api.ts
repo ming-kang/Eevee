@@ -1,5 +1,5 @@
 import { EeveeClient } from "@eevee/protocol/client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 export const api = new EeveeClient({ baseUrl: "" });
 export const errorMessage = (error: unknown) =>
@@ -21,7 +21,14 @@ export type QueryCacheOptions = {
   readonly staleTimeMs?: number;
 };
 
-const inFlightQueries = new WeakMap<object, Map<number, InFlightEntry>>();
+type QueryKey = {
+  generation: number;
+  listeners: Set<() => void>;
+  requests: number;
+};
+
+const queryKeys = new Map<string, QueryKey>();
+const inFlightQueries = new WeakMap<object, Map<string, InFlightEntry>>();
 const queryCache = new Map<string, CachedEntry>();
 const MAX_QUERY_CACHE = 64;
 
@@ -36,13 +43,106 @@ function writeQueryCache(key: string, data: unknown) {
 }
 
 export function invalidateQueryCache(prefix?: string) {
-  if (prefix === undefined) {
-    queryCache.clear();
-    return;
-  }
+  const matches = (key: string) => prefix === undefined || key.startsWith(prefix);
   for (const key of queryCache.keys()) {
-    if (key.startsWith(prefix)) queryCache.delete(key);
+    if (matches(key)) queryCache.delete(key);
   }
+  for (const [key, state] of queryKeys) {
+    if (!matches(key)) continue;
+    state.generation++;
+    for (const notify of state.listeners) notify();
+  }
+}
+
+function getQueryKey(key: string) {
+  let state = queryKeys.get(key);
+  if (!state) {
+    state = { generation: 0, listeners: new Set(), requests: 0 };
+    queryKeys.set(key, state);
+  }
+  return state;
+}
+
+export function invalidateModelCatalog() {
+  invalidateQueryCache("models:");
+  invalidateQueryCache("settings");
+}
+
+export function invalidateWorkspaceFiles(projectId: string) {
+  invalidateQueryCache(`file-tree:${projectId}:`);
+  invalidateQueryCache(`file-search:${projectId}:`);
+  invalidateQueryCache(`quick-open:${projectId}:`);
+}
+
+function pruneQueryKey(key: string, state: QueryKey) {
+  if (!state.requests && !state.listeners.size) queryKeys.delete(key);
+}
+
+export function subscribeToQuery(key: string, notify: () => void) {
+  const state = getQueryKey(key);
+  state.listeners.add(notify);
+  return () => {
+    state.listeners.delete(notify);
+    pruneQueryKey(key, state);
+  };
+}
+
+export function fetchQuery<T>(
+  load: (signal: AbortSignal) => Promise<T>,
+  revision: number,
+  cacheKey?: string,
+) {
+  const state = cacheKey ? getQueryKey(cacheKey) : undefined;
+  const generation = state?.generation;
+  const id = JSON.stringify([revision, cacheKey, generation]);
+  let flights = inFlightQueries.get(load);
+  if (!flights) {
+    flights = new Map();
+    inFlightQueries.set(load, flights);
+  }
+  const activeFlights = flights;
+  let entry = activeFlights.get(id);
+  if (!entry) {
+    const controller = new AbortController();
+    if (state) state.requests++;
+    const created: InFlightEntry = {
+      controller,
+      subscribers: 0,
+      promise: Promise.resolve().then(() => load(controller.signal)),
+    };
+    activeFlights.set(id, created);
+    const cleanup = () => {
+      if (activeFlights.get(id) === created) activeFlights.delete(id);
+      if (cacheKey && state) {
+        state.requests--;
+        pruneQueryKey(cacheKey, state);
+      }
+    };
+    void created.promise.then((data) => {
+      if (cacheKey && generation === state?.generation && !controller.signal.aborted) {
+        writeQueryCache(cacheKey, data);
+      }
+      cleanup();
+    }, cleanup);
+    entry = created;
+  }
+  const current = entry;
+  current.subscribers++;
+  return {
+    promise: current.promise as Promise<T>,
+    isCurrent: () => generation === state?.generation,
+    release() {
+      current.subscribers--;
+      if (current.subscribers === 0 && activeFlights.get(id) === current) {
+        activeFlights.delete(id);
+        current.controller.abort();
+      }
+    },
+  };
+}
+
+export function readQueryCache(key: string) {
+  return queryCache.get(key);
 }
 
 export function useQuery<T>(
@@ -53,6 +153,15 @@ export function useQuery<T>(
 ) {
   const cacheKey = options?.cacheKey;
   const staleTimeMs = options?.staleTimeMs;
+  const subscribe = useCallback(
+    (notify: () => void) => (cacheKey && enabled ? subscribeToQuery(cacheKey, notify) : () => {}),
+    [cacheKey, enabled],
+  );
+  const getGeneration = useCallback(
+    () => (cacheKey ? (queryKeys.get(cacheKey)?.generation ?? 0) : 0),
+    [cacheKey],
+  );
+  const generation = useSyncExternalStore(subscribe, getGeneration, getGeneration);
   const [result, setResult] = useState<{ data?: T; error?: string }>(() => {
     if (cacheKey) {
       const cached = queryCache.get(cacheKey);
@@ -71,7 +180,7 @@ export function useQuery<T>(
       const cached = cacheKey ? queryCache.get(cacheKey) : undefined;
       setResult(cached ? { data: cached.data as T } : {});
     }
-    if (!enabled) return;
+    if (!enabled || generation !== getGeneration()) return;
 
     if (cacheKey && revision === 0 && staleTimeMs !== undefined) {
       const cached = queryCache.get(cacheKey);
@@ -83,47 +192,26 @@ export function useQuery<T>(
       }
     }
 
-    let byRevision = inFlightQueries.get(load);
-    if (!byRevision) {
-      byRevision = new Map();
-      inFlightQueries.set(load, byRevision);
-    }
-    let entry = byRevision.get(revision);
-    if (!entry) {
-      const controller = new AbortController();
-      const created: InFlightEntry = {
-        controller,
-        subscribers: 0,
-        promise: Promise.resolve().then(() => load(controller.signal)),
-      };
-      byRevision.set(revision, created);
-      created.promise.finally(() => {
-        if (byRevision.get(revision) === created) byRevision.delete(revision);
-      });
-      entry = created;
-    }
-    entry.subscribers++;
+    const current = fetchQuery(load, revision, cacheKey);
     let active = true;
-    const current = entry;
-    current.promise.then(
+    void current.promise.then(
       (data) => {
-        if (cacheKey) writeQueryCache(cacheKey, data);
-        if (active) setResult({ data: data as T });
+        if (active && current.isCurrent()) setResult({ data });
       },
       (error) => {
-        if (active) setResult((previous) => ({ data: previous.data, error: errorMessage(error) }));
+        if (active && current.isCurrent()) {
+          setResult((previous) => ({ data: previous.data, error: errorMessage(error) }));
+        }
       },
     );
     return () => {
       active = false;
-      current.subscribers--;
-      if (current.subscribers <= 0) {
-        if (byRevision.get(revision) === current) byRevision.delete(revision);
-        current.controller.abort();
-      }
+      current.release();
     };
-  }, [load, revision, enabled, cacheKey, staleTimeMs]);
-  return result;
+  }, [load, revision, enabled, cacheKey, staleTimeMs, generation, getGeneration]);
+  if (lastLoad.current === load && lastCacheKey.current === cacheKey) return result;
+  const cached = cacheKey ? queryCache.get(cacheKey) : undefined;
+  return cached ? { data: cached.data as T } : {};
 }
 
 export function useStream<T>(

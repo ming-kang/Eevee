@@ -32,7 +32,7 @@ import {
   X,
 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
-import { api, useAction, useQuery } from "./api.ts";
+import { api, invalidateQueryCache, useAction, useQuery } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 import { ModelCascader } from "./model-picker.tsx";
@@ -130,6 +130,7 @@ function Roles({
     void action.run(async () => {
       try {
         await api.patchSettings({ models: next });
+        invalidateQueryCache("settings");
         refreshReadiness();
         showToast("Settings saved");
       } catch (error) {
@@ -190,6 +191,7 @@ function ProfileEditor({
     void builtinAction.run(async () => {
       try {
         const saved = await api.putModelProfiles(next);
+        invalidateQueryCache("model-profiles");
         setPersisted(saved);
         refreshReadiness();
         showToast("Settings saved");
@@ -260,6 +262,7 @@ function ProfileEditor({
               const validated = validateCustomProfiles(custom, t);
               const next = replaceCustomModelProfiles(persisted, validated);
               const saved = await api.putModelProfiles(next);
+              invalidateQueryCache("model-profiles");
               setPersisted(saved);
             }}
           >
@@ -426,6 +429,7 @@ function ContextBudget({ settings }: { settings: EngineSettings }) {
               ]),
           );
           await api.patchSettings(patch);
+          invalidateQueryCache("settings");
           setSaved(values);
         }}
       >

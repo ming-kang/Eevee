@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  ancestorDirPaths,
-  buildPierreTreeData,
-  collectAllAncestorDirPaths,
+  diffQuotePath,
   extractSelectedDiffLines,
   extractSelectedFileLines,
   parseUnifiedDiff,
+} from "./document-quote.ts";
+import {
+  ancestorDirPaths,
+  buildPierreTreeData,
+  collectAllAncestorDirPaths,
   type WorkspaceGitInfo,
 } from "./file-tree.ts";
 
@@ -149,6 +152,42 @@ test("buildPierreTreeData disambiguates duplicate multi-workspace names and supp
     { path: "app/src/index.ts", status: "modified" },
     { path: "app (2)/src/new.ts", status: "untracked" },
   ]);
+});
+
+test("generated workspace names do not collide with natural names", () => {
+  const data = buildPierreTreeData({
+    snapshots: ["repo", "repo", "repo (2)"].map((rootName, workspace) => ({
+      workspace,
+      rootName,
+      paths: ["README.md"],
+      truncated: false,
+      total: 1,
+    })),
+    workspaceCount: 3,
+    selectedWorkspace: -1,
+    gitByWorkspace: new Map(),
+    changedOnly: false,
+  });
+  assert.deepEqual(data.rootDirs, ["repo/", "repo (3)/", "repo (2)/"]);
+  assert.deepEqual(
+    data.paths.map((path) => data.resolveFile(path)?.workspace),
+    [0, 1, 2],
+  );
+});
+
+test("diff quotes reject mixed sides and use the old path for a rename", () => {
+  const diff = {
+    relPath: "new.ts",
+    prevRelPath: "old.ts",
+    diff: "",
+    oldContent: "old",
+    newContent: "new",
+  };
+  assert.equal(
+    extractSelectedDiffLines(diff, { start: 1, end: 1, side: "additions", endSide: "deletions" }),
+    undefined,
+  );
+  assert.equal(diffQuotePath(diff, { start: 1, end: 1, side: "deletions" }), "old.ts");
 });
 
 test("parseUnifiedDiff tracks old and new line numbers across hunks", () => {

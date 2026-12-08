@@ -7,7 +7,7 @@ import type {
 } from "@eevee/protocol";
 import { CircleAlert, Plus, RefreshCw, RotateCcw, Search, Trash2 } from "lucide-react";
 import { useCallback, useState } from "react";
-import { api, useAction, useQuery } from "../api.ts";
+import { api, invalidateModelCatalog, useAction, useQuery } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 import type { LocaleKey } from "../i18n-core.ts";
 import { type ProviderCategory, providerCategories, visibleProviders } from "../provider-form.ts";
@@ -154,6 +154,7 @@ export function ProvidersTab() {
           catalog={catalog.data}
           close={() => setAdded(false)}
           added={(provider) => {
+            invalidateModelCatalog();
             refreshReadiness();
             showToast("Provider saved");
             setCreated(provider);
@@ -193,6 +194,7 @@ function ProviderPane({
   const action = useAction();
   const provider = updated ?? data?.provider ?? created;
   async function refresh() {
+    invalidateModelCatalog();
     refreshReadiness();
     const [detail] = await Promise.all([api.getProviderDetail(id), reloadList()]);
     setUpdated(detail.provider);
@@ -290,8 +292,10 @@ function ProviderPane({
                   const response = await api.deleteProvider(id);
                   refreshReadiness();
                   setConfirm(false);
-                  if (provider.kind === "custom") await deleted();
-                  else {
+                  if (provider.kind === "custom") {
+                    invalidateModelCatalog();
+                    await deleted();
+                  } else {
                     setAffected(response.affectedRoles ?? []);
                     await refresh();
                     setConfigRevision((value) => value + 1);

@@ -6,7 +6,7 @@ import type {
 } from "@eevee/protocol";
 import { FlaskConical, Pencil, Plus, ScanSearch, Search } from "lucide-react";
 import { useCallback, useState } from "react";
-import { api, useAction, useQuery } from "../api.ts";
+import { api, invalidateModelCatalog, useAction, useQuery } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 import { showToast } from "../toast.tsx";
 import { Dialog, Empty, ErrorLine } from "../ui.tsx";
@@ -74,7 +74,11 @@ function ProbeModels({
                     reasoning,
                   }),
                 );
-                change((await api.importProviderModels(provider.id, { models })).provider);
+                const { provider: updated } = await api.importProviderModels(provider.id, {
+                  models,
+                });
+                invalidateModelCatalog();
+                change(updated);
                 showToast("Model saved");
                 close();
               })

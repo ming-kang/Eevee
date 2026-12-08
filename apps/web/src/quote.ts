@@ -32,15 +32,16 @@ export function splitLeadingQuote(text: string): { quote?: string; body: string 
 }
 
 export type QuoteAnchor =
-  | { kind: "file"; path: string; start?: number; end?: number }
+  | { kind: "file"; path: string; start?: number; end?: number; revision?: "HEAD" }
   | { kind: "note"; id: string; title?: string };
 
 export function quoteAnchorLabel(anchor: QuoteAnchor) {
   if (anchor.kind === "note")
     return `@note-${anchor.id.replace(/^note-/, "")}${anchor.title ? ` · ${anchor.title}` : ""}`;
-  if (anchor.start === undefined) return anchor.path;
+  const revision = anchor.revision ? ` (${anchor.revision})` : "";
+  if (anchor.start === undefined) return anchor.path + revision;
   const end = anchor.end !== undefined && anchor.end > anchor.start ? `-${anchor.end}` : "";
-  return `${anchor.path}:${anchor.start}${end}`;
+  return `${anchor.path}:${anchor.start}${end}${revision}`;
 }
 
 export function anchoredQuote(anchor: QuoteAnchor, text: string) {
@@ -68,7 +69,9 @@ export function parseQuoteAnchor(quote: string): { anchor?: QuoteAnchor; excerpt
     const title = note[2]?.trim();
     return { anchor: { kind: "note", id: note[1], ...(title ? { title } : {}) }, excerpt };
   }
-  const ranged = FILE_ANCHOR.exec(label);
+  const historical = label.endsWith(" (HEAD)");
+  const source = historical ? label.slice(0, -" (HEAD)".length) : label;
+  const ranged = FILE_ANCHOR.exec(source);
   if (ranged?.[1] && ranged[2]) {
     const start = Number(ranged[2]);
     const end = ranged[3] === undefined ? undefined : Number(ranged[3]);
@@ -77,6 +80,7 @@ export function parseQuoteAnchor(quote: string): { anchor?: QuoteAnchor; excerpt
         anchor: {
           kind: "file",
           path: ranged[1],
+          ...(historical ? { revision: "HEAD" } : {}),
           start,
           ...(end !== undefined && end > start ? { end } : {}),
         },
@@ -84,8 +88,11 @@ export function parseQuoteAnchor(quote: string): { anchor?: QuoteAnchor; excerpt
       };
     }
   }
-  if (/^\S(?:[^\n]*\S)?$/.test(label) && !/\s{2}/.test(label) && FILE_LIKE.test(label)) {
-    return { anchor: { kind: "file", path: label }, excerpt };
+  if (/^\S(?:[^\n]*\S)?$/.test(source) && !/\s{2}/.test(source) && FILE_LIKE.test(source)) {
+    return {
+      anchor: { kind: "file", path: source, ...(historical ? { revision: "HEAD" } : {}) },
+      excerpt,
+    };
   }
   return { excerpt: quote };
 }

@@ -117,6 +117,7 @@ type LoopState = {
   results: Map<string, FlatMessage["message"]>;
   pairedResults: Set<string>;
   used: Set<string>;
+  priorUsed?: ReadonlySet<string>;
   turnStartedAt?: number;
   lastActivityAt?: number;
 };
@@ -197,7 +198,7 @@ function reduceMessagesSlice(
     at?: number,
     preparing = false,
   ) {
-    if (state.used.has(id)) return;
+    if (state.priorUsed?.has(id) || state.used.has(id)) return;
     state.used.add(id);
     const result = state.results.get(id);
     const slot = active?.get(id);
@@ -508,10 +509,12 @@ export function reduceSettledTranscript(entries: readonly EntryRecordPayload[]):
   };
 }
 
-export function applyLiveTranscript(
+const NO_TAIL: readonly TranscriptItem[] = [];
+
+export function splitLiveTranscript(
   settled: SettledTranscript,
   live?: Live,
-): readonly TranscriptItem[] {
+): { prefix: readonly TranscriptItem[]; tail: readonly TranscriptItem[] } {
   if (
     !live ||
     (!live.busy &&
@@ -521,7 +524,7 @@ export function applyLiveTranscript(
       !live.activeTools.length &&
       !live.nestedTools?.length)
   ) {
-    return settled.finalItems;
+    return { prefix: settled.finalItems, tail: NO_TAIL };
   }
 
   const touchesPrefix =
@@ -534,16 +537,19 @@ export function applyLiveTranscript(
       live.partialToolCalls.some((call) => settled.prefixUnpairedResultIds.has(call.id)));
 
   if (touchesPrefix) {
-    return reduceMessagesSlice(
-      settled.messages,
-      {
-        results: settled.results,
-        pairedResults: settled.pairedResults,
-        used: new Set(),
-      },
-      live,
-      false,
-    ).items;
+    return {
+      prefix: NO_TAIL,
+      tail: reduceMessagesSlice(
+        settled.messages,
+        {
+          results: settled.results,
+          pairedResults: settled.pairedResults,
+          used: new Set(),
+        },
+        live,
+        false,
+      ).items,
+    };
   }
 
   const { items: tailItems } = reduceMessagesSlice(
@@ -551,14 +557,23 @@ export function applyLiveTranscript(
     {
       results: settled.results,
       pairedResults: settled.pairedResults,
-      used: new Set(settled.prefixUsed),
+      used: new Set(),
+      priorUsed: settled.prefixUsed,
       turnStartedAt: settled.tailTurnStartedAt,
       lastActivityAt: settled.tailLastActivityAt,
     },
     live,
     false,
   );
-  return tailItems.length ? [...settled.prefixItems, ...tailItems] : settled.prefixItems;
+  return { prefix: settled.prefixItems, tail: tailItems };
+}
+
+export function applyLiveTranscript(
+  settled: SettledTranscript,
+  live?: Live,
+): readonly TranscriptItem[] {
+  const { prefix, tail } = splitLiveTranscript(settled, live);
+  return tail.length ? [...prefix, ...tail] : prefix;
 }
 
 export function reduceTranscript(

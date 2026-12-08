@@ -1,7 +1,7 @@
 import type { ProjectSummary, WorkspaceFile } from "@eevee/protocol";
 import { ChevronsDownUp, Folder, LocateFixed, RefreshCw, Search } from "lucide-react";
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, invalidateQueryCache, useQuery } from "./api.ts";
+import { api, invalidateWorkspaceFiles, useQuery } from "./api.ts";
 import { directoryBreadcrumbs } from "./directory-browser-core.ts";
 import { buildPierreTreeData, type WorkspaceGitInfo } from "./file-tree.ts";
 import { useI18n } from "./i18n.tsx";
@@ -35,17 +35,21 @@ export const FileExplorer = memo(function FileExplorer({
   const [query, setQuery] = useState("");
   const [workspacePath, setWorkspacePath] = useState("");
   const [changedOnly, setChangedOnly] = useState(false);
-  const [treeRevision, setTreeRevision] = useState(0);
+  const [reveal, setReveal] = useState<{ workspace: number; path: string }>();
+  const [settledNeedle, setSettledNeedle] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const [hasExpandedSubfolders, setHasExpandedSubfolders] = useState(false);
 
   const forceRefreshRef = useRef(false);
   const treeRef = useRef<PierreFileTreeHandle>(null);
+  const rankedResults = useRef<HTMLUListElement>(null);
 
   const selectedIndex = project.workspaces.indexOf(workspacePath);
   const selectedWorkspace = project.workspaces[selectedIndex];
   const workspacesSignature = useMemo(() => project.workspaces.join("\0"), [project.workspaces]);
   const cacheKey = `file-tree:${project.id}:${workspacesSignature}`;
+  const expansionKey =
+    selectedWorkspace === undefined ? project.id : JSON.stringify([project.id, selectedWorkspace]);
 
   const loadTree = useCallback(
     async (signal: AbortSignal) => {
@@ -63,7 +67,7 @@ export const FileExplorer = memo(function FileExplorer({
     [project.id],
   );
 
-  const treeQuery = useQuery(loadTree, project.updatedAt + treeRevision, active, {
+  const treeQuery = useQuery(loadTree, project.updatedAt, active, {
     cacheKey,
     staleTimeMs: 10_000,
   });
@@ -103,7 +107,8 @@ export const FileExplorer = memo(function FileExplorer({
     [activeFile, treeData],
   );
 
-  const needle = query.trim().toLowerCase();
+  const search = query.trim().replaceAll("\\", "/");
+  const needle = search.toLowerCase();
   const matchingFilePaths = useMemo(() => {
     if (!needle) return undefined;
     const matches: string[] = [];
@@ -116,6 +121,59 @@ export const FileExplorer = memo(function FileExplorer({
   }, [needle, treeData.paths]);
 
   const noSearchMatches = Boolean(needle) && matchingFilePaths?.length === 0;
+  const searchOnServer =
+    active &&
+    Boolean(search) &&
+    !filterChanged &&
+    (treeData.truncated ||
+      (treeQuery.data?.workspaces.length ?? 0) <
+        (selectedIndex < 0 ? project.workspaces.length : 1) ||
+      noSearchMatches);
+
+  useEffect(() => {
+    if (!searchOnServer) return;
+    const timer = setTimeout(() => setSettledNeedle(search), 100);
+    return () => clearTimeout(timer);
+  }, [search, searchOnServer]);
+
+  const loadSearch = useCallback(
+    async (signal: AbortSignal) =>
+      (
+        await api.listProjectFiles(project.id, {
+          q: settledNeedle,
+          workspace: selectedIndex < 0 ? undefined : selectedIndex,
+          limit: 100,
+          signal,
+        })
+      ).files,
+    [project.id, selectedIndex, settledNeedle],
+  );
+  const searching = searchOnServer && search === settledNeedle;
+  const searchResult = useQuery(loadSearch, 0, searching, {
+    cacheKey: `file-search:${project.id}:${selectedIndex}:${settledNeedle}`,
+    staleTimeMs: 10_000,
+  });
+  const rankedFiles = useMemo(() => {
+    if (!searching || !searchResult.data?.length) return undefined;
+    const ranked = searchResult.data;
+    const keys = new Set(ranked.map((file) => treeData.toTreePath(file.workspace, file.path)));
+    const localChanges = treeData.gitStatus.flatMap(({ path }) => {
+      if (keys.has(path) || !path.toLowerCase().includes(needle)) return [];
+      const file = treeData.resolveFile(path);
+      return file ? [file] : [];
+    });
+    return [...ranked, ...localChanges];
+  }, [searching, searchResult.data, treeData, needle]);
+  const pendingSearch =
+    searchOnServer && (!searching || (!searchResult.data && !searchResult.error));
+  const revealPath = reveal ? treeData.toTreePath(reveal.workspace, reveal.path) : undefined;
+  const treePaths = useMemo(
+    () =>
+      revealPath && !treeData.paths.includes(revealPath)
+        ? [...treeData.paths, revealPath]
+        : treeData.paths,
+    [revealPath, treeData.paths],
+  );
 
   useEffect(() => {
     if (selectedIndex < 0 && workspacePath !== "") {
@@ -134,16 +192,17 @@ export const FileExplorer = memo(function FileExplorer({
   const handleRefresh = useCallback(() => {
     forceRefreshRef.current = true;
     setRefreshing(true);
-    invalidateQueryCache(cacheKey);
-    setTreeRevision((current) => current + 1);
+    invalidateWorkspaceFiles(project.id);
     onRefreshGit();
-  }, [cacheKey, onRefreshGit]);
+  }, [project.id, onRefreshGit]);
 
   const handleRevealActive = useCallback(() => {
-    if (!activeTreePath) return;
-    if (query) setQuery("");
-    treeRef.current?.revealPath(activeTreePath);
-  }, [activeTreePath, query]);
+    if (!activeFile) return;
+    setQuery("");
+    setChangedOnly(false);
+    if (selectedIndex !== activeFile.workspace) setWorkspacePath("");
+    setReveal({ ...activeFile });
+  }, [activeFile, selectedIndex]);
 
   const handleCollapseAll = useCallback(() => {
     treeRef.current?.collapseAll();
@@ -187,15 +246,24 @@ export const FileExplorer = memo(function FileExplorer({
             aria-label={t("Search workspace files")}
             placeholder={t("Search files…")}
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => {
+              setReveal(undefined);
+              setQuery(event.target.value);
+            }}
             onKeyDown={(event) => {
               if (event.key === "Escape" && query) {
                 event.preventDefault();
                 setQuery("");
+              } else if (event.key === "Enter" && rankedFiles?.length === 1 && rankedFiles[0]) {
+                event.preventDefault();
+                open(rankedFiles[0]);
+              } else if (event.key === "ArrowDown" && rankedFiles) {
+                event.preventDefault();
+                rankedResults.current?.querySelector("button")?.focus();
               } else if (event.key === "ArrowDown" && !noSearchMatches) {
                 event.preventDefault();
                 treeRef.current?.focusTree();
-              } else if (event.key === "Enter" && matchingFilePaths) {
+              } else if (event.key === "Enter" && !rankedFiles && matchingFilePaths) {
                 const onlyFile = matchingFilePaths.filter((p) => !p.endsWith("/"));
                 if (onlyFile.length === 1 && onlyFile[0]) {
                   event.preventDefault();
@@ -216,7 +284,7 @@ export const FileExplorer = memo(function FileExplorer({
             {t("Changed ({count})", { count: changedCount })}
           </button>
         )}
-        {activeTreePath && (
+        {activeFile && (
           <button
             type="button"
             className="icon"
@@ -251,10 +319,29 @@ export const FileExplorer = memo(function FileExplorer({
         </button>
       </div>
       <ErrorLine message={treeQuery.error} />
+      {searching && <ErrorLine message={searchResult.error} />}
       <div className="file-tree-viewport">
-        {!treeQuery.data && !treeQuery.error ? (
+        {rankedFiles ? (
+          <ul
+            ref={rankedResults}
+            className="scroll h-full"
+            aria-label={t("Search workspace files")}
+          >
+            {rankedFiles.map((file) => (
+              <li key={JSON.stringify([file.workspace, file.path])}>
+                <button
+                  type="button"
+                  className="button w-full justify-start"
+                  onClick={() => open(file)}
+                >
+                  <span className="truncate">{file.label}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (!treeQuery.data && !treeQuery.error) || (pendingSearch && noSearchMatches) ? (
           <Empty>{t("Loading…")}</Empty>
-        ) : treeData.paths.length === 0 ? (
+        ) : treePaths.length === 0 ? (
           <Empty>{t("No files found.")}</Empty>
         ) : (
           <>
@@ -263,12 +350,15 @@ export const FileExplorer = memo(function FileExplorer({
               <Suspense fallback={<Empty>{t("Loading…")}</Empty>}>
                 <PierreFileTree
                   ref={treeRef}
-                  projectId={project.id}
-                  paths={treeData.paths}
+                  key={expansionKey}
+                  expansionKey={expansionKey}
+                  paths={treePaths}
                   gitStatus={treeData.gitStatus}
                   rootDirs={treeData.rootDirs}
                   activePath={activeTreePath}
-                  searchQuery={query}
+                  reveal={revealPath ? reveal : undefined}
+                  revealPath={revealPath}
+                  searchQuery={search}
                   changedOnly={filterChanged}
                   onOpenPath={handleOpenTreePath}
                   onExpandedCountChange={setHasExpandedSubfolders}
@@ -277,10 +367,7 @@ export const FileExplorer = memo(function FileExplorer({
             </div>
             {treeData.truncated && !filterChanged && (
               <div className="file-tree-footer">
-                {t("Showing first {shown} of {total} items.", {
-                  shown: treeData.paths.length,
-                  total: treeData.total,
-                })}
+                {t("File list is incomplete. Search to find more files.")}
               </div>
             )}
           </>

@@ -1,6 +1,7 @@
 import { BookOpen, FileText, Quote } from "lucide-react";
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { composedSelectionRange } from "./document-quote.ts";
 import { useI18n } from "./i18n.tsx";
 import { type QuoteAnchor, quoteAnchorLabel } from "./quote.ts";
 
@@ -38,9 +39,9 @@ export function SelectionQuote({
         clearSelection();
         return;
       }
-      const range = selection.getRangeAt(0);
+      const range = composedSelectionRange(selection, panel);
       const text = selection.toString().trim();
-      if (!panel.contains(range.startContainer) || !panel.contains(range.endContainer) || !text) {
+      if (!range || !text) {
         clearSelection();
         return;
       }
@@ -113,7 +114,7 @@ export function QuoteAnchorLabel({
       <span>{label}</span>
     </>
   );
-  return open ? (
+  return open && !(anchor.kind === "file" && anchor.revision) ? (
     <button
       type="button"
       className="quote-anchor"

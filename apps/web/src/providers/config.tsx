@@ -5,7 +5,7 @@ import type {
 } from "@eevee/protocol";
 import { Settings2 } from "lucide-react";
 import { useState } from "react";
-import { api, useAction } from "../api.ts";
+import { api, invalidateModelCatalog, useAction } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 import {
   connectionDefaults,
@@ -69,6 +69,7 @@ export function ProviderConfig({
               patch.compat = jsonObject(compat, t("Compatibility options"), t);
             if (Object.keys(patch).length) {
               const response = await api.updateProvider(provider.id, patch);
+              invalidateModelCatalog();
               const config = response.provider.config;
               setFields({
                 name: config?.name ?? "",

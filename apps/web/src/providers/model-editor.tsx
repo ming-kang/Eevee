@@ -6,7 +6,7 @@ import {
 } from "@eevee/protocol";
 import { ScanSearch, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { api, useAction } from "../api.ts";
+import { api, invalidateModelCatalog, useAction } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 import { Select } from "../select.tsx";
 import { showToast } from "../toast.tsx";
@@ -51,6 +51,7 @@ export function ModelEditor({
             const response = model
               ? await api.updateProviderModel(provider.id, model.id, input)
               : await api.createProviderModel(provider.id, input);
+            invalidateModelCatalog();
             changed(response);
             showToast("Model saved");
           });
@@ -288,9 +289,11 @@ export function ModelEditor({
               disabled={busy}
               onClick={() => {
                 if (!confirm) return setConfirm(true);
-                void action.run(async () =>
-                  changed(await api.deleteProviderModel(provider.id, model.id)),
-                );
+                void action.run(async () => {
+                  const response = await api.deleteProviderModel(provider.id, model.id);
+                  invalidateModelCatalog();
+                  changed(response);
+                });
               }}
             >
               <Trash2 />

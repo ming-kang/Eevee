@@ -21,9 +21,11 @@ import {
   X,
 } from "lucide-react";
 import {
+  Component,
   type Dispatch,
   lazy,
   memo,
+  type ReactNode,
   type SetStateAction,
   Suspense,
   useCallback,
@@ -74,6 +76,28 @@ const utf8Encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 const MAX_MOUNTED_FILE_TABS = 5;
+
+type PreviewBoundaryProps = {
+  resetOn: unknown;
+  fallback: ReactNode;
+  children: ReactNode;
+};
+
+class PreviewBoundary extends Component<PreviewBoundaryProps> {
+  override state = { failed: false, source: this.props.resetOn };
+
+  static getDerivedStateFromProps(props: PreviewBoundaryProps, state: PreviewBoundary["state"]) {
+    return state.source === props.resetOn ? null : { failed: false, source: props.resetOn };
+  }
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  override render() {
+    return this.state.failed ? this.props.fallback : this.props.children;
+  }
+}
 
 function useDirtyWarning(dirty: boolean) {
   useEffect(() => {
@@ -285,19 +309,20 @@ const DiffView = memo(function DiffView({
   if (diffResult.error) return <ErrorLine message={diffResult.error} />;
   if (!diffResult.data) return <Empty>{t("Loading…")}</Empty>;
   if (diffResult.data.binary) return <Empty>{t("Binary file changed.")}</Empty>;
-  const hasContents =
-    diffResult.data.oldContent !== undefined || diffResult.data.newContent !== undefined;
-  if (!hasContents && !diffResult.data.diff) return <Empty>{t("No changes.")}</Empty>;
-
   return (
-    <Suspense fallback={<Empty>{t("Loading…")}</Empty>}>
-      <PierreDiffView
-        data={diffResult.data}
-        revision={revision}
-        quotePath={quotePath}
-        quote={quote}
-      />
-    </Suspense>
+    <PreviewBoundary
+      resetOn={diffResult.data}
+      fallback={<Empty>{t("Diff content is unavailable.")}</Empty>}
+    >
+      <Suspense fallback={<Empty>{t("Loading…")}</Empty>}>
+        <PierreDiffView
+          projectId={projectId}
+          data={diffResult.data}
+          quotePath={quotePath}
+          quote={quote}
+        />
+      </Suspense>
+    </PreviewBoundary>
   );
 });
 
@@ -653,15 +678,22 @@ const FilePreview = memo(function FilePreview({
                 delimiter={file.mimeType === "text/csv" ? "," : "\t"}
               />
             ) : (
-              <Suspense fallback={<Empty>{t("Loading…")}</Empty>}>
-                <PierreCodeView
-                  name={file.name}
-                  content={result.data.content}
-                  cacheKey={`${file.workspace}:${file.path}:${revision}`}
-                  quotePath={file.label || file.path}
-                  quote={quote}
-                />
-              </Suspense>
+              <PreviewBoundary
+                resetOn={result.data}
+                fallback={<Empty>{t("Code preview is unavailable.")}</Empty>}
+              >
+                <Suspense fallback={<Empty>{t("Loading…")}</Empty>}>
+                  <PierreCodeView
+                    projectId={projectId}
+                    workspace={file.workspace}
+                    relPath={file.path}
+                    name={file.name}
+                    content={result.data.content}
+                    quotePath={file.label || file.path}
+                    quote={quote}
+                  />
+                </Suspense>
+              </PreviewBoundary>
             ))
           )}
         </>

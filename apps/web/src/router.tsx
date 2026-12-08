@@ -3,6 +3,7 @@ import {
   MAX_ATTACHMENT_BYTES,
   MAX_MESSAGE_ATTACHMENTS,
   type MessageAttachment,
+  type ModelChoice,
   type Note,
   type ProjectSummary,
   parseConversationView,
@@ -25,7 +26,6 @@ import {
   memo,
   type ReactNode,
   useCallback,
-  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
@@ -96,18 +96,22 @@ const tokens = new Intl.NumberFormat("en", { notation: "compact", maximumFractio
 const compactTokens = (value: number) => tokens.format(value).toLowerCase();
 const utf8Encoder = new TextEncoder();
 
+type ContextUsageProps = {
+  provider?: string;
+  modelId?: string;
+  entries?: ConversationViewPayload["entries"];
+  compacting: boolean;
+  compactionPolicy?: unknown;
+};
+
 const ContextUsageMeter = memo(function ContextUsageMeter({
-  view,
-}: {
-  view?: ConversationViewPayload;
-}) {
+  provider,
+  modelId,
+  entries,
+  compacting,
+  compactionPolicy,
+}: ContextUsageProps) {
   const { t } = useI18n();
-  const {
-    agent: { model },
-    live,
-  } = parseConversationView(view);
-  const provider = model?.provider;
-  const modelId = model?.modelId;
   const load = useCallback(
     (signal: AbortSignal) =>
       provider ? api.listModels({ provider, signal }) : Promise.resolve({ models: [] }),
@@ -122,7 +126,6 @@ const ContextUsageMeter = memo(function ContextUsageMeter({
       data?.models.find((item) => item.provider === provider && item.id === modelId)?.contextWindow,
     [data, provider, modelId],
   );
-  const entries = view?.entries;
   const used = useMemo(() => {
     if (!entries || !provider || !modelId) return undefined;
     for (let i = entries.length - 1; i >= 0; i--) {
@@ -144,19 +147,19 @@ const ContextUsageMeter = memo(function ContextUsageMeter({
     }
     return undefined;
   }, [entries, provider, modelId]);
-  if (!model || !contextWindow || used === undefined || used <= 0)
-    return live.compacting ? (
+  if (!provider || !modelId || !contextWindow || used === undefined || used <= 0)
+    return compacting ? (
       <span className="context-meter" data-warm="true">
         {t("Compacting")}
       </span>
     ) : null;
-  const policy = asRecord(asRecord(view?.docs?.["pi.agent"]).compaction);
+  const policy = asRecord(compactionPolicy);
   const state = contextMeterState({
     used,
     contextWindow,
-    provider: model.provider,
-    modelId: model.modelId,
-    compacting: live.compacting,
+    provider,
+    modelId,
+    compacting,
     compactionPolicy: {
       ...policy,
       modelOverrides: asRecord(policy.modelOverrides),
@@ -167,7 +170,7 @@ const ContextUsageMeter = memo(function ContextUsageMeter({
       {...state}
       used={used}
       contextWindow={contextWindow}
-      compacting={live.compacting}
+      compacting={compacting}
     />
   );
 });
@@ -313,41 +316,24 @@ const categoryIcons = { note: FileText, ticket: TicketIcon, file: File };
 const loadAvailableModels = (signal: AbortSignal) => api.listModels({ available: true, signal });
 
 const RouterModelPicker = memo(function RouterModelPicker({
-  view,
+  model,
   readiness,
   openModels,
-  settingsOpen,
 }: {
-  view?: ConversationViewPayload;
+  model?: ModelChoice;
   readiness?: RouterReadiness;
   openModels: (section: "models" | "providers") => void;
-  settingsOpen: boolean;
 }) {
   const { t } = useI18n();
-  const wasOpen = useRef(settingsOpen);
-  const [revision, setRevision] = useState(0);
-  useEffect(() => {
-    if (wasOpen.current && !settingsOpen) setRevision((current) => current + 1);
-    wasOpen.current = settingsOpen;
-  }, [settingsOpen]);
-  const { data } = useQuery(loadAvailableModels, revision, true, {
+  const { data } = useQuery(loadAvailableModels, 0, true, {
     cacheKey: "models:available",
     staleTimeMs: 30_000,
   });
-  const { data: settings } = useQuery(api.getSettings, revision, true, {
+  const { data: settings } = useQuery(api.getSettings, 0, true, {
     cacheKey: "settings",
     staleTimeMs: 30_000,
   });
-  const [saved, setSaved] = useState<typeof settings>();
   const action = useAction();
-  useLayoutEffect(() => {
-    if (settingsOpen) setSaved(undefined);
-  }, [settingsOpen]);
-  const agent = parseConversationView(view).agent;
-  const active = agent.model && {
-    ...agent.model,
-    ...(agent.thinkingLevel ? { thinkingLevel: agent.thinkingLevel } : {}),
-  };
   if (!data?.models.length) {
     return (
       <button
@@ -364,14 +350,14 @@ const RouterModelPicker = memo(function RouterModelPicker({
   return (
     <ModelCascader
       models={data.models}
-      value={(saved ?? settings)?.models?.router ?? active ?? null}
+      value={settings?.models?.router ?? model ?? null}
       placement="up"
       manage={() => openModels("providers")}
       disabled={action.busy}
       onChange={(router) =>
         void action.run(async () => {
           try {
-            setSaved(await api.patchSettings({ models: { router } }));
+            await api.patchSettings({ models: { router } });
             invalidateQueryCache("settings");
             refreshReadiness();
           } catch (error) {
@@ -390,7 +376,10 @@ const Composer = memo(function Composer({
   projectId,
   notes,
   tickets,
-  view,
+  model,
+  entries,
+  compacting,
+  compactionPolicy,
   hidden,
   quoteRequest,
   textarea,
@@ -398,13 +387,15 @@ const Composer = memo(function Composer({
   stopping,
   readiness,
   openModels,
-  settingsOpen,
   openQuoteAnchor,
 }: {
   projectId: string;
   notes: Note[];
   tickets: Ticket[];
-  view?: ConversationViewPayload;
+  model?: ModelChoice;
+  entries?: ConversationViewPayload["entries"];
+  compacting: boolean;
+  compactionPolicy?: unknown;
   hidden: boolean;
   quoteRequest?: { text: string };
   textarea: React.RefObject<HTMLTextAreaElement | null>;
@@ -412,7 +403,6 @@ const Composer = memo(function Composer({
   stopping: boolean;
   readiness?: RouterReadiness;
   openModels: (section: "models" | "providers") => void;
-  settingsOpen: boolean;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
 }) {
   const { t } = useI18n();
@@ -889,14 +879,15 @@ const Composer = memo(function Composer({
           >
             <Paperclip />
           </button>
-          <RouterModelPicker
-            view={view}
-            readiness={readiness}
-            openModels={openModels}
-            settingsOpen={settingsOpen}
-          />
+          <RouterModelPicker model={model} readiness={readiness} openModels={openModels} />
           <div className="composer-actions">
-            <ContextUsageMeter view={view} />
+            <ContextUsageMeter
+              provider={model?.provider}
+              modelId={model?.modelId}
+              entries={entries}
+              compacting={compacting}
+              compactionPolicy={compactionPolicy}
+            />
             {stop && (
               <button
                 type="button"
@@ -953,7 +944,6 @@ export const Router = memo(function Router({
   activity,
   readiness,
   openModels,
-  settingsOpen,
   start,
   end,
 }: {
@@ -974,7 +964,6 @@ export const Router = memo(function Router({
   activity?: ReactNode;
   readiness?: RouterReadiness;
   openModels: (section: "models" | "providers") => void;
-  settingsOpen: boolean;
   start?: ReactNode;
   end?: ReactNode;
 }) {
@@ -986,7 +975,7 @@ export const Router = memo(function Router({
     [projectId],
   );
   const { view, error } = useConversation(connect);
-  const action = useAction();
+  const { run, busy, error: actionError } = useAction();
   const textarea = useRef<HTMLTextAreaElement>(null);
   const parsed = parseConversationView(view);
   const queued = useMemo(() => pendingUserInputs(parsed.queuedInputs), [parsed.queuedInputs]);
@@ -995,11 +984,11 @@ export const Router = memo(function Router({
       ? t(livePhaseLabel(parsed.live))
       : undefined;
   const restore = useCallback(
-    (run: () => Promise<RestoreRouterInputsResponse>) => {
+    (request: () => Promise<RestoreRouterInputsResponse>) => {
       const store = getDraftStore(draftKey);
       if (store.snapshot().busy) return;
-      void action.run(async () => {
-        const { restored } = await run();
+      void run(async () => {
+        const { restored } = await request();
         if (restored.length) {
           store.change((current) => ({
             ...current,
@@ -1009,7 +998,7 @@ export const Router = memo(function Router({
         }
       });
     },
-    [action, draftKey],
+    [run, draftKey],
   );
   const withdrawQueued = useCallback(
     (id: number) => restore(() => api.withdrawRouterInput(projectId, id)),
@@ -1023,14 +1012,14 @@ export const Router = memo(function Router({
     () =>
       failed
         ? {
-            busy: action.busy,
+            busy,
             run: () =>
-              void action.run(async () => {
+              void run(async () => {
                 await api.retryRouter(projectId);
               }),
           }
         : undefined,
-    [failed, action, projectId],
+    [failed, busy, run, projectId],
   );
   const workerNotice = useMemo<WorkerNoticeResolver>(
     () => ({
@@ -1097,7 +1086,7 @@ export const Router = memo(function Router({
           {end}
         </div>
       </header>
-      <ErrorLine message={action.error || error} />
+      <ErrorLine message={actionError || error} />
       {pendingInbox > 0 && (
         <button className="pending-inbox" type="button" onClick={openInbox}>
           <span className="attention-dot" aria-hidden="true" />
@@ -1112,7 +1101,7 @@ export const Router = memo(function Router({
         hidden={hidden}
         mode="chat"
         queued={queued}
-        withdrawing={action.busy}
+        withdrawing={busy}
         onWithdrawQueued={withdrawQueued}
         quote={quote}
         openQuoteAnchor={openQuoteAnchor}
@@ -1129,11 +1118,13 @@ export const Router = memo(function Router({
           hidden={hidden}
           quoteRequest={quoteRequest}
           textarea={textarea}
-          view={view}
-          stopping={action.busy}
+          model={parsed.agent.model}
+          entries={view?.entries}
+          compacting={parsed.live.compacting}
+          compactionPolicy={asRecord(view?.docs?.["pi.agent"]).compaction}
+          stopping={busy}
           readiness={readiness}
           openModels={openModels}
-          settingsOpen={settingsOpen}
           openQuoteAnchor={openQuoteAnchor}
           stop={running ? stopRouter : undefined}
         />

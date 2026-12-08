@@ -1,7 +1,6 @@
 import type {
   GitFileStatusCode,
   WorkspaceFile,
-  WorkspaceGitDiffResponse,
   WorkspaceGitEntry,
   WorkspaceTreeSnapshot,
 } from "@eevee/protocol";
@@ -26,34 +25,14 @@ export type PierreGitStatusEntry = {
   readonly status: PierreGitStatus;
 };
 
-export type LineRangeSelection = {
-  readonly start: number;
-  readonly end: number;
-  readonly side?: "additions" | "deletions";
-  readonly endSide?: "additions" | "deletions";
-};
-
-export type ExtractedLineSelection = {
-  readonly text: string;
-  readonly start: number;
-  readonly end: number;
-};
-
-export type DiffLine =
-  | { kind: "hunk"; text: string }
-  | { kind: "meta"; text: string }
-  | { kind: "add"; text: string; newLine: number }
-  | { kind: "del"; text: string; oldLine: number }
-  | { kind: "ctx"; text: string; oldLine: number; newLine: number };
-
 export function splitFilePath(path: string) {
-  const parts = path.split(/[/\\]+/);
+  const parts = path.split("/");
   const name = parts.pop() ?? "";
   return { name, directory: parts.join("/") };
 }
 
 export function ancestorDirPaths(path: string): string[] {
-  const normalized = path.replaceAll("\\", "/").replace(/\/+$/, "");
+  const normalized = path.replace(/\/+$/, "");
   const parts = normalized.split("/");
   parts.pop();
   const ancestors: string[] = [];
@@ -97,19 +76,15 @@ export function mapGitStatusToPierre(code: GitFileStatusCode): PierreGitStatus {
 function uniqueRootSegments(
   items: readonly { readonly workspace: number; readonly rootName: string }[],
 ): Map<number, string> {
-  const counts = new Map<string, number>();
-  for (const item of items) {
-    counts.set(item.rootName, (counts.get(item.rootName) ?? 0) + 1);
-  }
+  const name = ({ rootName, workspace }: (typeof items)[number]) =>
+    rootName || `workspace-${workspace + 1}`;
+  const reserved = new Set(items.map(name));
   const seen = new Map<string, number>();
   const result = new Map<number, string>();
   for (const item of items) {
-    const base = item.rootName || `workspace-${item.workspace + 1}`;
-    if ((counts.get(item.rootName) ?? 0) <= 1) {
-      result.set(item.workspace, base);
-      continue;
-    }
-    const next = (seen.get(base) ?? 0) + 1;
+    const base = name(item);
+    let next = (seen.get(base) ?? 0) + 1;
+    while (next > 1 && reserved.has(`${base} (${next})`)) next++;
     seen.set(base, next);
     result.set(item.workspace, next === 1 ? base : `${base} (${next})`);
   }
@@ -121,7 +96,6 @@ export type PierreTreeData = {
   readonly gitStatus: readonly PierreGitStatusEntry[];
   readonly rootDirs: readonly string[];
   readonly truncated: boolean;
-  readonly total: number;
   readonly resolveFile: (treePath: string) => WorkspaceFile | undefined;
   readonly toTreePath: (workspace: number, relPath: string) => string | undefined;
 };
@@ -149,7 +123,6 @@ export function buildPierreTreeData(params: {
   const paths: string[] = [];
   const gitStatus: PierreGitStatusEntry[] = [];
   let truncated = false;
-  let total = 0;
 
   const addPath = (path: string) => {
     if (!path || pathSet.has(path)) return;
@@ -176,10 +149,8 @@ export function buildPierreTreeData(params: {
         addPath(treePath);
         gitStatus.push({ path: treePath, status: mapGitStatusToPierre(entry.status) });
       }
-      total += gitEntries.length;
     } else {
       if (snap.truncated) truncated = true;
-      total += snap.total;
       if (snap.paths.length === 0 && prefix) {
         addPath(prefix);
       } else {
@@ -250,132 +221,7 @@ export function buildPierreTreeData(params: {
     gitStatus,
     rootDirs,
     truncated,
-    total,
     resolveFile,
     toTreePath,
-  };
-}
-
-const HUNK_HEADER = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
-
-export function parseUnifiedDiff(raw: string): DiffLine[] {
-  if (!raw) return [];
-  const lines = raw.replace(/\r\n/g, "\n").split("\n");
-  if (lines.at(-1) === "") lines.pop();
-  const result: DiffLine[] = [];
-  let oldLine = 0;
-  let newLine = 0;
-  let inHunk = false;
-
-  for (const line of lines) {
-    const hunk = HUNK_HEADER.exec(line);
-    if (hunk) {
-      oldLine = Number(hunk[1]);
-      newLine = Number(hunk[2]);
-      inHunk = true;
-      result.push({ kind: "hunk", text: line });
-      continue;
-    }
-    if (!inHunk) {
-      if (
-        line.startsWith("diff --git ") ||
-        line.startsWith("index ") ||
-        line.startsWith("--- ") ||
-        line.startsWith("+++ ") ||
-        line.startsWith("new file mode ") ||
-        line.startsWith("deleted file mode ") ||
-        line.startsWith("old mode ") ||
-        line.startsWith("new mode ") ||
-        line.startsWith("rename ") ||
-        line.startsWith("similarity ")
-      ) {
-        continue;
-      }
-      result.push({ kind: "meta", text: line });
-      continue;
-    }
-    if (line.startsWith("+")) {
-      result.push({ kind: "add", text: line.slice(1), newLine });
-      newLine += 1;
-    } else if (line.startsWith("-")) {
-      result.push({ kind: "del", text: line.slice(1), oldLine });
-      oldLine += 1;
-    } else if (line.startsWith(" ")) {
-      result.push({ kind: "ctx", text: line.slice(1), oldLine, newLine });
-      oldLine += 1;
-      newLine += 1;
-    } else if (line.startsWith("\\")) {
-      result.push({ kind: "meta", text: line });
-    }
-  }
-
-  return result;
-}
-
-function splitContentLines(content: string): string[] {
-  if (content.length === 0) return [];
-  const lines = content.replace(/\r\n/g, "\n").split("\n");
-  if (lines.at(-1) === "") lines.pop();
-  return lines;
-}
-
-export function extractSelectedFileLines(
-  content: string,
-  range: Pick<LineRangeSelection, "start" | "end">,
-): ExtractedLineSelection | undefined {
-  const lines = splitContentLines(content);
-  if (lines.length === 0) return undefined;
-  const start = Math.max(1, Math.min(range.start, range.end));
-  const end = Math.min(lines.length, Math.max(range.start, range.end));
-  if (start > end) return undefined;
-  const text = lines.slice(start - 1, end).join("\n");
-  if (!text.trim()) return undefined;
-  return { text, start, end };
-}
-
-export function extractSelectedDiffLines(
-  data: Pick<WorkspaceGitDiffResponse, "diff" | "oldContent" | "newContent">,
-  range: LineRangeSelection,
-): ExtractedLineSelection | undefined {
-  const preferDeletions = range.side === "deletions" && range.endSide !== "additions";
-
-  if (data.oldContent !== undefined || data.newContent !== undefined) {
-    const primary = preferDeletions ? data.oldContent : data.newContent;
-    const fallback = preferDeletions ? data.newContent : data.oldContent;
-    const target = primary ?? fallback;
-    if (target != null) {
-      return extractSelectedFileLines(target, range);
-    }
-  }
-
-  const parsed = parseUnifiedDiff(data.diff);
-  if (parsed.length === 0) return undefined;
-  const minLine = Math.min(range.start, range.end);
-  const maxLine = Math.max(range.start, range.end);
-  const picked: string[] = [];
-  const lineNumbers: number[] = [];
-
-  for (const line of parsed) {
-    if (line.kind === "hunk" || line.kind === "meta") continue;
-    const lineNum = preferDeletions
-      ? line.kind === "del" || line.kind === "ctx"
-        ? line.oldLine
-        : undefined
-      : line.kind === "add" || line.kind === "ctx"
-        ? line.newLine
-        : undefined;
-    if (lineNum !== undefined && lineNum >= minLine && lineNum <= maxLine) {
-      picked.push(line.text);
-      lineNumbers.push(lineNum);
-    }
-  }
-
-  if (picked.length === 0) return undefined;
-  const text = picked.join("\n");
-  if (!text.trim()) return undefined;
-  return {
-    text,
-    start: Math.min(...lineNumbers),
-    end: Math.max(...lineNumbers),
   };
 }
