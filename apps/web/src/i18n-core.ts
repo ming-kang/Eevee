@@ -627,6 +627,11 @@ const zhCN = {
   "Jump to quoted message": "跳转到原消息",
   "Worker update": "Worker 回报",
   "{count} unread": "{count} 条未读",
+  "Refresh files": "刷新文件",
+  "Collapse folders": "全部折叠",
+  "Reveal active file": "定位当前文件",
+  "Empty folder.": "空文件夹。",
+  "Showing first {shown} of {total} items.": "仅显示前 {shown} / {total} 项。",
 };
 
 export type LocaleKey = keyof typeof zhCN;

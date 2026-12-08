@@ -1,5 +1,73 @@
 import type { WorkspaceFile } from "@eevee/protocol";
 
+const extMime: Record<string, string> = {
+  c: "text/x-c",
+  cc: "text/x-c++",
+  cjs: "text/javascript",
+  cpp: "text/x-c++",
+  cs: "text/x-csharp",
+  css: "text/css",
+  csv: "text/csv",
+  tsv: "text/tab-separated-values",
+  go: "text/x-go",
+  graphql: "text/x-graphql",
+  h: "text/x-c",
+  hpp: "text/x-c++",
+  htm: "text/html",
+  html: "text/html",
+  ini: "text/plain",
+  java: "text/x-java",
+  js: "text/javascript",
+  json: "application/json",
+  jsonl: "application/jsonl",
+  jsx: "text/jsx",
+  kt: "text/x-kotlin",
+  lock: "text/plain",
+  log: "text/plain",
+  lua: "text/x-lua",
+  md: "text/markdown",
+  mdx: "text/markdown",
+  mjs: "text/javascript",
+  mts: "text/typescript",
+  php: "text/x-php",
+  py: "text/x-python",
+  rb: "text/x-ruby",
+  rs: "text/x-rust",
+  sh: "text/x-sh",
+  sql: "text/x-sql",
+  swift: "text/x-swift",
+  toml: "text/x-toml",
+  ts: "text/typescript",
+  tsx: "text/tsx",
+  txt: "text/plain",
+  vue: "text/x-vue",
+  xml: "text/xml",
+  yaml: "text/yaml",
+  yml: "text/yaml",
+  zig: "text/x-zig",
+  avif: "image/avif",
+  bmp: "image/bmp",
+  gif: "image/gif",
+  ico: "image/x-icon",
+  jpeg: "image/jpeg",
+  jpg: "image/jpeg",
+  png: "image/png",
+  svg: "image/svg+xml",
+  tif: "image/tiff",
+  tiff: "image/tiff",
+  webp: "image/webp",
+  pdf: "application/pdf",
+  xls: "application/vnd.ms-excel",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+};
+
+export function mimeForFilename(name: string): string {
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0) return "text/plain";
+  const ext = name.slice(dot + 1).toLowerCase();
+  return extMime[ext] ?? "application/octet-stream";
+}
+
 export function previewKind(mime: string) {
   if (mime === "application/pdf") return "pdf";
   if (mime === "text/html") return "html";

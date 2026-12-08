@@ -11,22 +11,77 @@ type InFlightEntry = {
   subscribers: number;
 };
 
+type CachedEntry = {
+  data: unknown;
+  at: number;
+};
+
+export type QueryCacheOptions = {
+  readonly cacheKey?: string;
+  readonly staleTimeMs?: number;
+};
+
 const inFlightQueries = new WeakMap<object, Map<number, InFlightEntry>>();
+const queryCache = new Map<string, CachedEntry>();
+const MAX_QUERY_CACHE = 64;
+
+function writeQueryCache(key: string, data: unknown) {
+  queryCache.delete(key);
+  queryCache.set(key, { data, at: Date.now() });
+  while (queryCache.size > MAX_QUERY_CACHE) {
+    const oldest = queryCache.keys().next().value;
+    if (oldest === undefined) break;
+    queryCache.delete(oldest);
+  }
+}
+
+export function invalidateQueryCache(prefix?: string) {
+  if (prefix === undefined) {
+    queryCache.clear();
+    return;
+  }
+  for (const key of queryCache.keys()) {
+    if (key.startsWith(prefix)) queryCache.delete(key);
+  }
+}
 
 export function useQuery<T>(
   load: (signal: AbortSignal) => Promise<T>,
   revision = 0,
   enabled = true,
+  options?: QueryCacheOptions,
 ) {
-  const [result, setResult] = useState<{ data?: T; error?: string }>({});
+  const cacheKey = options?.cacheKey;
+  const staleTimeMs = options?.staleTimeMs;
+  const [result, setResult] = useState<{ data?: T; error?: string }>(() => {
+    if (cacheKey) {
+      const cached = queryCache.get(cacheKey);
+      if (cached) return { data: cached.data as T };
+    }
+    return {};
+  });
   const lastLoad = useRef(load);
+  const lastCacheKey = useRef(cacheKey);
   useEffect(() => {
     const loadChanged = lastLoad.current !== load;
-    if (loadChanged) {
+    const keyChanged = lastCacheKey.current !== cacheKey;
+    if (loadChanged || keyChanged) {
       lastLoad.current = load;
-      setResult({});
+      lastCacheKey.current = cacheKey;
+      const cached = cacheKey ? queryCache.get(cacheKey) : undefined;
+      setResult(cached ? { data: cached.data as T } : {});
     }
     if (!enabled) return;
+
+    if (cacheKey && revision === 0 && staleTimeMs !== undefined) {
+      const cached = queryCache.get(cacheKey);
+      if (cached && Date.now() - cached.at < staleTimeMs) {
+        setResult((previous) =>
+          previous.data === cached.data && !previous.error ? previous : { data: cached.data as T },
+        );
+        return;
+      }
+    }
 
     let byRevision = inFlightQueries.get(load);
     if (!byRevision) {
@@ -52,6 +107,7 @@ export function useQuery<T>(
     const current = entry;
     current.promise.then(
       (data) => {
+        if (cacheKey) writeQueryCache(cacheKey, data);
         if (active) setResult({ data: data as T });
       },
       (error) => {
@@ -66,7 +122,7 @@ export function useQuery<T>(
         current.controller.abort();
       }
     };
-  }, [load, revision, enabled]);
+  }, [load, revision, enabled, cacheKey, staleTimeMs]);
   return result;
 }
 

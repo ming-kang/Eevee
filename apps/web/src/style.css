@@ -572,14 +572,47 @@
   .search { @apply relative; }
   .search svg { @apply pointer-events-none absolute left-5 size-4 text-subtle; }
   .search input { @apply py-1.5 pl-8; }
-  .file-list { @apply p-3; }
+  .file-explorer-tools { @apply gap-1 px-2.5; }
+  .file-explorer-tools .search { @apply flex min-w-0 items-center; }
+  .file-explorer-tools .search svg { @apply left-2.5 top-1/2 -translate-y-1/2; }
+  .file-explorer-tools .icon { @apply size-7; }
+  .file-list { @apply p-2; }
+  .file-tree { @apply relative; }
+  .file-tree-row {
+    @apply h-[30px] min-h-0 gap-1.5 rounded-md py-0 pr-2 text-[13px];
+    padding-left: calc(0.5rem + var(--tree-depth, 0) * 14px);
+    background-image: repeating-linear-gradient(
+      to right,
+      transparent 0,
+      transparent 13px,
+      color-mix(in oklab, var(--ev-border) 55%, transparent) 13px,
+      color-mix(in oklab, var(--ev-border) 55%, transparent) 14px
+    );
+    background-repeat: no-repeat;
+    background-position: 0.75rem 0;
+    background-size: calc(var(--tree-depth, 0) * 14px) 100%;
+  }
+  .file-tree-row.file-row {
+    padding-left: calc(1.55rem + var(--tree-depth, 0) * 14px);
+  }
+  .file-tree-row[data-ignored="true"] { @apply opacity-55; }
+  .file-tree-row[data-git="M"] > span:first-of-type { color: var(--ev-warning-fg); }
+  .file-tree-row[data-git="A"] > span:first-of-type,
+  .file-tree-row[data-git="U"] > span:first-of-type { color: var(--ev-positive); }
+  .file-tree-row[data-git="D"] > span:first-of-type { color: var(--ev-danger); text-decoration: line-through; }
+  .file-tree-row[data-git="R"] > span:first-of-type { color: var(--ev-ansi-blue); }
+  .file-root-row { @apply text-xs font-semibold tracking-tight text-muted; }
+  .file-tree-spin { @apply ml-1 size-3 shrink-0 text-subtle; }
+  .file-tree-notice {
+    @apply flex h-[30px] items-center pr-2 text-xs text-subtle italic;
+    padding-left: calc(1.55rem + var(--tree-depth, 0) * 14px);
+  }
+  .file-tree-notice.is-error { color: var(--ev-danger); font-style: normal; }
   .file-group + .file-group { @apply mt-2; }
   .file-group h2 { @apply flex items-center gap-2 px-2.5 py-2 text-xs text-subtle; }
   .file-group .row { @apply min-h-8 gap-2 py-1; }
   .file-folder { @apply font-medium; }
-  .file-folder > svg:first-child { @apply size-3; }
-  .file-branches { @apply ml-4 border-l border-line pl-1; }
-  .file-branches > .file-row { @apply pl-7; }
+  .file-folder > svg:first-child { @apply size-3 text-subtle; }
   .file-result-path { @apply block text-xs text-muted; }
   .git-badge {
     @apply ml-auto shrink-0 font-mono text-[11px] font-semibold leading-none;

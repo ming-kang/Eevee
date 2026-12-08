@@ -11,6 +11,7 @@ import {
   opt,
   type Static,
   str,
+  union,
   unsafe,
 } from "@earendil-works/pi-schema";
 import { ENV_VAR_NAME_PATTERN } from "../context-budget.ts";
@@ -286,6 +287,40 @@ export const ListProjectFilesResponseSchema = obj({
   files: arr(WorkspaceFileSchema),
 });
 export type ListProjectFilesResponse = Static<typeof ListProjectFilesResponseSchema>;
+
+export const WorkspaceTreeFolderSchema = obj({
+  kind: lit("folder"),
+  workspace: int({ minimum: 0 }),
+  path: str({ minLength: 1 }),
+  name: str({ minLength: 1 }),
+  ignored: opt(bool()),
+});
+export type WorkspaceTreeFolder = Static<typeof WorkspaceTreeFolderSchema>;
+
+export const WorkspaceTreeFileSchema = obj({
+  kind: lit("file"),
+  workspace: int({ minimum: 0 }),
+  path: str({ minLength: 1 }),
+  name: str({ minLength: 1 }),
+  dir: str(),
+  label: str({ minLength: 1 }),
+  mimeType: str({ minLength: 1 }),
+  size: int({ minimum: 0 }),
+  ignored: opt(bool()),
+});
+export type WorkspaceTreeFile = Static<typeof WorkspaceTreeFileSchema>;
+
+export const WorkspaceTreeEntrySchema = union([WorkspaceTreeFolderSchema, WorkspaceTreeFileSchema]);
+export type WorkspaceTreeEntry = Static<typeof WorkspaceTreeEntrySchema>;
+
+export const ProjectFileTreeResponseSchema = obj({
+  workspace: int({ minimum: 0 }),
+  dir: str(),
+  entries: arr(WorkspaceTreeEntrySchema),
+  truncated: bool(),
+  total: int({ minimum: 0 }),
+});
+export type ProjectFileTreeResponse = Static<typeof ProjectFileTreeResponseSchema>;
 
 export const GitFileStatusCodeSchema = oneOf(["M", "A", "D", "R", "U"]);
 export type GitFileStatusCode = Static<typeof GitFileStatusCodeSchema>;

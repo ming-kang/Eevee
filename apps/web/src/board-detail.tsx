@@ -34,7 +34,10 @@ function modelLabel(model: ModelChoice, full = false) {
 }
 
 function WorkerProfile({ worker }: { worker: Worker }) {
-  const { data } = useQuery(api.getModelProfiles);
+  const { data } = useQuery(api.getModelProfiles, 0, true, {
+    cacheKey: "model-profiles",
+    staleTimeMs: 30_000,
+  });
   const { t } = useI18n();
   const label = worker.profile ?? worker.model?.modelId;
   if (!label) return null;
@@ -60,8 +63,14 @@ function TicketProfilePicker({
   action: ReturnType<typeof useAction>;
 }) {
   const { t } = useI18n();
-  const { data, error } = useQuery(api.getModelProfiles);
-  const { data: settings } = useQuery(api.getSettings);
+  const { data, error } = useQuery(api.getModelProfiles, 0, true, {
+    cacheKey: "model-profiles",
+    staleTimeMs: 30_000,
+  });
+  const { data: settings } = useQuery(api.getSettings, 0, true, {
+    cacheKey: "settings",
+    staleTimeMs: 30_000,
+  });
   const { open, setOpen, close, position, trigger, popover } = usePickerPopover("down", 340);
   const id = useId();
   const label = ticket.profile ?? t("Default");

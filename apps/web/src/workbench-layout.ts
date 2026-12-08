@@ -85,16 +85,25 @@ export function useWorkbenchLayout(titleWidth: number) {
   }, []);
 
   const stopResize = useCallback(() => setDrag(undefined), []);
+  const toggleNav = useCallback(() => setNavCollapsed((closed) => !closed), [setNavCollapsed]);
 
-  function openInspector() {
+  const openInspector = useCallback(() => {
     if (drawer) setDrawerOpen(true);
     else if (!mobile) setInspectorCollapsed(false);
-  }
+  }, [drawer, mobile, setInspectorCollapsed]);
 
-  function closeInspector() {
+  const closeInspector = useCallback(() => {
     if (drawer) setDrawerOpen(false);
     else if (!mobile) setInspectorCollapsed(true);
-  }
+  }, [drawer, mobile, setInspectorCollapsed]);
+
+  const previewNav = useCallback((width: number) => setDrag({ side: "left", width }), []);
+  const previewInspector = useCallback((width: number) => setDrag({ side: "right", width }), []);
+  const resetNav = useCallback(() => setNavWidth(NAV_DEFAULT), [setNavWidth]);
+  const resetInspector = useCallback(
+    () => setInspectorWidth(INSPECTOR_DEFAULT),
+    [setInspectorWidth],
+  );
 
   return {
     ...widths,
@@ -104,12 +113,12 @@ export function useWorkbenchLayout(titleWidth: number) {
     resizing: Boolean(drag),
     navClosed,
     inspectorClosed,
-    toggleNav: () => setNavCollapsed((closed) => !closed),
+    toggleNav,
     openInspector,
     closeInspector,
     stopResize,
-    previewNav: (width: number) => setDrag({ side: "left", width }),
-    previewInspector: (width: number) => setDrag({ side: "right", width }),
+    previewNav,
+    previewInspector,
     commitNav: (width: number, dragged: boolean) => {
       if (dragged && width < NAV_COLLAPSE_THRESHOLD) setNavCollapsed(true);
       else setNavWidth(clampWidth(width, widths.navMin, widths.navMax));
@@ -117,7 +126,7 @@ export function useWorkbenchLayout(titleWidth: number) {
     commitInspector: (width: number) => {
       setInspectorWidth(clampWidth(width, INSPECTOR_MIN, widths.inspectorMax));
     },
-    resetNav: () => setNavWidth(NAV_DEFAULT),
-    resetInspector: () => setInspectorWidth(INSPECTOR_DEFAULT),
+    resetNav,
+    resetInspector,
   };
 }

@@ -57,6 +57,7 @@ import {
   parseMemorySearchQuery,
   parseModelsQuery,
   parseProjectFilesQuery,
+  parseProjectFileTreeQuery,
   parseReadTaskQuery,
   parseStreamTaskQuery,
   parseWindowParams,
@@ -532,6 +533,10 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
         );
       },
     ),
+    route("GET", "/projects/:projectId/files/tree", async ({ res, url, params }) => {
+      const query = parseProjectFileTreeQuery(url);
+      sendJson(res, 200, await projects.listFileTree(params.projectId, query));
+    }),
     route("GET", "/projects/:projectId/files", async ({ res, url, params }) => {
       const query = parseProjectFilesQuery(url);
       sendJson(res, 200, await projects.listFiles(params.projectId, query));

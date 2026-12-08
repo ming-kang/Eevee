@@ -31,7 +31,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { api, useAction, useQuery, useStream } from "./api.ts";
+import { api, invalidateQueryCache, useAction, useQuery, useStream } from "./api.ts";
 import { ThemeToggle } from "./appearance.tsx";
 import { activeBoardWork, type BoardSelection, resolveBoardSelection } from "./board.ts";
 import {
@@ -85,6 +85,27 @@ const Settings = lazy(() => import("./settings.tsx").then((m) => ({ default: m.S
 
 const projectKey = "eevee:selected-project";
 const iconKey = (id: string) => `eevee:project-icon:${id}`;
+const iconCache = new Map<string, string | undefined>();
+function getProjectIcon(id: string): string | undefined {
+  if (iconCache.has(id)) return iconCache.get(id);
+  const value = localStorage.getItem(iconKey(id)) ?? undefined;
+  iconCache.set(id, value);
+  return value;
+}
+function setProjectIcon(id: string, icon: string) {
+  localStorage.setItem(iconKey(id), icon);
+  iconCache.set(id, icon);
+}
+function clearProjectIcon(id: string) {
+  localStorage.removeItem(iconKey(id));
+  iconCache.delete(id);
+}
+
+const EMPTY_NOTES: Note[] = [];
+const EMPTY_INBOX: ProjectState["inbox"] = [];
+const EMPTY_TICKETS: ProjectState["tickets"] = [];
+const EMPTY_WORKERS: ProjectState["workers"] = [];
+
 type Overlay = "palette" | "quick-open" | "shortcuts";
 type AppDialog =
   | { kind: "new" }
@@ -153,7 +174,7 @@ function Workbench({
       return undefined;
     }, []),
   );
-  const notes = state?.notes ?? [];
+  const notes = state?.notes ?? EMPTY_NOTES;
   const loadedNotes = state?.notes;
   useEffect(() => {
     if (!loadedNotes) return;
@@ -164,18 +185,33 @@ function Workbench({
   useEffect(() => {
     localStorage.setItem(documentTabsKey(project.id), JSON.stringify(documents));
   }, [project.id, documents]);
-  const items = state?.inbox ?? [];
-  const tickets = state?.tickets ?? [];
-  const workers = state?.workers ?? [];
-  const pending = items.filter((item) => item.status === "pending").length;
-  const activeWork = activeBoardWork(tickets, workers);
-  const detail =
-    selection && (expanded || tab === "board")
-      ? resolveBoardSelection(selection, tickets, workers)
-      : undefined;
+  const items = state?.inbox ?? EMPTY_INBOX;
+  const tickets = state?.tickets ?? EMPTY_TICKETS;
+  const workers = state?.workers ?? EMPTY_WORKERS;
+  const pending = useMemo(
+    () => items.reduce((count, item) => count + (item.status === "pending" ? 1 : 0), 0),
+    [items],
+  );
+  const activeWork = useMemo(() => activeBoardWork(tickets, workers), [tickets, workers]);
+  const detail = useMemo(
+    () =>
+      selection && (expanded || tab === "board")
+        ? resolveBoardSelection(selection, tickets, workers)
+        : undefined,
+    [selection, expanded, tab, tickets, workers],
+  );
   const detailExpanded = Boolean(detail && expanded);
   const detailDocked = Boolean(detail && !expanded);
   const drawerOpen = layout.drawer && !layout.inspectorClosed;
+  const openFiles = useMemo(() => {
+    const list: WorkspaceFile[] = [];
+    for (const item of documents.tabs) {
+      if (item.kind !== "file") continue;
+      const workspace = project.workspaces.indexOf(item.workspaceId);
+      if (workspace >= 0) list.push({ ...item.file, workspace });
+    }
+    return list;
+  }, [documents.tabs, project.workspaces]);
 
   useLayoutEffect(() => {
     const title = measure.current;
@@ -271,79 +307,114 @@ function Workbench({
     return () => window.removeEventListener("keydown", shortcut);
   }, [drawerOpen, layout, togglePane]);
 
-  function navigate(next: "router" | "inbox") {
-    if (expanded) {
-      setExpanded(false);
-      setSelection(undefined);
-    }
+  const navigate = useCallback((next: "router" | "inbox") => {
+    setExpanded((wasExpanded) => {
+      if (wasExpanded) setSelection(undefined);
+      return false;
+    });
     setCenter(next);
     setSurface("center");
-  }
+  }, []);
 
-  function quote(text: string) {
-    if (drawerOpen) layout.closeInspector();
-    navigate("router");
-    setQuoteRequest({ text });
-  }
+  const openInbox = useCallback(() => navigate("inbox"), [navigate]);
 
-  function openBoardItem(next: BoardSelection, expand: boolean) {
-    setSelection(next);
-    setExpanded(expand);
-    setTab("board");
-    setSurface(expand ? "center" : "inspector");
-    if (!expand) {
+  const quote = useCallback(
+    (text: string) => {
+      if (drawerOpen) layout.closeInspector();
+      navigate("router");
+      setQuoteRequest({ text });
+    },
+    [drawerOpen, layout.closeInspector, navigate],
+  );
+
+  const openBoardItem = useCallback(
+    (next: BoardSelection, expand: boolean) => {
+      setSelection(next);
+      setExpanded(expand);
+      setTab("board");
+      setSurface(expand ? "center" : "inspector");
+      if (!expand) {
+        if (layout.drawer && layout.inspectorClosed) nextFocus.current = "right-close";
+        layout.openInspector();
+      } else if (drawerOpen) {
+        layout.closeInspector();
+      }
+    },
+    [
+      drawerOpen,
+      layout.drawer,
+      layout.inspectorClosed,
+      layout.openInspector,
+      layout.closeInspector,
+    ],
+  );
+
+  const routerOpenBoardItem = useCallback(
+    (next: BoardSelection) => openBoardItem(next, expanded),
+    [openBoardItem, expanded],
+  );
+  const inspectorOpenBoardItem = useCallback(
+    (next: BoardSelection) => openBoardItem(next, detailExpanded),
+    [openBoardItem, detailExpanded],
+  );
+
+  const showInspector = useCallback(
+    (next: typeof tab) => {
+      setExpanded(false);
+      setSelection(undefined);
+      setTab(next);
+      setSurface("inspector");
       if (layout.drawer && layout.inspectorClosed) nextFocus.current = "right-close";
       layout.openInspector();
-    } else if (drawerOpen) {
-      layout.closeInspector();
-    }
-  }
+    },
+    [layout.drawer, layout.inspectorClosed, layout.openInspector],
+  );
 
-  function openNote(next: Note) {
-    setDocuments((current) => openDocumentTab(current, { kind: "note", noteId: next.id }));
-    showInspector("document");
-  }
+  const openNote = useCallback(
+    (next: Note) => {
+      setDocuments((current) => openDocumentTab(current, { kind: "note", noteId: next.id }));
+      showInspector("document");
+    },
+    [showInspector],
+  );
 
-  function openFile(file: WorkspaceFile) {
-    const { workspace, ...metadata } = file;
-    const workspaceId = project.workspaces[workspace];
-    if (!workspaceId) return;
-    setDocuments((current) =>
-      openDocumentTab(current, { kind: "file", workspaceId, file: metadata }),
-    );
-    showInspector("document");
-  }
+  const openFile = useCallback(
+    (file: WorkspaceFile) => {
+      const { workspace, ...metadata } = file;
+      const workspaceId = project.workspaces[workspace];
+      if (!workspaceId) return;
+      setDocuments((current) =>
+        openDocumentTab(current, { kind: "file", workspaceId, file: metadata }),
+      );
+      showInspector("document");
+    },
+    [project.workspaces, showInspector],
+  );
 
-  function openQuoteAnchor(anchor: QuoteAnchor) {
-    if (anchor.kind === "note") {
-      const note = notes.find((item) => item.id === anchor.id || item.id === `note-${anchor.id}`);
-      if (note) openNote(note);
-      else showToast("Quoted source is unavailable", quoteAnchorText(anchor));
-      return;
-    }
-    const target = anchor.path.replaceAll("\\", "/");
-    void api.listProjectFiles(project.id, { q: target, limit: 50 }).then(
-      ({ files }) => {
-        const file = files.find((item) => item.label === target || item.path === target);
-        if (file) openFile(file);
-        else showToast("Quoted source is unavailable", target);
-      },
-      (error: unknown) =>
-        showToast(
-          "Quoted source is unavailable",
-          error instanceof Error ? error.message : String(error),
-        ),
-    );
-  }
-
-  function showInspector(next: typeof tab) {
-    if (expanded) setExpanded(false);
-    setSelection(undefined);
-    setTab(next);
-    setSurface("inspector");
-    if (layout.drawer && layout.inspectorClosed) nextFocus.current = "right-close";
-    layout.openInspector();
-  }
+  const openQuoteAnchor = useCallback(
+    (anchor: QuoteAnchor) => {
+      if (anchor.kind === "note") {
+        const note = notes.find((item) => item.id === anchor.id || item.id === `note-${anchor.id}`);
+        if (note) openNote(note);
+        else showToast("Quoted source is unavailable", quoteAnchorText(anchor));
+        return;
+      }
+      const target = anchor.path.replaceAll("\\", "/");
+      void api.listProjectFiles(project.id, { q: target, limit: 50 }).then(
+        ({ files }) => {
+          const file = files.find((item) => item.label === target || item.path === target);
+          if (file) openFile(file);
+          else showToast("Quoted source is unavailable", target);
+        },
+        (error: unknown) =>
+          showToast(
+            "Quoted source is unavailable",
+            error instanceof Error ? error.message : String(error),
+          ),
+      );
+    },
+    [notes, openNote, openFile, project.id],
+  );
 
   function newNote() {
     if (action.busy || removed) return;
@@ -359,7 +430,7 @@ function Workbench({
       group: t("Projects"),
       label: item.title,
       keywords: "switch project 项目",
-      icon: <ProjectAvatar icon={localStorage.getItem(iconKey(item.id)) ?? undefined} />,
+      icon: <ProjectAvatar icon={getProjectIcon(item.id)} />,
       run: () => select(item.id),
     })),
     {
@@ -438,43 +509,76 @@ function Workbench({
     },
   ];
 
-  function dismissInspector() {
+  const dismissInspector = useCallback(() => {
     nextFocus.current = "right-open";
     layout.closeInspector();
-  }
-  const attention = readinessAttention(report, projects);
-
-  const openNav = layout.navClosed && (
-    <button
-      type="button"
-      className="icon"
-      data-pane-control="left-open"
-      aria-label={t("Expand sidebar")}
-      title={t("Expand sidebar")}
-      aria-controls="workbench-sidebar"
-      onClick={() => {
-        nextFocus.current = "left-close";
-        layout.toggleNav();
-      }}
-    >
-      <PanelLeftOpen />
-    </button>
+  }, [layout.closeInspector]);
+  const attention = useMemo(() => readinessAttention(report, projects), [report, projects]);
+  const routerReadiness = useMemo(
+    () =>
+      attention && {
+        summary: attention.summary,
+        blocksRouter: attention.blocksRouter,
+        section: attention.target.kind === "settings" ? attention.target.section : undefined,
+      },
+    [attention],
   );
-  const openInspector = layout.inspectorClosed && (
-    <button
-      type="button"
-      className="icon"
-      data-pane-control="right-open"
-      aria-label={t("Open inspector")}
-      title={t("Open inspector")}
-      aria-controls="workbench-inspector"
-      onClick={() => {
-        nextFocus.current = "right-close";
-        layout.openInspector();
-      }}
-    >
-      <PanelRightOpen />
-    </button>
+  const projectIcon = getProjectIcon(project.id);
+  const activityPill = useMemo(
+    () =>
+      activeWork && (
+        <button
+          type="button"
+          className="running-pill"
+          title={[activeWork.title, activeWork.progress].filter(Boolean).join(" · ")}
+          onClick={() => openBoardItem(activeWork.selection, false)}
+        >
+          <span className="ev-dot" aria-hidden="true" />
+          {t("{count} running", { count: activeWork.count })}
+        </button>
+      ),
+    [activeWork, openBoardItem, t],
+  );
+
+  const openNav = useMemo(
+    () =>
+      layout.navClosed ? (
+        <button
+          type="button"
+          className="icon"
+          data-pane-control="left-open"
+          aria-label={t("Expand sidebar")}
+          title={t("Expand sidebar")}
+          aria-controls="workbench-sidebar"
+          onClick={() => {
+            nextFocus.current = "left-close";
+            layout.toggleNav();
+          }}
+        >
+          <PanelLeftOpen />
+        </button>
+      ) : undefined,
+    [layout.navClosed, layout.toggleNav, t],
+  );
+  const openInspector = useMemo(
+    () =>
+      layout.inspectorClosed ? (
+        <button
+          type="button"
+          className="icon"
+          data-pane-control="right-open"
+          aria-label={t("Open inspector")}
+          title={t("Open inspector")}
+          aria-controls="workbench-inspector"
+          onClick={() => {
+            nextFocus.current = "right-close";
+            layout.openInspector();
+          }}
+        >
+          <PanelRightOpen />
+        </button>
+      ) : undefined,
+    [layout.inspectorClosed, layout.openInspector, t],
   );
 
   return (
@@ -517,7 +621,7 @@ function Workbench({
           <header className="bar sidebar-header">
             <details className="project-menu" ref={menu}>
               <summary>
-                <ProjectAvatar icon={localStorage.getItem(iconKey(project.id)) ?? undefined} />
+                <ProjectAvatar icon={projectIcon} />
                 <span className="truncate" title={project.title}>
                   {project.title}
                 </span>
@@ -548,7 +652,7 @@ function Workbench({
                       select(item.id);
                     }}
                   >
-                    <ProjectAvatar icon={localStorage.getItem(iconKey(item.id)) ?? undefined} />
+                    <ProjectAvatar icon={getProjectIcon(item.id)} />
                     <span className="truncate">{item.title}</span>
                     <ProjectBadges summary={activity[item.id]} />
                   </button>
@@ -657,15 +761,15 @@ function Workbench({
         <div className="center pane" inert={drawerOpen || detailExpanded}>
           <Router
             project={project}
-            projectIcon={localStorage.getItem(iconKey(project.id)) ?? undefined}
+            projectIcon={projectIcon}
             notes={notes}
             tickets={tickets}
             workers={workers}
-            openBoardItem={(next) => openBoardItem(next, expanded)}
+            openBoardItem={routerOpenBoardItem}
             running={state?.router.activity === "running"}
             failed={state?.router.activity === "failed"}
             pendingInbox={pending}
-            openInbox={() => navigate("inbox")}
+            openInbox={openInbox}
             quote={quote}
             quoteRequest={quoteRequest}
             openQuoteAnchor={openQuoteAnchor}
@@ -674,27 +778,8 @@ function Workbench({
             end={openInspector}
             openModels={settings}
             settingsOpen={settingsOpen}
-            readiness={
-              attention && {
-                summary: attention.summary,
-                blocksRouter: attention.blocksRouter,
-                section:
-                  attention.target.kind === "settings" ? attention.target.section : undefined,
-              }
-            }
-            activity={
-              activeWork && (
-                <button
-                  type="button"
-                  className="running-pill"
-                  title={[activeWork.title, activeWork.progress].filter(Boolean).join(" · ")}
-                  onClick={() => openBoardItem(activeWork.selection, false)}
-                >
-                  <span className="ev-dot" aria-hidden="true" />
-                  {t("{count} running", { count: activeWork.count })}
-                </button>
-              )
-            }
+            readiness={routerReadiness}
+            activity={activityPill}
           />
           {center === "inbox" && !detailExpanded && (
             <Suspense fallback={null}>
@@ -715,7 +800,7 @@ function Workbench({
           setCreatingTicket={setCreatingTicket}
           selection={selection}
           detailDocked={detailDocked}
-          openBoardItem={(next) => openBoardItem(next, detailExpanded)}
+          openBoardItem={inspectorOpenBoardItem}
           closed={layout.inspectorClosed}
           closePane={layout.mobile ? undefined : dismissInspector}
           quote={quote}
@@ -783,6 +868,7 @@ function Workbench({
           <QuickOpen
             projectId={project.id}
             notes={notes}
+            openFiles={openFiles}
             openFile={openFile}
             openNote={openNote}
             close={() => setOverlay(undefined)}
@@ -842,7 +928,12 @@ export function App() {
   const [dialog, setDialog] = useState<AppDialog>();
   const [overlay, setOverlay] = useState<Overlay>();
   useEffect(() => {
-    if (dialog?.kind === "settings") return refreshReadiness;
+    if (dialog?.kind === "settings") {
+      return () => {
+        invalidateQueryCache();
+        refreshReadiness();
+      };
+    }
   }, [dialog?.kind]);
   useEffect(() => {
     if (loaded.data) setProjects(loaded.data.projects);
@@ -850,12 +941,19 @@ export function App() {
   const project = projects.find((item) => item.id === selected) ?? projects[0];
   const editingProject =
     dialog?.kind === "project" ? projects.find(({ id }) => id === dialog.id) : undefined;
-  const closeDialog = () => setDialog(undefined);
-  const openSettings = (tab: SettingsSection = "general") => setDialog({ kind: "settings", tab });
-  const newProject = () => setDialog({ kind: "new" });
-  const editProject = (id = project?.id) => {
-    if (id) setDialog({ kind: "project", id });
-  };
+  const closeDialog = useCallback(() => setDialog(undefined), []);
+  const openSettings = useCallback(
+    (tab: SettingsSection = "general") => setDialog({ kind: "settings", tab }),
+    [],
+  );
+  const newProject = useCallback(() => setDialog({ kind: "new" }), []);
+  const activeProjectId = project?.id;
+  const editProject = useCallback(
+    (id = activeProjectId) => {
+      if (id) setDialog({ kind: "project", id });
+    },
+    [activeProjectId],
+  );
   const appearance = useMemo<Command[]>(() => {
     if (overlay !== "palette") return [];
     const nextLocale = locale === "en" ? "zh-CN" : "en";
@@ -933,10 +1031,10 @@ export function App() {
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
   }, []);
-  function select(id: string) {
+  const select = useCallback((id: string) => {
     localStorage.setItem(projectKey, id);
     setSelected(id);
-  }
+  }, []);
   return (
     <>
       {project ? (
@@ -979,17 +1077,13 @@ export function App() {
           <ProjectEditor
             key={`project-editor:${editingProject?.id ?? "new"}`}
             project={editingProject}
-            icon={
-              editingProject
-                ? (localStorage.getItem(iconKey(editingProject.id)) ?? undefined)
-                : undefined
-            }
+            icon={editingProject ? getProjectIcon(editingProject.id) : undefined}
             close={closeDialog}
             deleted={(id) => {
               const index = projects.findIndex((item) => item.id === id);
               const adjacent = projects[index + 1] ?? projects[index - 1];
               setProjects((current) => current.filter((item) => item.id !== id));
-              localStorage.removeItem(iconKey(id));
+              clearProjectIcon(id);
               if (project?.id === id) {
                 if (adjacent) select(adjacent.id);
                 else {
@@ -1002,7 +1096,7 @@ export function App() {
               refreshReadiness();
             }}
             saved={(saved, icon) => {
-              localStorage.setItem(iconKey(saved.id), icon);
+              setProjectIcon(saved.id, icon);
               setProjects((current) =>
                 current.some((item) => item.id === saved.id)
                   ? current.map((item) => (item.id === saved.id ? saved : item))

@@ -32,7 +32,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { api, useAction, useQuery } from "./api.ts";
+import { api, invalidateQueryCache, useAction, useQuery } from "./api.ts";
 import {
   AttachmentPreview,
   type AttachmentPreviewContent,
@@ -113,7 +113,10 @@ const ContextUsageMeter = memo(function ContextUsageMeter({
       provider ? api.listModels({ provider, signal }) : Promise.resolve({ models: [] }),
     [provider],
   );
-  const { data } = useQuery(load, 0, Boolean(provider));
+  const { data } = useQuery(load, 0, Boolean(provider), {
+    cacheKey: provider ? `models:provider:${provider}` : undefined,
+    staleTimeMs: 60_000,
+  });
   const contextWindow = useMemo(
     () =>
       data?.models.find((item) => item.provider === provider && item.id === modelId)?.contextWindow,
@@ -327,8 +330,14 @@ const RouterModelPicker = memo(function RouterModelPicker({
     if (wasOpen.current && !settingsOpen) setRevision((current) => current + 1);
     wasOpen.current = settingsOpen;
   }, [settingsOpen]);
-  const { data } = useQuery(loadAvailableModels, revision);
-  const { data: settings } = useQuery(api.getSettings, revision);
+  const { data } = useQuery(loadAvailableModels, revision, true, {
+    cacheKey: "models:available",
+    staleTimeMs: 30_000,
+  });
+  const { data: settings } = useQuery(api.getSettings, revision, true, {
+    cacheKey: "settings",
+    staleTimeMs: 30_000,
+  });
   const [saved, setSaved] = useState<typeof settings>();
   const action = useAction();
   useLayoutEffect(() => {
@@ -363,6 +372,7 @@ const RouterModelPicker = memo(function RouterModelPicker({
         void action.run(async () => {
           try {
             setSaved(await api.patchSettings({ models: { router } }));
+            invalidateQueryCache("settings");
             refreshReadiness();
           } catch (error) {
             showToast(
@@ -925,7 +935,7 @@ export type RouterReadiness = {
   section?: "models" | "providers";
 };
 
-export function Router({
+export const Router = memo(function Router({
   project,
   projectIcon,
   notes,
@@ -1130,4 +1140,4 @@ export function Router({
       </div>
     </section>
   );
-}
+});

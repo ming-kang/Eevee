@@ -49,6 +49,9 @@ import {
   type ProjectDailyUsageResponse,
   type ProjectFilesQuery,
   ProjectFilesQuerySchema,
+  type ProjectFileTreeQuery,
+  ProjectFileTreeQuerySchema,
+  type ProjectFileTreeResponse,
   type ProjectMemoryResponse,
   type ProjectState,
   type ProjectSummary,
@@ -91,6 +94,7 @@ import { inProject, type ProjectOpsDeps } from "./project-ops-deps.ts";
 import { assertWorkspacesReady } from "./readiness.ts";
 import { KeyedSerialQueue } from "./serial-queue.ts";
 import { buildUserMessageContent } from "./workspace-attachments.ts";
+import { listWorkspaceDirectory } from "./workspace-files.ts";
 
 export type ListEntriesParams = {
   readonly order?: ScanOrder;
@@ -119,6 +123,7 @@ export type ProjectsHandle = {
   getUsage(projectId: string): Promise<ProjectUsageResponse>;
   getDailyUsage(projectId: string): Promise<ProjectDailyUsageResponse>;
   listFiles(projectId: string, params?: ProjectFilesQuery): Promise<ListProjectFilesResponse>;
+  listFileTree(projectId: string, params: ProjectFileTreeQuery): Promise<ProjectFileTreeResponse>;
 
   sendRouterMessage(projectId: string, input: SendMessageRequest): Promise<OkResponse>;
   listPromptTemplates(projectId: string): Promise<ListPromptTemplatesResponse>;
@@ -384,6 +389,12 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       return {
         files: workspace === undefined ? files : files.map((file) => ({ ...file, workspace })),
       };
+    }),
+
+    listFileTree: guardAsync(assertOpen, async (projectId, params) => {
+      const project = deps.requireProject(projectId);
+      const validated = parseQueryParams(ProjectFileTreeQuerySchema, params);
+      return listWorkspaceDirectory(project.workspaces, validated.workspace, validated.dir ?? "");
     }),
 
     sendRouterMessage: guardAsync(assertOpen, async (projectId, input) => {

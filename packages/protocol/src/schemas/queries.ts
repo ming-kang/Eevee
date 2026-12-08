@@ -54,6 +54,12 @@ export const ProjectFilesQuerySchema = obj({
 });
 export type ProjectFilesQuery = Static<typeof ProjectFilesQuerySchema>;
 
+export const ProjectFileTreeQuerySchema = obj({
+  workspace: int({ minimum: 0 }),
+  dir: opt(str()),
+});
+export type ProjectFileTreeQuery = Static<typeof ProjectFileTreeQuerySchema>;
+
 export const ListDirectoriesQuerySchema = obj({
   path: opt(str()),
   q: opt(str()),

@@ -131,12 +131,14 @@ type QuickOpenEntry = QuickOpenCandidate &
 export function QuickOpen({
   projectId,
   notes,
+  openFiles = [],
   openFile,
   openNote,
   close,
 }: {
   projectId: string;
   notes: readonly Note[];
+  openFiles?: readonly WorkspaceFile[];
   openFile: (file: WorkspaceFile) => void;
   openNote: (note: Note) => void;
   close: () => void;
@@ -173,7 +175,10 @@ export function QuickOpen({
     },
     [projectId, settledQuery],
   );
-  const { data: files, error } = useQuery(loadFiles);
+  const { data: files, error } = useQuery(loadFiles, 0, true, {
+    cacheKey: `quick-open:${projectId}:${settledQuery}`,
+    staleTimeMs: 10_000,
+  });
 
   const items = useMemo<QuickOpenEntry[]>(() => {
     const noteEntries: QuickOpenEntry[] = notes.map((note) => ({
@@ -182,16 +187,23 @@ export function QuickOpen({
       name: note.title,
       note,
     }));
-    const fileEntries: QuickOpenEntry[] = (files ?? []).map((file) => ({
-      kind: "file",
-      id: `file:${file.workspace}:${file.path}`,
-      name: file.name,
-      path: file.label,
-      detail: file.dir || undefined,
-      file,
-    }));
+    const seen = new Set<string>();
+    const fileEntries: QuickOpenEntry[] = [];
+    for (const file of [...openFiles, ...(files ?? [])]) {
+      const id = `file:${file.workspace}:${file.path}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      fileEntries.push({
+        kind: "file",
+        id,
+        name: file.name,
+        path: file.label,
+        detail: file.dir || undefined,
+        file,
+      });
+    }
     return filterQuickOpen([...fileEntries, ...noteEntries], query);
-  }, [files, notes, query]);
+  }, [files, openFiles, notes, query]);
 
   const selected = items.length ? Math.min(index, items.length - 1) : -1;
 

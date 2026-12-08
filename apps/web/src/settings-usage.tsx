@@ -1,5 +1,5 @@
 import type { DailyUsageBucket, ProjectSummary } from "@eevee/protocol";
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { api, useQuery } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
 import { Select } from "./select.tsx";
@@ -15,17 +15,22 @@ const roles = [
 
 function DailyUsageChart({ daily }: { daily: DailyUsageBucket[] }) {
   const { t, locale } = useI18n();
-  const number = new Intl.NumberFormat(locale);
-  const currency = new Intl.NumberFormat(locale, {
-    style: "currency",
-    currency: "USD",
-    maximumFractionDigits: 4,
-  });
-  const dateFormat = new Intl.DateTimeFormat(locale, {
-    month: "short",
-    day: "numeric",
-    timeZone: "UTC",
-  });
+  const { number, currency, dateFormat } = useMemo(
+    () => ({
+      number: new Intl.NumberFormat(locale),
+      currency: new Intl.NumberFormat(locale, {
+        style: "currency",
+        currency: "USD",
+        maximumFractionDigits: 4,
+      }),
+      dateFormat: new Intl.DateTimeFormat(locale, {
+        month: "short",
+        day: "numeric",
+        timeZone: "UTC",
+      }),
+    }),
+    [locale],
+  );
   const days = lastUsageDays(daily);
   const first = days.at(0);
   const last = days.at(-1);
@@ -89,12 +94,17 @@ function ProjectUsage({ projectId }: { projectId: string }) {
   );
   const summary = useQuery(loadSummary);
   const daily = useQuery(loadDaily);
-  const number = new Intl.NumberFormat(locale);
-  const currency = new Intl.NumberFormat(locale, {
-    style: "currency",
-    currency: "USD",
-    maximumFractionDigits: 4,
-  });
+  const { number, currency } = useMemo(
+    () => ({
+      number: new Intl.NumberFormat(locale),
+      currency: new Intl.NumberFormat(locale, {
+        style: "currency",
+        currency: "USD",
+        maximumFractionDigits: 4,
+      }),
+    }),
+    [locale],
+  );
   const totals = summary.data && summarizeUsage(summary.data.usage);
   return (
     <>

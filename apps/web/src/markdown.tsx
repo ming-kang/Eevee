@@ -175,6 +175,21 @@ export const DocumentMarkdown = memo(function DocumentMarkdown({
   );
 });
 
+const MAX_HIGHLIGHT_BYTES = 150_000;
+const MAX_HIGHLIGHT_LINES = 3000;
+
+function exceedsHighlightBudget(source: string): boolean {
+  if (source.length > MAX_HIGHLIGHT_BYTES) return true;
+  let lines = 1;
+  for (let i = 0; i < source.length; i++) {
+    if (source.charCodeAt(i) === 10) {
+      lines++;
+      if (lines > MAX_HIGHLIGHT_LINES) return true;
+    }
+  }
+  return false;
+}
+
 export const Code = memo(function Code({
   source,
   language,
@@ -182,15 +197,27 @@ export const Code = memo(function Code({
   source: string;
   language?: string;
 }) {
+  const skipHighlight = useMemo(
+    () => !language || exceedsHighlightBudget(source),
+    [source, language],
+  );
   const hlReady = useSyncExternalStore(subscribeHighlighter, isHighlighterReady);
   useEffect(() => {
-    if (language && !hlReady) void loadHighlighter();
-  }, [language, hlReady]);
-  const activeHl = Boolean(language) && hlReady;
+    if (!skipHighlight && !hlReady) void loadHighlighter();
+  }, [skipHighlight, hlReady]);
+  const activeHl = !skipHighlight && hlReady;
   const html = useMemo(() => {
+    if (skipHighlight) return undefined;
     void activeHl;
     return highlightCode(source, language);
-  }, [source, language, activeHl]);
+  }, [source, language, skipHighlight, activeHl]);
+  if (html === undefined) {
+    return (
+      <pre className="code-preview">
+        <code>{source}</code>
+      </pre>
+    );
+  }
   return (
     <pre className="code-preview">
       {/* biome-ignore lint/security/noDangerouslySetInnerHtml: code text and tokens are escaped before rendering. */}

@@ -7,7 +7,15 @@ import {
   Plus,
   Workflow,
 } from "lucide-react";
-import { type Dispatch, type SetStateAction, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type Dispatch,
+  memo,
+  type SetStateAction,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { api, useAction } from "./api.ts";
 import type { BoardSelection } from "./board.ts";
 import { TicketToggle, WorkerStatus } from "./board-shared.tsx";
@@ -178,7 +186,7 @@ function Board({
   );
 }
 
-export function Inspector({
+export const Inspector = memo(function Inspector({
   project,
   notes,
   documents,
@@ -276,4 +284,4 @@ export function Inspector({
       )}
     </aside>
   );
-}
+});

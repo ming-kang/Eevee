@@ -21,6 +21,8 @@ import {
   type ProjectActivitySummary,
   type ProjectDailyUsageResponse,
   ProjectDailyUsageResponseSchema,
+  type ProjectFileTreeResponse,
+  ProjectFileTreeResponseSchema,
   type ProjectGitStatusResponse,
   ProjectGitStatusResponseSchema,
   type ProjectMemoryResponse,
@@ -78,6 +80,12 @@ export type ListProjectFilesOptions = {
   readonly q?: string;
   readonly workspace?: number;
   readonly limit?: number;
+  readonly signal?: AbortSignal;
+};
+
+export type ListProjectFileTreeOptions = {
+  readonly workspace: number;
+  readonly dir?: string;
   readonly signal?: AbortSignal;
 };
 
@@ -307,6 +315,18 @@ export function createProjectsClient(transport: HttpTransport) {
         `/projects/${encodeURIComponent(projectId)}/files${query}`,
         ListProjectFilesResponseSchema,
         opts?.signal,
+      );
+    },
+
+    listProjectFileTree(
+      projectId: string,
+      opts: ListProjectFileTreeOptions,
+    ): Promise<ProjectFileTreeResponse> {
+      const query = buildQuery({ workspace: opts.workspace, dir: opts.dir });
+      return transport.get(
+        `/projects/${encodeURIComponent(projectId)}/files/tree${query}`,
+        ProjectFileTreeResponseSchema,
+        opts.signal,
       );
     },
 

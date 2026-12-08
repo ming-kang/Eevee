@@ -30,6 +30,7 @@ export { createNotesClient, type NotesClient } from "./notes.ts";
 export {
   createProjectsClient,
   type ListProjectFilesOptions,
+  type ListProjectFileTreeOptions,
   type ProjectStateStreamEvent,
   type ProjectSummariesStreamEvent,
   type ProjectsClient,

@@ -1,11 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  ancestorDirs,
   buildFileTree,
+  buildGitChangedTree,
   collectDirtyFolders,
+  compactFileTree,
+  type DirectorySnapshot,
   filterFileTree,
+  flattenChangedWorkspaceTree,
+  flattenLazyWorkspaceTree,
   parseUnifiedDiff,
   splitFilePath,
+  treeDirKey,
 } from "./file-tree.ts";
 
 test("sorts folders first and files second, ignoring case at each depth", () => {
@@ -115,4 +122,132 @@ test("parseUnifiedDiff tracks old and new line numbers across hunks", () => {
     { kind: "add", text: "const extra = 4;", newLine: 4 },
     { kind: "ctx", text: "return keep;", oldLine: 4, newLine: 5 },
   ]);
+});
+
+test("compactFileTree merges single-child folder chains and buildGitChangedTree includes all statuses", () => {
+  const changed = buildGitChangedTree(
+    0,
+    "repo",
+    [
+      { relPath: "packages/engine/src/workspace-files.ts", status: "M" },
+      { relPath: "packages/engine/src/runtime.ts", status: "A" },
+      { relPath: "docs/old.md", status: "D" },
+    ],
+    false,
+  );
+  assert.deepEqual(
+    changed.map((n) => [n.kind, n.name, n.path]),
+    [
+      ["folder", "docs", "docs"],
+      ["folder", "packages/engine/src", "packages/engine/src"],
+    ],
+  );
+  const srcFolder = changed[1];
+  assert.ok(srcFolder?.kind === "folder");
+  assert.deepEqual(
+    srcFolder.children.map((c) => (c.kind === "file" ? [c.name, c.file.mimeType] : [])),
+    [
+      ["runtime.ts", "text/typescript"],
+      ["workspace-files.ts", "text/typescript"],
+    ],
+  );
+  assert.deepEqual(ancestorDirs("packages/engine/src/workspace-files.ts"), [
+    "packages",
+    "packages/engine",
+    "packages/engine/src",
+  ]);
+
+  const rawTree = buildFileTree([{ path: "a/b/c/leaf.txt" }]);
+  const compacted = compactFileTree(rawTree);
+  assert.equal(compacted.length, 1);
+  assert.equal(compacted[0]?.kind, "folder");
+  assert.equal(compacted[0]?.name, "a/b/c");
+  assert.equal(compacted[0]?.path, "a/b/c");
+});
+
+test("flattenLazyWorkspaceTree compacts loaded single-child chains and flattenChangedWorkspaceTree respects collapse", () => {
+  const cache = new Map<string, DirectorySnapshot>([
+    [
+      treeDirKey(0, ""),
+      {
+        status: "loaded",
+        truncated: false,
+        total: 1,
+        entries: [{ kind: "folder", workspace: 0, path: "packages", name: "packages" }],
+      },
+    ],
+    [
+      treeDirKey(0, "packages"),
+      {
+        status: "loaded",
+        truncated: false,
+        total: 1,
+        entries: [{ kind: "folder", workspace: 0, path: "packages/core", name: "core" }],
+      },
+    ],
+    [
+      treeDirKey(0, "packages/core"),
+      {
+        status: "loaded",
+        truncated: false,
+        total: 1,
+        entries: [
+          {
+            kind: "file",
+            workspace: 0,
+            path: "packages/core/index.ts",
+            name: "index.ts",
+            dir: "packages/core",
+            label: "packages/core/index.ts",
+            mimeType: "text/typescript",
+            size: 10,
+          },
+        ],
+      },
+    ],
+  ]);
+
+  const rows = flattenLazyWorkspaceTree({
+    workspace: 0,
+    directory: "/repo",
+    rootName: "repo",
+    dirCache: cache,
+    expandedDirs: new Set([treeDirKey(0, ""), treeDirKey(0, "packages/core")]),
+  });
+  assert.deepEqual(
+    rows.map((r) => [r.kind, r.kind === "notice" ? r.kindNotice : r.name, r.depth]),
+    [
+      ["root", "repo", 0],
+      ["folder", "packages/core", 1],
+      ["file", "index.ts", 2],
+    ],
+  );
+
+  const changedNodes = buildGitChangedTree(
+    0,
+    "repo",
+    [{ relPath: "src/a/b.ts", status: "M" }],
+    false,
+  );
+  const changedRows = flattenChangedWorkspaceTree({
+    workspace: 0,
+    directory: "/repo",
+    rootName: "repo",
+    nodes: changedNodes,
+    collapsedDirs: new Set(),
+    git: {
+      isGitRepo: true,
+      statusByPath: new Map([["src/a/b.ts", "M"]]),
+      dirtyFolders: collectDirtyFolders(["src/a/b.ts"]),
+      entries: [{ relPath: "src/a/b.ts", status: "M" }],
+    },
+  });
+  assert.deepEqual(
+    changedRows.map((r) => [r.kind, r.kind === "notice" ? r.kindNotice : r.name, r.depth]),
+    [
+      ["root", "repo", 0],
+      ["folder", "src/a", 1],
+      ["file", "b.ts", 2],
+    ],
+  );
 });

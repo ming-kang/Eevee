@@ -2,7 +2,7 @@ import type { Dirent, Stats } from "node:fs";
 import { access, constants, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createIgnoreRule, errorCode, type IgnoreRule, isIgnoredByRules } from "@eevee/agent";
-import type { WorkspaceFile } from "@eevee/protocol";
+import type { ProjectFileTreeResponse, WorkspaceFile, WorkspaceTreeEntry } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
 
 const SKIP_DIRS = new Set([
@@ -29,6 +29,9 @@ const WORKSPACE_INDEX_TTL_MS = 10_000;
 const MAX_CACHED_WORKSPACES = 32;
 const DEFAULT_SEARCH_LIMIT = 30;
 const MAX_SEARCH_LIMIT = 100;
+const MAX_TREE_ENTRIES = 1000;
+const MAX_TREE_STAT_FILES = 200;
+const TREE_NAME_COLLATOR = new Intl.Collator(undefined, { sensitivity: "base" });
 
 const EXT_MIME: Readonly<Record<string, string>> = {
   c: "text/x-c",
@@ -491,4 +494,227 @@ export async function searchWorkspaceFiles(
   limit = DEFAULT_SEARCH_LIMIT,
 ): Promise<WorkspaceFile[]> {
   return new WorkspaceFileIndex().search(workspaces, query, limit);
+}
+
+function normalizeTreeDir(dir: string): string {
+  const normalized = dir.replaceAll("\\", "/").replace(/\/+$/, "");
+  if (normalized === "") return "";
+  if (
+    normalized.includes("\0") ||
+    normalized.startsWith("/") ||
+    /^[a-z]:/i.test(normalized) ||
+    isAbsolute(normalized)
+  ) {
+    throw new EngineError(400, "invalid_path", `Invalid workspace directory path: ${dir}`);
+  }
+  const parts = normalized.split("/");
+  for (const part of parts) {
+    if (part === "" || part === "." || part === "..") {
+      throw new EngineError(400, "invalid_path", `Invalid workspace directory path: ${dir}`);
+    }
+  }
+  return normalized;
+}
+
+function compareTreeName(a: string, b: string): number {
+  return TREE_NAME_COLLATOR.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0);
+}
+
+export async function listWorkspaceDirectory(
+  workspaces: readonly string[],
+  workspace: number,
+  dir = "",
+): Promise<ProjectFileTreeResponse> {
+  const root = workspaces[workspace];
+  if (root === undefined) {
+    throw new EngineError(400, "invalid_workspace", `Unknown workspace index ${workspace}`);
+  }
+
+  const normalizedDir = normalizeTreeDir(dir);
+  const resolvedRoot = resolve(root);
+
+  let realRoot: string;
+  try {
+    const rootStat = await stat(resolvedRoot);
+    if (!rootStat.isDirectory()) {
+      throw workspaceUnreadableError(resolvedRoot, new Error("ENOTDIR: not a directory"));
+    }
+    await access(resolvedRoot, constants.R_OK);
+    realRoot = await realpath(resolvedRoot);
+  } catch (error) {
+    if (error instanceof EngineError) throw error;
+    throw workspaceUnreadableError(resolvedRoot, error);
+  }
+
+  const realTarget =
+    normalizedDir === "" ? realRoot : await resolveInsideWorkspace(resolvedRoot, normalizedDir);
+
+  if (normalizedDir !== "") {
+    let targetStat: Stats;
+    try {
+      targetStat = await stat(realTarget);
+    } catch (error) {
+      throw workspaceUnreadableError(realTarget, error);
+    }
+    if (!targetStat.isDirectory()) {
+      throw new EngineError(400, "invalid_path", `Workspace path is not a directory: ${dir}`);
+    }
+  }
+
+  const segments = normalizedDir === "" ? [] : normalizedDir.split("/");
+  const ancestorDirs: { readonly abs: string; readonly rel: string }[] = [
+    { abs: realRoot, rel: "" },
+  ];
+  let relAcc = "";
+  for (const segment of segments) {
+    relAcc = relAcc === "" ? segment : `${relAcc}/${segment}`;
+    ancestorDirs.push({ abs: join(realRoot, relAcc), rel: relAcc });
+  }
+
+  const [rawEntries, ignoreRulesRaw] = await Promise.all([
+    readdir(realTarget, { withFileTypes: true }).catch((error: unknown) => {
+      throw workspaceUnreadableError(realTarget, error);
+    }),
+    Promise.all(ancestorDirs.map(({ abs, rel }) => readIgnoreRule(abs, rel))),
+  ]);
+
+  const rules: IgnoreRule[] = [];
+  for (const rule of ignoreRulesRaw) {
+    if (rule) rules.push(rule);
+  }
+
+  const prefixed = workspaces.length > 1;
+  const rootName = basename(resolvedRoot);
+  const displayDir = prefixed
+    ? normalizedDir === ""
+      ? rootName
+      : `${rootName}/${normalizedDir}`
+    : normalizedDir;
+
+  type PendingFolder = {
+    readonly name: string;
+    readonly path: string;
+    readonly ignored: boolean;
+  };
+  type PendingFile = {
+    readonly name: string;
+    readonly path: string;
+    readonly absPath: string;
+    readonly mimeType: string;
+    readonly ignored: boolean;
+  };
+
+  const folders: PendingFolder[] = [];
+  const files: PendingFile[] = [];
+
+  const symlinks: Dirent[] = [];
+  for (const entry of rawEntries) {
+    if (entry.name === ".git") continue;
+    const relPath = normalizedDir === "" ? entry.name : `${normalizedDir}/${entry.name}`;
+    if (entry.isDirectory()) {
+      const ignored = entry.name === "node_modules" || isIgnoredByRules(rules, relPath, true);
+      folders.push({ name: entry.name, path: relPath, ignored });
+    } else if (entry.isFile()) {
+      const ignored = isIgnoredByRules(rules, relPath, false);
+      files.push({
+        name: entry.name,
+        path: relPath,
+        absPath: join(realTarget, entry.name),
+        mimeType: mimeForPath(entry.name),
+        ignored,
+      });
+    } else if (entry.isSymbolicLink()) {
+      symlinks.push(entry);
+    }
+  }
+
+  if (symlinks.length > 0) {
+    const resolvedLinks = await Promise.all(
+      symlinks.map(async (entry) => {
+        const candidate = join(realTarget, entry.name);
+        try {
+          const resolved = await realpath(candidate);
+          if (!isContainedIn(realRoot, resolved)) return undefined;
+          const info = await stat(resolved);
+          return { entry, info, absPath: resolved };
+        } catch {
+          return undefined;
+        }
+      }),
+    );
+    for (const item of resolvedLinks) {
+      if (!item) continue;
+      const relPath =
+        normalizedDir === "" ? item.entry.name : `${normalizedDir}/${item.entry.name}`;
+      if (item.info.isDirectory()) {
+        const ignored =
+          item.entry.name === "node_modules" || isIgnoredByRules(rules, relPath, true);
+        folders.push({ name: item.entry.name, path: relPath, ignored });
+      } else if (item.info.isFile()) {
+        const ignored = isIgnoredByRules(rules, relPath, false);
+        files.push({
+          name: item.entry.name,
+          path: relPath,
+          absPath: item.absPath,
+          mimeType: mimeForPath(item.entry.name),
+          ignored,
+        });
+      }
+    }
+  }
+
+  folders.sort((a, b) => compareTreeName(a.name, b.name));
+  files.sort((a, b) => compareTreeName(a.name, b.name));
+
+  const total = folders.length + files.length;
+  const truncated = total > MAX_TREE_ENTRIES;
+
+  const selectedFolders = folders.slice(0, MAX_TREE_ENTRIES);
+  const remainingSlots = Math.max(0, MAX_TREE_ENTRIES - selectedFolders.length);
+  const selectedFiles = files.slice(0, remainingSlots);
+
+  const sizes =
+    selectedFiles.length <= MAX_TREE_STAT_FILES
+      ? await Promise.all(
+          selectedFiles.map((file) =>
+            stat(file.absPath)
+              .then((info) => info.size)
+              .catch(() => 0),
+          ),
+        )
+      : undefined;
+
+  const entries: WorkspaceTreeEntry[] = [];
+  for (const folder of selectedFolders) {
+    entries.push({
+      kind: "folder",
+      workspace,
+      path: folder.path,
+      name: folder.name,
+      ...(folder.ignored ? { ignored: true } : {}),
+    });
+  }
+  for (let i = 0; i < selectedFiles.length; i++) {
+    const file = selectedFiles[i];
+    if (!file) continue;
+    entries.push({
+      kind: "file",
+      workspace,
+      path: file.path,
+      name: file.name,
+      dir: displayDir,
+      label: prefixed ? `${rootName}/${file.path}` : file.path,
+      mimeType: file.mimeType,
+      size: sizes?.[i] ?? 0,
+      ...(file.ignored ? { ignored: true } : {}),
+    });
+  }
+
+  return {
+    workspace,
+    dir: normalizedDir,
+    entries,
+    truncated,
+    total,
+  };
 }

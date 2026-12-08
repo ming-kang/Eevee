@@ -1,4 +1,12 @@
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { type Locale, readLocale, type Translate, translate, writeLocale } from "./i18n-core.ts";
 
 function browserStorage() {
@@ -16,25 +24,17 @@ const I18n = createContext<{ locale: Locale; setLocale: (locale: Locale) => void
 });
 
 export function I18nProvider({ children }: { children: ReactNode }) {
-  const [locale, setLocale] = useState(() => readLocale(browserStorage(), navigator.language));
+  const [locale, setLocaleState] = useState(() => readLocale(browserStorage(), navigator.language));
   const t = useCallback<Translate>((key, params) => translate(locale, key, params), [locale]);
+  const setLocale = useCallback((next: Locale) => {
+    writeLocale(browserStorage(), next);
+    setLocaleState(next);
+  }, []);
   useEffect(() => {
     document.documentElement.lang = locale;
   }, [locale]);
-  return (
-    <I18n.Provider
-      value={{
-        locale,
-        setLocale: (next) => {
-          writeLocale(browserStorage(), next);
-          setLocale(next);
-        },
-        t,
-      }}
-    >
-      {children}
-    </I18n.Provider>
-  );
+  const value = useMemo(() => ({ locale, setLocale, t }), [locale, setLocale, t]);
+  return <I18n.Provider value={value}>{children}</I18n.Provider>;
 }
 
 export function useI18n() {

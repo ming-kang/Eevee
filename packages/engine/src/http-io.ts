@@ -26,6 +26,8 @@ import {
   ModelsQuerySchema,
   type ProjectFilesQuery,
   ProjectFilesQuerySchema,
+  type ProjectFileTreeQuery,
+  ProjectFileTreeQuerySchema,
   ProjectIdSchema,
   parseWithSchema,
   ReadTaskQuerySchema,
@@ -277,6 +279,13 @@ export function parseProjectFilesQuery(url: URL): ProjectFilesQuery {
     q: queryString,
     workspace: queryInt,
     limit: queryInt,
+  });
+}
+
+export function parseProjectFileTreeQuery(url: URL): ProjectFileTreeQuery {
+  return parseQueryWithSchema(url, ProjectFileTreeQuerySchema, {
+    workspace: queryInt,
+    dir: queryString,
   });
 }
 

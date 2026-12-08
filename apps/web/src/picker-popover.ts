@@ -18,7 +18,9 @@ export function usePickerPopover<Panel extends HTMLElement = HTMLDivElement>(
     const panel = popover.current;
     const button = trigger.current;
     if (!open || !panel || !button) return;
+    let rafId: number | undefined;
     function place() {
+      rafId = undefined;
       if (!button) return;
       const rect = button.getBoundingClientRect();
       const viewport = document.documentElement;
@@ -30,12 +32,24 @@ export function usePickerPopover<Panel extends HTMLElement = HTMLDivElement>(
       const north = rect.top - 16;
       const south = viewport.clientHeight - rect.bottom - 16;
       const up = placement === "up" ? north >= Math.min(260, south) : south < Math.min(260, north);
-      setPosition({
+      const next: CSSProperties = {
         left,
         width,
         maxHeight: up ? north : south,
         ...(up ? { bottom: viewport.clientHeight - rect.top + 8 } : { top: rect.bottom + 8 }),
-      });
+      };
+      setPosition((previous) =>
+        previous.left === next.left &&
+        previous.width === next.width &&
+        previous.maxHeight === next.maxHeight &&
+        previous.top === next.top &&
+        previous.bottom === next.bottom
+          ? previous
+          : next,
+      );
+    }
+    function schedulePlace() {
+      if (rafId === undefined) rafId = requestAnimationFrame(place);
     }
     function dismiss(event: Event) {
       if (
@@ -49,14 +63,15 @@ export function usePickerPopover<Panel extends HTMLElement = HTMLDivElement>(
     panel.showPopover();
     document.addEventListener("pointerdown", dismiss, true);
     document.addEventListener("focusin", dismiss);
-    window.addEventListener("resize", place);
-    window.addEventListener("scroll", place, true);
+    window.addEventListener("resize", schedulePlace, { passive: true });
+    window.addEventListener("scroll", schedulePlace, { capture: true, passive: true });
     return () => {
+      if (rafId !== undefined) cancelAnimationFrame(rafId);
       panel.hidePopover();
       document.removeEventListener("pointerdown", dismiss, true);
       document.removeEventListener("focusin", dismiss);
-      window.removeEventListener("resize", place);
-      window.removeEventListener("scroll", place, true);
+      window.removeEventListener("resize", schedulePlace);
+      window.removeEventListener("scroll", schedulePlace, true);
     };
   }, [open, placement, preferredWidth, minWidth, align]);
   return { open, setOpen, close, position, trigger, popover };

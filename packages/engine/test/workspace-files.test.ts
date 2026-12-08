@@ -26,6 +26,7 @@ import {
   buildUserMessageContent,
   Engine,
   EngineError,
+  listWorkspaceDirectory,
   resolveFileMentions,
   resolveInsideWorkspace,
   searchWorkspaceFiles,
@@ -463,6 +464,91 @@ test("WorkspaceFileIndex is scoped per Engine instance and cleared on close", as
       await engineA.close();
       await engineB.close();
       assert.equal(engineB.workspaceIndex.size, 0);
+    }
+  });
+});
+
+test("listWorkspaceDirectory lazily lists immediate children, dotfiles, empty dirs, ignore flags, and HTTP route", async () => {
+  await withTempDir(async (dir) => {
+    const ws = join(dir, "repo");
+    const outside = join(dir, "outside");
+    await mkdir(join(ws, ".git"), { recursive: true });
+    await mkdir(join(ws, ".github", "workflows"), { recursive: true });
+    await mkdir(join(ws, "empty-dir"), { recursive: true });
+    await mkdir(join(ws, "src", "nested"), { recursive: true });
+    await mkdir(join(ws, "dist"), { recursive: true });
+    await mkdir(outside, { recursive: true });
+    await writeFile(join(ws, ".git", "HEAD"), "ref: refs/heads/main\n", "utf8");
+    await writeFile(join(ws, ".gitignore"), "dist/\n*.log\n", "utf8");
+    await writeFile(join(ws, ".github", "workflows", "ci.yml"), "name: ci\n", "utf8");
+    await writeFile(join(ws, "README.md"), "# Repo\n", "utf8");
+    await writeFile(join(ws, "debug.log"), "trace\n", "utf8");
+    await writeFile(join(ws, "src", "nested", "deep.ts"), "export const x = 1;\n", "utf8");
+    await writeFile(join(outside, "secret.txt"), "nope", "utf8");
+
+    const rootTree = await listWorkspaceDirectory([ws], 0);
+    assert.equal(rootTree.dir, "");
+    assert.equal(rootTree.truncated, false);
+    assert.deepEqual(
+      rootTree.entries.map((entry) => [entry.kind, entry.name, Boolean(entry.ignored)]),
+      [
+        ["folder", ".github", false],
+        ["folder", "dist", true],
+        ["folder", "empty-dir", false],
+        ["folder", "src", false],
+        ["file", ".gitignore", false],
+        ["file", "debug.log", true],
+        ["file", "README.md", false],
+      ],
+    );
+    assert.equal(
+      rootTree.entries.some((entry) => entry.name === ".git"),
+      false,
+    );
+
+    const nestedTree = await listWorkspaceDirectory([ws], 0, "src/nested");
+    assert.equal(nestedTree.dir, "src/nested");
+    assert.equal(nestedTree.entries.length, 1);
+    const deep = nestedTree.entries[0];
+    assert.ok(deep?.kind === "file");
+    assert.equal(deep.path, "src/nested/deep.ts");
+    assert.equal(deep.dir, "src/nested");
+    assert.equal(deep.mimeType, "text/typescript");
+    assert.equal(deep.size, "export const x = 1;\n".length);
+
+    const emptyTree = await listWorkspaceDirectory([ws], 0, "empty-dir");
+    assert.deepEqual(emptyTree.entries, []);
+
+    await assert.rejects(
+      () => listWorkspaceDirectory([ws], 0, "../outside"),
+      (err: unknown) => err instanceof EngineError && err.code === "invalid_path",
+    );
+    await assert.rejects(
+      () => listWorkspaceDirectory([ws], 0, "README.md"),
+      (err: unknown) => err instanceof EngineError && err.code === "invalid_path",
+    );
+    await assert.rejects(
+      () => listWorkspaceDirectory([ws], 1),
+      (err: unknown) => err instanceof EngineError && err.code === "invalid_workspace",
+    );
+
+    const engine = await Engine.open({ dataDir: join(dir, "home"), userHomeDir: null });
+    const server = await startEngineHttpServer(engine, { port: 0, webDistDir: false });
+    try {
+      const project = await engine.projects.create({ title: "TreeTest", workspaces: [ws] });
+      const client = new EeveeClient({ baseUrl: server.url });
+      const viaHttp = await client.listProjectFileTree(project.id, {
+        workspace: 0,
+        dir: ".github",
+      });
+      assert.equal(viaHttp.dir, ".github");
+      assert.deepEqual(
+        viaHttp.entries.map((entry) => [entry.kind, entry.path]),
+        [["folder", ".github/workflows"]],
+      );
+    } finally {
+      await server.close();
+      await engine.close();
     }
   });
 });
