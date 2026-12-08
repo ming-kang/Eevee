@@ -19,6 +19,8 @@ const GIT_TIMEOUT_MS = 5_000;
 const GIT_MAX_BUFFER = 4 * 1024 * 1024;
 const MAX_DIFF_BYTES = 512 * 1024;
 const BINARY_SNIFF_BYTES = 8_192;
+const UTF8_FATAL_DECODER = new TextDecoder("utf-8", { fatal: true });
+const inflightWorkspaceStatus = new Map<string, Promise<WorkspaceGitStatus>>();
 
 type GitExecResult = {
   readonly ok: boolean;
@@ -157,40 +159,41 @@ async function resolveWorkspaceGitTarget(
 }
 
 async function detectGitRepo(cwd: string): Promise<{ isGitRepo: boolean; prefix: string }> {
-  const inside = await runGit(cwd, ["rev-parse", "--is-inside-work-tree"]);
-  if (!inside.ok || inside.stdout.trim() !== "true") {
+  const res = await runGit(cwd, ["rev-parse", "--is-inside-work-tree", "--show-prefix"]);
+  if (!res.ok) {
     return { isGitRepo: false, prefix: "" };
   }
-  const prefixRes = await runGit(cwd, ["rev-parse", "--show-prefix"]);
-  const prefix = prefixRes.ok ? prefixRes.stdout.trim() : "";
-  return { isGitRepo: true, prefix };
+  const lines = res.stdout.replace(/\r\n/g, "\n").split("\n");
+  if ((lines[0] ?? "").trim() !== "true") {
+    return { isGitRepo: false, prefix: "" };
+  }
+  return { isGitRepo: true, prefix: (lines[1] ?? "").trim() };
 }
 
-async function getSingleWorkspaceGitStatus(
-  workspace: number,
-  root: string,
-): Promise<WorkspaceGitStatus> {
+function getSingleWorkspaceGitStatus(workspace: number, root: string): Promise<WorkspaceGitStatus> {
   const resolvedRoot = resolve(root);
-  const { isGitRepo, prefix } = await detectGitRepo(resolvedRoot);
-  if (!isGitRepo) {
-    return { workspace, isGitRepo: false, entries: [] };
-  }
-  const statusRes = await runGit(resolvedRoot, [
-    "status",
-    "--porcelain=v1",
-    "-z",
-    "-uall",
-    "--",
-    ".",
-  ]);
-  if (!statusRes.ok) {
-    return { workspace, isGitRepo: false, entries: [] };
-  }
-  return {
-    workspace,
-    isGitRepo: true,
-    entries: parseGitStatusPorcelain(statusRes.stdout, prefix),
-  };
+  const key = `${workspace}\0${resolvedRoot}`;
+  const pending = inflightWorkspaceStatus.get(key);
+  if (pending !== undefined) return pending;
+  const run = (async (): Promise<WorkspaceGitStatus> => {
+    const [repo, statusRes] = await Promise.all([
+      detectGitRepo(resolvedRoot),
+      runGit(resolvedRoot, ["status", "--porcelain=v1", "-z", "-uall", "--", "."]),
+    ]);
+    if (!repo.isGitRepo || !statusRes.ok) {
+      return { workspace, isGitRepo: false, entries: [] };
+    }
+    return {
+      workspace,
+      isGitRepo: true,
+      entries: parseGitStatusPorcelain(statusRes.stdout, repo.prefix),
+    };
+  })();
+  inflightWorkspaceStatus.set(key, run);
+  void run.finally(() => {
+    if (inflightWorkspaceStatus.get(key) === run) inflightWorkspaceStatus.delete(key);
+  });
+  return run;
 }
 
 export async function getProjectGitStatus(
@@ -264,7 +267,7 @@ async function readUntrackedFileDiff(
     }
     let text: string;
     try {
-      text = new TextDecoder("utf-8", { fatal: true }).decode(data);
+      text = UTF8_FATAL_DECODER.decode(data);
     } catch {
       return { diff: "", binary: true, truncated: false };
     }
@@ -296,19 +299,13 @@ export async function getWorkspaceGitDiff(
 
   const resolvedRoot = resolve(root);
   const { realPath, posixRelPath } = await resolveWorkspaceGitTarget(resolvedRoot, relPathParam);
-  const { isGitRepo, prefix } = await detectGitRepo(resolvedRoot);
+  const [{ isGitRepo, prefix }, statusRes] = await Promise.all([
+    detectGitRepo(resolvedRoot),
+    runGit(resolvedRoot, ["status", "--porcelain=v1", "-z", "-uall", "--", posixRelPath]),
+  ]);
   if (!isGitRepo) {
     return { workspace, relPath: posixRelPath, diff: "", binary: false, truncated: false };
   }
-
-  const statusRes = await runGit(resolvedRoot, [
-    "status",
-    "--porcelain=v1",
-    "-z",
-    "-uall",
-    "--",
-    posixRelPath,
-  ]);
   const entry = statusRes.ok
     ? parseGitStatusPorcelain(statusRes.stdout, prefix).find(
         (item) => item.relPath === posixRelPath,

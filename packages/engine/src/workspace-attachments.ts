@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { readFile, stat } from "node:fs/promises";
 import { basename, resolve } from "node:path";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
@@ -78,20 +79,31 @@ export async function resolveFileMentions(
   workspaces: readonly string[],
 ): Promise<ResolvedFileMention[]> {
   if (!text.includes("@") || workspaces.length === 0) return [];
-  const mentions: ResolvedFileMention[] = [];
-  const seen = new Set<string>();
+  const candidateGroups: string[][] = [];
   for (const match of text.matchAll(AT_TOKEN)) {
     const raw = match[2] ?? "";
     const token = raw.startsWith('"') && raw.endsWith('"') ? raw.slice(1, -1) : raw;
-    for (const candidate of mentionCandidates(token)) {
-      const hit = await resolveUniqueWorkspaceFile(workspaces, candidate);
-      if (hit === undefined) continue;
-      const key = `${hit.workspace}:${hit.path}`;
-      if (!seen.has(key)) {
-        seen.add(key);
-        mentions.push(hit);
+    const candidates = mentionCandidates(token);
+    if (candidates.length > 0) candidateGroups.push(candidates);
+  }
+  if (candidateGroups.length === 0) return [];
+  const resolved = await Promise.all(
+    candidateGroups.map(async (candidates) => {
+      for (const candidate of candidates) {
+        const hit = await resolveUniqueWorkspaceFile(workspaces, candidate);
+        if (hit !== undefined) return hit;
       }
-      break;
+      return undefined;
+    }),
+  );
+  const mentions: ResolvedFileMention[] = [];
+  const seen = new Set<string>();
+  for (const hit of resolved) {
+    if (hit === undefined) continue;
+    const key = `${hit.workspace}:${hit.path}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      mentions.push(hit);
     }
   }
   return mentions;
@@ -100,12 +112,7 @@ export async function resolveFileMentions(
 function sniffMime(filePath: string, bytes: Uint8Array): string {
   const guessed = mimeForPath(filePath);
   if (guessed !== "application/octet-stream") return guessed;
-  try {
-    new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    return "text/plain";
-  } catch {
-    return guessed;
-  }
+  return isUtf8(bytes) ? "text/plain" : guessed;
 }
 
 export async function readWorkspaceFile(
@@ -189,8 +196,8 @@ export async function buildUserMessageContent(options: {
     );
   }
 
-  const parts: (TextContent | ImageContent)[] = [];
   const seenWorkspacePaths = new Set<string>();
+  const pendingAttachments: Array<Promise<TextContent | ImageContent>> = [];
 
   for (const attachment of attachments) {
     if (attachment.kind === "inline") {
@@ -202,13 +209,15 @@ export async function buildUserMessageContent(options: {
           `Attachment "${attachment.name ?? "file"}" exceeds ${MAX_ATTACHMENT_BYTES} bytes`,
         );
       }
-      parts.push(
-        toContentPart({
-          ...(attachment.name === undefined ? {} : { name: attachment.name }),
-          mimeType: attachment.mimeType,
-          data: attachment.data.replace(/\s+/g, ""),
-          size,
-        }),
+      pendingAttachments.push(
+        Promise.resolve(
+          toContentPart({
+            ...(attachment.name === undefined ? {} : { name: attachment.name }),
+            mimeType: attachment.mimeType,
+            data: attachment.data.replace(/\s+/g, ""),
+            size,
+          }),
+        ),
       );
       continue;
     }
@@ -216,34 +225,46 @@ export async function buildUserMessageContent(options: {
     const key = `${attachment.workspace}:${attachment.path}`;
     if (seenWorkspacePaths.has(key)) continue;
     seenWorkspacePaths.add(key);
-    const file = await readWorkspaceFile(options.workspaces, attachment.workspace, attachment.path);
-    parts.push(
-      toContentPart({
-        name: attachment.name ?? file.name,
-        mimeType: attachment.mimeType ?? file.mimeType,
-        data: file.data,
-        size: file.size,
-        path: attachment.path,
-      }),
+    pendingAttachments.push(
+      readWorkspaceFile(options.workspaces, attachment.workspace, attachment.path).then((file) =>
+        toContentPart({
+          name: attachment.name ?? file.name,
+          mimeType: attachment.mimeType ?? file.mimeType,
+          data: file.data,
+          size: file.size,
+          path: attachment.path,
+        }),
+      ),
     );
   }
 
-  const mentions = await resolveFileMentions(options.text, options.workspaces);
+  const [parts, mentions] = await Promise.all([
+    Promise.all(pendingAttachments),
+    resolveFileMentions(options.text, options.workspaces),
+  ]);
+
+  const mentionReads: Array<Promise<TextContent | ImageContent>> = [];
+  let totalParts = parts.length;
   for (const mention of mentions) {
-    if (parts.length >= MAX_MESSAGE_ATTACHMENTS) break;
+    if (totalParts >= MAX_MESSAGE_ATTACHMENTS) break;
     const key = `${mention.workspace}:${mention.path}`;
     if (seenWorkspacePaths.has(key)) continue;
     seenWorkspacePaths.add(key);
-    const file = await readWorkspaceFile(options.workspaces, mention.workspace, mention.path);
-    parts.push(
-      toContentPart({
-        name: file.name,
-        mimeType: file.mimeType,
-        data: file.data,
-        size: file.size,
-        path: mention.path,
-      }),
+    totalParts += 1;
+    mentionReads.push(
+      readWorkspaceFile(options.workspaces, mention.workspace, mention.path).then((file) =>
+        toContentPart({
+          name: file.name,
+          mimeType: file.mimeType,
+          data: file.data,
+          size: file.size,
+          path: mention.path,
+        }),
+      ),
     );
+  }
+  if (mentionReads.length > 0) {
+    parts.push(...(await Promise.all(mentionReads)));
   }
 
   if (parts.length === 0) return options.text;

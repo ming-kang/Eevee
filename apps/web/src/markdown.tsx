@@ -1,9 +1,50 @@
-import "katex/dist/katex.min.css";
-import { type MouseEvent, useMemo } from "react";
+import {
+  type MouseEvent,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useI18n } from "./i18n.tsx";
 import type { Translate } from "./i18n-core.ts";
-import { highlightCode, parseFrontmatter, renderMarkdown } from "./render-markdown.ts";
+import {
+  hasFencedCode,
+  hasMathSyntax,
+  highlightCode,
+  isHighlighterReady,
+  isKatexReady,
+  loadHighlighter,
+  loadKatex,
+  renderMarkdown,
+  renderMarkdownIncremental,
+  type StreamingMarkdownState,
+  subscribeHighlighter,
+  subscribeKatex,
+} from "./render-markdown.ts";
 import { showToast } from "./toast.tsx";
+
+const frontmatterLead = /^\uFEFF?---[ \t]*\r?\n/;
+let frontmatterParser:
+  | ((source: string) => { body: string; metadata: [string, string][] })
+  | undefined;
+let frontmatterPromise: Promise<void> | undefined;
+
+function loadFrontmatter(): Promise<void> {
+  if (frontmatterParser) return Promise.resolve();
+  if (!frontmatterPromise) {
+    frontmatterPromise = import("./frontmatter.ts")
+      .then(({ parseFrontmatter }) => {
+        frontmatterParser = parseFrontmatter;
+      })
+      .catch(() => {
+        frontmatterPromise = undefined;
+      });
+  }
+  return frontmatterPromise;
+}
 
 async function handleCodeAction(event: MouseEvent<HTMLDivElement>, t: Translate) {
   if (!(event.target instanceof Element)) return;
@@ -32,37 +73,91 @@ async function handleCodeAction(event: MouseEvent<HTMLDivElement>, t: Translate)
   }, 1500);
 }
 
-export function Markdown({
+export const Markdown = memo(function Markdown({
   source,
   resolveImage,
+  streaming = false,
 }: {
   source: string;
   resolveImage?: ((href: string) => string | undefined) | undefined;
+  streaming?: boolean;
 }) {
   const { locale, t } = useI18n();
-  const html = useMemo(
-    () => ({ __html: renderMarkdown(source, locale, resolveImage) }),
-    [source, locale, resolveImage],
+  const needsMath = hasMathSyntax(source);
+  const needsCode = hasFencedCode(source);
+  const katexReady = useSyncExternalStore(subscribeKatex, isKatexReady);
+  const hlReady = useSyncExternalStore(subscribeHighlighter, isHighlighterReady);
+  const streamState = useRef<StreamingMarkdownState | undefined>(undefined);
+
+  useEffect(() => {
+    if (needsMath && !katexReady) void loadKatex();
+  }, [needsMath, katexReady]);
+
+  useEffect(() => {
+    if (needsCode && !hlReady) void loadHighlighter();
+  }, [needsCode, hlReady]);
+
+  const activeMath = needsMath && katexReady;
+  const activeCode = needsCode && hlReady;
+
+  const html = useMemo(() => {
+    void activeMath;
+    void activeCode;
+    if (streaming) {
+      const next = renderMarkdownIncremental(source, locale, streamState.current, resolveImage);
+      streamState.current = next.state;
+      return { __html: next.html };
+    }
+    streamState.current = undefined;
+    return { __html: renderMarkdown(source, locale, resolveImage) };
+  }, [source, locale, resolveImage, streaming, activeMath, activeCode]);
+
+  const onClick = useCallback(
+    (event: MouseEvent<HTMLDivElement>) => {
+      void handleCodeAction(event, t);
+    },
+    [t],
   );
+
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: delegates native button activation.
     <div
       className="markdown"
-      onClick={(event) => void handleCodeAction(event, t)}
+      onClick={onClick}
       // biome-ignore lint/security/noDangerouslySetInnerHtml: rendered by our restricted Markdown renderer.
       dangerouslySetInnerHTML={html}
     />
   );
-}
+});
 
-export function DocumentMarkdown({
+export const DocumentMarkdown = memo(function DocumentMarkdown({
   source,
   resolveImage,
 }: {
   source: string;
   resolveImage?: (href: string) => string | undefined;
 }) {
-  const { metadata, body } = useMemo(() => parseFrontmatter(source), [source]);
+  const maybeFrontmatter = frontmatterLead.test(source);
+  const [parserReady, setParserReady] = useState(() => frontmatterParser !== undefined);
+
+  useEffect(() => {
+    if (!maybeFrontmatter || parserReady) return;
+    let active = true;
+    void loadFrontmatter().then(() => {
+      if (active && frontmatterParser) setParserReady(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [maybeFrontmatter, parserReady]);
+
+  const { metadata, body } = useMemo(() => {
+    if (!maybeFrontmatter || !parserReady || !frontmatterParser) {
+      return { metadata: [] as [string, string][], body: source };
+    }
+    return frontmatterParser(source);
+  }, [source, maybeFrontmatter, parserReady]);
+
   return (
     <>
       {metadata.length > 0 && (
@@ -78,14 +173,28 @@ export function DocumentMarkdown({
       <Markdown source={body} resolveImage={resolveImage} />
     </>
   );
-}
+});
 
-export function Code({ source, language }: { source: string; language?: string }) {
-  const html = useMemo(() => highlightCode(source, language), [source, language]);
+export const Code = memo(function Code({
+  source,
+  language,
+}: {
+  source: string;
+  language?: string;
+}) {
+  const hlReady = useSyncExternalStore(subscribeHighlighter, isHighlighterReady);
+  useEffect(() => {
+    if (language && !hlReady) void loadHighlighter();
+  }, [language, hlReady]);
+  const activeHl = Boolean(language) && hlReady;
+  const html = useMemo(() => {
+    void activeHl;
+    return highlightCode(source, language);
+  }, [source, language, activeHl]);
   return (
     <pre className="code-preview">
       {/* biome-ignore lint/security/noDangerouslySetInnerHtml: code text and tokens are escaped before rendering. */}
       <code dangerouslySetInnerHTML={{ __html: html }} />
     </pre>
   );
-}
+});

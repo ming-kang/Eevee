@@ -94,24 +94,24 @@ export async function discoverContextFilesForWorkspaces(
     return pending;
   };
 
-  if (options.globalDir !== undefined) {
-    const globalFile = await loadDirCached(options.globalDir);
-    if (globalFile !== undefined) {
-      seen.add(pathKey(await canonicalizeCached(globalFile.path)));
-      found.push(globalFile);
-    }
-  }
-
   const multipleWorkspaces = workspaces.length > 1;
-  const workspaceResults = await Promise.all(
-    workspaces.map(async (workspace) => {
-      const [shadowedContextFile, candidates] = await Promise.all([
-        findShadowedContextFile(workspace.gitPaths, loadDirCached),
-        Promise.all(workspace.rootToLeafAncestors.map((dir) => loadDirCached(dir))),
-      ]);
-      return { workspace, shadowedContextFile, candidates };
-    }),
-  );
+  const [globalFile, workspaceResults] = await Promise.all([
+    options.globalDir === undefined ? Promise.resolve(undefined) : loadDirCached(options.globalDir),
+    Promise.all(
+      workspaces.map(async (workspace) => {
+        const [shadowedContextFile, candidates] = await Promise.all([
+          findShadowedContextFile(workspace.gitPaths, loadDirCached),
+          Promise.all(workspace.rootToLeafAncestors.map((dir) => loadDirCached(dir))),
+        ]);
+        return { workspace, shadowedContextFile, candidates };
+      }),
+    ),
+  ]);
+
+  if (globalFile !== undefined) {
+    seen.add(pathKey(await canonicalizeCached(globalFile.path)));
+    found.push(globalFile);
+  }
 
   for (const { workspace, shadowedContextFile, candidates } of workspaceResults) {
     for (let index = 0; index < workspace.rootToLeafAncestors.length; index++) {

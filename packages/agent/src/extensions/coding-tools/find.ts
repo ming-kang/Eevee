@@ -3,9 +3,9 @@ import { arr, bool, int, num, obj, opt, str } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "../../context/tool-meta.ts";
 import { DEFAULT_MAX_BYTES, formatSize } from "../../shared/truncate.ts";
 import {
+  compileGlob,
   errorResult,
   formatTruncatedListing,
-  matchGlob,
   requireEnv,
   WALK_MAX_ENTRIES,
   walkFiles,
@@ -46,7 +46,7 @@ export const findTool = withToolPromptMeta(
         Math.max(1, Math.floor(args.limit ?? DEFAULT_LIMIT)),
       );
       const root = await env.absolutePath(args.path || ".", context);
-      const accepts = (path: string) => matchGlob(args.pattern, path);
+      const accepts = compileGlob(args.pattern);
       const native = root.ok
         ? await nativeSearch(
             env,

@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { withFileLock, writeFileAtomic } from "./file-lock.ts";
 import { errorMessage, isEnoent, isRecord } from "./guards.ts";
 import { parseJsonc } from "./json.ts";
@@ -12,6 +12,13 @@ export type LockedJsonMapStoreOptions<T> = {
   readonly wrapError?: (error: unknown) => Error;
 };
 
+type CachedMap<T> = {
+  readonly mtimeMs: number;
+  readonly ctimeMs: number;
+  readonly size: number;
+  readonly data: Record<string, T>;
+};
+
 export class LockedJsonMapStore<T> {
   readonly filePath: string;
   readonly #validateEntry: (key: string, value: unknown) => T;
@@ -19,6 +26,8 @@ export class LockedJsonMapStore<T> {
   readonly #invalidRootMessage: string;
   readonly #formatParseError?: (error: unknown) => Error;
   readonly #wrapError?: (error: unknown) => Error;
+  #cache: CachedMap<T> | undefined;
+  #inflight: Promise<Record<string, T>> | undefined;
 
   constructor(options: LockedJsonMapStoreOptions<T>) {
     this.filePath = options.filePath;
@@ -52,28 +61,71 @@ export class LockedJsonMapStore<T> {
     return result;
   }
 
-  async readAll(signal?: AbortSignal): Promise<Record<string, T>> {
-    signal?.throwIfAborted();
-    let text: string;
+  async #readCached(): Promise<Record<string, T>> {
+    if (this.#inflight !== undefined) return this.#inflight;
+    const run = (async (): Promise<Record<string, T>> => {
+      let info: { mtimeMs: number; ctimeMs: number; size: number };
+      try {
+        const s = await stat(this.filePath);
+        info = { mtimeMs: s.mtimeMs, ctimeMs: s.ctimeMs, size: s.size };
+      } catch (error) {
+        if (isEnoent(error)) {
+          this.#cache = undefined;
+          return {};
+        }
+        throw error;
+      }
+      const cached = this.#cache;
+      if (
+        cached !== undefined &&
+        cached.mtimeMs === info.mtimeMs &&
+        cached.ctimeMs === info.ctimeMs &&
+        cached.size === info.size
+      ) {
+        return cached.data;
+      }
+      let text: string;
+      try {
+        text = await readFile(this.filePath, "utf8");
+      } catch (error) {
+        if (isEnoent(error)) {
+          this.#cache = undefined;
+          return {};
+        }
+        throw error;
+      }
+      let data: Record<string, T>;
+      try {
+        data = this.#parse(text);
+      } catch (error) {
+        throw this.#wrapError
+          ? this.#wrapError(error)
+          : error instanceof Error
+            ? error
+            : new Error(errorMessage(error));
+      }
+      this.#cache = { ...info, data };
+      return data;
+    })();
+    this.#inflight = run;
     try {
-      text = await readFile(this.filePath, "utf8");
-    } catch (error) {
-      if (isEnoent(error)) return {};
-      throw error;
-    }
-    try {
-      return this.#parse(text);
-    } catch (error) {
-      throw this.#wrapError
-        ? this.#wrapError(error)
-        : error instanceof Error
-          ? error
-          : new Error(errorMessage(error));
+      return await run;
+    } finally {
+      if (this.#inflight === run) this.#inflight = undefined;
     }
   }
 
+  async readAll(signal?: AbortSignal): Promise<Record<string, T>> {
+    signal?.throwIfAborted();
+    const data = await this.#readCached();
+    signal?.throwIfAborted();
+    return { ...data };
+  }
+
   async get(key: string, signal?: AbortSignal): Promise<T | undefined> {
-    const data = await this.readAll(signal);
+    signal?.throwIfAborted();
+    const data = await this.#readCached();
+    signal?.throwIfAborted();
     return Object.hasOwn(data, key) ? data[key] : undefined;
   }
 
@@ -85,6 +137,7 @@ export class LockedJsonMapStore<T> {
     return withFileLock(
       this.filePath,
       async () => {
+        this.#cache = undefined;
         const data = await this.readAll();
         const current = Object.hasOwn(data, key) ? data[key] : undefined;
         const next = await fn(current);
@@ -96,6 +149,7 @@ export class LockedJsonMapStore<T> {
             configurable: true,
           });
           await writeFileAtomic(this.filePath, `${JSON.stringify(data, null, 2)}\n`, this.#mode);
+          this.#cache = undefined;
           return next;
         }
         return current;
@@ -112,10 +166,12 @@ export class LockedJsonMapStore<T> {
     return withFileLock(
       this.filePath,
       async () => {
+        this.#cache = undefined;
         const data = await this.readAll();
         if (!Object.hasOwn(data, key)) return false;
         delete data[key];
         await writeFileAtomic(this.filePath, `${JSON.stringify(data, null, 2)}\n`, this.#mode);
+        this.#cache = undefined;
         return true;
       },
       signal,

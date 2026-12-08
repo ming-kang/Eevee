@@ -6,9 +6,9 @@ import type { GrepMatchDetail, GrepToolDetails } from "@eevee/protocol";
 import { withToolPromptMeta } from "../../context/tool-meta.ts";
 import { DEFAULT_MAX_BYTES, formatSize, truncateLine } from "../../shared/truncate.ts";
 import {
+  compileGlob,
   errorResult,
   formatTruncatedListing,
-  matchGlob,
   requireEnv,
   WALK_MAX_ENTRIES,
   walkFiles,
@@ -17,6 +17,7 @@ import { nativeSearch } from "./native-search.ts";
 
 const DEFAULT_LIMIT = 100;
 const MAX_FILE_BYTES = 32 * 1024 * 1024;
+const UTF8_DECODER = new TextDecoder();
 
 const grepStructuredOutput = obj({
   matches: arr(obj({ path: str(), line: num(), text: str() })),
@@ -75,7 +76,7 @@ async function readSearchableLines(
   for (const byte of probe) {
     if (byte === 0) return { skipped: "binary" };
   }
-  return { lines: new TextDecoder().decode(binary.value).split("\n") };
+  return { lines: UTF8_DECODER.decode(binary.value).split("\n") };
 }
 
 export const grepTool = withToolPromptMeta(
@@ -137,7 +138,7 @@ export const grepTool = withToolPromptMeta(
       if (info.value.kind === "file") {
         targets.push({ path: resolved.value, display: resolved.value });
       } else if (info.value.kind === "directory") {
-        const accepts = (path: string) => args.glob === undefined || matchGlob(args.glob, path);
+        const accepts = args.glob === undefined ? () => true : compileGlob(args.glob);
         const native =
           args.pattern !== "" &&
           !/\r|\n/.test(args.pattern) &&

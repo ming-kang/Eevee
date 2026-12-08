@@ -85,16 +85,22 @@ export async function readProjectState(
 }
 
 export function deriveProjectActivitySummary(state: ProjectState): ProjectActivitySummary {
+  let runningWorkerCount = 0;
+  let failedCount = state.router.activity === "failed" ? 1 : 0;
+  for (const worker of state.workers) {
+    if (worker.status === "running" || worker.status === "stopping") runningWorkerCount++;
+    else if (worker.status === "failed") failedCount++;
+  }
+  let pendingInboxCount = 0;
+  for (const item of state.inbox) {
+    if (item.status === "pending") pendingInboxCount++;
+  }
   return {
     projectId: state.projectId,
     routerActivity: state.router.activity,
     ...(state.quiescent === undefined ? {} : { quiescent: state.quiescent }),
-    runningWorkerCount: state.workers.filter(
-      (worker) => worker.status === "running" || worker.status === "stopping",
-    ).length,
-    pendingInboxCount: state.inbox.filter((item) => item.status === "pending").length,
-    failedCount:
-      state.workers.filter((worker) => worker.status === "failed").length +
-      Number(state.router.activity === "failed"),
+    runningWorkerCount,
+    pendingInboxCount,
+    failedCount,
   };
 }

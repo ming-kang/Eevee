@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { EntryModelMessagePayload, EntryRecordPayload } from "@eevee/protocol";
 import {
+  applyLiveTranscript,
+  buildQuotedTargets,
   findMatches,
   findQuotedTarget,
   formatMessageTime,
   isGroupedMessage,
+  reduceSettledTranscript,
   reduceTranscript,
   toolAction,
   toolDiff,
@@ -432,4 +435,45 @@ test("formats message timestamps, groups consecutive same-sender turns, and loca
     fourth.key,
   );
   assert.equal(findQuotedTarget(items, "nonexistent quote", fifth.key), undefined);
+  const targets = buildQuotedTargets(items, (text) => {
+    const match = /^> (.+)\n\n/.exec(text);
+    return match?.[1];
+  });
+  assert.equal(targets.get(fifth.key), fourth.key);
+});
+
+test("applyLiveTranscript preserves settled prefix identities across streaming tokens", () => {
+  const entries = [
+    entry(1, [user]),
+    entry(2, [reply]),
+    entry(3, [{ role: "user", content: "Next question", timestamp: 6000 }]),
+  ];
+  const settled = reduceSettledTranscript(entries);
+  const frame1 = applyLiveTranscript(settled, {
+    busy: true,
+    partialText: "Drafting",
+    partialToolCalls: [],
+    activeTools: [],
+  });
+  const frame2 = applyLiveTranscript(settled, {
+    busy: true,
+    partialText: "Drafting reply…",
+    partialToolCalls: [],
+    activeTools: [],
+  });
+  assert.equal(frame1[0], settled.finalItems[0]);
+  assert.equal(frame1[1], settled.finalItems[1]);
+  assert.equal(frame1[2], settled.finalItems[2]);
+  assert.equal(frame2[0], frame1[0]);
+  assert.equal(frame2[1], frame1[1]);
+  assert.equal(frame2[2], frame1[2]);
+  assert.deepEqual(
+    frame2,
+    reduceTranscript(entries, {
+      busy: true,
+      partialText: "Drafting reply…",
+      partialToolCalls: [],
+      activeTools: [],
+    }),
+  );
 });

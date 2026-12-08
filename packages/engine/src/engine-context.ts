@@ -85,7 +85,6 @@ export async function openEngineContext(
 ): Promise<EngineContext> {
   const root = options.dataDir ?? resolveDataDir(options.env);
   const layout = dataDirLayout(root);
-  await mkdir(layout.root, { recursive: true });
   await mkdir(layout.projectsDir, { recursive: true });
 
   const store = EngineStore.open(layout.engineDb);

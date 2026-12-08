@@ -1,5 +1,5 @@
 import { Check, ChevronRight, Copy, Reply, Wrench } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { useI18n } from "./i18n.tsx";
 import { showToast } from "./toast.tsx";
 import {
@@ -50,7 +50,13 @@ function formatAssistantMeta(
   ].filter((part): part is string => Boolean(part));
 }
 
-export function MessageActions({ text, quote }: { text: string; quote?: (text: string) => void }) {
+export const MessageActions = memo(function MessageActions({
+  text,
+  quote,
+}: {
+  text: string;
+  quote?: (text: string) => void;
+}) {
   const { t } = useI18n();
   const { feedback, copy } = useCopyFeedback(text);
   return (
@@ -77,9 +83,9 @@ export function MessageActions({ text, quote }: { text: string; quote?: (text: s
       </button>
     </div>
   );
-}
+});
 
-export function AssistantChatMeta({
+export const AssistantChatMeta = memo(function AssistantChatMeta({
   time,
   model,
   durationMs,
@@ -103,9 +109,9 @@ export function AssistantChatMeta({
       )}
     </footer>
   );
-}
+});
 
-export function AssistantFooter({
+export const AssistantFooter = memo(function AssistantFooter({
   text,
   model,
   durationMs,
@@ -150,7 +156,7 @@ export function AssistantFooter({
       )}
     </footer>
   );
-}
+});
 
 function LiveDuration({ startedAt }: { startedAt?: number }) {
   const [mountedAt] = useState(Date.now);
@@ -187,7 +193,7 @@ function Diff({ source }: { source: string }) {
   );
 }
 
-function ToolView({
+const ToolView = memo(function ToolView({
   step,
   matchKey,
   nested,
@@ -256,9 +262,9 @@ function ToolView({
         ))}
     </article>
   );
-}
+});
 
-export function WorkedGroup({
+export const WorkedGroup = memo(function WorkedGroup({
   item,
   foldKey,
   matchKey,
@@ -319,4 +325,4 @@ export function WorkedGroup({
       )}
     </section>
   );
-}
+});

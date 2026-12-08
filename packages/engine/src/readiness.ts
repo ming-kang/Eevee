@@ -71,11 +71,8 @@ export async function assertWorkspacesReady(workspaces: readonly string[]): Prom
   } catch (error) {
     throw toEngineError(error);
   }
-  const issues: ReadinessIssue[] = [];
-  for (const dir of normalized) {
-    const issue = await checkWorkspaceDir(dir);
-    if (issue !== undefined) issues.push(issue);
-  }
+  const checked = await Promise.all(normalized.map((dir) => checkWorkspaceDir(dir)));
+  const issues = checked.filter((issue): issue is ReadinessIssue => issue !== undefined);
   if (issues.length > 0) {
     throw new EngineError(412, "not_ready", issues.map((issue) => issue.message).join("; "));
   }
@@ -178,19 +175,39 @@ export async function computeReadinessReport(deps: ReadinessReportDeps): Promise
 
   const models = deps.models();
   const slots = deps.knobs.current().modelSlots;
+  const projects = deps.store.listProjects();
 
-  const routerIssue = await checkModelSlotReady(models, slots.router, "router");
-  if (routerIssue !== undefined) issues.push(routerIssue);
-
-  const workerChoice = slots.worker ?? slots.router;
-  if (slots.worker !== undefined || slots.router === undefined || routerIssue === undefined) {
-    const workerIssue = await checkModelSlotReady(models, workerChoice, "worker");
-    if (workerIssue !== undefined) issues.push(workerIssue);
+  const workspaceChecks = new Map<string, Promise<ReadinessIssue | undefined>>();
+  const checkWorkspaceOnce = (dir: string) => {
+    let pending = workspaceChecks.get(dir);
+    if (pending === undefined) {
+      pending = checkWorkspaceDir(dir);
+      workspaceChecks.set(dir, pending);
+    }
+    return pending;
+  };
+  for (const project of projects) {
+    for (const dir of project.workspaces) {
+      checkWorkspaceOnce(dir);
+    }
   }
 
-  for (const project of deps.store.listProjects()) {
+  const workerChoice = slots.worker ?? slots.router;
+  const [routerIssue, maybeWorkerIssue] = await Promise.all([
+    checkModelSlotReady(models, slots.router, "router"),
+    checkModelSlotReady(models, workerChoice, "worker"),
+  ]);
+  if (routerIssue !== undefined) issues.push(routerIssue);
+  if (
+    (slots.worker !== undefined || slots.router === undefined || routerIssue === undefined) &&
+    maybeWorkerIssue !== undefined
+  ) {
+    issues.push(maybeWorkerIssue);
+  }
+
+  for (const project of projects) {
     for (const dir of project.workspaces) {
-      const issue = await checkWorkspaceDir(dir);
+      const issue = await checkWorkspaceOnce(dir);
       if (issue !== undefined) {
         issues.push({
           ...issue,

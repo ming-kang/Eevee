@@ -259,13 +259,33 @@ export async function projectDailyUsage(
 }
 
 function usageRoleTotals(buckets: Readonly<Record<string, JsonRepresentation<Usage>>>[]) {
-  return buckets.flatMap(Object.values).reduce(
-    (sum, usage) => ({
-      totalTokens: sum.totalTokens + usage.totalTokens,
-      cost: sum.cost + usage.cost.total,
-    }),
-    { totalTokens: 0, cost: 0 },
-  );
+  let totalTokens = 0;
+  let cost = 0;
+  for (let i = 0; i < buckets.length; i++) {
+    const bucket = buckets[i];
+    if (bucket === undefined) continue;
+    for (const key in bucket) {
+      if (!Object.hasOwn(bucket, key)) continue;
+      const usage = bucket[key];
+      if (usage === undefined) continue;
+      totalTokens += usage.totalTokens;
+      cost += usage.cost.total;
+    }
+  }
+  return { totalTokens, cost };
+}
+
+function cloneUsageRecord(
+  source: Readonly<Record<string, JsonRepresentation<Usage>>>,
+): Record<string, JsonRepresentation<Usage>> {
+  const out: Record<string, JsonRepresentation<Usage>> = {};
+  for (const key in source) {
+    if (!Object.hasOwn(source, key)) continue;
+    const usage = source[key];
+    if (usage === undefined) continue;
+    out[key] = { ...usage, cost: { ...usage.cost } };
+  }
+  return out;
 }
 
 export async function projectUsage(
@@ -287,8 +307,8 @@ export async function projectUsage(
     harness.snapshot(CompactionUsageDoc, context),
   ]);
   const combined: UsageState = {
-    models: structuredClone(total.models),
-    tools: structuredClone(total.tools),
+    models: cloneUsageRecord(total.models),
+    tools: cloneUsageRecord(total.tools),
   };
   mergeModelUsage(combined.models, memoryMeta?.usage ?? {});
   mergeModelUsage(combined.models, compactionUsage?.models ?? {});

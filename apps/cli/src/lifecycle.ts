@@ -8,9 +8,7 @@ import {
   readEnginePid,
   readEngineState,
   resolveDataDir,
-  startForegroundEngine,
-} from "@eevee/engine";
-import { EeveeClient } from "@eevee/protocol/client";
+} from "@eevee/engine/runtime";
 import { recordCrash, takeCrashNotices } from "./crashes.ts";
 
 export function showCrashNotices(env: NodeJS.ProcessEnv): void {
@@ -45,8 +43,13 @@ export async function getEngineStatus(
   const state = await readEngineState(layout.stateFile);
   if (state?.pid !== pid) return undefined;
   try {
-    const health = await new EeveeClient({ baseUrl: state.url }).health(AbortSignal.timeout(500));
-    return health.ok && health.pid === pid ? state : undefined;
+    const response = await fetch(`${state.url}/api/health`, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(500),
+    });
+    if (!response.ok) return undefined;
+    const health = (await response.json()) as { ok?: unknown; pid?: unknown };
+    return health.ok === true && health.pid === pid ? state : undefined;
   } catch {
     return undefined;
   }
@@ -109,6 +112,7 @@ export async function runForegroundEngine(
   process.on("unhandledRejection", onRejection);
   const shutdown = () => stop.resolve();
   try {
+    const { startForegroundEngine } = await import("@eevee/engine");
     const handle = await startForegroundEngine({
       env,
       port,
@@ -167,8 +171,10 @@ export async function startEngine(
     });
     child.unref();
     const deadline = Date.now() + 15_000;
+    let pollMs = 20;
     do {
-      await delay(100);
+      await delay(pollMs);
+      pollMs = Math.min(100, pollMs * 2);
       state = await getEngineStatus(env);
       if (spawnError) throw spawnError;
       if (state) break;
@@ -202,9 +208,11 @@ export async function stopEngine(env: NodeJS.ProcessEnv): Promise<void> {
   }
   await writeFile(layout.engineStopFile, String(pid), { mode: 0o600 });
   const deadline = Date.now() + 15_000;
+  let pollMs = 20;
   while ((await readEnginePid(layout.pidFile)) === pid && isProcessAlive(pid)) {
     if (Date.now() >= deadline) throw new Error(`Timed out stopping Eevee (pid ${pid})`);
-    await delay(100);
+    await delay(pollMs);
+    pollMs = Math.min(100, pollMs * 2);
   }
   console.log("Stopped Eevee");
 }

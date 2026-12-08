@@ -65,6 +65,30 @@ export function withToolPromptMeta<T extends object>(
   return tool;
 }
 
+function indexExtensionTools(
+  extensions: readonly Extension[] | undefined,
+): Map<string, ToolRegistration> | undefined {
+  if (extensions === undefined) return undefined;
+  const byName = new Map<string, ToolRegistration>();
+  for (const extension of extensions) {
+    for (const candidate of extension.tools ?? []) {
+      byName.set(candidate.name, candidate);
+    }
+  }
+  return byName;
+}
+
+function resolveWithIndex(
+  tool: ToolRegistration,
+  byName: Map<string, ToolRegistration> | undefined,
+): ToolPromptMeta | undefined {
+  const own = getToolPromptMeta(tool);
+  if (byName === undefined) return own;
+  const original = byName.get(tool.name);
+  if (original === undefined || original === tool) return own;
+  return mergePromptMeta(getToolPromptMeta(original), own);
+}
+
 export function resolveToolPromptMeta(
   tool: ToolRegistration,
   extensions?: readonly Extension[],
@@ -85,9 +109,10 @@ export function renderToolsSection(
   tools: readonly ToolRegistration[],
   extensions?: readonly Extension[],
 ): string | undefined {
+  const byName = indexExtensionTools(extensions);
   const lines: string[] = [];
   for (const tool of tools) {
-    const snippet = resolveToolPromptMeta(tool, extensions)?.promptSnippet;
+    const snippet = resolveWithIndex(tool, byName)?.promptSnippet;
     if (snippet !== undefined) lines.push(`- ${tool.name}: ${snippet}`);
   }
   return lines.length === 0 ? undefined : lines.join("\n");
@@ -131,8 +156,9 @@ export function renderRulesSection(
     }
   }
 
+  const byName = indexExtensionTools(extensions);
   for (const tool of tools) {
-    for (const guideline of resolveToolPromptMeta(tool, extensions)?.promptGuidelines ?? []) {
+    for (const guideline of resolveWithIndex(tool, byName)?.promptGuidelines ?? []) {
       addRule(guideline);
     }
   }

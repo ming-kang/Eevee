@@ -9,13 +9,44 @@ import type {
 } from "@earendil-works/pi-durable/env";
 import type { TaskCancelReason, TaskShell } from "@eevee/protocol";
 import { errorMessage } from "../../shared/guards.ts";
-import { alignUtf8Start } from "../../shared/truncate.ts";
 import { type ResolvedPowerShell, resolvePowerShell } from "../../shell/discovery.ts";
 import { normalizeCommandForEnv } from "../../shell/env.ts";
 
 const EMPTY_BUFFER = Buffer.alloc(0);
 
 export const RETAINED_OUTPUT_BYTES = 2 * 1024 * 1024;
+
+const powerShellCache = new Map<string, Promise<ResolvedPowerShell | undefined>>();
+
+function resolvePowerShellCached(
+  platform: NodeJS.Platform | undefined,
+  envOverride: Record<string, string> | undefined,
+): Promise<ResolvedPowerShell | undefined> {
+  const effectivePlatform = platform ?? process.platform;
+  const effectivePath =
+    envOverride === undefined
+      ? (process.env.PATH ?? process.env.Path ?? "")
+      : (envOverride.PATH ?? envOverride.Path ?? process.env.PATH ?? process.env.Path ?? "");
+  const key = `${effectivePlatform}\0${effectivePath}`;
+  let pending = powerShellCache.get(key);
+  if (pending === undefined) {
+    pending = resolvePowerShell({
+      ...(platform === undefined ? {} : { platform }),
+      ...(envOverride === undefined ? {} : { env: { ...process.env, ...envOverride } }),
+    }).then(
+      (result) => {
+        if (result === undefined) powerShellCache.delete(key);
+        return result;
+      },
+      (error) => {
+        powerShellCache.delete(key);
+        throw error;
+      },
+    );
+    powerShellCache.set(key, pending);
+  }
+  return pending;
+}
 
 export type { TaskShell };
 export type TaskKillReason = TaskCancelReason;
@@ -83,27 +114,72 @@ export function startCommand(env: ExecutionEnv, options: StartCommandOptions): R
   let lastOutputAt: number | undefined;
   let settled = false;
   let chunks: Buffer[] = [];
+  let head = 0;
+  let headOffset = 0;
   let retainedBytes = 0;
   let totalBytes = 0;
   const listeners = new Set<(chunk: string) => void>();
 
   const compactRetained = (): void => {
     if (retainedBytes <= RETAINED_OUTPUT_BYTES) return;
-    const combined =
-      chunks.length === 1 && chunks[0] !== undefined
-        ? chunks[0]
-        : Buffer.concat(chunks, retainedBytes);
-    const start = alignUtf8Start(combined, combined.length - RETAINED_OUTPUT_BYTES);
-    const trimmed = Buffer.from(combined.subarray(start));
-    chunks = trimmed.length > 0 ? [trimmed] : [];
-    retainedBytes = trimmed.length;
+    let excess = retainedBytes - RETAINED_OUTPUT_BYTES;
+    while (head < chunks.length) {
+      const first = chunks[head] as Buffer;
+      const available = first.length - headOffset;
+      if (excess < available) break;
+      excess -= available;
+      retainedBytes -= available;
+      head++;
+      headOffset = 0;
+    }
+    if (head < chunks.length && excess > 0) {
+      headOffset += excess;
+      retainedBytes -= excess;
+    }
+    while (head < chunks.length) {
+      const current = chunks[head] as Buffer;
+      if (headOffset >= current.length) {
+        head++;
+        headOffset = 0;
+        continue;
+      }
+      if (((current[headOffset] ?? 0) & 0xc0) === 0x80) {
+        headOffset++;
+        retainedBytes--;
+        continue;
+      }
+      break;
+    }
+    if (head >= chunks.length) {
+      chunks = [];
+      head = 0;
+      headOffset = 0;
+      retainedBytes = 0;
+    } else if (head > 64 && head * 2 >= chunks.length) {
+      chunks = chunks.slice(head);
+      head = 0;
+    }
   };
 
   const materializeBytes = (): Buffer => {
     if (retainedBytes === 0) return EMPTY_BUFFER;
-    if (chunks.length === 1 && chunks[0] !== undefined) return chunks[0];
-    const combined = Buffer.concat(chunks, retainedBytes);
+    const activeCount = chunks.length - head;
+    if (activeCount === 1) {
+      const only = chunks[head] as Buffer;
+      const result = headOffset === 0 ? only : Buffer.from(only.subarray(headOffset));
+      chunks = [result];
+      head = 0;
+      headOffset = 0;
+      return result;
+    }
+    const parts = headOffset === 0 ? chunks.slice(head) : chunks.slice(head);
+    if (headOffset > 0 && parts[0] !== undefined) {
+      parts[0] = parts[0].subarray(headOffset);
+    }
+    const combined = Buffer.concat(parts, retainedBytes);
     chunks = [combined];
+    head = 0;
+    headOffset = 0;
     return combined;
   };
 
@@ -216,12 +292,7 @@ export function startCommand(env: ExecutionEnv, options: StartCommandOptions): R
       ]);
     }
     const resolvePs =
-      options.resolvePowerShell ??
-      (() =>
-        resolvePowerShell({
-          ...(options.platform === undefined ? {} : { platform: options.platform }),
-          ...(options.env === undefined ? {} : { env: { ...process.env, ...options.env } }),
-        }));
+      options.resolvePowerShell ?? (() => resolvePowerShellCached(options.platform, options.env));
     return resolvePs().then((ps) => {
       if (context.abortSignal?.aborted) {
         settled = true;

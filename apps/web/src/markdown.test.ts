@@ -1,8 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseFrontmatter, renderMarkdown } from "./render-markdown.ts";
+import { parseFrontmatter } from "./frontmatter.ts";
+import {
+  loadHighlighter,
+  loadKatex,
+  renderMarkdown,
+  renderMarkdownIncremental,
+  type StreamingMarkdownState,
+} from "./render-markdown.ts";
 
-test("renders Markdown and code without rendering raw HTML or script URLs", () => {
+test("renders Markdown and code without rendering raw HTML or script URLs", async () => {
+  await loadHighlighter();
   const html = renderMarkdown(
     [
       "# Hello",
@@ -39,7 +47,8 @@ test("adds copy and wrap controls and escapes the fenced code language label", (
   assert.doesNotMatch(html, /<img/);
 });
 
-test("renders TeX delimiters, without consuming code, escaped dollars or currency", () => {
+test("renders TeX delimiters, without consuming code, escaped dollars or currency", async () => {
+  await loadKatex();
   const source = [
     String.raw`An inline $x$ and \(y^2\). Prices are $5 and $10.00; escaped: \$12.`,
     "",
@@ -94,4 +103,35 @@ test("workspace image resolver remains opt-in and image attributes are escaped",
     renderMarkdown(source, "en", () => "/api/loss.svg?x=1&y=2"),
     /<img src="\/api\/loss\.svg\?x=1&amp;y=2"/,
   );
+});
+
+test("incremental streaming markdown matches full render output", async () => {
+  await Promise.all([loadHighlighter(), loadKatex()]);
+  const full = [
+    "# Title",
+    "",
+    "Intro paragraph with $x^2$ math.",
+    "",
+    "```ts",
+    "const answer = 42;",
+    "```",
+    "",
+    "Second paragraph.",
+    "",
+    "Third paragraph with [ref] link.",
+    "",
+    "[ref]: https://example.com",
+  ].join("\n");
+  let state: StreamingMarkdownState | undefined;
+  let lastHtml = "";
+  for (let i = 10; i <= full.length; i += 17) {
+    const slice = full.slice(0, i);
+    const res = renderMarkdownIncremental(slice, "en", state);
+    state = res.state;
+    lastHtml = res.html;
+    assert.equal(res.html, renderMarkdown(slice, "en"));
+  }
+  const final = renderMarkdownIncremental(full, "en", state);
+  assert.equal(final.html, renderMarkdown(full, "en"));
+  assert.ok(lastHtml.length > 0);
 });

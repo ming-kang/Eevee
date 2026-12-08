@@ -84,6 +84,7 @@ type PendingNode = {
   readonly kind: "merge" | "leaf";
   state: "queued" | "in_flight" | "retrying";
   needsModel: boolean;
+  cachedPlan?: NodePlan;
   retryCount: number;
   retryAt: number;
   lastError?: string;
@@ -315,7 +316,11 @@ export class Dreamer {
       }
       if (node.state === "retrying" && node.retryAt > now) continue;
 
-      const plan = node.needsModel ? ({ kind: "model" } as const) : this.#plan(node.span);
+      let plan = node.cachedPlan;
+      if (plan === undefined) {
+        plan = node.needsModel ? ({ kind: "model" } as const) : this.#plan(node.span);
+        if (plan.kind !== "drop") node.cachedPlan = plan;
+      }
       if (plan.kind === "drop") {
         this.#pending.delete(label);
         continue;

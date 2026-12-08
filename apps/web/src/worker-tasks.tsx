@@ -65,9 +65,10 @@ function TaskTail({
   );
   const error = useStream(connect, receive);
   useLayoutEffect(() => {
+    void output;
     const element = viewport.current;
     if (element && pinned.current) element.scrollTop = element.scrollHeight;
-  });
+  }, [output]);
   return (
     <section id={id} aria-label={t("Task output")}>
       <ErrorLine message={endError || error} />
@@ -106,7 +107,10 @@ export function WorkerTasks({
   useEffect(() => {
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let inFlight = false;
     async function refresh() {
+      if (inFlight || abort.signal.aborted) return;
+      inFlight = true;
       try {
         const result = await api.listWorkerTasks(projectId, workerId, { signal: abort.signal });
         if (abort.signal.aborted) return;
@@ -119,21 +123,55 @@ export function WorkerTasks({
         setError("");
       } catch (cause) {
         if (!abort.signal.aborted) setError(errorMessage(cause));
+      } finally {
+        inFlight = false;
       }
-      if (poll && !abort.signal.aborted) timer = setTimeout(refresh, 2000);
+      if (poll && !abort.signal.aborted && !document.hidden) {
+        timer = setTimeout(refresh, 2000);
+      }
     }
+    function handleVisibility() {
+      if (document.hidden) {
+        clearTimeout(timer);
+        timer = undefined;
+      } else if (poll && !abort.signal.aborted) {
+        clearTimeout(timer);
+        void refresh();
+      }
+    }
+    document.addEventListener("visibilitychange", handleVisibility);
     void refresh();
     return () => {
+      document.removeEventListener("visibilitychange", handleVisibility);
       abort.abort();
       clearTimeout(timer);
     };
   }, [poll, projectId, workerId]);
   useEffect(() => {
     if (!hasActive) return;
+    let timer: ReturnType<typeof setInterval> | undefined;
     const tick = () => setNow(Date.now());
-    tick();
-    const timer = setInterval(tick, 1000);
-    return () => clearInterval(timer);
+    const start = () => {
+      if (document.hidden || timer !== undefined) return;
+      tick();
+      timer = setInterval(tick, 1000);
+    };
+    const stop = () => {
+      if (timer !== undefined) {
+        clearInterval(timer);
+        timer = undefined;
+      }
+    };
+    const handleVisibility = () => {
+      if (document.hidden) stop();
+      else start();
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+    start();
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibility);
+      stop();
+    };
   }, [hasActive]);
   const update = useCallback((next: BackgroundTaskRecord) => {
     setTasks((current) =>

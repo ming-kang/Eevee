@@ -1,44 +1,117 @@
-import katex from "katex";
-import { common, createLowlight } from "lowlight";
-import { Marked, type MarkedExtension, Renderer } from "marked";
-import { isMap, parseDocument } from "yaml";
+import { Marked, type MarkedExtension, Renderer, type Token } from "marked";
 import { type Locale, translate } from "./i18n-core.ts";
 
-const escapeHtml = (text: string) =>
-  text.replace(
-    /[&<>"']/g,
-    (char) =>
-      ({
-        "&": "&amp;",
-        "<": "&lt;",
-        ">": "&gt;",
-        '"': "&quot;",
-        "'": "&#39;",
-      })[char] ?? char,
-  );
+type LowlightInstance = ReturnType<typeof import("lowlight")["createLowlight"]>;
+type HighlightNodes = ReturnType<LowlightInstance["highlight"]>["children"];
+type KatexRender = typeof import("katex")["default"]["renderToString"];
 
-const highlighter = createLowlight(common);
+const escapeMap: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
+};
+
+const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (char) => escapeMap[char] ?? char);
+
+const CACHE_LIMIT = 256;
+
+function setBounded<K, V>(map: Map<K, V>, key: K, value: V) {
+  if (map.size >= CACHE_LIMIT) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, value);
+}
+
+let highlighter: LowlightInstance | undefined;
+let highlighterPromise: Promise<void> | undefined;
+const highlighterListeners = new Set<() => void>();
+
+export const isHighlighterReady = () => highlighter !== undefined;
+export const hasFencedCode = (source: string) => /(?:^|\n)[ \t]*(?:```|~~~)/.test(source);
+
+export function subscribeHighlighter(listener: () => void) {
+  highlighterListeners.add(listener);
+  return () => {
+    highlighterListeners.delete(listener);
+  };
+}
+
+export function loadHighlighter(): Promise<void> {
+  if (highlighter) return Promise.resolve();
+  if (!highlighterPromise) {
+    highlighterPromise = import("lowlight")
+      .then(({ common, createLowlight }) => {
+        highlighter = createLowlight(common);
+        for (const listener of highlighterListeners) listener();
+      })
+      .catch(() => {
+        highlighterPromise = undefined;
+      });
+  }
+  return highlighterPromise;
+}
+
+let katexRender: KatexRender | undefined;
+let katexPromise: Promise<void> | undefined;
+const katexListeners = new Set<() => void>();
+
+export const isKatexReady = () => katexRender !== undefined;
+export const hasMathSyntax = (source: string) => /\$|\\\(|\\\[/.test(source);
+
+export function subscribeKatex(listener: () => void) {
+  katexListeners.add(listener);
+  return () => {
+    katexListeners.delete(listener);
+  };
+}
+
+export function loadKatex(): Promise<void> {
+  if (katexRender) return Promise.resolve();
+  if (!katexPromise) {
+    const loadCss =
+      typeof document !== "undefined" ? import("katex/dist/katex.min.css") : Promise.resolve();
+    katexPromise = Promise.all([import("katex"), loadCss])
+      .then(([mod]) => {
+        katexRender = mod.default.renderToString;
+        for (const listener of katexListeners) listener();
+      })
+      .catch(() => {
+        katexPromise = undefined;
+      });
+  }
+  return katexPromise;
+}
+
+const highlightCache = new Map<string, string>();
+const katexCache = new Map<string, string>();
+
+function renderHastNodes(nodes: HighlightNodes, out: string[]) {
+  for (const node of nodes) {
+    if (node.type === "text") {
+      out.push(escapeHtml(node.value));
+    } else if (node.type === "element") {
+      const classes = node.properties.className;
+      out.push('<span class="', escapeHtml(Array.isArray(classes) ? classes.join(" ") : ""), '">');
+      renderHastNodes(node.children as HighlightNodes, out);
+      out.push("</span>");
+    }
+  }
+}
 
 export function highlightCode(text: string, language?: string) {
-  if (!language || !highlighter.registered(language)) return escapeHtml(text);
+  if (!language || !highlighter?.registered(language)) return escapeHtml(text);
+  const cacheKey = `${language}\0${text}`;
+  const cached = highlightCache.get(cacheKey);
+  if (cached !== undefined) return cached;
   const tree = highlighter.highlight(language, text);
-  function render(nodes: typeof tree.children): string {
-    return nodes
-      .map((node) => {
-        if (node.type === "text") return escapeHtml(node.value);
-        if (node.type !== "element") return "";
-        const classes = node.properties.className;
-        return (
-          '<span class="' +
-          escapeHtml(Array.isArray(classes) ? classes.join(" ") : "") +
-          '">' +
-          render(node.children) +
-          "</span>"
-        );
-      })
-      .join("");
-  }
-  return render(tree.children);
+  const out: string[] = [];
+  renderHastNodes(tree.children, out);
+  const html = out.join("");
+  setBounded(highlightCache, cacheKey, html);
+  return html;
 }
 
 const inlineMath = /^(?:\$([^\s$](?:\\[^\n]|[^$\\\n])*?)(?<!\s)\$(?![\d$])|\\\(([^\n]+?)\\\))/;
@@ -48,6 +121,7 @@ function math(
   level: "inline" | "block",
   pattern: RegExp,
 ): NonNullable<MarkedExtension["extensions"]>[number] {
+  const displayMode = level === "block";
   return {
     name: `${level}Math`,
     level,
@@ -60,39 +134,29 @@ function math(
       }
     },
     renderer(token) {
-      return katex.renderToString(token.text, {
-        displayMode: level === "block",
+      if (!katexRender) {
+        return displayMode
+          ? `<div class="katex-display">${escapeHtml(token.text)}</div>`
+          : `<span class="katex">${escapeHtml(token.text)}</span>`;
+      }
+      const cacheKey = `${displayMode ? "1" : "0"}\0${token.text}`;
+      const cached = katexCache.get(cacheKey);
+      if (cached !== undefined) return cached;
+      const html = katexRender(token.text, {
+        displayMode,
         throwOnError: false,
         trust: false,
         maxExpand: 100,
       });
+      setBounded(katexCache, cacheKey, html);
+      return html;
     },
   };
 }
 
-export function parseFrontmatter(source: string): {
-  body: string;
-  metadata: [string, string][];
-} {
-  const match = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)^---[ \t]*(?:\r?\n|$)/m.exec(source);
-  if (match?.index !== 0) return { body: source, metadata: [] };
-  const document = parseDocument(match[1] ?? "", { logLevel: "silent" });
-  if (document.errors.length || (document.contents && !isMap(document.contents))) {
-    return { body: source, metadata: [] };
-  }
-  try {
-    const values = document.toJS({ maxAliasCount: 0 }) as Record<string, unknown> | null;
-    const metadata = Object.entries(values ?? {}).map(([key, value]): [string, string] => [
-      key,
-      value === null ? "—" : typeof value === "object" ? JSON.stringify(value) : String(value),
-    ]);
-    return { metadata, body: source.slice(match[0].length) };
-  } catch {
-    return { body: source, metadata: [] };
-  }
-}
+let activeImageResolver: ((href: string) => string | undefined) | undefined;
 
-function createMarkdown(locale: Locale, resolveImage?: (href: string) => string | undefined) {
+function createMarkdown(locale: Locale) {
   const renderer = new Renderer();
   const renderTable = renderer.table;
   renderer.table = function (table) {
@@ -106,7 +170,7 @@ function createMarkdown(locale: Locale, resolveImage?: (href: string) => string 
       : label;
   };
   renderer.image = ({ href, text }) => {
-    const src = /^https:\/\//i.test(href) ? href : resolveImage?.(href);
+    const src = /^https:\/\//i.test(href) ? href : activeImageResolver?.(href);
     return src
       ? '<img src="' +
           escapeHtml(src) +
@@ -115,12 +179,16 @@ function createMarkdown(locale: Locale, resolveImage?: (href: string) => string 
           '" loading="lazy" referrerpolicy="no-referrer">'
       : escapeHtml(text);
   };
+  const wrapAria = escapeHtml(translate(locale, "Wrap code"));
+  const wrapText = escapeHtml(translate(locale, "Wrap"));
+  const copyAria = escapeHtml(translate(locale, "Copy code"));
+  const copyText = escapeHtml(translate(locale, "Copy"));
   renderer.code = ({ lang, text }) => {
     const language = lang?.trim().split(/\s+/)[0];
     return `<div class="fenced-code"><div class="fence-toolbar">
       <span>${escapeHtml(language || "code")}</span>
-      <button type="button" class="transcript-action" data-code-action="wrap" aria-pressed="false" aria-label="${escapeHtml(translate(locale, "Wrap code"))}">${escapeHtml(translate(locale, "Wrap"))}</button>
-      <button type="button" class="transcript-action" data-code-action="copy" aria-label="${escapeHtml(translate(locale, "Copy code"))}" aria-live="polite">${escapeHtml(translate(locale, "Copy"))}</button>
+      <button type="button" class="transcript-action" data-code-action="wrap" aria-pressed="false" aria-label="${wrapAria}">${wrapText}</button>
+      <button type="button" class="transcript-action" data-code-action="copy" aria-label="${copyAria}" aria-live="polite">${copyText}</button>
     </div><pre><code>${highlightCode(text, language)}</code></pre></div>`;
   };
   return new Marked(
@@ -132,11 +200,110 @@ function createMarkdown(locale: Locale, resolveImage?: (href: string) => string 
 }
 
 const markdown = { en: createMarkdown("en"), "zh-CN": createMarkdown("zh-CN") };
-export const renderMarkdown = (
+
+export function renderMarkdown(
   source: string,
   locale: Locale = "en",
   resolveImage?: (href: string) => string | undefined,
-) =>
-  (resolveImage ? createMarkdown(locale, resolveImage) : markdown[locale]).parse(source, {
-    async: false,
-  });
+): string {
+  const prev = activeImageResolver;
+  activeImageResolver = resolveImage;
+  try {
+    return markdown[locale].parse(source, { async: false });
+  } finally {
+    activeImageResolver = prev;
+  }
+}
+
+export type StreamingMarkdownState = {
+  locale: Locale;
+  katexReady: boolean;
+  hlReady: boolean;
+  resolveImage?: (href: string) => string | undefined;
+  lockedRaw: string;
+  lockedHtml: string;
+};
+
+const refDefPattern = /^\s*\[[^\]]+\]:/m;
+
+function canLockBeforeSpace(token: Token | undefined): boolean {
+  if (!token) return false;
+  if (token.type === "list" || token.type === "blockquote" || token.type === "def") return false;
+  if (token.type === "code" && token.codeBlockStyle === "indented") return false;
+  return true;
+}
+
+export function renderMarkdownIncremental(
+  source: string,
+  locale: Locale,
+  state: StreamingMarkdownState | undefined,
+  resolveImage?: (href: string) => string | undefined,
+): { html: string; state: StreamingMarkdownState } {
+  const katexReady = isKatexReady();
+  const hlReady = isHighlighterReady();
+  const reusable =
+    state &&
+    state.locale === locale &&
+    state.katexReady === katexReady &&
+    state.hlReady === hlReady &&
+    state.resolveImage === resolveImage &&
+    source.startsWith(state.lockedRaw) &&
+    !refDefPattern.test(source.slice(state.lockedRaw.length));
+
+  const baseRaw = reusable ? state.lockedRaw : "";
+  const baseHtml = reusable ? state.lockedHtml : "";
+  const tail = baseRaw ? source.slice(baseRaw.length) : source;
+  const md = markdown[locale];
+
+  const prev = activeImageResolver;
+  activeImageResolver = resolveImage;
+  try {
+    const tokens = md.lexer(tail);
+    if (Object.keys(tokens.links).length > 0) {
+      const html = baseRaw ? md.parse(source, { async: false }) : md.parser(tokens);
+      return {
+        html,
+        state: { locale, katexReady, hlReady, resolveImage, lockedRaw: "", lockedHtml: "" },
+      };
+    }
+
+    // Lock completed prefix blocks separated by a blank line, keeping the last two blocks live.
+    let lockEnd = 0;
+    if (tokens.length >= 4) {
+      for (let i = tokens.length - 3; i >= 1; i--) {
+        if (tokens[i]?.type === "space" && canLockBeforeSpace(tokens[i - 1])) {
+          lockEnd = i + 1;
+          break;
+        }
+      }
+    }
+
+    if (lockEnd > 0) {
+      const newlyLocked = tokens.slice(0, lockEnd);
+      const liveTail = tokens.slice(lockEnd);
+      let newlyLockedRaw = "";
+      for (const token of newlyLocked) newlyLockedRaw += token.raw;
+      const newlyLockedHtml = md.parser(newlyLocked);
+      const lockedRaw = baseRaw + newlyLockedRaw;
+      const lockedHtml = baseHtml + newlyLockedHtml;
+      return {
+        html: lockedHtml + md.parser(liveTail),
+        state: { locale, katexReady, hlReady, resolveImage, lockedRaw, lockedHtml },
+      };
+    }
+
+    return {
+      html: baseHtml + md.parser(tokens),
+      state: {
+        locale,
+        katexReady,
+        hlReady,
+        resolveImage,
+        lockedRaw: baseRaw,
+        lockedHtml: baseHtml,
+      },
+    };
+  } finally {
+    activeImageResolver = prev;
+  }
+}

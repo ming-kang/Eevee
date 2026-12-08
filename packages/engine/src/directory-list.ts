@@ -41,10 +41,42 @@ async function directoryEntry(name: string, path: string): Promise<DirectoryEntr
   return { name, path, ...(git ? { git: true } : {}) };
 }
 
+const DIR_NAME_COLLATOR = new Intl.Collator(undefined, {
+  numeric: true,
+  sensitivity: "base",
+});
+
 const windowsDrives = Array.from(
   { length: 26 },
   (_, index) => `${String.fromCharCode(65 + index)}:\\`,
 );
+
+const DRIVES_CACHE_TTL_MS = 30_000;
+let cachedDrives: { readonly expiresAt: number; readonly drives: DirectoryEntry[] } | undefined;
+let inflightDrives: Promise<DirectoryEntry[]> | undefined;
+
+async function listWindowsDrives(): Promise<DirectoryEntry[]> {
+  const now = Date.now();
+  if (cachedDrives !== undefined && cachedDrives.expiresAt > now) {
+    return cachedDrives.drives;
+  }
+  if (inflightDrives !== undefined) return inflightDrives;
+  const run = Promise.all(
+    windowsDrives.map(async (path) =>
+      (await isDirectoryPath(path)) ? { name: path, path } : undefined,
+    ),
+  ).then((entries) => {
+    const drives = entries.filter((entry): entry is DirectoryEntry => entry !== undefined);
+    cachedDrives = { expiresAt: Date.now() + DRIVES_CACHE_TTL_MS, drives };
+    return drives;
+  });
+  inflightDrives = run;
+  try {
+    return await run;
+  } finally {
+    if (inflightDrives === run) inflightDrives = undefined;
+  }
+}
 
 function driveRoot(path: string): string {
   return process.platform === "win32" && /^[a-z]:$/i.test(path) ? `${path}\\` : path;
@@ -173,18 +205,27 @@ export async function listDirectories(
   const matchedNames: string[] = [];
   try {
     const dirents = await readdir(resolvedDir, { withFileTypes: true });
+    const symlinkCandidates: string[] = [];
     for (const dirent of dirents) {
       const name = dirent.name;
       if (name.startsWith(".") && !filter.startsWith(".")) continue;
       if (name === "node_modules" && !filter.startsWith("node_modules")) continue;
       if (filter.length > 0 && !name.toLowerCase().includes(filter)) continue;
 
-      let isDir = dirent.isDirectory();
-      if (!isDir && dirent.isSymbolicLink()) {
-        isDir = await isDirectoryPath(join(resolvedDir, name));
-      }
-      if (isDir) {
+      if (dirent.isDirectory()) {
         matchedNames.push(name);
+      } else if (dirent.isSymbolicLink()) {
+        symlinkCandidates.push(name);
+      }
+    }
+    if (symlinkCandidates.length > 0) {
+      const resolvedLinks = await Promise.all(
+        symlinkCandidates.map(async (name) =>
+          (await isDirectoryPath(join(resolvedDir, name))) ? name : undefined,
+        ),
+      );
+      for (const name of resolvedLinks) {
+        if (name !== undefined) matchedNames.push(name);
       }
     }
   } catch {}
@@ -195,22 +236,15 @@ export async function listDirectories(
       const bStarts = b.toLowerCase().startsWith(filter);
       if (aStarts !== bStarts) return aStarts ? -1 : 1;
     }
-    return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+    return DIR_NAME_COLLATOR.compare(a, b);
   });
 
-  const entries = await Promise.all(
-    matchedNames.slice(0, limit).map((name) => directoryEntry(name, join(resolvedDir, name))),
-  );
-  const drives =
-    process.platform === "win32"
-      ? (
-          await Promise.all(
-            windowsDrives.map(async (path) =>
-              (await isDirectoryPath(path)) ? { name: path, path } : undefined,
-            ),
-          )
-        ).filter((entry) => entry !== undefined)
-      : undefined;
+  const [entries, drives] = await Promise.all([
+    Promise.all(
+      matchedNames.slice(0, limit).map((name) => directoryEntry(name, join(resolvedDir, name))),
+    ),
+    process.platform === "win32" ? listWindowsDrives() : Promise.resolve(undefined),
+  ]);
 
   const parent = dirname(resolvedDir);
   const parentDir = parent !== resolvedDir ? parent : null;

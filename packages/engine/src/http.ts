@@ -71,9 +71,45 @@ export async function startEngineHttpServer(
     }
 
     let url: URL;
-    let segments: string[];
     try {
       url = new URL(req.url ?? "/", `http://${host}`);
+    } catch (error) {
+      sendApiError(res, 400, {
+        code: "invalid_url",
+        message: "Malformed request URL",
+        detail: error instanceof Error ? error.message : String(error),
+      });
+      return;
+    }
+
+    const method = req.method ?? "GET";
+    const isApiPath = url.pathname === API_PREFIX || url.pathname.startsWith(`${API_PREFIX}/`);
+
+    if (!isApiPath) {
+      if (origin !== undefined && origin !== `http://${authority}`) {
+        sendApiError(res, 403, { code: "cross_origin", message: "Cross-origin request rejected" });
+        return;
+      }
+      try {
+        if (staticHandler !== undefined && (method === "GET" || method === "HEAD")) {
+          if (await staticHandler.serve(req, res, url.pathname)) return;
+        }
+        sendApiError(res, 404, { code: "not_found", message: "Route not found" });
+      } catch (error) {
+        if (res.headersSent) {
+          if (!res.writableEnded && !res.destroyed) res.end();
+          return;
+        }
+        sendApiError(res, 500, {
+          code: "internal_error",
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+      return;
+    }
+
+    let segments: string[];
+    try {
       segments = url.pathname
         .split("/")
         .filter((part) => part.length > 0)
@@ -87,7 +123,6 @@ export async function startEngineHttpServer(
       return;
     }
 
-    const method = req.method ?? "GET";
     const isSandboxAsset =
       method === "GET" &&
       origin === "null" &&
@@ -103,15 +138,6 @@ export async function startEngineHttpServer(
     }
 
     try {
-      const isApiPath = url.pathname === API_PREFIX || url.pathname.startsWith(`${API_PREFIX}/`);
-      if (!isApiPath) {
-        if (staticHandler !== undefined && (method === "GET" || method === "HEAD")) {
-          if (await staticHandler.serve(req, res, url.pathname)) return;
-        }
-        sendApiError(res, 404, { code: "not_found", message: "Route not found" });
-        return;
-      }
-
       const apiSegments = segments.slice(1);
       const routeMatch = routeTrie.matchPath(apiSegments);
       if (routeMatch === undefined) {

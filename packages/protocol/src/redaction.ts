@@ -40,7 +40,9 @@ export function redactHeaders(
 ): Record<string, string> | undefined {
   if (headers === undefined) return undefined;
   const out: Record<string, string> = {};
-  for (const [key, value] of Object.entries(headers)) {
+  for (const key in headers) {
+    if (!Object.hasOwn(headers, key)) continue;
+    const value = headers[key] as string;
     out[key] = isSensitiveHeaderName(key) && !isSecretReference(value) ? REDACTED_SECRET : value;
   }
   return out;
@@ -51,7 +53,9 @@ export function redactEnvMap(
 ): Record<string, string> | undefined {
   if (env === undefined) return undefined;
   const out: Record<string, string> = {};
-  for (const [key, value] of Object.entries(env)) {
+  for (const key in env) {
+    if (!Object.hasOwn(env, key)) continue;
+    const value = env[key] as string;
     out[key] = isSecretReference(value) ? value : REDACTED_SECRET;
   }
   return out;

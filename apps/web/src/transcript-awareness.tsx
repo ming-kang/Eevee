@@ -1,6 +1,6 @@
 import type { ConversationViewPayload, ParsedConversationLive } from "@eevee/protocol";
 import { ChevronRight } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 import { classifyFailure, retryCountdown } from "./run-feedback.ts";
@@ -16,12 +16,23 @@ export function useTranscriptTps(view?: ConversationViewPayload, live?: ParsedCo
     const now = performance.now();
     const latest = view.entries.at(-1)?.id ?? 0;
     if (lastEntry.current !== undefined && latest > lastEntry.current) {
-      const assistant = view.entries
-        .filter((entry) => entry.id > (lastEntry.current ?? 0) && entry.kind !== "eevee.notice")
-        .flatMap((entry) =>
-          (entry.model ?? []).map((message, index) => ({ message, key: `${entry.id}:${index}` })),
-        )
-        .find(({ message }) => message.role === "assistant");
+      const prevId = lastEntry.current;
+      let assistant:
+        | { message: NonNullable<(typeof view.entries)[number]["model"]>[number]; key: string }
+        | undefined;
+      for (const entry of view.entries) {
+        if (entry.id <= prevId || entry.kind === "eevee.notice") continue;
+        const models = entry.model;
+        if (!models) continue;
+        for (let index = 0; index < models.length; index++) {
+          const message = models[index];
+          if (message?.role === "assistant") {
+            assistant = { message, key: `${entry.id}:${index}` };
+            break;
+          }
+        }
+        if (assistant) break;
+      }
       if (assistant) {
         const { message, key } = assistant;
         const observation = tracker.current.finish(now);
@@ -62,7 +73,13 @@ export function useTranscriptTps(view?: ConversationViewPayload, live?: ParsedCo
   return { speed, settled };
 }
 
-export function Thoughts({ text, active }: { text: string; active?: boolean }) {
+export const Thoughts = memo(function Thoughts({
+  text,
+  active,
+}: {
+  text: string;
+  active?: boolean;
+}) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const preview = useRef<HTMLSpanElement>(null);
@@ -96,7 +113,7 @@ export function Thoughts({ text, active }: { text: string; active?: boolean }) {
       {open && <p className="thoughts-body scroll">{text}</p>}
     </div>
   );
-}
+});
 
 export function livePhaseLabel(live: ParsedConversationLive): LocaleKey {
   return live.compacting
@@ -110,7 +127,13 @@ export function livePhaseLabel(live: ParsedConversationLive): LocaleKey {
           : "Waiting for model";
 }
 
-export function LivePhase({ live, speed }: { live: ParsedConversationLive; speed?: number }) {
+export const LivePhase = memo(function LivePhase({
+  live,
+  speed,
+}: {
+  live: ParsedConversationLive;
+  speed?: number;
+}) {
   const { t } = useI18n();
   const phase = livePhaseLabel(live);
   return (
@@ -120,9 +143,9 @@ export function LivePhase({ live, speed }: { live: ParsedConversationLive; speed
       {speed !== undefined && !live.compacting && <span>· {t("{speed} tok/s", { speed })}</span>}
     </p>
   );
-}
+});
 
-export function TypingDots({ live }: { live: ParsedConversationLive }) {
+export const TypingDots = memo(function TypingDots({ live }: { live: ParsedConversationLive }) {
   const { t } = useI18n();
   const phase = livePhaseLabel(live);
   return (
@@ -132,7 +155,7 @@ export function TypingDots({ live }: { live: ParsedConversationLive }) {
       <span aria-hidden="true" />
     </div>
   );
-}
+});
 
 const failureCopy = {
   rateLimit: ["Rate limited", "Wait a moment or switch models."],
@@ -152,7 +175,7 @@ function Countdown({ at, attempt }: { at: number; attempt?: number }) {
   const { t } = useI18n();
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 200);
+    const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
   return (
@@ -162,7 +185,7 @@ function Countdown({ at, attempt }: { at: number; attempt?: number }) {
   );
 }
 
-export function RunFeedback({
+export const RunFeedback = memo(function RunFeedback({
   reason,
   detail,
   retryAt,
@@ -197,4 +220,4 @@ export function RunFeedback({
       )}
     </aside>
   );
-}
+});

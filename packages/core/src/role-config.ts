@@ -64,11 +64,15 @@ export function roleToolFilterChanges(
   extensions: readonly Extension[],
   state: Readonly<AgentState> | undefined,
   policy: ToolPolicy | undefined,
+  prepared?: {
+    readonly desired: ReturnType<typeof resolveRoleToolFilters>;
+    readonly registrations: ReadonlyMap<string, NonNullable<Extension["tools"]>[number]>;
+  },
 ): {
   readonly tools: AgentChange["tools"];
   readonly modelTools: AgentChange["modelTools"];
 } {
-  const desired = resolveRoleToolFilters(role, extensions, policy);
+  const desired = prepared?.desired ?? resolveRoleToolFilters(role, extensions, policy);
   const currentTools = state?.tools;
   const toolsUnchanged =
     desired.tools === null
@@ -84,11 +88,13 @@ export function roleToolFilterChanges(
     currentModelTools !== undefined && !Array.isArray(currentModelTools)
       ? (currentModelTools.add ?? [])
       : [];
-  const registrations = new Map(
-    extensions.flatMap((extension) =>
-      (extension.tools ?? []).map((tool) => [tool.name, tool] as const),
-    ),
-  );
+  const registrations =
+    prepared?.registrations ??
+    new Map(
+      extensions.flatMap((extension) =>
+        (extension.tools ?? []).map((tool) => [tool.name, tool] as const),
+      ),
+    );
   const add = discovered.flatMap((name) => registrations.get(name) ?? []);
   if (desired.modelTools === null) {
     modelTools = hasModelToolsRemoveFilter(state) ? (add.length > 0 ? { add } : null) : undefined;
@@ -106,19 +112,46 @@ export function roleToolFilterChanges(
   };
 }
 
+function prepareRoleToolConfig(
+  role: WorkerRole,
+  extensions: readonly Extension[],
+  policy: ToolPolicy | undefined,
+) {
+  const registrations = new Map<string, NonNullable<Extension["tools"]>[number]>();
+  for (const extension of extensions) {
+    for (const tool of extension.tools ?? []) {
+      registrations.set(tool.name, tool);
+    }
+  }
+  return {
+    desired: resolveRoleToolFilters(role, extensions, policy),
+    registrations,
+  };
+}
+
 export async function configureRoleConversation(
   harness: Harness,
   conversation: Conversation,
   role: WorkerRole,
   selection: RoleSelection,
   context: Context,
+  precomputed?: {
+    readonly extensions: readonly Extension[];
+    readonly prepared: ReturnType<typeof prepareRoleToolConfig>;
+  },
 ): Promise<void> {
-  const extensions = resolveRoleExtensions(role, selection);
+  const extensions = precomputed?.extensions ?? resolveRoleExtensions(role, selection);
   const [current, state] = await Promise.all([
     conversation.agent(context),
     harness.snapshot(AgentDoc, conversation.id, context),
   ]);
-  const filters = roleToolFilterChanges(role, extensions, state, selection.toolPolicy);
+  const filters = roleToolFilterChanges(
+    role,
+    extensions,
+    state,
+    selection.toolPolicy,
+    precomputed?.prepared,
+  );
   const change: AgentChange = {
     ...(sameExtensionOrder(current.extensions, extensions) ? {} : { extensions }),
     ...(filters.tools === undefined ? {} : { tools: filters.tools }),
@@ -133,6 +166,8 @@ export async function reconfigureRoles(
   selection: RoleSelection,
   context: Context,
 ): Promise<void> {
+  const workerExtensions = resolveRoleExtensions("worker", selection);
+  const workerPrepared = prepareRoleToolConfig("worker", workerExtensions, selection.toolPolicy);
   await Promise.all([
     configureRoleConversation(harness, root, "router", selection, context),
     listWorkers(harness, context).then((workers) =>
@@ -141,7 +176,10 @@ export async function reconfigureRoles(
           const convId = worker.conversationId as ConversationId;
           const conversation = await harness.conversation(convId, context);
           if (conversation !== undefined) {
-            await configureRoleConversation(harness, conversation, "worker", selection, context);
+            await configureRoleConversation(harness, conversation, "worker", selection, context, {
+              extensions: workerExtensions,
+              prepared: workerPrepared,
+            });
           }
         }),
       ),

@@ -7,6 +7,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -65,13 +66,22 @@ export function ModelCascader({
   const anchor = useRef<{ x: number; y: number } | undefined>(undefined);
   const pending = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const requestedLevel = useRef<number | undefined>(undefined);
-  const groups = groupModels(models, query);
-  const rows = [
-    ...(allowDefault && !query.trim() ? [null] : []),
-    ...groups.flatMap((group) => group.models),
-  ];
-  const current = models.find(
-    (model) => model.provider === value?.provider && model.id === value.modelId,
+  const groups = useMemo(() => (open ? groupModels(models, query) : []), [open, models, query]);
+  const rows = useMemo(() => {
+    if (!open) return [];
+    const list: (ModelInfo | null)[] = [];
+    if (allowDefault && !query.trim()) list.push(null);
+    for (const group of groups) {
+      for (const model of group.models) list.push(model);
+    }
+    return list;
+  }, [open, allowDefault, query, groups]);
+  const current = useMemo(
+    () =>
+      value
+        ? models.find((model) => model.provider === value.provider && model.id === value.modelId)
+        : undefined,
+    [models, value],
   );
   const label = [
     current?.name ?? value?.modelId ?? t(emptyLabel ?? (allowDefault ? "Default" : "Choose model")),
@@ -362,12 +372,15 @@ export function ModelCascader({
             }}
           >
             {rows[0] === null && renderRow(null, 0)}
-            {groups.map(({ provider, models: group }) => (
-              <div key={provider ?? "matches"}>
-                {provider && <div className="picker-group">{provider}</div>}
-                {group.map((model) => renderRow(model, rows.indexOf(model)))}
-              </div>
-            ))}
+            {(() => {
+              let rowIndex = rows[0] === null ? 1 : 0;
+              return groups.map(({ provider, models: group }) => (
+                <div key={provider ?? "matches"}>
+                  {provider && <div className="picker-group">{provider}</div>}
+                  {group.map((model) => renderRow(model, rowIndex++))}
+                </div>
+              ));
+            })()}
             {!groups.some((group) => group.models.length) && (
               <div className="picker-group">
                 {t(query.trim() ? "No matching models" : "No model configured")}

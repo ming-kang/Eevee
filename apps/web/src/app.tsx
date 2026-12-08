@@ -22,9 +22,12 @@ import {
 } from "lucide-react";
 import {
   type CSSProperties,
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -39,32 +42,46 @@ import {
 } from "./document-tabs.ts";
 import {
   type Command,
-  CommandPalette,
   compactConversationCommand,
-  QuickOpen,
-  ShortcutsDialog,
   settingsCommands,
-} from "./global-commands.tsx";
+} from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
-import { Inbox } from "./inbox.tsx";
-import { BoardDetail, Inspector } from "./inspector.tsx";
+import { Inspector } from "./inspector.tsx";
 import { INSPECTOR_MIN } from "./layout.ts";
 import {
   hasOtherPendingInbox,
   type ProjectActivity,
   updateProjectActivity,
 } from "./project-activity.ts";
-import { ProjectAvatar, ProjectEditor } from "./projects.tsx";
+import { ProjectAvatar } from "./project-avatar.tsx";
 import { type QuoteAnchor, quoteAnchorLabel as quoteAnchorText } from "./quote.ts";
 import { refreshReadiness, useReadiness } from "./readiness.tsx";
 import { type ReadinessAttention, readinessAttention } from "./readiness-core.ts";
 import { Router } from "./router.tsx";
 import { Sash } from "./sash.tsx";
-import { Settings, type SettingsSection } from "./settings.tsx";
+import type { SettingsSection } from "./settings.tsx";
 import { THEME_PRESETS, useTheme } from "./theme.ts";
 import { showToast } from "./toast.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
 import { useWorkbenchLayout } from "./workbench-layout.ts";
+
+const BoardDetail = lazy(() =>
+  import("./board-detail.tsx").then((m) => ({ default: m.BoardDetail })),
+);
+const CommandPalette = lazy(() =>
+  import("./global-commands.tsx").then((m) => ({ default: m.CommandPalette })),
+);
+const QuickOpen = lazy(() =>
+  import("./global-commands.tsx").then((m) => ({ default: m.QuickOpen })),
+);
+const ShortcutsDialog = lazy(() =>
+  import("./global-commands.tsx").then((m) => ({ default: m.ShortcutsDialog })),
+);
+const Inbox = lazy(() => import("./inbox.tsx").then((m) => ({ default: m.Inbox })));
+const ProjectEditor = lazy(() =>
+  import("./projects.tsx").then((m) => ({ default: m.ProjectEditor })),
+);
+const Settings = lazy(() => import("./settings.tsx").then((m) => ({ default: m.Settings })));
 
 const projectKey = "eevee:selected-project";
 const iconKey = (id: string) => `eevee:project-icon:${id}`;
@@ -180,6 +197,10 @@ function Workbench({
   }, [project.title]);
 
   useLayoutEffect(() => {
+    void layout.navClosed;
+    void layout.inspectorClosed;
+    void drawerOpen;
+    void layout.mobile;
     if (!nextFocus.current) return;
     const controls = shell.current?.querySelectorAll<HTMLButtonElement>(
       `[data-pane-control="${nextFocus.current}"]`,
@@ -188,7 +209,7 @@ function Workbench({
       .find((control) => control.getClientRects().length > 0)
       ?.focus();
     nextFocus.current = null;
-  });
+  }, [layout.navClosed, layout.inspectorClosed, drawerOpen, layout.mobile]);
 
   const togglePane = useCallback(
     (inspector: boolean, target?: EventTarget | null) => {
@@ -332,7 +353,7 @@ function Workbench({
     });
   }
 
-  const commands: Command[] = [
+  const buildCommands = (): Command[] => [
     ...projects.map((item) => ({
       id: `project:${item.id}`,
       group: t("Projects"),
@@ -676,7 +697,9 @@ function Workbench({
             }
           />
           {center === "inbox" && !detailExpanded && (
-            <Inbox projectId={project.id} items={items} start={openNav} end={openInspector} />
+            <Suspense fallback={null}>
+              <Inbox projectId={project.id} items={items} start={openNav} end={openInspector} />
+            </Suspense>
           )}
         </div>
         <Inspector
@@ -698,17 +721,19 @@ function Workbench({
           quote={quote}
         />
         {selection && detail && (
-          <BoardDetail
-            key={selection.id}
-            projectId={project.id}
-            {...detail}
-            expanded={detailExpanded}
-            inactive={detailExpanded ? drawerOpen : layout.inspectorClosed}
-            start={detailExpanded && openNav}
-            close={() => (detailExpanded ? navigate("router") : setSelection(undefined))}
-            togglePlacement={() => openBoardItem(selection, !detailExpanded)}
-            quote={quote}
-          />
+          <Suspense fallback={null}>
+            <BoardDetail
+              key={selection.id}
+              projectId={project.id}
+              {...detail}
+              expanded={detailExpanded}
+              inactive={detailExpanded ? drawerOpen : layout.inspectorClosed}
+              start={detailExpanded && openNav}
+              close={() => (detailExpanded ? navigate("router") : setSelection(undefined))}
+              togglePlacement={() => openBoardItem(selection, !detailExpanded)}
+              quote={quote}
+            />
+          </Suspense>
         )}
         {drawerOpen && (
           <button
@@ -749,16 +774,20 @@ function Workbench({
         )}
       </main>
       {overlay === "palette" && (
-        <CommandPalette items={commands} close={() => setOverlay(undefined)} />
+        <Suspense fallback={null}>
+          <CommandPalette items={buildCommands()} close={() => setOverlay(undefined)} />
+        </Suspense>
       )}
       {overlay === "quick-open" && (
-        <QuickOpen
-          projectId={project.id}
-          notes={notes}
-          openFile={openFile}
-          openNote={openNote}
-          close={() => setOverlay(undefined)}
-        />
+        <Suspense fallback={null}>
+          <QuickOpen
+            projectId={project.id}
+            notes={notes}
+            openFile={openFile}
+            openNote={openNote}
+            close={() => setOverlay(undefined)}
+          />
+        </Suspense>
       )}
     </>
   );
@@ -827,44 +856,47 @@ export function App() {
   const editProject = (id = project?.id) => {
     if (id) setDialog({ kind: "project", id });
   };
-  const nextLocale = locale === "en" ? "zh-CN" : "en";
-  const appearance: Command[] = [
-    ...THEME_PRESETS.map(({ id }) => ({
-      id,
-      group: t("Appearance"),
-      label: t("Switch theme: {theme}", { theme: id[0]?.toUpperCase() + id.slice(1) }),
-      keywords: `Theme ${id}`,
-      run: () => setPreset(id),
-    })),
-    {
-      id: "scheme-light",
-      group: t("Appearance"),
-      label: t("Switch to light mode"),
-      keywords: "theme light color scheme",
-      run: () => setPreference("light"),
-    },
-    {
-      id: "scheme-dark",
-      group: t("Appearance"),
-      label: t("Switch to dark mode"),
-      keywords: "theme dark color scheme",
-      run: () => setPreference("dark"),
-    },
-    {
-      id: "scheme-system",
-      group: t("Appearance"),
-      label: t("Use system theme"),
-      keywords: "theme system auto color scheme",
-      run: () => setPreference("system"),
-    },
-    {
-      id: "locale",
-      group: t("Appearance"),
-      label: t("Switch to {language}", { language: nextLocale === "en" ? "English" : "中文" }),
-      keywords: "Language 语言 中文 English",
-      run: () => setLocale(nextLocale),
-    },
-  ];
+  const appearance = useMemo<Command[]>(() => {
+    if (overlay !== "palette") return [];
+    const nextLocale = locale === "en" ? "zh-CN" : "en";
+    return [
+      ...THEME_PRESETS.map(({ id }) => ({
+        id,
+        group: t("Appearance"),
+        label: t("Switch theme: {theme}", { theme: id[0]?.toUpperCase() + id.slice(1) }),
+        keywords: `Theme ${id}`,
+        run: () => setPreset(id),
+      })),
+      {
+        id: "scheme-light",
+        group: t("Appearance"),
+        label: t("Switch to light mode"),
+        keywords: "theme light color scheme",
+        run: () => setPreference("light"),
+      },
+      {
+        id: "scheme-dark",
+        group: t("Appearance"),
+        label: t("Switch to dark mode"),
+        keywords: "theme dark color scheme",
+        run: () => setPreference("dark"),
+      },
+      {
+        id: "scheme-system",
+        group: t("Appearance"),
+        label: t("Use system theme"),
+        keywords: "theme system auto color scheme",
+        run: () => setPreference("system"),
+      },
+      {
+        id: "locale",
+        group: t("Appearance"),
+        label: t("Switch to {language}", { language: nextLocale === "en" ? "English" : "中文" }),
+        keywords: "Language 语言 中文 English",
+        run: () => setLocale(nextLocale),
+      },
+    ];
+  }, [overlay, locale, t, setPreset, setPreference, setLocale]);
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
       if (event.defaultPrevented || event.repeat || event.isComposing) return;
@@ -943,79 +975,89 @@ export function App() {
         </main>
       )}
       {(dialog?.kind === "new" || dialog?.kind === "project") && (
-        <ProjectEditor
-          key={`project-editor:${editingProject?.id ?? "new"}`}
-          project={editingProject}
-          icon={
-            editingProject
-              ? (localStorage.getItem(iconKey(editingProject.id)) ?? undefined)
-              : undefined
-          }
-          close={closeDialog}
-          deleted={(id) => {
-            const index = projects.findIndex((item) => item.id === id);
-            const adjacent = projects[index + 1] ?? projects[index - 1];
-            setProjects((current) => current.filter((item) => item.id !== id));
-            localStorage.removeItem(iconKey(id));
-            if (project?.id === id) {
-              if (adjacent) select(adjacent.id);
-              else {
-                localStorage.removeItem(projectKey);
-                setSelected(null);
-              }
+        <Suspense fallback={null}>
+          <ProjectEditor
+            key={`project-editor:${editingProject?.id ?? "new"}`}
+            project={editingProject}
+            icon={
+              editingProject
+                ? (localStorage.getItem(iconKey(editingProject.id)) ?? undefined)
+                : undefined
             }
-            closeDialog();
-            setProjectsRevision((current) => current + 1);
-            refreshReadiness();
-          }}
-          saved={(saved, icon) => {
-            localStorage.setItem(iconKey(saved.id), icon);
-            setProjects((current) =>
-              current.some((item) => item.id === saved.id)
-                ? current.map((item) => (item.id === saved.id ? saved : item))
-                : [...current, saved],
-            );
-            select(saved.id);
-            closeDialog();
-            refreshReadiness();
-            showToast("Project saved");
-          }}
-        />
+            close={closeDialog}
+            deleted={(id) => {
+              const index = projects.findIndex((item) => item.id === id);
+              const adjacent = projects[index + 1] ?? projects[index - 1];
+              setProjects((current) => current.filter((item) => item.id !== id));
+              localStorage.removeItem(iconKey(id));
+              if (project?.id === id) {
+                if (adjacent) select(adjacent.id);
+                else {
+                  localStorage.removeItem(projectKey);
+                  setSelected(null);
+                }
+              }
+              closeDialog();
+              setProjectsRevision((current) => current + 1);
+              refreshReadiness();
+            }}
+            saved={(saved, icon) => {
+              localStorage.setItem(iconKey(saved.id), icon);
+              setProjects((current) =>
+                current.some((item) => item.id === saved.id)
+                  ? current.map((item) => (item.id === saved.id ? saved : item))
+                  : [...current, saved],
+              );
+              select(saved.id);
+              closeDialog();
+              refreshReadiness();
+              showToast("Project saved");
+            }}
+          />
+        </Suspense>
       )}
       {dialog?.kind === "settings" && (
-        <Settings
-          key={dialog.tab}
-          initialTab={dialog.tab}
-          projects={projects}
-          activeProjectId={project?.id}
-          close={closeDialog}
-        />
+        <Suspense fallback={null}>
+          <Settings
+            key={dialog.tab}
+            initialTab={dialog.tab}
+            projects={projects}
+            activeProjectId={project?.id}
+            close={closeDialog}
+          />
+        </Suspense>
       )}
       {!project && overlay === "palette" && (
-        <CommandPalette
-          close={() => setOverlay(undefined)}
-          items={[
-            {
-              id: "project",
-              group: t("Create"),
-              label: t("New project"),
-              keywords: "New project",
-              run: newProject,
-            },
-            ...appearance,
-            ...settingsCommands(t, openSettings),
-            {
-              id: "shortcuts",
-              group: t("Settings"),
-              label: t("Keyboard shortcuts"),
-              keys: "?",
-              keywords: "Keyboard shortcuts",
-              run: () => setOverlay("shortcuts"),
-            },
-          ]}
-        />
+        <Suspense fallback={null}>
+          <CommandPalette
+            close={() => setOverlay(undefined)}
+            items={[
+              {
+                id: "project",
+                group: t("Create"),
+                label: t("New project"),
+                keywords: "New project",
+                run: newProject,
+              },
+              ...appearance,
+              ...settingsCommands(t, openSettings),
+              {
+                id: "shortcuts",
+                group: t("Settings"),
+                label: t("Keyboard shortcuts"),
+                keys: "?",
+                keywords: "Keyboard shortcuts",
+                run: () => setOverlay("shortcuts"),
+              },
+            ]}
+          />
+        </Suspense>
       )}
-      {overlay === "shortcuts" && <ShortcutsDialog close={() => setOverlay(undefined)} />}
+      {overlay === "shortcuts" && (
+        <Suspense fallback={null}>
+          <ShortcutsDialog close={() => setOverlay(undefined)} />
+        </Suspense>
+      )}
     </>
   );
 }

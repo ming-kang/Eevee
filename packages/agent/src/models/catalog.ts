@@ -29,29 +29,81 @@ export type BuiltinProviderInfo = {
   readonly apis: readonly string[];
 };
 
+let cachedBuiltinProviderIds: readonly string[] | undefined;
+let cachedBuiltinProviderIdSet: ReadonlySet<string> | undefined;
+let cachedBuiltinProviderMap: ReadonlyMap<string, Provider> | undefined;
+const cachedBuiltinProviderInfo = new Map<string, BuiltinProviderInfo | null>();
+const cachedCompatFields = new Map<string, readonly CompatFieldInfo[]>();
+
+type IndexedBuiltinModel = {
+  readonly model: Model<KnownApi>;
+  readonly providerId: string;
+  readonly idLower: string;
+  readonly nameLower: string;
+  readonly normalizedId: string;
+  readonly normalizedName: string;
+};
+
+let cachedIndexedBuiltinModels: readonly IndexedBuiltinModel[] | undefined;
+
+function getIndexedBuiltinModels(): readonly IndexedBuiltinModel[] {
+  if (cachedIndexedBuiltinModels !== undefined) return cachedIndexedBuiltinModels;
+  const entries: IndexedBuiltinModel[] = [];
+  for (const providerId of getBuiltinProviders()) {
+    const models = getBuiltinModels(providerId) as Model<KnownApi>[];
+    for (const model of models) {
+      entries.push({
+        model,
+        providerId,
+        idLower: model.id.toLowerCase(),
+        nameLower: model.name.toLowerCase(),
+        normalizedId: normalizedModelName(model.id),
+        normalizedName: normalizedModelName(model.name),
+      });
+    }
+  }
+  cachedIndexedBuiltinModels = entries;
+  return entries;
+}
+
 export function getBuiltinProviderIds(): readonly string[] {
-  return [
-    ...new Set([...getBuiltinProviders(), ...builtinProviders().map((provider) => provider.id)]),
-  ];
+  if (cachedBuiltinProviderIds === undefined) {
+    cachedBuiltinProviderIds = [
+      ...new Set([...getBuiltinProviders(), ...builtinProviders().map((provider) => provider.id)]),
+    ];
+    cachedBuiltinProviderIdSet = new Set(cachedBuiltinProviderIds);
+  }
+  return cachedBuiltinProviderIds;
 }
 
 export function isBuiltinProviderId(id: string): boolean {
-  return getBuiltinProviderIds().includes(id);
+  if (cachedBuiltinProviderIdSet === undefined) getBuiltinProviderIds();
+  return cachedBuiltinProviderIdSet?.has(id) ?? false;
 }
 
 export function getBuiltinProviderInfo(id: string): BuiltinProviderInfo | undefined {
-  const provider: Provider | undefined = builtinProviders().find((entry) => entry.id === id);
-  if (!provider) return undefined;
+  const cached = cachedBuiltinProviderInfo.get(id);
+  if (cached !== undefined) return cached ?? undefined;
+  if (cachedBuiltinProviderMap === undefined) {
+    cachedBuiltinProviderMap = new Map(builtinProviders().map((entry) => [entry.id, entry]));
+  }
+  const provider = cachedBuiltinProviderMap.get(id);
+  if (!provider) {
+    cachedBuiltinProviderInfo.set(id, null);
+    return undefined;
+  }
   const models = getBuiltinModels(
     id as Parameters<typeof getBuiltinModels>[0],
   ) as Model<KnownApi>[];
-  return {
+  const info: BuiltinProviderInfo = {
     id: provider.id,
     name: provider.name,
     ...(provider.baseUrl === undefined ? {} : { baseUrl: provider.baseUrl }),
     models,
     apis: [...new Set(models.map((model) => model.api))],
   };
+  cachedBuiltinProviderInfo.set(id, info);
+  return info;
 }
 
 export function describeConnectionUrl(
@@ -86,9 +138,14 @@ function enumOptions(schema: JsonSchemaShape): readonly string[] | undefined {
 }
 
 export function compatFieldsForApi(api: string): readonly CompatFieldInfo[] {
+  const cached = cachedCompatFields.get(api);
+  if (cached !== undefined) return cached;
   const schema = (CompatSchemasByApi as Readonly<Record<string, JsonSchemaShape>>)[api];
-  if (!schema?.properties) return [];
-  return Object.entries(schema.properties).map(([key, field]) => {
+  if (!schema?.properties) {
+    cachedCompatFields.set(api, []);
+    return [];
+  }
+  const fields = Object.entries(schema.properties).map(([key, field]) => {
     const options = enumOptions(field);
     const kind: CompatFieldInfo["kind"] = options
       ? "enum"
@@ -106,6 +163,8 @@ export function compatFieldsForApi(api: string): readonly CompatFieldInfo[] {
       ...(field.description ? { note: field.description } : {}),
     };
   });
+  cachedCompatFields.set(api, fields);
+  return fields;
 }
 
 export type BuiltinModelMatch = {
@@ -148,31 +207,25 @@ export function matchBuiltinModels(
   const normalized = normalizedModelName(trimmed);
   const matches: BuiltinModelMatch[] = [];
 
-  for (const providerId of getBuiltinProviders()) {
-    const models = getBuiltinModels(providerId) as Model<KnownApi>[];
-    for (const model of models) {
-      const id = model.id.toLowerCase();
-      const name = model.name.toLowerCase();
-      const normalizedId = normalizedModelName(model.id);
-      const tier =
-        id === lower || name === lower
-          ? "exact"
-          : normalizedId === normalized || normalizedModelName(model.name) === normalized
-            ? "normalized"
-            : "fuzzy";
-      const score = Math.max(
-        fuzzyScore(lower, id),
-        fuzzyScore(lower, name),
-        fuzzyScore(normalized, normalizedId),
-      );
-      if (tier === "fuzzy" && score <= 0) continue;
-      matches.push({
-        model,
-        providerId,
-        tier,
-        score: score + (model.api === preferredApi ? 100 : 0),
-      });
-    }
+  for (const entry of getIndexedBuiltinModels()) {
+    const tier =
+      entry.idLower === lower || entry.nameLower === lower
+        ? "exact"
+        : entry.normalizedId === normalized || entry.normalizedName === normalized
+          ? "normalized"
+          : "fuzzy";
+    const score = Math.max(
+      fuzzyScore(lower, entry.idLower),
+      fuzzyScore(lower, entry.nameLower),
+      fuzzyScore(normalized, entry.normalizedId),
+    );
+    if (tier === "fuzzy" && score <= 0) continue;
+    matches.push({
+      model: entry.model,
+      providerId: entry.providerId,
+      tier,
+      score: score + (entry.model.api === preferredApi ? 100 : 0),
+    });
   }
 
   const tierRank = { exact: 0, normalized: 1, fuzzy: 2 };

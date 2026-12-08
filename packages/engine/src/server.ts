@@ -1,4 +1,6 @@
+import { type FSWatcher, watch } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
+import { basename } from "node:path";
 import type { CredentialStore, Models } from "@earendil-works/pi-ai";
 import type { Report } from "@earendil-works/pi-durable";
 import type { ModelSlots } from "@eevee/core";
@@ -51,15 +53,49 @@ export type ForegroundEngineHandle = {
 };
 
 function watchEngineStopFile(layout: DataDirLayout, onShutdown: () => void): () => void {
-  const timer = setInterval(() => {
+  const stopName = basename(layout.engineStopFile);
+  let stopped = false;
+  let checking = false;
+
+  const check = () => {
+    if (stopped || checking) return;
+    checking = true;
     void readFile(layout.engineStopFile, "utf8")
       .then((pid) => {
-        if (Number(pid) === process.pid) onShutdown();
+        if (!stopped && Number(pid) === process.pid) {
+          stopped = true;
+          onShutdown();
+        }
       })
-      .catch(() => undefined);
-  }, 100);
+      .catch(() => undefined)
+      .finally(() => {
+        checking = false;
+      });
+  };
+
+  let watcher: FSWatcher | undefined;
+  try {
+    watcher = watch(layout.root, { persistent: false }, (_eventType, filename) => {
+      if (filename === null || filename === stopName) check();
+    });
+    watcher.on("error", () => {
+      watcher?.close();
+      watcher = undefined;
+    });
+  } catch {
+    watcher = undefined;
+  }
+
+  const fallbackMs = watcher === undefined ? 250 : 5_000;
+  const timer = setInterval(check, fallbackMs);
   timer.unref();
-  return () => clearInterval(timer);
+  check();
+  return () => {
+    stopped = true;
+    clearInterval(timer);
+    watcher?.close();
+    watcher = undefined;
+  };
 }
 
 export async function startForegroundEngine(

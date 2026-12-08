@@ -42,10 +42,10 @@ export async function readTicket(
   context: Context,
 ): Promise<Ticket> {
   const id = ticketId.trim();
-  const tickets = await listTickets(reader, context);
-  const ticket = tickets.find((item) => item.id === id);
+  const doc = await reader.snapshot(TicketsDoc, context);
+  const ticket = doc?.tickets.find((item) => item.id === id);
   if (ticket === undefined) throw new ProjectError("ticket_not_found", `Unknown Ticket ${id}.`);
-  return ticket;
+  return copyTicket(ticket);
 }
 
 export async function createTicketInTx(

@@ -13,44 +13,72 @@ export async function* parseSseStream(
   const reader = body.getReader();
   const decoder = new TextDecoder("utf-8");
 
-  let abortResolve: (() => void) | undefined;
-  const abortPromise =
-    signal === undefined
-      ? undefined
-      : new Promise<void>((resolve) => {
-          abortResolve = resolve;
-        });
-
+  let abortWaiter: (() => void) | undefined;
   const onAbort = () => {
-    abortResolve?.();
+    const waiter = abortWaiter;
+    abortWaiter = undefined;
+    waiter?.();
     void reader.cancel().catch(() => undefined);
   };
   signal?.addEventListener("abort", onAbort, { once: true });
 
+  type ReadResult = Awaited<ReturnType<typeof reader.read>>;
+
+  const readNext = (): Promise<ReadResult> => {
+    if (signal === undefined) return reader.read();
+    if (signal.aborted) return Promise.resolve({ done: true, value: undefined });
+    return new Promise<ReadResult>((resolve, reject) => {
+      let settled = false;
+      abortWaiter = () => {
+        if (settled) return;
+        settled = true;
+        resolve({ done: true, value: undefined });
+      };
+      reader.read().then(
+        (result) => {
+          if (settled) return;
+          settled = true;
+          abortWaiter = undefined;
+          resolve(result);
+        },
+        (error) => {
+          if (settled) return;
+          settled = true;
+          abortWaiter = undefined;
+          reject(error);
+        },
+      );
+    });
+  };
+
   let isFirstChunk = true;
   let ignoreLeadingLf = false;
-  let lineBuffer = "";
+  let lineParts: string[] = [];
+  let linePrefix = "";
   let eventName = "";
-  let dataLines: string[] = [];
+  let firstData: string | undefined;
+  let extraData: string[] | undefined;
   let lastEventId: string | undefined;
 
   const processLine = (line: string): SseEvent | undefined => {
     if (line === "") {
-      if (dataLines.length === 0) {
+      if (firstData === undefined) {
         eventName = "";
         return undefined;
       }
+      const data = extraData === undefined ? firstData : `${firstData}\n${extraData.join("\n")}`;
       const event: SseEvent = {
         event: eventName || "message",
-        data: dataLines.join("\n"),
+        data,
         ...(lastEventId === undefined ? {} : { id: lastEventId }),
       };
       eventName = "";
-      dataLines = [];
+      firstData = undefined;
+      extraData = undefined;
       return event;
     }
 
-    if (line.startsWith(":")) return undefined;
+    if (line.charCodeAt(0) === 58) return undefined;
 
     const colonIndex = line.indexOf(":");
     let field: string;
@@ -60,86 +88,120 @@ export async function* parseSseStream(
       value = "";
     } else {
       field = line.slice(0, colonIndex);
-      value = line.slice(colonIndex + 1);
-      if (value.startsWith(" ")) value = value.slice(1);
+      const valueStart = line.charCodeAt(colonIndex + 1) === 32 ? colonIndex + 2 : colonIndex + 1;
+      value = line.slice(valueStart);
     }
 
-    if (field === "event") {
+    if (field === "data") {
+      if (firstData === undefined) {
+        firstData = value;
+      } else {
+        extraData ??= [];
+        extraData.push(value);
+      }
+    } else if (field === "event") {
       eventName = value;
-    } else if (field === "data") {
-      dataLines.push(value);
     } else if (field === "id") {
       if (!value.includes("\u0000")) lastEventId = value;
     }
     return undefined;
   };
 
-  const scanText = (raw: string): SseEvent[] => {
+  const finishLine = (tail: string): string => {
+    if (lineParts.length > 0) {
+      lineParts.push(tail);
+      const line = lineParts.join("");
+      lineParts = [];
+      linePrefix = "";
+      return line;
+    }
+    if (linePrefix.length > 0) {
+      const line = linePrefix + tail;
+      linePrefix = "";
+      return line;
+    }
+    return tail;
+  };
+
+  function* scanText(raw: string): Generator<SseEvent> {
     let text = raw;
     if (isFirstChunk) {
       isFirstChunk = false;
-      if (text.startsWith("\uFEFF")) text = text.slice(1);
+      if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
     }
     if (ignoreLeadingLf) {
       ignoreLeadingLf = false;
-      if (text.startsWith("\n")) text = text.slice(1);
+      if (text.charCodeAt(0) === 10) text = text.slice(1);
     }
 
-    const events: SseEvent[] = [];
+    const len = text.length;
+    if (len === 0) return;
+
     let start = 0;
-    for (let index = 0; index < text.length; index++) {
-      const ch = text[index];
-      if (ch === "\n") {
-        const line = lineBuffer + text.slice(start, index);
-        lineBuffer = "";
-        const emitted = processLine(line);
-        if (emitted !== undefined) events.push(emitted);
-        start = index + 1;
-      } else if (ch === "\r") {
-        const line = lineBuffer + text.slice(start, index);
-        lineBuffer = "";
-        const emitted = processLine(line);
-        if (emitted !== undefined) events.push(emitted);
-        if (index + 1 < text.length) {
-          if (text[index + 1] === "\n") index += 1;
+    let nextLf = text.indexOf("\n", 0);
+    let nextCr = text.indexOf("\r", 0);
+
+    while (nextLf !== -1 || nextCr !== -1) {
+      if (nextLf !== -1 && (nextCr === -1 || nextLf < nextCr)) {
+        const emitted = processLine(finishLine(text.slice(start, nextLf)));
+        if (emitted !== undefined) yield emitted;
+        start = nextLf + 1;
+        nextLf = text.indexOf("\n", start);
+      } else {
+        const emitted = processLine(finishLine(text.slice(start, nextCr)));
+        if (emitted !== undefined) yield emitted;
+        if (nextCr + 1 < len) {
+          if (text.charCodeAt(nextCr + 1) === 10) {
+            start = nextCr + 2;
+            if (nextLf === nextCr + 1) nextLf = text.indexOf("\n", start);
+          } else {
+            start = nextCr + 1;
+          }
         } else {
           ignoreLeadingLf = true;
+          start = len;
+          break;
         }
-        start = index + 1;
+        nextCr = text.indexOf("\r", start);
       }
     }
-    lineBuffer += text.slice(start);
-    return events;
-  };
+
+    if (start < len) {
+      const rem = text.slice(start);
+      if (lineParts.length > 0) {
+        lineParts.push(rem);
+      } else if (linePrefix.length > 0) {
+        lineParts = [linePrefix, rem];
+        linePrefix = "";
+      } else {
+        linePrefix = rem;
+      }
+    }
+  }
 
   try {
     while (!signal?.aborted) {
-      const result =
-        abortPromise === undefined
-          ? await reader.read()
-          : await Promise.race([
-              reader.read(),
-              abortPromise.then(() => ({ done: true, value: undefined }) as const),
-            ]);
+      const result = await readNext();
 
       if (signal?.aborted) break;
 
       if (result.done) {
         const trailing = decoder.decode();
         if (trailing.length > 0) {
-          for (const event of scanText(trailing)) yield event;
+          yield* scanText(trailing);
         }
         break;
       }
 
       if (result.value !== undefined) {
         const text = decoder.decode(result.value, { stream: true });
-        for (const event of scanText(text)) yield event;
+        yield* scanText(text);
       }
     }
   } catch (error) {
     if (!signal?.aborted) throw error;
   } finally {
+    abortWaiter = undefined;
     signal?.removeEventListener("abort", onAbort);
     await reader.cancel().catch(() => undefined);
     try {

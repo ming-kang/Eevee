@@ -1,6 +1,9 @@
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { AUTH_FILE, MODELS_FILE, MODELS_STORE_FILE } from "@eevee/agent/models";
+
+const AUTH_FILE = "auth.json";
+const MODELS_FILE = "models.json";
+const MODELS_STORE_FILE = "models-store.json";
 
 export const ENGINE_DB_FILE = "engine.sqlite";
 export const PROJECT_DB_FILE = "session.sqlite";

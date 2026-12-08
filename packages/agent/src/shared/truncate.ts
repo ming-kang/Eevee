@@ -26,10 +26,39 @@ export function truncateHead(content: string, options: TruncateOptions = {}): Tr
   const maxLines = options.maxLines ?? DEFAULT_MAX_LINES;
   const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
   const totalBytes = Buffer.byteLength(content, "utf8");
-  const lines = content.split("\n");
-  const totalLines = lines.length;
 
-  if (totalLines <= maxLines && totalBytes <= maxBytes) {
+  let totalLines = 1;
+  let keptLines = 0;
+  let keptBytes = 0;
+  let cutIndex = 0;
+  let truncatedBy: "lines" | "bytes" | null = null;
+  let start = 0;
+  const len = content.length;
+
+  while (true) {
+    const nl = content.indexOf("\n", start);
+    const lineEnd = nl === -1 ? len : nl;
+    if (truncatedBy === null) {
+      if (keptLines >= maxLines) {
+        truncatedBy = "lines";
+      } else {
+        const lineText = content.slice(start, lineEnd);
+        const lineBytes = Buffer.byteLength(lineText, "utf8") + (keptLines > 0 ? 1 : 0);
+        if (keptBytes + lineBytes > maxBytes) {
+          truncatedBy = "bytes";
+        } else {
+          keptBytes += lineBytes;
+          keptLines += 1;
+          cutIndex = lineEnd;
+        }
+      }
+    }
+    if (nl === -1) break;
+    totalLines += 1;
+    start = nl + 1;
+  }
+
+  if (truncatedBy === null) {
     return {
       content,
       truncated: false,
@@ -41,31 +70,15 @@ export function truncateHead(content: string, options: TruncateOptions = {}): Tr
     };
   }
 
-  const kept: string[] = [];
-  let bytes = 0;
-  let truncatedBy: "lines" | "bytes" = "lines";
-
-  for (let index = 0; index < lines.length && index < maxLines; index++) {
-    const line = lines[index];
-    if (line === undefined) break;
-    const lineBytes = Buffer.byteLength(line, "utf8") + (index > 0 ? 1 : 0);
-    if (bytes + lineBytes > maxBytes) {
-      truncatedBy = "bytes";
-      break;
-    }
-    kept.push(line);
-    bytes += lineBytes;
-  }
-
-  const output = kept.join("\n");
+  const output = keptLines === 0 ? "" : content.slice(0, cutIndex);
   return {
     content: output,
     truncated: true,
     truncatedBy,
     totalLines,
     totalBytes,
-    outputLines: kept.length,
-    outputBytes: Buffer.byteLength(output, "utf8"),
+    outputLines: keptLines,
+    outputBytes: keptBytes,
   };
 }
 

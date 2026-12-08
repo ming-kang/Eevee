@@ -1,4 +1,6 @@
+import { isUtf8 } from "node:buffer";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { gzipSync } from "node:zlib";
 import type { ConversationWindow, EntryId } from "@earendil-works/pi-durable";
 import {
   bool,
@@ -37,6 +39,7 @@ import type { ProjectMemorySearchOptions } from "./engine-memory.ts";
 
 const MAX_JSON_BODY_BYTES = 2 * 1024 * 1024;
 export const MAX_MESSAGE_BODY_BYTES = 24 * 1024 * 1024;
+const JSON_GZIP_MIN_BYTES = 2048;
 
 export function sendJson(
   res: ServerResponse,
@@ -45,10 +48,19 @@ export function sendJson(
   extraHeaders?: Record<string, string>,
 ): void {
   if (res.writableEnded || res.destroyed) return;
-  const payload = JSON.stringify(body);
+  const raw = Buffer.from(JSON.stringify(body), "utf8");
+  const acceptEncoding = res.req?.headers["accept-encoding"];
+  const shouldGzip =
+    raw.length >= JSON_GZIP_MIN_BYTES &&
+    typeof acceptEncoding === "string" &&
+    acceptEncoding.includes("gzip") &&
+    !(extraHeaders !== undefined && "Content-Encoding" in extraHeaders);
+  const payload = shouldGzip ? gzipSync(raw, { level: 1 }) : raw;
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": String(payload.length),
     "Cache-Control": "no-store",
+    ...(shouldGzip ? { "Content-Encoding": "gzip", Vary: "Accept-Encoding" } : {}),
     ...extraHeaders,
   });
   res.end(payload);
@@ -110,9 +122,7 @@ async function readRawBodyText(req: IncomingMessage, maxBytes?: number): Promise
 
 export async function readUtf8Body(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
   const body = await readRawBody(req, maxBytes);
-  try {
-    new TextDecoder("utf-8", { fatal: true }).decode(body);
-  } catch {
+  if (!isUtf8(body)) {
     throw new EngineError(400, "invalid_request", "Workspace file body must be UTF-8");
   }
   return body;
@@ -537,7 +547,9 @@ export class RouteTrie {
     if (node === undefined || node.routes.size === 0) return undefined;
     return {
       methods: node.routes,
-      allowHeader: [...node.routes.keys()].join(", "),
+      get allowHeader() {
+        return [...node.routes.keys()].join(", ");
+      },
     };
   }
 

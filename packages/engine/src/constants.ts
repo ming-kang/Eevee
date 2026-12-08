@@ -1,4 +1,5 @@
 import { PROTOCOL_VERSION } from "@eevee/protocol";
+import { ENGINE_VERSION } from "./runtime.ts";
 
-export const ENGINE_VERSION = "0.0.1";
+export { ENGINE_VERSION };
 export const ENGINE_PROTOCOL_VERSION = PROTOCOL_VERSION;

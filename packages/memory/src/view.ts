@@ -131,6 +131,66 @@ export function recallBudget(
   };
 }
 
+type FoldNode = {
+  readonly span: Span;
+  readonly size: number;
+  prev: FoldNode | undefined;
+  next: FoldNode | undefined;
+  alive: boolean;
+};
+
+type MergeCandidate = {
+  readonly due: number;
+  readonly left: FoldNode;
+  readonly right: FoldNode;
+  readonly parent: Span;
+};
+
+function isHigherCandidate(a: MergeCandidate, b: MergeCandidate): boolean {
+  return a.due !== b.due ? a.due > b.due : a.left.span.start < b.left.span.start;
+}
+
+function heapPush(heap: MergeCandidate[], entry: MergeCandidate): void {
+  let index = heap.length;
+  heap.push(entry);
+  while (index > 0) {
+    const parent = (index - 1) >> 1;
+    const parentEntry = heap[parent] as MergeCandidate;
+    if (!isHigherCandidate(entry, parentEntry)) break;
+    heap[index] = parentEntry;
+    index = parent;
+  }
+  heap[index] = entry;
+}
+
+function heapPop(heap: MergeCandidate[]): MergeCandidate | undefined {
+  if (heap.length === 0) return undefined;
+  const top = heap[0] as MergeCandidate;
+  const last = heap.pop() as MergeCandidate;
+  if (heap.length > 0) {
+    let index = 0;
+    const len = heap.length;
+    while (true) {
+      const left = index * 2 + 1;
+      if (left >= len) break;
+      const right = left + 1;
+      let best = left;
+      if (
+        right < len &&
+        isHigherCandidate(heap[right] as MergeCandidate, heap[left] as MergeCandidate)
+      ) {
+        best = right;
+      }
+      const bestEntry = heap[best] as MergeCandidate;
+      if (!isHigherCandidate(bestEntry, last)) break;
+      heap[index] = bestEntry;
+      index = best;
+    }
+    heap[index] = last;
+  }
+  return top;
+}
+
 // Fold highest mergeDue first so older large prefixes stay put and preserve prompt cache.
 export function fold(
   view: readonly Span[],
@@ -139,42 +199,67 @@ export function fold(
   sizeOf: (span: Span) => number,
   built: (span: Span) => boolean,
 ): Span[] {
-  const spans = [...view];
-  const sizes = spans.map(sizeOf);
-  let totalSize = sizes.reduce((sum, value) => sum + value, 0);
-  if (totalSize <= budget.max) return spans;
-  while (totalSize > budget.min) {
-    const pair = mostDuePair(spans, totalLeaves, built);
-    if (pair === undefined) break;
-    const parent = parentOf(spans[pair] as Span);
-    const parentSize = sizeOf(parent);
-    totalSize += parentSize - (sizes[pair] ?? 0) - (sizes[pair + 1] ?? 0);
-    spans.splice(pair, 2, parent);
-    sizes.splice(pair, 2, parentSize);
+  if (view.length === 0) return [];
+  let head: FoldNode | undefined;
+  let prev: FoldNode | undefined;
+  let totalSize = 0;
+  for (let i = 0; i < view.length; i++) {
+    const span = view[i] as Span;
+    const size = sizeOf(span);
+    totalSize += size;
+    const node: FoldNode = { span, size, prev, next: undefined, alive: true };
+    if (prev !== undefined) prev.next = node;
+    else head = node;
+    prev = node;
   }
-  return spans;
-}
+  if (totalSize <= budget.max) return [...view];
 
-function mostDuePair(
-  spans: readonly Span[],
-  totalLeaves: number,
-  built: (span: Span) => boolean,
-): number | undefined {
-  let best: number | undefined;
-  let bestDue = Number.NEGATIVE_INFINITY;
-  for (let at = 0; at + 1 < spans.length; at++) {
-    const left = spans[at] as Span;
-    const right = spans[at + 1] as Span;
-    if (!canMerge(left, right)) continue;
-    const parent = parentOf(left);
-    if (!built(parent)) continue;
-    const due = mergeDue(parent, totalLeaves);
-    if (due > bestDue) {
-      bestDue = due;
-      best = at;
-    }
+  const heap: MergeCandidate[] = [];
+  const consider = (left: FoldNode | undefined, right: FoldNode | undefined): void => {
+    if (left === undefined || right === undefined) return;
+    if (!canMerge(left.span, right.span)) return;
+    const parent = parentOf(left.span);
+    if (!built(parent)) return;
+    heapPush(heap, { due: mergeDue(parent, totalLeaves), left, right, parent });
+  };
+
+  for (let cur = head; cur !== undefined && cur.next !== undefined; cur = cur.next) {
+    consider(cur, cur.next);
   }
-  return best;
+
+  while (totalSize > budget.min) {
+    let chosen: MergeCandidate | undefined;
+    while (heap.length > 0) {
+      const top = heapPop(heap) as MergeCandidate;
+      if (top.left.alive && top.right.alive && top.left.next === top.right) {
+        chosen = top;
+        break;
+      }
+    }
+    if (chosen === undefined) break;
+    const parentSize = sizeOf(chosen.parent);
+    totalSize += parentSize - chosen.left.size - chosen.right.size;
+    chosen.left.alive = false;
+    chosen.right.alive = false;
+    const merged: FoldNode = {
+      span: chosen.parent,
+      size: parentSize,
+      prev: chosen.left.prev,
+      next: chosen.right.next,
+      alive: true,
+    };
+    if (merged.prev !== undefined) merged.prev.next = merged;
+    else head = merged;
+    if (merged.next !== undefined) merged.next.prev = merged;
+    consider(merged.prev, merged);
+    consider(merged, merged.next);
+  }
+
+  const result: Span[] = [];
+  for (let cur = head; cur !== undefined; cur = cur.next) {
+    result.push(cur.span);
+  }
+  return result;
 }
 
 export function composeView(
@@ -197,6 +282,7 @@ export function composeView(
     grown.push(leafSpan(index));
   }
   const lines = new Map<string, string>();
+  const sizes = new Map<string, number>();
   const line = (span: Span) => {
     const label = labelOf(span);
     let text = lines.get(label);
@@ -206,17 +292,28 @@ export function composeView(
     }
     return text;
   };
+  const sizeOf = (span: Span) => {
+    const label = labelOf(span);
+    let tokens = sizes.get(label);
+    if (tokens === undefined) {
+      tokens = estimateTokens(line(span));
+      sizes.set(label, tokens);
+    }
+    return tokens;
+  };
   const spans = fold(
     grown,
     store.leafCount(),
     budget,
-    (span) => estimateTokens(line(span)),
+    sizeOf,
     (span) => store.node(span) !== undefined,
   );
-  const rendered = spans.map(line);
-  return {
-    spans,
-    lines: rendered,
-    tokens: rendered.reduce((sum, text) => sum + estimateTokens(text), 0),
-  };
+  const rendered: string[] = [];
+  let tokens = 0;
+  for (let i = 0; i < spans.length; i++) {
+    const span = spans[i] as Span;
+    rendered.push(line(span));
+    tokens += sizeOf(span);
+  }
+  return { spans, lines: rendered, tokens };
 }

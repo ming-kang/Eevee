@@ -59,6 +59,8 @@ function cleanAttr(value: string | undefined): string {
   return clean === "" ? "file" : clean;
 }
 
+const UTF8_FATAL_DECODER = new TextDecoder("utf-8", { fatal: true });
+
 function decodeUtf8Base64(base64: string): string | undefined {
   try {
     const binary = atob(base64);
@@ -66,7 +68,7 @@ function decodeUtf8Base64(base64: string): string | undefined {
     for (let i = 0; i < binary.length; i += 1) {
       bytes[i] = binary.charCodeAt(i);
     }
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return UTF8_FATAL_DECODER.decode(bytes);
   } catch {
     return undefined;
   }

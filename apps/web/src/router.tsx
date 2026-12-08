@@ -21,7 +21,17 @@ import {
   Ticket as TicketIcon,
   X,
 } from "lucide-react";
-import { type ReactNode, useCallback, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  memo,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { api, useAction, useQuery } from "./api.ts";
 import {
   AttachmentPreview,
@@ -38,14 +48,14 @@ import {
   slashQuery,
 } from "./composer-slash.ts";
 import { contextMeterState } from "./context-meter.ts";
-import { Transcript, useConversation } from "./conversation.tsx";
+import { Transcript, useConversation, type WorkerNoticeResolver } from "./conversation.tsx";
 import { hasDraft, isLongPaste, routerDraftKey, routerDraftMessage } from "./drafts.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 import { ModelCascader } from "./model-picker.tsx";
 import { usePickerPopover } from "./picker-popover.ts";
 import { workspaceUrl } from "./preview.ts";
-import { ProjectAvatar } from "./projects.tsx";
+import { ProjectAvatar } from "./project-avatar.tsx";
 import { parseQuoteAnchor, type QuoteAnchor } from "./quote.ts";
 import { refreshReadiness } from "./readiness.tsx";
 import { QuoteAnchorLabel } from "./selection-quote.tsx";
@@ -53,7 +63,7 @@ import { showToast } from "./toast.tsx";
 import { asRecord } from "./transcript.ts";
 import { livePhaseLabel } from "./transcript-awareness.tsx";
 import { ErrorLine } from "./ui.tsx";
-import { useDraft } from "./use-draft.ts";
+import { getDraftStore, useDraft } from "./use-draft.ts";
 
 type Reference = { start: number; end: number; query: string };
 
@@ -84,34 +94,53 @@ function encodeFile(file: File): Promise<MessageAttachment> {
 
 const tokens = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 const compactTokens = (value: number) => tokens.format(value).toLowerCase();
+const utf8Encoder = new TextEncoder();
 
-function ContextUsageMeter({ view }: { view?: ConversationViewPayload }) {
+const ContextUsageMeter = memo(function ContextUsageMeter({
+  view,
+}: {
+  view?: ConversationViewPayload;
+}) {
   const { t } = useI18n();
   const {
     agent: { model },
     live,
   } = parseConversationView(view);
   const provider = model?.provider;
+  const modelId = model?.modelId;
   const load = useCallback(
     (signal: AbortSignal) =>
       provider ? api.listModels({ provider, signal }) : Promise.resolve({ models: [] }),
     [provider],
   );
-  const { data } = useQuery(load);
-  const contextWindow = data?.models.find(
-    (item) => item.provider === provider && item.id === model?.modelId,
-  )?.contextWindow;
-  const response = view?.entries
-    .flatMap((entry) => entry.model ?? [])
-    .findLast(
-      (message) =>
-        message.role === "assistant" &&
-        message.stopReason !== "error" &&
-        message.stopReason !== "aborted" &&
-        asRecord(message).provider === provider &&
-        asRecord(message).model === model?.modelId,
-    );
-  const used = response?.usage?.totalTokens;
+  const { data } = useQuery(load, 0, Boolean(provider));
+  const contextWindow = useMemo(
+    () =>
+      data?.models.find((item) => item.provider === provider && item.id === modelId)?.contextWindow,
+    [data, provider, modelId],
+  );
+  const entries = view?.entries;
+  const used = useMemo(() => {
+    if (!entries || !provider || !modelId) return undefined;
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const models = entries[i]?.model;
+      if (!models) continue;
+      for (let j = models.length - 1; j >= 0; j--) {
+        const message = models[j];
+        if (
+          message &&
+          message.role === "assistant" &&
+          message.stopReason !== "error" &&
+          message.stopReason !== "aborted" &&
+          asRecord(message).provider === provider &&
+          asRecord(message).model === modelId
+        ) {
+          return message.usage?.totalTokens;
+        }
+      }
+    }
+    return undefined;
+  }, [entries, provider, modelId]);
   if (!model || !contextWindow || used === undefined || used <= 0)
     return live.compacting ? (
       <span className="context-meter" data-warm="true">
@@ -138,7 +167,7 @@ function ContextUsageMeter({ view }: { view?: ConversationViewPayload }) {
       compacting={live.compacting}
     />
   );
-}
+});
 
 function ContextMeterButton({
   used,
@@ -280,7 +309,7 @@ const categoryIcons = { note: FileText, ticket: TicketIcon, file: File };
 
 const loadAvailableModels = (signal: AbortSignal) => api.listModels({ available: true, signal });
 
-function RouterModelPicker({
+const RouterModelPicker = memo(function RouterModelPicker({
   view,
   readiness,
   openModels,
@@ -292,7 +321,12 @@ function RouterModelPicker({
   settingsOpen: boolean;
 }) {
   const { t } = useI18n();
-  const revision = Number(settingsOpen);
+  const wasOpen = useRef(settingsOpen);
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    if (wasOpen.current && !settingsOpen) setRevision((current) => current + 1);
+    wasOpen.current = settingsOpen;
+  }, [settingsOpen]);
   const { data } = useQuery(loadAvailableModels, revision);
   const { data: settings } = useQuery(api.getSettings, revision);
   const [saved, setSaved] = useState<typeof settings>();
@@ -340,14 +374,15 @@ function RouterModelPicker({
       }
     />
   );
-}
+});
 
-function Composer({
+const Composer = memo(function Composer({
   projectId,
   notes,
   tickets,
   view,
-  state,
+  hidden,
+  quoteRequest,
   textarea,
   stop,
   stopping,
@@ -360,7 +395,8 @@ function Composer({
   notes: Note[];
   tickets: Ticket[];
   view?: ConversationViewPayload;
-  state: ReturnType<typeof useDraft>;
+  hidden: boolean;
+  quoteRequest?: { text: string };
   textarea: React.RefObject<HTMLTextAreaElement | null>;
   stop?: () => void;
   stopping: boolean;
@@ -370,7 +406,19 @@ function Composer({
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
 }) {
   const { t } = useI18n();
-  const { draft, store, busy, error, storageError } = state;
+  const { draft, store, busy, error, storageError } = useDraft(routerDraftKey(projectId));
+  const handledQuote = useRef(quoteRequest);
+  useLayoutEffect(() => {
+    if (!quoteRequest || hidden || busy || handledQuote.current === quoteRequest) return;
+    handledQuote.current = quoteRequest;
+    const excerpt = quoteRequest.text.trim();
+    if (!excerpt) return;
+    store.change((current) => ({
+      ...current,
+      quote: { text: excerpt },
+    }));
+    textarea.current?.focus();
+  }, [quoteRequest, store, busy, hidden, textarea]);
   const { text, attachments, quote: replyQuote } = draft;
   const replyParts = replyQuote ? parseQuoteAnchor(replyQuote.text) : undefined;
   useLayoutEffect(() => {
@@ -392,7 +440,6 @@ function Composer({
   const slashOpen = slash !== undefined;
   const loadSlash = useCallback(
     async (signal: AbortSignal) => {
-      if (!slashOpen) return undefined;
       const [skills, templates] = await Promise.allSettled([
         api.skills(projectId).list(signal),
         api.listPromptTemplates(projectId, signal),
@@ -411,9 +458,9 @@ function Composer({
           : []),
       ];
     },
-    [projectId, slashOpen],
+    [projectId],
   );
-  const slashData = useQuery(loadSlash);
+  const slashData = useQuery(loadSlash, 0, slashOpen);
   const commands =
     slash === undefined
       ? []
@@ -436,7 +483,7 @@ function Composer({
         : { query, ...(await api.listProjectFiles(projectId, { q: query, limit: 12, signal })) },
     [projectId, query],
   );
-  const matches = useQuery(load);
+  const matches = useQuery(load, 0, query !== undefined);
   const groups = reference
     ? mentionGroups(
         reference.query,
@@ -689,7 +736,7 @@ function Composer({
                       <span className="truncate">
                         {name}
                         {attachment.kind === "paste" &&
-                          ` · ${(new TextEncoder().encode(attachment.text).length / 1_000).toFixed(1)} KB`}
+                          ` · ${(utf8Encoder.encode(attachment.text).length / 1_000).toFixed(1)} KB`}
                       </span>
                     </button>
                   ) : (
@@ -870,7 +917,7 @@ function Composer({
       {preview && <AttachmentPreview content={preview} close={() => setPreview(undefined)} />}
     </form>
   );
-}
+});
 
 export type RouterReadiness = {
   summary: LocaleKey;
@@ -923,44 +970,100 @@ export function Router({
 }) {
   const { t } = useI18n();
   const projectId = project.id;
+  const draftKey = routerDraftKey(projectId);
   const connect = useCallback(
     (signal: AbortSignal) => api.streamRouter(projectId, { signal }),
     [projectId],
   );
   const { view, error } = useConversation(connect);
   const action = useAction();
-  const state = useDraft(routerDraftKey(projectId));
   const textarea = useRef<HTMLTextAreaElement>(null);
-  const handledQuote = useRef(quoteRequest);
-  useLayoutEffect(() => {
-    if (!quoteRequest || hidden || state.busy || handledQuote.current === quoteRequest) return;
-    handledQuote.current = quoteRequest;
-    const excerpt = quoteRequest.text.trim();
-    if (!excerpt) return;
-    state.store.change((current) => ({
-      ...current,
-      quote: { text: excerpt },
-    }));
-    textarea.current?.focus();
-  }, [quoteRequest, state.store, state.busy, hidden]);
   const parsed = parseConversationView(view);
-  const queued = pendingUserInputs(parsed.queuedInputs);
+  const queued = useMemo(() => pendingUserInputs(parsed.queuedInputs), [parsed.queuedInputs]);
   const presence =
     parsed.live.busy && parsed.live.retryAt === undefined
       ? t(livePhaseLabel(parsed.live))
       : undefined;
-  function restore(run: () => Promise<RestoreRouterInputsResponse>) {
-    void action.run(async () => {
-      const { restored } = await run();
-      if (restored.length) {
-        state.store.change((current) => ({
-          ...current,
-          text: restoreQueuedText(current.text, restored),
-        }));
-        textarea.current?.focus();
-      }
-    });
-  }
+  const restore = useCallback(
+    (run: () => Promise<RestoreRouterInputsResponse>) => {
+      const store = getDraftStore(draftKey);
+      if (store.snapshot().busy) return;
+      void action.run(async () => {
+        const { restored } = await run();
+        if (restored.length) {
+          store.change((current) => ({
+            ...current,
+            text: restoreQueuedText(current.text, restored),
+          }));
+          textarea.current?.focus();
+        }
+      });
+    },
+    [action, draftKey],
+  );
+  const withdrawQueued = useCallback(
+    (id: number) => restore(() => api.withdrawRouterInput(projectId, id)),
+    [restore, projectId],
+  );
+  const stopRouter = useCallback(
+    () => restore(() => api.stopRouter(projectId)),
+    [restore, projectId],
+  );
+  const retryConfig = useMemo(
+    () =>
+      failed
+        ? {
+            busy: action.busy,
+            run: () =>
+              void action.run(async () => {
+                await api.retryRouter(projectId);
+              }),
+          }
+        : undefined,
+    [failed, action, projectId],
+  );
+  const workerNotice = useMemo<WorkerNoticeResolver>(
+    () => ({
+      labelFor: (workerId: string) => {
+        const selection = workerNoticeSelection(workerId, tickets, workers);
+        return selection
+          ? t(selection.kind === "ticket" ? "Open ticket" : "Open worker")
+          : undefined;
+      },
+      open: (workerId: string) => {
+        const selection = workerNoticeSelection(workerId, tickets, workers);
+        if (selection) openBoardItem(selection);
+      },
+    }),
+    [tickets, workers, t, openBoardItem],
+  );
+  const loadEarlier = useCallback(
+    async (before: number) => {
+      const result = await api.listRouterEntries(projectId, {
+        maxEntryId: before - 1,
+        order: "descending",
+        limit: 60,
+      });
+      return { entries: [...result.entries].reverse() };
+    },
+    [projectId],
+  );
+  const startFromWelcome = useCallback(
+    (prompt: string) => {
+      getDraftStore(draftKey).change((current) => ({
+        ...current,
+        text: current.text ? `${current.text}\n\n${prompt}` : prompt,
+      }));
+      textarea.current?.focus();
+    },
+    [draftKey],
+  );
+  const emptySurface = useMemo(
+    () => (
+      <WelcomeEmptySurface title={project.title} icon={projectIcon} onStart={startFromWelcome} />
+    ),
+    [project.title, projectIcon, startFromWelcome],
+  );
   return (
     <section className="pane router" hidden={hidden} aria-label={t("Router")}>
       <header className="bar router-bar">
@@ -999,58 +1102,22 @@ export function Router({
         hidden={hidden}
         mode="chat"
         queued={queued}
-        withdrawing={action.busy || state.busy}
-        onWithdrawQueued={(id) => restore(() => api.withdrawRouterInput(projectId, id))}
+        withdrawing={action.busy}
+        onWithdrawQueued={withdrawQueued}
         quote={quote}
         openQuoteAnchor={openQuoteAnchor}
-        retry={
-          failed
-            ? {
-                busy: action.busy,
-                run: () =>
-                  void action.run(async () => {
-                    await api.retryRouter(projectId);
-                  }),
-              }
-            : undefined
-        }
-        workerNoticeAction={(workerId) => {
-          const selection = workerNoticeSelection(workerId, tickets, workers);
-          return (
-            selection && {
-              label: t(selection.kind === "ticket" ? "Open ticket" : "Open worker"),
-              open: () => openBoardItem(selection),
-            }
-          );
-        }}
-        empty={
-          <WelcomeEmptySurface
-            title={project.title}
-            icon={projectIcon}
-            onStart={(prompt) => {
-              state.store.change((current) => ({
-                ...current,
-                text: current.text ? `${current.text}\n\n${prompt}` : prompt,
-              }));
-              textarea.current?.focus();
-            }}
-          />
-        }
-        loadEarlier={async (before) => {
-          const result = await api.listRouterEntries(projectId, {
-            maxEntryId: before - 1,
-            order: "descending",
-            limit: 60,
-          });
-          return { entries: [...result.entries].reverse() };
-        }}
+        retry={retryConfig}
+        workerNotice={workerNotice}
+        empty={emptySurface}
+        loadEarlier={loadEarlier}
       />
       <div className="composer-dock" data-has-messages={!!view?.entries.length || !!queued.length}>
         <Composer
           projectId={projectId}
           notes={notes}
           tickets={tickets}
-          state={state}
+          hidden={hidden}
+          quoteRequest={quoteRequest}
           textarea={textarea}
           view={view}
           stopping={action.busy}
@@ -1058,7 +1125,7 @@ export function Router({
           openModels={openModels}
           settingsOpen={settingsOpen}
           openQuoteAnchor={openQuoteAnchor}
-          stop={running ? () => restore(() => api.stopRouter(projectId)) : undefined}
+          stop={running ? stopRouter : undefined}
         />
       </div>
     </section>

@@ -4,6 +4,7 @@ import {
   type CommitObservation,
   type Harness,
   LiveDoc,
+  ROOT_CONVERSATION_ID,
 } from "@earendil-works/pi-durable";
 import type { ProjectId, ProjectState } from "@eevee/protocol";
 import {
@@ -72,9 +73,29 @@ export class ProjectStateFeed {
     });
     this.#observation = harness.observeCommits({
       advance: (publication) => {
-        const relevant = publication.changes.some(
-          (change) => change.type === "document" && STATE_WATCHED_KINDS.has(change.record.kind),
-        );
+        const relevant = publication.changes.some((change) => {
+          if (change.type !== "document" || !STATE_WATCHED_KINDS.has(change.record.kind)) {
+            return false;
+          }
+          const kind = change.record.kind;
+          if (kind === LiveDoc.definition.kind || kind === AgentDoc.definition.kind) {
+            if (
+              change.record.scope.kind !== "conversation" ||
+              change.record.scope.conversationId !== ROOT_CONVERSATION_ID
+            ) {
+              return false;
+            }
+            if (
+              kind === LiveDoc.definition.kind &&
+              change.kind === "change" &&
+              change.value.run !== undefined &&
+              this.#current?.router.activity === "running"
+            ) {
+              return false;
+            }
+          }
+          return true;
+        });
         if (relevant) this.request();
       },
       end: () => undefined,
@@ -128,7 +149,25 @@ export class ProjectStateFeed {
 
   async #refresh(): Promise<void> {
     if (this.#listeners.size === 0) return;
-    await this.read(this.#context);
+    const revision = this.#latch.revision;
+    const [next, reports] = await Promise.all([
+      readProjectState(this.#harness, this.#projectId, this.#version, this.#context),
+      this.#harness.snapshot(WorkerReportsDoc, this.#context),
+    ]);
+    if (revision !== this.#latch.revision) return;
+    const quiescent = await this.#latch.update(
+      {
+        routerActive: next.router.activity !== "idle" && next.router.activity !== "failed",
+        workersActive: next.workers.some(
+          (worker) => worker.status === "running" || worker.status === "stopping",
+        ),
+        pumpActive: this.#pumpActive(),
+        reportsPending: (reports?.pending.length ?? 0) > 0,
+      },
+      revision,
+    );
+    if (revision !== this.#latch.revision) return;
+    this.#adopt({ ...next, quiescent });
   }
 
   #adopt(next: ProjectState): ProjectState {

@@ -61,8 +61,10 @@ export class ProjectStateHub {
 
   record(projectId: string, state: ProjectState): void {
     if (this.#closed || !this.#isLive(projectId)) return;
+    const existing = this.#cache.get(projectId);
+    if (existing?.state === state) return;
     const signature = projectStateSignature(state);
-    if (this.#cache.get(projectId)?.signature === signature) return;
+    if (existing?.signature === signature) return;
     this.#cache.set(projectId, { state, signature });
     this.#emit({ type: "state", projectId, state });
   }

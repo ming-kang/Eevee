@@ -107,13 +107,15 @@ export async function walkFiles(
   ): Promise<void> {
     context.abortSignal?.throwIfAborted();
     if (truncated) return;
-    let rules = inherited;
-    if (respectGitignore && base !== "") {
-      const rule = await readGitignore(env, dir, base, context);
-      if (rule !== undefined) rules = [...inherited, rule];
-    }
     const listing = await env.listDir(dir, context);
     if (!listing.ok) return;
+    let rules = inherited;
+    if (respectGitignore && base !== "") {
+      if (listing.value.some((entry) => entry.name === ".gitignore")) {
+        const rule = await readGitignore(env, dir, base, context);
+        if (rule !== undefined) rules = [...inherited, rule];
+      }
+    }
     for (const entry of [...listing.value].sort((a, b) => (a.name < b.name ? -1 : 1))) {
       context.abortSignal?.throwIfAborted();
       if (truncated) return;
@@ -165,12 +167,19 @@ export function globToRegExp(pattern: string): RegExp {
   return new RegExp(`^${source}$`);
 }
 
-export function matchGlob(pattern: string, path: string): boolean {
+export function compileGlob(pattern: string): (path: string) => boolean {
   const cleaned = pattern.replace(/^\.\//, "");
+  const expression = globToRegExp(cleaned);
   if (!cleaned.includes("/")) {
-    const segments = path.split("/");
-    const basename = segments[segments.length - 1] ?? path;
-    return globToRegExp(cleaned).test(basename);
+    return (path: string) => {
+      const slash = path.lastIndexOf("/");
+      const basename = slash === -1 ? path : path.slice(slash + 1);
+      return expression.test(basename);
+    };
   }
-  return globToRegExp(cleaned).test(path);
+  return (path: string) => expression.test(path);
+}
+
+export function matchGlob(pattern: string, path: string): boolean {
+  return compileGlob(pattern)(path);
 }

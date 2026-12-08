@@ -15,8 +15,9 @@ export const characters = Object.entries(avatars).flatMap(([path, avatar]) => {
   return id && logo ? [{ id, avatar, logo }] : [];
 });
 
+const characterById = new Map(characters.map((item) => [item.id, item]));
+const defaultCharacter = characterById.get("eevee");
+
 export function character(id?: string) {
-  return (
-    characters.find((item) => item.id === id) ?? characters.find((item) => item.id === "eevee")
-  );
+  return (id ? characterById.get(id) : undefined) ?? defaultCharacter;
 }

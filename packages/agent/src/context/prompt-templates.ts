@@ -49,18 +49,29 @@ export async function discoverPromptTemplates(
     ]),
     join(home, "prompts"),
   ];
+  const listings = await Promise.all(
+    directories.map((directory) => readdir(directory, { withFileTypes: true }).catch(() => [])),
+  );
   const templates = new Map<string, PromptTemplate>();
-  for (const directory of directories) {
-    const files = await readdir(directory, { withFileTypes: true }).catch(() => []);
+  for (let dirIndex = 0; dirIndex < directories.length; dirIndex++) {
+    const directory = directories[dirIndex] as string;
+    const files = listings[dirIndex] ?? [];
+    const candidates: { name: string; path: string }[] = [];
     for (const file of files) {
       if (!file.isFile() || !file.name.endsWith(".md")) continue;
       const name = file.name.slice(0, -3);
       if (!NAME.test(name) || name === "compact" || templates.has(name) || (only && only !== name))
         continue;
-      const template = await readTemplate(join(directory, file.name), name);
+      candidates.push({ name, path: join(directory, file.name) });
+    }
+    if (candidates.length === 0) continue;
+    const loaded = await Promise.all(
+      candidates.map((candidate) => readTemplate(candidate.path, candidate.name)),
+    );
+    for (const template of loaded) {
       if (!template) continue;
       if (only) return [template];
-      templates.set(name, template);
+      if (!templates.has(template.name)) templates.set(template.name, template);
     }
   }
   return [...templates.values()].sort((a, b) => a.name.localeCompare(b.name, "en"));

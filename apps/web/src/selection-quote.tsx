@@ -1,5 +1,5 @@
 import { BookOpen, FileText, Quote } from "lucide-react";
-import { type RefObject, useEffect, useState } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useI18n } from "./i18n.tsx";
 import { type QuoteAnchor, quoteAnchorLabel } from "./quote.ts";
@@ -15,31 +15,42 @@ export function SelectionQuote({
 }) {
   const { t } = useI18n();
   const [selected, setSelected] = useState<{ text: string; range: Range; x: number; y: number }>();
+  const hasSelection = useRef(false);
   useEffect(() => {
-    function update() {
-      const selection = window.getSelection();
-      const panel = scope.current;
-      if (
-        !selection?.rangeCount ||
-        selection.isCollapsed ||
-        !panel ||
-        panel.closest("[inert], [hidden]")
-      ) {
+    let rafId: number | undefined;
+
+    function clearSelection() {
+      if (hasSelection.current) {
+        hasSelection.current = false;
         setSelected(undefined);
+      }
+    }
+
+    function update() {
+      rafId = undefined;
+      const selection = window.getSelection();
+      if (!selection?.rangeCount || selection.isCollapsed) {
+        clearSelection();
+        return;
+      }
+      const panel = scope.current;
+      if (!panel || panel.closest("[inert], [hidden]")) {
+        clearSelection();
         return;
       }
       const range = selection.getRangeAt(0);
       const text = selection.toString().trim();
       if (!panel.contains(range.startContainer) || !panel.contains(range.endContainer) || !text) {
-        setSelected(undefined);
+        clearSelection();
         return;
       }
       const bounds = panel.getBoundingClientRect();
       const rect = range.getBoundingClientRect();
       if (rect.bottom < bounds.top || rect.top > bounds.bottom) {
-        setSelected(undefined);
+        clearSelection();
         return;
       }
+      hasSelection.current = true;
       setSelected({
         text,
         range: range.cloneRange(),
@@ -47,13 +58,23 @@ export function SelectionQuote({
         y: Math.max(bounds.top + 28, rect.top - 6),
       });
     }
+
+    function scheduleUpdate() {
+      if (!hasSelection.current) {
+        const selection = window.getSelection();
+        if (!selection?.rangeCount || selection.isCollapsed) return;
+      }
+      if (rafId === undefined) rafId = requestAnimationFrame(update);
+    }
+
     document.addEventListener("selectionchange", update);
-    window.addEventListener("scroll", update, true);
-    window.addEventListener("resize", update);
+    window.addEventListener("scroll", scheduleUpdate, { capture: true, passive: true });
+    window.addEventListener("resize", scheduleUpdate, { passive: true });
     return () => {
+      if (rafId !== undefined) cancelAnimationFrame(rafId);
       document.removeEventListener("selectionchange", update);
-      window.removeEventListener("scroll", update, true);
-      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", scheduleUpdate, true);
+      window.removeEventListener("resize", scheduleUpdate);
     };
   }, [scope]);
   if (!selected) return null;
@@ -66,6 +87,7 @@ export function SelectionQuote({
       onClick={() => {
         quote(format ? format(selected.range, selected.text) : selected.text);
         window.getSelection()?.removeAllRanges();
+        hasSelection.current = false;
         setSelected(undefined);
       }}
     >

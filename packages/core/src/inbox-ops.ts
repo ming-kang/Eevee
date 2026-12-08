@@ -146,19 +146,37 @@ export async function createInboxItem(
   }, context);
 }
 
+function removePendingInboxId(index: { pendingInboxIds?: InboxId[] }, inboxId: InboxId): void {
+  const pending = index.pendingInboxIds;
+  if (pending === undefined) return;
+  const at = pending.indexOf(inboxId);
+  if (at !== -1) pending.splice(at, 1);
+}
+
 export async function invalidateWorkerInboxInTx(
   tx: Tx,
   workerId: string,
   now: number,
 ): Promise<void> {
   const index = await tx.doc(ProjectIndexDoc);
-  for (const id of index.inboxOrder) {
-    const item = await tx.doc(InboxItemDoc, id, null);
-    if (item.workerId === workerId && item.status === "pending") {
+  const candidates = index.pendingInboxIds ?? index.inboxOrder;
+  if (candidates.length === 0) {
+    index.pendingInboxIds ??= [];
+    return;
+  }
+  const items = await Promise.all(candidates.map((id) => tx.doc(InboxItemDoc, id, null)));
+  const remaining: InboxId[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (item === undefined || item.status !== "pending") continue;
+    if (item.workerId === workerId) {
       item.status = "dismissed";
       item.updatedAt = now;
+    } else {
+      remaining.push(item.id);
     }
   }
+  index.pendingInboxIds = remaining;
 }
 
 export async function appendInboxItem(
@@ -171,6 +189,7 @@ export async function appendInboxItem(
   const id = `inb-${index.nextInboxSeq}`;
   index.nextInboxSeq += 1;
   index.inboxOrder.push(id);
+  if (index.pendingInboxIds !== undefined) index.pendingInboxIds.push(id);
   const doc = await tx.doc(InboxItemDoc, id, null);
   doc.id = id;
   if (workerId !== undefined) doc.workerId = workerId;
@@ -287,6 +306,7 @@ export async function answerInboxItem(
     doc.payload = nextPayload;
     doc.status = "answered";
     doc.updatedAt = now;
+    removePendingInboxId(index, inboxId);
     const result = cloneInboxItemDoc(doc);
 
     await admitNotice(tx, router, {
@@ -334,6 +354,7 @@ export async function dismissInboxItem(
     const now = host.now?.() ?? Date.now();
     doc.status = "dismissed";
     doc.updatedAt = now;
+    removePendingInboxId(index, inboxId);
     const result = cloneInboxItemDoc(doc);
 
     await admitNotice(tx, router, {

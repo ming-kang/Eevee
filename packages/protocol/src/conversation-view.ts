@@ -79,6 +79,20 @@ const EMPTY_LIVE: ParsedConversationLive = {
   compacting: false,
 };
 
+const EMPTY_QUEUED: readonly QueuedConversationInput[] = [];
+const EMPTY_AGENT: ParsedConversationAgent = {};
+const EMPTY_PARSED_VIEW: ParsedConversationView = {
+  live: EMPTY_LIVE,
+  queuedInputs: EMPTY_QUEUED,
+  agent: EMPTY_AGENT,
+};
+
+const liveDocCache = new WeakMap<object, ParsedConversationLive>();
+const queuedDocCache = new WeakMap<object, readonly QueuedConversationInput[]>();
+const agentDocCache = new WeakMap<object, ParsedConversationAgent>();
+const usageDocCache = new WeakMap<object, ConversationUsageSummary | null>();
+const viewCache = new WeakMap<ConversationViewPayload, ParsedConversationView>();
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -160,85 +174,186 @@ export function summarizeUsageState(
   return { input, output, cacheRead, cacheWrite, totalTokens, cost };
 }
 
-function parseLive(raw: unknown): ParsedConversationLive {
-  const doc = parseLiveDocPayload(raw);
-  if (!doc) return EMPTY_LIVE;
-
-  const partialContent = doc.generation?.message?.content;
+function extractPartialContent(content: unknown): {
+  readonly partialText: string;
+  readonly partialThinking: string;
+  readonly partialToolCalls: readonly ExtractedToolCall[];
+} {
+  if (typeof content === "string") {
+    return { partialText: content, partialThinking: "", partialToolCalls: [] };
+  }
+  if (!Array.isArray(content) || content.length === 0) {
+    return { partialText: "", partialThinking: "", partialToolCalls: [] };
+  }
+  let textParts: string[] | undefined;
+  let firstText: string | undefined;
+  let thinkingParts: string[] | undefined;
+  let firstThinking: string | undefined;
+  let calls: ExtractedToolCall[] | undefined;
+  for (let i = 0; i < content.length; i++) {
+    const block = content[i];
+    if (!isRecord(block)) continue;
+    const type = block.type;
+    if (type === "text" && typeof block.text === "string") {
+      if (firstText === undefined) firstText = block.text;
+      else {
+        textParts ??= [firstText];
+        textParts.push(block.text);
+      }
+    } else if (type === "thinking" && typeof block.thinking === "string") {
+      if (firstThinking === undefined) firstThinking = block.thinking;
+      else {
+        thinkingParts ??= [firstThinking];
+        thinkingParts.push(block.thinking);
+      }
+    } else if (
+      type === "toolCall" &&
+      typeof block.id === "string" &&
+      typeof block.name === "string"
+    ) {
+      calls ??= [];
+      calls.push({
+        id: block.id,
+        name: block.name,
+        arguments: isRecord(block.arguments) ? block.arguments : {},
+        ...(typeof block.namespace === "string" && block.namespace.length > 0
+          ? { namespace: block.namespace }
+          : {}),
+        ...(typeof block.argumentsError === "string" && block.argumentsError.length > 0
+          ? { argumentsError: block.argumentsError }
+          : {}),
+      });
+    }
+  }
   return {
-    busy: doc.run !== undefined,
-    turns: doc.run?.turns ?? 0,
-    ...(doc.generation?.attempt === undefined ? {} : { attempt: doc.generation.attempt }),
-    partialText: extractContentText(partialContent),
-    partialThinking: extractContentThinking(partialContent),
-    partialToolCalls: extractContentToolCalls(partialContent),
-    activeTools: doc.tools ?? [],
-    nestedTools: doc.nestedTools ?? [],
-    compacting: (doc.compactions?.length ?? 0) > 0,
-    ...(doc.generation?.retry === undefined
-      ? {}
-      : {
-          retryError: doc.generation.retry.error,
-          ...(doc.generation.retry.at === undefined ? {} : { retryAt: doc.generation.retry.at }),
-        }),
-    ...(doc.generation?.deferred?.pollAt === undefined
-      ? {}
-      : { deferredPollAt: doc.generation.deferred.pollAt }),
-    ...(doc.runFailure === undefined
-      ? {}
-      : {
-          runFailure: {
-            reason: doc.runFailure.reason,
-            ...(doc.runFailure.detail === undefined ? {} : { detail: doc.runFailure.detail }),
-          },
-        }),
+    partialText: textParts !== undefined ? textParts.join("\n") : (firstText ?? ""),
+    partialThinking:
+      thinkingParts !== undefined ? thinkingParts.join("\n\n") : (firstThinking ?? ""),
+    partialToolCalls: calls ?? [],
   };
 }
 
-function parseQueuedInputs(raw: unknown): readonly QueuedConversationInput[] {
-  const doc = parseSubmissionQueuePayload(raw);
-  if (!doc?.items) return [];
-  const queued: QueuedConversationInput[] = [];
-  for (const item of doc.items) {
-    if (item.mode === "write") continue;
-    queued.push({
-      id: item.id,
-      mode: item.mode,
-      text: extractContentText(item.content),
-      ...(item.entry?.kind === undefined ? {} : { entryKind: item.entry.kind }),
-    });
+function parseLive(raw: unknown): ParsedConversationLive {
+  if (typeof raw === "object" && raw !== null) {
+    const cached = liveDocCache.get(raw);
+    if (cached !== undefined) return cached;
   }
+  const doc = parseLiveDocPayload(raw);
+  const parsed: ParsedConversationLive = !doc
+    ? EMPTY_LIVE
+    : (() => {
+        const partial = extractPartialContent(doc.generation?.message?.content);
+        return {
+          busy: doc.run !== undefined,
+          turns: doc.run?.turns ?? 0,
+          ...(doc.generation?.attempt === undefined ? {} : { attempt: doc.generation.attempt }),
+          partialText: partial.partialText,
+          partialThinking: partial.partialThinking,
+          partialToolCalls: partial.partialToolCalls,
+          activeTools: doc.tools ?? [],
+          nestedTools: doc.nestedTools ?? [],
+          compacting: (doc.compactions?.length ?? 0) > 0,
+          ...(doc.generation?.retry === undefined
+            ? {}
+            : {
+                retryError: doc.generation.retry.error,
+                ...(doc.generation.retry.at === undefined
+                  ? {}
+                  : { retryAt: doc.generation.retry.at }),
+              }),
+          ...(doc.generation?.deferred?.pollAt === undefined
+            ? {}
+            : { deferredPollAt: doc.generation.deferred.pollAt }),
+          ...(doc.runFailure === undefined
+            ? {}
+            : {
+                runFailure: {
+                  reason: doc.runFailure.reason,
+                  ...(doc.runFailure.detail === undefined ? {} : { detail: doc.runFailure.detail }),
+                },
+              }),
+        };
+      })();
+  if (typeof raw === "object" && raw !== null) liveDocCache.set(raw, parsed);
+  return parsed;
+}
+
+function parseQueuedInputs(raw: unknown): readonly QueuedConversationInput[] {
+  if (typeof raw === "object" && raw !== null) {
+    const cached = queuedDocCache.get(raw);
+    if (cached !== undefined) return cached;
+  }
+  const doc = parseSubmissionQueuePayload(raw);
+  let queued: readonly QueuedConversationInput[];
+  if (!doc?.items || doc.items.length === 0) {
+    queued = EMPTY_QUEUED;
+  } else {
+    const list: QueuedConversationInput[] = [];
+    for (const item of doc.items) {
+      if (item.mode === "write") continue;
+      list.push({
+        id: item.id,
+        mode: item.mode,
+        text: extractContentText(item.content),
+        ...(item.entry?.kind === undefined ? {} : { entryKind: item.entry.kind }),
+      });
+    }
+    queued = list.length === 0 ? EMPTY_QUEUED : list;
+  }
+  if (typeof raw === "object" && raw !== null) queuedDocCache.set(raw, queued);
   return queued;
 }
 
 function parseAgent(raw: unknown): ParsedConversationAgent {
+  if (typeof raw === "object" && raw !== null) {
+    const cached = agentDocCache.get(raw);
+    if (cached !== undefined) return cached;
+  }
   const doc = parseAgentDocPayload(raw);
-  if (!doc) return {};
-  return {
-    ...(doc.model === undefined
-      ? {}
-      : {
-          model: {
-            provider: doc.model.provider,
-            modelId: doc.model.modelId,
-            ...(doc.thinkingLevel === undefined ? {} : { thinkingLevel: doc.thinkingLevel }),
-          },
-          modelLabel: `${doc.model.provider}/${doc.model.modelId}`,
-        }),
-    ...(doc.thinkingLevel === undefined ? {} : { thinkingLevel: doc.thinkingLevel }),
-    ...(doc.cwd === undefined ? {} : { cwd: doc.cwd }),
-  };
+  const parsed: ParsedConversationAgent = !doc
+    ? EMPTY_AGENT
+    : {
+        ...(doc.model === undefined
+          ? {}
+          : {
+              model: {
+                provider: doc.model.provider,
+                modelId: doc.model.modelId,
+                ...(doc.thinkingLevel === undefined ? {} : { thinkingLevel: doc.thinkingLevel }),
+              },
+              modelLabel: `${doc.model.provider}/${doc.model.modelId}`,
+            }),
+        ...(doc.thinkingLevel === undefined ? {} : { thinkingLevel: doc.thinkingLevel }),
+        ...(doc.cwd === undefined ? {} : { cwd: doc.cwd }),
+      };
+  if (typeof raw === "object" && raw !== null) agentDocCache.set(raw, parsed);
+  return parsed;
+}
+
+function parseUsage(raw: unknown): ConversationUsageSummary | undefined {
+  if (typeof raw === "object" && raw !== null) {
+    const cached = usageDocCache.get(raw);
+    if (cached !== undefined) return cached ?? undefined;
+  }
+  const usage = summarizeUsageState(parseUsageDocPayload(raw));
+  if (typeof raw === "object" && raw !== null) usageDocCache.set(raw, usage ?? null);
+  return usage;
 }
 
 export function parseConversationView(
   view: ConversationViewPayload | undefined,
 ): ParsedConversationView {
-  const docs = view?.docs;
-  const usage = summarizeUsageState(parseUsageDocPayload(docs?.["pi.usage"]));
-  return {
-    live: parseLive(docs?.["pi.live"]),
-    queuedInputs: parseQueuedInputs(docs?.["pi.inbox"]),
-    agent: parseAgent(docs?.["pi.agent"]),
+  if (view === undefined) return EMPTY_PARSED_VIEW;
+  const cached = viewCache.get(view);
+  if (cached !== undefined) return cached;
+  const docs = view.docs;
+  const usage = parseUsage(docs["pi.usage"]);
+  const parsed: ParsedConversationView = {
+    live: parseLive(docs["pi.live"]),
+    queuedInputs: parseQueuedInputs(docs["pi.inbox"]),
+    agent: parseAgent(docs["pi.agent"]),
     ...(usage === undefined ? {} : { usage }),
   };
+  viewCache.set(view, parsed);
+  return parsed;
 }

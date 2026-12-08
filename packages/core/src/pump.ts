@@ -60,14 +60,17 @@ export class ProjectPump {
     this.#observation = harness.observeCommits({
       advance: (publication) => {
         if (
-          publication.changes.some(
-            (change) =>
-              change.type === "document" &&
-              WATCHED_KINDS.has(change.record.kind) &&
-              (change.record.kind !== LiveDoc.definition.kind ||
-                (change.record.scope.kind === "conversation" &&
-                  change.record.scope.conversationId !== ROOT_CONVERSATION_ID)),
-          )
+          publication.changes.some((change) => {
+            if (change.type !== "document" || !WATCHED_KINDS.has(change.record.kind)) return false;
+            if (change.record.kind !== LiveDoc.definition.kind) return true;
+            if (
+              change.record.scope.kind !== "conversation" ||
+              change.record.scope.conversationId === ROOT_CONVERSATION_ID
+            ) {
+              return false;
+            }
+            return change.kind !== "change" || change.value.run === undefined;
+          })
         )
           this.request();
       },
@@ -194,26 +197,33 @@ export class ProjectPump {
       }, context);
       return false;
     }
-    const needsDateAnchor = await harness.commit(async (tx) => {
-      const doc = await tx.doc(WorkerDoc, worker.id, null);
-      if (doc.worker?.status !== "running" || doc.pendingPrompt === undefined || !admit) {
-        return false;
-      }
-      const live = await tx.doc(LiveDoc, conversation.id);
-      if (live.run !== undefined || doc.today !== undefined) return false;
-      const { date, weekday, timeZone } = localCalendarDate();
-      doc.today = date;
-      await conversation.admit(tx, {
-        type: "write",
-        entry: {
-          kind: DATE_ANCHOR_ENTRY_KIND,
-          model: [{ role: "user", content: `Today: ${date} (${timeZone})`, timestamp: Date.now() }],
-          data: { date, timeZone, ...(weekday === undefined ? {} : { weekday }) },
-        },
-      });
-      return true;
-    }, context);
-    void needsDateAnchor;
+    if (!admit) {
+      const liveSnapshot = await harness.snapshot(LiveDoc, conversation.id, context);
+      if (liveSnapshot?.run !== undefined || liveSnapshot?.runFailure === undefined) return false;
+    } else {
+      const needsDateAnchor = await harness.commit(async (tx) => {
+        const doc = await tx.doc(WorkerDoc, worker.id, null);
+        if (doc.worker?.status !== "running" || doc.pendingPrompt === undefined) {
+          return false;
+        }
+        const live = await tx.doc(LiveDoc, conversation.id);
+        if (live.run !== undefined || doc.today !== undefined) return false;
+        const { date, weekday, timeZone } = localCalendarDate();
+        doc.today = date;
+        await conversation.admit(tx, {
+          type: "write",
+          entry: {
+            kind: DATE_ANCHOR_ENTRY_KIND,
+            model: [
+              { role: "user", content: `Today: ${date} (${timeZone})`, timestamp: Date.now() },
+            ],
+            data: { date, timeZone, ...(weekday === undefined ? {} : { weekday }) },
+          },
+        });
+        return true;
+      }, context);
+      void needsDateAnchor;
+    }
     return harness.commit(async (tx) => {
       const doc = await tx.doc(WorkerDoc, worker.id, null);
       const current = doc.worker;

@@ -40,20 +40,38 @@ export type HttpTransportSpec = TransportSpecBase<McpHttpServerConfig> & {
 
 export type TransportSpec = StdioTransportSpec | HttpTransportSpec;
 
-function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+export type PreparedEnvSnapshot = {
+  readonly env: Readonly<Record<string, string>>;
+  readonly canonical: string;
+};
+
+export function prepareEnvSnapshot(env: McpEnv): PreparedEnvSnapshot {
+  const clean = definedEnv(env);
+  return { env: clean, canonical: canonicalJson(clean) };
+}
+
+function canonicalJson(value: unknown, precomputed?: ReadonlyMap<object, string>): string {
+  if (typeof value === "object" && value !== null) {
+    const cached = precomputed?.get(value);
+    if (cached !== undefined) return cached;
+  }
+  if (Array.isArray(value))
+    return `[${value.map((item) => canonicalJson(item, precomputed)).join(",")}]`;
   if (typeof value === "object" && value !== null) {
     const fields = Object.entries(value)
       .filter(([, item]) => item !== undefined)
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`);
+      .map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item, precomputed)}`);
     return `{${fields.join(",")}}`;
   }
   return JSON.stringify(value) ?? "null";
 }
 
-export function connectionKey(identity: unknown): ConnectionKey {
-  return createHash("sha256").update(canonicalJson(identity)).digest("hex");
+export function connectionKey(
+  identity: unknown,
+  precomputed?: ReadonlyMap<object, string>,
+): ConnectionKey {
+  return createHash("sha256").update(canonicalJson(identity, precomputed)).digest("hex");
 }
 
 function transportConfig(config: McpServerConfig): McpServerConfig {
@@ -89,30 +107,45 @@ function referencedEnv(values: readonly string[], env: McpEnv): Record<string, s
 export function resolveTransportSpec(
   server: McpServerEntry,
   context: McpScopeContext,
+  preparedEnv?: PreparedEnvSnapshot,
 ): TransportSpec {
   const config = transportConfig(server.config);
   if ("url" in config) {
     const configValues = [...Object.values(config.headers ?? {})];
+    const usesCommand = configValues.some(isCommandConfigValue);
+    const env =
+      usesCommand && preparedEnv !== undefined
+        ? preparedEnv.env
+        : referencedEnv(configValues, context.env);
     const identity = {
       transport: "http",
       entry: { name: server.name, config },
-      env: referencedEnv(configValues, context.env),
+      env,
     } as const;
+    const precomputed =
+      usesCommand && preparedEnv !== undefined
+        ? new Map<object, string>([[preparedEnv.env, preparedEnv.canonical]])
+        : undefined;
     return {
       ...identity,
-      key: connectionKey(identity),
+      key: connectionKey(identity, precomputed),
     };
   }
+  const env = preparedEnv !== undefined ? preparedEnv.env : definedEnv(context.env);
   const identity = {
     transport: "stdio",
     scope: context.scope,
     entry: { name: server.name, config },
     cwd: context.cwd,
-    env: definedEnv(context.env),
+    env,
   } as const;
+  const precomputed =
+    preparedEnv !== undefined
+      ? new Map<object, string>([[preparedEnv.env, preparedEnv.canonical]])
+      : undefined;
   return {
     ...identity,
-    key: connectionKey(identity),
+    key: connectionKey(identity, precomputed),
     ...(context.roots === undefined ? {} : { roots: context.roots }),
     ...(context.logPath === undefined ? {} : { logPath: context.logPath }),
   };

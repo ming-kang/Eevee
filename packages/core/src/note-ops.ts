@@ -18,11 +18,15 @@ function resolveNote(notes: readonly Note[], reference: string): Note {
   const name = reference.trim().replace(/^@/, "");
   const exact = notes.find((note) => note.id === name);
   if (exact !== undefined) return exact;
-  const matches = notes.filter((note) => note.title.toLowerCase() === name.toLowerCase());
-  if (matches.length > 1) {
-    throw new ProjectError("note_ambiguous", `Several notes are titled "${name}"; use an id.`);
+  const lower = name.toLowerCase();
+  let match: Note | undefined;
+  for (const note of notes) {
+    if (note.title.toLowerCase() !== lower) continue;
+    if (match !== undefined) {
+      throw new ProjectError("note_ambiguous", `Several notes are titled "${name}"; use an id.`);
+    }
+    match = note;
   }
-  const match = matches[0];
   if (match === undefined) throw new ProjectError("note_not_found", `Unknown note "${name}".`);
   return match;
 }
@@ -32,7 +36,8 @@ export async function readNote(
   reference: string,
   context: Context,
 ): Promise<Note> {
-  return resolveNote(await listNotes(reader, context), reference);
+  const doc = await reader.snapshot(NotesDoc, context);
+  return { ...resolveNote(doc?.notes ?? [], reference) };
 }
 
 function noteTitle(title: string): string {

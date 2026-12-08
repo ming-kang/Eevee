@@ -707,12 +707,14 @@ export function Documents({
   notes,
   documents,
   setDocuments,
+  active = true,
   quote,
 }: {
   project: ProjectSummary;
   notes: Note[];
   documents: DocumentTabs;
   setDocuments: Dispatch<SetStateAction<DocumentTabs>>;
+  active?: boolean;
   quote?: (text: string) => void;
 }) {
   const { t } = useI18n();
@@ -723,7 +725,7 @@ export function Documents({
     (signal: AbortSignal) => api.getProjectGitStatus(project.id, signal),
     [project.id],
   );
-  const gitQuery = useQuery(loadGitStatus, project.updatedAt + gitRevision);
+  const gitQuery = useQuery(loadGitStatus, project.updatedAt + gitRevision, active);
   const gitByWorkspace = useMemo(() => {
     const map = new Map<number, WorkspaceGitLookup>();
     for (const ws of gitQuery.data?.workspaces ?? []) {
@@ -824,6 +826,7 @@ export function Documents({
       <FileBrowser
         project={project}
         hidden={documents.active !== null}
+        active={active && documents.active === null}
         gitByWorkspace={gitByWorkspace}
         open={(file) => {
           const { workspace, ...metadata } = file;
@@ -1004,11 +1007,13 @@ function syntheticDeletedFile(
 function FileBrowser({
   project,
   hidden,
+  active,
   gitByWorkspace,
   open,
 }: {
   project: ProjectSummary;
   hidden: boolean;
+  active: boolean;
   gitByWorkspace: ReadonlyMap<number, WorkspaceGitLookup>;
   open: (file: WorkspaceFile) => void;
 }) {
@@ -1065,7 +1070,7 @@ function FileBrowser({
     },
     [project.id, project.workspaces],
   );
-  const trees = useQuery(loadTrees, project.updatedAt);
+  const trees = useQuery(loadTrees, project.updatedAt, active);
   useEffect(() => {
     const timer = setTimeout(() => setSettledQuery(needle), 150);
     return () => clearTimeout(timer);
@@ -1083,7 +1088,7 @@ function FileBrowser({
     },
     [project.id, selectedIndex, settledQuery],
   );
-  const search = useQuery(loadSearch, project.updatedAt);
+  const search = useQuery(loadSearch, project.updatedAt, active && Boolean(settledQuery));
   const resultFiles = useMemo(() => {
     const raw =
       search.data?.query === needle && search.data.workspace === selectedIndex

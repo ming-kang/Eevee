@@ -64,6 +64,21 @@ type SseOpenOptions = {
   readonly onServerClose?: () => SseFrame | undefined;
 };
 
+const summaryCache = new WeakMap<
+  object,
+  { readonly summary: ReturnType<typeof deriveProjectActivitySummary>; readonly signature: string }
+>();
+
+function cachedProjectSummary(state: Extract<PoolStateEvent, { type: "state" }>["state"]) {
+  let cached = summaryCache.get(state);
+  if (cached === undefined) {
+    const summary = deriveProjectActivitySummary(state);
+    cached = { summary, signature: JSON.stringify(summary) };
+    summaryCache.set(state, cached);
+  }
+  return cached;
+}
+
 function writeSseEvent(
   res: ServerResponse,
   event: string,
@@ -71,14 +86,9 @@ function writeSseEvent(
   id?: string | number,
 ): void {
   if (res.writableEnded || res.destroyed) return;
-  const lines: string[] = [];
-  if (id !== undefined) lines.push(`id: ${String(id)}`);
-  lines.push(`event: ${event}`);
-  const payload = JSON.stringify(data);
-  for (const line of payload.split("\n")) {
-    lines.push(`data: ${line}`);
-  }
-  res.write(`${lines.join("\n")}\n\n`);
+  const prefix =
+    id === undefined ? `event: ${event}\ndata: ` : `id: ${String(id)}\nevent: ${event}\ndata: `;
+  res.write(`${prefix}${JSON.stringify(data)}\n\n`);
 }
 
 function writeSseComment(res: ServerResponse, comment: string): void {
@@ -320,8 +330,7 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
       const emitEvent = (event: PoolStateEvent) => {
         if (stream.ended) return;
         if (event.type === "state") {
-          const summary = deriveProjectActivitySummary(event.state);
-          const signature = JSON.stringify(summary);
+          const { summary, signature } = cachedProjectSummary(event.state);
           if (sentSummaries.get(event.projectId) === signature) return;
           sentSummaries.set(event.projectId, signature);
           stream.send("summary", { projectId: event.projectId, summary });

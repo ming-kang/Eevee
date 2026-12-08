@@ -198,15 +198,23 @@ function isSubsequence(needle: string, haystack: string): boolean {
   return ni === needle.length;
 }
 
-function rankOf(lowerName: string, lowerLabel: string, needle: string): number | undefined {
+const FILE_LABEL_COLLATOR = new Intl.Collator();
+
+function rankOf(
+  lowerName: string,
+  lowerLabel: string,
+  needle: string,
+  needleTokens: readonly string[] | undefined,
+): number | undefined {
   if (needle === "") return 1;
   if (lowerName.startsWith(needle)) return 0;
   if (lowerName.includes(needle)) return 1;
   if (lowerLabel.includes(needle)) return 2;
   if (needle.length >= 2) {
-    if (needle.includes(" ")) {
-      const tokens = needle.split(/\s+/).filter(Boolean);
-      return tokens.length > 0 && tokens.every((tok) => lowerLabel.includes(tok)) ? 3 : undefined;
+    if (needleTokens !== undefined) {
+      return needleTokens.length > 0 && needleTokens.every((tok) => lowerLabel.includes(tok))
+        ? 3
+        : undefined;
     }
     if (isSubsequence(needle, lowerName)) return 3;
     if (isSubsequence(needle, lowerLabel)) return 4;
@@ -344,38 +352,52 @@ export class WorkspaceFileIndex {
       .toLowerCase()
       .replace(/^[./\\]+/, "")
       .replaceAll("\\", "/");
+    const needleTokens =
+      needle.length >= 2 && needle.includes(" ") ? needle.split(/\s+/).filter(Boolean) : undefined;
     const prefixed = workspaces.length > 1;
     const indexes = await Promise.all(workspaces.map((root) => this.#getSnapshot(root)));
-    const hits: SearchHit[] = [];
+    const buckets: SearchHit[][] = [[], [], [], [], []];
 
     for (let workspace = 0; workspace < indexes.length; workspace += 1) {
       const index = indexes[workspace];
       if (index === undefined) continue;
       const lowerRootPrefix = prefixed ? `${index.rootName.toLowerCase()}/` : "";
       for (const entry of index.files) {
-        const label = prefixed ? `${index.rootName}/${entry.relPath}` : entry.relPath;
         const lowerLabel = prefixed
           ? `${lowerRootPrefix}${entry.lowerRelPath}`
           : entry.lowerRelPath;
-        const rank = rankOf(entry.lowerName, lowerLabel, needle);
+        const rank = rankOf(entry.lowerName, lowerLabel, needle, needleTokens);
         if (rank === undefined) continue;
+        const label = prefixed ? `${index.rootName}/${entry.relPath}` : entry.relPath;
         const dir = prefixed
           ? entry.relDir === ""
             ? index.rootName
             : `${index.rootName}/${entry.relDir}`
           : entry.relDir;
-        hits.push({ entry, workspace, dir, label, rank });
+        buckets[rank]?.push({ entry, workspace, dir, label, rank });
       }
     }
 
-    hits.sort(
-      (a, b) =>
-        a.rank - b.rank ||
-        a.entry.depth - b.entry.depth ||
-        a.entry.name.length - b.entry.name.length ||
-        a.label.localeCompare(b.label),
-    );
-    const selected = hits.slice(0, clampedLimit);
+    const compareHits = (a: SearchHit, b: SearchHit) =>
+      a.entry.depth - b.entry.depth ||
+      a.entry.name.length - b.entry.name.length ||
+      FILE_LABEL_COLLATOR.compare(a.label, b.label);
+
+    const selected: SearchHit[] = [];
+    for (let rank = 0; rank < buckets.length && selected.length < clampedLimit; rank += 1) {
+      const bucket = buckets[rank];
+      if (bucket === undefined || bucket.length === 0) continue;
+      bucket.sort(compareHits);
+      const remaining = clampedLimit - selected.length;
+      if (bucket.length <= remaining) {
+        selected.push(...bucket);
+      } else {
+        for (let i = 0; i < remaining; i += 1) {
+          const hit = bucket[i];
+          if (hit !== undefined) selected.push(hit);
+        }
+      }
+    }
     return Promise.all(
       selected.map(async (hit) => {
         let size = hit.entry.size;

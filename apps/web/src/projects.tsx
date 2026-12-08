@@ -2,7 +2,7 @@ import type { ProjectSummary } from "@eevee/protocol";
 import { FolderOpen, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { api, useAction } from "./api.ts";
-import { character, characters } from "./characters.ts";
+import { characters } from "./characters.ts";
 import { DirectoryBrowser } from "./directory-browser.tsx";
 import { useI18n } from "./i18n.tsx";
 import { Dialog, ErrorLine } from "./ui.tsx";
@@ -182,9 +182,4 @@ export function ProjectEditor({
   );
 }
 
-export function ProjectAvatar({ icon, logo = false }: { icon?: string; logo?: boolean }) {
-  const image = character(icon);
-  return image ? (
-    <img className="project-avatar" src={logo ? image.logo : image.avatar} alt="" />
-  ) : null;
-}
+export { ProjectAvatar } from "./project-avatar.tsx";

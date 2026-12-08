@@ -1,14 +1,91 @@
 import { applyImmutable, type Op } from "@earendil-works/chord/delta";
-import { type ScanOrder, type StreamEndEvent, StreamEndEventSchema } from "../schemas/common.ts";
+import {
+  parseWithSchema,
+  type ScanOrder,
+  type StreamEndEvent,
+  StreamEndEventSchema,
+} from "../schemas/common.ts";
 import {
   ConversationFailedEventSchema,
+  type ConversationPatchEvent,
   ConversationPatchEventSchema,
   ConversationSnapshotEventSchema,
   type ConversationViewPayload,
   type ListEntriesResponse,
   ListEntriesResponseSchema,
 } from "../schemas/conversation.ts";
-import { buildQuery, type HttpTransport } from "./transport.ts";
+import { buildQuery, type HttpTransport, parseJsonString } from "./transport.ts";
+
+function isNonNegInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
+function isSafePath(value: unknown, nonEmpty: boolean): boolean {
+  if (!Array.isArray(value)) return false;
+  if (nonEmpty && value.length === 0) return false;
+  for (let i = 0; i < value.length; i++) {
+    const seg = value[i];
+    if (typeof seg === "string") {
+      if (seg === "__proto__" || seg === "constructor" || seg === "prototype") return false;
+    } else if (!isNonNegInt(seg)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isValidDeltaOp(op: unknown): op is Op {
+  if (!Array.isArray(op) || op.length < 2) return false;
+  switch (op[0]) {
+    case "r":
+      return op.length === 2;
+    case "s":
+      return op.length === 3 && isSafePath(op[1], true);
+    case "d":
+      return op.length === 2 && isSafePath(op[1], true);
+    case "a":
+      return op.length === 3 && isSafePath(op[1], true) && typeof op[2] === "string";
+    case "t":
+      return op.length === 3 && isSafePath(op[1], true) && isNonNegInt(op[2]);
+    case "p":
+      return (
+        op.length === 5 &&
+        isSafePath(op[1], false) &&
+        isNonNegInt(op[2]) &&
+        isNonNegInt(op[3]) &&
+        Array.isArray(op[4])
+      );
+    case "m": {
+      if (op.length !== 3 || !isSafePath(op[1], false) || !Array.isArray(op[2])) return false;
+      const seen = new Set<number>();
+      for (let i = 0; i < op[2].length; i++) {
+        const idx = op[2][i];
+        if (!isNonNegInt(idx) || seen.has(idx)) return false;
+        seen.add(idx);
+      }
+      return true;
+    }
+    default:
+      return false;
+  }
+}
+
+function parsePatchPayload(raw: string): ConversationPatchEvent {
+  const value = parseJsonString(raw, "conversation patch SSE payload");
+  if (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    "ops" in value &&
+    "retired" in value &&
+    typeof value.retired === "boolean" &&
+    Array.isArray(value.ops) &&
+    value.ops.every(isValidDeltaOp)
+  ) {
+    return value as ConversationPatchEvent;
+  }
+  return parseWithSchema(ConversationPatchEventSchema, value, "conversation patch SSE payload");
+}
 
 export type ConversationStreamEvent =
   | {
@@ -98,11 +175,7 @@ export function streamConversationView(
         if (currentView === undefined) {
           throw new Error("Received conversation patch before initial snapshot");
         }
-        const parsed = transport.decodeSseEvent(
-          sse,
-          ConversationPatchEventSchema,
-          "conversation patch SSE payload",
-        );
+        const parsed = parsePatchPayload(sse.data);
         currentView = applyImmutable(currentView, parsed.ops);
         return {
           type: "patch",

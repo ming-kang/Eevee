@@ -315,7 +315,9 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       if (updated === undefined) {
         throw new EngineError(404, "project_not_found", `Unknown project ${projectId}`);
       }
-      await deps.mcp.configApplied(projectId);
+      if (patch.workspaces !== undefined || patch.tools !== undefined || patch.env !== undefined) {
+        await deps.mcp.configApplied(projectId);
+      }
       return { project: updated };
     }),
 

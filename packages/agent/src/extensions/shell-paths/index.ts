@@ -37,6 +37,11 @@ export function createShellPathsExtension(options: ShellPathsOptions = {}) {
         beforeTool: async (call) => {
           const platform = options.platform ?? process.platform;
           if (platform !== "win32") return undefined;
+          if (!PATH_TOOLS.has(call.name)) return undefined;
+          const path = call.arguments.path;
+          if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//")) {
+            return undefined;
+          }
           const mounts = await loadMounts();
           const rewritten = rewriteToolArguments(call.name, call.arguments, mounts);
           if (rewritten === undefined) return undefined;

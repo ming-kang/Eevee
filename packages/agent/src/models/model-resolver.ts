@@ -57,34 +57,43 @@ function exactCandidates(
   spec: string,
   caseInsensitive: boolean,
 ): readonly Candidate[] {
-  const full = models.filter((model) =>
-    caseInsensitive ? model.id.toLowerCase() === spec.toLowerCase() : model.id === spec,
-  );
-  if (full.length > 0) return full.map((model) => ({ model }));
+  const specMatch = caseInsensitive ? spec.toLowerCase() : spec;
+  const full: Candidate[] = [];
+  for (const model of models) {
+    if ((caseInsensitive ? model.id.toLowerCase() : model.id) === specMatch) {
+      full.push({ model });
+    }
+  }
+  if (full.length > 0) return full;
   const suffix = splitThinkingSuffix(spec);
   if (suffix.thinkingLevel === undefined) return [];
-  return models
-    .filter((model) =>
-      caseInsensitive
-        ? model.id.toLowerCase() === suffix.modelId.toLowerCase()
-        : model.id === suffix.modelId,
-    )
-    .map((model) => ({ model, thinkingLevel: suffix.thinkingLevel }));
+  const idMatch = caseInsensitive ? suffix.modelId.toLowerCase() : suffix.modelId;
+  const out: Candidate[] = [];
+  for (const model of models) {
+    if ((caseInsensitive ? model.id.toLowerCase() : model.id) === idMatch) {
+      out.push({ model, thinkingLevel: suffix.thinkingLevel });
+    }
+  }
+  return out;
 }
 
 function substringCandidates(models: readonly Model<Api>[], spec: string): readonly Candidate[] {
   function find(query: string, thinkingLevel?: ModelThinkingLevel): readonly Candidate[] {
     const lower = query.toLowerCase();
-    return models
-      .filter((model) => model.id.toLowerCase().includes(lower))
-      .sort(
-        (left, right) =>
-          Number(right.id.toLowerCase().startsWith(lower)) -
-            Number(left.id.toLowerCase().startsWith(lower)) ||
-          left.id.length - right.id.length ||
-          left.id.localeCompare(right.id),
-      )
-      .map((model) => ({ model, ...(thinkingLevel ? { thinkingLevel } : {}) }));
+    const matched: { model: Model<Api>; starts: number }[] = [];
+    for (const model of models) {
+      const idLower = model.id.toLowerCase();
+      if (idLower.includes(lower)) {
+        matched.push({ model, starts: idLower.startsWith(lower) ? 1 : 0 });
+      }
+    }
+    matched.sort(
+      (left, right) =>
+        right.starts - left.starts ||
+        left.model.id.length - right.model.id.length ||
+        left.model.id.localeCompare(right.model.id),
+    );
+    return matched.map(({ model }) => ({ model, ...(thinkingLevel ? { thinkingLevel } : {}) }));
   }
 
   const full = find(spec);

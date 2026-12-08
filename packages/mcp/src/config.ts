@@ -194,6 +194,12 @@ export function parseMcpConfig(input: string | Record<string, unknown>): ParsedM
   return { servers: unique.entries, errors };
 }
 
+type CompiledToolExposures = readonly {
+  readonly pattern: RegExp;
+  readonly exposure: McpExposure;
+}[];
+const compiledExposureCache = new WeakMap<Record<string, McpExposure>, CompiledToolExposures>();
+
 function toolPatternRegExp(pattern: string): RegExp {
   const source = pattern
     .split("*")
@@ -202,12 +208,29 @@ function toolPatternRegExp(pattern: string): RegExp {
   return new RegExp(`^${source}$`);
 }
 
+function getWildcardExposures(overrides: Record<string, McpExposure>): CompiledToolExposures {
+  let compiled = compiledExposureCache.get(overrides);
+  if (compiled === undefined) {
+    const list: { readonly pattern: RegExp; readonly exposure: McpExposure }[] = [];
+    for (const [pattern, exposure] of Object.entries(overrides)) {
+      if (pattern.includes("*")) {
+        list.push({ pattern: toolPatternRegExp(pattern), exposure });
+      }
+    }
+    compiled = list;
+    compiledExposureCache.set(overrides, compiled);
+  }
+  return compiled;
+}
+
 export function getMcpToolExposure(config: McpServerConfig, toolName: string): McpExposure {
-  const overrides = config.toolExposure ?? {};
-  const exact = overrides[toolName];
-  if (exact !== undefined) return exact;
-  for (const [pattern, exposure] of Object.entries(overrides)) {
-    if (pattern.includes("*") && toolPatternRegExp(pattern).test(toolName)) return exposure;
+  const overrides = config.toolExposure;
+  if (overrides !== undefined) {
+    const exact = overrides[toolName];
+    if (exact !== undefined) return exact;
+    for (const { pattern, exposure } of getWildcardExposures(overrides)) {
+      if (pattern.test(toolName)) return exposure;
+    }
   }
   return config.exposure ?? DEFAULT_MCP_EXPOSURE;
 }

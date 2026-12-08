@@ -138,10 +138,16 @@ export function resolveSkillTriggerMode(
   return skill.disableModelInvocation ? "user" : "model";
 }
 
-async function readIgnoreRules(dir: string, base: string): Promise<IgnoreRule[]> {
+async function readIgnoreRules(
+  dir: string,
+  base: string,
+  presentNames: ReadonlySet<string>,
+): Promise<IgnoreRule[]> {
+  const existing = IGNORE_FILENAMES.filter((filename) => presentNames.has(filename));
+  if (existing.length === 0) return [];
+  const contents = await Promise.all(existing.map((filename) => readTextFile(join(dir, filename))));
   const rules: IgnoreRule[] = [];
-  for (const filename of IGNORE_FILENAMES) {
-    const raw = await readTextFile(join(dir, filename));
+  for (const raw of contents) {
     if (raw === undefined || raw.trim() === "") continue;
     rules.push(createIgnoreRule(base, raw));
   }
@@ -288,15 +294,17 @@ async function scanSkillsDirectory(
   if (visitedDirs.has(canonicalDirKey)) return;
   visitedDirs.add(canonicalDirKey);
 
-  const localRules = await readIgnoreRules(dir, base);
-  const rules = localRules.length === 0 ? inheritedRules : [...inheritedRules, ...localRules];
-
   let entries: Dirent[];
   try {
     entries = await readdir(dir, { withFileTypes: true });
   } catch {
     return;
   }
+  const presentNames = new Set<string>();
+  for (const entry of entries) presentNames.add(entry.name);
+  const localRules = await readIgnoreRules(dir, base, presentNames);
+  const rules = localRules.length === 0 ? inheritedRules : [...inheritedRules, ...localRules];
+
   entries.sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
 
   if (!includeRootFiles) {

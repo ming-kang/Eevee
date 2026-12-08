@@ -1,5 +1,30 @@
-import { readFile, rm } from "node:fs/promises";
-import { isEnoent, writeFileAtomic } from "@eevee/agent";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+
+function isEnoent(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error as { code?: unknown }).code === "ENOENT"
+  );
+}
+
+async function writeFileAtomic(filePath: string, content: string, mode?: number): Promise<void> {
+  await mkdir(dirname(filePath), { recursive: true });
+  const tempPath = `${filePath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
+  await writeFile(
+    tempPath,
+    content,
+    mode === undefined ? { encoding: "utf8" } : { encoding: "utf8", mode },
+  );
+  try {
+    await rename(tempPath, filePath);
+  } catch (error) {
+    await rm(tempPath, { force: true }).catch(() => {});
+    throw error;
+  }
+}
 
 export type PidState = {
   readonly pid: number;

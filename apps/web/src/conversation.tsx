@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { marked, type Tokens } from "marked";
 import {
+  memo,
   type ReactNode,
   useCallback,
   useEffect,
@@ -37,12 +38,14 @@ import { Markdown } from "./markdown.tsx";
 import { parseQuoteAnchor, type QuoteAnchor, splitLeadingQuote } from "./quote.ts";
 import { QuoteAnchorLabel, SelectionQuote } from "./selection-quote.tsx";
 import {
+  applyLiveTranscript,
+  buildQuotedTargets,
   findMatches,
-  findQuotedTarget,
   formatMessageTime,
   isGroupedMessage,
   type Prose,
-  reduceTranscript,
+  reduceSettledTranscript,
+  type TranscriptItem,
 } from "./transcript.ts";
 import {
   LivePhase,
@@ -60,38 +63,82 @@ import {
 import { Empty, ErrorLine } from "./ui.tsx";
 
 type Connection = (signal: AbortSignal) => AsyncIterable<ConversationStreamEvent>;
-export function useConversation(connect: Connection) {
+export function useConversation(connect: Connection, enabled = true) {
   const [view, setView] = useState<ConversationViewPayload>();
   const [failed, setFailed] = useState("");
-  const error = useStream(
-    connect,
-    useCallback((event: ConversationStreamEvent) => {
-      if (event.type === "snapshot" || event.type === "patch") {
+  const pendingView = useRef<ConversationViewPayload | undefined>(undefined);
+  const rafId = useRef<number | undefined>(undefined);
+
+  const cancelRaf = useCallback(() => {
+    if (rafId.current !== undefined) {
+      cancelAnimationFrame(rafId.current);
+      rafId.current = undefined;
+    }
+  }, []);
+
+  useEffect(() => cancelRaf, [cancelRaf]);
+
+  const receive = useCallback(
+    (event: ConversationStreamEvent) => {
+      if (event.type === "snapshot") {
+        cancelRaf();
+        pendingView.current = undefined;
         setView(event.view);
         setFailed("");
+      } else if (event.type === "patch") {
+        pendingView.current = event.view;
+        if (rafId.current === undefined) {
+          rafId.current = requestAnimationFrame(() => {
+            rafId.current = undefined;
+            const next = pendingView.current;
+            pendingView.current = undefined;
+            if (next) {
+              setView(next);
+              setFailed("");
+            }
+          });
+        }
       } else if (event.type === "failed") {
+        cancelRaf();
+        if (pendingView.current) {
+          setView(pendingView.current);
+          pendingView.current = undefined;
+        }
         setFailed(event.message);
       } else if (event.reason === "terminal" || event.reason === "completed") {
+        cancelRaf();
+        if (pendingView.current) {
+          setView(pendingView.current);
+          pendingView.current = undefined;
+        }
         if (event.message) setFailed(event.message);
         return true;
       }
       return undefined;
-    }, []),
+    },
+    [cancelRaf],
   );
+
+  const error = useStream(connect, receive, enabled);
   return { view, error: failed || error };
 }
 
-type NoticeAction = { label: string; open: () => void };
+export type WorkerNoticeResolver = {
+  labelFor: (workerId: string) => string | undefined;
+  open: (workerId: string) => void;
+};
 
-function Message({
+const Message = memo(function Message({
   item,
   mode,
   match,
   grouped,
   groupedNext,
   flashing,
+  quoteTarget,
   onJumpQuote,
-  noticeAction,
+  noticeLabel,
+  onOpenNotice,
   quote,
   openQuoteAnchor,
   speed,
@@ -102,8 +149,10 @@ function Message({
   grouped?: boolean;
   groupedNext?: boolean;
   flashing?: boolean;
-  onJumpQuote?: () => void;
-  noticeAction?: NoticeAction;
+  quoteTarget?: string;
+  onJumpQuote?: (key: string) => void;
+  noticeLabel?: string;
+  onOpenNotice?: (workerId: string) => void;
   quote?: (text: string) => void;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
   speed?: number;
@@ -114,6 +163,11 @@ function Message({
   const time = chat ? formatMessageTime(item.at) : "";
   const className =
     item.kind === "user" ? "message user-message" : item.kind === "notice" ? "notice" : "message";
+  const hasNoticeAction = Boolean(noticeLabel && item.workerId && onOpenNotice);
+  const openNotice =
+    hasNoticeAction && item.workerId && onOpenNotice
+      ? () => onOpenNotice(item.workerId as string)
+      : undefined;
   return (
     <div
       className={className}
@@ -163,13 +217,13 @@ function Message({
                         <QuoteAnchorLabel anchor={anchored.anchor} open={openQuoteAnchor} />
                         {anchored.excerpt && <span>{anchored.excerpt}</span>}
                       </blockquote>
-                    ) : chat && onJumpQuote ? (
+                    ) : chat && quoteTarget && onJumpQuote ? (
                       <button
                         type="button"
                         className="user-reply-quote"
                         data-jumpable="true"
                         title={t("Jump to quoted message")}
-                        onClick={onJumpQuote}
+                        onClick={() => onJumpQuote(quoteTarget)}
                       >
                         <Reply aria-hidden="true" />
                         <span>{split.quote}</span>
@@ -205,26 +259,16 @@ function Message({
                 </span>
                 <span className="notice-header-end">
                   {time && <span className="notice-time tabular-nums">{time}</span>}
-                  {noticeAction && (
-                    <button
-                      type="button"
-                      className="notice-header-action"
-                      onClick={noticeAction.open}
-                    >
-                      {noticeAction.label} <ArrowRight />
+                  {openNotice && noticeLabel && (
+                    <button type="button" className="notice-header-action" onClick={openNotice}>
+                      {noticeLabel} <ArrowRight />
                     </button>
                   )}
                 </span>
               </header>
               <div className="notice-body">
-                {item.thinking && (
-                  <Thoughts
-                    key={item.thinkingActive ? "thinking" : "settled"}
-                    text={item.thinking}
-                    active={item.thinkingActive}
-                  />
-                )}
-                {item.text && <Markdown source={item.text} />}
+                {item.thinking && <Thoughts text={item.thinking} active={item.thinkingActive} />}
+                {item.text && <Markdown source={item.text} streaming={item.streaming} />}
               </div>
             </>
           ) : (
@@ -237,21 +281,15 @@ function Message({
               ) : (
                 item.from === "router" && <span className="notice-from">Router</span>
               )}
-              {item.thinking && (
-                <Thoughts
-                  key={item.thinkingActive ? "thinking" : "settled"}
-                  text={item.thinking}
-                  active={item.thinkingActive}
-                />
-              )}
-              {item.text && <Markdown source={item.text} />}
+              {item.thinking && <Thoughts text={item.thinking} active={item.thinkingActive} />}
+              {item.text && <Markdown source={item.text} streaming={item.streaming} />}
             </>
           )}
         </>
       )}
-      {noticeAction && !(chat && item.kind === "notice" && item.workerId) && (
-        <button type="button" className="notice-action" onClick={noticeAction.open}>
-          {noticeAction.label} <ArrowRight />
+      {openNotice && noticeLabel && !(chat && item.kind === "notice" && item.workerId) && (
+        <button type="button" className="notice-action" onClick={openNotice}>
+          {noticeLabel} <ArrowRight />
         </button>
       )}
       {item.kind === "assistant" &&
@@ -275,7 +313,7 @@ function Message({
         ))}
     </div>
   );
-}
+});
 
 function scrollToItem(target: HTMLElement, smooth = false) {
   target.scrollIntoView({
@@ -332,7 +370,7 @@ function findTarget(panel: HTMLElement | null, key: string) {
   return panel?.querySelector<HTMLElement>(`[data-transcript-key="${CSS.escape(key)}"]`);
 }
 
-function outlineItems(items: ReturnType<typeof reduceTranscript>) {
+function outlineItems(items: readonly TranscriptItem[]) {
   return items.flatMap((item) => {
     if (item.kind === "user" && item.text.trim())
       return [{ key: item.key, text: item.text.trim().split("\n")[0] ?? "", heading: -1 }];
@@ -348,7 +386,9 @@ function outlineItems(items: ReturnType<typeof reduceTranscript>) {
   });
 }
 
-export function Transcript({
+const extractLeadingQuote = (text: string) => splitLeadingQuote(text).quote;
+
+export const Transcript = memo(function Transcript({
   view,
   projectId,
   loadEarlier,
@@ -358,7 +398,7 @@ export function Transcript({
   queued,
   onWithdrawQueued,
   withdrawing = false,
-  workerNoticeAction,
+  workerNotice,
   retry,
   quote,
   openQuoteAnchor,
@@ -372,7 +412,7 @@ export function Transcript({
   queued?: readonly { id: number; text: string }[];
   onWithdrawQueued?: (id: number) => void;
   withdrawing?: boolean;
-  workerNoticeAction?: (workerId: string) => NoticeAction | undefined;
+  workerNotice?: WorkerNoticeResolver;
   retry?: { run: () => void; busy: boolean };
   quote?: (text: string) => void;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
@@ -391,6 +431,7 @@ export function Transcript({
   const [flashingKey, setFlashingKey] = useState<string>();
   const flashTimer = useRef<number>(undefined);
   const scrollIdleTimer = useRef<number>(undefined);
+  const scrollRaf = useRef<number | undefined>(undefined);
   const seenIncoming = useRef<Set<string> | undefined>(undefined);
   const previousHeight = useRef<number>(0);
   const [findOpen, setFindOpen] = useState(false);
@@ -406,13 +447,26 @@ export function Transcript({
       ? undefined
       : live?.runFailure;
   const failureDetail = failure?.detail ?? live?.retryError;
+  const viewEntries = view?.entries;
   const entries = useMemo(() => {
-    const current = view?.entries ?? [];
+    const current = viewEntries ?? [];
+    if (!older.length) return current;
     const seen = new Set(current.map((entry) => entry.id));
     return [...older.filter((entry) => !seen.has(entry.id)), ...current];
-  }, [view, older]);
-  const items = useMemo(() => reduceTranscript(entries, live), [entries, live]);
-  const outline = useMemo(() => outlineItems(items), [items]);
+  }, [viewEntries, older]);
+  const settledTranscript = useMemo(() => reduceSettledTranscript(entries), [entries]);
+  const items = useMemo(
+    () => applyLiveTranscript(settledTranscript, live),
+    [settledTranscript, live],
+  );
+  const outline = useMemo(() => outlineItems(settledTranscript.finalItems), [settledTranscript]);
+  const quoteTargets = useMemo(
+    () =>
+      mode === "chat"
+        ? buildQuotedTargets(settledTranscript.finalItems, extractLeadingQuote)
+        : undefined,
+    [mode, settledTranscript],
+  );
   const matches = useMemo(
     () => (findOpen ? findMatches(items, query) : []),
     [findOpen, items, query],
@@ -491,13 +545,11 @@ export function Transcript({
   }, [follow, hidden]);
   useLayoutEffect(() => {
     const panel = ref.current;
-    if (!panel?.clientHeight || hidden) return;
-    if (previousHeight.current) {
-      panel.scrollTop = savedScroll.current + panel.scrollHeight - previousHeight.current;
-      previousHeight.current = 0;
-      savedScroll.current = panel.scrollTop;
-    } else follow();
-  });
+    if (!older.length || !panel?.clientHeight || hidden || !previousHeight.current) return;
+    panel.scrollTop = savedScroll.current + panel.scrollHeight - previousHeight.current;
+    previousHeight.current = 0;
+    savedScroll.current = panel.scrollTop;
+  }, [older, hidden]);
   useLayoutEffect(() => {
     if (matchKey === undefined || occurrence === undefined || hidden) return;
     const target = findTarget(ref.current, matchKey);
@@ -511,30 +563,42 @@ export function Transcript({
     () => () => {
       window.clearTimeout(flashTimer.current);
       window.clearTimeout(scrollIdleTimer.current);
+      if (scrollRaf.current !== undefined) cancelAnimationFrame(scrollRaf.current);
     },
     [],
   );
 
   useEffect(() => {
     if (mode !== "chat" || !view) return;
-    const incoming = items.filter(
-      (item) => (item.kind === "assistant" && !item.streaming) || item.kind === "notice",
-    );
+    const settledItems = settledTranscript.finalItems;
     if (!seenIncoming.current) {
-      seenIncoming.current = new Set(incoming.map((item) => item.key));
+      const initial = new Set<string>();
+      for (const item of settledItems) {
+        if ((item.kind === "assistant" && !item.streaming) || item.kind === "notice") {
+          initial.add(item.key);
+        }
+      }
+      seenIncoming.current = initial;
       return;
     }
     let added = 0;
-    for (const item of incoming) {
-      if (!seenIncoming.current.has(item.key)) {
-        seenIncoming.current.add(item.key);
-        added++;
+    for (const item of settledItems) {
+      if ((item.kind === "assistant" && !item.streaming) || item.kind === "notice") {
+        if (!seenIncoming.current.has(item.key)) {
+          seenIncoming.current.add(item.key);
+          added++;
+        }
       }
     }
     if (added > 0 && !nearEnd.current) {
       setUnreadCount((current) => current + added);
     }
-  }, [items, mode, view]);
+  }, [settledTranscript, mode, view]);
+
+  const handleWorkedExpand = useCallback(() => {
+    nearEnd.current = false;
+    setShowJump(true);
+  }, []);
 
   function jumpToLatest() {
     nearEnd.current = true;
@@ -542,7 +606,7 @@ export function Transcript({
     setShowJump(false);
     setUnreadCount(0);
   }
-  function jumpToMessage(key: string) {
+  const jumpToMessage = useCallback((key: string) => {
     const target = findTarget(ref.current, key);
     if (!target) return;
     nearEnd.current = false;
@@ -556,7 +620,7 @@ export function Transcript({
     setFlashingKey(key);
     window.clearTimeout(flashTimer.current);
     flashTimer.current = window.setTimeout(() => setFlashingKey(undefined), 1500);
-  }
+  }, []);
   function jumpToOutline(key: string, heading: number) {
     const target = findTarget(ref.current, key);
     const element =
@@ -649,31 +713,36 @@ export function Transcript({
       <div
         className="transcript scroll"
         ref={ref}
-        onScroll={(event) => {
-          const panel = event.currentTarget;
-          if (!panel.clientHeight || hidden) return;
-          savedScroll.current = panel.scrollTop;
-          nearEnd.current = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 80;
-          setShowJump(!nearEnd.current);
-          if (nearEnd.current) setUnreadCount(0);
-          if (chat) {
-            const top = panel.getBoundingClientRect().top;
-            const dividers = panel.querySelectorAll<HTMLElement>(".date-divider");
-            let activeDate: string | undefined;
-            for (const divider of dividers) {
-              const rect = divider.getBoundingClientRect();
-              if (rect.bottom < top + 4) {
-                activeDate = divider.textContent?.trim() || undefined;
-              } else {
-                break;
+        onScroll={() => {
+          if (hidden || scrollRaf.current !== undefined) return;
+          scrollRaf.current = requestAnimationFrame(() => {
+            scrollRaf.current = undefined;
+            const panel = ref.current;
+            if (!panel?.clientHeight || hidden) return;
+            savedScroll.current = panel.scrollTop;
+            const atEnd = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 80;
+            nearEnd.current = atEnd;
+            setShowJump((previous) => (previous === !atEnd ? previous : !atEnd));
+            if (atEnd) setUnreadCount((previous) => (previous === 0 ? previous : 0));
+            if (chat) {
+              const top = panel.getBoundingClientRect().top;
+              const dividers = panel.querySelectorAll<HTMLElement>(".date-divider");
+              let activeDate: string | undefined;
+              for (const divider of dividers) {
+                const rect = divider.getBoundingClientRect();
+                if (rect.bottom < top + 4) {
+                  activeDate = divider.textContent?.trim() || undefined;
+                } else {
+                  break;
+                }
+              }
+              setFloatingDate((previous) => (previous === activeDate ? previous : activeDate));
+              window.clearTimeout(scrollIdleTimer.current);
+              if (activeDate) {
+                scrollIdleTimer.current = window.setTimeout(() => setFloatingDate(undefined), 1000);
               }
             }
-            setFloatingDate(activeDate);
-            window.clearTimeout(scrollIdleTimer.current);
-            if (activeDate) {
-              scrollIdleTimer.current = window.setTimeout(() => setFloatingDate(undefined), 1000);
-            }
-          }
+          });
         }}
       >
         <div className="transcript-inner" ref={inner}>
@@ -715,10 +784,7 @@ export function Transcript({
                 item={item}
                 foldKey={JSON.stringify([projectId, view?.conversation.id, item.key])}
                 matchKey={match?.groupKey === item.key ? match.key : undefined}
-                onExpand={() => {
-                  nearEnd.current = false;
-                  setShowJump(true);
-                }}
+                onExpand={handleWorkedExpand}
               />
             ) : item.kind === "date" ? (
               <div className="date-divider" key={item.key} data-transcript-key={item.key}>
@@ -746,31 +812,22 @@ export function Transcript({
                 {item.text && <Markdown source={item.text} />}
               </details>
             ) : item.kind === "error" && item.text === failureDetail ? null : (
-              (() => {
-                const quoteText =
-                  chat && item.kind === "user" && item.text
-                    ? splitLeadingQuote(item.text).quote
-                    : undefined;
-                const quoteTarget = quoteText
-                  ? findQuotedTarget(items, quoteText, item.key)
-                  : undefined;
-                return (
-                  <Message
-                    key={item.key}
-                    item={item}
-                    mode={mode}
-                    match={matchKey === item.key}
-                    grouped={chat && isGroupedMessage(items[itemIndex - 1], item)}
-                    groupedNext={chat && isGroupedMessage(item, items[itemIndex + 1])}
-                    flashing={flashingKey === item.key}
-                    onJumpQuote={quoteTarget ? () => jumpToMessage(quoteTarget) : undefined}
-                    noticeAction={item.workerId ? workerNoticeAction?.(item.workerId) : undefined}
-                    quote={quote}
-                    openQuoteAnchor={openQuoteAnchor}
-                    speed={settled.get(item.key)}
-                  />
-                );
-              })()
+              <Message
+                key={item.key}
+                item={item}
+                mode={mode}
+                match={matchKey === item.key}
+                grouped={chat && isGroupedMessage(items[itemIndex - 1], item)}
+                groupedNext={chat && isGroupedMessage(item, items[itemIndex + 1])}
+                flashing={flashingKey === item.key}
+                quoteTarget={quoteTargets?.get(item.key)}
+                onJumpQuote={quoteTargets ? jumpToMessage : undefined}
+                noticeLabel={item.workerId ? workerNotice?.labelFor(item.workerId) : undefined}
+                onOpenNotice={workerNotice?.open}
+                quote={quote}
+                openQuoteAnchor={openQuoteAnchor}
+                speed={settled.get(item.key)}
+              />
             ),
           )}
           {chat &&
@@ -861,4 +918,4 @@ export function Transcript({
       )}
     </div>
   );
-}
+});

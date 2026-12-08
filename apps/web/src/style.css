@@ -15,10 +15,11 @@
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
   }
-  code, pre, kbd, samp {
+  code, pre, kbd, samp, .diff-table {
     font-family: var(--ev-font-mono);
     font-feature-settings: "calt";
     font-variant-numeric: tabular-nums;
+    text-rendering: auto;
   }
   svg.lucide { stroke-width: 1.65; }
   button, summary { @apply cursor-pointer; }
@@ -37,22 +38,67 @@
   summary > svg, button > svg, a > svg, h1 > svg, h2 > svg { @apply size-4 shrink-0; }
   [hidden] { display: none !important; }
   ::selection { background: var(--ev-accent-soft); }
-  * { scrollbar-width: thin; scrollbar-color: transparent transparent; }
-  @media (hover: hover) {
-    *:hover { scrollbar-color: var(--ev-scrollbar) transparent; }
-  }
-  @supports selector(::-webkit-scrollbar) {
-    * { --ev-scrollbar-thumb: transparent; scrollbar-width: auto; scrollbar-color: auto; }
-    *:hover { scrollbar-color: auto; }
-    *::-webkit-scrollbar { width: 5px; height: 5px; }
-    *::-webkit-scrollbar-track { background: transparent; }
-    *::-webkit-scrollbar-thumb {
-      background: var(--ev-scrollbar-thumb);
-      border-radius: 999px;
-    }
+  :is(
+    .scroll,
+    pre,
+    textarea,
+    .tool-preview,
+    .tool-arguments,
+    .markdown .markdown-table,
+    .markdown .katex-display,
+    .modal,
+    .palette-results,
+    .document-tab-strip,
+    .suggestions,
+    .project-popover,
+    .worker-tasks-list,
+    .worker-task-tail,
+    .conversation-outline > nav,
+    .composer-queue,
+    .sheet-strip,
+    .ticket-banner,
+    .directory-crumbs,
+    .directory-shortcuts,
+    .directory-entries,
+    .provider-discovery-list,
+    .provider-content,
+    .settings-tabs,
+    .diff-view,
+    .cm-scroller
+  ) {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
     @media (hover: hover) {
-      *:hover { --ev-scrollbar-thumb: var(--ev-scrollbar); }
-      *::-webkit-scrollbar-thumb:hover { background: var(--ev-scrollbar-hover); }
+      &:hover {
+        scrollbar-color: var(--ev-scrollbar) transparent;
+      }
+    }
+    @supports selector(::-webkit-scrollbar) {
+      --ev-scrollbar-thumb: transparent;
+      scrollbar-width: auto;
+      scrollbar-color: auto;
+      &:hover {
+        scrollbar-color: auto;
+      }
+      &::-webkit-scrollbar {
+        width: 5px;
+        height: 5px;
+      }
+      &::-webkit-scrollbar-track {
+        background: transparent;
+      }
+      &::-webkit-scrollbar-thumb {
+        background: var(--ev-scrollbar-thumb);
+        border-radius: 999px;
+      }
+      @media (hover: hover) {
+        &:hover {
+          --ev-scrollbar-thumb: var(--ev-scrollbar);
+        }
+        &::-webkit-scrollbar-thumb:hover {
+          background: var(--ev-scrollbar-hover);
+        }
+      }
     }
   }
 }
@@ -217,7 +263,7 @@
   .router-welcome h2 { @apply text-2xl font-semibold tracking-tight; }
   .router-welcome > div { @apply flex flex-wrap justify-center gap-2; }
   .router-welcome .button { @apply rounded-full px-3.5 text-xs text-muted hover:text-ink; }
-  .message { @apply relative min-w-0 break-words; }
+  .message { @apply relative min-w-0 break-words; contain: style; }
   .transcript-frame[data-mode="chat"] .message[data-grouped="true"] { @apply -mt-2.5; }
   .transcript-frame[data-mode="chat"] .user-message[data-grouped="true"] { @apply rounded-tr-md; }
   .transcript-frame[data-mode="chat"] .user-message[data-grouped-next="true"] { @apply rounded-br-md; }
@@ -250,13 +296,13 @@
   .floating-date-pill > span {
     @apply rounded-full border border-line px-3 py-0.5 text-[11px] font-medium text-muted;
     background: color-mix(in oklab, var(--ev-canvas) 92%, transparent);
-    backdrop-filter: blur(8px);
   }
   .floating-date-pill {
     @apply pointer-events-none absolute top-2 left-1/2 z-10 -translate-x-1/2 select-none;
     animation: ev-rise var(--ev-fast) var(--ev-ease-out);
   }
   .floating-date-pill > span {
+    backdrop-filter: blur(8px);
     box-shadow: 0 2px 8px oklch(20% 0.008 72 / calc(0.08 * var(--ev-shadow-strength)));
   }
   .notice-action { @apply mt-2 inline-flex min-h-7 items-center gap-1 rounded-md px-2 text-xs font-semibold text-accent hover:bg-fill; }
@@ -341,7 +387,12 @@
   }
   .transcript-frame[data-mode="chat"] .compaction-row > summary { @apply mx-auto; }
   .transcript-frame[data-mode="chat"] .compaction-row[open] > summary { @apply mx-0; }
-  .worked { @apply min-w-0 rounded-(--ev-radius) text-sm; background: color-mix(in oklab, var(--ev-fg) 2.5%, transparent); }
+  .worked {
+    @apply min-w-0 rounded-(--ev-radius) text-sm;
+    background: color-mix(in oklab, var(--ev-fg) 2.5%, transparent);
+    content-visibility: auto;
+    contain-intrinsic-size: auto 44px;
+  }
   .worked-toggle { @apply flex w-full items-center gap-2 rounded-(--ev-radius) px-3 py-2 text-left text-xs text-muted hover:bg-fill; }
   .worked-toggle > svg { @apply size-3.5 shrink-0 transition-transform; }
   .worked-toggle > span:first-of-type { @apply font-semibold text-ink; }

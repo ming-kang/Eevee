@@ -81,9 +81,13 @@ export async function listConversationTasks(
   context: Context,
 ): Promise<BackgroundTaskRecord[]> {
   const board = await reader.snapshot(TasksBoardDoc, conversationId, context);
+  const order = board?.order;
+  if (order === undefined || order.length === 0) return [];
+  const snapshots = await Promise.all(
+    order.map((taskId) => reader.snapshot(TaskRecordDoc, conversationId, taskId, context)),
+  );
   const records: BackgroundTaskRecord[] = [];
-  for (const taskId of board?.order ?? []) {
-    const record = await reader.snapshot(TaskRecordDoc, conversationId, taskId, context);
+  for (const record of snapshots) {
     if (record !== undefined) records.push({ ...record });
   }
   return records;

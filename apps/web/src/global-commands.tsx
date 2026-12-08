@@ -2,7 +2,6 @@ import type { Note, WorkspaceFile } from "@eevee/protocol";
 import { File, FileText, Search } from "lucide-react";
 import {
   type KeyboardEvent,
-  type ReactNode,
   useCallback,
   useEffect,
   useId,
@@ -12,52 +11,18 @@ import {
 } from "react";
 import { api, useQuery } from "./api.ts";
 import { filterCommands, filterQuickOpen, type QuickOpenCandidate } from "./command-palette.ts";
+import type { Command } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
-import type { LocaleKey, Translate } from "./i18n-core.ts";
+import type { LocaleKey } from "./i18n-core.ts";
 import { previewKind } from "./preview.ts";
-import type { SettingsSection } from "./settings.tsx";
 import { ToastHost } from "./toast.tsx";
 import { Dialog } from "./ui.tsx";
 
-export type Command = {
-  id: string;
-  label: string;
-  group: string;
-  keywords?: string;
-  icon?: ReactNode;
-  keys?: string;
-  run: () => void;
-};
-
-export function compactConversationCommand(t: Translate, run: () => void): Command {
-  return {
-    id: "compact-conversation",
-    group: t("Router"),
-    label: t("Compact conversation"),
-    keywords: "compact conversation context",
-    run,
-  };
-}
-
-export function settingsCommands(t: Translate, open: (tab: SettingsSection) => void): Command[] {
-  return (
-    [
-      ["general", "settings-general", "Open settings", "general settings"],
-      ["providers", "settings-providers", "Open provider settings", "providers api key oauth"],
-      ["models", "settings-models", "Open model settings", "models router worker dreamer"],
-      ["models", "settings-profiles", "Open profile settings", "profiles worker custom profile"],
-      ["mcp", "settings-mcp", "Open MCP settings", "mcp servers tools"],
-      ["skills", "settings-skills", "Open skills settings", "skills"],
-      ["usage", "settings-usage", "Open usage settings", "usage tokens cost"],
-    ] as const
-  ).map(([tab, id, label, keywords]) => ({
-    id,
-    group: t("Settings"),
-    label: t(label),
-    keywords: `${label} ${keywords}`,
-    run: () => open(tab),
-  }));
-}
+export {
+  type Command,
+  compactConversationCommand,
+  settingsCommands,
+} from "./global-commands-core.ts";
 
 export function CommandPalette({ items, close }: { items: readonly Command[]; close: () => void }) {
   const { t } = useI18n();

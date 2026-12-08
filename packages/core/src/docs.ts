@@ -21,6 +21,7 @@ export const ROUTER_MESSAGE_ENTRY_KIND = "eevee.router-message";
 export type ProjectIndexState = {
   workerIds: Worker["id"][];
   inboxOrder: InboxId[];
+  pendingInboxIds?: InboxId[];
   nextInboxSeq: number;
   nextWorkerQueueSeq?: number;
   routerInputDate?: string;
@@ -201,6 +202,7 @@ export async function readProjectIndex(
   return {
     workerIds: [...index.workerIds],
     inboxOrder: [...index.inboxOrder],
+    ...(index.pendingInboxIds === undefined ? {} : { pendingInboxIds: [...index.pendingInboxIds] }),
     nextInboxSeq: index.nextInboxSeq,
     ...(index.nextWorkerQueueSeq === undefined
       ? {}

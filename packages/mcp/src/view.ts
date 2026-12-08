@@ -28,7 +28,13 @@ import type { McpConnectionPool, McpLease } from "./pool.ts";
 import type { McpResourceHost, McpResourceServerInfo } from "./resources.ts";
 import { buildMcpServerSnapshot, type McpServerSnapshot } from "./snapshot.ts";
 import { createDefaultOutputSaver } from "./transport.ts";
-import { type McpScopeContext, resolveTransportSpec, scopedLogPath } from "./transport-spec.ts";
+import {
+  type McpScopeContext,
+  type PreparedEnvSnapshot,
+  prepareEnvSnapshot,
+  resolveTransportSpec,
+  scopedLogPath,
+} from "./transport-spec.ts";
 
 export type McpRole = "router" | "worker";
 
@@ -104,12 +110,16 @@ export class McpView implements McpResourceHost {
     const previous = this.#bindings;
     const next = new Map<string, ServerBinding>();
     const acquired: McpServerConnection[] = [];
+    let preparedEnv: PreparedEnvSnapshot | undefined;
     for (const entry of entries) {
       if (entry.config.enabled === false) {
         next.set(entry.name, { entry, lease: undefined });
         continue;
       }
-      const spec = resolveTransportSpec(entry, context);
+      if (!("url" in entry.config) && preparedEnv === undefined) {
+        preparedEnv = prepareEnvSnapshot(context.env);
+      }
+      const spec = resolveTransportSpec(entry, context, preparedEnv);
       const prior = previous.get(entry.name)?.lease;
       if (prior?.key === spec.key) {
         if (spec.transport === "stdio") {

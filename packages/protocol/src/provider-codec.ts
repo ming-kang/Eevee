@@ -67,9 +67,24 @@ export function providerBaseUrlPlaceholder(api?: string): string {
   }
 }
 
+function parseValidatedBaseUrl(raw: string): URL | undefined {
+  if (raw.trim().length === 0 || raw !== raw.trim()) return undefined;
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return undefined;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
+  if (url.username || url.password) return undefined;
+  if (url.search || url.hash) return undefined;
+  return url;
+}
+
 export function describeProviderConnectionUrl(baseUrl: string, api?: string): string | undefined {
-  if (validateProviderBaseUrl(baseUrl) !== undefined) return undefined;
-  return modelCatalogUrl(new URL(baseUrl), api).toString();
+  const parsed = parseValidatedBaseUrl(baseUrl);
+  if (parsed === undefined) return undefined;
+  return modelCatalogUrl(parsed, api).toString();
 }
 
 export function describeProviderConnectionNote(
@@ -77,11 +92,12 @@ export function describeProviderConnectionNote(
   api?: string,
 ): ConnectionNote | undefined {
   if (baseUrl === undefined) return undefined;
-  const text = describeProviderConnectionUrl(baseUrl, api);
-  if (text === undefined) return undefined;
-  const doubledV1 = /\/v1\/v1(?:\/|$)/i.test(new URL(text).pathname);
+  const parsed = parseValidatedBaseUrl(baseUrl);
+  if (parsed === undefined) return undefined;
+  const catalogUrl = modelCatalogUrl(parsed, api);
+  const doubledV1 = /\/v1\/v1(?:\/|$)/i.test(catalogUrl.pathname);
   return {
-    text,
+    text: catalogUrl.toString(),
     ...(doubledV1 ? { warning: true } : {}),
   };
 }

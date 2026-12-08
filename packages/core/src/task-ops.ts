@@ -41,14 +41,23 @@ function filterAndLimitTasks<T extends BackgroundTaskRecord>(
     options?.limit === undefined || !Number.isFinite(options.limit) || options.limit < 0
       ? undefined
       : Math.min(100, Math.floor(options.limit));
-  const active = tasks.filter((task) => isTaskActiveStatus(task.status));
-  const finished = tasks.filter((task) => isTaskTerminalStatus(task.status));
   if (status === "active") {
+    const active = tasks.filter((task) => isTaskActiveStatus(task.status));
     return limit === undefined ? active : limit === 0 ? [] : active.slice(-limit);
+  }
+  if (status === "finished") {
+    const finished = tasks.filter((task) => isTaskTerminalStatus(task.status));
+    return limit === undefined ? finished : limit === 0 ? [] : finished.slice(-limit);
+  }
+  const active: T[] = [];
+  const finished: T[] = [];
+  for (const task of tasks) {
+    if (isTaskActiveStatus(task.status)) active.push(task);
+    else if (isTaskTerminalStatus(task.status)) finished.push(task);
   }
   const boundedFinished =
     limit === undefined ? finished : limit === 0 ? [] : finished.slice(-limit);
-  return status === "finished" ? boundedFinished : [...active, ...boundedFinished];
+  return [...active, ...boundedFinished];
 }
 
 export async function resolveWorkerTask(

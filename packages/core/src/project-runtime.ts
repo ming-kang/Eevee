@@ -270,7 +270,6 @@ export class ProjectRuntime {
         this.#unsubscribeMcp = this.#deps.mcp.subscribe(() => {
           this.#mcpSyncPass?.request();
         });
-        this.#mcpSyncPass.request();
       }
 
       this.#applied = config;
@@ -279,9 +278,11 @@ export class ProjectRuntime {
         this.#configPass?.request();
       });
 
-      await this.#reconfigureTools(this.#livingContext);
-      await reconfigureWorkerCompactions(harness, this.#launcher, this.#livingContext);
-      await dreamer.sync(this.#livingContext);
+      await Promise.all([
+        this.#reconfigureTools(this.#livingContext),
+        reconfigureWorkerCompactions(harness, this.#launcher, this.#livingContext),
+        dreamer.sync(this.#livingContext),
+      ]);
       dreamer.wake();
       this.#pump.request();
       harness.resume();
@@ -322,21 +323,24 @@ export class ProjectRuntime {
     const harness = this.#requireHarness();
     const root = this.#requireRoot();
     const { date, weekday, timeZone } = localCalendarDate();
-    await harness.commit(async (tx) => {
-      const index = await tx.doc(ProjectIndexDoc);
-      if (index.routerInputDate !== date) {
-        const anchor = `[Date: ${date} ${weekday}, ${timeZone}]`;
-        await root.admit(tx, {
-          type: "write",
-          entry: {
-            kind: DATE_ANCHOR_ENTRY_KIND,
-            model: [{ role: "user", content: anchor, timestamp: Date.now() }],
-            data: { date, timeZone, ...(weekday === undefined ? {} : { weekday }) },
-          },
-        });
-        index.routerInputDate = date;
-      }
-    }, context);
+    const indexSnapshot = await harness.snapshot(ProjectIndexDoc, context);
+    if (indexSnapshot?.routerInputDate !== date) {
+      await harness.commit(async (tx) => {
+        const index = await tx.doc(ProjectIndexDoc);
+        if (index.routerInputDate !== date) {
+          const anchor = `[Date: ${date} ${weekday}, ${timeZone}]`;
+          await root.admit(tx, {
+            type: "write",
+            entry: {
+              kind: DATE_ANCHOR_ENTRY_KIND,
+              model: [{ role: "user", content: anchor, timestamp: Date.now() }],
+              data: { date, timeZone, ...(weekday === undefined ? {} : { weekday }) },
+            },
+          });
+          index.routerInputDate = date;
+        }
+      }, context);
+    }
     await harness.commit(async (tx) => {
       await root.admit(tx, { type: "input", content, whenBusy: "steer" });
     }, context);

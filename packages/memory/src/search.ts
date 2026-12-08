@@ -97,18 +97,53 @@ function countOf(haystack: string, needle: string, from: number): number {
   return count;
 }
 
+type LeafMeta = {
+  readonly lower: string;
+  readonly tokens: number;
+  readonly hasSep: boolean;
+  compact?: string;
+};
+
+const leafMetaCache = new WeakMap<Leaf, LeafMeta>();
+
+function leafMetaOf(leaf: Leaf): LeafMeta {
+  let meta = leafMetaCache.get(leaf);
+  if (meta === undefined) {
+    const lower = leaf.text.toLowerCase();
+    meta = {
+      lower,
+      tokens: Math.max(1, estimateTokens(leaf.text)),
+      hasSep: lower.includes("_") || lower.includes("-"),
+    };
+    leafMetaCache.set(leaf, meta);
+  }
+  return meta;
+}
+
 const NO_MATCH: TermMatch = { level: 0, tf: 0, at: -1, length: 0 };
 
-function matchTerm(lower: string, compact: () => string, term: Term): TermMatch {
+function matchTerm(meta: LeafMeta, term: Term): TermMatch {
+  const lower = meta.lower;
   const at = lower.indexOf(term.text);
   if (at !== -1) {
     return { level: 2, tf: countOf(lower, term.text, at), at, length: term.text.length };
   }
   const first = term.parts[0];
   if (first === undefined) return NO_MATCH;
-  const loose =
-    (term.compact !== "" && compact().includes(term.compact)) ||
-    (term.parts.length > 1 && term.parts.every((part) => lower.includes(part)));
+  let loose = false;
+  if (term.compact !== "" && (meta.hasSep || term.compact !== term.text)) {
+    meta.compact ??= meta.hasSep ? compactOf(lower) : lower;
+    loose = meta.compact.includes(term.compact);
+  }
+  if (!loose && term.parts.length > 1) {
+    loose = true;
+    for (let i = 0; i < term.parts.length; i++) {
+      if (!lower.includes(term.parts[i] as string)) {
+        loose = false;
+        break;
+      }
+    }
+  }
   if (!loose) return NO_MATCH;
   return { level: 1, tf: 1, at: Math.max(0, lower.indexOf(first)), length: first.length };
 }
@@ -124,45 +159,46 @@ function snippetAround(text: string, at: number, length: number): string {
 export function searchLeaves(leaves: readonly Leaf[], options: MemorySearchOptions): SearchHit[] {
   const terms = queryTerms(options.query).map(termOf);
   if (terms.length === 0 || options.limit <= 0) return [];
+  const termCount = terms.length;
   const requireAll = (options.match ?? "all") === "all";
-  const phrase = terms.length > 1 ? oneLine(options.query).toLowerCase() : "";
+  const phrase = termCount > 1 ? oneLine(options.query).toLowerCase() : "";
   const end = Math.min(leaves.length, options.before ?? leaves.length);
-  const candidates: Candidate[] = [];
-  const df = terms.map(() => 0);
+  const pagedEarlyStop = options.before !== undefined && termCount === 1;
+  const hits: Candidate[] = [];
+  const df = new Array<number>(termCount).fill(0);
+  let corpus = 0;
   let totalLength = 0;
   for (let index = end - 1; index >= 0; index--) {
     const leaf = leaves[index] as Leaf;
     if (options.kind !== undefined && leaf.kind !== options.kind) continue;
     if (options.since !== undefined && leaf.at < options.since) continue;
     if (options.until !== undefined && leaf.at > options.until) continue;
-    const lower = leaf.text.toLowerCase();
-    let compact: string | undefined;
-    const lazyCompact = () => {
-      compact ??= compactOf(lower);
-      return compact;
-    };
-    const matches = terms.map((term) => matchTerm(lower, lazyCompact, term));
-    matches.forEach((match, at) => {
-      if (match.level > 0) df[at] = (df[at] ?? 0) + 1;
-    });
-    const length = Math.max(1, estimateTokens(leaf.text));
-    totalLength += length;
-    candidates.push({
+    const meta = leafMetaOf(leaf);
+    corpus++;
+    totalLength += meta.tokens;
+    const matches = new Array<TermMatch>(termCount);
+    let matchedCount = 0;
+    for (let at = 0; at < termCount; at++) {
+      const match = matchTerm(meta, terms[at] as Term);
+      matches[at] = match;
+      if (match.level > 0) {
+        df[at] = (df[at] ?? 0) + 1;
+        matchedCount++;
+      }
+    }
+    const isHit = requireAll ? matchedCount === termCount : matchedCount > 0;
+    if (!isHit) continue;
+    hits.push({
       leaf,
-      lower,
-      length,
+      lower: meta.lower,
+      length: meta.tokens,
       matches,
-      phraseAt: phrase === "" ? -1 : lower.indexOf(phrase),
+      phraseAt: phrase === "" ? -1 : meta.lower.indexOf(phrase),
     });
+    if (pagedEarlyStop && hits.length >= options.limit) break;
   }
-  const corpus = candidates.length;
   const idf = df.map((count) => Math.log(1 + (corpus - count + 0.5) / (count + 0.5)));
   const averageLength = corpus === 0 ? 1 : totalLength / corpus;
-  const hits = candidates.filter((candidate) =>
-    requireAll
-      ? candidate.matches.every((match) => match.level > 0)
-      : candidate.matches.some((match) => match.level > 0),
-  );
   const toHit = (candidate: Candidate): SearchHit => ({
     ...candidate.leaf,
     snippet: snippetOf(candidate, terms, idf, phrase),
@@ -172,15 +208,16 @@ export function searchLeaves(leaves: readonly Leaf[], options: MemorySearchOptio
     let coverage = 0;
     let exactTerms = 0;
     let score = 0;
-    candidate.matches.forEach((match, at) => {
-      if (match.level === 0) return;
+    const norm = BM25_K1 * (1 - BM25_B + (BM25_B * candidate.length) / averageLength);
+    for (let at = 0; at < termCount; at++) {
+      const match = candidate.matches[at] as TermMatch;
+      if (match.level === 0) continue;
       coverage++;
       if (match.level === 2) exactTerms++;
-      const norm = BM25_K1 * (1 - BM25_B + (BM25_B * candidate.length) / averageLength);
       const weight = match.level === 2 ? 1 : LOOSE_WEIGHT;
       score += weight * (idf[at] ?? 0) * ((match.tf * (BM25_K1 + 1)) / (match.tf + norm));
-    });
-    const exact = candidate.phraseAt !== -1 ? terms.length + 1 : exactTerms;
+    }
+    const exact = candidate.phraseAt !== -1 ? termCount + 1 : exactTerms;
     return { ...candidate, coverage, exact, score };
   });
   ranked.sort(

@@ -1,25 +1,30 @@
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 export function deepEqualJson(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
-  if (typeof a !== typeof b || a === null || b === null) return false;
-  if (Array.isArray(a) || Array.isArray(b)) {
-    return (
-      Array.isArray(a) &&
-      Array.isArray(b) &&
-      a.length === b.length &&
-      a.every((item, index) => deepEqualJson(item, b[index]))
-    );
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  const aIsArray = Array.isArray(a);
+  const bIsArray = Array.isArray(b);
+  if (aIsArray || bIsArray) {
+    if (!aIsArray || !bIsArray || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (!deepEqualJson(a[i], b[i])) return false;
+    }
+    return true;
   }
-  if (isPlainRecord(a) && isPlainRecord(b)) {
-    const keysA = Object.keys(a).filter((key) => a[key] !== undefined);
-    const keysB = Object.keys(b).filter((key) => b[key] !== undefined);
-    if (keysA.length !== keysB.length) return false;
-    return keysA.every(
-      (key) => Object.hasOwn(b, key) && b[key] !== undefined && deepEqualJson(a[key], b[key]),
-    );
+  const recA = a as Record<string, unknown>;
+  const recB = b as Record<string, unknown>;
+  let countA = 0;
+  for (const key in recA) {
+    if (!Object.hasOwn(recA, key)) continue;
+    const valA = recA[key];
+    if (valA === undefined) continue;
+    countA++;
+    if (!Object.hasOwn(recB, key)) return false;
+    const valB = recB[key];
+    if (valB === undefined || !deepEqualJson(valA, valB)) return false;
   }
-  return false;
+  let countB = 0;
+  for (const key in recB) {
+    if (Object.hasOwn(recB, key) && recB[key] !== undefined) countB++;
+  }
+  return countA === countB;
 }

@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { arr, map, obj, opt, type Schema, type Static, str } from "@earendil-works/pi-schema";
 import {
   type CreateProjectRequest,
@@ -90,6 +90,7 @@ const MIGRATIONS: readonly Migration[] = [
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       );
+      CREATE INDEX IF NOT EXISTS idx_projects_created_at_id ON projects(created_at, id);
       CREATE TABLE IF NOT EXISTS kv (
         key TEXT PRIMARY KEY,
         value_json TEXT NOT NULL,
@@ -256,16 +257,31 @@ export type StoreChange =
 
 export class EngineStore {
   readonly #db: DatabaseSync;
+  readonly #stmts = new Map<string, StatementSync>();
   readonly #kvCache = new Map<string, KvCacheEntry>();
   readonly #projectCache = new Map<string, CachedProjectEntry>();
   readonly #changeListeners = new Set<(change: StoreChange) => void>();
   readonly #pendingChanges = new Map<string, StoreChange>();
   #projectOrderCache: readonly string[] | undefined;
+  #revision = 0;
   #closed = false;
   #transactionDepth = 0;
 
   private constructor(db: DatabaseSync) {
     this.#db = db;
+  }
+
+  get revision(): number {
+    return this.#revision;
+  }
+
+  #stmt(sql: string): StatementSync {
+    let stmt = this.#stmts.get(sql);
+    if (stmt === undefined) {
+      stmt = this.#db.prepare(sql);
+      this.#stmts.set(sql, stmt);
+    }
+    return stmt;
   }
 
   subscribe(listener: (change: StoreChange) => void): () => void {
@@ -276,6 +292,7 @@ export class EngineStore {
   }
 
   #recordChange(change: StoreChange): void {
+    this.#revision += 1;
     this.#pendingChanges.set(change.scope === "global" ? "" : change.projectId, change);
     if (this.#transactionDepth === 0) this.#flushChanges();
   }
@@ -325,9 +342,12 @@ export class EngineStore {
     }
     const db = new DatabaseSync(dbPath);
     try {
-      db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
+      db.exec(
+        "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA busy_timeout = 5000;",
+      );
       const store = new EngineStore(db);
       store.#migrate();
+      db.exec("CREATE INDEX IF NOT EXISTS idx_projects_created_at_id ON projects(created_at, id);");
       return store;
     } catch (error) {
       db.close();
@@ -336,6 +356,7 @@ export class EngineStore {
   }
 
   #invalidateAllCaches(): void {
+    this.#revision += 1;
     this.#kvCache.clear();
     this.#projectCache.clear();
     this.#projectOrderCache = undefined;
@@ -345,9 +366,9 @@ export class EngineStore {
     const cached = this.#projectCache.get(id);
     if (cached !== undefined) return cached;
     if (this.#projectOrderCache !== undefined) return undefined;
-    const row = this.#db
-      .prepare(`SELECT ${PROJECT_ROW_COLUMNS} FROM projects WHERE id = ?`)
-      .get(id) as ProjectRow | undefined;
+    const row = this.#stmt(`SELECT ${PROJECT_ROW_COLUMNS} FROM projects WHERE id = ?`).get(id) as
+      | ProjectRow
+      | undefined;
     if (row === undefined) return undefined;
     const entry = rowToProjectEntry(row);
     this.#projectCache.set(id, entry);
@@ -363,9 +384,9 @@ export class EngineStore {
       }
       return entries;
     }
-    const rows = this.#db
-      .prepare(`SELECT ${PROJECT_ROW_COLUMNS} FROM projects ORDER BY created_at ASC, id ASC`)
-      .all() as ProjectRow[];
+    const rows = this.#stmt(
+      `SELECT ${PROJECT_ROW_COLUMNS} FROM projects ORDER BY created_at ASC, id ASC`,
+    ).all() as ProjectRow[];
     const entries = rows.map(rowToProjectEntry);
     this.#projectCache.clear();
     const order: string[] = [];
@@ -390,9 +411,11 @@ export class EngineStore {
         `project "${id}" doc_json`,
       );
       const updatedAt = Date.now();
-      this.#db
-        .prepare("UPDATE projects SET doc_json = ?, updated_at = ? WHERE id = ?")
-        .run(JSON.stringify(nextDoc), updatedAt, id);
+      this.#stmt("UPDATE projects SET doc_json = ?, updated_at = ? WHERE id = ?").run(
+        JSON.stringify(nextDoc),
+        updatedAt,
+        id,
+      );
       const updated: CachedProjectEntry = {
         id,
         doc: nextDoc,
@@ -406,7 +429,7 @@ export class EngineStore {
   }
 
   #readUserVersion(): number {
-    const row = this.#db.prepare("PRAGMA user_version").get() as
+    const row = this.#stmt("PRAGMA user_version").get() as
       | { readonly user_version: number }
       | undefined;
     return row?.user_version ?? 0;
@@ -452,7 +475,7 @@ export class EngineStore {
     );
 
     return this.transaction(() => {
-      const checkStmt = this.#db.prepare("SELECT 1 FROM projects WHERE id = ? LIMIT 1");
+      const checkStmt = this.#stmt("SELECT 1 FROM projects WHERE id = ? LIMIT 1");
       let id = base;
       let suffix = 2;
       while (checkStmt.get(id) !== undefined) {
@@ -460,9 +483,9 @@ export class EngineStore {
         suffix += 1;
       }
 
-      this.#db
-        .prepare("INSERT INTO projects (id, doc_json, created_at, updated_at) VALUES (?, ?, ?, ?)")
-        .run(id, JSON.stringify(doc), now, now);
+      this.#stmt(
+        "INSERT INTO projects (id, doc_json, created_at, updated_at) VALUES (?, ?, ?, ?)",
+      ).run(id, JSON.stringify(doc), now, now);
 
       const entry: CachedProjectEntry = {
         id,
@@ -481,9 +504,9 @@ export class EngineStore {
     if (this.#projectOrderCache !== undefined) {
       return [...this.#projectOrderCache];
     }
-    const rows = this.#db
-      .prepare("SELECT id FROM projects ORDER BY created_at ASC, id ASC")
-      .all() as { readonly id: string }[];
+    const rows = this.#stmt("SELECT id FROM projects ORDER BY created_at ASC, id ASC").all() as {
+      readonly id: string;
+    }[];
     return rows.map((row) => row.id);
   }
 
@@ -569,7 +592,7 @@ export class EngineStore {
   }
 
   deleteProject(id: string): boolean {
-    const result = this.#db.prepare("DELETE FROM projects WHERE id = ?").run(id);
+    const result = this.#stmt("DELETE FROM projects WHERE id = ?").run(id);
     this.#projectCache.delete(id);
     if (this.#projectOrderCache !== undefined) {
       this.#projectOrderCache = this.#projectOrderCache.filter((item) => item !== id);
@@ -622,9 +645,7 @@ export class EngineStore {
   hasKv(key: string): boolean {
     const cached = this.#kvCache.get(key);
     if (cached !== undefined) return cached.present;
-    const row = this.#db.prepare("SELECT value_json FROM kv WHERE key = ?").get(key) as
-      | KvRow
-      | undefined;
+    const row = this.#stmt("SELECT value_json FROM kv WHERE key = ?").get(key) as KvRow | undefined;
     if (row === undefined) {
       this.#kvCache.set(key, { present: false });
       return false;
@@ -633,20 +654,18 @@ export class EngineStore {
     return true;
   }
 
-  getKvParsed<S extends Schema>(key: string, schema: S): Static<S> | undefined {
+  #getKvParsedRef<S extends Schema>(key: string, schema: S): Static<S> | undefined {
     const cached = this.#kvCache.get(key);
     if (cached !== undefined) {
       if (!cached.present) return undefined;
       if (cached.parsed.has(schema)) {
-        return structuredClone(cached.parsed.get(schema)) as Static<S>;
+        return cached.parsed.get(schema) as Static<S>;
       }
       const parsed = parseJsonDoc(cached.raw, schema, `stored kv "${key}"`);
       cached.parsed.set(schema, parsed);
-      return structuredClone(parsed);
+      return parsed;
     }
-    const row = this.#db.prepare("SELECT value_json FROM kv WHERE key = ?").get(key) as
-      | KvRow
-      | undefined;
+    const row = this.#stmt("SELECT value_json FROM kv WHERE key = ?").get(key) as KvRow | undefined;
     if (row === undefined) {
       this.#kvCache.set(key, { present: false });
       return undefined;
@@ -655,27 +674,34 @@ export class EngineStore {
     const bySchema = new WeakMap<Schema, unknown>();
     bySchema.set(schema, parsed);
     this.#kvCache.set(key, { present: true, raw: row.value_json, parsed: bySchema });
-    return structuredClone(parsed);
+    return parsed;
+  }
+
+  getKvReadonly<S extends Schema>(key: string, schema: S): Readonly<Static<S>> | undefined {
+    return this.#getKvParsedRef(key, schema);
+  }
+
+  getKvParsed<S extends Schema>(key: string, schema: S): Static<S> | undefined {
+    const ref = this.#getKvParsedRef(key, schema);
+    return ref === undefined ? undefined : structuredClone(ref);
   }
 
   setKv(key: string, value: unknown): void {
     const now = Date.now();
     this.#kvCache.delete(key);
-    this.#db
-      .prepare(
-        `INSERT INTO kv (key, value_json, updated_at)
-         VALUES (?, ?, ?)
-         ON CONFLICT(key) DO UPDATE SET
-           value_json = excluded.value_json,
-           updated_at = excluded.updated_at`,
-      )
-      .run(key, JSON.stringify(value), now);
+    this.#stmt(
+      `INSERT INTO kv (key, value_json, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET
+         value_json = excluded.value_json,
+         updated_at = excluded.updated_at`,
+    ).run(key, JSON.stringify(value), now);
     this.#recordChange({ scope: "global" });
   }
 
   deleteKv(key: string): boolean {
     this.#kvCache.delete(key);
-    const result = this.#db.prepare("DELETE FROM kv WHERE key = ?").run(key);
+    const result = this.#stmt("DELETE FROM kv WHERE key = ?").run(key);
     this.#recordChange({ scope: "global" });
     return Number(result.changes) > 0;
   }
@@ -683,6 +709,7 @@ export class EngineStore {
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
+    this.#stmts.clear();
     this.#invalidateAllCaches();
     this.#db.close();
   }

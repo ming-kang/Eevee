@@ -15,6 +15,7 @@ export type McpServerLogOptions = {
 
 type ServerRing = {
   readonly lines: string[];
+  readonly lineBytes: number[];
   bytes: number;
   partialStderr: string;
 };
@@ -51,7 +52,9 @@ export class McpServerLog {
   private readonly maxLinesPerServer: number;
   private readonly maxBytesPerServer: number;
   private readonly rings = new Map<string, ServerRing>();
+  private readonly pendingWrites: string[] = [];
   private writeChain: Promise<void> = Promise.resolve();
+  private drainScheduled = false;
   private currentBytes?: number;
   private dirPrepared = false;
   private closed = false;
@@ -127,7 +130,7 @@ export class McpServerLog {
   private ensureRing(server: string): ServerRing {
     let ring = this.rings.get(server);
     if (ring === undefined) {
-      ring = { lines: [], bytes: 0, partialStderr: "" };
+      ring = { lines: [], lineBytes: [], bytes: 0, partialStderr: "" };
       this.rings.set(server, ring);
     }
     return ring;
@@ -139,14 +142,16 @@ export class McpServerLog {
     const ring = this.ensureRing(server);
     const lineBytes = Buffer.byteLength(ringLine, "utf8");
     ring.lines.push(ringLine);
+    ring.lineBytes.push(lineBytes);
     ring.bytes += lineBytes;
     while (
       ring.lines.length > this.maxLinesPerServer ||
       (ring.lines.length > 1 && ring.bytes > this.maxBytesPerServer)
     ) {
-      const removed = ring.lines.shift();
-      if (removed !== undefined) {
-        ring.bytes -= Buffer.byteLength(removed, "utf8");
+      ring.lines.shift();
+      const removedBytes = ring.lineBytes.shift();
+      if (removedBytes !== undefined) {
+        ring.bytes -= removedBytes;
       }
     }
 
@@ -159,31 +164,50 @@ export class McpServerLog {
   private enqueueWrite(line: string): void {
     const logPath = this.logPath;
     if (logPath === undefined) return;
-    this.writeChain = this.writeChain
-      .then(() => this.writeLine(logPath, line))
-      .catch(() => undefined);
+    this.pendingWrites.push(line);
+    if (this.drainScheduled) return;
+    this.drainScheduled = true;
+    this.writeChain = this.writeChain.then(() => this.drainPending(logPath)).catch(() => undefined);
   }
 
-  private async writeLine(logPath: string, line: string): Promise<void> {
-    if (!this.dirPrepared) {
-      await mkdir(dirname(logPath), { recursive: true });
-      this.dirPrepared = true;
-    }
-    if (this.currentBytes === undefined) {
-      try {
-        this.currentBytes = (await stat(logPath)).size;
-      } catch {
-        this.currentBytes = 0;
+  private async drainPending(logPath: string): Promise<void> {
+    this.drainScheduled = false;
+    while (this.pendingWrites.length > 0) {
+      const batch = this.pendingWrites.splice(0);
+      if (!this.dirPrepared) {
+        await mkdir(dirname(logPath), { recursive: true });
+        this.dirPrepared = true;
       }
+      if (this.currentBytes === undefined) {
+        try {
+          this.currentBytes = (await stat(logPath)).size;
+        } catch {
+          this.currentBytes = 0;
+        }
+      }
+      let chunk = "";
+      let chunkBytes = 0;
+      const flushChunk = async () => {
+        if (chunkBytes === 0) return;
+        await appendFile(logPath, chunk, "utf8");
+        this.currentBytes = (this.currentBytes ?? 0) + chunkBytes;
+        chunk = "";
+        chunkBytes = 0;
+      };
+      for (const line of batch) {
+        const lineBytes = Buffer.byteLength(line, "utf8");
+        const projected = (this.currentBytes ?? 0) + chunkBytes;
+        if (projected > 0 && projected + lineBytes > this.maxFileBytes) {
+          await flushChunk();
+          const rotated = `${logPath}.1`;
+          await rm(rotated, { force: true }).catch(() => undefined);
+          await rename(logPath, rotated).catch(() => undefined);
+          this.currentBytes = 0;
+        }
+        chunk += line;
+        chunkBytes += lineBytes;
+      }
+      await flushChunk();
     }
-    const lineBytes = Buffer.byteLength(line, "utf8");
-    if (this.currentBytes > 0 && this.currentBytes + lineBytes > this.maxFileBytes) {
-      const rotated = `${logPath}.1`;
-      await rm(rotated, { force: true }).catch(() => undefined);
-      await rename(logPath, rotated).catch(() => undefined);
-      this.currentBytes = 0;
-    }
-    await appendFile(logPath, line, "utf8");
-    this.currentBytes += lineBytes;
   }
 }

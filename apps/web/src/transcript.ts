@@ -101,46 +101,61 @@ function nestedSteps(parent: string, details: unknown, live: Live["nestedTools"]
   return [...children.values()];
 }
 
-export function reduceTranscript(
-  entries: readonly EntryRecordPayload[],
-  live?: Live,
-): TranscriptItem[] {
-  const messages = entries.flatMap((entry) =>
-    (entry.model?.length ? entry.model : [{ role: "" }]).map((message, index) => ({
-      message,
-      key: `${entry.id}:${index}`,
-      kind: entry.kind,
-      notice: entry.kind === "eevee.notice" || entry.kind === "eevee.task-notification",
-      compaction: entry.kind === "pi.compaction",
-      first: index === 0,
-      data: entry.data,
-    })),
-  );
-  const isResult = (role: string) => role === "toolResult" || role === "tool";
-  const results = new Map(
-    messages.flatMap(({ message, notice }) =>
-      !notice && isResult(message.role) && message.toolCallId
-        ? [[message.toolCallId, message] as const]
-        : [],
-    ),
-  );
-  const active = new Map(live?.activeTools.map((slot) => [slot.callId, slot]));
-  const used = new Set<string>();
-  const pairedResults = new Set(
-    messages.flatMap(({ message, notice }) =>
-      !notice && message.role === "assistant"
-        ? extractContentToolCalls(message.content).map((call) => call.id)
-        : [],
-    ),
-  );
+type FlatMessage = {
+  message: EntryRecordPayload["model"] extends (infer M)[] | undefined ? M : never;
+  key: string;
+  kind: string;
+  notice: boolean;
+  compaction: boolean;
+  first: boolean;
+  data: unknown;
+};
+
+const isResultRole = (role: string) => role === "toolResult" || role === "tool";
+
+type LoopState = {
+  results: Map<string, FlatMessage["message"]>;
+  pairedResults: Set<string>;
+  used: Set<string>;
+  turnStartedAt?: number;
+  lastActivityAt?: number;
+};
+
+function reduceMessagesSlice(
+  messages: readonly FlatMessage[],
+  state: LoopState,
+  live: Live | undefined,
+  trackOpenGroup: boolean,
+) {
+  const active = live?.activeTools.length
+    ? new Map(live.activeTools.map((slot) => [slot.callId, slot]))
+    : undefined;
   const items: TranscriptItem[] = [];
   let group: Worked | undefined;
-  let turnStartedAt: number | undefined;
-  let lastActivityAt: number | undefined;
+  let turnStartedAt = state.turnStartedAt;
+  let lastActivityAt = state.lastActivityAt;
   let workEndedAt: number | undefined;
+  let openGroupMsgIdx = -1;
+  let openGroupItemCount = 0;
+  let openGroupTurnStartedAt: number | undefined;
+  let openGroupLastActivityAt: number | undefined;
+  let openGroupUsed: Set<string> | undefined;
 
-  function appendStep(step: ToolStep, startedAt?: number) {
+  let currentMsgIdx = 0;
+  let currentMsgItemStart = 0;
+  let currentMsgTurnStartedAt: number | undefined;
+  let currentMsgLastActivityAt: number | undefined;
+
+  function appendStep(step: ToolStep, startedAt?: number, justAddedId?: string) {
     if (!group) {
+      if (trackOpenGroup) {
+        openGroupMsgIdx = currentMsgIdx;
+        openGroupItemCount = currentMsgItemStart;
+        openGroupTurnStartedAt = currentMsgTurnStartedAt;
+        openGroupLastActivityAt = currentMsgLastActivityAt;
+        openGroupUsed = new Set(state.used);
+        if (justAddedId !== undefined) openGroupUsed.delete(justAddedId);
+      }
       group = {
         kind: "worked",
         key: `worked:${step.key}`,
@@ -171,6 +186,8 @@ export function reduceTranscript(
     }
     group = undefined;
     workEndedAt = undefined;
+    openGroupMsgIdx = -1;
+    openGroupUsed = undefined;
   }
 
   function addCall(
@@ -180,10 +197,10 @@ export function reduceTranscript(
     at?: number,
     preparing = false,
   ) {
-    if (used.has(id)) return;
-    used.add(id);
-    const result = results.get(id);
-    const slot = active.get(id);
+    if (state.used.has(id)) return;
+    state.used.add(id);
+    const result = state.results.get(id);
+    const slot = active?.get(id);
     appendStep(
       {
         key: id,
@@ -205,10 +222,19 @@ export function reduceTranscript(
         at: result?.timestamp ?? at,
       },
       at,
+      id,
     );
   }
 
-  for (const { message, key, kind, notice, compaction, first, data } of messages) {
+  for (let i = 0; i < messages.length; i++) {
+    const entry = messages[i];
+    if (!entry) continue;
+    const { message, key, kind, notice, compaction, first, data } = entry;
+    currentMsgIdx = i;
+    currentMsgItemStart = items.length;
+    currentMsgTurnStartedAt = turnStartedAt;
+    currentMsgLastActivityAt = lastActivityAt;
+
     const text = extractContentText(message.content);
     const at = message.timestamp;
     if (kind === "eevee.date-anchor") {
@@ -313,10 +339,10 @@ export function reduceTranscript(
       for (const call of calls) addCall(call.id, call.name, call.arguments, at);
       if (!calls.length && text.trim()) turnStartedAt = undefined;
       lastActivityAt = at ?? lastActivityAt;
-    } else if (isResult(message.role)) {
+    } else if (isResultRole(message.role)) {
       if (
         !message.toolCallId ||
-        (!pairedResults.has(message.toolCallId) &&
+        (!state.pairedResults.has(message.toolCallId) &&
           !live?.partialToolCalls.some((call) => call.id === message.toolCallId))
       ) {
         appendStep({
@@ -333,13 +359,24 @@ export function reduceTranscript(
           status: message.isError ? "failed" : "done",
           at,
         });
-        if (message.toolCallId) used.add(message.toolCallId);
+        if (message.toolCallId) state.used.add(message.toolCallId);
       }
       lastActivityAt = at ?? lastActivityAt;
     }
     if (message.errorMessage)
       items.push({ kind: "error", key: `error:${key}`, text: message.errorMessage });
   }
+
+  const capturedOpenGroup =
+    trackOpenGroup && openGroupMsgIdx >= 0
+      ? {
+          msgIdx: openGroupMsgIdx,
+          itemCount: openGroupItemCount,
+          turnStartedAt: openGroupTurnStartedAt,
+          lastActivityAt: openGroupLastActivityAt,
+          used: openGroupUsed ?? new Set<string>(),
+        }
+      : undefined;
 
   if (live?.partialThinking?.trim()) {
     if (group?.steps.every((step) => step.status === "done")) finishGroup(true);
@@ -362,7 +399,175 @@ export function reduceTranscript(
   );
   if (live?.partialText.trim() && !live.partialThinking?.trim())
     items.push({ kind: "assistant", key: "streaming", text: live.partialText, streaming: true });
-  return items;
+
+  return {
+    items,
+    capturedOpenGroup,
+    endTurnStartedAt: turnStartedAt,
+    endLastActivityAt: lastActivityAt,
+  };
+}
+
+export type SettledTranscript = {
+  messages: readonly FlatMessage[];
+  finalItems: readonly TranscriptItem[];
+  prefixItems: readonly TranscriptItem[];
+  tailMessages: readonly FlatMessage[];
+  results: Map<string, FlatMessage["message"]>;
+  pairedResults: Set<string>;
+  prefixUsed: Set<string>;
+  tailTurnStartedAt?: number;
+  tailLastActivityAt?: number;
+  prefixUnpairedCallIds: Set<string>;
+  prefixCodemodeIds: Set<string>;
+  prefixUnpairedResultIds: Set<string>;
+};
+
+export function reduceSettledTranscript(entries: readonly EntryRecordPayload[]): SettledTranscript {
+  const messages: FlatMessage[] = [];
+  const results = new Map<string, FlatMessage["message"]>();
+  const pairedResults = new Set<string>();
+
+  for (const entry of entries) {
+    const notice = entry.kind === "eevee.notice" || entry.kind === "eevee.task-notification";
+    const compaction = entry.kind === "pi.compaction";
+    const list = entry.model?.length ? entry.model : [{ role: "" }];
+    for (let index = 0; index < list.length; index++) {
+      const message = list[index];
+      if (!message) continue;
+      messages.push({
+        message,
+        key: `${entry.id}:${index}`,
+        kind: entry.kind,
+        notice,
+        compaction,
+        first: index === 0,
+        data: entry.data,
+      });
+      if (!notice) {
+        if (isResultRole(message.role) && message.toolCallId) {
+          results.set(message.toolCallId, message);
+        } else if (message.role === "assistant") {
+          for (const call of extractContentToolCalls(message.content)) {
+            pairedResults.add(call.id);
+          }
+        }
+      }
+    }
+  }
+
+  const used = new Set<string>();
+  const { items, capturedOpenGroup, endTurnStartedAt, endLastActivityAt } = reduceMessagesSlice(
+    messages,
+    { results, pairedResults, used },
+    undefined,
+    true,
+  );
+
+  const prefixItems = capturedOpenGroup ? items.slice(0, capturedOpenGroup.itemCount) : items;
+  const tailMessages = capturedOpenGroup ? messages.slice(capturedOpenGroup.msgIdx) : [];
+  const prefixUsed = capturedOpenGroup ? capturedOpenGroup.used : used;
+  const prefixMsgEnd = capturedOpenGroup ? capturedOpenGroup.msgIdx : messages.length;
+
+  const prefixUnpairedCallIds = new Set<string>();
+  const prefixCodemodeIds = new Set<string>();
+  for (const item of prefixItems) {
+    if (item.kind !== "worked") continue;
+    for (const step of item.steps) {
+      if (step.status === "unpaired") prefixUnpairedCallIds.add(step.key);
+      if (step.name === "codemode") prefixCodemodeIds.add(step.key);
+    }
+  }
+  const prefixUnpairedResultIds = new Set<string>();
+  for (let i = 0; i < prefixMsgEnd; i++) {
+    const entry = messages[i];
+    if (
+      entry &&
+      !entry.notice &&
+      isResultRole(entry.message.role) &&
+      entry.message.toolCallId &&
+      !pairedResults.has(entry.message.toolCallId)
+    ) {
+      prefixUnpairedResultIds.add(entry.message.toolCallId);
+    }
+  }
+
+  return {
+    messages,
+    finalItems: items,
+    prefixItems,
+    tailMessages,
+    results,
+    pairedResults,
+    prefixUsed,
+    tailTurnStartedAt: capturedOpenGroup ? capturedOpenGroup.turnStartedAt : endTurnStartedAt,
+    tailLastActivityAt: capturedOpenGroup ? capturedOpenGroup.lastActivityAt : endLastActivityAt,
+    prefixUnpairedCallIds,
+    prefixCodemodeIds,
+    prefixUnpairedResultIds,
+  };
+}
+
+export function applyLiveTranscript(
+  settled: SettledTranscript,
+  live?: Live,
+): readonly TranscriptItem[] {
+  if (
+    !live ||
+    (!live.busy &&
+      !live.partialText &&
+      !live.partialThinking &&
+      !live.partialToolCalls.length &&
+      !live.activeTools.length &&
+      !live.nestedTools?.length)
+  ) {
+    return settled.finalItems;
+  }
+
+  const touchesPrefix =
+    (settled.prefixUnpairedCallIds.size > 0 &&
+      live.activeTools.some((slot) => settled.prefixUnpairedCallIds.has(slot.callId))) ||
+    (settled.prefixCodemodeIds.size > 0 &&
+      (live.nestedTools?.some((slot) => settled.prefixCodemodeIds.has(slot.parentCallId)) ??
+        false)) ||
+    (settled.prefixUnpairedResultIds.size > 0 &&
+      live.partialToolCalls.some((call) => settled.prefixUnpairedResultIds.has(call.id)));
+
+  if (touchesPrefix) {
+    return reduceMessagesSlice(
+      settled.messages,
+      {
+        results: settled.results,
+        pairedResults: settled.pairedResults,
+        used: new Set(),
+      },
+      live,
+      false,
+    ).items;
+  }
+
+  const { items: tailItems } = reduceMessagesSlice(
+    settled.tailMessages,
+    {
+      results: settled.results,
+      pairedResults: settled.pairedResults,
+      used: new Set(settled.prefixUsed),
+      turnStartedAt: settled.tailTurnStartedAt,
+      lastActivityAt: settled.tailLastActivityAt,
+    },
+    live,
+    false,
+  );
+  return tailItems.length ? [...settled.prefixItems, ...tailItems] : settled.prefixItems;
+}
+
+export function reduceTranscript(
+  entries: readonly EntryRecordPayload[],
+  live?: Live,
+): TranscriptItem[] {
+  const settled = reduceSettledTranscript(entries);
+  const result = applyLiveTranscript(settled, live);
+  return result === settled.finalItems ? [...result] : (result as TranscriptItem[]);
 }
 
 function argumentValue(value: unknown): string {
@@ -602,4 +807,34 @@ export function findQuotedTarget(
     if (normalizeForQuoteMatch(item.text).includes(needle)) return item.key;
   }
   return undefined;
+}
+
+export function buildQuotedTargets(
+  items: readonly TranscriptItem[],
+  extractQuote: (text: string) => string | undefined,
+): ReadonlyMap<string, string> {
+  const targets = new Map<string, string>();
+  const normalized: { key: string; text: string }[] = [];
+  for (const item of items) {
+    if (item.kind !== "user" && item.kind !== "assistant" && item.kind !== "notice") {
+      continue;
+    }
+    if (item.kind === "user" && item.text) {
+      const quote = extractQuote(item.text);
+      if (quote) {
+        const needle = normalizeForQuoteMatch(quote);
+        if (needle) {
+          for (let i = normalized.length - 1; i >= 0; i--) {
+            const candidate = normalized[i];
+            if (candidate?.text.includes(needle)) {
+              targets.set(item.key, candidate.key);
+              break;
+            }
+          }
+        }
+      }
+    }
+    normalized.push({ key: item.key, text: normalizeForQuoteMatch(item.text) });
+  }
+  return targets;
 }

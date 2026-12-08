@@ -237,11 +237,15 @@ function applyModelOverride(model: AnyModel, override: ModelOverrideConfig): Any
 }
 
 function applyProviderModelDefaults(model: AnyModel, config: ProviderConfig): AnyModel {
+  if (config.baseUrl === undefined && config.compat === undefined) return model;
   const baseUrl = config.baseUrl ?? model.baseUrl;
   if (model.type === "image") {
     return baseUrl === model.baseUrl ? model : { ...model, baseUrl };
   }
-  const compat = mergeCompat(model.compat as CompatConfig | undefined, config.compat);
+  const compat =
+    config.compat === undefined
+      ? (model.compat as CompatConfig | undefined)
+      : mergeCompat(model.compat as CompatConfig | undefined, config.compat);
   if (model.type === "classifier") {
     return {
       ...model,
@@ -265,22 +269,46 @@ export function transformModels(
 ): AnyModel[] {
   const out: AnyModel[] = baseModels.map((model) => applyProviderModelDefaults(model, config));
 
-  for (const entry of config.models ?? []) {
-    const index = out.findIndex((model) => isChatModel(model) && model.id === entry.id);
-    const replaced = index >= 0 ? out[index] : undefined;
-    const built = buildEntryModel(entry, config, providerId, replaced);
-    if (index >= 0) {
-      out[index] = built;
-    } else {
-      out.push(built);
+  const entries = config.models;
+  const overrides = config.modelOverrides;
+  if ((entries === undefined || entries.length === 0) && overrides === undefined) {
+    return out;
+  }
+
+  let chatIndexById: Map<string, number> | undefined;
+  if (entries !== undefined && entries.length > 0) {
+    chatIndexById = new Map<string, number>();
+    for (let i = 0; i < out.length; i++) {
+      const model = out[i] as AnyModel;
+      if (isChatModel(model) && !chatIndexById.has(model.id)) {
+        chatIndexById.set(model.id, i);
+      }
+    }
+    for (const entry of entries) {
+      const index = chatIndexById.get(entry.id);
+      const replaced = index !== undefined ? out[index] : undefined;
+      const built = buildEntryModel(entry, config, providerId, replaced);
+      if (index !== undefined) {
+        out[index] = built;
+      } else {
+        chatIndexById.set(entry.id, out.length);
+        out.push(built);
+      }
     }
   }
 
-  for (const [modelId, override] of Object.entries(config.modelOverrides ?? {})) {
-    const index = out.findIndex((model) => model.id === modelId);
-    if (index >= 0) {
-      const current = out[index];
-      if (current !== undefined) out[index] = applyModelOverride(current, override);
+  if (overrides !== undefined) {
+    const anyIndexById = new Map<string, number>();
+    for (let i = 0; i < out.length; i++) {
+      const model = out[i] as AnyModel;
+      if (!anyIndexById.has(model.id)) anyIndexById.set(model.id, i);
+    }
+    for (const [modelId, override] of Object.entries(overrides)) {
+      const index = anyIndexById.get(modelId);
+      if (index !== undefined) {
+        const current = out[index];
+        if (current !== undefined) out[index] = applyModelOverride(current, override);
+      }
     }
   }
 

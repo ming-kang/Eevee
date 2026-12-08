@@ -199,16 +199,24 @@ function resolveModelSlots(
 }
 
 export function engineKnobs(store: EngineStore, defaults: EngineDefaults): EngineKnobs {
+  let cachedRev = -1;
+  let cachedSnapshot: EngineKnobsSnapshot | undefined;
   return {
     current: () => {
-      const settings = readEngineSettings(store);
-      return {
+      const rev = store.revision;
+      if (cachedSnapshot !== undefined && cachedRev === rev) return cachedSnapshot;
+      const settings = store.getKvReadonly(KV_SETTINGS, EngineSettingsSchema) ?? {};
+      cachedSnapshot = {
         modelSlots: resolveModelSlots(settings.models, defaults.defaultModelSlots),
         limits: resolveProjectLimits(defaults, settings),
       };
+      cachedRev = rev;
+      return cachedSnapshot;
     },
-    toolPolicy: (projectId) =>
-      mergeToolsSettings(readEngineSettings(store).tools, store.getProject(projectId)?.tools),
+    toolPolicy: (projectId) => {
+      const settings = store.getKvReadonly(KV_SETTINGS, EngineSettingsSchema) ?? {};
+      return mergeToolsSettings(settings.tools, store.getProject(projectId)?.tools);
+    },
   };
 }
 

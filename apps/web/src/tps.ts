@@ -1,9 +1,32 @@
 const minimumWindowMs = 250;
-const cjk = /[\u3000-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef\p{Script=Han}]/u;
 
 export function estimateTokens(text: string): number {
   let tokens = 0;
-  for (const char of text) tokens += cjk.test(char) ? 1 : 0.25;
+  for (let i = 0, len = text.length; i < len; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 0x2e80) {
+      tokens += 0.25;
+      continue;
+    }
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < len) {
+      const low = text.charCodeAt(i + 1);
+      if (low >= 0xdc00 && low <= 0xdfff) {
+        const cp = 0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00);
+        tokens += cp >= 0x20000 && cp <= 0x3ffff ? 1 : 0.25;
+        i++;
+        continue;
+      }
+    }
+    tokens +=
+      (code >= 0x3000 && code <= 0x30ff) ||
+      (code >= 0x3400 && code <= 0x9fff) ||
+      (code >= 0xac00 && code <= 0xd7af) ||
+      (code >= 0xf900 && code <= 0xfaff) ||
+      (code >= 0xff00 && code <= 0xffef) ||
+      (code >= 0x2e80 && code <= 0x2fdf)
+        ? 1
+        : 0.25;
+  }
   return tokens;
 }
 
@@ -33,14 +56,14 @@ export class TpsTracker {
   #lastDisplay = 0;
 
   observe(parts: readonly string[], now: number) {
-    const tokens = parts.reduce(
-      (total, part, index) =>
-        total +
-        (part.startsWith(this.#parts[index] ?? "")
-          ? estimateTokens(part.slice(this.#parts[index]?.length ?? 0))
-          : 0),
-      0,
-    );
+    let tokens = 0;
+    for (let index = 0; index < parts.length; index++) {
+      const part = parts[index] ?? "";
+      const previous = this.#parts[index] ?? "";
+      if (part.startsWith(previous)) {
+        tokens += estimateTokens(part.slice(previous.length));
+      }
+    }
     this.#parts = parts;
     if (!tokens) return this.#display;
     if (this.#first === undefined) {

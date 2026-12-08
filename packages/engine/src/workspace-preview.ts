@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
-import { constants, lstatSync, renameSync, statSync } from "node:fs";
-import { open, rm } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, open, rename, rm, stat as statFile } from "node:fs/promises";
 import type { ServerResponse } from "node:http";
 import { dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -131,6 +131,20 @@ export async function serveWorkspaceFile(
   }
 }
 
+const writeLocks = new Map<string, Promise<unknown>>();
+
+async function withWriteLock<T>(path: string, fn: () => Promise<T>): Promise<T> {
+  const key = process.platform === "win32" ? path.toLowerCase() : path;
+  const previous = writeLocks.get(key) ?? Promise.resolve();
+  const current = previous.then(fn, fn);
+  writeLocks.set(key, current);
+  try {
+    return await current;
+  } finally {
+    if (writeLocks.get(key) === current) writeLocks.delete(key);
+  }
+}
+
 export async function writeWorkspaceFile(
   workspaces: readonly string[],
   query: URLSearchParams,
@@ -161,20 +175,22 @@ export async function writeWorkspaceFile(
     } finally {
       await output.close();
     }
-    if ((await resolveInsideWorkspace(root, relPath ?? "")) !== path) throw conflict();
-    const current = lstatSync(path);
-    if (
-      !current.isFile() ||
-      (guarded &&
-        (current.mtimeMs !== stat.mtimeMs ||
-          current.ctimeMs !== stat.ctimeMs ||
-          current.ino !== stat.ino))
-    ) {
-      throw conflict();
-    }
-    renameSync(temporary, path);
-    const updated = statSync(path);
-    return { size: updated.size, mtimeMs: updated.mtimeMs };
+    return await withWriteLock(path, async () => {
+      if ((await resolveInsideWorkspace(root, relPath ?? "")) !== path) throw conflict();
+      const current = await lstat(path);
+      if (
+        !current.isFile() ||
+        (guarded &&
+          (current.mtimeMs !== stat.mtimeMs ||
+            current.ctimeMs !== stat.ctimeMs ||
+            current.ino !== stat.ino))
+      ) {
+        throw conflict();
+      }
+      await rename(temporary, path);
+      const updated = await statFile(path);
+      return { size: updated.size, mtimeMs: updated.mtimeMs };
+    });
   } finally {
     await rm(temporary, { force: true });
   }

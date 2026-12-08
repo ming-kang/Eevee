@@ -1,5 +1,4 @@
-import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type Api,
@@ -67,7 +66,8 @@ function runtimeAuthContext(env?: Readonly<Record<string, string | undefined>>):
     },
     fileExists: async (path) => {
       try {
-        return existsSync(expandHome(path));
+        await access(expandHome(path));
+        return true;
       } catch {
         return false;
       }
@@ -193,8 +193,10 @@ export class ModelRuntime {
   }
 
   async getAuthSummary(providerId: string): Promise<ProviderAuthSummary> {
-    const stored = await this.credentials.read(providerId);
-    const check = await this.#models.checkAuth(providerId);
+    const [stored, check] = await Promise.all([
+      this.credentials.read(providerId),
+      this.#models.checkAuth(providerId),
+    ]);
     const resolved =
       check && stored?.type !== "oauth" ? await this.#models.getAuth(providerId) : undefined;
     let secret = stored?.type === "api_key" ? stored.key : resolved?.auth.apiKey;

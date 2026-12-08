@@ -110,7 +110,9 @@ function createFilterCollector(
   contextLines: number,
 ) {
   const ring: Array<{ readonly lineNo: number; readonly text: string }> = [];
-  const rows: Array<{ readonly text: string; readonly isMatch: boolean }> = [];
+  const rows: Array<{ readonly text: string; readonly bytes: number; readonly isMatch: boolean }> =
+    [];
+  let rowsHead = 0;
   let rowsBytes = 0;
   let keptMatchedLines = 0;
   let totalMatchedLines = 0;
@@ -120,46 +122,61 @@ function createFilterCollector(
   let lineNo = 0;
   let headFull = false;
 
+  const activeRowsCount = () => rows.length - rowsHead;
+
+  const compactRows = () => {
+    if (rowsHead > 64 && rowsHead * 2 >= rows.length) {
+      rows.splice(0, rowsHead);
+      rowsHead = 0;
+    }
+  };
+
   const pushRow = (text: string, isMatch: boolean) => {
+    const active = activeRowsCount();
     if (mode === "head") {
-      const rowBytes = Buffer.byteLength(text, "utf8") + (rows.length > 0 ? 1 : 0);
+      const textBytes = Buffer.byteLength(text, "utf8");
+      const rowBytes = textBytes + (active > 0 ? 1 : 0);
       if (rowsBytes + rowBytes > maxBytes) {
-        if (rows.length === 0 && maxBytes > 0) {
+        if (active === 0 && maxBytes > 0) {
           const clipped = utf8HeadClip(text, maxBytes);
-          rows.push({ text: clipped, isMatch });
-          rowsBytes = Buffer.byteLength(clipped, "utf8");
+          const clippedBytes = Buffer.byteLength(clipped, "utf8");
+          rows.push({ text: clipped, bytes: clippedBytes, isMatch });
+          rowsBytes = clippedBytes;
           if (isMatch) keptMatchedLines += 1;
         }
         outputClamped = true;
         headFull = true;
         return;
       }
-      rows.push({ text, isMatch });
+      rows.push({ text, bytes: textBytes, isMatch });
       rowsBytes += rowBytes;
       if (isMatch) keptMatchedLines += 1;
       return;
     }
 
     let rowText = text;
-    if (Buffer.byteLength(text, "utf8") > maxBytes) {
+    let textBytes = Buffer.byteLength(text, "utf8");
+    if (textBytes > maxBytes) {
       outputClamped = true;
       rowText = utf8TailClip(text, maxBytes);
+      textBytes = Buffer.byteLength(rowText, "utf8");
     }
-    const rowBytes = Buffer.byteLength(rowText, "utf8") + (rows.length > 0 ? 1 : 0);
-    rows.push({ text: rowText, isMatch });
+    const rowBytes = textBytes + (active > 0 ? 1 : 0);
+    rows.push({ text: rowText, bytes: textBytes, isMatch });
     rowsBytes += rowBytes;
     if (isMatch) keptMatchedLines += 1;
-    while (rows.length > 1 && rowsBytes > maxBytes) {
-      const dropped = rows.shift();
+    while (activeRowsCount() > 1 && rowsBytes > maxBytes) {
+      const dropped = rows[rowsHead++];
       if (dropped === undefined) break;
-      rowsBytes -= Buffer.byteLength(dropped.text, "utf8") + 1;
+      rowsBytes -= dropped.bytes + 1;
       if (dropped.isMatch) keptMatchedLines -= 1;
       outputClamped = true;
     }
-    while (rows[0]?.text === "--") {
-      rows.shift();
-      rowsBytes = rows.length === 0 ? 0 : rowsBytes - 3;
+    while (rowsHead < rows.length && rows[rowsHead]?.text === "--") {
+      rowsHead++;
+      rowsBytes = activeRowsCount() === 0 ? 0 : rowsBytes - 3;
     }
+    compactRows();
   };
 
   const emitEntry = (num: number, sep: ":" | "-", text: string, isMatch: boolean) => {
@@ -168,7 +185,7 @@ function createFilterCollector(
       contextLines > 0 &&
       lastEmittedLine > 0 &&
       num > lastEmittedLine + 1 &&
-      rows.length > 0 &&
+      activeRowsCount() > 0 &&
       !headFull
     ) {
       pushRow("--", false);
@@ -206,8 +223,13 @@ function createFilterCollector(
       endByte: number,
       scanTruncated: boolean,
     ): OutputSlice {
+      const texts: string[] = [];
+      for (let i = rowsHead; i < rows.length; i++) {
+        const row = rows[i];
+        if (row !== undefined) texts.push(row.text);
+      }
       return {
-        text: rows.map((row) => row.text).join("\n"),
+        text: texts.join("\n"),
         totalBytes,
         truncated: outputClamped || scanTruncated || endByte < totalBytes,
         fromByte,
@@ -390,13 +412,18 @@ function createFilterScanner(plan: Extract<SlicePlan, { readonly kind: "filter" 
     } else {
       actualEnd = pos;
     }
-    pending += decoder.decode(view, { stream: true });
-    let nl = pending.indexOf("\n");
+    const text =
+      pending.length === 0
+        ? decoder.decode(view, { stream: true })
+        : pending + decoder.decode(view, { stream: true });
+    let start = 0;
+    let nl = text.indexOf("\n", start);
     while (nl !== -1) {
-      collector.feedLine(pending.slice(0, nl));
-      pending = pending.slice(nl + 1);
-      nl = pending.indexOf("\n");
+      collector.feedLine(text.slice(start, nl));
+      start = nl + 1;
+      nl = text.indexOf("\n", start);
     }
+    pending = start === 0 ? text : text.slice(start);
   };
 
   const finish = (): OutputSlice => {

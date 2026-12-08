@@ -13,6 +13,22 @@ import {
 } from "./drafts.ts";
 
 const unsaved = "Draft is kept for this visit but could not be saved for reload.";
+const PERSIST_DEBOUNCE_MS = 250;
+
+const flushers = new Set<() => void>();
+let flushHookInstalled = false;
+
+function ensureFlushHooks() {
+  if (flushHookInstalled || typeof window === "undefined") return;
+  flushHookInstalled = true;
+  const flushAll = () => {
+    for (const flush of flushers) flush();
+  };
+  window.addEventListener("pagehide", flushAll);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") flushAll();
+  });
+}
 
 function openDraft(key: string) {
   let draft: Draft;
@@ -27,32 +43,59 @@ function openDraft(key: string) {
   }
   let state = { draft, busy: overflow, error: "", storageError };
   const listeners = new Set<() => void>();
+  let persistTimer: ReturnType<typeof setTimeout> | undefined;
+  let dirty = false;
 
   function update(next: Partial<typeof state>) {
     state = { ...state, ...next };
     for (const listener of listeners) listener();
   }
 
-  function persist(draft: Draft) {
+  function persistNow(target: Draft) {
+    if (persistTimer !== undefined) {
+      clearTimeout(persistTimer);
+      persistTimer = undefined;
+    }
+    dirty = false;
     try {
-      writeDraft(localStorage, key, draft);
+      writeDraft(localStorage, key, target);
       if (overflow) {
         overflow = false;
         void storeOverflow(key).catch(() => undefined);
       }
-      update({ draft, storageError: "" });
+      if (state.draft === target && state.storageError !== "") {
+        update({ storageError: "" });
+      }
     } catch {
       try {
-        writeDraftOverflow(localStorage, key, draft.text);
+        writeDraftOverflow(localStorage, key, target.text);
         overflow = true;
-        update({ draft, storageError: "" });
-        void storeOverflow(key, draft).catch(() => {
-          if (state.draft === draft) update({ storageError: unsaved });
+        if (state.draft === target && state.storageError !== "") {
+          update({ storageError: "" });
+        }
+        void storeOverflow(key, target).catch(() => {
+          if (state.draft === target) update({ storageError: unsaved });
         });
       } catch {
-        update({ draft, storageError: unsaved });
+        if (state.draft === target) update({ storageError: unsaved });
       }
     }
+  }
+
+  function flush() {
+    if (dirty) persistNow(state.draft);
+  }
+
+  function schedulePersist(target: Draft) {
+    ensureFlushHooks();
+    flushers.add(flush);
+    dirty = true;
+    if (persistTimer !== undefined) clearTimeout(persistTimer);
+    persistTimer = setTimeout(() => {
+      persistTimer = undefined;
+      if (dirty) persistNow(state.draft);
+    }, PERSIST_DEBOUNCE_MS);
+    update({ draft: target });
   }
 
   let restored = !overflow;
@@ -73,14 +116,18 @@ function openDraft(key: string) {
     },
     snapshot: () => state,
     change(next: (draft: Draft) => Draft) {
-      if (!state.busy) persist(next(state.draft));
+      if (!state.busy) schedulePersist(next(state.draft));
     },
     async send(send: (draft: Draft) => Promise<unknown>) {
       if (state.busy || !hasDraft(state.draft)) return;
       const submitted = state.draft;
       update({ busy: true, error: "" });
       try {
-        await submitDraft(submitted, send, () => persist(emptyDraft()));
+        await submitDraft(submitted, send, () => {
+          const cleared = emptyDraft();
+          update({ draft: cleared });
+          persistNow(cleared);
+        });
       } catch (error) {
         update({ error: errorMessage(error) });
       } finally {
@@ -90,13 +137,20 @@ function openDraft(key: string) {
   };
 }
 
-const drafts = new Map<string, ReturnType<typeof openDraft>>();
+export type DraftStore = ReturnType<typeof openDraft>;
 
-export function useDraft(key: string) {
+const drafts = new Map<string, DraftStore>();
+
+export function getDraftStore(key: string): DraftStore {
   let store = drafts.get(key);
   if (!store) {
     store = openDraft(key);
     drafts.set(key, store);
   }
+  return store;
+}
+
+export function useDraft(key: string) {
+  const store = getDraftStore(key);
   return { ...useSyncExternalStore(store.subscribe, store.snapshot), store };
 }

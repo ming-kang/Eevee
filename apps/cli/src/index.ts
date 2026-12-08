@@ -1,16 +1,8 @@
 #!/usr/bin/env node
 import { realpathSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { ENGINE_VERSION } from "@eevee/engine";
+import { ENGINE_VERSION } from "@eevee/engine/runtime";
 import { Command } from "commander";
-import {
-  getEngineStatus,
-  runForegroundEngine,
-  showCrashNotices,
-  startEngine,
-  stopEngine,
-} from "./lifecycle.ts";
-import { update } from "./update.ts";
 
 export function createProgram(env: NodeJS.ProcessEnv = process.env): Command {
   const program = new Command();
@@ -29,10 +21,11 @@ export function createProgram(env: NodeJS.ProcessEnv = process.env): Command {
         if (!/^\d+$/.test(port) || !Number.isInteger(parsedPort) || parsedPort > 65535) {
           throw new Error("Port must be an integer between 0 and 65535");
         }
+        const lifecycle = await import("./lifecycle.ts");
         if (foreground) {
-          await runForegroundEngine(env, parsedPort, { open });
+          await lifecycle.runForegroundEngine(env, parsedPort, { open });
         } else {
-          await startEngine(entry, env, parsedPort, { open });
+          await lifecycle.startEngine(entry, env, parsedPort, { open });
         }
       },
     );
@@ -40,18 +33,28 @@ export function createProgram(env: NodeJS.ProcessEnv = process.env): Command {
   program
     .command("stop")
     .description("Stop the local Engine")
-    .action(() => stopEngine(env));
+    .action(async () => {
+      const { stopEngine } = await import("./lifecycle.ts");
+      await stopEngine(env);
+    });
   program
     .command("status")
     .description("Show the local Engine status")
     .action(async () => {
+      const { getEngineStatus, showCrashNotices } = await import("./lifecycle.ts");
       const state = await getEngineStatus(env);
       showCrashNotices(env);
       console.log(
         state ? `Eevee is running at ${state.url} (pid ${state.pid})` : "Eevee is stopped",
       );
     });
-  program.command("update").description("Update and rebuild a source checkout").action(update);
+  program
+    .command("update")
+    .description("Update and rebuild a source checkout")
+    .action(async () => {
+      const { update } = await import("./update.ts");
+      await update();
+    });
   return program;
 }
 
