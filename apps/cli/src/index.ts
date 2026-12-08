@@ -12,9 +12,11 @@ function validatePort(port: string): number {
   return parsedPort;
 }
 
-export function createProgram(env: NodeJS.ProcessEnv = process.env): Command {
+export function createProgram(
+  env: NodeJS.ProcessEnv = process.env,
+  entry: string = fileURLToPath(import.meta.url),
+): Command {
   const program = new Command();
-  const entry = fileURLToPath(import.meta.url);
   program
     .name("ev")
     .description("Launch and manage the local Eevee Engine")

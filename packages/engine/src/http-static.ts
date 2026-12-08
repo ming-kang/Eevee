@@ -51,8 +51,11 @@ export type StaticAssetHandler = {
 };
 
 export function resolveDefaultWebDistDir(): string | undefined {
-  const candidate = resolve(fileURLToPath(new URL("../../../apps/web/dist", import.meta.url)));
-  return existsSync(join(candidate, "index.html")) ? candidate : undefined;
+  for (const rel of ["./web", "../web", "../../../apps/web/dist"]) {
+    const candidate = resolve(fileURLToPath(new URL(rel, import.meta.url)));
+    if (existsSync(join(candidate, "index.html"))) return candidate;
+  }
+  return undefined;
 }
 
 function insideRoot(root: string, target: string): boolean {

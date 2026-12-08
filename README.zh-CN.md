@@ -22,31 +22,33 @@
 需要 Node.js 26 或更高版本。
 
 ```bash
-git clone https://github.com/ming-kang/Eevee.git
-cd Eevee
-npm install --ignore-scripts
-npm run build
-cd apps/cli && npm link     # 将 `ev` 命令加入 PATH
+npm install -g @astralyn/eevee --ignore-scripts
 ```
 
 然后启动 Engine 并打开 Web UI：
 
 ```bash
 ev                      # 启动本地 Engine 并打开 Web UI（也可用 ev start）
-ev status               # 显示本地 Engine 地址与 PID
+ev open                 # 在浏览器中打开 Web UI
+ev status               # 显示本地 Engine 地址、PID 与版本（支持 --json）
+ev logs -f              # 查看或实时跟踪 Engine 守护进程日志
+ev restart              # 重启 Engine（默认不重新打开浏览器，可加 --open）
+ev doctor               # 检查 Node、数据目录、崩溃记录与 Engine 就绪状态
+ev update               # 从 npm 更新 @astralyn/eevee（可加 --check 仅检查）
 ev stop                 # 优雅停止 Engine
 ```
 
 开发与调试时使用 `ev start --foreground`，在前台运行 Engine。Engine 数据默认位于 `~/.eevee`，可通过 `EEVEE_HOME` 覆盖。项目与设置在 Web UI 中管理。
 
-更新源码安装时，先拉取所需的 Git 更新，再运行 `ev update` 刷新依赖并重新构建。
-
 ## 开发
 
 ```bash
+git clone https://github.com/ming-kang/Eevee.git
+cd Eevee
+npm install --ignore-scripts
+npm run build          # TypeScript Project References、Web UI 与 npm 单包全量构建
 npm run check          # 依赖检查、架构边界检查、typecheck、lint 与测试
-npm run build          # TypeScript Project References 与 Web UI 全量构建
-npm run dev -- status    # 直接从源码运行 CLI
+npm run dev -- status  # 直接从源码运行 CLI
 npm run dev:web        # 启动 Web UI Vite 开发服务器（代理至本机 Engine）
 ```
 

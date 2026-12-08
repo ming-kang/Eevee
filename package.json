@@ -1,9 +1,17 @@
 {
   "name": "@astralyn/eevee",
   "version": "0.0.1",
-  "private": true,
   "description": "A proactive agent that delegates long-running work to background Workers you can watch and steer, and only interrupts you when it matters.",
+  "author": "Astralyn",
   "license": "MIT",
+  "keywords": [
+    "ai",
+    "agent",
+    "assistant",
+    "cli",
+    "mcp",
+    "personal-agent"
+  ],
   "homepage": "https://github.com/ming-kang/Eevee#readme",
   "repository": {
     "type": "git",
@@ -13,6 +21,16 @@
     "url": "https://github.com/ming-kang/Eevee/issues"
   },
   "type": "module",
+  "bin": {
+    "ev": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "CHANGELOG.md",
+    "LICENSE",
+    "README.md",
+    "README.zh-CN.md"
+  ],
   "workspaces": [
     "packages/*",
     "apps/*"
@@ -24,7 +42,8 @@
     "dev": "node --conditions=eevee-source apps/cli/src/index.ts",
     "dev:web": "npm run dev --workspace=@eevee/web",
     "clean": "node scripts/clean.ts",
-    "build": "tsc -b tsconfig.build.json && npm run build --workspace=@eevee/web",
+    "build": "tsc -b tsconfig.build.json && npm run build --workspace=@eevee/web && npm run build:pkg",
+    "build:pkg": "node scripts/build-pkg.ts",
     "typecheck": "tsc --noEmit && tsc -p apps/web/tsconfig.json --noEmit",
     "lint": "biome check --error-on-warnings .",
     "lint:fix": "biome check --write .",
@@ -32,9 +51,24 @@
     "check:boundaries": "node scripts/check-boundaries.ts",
     "test": "node scripts/test.ts",
     "check": "npm run check:deps && npm run check:boundaries && npm run typecheck && npm run lint && npm test",
+    "verify:package-install": "node scripts/verify-package-install.ts",
+    "release:wait": "node scripts/wait-npm-release.ts",
+    "prepublishOnly": "npm run clean && npm run build",
     "version:patch": "npm version patch --workspaces --no-git-tag-version --no-workspaces-update && node scripts/sync-versions.ts && npm install --package-lock-only --ignore-scripts",
     "version:minor": "npm version minor --workspaces --no-git-tag-version --no-workspaces-update && node scripts/sync-versions.ts && npm install --package-lock-only --ignore-scripts",
     "version:major": "npm version major --workspaces --no-git-tag-version --no-workspaces-update && node scripts/sync-versions.ts && npm install --package-lock-only --ignore-scripts"
+  },
+  "dependencies": {
+    "@earendil-works/chord": "1.8.0",
+    "@earendil-works/pi-ai": "1.8.0",
+    "@earendil-works/pi-codemode": "1.8.0",
+    "@earendil-works/pi-durable": "1.8.0",
+    "@earendil-works/pi-mcp": "1.8.0",
+    "@earendil-works/pi-schema": "1.8.0",
+    "commander": "15.1.0",
+    "ignore": "7.0.17",
+    "jsonc-parser": "3.3.1",
+    "yaml": "2.9.1"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",

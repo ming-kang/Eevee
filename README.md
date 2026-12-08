@@ -22,31 +22,33 @@ You talk to a single Router, which shapes work into Tickets (with Markdown speci
 Requires Node.js 26 or later.
 
 ```bash
-git clone https://github.com/ming-kang/Eevee.git
-cd Eevee
-npm install --ignore-scripts
-npm run build
-cd apps/cli && npm link     # puts the `ev` command on your PATH
+npm install -g @astralyn/eevee --ignore-scripts
 ```
 
 Then start the Engine and open the Web UI:
 
 ```bash
 ev                      # start the local Engine and open the Web UI (also: ev start)
-ev status               # show the local Engine address and PID
+ev open                 # open the Web UI in your browser
+ev status               # show the local Engine address, PID, and version (supports --json)
+ev logs -f              # view or follow the Engine daemon log
+ev restart              # restart the Engine without reopening the browser (use --open to open)
+ev doctor               # check Node, data directory, crashes, and Engine readiness
+ev update               # update @astralyn/eevee from npm (use --check to inspect only)
 ev stop                 # stop the Engine gracefully
 ```
 
 Use `ev start --foreground` while developing or debugging to run the Engine in the foreground. Engine data lives in `~/.eevee` by default; override it with `EEVEE_HOME`. Create projects and manage settings in the Web UI.
 
-To update a source installation, pull the desired Git changes, then run `ev update` to refresh dependencies and rebuild.
-
 ## Development
 
 ```bash
+git clone https://github.com/ming-kang/Eevee.git
+cd Eevee
+npm install --ignore-scripts
+npm run build          # full build of TypeScript project references, Web UI, and npm bundle
 npm run check          # dependency and boundary checks, typecheck, lint, and tests
-npm run build          # full build of TypeScript project references and the Web UI
-npm run dev -- status    # run the CLI directly from source
+npm run dev -- status  # run the CLI directly from source
 npm run dev:web        # start the Web UI Vite dev server (proxies to the local Engine)
 ```
 

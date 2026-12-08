@@ -112,12 +112,16 @@ async function fetchLatestNpmVersion(
 export async function update(options: UpdateOptions = {}): Promise<UpdateResult> {
   const env = options.env ?? process.env;
   const entry = options.entry ?? fileURLToPath(new URL("./index.ts", import.meta.url));
+  const explicitRepoRoot = options.repoRoot !== undefined;
   const repoRoot = options.repoRoot ?? fileURLToPath(new URL("../../../", import.meta.url));
   const currentVersion = options.currentVersion ?? ENGINE_VERSION;
   const runCommand = options.runCommand ?? defaultRunCommand;
   const getStatus = options.getStatus ?? getEngineStatus;
   const restart = options.restart ?? restartEngine;
-  const isGitCheckout = options.npm !== true && existsSync(join(repoRoot, ".git"));
+  const isGitCheckout =
+    options.npm !== true &&
+    existsSync(join(repoRoot, ".git")) &&
+    (explicitRepoRoot || existsSync(join(repoRoot, "apps", "cli", "src", "index.ts")));
 
   if (isGitCheckout) {
     if (options.check) {
