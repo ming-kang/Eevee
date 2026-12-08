@@ -1,10 +1,11 @@
-import type { ProjectSummary } from "@eevee/protocol";
+import { deepEqualJson, type ProjectEnv, type ProjectSummary } from "@eevee/protocol";
 import { FolderOpen, Plus, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, useAction } from "./api.ts";
 import { characters } from "./characters.ts";
 import { DirectoryBrowser } from "./directory-browser.tsx";
 import { useI18n } from "./i18n.tsx";
+import { type EnvRow, envRowsFromRecord, projectEnvFromRows } from "./project-env.ts";
 import { Dialog, ErrorLine } from "./ui.tsx";
 
 export function ProjectEditor({
@@ -28,12 +29,42 @@ export function ProjectEditor({
     (project?.workspaces ?? [""]).map((value, id) => ({ id, value })),
   );
   const [nextId, setNextId] = useState(paths.length);
+  const projectId = project?.id;
+  const [envLoad, setEnvLoad] = useState<"loading" | "ready" | "failed">(
+    projectId ? "loading" : "ready",
+  );
+  const [loadedEnv, setLoadedEnv] = useState<ProjectEnv>({});
+  const [envRows, setEnvRows] = useState<EnvRow[]>([]);
+  const [nextEnvId, setNextEnvId] = useState(0);
+  useEffect(() => {
+    if (!projectId) return;
+    const controller = new AbortController();
+    api.getProject(projectId, controller.signal).then(
+      ({ project: detail }) => {
+        const rows = envRowsFromRecord(detail.env);
+        setLoadedEnv(detail.env ?? {});
+        setEnvRows(rows);
+        setNextEnvId(rows.length);
+        setEnvLoad("ready");
+      },
+      () => {
+        if (!controller.signal.aborted) setEnvLoad("failed");
+      },
+    );
+    return () => controller.abort();
+  }, [projectId]);
   const action = useAction();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [browsing, setBrowsing] = useState<{ id: number; value: string }>();
   const setPath = (id: number, value: string) =>
     setPaths((current) => current.map((item) => (item.id === id ? { id, value } : item)));
   const workspaces = [...new Set(paths.map(({ value }) => value.trim()).filter(Boolean))];
+  const setEnvRow = (id: number, patch: Partial<EnvRow>) =>
+    setEnvRows((current) => current.map((row) => (row.id === id ? { ...row, ...patch } : row)));
+  const envResult = projectEnvFromRows(envRows);
+  const envIssue = "issue" in envResult ? envResult.issue : undefined;
+  const env = envLoad === "ready" && "env" in envResult ? envResult.env : undefined;
+  const hasEnv = env !== undefined && Object.keys(env).length > 0;
   return (
     <>
       <Dialog title={project ? t("Edit project") : t("New project")} onClose={close}>
@@ -45,8 +76,14 @@ export function ProjectEditor({
             void action.run(async () => {
               const fields = { title: title.trim(), workspaces };
               const result = project
-                ? await api.updateProject(project.id, { ...fields, memory: memory || null })
-                : await api.createProject({ ...fields, memory });
+                ? await api.updateProject(project.id, {
+                    ...fields,
+                    memory: memory || null,
+                    ...(env === undefined || deepEqualJson(env, loadedEnv)
+                      ? {}
+                      : { env: hasEnv ? env : null }),
+                  })
+                : await api.createProject({ ...fields, memory, ...(hasEnv ? { env } : {}) });
               saved(result.project, selected);
             });
           }}
@@ -116,6 +153,67 @@ export function ProjectEditor({
               <Plus /> {t("Add directory")}
             </button>
           </fieldset>
+          <fieldset className="stack">
+            <legend>{t("Environment variables")}</legend>
+            {envLoad === "loading" && (
+              <p className="text-sm text-muted" role="status">
+                {t("Loading environment variables…")}
+              </p>
+            )}
+            {envLoad === "failed" && (
+              <ErrorLine
+                message={t("Couldn't load environment variables. Saving keeps them unchanged.")}
+              />
+            )}
+            {envLoad === "ready" && (
+              <>
+                {envRows.map(({ id, name, value }, index) => (
+                  <div key={id} className="flex items-center gap-2">
+                    <input
+                      name={`env-name-${id}`}
+                      aria-label={t("Variable name {count}", { count: index + 1 })}
+                      aria-invalid={envIssue?.rowId === id || undefined}
+                      className="font-mono"
+                      value={name}
+                      onChange={(event) => setEnvRow(id, { name: event.target.value })}
+                      placeholder={t("Name")}
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                    <input
+                      name={`env-value-${id}`}
+                      aria-label={t("Variable value {count}", { count: index + 1 })}
+                      className="font-mono"
+                      value={value}
+                      onChange={(event) => setEnvRow(id, { value: event.target.value })}
+                      placeholder={t("Value")}
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                    <button
+                      type="button"
+                      className="icon"
+                      aria-label={t("Remove variable {count}", { count: index + 1 })}
+                      onClick={() => setEnvRows(envRows.filter((row) => row.id !== id))}
+                    >
+                      <Trash2 />
+                    </button>
+                  </div>
+                ))}
+                <ErrorLine message={envIssue && t(envIssue.message, envIssue.params)} />
+                <button
+                  type="button"
+                  className="button self-start"
+                  onClick={() => {
+                    setEnvRows([...envRows, { id: nextEnvId, name: "", value: "" }]);
+                    setNextEnvId(nextEnvId + 1);
+                  }}
+                >
+                  <Plus /> {t("Add variable")}
+                </button>
+              </>
+            )}
+          </fieldset>
           <label>
             {t("Project memory")}
             <textarea
@@ -161,7 +259,13 @@ export function ProjectEditor({
             <button
               type="submit"
               className="primary ml-auto"
-              disabled={action.busy || confirmDelete || !title.trim() || !workspaces.length}
+              disabled={
+                action.busy ||
+                confirmDelete ||
+                !title.trim() ||
+                !workspaces.length ||
+                envIssue !== undefined
+              }
             >
               {t(project ? "Save project" : "Create project")}
             </button>
