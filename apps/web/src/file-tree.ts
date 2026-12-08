@@ -1,14 +1,43 @@
 import type {
   GitFileStatusCode,
   WorkspaceFile,
+  WorkspaceGitDiffResponse,
   WorkspaceGitEntry,
-  WorkspaceTreeEntry,
+  WorkspaceTreeSnapshot,
 } from "@eevee/protocol";
 import { mimeForFilename } from "./preview.ts";
 
-export type FileTreeNode<T> =
-  | { kind: "folder"; name: string; path: string; children: FileTreeNode<T>[] }
-  | { kind: "file"; name: string; path: string; file: T };
+export type WorkspaceGitInfo = {
+  readonly isGitRepo: boolean;
+  readonly statusByPath: ReadonlyMap<string, GitFileStatusCode>;
+  readonly entries: readonly WorkspaceGitEntry[];
+};
+
+export type PierreGitStatus =
+  | "added"
+  | "deleted"
+  | "ignored"
+  | "modified"
+  | "renamed"
+  | "untracked";
+
+export type PierreGitStatusEntry = {
+  readonly path: string;
+  readonly status: PierreGitStatus;
+};
+
+export type LineRangeSelection = {
+  readonly start: number;
+  readonly end: number;
+  readonly side?: "additions" | "deletions";
+  readonly endSide?: "additions" | "deletions";
+};
+
+export type ExtractedLineSelection = {
+  readonly text: string;
+  readonly start: number;
+  readonly end: number;
+};
 
 export type DiffLine =
   | { kind: "hunk"; text: string }
@@ -17,123 +46,14 @@ export type DiffLine =
   | { kind: "del"; text: string; oldLine: number }
   | { kind: "ctx"; text: string; oldLine: number; newLine: number };
 
-const NAME_COLLATOR = new Intl.Collator(undefined, { sensitivity: "base" });
-
-function alphabetical(first: string, second: string): number {
-  return NAME_COLLATOR.compare(first, second) || (first < second ? -1 : first > second ? 1 : 0);
-}
-
 export function splitFilePath(path: string) {
   const parts = path.split(/[/\\]+/);
   const name = parts.pop() ?? "";
   return { name, directory: parts.join("/") };
 }
 
-export function buildFileTree<T extends { path: string }>(files: readonly T[]): FileTreeNode<T>[] {
-  type Directory = {
-    folders: Map<string, Directory>;
-    files: Map<string, T>;
-  };
-  const makeDirectory = (): Directory => ({ folders: new Map(), files: new Map() });
-  const root = makeDirectory();
-  for (const file of files) {
-    const { name, directory } = splitFilePath(file.path);
-    const folders = directory ? directory.split("/") : [];
-    if (
-      !name ||
-      /^(?:[/\\]|[a-z]:)/i.test(file.path) ||
-      name === "." ||
-      name === ".." ||
-      folders.some((part) => part === "." || part === "..")
-    )
-      continue;
-    let current = root;
-    for (const folder of folders) {
-      let child = current.folders.get(folder);
-      if (!child) {
-        child = makeDirectory();
-        current.folders.set(folder, child);
-      }
-      current = child;
-    }
-    if (!current.files.has(name)) current.files.set(name, file);
-  }
-
-  function children(directory: Directory, prefix: string): FileTreeNode<T>[] {
-    return [
-      ...[...directory.folders.entries()]
-        .sort(([a], [b]) => alphabetical(a, b))
-        .map(([name, folder]): FileTreeNode<T> => {
-          const path = prefix + name;
-          return { kind: "folder", name, path, children: children(folder, `${path}/`) };
-        }),
-      ...[...directory.files.entries()]
-        .sort(([a], [b]) => alphabetical(a, b))
-        .map(
-          ([name, file]): FileTreeNode<T> => ({ kind: "file", name, path: prefix + name, file }),
-        ),
-    ];
-  }
-  return children(root, "");
-}
-
-export function compactFileTree<T>(nodes: readonly FileTreeNode<T>[]): FileTreeNode<T>[] {
-  return nodes.map((node) => {
-    if (node.kind === "file") return node;
-    let name = node.name;
-    let path = node.path;
-    let currentChildren = node.children;
-    while (currentChildren.length === 1 && currentChildren[0]?.kind === "folder") {
-      const only = currentChildren[0];
-      name = `${name}/${only.name}`;
-      path = only.path;
-      currentChildren = only.children;
-    }
-    return {
-      kind: "folder",
-      name,
-      path,
-      children: compactFileTree(currentChildren),
-    };
-  });
-}
-
-export function collectDirtyFolders(relPaths: Iterable<string>): Set<string> {
-  const dirty = new Set<string>();
-  for (const raw of relPaths) {
-    const normalized = raw.replaceAll("\\", "/");
-    if (!normalized) continue;
-    dirty.add("");
-    const parts = normalized.split("/");
-    parts.pop();
-    let current = "";
-    for (const part of parts) {
-      if (!part) continue;
-      current = current ? `${current}/${part}` : part;
-      dirty.add(current);
-    }
-  }
-  return dirty;
-}
-
-export function filterFileTree<T>(
-  nodes: readonly FileTreeNode<T>[],
-  predicate: (file: T) => boolean,
-): FileTreeNode<T>[] {
-  const result: FileTreeNode<T>[] = [];
-  for (const node of nodes) {
-    if (node.kind === "file") {
-      if (predicate(node.file)) result.push(node);
-    } else {
-      const children = filterFileTree(node.children, predicate);
-      if (children.length > 0) result.push({ ...node, children });
-    }
-  }
-  return result;
-}
-
-export function ancestorDirs(relPath: string): string[] {
-  const normalized = relPath.replaceAll("\\", "/");
+export function ancestorDirPaths(path: string): string[] {
+  const normalized = path.replaceAll("\\", "/").replace(/\/+$/, "");
   const parts = normalized.split("/");
   parts.pop();
   const ancestors: string[] = [];
@@ -141,318 +61,199 @@ export function ancestorDirs(relPath: string): string[] {
   for (const part of parts) {
     if (!part) continue;
     current = current ? `${current}/${part}` : part;
-    ancestors.push(current);
+    ancestors.push(`${current}/`);
   }
   return ancestors;
 }
 
-export function workspaceFileFromGitEntry(
-  workspace: number,
-  rootName: string,
-  entry: WorkspaceGitEntry,
-  prefixed: boolean,
-): WorkspaceFile {
-  const { name, directory: relDir } = splitFilePath(entry.relPath);
-  return {
-    workspace,
-    path: entry.relPath,
-    name,
-    dir: prefixed ? (relDir ? `${rootName}/${relDir}` : rootName) : relDir,
-    label: prefixed ? `${rootName}/${entry.relPath}` : entry.relPath,
-    mimeType: mimeForFilename(name),
-    size: 0,
-  };
+export function collectAllAncestorDirPaths(paths: readonly string[]): string[] {
+  const dirs = new Set<string>();
+  for (const path of paths) {
+    if (path.endsWith("/")) {
+      dirs.add(path);
+    }
+    for (const ancestor of ancestorDirPaths(path)) {
+      dirs.add(ancestor);
+    }
+  }
+  return [...dirs];
 }
 
-export function buildGitChangedTree(
-  workspace: number,
-  rootName: string,
-  entries: readonly WorkspaceGitEntry[],
-  prefixed: boolean,
-): FileTreeNode<WorkspaceFile>[] {
-  const files = entries.map((entry) =>
-    workspaceFileFromGitEntry(workspace, rootName, entry, prefixed),
-  );
-  return compactFileTree(buildFileTree(files));
+export function mapGitStatusToPierre(code: GitFileStatusCode): PierreGitStatus {
+  switch (code) {
+    case "A":
+      return "added";
+    case "D":
+      return "deleted";
+    case "M":
+      return "modified";
+    case "R":
+      return "renamed";
+    case "U":
+      return "untracked";
+  }
 }
 
-export type DirectorySnapshot = {
-  readonly status: "loading" | "loaded" | "error";
-  readonly entries: readonly WorkspaceTreeEntry[];
+function uniqueRootSegments(
+  items: readonly { readonly workspace: number; readonly rootName: string }[],
+): Map<number, string> {
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    counts.set(item.rootName, (counts.get(item.rootName) ?? 0) + 1);
+  }
+  const seen = new Map<string, number>();
+  const result = new Map<number, string>();
+  for (const item of items) {
+    const base = item.rootName || `workspace-${item.workspace + 1}`;
+    if ((counts.get(item.rootName) ?? 0) <= 1) {
+      result.set(item.workspace, base);
+      continue;
+    }
+    const next = (seen.get(base) ?? 0) + 1;
+    seen.set(base, next);
+    result.set(item.workspace, next === 1 ? base : `${base} (${next})`);
+  }
+  return result;
+}
+
+export type PierreTreeData = {
+  readonly paths: readonly string[];
+  readonly gitStatus: readonly PierreGitStatusEntry[];
+  readonly rootDirs: readonly string[];
   readonly truncated: boolean;
   readonly total: number;
-  readonly error?: string;
+  readonly resolveFile: (treePath: string) => WorkspaceFile | undefined;
+  readonly toTreePath: (workspace: number, relPath: string) => string | undefined;
 };
 
-export type WorkspaceGitInfo = {
-  readonly isGitRepo: boolean;
-  readonly statusByPath: ReadonlyMap<string, GitFileStatusCode>;
-  readonly dirtyFolders: ReadonlySet<string>;
-  readonly entries: readonly WorkspaceGitEntry[];
-};
+export function buildPierreTreeData(params: {
+  readonly snapshots: readonly WorkspaceTreeSnapshot[];
+  readonly workspaceCount: number;
+  readonly selectedWorkspace: number;
+  readonly gitByWorkspace: ReadonlyMap<number, WorkspaceGitInfo>;
+  readonly changedOnly: boolean;
+}): PierreTreeData {
+  const { snapshots, workspaceCount, selectedWorkspace, gitByWorkspace, changedOnly } = params;
+  const multiRoot = selectedWorkspace < 0 && workspaceCount > 1;
+  const activeSnapshots = snapshots.filter(
+    (snap) => selectedWorkspace < 0 || snap.workspace === selectedWorkspace,
+  );
+  const rootByWorkspace = multiRoot ? uniqueRootSegments(activeSnapshots) : undefined;
+  const workspaceByRoot = new Map<
+    string,
+    { readonly workspace: number; readonly rootName: string }
+  >();
+  const rootDirs: string[] = [];
 
-export type FlatTreeRow =
-  | {
-      readonly kind: "root";
-      readonly key: string;
-      readonly workspace: number;
-      readonly directory: string;
-      readonly name: string;
-      readonly depth: 0;
-      readonly expanded: boolean;
-      readonly hasChanges: boolean;
-      readonly loading: boolean;
+  const pathSet = new Set<string>();
+  const paths: string[] = [];
+  const gitStatus: PierreGitStatusEntry[] = [];
+  let truncated = false;
+  let total = 0;
+
+  const addPath = (path: string) => {
+    if (!path || pathSet.has(path)) return;
+    pathSet.add(path);
+    paths.push(path);
+  };
+
+  for (const snap of activeSnapshots) {
+    const prefix = rootByWorkspace
+      ? `${rootByWorkspace.get(snap.workspace) ?? snap.rootName}/`
+      : "";
+    if (rootByWorkspace) {
+      const seg = rootByWorkspace.get(snap.workspace) ?? snap.rootName;
+      workspaceByRoot.set(seg, { workspace: snap.workspace, rootName: snap.rootName });
+      rootDirs.push(`${seg}/`);
     }
-  | {
-      readonly kind: "folder";
-      readonly key: string;
-      readonly workspace: number;
-      readonly directory: string;
-      readonly path: string;
-      readonly parentKey: string;
-      readonly name: string;
-      readonly depth: number;
-      readonly expanded: boolean;
-      readonly hasChanges: boolean;
-      readonly ignored: boolean;
-      readonly loading: boolean;
+
+    const wsGit = gitByWorkspace.get(snap.workspace);
+    const gitEntries = wsGit?.isGitRepo ? wsGit.entries : [];
+
+    if (changedOnly) {
+      for (const entry of gitEntries) {
+        const treePath = `${prefix}${entry.relPath}`;
+        addPath(treePath);
+        gitStatus.push({ path: treePath, status: mapGitStatusToPierre(entry.status) });
+      }
+      total += gitEntries.length;
+    } else {
+      if (snap.truncated) truncated = true;
+      total += snap.total;
+      if (snap.paths.length === 0 && prefix) {
+        addPath(prefix);
+      } else {
+        for (const relPath of snap.paths) {
+          addPath(`${prefix}${relPath}`);
+        }
+      }
+      for (const entry of gitEntries) {
+        const treePath = `${prefix}${entry.relPath}`;
+        addPath(treePath);
+        gitStatus.push({ path: treePath, status: mapGitStatusToPierre(entry.status) });
+      }
     }
-  | {
-      readonly kind: "file";
-      readonly key: string;
-      readonly workspace: number;
-      readonly directory: string;
-      readonly path: string;
-      readonly parentKey: string;
-      readonly name: string;
-      readonly depth: number;
-      readonly file: WorkspaceFile;
-      readonly gitStatus?: GitFileStatusCode;
-      readonly ignored: boolean;
+  }
+
+  const singleSnapshot = !multiRoot ? activeSnapshots[0] : undefined;
+  const prefixedLabel = workspaceCount > 1;
+
+  const resolveFile = (treePath: string): WorkspaceFile | undefined => {
+    const normalized = treePath.replace(/^\/+/, "");
+    if (!normalized || normalized.endsWith("/")) return undefined;
+
+    let workspace: number;
+    let rootName: string;
+    let relPath: string;
+
+    if (multiRoot) {
+      const slash = normalized.indexOf("/");
+      if (slash <= 0 || slash === normalized.length - 1) return undefined;
+      const rootSeg = normalized.slice(0, slash);
+      const mapped = workspaceByRoot.get(rootSeg);
+      if (!mapped) return undefined;
+      workspace = mapped.workspace;
+      rootName = mapped.rootName;
+      relPath = normalized.slice(slash + 1);
+    } else {
+      if (!singleSnapshot) return undefined;
+      workspace = singleSnapshot.workspace;
+      rootName = singleSnapshot.rootName;
+      relPath = normalized;
     }
-  | {
-      readonly kind: "notice";
-      readonly key: string;
-      readonly parentKey: string;
-      readonly depth: number;
-      readonly kindNotice: "empty" | "loading" | "truncated" | "error";
-      readonly text?: string;
-      readonly shown?: number;
-      readonly total?: number;
+
+    const { name, directory } = splitFilePath(relPath);
+    if (!name) return undefined;
+    return {
+      workspace,
+      path: relPath,
+      name,
+      dir: prefixedLabel ? (directory ? `${rootName}/${directory}` : rootName) : directory,
+      label: prefixedLabel ? `${rootName}/${relPath}` : relPath,
+      mimeType: mimeForFilename(name),
+      size: 0,
     };
+  };
 
-export const treeDirKey = (workspace: number, dir: string) => `${workspace}\0${dir}`;
-
-export function flattenLazyWorkspaceTree(params: {
-  workspace: number;
-  directory: string;
-  rootName: string;
-  dirCache: ReadonlyMap<string, DirectorySnapshot>;
-  expandedDirs: ReadonlySet<string>;
-  git?: WorkspaceGitInfo;
-}): FlatTreeRow[] {
-  const { workspace, directory, rootName, dirCache, expandedDirs, git } = params;
-  const rootKey = treeDirKey(workspace, "");
-  const rootExpanded = expandedDirs.has(rootKey);
-  const rootSnapshot = dirCache.get(rootKey);
-  const rows: FlatTreeRow[] = [
-    {
-      kind: "root",
-      key: rootKey,
-      workspace,
-      directory,
-      name: rootName,
-      depth: 0,
-      expanded: rootExpanded,
-      hasChanges: Boolean(git?.isGitRepo && git.dirtyFolders.has("")),
-      loading: rootExpanded && rootSnapshot?.status === "loading",
-    },
-  ];
-  if (!rootExpanded) return rows;
-
-  function pushDirChildren(dirPath: string, parentKey: string, depth: number) {
-    const snap = dirCache.get(treeDirKey(workspace, dirPath));
-    if (!snap || snap.status === "loading") {
-      rows.push({
-        kind: "notice",
-        key: `loading:${workspace}\0${dirPath}`,
-        parentKey,
-        depth,
-        kindNotice: "loading",
-      });
-      return;
+  const toTreePath = (workspace: number, relPath: string): string | undefined => {
+    if (!relPath) return undefined;
+    if (selectedWorkspace >= 0 && workspace !== selectedWorkspace) return undefined;
+    if (!multiRoot) {
+      return singleSnapshot && singleSnapshot.workspace === workspace ? relPath : undefined;
     }
-    if (snap.status === "error") {
-      rows.push({
-        kind: "notice",
-        key: `error:${workspace}\0${dirPath}`,
-        parentKey,
-        depth,
-        kindNotice: "error",
-        text: snap.error ?? "Failed to load directory.",
-      });
-      return;
-    }
-    if (snap.entries.length === 0) {
-      rows.push({
-        kind: "notice",
-        key: `empty:${workspace}\0${dirPath}`,
-        parentKey,
-        depth,
-        kindNotice: "empty",
-      });
-      return;
-    }
+    const seg = rootByWorkspace?.get(workspace);
+    return seg ? `${seg}/${relPath}` : undefined;
+  };
 
-    for (const entry of snap.entries) {
-      if (entry.kind === "folder") {
-        let name = entry.name;
-        let path = entry.path;
-        let ignored = Boolean(entry.ignored);
-        let childSnap = dirCache.get(treeDirKey(workspace, path));
-        while (
-          childSnap?.status === "loaded" &&
-          !childSnap.truncated &&
-          childSnap.entries.length === 1 &&
-          childSnap.entries[0]?.kind === "folder" &&
-          Boolean(childSnap.entries[0].ignored) === ignored
-        ) {
-          const only = childSnap.entries[0];
-          name = `${name}/${only.name}`;
-          path = only.path;
-          ignored = Boolean(only.ignored);
-          childSnap = dirCache.get(treeDirKey(workspace, path));
-        }
-
-        const key = treeDirKey(workspace, path);
-        const expanded = expandedDirs.has(key);
-        const loading = expanded && childSnap?.status === "loading";
-        rows.push({
-          kind: "folder",
-          key,
-          workspace,
-          directory,
-          path,
-          parentKey,
-          name,
-          depth,
-          expanded,
-          hasChanges: Boolean(git?.isGitRepo && git.dirtyFolders.has(path)),
-          ignored,
-          loading,
-        });
-        if (expanded) {
-          pushDirChildren(path, key, depth + 1);
-        }
-      } else {
-        rows.push({
-          kind: "file",
-          key: `file:${workspace}\0${entry.path}`,
-          workspace,
-          directory,
-          path: entry.path,
-          parentKey,
-          name: entry.name,
-          depth,
-          file: {
-            workspace: entry.workspace,
-            path: entry.path,
-            name: entry.name,
-            dir: entry.dir,
-            label: entry.label,
-            mimeType: entry.mimeType,
-            size: entry.size,
-          },
-          gitStatus: git?.isGitRepo ? git.statusByPath.get(entry.path) : undefined,
-          ignored: Boolean(entry.ignored),
-        });
-      }
-    }
-
-    if (snap.truncated) {
-      rows.push({
-        kind: "notice",
-        key: `truncated:${workspace}\0${dirPath}`,
-        parentKey,
-        depth,
-        kindNotice: "truncated",
-        shown: snap.entries.length,
-        total: snap.total,
-      });
-    }
-  }
-
-  pushDirChildren("", rootKey, 1);
-  return rows;
-}
-
-export function flattenChangedWorkspaceTree(params: {
-  workspace: number;
-  directory: string;
-  rootName: string;
-  nodes: readonly FileTreeNode<WorkspaceFile>[];
-  collapsedDirs: ReadonlySet<string>;
-  git: WorkspaceGitInfo;
-}): FlatTreeRow[] {
-  const { workspace, directory, rootName, nodes, collapsedDirs, git } = params;
-  if (nodes.length === 0) return [];
-  const rootKey = treeDirKey(workspace, "");
-  const rootExpanded = !collapsedDirs.has(rootKey);
-  const rows: FlatTreeRow[] = [
-    {
-      kind: "root",
-      key: rootKey,
-      workspace,
-      directory,
-      name: rootName,
-      depth: 0,
-      expanded: rootExpanded,
-      hasChanges: true,
-      loading: false,
-    },
-  ];
-  if (!rootExpanded) return rows;
-
-  function walk(list: readonly FileTreeNode<WorkspaceFile>[], parentKey: string, depth: number) {
-    for (const node of list) {
-      if (node.kind === "folder") {
-        const key = treeDirKey(workspace, node.path);
-        const expanded = !collapsedDirs.has(key);
-        rows.push({
-          kind: "folder",
-          key,
-          workspace,
-          directory,
-          path: node.path,
-          parentKey,
-          name: node.name,
-          depth,
-          expanded,
-          hasChanges: true,
-          ignored: false,
-          loading: false,
-        });
-        if (expanded) walk(node.children, key, depth + 1);
-      } else {
-        rows.push({
-          kind: "file",
-          key: `file:${workspace}\0${node.file.path}`,
-          workspace,
-          directory,
-          path: node.file.path,
-          parentKey,
-          name: node.name,
-          depth,
-          file: node.file,
-          gitStatus: git.statusByPath.get(node.file.path),
-          ignored: false,
-        });
-      }
-    }
-  }
-
-  walk(nodes, rootKey, 1);
-  return rows;
+  return {
+    paths,
+    gitStatus,
+    rootDirs,
+    truncated,
+    total,
+    resolveFile,
+    toTreePath,
+  };
 }
 
 const HUNK_HEADER = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
@@ -461,8 +262,7 @@ export function parseUnifiedDiff(raw: string): DiffLine[] {
   if (!raw) return [];
   const lines = raw.replace(/\r\n/g, "\n").split("\n");
   if (lines.at(-1) === "") lines.pop();
-
-  const parsed: DiffLine[] = [];
+  const result: DiffLine[] = [];
   let oldLine = 0;
   let newLine = 0;
   let inHunk = false;
@@ -473,27 +273,109 @@ export function parseUnifiedDiff(raw: string): DiffLine[] {
       oldLine = Number(hunk[1]);
       newLine = Number(hunk[2]);
       inHunk = true;
-      parsed.push({ kind: "hunk", text: line });
+      result.push({ kind: "hunk", text: line });
       continue;
     }
     if (!inHunk) {
+      if (
+        line.startsWith("diff --git ") ||
+        line.startsWith("index ") ||
+        line.startsWith("--- ") ||
+        line.startsWith("+++ ") ||
+        line.startsWith("new file mode ") ||
+        line.startsWith("deleted file mode ") ||
+        line.startsWith("old mode ") ||
+        line.startsWith("new mode ") ||
+        line.startsWith("rename ") ||
+        line.startsWith("similarity ")
+      ) {
+        continue;
+      }
+      result.push({ kind: "meta", text: line });
       continue;
     }
     if (line.startsWith("+")) {
-      parsed.push({ kind: "add", text: line.slice(1), newLine });
+      result.push({ kind: "add", text: line.slice(1), newLine });
       newLine += 1;
     } else if (line.startsWith("-")) {
-      parsed.push({ kind: "del", text: line.slice(1), oldLine });
+      result.push({ kind: "del", text: line.slice(1), oldLine });
       oldLine += 1;
-    } else if (line.startsWith("\\")) {
-      parsed.push({ kind: "meta", text: line });
-    } else {
-      const text = line.startsWith(" ") ? line.slice(1) : line;
-      parsed.push({ kind: "ctx", text, oldLine, newLine });
+    } else if (line.startsWith(" ")) {
+      result.push({ kind: "ctx", text: line.slice(1), oldLine, newLine });
       oldLine += 1;
       newLine += 1;
+    } else if (line.startsWith("\\")) {
+      result.push({ kind: "meta", text: line });
     }
   }
 
-  return parsed;
+  return result;
+}
+
+function splitContentLines(content: string): string[] {
+  if (content.length === 0) return [];
+  const lines = content.replace(/\r\n/g, "\n").split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  return lines;
+}
+
+export function extractSelectedFileLines(
+  content: string,
+  range: Pick<LineRangeSelection, "start" | "end">,
+): ExtractedLineSelection | undefined {
+  const lines = splitContentLines(content);
+  if (lines.length === 0) return undefined;
+  const start = Math.max(1, Math.min(range.start, range.end));
+  const end = Math.min(lines.length, Math.max(range.start, range.end));
+  if (start > end) return undefined;
+  const text = lines.slice(start - 1, end).join("\n");
+  if (!text.trim()) return undefined;
+  return { text, start, end };
+}
+
+export function extractSelectedDiffLines(
+  data: Pick<WorkspaceGitDiffResponse, "diff" | "oldContent" | "newContent">,
+  range: LineRangeSelection,
+): ExtractedLineSelection | undefined {
+  const preferDeletions = range.side === "deletions" && range.endSide !== "additions";
+
+  if (data.oldContent !== undefined || data.newContent !== undefined) {
+    const primary = preferDeletions ? data.oldContent : data.newContent;
+    const fallback = preferDeletions ? data.newContent : data.oldContent;
+    const target = primary ?? fallback;
+    if (target != null) {
+      return extractSelectedFileLines(target, range);
+    }
+  }
+
+  const parsed = parseUnifiedDiff(data.diff);
+  if (parsed.length === 0) return undefined;
+  const minLine = Math.min(range.start, range.end);
+  const maxLine = Math.max(range.start, range.end);
+  const picked: string[] = [];
+  const lineNumbers: number[] = [];
+
+  for (const line of parsed) {
+    if (line.kind === "hunk" || line.kind === "meta") continue;
+    const lineNum = preferDeletions
+      ? line.kind === "del" || line.kind === "ctx"
+        ? line.oldLine
+        : undefined
+      : line.kind === "add" || line.kind === "ctx"
+        ? line.newLine
+        : undefined;
+    if (lineNum !== undefined && lineNum >= minLine && lineNum <= maxLine) {
+      picked.push(line.text);
+      lineNumbers.push(lineNum);
+    }
+  }
+
+  if (picked.length === 0) return undefined;
+  const text = picked.join("\n");
+  if (!text.trim()) return undefined;
+  return {
+    text,
+    start: Math.min(...lineNumbers),
+    end: Math.max(...lineNumbers),
+  };
 }

@@ -81,7 +81,7 @@ export {
   resolveFileMentions,
 } from "./workspace-attachments.ts";
 export {
-  listWorkspaceDirectory,
+  listWorkspaceTree,
   mimeForPath,
   resolveInsideWorkspace,
   searchWorkspaceFiles,

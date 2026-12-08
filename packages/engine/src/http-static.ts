@@ -19,6 +19,7 @@ const MIME_TYPES: Readonly<Record<string, string>> = {
   ".ico": "image/x-icon",
   ".woff": "font/woff",
   ".woff2": "font/woff2",
+  ".wasm": "application/wasm",
   ".map": "application/json; charset=utf-8",
   ".txt": "text/plain; charset=utf-8",
 };

@@ -47,6 +47,9 @@ export default defineConfig({
       },
     },
   },
+  worker: {
+    format: "es",
+  },
   build: {
     outDir: "dist",
     emptyOutDir: true,
@@ -56,9 +59,8 @@ export default defineConfig({
         codeSplitting: {
           groups: [
             {
-              name: "vendor",
-              test: /node_modules[\\/](?!(?:@codemirror|@lezer|@marijn|@e965|crelt|style-mod|w3c-keyname|katex|yaml|lowlight|highlight\.js)[\\/])/,
-              maxSize: 450_000,
+              name: "react",
+              test: /node_modules[\\/](?:react|react-dom|scheduler)[\\/]/,
               priority: 1,
             },
           ],

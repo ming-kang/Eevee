@@ -1,14 +1,22 @@
 import type { WorkspaceFile } from "@eevee/protocol";
 
 const extMime: Record<string, string> = {
+  astro: "text/x-astro",
   c: "text/x-c",
   cc: "text/x-c++",
+  cfg: "text/plain",
   cjs: "text/javascript",
+  conf: "text/plain",
   cpp: "text/x-c++",
   cs: "text/x-csharp",
   css: "text/css",
   csv: "text/csv",
+  cts: "text/typescript",
   tsv: "text/tab-separated-values",
+  editorconfig: "text/plain",
+  env: "text/plain",
+  example: "text/plain",
+  gitignore: "text/plain",
   go: "text/x-go",
   graphql: "text/x-graphql",
   h: "text/x-c",
@@ -19,9 +27,12 @@ const extMime: Record<string, string> = {
   java: "text/x-java",
   js: "text/javascript",
   json: "application/json",
+  jsonc: "application/json",
   jsonl: "application/jsonl",
   jsx: "text/jsx",
   kt: "text/x-kotlin",
+  less: "text/css",
+  local: "text/plain",
   lock: "text/plain",
   log: "text/plain",
   lua: "text/x-lua",
@@ -29,12 +40,17 @@ const extMime: Record<string, string> = {
   mdx: "text/markdown",
   mjs: "text/javascript",
   mts: "text/typescript",
+  npmrc: "text/plain",
   php: "text/x-php",
+  prisma: "text/plain",
   py: "text/x-python",
   rb: "text/x-ruby",
   rs: "text/x-rust",
+  sass: "text/css",
+  scss: "text/css",
   sh: "text/x-sh",
   sql: "text/x-sql",
+  svelte: "text/x-svelte",
   swift: "text/x-swift",
   toml: "text/x-toml",
   ts: "text/typescript",
@@ -62,10 +78,12 @@ const extMime: Record<string, string> = {
 };
 
 export function mimeForFilename(name: string): string {
-  const dot = name.lastIndexOf(".");
+  const lower = name.toLowerCase();
+  if (lower.startsWith(".env")) return "text/plain";
+  const dot = lower.lastIndexOf(".");
   if (dot <= 0) return "text/plain";
-  const ext = name.slice(dot + 1).toLowerCase();
-  return extMime[ext] ?? "application/octet-stream";
+  const ext = lower.slice(dot + 1);
+  return extMime[ext] ?? (lower.startsWith(".") ? "text/plain" : "application/octet-stream");
 }
 
 export function previewKind(mime: string) {

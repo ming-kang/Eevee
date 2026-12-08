@@ -632,6 +632,19 @@ const zhCN = {
   "Reveal active file": "定位当前文件",
   "Empty folder.": "空文件夹。",
   "Showing first {shown} of {total} items.": "仅显示前 {shown} / {total} 项。",
+  "Diff layout": "差异视图布局",
+  Unified: "单栏",
+  Split: "双栏",
+  "Expand unchanged lines": "展开未更改行",
+  "Wrap lines": "自动换行",
+  "Quote {lines}": "引用 {lines}",
+  "Clear selection": "清除选择",
+  "Contains modified files": "包含已修改文件",
+  Deleted: "已删除",
+  Ignored: "已忽略",
+  Modified: "已修改",
+  Renamed: "已重命名",
+  Untracked: "未跟踪",
 };
 
 export type LocaleKey = keyof typeof zhCN;

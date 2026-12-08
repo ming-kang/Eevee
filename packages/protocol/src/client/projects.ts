@@ -84,8 +84,8 @@ export type ListProjectFilesOptions = {
 };
 
 export type ListProjectFileTreeOptions = {
-  readonly workspace: number;
-  readonly dir?: string;
+  readonly workspace?: number;
+  readonly refresh?: boolean;
   readonly signal?: AbortSignal;
 };
 
@@ -320,13 +320,13 @@ export function createProjectsClient(transport: HttpTransport) {
 
     listProjectFileTree(
       projectId: string,
-      opts: ListProjectFileTreeOptions,
+      opts?: ListProjectFileTreeOptions,
     ): Promise<ProjectFileTreeResponse> {
-      const query = buildQuery({ workspace: opts.workspace, dir: opts.dir });
+      const query = buildQuery({ workspace: opts?.workspace, refresh: opts?.refresh });
       return transport.get(
         `/projects/${encodeURIComponent(projectId)}/files/tree${query}`,
         ProjectFileTreeResponseSchema,
-        opts.signal,
+        opts?.signal,
       );
     },
 

@@ -26,7 +26,7 @@ import {
   buildUserMessageContent,
   Engine,
   EngineError,
-  listWorkspaceDirectory,
+  listWorkspaceTree,
   resolveFileMentions,
   resolveInsideWorkspace,
   searchWorkspaceFiles,
@@ -468,15 +468,17 @@ test("WorkspaceFileIndex is scoped per Engine instance and cleared on close", as
   });
 });
 
-test("listWorkspaceDirectory lazily lists immediate children, dotfiles, empty dirs, ignore flags, and HTTP route", async () => {
+test("listWorkspaceTree returns path-first snapshots with dotfiles, empty dirs, ignore rules, and refresh", async () => {
   await withTempDir(async (dir) => {
     const ws = join(dir, "repo");
+    const docs = join(dir, "docs");
     const outside = join(dir, "outside");
     await mkdir(join(ws, ".git"), { recursive: true });
     await mkdir(join(ws, ".github", "workflows"), { recursive: true });
     await mkdir(join(ws, "empty-dir"), { recursive: true });
     await mkdir(join(ws, "src", "nested"), { recursive: true });
     await mkdir(join(ws, "dist"), { recursive: true });
+    await mkdir(docs, { recursive: true });
     await mkdir(outside, { recursive: true });
     await writeFile(join(ws, ".git", "HEAD"), "ref: refs/heads/main\n", "utf8");
     await writeFile(join(ws, ".gitignore"), "dist/\n*.log\n", "utf8");
@@ -484,68 +486,56 @@ test("listWorkspaceDirectory lazily lists immediate children, dotfiles, empty di
     await writeFile(join(ws, "README.md"), "# Repo\n", "utf8");
     await writeFile(join(ws, "debug.log"), "trace\n", "utf8");
     await writeFile(join(ws, "src", "nested", "deep.ts"), "export const x = 1;\n", "utf8");
+    await writeFile(join(docs, "guide.md"), "# Guide\n", "utf8");
     await writeFile(join(outside, "secret.txt"), "nope", "utf8");
 
-    const rootTree = await listWorkspaceDirectory([ws], 0);
-    assert.equal(rootTree.dir, "");
-    assert.equal(rootTree.truncated, false);
-    assert.deepEqual(
-      rootTree.entries.map((entry) => [entry.kind, entry.name, Boolean(entry.ignored)]),
-      [
-        ["folder", ".github", false],
-        ["folder", "dist", true],
-        ["folder", "empty-dir", false],
-        ["folder", "src", false],
-        ["file", ".gitignore", false],
-        ["file", "debug.log", true],
-        ["file", "README.md", false],
-      ],
-    );
+    const tree = await listWorkspaceTree([ws, docs]);
+    assert.equal(tree.workspaces.length, 2);
+    const repoSnap = tree.workspaces[0];
+    assert.ok(repoSnap);
+    assert.equal(repoSnap.workspace, 0);
+    assert.equal(repoSnap.rootName, "repo");
+    assert.equal(repoSnap.truncated, false);
+    assert.deepEqual(repoSnap.paths, [
+      ".github/workflows/ci.yml",
+      ".gitignore",
+      "empty-dir/",
+      "README.md",
+      "src/nested/deep.ts",
+    ]);
+    assert.equal(repoSnap.total, repoSnap.paths.length);
     assert.equal(
-      rootTree.entries.some((entry) => entry.name === ".git"),
+      repoSnap.paths.some(
+        (p) => p.includes(".git/") || p.includes("dist") || p.includes("debug.log"),
+      ),
       false,
     );
 
-    const nestedTree = await listWorkspaceDirectory([ws], 0, "src/nested");
-    assert.equal(nestedTree.dir, "src/nested");
-    assert.equal(nestedTree.entries.length, 1);
-    const deep = nestedTree.entries[0];
-    assert.ok(deep?.kind === "file");
-    assert.equal(deep.path, "src/nested/deep.ts");
-    assert.equal(deep.dir, "src/nested");
-    assert.equal(deep.mimeType, "text/typescript");
-    assert.equal(deep.size, "export const x = 1;\n".length);
-
-    const emptyTree = await listWorkspaceDirectory([ws], 0, "empty-dir");
-    assert.deepEqual(emptyTree.entries, []);
+    const scoped = await listWorkspaceTree([ws, docs], { workspace: 1 });
+    assert.equal(scoped.workspaces.length, 1);
+    assert.deepEqual(scoped.workspaces[0]?.paths, ["guide.md"]);
 
     await assert.rejects(
-      () => listWorkspaceDirectory([ws], 0, "../outside"),
-      (err: unknown) => err instanceof EngineError && err.code === "invalid_path",
-    );
-    await assert.rejects(
-      () => listWorkspaceDirectory([ws], 0, "README.md"),
-      (err: unknown) => err instanceof EngineError && err.code === "invalid_path",
-    );
-    await assert.rejects(
-      () => listWorkspaceDirectory([ws], 1),
+      () => listWorkspaceTree([ws, docs], { workspace: 2 }),
       (err: unknown) => err instanceof EngineError && err.code === "invalid_workspace",
     );
 
     const engine = await Engine.open({ dataDir: join(dir, "home"), userHomeDir: null });
     const server = await startEngineHttpServer(engine, { port: 0, webDistDir: false });
     try {
-      const project = await engine.projects.create({ title: "TreeTest", workspaces: [ws] });
+      const project = await engine.projects.create({ title: "TreeTest", workspaces: [ws, docs] });
       const client = new EeveeClient({ baseUrl: server.url });
-      const viaHttp = await client.listProjectFileTree(project.id, {
+      const viaHttp = await client.listProjectFileTree(project.id);
+      assert.equal(viaHttp.workspaces.length, 2);
+      assert.deepEqual(viaHttp.workspaces[0]?.paths, repoSnap.paths);
+
+      await writeFile(join(ws, "src", "added.ts"), "export const y = 2;\n", "utf8");
+      const refreshed = await client.listProjectFileTree(project.id, {
         workspace: 0,
-        dir: ".github",
+        refresh: true,
       });
-      assert.equal(viaHttp.dir, ".github");
-      assert.deepEqual(
-        viaHttp.entries.map((entry) => [entry.kind, entry.path]),
-        [["folder", ".github/workflows"]],
-      );
+      assert.equal(refreshed.workspaces.length, 1);
+      assert.ok(refreshed.workspaces[0]?.paths.includes("src/added.ts"));
     } finally {
       await server.close();
       await engine.close();

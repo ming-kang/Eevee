@@ -285,7 +285,7 @@ export function parseProjectFilesQuery(url: URL): ProjectFilesQuery {
 export function parseProjectFileTreeQuery(url: URL): ProjectFileTreeQuery {
   return parseQueryWithSchema(url, ProjectFileTreeQuerySchema, {
     workspace: queryInt,
-    dir: queryString,
+    refresh: queryBool,
   });
 }
 

@@ -49,7 +49,7 @@ test("parseGitStatusPorcelain maps status codes, handles renames, and strips rep
     { relPath: "src/app.ts", status: "M" },
     { relPath: "src/new file.ts", status: "A" },
     { relPath: "src/old.ts", status: "D" },
-    { relPath: "src/renamed.ts", status: "R" },
+    { relPath: "src/renamed.ts", prevRelPath: "src/original.ts", status: "R" },
     { relPath: "src/untracked.md", status: "U" },
   ]);
 
@@ -57,7 +57,7 @@ test("parseGitStatusPorcelain maps status codes, handles renames, and strips rep
     { relPath: "app.ts", status: "M" },
     { relPath: "new file.ts", status: "A" },
     { relPath: "old.ts", status: "D" },
-    { relPath: "renamed.ts", status: "R" },
+    { relPath: "renamed.ts", prevRelPath: "original.ts", status: "R" },
     { relPath: "untracked.md", status: "U" },
   ]);
 });
@@ -88,11 +88,14 @@ test("git status and diff HTTP endpoints handle non-git workspaces, changes, and
     await git(gitWs, "init");
     await writeFile(join(gitWs, "src", "tracked.ts"), "export const v = 1;\n");
     await writeFile(join(gitWs, "src", "deleted.ts"), "export const gone = true;\n");
+    await writeFile(join(gitWs, "src", "before-rename.ts"), "export const renamed = 1;\n");
     await git(gitWs, "add", ".");
     await git(gitWs, "commit", "-m", "initial");
 
     await writeFile(join(gitWs, "src", "tracked.ts"), "export const v = 2;\n");
     await unlink(join(gitWs, "src", "deleted.ts"));
+    await git(gitWs, "mv", "src/before-rename.ts", "src/after-rename.ts");
+    await writeFile(join(gitWs, "src", "after-rename.ts"), "export const renamed = 2;\n");
     await writeFile(join(gitWs, "src", "untracked.ts"), "export const fresh = 1;\n");
     await writeFile(join(gitWs, "bin.dat"), Buffer.from([0x00, 0x01, 0x02, 0xff]));
     if (process.platform !== "win32") {
@@ -109,11 +112,13 @@ test("git status and diff HTTP endpoints handle non-git workspaces, changes, and
       assert.deepEqual(status.workspaces[0], { workspace: 0, isGitRepo: false, entries: [] });
       assert.equal(status.workspaces[1]?.isGitRepo, true);
 
-      const entries = new Map(status.workspaces[1]?.entries.map((e) => [e.relPath, e.status]));
-      assert.equal(entries.get("src/tracked.ts"), "M");
-      assert.equal(entries.get("src/deleted.ts"), "D");
-      assert.equal(entries.get("src/untracked.ts"), "U");
-      assert.equal(entries.get("bin.dat"), "U");
+      const entries = new Map(status.workspaces[1]?.entries.map((e) => [e.relPath, e]));
+      assert.equal(entries.get("src/tracked.ts")?.status, "M");
+      assert.equal(entries.get("src/deleted.ts")?.status, "D");
+      assert.equal(entries.get("src/after-rename.ts")?.status, "R");
+      assert.equal(entries.get("src/after-rename.ts")?.prevRelPath, "src/before-rename.ts");
+      assert.equal(entries.get("src/untracked.ts")?.status, "U");
+      assert.equal(entries.get("bin.dat")?.status, "U");
 
       const plainDiff = await client.getWorkspaceGitDiff(project.id, {
         workspace: 0,
@@ -134,6 +139,8 @@ test("git status and diff HTTP endpoints handle non-git workspaces, changes, and
       assert.equal(modifiedDiff.status, "M");
       assert.equal(modifiedDiff.binary, false);
       assert.equal(modifiedDiff.truncated, false);
+      assert.equal(modifiedDiff.oldContent, "export const v = 1;\n");
+      assert.equal(modifiedDiff.newContent, "export const v = 2;\n");
       assert.match(modifiedDiff.diff, /-export const v = 1;/);
       assert.match(modifiedDiff.diff, /\+export const v = 2;/);
 
@@ -142,7 +149,18 @@ test("git status and diff HTTP endpoints handle non-git workspaces, changes, and
         relPath: "src/deleted.ts",
       });
       assert.equal(deletedDiff.status, "D");
+      assert.equal(deletedDiff.oldContent, "export const gone = true;\n");
+      assert.equal(deletedDiff.newContent, null);
       assert.match(deletedDiff.diff, /-export const gone = true;/);
+
+      const renamedDiff = await client.getWorkspaceGitDiff(project.id, {
+        workspace: 1,
+        relPath: "src/after-rename.ts",
+      });
+      assert.equal(renamedDiff.status, "R");
+      assert.equal(renamedDiff.prevRelPath, "src/before-rename.ts");
+      assert.equal(renamedDiff.oldContent, "export const renamed = 1;\n");
+      assert.equal(renamedDiff.newContent, "export const renamed = 2;\n");
 
       const untrackedDiff = await client.getWorkspaceGitDiff(project.id, {
         workspace: 1,
@@ -150,6 +168,8 @@ test("git status and diff HTTP endpoints handle non-git workspaces, changes, and
       });
       assert.equal(untrackedDiff.status, "U");
       assert.equal(untrackedDiff.binary, false);
+      assert.equal(untrackedDiff.oldContent, null);
+      assert.equal(untrackedDiff.newContent, "export const fresh = 1;\n");
       assert.match(untrackedDiff.diff, /\+\+\+ b\/src\/untracked\.ts/);
       assert.match(untrackedDiff.diff, /\+export const fresh = 1;/);
 
@@ -160,6 +180,8 @@ test("git status and diff HTTP endpoints handle non-git workspaces, changes, and
       assert.equal(binaryDiff.status, "U");
       assert.equal(binaryDiff.binary, true);
       assert.equal(binaryDiff.diff, "");
+      assert.equal(binaryDiff.oldContent, undefined);
+      assert.equal(binaryDiff.newContent, undefined);
 
       await assert.rejects(
         () => client.getWorkspaceGitDiff(project.id, { workspace: 1, relPath: "../outside.txt" }),

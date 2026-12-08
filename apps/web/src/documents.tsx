@@ -43,10 +43,10 @@ import {
   openDocumentTab,
 } from "./document-tabs.ts";
 import { FileExplorer } from "./file-explorer.tsx";
-import { collectDirtyFolders, parseUnifiedDiff, type WorkspaceGitInfo } from "./file-tree.ts";
+import type { WorkspaceGitInfo } from "./file-tree.ts";
 import { useI18n } from "./i18n.tsx";
 import { ImagePreview } from "./image-preview.tsx";
-import { Code, DocumentMarkdown } from "./markdown.tsx";
+import { DocumentMarkdown } from "./markdown.tsx";
 import {
   htmlPreviewAttributes,
   languageFor,
@@ -63,14 +63,17 @@ import { Empty, ErrorLine } from "./ui.tsx";
 
 const CodeEditor = lazy(() => import("./code-editor.tsx"));
 const Spreadsheet = lazy(() => import("./spreadsheet.tsx"));
+const PierreDiffView = lazy(() =>
+  import("./pierre-diff-view.tsx").then((m) => ({ default: m.PierreDiffView })),
+);
+const PierreCodeView = lazy(() =>
+  import("./pierre-diff-view.tsx").then((m) => ({ default: m.PierreCodeView })),
+);
 
 const utf8Encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 const MAX_MOUNTED_FILE_TABS = 5;
-const DIFF_ROW_HEIGHT = 22;
-const DIFF_VIRTUALIZE_THRESHOLD = 200;
-const DIFF_OVERSCAN = 30;
 
 function useDirtyWarning(dirty: boolean) {
   useEffect(() => {
@@ -262,129 +265,39 @@ const DiffView = memo(function DiffView({
   workspace,
   relPath,
   revision,
+  quotePath,
+  quote,
 }: {
   projectId: string;
   workspace: number;
   relPath: string;
   revision: number;
+  quotePath: string;
+  quote?: (text: string) => void;
 }) {
   const { t } = useI18n();
-  const scrollRef = useRef<HTMLElement>(null);
-  const scrollRaf = useRef<number | undefined>(undefined);
-  const [scrollTop, setScrollTop] = useState(0);
-  const [viewportHeight, setViewportHeight] = useState(500);
   const loadDiff = useCallback(
     (signal: AbortSignal) => api.getWorkspaceGitDiff(projectId, { workspace, relPath }, signal),
     [projectId, workspace, relPath],
   );
   const diffResult = useQuery(loadDiff, revision);
-  const lines = useMemo(
-    () => (diffResult.data?.diff ? parseUnifiedDiff(diffResult.data.diff) : []),
-    [diffResult.data?.diff],
-  );
-  const virtualize = lines.length > DIFF_VIRTUALIZE_THRESHOLD;
-
-  useEffect(() => {
-    const node = scrollRef.current;
-    if (!node || !virtualize) return;
-    const measure = () => {
-      if (node.clientHeight > 0) setViewportHeight(node.clientHeight);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [virtualize]);
-
-  useEffect(
-    () => () => {
-      if (scrollRaf.current !== undefined) cancelAnimationFrame(scrollRaf.current);
-    },
-    [],
-  );
 
   if (diffResult.error) return <ErrorLine message={diffResult.error} />;
   if (!diffResult.data) return <Empty>{t("Loading…")}</Empty>;
   if (diffResult.data.binary) return <Empty>{t("Binary file changed.")}</Empty>;
-  if (!lines.length) return <Empty>{t("No changes.")}</Empty>;
-
-  const startIndex = virtualize
-    ? Math.max(0, Math.floor(scrollTop / DIFF_ROW_HEIGHT) - DIFF_OVERSCAN)
-    : 0;
-  const endIndex = virtualize
-    ? Math.min(
-        lines.length,
-        Math.ceil((scrollTop + viewportHeight) / DIFF_ROW_HEIGHT) + DIFF_OVERSCAN,
-      )
-    : lines.length;
-  const visibleLines = virtualize ? lines.slice(startIndex, endIndex) : lines;
-  const topHeight = virtualize ? startIndex * DIFF_ROW_HEIGHT : 0;
-  const bottomHeight = virtualize ? (lines.length - endIndex) * DIFF_ROW_HEIGHT : 0;
+  const hasContents =
+    diffResult.data.oldContent !== undefined || diffResult.data.newContent !== undefined;
+  if (!hasContents && !diffResult.data.diff) return <Empty>{t("No changes.")}</Empty>;
 
   return (
-    <>
-      {diffResult.data.truncated && (
-        <div className="file-diff-banner">{t("Diff truncated at 512 KiB.")}</div>
-      )}
-      <section
-        ref={scrollRef}
-        className="diff-view scroll"
-        aria-label={t("Diff")}
-        onScroll={(event) => {
-          if (!virtualize) return;
-          const target = event.currentTarget;
-          if (scrollRaf.current !== undefined) return;
-          scrollRaf.current = requestAnimationFrame(() => {
-            scrollRaf.current = undefined;
-            setScrollTop(target.scrollTop);
-          });
-        }}
-      >
-        <table className="diff-table">
-          <tbody>
-            {topHeight > 0 && (
-              <tr>
-                <td colSpan={4} style={{ height: topHeight, padding: 0, border: 0 }} />
-              </tr>
-            )}
-            {visibleLines.map((line, offset) => {
-              const index = startIndex + offset;
-              const key = `${index}:${line.kind}`;
-              if (line.kind === "hunk" || line.kind === "meta") {
-                return (
-                  <tr className="diff-line" data-kind={line.kind} key={key}>
-                    <td colSpan={4}>{line.text}</td>
-                  </tr>
-                );
-              }
-              const oldNum = line.kind === "add" ? "" : String(line.oldLine);
-              const newNum = line.kind === "del" ? "" : String(line.newLine);
-              const sign = line.kind === "add" ? "+" : line.kind === "del" ? "-" : " ";
-              return (
-                <tr
-                  className="diff-line"
-                  data-kind={line.kind}
-                  data-line={line.kind === "del" ? line.oldLine : line.newLine}
-                  key={key}
-                >
-                  <td className="diff-gutter">{oldNum}</td>
-                  <td className="diff-gutter">{newNum}</td>
-                  <td className="diff-sign" aria-hidden="true">
-                    {sign}
-                  </td>
-                  <td className="diff-code">{line.text}</td>
-                </tr>
-              );
-            })}
-            {bottomHeight > 0 && (
-              <tr>
-                <td colSpan={4} style={{ height: bottomHeight, padding: 0, border: 0 }} />
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </section>
-    </>
+    <Suspense fallback={<Empty>{t("Loading…")}</Empty>}>
+      <PierreDiffView
+        data={diffResult.data}
+        revision={revision}
+        quotePath={quotePath}
+        quote={quote}
+      />
+    </Suspense>
   );
 });
 
@@ -661,6 +574,8 @@ const FilePreview = memo(function FilePreview({
           workspace={file.workspace}
           relPath={file.path}
           revision={revision}
+          quotePath={file.label || file.path}
+          quote={quote}
         />
       ) : (
         <>
@@ -738,9 +653,15 @@ const FilePreview = memo(function FilePreview({
                 delimiter={file.mimeType === "text/csv" ? "," : "\t"}
               />
             ) : (
-              <div className="scroll inset">
-                <Code source={result.data.content} language={languageFor(file.name)} />
-              </div>
+              <Suspense fallback={<Empty>{t("Loading…")}</Empty>}>
+                <PierreCodeView
+                  name={file.name}
+                  content={result.data.content}
+                  cacheKey={`${file.workspace}:${file.path}:${revision}`}
+                  quotePath={file.label || file.path}
+                  quote={quote}
+                />
+              </Suspense>
             ))
           )}
         </>
@@ -801,7 +722,6 @@ export function Documents({
       map.set(ws.workspace, {
         isGitRepo: ws.isGitRepo,
         statusByPath,
-        dirtyFolders: ws.isGitRepo ? collectDirtyFolders(statusByPath.keys()) : new Set(),
         entries: ws.entries,
       });
     }

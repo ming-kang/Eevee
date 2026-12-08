@@ -18,6 +18,7 @@ const execFileAsync = promisify(execFile);
 const GIT_TIMEOUT_MS = 5_000;
 const GIT_MAX_BUFFER = 4 * 1024 * 1024;
 const MAX_DIFF_BYTES = 512 * 1024;
+const MAX_HEAD_BLOB_BUFFER = MAX_DIFF_BYTES + 16 * 1024;
 const BINARY_SNIFF_BYTES = 8_192;
 const UTF8_FATAL_DECODER = new TextDecoder("utf-8", { fatal: true });
 const inflightWorkspaceStatus = new Map<string, Promise<WorkspaceGitStatus>>();
@@ -28,6 +29,12 @@ type GitExecResult = {
   readonly stderr: string;
   readonly notFound: boolean;
 };
+
+type TextBlobResult =
+  | { readonly kind: "text"; readonly text: string }
+  | { readonly kind: "binary" }
+  | { readonly kind: "too-large" }
+  | { readonly kind: "missing" };
 
 async function runGit(cwd: string, args: readonly string[]): Promise<GitExecResult> {
   try {
@@ -60,6 +67,78 @@ async function runGit(cwd: string, args: readonly string[]): Promise<GitExecResu
   }
 }
 
+function decodeUtf8OrBinary(
+  data: Buffer,
+): { readonly kind: "text"; readonly text: string } | { readonly kind: "binary" } {
+  const sniffEnd = Math.min(data.length, BINARY_SNIFF_BYTES);
+  for (let i = 0; i < sniffEnd; i += 1) {
+    if (data[i] === 0) {
+      return { kind: "binary" };
+    }
+  }
+  try {
+    return { kind: "text", text: UTF8_FATAL_DECODER.decode(data) };
+  } catch {
+    return { kind: "binary" };
+  }
+}
+
+async function readGitHeadBlob(cwd: string, repoRelPath: string): Promise<TextBlobResult> {
+  try {
+    const { stdout } = await execFileAsync("git", ["show", `HEAD:${repoRelPath}`], {
+      cwd,
+      timeout: GIT_TIMEOUT_MS,
+      maxBuffer: MAX_HEAD_BLOB_BUFFER,
+      windowsHide: true,
+      encoding: "buffer",
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+    });
+    if (stdout.length > MAX_DIFF_BYTES) {
+      return { kind: "too-large" };
+    }
+    return decodeUtf8OrBinary(stdout);
+  } catch (error) {
+    if (errorCode(error) === "ERR_CHILD_PROCESS_STDOUT_MAXBUFFER") {
+      return { kind: "too-large" };
+    }
+    return { kind: "missing" };
+  }
+}
+
+async function readWorkspaceBlob(realPath: string): Promise<TextBlobResult> {
+  let handle: Awaited<ReturnType<typeof open>>;
+  try {
+    handle = await open(realPath, "r");
+  } catch {
+    return { kind: "missing" };
+  }
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) {
+      return { kind: "missing" };
+    }
+    if (info.size > MAX_DIFF_BYTES) {
+      const sniffSize = Math.min(info.size, BINARY_SNIFF_BYTES);
+      const sniffBuf = Buffer.alloc(sniffSize);
+      const { bytesRead } = await handle.read(sniffBuf, 0, sniffSize, 0);
+      for (let i = 0; i < bytesRead; i += 1) {
+        if (sniffBuf[i] === 0) return { kind: "binary" };
+      }
+      return { kind: "too-large" };
+    }
+    const buffer = Buffer.alloc(info.size);
+    let offset = 0;
+    while (offset < info.size) {
+      const { bytesRead } = await handle.read(buffer, offset, info.size - offset, offset);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    return decodeUtf8OrBinary(buffer.subarray(0, offset));
+  } finally {
+    await handle.close();
+  }
+}
+
 function mapPorcelainCode(x: string, y: string): GitFileStatusCode | undefined {
   const xy = `${x}${y}`;
   if (xy === "??") return "U";
@@ -83,7 +162,9 @@ export function parseGitStatusPorcelain(output: string, prefix = ""): WorkspaceG
     const x = record[0] ?? " ";
     const y = record[1] ?? " ";
     const rawPath = record.slice(3).replaceAll("\\", "/");
+    let rawOrigPath: string | undefined;
     if (x === "R" || x === "C" || y === "R" || y === "C") {
+      rawOrigPath = tokens[i + 1]?.replaceAll("\\", "/");
       i += 1;
     }
     const status = mapPorcelainCode(x, y);
@@ -92,7 +173,19 @@ export function parseGitStatusPorcelain(output: string, prefix = ""): WorkspaceG
     const relPath = normalizedPrefix ? rawPath.slice(normalizedPrefix.length) : rawPath;
     if (!relPath || relPath.endsWith("/") || seen.has(relPath)) continue;
     seen.add(relPath);
-    entries.push({ relPath, status });
+    let prevRelPath: string | undefined;
+    if (rawOrigPath) {
+      const strippedOrig =
+        normalizedPrefix && rawOrigPath.startsWith(normalizedPrefix)
+          ? rawOrigPath.slice(normalizedPrefix.length)
+          : normalizedPrefix
+            ? undefined
+            : rawOrigPath;
+      if (strippedOrig && !strippedOrig.endsWith("/") && strippedOrig !== relPath) {
+        prevRelPath = strippedOrig;
+      }
+    }
+    entries.push({ relPath, ...(prevRelPath ? { prevRelPath } : {}), status });
   }
 
   return entries;
@@ -241,7 +334,13 @@ function isBinaryDiffOutput(diff: string): boolean {
 async function readUntrackedFileDiff(
   realPath: string,
   relPath: string,
-): Promise<{ diff: string; binary: boolean; truncated: boolean }> {
+): Promise<{
+  diff: string;
+  oldContent?: null;
+  newContent?: string;
+  binary: boolean;
+  truncated: boolean;
+}> {
   const handle = await open(realPath, "r").catch(() => {
     throw new EngineError(404, "file_not_found", `Workspace file not found: ${relPath}`);
   });
@@ -259,24 +358,18 @@ async function readUntrackedFileDiff(
       offset += bytesRead;
     }
     const data = buffer.subarray(0, offset);
-    const sniffEnd = Math.min(data.length, BINARY_SNIFF_BYTES);
-    for (let i = 0; i < sniffEnd; i += 1) {
-      if (data[i] === 0) {
-        return { diff: "", binary: true, truncated: false };
-      }
-    }
-    let text: string;
-    try {
-      text = UTF8_FATAL_DECODER.decode(data);
-    } catch {
+    const decoded = decodeUtf8OrBinary(data);
+    if (decoded.kind === "binary") {
       return { diff: "", binary: true, truncated: false };
     }
     const overshot = info.size > MAX_DIFF_BYTES;
-    const synthesized = synthesizeUntrackedDiff(relPath, text);
+    const synthesized = synthesizeUntrackedDiff(relPath, decoded.text);
+    const truncated = overshot || synthesized.truncated;
     return {
       diff: synthesized.diff,
+      ...(!overshot ? { oldContent: null, newContent: decoded.text } : {}),
       binary: false,
-      truncated: overshot || synthesized.truncated,
+      truncated,
     };
   } finally {
     await handle.close();
@@ -299,33 +392,45 @@ export async function getWorkspaceGitDiff(
 
   const resolvedRoot = resolve(root);
   const { realPath, posixRelPath } = await resolveWorkspaceGitTarget(resolvedRoot, relPathParam);
-  const [{ isGitRepo, prefix }, statusRes] = await Promise.all([
+  const [{ isGitRepo, prefix }, wsStatus] = await Promise.all([
     detectGitRepo(resolvedRoot),
-    runGit(resolvedRoot, ["status", "--porcelain=v1", "-z", "-uall", "--", posixRelPath]),
+    getSingleWorkspaceGitStatus(workspace, resolvedRoot),
   ]);
   if (!isGitRepo) {
     return { workspace, relPath: posixRelPath, diff: "", binary: false, truncated: false };
   }
-  const entry = statusRes.ok
-    ? parseGitStatusPorcelain(statusRes.stdout, prefix).find(
-        (item) => item.relPath === posixRelPath,
-      )
-    : undefined;
+  const entry = wsStatus.entries.find((item) => item.relPath === posixRelPath);
   const status = entry?.status;
+  const prevRelPath = entry?.prevRelPath;
+  const meta = {
+    ...(prevRelPath ? { prevRelPath } : {}),
+    ...(status ? { status } : {}),
+  };
 
   if (status === "U" && realPath) {
     const result = await readUntrackedFileDiff(realPath, posixRelPath);
-    return { workspace, relPath: posixRelPath, status, ...result };
+    return { workspace, relPath: posixRelPath, ...meta, ...result };
   }
 
-  let diffRes = await runGit(resolvedRoot, [
-    "diff",
-    "--no-color",
-    "--no-ext-diff",
-    "HEAD",
-    "--",
-    posixRelPath,
+  const normalizedPrefix = prefix.replaceAll("\\", "/").replace(/^\/+/, "");
+  const headRepoPath = `${normalizedPrefix}${prevRelPath ?? posixRelPath}`;
+  const diffTargets = prevRelPath ? [prevRelPath, posixRelPath] : [posixRelPath];
+
+  const [oldBlob, newBlob, initialDiffRes] = await Promise.all([
+    readGitHeadBlob(resolvedRoot, headRepoPath),
+    realPath ? readWorkspaceBlob(realPath) : Promise.resolve<TextBlobResult>({ kind: "missing" }),
+    runGit(resolvedRoot, [
+      "diff",
+      "--no-color",
+      "--no-ext-diff",
+      "-M",
+      "HEAD",
+      "--",
+      ...diffTargets,
+    ]),
   ]);
+
+  let diffRes = initialDiffRes;
   if (
     !diffRes.ok &&
     /unknown revision|ambiguous argument 'HEAD'|bad revision/i.test(diffRes.stderr)
@@ -334,34 +439,64 @@ export async function getWorkspaceGitDiff(
       "diff",
       "--no-color",
       "--no-ext-diff",
+      "-M",
       "--cached",
       "--",
-      posixRelPath,
+      ...diffTargets,
     ]);
     diffRes =
       cached.ok && cached.stdout.length > 0
         ? cached
-        : await runGit(resolvedRoot, ["diff", "--no-color", "--no-ext-diff", "--", posixRelPath]);
+        : await runGit(resolvedRoot, [
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "-M",
+            "--",
+            ...diffTargets,
+          ]);
   }
+
+  if (
+    oldBlob.kind === "binary" ||
+    newBlob.kind === "binary" ||
+    (diffRes.ok && isBinaryDiffOutput(diffRes.stdout))
+  ) {
+    return {
+      workspace,
+      relPath: posixRelPath,
+      ...meta,
+      diff: "",
+      binary: true,
+      truncated: false,
+    };
+  }
+
+  const canProvideFullContents =
+    oldBlob.kind !== "too-large" &&
+    newBlob.kind !== "too-large" &&
+    (oldBlob.kind === "text" || newBlob.kind === "text");
+  const oldContent = canProvideFullContents
+    ? oldBlob.kind === "text"
+      ? oldBlob.text
+      : null
+    : undefined;
+  const newContent = canProvideFullContents
+    ? newBlob.kind === "text"
+      ? newBlob.text
+      : null
+    : undefined;
+  const hasFullContentDiff =
+    canProvideFullContents && (oldContent !== newContent || prevRelPath !== undefined);
 
   if (!diffRes.ok) {
     return {
       workspace,
       relPath: posixRelPath,
-      ...(status ? { status } : {}),
+      ...meta,
       diff: "",
+      ...(hasFullContentDiff ? { oldContent, newContent } : {}),
       binary: false,
-      truncated: false,
-    };
-  }
-
-  if (isBinaryDiffOutput(diffRes.stdout)) {
-    return {
-      workspace,
-      relPath: posixRelPath,
-      ...(status ? { status } : {}),
-      diff: "",
-      binary: true,
       truncated: false,
     };
   }
@@ -370,9 +505,10 @@ export async function getWorkspaceGitDiff(
   return {
     workspace,
     relPath: posixRelPath,
-    ...(status ? { status } : {}),
+    ...meta,
     diff: capped.diff,
+    ...(hasFullContentDiff ? { oldContent, newContent } : {}),
     binary: false,
-    truncated: capped.truncated,
+    truncated: hasFullContentDiff ? false : capped.truncated,
   };
 }

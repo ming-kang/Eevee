@@ -27,6 +27,8 @@
     "@earendil-works/elanor-fonts": "0.1.0",
     "@eevee/protocol": "0.0.1",
     "@lezer/highlight": "1.2.5",
+    "@pierre/diffs": "1.7.3",
+    "@pierre/trees": "1.1.1",
     "katex": "0.19.1",
     "lowlight": "3.3.0",
     "lucide-react": "1.88.0",

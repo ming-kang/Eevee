@@ -15,7 +15,7 @@
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
   }
-  code, pre, kbd, samp, .diff-table {
+  code, pre, kbd, samp {
     font-family: var(--ev-font-mono);
     font-feature-settings: "calt";
     font-variant-numeric: tabular-nums;
@@ -576,55 +576,41 @@
   .file-explorer-tools .search { @apply flex min-w-0 items-center; }
   .file-explorer-tools .search svg { @apply left-2.5 top-1/2 -translate-y-1/2; }
   .file-explorer-tools .icon { @apply size-7; }
-  .file-list { @apply p-2; }
-  .file-tree { @apply relative; }
-  .file-tree-row {
-    @apply h-[30px] min-h-0 gap-1.5 rounded-md py-0 pr-2 text-[13px];
-    padding-left: calc(0.5rem + var(--tree-depth, 0) * 14px);
-    background-image: repeating-linear-gradient(
-      to right,
-      transparent 0,
-      transparent 13px,
-      color-mix(in oklab, var(--ev-border) 55%, transparent) 13px,
-      color-mix(in oklab, var(--ev-border) 55%, transparent) 14px
-    );
-    background-repeat: no-repeat;
-    background-position: 0.75rem 0;
-    background-size: calc(var(--tree-depth, 0) * 14px) 100%;
+  .file-tree-viewport { @apply flex min-h-0 flex-1 flex-col overflow-hidden bg-canvas; }
+  .file-tree-host { @apply min-h-0 flex-1 overflow-hidden pt-1; }
+  .file-tree-footer {
+    @apply shrink-0 border-t border-line bg-surface px-3 py-1.5 text-xs text-muted;
   }
-  .file-tree-row.file-row {
-    padding-left: calc(1.55rem + var(--tree-depth, 0) * 14px);
-  }
-  .file-tree-row[data-ignored="true"] { @apply opacity-55; }
-  .file-tree-row[data-git="M"] > span:first-of-type { color: var(--ev-warning-fg); }
-  .file-tree-row[data-git="A"] > span:first-of-type,
-  .file-tree-row[data-git="U"] > span:first-of-type { color: var(--ev-positive); }
-  .file-tree-row[data-git="D"] > span:first-of-type { color: var(--ev-danger); text-decoration: line-through; }
-  .file-tree-row[data-git="R"] > span:first-of-type { color: var(--ev-ansi-blue); }
-  .file-root-row { @apply text-xs font-semibold tracking-tight text-muted; }
-  .file-tree-spin { @apply ml-1 size-3 shrink-0 text-subtle; }
-  .file-tree-notice {
-    @apply flex h-[30px] items-center pr-2 text-xs text-subtle italic;
-    padding-left: calc(1.55rem + var(--tree-depth, 0) * 14px);
-  }
-  .file-tree-notice.is-error { color: var(--ev-danger); font-style: normal; }
-  .file-group + .file-group { @apply mt-2; }
-  .file-group h2 { @apply flex items-center gap-2 px-2.5 py-2 text-xs text-subtle; }
-  .file-group .row { @apply min-h-8 gap-2 py-1; }
-  .file-folder { @apply font-medium; }
-  .file-folder > svg:first-child { @apply size-3 text-subtle; }
-  .file-result-path { @apply block text-xs text-muted; }
-  .git-badge {
-    @apply ml-auto shrink-0 font-mono text-[11px] font-semibold leading-none;
-  }
-  .git-badge[data-git="M"] { color: var(--ev-warning-fg); }
-  .git-badge[data-git="A"], .git-badge[data-git="U"] { color: var(--ev-positive); }
-  .git-badge[data-git="D"] { color: var(--ev-danger); }
-  .git-badge[data-git="R"] { color: var(--ev-ansi-blue); }
-  .git-folder-dot {
-    @apply ml-auto size-1.5 shrink-0 rounded-full;
-    background: var(--ev-warning-fg);
-    opacity: 0.7;
+  .pierre-file-tree {
+    display: block;
+    height: 100%;
+    width: 100%;
+    --trees-bg-override: var(--ev-canvas);
+    --trees-fg-override: var(--ev-fg);
+    --trees-fg-muted-override: var(--ev-subtle);
+    --trees-bg-muted-override: var(--ev-hover);
+    --trees-accent-override: var(--ev-accent);
+    --trees-selected-bg-override: var(--ev-accent-soft);
+    --trees-selected-fg-override: var(--ev-fg);
+    --trees-selected-focused-border-color-override: color-mix(in oklab, var(--ev-accent) 48%, transparent);
+    --trees-focus-ring-color-override: var(--ev-accent);
+    --trees-border-color-override: var(--ev-border);
+    --trees-indent-guide-bg-override: var(--ev-border-strong);
+    --trees-scrollbar-thumb-override: var(--ev-scrollbar);
+    --trees-font-family-override: var(--ev-font-system-sans);
+    --trees-font-size-override: 13px;
+    --trees-border-radius-override: 7px;
+    --trees-padding-inline-override: 8px;
+    --trees-item-padding-x-override: 6px;
+    --trees-item-margin-x-override: 2px;
+    --trees-item-row-gap-override: 6px;
+    --trees-level-gap-override: 12px;
+    --trees-status-modified-override: var(--ev-warning-fg);
+    --trees-status-added-override: var(--ev-positive);
+    --trees-status-untracked-override: var(--ev-positive);
+    --trees-status-deleted-override: var(--ev-danger);
+    --trees-status-renamed-override: var(--ev-ansi-blue);
+    --trees-status-ignored-override: var(--ev-subtle);
   }
   .git-changed-chip {
     @apply inline-flex shrink-0 items-center rounded-md border border-line bg-surface px-2 py-1 text-xs font-medium text-muted tabular-nums whitespace-nowrap transition-colors hover:border-line-strong hover:text-ink;
@@ -638,42 +624,57 @@
   .file-diff-banner {
     @apply border-b border-line bg-surface px-3 py-1.5 text-xs text-muted;
   }
-  .diff-view {
-    @apply min-h-0 flex-1 overflow-auto bg-canvas font-mono text-[12.5px] leading-relaxed;
+  .pierre-diff-toolbar {
+    @apply flex shrink-0 items-center gap-2 border-b border-line bg-canvas px-2.5 py-1.5;
   }
-  .diff-table {
-    @apply w-full border-collapse;
+  .pierre-diff-segment {
+    @apply m-0 inline-flex shrink-0 items-center gap-0.5 rounded-lg border-0 p-0.5;
+    background: var(--ev-segment-track);
   }
-  .diff-line td {
-    @apply px-2 py-0.5 align-top whitespace-pre;
+  .pierre-diff-segment .tab {
+    @apply inline-flex h-6 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted;
   }
-  .diff-gutter {
-    @apply w-10 select-none text-right text-[11px] text-subtle tabular-nums;
+  .pierre-diff-segment .tab svg { @apply size-3.5; }
+  .pierre-diff-segment .tab[aria-pressed="true"] {
+    background: var(--ev-segment-active);
+    color: var(--ev-fg);
+    box-shadow: var(--ev-shadow-stroke);
   }
-  .diff-sign {
-    @apply w-5 select-none text-center;
+  .pierre-diff-rename {
+    @apply min-w-0 flex-1 font-mono text-[11px] text-muted;
   }
-  .diff-code {
-    @apply w-full pr-4;
+  .pierre-diff-actions {
+    @apply ml-auto flex shrink-0 items-center gap-1;
   }
-  .diff-line[data-kind="hunk"] td {
-    @apply border-y border-line bg-surface py-1 text-xs text-muted;
+  .pierre-diff-actions .icon { @apply size-7; }
+  .pierre-diff-actions .icon[aria-pressed="true"] {
+    background: var(--ev-accent-soft);
+    color: var(--ev-accent);
   }
-  .diff-line[data-kind="meta"] td {
-    @apply text-xs text-subtle italic;
+  .pierre-diff-scroll {
+    @apply min-h-0 flex-1 overflow-auto bg-canvas;
   }
-  .diff-line[data-kind="add"] {
-    background: var(--ev-positive-soft);
+  .pierre-code-shell {
+    @apply relative flex min-h-0 flex-1 flex-col overflow-hidden bg-canvas;
   }
-  .diff-line[data-kind="add"] .diff-sign {
-    color: var(--ev-positive);
+  .pierre-code-floating-quote {
+    @apply pointer-events-none absolute top-2.5 right-3 z-10;
   }
-  .diff-line[data-kind="del"] {
-    background: var(--ev-danger-soft);
+  .pierre-code-floating-quote > .pierre-quote-pill {
+    @apply pointer-events-auto;
+    box-shadow: var(--ev-shadow-panel);
   }
-  .diff-line[data-kind="del"] .diff-sign {
-    color: var(--ev-danger);
+  .pierre-quote-pill {
+    @apply inline-flex items-center overflow-hidden rounded-md border border-line-strong bg-surface text-xs font-medium text-ink;
   }
+  .pierre-quote-btn {
+    @apply inline-flex h-6 items-center gap-1.5 px-2 text-xs font-medium text-ink transition-colors hover:bg-fill;
+  }
+  .pierre-quote-btn svg { @apply size-3 text-accent; }
+  .pierre-quote-clear {
+    @apply grid h-6 w-6 place-items-center border-l border-line text-muted transition-colors hover:bg-fill hover:text-ink;
+  }
+  .pierre-quote-clear svg { @apply size-3; }
   .workspace-switcher { @apply grid gap-1.5 border-b border-line px-3 py-2; }
   .workspace-path { @apply pl-6 text-xs text-muted; }
   input.note-title { @apply grow border-0 px-1 font-semibold; }
