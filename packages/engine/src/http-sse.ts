@@ -6,6 +6,9 @@ import type { Engine, LoginSseFrame, PoolStateEvent } from "./engine.ts";
 import type { StreamTaskQuery } from "./http-io.ts";
 
 const SSE_KEEPALIVE_MS = 20_000;
+const SSE_STALL_TIMEOUT_MS = 5_000;
+const SSE_MAX_BUFFERED_FRAMES = 256;
+const SSE_MAX_BUFFERED_BYTES = 4 * 1024 * 1024;
 
 export type SseStreamDeps = {
   readonly engine: Engine;
@@ -79,24 +82,13 @@ function cachedProjectSummary(state: Extract<PoolStateEvent, { type: "state" }>[
   return cached;
 }
 
-function writeSseEvent(
-  res: ServerResponse,
-  event: string,
-  data: unknown,
-  id?: string | number,
-): void {
-  if (res.writableEnded || res.destroyed) return;
+function encodeSseEvent({ event, data, id }: SseFrame): string {
   const prefix =
     id === undefined ? `event: ${event}\ndata: ` : `id: ${String(id)}\nevent: ${event}\ndata: `;
-  res.write(`${prefix}${JSON.stringify(data)}\n\n`);
+  return `${prefix}${JSON.stringify(data)}\n\n`;
 }
 
-function writeSseComment(res: ServerResponse, comment: string): void {
-  if (res.writableEnded || res.destroyed) return;
-  res.write(`: ${comment}\n\n`);
-}
-
-function openSseHeaders(res: ServerResponse): ReturnType<typeof setInterval> {
+function openSseHeaders(res: ServerResponse): void {
   res.setTimeout(0);
   res.writeHead(200, {
     "Content-Type": "text/event-stream; charset=utf-8",
@@ -105,11 +97,6 @@ function openSseHeaders(res: ServerResponse): ReturnType<typeof setInterval> {
     "X-Accel-Buffering": "no",
   });
   res.flushHeaders();
-  const keepalive = setInterval(() => {
-    writeSseComment(res, "keepalive");
-  }, SSE_KEEPALIVE_MS);
-  keepalive.unref?.();
-  return keepalive;
 }
 
 class SseStream {
@@ -117,13 +104,15 @@ class SseStream {
   readonly #res: ServerResponse;
   readonly #isClosing: () => boolean;
   readonly #trackCloser: SseStreamDeps["trackCloser"];
-  readonly #buffered: SseFrame[] = [];
+  readonly #buffered: { text: string; terminal: boolean }[] = [];
   readonly #disposers: (() => Promise<void> | void)[] = [];
   #opened = false;
   #ready = false;
   #ended = false;
   #disposed = false;
+  #bufferedBytes = 0;
   #keepalive: ReturnType<typeof setInterval> | undefined;
+  #stall: ReturnType<typeof setTimeout> | undefined;
   #untrackCloser: () => void = () => {};
   #onServerClose: (() => SseFrame | undefined) | undefined;
 
@@ -186,7 +175,9 @@ class SseStream {
     }
     this.#opened = true;
     this.#onServerClose = options.onServerClose;
-    this.#keepalive = openSseHeaders(this.#res);
+    openSseHeaders(this.#res);
+    this.#keepalive = setInterval(() => this.#write(": keepalive\n\n"), SSE_KEEPALIVE_MS);
+    this.#keepalive.unref();
     this.#untrackCloser = this.#trackCloser(async () => {
       const frame = this.#ended ? undefined : this.#onServerClose?.();
       await this.finish(frame);
@@ -202,24 +193,38 @@ class SseStream {
     this.#ready = true;
     for (const frame of this.#buffered) {
       if (this.#ended) break;
-      this.#emit(frame);
+      this.#emit(frame.text, frame.terminal);
     }
     this.#buffered.length = 0;
+    this.#bufferedBytes = 0;
   }
 
   send(event: string, data: unknown, id?: string | number, terminal = false): void {
     if (this.#ended) return;
-    const frame: SseFrame = {
+    const text = encodeSseEvent({
       event,
       data,
       ...(id === undefined ? {} : { id }),
-      ...(terminal ? { terminal: true } : {}),
-    };
+    });
     if (!this.#ready) {
-      this.#buffered.push(frame);
+      const bytes = Buffer.byteLength(text);
+      if (
+        this.#buffered.length >= SSE_MAX_BUFFERED_FRAMES ||
+        this.#bufferedBytes + bytes > SSE_MAX_BUFFERED_BYTES
+      ) {
+        this.disconnect();
+        return;
+      }
+      this.#bufferedBytes += bytes;
+      this.#buffered.push({ text, terminal });
       return;
     }
-    this.#emit(frame);
+    this.#emit(text, terminal);
+  }
+
+  disconnect(): void {
+    this.#res.destroy();
+    void this.finish();
   }
 
   async finish(terminalFrame?: SseFrame): Promise<void> {
@@ -231,8 +236,11 @@ class SseStream {
       this.#keepalive = undefined;
     }
     this.#buffered.length = 0;
+    this.#bufferedBytes = 0;
+    this.#onDrain();
+    this.#res.off("drain", this.#onDrain);
     if (terminalFrame !== undefined) {
-      writeSseEvent(this.#res, terminalFrame.event, terminalFrame.data, terminalFrame.id);
+      this.#write(encodeSseEvent(terminalFrame));
     }
     if (!this.#res.writableEnded && !this.#res.destroyed) {
       this.#res.end();
@@ -240,10 +248,28 @@ class SseStream {
     await this.dispose();
   }
 
-  #emit(frame: SseFrame): void {
-    writeSseEvent(this.#res, frame.event, frame.data, frame.id);
-    if (frame.terminal) {
+  #emit(text: string, terminal: boolean): void {
+    this.#write(text);
+    if (terminal) {
       void this.finish();
+    }
+  }
+
+  #onDrain = (): void => {
+    if (this.#stall !== undefined) clearTimeout(this.#stall);
+    this.#stall = undefined;
+  };
+
+  #write(text: string): void {
+    if (this.#res.writableEnded || this.#res.destroyed) return;
+    if (this.#res.writableLength + Buffer.byteLength(text) > SSE_MAX_BUFFERED_BYTES) {
+      this.disconnect();
+      return;
+    }
+    if (!this.#res.write(text) && !this.#ended && this.#stall === undefined) {
+      this.#stall = setTimeout(() => this.disconnect(), SSE_STALL_TIMEOUT_MS);
+      this.#stall.unref();
+      this.#res.once("drain", this.#onDrain);
     }
   }
 }
@@ -345,6 +371,11 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
         engine.subscribeStateEvents((event) => {
           if (stream.ended) return;
           if (!snapshotReady) {
+            if (pending.length >= SSE_MAX_BUFFERED_FRAMES) {
+              pending.length = 0;
+              stream.disconnect();
+              return;
+            }
             pending.push(event);
             return;
           }
@@ -433,6 +464,7 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
       stream.flush();
       const initialId = watch.value.entries.at(-1)?.id ?? watch.value.before;
       stream.send("snapshot", { view: watch.value }, initialId);
+      if (stream.ended) return;
 
       watch.start(async (call) => {
         if (stream.ended) return;
@@ -498,6 +530,7 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
 
       stream.flush();
       stream.send("snapshot", taskStream.snapshot);
+      if (stream.ended) return;
 
       if (taskStream.terminal) {
         await stream.finish({ event: "end", data: { reason: "terminal" } });

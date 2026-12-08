@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
 import { EeveeApiError, EeveeClient } from "@eevee/protocol/client";
 import { startForegroundEngine } from "../src/server.ts";
-import { parseGitStatusPorcelain, synthesizeUntrackedDiff } from "../src/workspace-git.ts";
+import {
+  getProjectGitStatus,
+  getWorkspaceGitDiff,
+  parseGitStatusPorcelain,
+  synthesizeUntrackedDiff,
+} from "../src/workspace-git.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -141,8 +146,7 @@ test("git status and diff HTTP endpoints handle non-git workspaces, changes, and
       assert.equal(modifiedDiff.truncated, false);
       assert.equal(modifiedDiff.oldContent, "export const v = 1;\n");
       assert.equal(modifiedDiff.newContent, "export const v = 2;\n");
-      assert.match(modifiedDiff.diff, /-export const v = 1;/);
-      assert.match(modifiedDiff.diff, /\+export const v = 2;/);
+      assert.equal(modifiedDiff.diff, "");
 
       const deletedDiff = await client.getWorkspaceGitDiff(project.id, {
         workspace: 1,
@@ -151,7 +155,7 @@ test("git status and diff HTTP endpoints handle non-git workspaces, changes, and
       assert.equal(deletedDiff.status, "D");
       assert.equal(deletedDiff.oldContent, "export const gone = true;\n");
       assert.equal(deletedDiff.newContent, null);
-      assert.match(deletedDiff.diff, /-export const gone = true;/);
+      assert.equal(deletedDiff.diff, "");
 
       const renamedDiff = await client.getWorkspaceGitDiff(project.id, {
         workspace: 1,
@@ -170,8 +174,7 @@ test("git status and diff HTTP endpoints handle non-git workspaces, changes, and
       assert.equal(untrackedDiff.binary, false);
       assert.equal(untrackedDiff.oldContent, null);
       assert.equal(untrackedDiff.newContent, "export const fresh = 1;\n");
-      assert.match(untrackedDiff.diff, /\+\+\+ b\/src\/untracked\.ts/);
-      assert.match(untrackedDiff.diff, /\+export const fresh = 1;/);
+      assert.equal(untrackedDiff.diff, "");
 
       const binaryDiff = await client.getWorkspaceGitDiff(project.id, {
         workspace: 1,
@@ -200,5 +203,126 @@ test("git status and diff HTTP endpoints handle non-git workspaces, changes, and
     } finally {
       await engine.close();
     }
+  });
+});
+
+test("large Git rewrites retain a capped patch without inventing a missing HEAD blob", async () => {
+  await withTempDir(async (dir) => {
+    await git(dir, "init");
+    await writeFile(join(dir, "large.txt"), "a\n".repeat(1_200_000));
+    await git(dir, "add", ".");
+    await git(dir, "commit", "-m", "initial");
+
+    for (const replacement of ["b\n".repeat(1_200_000), "new!\n"]) {
+      await writeFile(join(dir, "large.txt"), replacement);
+      const result = await getWorkspaceGitDiff([dir], "0", "large.txt");
+      assert.equal(result.status, "M");
+      assert.equal(result.truncated, true);
+      assert.equal(result.oldContent, undefined);
+      assert.equal(result.newContent, undefined);
+      assert.match(result.diff, /@@/);
+      assert.ok(Buffer.byteLength(result.diff) <= 512 * 1024);
+    }
+  });
+});
+
+test("ordinary file diffs discover the repository once and use literal scoped status", async () => {
+  await withTempDir(async (dir) => {
+    await git(dir, "init");
+    await writeFile(join(dir, "one.txt"), "before\n");
+    await git(dir, "add", ".");
+    await git(dir, "commit", "-m", "initial");
+    await writeFile(join(dir, "one.txt"), "after\n");
+    await writeFile(join(dir, "unrelated.txt"), "");
+    const trace = join(dir, "trace.jsonl");
+    const oldTrace = process.env.GIT_TRACE2_EVENT;
+    process.env.GIT_TRACE2_EVENT = trace;
+    try {
+      const diff = await getWorkspaceGitDiff([dir], "0", "one.txt");
+      assert.equal(diff.oldContent, "before\n");
+      assert.equal(diff.newContent, "after\n");
+      assert.equal(diff.diff, "");
+    } finally {
+      if (oldTrace === undefined) delete process.env.GIT_TRACE2_EVENT;
+      else process.env.GIT_TRACE2_EVENT = oldTrace;
+    }
+    const args = (await readFile(trace, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { event: string; argv?: string[] })
+      .filter((item) => item.event === "start")
+      .map((item) => item.argv ?? []);
+    assert.equal(args.filter((argv) => argv.includes("rev-parse")).length, 1);
+    assert.deepEqual(
+      args.filter((argv) => argv.includes("status")).map((argv) => argv.at(-1)),
+      ["one.txt"],
+    );
+    assert.deepEqual(
+      args.filter((argv) => argv.includes("diff")).map((argv) => argv.includes("--numstat")),
+      [true],
+    );
+  });
+});
+
+test("Git keeps mode-only and empty addition metadata", async () => {
+  await withTempDir(async (dir) => {
+    await git(dir, "init");
+    await writeFile(join(dir, "mode.txt"), "unchanged\n");
+    await git(dir, "add", ".");
+    await git(dir, "commit", "-m", "initial");
+    await git(dir, "config", "core.filemode", "false");
+    await git(dir, "update-index", "--chmod=+x", "mode.txt");
+    const mode = await getWorkspaceGitDiff([dir], "0", "mode.txt");
+    assert.match(mode.diff, /old mode 100644\nnew mode 100755/);
+    await writeFile(join(dir, "empty.txt"), "");
+    await git(dir, "add", "empty.txt");
+    const empty = await getWorkspaceGitDiff([dir], "0", "empty.txt");
+    assert.match(empty.diff, /new file mode/);
+    assert.equal(empty.oldContent, null);
+    assert.equal(empty.newContent, "");
+    assert.equal(empty.truncated, false);
+  });
+});
+
+test("untracked previews trim incomplete UTF-8 sequences and ignore patch overhead for full contents", async () => {
+  await withTempDir(async (dir) => {
+    await git(dir, "init");
+    const cap = 512 * 1024;
+    for (const scalar of ["é", "界", "💡"]) {
+      await writeFile(join(dir, "new.txt"), `${"a\n".repeat(cap / 2 - 1)}x${scalar}\n`);
+      const result = await getWorkspaceGitDiff([dir], "0", "new.txt");
+      assert.equal(result.binary, false);
+      assert.equal(result.truncated, true);
+      assert.match(result.diff, /@@/);
+    }
+    const content = "a\n".repeat(cap / 2);
+    await writeFile(join(dir, "new.txt"), content);
+    const complete = await getWorkspaceGitDiff([dir], "0", "new.txt");
+    assert.equal(complete.newContent, content);
+    assert.equal(complete.truncated, false);
+    assert.equal(complete.diff, "");
+  });
+});
+
+test("Git preserves literal POSIX backslashes through rename and nested workspace lookup", {
+  skip: process.platform === "win32",
+}, async () => {
+  await withTempDir(async (dir) => {
+    const workspace = join(dir, "root\\with-space ");
+    await mkdir(workspace);
+    await git(dir, "init");
+    await writeFile(join(workspace, "before\\name.txt"), "before\n");
+    await git(dir, "add", ".");
+    await git(dir, "commit", "-m", "initial");
+    await git(workspace, "mv", "before\\name.txt", "after\\name.txt");
+    await writeFile(join(workspace, "after\\name.txt"), "after\n");
+    const status = await getProjectGitStatus([workspace]);
+    assert.deepEqual(status.workspaces[0]?.entries, [
+      { relPath: "after\\name.txt", prevRelPath: "before\\name.txt", status: "R" },
+    ]);
+    const result = await getWorkspaceGitDiff([workspace], "0", "after\\name.txt");
+    assert.equal(result.prevRelPath, "before\\name.txt");
+    assert.equal(result.oldContent, "before\n");
+    assert.equal(result.newContent, "after\n");
   });
 });

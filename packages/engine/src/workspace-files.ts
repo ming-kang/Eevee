@@ -1,5 +1,5 @@
-import type { Dirent, Stats } from "node:fs";
-import { access, constants, readdir, readFile, realpath, stat } from "node:fs/promises";
+import type { Stats } from "node:fs";
+import { access, constants, lstat, opendir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createIgnoreRule, errorCode, type IgnoreRule, isIgnoredByRules } from "@eevee/agent";
 import type { ProjectFileTreeResponse, WorkspaceFile } from "@eevee/protocol";
@@ -181,10 +181,33 @@ type CachedWorkspace = {
 type SearchHit = {
   readonly entry: IndexedWorkspaceFile;
   readonly workspace: number;
-  readonly dir: string;
   readonly label: string;
   readonly rank: number;
 };
+
+function compareHits(a: SearchHit, b: SearchHit): number {
+  return (
+    a.rank - b.rank ||
+    a.entry.depth - b.entry.depth ||
+    a.entry.name.length - b.entry.name.length ||
+    FILE_LABEL_COLLATOR.compare(a.label, b.label)
+  );
+}
+
+function selectHit(hits: SearchHit[], hit: SearchHit, limit: number): void {
+  const last = hits.at(-1);
+  if (hits.length === limit && last !== undefined && compareHits(hit, last) >= 0) return;
+  let lo = 0;
+  let hi = hits.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    const candidate = hits[mid];
+    if (candidate !== undefined && compareHits(hit, candidate) < 0) hi = mid;
+    else lo = mid + 1;
+  }
+  hits.splice(lo, 0, hit);
+  if (hits.length > limit) hits.pop();
+}
 
 async function readIgnoreRule(dir: string, relBase: string): Promise<IgnoreRule | undefined> {
   try {
@@ -237,10 +260,10 @@ async function buildWorkspaceSnapshot(
 ): Promise<CachedWorkspace> {
   const rootName = basename(resolvedRoot);
   let realRoot: string;
-  let rootEntries: Dirent[];
+  let rootDir: Awaited<ReturnType<typeof opendir>>;
   try {
     realRoot = await realpath(resolvedRoot);
-    rootEntries = await readdir(resolvedRoot, { withFileTypes: true });
+    rootDir = await opendir(resolvedRoot);
   } catch (error) {
     throw workspaceUnreadableError(resolvedRoot, error);
   }
@@ -254,10 +277,10 @@ async function buildWorkspaceSnapshot(
     readonly relDir: string;
     readonly depth: number;
     readonly rules: readonly IgnoreRule[];
-    readonly preloadedEntries?: readonly Dirent[];
+    readonly opened?: Awaited<ReturnType<typeof opendir>>;
   };
   let frontier: PendingDir[] = [
-    { dir: resolvedRoot, relDir: "", depth: 0, rules: [], preloadedEntries: rootEntries },
+    { dir: resolvedRoot, relDir: "", depth: 0, rules: [], opened: rootDir },
   ];
   let scanned = 0;
   let scanCapped = false;
@@ -281,20 +304,41 @@ async function buildWorkspaceSnapshot(
         const current = batch[index];
         if (current === undefined || current.depth > MAX_DEPTH) continue;
 
-        const entries =
-          current.preloadedEntries ??
-          (await readdir(current.dir, { withFileTypes: true }).catch(() => undefined));
-        if (entries === undefined) continue;
-        scanned += entries.length;
-
-        const hasGitignore = entries.some((entry) => entry.name === ".gitignore" && entry.isFile());
+        const dir = current.opened ?? (await opendir(current.dir).catch(() => undefined));
+        if (dir === undefined) continue;
+        const entries = [];
+        let directoryCapped = false;
+        try {
+          while (true) {
+            const entry = await dir.read();
+            if (entry === null) break;
+            if (scanned >= MAX_SCAN) {
+              directoryCapped = true;
+              break;
+            }
+            scanned += 1;
+            entries.push(entry);
+          }
+        } catch (error) {
+          if (current.opened) throw workspaceUnreadableError(resolvedRoot, error);
+          scanCapped = true;
+          continue;
+        } finally {
+          await dir.close();
+        }
+        if (directoryCapped) scanCapped = true;
+        const hasGitignore =
+          entries.some((entry) => entry.name === ".gitignore" && entry.isFile()) ||
+          (directoryCapped &&
+            (await lstat(join(current.dir, ".gitignore")).catch(() => undefined))?.isFile() ===
+              true);
         const dirIgnore = hasGitignore
           ? await readIgnoreRule(current.dir, current.relDir)
           : undefined;
         const rules = dirIgnore ? [...current.rules, dirIgnore] : current.rules;
 
         const subdirs: PendingDir[] = [];
-        const symlinks: Dirent[] = [];
+        const symlinks = [];
         let visibleChildCount = 0;
 
         for (const entry of entries) {
@@ -311,6 +355,8 @@ async function buildWorkspaceSnapshot(
                 depth: current.depth + 1,
                 rules,
               });
+            } else {
+              scanCapped = true;
             }
             continue;
           }
@@ -335,57 +381,51 @@ async function buildWorkspaceSnapshot(
           }
         }
 
-        if (symlinks.length > 0) {
-          const resolvedLinks = await Promise.all(
-            symlinks.map(async (entry) => {
-              const candidate = join(current.dir, entry.name);
-              try {
-                const resolved = await realpath(candidate);
-                if (!isContainedIn(realRoot, resolved)) return undefined;
-                const info = await stat(resolved);
-                return { entry, info, absPath: resolved };
-              } catch {
-                return undefined;
-              }
-            }),
-          );
-          for (const item of resolvedLinks) {
-            if (!item) continue;
-            const relPath =
-              current.relDir === "" ? item.entry.name : `${current.relDir}/${item.entry.name}`;
-            if (item.info.isDirectory()) {
-              if (SKIP_DIRS.has(item.entry.name)) continue;
-              if (isIgnoredByRules(rules, relPath, true)) continue;
-              if (visitedRealDirs.has(item.absPath)) continue;
-              visitedRealDirs.add(item.absPath);
-              visibleChildCount += 1;
-              if (current.depth + 1 <= MAX_DEPTH) {
-                subdirs.push({
-                  dir: item.absPath,
-                  relDir: relPath,
-                  depth: current.depth + 1,
-                  rules,
-                });
-              }
-            } else if (item.info.isFile()) {
-              if (isIgnoredByRules(rules, relPath, false)) continue;
-              visibleChildCount += 1;
-              files.push({
-                relPath,
-                lowerRelPath: relPath.toLowerCase(),
-                name: item.entry.name,
-                lowerName: item.entry.name.toLowerCase(),
-                relDir: current.relDir,
-                depth: current.depth,
-                absPath: item.absPath,
-                mimeType: mimeForPath(item.entry.name),
-                size: undefined,
+        for (const entry of symlinks) {
+          let absPath: string;
+          let info: Stats;
+          try {
+            absPath = await realpath(join(current.dir, entry.name));
+            if (!isContainedIn(realRoot, absPath)) continue;
+            info = await stat(absPath);
+          } catch {
+            continue;
+          }
+          const relPath = current.relDir === "" ? entry.name : `${current.relDir}/${entry.name}`;
+          if (info.isDirectory()) {
+            if (SKIP_DIRS.has(entry.name)) continue;
+            if (isIgnoredByRules(rules, relPath, true)) continue;
+            if (visitedRealDirs.has(absPath)) continue;
+            visitedRealDirs.add(absPath);
+            visibleChildCount += 1;
+            if (current.depth + 1 <= MAX_DEPTH) {
+              subdirs.push({
+                dir: absPath,
+                relDir: relPath,
+                depth: current.depth + 1,
+                rules,
               });
+            } else {
+              scanCapped = true;
             }
+          } else if (info.isFile()) {
+            if (isIgnoredByRules(rules, relPath, false)) continue;
+            visibleChildCount += 1;
+            files.push({
+              relPath,
+              lowerRelPath: relPath.toLowerCase(),
+              name: entry.name,
+              lowerName: entry.name.toLowerCase(),
+              relDir: current.relDir,
+              depth: current.depth,
+              absPath,
+              mimeType: mimeForPath(entry.name),
+              size: undefined,
+            });
           }
         }
 
-        if (visibleChildCount === 0 && current.relDir !== "") {
+        if (!directoryCapped && visibleChildCount === 0 && current.relDir !== "") {
           emptyDirs.push(`${current.relDir}/`);
         }
 
@@ -425,16 +465,16 @@ async function buildWorkspaceSnapshot(
 export class WorkspaceFileIndex {
   readonly #cache = new Map<string, CachedWorkspace>();
   readonly #inflight = new Map<string, Promise<CachedWorkspace>>();
-  #generation = 0;
+  readonly #refreshing = new Set<string>();
 
   get size(): number {
     return this.#cache.size;
   }
 
   clear(): void {
-    this.#generation += 1;
     this.#cache.clear();
     this.#inflight.clear();
+    this.#refreshing.clear();
   }
 
   async search(
@@ -452,7 +492,7 @@ export class WorkspaceFileIndex {
       needle.length >= 2 && needle.includes(" ") ? needle.split(/\s+/).filter(Boolean) : undefined;
     const prefixed = workspaces.length > 1;
     const indexes = await Promise.all(workspaces.map((root) => this.#getSnapshot(root)));
-    const buckets: SearchHit[][] = [[], [], [], [], []];
+    const selected: SearchHit[] = [];
 
     for (let workspace = 0; workspace < indexes.length; workspace += 1) {
       const index = indexes[workspace];
@@ -465,33 +505,7 @@ export class WorkspaceFileIndex {
         const rank = rankOf(entry.lowerName, lowerLabel, needle, needleTokens);
         if (rank === undefined) continue;
         const label = prefixed ? `${index.rootName}/${entry.relPath}` : entry.relPath;
-        const dir = prefixed
-          ? entry.relDir === ""
-            ? index.rootName
-            : `${index.rootName}/${entry.relDir}`
-          : entry.relDir;
-        buckets[rank]?.push({ entry, workspace, dir, label, rank });
-      }
-    }
-
-    const compareHits = (a: SearchHit, b: SearchHit) =>
-      a.entry.depth - b.entry.depth ||
-      a.entry.name.length - b.entry.name.length ||
-      FILE_LABEL_COLLATOR.compare(a.label, b.label);
-
-    const selected: SearchHit[] = [];
-    for (let rank = 0; rank < buckets.length && selected.length < clampedLimit; rank += 1) {
-      const bucket = buckets[rank];
-      if (bucket === undefined || bucket.length === 0) continue;
-      bucket.sort(compareHits);
-      const remaining = clampedLimit - selected.length;
-      if (bucket.length <= remaining) {
-        selected.push(...bucket);
-      } else {
-        for (let i = 0; i < remaining; i += 1) {
-          const hit = bucket[i];
-          if (hit !== undefined) selected.push(hit);
-        }
+        selectHit(selected, { entry, workspace, label, rank }, clampedLimit);
       }
     }
     return Promise.all(
@@ -507,7 +521,7 @@ export class WorkspaceFileIndex {
           workspace: hit.workspace,
           path: hit.entry.relPath,
           name: hit.entry.name,
-          dir: hit.dir,
+          dir: prefixed ? hit.label.slice(0, -(hit.entry.name.length + 1)) : hit.entry.relDir,
           label: hit.label,
           mimeType: hit.entry.mimeType,
           size,
@@ -521,6 +535,7 @@ export class WorkspaceFileIndex {
       const resolvedRoot = resolve(root);
       this.#cache.delete(resolvedRoot);
       this.#inflight.delete(resolvedRoot);
+      this.#refreshing.delete(resolvedRoot);
     }
   }
 
@@ -543,13 +558,9 @@ export class WorkspaceFileIndex {
             return [{ workspace: opts.workspace, root }];
           })();
 
-    if (opts?.refresh) {
-      this.invalidate(selected.map((item) => item.root));
-    }
-
     const snapshots = await Promise.all(
       selected.map(async ({ workspace, root }) => {
-        const snapshot = await this.#getSnapshot(root);
+        const snapshot = await this.#getSnapshot(root, opts?.refresh);
         return {
           workspace,
           rootName: snapshot.rootName,
@@ -594,9 +605,13 @@ export class WorkspaceFileIndex {
     return rootStat;
   }
 
-  async #getSnapshot(root: string): Promise<CachedWorkspace> {
+  async #getSnapshot(root: string, refresh = false): Promise<CachedWorkspace> {
     const resolvedRoot = resolve(root);
     const rootStat = await this.#verifyReadableRoot(resolvedRoot);
+    if (refresh && !this.#refreshing.has(resolvedRoot)) {
+      this.invalidate([resolvedRoot]);
+      this.#refreshing.add(resolvedRoot);
+    }
     const cached = this.#cache.get(resolvedRoot);
     if (
       cached !== undefined &&
@@ -610,10 +625,9 @@ export class WorkspaceFileIndex {
     const inflight = this.#inflight.get(resolvedRoot);
     if (inflight !== undefined) return inflight;
 
-    const generation = this.#generation;
     const task = buildWorkspaceSnapshot(resolvedRoot, rootStat)
       .then((snapshot) => {
-        if (this.#generation === generation) {
+        if (this.#inflight.get(resolvedRoot) === task) {
           this.#put(resolvedRoot, snapshot);
         }
         return snapshot;
@@ -621,6 +635,7 @@ export class WorkspaceFileIndex {
       .finally(() => {
         if (this.#inflight.get(resolvedRoot) === task) {
           this.#inflight.delete(resolvedRoot);
+          this.#refreshing.delete(resolvedRoot);
         }
       });
     this.#inflight.set(resolvedRoot, task);

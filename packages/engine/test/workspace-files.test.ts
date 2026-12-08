@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {
+import fs, {
   chmod,
   mkdir,
   mkdtemp,
@@ -11,9 +11,10 @@ import {
   utimes,
   writeFile,
 } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import {
   createModels,
   fauxAssistantMessage,
@@ -32,6 +33,7 @@ import {
   searchWorkspaceFiles,
   startEngineHttpServer,
 } from "../src/index.ts";
+import { WorkspaceFileIndex } from "../src/workspace-files.ts";
 import { writeWorkspaceFile } from "../src/workspace-preview.ts";
 
 async function withTempDir(fn: (dir: string) => Promise<void>): Promise<void> {
@@ -42,6 +44,125 @@ async function withTempDir(fn: (dir: string) => Promise<void>): Promise<void> {
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
+
+test("an older scan cannot replace a forced refresh and concurrent refreshes share a scan", async () => {
+  await withTempDir(async (workspace) => {
+    const nested = join(workspace, "nested");
+    await mkdir(nested);
+    await writeFile(join(nested, "old.txt"), "");
+    const index = new WorkspaceFileIndex();
+    const listingCaptured = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const original = fs.opendir;
+    let nestedReads = 0;
+    const patch = mock.method(fs, "opendir", async (path: Parameters<typeof original>[0]) => {
+      const dir = await original(path);
+      if (path === nested && ++nestedReads === 1) {
+        const read = dir.read.bind(dir);
+        mock.method(dir, "read", async () => {
+          const entry = await read();
+          if (entry === null) {
+            listingCaptured.resolve();
+            await release.promise;
+          }
+          return entry;
+        });
+      }
+      return dir;
+    });
+    syncBuiltinESMExports();
+    try {
+      const initial = index.listTree([workspace]);
+      await listingCaptured.promise;
+      await writeFile(join(nested, "new.txt"), "");
+      const refreshes = await Promise.all([
+        index.listTree([workspace], { refresh: true }),
+        index.listTree([workspace], { refresh: true }),
+      ]);
+      assert.deepEqual(refreshes[0], refreshes[1]);
+      assert.deepEqual(refreshes[0].workspaces[0]?.paths, ["nested/new.txt", "nested/old.txt"]);
+      release.resolve();
+      assert.deepEqual((await initial).workspaces[0]?.paths, ["nested/old.txt"]);
+      assert.deepEqual((await index.listTree([workspace])).workspaces[0]?.paths, [
+        "nested/new.txt",
+        "nested/old.txt",
+      ]);
+      assert.equal(nestedReads, 2);
+    } finally {
+      release.resolve();
+      patch.mock.restore();
+      syncBuiltinESMExports();
+    }
+  });
+});
+
+test("a wide scan retains no more than the entry budget, including across workers", async () => {
+  await withTempDir(async (workspace) => {
+    for (const name of ["one", "two"]) {
+      const dir = join(workspace, name);
+      await mkdir(dir);
+      for (let i = 0; i < 16_000; i += 100) {
+        await Promise.all(
+          Array.from({ length: 100 }, (_, j) => writeFile(join(dir, `file-${i + j}.txt`), "")),
+        );
+      }
+    }
+    const tree = (await new WorkspaceFileIndex().listTree([workspace])).workspaces[0];
+    assert.equal(tree?.total, 29_998);
+    assert.equal(tree?.paths.length, 25_000);
+    assert.equal(tree?.truncated, true);
+  });
+});
+
+test("tree snapshots mark paths omitted by the depth limit", async () => {
+  await withTempDir(async (workspace) => {
+    const deep = join(workspace, ...Array.from({ length: 13 }, () => "dir"));
+    await mkdir(deep, { recursive: true });
+    await writeFile(join(deep, "hidden.txt"), "");
+    const { workspaces } = await listWorkspaceTree([workspace]);
+    assert.equal(workspaces[0]?.truncated, true);
+    assert.deepEqual(workspaces[0]?.paths, []);
+  });
+});
+
+test("symlink resolution is bounded across directory workers", {
+  skip: process.platform === "win32",
+}, async () => {
+  await withTempDir(async (workspace) => {
+    const target = join(workspace, "target.txt");
+    await writeFile(target, "");
+    for (const name of ["a", "b"]) {
+      const dir = join(workspace, name);
+      await mkdir(dir);
+      await Promise.all(
+        Array.from({ length: 20 }, (_, i) => symlink(target, join(dir, `link-${i}`))),
+      );
+    }
+    const original = fs.realpath;
+    let active = 0;
+    let peak = 0;
+    const patch = mock.method(fs, "realpath", async (path: Parameters<typeof original>[0]) => {
+      if (path === workspace) return original(path);
+      active += 1;
+      peak = Math.max(peak, active);
+      try {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        return await original(path);
+      } finally {
+        active -= 1;
+      }
+    });
+    syncBuiltinESMExports();
+    try {
+      const { workspaces } = await listWorkspaceTree([workspace]);
+      assert.equal(workspaces[0]?.total, 41);
+      assert.ok(peak <= 2, `resolved ${peak} links at once with two directory workers`);
+    } finally {
+      patch.mock.restore();
+      syncBuiltinESMExports();
+    }
+  });
+});
 
 test("writeWorkspaceFile replaces the file atomically and only one matching write wins", async () => {
   await withTempDir(async (workspace) => {
@@ -107,6 +228,9 @@ test("searchWorkspaceFiles respects ignore rules, skips vendor dirs, and ranks m
 
     const fuzzy = await searchWorkspaceFiles([ws1], "mrh", 10);
     assert.equal(fuzzy[0]?.path, "src/my-router-helper.ts");
+
+    const top = await searchWorkspaceFiles([ws1], "router", 1);
+    assert.deepEqual(top, single.slice(0, 1));
 
     const multiToken = await searchWorkspaceFiles([ws1, ws2], "lib ut", 10);
     assert.equal(multiToken[0]?.label, "lib/src/utils.ts");
