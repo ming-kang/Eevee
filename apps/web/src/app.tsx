@@ -66,6 +66,7 @@ import { readStorage, removeStorage, writeStorage } from "./storage.ts";
 import { THEME_PRESETS, useTheme } from "./theme.ts";
 import { showToast } from "./toast.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
+import { clearProjectDrafts } from "./use-draft.ts";
 import { useWorkbenchLayout } from "./workbench-layout.ts";
 
 const BoardDetail = lazy(() =>
@@ -166,14 +167,19 @@ function Workbench({
   );
   const error = useStream(
     connect,
-    useCallback((event: ProjectStateStreamEvent) => {
-      if (event.type === "state") setState(event.state);
-      if (event.type === "removed") {
-        setRemoved(true);
-        return true;
-      }
-      return undefined;
-    }, []),
+    useCallback(
+      (event: ProjectStateStreamEvent) => {
+        if (event.type === "state") setState(event.state);
+        if (event.type === "removed") {
+          clearProjectDrafts(project.id);
+          removeStorage(documentTabsKey(project.id));
+          setRemoved(true);
+          return true;
+        }
+        return undefined;
+      },
+      [project.id],
+    ),
   );
   const notes = state?.notes ?? EMPTY_NOTES;
   const loadedNotes = state?.notes;
@@ -1099,6 +1105,8 @@ export function App() {
               const adjacent = projects[index + 1] ?? projects[index - 1];
               setProjects((current) => current.filter((item) => item.id !== id));
               clearProjectIcon(id);
+              clearProjectDrafts(id);
+              removeStorage(documentTabsKey(id));
               if (project?.id === id) {
                 if (adjacent) select(adjacent.id);
                 else {

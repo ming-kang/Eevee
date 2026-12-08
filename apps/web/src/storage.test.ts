@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readStorage, readStorageJson, removeStorage, writeStorage } from "./storage.ts";
+import {
+  readStorage,
+  readStorageJson,
+  removeStorage,
+  removeStoragePrefix,
+  writeStorage,
+} from "./storage.ts";
 
 test("storage helpers tolerate a denied localStorage getter", (t) => {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "window");
@@ -35,4 +41,23 @@ test("storage helpers preserve existing data through quota errors and malformed 
   assert.deepEqual(readStorageJson("draft", { getItem: () => '{"text":"saved"}' }), {
     text: "saved",
   });
+});
+
+test("removeStoragePrefix clears only keys matching the prefix", () => {
+  const entries = new Map<string, string>([
+    ["eevee:draft:worker:harbor:w1", '{"text":"old"}'],
+    ["eevee:draft:worker:harbor:w2", '{"text":"older"}'],
+    ["eevee:draft:worker:other:w1", '{"text":"keep"}'],
+  ]);
+  const storage = {
+    get length() {
+      return entries.size;
+    },
+    key: (index: number) => [...entries.keys()][index] ?? null,
+    removeItem: (key: string) => {
+      entries.delete(key);
+    },
+  };
+  assert.equal(removeStoragePrefix("eevee:draft:worker:harbor:", storage), true);
+  assert.deepEqual([...entries.keys()], ["eevee:draft:worker:other:w1"]);
 });

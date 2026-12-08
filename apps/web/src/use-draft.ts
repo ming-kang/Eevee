@@ -8,11 +8,13 @@ import {
   readDraft,
   readDraftOverflow,
   reviseDraft,
+  routerDraftKey,
   submitDraft,
   withRequestId,
   writeDraft,
   writeDraftOverflow,
 } from "./drafts.ts";
+import { removeStorage, removeStoragePrefix } from "./storage.ts";
 
 const unsaved = "Draft is kept for this visit but could not be saved for reload.";
 const PERSIST_DEBOUNCE_MS = 250;
@@ -125,12 +127,38 @@ function openDraft(key: string) {
         update({ busy: false });
       }
     },
+    discard() {
+      if (persistTimer !== undefined) {
+        clearTimeout(persistTimer);
+        persistTimer = undefined;
+      }
+      dirty = false;
+      flushers.delete(flush);
+      overflow = false;
+      update({ draft: emptyDraft(), busy: false, error: "", storageError: "" });
+      removeStorage(key);
+      void storeOverflow(key).catch(() => undefined);
+    },
   };
 }
 
 export type DraftStore = ReturnType<typeof openDraft>;
 
 const drafts = new Map<string, DraftStore>();
+
+export function clearProjectDrafts(projectId: string) {
+  const routerKey = routerDraftKey(projectId);
+  const workerPrefix = `eevee:draft:worker:${projectId}:`;
+  for (const [key, store] of [...drafts]) {
+    if (key === routerKey || key.startsWith(workerPrefix)) {
+      store.discard();
+      drafts.delete(key);
+    }
+  }
+  removeStorage(routerKey);
+  removeStoragePrefix(workerPrefix);
+  void storeOverflow(routerKey).catch(() => undefined);
+}
 
 export function getDraftStore(key: string): DraftStore {
   let store = drafts.get(key);

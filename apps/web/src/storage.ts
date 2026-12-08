@@ -36,3 +36,21 @@ export function removeStorage(key: string, storage?: Pick<Storage, "removeItem">
     return false;
   }
 }
+
+export function removeStoragePrefix(
+  prefix: string,
+  storage?: Pick<Storage, "length" | "key" | "removeItem">,
+): boolean {
+  try {
+    const target = storage ?? window.localStorage;
+    const matched: string[] = [];
+    for (let index = 0; index < target.length; index++) {
+      const key = target.key(index);
+      if (key?.startsWith(prefix)) matched.push(key);
+    }
+    for (const key of matched) target.removeItem(key);
+    return true;
+  } catch {
+    return false;
+  }
+}
