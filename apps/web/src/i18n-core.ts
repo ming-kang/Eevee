@@ -528,7 +528,7 @@ const zhCN = {
   Paper: "纸笺",
   Slate: "岩灰",
   Graphite: "石墨",
-  Lagoon: "泻湖",
+  Lagoon: "潟湖",
   "Font size": "字体大小",
   Small: "小",
   Large: "大",
