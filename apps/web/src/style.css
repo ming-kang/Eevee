@@ -807,14 +807,7 @@
   .modal[open] { animation: ev-modal-fade var(--ev-fast) var(--ev-ease-out); }
   .modal { @apply inset-0 m-auto max-h-[90dvh] w-[min(34rem,calc(100vw-2rem))] rounded-2xl; }
   .modal::backdrop { background: var(--ev-backdrop); }
-  .memory-modal {
-    @apply overflow-hidden border border-line;
-    width: min(1100px, calc(100vw - 48px));
-    height: min(82dvh, 760px);
-  }
-  .memory-modal[open], .memory-modal .dialog-body, .memory-panel { @apply flex min-h-0 flex-1 flex-col; }
-  .memory-modal > .bar { @apply shrink-0; }
-  .memory-modal .dialog-body { @apply p-0; }
+  .memory-panel { @apply flex min-h-0 flex-1 flex-col; container-type: inline-size; }
   .memory-toolbar { @apply grid shrink-0 grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2 border-b border-line px-4 py-3 sm:px-5; }
   .memory-stats { @apply flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted tabular-nums; }
   .memory-status { @apply inline-flex items-center gap-1.5; }
@@ -851,8 +844,7 @@
   .memory-message { @apply text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere; }
   .memory-detail-children { @apply mt-5 grid gap-2; }
   .memory-detail-children h4 { @apply text-xs font-medium text-muted; }
-  @media (max-width: 640px) {
-    .memory-modal { width: calc(100vw - 24px); height: 90dvh; }
+  @container (max-width: 680px) {
     .memory-columns { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
     .memory-browser { @apply border-r-0 border-b; }
   }

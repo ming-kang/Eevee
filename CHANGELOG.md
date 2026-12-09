@@ -6,6 +6,10 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 
 ### Changed
 - Changed the default Engine port from `4173` to `13300` to avoid colliding with Vite preview servers.
+- Moved Memory from a modal dialog into the center pane alongside Router and Inbox, with container-responsive layout.
+
+### Fixed
+- Top-left project switcher menu now closes automatically when clicking outside or pressing `Escape`.
 
 ## [0.0.2] - 2026-12-09
 

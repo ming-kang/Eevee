@@ -1,6 +1,6 @@
 import type { MemoryForestNode, MemoryLeafKind, MemorySearchQueryOptions } from "@eevee/protocol";
-import { ChevronDown, ChevronRight, FileText, Folder, Search } from "lucide-react";
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { ChevronDown, ChevronRight, FileText, Folder, Search, Trees } from "lucide-react";
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useState } from "react";
 import { api, useAction, useQuery } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
@@ -178,7 +178,15 @@ function SpanDetail({ label, navigation }: { label: string; navigation: SpanNavi
 
 type Match = NonNullable<MemorySearchQueryOptions["match"]>;
 
-export function MemoryPanel({ projectId }: { projectId: string }) {
+export function MemoryPanel({
+  projectId,
+  start,
+  end,
+}: {
+  projectId: string;
+  start?: ReactNode;
+  end?: ReactNode;
+}) {
   const { t, locale } = useI18n();
   const [forestRevision, setForestRevision] = useState(0);
   const [selected, select] = useState<string>();
@@ -239,186 +247,197 @@ export function MemoryPanel({ projectId }: { projectId: string }) {
         : undefined;
 
   return (
-    <div className="memory-panel">
-      <div className="memory-toolbar">
-        <div className="memory-stats">
-          {data && (
-            <>
-              <span>{t("{count} leaves", { count: data.leafCount })}</span>
-              <span>{t("{count} nodes", { count: data.nodeCount })}</span>
-              {dreamerState && (
-                <span className="memory-status" data-state={dreamerState}>
-                  <span className="ev-dot" aria-hidden="true" />
-                  {t("Dreamer: {status}", { status: t(dreamerLabels[dreamerState]) })}
-                </span>
-              )}
-            </>
-          )}
+    <section className="pane memory-pane" aria-label={t("Memory")}>
+      <header className="bar">
+        <div className="header-lead">
+          {start}
+          <h1>
+            <Trees /> {t("Memory")}
+          </h1>
         </div>
-        <button type="button" className="button" disabled={action.busy} onClick={compact}>
-          {t(action.busy ? "Compacting" : "Compact now")}
-        </button>
-        {dreamerDetail && <p className="memory-feedback">{dreamerDetail}</p>}
-        <ErrorLine message={action.error || forest.error} />
-        {feedback && (
-          <p className="memory-feedback" role="status">
-            {t(
-              feedback.compacted === true
-                ? "Context compacted"
-                : feedback.compacted === false
-                  ? "No compaction performed"
-                  : "Compaction requested",
-            )}
-            {feedback.reason && ` · ${feedback.reason}`}
-          </p>
-        )}
-      </div>
-      <div className="memory-columns">
-        <section className="memory-browser" aria-label={t("Memory Forest")}>
-          <search>
-            <form
-              className="memory-search"
-              onSubmit={(event) => {
-                event.preventDefault();
-                setQuery(input.trim());
-              }}
-            >
-              <div className="memory-search-box">
-                <input
-                  type="search"
-                  aria-label={t("Search memory")}
-                  placeholder={t("Search memory")}
-                  value={input}
-                  onChange={(event) => {
-                    setInput(event.target.value);
-                    if (!event.target.value.trim()) setQuery("");
-                  }}
-                />
-                <button type="submit" className="button" aria-label={t("Search memory")}>
-                  <Search aria-hidden="true" />
-                </button>
-              </div>
-              <div className="memory-filters">
-                <select
-                  aria-label={t("Memory search match")}
-                  value={match}
-                  onChange={(event) => setMatch(event.target.value === "any" ? "any" : "all")}
-                >
-                  <option value="all">{t("All terms")}</option>
-                  <option value="any">{t("Any term")}</option>
-                </select>
-                <select
-                  aria-label={t("Memory message kind")}
-                  value={kind ?? ""}
-                  onChange={(event) => {
-                    const value = event.target.value;
-                    setKind(
-                      value === "user" || value === "assistant" || value === "tool"
-                        ? value
-                        : undefined,
-                    );
-                  }}
-                >
-                  <option value="">{t("All kinds")}</option>
-                  <option value="user">{t("User")}</option>
-                  <option value="assistant">{t("Assistant")}</option>
-                  <option value="tool">{t("Tool")}</option>
-                </select>
-              </div>
-            </form>
-          </search>
-          <div className="memory-list-heading">
-            <h3>{t(query ? "Search results" : "Memory Forest")}</h3>
-            {!query && !!data?.leafCount && (
-              <label className="memory-toggle">
-                <input
-                  type="checkbox"
-                  checked={activeOnly}
-                  onChange={(event) => setActiveOnly(event.target.checked)}
-                />
-                {t("Active only")}
-              </label>
-            )}
-          </div>
-          <div className="memory-list scroll">
-            {query ? (
+        {end}
+      </header>
+      <div className="memory-panel">
+        <div className="memory-toolbar">
+          <div className="memory-stats">
+            {data && (
               <>
-                <ErrorLine message={results.error} />
-                {results.data ? (
-                  results.data.hits.length === 0 ? (
-                    <Empty>{t("No matching memories")}</Empty>
-                  ) : (
-                    <ol className="memory-tree">
-                      {results.data.hits.map((hit) => {
-                        const label = memoryLeafLabel(hit.id);
-                        let offset = 0;
-                        return (
-                          <li key={label}>
-                            <button
-                              type="button"
-                              className="memory-span"
-                              aria-current={selected === label || undefined}
-                              onClick={() => select(label)}
-                            >
-                              <span className="memory-span-title">
-                                {t(kinds[hit.kind])}
-                                <ActiveBadge active={active.has(label)} />
-                              </span>
-                              <span className="memory-snippet">
-                                {highlightMemorySnippet(hit.snippet, query).map(
-                                  ({ text, highlighted }) => {
-                                    const key = offset;
-                                    offset += text.length;
-                                    return highlighted ? <mark key={key}>{text}</mark> : text;
-                                  },
-                                )}
-                              </span>
-                              <span className="memory-meta">
-                                {label} · {dates.format(hit.at)}
-                              </span>
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ol>
-                  )
-                ) : (
-                  !results.error && <Empty>{t("Loading…")}</Empty>
+                <span>{t("{count} leaves", { count: data.leafCount })}</span>
+                <span>{t("{count} nodes", { count: data.nodeCount })}</span>
+                {dreamerState && (
+                  <span className="memory-status" data-state={dreamerState}>
+                    <span className="ev-dot" aria-hidden="true" />
+                    {t("Dreamer: {status}", { status: t(dreamerLabels[dreamerState]) })}
+                  </span>
                 )}
               </>
-            ) : !data ? (
-              !forest.error && <Empty>{t("Loading…")}</Empty>
-            ) : data.leafCount === 0 ? (
-              <Empty>{t("Memory builds as you converse with Router or run compaction.")}</Empty>
-            ) : activeOnly ? (
-              data.activeView.length ? (
-                <ul className="memory-tree">
-                  {data.activeView.map((span) => (
-                    <li key={span.label}>
-                      <SpanButton span={span} navigation={navigation} />
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <Empty>{t("No spans are active in Router.")}</Empty>
-              )
-            ) : (
-              <ul className="memory-tree">
-                {data.roots.map((span) => (
-                  <SpanBranch key={span.label} span={span} navigation={navigation} />
-                ))}
-              </ul>
             )}
           </div>
-        </section>
-        <section className="memory-detail scroll" aria-label={t("Memory span details")}>
-          {selected ? (
-            <SpanDetail key={selected} label={selected} navigation={navigation} />
-          ) : (
-            !!(query || data?.leafCount) && <Empty>{t("Select a span to inspect it.")}</Empty>
+          <button type="button" className="button" disabled={action.busy} onClick={compact}>
+            {t(action.busy ? "Compacting" : "Compact now")}
+          </button>
+          {dreamerDetail && <p className="memory-feedback">{dreamerDetail}</p>}
+          <ErrorLine message={action.error || forest.error} />
+          {feedback && (
+            <p className="memory-feedback" role="status">
+              {t(
+                feedback.compacted === true
+                  ? "Context compacted"
+                  : feedback.compacted === false
+                    ? "No compaction performed"
+                    : "Compaction requested",
+              )}
+              {feedback.reason && ` · ${feedback.reason}`}
+            </p>
           )}
-        </section>
+        </div>
+        <div className="memory-columns">
+          <section className="memory-browser" aria-label={t("Memory Forest")}>
+            <search>
+              <form
+                className="memory-search"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  setQuery(input.trim());
+                }}
+              >
+                <div className="memory-search-box">
+                  <input
+                    type="search"
+                    aria-label={t("Search memory")}
+                    placeholder={t("Search memory")}
+                    value={input}
+                    onChange={(event) => {
+                      setInput(event.target.value);
+                      if (!event.target.value.trim()) setQuery("");
+                    }}
+                  />
+                  <button type="submit" className="button" aria-label={t("Search memory")}>
+                    <Search aria-hidden="true" />
+                  </button>
+                </div>
+                <div className="memory-filters">
+                  <select
+                    aria-label={t("Memory search match")}
+                    value={match}
+                    onChange={(event) => setMatch(event.target.value === "any" ? "any" : "all")}
+                  >
+                    <option value="all">{t("All terms")}</option>
+                    <option value="any">{t("Any term")}</option>
+                  </select>
+                  <select
+                    aria-label={t("Memory message kind")}
+                    value={kind ?? ""}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      setKind(
+                        value === "user" || value === "assistant" || value === "tool"
+                          ? value
+                          : undefined,
+                      );
+                    }}
+                  >
+                    <option value="">{t("All kinds")}</option>
+                    <option value="user">{t("User")}</option>
+                    <option value="assistant">{t("Assistant")}</option>
+                    <option value="tool">{t("Tool")}</option>
+                  </select>
+                </div>
+              </form>
+            </search>
+            <div className="memory-list-heading">
+              <h3>{t(query ? "Search results" : "Memory Forest")}</h3>
+              {!query && !!data?.leafCount && (
+                <label className="memory-toggle">
+                  <input
+                    type="checkbox"
+                    checked={activeOnly}
+                    onChange={(event) => setActiveOnly(event.target.checked)}
+                  />
+                  {t("Active only")}
+                </label>
+              )}
+            </div>
+            <div className="memory-list scroll">
+              {query ? (
+                <>
+                  <ErrorLine message={results.error} />
+                  {results.data ? (
+                    results.data.hits.length === 0 ? (
+                      <Empty>{t("No matching memories")}</Empty>
+                    ) : (
+                      <ol className="memory-tree">
+                        {results.data.hits.map((hit) => {
+                          const label = memoryLeafLabel(hit.id);
+                          let offset = 0;
+                          return (
+                            <li key={label}>
+                              <button
+                                type="button"
+                                className="memory-span"
+                                aria-current={selected === label || undefined}
+                                onClick={() => select(label)}
+                              >
+                                <span className="memory-span-title">
+                                  {t(kinds[hit.kind])}
+                                  <ActiveBadge active={active.has(label)} />
+                                </span>
+                                <span className="memory-snippet">
+                                  {highlightMemorySnippet(hit.snippet, query).map(
+                                    ({ text, highlighted }) => {
+                                      const key = offset;
+                                      offset += text.length;
+                                      return highlighted ? <mark key={key}>{text}</mark> : text;
+                                    },
+                                  )}
+                                </span>
+                                <span className="memory-meta">
+                                  {label} · {dates.format(hit.at)}
+                                </span>
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ol>
+                    )
+                  ) : (
+                    !results.error && <Empty>{t("Loading…")}</Empty>
+                  )}
+                </>
+              ) : !data ? (
+                !forest.error && <Empty>{t("Loading…")}</Empty>
+              ) : data.leafCount === 0 ? (
+                <Empty>{t("Memory builds as you converse with Router or run compaction.")}</Empty>
+              ) : activeOnly ? (
+                data.activeView.length ? (
+                  <ul className="memory-tree">
+                    {data.activeView.map((span) => (
+                      <li key={span.label}>
+                        <SpanButton span={span} navigation={navigation} />
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <Empty>{t("No spans are active in Router.")}</Empty>
+                )
+              ) : (
+                <ul className="memory-tree">
+                  {data.roots.map((span) => (
+                    <SpanBranch key={span.label} span={span} navigation={navigation} />
+                  ))}
+                </ul>
+              )}
+            </div>
+          </section>
+          <section className="memory-detail scroll" aria-label={t("Memory span details")}>
+            {selected ? (
+              <SpanDetail key={selected} label={selected} navigation={navigation} />
+            ) : (
+              !!(query || data?.leafCount) && <Empty>{t("Select a span to inspect it.")}</Empty>
+            )}
+          </section>
+        </div>
       </div>
-    </div>
+    </section>
   );
 }

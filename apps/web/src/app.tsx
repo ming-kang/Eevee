@@ -75,7 +75,7 @@ import type { SettingsSection } from "./settings.tsx";
 import { readStorage, removeStorage, writeStorage } from "./storage.ts";
 import { THEME_PRESETS, useTheme } from "./theme.ts";
 import { showToast } from "./toast.tsx";
-import { Dialog, Empty, ErrorLine } from "./ui.tsx";
+import { Empty, ErrorLine } from "./ui.tsx";
 import { clearProjectDrafts } from "./use-draft.ts";
 import { useWorkbenchLayout } from "./workbench-layout.ts";
 import { clearProjectWorkedFolds } from "./worked-folds.ts";
@@ -151,9 +151,6 @@ function Workbench({
   overlay,
   setOverlay,
   appearance,
-  memoryOpen,
-  openMemory,
-  closeMemory,
 }: {
   project: ProjectSummary;
   projects: ProjectSummary[];
@@ -166,14 +163,12 @@ function Workbench({
   overlay?: Overlay;
   setOverlay: (overlay?: Overlay) => void;
   appearance: Command[];
-  memoryOpen: boolean;
-  openMemory: () => void;
-  closeMemory: () => void;
 }) {
   const { t } = useI18n();
   const [state, setState] = useState<ProjectState>();
   const [removed, setRemoved] = useState(false);
-  const [center, setCenter] = useState<"router" | "inbox">("router");
+  const [center, setCenter] = useState<"router" | "inbox" | "memory">("router");
+  const [menuOpen, setMenuOpen] = useState(false);
   const [quoteRequest, setQuoteRequest] = useState<{ text: string }>();
   const [surface, setSurface] = useState<"sidebar" | "center" | "inspector">("center");
   const [documents, setDocuments] = useState(() =>
@@ -202,6 +197,7 @@ function Workbench({
         if (event.type === "removed") {
           cleanupProjectClientState(project.id);
           setRemoved(true);
+          setCenter((current) => (current === "memory" ? "router" : current));
           return true;
         }
         return undefined;
@@ -337,7 +333,7 @@ function Workbench({
     return () => window.removeEventListener("keydown", shortcut);
   }, [togglePane]);
 
-  const navigate = useCallback((next: "router" | "inbox") => {
+  const navigate = useCallback((next: "router" | "inbox" | "memory") => {
     setExpanded((wasExpanded) => {
       if (wasExpanded) setSelection(undefined);
       return false;
@@ -347,6 +343,20 @@ function Workbench({
   }, []);
 
   const openInbox = useCallback(() => navigate("inbox"), [navigate]);
+  const openMemory = useCallback(() => navigate("memory"), [navigate]);
+  const closeMenu = useCallback(() => {
+    if (menu.current) menu.current.open = false;
+  }, []);
+  useEffect(() => {
+    if (!menuOpen) return;
+    function onPointerDown(event: PointerEvent) {
+      if (menu.current && event.target instanceof Node && !menu.current.contains(event.target)) {
+        menu.current.open = false;
+      }
+    }
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+  }, [menuOpen]);
 
   const quote = useCallback(
     (text: string) => {
@@ -562,6 +572,7 @@ function Workbench({
     if (detailExpanded) navigate("router");
     else setSelection(undefined);
   }, [detailExpanded, navigate]);
+  useEscapeLayer(menuOpen, closeMenu);
   useEscapeLayer(drawerOpen, dismissInspector);
   const detailInactive = detailExpanded ? drawerOpen : layout.inspectorClosed;
   useEscapeLayer(detail !== undefined && !detailInactive, closeBoardDetail);
@@ -671,7 +682,11 @@ function Workbench({
           inert={layout.navClosed || drawerOpen}
         >
           <header className="bar sidebar-header">
-            <details className="project-menu" ref={menu}>
+            <details
+              className="project-menu"
+              ref={menu}
+              onToggle={(event) => setMenuOpen(event.currentTarget.open)}
+            >
               <summary>
                 <ProjectAvatar icon={projectIcon} />
                 <span className="truncate" title={project.title}>
@@ -758,7 +773,13 @@ function Workbench({
                 <InboxIcon /> {t("Inbox")}
                 {pending > 0 && <span className="badge">{pending}</span>}
               </button>
-              <button className="row" type="button" disabled={removed} onClick={openMemory}>
+              <button
+                className="row"
+                type="button"
+                aria-current={!detailExpanded && center === "memory"}
+                disabled={removed}
+                onClick={openMemory}
+              >
                 <Trees /> {t("Memory")}
               </button>
             </nav>
@@ -816,7 +837,7 @@ function Workbench({
         <div className="center pane" inert={drawerOpen || detailExpanded}>
           <PanelBoundary
             resetKeys={[project.id, center]}
-            hidden={center === "inbox" || detailExpanded}
+            hidden={center !== "router" || detailExpanded}
           >
             <Router
               project={project}
@@ -833,7 +854,7 @@ function Workbench({
               quote={quote}
               quoteRequest={quoteRequest}
               openQuoteAnchor={openQuoteAnchor}
-              hidden={center === "inbox" || detailExpanded}
+              hidden={center !== "router" || detailExpanded}
               start={openNav}
               end={openInspector}
               openModels={settings}
@@ -846,6 +867,13 @@ function Workbench({
             <PanelBoundary resetKeys={[project.id]}>
               <Suspense fallback={null}>
                 <Inbox projectId={project.id} items={items} start={openNav} end={openInspector} />
+              </Suspense>
+            </PanelBoundary>
+          )}
+          {center === "memory" && !detailExpanded && !removed && (
+            <PanelBoundary resetKeys={[project.id]}>
+              <Suspense fallback={null}>
+                <MemoryPanel projectId={project.id} start={openNav} end={openInspector} />
               </Suspense>
             </PanelBoundary>
           )}
@@ -928,15 +956,6 @@ function Workbench({
           />
         )}
       </main>
-      {memoryOpen && !removed && (
-        <Dialog title={t("Memory")} className="memory-modal" onClose={closeMemory}>
-          <PanelBoundary resetKeys={[project.id]}>
-            <Suspense fallback={<Empty>{t("Loading…")}</Empty>}>
-              <MemoryPanel projectId={project.id} />
-            </Suspense>
-          </PanelBoundary>
-        </Dialog>
-      )}
       {overlay === "palette" && (
         <Suspense fallback={null}>
           <CommandPalette items={buildCommands()} close={() => setOverlay(undefined)} />
@@ -995,7 +1014,6 @@ export function App() {
   const [projectsRevision, setProjectsRevision] = useState(0);
   const loaded = useQuery(api.listProjects, projectsRevision);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
-  const [memoryProjectId, setMemoryProjectId] = useState<string>();
   const previousProjectList = useRef<readonly ProjectSummary[]>([]);
   const [activity, setActivity] = useState<ProjectActivity>({});
   useStream(
@@ -1004,7 +1022,6 @@ export function App() {
       if (event.type === "removed") {
         cleanupProjectClientState(event.projectId);
         setProjects((current) => current.filter(({ id }) => id !== event.projectId));
-        setMemoryProjectId((current) => (current === event.projectId ? undefined : current));
       }
       setActivity((current) => updateProjectActivity(current, event));
       return undefined;
@@ -1029,7 +1046,6 @@ export function App() {
     }
     previousProjectList.current = next;
     setProjects(next.filter(({ id }) => !isRetiredProject(id)));
-    setMemoryProjectId((current) => (current && !ids.has(current) ? undefined : current));
   }, [loaded.data]);
   const project = projects.find((item) => item.id === selected) ?? projects[0];
   const editingProject =
@@ -1041,8 +1057,6 @@ export function App() {
   );
   const newProject = useCallback(() => setDialog({ kind: "new" }), []);
   const activeProjectId = project?.id;
-  const openMemory = useCallback(() => setMemoryProjectId(activeProjectId), [activeProjectId]);
-  const closeMemory = useCallback(() => setMemoryProjectId(undefined), []);
   const editProject = useCallback(
     (id = activeProjectId) => {
       if (id) setDialog({ kind: "project", id });
@@ -1129,7 +1143,6 @@ export function App() {
   const select = useCallback((id: string) => {
     writeStorage(projectKey, id);
     setSelected(id);
-    setMemoryProjectId((current) => (current && !isRetiredProject(current) ? id : undefined));
   }, []);
   return (
     <>
@@ -1147,9 +1160,6 @@ export function App() {
           overlay={overlay}
           setOverlay={setOverlay}
           appearance={appearance}
-          memoryOpen={memoryProjectId === project.id}
-          openMemory={openMemory}
-          closeMemory={closeMemory}
         />
       ) : (
         <main className="welcome">
