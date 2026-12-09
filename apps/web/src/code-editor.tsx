@@ -46,7 +46,11 @@ function editorLanguage(language: string): Promise<Extension> | undefined {
 const editorTheme = EditorView.theme({
   "&": { height: "100%", backgroundColor: "var(--ev-bg)", color: "var(--ev-fg)" },
   "&.cm-focused": { outline: "none" },
-  ".cm-scroller": { fontFamily: "var(--ev-font-mono)", lineHeight: "1.65" },
+  ".cm-scroller": {
+    fontFamily: "var(--ev-font-mono)",
+    fontSize: "var(--ev-code-size)",
+    lineHeight: "1.65",
+  },
   ".cm-content": { caretColor: "var(--ev-fg)", paddingBlock: "0.75rem" },
   ".cm-line": { paddingInline: "0.75rem" },
   ".cm-gutters": {

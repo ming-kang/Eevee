@@ -85,7 +85,7 @@
   .skill-row { @apply flex min-h-13 items-center justify-between gap-3 py-2; }
   .skill-row > .skill-modes { @apply w-fit flex-none shrink-0; }
   .skill-modes .tab { @apply px-2.5; }
-  .settings-content textarea.font-mono { @apply bg-surface text-[13px] leading-relaxed; }
+  .settings-content textarea.font-mono { @apply bg-surface text-sm leading-relaxed; }
   .settings-content .status[data-status="connected"] { background: var(--ev-positive-soft); color: var(--ev-positive); }
   .settings-content .status[data-status="auth_required"], .settings-content .status[data-status="degraded"] {
     background: var(--ev-warning-soft);
@@ -111,7 +111,7 @@
   .provider-list-row[aria-current="true"] { background: var(--ev-accent-soft); border-color: var(--ev-accent); }
   .provider-list-name { @apply flex min-w-0 items-center gap-2 font-semibold; }
   .provider-list-meta { @apply flex flex-wrap gap-1 pl-3.5; }
-  .provider-list-meta .status { @apply px-1.5 text-[11px]; }
+  .provider-list-meta .status { @apply px-1.5 text-xs; }
   .provider-dot { @apply size-1.5 shrink-0 rounded-full bg-subtle; }
   .provider-dot[data-configured="true"] { background: var(--ev-positive); }
   .provider-count { @apply ml-auto text-xs font-normal text-muted tabular-nums; }

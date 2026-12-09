@@ -32,13 +32,13 @@
     background: var(--ev-control-bg);
   }
   .select-option[aria-selected="true"] { @apply font-medium text-ink; }
-  .select-hint { @apply shrink-0 text-[11px] text-subtle; }
+  .select-hint { @apply shrink-0 text-xs text-subtle; }
   .picker-scroll { @apply max-h-[min(24rem,50vh)] flex-auto overscroll-contain; }
   .model-search { @apply relative shrink-0 px-1 pt-1 pb-2; }
   .model-search > svg { @apply pointer-events-none absolute top-3.5 left-3.5 size-3.5 text-subtle; }
   .model-search input[type="search"] { @apply h-8 rounded-(--ev-radius) py-0 pr-2 pl-8 text-xs; }
   .model-search input:focus-visible { outline-offset: 0; }
-  .picker-group { @apply px-3 pt-2 pb-1 text-[11px] font-medium text-subtle; }
+  .picker-group { @apply px-3 pt-2 pb-1 text-xs font-medium text-subtle; }
   .picker-row, .model-level-toggle {
     @apply flex h-[30px] min-w-0 items-center gap-2 rounded-md px-2 text-left text-xs;
   }
@@ -78,8 +78,8 @@
   .profile-row-details { @apply grid min-w-0 grow gap-0.5; }
   .profile-row-heading { @apply grid grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)] items-baseline gap-2 font-medium; }
   .profile-model {
-    @apply text-right text-[11px] font-normal text-subtle;
+    @apply text-right text-xs font-normal text-subtle;
     font-family: var(--ev-font-mono);
   }
-  .profile-description { @apply text-[11px] text-muted; }
+  .profile-description { @apply text-xs text-muted; }
 }

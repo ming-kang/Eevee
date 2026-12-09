@@ -10,7 +10,7 @@
   .palette-results .row[aria-selected="true"] { background: var(--ev-accent-soft); }
   .palette-path { @apply min-w-0 flex-1 text-xs text-subtle; }
   .palette-badge {
-    @apply ml-auto shrink-0 rounded border border-line bg-surface px-1.5 py-0.5 text-[11px] font-medium text-muted;
+    @apply ml-auto shrink-0 rounded border border-line bg-surface px-1.5 py-0.5 text-xs font-medium text-muted;
   }
   .command-palette kbd, .shortcut-sheet kbd {
     @apply shrink-0 rounded-md border border-line-strong bg-canvas px-1.5 py-0.5 text-xs whitespace-nowrap text-muted;

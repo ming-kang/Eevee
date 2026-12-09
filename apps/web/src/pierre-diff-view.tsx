@@ -60,8 +60,8 @@ const EEVEE_DIFFS_UNSAFE_CSS = `
   :host {
     --diffs-font-family: var(--ev-font-mono);
     --diffs-header-font-family: var(--ev-font-system-sans);
-    --diffs-font-size: 12.5px;
-    --diffs-line-height: 20px;
+    --diffs-font-size: var(--ev-code-size);
+    --diffs-line-height: calc(var(--ev-code-size) * 1.5);
     --diffs-bg: var(--ev-canvas);
     --diffs-fg: var(--ev-fg);
     --diffs-bg-context-override: var(--ev-canvas);
