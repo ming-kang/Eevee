@@ -1,6 +1,7 @@
 import type {
   AffectedModelReference,
   ModelDetail,
+  ProviderCatalogResponse,
   ProviderDetail,
   SmokeTestModelResponse,
 } from "@eevee/protocol";
@@ -101,29 +102,31 @@ function ModelRow({ model, edit }: { model: ModelDetail; edit: () => void }) {
   const latency = result
     ? t("{count} ms", { count: Math.round(result.totalMs).toLocaleString(locale) })
     : undefined;
+  const meta = [
+    model.id !== model.name ? model.id : "",
+    t("{count} context", { count: formatContextWindow(model.contextWindow) }),
+    ...(model.reasoning ? [t("Reasoning")] : []),
+    ...(model.isCustom ? [t("Custom")] : []),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const status = action.error || (result && !result.ok) ? "failed" : result?.ok ? "finished" : "";
   return (
     <li className="provider-model-row">
       <div className="min-w-0">
         <p className="truncate font-medium" title={model.name}>
           {model.name}
         </p>
-        <code className="block truncate text-xs text-muted" title={model.id}>
-          {model.id}
-        </code>
-        <div className="mt-1.5 flex flex-wrap gap-1.5">
-          <span className="status" title={model.contextWindow.toLocaleString(locale)}>
-            {t("{count} context", { count: formatContextWindow(model.contextWindow) })}
+        <div className="provider-model-meta">
+          <span
+            className="truncate"
+            title={`${model.id} · ${model.contextWindow.toLocaleString(locale)}`}
+          >
+            {meta}
           </span>
-          {model.reasoning && <span className="status">{t("Reasoning")}</span>}
-          {model.isCustom && <span className="status">{t("Custom")}</span>}
-          {result && (
-            <span className="status" role="status" data-status={result.ok ? "finished" : "failed"}>
-              {t(result.ok ? "Passed" : "Failed")} · {latency}
-            </span>
-          )}
-          {action.error && (
-            <span className="status" role="status" data-status="failed">
-              {t("Failed")}
+          {status && (
+            <span className="provider-model-result" role="status" data-status={status}>
+              {status === "finished" ? `${t("Passed")} · ${latency}` : t("Failed")}
             </span>
           )}
         </div>
@@ -160,7 +163,15 @@ function ModelRow({ model, edit }: { model: ModelDetail; edit: () => void }) {
   );
 }
 
-export function ProviderModels({ provider, change }: { provider: ProviderDetail; change: Change }) {
+export function ProviderModels({
+  provider,
+  catalog,
+  change,
+}: {
+  provider: ProviderDetail;
+  catalog?: ProviderCatalogResponse;
+  change: Change;
+}) {
   const { t } = useI18n();
   const [search, setSearch] = useState("");
   const [editor, setEditor] = useState<ModelDetail | "new">();
@@ -207,6 +218,7 @@ export function ProviderModels({ provider, change }: { provider: ProviderDetail;
       {editor && (
         <ModelEditor
           provider={provider}
+          catalog={catalog}
           model={editor === "new" ? undefined : editor}
           close={() => setEditor(undefined)}
           changed={({ provider: next, affectedRoles }) => {

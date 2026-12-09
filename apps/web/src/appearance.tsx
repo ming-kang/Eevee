@@ -1,7 +1,14 @@
-import { Check, Monitor, Moon, Sun } from "lucide-react";
+import { Check, Minus, Monitor, Moon, Plus, Sun } from "lucide-react";
+import { useState } from "react";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
-import { THEME_PRESETS, type ThemePreset, useTheme } from "./theme.ts";
+import {
+  FONT_SIZE_MAX,
+  FONT_SIZE_MIN,
+  THEME_PRESETS,
+  type ThemePreset,
+  useTheme,
+} from "./theme.ts";
 
 export const THEME_PRESET_LABELS = {
   paper: "Paper",
@@ -20,13 +27,6 @@ const readingFonts = [
   ["wenkai", "Serif"],
   ["sans", "Sans"],
   ["mono", "Mono"],
-] as const;
-
-const fontSizes = [
-  ["small", "Small"],
-  ["standard", "Standard"],
-  ["large", "Large"],
-  ["xlarge", "Extra large"],
 ] as const;
 
 const chatWidths = [
@@ -110,19 +110,7 @@ export function Appearance() {
       </div>
       <div className="settings-inline-row">
         <h3 id="appearance-font-size">{t("Font size")}</h3>
-        <fieldset className="segments appearance-modes" aria-labelledby="appearance-font-size">
-          {fontSizes.map(([value, label]) => (
-            <button
-              key={value}
-              type="button"
-              className="tab"
-              aria-pressed={fontSize === value}
-              onClick={() => setFontSize(value)}
-            >
-              {t(label)}
-            </button>
-          ))}
-        </fieldset>
+        <FontSizeStepper value={fontSize} change={setFontSize} />
       </div>
       <div className="settings-inline-row">
         <h3 id="appearance-width">{t("Chat Width")}</h3>
@@ -164,6 +152,65 @@ export function Appearance() {
         </fieldset>
       </div>
     </div>
+  );
+}
+
+function FontSizeStepper({ value, change }: { value: number; change: (size: number) => void }) {
+  const { t } = useI18n();
+  const [draft, setDraft] = useState<string>();
+  const commit = (text: string | undefined) => {
+    if (text !== undefined) {
+      const parsed = Number(text.trim());
+      if (Number.isFinite(parsed) && parsed > 0) change(parsed);
+    }
+    setDraft(undefined);
+  };
+  return (
+    <fieldset className="segments appearance-size" aria-labelledby="appearance-font-size">
+      <button
+        type="button"
+        className="tab"
+        aria-label={t("Decrease font size")}
+        disabled={value <= FONT_SIZE_MIN}
+        onClick={() => {
+          setDraft(undefined);
+          change(value - 1);
+        }}
+      >
+        <Minus />
+      </button>
+      <input
+        type="number"
+        inputMode="numeric"
+        min={FONT_SIZE_MIN}
+        max={FONT_SIZE_MAX}
+        aria-label={t("Font size")}
+        value={draft ?? value}
+        onChange={(event) => {
+          setDraft(event.target.value);
+          const parsed = Number(event.target.value);
+          if (Number.isInteger(parsed) && parsed >= FONT_SIZE_MIN && parsed <= FONT_SIZE_MAX)
+            change(parsed);
+        }}
+        onBlur={() => commit(draft)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") event.currentTarget.blur();
+        }}
+      />
+      <span className="appearance-size-unit">px</span>
+      <button
+        type="button"
+        className="tab"
+        aria-label={t("Increase font size")}
+        disabled={value >= FONT_SIZE_MAX}
+        onClick={() => {
+          setDraft(undefined);
+          change(value + 1);
+        }}
+      >
+        <Plus />
+      </button>
+    </fieldset>
   );
 }
 

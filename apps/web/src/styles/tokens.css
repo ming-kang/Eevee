@@ -67,10 +67,6 @@
 :root[data-chat-width="wide"] { --ev-chat-max: clamp(820px, 86cqi, 940px); }
 :root[data-prose-font="sans"] { --ev-font-prose: var(--ev-font-system-sans); }
 :root[data-prose-font="mono"] { --ev-font-prose: var(--ev-font-mono); }
-:root[data-font-size="small"] { --ev-ui-size: 14px; --ev-code-size: 12.5px; }
-:root[data-font-size="standard"] { --ev-ui-size: 15px; --ev-code-size: 13.5px; }
-:root[data-font-size="large"] { --ev-ui-size: 16px; --ev-code-size: 14.5px; }
-:root[data-font-size="xlarge"] { --ev-ui-size: 17px; --ev-code-size: 15.5px; }
 
 :root[data-theme="dark"],
 :root[data-color-scheme="dark"] {

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme-preset="paper" data-prose-font="wenkai" data-font-size="standard" data-chat-width="standard">
+<html lang="en" data-theme-preset="paper" data-prose-font="wenkai" data-font-size="15" data-chat-width="standard">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -16,14 +16,20 @@
         const scheme = preference === "light" || preference === "dark"
           ? preference
           : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        const parsedSize = Number(fontSize);
+        const size = Number.isFinite(parsedSize) && parsedSize > 0
+          ? Math.min(20, Math.max(12, Math.round(parsedSize)))
+          : 15;
         Object.assign(document.documentElement.dataset, {
           colorScheme: scheme,
           theme: scheme,
           themePreset: ["paper", "slate", "graphite", "lagoon"].includes(preset) ? preset : "paper",
           proseFont: proseFont === "sans" || proseFont === "mono" ? proseFont : "wenkai",
-          fontSize: ["small", "standard", "large", "xlarge"].includes(fontSize) ? fontSize : "standard",
+          fontSize: String(size),
           chatWidth: chatWidth === "wide" ? "wide" : "standard",
         });
+        document.documentElement.style.setProperty("--ev-ui-size", size + "px");
+        document.documentElement.style.setProperty("--ev-code-size", size - 1.5 + "px");
       })();
     </script>
     <title>Eevee</title>

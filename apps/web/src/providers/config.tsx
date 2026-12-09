@@ -1,7 +1,9 @@
-import type {
-  AffectedModelReference,
-  ProviderCatalogResponse,
-  ProviderDetail,
+import {
+  type AffectedModelReference,
+  deepEqualJson,
+  type ProviderCatalogResponse,
+  type ProviderDetail,
+  REDACTED_SECRET,
 } from "@eevee/protocol";
 import { Settings2 } from "lucide-react";
 import { useState } from "react";
@@ -11,12 +13,13 @@ import {
   connectionDefaults,
   headerRows,
   headerValues,
-  jsonObject,
   providerFieldPatch,
 } from "../provider-form.ts";
 import { Select } from "../select.tsx";
 import { showToast } from "../toast.tsx";
 import { ErrorLine } from "../ui.tsx";
+import { buildCompatPayload, compatDraftFrom } from "./compat-draft.ts";
+import { CompatEditor } from "./compat-editor.tsx";
 import { ApiSelect, HeadersEditor } from "./fields.tsx";
 
 export function ProviderConfig({
@@ -37,10 +40,7 @@ export function ProviderConfig({
   const [fields, setFields] = useState(initial);
   const [authHeader, setAuthHeader] = useState(provider.config?.authHeader);
   const [headers, setHeaders] = useState(() => headerRows(provider.config?.headers));
-  const initialCompat = provider.config?.compat
-    ? JSON.stringify(provider.config.compat, null, 2)
-    : "";
-  const [compat, setCompat] = useState(initialCompat);
+  const [compat, setCompat] = useState(() => compatDraftFrom(provider.config?.compat));
   const [saved, setSaved] = useState(false);
   const defaults = connectionDefaults(provider);
   const compatFields = catalog?.compatSchemas[fields.api || defaults.api || ""] ?? [];
@@ -58,15 +58,22 @@ export function ProviderConfig({
           void action.run(async () => {
             const patch = providerFieldPatch(fields, initial);
             if (authHeader !== provider.config?.authHeader) patch.authHeader = authHeader ?? null;
-            const nextHeaders = headerValues(headers, t);
+            const preservedRedacted = new Set(
+              Object.entries(provider.config?.headers ?? {})
+                .filter(([, value]) => value === REDACTED_SECRET)
+                .map(([key]) => key.toLowerCase()),
+            );
+            const nextHeaders = headerValues(headers, t, preservedRedacted);
             const previous = provider.config?.headers ?? {};
             if (
               Object.keys(nextHeaders).length !== Object.keys(previous).length ||
               Object.entries(nextHeaders).some(([key, value]) => previous[key] !== value)
             )
               patch.headers = Object.keys(nextHeaders).length ? nextHeaders : null;
-            if (compat.trim() !== initialCompat)
-              patch.compat = jsonObject(compat, t("Compatibility options"), t);
+            const nextCompat = buildCompatPayload(compat, compatFields, t);
+            const previousCompat = provider.config?.compat ?? {};
+            if (!deepEqualJson(nextCompat, previousCompat))
+              patch.compat = Object.keys(nextCompat).length ? nextCompat : null;
             if (Object.keys(patch).length) {
               const response = await api.updateProvider(provider.id, patch);
               invalidateModelCatalog();
@@ -78,7 +85,7 @@ export function ProviderConfig({
               });
               setAuthHeader(config?.authHeader);
               setHeaders(headerRows(config?.headers));
-              setCompat(config?.compat ? JSON.stringify(config.compat, null, 2) : "");
+              setCompat(compatDraftFrom(config?.compat));
               change(response.provider, response.affectedRoles);
             }
             setSaved(true);
@@ -104,55 +111,37 @@ export function ProviderConfig({
               fallback={defaults.api ? `${t("Default")} · ${defaults.api}` : t("Use model default")}
               change={(value) => setFields({ ...fields, api: value })}
             />
-          </div>
-          <details className="provider-advanced">
-            <summary>{t("Advanced options")}</summary>
-            <div className="provider-fields">
-              <label>
-                {t("Display name")}
-                <input
-                  name="displayName"
-                  value={fields.name}
-                  placeholder={provider.name}
-                  onChange={(event) => setFields({ ...fields, name: event.target.value })}
-                />
-              </label>
-              <div className="field">
-                <span>{t("Auth header")}</span>
-                <Select
-                  variant="field"
-                  ariaLabel={t("Auth header")}
-                  value={authHeader === undefined ? "" : String(authHeader)}
-                  options={[
-                    { value: "", label: t("Default") },
-                    { value: "true", label: t("Force Bearer authorization") },
-                    { value: "false", label: t("Use API authentication") },
-                  ]}
-                  onChange={(next) => setAuthHeader(next === "" ? undefined : next === "true")}
-                />
-              </div>
-            </div>
             <label>
-              {t("Compatibility options (JSON)")}
-              <textarea
-                name="compatOptions"
-                className="font-mono"
-                rows={3}
-                value={compat}
-                placeholder="{}"
-                onChange={(event) => setCompat(event.target.value)}
+              {t("Display name")}
+              <input
+                name="displayName"
+                value={fields.name}
+                placeholder={provider.name}
+                onChange={(event) => setFields({ ...fields, name: event.target.value })}
               />
             </label>
-            {compatFields.length > 0 && (
-              <p className="text-xs text-muted">{compatFields.map(({ key }) => key).join(", ")}</p>
-            )}
-            <p className="font-medium">{t("Custom headers")}</p>
-            <HeadersEditor rows={headers} change={setHeaders} />
-          </details>
+            <div className="field">
+              <span>{t("Auth header")}</span>
+              <Select
+                variant="field"
+                ariaLabel={t("Auth header")}
+                value={authHeader === undefined ? "" : String(authHeader)}
+                options={[
+                  { value: "", label: t("Default") },
+                  { value: "true", label: t("Force Bearer authorization") },
+                  { value: "false", label: t("Use API authentication") },
+                ]}
+                onChange={(next) => setAuthHeader(next === "" ? undefined : next === "true")}
+              />
+            </div>
+          </div>
+          {provider.connectionNote && (
+            <p className="text-xs text-muted">{provider.connectionNote.text}</p>
+          )}
+          <CompatEditor compatFields={compatFields} draft={compat} change={setCompat} />
+          <p className="font-medium">{t("Custom headers")}</p>
+          <HeadersEditor rows={headers} change={setHeaders} />
         </fieldset>
-        {provider.connectionNote && (
-          <p className="text-xs text-muted">{provider.connectionNote.text}</p>
-        )}
         <ErrorLine message={action.error} />
         <div className="provider-actions">
           {saved && (

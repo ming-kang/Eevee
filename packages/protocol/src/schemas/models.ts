@@ -138,6 +138,7 @@ export type ModelCostTier = Static<typeof ModelCostTierSchema>;
 
 export const ModelCostSchema = obj({
   ...MODEL_COST_RATE_FIELDS,
+  imageOutput: opt(num()),
   tiers: opt(arr(ModelCostTierSchema)),
 });
 export type ModelCostPayload = Static<typeof ModelCostSchema>;
@@ -147,6 +148,7 @@ export const PartialModelCostSchema = obj({
   output: opt(MODEL_COST_RATE_FIELDS.output),
   cacheRead: opt(MODEL_COST_RATE_FIELDS.cacheRead),
   cacheWrite: opt(MODEL_COST_RATE_FIELDS.cacheWrite),
+  imageOutput: opt(num()),
   tiers: opt(arr(ModelCostTierSchema)),
 });
 export type PartialModelCostPayload = Static<typeof PartialModelCostSchema>;

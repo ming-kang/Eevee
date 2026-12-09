@@ -1,4 +1,9 @@
-import type { ProviderDetail, ProviderSummary, UpsertProviderRequest } from "@eevee/protocol";
+import {
+  type ProviderDetail,
+  type ProviderSummary,
+  REDACTED_SECRET,
+  type UpsertProviderRequest,
+} from "@eevee/protocol";
 import { type Translate, translate } from "./i18n-core.ts";
 
 type ProviderFormSource = Pick<ProviderDetail, "name" | "baseUrl" | "api" | "config"> & {
@@ -48,30 +53,15 @@ export function credentialSource(provider: Pick<ProviderDetail, "authSource" | "
     : provider.authSource;
 }
 
-export const providerCategories = ["All", "Configured", "Built-in", "Custom"] as const;
-export type ProviderCategory = (typeof providerCategories)[number];
-
-export function visibleProviders(
-  providers: ProviderSummary[],
-  category: ProviderCategory,
-  search: string,
-) {
+export function configuredProviders(providers: ProviderSummary[], search: string) {
   const query = search.trim().toLowerCase();
   return providers
     .filter(
       (provider) =>
-        (category === "All" ||
-          (category === "Configured" && provider.configured) ||
-          (category === "Built-in" && provider.kind === "builtin") ||
-          (category === "Custom" && provider.kind === "custom")) &&
+        (provider.configured || provider.hasConfigOverride || provider.kind === "custom") &&
         [provider.name, provider.id].some((value) => value.toLowerCase().includes(query)),
     )
-    .sort(
-      (a, b) =>
-        Number(b.configured) - Number(a.configured) ||
-        a.name.localeCompare(b.name) ||
-        a.id.localeCompare(b.id),
-    );
+    .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 
 export type HeaderRow = { id: number; name: string; value: string };
@@ -80,20 +70,31 @@ export function headerRows(headers?: Record<string, string>): HeaderRow[] {
   return Object.entries(headers ?? {}).map(([name, value], id) => ({ id, name, value }));
 }
 
-export function headerValues(rows: HeaderRow[], t: Translate = translate.bind(undefined, "en")) {
+export function headerValues(
+  rows: HeaderRow[],
+  t: Translate = translate.bind(undefined, "en"),
+  preservedRedacted?: ReadonlySet<string>,
+) {
   const entries = new Map<string, string>();
   const usedNames = new Set<string>();
   for (const { name, value } of rows) {
     const key = name.trim();
-    if (!key && !value.trim()) continue;
+    const trimmed = value.trim();
+    if (!key && !trimmed) continue;
     if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(key))
       throw new Error(t("Enter a valid HTTP header name."));
     if (usedNames.has(key.toLowerCase()))
       throw new Error(t("Duplicate HTTP header: {name}", { name: key }));
+    if (trimmed === REDACTED_SECRET && !preservedRedacted?.has(key.toLowerCase()))
+      throw new Error(t("Enter the real value for header {name}.", { name: key }));
     usedNames.add(key.toLowerCase());
-    entries.set(key, value.trim());
+    entries.set(key, trimmed);
   }
   return Object.fromEntries(entries);
+}
+
+export function jsonText(value: Readonly<Record<string, unknown>> | undefined): string {
+  return value === undefined ? "" : JSON.stringify(value, null, 2);
 }
 
 export function jsonObject(

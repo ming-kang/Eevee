@@ -4,6 +4,11 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 
 ## [Unreleased]
 
+### Added
+- Full pi-ai model settings in Provider model editor: per-model API type and base URL overrides, five-part cost (including `cost.imageOutput` for image models), custom headers, `promptCache`, `inputLimits`, `samplingParams`, and `samplingParamsByThinkingLevel`, with built-in match auto-fill now covering every comparable field.
+- Structured `compat` option editing for providers and models: catalog-driven controls (toggles, dropdowns, `key=value` maps, JSON) with dimmed provider-inherited rows and add/remove, replacing the raw JSON textarea.
+- Thinking level chips in the model editor: all seven levels stay on one row, disabled levels are struck through, and clicking a level enables it and opens inline effort mapping.
+
 ### Changed
 - Polished Notes creation with local draft tabs (no empty `Untitled` notes persisted until typed), automatic title focus, `Enter`/`↓` jump to body, debounced autosave, and a `+` button in the Documents tab bar.
 - Polished Tickets creation with an always-ready quick-add input, expandable description and Worker profile selector, `Enter` continuous entry, `Mod+Enter` create-and-open, and `Esc` cancel.

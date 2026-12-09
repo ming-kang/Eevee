@@ -256,6 +256,7 @@ function withoutCostTiers(cost: Partial<ModelCost> | undefined): Partial<ModelCo
     ...(cost.output === undefined ? {} : { output: cost.output }),
     ...(cost.cacheRead === undefined ? {} : { cacheRead: cost.cacheRead }),
     ...(cost.cacheWrite === undefined ? {} : { cacheWrite: cost.cacheWrite }),
+    ...(cost.imageOutput === undefined ? {} : { imageOutput: cost.imageOutput }),
   };
 }
 

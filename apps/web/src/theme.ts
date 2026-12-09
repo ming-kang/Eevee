@@ -5,7 +5,7 @@ export type ThemePreference = "system" | "light" | "dark";
 export type ThemeScheme = "light" | "dark";
 export type ThemePreset = "paper" | "slate" | "graphite" | "lagoon";
 export type ProseFont = "wenkai" | "sans" | "mono";
-export type FontSize = "small" | "standard" | "large" | "xlarge";
+export type FontSize = number;
 export type ChatWidth = "standard" | "wide";
 
 export type ThemePresetMeta = {
@@ -102,6 +102,19 @@ const PROSE_FONT_STORAGE_KEY = "eevee-prose-font";
 const FONT_SIZE_STORAGE_KEY = "eevee-font-size";
 const CHAT_WIDTH_STORAGE_KEY = "eevee-chat-width";
 
+export const FONT_SIZE_MIN = 12;
+export const FONT_SIZE_MAX = 20;
+export const DEFAULT_FONT_SIZE = 15;
+
+export function clampFontSize(value: number) {
+  return Math.min(FONT_SIZE_MAX, Math.max(FONT_SIZE_MIN, Math.round(value)));
+}
+
+export function parseFontSize(value: string | null | undefined) {
+  const parsed = Number(value?.trim());
+  return Number.isFinite(parsed) && parsed > 0 ? clampFontSize(parsed) : DEFAULT_FONT_SIZE;
+}
+
 export function resolveTheme(storage: Pick<Storage, "getItem"> | undefined, prefersDark: boolean) {
   const storedPreference = storage?.getItem(THEME_STORAGE_KEY);
   const storedPreset = storage?.getItem(THEME_PRESET_STORAGE_KEY);
@@ -118,8 +131,7 @@ function resolveAppearance(storage: Pick<Storage, "getItem"> | undefined, prefer
   const size = storage?.getItem(FONT_SIZE_STORAGE_KEY);
   const width = storage?.getItem(CHAT_WIDTH_STORAGE_KEY);
   const proseFont: ProseFont = font === "sans" || font === "mono" ? font : "wenkai";
-  const fontSize: FontSize =
-    size === "small" || size === "large" || size === "xlarge" ? size : "standard";
+  const fontSize = parseFontSize(size);
   const chatWidth: ChatWidth = width === "wide" ? width : "standard";
   return { ...resolveTheme(storage, prefersDark), proseFont, fontSize, chatWidth };
 }
@@ -145,8 +157,10 @@ function applyTheme(
   root.dataset.theme = scheme;
   root.dataset.themePreset = preset;
   root.dataset.proseFont = proseFont;
-  root.dataset.fontSize = fontSize;
+  root.dataset.fontSize = String(fontSize);
   root.dataset.chatWidth = chatWidth;
+  root.style.setProperty("--ev-ui-size", `${fontSize}px`);
+  root.style.setProperty("--ev-code-size", `${fontSize - 1.5}px`);
 }
 
 function update(next: typeof currentTheme) {
@@ -178,8 +192,9 @@ export function setProseFont(proseFont: ProseFont) {
 }
 
 export function setFontSize(fontSize: FontSize) {
-  writeStorage(FONT_SIZE_STORAGE_KEY, fontSize);
-  update({ ...currentTheme, fontSize });
+  const next = clampFontSize(fontSize);
+  writeStorage(FONT_SIZE_STORAGE_KEY, String(next));
+  update({ ...currentTheme, fontSize: next });
 }
 
 export function setChatWidth(chatWidth: ChatWidth) {

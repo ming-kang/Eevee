@@ -1,11 +1,18 @@
 import {
   type BuiltinModelCandidate,
+  type CompatFieldInfo,
+  deepEqualJson,
   type ModelDetail,
+  type PartialModelCostPayload,
+  type ProviderDetail,
+  REDACTED_SECRET,
   THINKING_LEVELS,
   type ThinkingLevelConfig,
   type UpsertProviderModelRequest,
 } from "@eevee/protocol";
 import { type Translate, translate } from "../i18n-core.ts";
+import { headerRows, headerValues, jsonObject, jsonText } from "../provider-form.ts";
+import { buildCompatPayload, compatDraftFrom } from "./compat-draft.ts";
 
 export function formatContextWindow(tokens: number): string {
   if (tokens >= 1_000_000) return `${Number((tokens / 1_000_000).toFixed(1))}M`;
@@ -13,21 +20,91 @@ export function formatContextWindow(tokens: number): string {
   return String(tokens);
 }
 
-export function modelFields(model?: ModelDetail) {
+type ProviderContext = Pick<ProviderDetail, "api" | "baseUrl" | "config">;
+
+export function modelProviderDefaults(provider?: ProviderContext) {
+  return {
+    api: provider?.config?.api ?? provider?.api ?? "",
+    baseUrl: provider?.config?.baseUrl ?? provider?.baseUrl ?? "",
+  };
+}
+
+function ownCompat(
+  model: ModelDetail | undefined,
+  providerCompat: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
+  if (!model) return {};
+  if (!model.isCustom) {
+    const override = model.override as Record<string, unknown> | undefined;
+    return { ...((override?.compat as Record<string, unknown> | undefined) ?? {}) };
+  }
+  return Object.fromEntries(
+    Object.entries(model.compat ?? {}).filter(
+      ([key, value]) => !deepEqualJson(value, providerCompat[key]),
+    ),
+  );
+}
+
+export function inheritedCompat(
+  model: ModelDetail | undefined,
+  provider?: ProviderContext,
+): Record<string, unknown> {
+  if (!model) return { ...(provider?.config?.compat ?? {}) };
+  const own = new Set(Object.keys(ownCompat(model, provider?.config?.compat ?? {})));
+  return Object.fromEntries(Object.entries(model.compat ?? {}).filter(([key]) => !own.has(key)));
+}
+
+export function modelFields(model?: ModelDetail, provider?: ProviderContext) {
+  const defaults = modelProviderDefaults(provider);
+  const editable = !model || model.isCustom;
   return {
     id: model?.id ?? "",
     name: model?.name ?? "",
+    api: editable && model && model.api !== defaults.api ? model.api : "",
+    baseUrl: editable && model && model.baseUrl !== defaults.baseUrl ? model.baseUrl : "",
     contextWindow: model?.contextWindow.toString() ?? "",
     maxTokens: model?.maxTokens.toString() ?? "",
     input: model?.input ?? (["text"] as ModelDetail["input"]),
     reasoning: model?.reasoning ?? false,
+    cost: {
+      input: model?.cost.input.toString() ?? "",
+      output: model?.cost.output.toString() ?? "",
+      cacheRead: model?.cost.cacheRead.toString() ?? "",
+      cacheWrite: model?.cost.cacheWrite.toString() ?? "",
+      imageOutput: model?.cost.imageOutput?.toString() ?? "",
+    },
     thinkingLevels: model?.thinkingLevels,
+    compat: compatDraftFrom(ownCompat(model, provider?.config?.compat ?? {})),
+    headers: headerRows(model?.headers),
+    advanced: {
+      inputLimits: jsonText(model?.inputLimits),
+      promptCache: jsonText(model?.promptCache),
+      samplingParams: jsonText(model?.samplingParams),
+      samplingParamsByThinkingLevel: jsonText(model?.samplingParamsByThinkingLevel),
+    },
   };
 }
 
 export function emptyThinkingLevels(): ThinkingLevelConfig {
   return Object.fromEntries(
-    THINKING_LEVELS.map((level) => [level, { enabled: level === "off", inherited: true }]),
+    THINKING_LEVELS.map((level) => [level, { enabled: level !== "xhigh" && level !== "max" }]),
+  ) as ThinkingLevelConfig;
+}
+
+export function thinkingLevelsFromMap(
+  map: unknown,
+  base?: ThinkingLevelConfig,
+): ThinkingLevelConfig {
+  const source = (map ?? {}) as Partial<Record<keyof ThinkingLevelConfig, unknown>>;
+  const levels = base ?? emptyThinkingLevels();
+  return Object.fromEntries(
+    THINKING_LEVELS.map((level) => {
+      const raw = source[level];
+      const extended = level === "xhigh" || level === "max";
+      const enabled = extended ? typeof raw === "string" : raw !== null && raw !== undefined;
+      const mappedTo = typeof raw === "string" && raw !== "" && raw !== level ? raw : undefined;
+      return [level, { ...levels[level], enabled, mappedTo, inherited: false }];
+    }),
   ) as ThinkingLevelConfig;
 }
 
@@ -35,7 +112,7 @@ export function matchModelFields(
   fields: ReturnType<typeof modelFields>,
   candidate: BuiltinModelCandidate,
 ) {
-  return {
+  const next = {
     ...fields,
     name: candidate.name,
     contextWindow: String(candidate.contextWindow),
@@ -43,15 +120,63 @@ export function matchModelFields(
     input: candidate.input,
     reasoning: candidate.reasoning,
   };
+  for (const diff of candidate.diffs) {
+    if (!diff.applicable) continue;
+    switch (diff.field) {
+      case "cost": {
+        const cost = (diff.value ?? {}) as Record<string, number | undefined>;
+        next.cost = {
+          input: cost.input?.toString() ?? "",
+          output: cost.output?.toString() ?? "",
+          cacheRead: cost.cacheRead?.toString() ?? "",
+          cacheWrite: cost.cacheWrite?.toString() ?? "",
+          imageOutput: cost.imageOutput?.toString() ?? "",
+        };
+        break;
+      }
+      case "thinkingLevelMap":
+        next.thinkingLevels = thinkingLevelsFromMap(diff.value, next.thinkingLevels);
+        break;
+      case "compat":
+        next.compat = compatDraftFrom((diff.value as Record<string, unknown>) ?? {});
+        break;
+      case "inputLimits":
+      case "promptCache":
+      case "samplingParams":
+      case "samplingParamsByThinkingLevel":
+        next.advanced = {
+          ...next.advanced,
+          [diff.field]: jsonText(diff.value as Record<string, unknown> | undefined),
+        };
+        break;
+    }
+  }
+  return next;
+}
+
+const COST_FIELDS = ["input", "output", "cacheRead", "cacheWrite", "imageOutput"] as const;
+
+function parseCost(text: string, label: string, t: Translate): number {
+  if (!text.trim()) return 0;
+  const value = Number(text);
+  if (!Number.isFinite(value) || value < 0)
+    throw new Error(t("{label} must be a valid number.", { label }));
+  return value;
 }
 
 export function modelPatch(
   fields: ReturnType<typeof modelFields>,
   model?: ModelDetail,
-  t: Translate = translate.bind(undefined, "en"),
+  context: {
+    provider?: ProviderContext;
+    compatFields?: readonly CompatFieldInfo[];
+    t?: Translate;
+  } = {},
 ): UpsertProviderModelRequest {
+  const t = context.t ?? translate.bind(undefined, "en");
   if (!model && !fields.id.trim()) throw new Error(t("Model ID is required."));
-  const initial = modelFields(model);
+  const initial = modelFields(model, context.provider);
+  const isCustom = !model || model.isCustom;
   const request: UpsertProviderModelRequest = model ? {} : { id: fields.id.trim() };
   if (fields.name.trim() !== initial.name) request.name = fields.name.trim() || null;
   for (const key of ["contextWindow", "maxTokens"] as const) {
@@ -62,12 +187,57 @@ export function modelPatch(
       request[key] = value;
     }
   }
-  if (JSON.stringify(fields.input) !== JSON.stringify(initial.input)) {
+  if (isCustom) {
+    if (fields.api.trim() !== initial.api) request.api = fields.api.trim() || null;
+    if (fields.baseUrl.trim() !== initial.baseUrl) request.baseUrl = fields.baseUrl.trim() || null;
+  }
+  if (!deepEqualJson(fields.input, initial.input)) {
     if (!fields.input.length) throw new Error(t("Select at least one input type."));
     request.input = fields.input;
   }
   if (fields.reasoning !== initial.reasoning) request.reasoning = fields.reasoning;
-  if (JSON.stringify(fields.thinkingLevels) !== JSON.stringify(initial.thinkingLevels))
+  if (!deepEqualJson(fields.thinkingLevels, initial.thinkingLevels))
     request.thinkingLevels = fields.thinkingLevels ?? null;
+
+  const costLabel = t("Cost");
+  const parseCostFields = (source: typeof fields.cost, onlyChanged: boolean) => {
+    const cost: PartialModelCostPayload = {};
+    for (const key of COST_FIELDS) {
+      if (onlyChanged && source[key] === initial.cost[key]) continue;
+      cost[key] = parseCost(source[key], `${costLabel} · ${key}`, t);
+    }
+    return cost;
+  };
+  if (isCustom) {
+    const cost = parseCostFields(fields.cost, false);
+    if (!model || !deepEqualJson(cost, parseCostFields(initial.cost, false))) request.cost = cost;
+  } else {
+    const cost = parseCostFields(fields.cost, true);
+    if (Object.keys(cost).length) request.cost = cost;
+  }
+
+  const compat = buildCompatPayload(fields.compat, context.compatFields ?? [], t);
+  const initialCompat = buildCompatPayload(initial.compat, context.compatFields ?? [], t);
+  if (!deepEqualJson(compat, initialCompat)) request.compat = compat;
+
+  const preservedRedacted = new Set(
+    Object.entries(model?.headers ?? {})
+      .filter(([, value]) => value === REDACTED_SECRET)
+      .map(([key]) => key.toLowerCase()),
+  );
+  const headers = headerValues(fields.headers, t, preservedRedacted);
+  if (!deepEqualJson(headers, headerValues(initial.headers, t, preservedRedacted)))
+    request.headers = headers;
+
+  const advancedLabels = {
+    inputLimits: t("Input limits"),
+    promptCache: t("Prompt cache"),
+    samplingParams: t("Sampling params"),
+    samplingParamsByThinkingLevel: t("Sampling params by thinking level"),
+  } as const;
+  for (const key of Object.keys(advancedLabels) as (keyof typeof advancedLabels)[]) {
+    const parsed = jsonObject(fields.advanced[key], advancedLabels[key], t);
+    if (!deepEqualJson(parsed ?? undefined, model?.[key])) request[key] = parsed;
+  }
   return request;
 }

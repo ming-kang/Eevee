@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { ProviderSummary } from "@eevee/protocol";
 import {
+  configuredProviders,
   connectionDefaults,
   credentialSource,
   headerRows,
@@ -10,7 +11,6 @@ import {
   modelDefaultPlaceholder,
   providerFieldPatch,
   providerFields,
-  visibleProviders,
 } from "./provider-form.ts";
 
 test("provider fields show effective values without saving them as new overrides", () => {
@@ -47,38 +47,37 @@ test("connection defaults prefer the provider endpoint and only show uniform mod
   );
 });
 
-test("provider categories and search compose while configured providers sort first", () => {
+test("only configured or locally defined providers appear, sorted by name and searchable", () => {
   const item = (
     id: string,
     name: string,
     kind: ProviderSummary["kind"],
     configured: boolean,
+    hasConfigOverride = false,
   ): ProviderSummary => ({
     id,
     name,
     kind,
     configured,
+    ...(hasConfigOverride ? { hasConfigOverride } : {}),
     modelCount: 0,
     authMethods: { oauth: false, apiKey: true, apiKeyLogin: false },
   });
   const providers = [
     item("a", "Amber", "builtin", false),
+    item("o", "Ochre", "builtin", false, true),
+    item("u", "Umber", "custom", false),
     item("z", "Zen", "custom", true),
     item("c", "Cobalt", "builtin", true),
   ];
   assert.deepEqual(
-    visibleProviders(providers, "All", "").map(({ id }) => id),
-    ["c", "z", "a"],
+    configuredProviders(providers, "").map(({ id }) => id),
+    ["c", "o", "u", "z"],
   );
   assert.deepEqual(
-    visibleProviders(providers, "Built-in", " amber ").map(({ id }) => id),
-    ["a"],
-  );
-  assert.deepEqual(
-    visibleProviders(providers, "Custom", "z").map(({ id }) => id),
+    configuredProviders(providers, "zen").map(({ id }) => id),
     ["z"],
   );
-  assert.deepEqual(visibleProviders(providers, "Configured", "Amber"), []);
 });
 
 test("headers round-trip, ignore empty rows, and reject invalid or duplicate names", () => {
@@ -89,6 +88,23 @@ test("headers round-trip, ignore empty rows, and reject invalid or duplicate nam
     /Duplicate/,
   );
   assert.throws(() => headerValues(headerRows({ "invalid name": "test" })), /valid HTTP header/);
+});
+
+test("redacted header placeholders pass through only for existing secrets", () => {
+  const preserved = new Set(["x-api-key"]);
+  const rows = headerRows({ "X-Api-Key": "[REDACTED]", "X-Other": "v" });
+  assert.deepEqual(
+    headerValues(rows, (key) => key, preserved),
+    {
+      "X-Api-Key": "[REDACTED]",
+      "X-Other": "v",
+    },
+  );
+  assert.throws(
+    () => headerValues(headerRows({ "X-New": "[REDACTED]" }), (key) => key, preserved),
+    /real value/,
+  );
+  assert.throws(() => headerValues(headerRows({ "X-New": "[REDACTED]" })), /real value/);
 });
 
 test("compatibility options accept objects or a blank reset", () => {

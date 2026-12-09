@@ -20,6 +20,16 @@
   .appearance .segments { @apply flex-none; }
   .appearance-modes { @apply w-fit; }
   .appearance .segments .tab { @apply min-w-18; }
+  .appearance .segments.appearance-size { @apply flex w-fit items-center gap-0; }
+  .appearance .segments.appearance-size .tab { @apply min-w-0 flex-none rounded-md px-1.5 py-1; }
+  .appearance .segments.appearance-size .tab:disabled { @apply opacity-40 hover:bg-transparent; }
+  .appearance-size input {
+    @apply w-12 flex-none border-0 bg-transparent px-0 py-1 text-center text-sm text-ink outline-none;
+    appearance: textfield;
+  }
+  .appearance-size input::-webkit-inner-spin-button,
+  .appearance-size input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+  .appearance-size-unit { @apply flex-none pr-1 text-xs text-muted; }
   .segments.appearance-pair { @apply w-fit; }
   .settings-inline-row {
     @apply flex min-h-14 flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2.5;
@@ -95,8 +105,6 @@
   .provider-search { @apply relative min-w-0; }
   .provider-search svg { @apply pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-subtle; }
   .provider-search input { @apply py-1.5 pl-8; }
-  .provider-filters { @apply grid grid-cols-2 gap-0.5 rounded-lg bg-fill p-0.5; }
-  .provider-filters .tab { @apply rounded-md px-1 py-1; }
   .provider-list { @apply grid content-start gap-1 p-0.5; }
   .provider-list-row { @apply grid gap-1.5 rounded-lg border border-transparent p-2 text-left; }
   .provider-list-row:hover { background: var(--ev-hover); }
@@ -159,6 +167,10 @@
   .provider-model-list { @apply max-h-72 rounded-lg border border-line; }
   .provider-model-row { @apply grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1 border-b border-line px-2.5 py-2 last:border-b-0; }
   .provider-model-row:nth-child(even) { background: var(--ev-hover); }
+  .provider-model-meta { @apply flex min-w-0 items-baseline gap-1.5 text-xs text-muted; }
+  .provider-model-result { @apply shrink-0; }
+  .provider-model-result[data-status="finished"] { color: var(--ev-positive); }
+  .provider-model-result[data-status="failed"] { color: var(--ev-danger); }
   .provider-modal.modal { width: min(39rem, 94vw); }
   .provider-modal .bar { @apply sticky top-0 z-10 bg-canvas; }
   .provider-modal-body { @apply grid gap-4; }
@@ -168,6 +180,53 @@
   .provider-match { @apply flex items-center justify-between gap-2 border-b border-line px-2.5 py-2 last:border-b-0; }
   .provider-thinking { @apply grid gap-1.5; }
   .provider-thinking > div { @apply grid grid-cols-[4.5rem_minmax(0,1fr)_minmax(0,1fr)] items-center gap-2 text-muted; }
+  .provider-cost { @apply grid grid-cols-5 gap-2; }
+  .provider-cost label { @apply grid gap-1; }
+  .provider-cost-label { @apply truncate text-xs text-muted; }
+  .provider-cost input { @apply h-8 w-full px-2 text-xs; }
+  .thinking-chips-wrap { @apply grid gap-2; }
+  .thinking-chips { @apply flex min-w-0 flex-wrap items-center gap-1; }
+  .thinking-edit-wrap { display: contents; }
+  .thinking-chip {
+    @apply inline-flex h-7 items-center gap-1 rounded-md border border-transparent px-2 font-mono text-xs text-muted;
+  }
+  .thinking-chip:hover:not(:disabled) { @apply text-ink; background: var(--ev-hover); }
+  .thinking-chip:disabled { @apply cursor-not-allowed opacity-60; }
+  .thinking-chip[data-state="off"] { color: var(--ev-subtle); }
+  .thinking-chip[data-state="off"] .thinking-chip-level { text-decoration: line-through; }
+  .thinking-chip[data-state="on"] { @apply border-line-strong bg-surface text-ink; }
+  .thinking-chip[data-state="set"] { @apply border-line-strong text-ink; background: var(--ev-accent-soft); }
+  .thinking-chip[data-state="inherited"] { @apply border-line bg-surface text-muted; border-style: dashed; }
+  .thinking-chip[aria-pressed="true"] { border-color: var(--ev-accent); box-shadow: 0 0 0 1px var(--ev-accent); }
+  .thinking-effort { color: var(--ev-subtle); }
+  .thinking-chip[data-state="set"] .thinking-effort { color: var(--ev-accent); }
+  .thinking-edit { @apply flex flex-wrap items-center gap-2 rounded-md border border-line bg-surface px-2.5 py-1.5 text-sm; }
+  .thinking-edit > .font-mono { @apply text-xs text-muted; }
+  .thinking-segment { @apply inline-flex overflow-hidden rounded-md border border-line; }
+  .thinking-segment button { @apply px-2.5 py-1 text-xs text-muted hover:text-ink; }
+  .thinking-segment button[aria-pressed="true"] { @apply bg-fill font-medium text-ink; }
+  .thinking-edit input { @apply h-7 min-w-0 flex-1 px-2 font-mono text-xs; }
+  .compat-editor { @apply grid gap-1.5; }
+  .compat-head { @apply flex items-center justify-between gap-2; }
+  .compat-head .field-label { @apply text-sm font-medium; }
+  .compat-head .button { @apply h-7 gap-1 px-2 text-xs; }
+  .compat-head .button svg { @apply size-3.5; }
+  .compat-row {
+    @apply grid grid-cols-[minmax(7rem,10rem)_minmax(0,1fr)_auto] items-center gap-2;
+  }
+  .compat-row[data-wide] { @apply grid-cols-[minmax(0,1fr)_auto]; }
+  .compat-row[data-wide] > textarea { @apply col-span-full; }
+  .compat-key { @apply flex min-w-0 items-center gap-1.5 text-xs text-muted; }
+  .compat-input, .compat-key-input { @apply h-8 w-full px-2 font-mono text-xs; }
+  .compat-textarea { @apply w-full font-mono text-xs; }
+  .compat-input[aria-invalid="true"], .compat-textarea[aria-invalid="true"] { border-color: var(--ev-danger); }
+  .compat-remove { @apply size-6; }
+  .compat-remove svg { @apply size-3.5; }
+  .compat-inherited { @apply opacity-70; }
+  .compat-inherited .compat-key { text-decoration: none; }
+  .provider-add-row { @apply flex flex-wrap gap-1.5; }
+  .provider-add-row .button { @apply h-7 gap-1 px-2 text-xs; }
+  .provider-add-row .button svg { @apply size-3.5; }
 
   @media (max-width: 670px) {
     .settings-modal > .dialog-body { @apply flex flex-col; }
@@ -177,7 +236,6 @@
     .provider-content { @apply overflow-auto px-3 pt-3; }
     .provider-workspace { @apply block overflow-visible; }
     .provider-sidebar { @apply border-r-0 border-b; }
-    .provider-filters { @apply grid-cols-4; }
     .provider-list { @apply max-h-40; }
     .provider-detail { @apply overflow-visible; }
   }

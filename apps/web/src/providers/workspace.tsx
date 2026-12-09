@@ -10,7 +10,7 @@ import { useCallback, useState } from "react";
 import { api, invalidateModelCatalog, useAction, useQuery } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 import type { LocaleKey } from "../i18n-core.ts";
-import { type ProviderCategory, providerCategories, visibleProviders } from "../provider-form.ts";
+import { configuredProviders } from "../provider-form.ts";
 import { refreshReadiness } from "../readiness.tsx";
 import { showToast } from "../toast.tsx";
 import { Empty, ErrorLine } from "../ui.tsx";
@@ -42,15 +42,14 @@ export function ProvidersTab() {
   const [selection, setSelection] = useState<string>();
   const [created, setCreated] = useState<ProviderDetail>();
   const [added, setAdded] = useState(false);
-  const [category, setCategory] = useState<ProviderCategory>("All");
   const [search, setSearch] = useState("");
   const [latest, setLatest] = useState<ListProvidersResponse>();
   const initial = useQuery(api.listProviders);
   const catalog = useQuery(api.getProviderCatalog);
   const data = latest ?? initial.data;
   const providers = data?.providers ?? [];
-  const items = visibleProviders(providers, category, search);
-  const id = selection ?? visibleProviders(providers, "All", "")[0]?.id;
+  const items = configuredProviders(providers, search);
+  const id = selection ?? items[0]?.id;
   const reloadList = async () => setLatest(await api.listProviders());
   return (
     <div className="provider-workspace">
@@ -69,19 +68,6 @@ export function ProvidersTab() {
             onChange={(event) => setSearch(event.target.value)}
           />
         </div>
-        <fieldset className="provider-filters" aria-label={t("Provider category")}>
-          {providerCategories.map((item) => (
-            <button
-              className="tab"
-              type="button"
-              key={item}
-              aria-pressed={category === item}
-              onClick={() => setCategory(item)}
-            >
-              {t(item)}
-            </button>
-          ))}
-        </fieldset>
         <div className="provider-list scroll">
           {items.map((provider) => (
             <button
@@ -110,7 +96,13 @@ export function ProvidersTab() {
             </button>
           ))}
           {!items.length && (
-            <Empty>{data ? t("No matching providers.") : t("Loading providers…")}</Empty>
+            <Empty>
+              {data
+                ? search.trim()
+                  ? t("No matching providers.")
+                  : t("No providers configured yet.")
+                : t("Loading providers…")}
+            </Empty>
           )}
         </div>
       </aside>
@@ -160,7 +152,6 @@ export function ProvidersTab() {
             setCreated(provider);
             setSelection(provider.id);
             setSearch("");
-            setCategory("All");
             setAdded(false);
             void reloadList().catch(() => {});
           }}
@@ -323,7 +314,7 @@ function ProviderPane({
       )}
       <ProviderAuth provider={provider} refresh={refresh} />
       <ProviderConfig key={configRevision} provider={provider} catalog={catalog} change={change} />
-      <ProviderModels provider={provider} change={change} />
+      <ProviderModels provider={provider} catalog={catalog} change={change} />
     </>
   );
 }
