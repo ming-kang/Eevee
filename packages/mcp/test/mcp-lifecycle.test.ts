@@ -494,6 +494,7 @@ test("McpServerLog rotates files, caps ring buffers, and McpView captures stdio 
         const logs = view.logs("stdiolog");
         return (
           logs.some((l) => l.includes("stdio boot diagnostic")) &&
+          logs.some((l) => l.includes("stdio ready stderr")) &&
           logs.some((l) => l.includes("hello from notification"))
         );
       }, "stdio stderr and notification logs");
