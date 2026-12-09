@@ -10,6 +10,7 @@ import { isConversationBlobUrl } from "./preview.ts";
 import { settledTps } from "./tps.ts";
 
 export type ToolStep = {
+  kind?: "tool";
   key: string;
   name: string;
   args?: Record<string, unknown>;
@@ -29,12 +30,23 @@ export type ToolStep = {
   at?: number;
 };
 
+export type ThoughtStep = {
+  kind: "thought";
+  key: string;
+  thinking?: string;
+  text?: string;
+  at?: number;
+};
+
+export type WorkedStep = ToolStep | ThoughtStep;
+
 export type Worked = {
   kind: "worked";
   key: string;
-  steps: ToolStep[];
+  steps: WorkedStep[];
   live: boolean;
   autoOpen: boolean;
+  liveThinking?: string;
   startedAt?: number;
   durationMs?: number;
 };
@@ -182,6 +194,7 @@ function reduceMessagesSlice(
     : undefined;
   const items: TranscriptItem[] = [];
   let group: Worked | undefined;
+  let pendingNote: ThoughtStep | undefined;
   let turnStartedAt = state.turnStartedAt;
   let lastActivityAt = state.lastActivityAt;
   let workEndedAt: number | undefined;
@@ -215,6 +228,10 @@ function reduceMessagesSlice(
         startedAt: turnStartedAt ?? startedAt ?? step.at,
       };
       items.push(group);
+    }
+    if (pendingNote) {
+      group.steps.push(pendingNote);
+      pendingNote = undefined;
     }
     group.steps.push(step);
     if (step.at !== undefined) workEndedAt = Math.max(workEndedAt ?? step.at, step.at);
@@ -376,8 +393,25 @@ function reduceMessagesSlice(
               message.stopReason !== "toolUse"
             ? "empty"
             : undefined;
-      if (text.trim() || thinking || completion) {
-        if (!calls.length) finishGroup(!!text.trim() && !message.errorMessage);
+      if (calls.length) {
+        if (thinking || text.trim())
+          pendingNote = {
+            kind: "thought",
+            key: `thought:${key}`,
+            ...(thinking ? { thinking } : {}),
+            ...(text.trim() ? { text: text.trim() } : {}),
+            ...(at !== undefined ? { at } : {}),
+          };
+        if (completion)
+          items.push({
+            kind: "assistant",
+            key,
+            text: "",
+            completion,
+            ...(at !== undefined ? { at } : {}),
+          });
+      } else if (text.trim() || thinking || completion) {
+        finishGroup(!!text.trim() && !message.errorMessage);
         const rawModel = asRecord(message).model;
         const model = typeof rawModel === "string" ? rawModel : undefined;
         const durationMs =
@@ -402,6 +436,17 @@ function reduceMessagesSlice(
         });
       }
       for (const call of calls) addCall(call.id, call.name, call.arguments, at);
+      if (pendingNote) {
+        const note = pendingNote;
+        pendingNote = undefined;
+        items.push({
+          kind: "assistant",
+          key: note.key,
+          text: note.text ?? "",
+          ...(note.thinking ? { thinking: note.thinking } : {}),
+          ...(note.at !== undefined ? { at: note.at } : {}),
+        });
+      }
       if (!calls.length && (text.trim() || completion)) turnStartedAt = undefined;
       lastActivityAt = at ?? lastActivityAt;
     } else if (isResultRole(message.role)) {
@@ -444,16 +489,29 @@ function reduceMessagesSlice(
       : undefined;
 
   if (live?.partialThinking?.trim()) {
-    if (group?.steps.every((step) => step.status === "done")) finishGroup(true);
-    items.push({
-      kind: "assistant",
-      key: "streaming",
-      text: live.partialText,
-      streaming: true,
-      thinking: live.partialThinking,
-      thinkingActive:
-        live.busy && !live.partialText && !live.partialToolCalls.length && !live.activeTools.length,
-    });
+    if (group) {
+      group.liveThinking = live.partialThinking;
+      if (live.partialText.trim())
+        items.push({
+          kind: "assistant",
+          key: "streaming",
+          text: live.partialText,
+          streaming: true,
+        });
+    } else {
+      items.push({
+        kind: "assistant",
+        key: "streaming",
+        text: live.partialText,
+        streaming: true,
+        thinking: live.partialThinking,
+        thinkingActive:
+          live.busy &&
+          !live.partialText &&
+          !live.partialToolCalls.length &&
+          !live.activeTools.length,
+      });
+    }
   }
   for (const call of live?.partialToolCalls ?? [])
     addCall(call.id, call.name, call.arguments, undefined, true);
@@ -594,6 +652,7 @@ export function reduceSettledTranscript(entries: readonly EntryRecordPayload[]):
   for (const item of prefixItems) {
     if (item.kind !== "worked") continue;
     for (const step of item.steps) {
+      if (step.kind === "thought") continue;
       if (step.status === "unpaired") prefixUnpairedCallIds.add(step.key);
       if (step.name === "codemode") prefixCodemodeIds.add(step.key);
     }
@@ -735,6 +794,33 @@ export function toolDiff(step: ToolStep): string {
     .join("\n");
 }
 
+export function diffStats(source: string): { added: number; removed: number } {
+  let added = 0;
+  let removed = 0;
+  for (const line of source.split("\n")) {
+    if (line.startsWith("+") && !line.startsWith("++")) added++;
+    else if (line.startsWith("-") && !line.startsWith("--")) removed++;
+  }
+  return { added, removed };
+}
+
+const manageActions = {
+  note: { list: "List notes", read: "Read note", create: "Create note", update: "Update note" },
+  ticket: {
+    list: "List tickets",
+    read: "Read ticket",
+    create: "Create ticket",
+    update: "Update ticket",
+  },
+  tasks: { list: "List tasks", read: "Read task output", kill: "Kill task" },
+  worker: {
+    list: "List Workers",
+    message: "Message Worker",
+    stop: "Stop Worker",
+    dispatch: "Dispatch Worker",
+  },
+} as const;
+
 export function toolSummary(step: ToolStep): string {
   const args = step.args ?? {};
   if (step.name === "bash" && typeof args.command === "string") return args.command;
@@ -757,6 +843,10 @@ export function toolSummary(step: ToolStep): string {
   const text = (key: string) => (typeof args[key] === "string" ? args[key] : undefined);
   const join = (...parts: (string | undefined)[]) =>
     parts.filter(Boolean).join(" · ").replace(/\s+/g, " ").trim();
+  const actionOperand = (tool: keyof typeof manageActions) => {
+    const action = text("action");
+    return action && !Object.hasOwn(manageActions[tool], action) ? action : undefined;
+  };
   switch (step.name) {
     case "write":
       return join(text("path"));
@@ -767,9 +857,9 @@ export function toolSummary(step: ToolStep): string {
     case "ls":
       return join(text("path") ?? ".");
     case "note":
-      return join(text("action"), text("title") ?? text("reference"));
+      return join(actionOperand("note"), text("title") ?? text("reference"));
     case "ticket":
-      return join(text("action"), text("ticketId"), text("title"));
+      return join(actionOperand("ticket"), text("ticketId"), text("title"));
     case "dispatch_worker":
       return join(text("ticketId") ?? text("resume"), text("description") ?? text("prompt"));
     case "message_worker":
@@ -780,12 +870,12 @@ export function toolSummary(step: ToolStep): string {
       return join(text("workerId"));
     case "worker":
       return join(
-        text("action"),
+        actionOperand("worker"),
         text("workerId") ?? text("ticketId") ?? text("resume"),
         text("description") ?? text("prompt"),
       );
     case "tasks":
-      return join(text("action"), text("taskId") ?? text("status"), text("filter"));
+      return join(actionOperand("tasks"), text("taskId") ?? text("status"), text("filter"));
     case "tool_search":
       return join(text("query") ?? text("pattern"));
     case "memory":
@@ -844,6 +934,12 @@ export function toolAction(name: string, step?: Pick<ToolStep, "args" | "details
     if (kind === "memory_zoom" || action === "zoom") return "Open memory";
     return "Recall memory";
   }
+  const manage = manageActions[name as keyof typeof manageActions];
+  if (manage) {
+    const action = asRecord(step?.args).action;
+    if (typeof action === "string" && Object.hasOwn(manage, action))
+      return manage[action as keyof typeof manage];
+  }
   return Object.hasOwn(toolActions, name)
     ? toolActions[name as keyof typeof toolActions]
     : name.startsWith("mcp__")
@@ -872,18 +968,24 @@ export function findMatches(items: readonly TranscriptItem[], query: string): Fi
     if (item.kind !== "worked") collect(item.text, item.key);
     else {
       collect("Worked", item.key, item.key);
-      for (const step of item.steps.flatMap((step) => [step, ...(step.children ?? [])])) {
-        collect(
-          [
-            step.name,
-            toolAction(step.name, step),
-            toolSummary(step),
-            toolDiff(step),
-            step.output,
-          ].join("\n"),
-          step.key,
-          item.key,
-        );
+      for (const step of item.steps) {
+        if (step.kind === "thought") {
+          collect([step.text ?? "", step.thinking ?? ""].join("\n"), step.key, item.key);
+          continue;
+        }
+        for (const part of [step, ...(step.children ?? [])]) {
+          collect(
+            [
+              part.name,
+              toolAction(part.name, part),
+              toolSummary(part),
+              toolDiff(part),
+              part.output,
+            ].join("\n"),
+            part.key,
+            item.key,
+          );
+        }
       }
     }
   }

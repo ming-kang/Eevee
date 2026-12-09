@@ -4,6 +4,7 @@ import type { EntryModelMessagePayload, EntryRecordPayload } from "@eevee/protoc
 import {
   applyLiveTranscript,
   buildQuotedTargets,
+  diffStats,
   findMatches,
   findQuotedTarget,
   formatMessageTime,
@@ -13,6 +14,8 @@ import {
   reduceSettledTranscript,
   reduceTranscript,
   splitLiveTranscript,
+  type ToolStep,
+  type TranscriptItem,
   toolAction,
   toolDiff,
   toolSummary,
@@ -30,6 +33,10 @@ const call = (id: string, name: string, args = {}) => ({
   name,
   arguments: args,
 });
+const toolSteps = (item?: TranscriptItem): ToolStep[] =>
+  item?.kind === "worked"
+    ? item.steps.filter((step): step is ToolStep => step.kind !== "thought")
+    : [];
 const user: EntryModelMessagePayload = {
   role: "user",
   content: "Check the release",
@@ -184,8 +191,9 @@ test("uses concise semantic tool summaries without dumping argument bodies", () 
     ],
     ["find", { pattern: "*.ts", path: "src" }, "Find files", "*.ts · src"],
     ["ls", {}, "List directory", "."],
-    ["note", { action: "read", reference: "n1" }, "Manage notes", "read · n1"],
-    ["ticket", { action: "update", ticketId: "t1" }, "Manage tickets", "update · t1"],
+    ["note", { action: "read", reference: "n1" }, "Read note", "n1"],
+    ["ticket", { action: "update", ticketId: "t1" }, "Update ticket", "t1"],
+    ["ticket", { action: "list" }, "List tickets", ""],
     [
       "dispatch_worker",
       { ticketId: "tk-12345678", description: "Audit dependencies" },
@@ -208,10 +216,10 @@ test("uses concise semantic tool summaries without dumping argument bodies", () 
     [
       "worker",
       { action: "dispatch", description: "Audit dependencies" },
-      "Manage Workers",
-      "dispatch · Audit dependencies",
+      "Dispatch Worker",
+      "Audit dependencies",
     ],
-    ["tasks", { action: "kill", taskId: "job" }, "Manage background tasks", "kill · job"],
+    ["tasks", { action: "kill", taskId: "job" }, "Kill task", "job"],
     ["tool_search", { query: "wiki" }, "Search tools", "wiki"],
     ["mcp__docs__read_page", { path: "guide" }, "Call MCP tool", "docs / read page · guide"],
   ] as const;
@@ -252,9 +260,9 @@ test("groups live and persisted nested calls under their codemode parent", () =>
   });
   const [group] = running;
   assert.equal(group?.kind, "worked");
-  assert.equal(group.steps.length, 1);
-  assert.equal(group.steps[0]?.children?.length, 1);
-  assert.equal(group.steps[0]?.children?.[0]?.output, "partial");
+  assert.equal(toolSteps(group).length, 1);
+  assert.equal(toolSteps(group)[0]?.children?.length, 1);
+  assert.equal(toolSteps(group)[0]?.children?.[0]?.output, "partial");
   const settled = reduceTranscript([
     assistant,
     entry(2, [
@@ -269,7 +277,7 @@ test("groups live and persisted nested calls under their codemode parent", () =>
   ]);
   const [completed] = settled;
   assert.equal(completed?.kind, "worked");
-  assert.equal(completed.steps[0]?.children?.[0]?.status, "failed");
+  assert.equal(toolSteps(completed)[0]?.children?.[0]?.status, "failed");
   assert.deepEqual(findMatches(settled, "needle"), [
     { key: child.callId, groupKey: completed.key, occurrence: 0 },
   ]);
@@ -310,6 +318,111 @@ test("shows rolling thoughts while thinking, then keeps completed thoughts as a 
   assert.ok(settled?.kind === "assistant");
   assert.equal(settled.thinking, live.partialThinking);
   assert.equal(settled.speed, 30);
+});
+
+test("nests each thinking block inside the work group before the calls it produced", () => {
+  const items = reduceTranscript([
+    entry(1, [
+      user,
+      {
+        role: "assistant",
+        content: [{ type: "thinking", thinking: "Check the files" }, call("a", "read")],
+        timestamp: 1100,
+      },
+    ]),
+    entry(2, [
+      { role: "toolResult", toolCallId: "a", content: "a", timestamp: 1500 },
+      {
+        role: "assistant",
+        content: [
+          { type: "thinking", thinking: "Now edit" },
+          { type: "text", text: "I will edit it." },
+          call("b", "edit"),
+        ],
+        timestamp: 1600,
+      },
+    ]),
+    entry(3, [
+      { role: "toolResult", toolCallId: "b", content: "ok", timestamp: 2000 },
+      {
+        role: "assistant",
+        content: [
+          { type: "thinking", thinking: "Summarize" },
+          { type: "text", text: "Done." },
+        ],
+        timestamp: 2100,
+      },
+    ]),
+  ]);
+  assert.deepEqual(
+    items.map((item) => item.kind),
+    ["user", "worked", "assistant"],
+  );
+  const group = items[1];
+  assert.ok(group?.kind === "worked");
+  assert.deepEqual(
+    group.steps.map((step) => step.kind ?? "tool"),
+    ["thought", "tool", "thought", "tool"],
+  );
+  const firstNote = group.steps[0];
+  assert.ok(firstNote?.kind === "thought" && firstNote.thinking === "Check the files");
+  const secondNote = group.steps[2];
+  assert.ok(
+    secondNote?.kind === "thought" &&
+      secondNote.thinking === "Now edit" &&
+      secondNote.text === "I will edit it.",
+  );
+  const final = items[2];
+  assert.ok(final?.kind === "assistant" && final.thinking === "Summarize");
+});
+
+test("keeps thinking as a top-level item when its calls were already consumed", () => {
+  const items = reduceTranscript([
+    entry(1, [user, { role: "assistant", content: [call("a", "read")] }]),
+    entry(2, [
+      { role: "toolResult", toolCallId: "a", content: "ok" },
+      {
+        role: "assistant",
+        content: [{ type: "thinking", thinking: "Repeat" }, call("a", "read")],
+      },
+    ]),
+    entry(3, [reply]),
+  ]);
+  const notes = items.filter((item) => item.kind === "assistant" && item.thinking === "Repeat");
+  assert.equal(notes.length, 1);
+  const group = items.find((item) => item.kind === "worked");
+  assert.ok(group);
+  assert.equal(
+    group.steps.every((step) => step.kind !== "thought"),
+    true,
+  );
+});
+
+test("shows streaming thoughts inside the live work group instead of a standalone row", () => {
+  const items = reduceTranscript(
+    [entry(1, [user, { role: "assistant", content: [call("a", "read")] }])],
+    {
+      busy: true,
+      partialText: "",
+      partialThinking: "Deciding next step",
+      partialToolCalls: [],
+      activeTools: [{ callId: "a", name: "read", status: "running", output: "" }],
+    },
+  );
+  const group = items.find((item) => item.kind === "worked");
+  assert.equal(group?.liveThinking, "Deciding next step");
+  assert.equal(
+    items.some((item) => item.key === "streaming"),
+    false,
+  );
+});
+
+test("diffStats counts added and removed lines without diff headers", () => {
+  assert.deepEqual(
+    diffStats("@@\n-old\n+new\n+another\n\\ No newline at end of file\n--- a/x\n+++ b/x"),
+    { added: 2, removed: 1 },
+  );
+  assert.deepEqual(diffStats(""), { added: 0, removed: 0 });
 });
 
 test("renders compaction as a row with the raw summary wrapper removed", () => {
@@ -391,7 +504,7 @@ test("pairs out-of-order results by ID, keeps missing calls, and shows orphan re
   assert.ok(group);
   assert.equal(group.durationMs, 3500);
   assert.deepEqual(
-    group.steps.map(({ key, output, status }) => [key, output, status]),
+    toolSteps(group).map(({ key, output, status }) => [key, output, status]),
     [
       ["a", "read result", "done"],
       ["b", "ready", "done"],
@@ -399,7 +512,7 @@ test("pairs out-of-order results by ID, keeps missing calls, and shows orphan re
       ["orphan", "orphan result", "done"],
     ],
   );
-  assert.deepEqual(group.steps[1]?.details, { exitCode: 0 });
+  assert.deepEqual(toolSteps(group)[1]?.details, { exitCode: 0 });
   assert.equal(workedOpen(group), false);
 });
 
@@ -436,9 +549,9 @@ test("live calls merge with durable calls and keep the same disclosure key after
   });
   const live = draft.find((item) => item.kind === "worked");
   assert.ok(live);
-  assert.equal(live.steps.length, 1);
-  assert.equal(live.steps[0]?.status, "running");
-  assert.deepEqual(live.steps[0]?.args, { path: "README.md" });
+  assert.equal(toolSteps(live).length, 1);
+  assert.equal(toolSteps(live)[0]?.status, "running");
+  assert.deepEqual(toolSteps(live)[0]?.args, { path: "README.md" });
   assert.equal(live.live, true);
   assert.equal(workedOpen(live), true);
   assert.equal(workedOpen(live, false), false);
@@ -450,7 +563,7 @@ test("live calls merge with durable calls and keep the same disclosure key after
     partialToolCalls: [],
     activeTools: [{ callId: "a", name: "read", status: "waiting" }],
   }).find((item) => item.kind === "worked");
-  assert.equal(continuing?.steps[0]?.status, "waiting");
+  assert.equal(toolSteps(continuing)[0]?.status, "waiting");
   const settled = reduceTranscript([entry(1, [user]), durable, entry(3, [reply])]).find(
     (item) => item.kind === "worked",
   );

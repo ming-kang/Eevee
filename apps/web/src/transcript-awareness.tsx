@@ -80,7 +80,6 @@ export const Thoughts = memo(function Thoughts({
   text: string;
   active?: boolean;
 }) {
-  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const preview = useRef<HTMLSpanElement>(null);
   const trimmed = text.trim();
@@ -102,7 +101,7 @@ export const Thoughts = memo(function Thoughts({
       >
         <span className="thoughts-label">
           <ChevronRight className={open ? "rotate-90" : ""} />
-          {t(active ? "Thinking…" : "Thoughts")}
+          {active ? "Thinking" : "Thoughts"}
         </span>
         {active && !open && trimmed && (
           <span className="thinking-preview" ref={preview} aria-hidden="true">

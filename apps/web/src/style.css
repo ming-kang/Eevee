@@ -404,12 +404,36 @@
   .worked-toggle { @apply flex w-full items-center gap-2 rounded-(--ev-radius) px-3 py-2 text-left text-xs text-muted hover:bg-fill; }
   .worked-toggle > svg { @apply size-3.5 shrink-0 transition-transform; }
   .worked-toggle > span:first-of-type { @apply font-semibold text-ink; }
-  .worked-steps { @apply grid min-w-0 px-1 pb-1; }
+  .worked-steps { @apply grid min-w-0 max-h-[400px] overflow-y-auto overscroll-contain px-1 pb-1; }
+  .worked-steps[data-scrolled="true"] {
+    mask-image: linear-gradient(to bottom, transparent 0, #000 40px);
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 40px);
+  }
+  .worked-steps > * + * { @apply border-t border-line; }
   .worked-step { @apply min-w-0 py-0.5; scroll-margin: 12px; }
-  .worked-step + .worked-step { @apply border-t border-line; }
-  .tool-heading { @apply flex flex-wrap items-center gap-x-2.5 gap-y-1 px-3 py-2 text-xs; }
+  .worked-thought { @apply min-w-0 px-2 py-1; }
+  .worked-thought .thoughts { @apply mb-0; }
+  .worked-diff, .tool-diffstat { @apply inline-flex items-center gap-1 font-mono text-[11px] tabular-nums; }
+  .worked-diff [data-added], .tool-diffstat [data-added] { color: light-dark(#205737, #a5e4b7); }
+  .worked-diff [data-removed], .tool-diffstat [data-removed] { color: light-dark(#8c2f38, #ffc0c4); }
+  .worked-live-action { @apply min-w-0 truncate text-ink; }
+  .worked-step[data-running="true"] .tool-name {
+    background: linear-gradient(110deg, var(--ev-fg) 35%, var(--ev-accent) 50%, var(--ev-fg) 65%);
+    background-size: 200% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: worked-shine 1.4s linear infinite;
+  }
+  @keyframes worked-shine {
+    to { background-position: -200% 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .worked-step[data-running="true"] .tool-name { animation: none; background: none; color: var(--ev-accent); }
+  }
+  .tool-heading { @apply flex flex-wrap items-center gap-x-2.5 gap-y-1 px-3 py-1.5 text-xs; }
   .tool-name { @apply font-semibold text-ink; }
-  .tool-summary { @apply min-w-0 break-all text-muted; }
+  .tool-summary { @apply min-w-0 truncate text-muted; }
   .tool-children { @apply mx-2 mb-2 grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 border-l border-line pl-2; }
   .tool-status { @apply ml-auto capitalize; }
   .tool-status[data-failed="true"] { color: var(--ev-danger); }
