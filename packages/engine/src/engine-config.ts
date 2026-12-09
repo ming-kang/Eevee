@@ -1,4 +1,5 @@
 import { readFile, rm } from "node:fs/promises";
+import { clampThinkingLevel, type Models } from "@earendil-works/pi-ai";
 import { isEnoent, withFileLock, writeFileAtomic } from "@eevee/agent";
 import {
   composeProviders,
@@ -12,6 +13,7 @@ import { normalizeMcpServerMap, parseMcpConfig } from "@eevee/mcp";
 import {
   type ConfigBundle,
   ConfigBundleSchema,
+  DEFAULT_MODEL_PROFILE_PRESETS,
   DEFAULT_ROUTER_CONTEXT_TOKENS,
   DEFAULT_ROUTER_MEMORY_VIEW_RATIO,
   DEFAULT_WORKER_CONTEXT_TOKENS,
@@ -181,6 +183,7 @@ export type EngineKnobsSnapshot = {
 
 export type EngineKnobs = {
   current(): EngineKnobsSnapshot;
+  modelProfiles(): ModelProfilesDocument;
   toolPolicy(projectId: string): ToolsSettings | undefined;
 };
 
@@ -198,20 +201,49 @@ function resolveModelSlots(
   };
 }
 
-export function engineKnobs(store: EngineStore, defaults: EngineDefaults): EngineKnobs {
+export function engineKnobs(
+  store: EngineStore,
+  defaults: EngineDefaults,
+  models: () => Models,
+): EngineKnobs {
   let cachedRev = -1;
   let cachedSnapshot: EngineKnobsSnapshot | undefined;
+  const current = () => {
+    const rev = store.revision;
+    if (cachedSnapshot !== undefined && cachedRev === rev) return cachedSnapshot;
+    const settings = store.getKvReadonly(KV_SETTINGS, EngineSettingsSchema) ?? {};
+    cachedSnapshot = {
+      modelSlots: resolveModelSlots(settings.models, defaults.defaultModelSlots),
+      limits: resolveProjectLimits(defaults, settings),
+    };
+    cachedRev = rev;
+    return cachedSnapshot;
+  };
   return {
-    current: () => {
-      const rev = store.revision;
-      if (cachedSnapshot !== undefined && cachedRev === rev) return cachedSnapshot;
-      const settings = store.getKvReadonly(KV_SETTINGS, EngineSettingsSchema) ?? {};
-      cachedSnapshot = {
-        modelSlots: resolveModelSlots(settings.models, defaults.defaultModelSlots),
-        limits: resolveProjectLimits(defaults, settings),
+    current,
+    modelProfiles: () => {
+      if (store.hasKv(KV_MODEL_PROFILES)) return readModelProfiles(store);
+      const slots = current().modelSlots;
+      const choice = slots.worker ?? slots.router;
+      const model = choice && models().getModel(choice.provider, choice.modelId);
+      if (model === undefined) return { profiles: [] };
+      return {
+        profiles: DEFAULT_MODEL_PROFILE_PRESETS.map((preset) => ({
+          ...preset,
+          model: {
+            provider: model.provider,
+            modelId: model.id,
+            ...(model.reasoning
+              ? {
+                  thinkingLevel: clampThinkingLevel(
+                    model,
+                    preset.id === "Quick" ? "low" : preset.id === "Precise" ? "high" : "medium",
+                  ),
+                }
+              : {}),
+          },
+        })),
       };
-      cachedRev = rev;
-      return cachedSnapshot;
     },
     toolPolicy: (projectId) => {
       const settings = store.getKvReadonly(KV_SETTINGS, EngineSettingsSchema) ?? {};
@@ -425,7 +457,9 @@ export type SettingsHandle = {
   importConfig(input: ConfigBundle): Promise<ConfigBundle>;
 };
 
-export function createSettingsHandle(deps: ImportConfigDeps): SettingsHandle {
+export function createSettingsHandle(
+  deps: ImportConfigDeps & { readonly knobs: EngineKnobs },
+): SettingsHandle {
   return {
     get: guardSync(deps.assertOpen, () => readEngineSettings(deps.store)),
     patch: guardAsync(deps.assertOpen, (patch) =>
@@ -440,7 +474,7 @@ export function createSettingsHandle(deps: ImportConfigDeps): SettingsHandle {
         return putEngineSettings(deps.store, next, deps.configApplied);
       }),
     ),
-    getModelProfiles: guardSync(deps.assertOpen, () => readModelProfiles(deps.store)),
+    getModelProfiles: guardSync(deps.assertOpen, deps.knobs.modelProfiles),
     putModelProfiles: guardAsync(deps.assertOpen, (doc) =>
       deps.mutationQueue.enqueue("global", async () => {
         deps.assertOpen();

@@ -114,15 +114,19 @@ export async function openEngineContext(
       return modelRuntime.models();
     };
 
-    const knobs = engineKnobs(store, {
-      defaultModelSlots: options.defaultModelSlots,
-      maxActiveWorkers: options.maxActiveWorkers,
-      backgroundAfterMs: options.backgroundAfterMs,
-      routerContextTokens: options.routerContextTokens,
-      routerMemoryViewRatio: options.routerMemoryViewRatio,
-      workerContextTokens: options.workerContextTokens,
-      workerKeepRecentRatio: options.workerKeepRecentRatio,
-    });
+    const knobs = engineKnobs(
+      store,
+      {
+        defaultModelSlots: options.defaultModelSlots,
+        maxActiveWorkers: options.maxActiveWorkers,
+        backgroundAfterMs: options.backgroundAfterMs,
+        routerContextTokens: options.routerContextTokens,
+        routerMemoryViewRatio: options.routerMemoryViewRatio,
+        workerContextTokens: options.workerContextTokens,
+        workerKeepRecentRatio: options.workerKeepRecentRatio,
+      },
+      models,
+    );
 
     const isClosed = () => state.closed;
     const assertOpen = () => {
@@ -209,6 +213,7 @@ export async function openEngineContext(
     const settings = createSettingsHandle({
       layout,
       store,
+      knobs,
       modelRuntime,
       mutationQueue,
       assertOpen,

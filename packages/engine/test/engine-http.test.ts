@@ -1024,6 +1024,57 @@ test("router compaction reports a no-op before any turns", async () => {
   });
 });
 
+test("built-in Worker profiles use configured models until an explicit profile save", async () => {
+  await withTempDir(async (dir) => {
+    const ws = join(dir, "workspace");
+    await mkdir(ws);
+    const faux = fauxProvider({ models: [{ id: MODEL_ID }, { id: "reasoning", reasoning: true }] });
+    const models = createModels();
+    models.setProvider(faux.provider);
+    faux.setResponses([fauxAssistantMessage("done"), fauxAssistantMessage("received")]);
+    const model = { provider: faux.provider.id, modelId: MODEL_ID };
+    const engine = await startForegroundEngine({ dataDir: join(dir, "home"), port: 0, models });
+    try {
+      const client = new EeveeClient({ baseUrl: engine.url });
+      assert.deepEqual(await client.getModelProfiles(), { profiles: [] });
+      await client.patchSettings({ models: { router: model } });
+      const { profiles } = await client.getModelProfiles();
+      assert.deepEqual(
+        profiles.map((profile) => [profile.id, profile.model]),
+        [
+          ["Quick", model],
+          ["Balanced", model],
+          ["Precise", model],
+        ],
+      );
+      const projectId = (await client.createProject({ workspaces: [ws], title: "Profiles" }))
+        .project.id;
+      const { worker } = await client.dispatchWorker(projectId, {
+        prompt: "Do work",
+        profile: "Balanced",
+      });
+      assert.equal(worker.profile, "Balanced");
+      const reasoning = { ...model, modelId: "reasoning" };
+      await client.patchSettings({ models: { worker: reasoning } });
+      assert.deepEqual(
+        (await client.getModelProfiles()).profiles.map((profile) => profile.model),
+        ["low", "medium", "high"].map((thinkingLevel) => ({ ...reasoning, thinkingLevel })),
+      );
+      const custom = { profiles: [{ id: "Custom", model, description: "Custom rules" }] };
+      await client.putModelProfiles(custom);
+      assert.deepEqual(await client.getModelProfiles(), custom);
+      await client.putModelProfiles({ profiles: [] });
+      assert.deepEqual(await client.getModelProfiles(), { profiles: [] });
+      await assert.rejects(
+        client.dispatchWorker(projectId, { prompt: "Do more work", profile: "Balanced" }),
+        /Unknown model profile "Balanced"/,
+      );
+    } finally {
+      await engine.close();
+    }
+  });
+});
+
 test("RouteTrie enforces static-before-param precedence regardless of registration order and preserves 405 Allow headers", async () => {
   const trie = new RouteTrie([
     route("GET", "/providers/:providerId", () => {}),
