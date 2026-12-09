@@ -1,6 +1,6 @@
 {
   "name": "@eevee/agent",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "private": true,
   "description": "Internal Pi-Durable agent foundation for Eevee: models, context, and built-in extensions.",
   "type": "module",
@@ -41,7 +41,7 @@
     "@earendil-works/pi-codemode": "1.8.0",
     "@earendil-works/pi-durable": "1.8.0",
     "@earendil-works/pi-schema": "1.8.0",
-    "@eevee/protocol": "0.0.1",
+    "@eevee/protocol": "0.0.2",
     "ignore": "7.0.17",
     "jsonc-parser": "3.3.1",
     "yaml": "2.9.1"

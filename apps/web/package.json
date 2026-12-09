@@ -1,6 +1,6 @@
 {
   "name": "@eevee/web",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "private": true,
   "description": "Local Eevee workbench built with React and Tailwind CSS.",
   "type": "module",
@@ -25,7 +25,7 @@
     "@codemirror/view": "6.44.2",
     "@e965/xlsx": "0.20.3",
     "@earendil-works/elanor-fonts": "0.1.0",
-    "@eevee/protocol": "0.0.1",
+    "@eevee/protocol": "0.0.2",
     "@lezer/highlight": "1.2.5",
     "@pierre/diffs": "1.7.3",
     "@pierre/trees": "1.1.1",

@@ -23,7 +23,7 @@ import type { TransportSpec } from "./transport-spec.ts";
 export const DEFAULT_TIMEOUT_MS = 60_000;
 export const DEFAULT_READY_TIMEOUT_MS = 10_000;
 export const DEFAULT_TRANSIENT_RETRY_DELAY_MS = 150;
-export const DEFAULT_CLIENT_INFO = { name: "eevee", version: "0.0.1" } as const;
+export const DEFAULT_CLIENT_INFO = { name: "eevee", version: "0.0.2" } as const;
 
 const NETWORK_ERROR_CODES = new Set([
   "ECONNRESET",

@@ -3,3 +3,20 @@
 Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.0.2] - 2026-12-09
+
+### Added
+- Independent wide-screen Memory modal accessible from the sidebar, Command Palette, and Composer context popover, with collapsible Memory Forest chapters, `activeView` highlighting and filtering, ranked search, span drill-down, Dreamer status, and manual compaction feedback.
+- Retry/Regenerate support on completed, truncated, and stopped Router turns, along with explicit stopped, truncated (`finish=length`), and empty-response markers.
+- Built-in `Quick`, `Balanced`, and `Precise` Worker model profiles on fresh installations once a default model is configured.
+- Structured single-line operational logs in `daemon.log` for engine lifecycle, HTTP 5xx, redacted provider errors, Worker runs, compaction, and Dreamer activity.
+
+### Fixed
+- `ev doctor` now exits with status `1` when checks fail, and `ev start` warns on stderr when running below Node.js 26.
+- Memory compaction now works for small-context models (`<= 16k` tokens) and returns clear feedback when `/compact` has nothing to compact.
+- Memory search ranks historical matches above the latest query echo.
+- `PATCH /api/projects/:id` with `merge: true` now shallow-merges `env` keys.
+- Hidden raw `<file>` / `<ticket>` XML envelopes in transcripts, improved `@` mention chips and titles, removed duplicate Worker completion text in Router transcripts, and formatted provider JSON errors cleanly.
+- Eliminated malformed `...` image/blob requests, transient `/files/tree` 404 races on project deletion, Unified Diff `No newline at end of file` misrendering, and UTF-8 BOM Markdown heading failures.
+- Improved 1024×768 Project Settings scrolling, active document tab visibility, narrow inspector horizontal scroll affordances, sticky date pill overlap, tiny image lightbox framing, `env` delete accessibility labels, and localized MCP form validation.
