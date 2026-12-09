@@ -172,6 +172,12 @@ const Message = memo(function Message({
   const time = chat ? formatMessageTime(item.at) : "";
   const className =
     item.kind === "user" ? "message user-message" : item.kind === "notice" ? "notice" : "message";
+  const workerNotice = chat && item.kind === "notice" && Boolean(item.workerId);
+  const stripTime =
+    Boolean(time) &&
+    chat &&
+    (item.kind === "user" ||
+      (item.kind === "assistant" && !item.streaming && (Boolean(item.text.trim()) || retry)));
   const hasNoticeAction = Boolean(noticeLabel && item.workerId && onOpenNotice);
   const openNotice =
     hasNoticeAction && item.workerId && onOpenNotice
@@ -185,9 +191,9 @@ const Message = memo(function Message({
       data-grouped={grouped || undefined}
       data-grouped-next={groupedNext || undefined}
       data-flash={flashing || undefined}
-      data-worker-notice={(chat && item.kind === "notice" && Boolean(item.workerId)) || undefined}
+      data-worker-notice={workerNotice || undefined}
     >
-      {time && (
+      {time && !workerNotice && !stripTime && (
         <span className="row-time tabular-nums" aria-hidden="true">
           {time}
         </span>
@@ -201,8 +207,8 @@ const Message = memo(function Message({
             split.body || item.text || references.map(({ label }) => label).join(", ");
           return (
             <>
-              {chat && (copyText.trim() || retry) && (
-                <MessageActions text={copyText} quote={quote} retry={retry} />
+              {chat && (copyText.trim() || retry || time) && (
+                <MessageActions text={copyText} quote={quote} retry={retry} time={time} />
               )}
               {!!item.images?.length && (
                 <div className="message-images">
@@ -276,7 +282,7 @@ const Message = memo(function Message({
       ) : (
         <>
           {chat && item.kind === "assistant" && !item.streaming && (item.text.trim() || retry) && (
-            <MessageActions text={item.text} quote={quote} retry={retry} />
+            <MessageActions text={item.text} quote={quote} retry={retry} time={time} />
           )}
           {item.kind === "notice" && chat && item.workerId ? (
             (() => {
@@ -304,6 +310,11 @@ const Message = memo(function Message({
                         >
                           <ChevronDown />
                         </button>
+                      )}
+                      {time && (
+                        <span className="row-time tabular-nums" aria-hidden="true">
+                          {time}
+                        </span>
                       )}
                     </span>
                   </header>

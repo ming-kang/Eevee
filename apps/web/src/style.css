@@ -314,15 +314,12 @@
   }
   .transcript-frame[data-mode="chat"] .date-divider::before,
   .transcript-frame[data-mode="chat"] .date-divider::after { display: none; }
-  .transcript-frame[data-mode="chat"] .date-divider > span,
+  .floating-date-pill {
+    @apply pointer-events-none absolute inset-x-0 top-2 z-10 grid place-items-center select-none;
+  }
   .floating-date-pill > span {
     @apply rounded-full border border-line px-3 py-0.5 text-[11px] font-medium text-muted;
     background: color-mix(in oklab, var(--ev-canvas) 92%, transparent);
-  }
-  .floating-date-pill {
-    @apply pointer-events-none grid h-6 shrink-0 place-items-center bg-canvas select-none;
-  }
-  .floating-date-pill > span {
     animation: ev-rise var(--ev-fast) var(--ev-ease-out);
   }
   .message-completion { @apply my-1 w-fit rounded-md bg-surface px-2 py-1 text-xs text-muted; }
@@ -335,7 +332,6 @@
   .user-message {
     @apply max-w-[88%] self-end rounded-2xl rounded-br-md bg-fill px-4 py-2.5 leading-relaxed;
     font-family: var(--ev-font-prose);
-    --ev-row-time-bg: var(--ev-fill);
   }
   .row-time {
     position: absolute;
@@ -364,9 +360,21 @@
     background: linear-gradient(to right, transparent, var(--ev-row-time-bg, var(--ev-canvas)));
   }
   .worked-toggle { position: relative; }
+  .notice-header-end > .row-time,
+  .message-actions > .row-time {
+    position: static;
+    padding-left: 0;
+    background: none;
+  }
+  .notice-header-end > .row-time::before,
+  .message-actions > .row-time::before { display: none; }
+  .message-actions > .row-time { opacity: 1; }
+  @container (max-width: 400px) {
+    .user-message > .message-actions > .row-time { display: none; }
+  }
   .message:is(:hover, :focus-within) > .row-time,
   .worked-toggle:is(:hover, :focus-visible) > .row-time,
-  .notice:is(:hover, :focus-within) > .row-time { opacity: 1; }
+  .notice:is(:hover, :focus-within) .row-time { opacity: 1; }
   .pending-message {
     @apply border border-dashed border-line-strong opacity-80;
     background: color-mix(in oklab, var(--ev-fill) 65%, transparent);
@@ -388,11 +396,20 @@
   .user-reply-quote[data-anchored="true"] { @apply grid gap-1; }
   .user-reply-quote > span:not(.quote-anchor) { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
   .message-actions {
-    @apply absolute -top-2 right-0 z-10 flex -translate-y-1/2 items-center gap-0.5 rounded-full border border-line bg-canvas/95 p-0.5 opacity-0 transition-opacity;
-    box-shadow: var(--ev-shadow-panel);
+    @apply absolute top-0 right-0 z-10 flex items-center gap-0.5 pl-2 opacity-0 transition-opacity;
+    background: linear-gradient(to right, transparent, var(--ev-row-time-bg, var(--ev-canvas)) 55%);
+  }
+  .message-actions::before {
+    content: "";
+    position: absolute;
+    left: -16px;
+    top: 0;
+    height: 100%;
+    width: 16px;
+    background: linear-gradient(to right, transparent, var(--ev-row-time-bg, var(--ev-canvas)));
   }
   .user-message > .message-actions {
-    @apply top-1/2 right-[calc(100%+6px)] -translate-y-1/2;
+    @apply top-0 right-[calc(100%+4px)];
   }
   .user-message > .message-actions::after {
     content: "";
@@ -401,8 +418,6 @@
     width: 10px;
   }
   .message:is(:hover, :focus-within) > .message-actions { @apply opacity-100; }
-  .message > .message-actions[data-retry] { @apply static mb-1 ml-auto w-fit translate-y-0 opacity-100; }
-  .user-message > .message-actions[data-retry]::after { content: none; }
   .footer-icon-action.message-retry { @apply w-auto gap-1 px-1.5 text-xs whitespace-nowrap text-muted; }
   .message-meta { @apply mt-1 flex items-center gap-2 text-[11px] text-muted/60 select-none; }
   .message-detail { @apply truncate opacity-0 transition-opacity; }

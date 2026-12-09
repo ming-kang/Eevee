@@ -66,10 +66,12 @@ export const MessageActions = memo(function MessageActions({
   text,
   quote,
   retry,
+  time,
 }: {
   text: string;
   quote?: (text: string) => void;
   retry?: { run: () => void; busy: boolean };
+  time?: string;
 }) {
   const { t } = useI18n();
   const { feedback, copy } = useCopyFeedback(text);
@@ -108,6 +110,11 @@ export const MessageActions = memo(function MessageActions({
           <RotateCcw aria-hidden="true" />
           {t(retry.busy ? "Regenerating…" : "Regenerate reply")}
         </button>
+      )}
+      {time && (
+        <span className="row-time tabular-nums" aria-hidden="true">
+          {time}
+        </span>
       )}
     </div>
   );
