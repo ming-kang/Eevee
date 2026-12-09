@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import { BACKGROUND_CONTEXT, type Context, withAbortSignal } from "@earendil-works/chord/context";
 import {
   type AgentChange,
+  type CommitObservation,
   type CompactionSettings,
   type ContextEdit,
   type Conversation,
@@ -49,6 +50,7 @@ import {
   readInboxItems,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
+import { logOperation, observeProjectOperations } from "./operational-log.ts";
 import type { OpenProjectDeps, ProjectMemoryHandle } from "./project.ts";
 import { defaultWorkerModel, type ProjectConfig } from "./project-config.ts";
 import {
@@ -163,6 +165,7 @@ export class ProjectRuntime {
   #configPass: SerialPass | undefined;
   #unsubscribeConfig: (() => void) | undefined;
   #harness: Harness | undefined;
+  #operations: CommitObservation | undefined;
   #root: Conversation | undefined;
   #memoryBinding: MemoryBinding | undefined;
   #unbindMcp: (() => void) | undefined;
@@ -232,12 +235,16 @@ export class ProjectRuntime {
           models: this.#deps.models,
           registry: this.#registry,
           settings,
-          ...(this.#deps.onReport === undefined ? {} : { onReport: this.#deps.onReport }),
+          onReport: (report) => {
+            logOperation("project.runtime_error", { reason: report.kind });
+            this.#deps.onReport?.(report);
+          },
           env: (target) => this.#envForTarget(target.cwd),
         },
         BACKGROUND_CONTEXT,
       );
       this.#harness = harness;
+      this.#operations = observeProjectOperations(harness);
 
       const root = await openRootConversation({
         harness,
@@ -263,16 +270,27 @@ export class ProjectRuntime {
             context,
           ),
         summarizer: () => {
-          if (this.#deps.memorySummarizer !== undefined) return this.#deps.memorySummarizer();
           const choice = this.#config().modelSlots?.dreamer;
-          return choice === undefined ? undefined : createSummarizer(this.#deps.models(), choice);
+          const summarize =
+            this.#deps.memorySummarizer !== undefined
+              ? this.#deps.memorySummarizer()
+              : choice === undefined
+                ? undefined
+                : createSummarizer(this.#deps.models(), choice);
+          if (summarize === undefined) return undefined;
+          return async (task, signal) => {
+            logOperation("dreamer.run", { conversationId: root.id });
+            const result = await summarize(task, signal);
+            logOperation("dreamer.completed", { conversationId: root.id });
+            return result;
+          };
         },
         harness,
         context: this.#livingContext,
-        label: config.title,
-        ...(this.#deps.onError === undefined
-          ? {}
-          : { onError: (error) => this.#deps.onError?.(error) }),
+        onError: (error, info) => {
+          logOperation("dreamer.failed", { conversationId: root.id, reason: info.phase });
+          this.#deps.onError?.(error);
+        },
       });
       this.#dreamer = dreamer;
       this.#memoryBinding = {
@@ -700,6 +718,7 @@ export class ProjectRuntime {
     try {
       await this.#harness?.close(BACKGROUND_CONTEXT);
     } finally {
+      this.#operations?.detach();
       this.#unbindMcp?.();
       if (this.#ownsTaskManager) await this.tasks.close().catch(() => undefined);
       await Promise.all(

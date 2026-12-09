@@ -1176,6 +1176,118 @@ test("Router retries failed and stopped turns and regenerates completed turns wi
   }
 });
 
+test("operational logs record lifecycle and runtime events as JSON without sensitive data", async (t) => {
+  const lines: string[] = [];
+  t.mock.method(console, "error", (...args: unknown[]) => lines.push(args.map(String).join(" ")));
+  const secret = "never-log-api-key-38b6";
+  const auth = "Bearer never-log-auth-header-a78d";
+  const envValue = "never-log-env-value-612d";
+  const failure = `${secret}\n${auth}\n${envValue}`;
+  await withTempDir(async (dir) => {
+    const ws = join(dir, "workspace");
+    await mkdir(ws);
+    const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
+    const dreamer = fauxProvider({ provider: "dreamer-fixture", models: [{ id: "dreamer" }] });
+    const models = createModels();
+    models.setProvider(faux.provider);
+    models.setProvider(dreamer.provider);
+    const model = { provider: faux.provider.id, modelId: MODEL_ID };
+    faux.setResponses(
+      Array.from({ length: 10 }, () => (context: TranscriptContext) => {
+        const last = lastMessage(context);
+        return last && messageText(last).includes("Fail the Worker")
+          ? fauxAssistantMessage("", { stopReason: "error", errorMessage: failure })
+          : fauxAssistantMessage("Done");
+      }),
+    );
+    dreamer.setResponses([
+      fauxAssistantMessage("", { stopReason: "error", errorMessage: failure }),
+    ]);
+    const engine = await startForegroundEngine({
+      dataDir: join(dir, "home"),
+      port: 0,
+      models,
+      defaultModelSlots: {
+        router: model,
+        worker: model,
+        dreamer: { provider: dreamer.provider.id, modelId: "dreamer" },
+      },
+    });
+    try {
+      const server = await startEngineHttpServer(engine.engine, {
+        webDistDir: false,
+        directoryPicker: {
+          pick: async () => {
+            throw new Error(failure);
+          },
+        },
+      });
+      try {
+        const response = await fetch(`${server.url}/api/fs/pick-directory?secret=${secret}`, {
+          method: "POST",
+          headers: { Authorization: auth },
+        });
+        assert.equal(response.status, 500);
+      } finally {
+        await server.close();
+      }
+      const client = new EeveeClient({ baseUrl: engine.url });
+      const projectId = (
+        await client.createProject({
+          workspaces: [ws],
+          title: "Logging",
+          env: { TEST_SECRET: envValue },
+        })
+      ).project.id;
+      const project = await engine.engine.openProject(projectId);
+      await client.compactRouter(projectId);
+      await client.sendRouterMessage(projectId, { text: "Long content for Dreamer. ".repeat(150) });
+      await project.root.waitForIdle(BACKGROUND_CONTEXT);
+      await project.memory.dreamer.sync();
+      await project.memory.dreamer.idle();
+      const done = (await client.dispatchWorker(projectId, { prompt: "Finish the Worker" })).worker;
+      await waitFor(
+        async () => (await client.getWorker(projectId, done.id)).worker.status === "finished",
+        "completed Worker",
+      );
+      const failed = (await client.dispatchWorker(projectId, { prompt: "Fail the Worker" })).worker;
+      await waitFor(
+        async () => (await client.getWorker(projectId, failed.id)).worker.status === "failed",
+        "failed Worker",
+      );
+    } finally {
+      await engine.close();
+    }
+  });
+  for (const value of [secret, auth, envValue]) assert.ok(!lines.join("\n").includes(value));
+  const entries = lines.map((line) => {
+    assert.doesNotMatch(line, /[\r\n]/);
+    return JSON.parse(line) as { event: string; status?: number; route?: string };
+  });
+  for (const event of [
+    "engine.start",
+    "engine.listen",
+    "engine.shutdown",
+    "http.error",
+    "http.unhandled_error",
+    "llm.error",
+    "worker.dispatch",
+    "worker.completed",
+    "worker.failed",
+    "compaction.run",
+    "compaction.completed",
+    "dreamer.run",
+    "dreamer.failed",
+  ])
+    assert.ok(
+      entries.some((entry) => entry.event === event),
+      `missing ${event}`,
+    );
+  const http = entries.find((entry) => entry.event === "http.error");
+  assert.equal(http?.status, 500);
+  assert.equal(http?.route, "/fs/pick-directory");
+});
+
 test("RouteTrie enforces static-before-param precedence regardless of registration order and preserves 405 Allow headers", async () => {
   const trie = new RouteTrie([
     route("GET", "/providers/:providerId", () => {}),

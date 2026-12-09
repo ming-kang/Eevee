@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { logOperation } from "@eevee/core";
 import { API_PREFIX } from "@eevee/protocol";
 import { createDirectoryPicker, type DirectoryPicker } from "./directory-picker.ts";
 import { type Engine, EngineError } from "./engine.ts";
@@ -58,6 +59,15 @@ export async function startEngineHttpServer(
   const routeTrie = new RouteTrie(createEngineRoutes(engine, { streams, directoryPicker }));
 
   async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    let route: string | undefined;
+    res.once("finish", () => {
+      if (res.statusCode >= 500) {
+        logOperation("http.error", {
+          status: res.statusCode,
+          ...(route === undefined ? {} : { route }),
+        });
+      }
+    });
     if (closing) {
       sendApiError(res, 503, { code: "engine_closed", message: "Engine is closing" });
       return;
@@ -96,6 +106,7 @@ export async function startEngineHttpServer(
         }
         sendApiError(res, 404, { code: "not_found", message: "Route not found" });
       } catch (error) {
+        logOperation("http.unhandled_error", { reason: "static_asset" });
         if (res.headersSent) {
           if (!res.writableEnded && !res.destroyed) res.end();
           return;
@@ -150,10 +161,12 @@ export async function startEngineHttpServer(
         sendMethodNotAllowed(res, method, routeMatch.allowHeader);
         return;
       }
+      route = `/${matched.pattern.join("/")}`;
       const params = parsePathParams(matched.pattern, apiSegments);
       await matched.handle({ req, res, url, params });
     } catch (error) {
       if (res.headersSent) {
+        logOperation("http.unhandled_error", { ...(route === undefined ? {} : { route }) });
         if (!res.writableEnded && !res.destroyed) res.end();
         return;
       }
@@ -167,6 +180,7 @@ export async function startEngineHttpServer(
         sendApiError(res, mapped.status, mapped.toApiError());
         return;
       }
+      logOperation("http.unhandled_error", { ...(route === undefined ? {} : { route }) });
       sendApiError(res, 500, {
         code: "internal_error",
         message: error instanceof Error ? error.message : String(error),
@@ -175,7 +189,10 @@ export async function startEngineHttpServer(
   }
 
   const server = createServer((req, res) => {
-    void handleRequest(req, res);
+    void handleRequest(req, res).catch(() => {
+      logOperation("http.unhandled_error", { reason: "request_handler" });
+      res.destroy();
+    });
   });
 
   await new Promise<void>((resolve, reject) => {
@@ -198,6 +215,7 @@ export async function startEngineHttpServer(
     throw new Error("Expected TCP address for Engine HTTP server");
   }
   boundPort = address.port;
+  logOperation("engine.listen", { port: boundPort });
   const url = `http://${host}:${boundPort}`;
 
   let closePromise: Promise<void> | undefined;

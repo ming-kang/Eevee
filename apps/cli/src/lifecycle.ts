@@ -213,7 +213,6 @@ export async function runForegroundEngine(
       env,
       port,
       onShutdown: () => stop.resolve(),
-      onRecoveryError: (error) => console.error("Project recovery failed:", error),
     });
     process.on("SIGINT", shutdown);
     process.on("SIGTERM", shutdown);

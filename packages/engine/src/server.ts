@@ -3,7 +3,7 @@ import { readFile, rm } from "node:fs/promises";
 import { basename } from "node:path";
 import type { CredentialStore, Models } from "@earendil-works/pi-ai";
 import type { Report } from "@earendil-works/pi-durable";
-import type { ModelSlots } from "@eevee/core";
+import { logOperation, type ModelSlots } from "@eevee/core";
 import type { McpTransportFactory } from "@eevee/mcp";
 import { type DataDirLayout, dataDirLayout, resolveDataDir } from "./data-dir.ts";
 import { Engine, type OpenProjectStorage } from "./engine.ts";
@@ -109,11 +109,13 @@ export async function startForegroundEngine(
   const root = options.dataDir ?? resolveDataDir(options.env);
   const layout = dataDirLayout(root);
   const releasePid = await claimEnginePid(layout);
+  logOperation("engine.start");
   try {
     const started = await startEngine(layout, options);
     let closed: Promise<void> | undefined;
     return { ...started, close: () => (closed ??= started.close().finally(releasePid)) };
   } catch (error) {
+    logOperation("engine.start_failed");
     await releasePid();
     throw error;
   }
@@ -177,6 +179,7 @@ async function startEngine(
     options.recoverProjects === false
       ? Promise.resolve()
       : engine.recoverProjects().catch((error: unknown) => {
+          logOperation("engine.recovery_failed");
           options.onRecoveryError?.(error);
         });
   return {
@@ -194,6 +197,7 @@ async function startEngine(
         } finally {
           await rm(layout.engineStopFile, { force: true });
           await removeEngineState(layout.stateFile);
+          logOperation("engine.shutdown");
         }
       })();
       return closePromise;

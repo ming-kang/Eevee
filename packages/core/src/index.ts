@@ -7,6 +7,7 @@ export * from "./inbox-ops.ts";
 export * from "./mcp-source.ts";
 export * from "./note-ops.ts";
 export * from "./notice.ts";
+export { logOperation } from "./operational-log.ts";
 export * from "./project.ts";
 export * from "./project-config.ts";
 export * from "./pump.ts";
