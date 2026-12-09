@@ -11,6 +11,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@automann/maple-mono-cn": "7.9.2",
     "@codemirror/commands": "6.11.2",
     "@codemirror/lang-css": "6.3.1",
     "@codemirror/lang-html": "6.4.12",
@@ -32,6 +33,7 @@
     "katex": "0.19.1",
     "lowlight": "3.3.0",
     "lucide-react": "1.88.0",
+    "lxgw-wenkai-screen-web": "1.530.0",
     "marked": "18.4.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",

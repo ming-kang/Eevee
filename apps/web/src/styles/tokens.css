@@ -53,7 +53,7 @@
   --ev-ease-out: cubic-bezier(0.165, 0.84, 0.44, 1);
   --ev-font-wenkai: "LXGW WenKai", "LXGW WenKai Screen", "Mallos Serif", "Inter", system-ui, -apple-system, sans-serif;
   --ev-font-system-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
-  --ev-font-mono: "Maple Mono NF CN", "Maple Mono NF", "Commit Mono", ui-monospace, "Cascadia Code", "Consolas", monospace;
+  --ev-font-mono: "Maple Mono NF CN", "Maple Mono NF", "Maple Mono CN", "Commit Mono", ui-monospace, "Cascadia Code", "Consolas", monospace;
   --ev-font-prose: var(--ev-font-wenkai);
   --ev-ui-size: 15px;
   --ev-code-size: 13.5px;

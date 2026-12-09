@@ -1,0 +1,17 @@
+/* Self-hosted font faces layered over the npm webfont packages.
+   local() pass-throughs keep fully-installed users at zero font downloads. */
+@font-face { font-family: "LXGW WenKai"; src: local("LXGW WenKai"); }
+@font-face { font-family: "LXGW WenKai Screen"; src: local("LXGW WenKai Screen"); }
+@font-face { font-family: "Maple Mono NF CN"; src: local("Maple Mono NF CN"); }
+@font-face { font-family: "Maple Mono NF"; src: local("Maple Mono NF"); }
+@font-face { font-family: "Maple Mono CN"; src: local("Maple Mono CN"); }
+
+/* Nerd-icon subset of Maple Mono NF CN v7.9 (OFL, see assets/fonts/LICENSE.txt).
+   PUA-gated: only downloaded when nerd glyphs actually render. */
+@font-face {
+  font-family: "Maple Mono NF CN";
+  src: local("Maple Mono NF CN"), local("Maple Mono NF"),
+    url("../assets/fonts/MapleMonoNF-Icons.woff2") format("woff2");
+  font-display: swap;
+  unicode-range: U+E000-F8FF, U+F0000-FFFFD, U+100000-10FFFD;
+}
