@@ -1,6 +1,6 @@
 {
   "name": "@eevee/protocol",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "private": true,
   "description": "Transport-neutral HTTP/SSE schemas, problem shapes, and typed client contracts for Eevee.",
   "type": "module",

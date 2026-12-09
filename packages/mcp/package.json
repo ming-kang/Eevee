@@ -1,6 +1,6 @@
 {
   "name": "@eevee/mcp",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "private": true,
   "description": "MCP connections for Eevee: shared connection pool, per-scope views, OAuth credentials, and Pi-Durable tool extensions.",
   "type": "module",
@@ -20,8 +20,8 @@
     "@earendil-works/pi-durable": "1.8.0",
     "@earendil-works/pi-mcp": "1.8.0",
     "@earendil-works/pi-schema": "1.8.0",
-    "@eevee/agent": "0.0.2",
-    "@eevee/protocol": "0.0.2"
+    "@eevee/agent": "0.0.3",
+    "@eevee/protocol": "0.0.3"
   },
   "devDependencies": {
     "@earendil-works/pi-ai": "1.8.0"

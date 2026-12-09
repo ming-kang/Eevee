@@ -4,6 +4,8 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 
 ## [Unreleased]
 
+## [0.0.3] - 2026-12-09
+
 ### Added
 - Font size preset selector (`Small` / `Standard` / `Large` / `Extra large`) in General Appearance settings, scaling both UI and code typography immediately and across reloads.
 - VS Code-style keyboard shortcuts: `Mod+,` (global Settings), `Mod+Shift+,` (Project Settings), `Mod+Shift+E` (Documents), `Mod+Shift+B` (Board), `Alt+1/2/3` (Router / Inbox / Memory), and `Mod+I` (focus Router composer).

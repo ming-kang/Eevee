@@ -1,6 +1,6 @@
 {
   "name": "@eevee/memory",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "private": true,
   "description": "Conversation-scoped binary-forest session memory and silent Dreamer for Pi-Durable.",
   "type": "module",
