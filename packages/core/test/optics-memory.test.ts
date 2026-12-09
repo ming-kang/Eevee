@@ -47,9 +47,9 @@ test("the Router automatically persists a memory view on a 16k model at a 1000-t
   try {
     const pad = "detailed context to recall during compaction ".repeat(25);
     faux.setResponses([
-      fauxAssistantMessage(`First reply ${pad}`, { usage: makeUsage(100, 200) }),
-      fauxAssistantMessage(`Second reply ${pad}`, { usage: makeUsage(950, 200) }),
-      fauxAssistantMessage("Latest answer"),
+      fauxAssistantMessage(`First reply ${pad}`),
+      fauxAssistantMessage(`Second reply ${pad}`),
+      ...Array.from({ length: 5 }, () => fauxAssistantMessage("Latest answer")),
     ]);
     for (let i = 0; i < 3; i++) {
       await project.router.send(`Turn ${i}: ${pad}`);

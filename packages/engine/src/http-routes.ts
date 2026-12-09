@@ -634,16 +634,22 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       );
       sendJson(res, 200, await projects.restoreRouterInputs(params.projectId, id));
     }),
-    ...["/projects/:projectId/router/retry", "/projects/:projectId/conversations/router/retry"].map(
-      (path) =>
-        route("POST", path, async ({ res, params }) => {
-          sendJson(res, 202, await projects.retryRouter(params.projectId));
-        }),
+    ...(
+      [
+        "/projects/:projectId/router/retry",
+        "/projects/:projectId/conversations/router/retry",
+      ] as const
+    ).map((path) =>
+      route("POST", path, async ({ res, params }) => {
+        sendJson(res, 202, await projects.retryRouter(params.projectId));
+      }),
     ),
-    ...[
-      "/projects/:projectId/router/compact",
-      "/projects/:projectId/conversations/router/compact",
-    ].map((path) =>
+    ...(
+      [
+        "/projects/:projectId/router/compact",
+        "/projects/:projectId/conversations/router/compact",
+      ] as const
+    ).map((path) =>
       route("POST", path, async ({ req, res, params }) => {
         const input = await readOptionalBody(
           req,

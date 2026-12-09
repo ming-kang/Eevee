@@ -1076,8 +1076,9 @@ test("built-in Worker profiles use configured models until an explicit profile s
 });
 
 test("Router retries failed and stopped turns and regenerates completed turns without another user entry", async (t) => {
-  for (const stopReason of ["error", "aborted", "stop", "length"] as const) {
-    await t.test(stopReason, async () => {
+  for (const mode of ["error", "aborted", "stop", "length", "compacted"] as const) {
+    const stopReason = mode === "compacted" ? "stop" : mode;
+    await t.test(mode, async () => {
       await withTempDir(async (dir) => {
         const ws = join(dir, "workspace");
         await mkdir(ws);
@@ -1141,6 +1142,9 @@ test("Router retries failed and stopped turns and regenerates completed turns wi
             );
             break;
           }
+          if (mode === "compacted") {
+            assert.equal((await client.compactRouter(projectId)).compacted, true);
+          }
           if (stopReason === "length") {
             const response = await fetch(
               `${engine.url}/api/projects/${projectId}/conversations/router/retry`,
@@ -1153,12 +1157,10 @@ test("Router retries failed and stopped turns and regenerates completed turns wi
           }
           await project.root.waitForIdle(BACKGROUND_CONTEXT);
           assert.deepEqual(
-            retryMessages
-              .filter((message) => message.role !== "system")
-              .map(messageText)
-              .slice(1),
-            ["Retry this turn"],
+            retryMessages.findLast((message) => message.role === "user")?.content,
+            "Retry this turn",
           );
+          assert.ok(!retryMessages.some((message) => message.role === "assistant"));
           const after = (await client.listRouterEntries(projectId)).entries.flatMap(
             (entry) => entry.model ?? [],
           );

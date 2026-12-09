@@ -2,20 +2,26 @@ import { resolve } from "node:path";
 import { BACKGROUND_CONTEXT, type Context, withAbortSignal } from "@earendil-works/chord/context";
 import {
   type AgentChange,
+  AssistantEntry,
   type CommitObservation,
+  CompactionEntry,
   type CompactionSettings,
   type ContextEdit,
   type Conversation,
   ConversationBusy,
   type ConversationId,
+  type Cursor,
   createRegistry,
   type DocumentReader,
+  type EntryId,
   Harness,
   type HarnessSettings,
   InboxDoc,
   LiveDoc,
   type Registry,
+  ResetEntry,
   type Storage,
+  type Tx,
   UserEntry,
   type UserInput,
 } from "@earendil-works/pi-durable";
@@ -78,6 +84,26 @@ import {
   readWorker,
   stopWorker,
 } from "./worker-ops.ts";
+
+async function compactedRouterPrompt(tx: Tx, conversationId: ConversationId, firstKept: EntryId) {
+  let cursor: Cursor | undefined;
+  do {
+    const page = await tx.scanEntries(
+      { conversationId, maxEntryId: firstKept },
+      ENTRY_PAGE,
+      cursor,
+    );
+    for (const entry of page.items) {
+      if (entry.id === firstKept) continue;
+      if (ResetEntry.is(entry)) return undefined;
+      if (entry.head !== undefined || entry.kind === DATE_ANCHOR_ENTRY_KIND) continue;
+      const messages = entry.model?.filter((message) => message.role === "user") ?? [];
+      if (messages.length > 0) return UserEntry.is(entry) ? messages : undefined;
+    }
+    cursor = page.next;
+  } while (cursor !== undefined);
+  return undefined;
+}
 
 export async function routerOpening(reader: DocumentReader, context: Context): Promise<string> {
   const [workers, inbox] = await Promise.all([
@@ -519,8 +545,18 @@ export class ProjectRuntime {
           messages.some((message) => message.role === "user"),
         );
         const prompt = view.entries[promptIndex];
-        const last = view.messages.findLast((message) => message.role !== "system");
-        if (prompt === undefined || !UserEntry.is(prompt) || last?.role !== "assistant") {
+        const last = view.messages.findLast(
+          (message) => message.role === "user" || message.role === "assistant",
+        );
+        const restoredPrompt =
+          view.head === prompt && view.head?.head !== undefined && CompactionEntry.is(view.head)
+            ? await compactedRouterPrompt(tx, root.id, view.head.head)
+            : undefined;
+        if (
+          prompt === undefined ||
+          last?.role !== "assistant" ||
+          (restoredPrompt === undefined && !UserEntry.is(prompt) && !AssistantEntry.is(prompt))
+        ) {
           throw new ProjectError("invalid_action", "No completed Router turn to regenerate.");
         }
         for (let i = promptIndex + 1; i < view.entries.length; i++) {
@@ -531,7 +567,11 @@ export class ProjectRuntime {
               (message) => message.role === "assistant" || message.role === "toolResult",
             )
           ) {
-            edits.push({ target: entry.id, action: "omit" });
+            edits.push(
+              restoredPrompt !== undefined && edits.length === 0
+                ? { target: entry.id, action: "replace", messages: restoredPrompt }
+                : { target: entry.id, action: "omit" },
+            );
           }
         }
       }
