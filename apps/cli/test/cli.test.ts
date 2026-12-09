@@ -289,6 +289,11 @@ test("doctor checks Node version, dataDir, engine, non-destructive crashes, and 
   const root = await mkdtemp(join(tmpdir(), "eevee-doctor-"));
   const env = { EEVEE_HOME: root };
   const logs: string[] = [];
+  const previousExitCode = process.exitCode;
+  t.after(() => {
+    process.exitCode = previousExitCode;
+  });
+  process.exitCode = undefined;
   t.mock.method(console, "log", (...args: unknown[]) => {
     logs.push(args.map(String).join(" "));
   });
@@ -299,6 +304,12 @@ test("doctor checks Node version, dataDir, engine, non-destructive crashes, and 
       getStatus: async () => undefined,
     });
     assert.equal(stoppedReport.ok, true);
+    await printDoctor(env, {
+      nodeVersion: "v26.1.0",
+      getStatus: async () => undefined,
+    });
+    assert.equal(process.exitCode ?? 0, 0);
+    logs.length = 0;
     assert.equal(stoppedReport.node.ok, true);
     assert.equal(stoppedReport.dataDir.exists, true);
     assert.equal(stoppedReport.engine.running, false);
@@ -328,6 +339,7 @@ test("doctor checks Node version, dataDir, engine, non-destructive crashes, and 
     });
     assert.equal(requestedUrl, "http://127.0.0.1:4173/api/ready");
     assert.equal(runningReport.ok, false);
+    assert.equal(process.exitCode, 1);
     assert.equal(runningReport.engine.running, true);
     assert.equal(runningReport.engine.port, 4173);
     assert.equal(runningReport.readiness.checked, true);
@@ -343,12 +355,14 @@ test("doctor checks Node version, dataDir, engine, non-destructive crashes, and 
     assert.match(formatted, /\[warn\] Crash log: 1 recent crash/);
     assert.match(formatted, /\[auth\] Provider "openai" is not authenticated/);
 
-    const oldNodeReport = await runDoctor(env, {
-      nodeVersion: "v22.14.0",
+    process.exitCode = undefined;
+    const oldNodeReport = await printDoctor(env, {
+      nodeVersion: "v24.14.0",
       getStatus: async () => undefined,
     });
     assert.equal(oldNodeReport.node.ok, false);
     assert.equal(oldNodeReport.ok, false);
+    assert.equal(process.exitCode, 1);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

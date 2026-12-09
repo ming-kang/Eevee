@@ -12,6 +12,20 @@ import {
 } from "@eevee/engine/runtime";
 import { recordCrash, takeCrashNotices } from "./crashes.ts";
 
+const REQUIRED_NODE_MAJOR = 26;
+export const REQUIRED_NODE_VERSION = `>=${REQUIRED_NODE_MAJOR}.0.0`;
+
+export function meetsNodeRequirement(version: string): boolean {
+  const match = /^v?(\d+)/.exec(version.trim());
+  return Number(match?.[1]) >= REQUIRED_NODE_MAJOR;
+}
+
+export function warnUnsupportedNode(): void {
+  if (!meetsNodeRequirement(process.version)) {
+    console.warn(`Eevee requires Node.js ${REQUIRED_NODE_VERSION}; found ${process.version}.`);
+  }
+}
+
 export function parsePort(value: string): number {
   const parsedPort = Number(value);
   if (!/^\d+$/.test(value) || !Number.isInteger(parsedPort) || parsedPort > 65535) {

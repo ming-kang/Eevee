@@ -32,6 +32,7 @@ export function createProgram(
       async ({ foreground, port, open }: { foreground?: boolean; port: string; open: boolean }) => {
         const parsedPort = validatePort(port);
         const lifecycle = await import("./lifecycle.ts");
+        lifecycle.warnUnsupportedNode();
         if (foreground) {
           await lifecycle.runForegroundEngine(env, parsedPort, { open });
         } else {

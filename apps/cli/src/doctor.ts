@@ -7,9 +7,12 @@ import {
 } from "@eevee/engine/runtime";
 import type { ReadinessIssue, ReadinessReport } from "@eevee/protocol";
 import { type Crash, listRecentCrashes } from "./crashes.ts";
-import { getEngineStatus, portFromUrl } from "./lifecycle.ts";
-
-const REQUIRED_NODE_MAJOR = 26;
+import {
+  getEngineStatus,
+  meetsNodeRequirement,
+  portFromUrl,
+  REQUIRED_NODE_VERSION,
+} from "./lifecycle.ts";
 
 export type DoctorCrashEntry = {
   readonly at: string;
@@ -58,11 +61,6 @@ export type DoctorOptions = {
   readonly getStatus?: (env: NodeJS.ProcessEnv) => Promise<EngineRuntimeState | undefined>;
   readonly fetch?: typeof globalThis.fetch;
 };
-
-function parseNodeMajor(version: string): number {
-  const match = /^v?(\d+)/.exec(version.trim());
-  return match ? Number(match[1]) : 0;
-}
 
 function isReadinessIssue(value: unknown): value is ReadinessIssue {
   return (
@@ -143,7 +141,7 @@ export async function runDoctor(
   options: DoctorOptions = {},
 ): Promise<DoctorReport> {
   const nodeVersion = options.nodeVersion ?? process.version;
-  const nodeOk = parseNodeMajor(nodeVersion) >= REQUIRED_NODE_MAJOR;
+  const nodeOk = meetsNodeRequirement(nodeVersion);
   const layout = dataDirLayout(resolveDataDir(env));
   const dataDirExists = await checkDirectoryExists(layout.root);
   const getStatus = options.getStatus ?? getEngineStatus;
@@ -179,7 +177,7 @@ export async function runDoctor(
     ok,
     node: {
       version: nodeVersion,
-      required: `>=${REQUIRED_NODE_MAJOR}.0.0`,
+      required: REQUIRED_NODE_VERSION,
       ok: nodeOk,
     },
     dataDir: {
@@ -243,5 +241,6 @@ export async function printDoctor(
   } else {
     console.log(formatDoctorReport(report));
   }
+  if (!report.ok) process.exitCode = 1;
   return report;
 }
