@@ -4,6 +4,9 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 
 ## [Unreleased]
 
+### Changed
+- Changed the default Engine port from `4173` to `13300` to avoid colliding with Vite preview servers.
+
 ## [0.0.2] - 2026-12-09
 
 ### Added

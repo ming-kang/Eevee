@@ -16,6 +16,7 @@ import {
   parsePort,
   portFromUrl,
   printEngineStatus,
+  resolveDefaultPort,
   restartEngine,
   startEngine,
 } from "../src/lifecycle.ts";
@@ -77,13 +78,20 @@ test("CLI entry and command modules keep heavy @eevee/engine imports lazy for fa
 });
 
 test("parsePort and portFromUrl validate ports across commands", async () => {
+  assert.equal(resolveDefaultPort({}), 13300);
+  assert.equal(
+    createProgram({})
+      .commands.find((command) => command.name() === "start")
+      ?.options.find((option) => option.long === "--port")?.defaultValue,
+    "13300",
+  );
   assert.equal(parsePort("0"), 0);
-  assert.equal(parsePort("4173"), 4173);
+  assert.equal(parsePort("13300"), 13300);
   assert.equal(parsePort("65535"), 65535);
-  for (const invalid of ["", "-1", "65536", "abc", "4173.5", "4173a"]) {
+  for (const invalid of ["", "-1", "65536", "abc", "13300.5", "13300a"]) {
     assert.throws(() => parsePort(invalid), /Port must be an integer between 0 and 65535/);
   }
-  assert.equal(portFromUrl("http://127.0.0.1:4173"), 4173);
+  assert.equal(portFromUrl("http://127.0.0.1:13300"), 13300);
   assert.equal(portFromUrl("http://127.0.0.1"), undefined);
   assert.equal(portFromUrl("not-a-url"), undefined);
 

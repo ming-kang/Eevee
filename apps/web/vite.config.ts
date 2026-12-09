@@ -5,7 +5,7 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const engineTarget = process.env.EEVEE_ENGINE_URL ?? "http://127.0.0.1:4173";
+const engineTarget = process.env.EEVEE_ENGINE_URL ?? "http://127.0.0.1:13300";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],

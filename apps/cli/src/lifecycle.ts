@@ -35,7 +35,7 @@ export function parsePort(value: string): number {
 }
 
 export function resolveDefaultPort(env: NodeJS.ProcessEnv): number {
-  return parsePort(env.EEVEE_PORT ?? "4173");
+  return parsePort(env.EEVEE_PORT ?? "13300");
 }
 
 export function portFromUrl(url: string): number | undefined {

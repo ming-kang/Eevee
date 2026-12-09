@@ -38,7 +38,7 @@ test("requiresWebDist and isStartInvocation classify commands and flags", () => 
 });
 
 test("parsePortSpec distinguishes default, explicit, and invalid ports", () => {
-  assert.deepEqual(parsePortSpec([], {}), { kind: "default", port: 4173 });
+  assert.deepEqual(parsePortSpec([], {}), { kind: "default", port: 13300 });
   assert.deepEqual(parsePortSpec(["--port", "4175"], {}), { kind: "explicit", port: 4175 });
   assert.deepEqual(parsePortSpec(["start", "--port=4176"], {}), { kind: "explicit", port: 4176 });
   assert.deepEqual(parsePortSpec([], { EEVEE_PORT: "4180" }), { kind: "explicit", port: 4180 });
@@ -85,19 +85,19 @@ test("checkWebDistStatus detects missing, fresh, and stale builds while ignoring
 test("resolveStartPortArgs falls back when default port is occupied and rejects explicit conflict", async () => {
   const notices: string[] = [];
   const deps = {
-    isPortAvailable: async (port: number) => port !== 4173,
+    isPortAvailable: async (port: number) => port !== 13300,
     findAvailablePort: async (startPort: number) => startPort,
     describePortOccupant: async () => "another Eevee Engine (pid 4192, different EEVEE_HOME)",
     log: (message: string) => notices.push(message),
   };
 
-  assert.deepEqual(await resolveStartPortArgs([], {}, deps), ["--port", "4174"]);
+  assert.deepEqual(await resolveStartPortArgs([], {}, deps), ["--port", "13301"]);
   assert.equal(notices.length, 1);
-  assert.match(notices[0] ?? "", /4173.*4192.*4174/);
+  assert.match(notices[0] ?? "", /13300.*4192.*13301/);
 
   await assert.rejects(
-    () => resolveStartPortArgs(["--port", "4173"], {}, deps),
-    /Port 4173 is already in use by another Eevee Engine \(pid 4192/,
+    () => resolveStartPortArgs(["--port", "13300"], {}, deps),
+    /Port 13300 is already in use by another Eevee Engine \(pid 4192/,
   );
 
   assert.deepEqual(await resolveStartPortArgs(["--port", "4175"], {}, deps), ["--port", "4175"]);

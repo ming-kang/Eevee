@@ -26,7 +26,7 @@ export function createProgram(
     .command("start", { isDefault: true })
     .description("Start Eevee and open the Web UI")
     .option("-f, --foreground", "Run in the foreground")
-    .option("-p, --port <port>", "Port to listen on", env.EEVEE_PORT ?? "4173")
+    .option("-p, --port <port>", "Port to listen on", env.EEVEE_PORT ?? "13300")
     .option("--no-open", "Do not open the Web UI in a browser")
     .action(
       async ({ foreground, port, open }: { foreground?: boolean; port: string; open: boolean }) => {
