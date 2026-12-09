@@ -1256,6 +1256,18 @@ test("HTTP controls: settings patch without promptTemplates, env validation, and
       assert.deepEqual((await client.getProject(projectId)).project.env, {
         EEVEE_TEST_ENV: "project-env-value-not-for-summaries",
       });
+      const mergedProject = await client.updateProject(projectId, {
+        env: { BETA: "two" },
+        merge: true,
+      });
+      assert.deepEqual(mergedProject.project.env, {
+        EEVEE_TEST_ENV: "project-env-value-not-for-summaries",
+        BETA: "two",
+      });
+      const replacedProject = await client.updateProject(projectId, {
+        env: { BETA: "replacement" },
+      });
+      assert.deepEqual(replacedProject.project.env, { BETA: "replacement" });
       const clearedProject = await client.updateProject(projectId, {
         env: null,
         instructions: null,

@@ -711,7 +711,7 @@ export class EngineStore {
         patch.env === null
           ? undefined
           : patch.env !== undefined
-            ? normalizeProjectEnv(patch.env)
+            ? normalizeProjectEnv(merge ? { ...existing.env, ...patch.env } : patch.env)
             : existing.env;
       const nextInstructions =
         patch.instructions === null
