@@ -182,51 +182,91 @@ test("accepts only complete transcript blob URLs and leaves valid inline data us
 
 test("uses concise semantic tool summaries without dumping argument bodies", () => {
   const cases = [
-    ["write", { path: "a.md", content: "private body" }, "Write file", "a.md"],
+    ["write", { path: "a.md", content: "private body" }, "Created file", "a.md"],
     [
       "grep",
       { pattern: "needle", path: "src", glob: "*.ts" },
-      "Search file contents",
+      "Searched file contents",
       "needle · src · *.ts",
     ],
-    ["find", { pattern: "*.ts", path: "src" }, "Find files", "*.ts · src"],
-    ["ls", {}, "List directory", "."],
+    ["find", { pattern: "*.ts", path: "src" }, "Found files", "*.ts · src"],
+    ["ls", {}, "Listed directory", "."],
     ["note", { action: "read", reference: "n1" }, "Read note", "n1"],
-    ["ticket", { action: "update", ticketId: "t1" }, "Update ticket", "t1"],
-    ["ticket", { action: "list" }, "List tickets", ""],
+    ["ticket", { action: "update", ticketId: "t1" }, "Updated ticket", "t1"],
+    ["ticket", { action: "list" }, "Listed tickets", ""],
     [
       "dispatch_worker",
       { ticketId: "tk-12345678", description: "Audit dependencies" },
-      "Dispatch Worker",
+      "Dispatched Worker",
       "tk-12345678 · Audit dependencies",
     ],
     [
       "message_worker",
       { workerId: "worker-2", content: "Check lint too" },
-      "Message Worker",
+      "Messaged Worker",
       "worker-2 · Check lint too",
     ],
-    ["list_workers", {}, "List Workers", ""],
-    ["list_workers", { workerId: "worker-2" }, "List Workers", "worker-2"],
-    ["memory", { action: "search", query: "baseline" }, "Search memory", "baseline"],
-    ["memory", { action: "zoom", id: 0, n: 2 }, "Open memory", "0+2"],
-    ["search", { query: "baseline" }, "Search memory", "baseline"],
-    ["zoom", { id: 0 }, "Open memory", "0+1"],
-    ["stop_worker", { workerId: "worker-2" }, "Stop Worker", "worker-2"],
+    ["list_workers", {}, "Listed Workers", ""],
+    ["list_workers", { workerId: "worker-2" }, "Listed Workers", "worker-2"],
+    ["memory", { action: "search", query: "baseline" }, "Searched memory", "baseline"],
+    ["memory", { action: "zoom", id: 0, n: 2 }, "Opened memory", "0+2"],
+    ["search", { query: "baseline" }, "Searched memory", "baseline"],
+    ["zoom", { id: 0 }, "Opened memory", "0+1"],
+    ["stop_worker", { workerId: "worker-2" }, "Stopped Worker", "worker-2"],
     [
       "worker",
       { action: "dispatch", description: "Audit dependencies" },
-      "Dispatch Worker",
+      "Dispatched Worker",
       "Audit dependencies",
     ],
-    ["tasks", { action: "kill", taskId: "job" }, "Kill task", "job"],
-    ["tool_search", { query: "wiki" }, "Search tools", "wiki"],
-    ["mcp__docs__read_page", { path: "guide" }, "Call MCP tool", "docs / read page · guide"],
+    ["tasks", { action: "kill", taskId: "job" }, "Killed task", "job"],
+    ["tool_search", { query: "wiki" }, "Searched tools", "wiki"],
+    ["mcp__docs__read_page", { path: "guide" }, "Called MCP tool", "docs / read page · guide"],
   ] as const;
   for (const [name, args, action, summary] of cases) {
     assert.equal(toolAction(name, { args }), action);
     assert.equal(toolSummary({ key: name, name, args, output: "", status: "done" }), summary);
   }
+});
+
+test("labels in-flight tool calls in the progressive tense", () => {
+  const cases = [
+    ["read", "Reading file", "Read file"],
+    ["edit", "Editing file", "Edited file"],
+    ["bash", "Running shell command", "Ran shell command"],
+    ["write", "Creating file", "Created file"],
+    ["grep", "Searching file contents", "Searched file contents"],
+    ["find", "Finding files", "Found files"],
+    ["ls", "Listing directory", "Listed directory"],
+    ["tool_search", "Searching tools", "Searched tools"],
+    ["codemode", "Inspecting tools", "Inspected tools"],
+    ["mcp__docs__read_page", "Calling MCP tool", "Called MCP tool"],
+  ] as const;
+  for (const status of ["preparing", "pending", "running", "sleeping", "waiting"] as const) {
+    for (const [name, doing] of cases) {
+      assert.equal(toolAction(name, { status }), doing);
+    }
+    assert.equal(toolAction("note", { args: { action: "create" }, status }), "Creating note");
+    assert.equal(toolAction("tasks", { args: { action: "kill" }, status }), "Killing task");
+    assert.equal(
+      toolAction("worker", { args: { action: "dispatch" }, status }),
+      "Dispatching Worker",
+    );
+    assert.equal(toolAction("memory", { args: { action: "search" }, status }), "Searching memory");
+  }
+  for (const status of ["done", "failed", "unpaired", undefined] as const) {
+    for (const [name, , done] of cases) {
+      assert.equal(toolAction(name, { status }), done);
+    }
+    assert.equal(toolAction("note", { args: { action: "create" }, status }), "Created note");
+    assert.equal(toolAction("tasks", { args: { action: "kill" }, status }), "Killed task");
+    assert.equal(
+      toolAction("worker", { args: { action: "dispatch" }, status }),
+      "Dispatched Worker",
+    );
+    assert.equal(toolAction("memory", { args: { action: "search" }, status }), "Searched memory");
+  }
+  assert.equal(toolAction("note", { status: "running" }), "Manage notes");
 });
 
 test("groups live and persisted nested calls under their codemode parent", () => {
@@ -516,7 +556,7 @@ test("pairs out-of-order results by ID, keeps missing calls, and shows orphan re
   assert.equal(workedOpen(group), false);
 });
 
-test("groups multiple rounds until a final reply and leaves notices and failures outside", () => {
+test("groups multiple rounds until a final reply and leaves notices outside", () => {
   const items = reduceTranscript([
     entry(1, [user, { role: "assistant", content: [call("read", "read")] }]),
     entry(2, [{ role: "user", content: "Worker finished" }], "eevee.notice"),
@@ -528,7 +568,7 @@ test("groups multiple rounds until a final reply and leaves notices and failures
   ]);
   assert.deepEqual(
     items.map((item) => item.kind),
-    ["user", "worked", "notice", "error", "assistant", "user", "worked"],
+    ["user", "worked", "notice", "assistant", "user", "worked"],
   );
   const groups = items.filter((item) => item.kind === "worked");
   assert.deepEqual(

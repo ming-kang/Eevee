@@ -1,15 +1,18 @@
-import { Check, ChevronRight, Copy, Reply, RotateCcw, Wrench } from "lucide-react";
+import { Check, ChevronRight, Copy, OctagonAlert, Reply, RotateCcw, Wrench } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
+import { formatRunError } from "./run-feedback.ts";
 import { showToast } from "./toast.tsx";
 import {
   asRecord,
   diffStats,
+  formatMessageTime,
   type ThoughtStep,
   type ToolStep,
   toolAction,
   toolDiff,
+  toolInProgress,
   toolSummary,
   type Worked,
   workedOpen,
@@ -111,22 +114,19 @@ export const MessageActions = memo(function MessageActions({
 });
 
 export const AssistantChatMeta = memo(function AssistantChatMeta({
-  time,
   model,
   durationMs,
   speed,
 }: {
-  time?: string;
   model?: string;
   durationMs?: number;
   speed?: number;
 }) {
   const { t } = useI18n();
   const meta = formatAssistantMeta(t, model, durationMs, speed);
-  if (!time && !meta.length) return null;
+  if (!meta.length) return null;
   return (
     <footer className="message-meta tabular-nums">
-      {time && <span className="message-time">{time}</span>}
       {!!meta.length && (
         <span className="message-detail" title={meta.join(" · ")}>
           {meta.join(" · ")}
@@ -231,6 +231,7 @@ const ToolView = memo(function ToolView({
   matchKey?: string;
   nested?: boolean;
 }) {
+  const { t } = useI18n();
   const common = step.name === "read" || step.name === "edit" || step.name === "bash";
   const reveal = matchKey === step.key;
   const action = toolAction(step.name, step);
@@ -239,6 +240,7 @@ const ToolView = memo(function ToolView({
   const stat = diff ? diffStats(diff) : undefined;
   const exit = step.name === "bash" ? asRecord(step.details).exitCode : undefined;
   const [expanded, setExpanded] = useState(false);
+  const [outcomeOpen, setOutcomeOpen] = useState(false);
   return (
     <article
       className="worked-step"
@@ -249,7 +251,7 @@ const ToolView = memo(function ToolView({
       <header className="tool-heading">
         <span className="tool-name" title={step.name}>
           {step.runsCode
-            ? `Ran code · ${step.children?.length ?? 0} tool ${step.children?.length === 1 ? "call" : "calls"}`
+            ? `${toolInProgress(step.status) ? "Running" : "Ran"} code · ${step.children?.length ?? 0} tool ${step.children?.length === 1 ? "call" : "calls"}`
             : (action ?? step.name)}
         </span>
         {action && summary && <code className="tool-summary">{summary}</code>}
@@ -258,16 +260,22 @@ const ToolView = memo(function ToolView({
             <span data-added>+{stat.added}</span> <span data-removed>−{stat.removed}</span>
           </code>
         )}
-        {typeof exit === "number" ? (
-          <span className="status tool-status" data-failed={exit !== 0}>
-            Exit {exit}
-          </span>
-        ) : step.status !== "done" ? (
-          <span className="status tool-status" data-failed={step.status === "failed"}>
-            {step.status === "unpaired" ? "No result" : step.status}
-          </span>
-        ) : null}
+        {!(step.status === "failed" && step.output) &&
+          (typeof exit === "number" ? (
+            exit !== 0 && (
+              <span className="status tool-status" data-failed>
+                {t("Exit {code}", { code: exit })}
+              </span>
+            )
+          ) : step.status !== "done" ? (
+            <span className="status tool-status" data-failed={step.status === "failed"}>
+              {step.status === "unpaired" ? "No result" : step.status}
+            </span>
+          ) : null)}
       </header>
+      {step.runsCode && typeof step.args?.code === "string" && (
+        <pre className="tool-preview">{step.args.code}</pre>
+      )}
       {!action && summary && <pre className="tool-arguments">{summary}</pre>}
       {diff && <Diff source={diff} />}
       {!!step.children?.length && (
@@ -277,11 +285,27 @@ const ToolView = memo(function ToolView({
           ))}
         </div>
       )}
+      {step.status === "failed" && step.output && (
+        <button
+          type="button"
+          className="tool-outcome"
+          data-outcome="failed"
+          aria-expanded={reveal || outcomeOpen}
+          onClick={() => setOutcomeOpen(!outcomeOpen)}
+        >
+          <OctagonAlert aria-hidden="true" />
+          <strong>
+            {typeof exit === "number" ? t("Exit {code}", { code: exit }) : t("Failed")}
+          </strong>
+          <span>{formatRunError(step.output).message}</span>
+        </button>
+      )}
       {step.output &&
+        step.status !== "failed" &&
         (common && !nested ? (
           <pre className={diff ? "tool-arguments" : "tool-preview"}>{step.output}</pre>
         ) : (
-          <div>
+          <div className="tool-output">
             <button
               className="transcript-action"
               type="button"
@@ -317,6 +341,7 @@ export const WorkedGroup = memo(function WorkedGroup({
   matchKey?: string;
   onExpand: () => void;
 }) {
+  const { t } = useI18n();
   const [choice, setChoice] = useState(() => workedFold(foldKey));
   const open = workedOpen(item, choice, matchKey !== undefined);
   const stepsRef = useRef<HTMLDivElement>(null);
@@ -340,24 +365,47 @@ export const WorkedGroup = memo(function WorkedGroup({
       )
     : undefined;
   const liveAction = liveStep ? (toolAction(liveStep.name, liveStep) ?? liveStep.name) : undefined;
+  const toggle = () => {
+    if (!open) onExpand();
+    setChoice(!open);
+    storeWorkedFold(foldKey, !open);
+  };
   return (
     <section
       className="worked"
       data-transcript-key={item.key}
       data-match={matchKey === item.key || undefined}
     >
-      <button
+      {/* biome-ignore lint/a11y/useSemanticElements: role=button lets nested controls opt out via the click guard; a native button cannot contain them. */}
+      <div
         className="worked-toggle"
-        type="button"
+        role="button"
+        tabIndex={0}
         aria-expanded={open}
-        onClick={() => {
-          if (!open) onExpand();
-          setChoice(!open);
-          storeWorkedFold(foldKey, !open);
+        onClick={(event) => {
+          const interactive = (event.target as HTMLElement).closest(
+            "a[href],button,input,select,textarea,summary",
+          );
+          if (interactive) return;
+          toggle();
+        }}
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget) return;
+          if (event.key !== "Enter" && event.key !== " ") return;
+          event.preventDefault();
+          toggle();
         }}
       >
-        <ChevronRight className={open ? "rotate-90" : ""} />
-        <Wrench />
+        <span className="worked-icon-swap" aria-hidden="true">
+          {open ? (
+            <ChevronRight className="rotate-90" />
+          ) : (
+            <>
+              <Wrench className="worked-icon-default" />
+              <ChevronRight className="worked-icon-chevron" />
+            </>
+          )}
+        </span>
         <span>
           {item.live ? "Working" : "Worked"}
           {(item.live || item.durationMs !== undefined) && " for "}
@@ -384,26 +432,37 @@ export const WorkedGroup = memo(function WorkedGroup({
             <span data-added>+{diff.added}</span> <span data-removed>−{diff.removed}</span>
           </span>
         )}
-      </button>
+        <span className="row-time" aria-hidden="true">
+          {formatMessageTime(item.startedAt)}
+        </span>
+      </div>
       {open && (
-        <div
-          className="worked-steps"
-          ref={stepsRef}
-          data-scrolled={scrolled || undefined}
-          onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 1)}
-        >
-          {item.steps.map((step) =>
-            step.kind === "thought" ? (
-              <ThoughtNote key={step.key} step={step} />
-            ) : (
-              <ToolView key={step.key} step={step} matchKey={matchKey} />
-            ),
-          )}
-          {item.liveThinking && (
-            <div className="worked-thought">
-              <Thoughts text={item.liveThinking} active />
-            </div>
-          )}
+        <div className="worked-body">
+          <div className="worked-rail" role="presentation" aria-hidden="true" onClick={toggle}>
+            <div className="worked-rail-line" />
+          </div>
+          <div
+            className="worked-steps"
+            ref={stepsRef}
+            data-scrolled={scrolled || undefined}
+            onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 1)}
+          >
+            {item.steps.map((step) =>
+              step.kind === "thought" ? (
+                <ThoughtNote key={step.key} step={step} />
+              ) : (
+                <ToolView key={step.key} step={step} matchKey={matchKey} />
+              ),
+            )}
+            {item.liveThinking && (
+              <div className="worked-thought">
+                <Thoughts text={item.liveThinking} active />
+              </div>
+            )}
+            <button className="worked-collapse" type="button" onClick={toggle}>
+              <ChevronRight className="-rotate-90" /> {t("Collapse")}
+            </button>
+          </div>
         </div>
       )}
     </section>

@@ -16,6 +16,8 @@ const zhCN = {
   Project: "项目",
   Conversation: "对话",
   Inspector: "详情栏",
+  Collapse: "收起",
+  Expand: "展开",
   "Collapse sidebar": "收起侧栏",
   "Expand sidebar": "展开侧栏",
   "Collapse inspector": "收起详情栏",

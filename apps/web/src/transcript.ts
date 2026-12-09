@@ -235,13 +235,6 @@ function reduceMessagesSlice(
     }
     group.steps.push(step);
     if (step.at !== undefined) workEndedAt = Math.max(workEndedAt ?? step.at, step.at);
-    if (step.status === "failed") {
-      items.push({
-        kind: "error",
-        key: `failed:${step.key}`,
-        text: `${step.name} failed${step.output && step.name !== "codemode" ? `\n${step.output}` : ""}`,
-      });
-    }
   }
 
   function finishGroup(hasReply: boolean, running = false) {
@@ -804,22 +797,33 @@ export function diffStats(source: string): { added: number; removed: number } {
   return { added, removed };
 }
 
+type ToolActionLabel = string | { doing: string; done: string };
+
 const manageActions = {
-  note: { list: "List notes", read: "Read note", create: "Create note", update: "Update note" },
+  note: {
+    list: { doing: "Listing notes", done: "Listed notes" },
+    read: { doing: "Reading note", done: "Read note" },
+    create: { doing: "Creating note", done: "Created note" },
+    update: { doing: "Updating note", done: "Updated note" },
+  },
   ticket: {
-    list: "List tickets",
-    read: "Read ticket",
-    create: "Create ticket",
-    update: "Update ticket",
+    list: { doing: "Listing tickets", done: "Listed tickets" },
+    read: { doing: "Reading ticket", done: "Read ticket" },
+    create: { doing: "Creating ticket", done: "Created ticket" },
+    update: { doing: "Updating ticket", done: "Updated ticket" },
   },
-  tasks: { list: "List tasks", read: "Read task output", kill: "Kill task" },
+  tasks: {
+    list: { doing: "Listing tasks", done: "Listed tasks" },
+    read: { doing: "Reading task output", done: "Read task output" },
+    kill: { doing: "Killing task", done: "Killed task" },
+  },
   worker: {
-    list: "List Workers",
-    message: "Message Worker",
-    stop: "Stop Worker",
-    dispatch: "Dispatch Worker",
+    list: { doing: "Listing Workers", done: "Listed Workers" },
+    message: { doing: "Messaging Worker", done: "Messaged Worker" },
+    stop: { doing: "Stopping Worker", done: "Stopped Worker" },
+    dispatch: { doing: "Dispatching Worker", done: "Dispatched Worker" },
   },
-} as const;
+} satisfies Record<string, Record<string, ToolActionLabel>>;
 
 export function toolSummary(step: ToolStep): string {
   const args = step.args ?? {};
@@ -907,44 +911,65 @@ export function toolSummary(step: ToolStep): string {
 }
 
 const toolActions = {
-  read: "Read file",
-  edit: "Edit file",
-  bash: "Run shell command",
-  write: "Write file",
-  grep: "Search file contents",
-  find: "Find files",
-  ls: "List directory",
+  read: { doing: "Reading file", done: "Read file" },
+  edit: { doing: "Editing file", done: "Edited file" },
+  bash: { doing: "Running shell command", done: "Ran shell command" },
+  write: { doing: "Creating file", done: "Created file" },
+  grep: { doing: "Searching file contents", done: "Searched file contents" },
+  find: { doing: "Finding files", done: "Found files" },
+  ls: { doing: "Listing directory", done: "Listed directory" },
   note: "Manage notes",
   ticket: "Manage tickets",
-  dispatch_worker: "Dispatch Worker",
-  message_worker: "Message Worker",
-  list_workers: "List Workers",
-  stop_worker: "Stop Worker",
+  dispatch_worker: { doing: "Dispatching Worker", done: "Dispatched Worker" },
+  message_worker: { doing: "Messaging Worker", done: "Messaged Worker" },
+  list_workers: { doing: "Listing Workers", done: "Listed Workers" },
+  stop_worker: { doing: "Stopping Worker", done: "Stopped Worker" },
   worker: "Manage Workers",
   tasks: "Manage background tasks",
-  tool_search: "Search tools",
-  codemode: "Inspect tools",
-} as const;
+  tool_search: { doing: "Searching tools", done: "Searched tools" },
+  codemode: { doing: "Inspecting tools", done: "Inspected tools" },
+} satisfies Record<string, ToolActionLabel>;
 
-export function toolAction(name: string, step?: Pick<ToolStep, "args" | "details">) {
+export function toolInProgress(status?: ToolStep["status"]) {
+  return (
+    status === "preparing" ||
+    status === "pending" ||
+    status === "running" ||
+    status === "sleeping" ||
+    status === "waiting"
+  );
+}
+
+function actionLabel(label: ToolActionLabel, inProgress: boolean) {
+  return typeof label === "string" ? label : inProgress ? label.doing : label.done;
+}
+
+export function toolAction(
+  name: string,
+  step?: Pick<ToolStep, "args" | "details"> & { status?: ToolStep["status"] },
+) {
+  const inProgress = toolInProgress(step?.status);
   if (name === "memory" || name === "search" || name === "zoom") {
     const kind = asRecord(step?.details).kind;
     const action = asRecord(step?.args).action ?? name;
-    if (kind === "memory_search" || action === "search") return "Search memory";
-    if (kind === "memory_zoom" || action === "zoom") return "Open memory";
-    return "Recall memory";
+    if (kind === "memory_search" || action === "search")
+      return inProgress ? "Searching memory" : "Searched memory";
+    if (kind === "memory_zoom" || action === "zoom")
+      return inProgress ? "Opening memory" : "Opened memory";
+    return inProgress ? "Recalling memory" : "Recalled memory";
   }
   const manage = manageActions[name as keyof typeof manageActions];
   if (manage) {
     const action = asRecord(step?.args).action;
     if (typeof action === "string" && Object.hasOwn(manage, action))
-      return manage[action as keyof typeof manage];
+      return actionLabel(manage[action as keyof typeof manage], inProgress);
   }
-  return Object.hasOwn(toolActions, name)
+  const label = Object.hasOwn(toolActions, name)
     ? toolActions[name as keyof typeof toolActions]
     : name.startsWith("mcp__")
-      ? "Call MCP tool"
+      ? { doing: "Calling MCP tool", done: "Called MCP tool" }
       : undefined;
+  return label === undefined ? undefined : actionLabel(label, inProgress);
 }
 
 export type FindMatch = { key: string; groupKey?: string; occurrence: number };

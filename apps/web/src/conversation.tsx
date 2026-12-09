@@ -167,6 +167,7 @@ const Message = memo(function Message({
 }) {
   const { t } = useI18n();
   const [preview, setPreview] = useState<AttachmentPreviewContent>();
+  const [noticeOpen, setNoticeOpen] = useState(false);
   const chat = mode === "chat";
   const time = chat ? formatMessageTime(item.at) : "";
   const className =
@@ -186,6 +187,11 @@ const Message = memo(function Message({
       data-flash={flashing || undefined}
       data-worker-notice={(chat && item.kind === "notice" && Boolean(item.workerId)) || undefined}
     >
+      {time && (
+        <span className="row-time tabular-nums" aria-hidden="true">
+          {time}
+        </span>
+      )}
       {item.kind === "user" ? (
         (() => {
           const split = item.text ? splitLeadingQuote(item.text) : { body: "" };
@@ -259,7 +265,6 @@ const Message = memo(function Message({
                   )}
                 </>
               )}
-              {chat && time && <span className="bubble-time tabular-nums">{time}</span>}
               {preview && (
                 <AttachmentPreview content={preview} close={() => setPreview(undefined)} />
               )}
@@ -274,36 +279,67 @@ const Message = memo(function Message({
             <MessageActions text={item.text} quote={quote} retry={retry} />
           )}
           {item.kind === "notice" && chat && item.workerId ? (
-            <>
-              <header className="notice-header">
-                <span className="notice-kicker">
-                  <span className="notice-dot" aria-hidden="true" />
-                  {t("Worker update")}
-                </span>
-                <span className="notice-header-end">
-                  {time && <span className="notice-time tabular-nums">{time}</span>}
-                  {openNotice && noticeLabel && (
-                    <button type="button" className="notice-header-action" onClick={openNotice}>
-                      {noticeLabel} <ArrowRight />
-                    </button>
-                  )}
-                </span>
-              </header>
-              <div className="notice-body">
-                {item.thinking && <Thoughts text={item.thinking} active={item.thinkingActive} />}
-                {item.text && <Markdown source={item.text} streaming={item.streaming} />}
-              </div>
-            </>
+            (() => {
+              const longNotice = (item.text?.length ?? 0) > 320;
+              return (
+                <>
+                  <header className="notice-header">
+                    <span className="notice-kicker">
+                      <span className="notice-dot" aria-hidden="true" />
+                      {t("Worker update")}
+                    </span>
+                    <span className="notice-header-end">
+                      {openNotice && noticeLabel && (
+                        <button type="button" className="notice-header-action" onClick={openNotice}>
+                          {noticeLabel} <ArrowRight />
+                        </button>
+                      )}
+                      {longNotice && (
+                        <button
+                          type="button"
+                          className="footer-icon-action notice-collapse"
+                          aria-expanded={noticeOpen}
+                          aria-label={t(noticeOpen ? "Collapse" : "Expand")}
+                          onClick={() => setNoticeOpen(!noticeOpen)}
+                        >
+                          <ChevronDown />
+                        </button>
+                      )}
+                    </span>
+                  </header>
+                  <div className="notice-content">
+                    <div
+                      className="notice-rail"
+                      role="presentation"
+                      aria-hidden="true"
+                      data-collapsible={longNotice || undefined}
+                      onClick={longNotice ? () => setNoticeOpen(!noticeOpen) : undefined}
+                    >
+                      <div className="notice-rail-line" />
+                    </div>
+                    <div
+                      className="notice-body"
+                      data-collapsed={(longNotice && !noticeOpen) || undefined}
+                    >
+                      {item.thinking && (
+                        <Thoughts text={item.thinking} active={item.thinkingActive} />
+                      )}
+                      {item.text && <Markdown source={item.text} streaming={item.streaming} />}
+                    </div>
+                  </div>
+                </>
+              );
+            })()
           ) : (
             <>
-              {item.kind === "notice" && chat && (item.from === "router" || time) ? (
-                <header className="notice-header">
-                  {item.from === "router" ? <span className="notice-from">Router</span> : <span />}
-                  {time && <span className="notice-time tabular-nums">{time}</span>}
-                </header>
-              ) : (
-                item.from === "router" && <span className="notice-from">Router</span>
-              )}
+              {item.from === "router" &&
+                (item.kind === "notice" && chat ? (
+                  <header className="notice-header">
+                    <span className="notice-from">Router</span>
+                  </header>
+                ) : (
+                  <span className="notice-from">Router</span>
+                ))}
               {item.thinking && <Thoughts text={item.thinking} active={item.thinkingActive} />}
               {item.text && <Markdown source={item.text} streaming={item.streaming} />}
             </>
@@ -331,7 +367,6 @@ const Message = memo(function Message({
         item.text.trim() &&
         (chat ? (
           <AssistantChatMeta
-            time={time}
             model={item.model}
             durationMs={item.durationMs}
             speed={speed ?? item.speed}
@@ -362,8 +397,9 @@ function scrollToItem(target: HTMLElement, smooth = false) {
 function highlightMatch(target: HTMLElement, query: string, occurrence: number) {
   const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT, {
     acceptNode: (node) =>
-      node.parentElement?.closest("button, .assistant-footer, .tool-status, .fence-toolbar") &&
-      !node.parentElement?.closest(".worked-toggle > span:first-of-type")
+      node.parentElement?.closest(
+        "button, .assistant-footer, .tool-status, .fence-toolbar, .row-time",
+      ) && !node.parentElement?.closest(".worked-toggle > span:first-of-type")
         ? NodeFilter.FILTER_REJECT
         : NodeFilter.FILTER_ACCEPT,
   });

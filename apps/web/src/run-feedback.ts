@@ -20,10 +20,18 @@ export function formatRunError(detail: string) {
         }
       }
     } catch {
-      return { message: raw };
+      return { message: stripHarness(raw) };
     }
   }
-  return { message: raw };
+  return { message: stripHarness(raw) };
+}
+
+function stripHarness(text: string) {
+  const cleaned = text
+    .replace(/<\/?harness>/g, "")
+    .replace(/\[\s*error\s*\]\s*/gi, "")
+    .trim();
+  return cleaned || text;
 }
 
 export function classifyFailure(reason = "", detail = "") {
