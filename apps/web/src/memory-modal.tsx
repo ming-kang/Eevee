@@ -180,10 +180,12 @@ type Match = NonNullable<MemorySearchQueryOptions["match"]>;
 
 export function MemoryPanel({
   projectId,
+  connectionError,
   start,
   end,
 }: {
   projectId: string;
+  connectionError?: string;
   start?: ReactNode;
   end?: ReactNode;
 }) {
@@ -277,7 +279,7 @@ export function MemoryPanel({
             {t(action.busy ? "Compacting" : "Compact now")}
           </button>
           {dreamerDetail && <p className="memory-feedback">{dreamerDetail}</p>}
-          <ErrorLine message={action.error || forest.error} />
+          <ErrorLine message={action.error || forest.error || connectionError} />
           {feedback && (
             <p className="memory-feedback" role="status">
               {t(

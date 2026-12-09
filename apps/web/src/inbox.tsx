@@ -184,11 +184,13 @@ function Item({ projectId, item }: { projectId: string; item: InboxItem }) {
 export function Inbox({
   projectId,
   items,
+  connectionError,
   start,
   end,
 }: {
   projectId: string;
   items: InboxItem[];
+  connectionError?: string;
   start?: ReactNode;
   end?: ReactNode;
 }) {
@@ -206,6 +208,7 @@ export function Inbox({
         </div>
         {end}
       </header>
+      <ErrorLine message={connectionError} />
       <div className="scroll inset stack">
         {!pending.length && <Empty>{t("Inbox is clear.")}</Empty>}
         {pending.map((item) => (

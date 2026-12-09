@@ -848,7 +848,14 @@ function Workbench({
               ))}
             </div>
             <ErrorLine
-              message={action.error || error || (removed ? t("Project was removed.") : undefined)}
+              message={
+                action.error ||
+                (removed
+                  ? t("Project was removed.")
+                  : detailExpanded || layout.mobile
+                    ? error
+                    : undefined)
+              }
             />
           </div>
           <div className="sidebar-footer">
@@ -895,6 +902,7 @@ function Workbench({
               end={openInspector}
               openModels={settings}
               openMemory={openMemory}
+              connectionError={error}
               readiness={routerReadiness}
               activity={activityPill}
             />
@@ -902,14 +910,25 @@ function Workbench({
           {center === "inbox" && !detailExpanded && (
             <PanelBoundary resetKeys={[project.id]}>
               <Suspense fallback={null}>
-                <Inbox projectId={project.id} items={items} start={openNav} end={openInspector} />
+                <Inbox
+                  projectId={project.id}
+                  items={items}
+                  connectionError={error}
+                  start={openNav}
+                  end={openInspector}
+                />
               </Suspense>
             </PanelBoundary>
           )}
           {center === "memory" && !detailExpanded && !removed && (
             <PanelBoundary resetKeys={[project.id]}>
               <Suspense fallback={null}>
-                <MemoryPanel projectId={project.id} start={openNav} end={openInspector} />
+                <MemoryPanel
+                  projectId={project.id}
+                  connectionError={error}
+                  start={openNav}
+                  end={openInspector}
+                />
               </Suspense>
             </PanelBoundary>
           )}

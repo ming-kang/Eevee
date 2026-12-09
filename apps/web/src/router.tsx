@@ -963,6 +963,7 @@ export const Router = memo(function Router({
   readiness,
   openModels,
   openMemory,
+  connectionError,
   start,
   end,
 }: {
@@ -985,6 +986,7 @@ export const Router = memo(function Router({
   readiness?: RouterReadiness;
   openModels: (section: "models" | "providers") => void;
   openMemory: () => void;
+  connectionError?: string;
   start?: ReactNode;
   end?: ReactNode;
 }) {
@@ -1106,7 +1108,7 @@ export const Router = memo(function Router({
           {end}
         </div>
       </header>
-      <ErrorLine message={actionError || error} />
+      <ErrorLine message={actionError || error || connectionError} />
       {pendingInbox > 0 && (
         <button className="pending-inbox" type="button" onClick={openInbox}>
           <span className="attention-dot" aria-hidden="true" />

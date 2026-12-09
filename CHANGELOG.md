@@ -14,6 +14,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Replaced the Skills mode dropdown in Settings with a 3-way segmented control (`Model | User | Disable`) and localized theme preset names (`纸笺` / `岩灰` / `石墨` / `泻湖`) in Chinese.
 
 ### Fixed
+- Deduplicated stream connection error banners so network disconnects render once in the active center pane instead of repeating in both the left sidebar and Router.
 - Top-left project switcher menu now closes automatically when clicking outside or pressing `Escape`.
 
 ## [0.0.2] - 2026-12-09
