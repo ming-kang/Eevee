@@ -311,28 +311,6 @@ function Workbench({
     [layout],
   );
 
-  useEffect(() => {
-    function shortcut(event: KeyboardEvent) {
-      if (
-        event.defaultPrevented ||
-        event.repeat ||
-        event.isComposing ||
-        document.querySelector("dialog[open]")
-      )
-        return;
-      if (
-        !(event.metaKey || event.ctrlKey) ||
-        event.shiftKey ||
-        (event.key.toLowerCase() !== "b" && event.code !== "KeyB")
-      )
-        return;
-      event.preventDefault();
-      togglePane(event.altKey, event.target);
-    }
-    window.addEventListener("keydown", shortcut);
-    return () => window.removeEventListener("keydown", shortcut);
-  }, [togglePane]);
-
   const navigate = useCallback((next: "router" | "inbox" | "memory") => {
     setExpanded((wasExpanded) => {
       if (wasExpanded) setSelection(undefined);
@@ -410,6 +388,55 @@ function Workbench({
     [layout.drawer, layout.inspectorClosed, layout.openInspector],
   );
 
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (
+        event.defaultPrevented ||
+        event.repeat ||
+        event.isComposing ||
+        document.querySelector("dialog[open]")
+      )
+        return;
+      const mod = event.metaKey || event.ctrlKey;
+      const key = event.key.toLowerCase();
+      if (mod && !event.shiftKey && (key === "b" || event.code === "KeyB")) {
+        event.preventDefault();
+        togglePane(event.altKey, event.target);
+      } else if (mod && !event.altKey && event.shiftKey && (key === "e" || event.code === "KeyE")) {
+        event.preventDefault();
+        showInspector("document");
+      } else if (mod && !event.altKey && event.shiftKey && (key === "b" || event.code === "KeyB")) {
+        event.preventDefault();
+        showInspector("board");
+      } else if (
+        mod &&
+        !event.altKey &&
+        !event.shiftKey &&
+        (key === "i" || event.code === "KeyI")
+      ) {
+        event.preventDefault();
+        if (drawerOpen) layout.closeInspector();
+        navigate("router");
+        requestAnimationFrame(() => {
+          shell.current?.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus();
+        });
+      } else if (event.altKey && !mod && !event.shiftKey) {
+        if (event.code === "Digit1") {
+          event.preventDefault();
+          navigate("router");
+        } else if (event.code === "Digit2") {
+          event.preventDefault();
+          navigate("inbox");
+        } else if (event.code === "Digit3" && !removed) {
+          event.preventDefault();
+          navigate("memory");
+        }
+      }
+    }
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, [togglePane, showInspector, drawerOpen, layout.closeInspector, navigate, removed]);
+
   const openNote = useCallback(
     (next: Note) => {
       setDocuments((current) => openDocumentTab(current, { kind: "note", noteId: next.id }));
@@ -486,18 +513,26 @@ function Workbench({
     },
     ...(
       [
-        ["Router", () => navigate("router")],
-        ["Inbox", () => navigate("inbox")],
-        ["Documents", () => showInspector("document")],
-        ["Board", () => showInspector("board")],
+        ["Router", "Alt+1", () => navigate("router")],
+        ["Inbox", "Alt+2", () => navigate("inbox")],
+        ["Documents", "Mod+Shift+E", () => showInspector("document")],
+        ["Board", "Mod+Shift+B", () => showInspector("board")],
       ] as const
-    ).map(([key, run]) => ({ id: key, group: t("Navigate"), label: t(key), keywords: key, run })),
+    ).map(([key, keys, run]) => ({
+      id: key,
+      group: t("Navigate"),
+      label: t(key),
+      keys,
+      keywords: key,
+      run,
+    })),
     ...(!removed
       ? [
           {
             id: "open-memory",
             group: t("Navigate"),
             label: t("Open Memory"),
+            keys: "Alt+3",
             keywords: "memory forest 记忆森林",
             icon: <Trees />,
             run: openMemory,
@@ -551,6 +586,7 @@ function Workbench({
       id: "project-settings",
       group: t("Settings"),
       label: t("Open project settings"),
+      keys: "Mod+Shift+,",
       keywords: "Open Project Settings",
       run: () => edit(),
     },
@@ -1124,6 +1160,29 @@ export function App() {
         event.preventDefault();
         setOverlay((current) => (current === "quick-open" ? undefined : "quick-open"));
       } else if (
+        mod &&
+        !event.altKey &&
+        !event.shiftKey &&
+        (key === "," || event.code === "Comma")
+      ) {
+        event.preventDefault();
+        setDialog((current) =>
+          current?.kind === "settings" ? undefined : { kind: "settings", tab: "general" },
+        );
+      } else if (
+        mod &&
+        !event.altKey &&
+        event.shiftKey &&
+        (key === "," || key === "<" || event.code === "Comma") &&
+        activeProjectId
+      ) {
+        event.preventDefault();
+        setDialog((current) =>
+          current?.kind === "project" && current.id === activeProjectId
+            ? undefined
+            : { kind: "project", id: activeProjectId },
+        );
+      } else if (
         event.key === "?" &&
         !event.metaKey &&
         !event.ctrlKey &&
@@ -1139,7 +1198,7 @@ export function App() {
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, []);
+  }, [activeProjectId]);
   const select = useCallback((id: string) => {
     writeStorage(projectKey, id);
     setSelected(id);

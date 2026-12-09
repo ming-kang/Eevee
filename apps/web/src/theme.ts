@@ -5,6 +5,7 @@ export type ThemePreference = "system" | "light" | "dark";
 export type ThemeScheme = "light" | "dark";
 export type ThemePreset = "paper" | "slate" | "graphite" | "lagoon";
 export type ProseFont = "wenkai" | "sans" | "mono";
+export type FontSize = "small" | "standard" | "large" | "xlarge";
 export type ChatWidth = "standard" | "wide";
 
 export type ThemePresetMeta = {
@@ -98,6 +99,7 @@ export const THEME_STORAGE_KEY = "eevee-theme";
 export const THEME_PRESET_STORAGE_KEY = "eevee-theme-preset";
 export const DEFAULT_THEME_PRESET: ThemePreset = "paper";
 const PROSE_FONT_STORAGE_KEY = "eevee-prose-font";
+const FONT_SIZE_STORAGE_KEY = "eevee-font-size";
 const CHAT_WIDTH_STORAGE_KEY = "eevee-chat-width";
 
 export function resolveTheme(storage: Pick<Storage, "getItem"> | undefined, prefersDark: boolean) {
@@ -113,10 +115,13 @@ export function resolveTheme(storage: Pick<Storage, "getItem"> | undefined, pref
 
 function resolveAppearance(storage: Pick<Storage, "getItem"> | undefined, prefersDark: boolean) {
   const font = storage?.getItem(PROSE_FONT_STORAGE_KEY);
+  const size = storage?.getItem(FONT_SIZE_STORAGE_KEY);
   const width = storage?.getItem(CHAT_WIDTH_STORAGE_KEY);
   const proseFont: ProseFont = font === "sans" || font === "mono" ? font : "wenkai";
+  const fontSize: FontSize =
+    size === "small" || size === "large" || size === "xlarge" ? size : "standard";
   const chatWidth: ChatWidth = width === "wide" ? width : "standard";
-  return { ...resolveTheme(storage, prefersDark), proseFont, chatWidth };
+  return { ...resolveTheme(storage, prefersDark), proseFont, fontSize, chatWidth };
 }
 
 const media =
@@ -134,12 +139,13 @@ const getSnapshot = () => currentTheme;
 
 function applyTheme(
   root: HTMLElement,
-  { preset, scheme, proseFont, chatWidth }: typeof currentTheme,
+  { preset, scheme, proseFont, fontSize, chatWidth }: typeof currentTheme,
 ) {
   root.dataset.colorScheme = scheme;
   root.dataset.theme = scheme;
   root.dataset.themePreset = preset;
   root.dataset.proseFont = proseFont;
+  root.dataset.fontSize = fontSize;
   root.dataset.chatWidth = chatWidth;
 }
 
@@ -171,6 +177,11 @@ export function setProseFont(proseFont: ProseFont) {
   update({ ...currentTheme, proseFont });
 }
 
+export function setFontSize(fontSize: FontSize) {
+  writeStorage(FONT_SIZE_STORAGE_KEY, fontSize);
+  update({ ...currentTheme, fontSize });
+}
+
 export function setChatWidth(chatWidth: ChatWidth) {
   writeStorage(CHAT_WIDTH_STORAGE_KEY, chatWidth);
   update({ ...currentTheme, chatWidth });
@@ -182,6 +193,7 @@ export function useTheme() {
     setPreference,
     setPreset,
     setProseFont,
+    setFontSize,
     setChatWidth,
   };
 }

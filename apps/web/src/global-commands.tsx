@@ -314,6 +314,9 @@ const shortcutGroups: ReadonlyArray<{
     rows: [
       ["Mod+Shift+P / Mod+K", "Open command palette"],
       ["Mod+P", "Quick open file or note"],
+      ["Alt+1 / 2 / 3", "Switch center view"],
+      ["Mod+,", "Open settings"],
+      ["Mod+Shift+,", "Open project settings"],
       ["?", "Keyboard shortcuts"],
       ["Mod+F", "Find in conversation"],
       ["↑ / ↓", "Navigate results or references"],
@@ -325,6 +328,8 @@ const shortcutGroups: ReadonlyArray<{
     rows: [
       ["Mod+B", "Toggle sidebar"],
       ["Mod+Alt+B", "Toggle inspector"],
+      ["Mod+Shift+E", "Open Documents"],
+      ["Mod+Shift+B", "Open Board"],
       ["← / →", "Resize focused divider"],
       ["Enter", "Reset focused divider"],
     ],
@@ -332,6 +337,7 @@ const shortcutGroups: ReadonlyArray<{
   {
     title: "Create",
     rows: [
+      ["Mod+I", "Focus composer"],
       ["Enter / Shift+Enter", "Send message / insert a line break"],
       ["Tab", "Choose a composer reference"],
       ["Mod+S", "Save note"],

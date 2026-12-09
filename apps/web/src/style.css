@@ -8,7 +8,7 @@
 @import "./styles/pickers.css";
 
 @layer base {
-  html { font-size: 15px; }
+  html { font-size: var(--ev-ui-size, 15px); }
   body {
     @apply bg-canvas font-sans text-ink text-sm;
     -webkit-font-smoothing: antialiased;

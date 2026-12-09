@@ -4,6 +4,10 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 
 ## [Unreleased]
 
+### Added
+- Font size preset selector (`Small` / `Standard` / `Large` / `Extra large`) in General Appearance settings, scaling both UI and code typography immediately and across reloads.
+- VS Code-style keyboard shortcuts: `Mod+,` (global Settings), `Mod+Shift+,` (Project Settings), `Mod+Shift+E` (Documents), `Mod+Shift+B` (Board), `Alt+1/2/3` (Router / Inbox / Memory), and `Mod+I` (focus Router composer).
+
 ### Changed
 - Changed the default Engine port from `4173` to `13300` to avoid colliding with Vite preview servers.
 - Moved Memory from a modal dialog into the center pane alongside Router and Inbox, with container-responsive layout.

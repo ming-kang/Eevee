@@ -22,6 +22,13 @@ const readingFonts = [
   ["mono", "Mono"],
 ] as const;
 
+const fontSizes = [
+  ["small", "Small"],
+  ["standard", "Standard"],
+  ["large", "Large"],
+  ["xlarge", "Extra large"],
+] as const;
+
 const chatWidths = [
   ["standard", "Standard"],
   ["wide", "Wide"],
@@ -34,10 +41,12 @@ export function Appearance() {
     scheme,
     preset,
     proseFont,
+    fontSize,
     chatWidth,
     setPreference,
     setPreset,
     setProseFont,
+    setFontSize,
     setChatWidth,
   } = useTheme();
   return (
@@ -93,6 +102,22 @@ export function Appearance() {
               className="tab"
               aria-pressed={proseFont === value}
               onClick={() => setProseFont(value)}
+            >
+              {t(label)}
+            </button>
+          ))}
+        </fieldset>
+      </div>
+      <div className="settings-inline-row">
+        <h3 id="appearance-font-size">{t("Font size")}</h3>
+        <fieldset className="segments appearance-modes" aria-labelledby="appearance-font-size">
+          {fontSizes.map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              className="tab"
+              aria-pressed={fontSize === value}
+              onClick={() => setFontSize(value)}
             >
               {t(label)}
             </button>

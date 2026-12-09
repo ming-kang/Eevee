@@ -37,6 +37,7 @@ export function settingsCommands(t: Translate, open: (tab: SettingsSection) => v
     id,
     group: t("Settings"),
     label: t(label),
+    keys: id === "settings-general" ? "Mod+," : undefined,
     keywords: `${label} ${keywords}`,
     run: () => open(tab),
   }));
