@@ -486,13 +486,19 @@ function Workbench({
     [notes, openNote, openFile, project.id],
   );
 
-  function newNote() {
-    if (action.busy || removed) return;
-    void action.run(async () => {
-      openNote((await api.createNote(project.id, { title: t("Untitled") })).note);
-      showToast("Note created");
+  const newNote = useCallback(() => {
+    if (removed) return;
+    setDocuments((current) => {
+      const existing = current.tabs.find((item) => item.kind === "draft-note");
+      if (existing) return openDocumentTab(current, existing);
+      const draftId =
+        typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      return openDocumentTab(current, { kind: "draft-note", draftId });
     });
-  }
+    showInspector("document");
+  }, [removed, showInspector]);
 
   const buildCommands = (): Command[] => [
     ...projects.map((item) => ({
@@ -546,12 +552,18 @@ function Workbench({
         await api.compactRouter(project.id);
       });
     }),
-    { id: "note", group: t("Create"), label: t("New note"), keywords: "New Note", run: newNote },
+    {
+      id: "note",
+      group: t("Create"),
+      label: t("New note"),
+      keywords: "New Note 新建笔记",
+      run: newNote,
+    },
     {
       id: "ticket",
       group: t("Create"),
       label: t("New ticket"),
-      keywords: "New Ticket",
+      keywords: "New Ticket 新建任务",
       run: () => {
         showInspector("board");
         setCreatingTicket(true);
@@ -950,6 +962,7 @@ function Workbench({
             openBoardItem={inspectorOpenBoardItem}
             closed={layout.inspectorClosed}
             closePane={layout.mobile ? undefined : dismissInspector}
+            onNewNote={removed ? undefined : newNote}
             quote={quote}
           />
         </PanelBoundary>

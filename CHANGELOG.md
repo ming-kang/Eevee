@@ -4,6 +4,10 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 
 ## [Unreleased]
 
+### Changed
+- Polished Notes creation with local draft tabs (no empty `Untitled` notes persisted until typed), automatic title focus, `Enter`/`↓` jump to body, debounced autosave, and a `+` button in the Documents tab bar.
+- Polished Tickets creation with an always-ready quick-add input, expandable description and Worker profile selector, `Enter` continuous entry, `Mod+Enter` create-and-open, and `Esc` cancel.
+
 ### Fixed
 - Avoided Node.js `DEP0190` deprecation warning in `ev update` on Windows by invoking `ComSpec` (`cmd.exe /d /c`) directly instead of `spawnSync(..., { shell: true })`.
 - Corrected the Chinese localization of the `Lagoon` theme preset to `潟湖`.

@@ -3,6 +3,7 @@ import { asRecord } from "./transcript.ts";
 
 export type DocumentTab =
   | { kind: "note"; noteId: string }
+  | { kind: "draft-note"; draftId: string }
   | { kind: "file"; workspaceId: string; file: Omit<WorkspaceFile, "workspace"> };
 
 export type DocumentTabs = { tabs: DocumentTab[]; active: string | null };
@@ -10,9 +11,9 @@ export type DocumentTabs = { tabs: DocumentTab[]; active: string | null };
 export const documentTabsKey = (projectId: string) => `eevee:doc-tabs:${projectId}`;
 
 export function documentTabId(tab: DocumentTab) {
-  return tab.kind === "note"
-    ? `note:${tab.noteId}`
-    : `file:${encodeURIComponent(tab.workspaceId)}:${tab.file.path}`;
+  if (tab.kind === "note") return `note:${tab.noteId}`;
+  if (tab.kind === "draft-note") return `draft-note:${tab.draftId}`;
+  return `file:${encodeURIComponent(tab.workspaceId)}:${tab.file.path}`;
 }
 
 export function openDocumentTab(state: DocumentTabs, tab: DocumentTab): DocumentTabs {
@@ -23,6 +24,45 @@ export function openDocumentTab(state: DocumentTabs, tab: DocumentTab): Document
     tabs:
       index < 0 ? [...state.tabs, tab] : state.tabs.map((item, i) => (i === index ? tab : item)),
   };
+}
+
+export function replaceDocumentTab(
+  state: DocumentTabs,
+  oldId: string,
+  nextTab: DocumentTab,
+): DocumentTabs {
+  const nextId = documentTabId(nextTab);
+  const oldIndex = state.tabs.findIndex((item) => documentTabId(item) === oldId);
+  if (oldIndex < 0) return openDocumentTab(state, nextTab);
+  const tabs: DocumentTab[] = [];
+  for (let i = 0; i < state.tabs.length; i++) {
+    const item = state.tabs[i];
+    if (!item) continue;
+    if (i === oldIndex) {
+      if (!tabs.some((existing) => documentTabId(existing) === nextId)) tabs.push(nextTab);
+    } else if (documentTabId(item) !== nextId) {
+      tabs.push(item);
+    }
+  }
+  return {
+    tabs,
+    active: state.active === oldId ? nextId : state.active,
+  };
+}
+
+export function deriveNoteTitle(content: string, fallback: string): string {
+  for (const rawLine of content.split(/\r?\n/)) {
+    const cleaned = rawLine
+      .trim()
+      .replace(/^#+\s+/, "")
+      .replace(/^>\s+/, "")
+      .replace(/^[-*+]\s+\[[ xX]\]\s+/, "")
+      .replace(/^[-*+]\s+/, "")
+      .replace(/^\d+\.\s+/, "")
+      .trim();
+    if (cleaned) return cleaned.length > 60 ? `${cleaned.slice(0, 59)}…` : cleaned;
+  }
+  return fallback;
 }
 
 export function closeDocumentTab(state: DocumentTabs, id: string): DocumentTabs {
@@ -40,6 +80,7 @@ export function pruneDocumentTabs(
 ): DocumentTabs {
   return state.tabs.reduce(
     (current, tab) =>
+      tab.kind === "draft-note" ||
       (tab.kind === "note" ? noteIds.has(tab.noteId) : workspaceIds.has(tab.workspaceId))
         ? current
         : closeDocumentTab(current, documentTabId(tab)),

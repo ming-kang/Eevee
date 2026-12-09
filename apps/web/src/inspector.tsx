@@ -16,7 +16,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { api, useAction } from "./api.ts";
+import { api, useAction, useQuery } from "./api.ts";
 import type { BoardSelection } from "./board.ts";
 import { TicketToggle, WorkerStatus } from "./board-shared.tsx";
 import type { DocumentTabs } from "./document-tabs.ts";
@@ -52,12 +52,49 @@ function Board({
   const { t } = useI18n();
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
+  const [profile, setProfile] = useState("");
   const [doneOpen, setDoneOpen] = useState<boolean>();
   const titleInput = useRef<HTMLInputElement>(null);
+  const { data: profilesData } = useQuery(api.getModelProfiles, 0, creating, {
+    cacheKey: "model-profiles",
+    staleTimeMs: 30_000,
+  });
   useEffect(() => {
     if (creating) titleInput.current?.focus({ preventScroll: true });
   }, [creating]);
   const action = useAction();
+
+  function submitTicket(openAfter: boolean) {
+    const trimmed = title.trim();
+    if (!trimmed || action.busy) return;
+    const nextBody = body.trim() || undefined;
+    const nextProfile = profile || undefined;
+    void action.run(async () => {
+      const { ticket } = await api.createTicket(projectId, {
+        title: trimmed,
+        body: nextBody,
+        profile: nextProfile,
+      });
+      setTitle("");
+      setBody("");
+      setProfile("");
+      if (openAfter) {
+        setCreating(false);
+        open({ kind: "ticket", id: ticket.id });
+      } else {
+        showToast("Ticket created");
+        requestAnimationFrame(() => titleInput.current?.focus({ preventScroll: true }));
+      }
+    });
+  }
+
+  function cancelCreate() {
+    setTitle("");
+    setBody("");
+    setProfile("");
+    setCreating(false);
+    titleInput.current?.blur();
+  }
   const { workerMap, ordered, openTickets, doneTickets, orphanWorkers } = useMemo(() => {
     const map = new Map(workers.map((item) => [item.id, item]));
     const linked = new Set<string>();
@@ -112,50 +149,110 @@ function Board({
           aria-label={t("New ticket")}
           title={t("New ticket")}
           aria-expanded={creating}
-          onClick={() => setCreating(!creating)}
+          onClick={() => {
+            if (creating) {
+              cancelCreate();
+            } else {
+              setCreating(true);
+              requestAnimationFrame(() => titleInput.current?.focus({ preventScroll: true }));
+            }
+          }}
         >
           <Plus />
         </button>
       </div>
-      {creating && (
-        <form
-          className="ticket-form"
-          onSubmit={(event) => {
+      <form
+        className="ticket-form"
+        data-expanded={creating}
+        onSubmit={(event) => {
+          event.preventDefault();
+          submitTicket(false);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
             event.preventDefault();
-            if (!title.trim()) return;
-            void action.run(async () => {
-              await api.createTicket(projectId, { title: title.trim(), body: body || undefined });
-              showToast("Ticket created");
-              setTitle("");
-              setBody("");
-              setCreating(false);
-            });
-          }}
-        >
+            cancelCreate();
+          }
+        }}
+      >
+        <div className="ticket-quick-row">
+          <Plus className="ticket-quick-icon" aria-hidden="true" />
           <input
             ref={titleInput}
             name="ticketTitle"
+            className="ticket-quick-input"
             aria-label={t("Ticket title")}
-            placeholder={t("Title")}
-            required
+            placeholder={t("Add a ticket, press Enter…")}
             value={title}
+            disabled={action.busy}
+            onFocus={() => {
+              if (!creating) setCreating(true);
+            }}
             onChange={(event) => setTitle(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                event.preventDefault();
+                submitTicket(true);
+              }
+            }}
           />
-          <textarea
-            name="ticketDescription"
-            aria-label={t("Ticket description")}
-            placeholder={t("Description (optional)")}
-            rows={2}
-            value={body}
-            onChange={(event) => setBody(event.target.value)}
-          />
-          <button type="submit" className="primary" disabled={!title.trim() || action.busy}>
-            {t("Create ticket")}
-          </button>
-        </form>
-      )}
+        </div>
+        {creating && (
+          <>
+            <textarea
+              name="ticketDescription"
+              aria-label={t("Ticket description")}
+              placeholder={t("Description (optional)")}
+              rows={2}
+              value={body}
+              disabled={action.busy}
+              onChange={(event) => setBody(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                  event.preventDefault();
+                  submitTicket(true);
+                }
+              }}
+            />
+            <div className="ticket-form-footer">
+              <select
+                name="ticketProfile"
+                className="ticket-profile-select"
+                aria-label={t("Model profile")}
+                value={profile}
+                disabled={action.busy}
+                onChange={(event) => setProfile(event.target.value)}
+              >
+                <option value="">{t("Default")}</option>
+                {(profilesData?.profiles ?? []).map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.id}
+                  </option>
+                ))}
+              </select>
+              <div className="ticket-form-actions">
+                <button
+                  type="button"
+                  className="button"
+                  disabled={action.busy}
+                  onClick={cancelCreate}
+                >
+                  {t("Cancel")}
+                </button>
+                <button type="submit" className="primary" disabled={!title.trim() || action.busy}>
+                  {t("Create")}
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+      </form>
       <ErrorLine message={action.error} />
-      {!ordered.length && !orphanWorkers.length && <Empty>{t("No tickets yet.")}</Empty>}
+      {!ordered.length && !orphanWorkers.length && (
+        <Empty>{t("No tickets yet. Type above and press Enter to add one.")}</Empty>
+      )}
       {openTickets.map(ticketCard)}
       {orphanWorkers.map((item) => (
         <button
@@ -203,6 +300,7 @@ export const Inspector = memo(function Inspector({
   openBoardItem,
   closed,
   closePane,
+  onNewNote,
   quote,
 }: {
   project: ProjectSummary;
@@ -220,6 +318,7 @@ export const Inspector = memo(function Inspector({
   openBoardItem: (selection: BoardSelection) => void;
   closed: boolean;
   closePane?: () => void;
+  onNewNote?: () => void;
   quote?: (text: string) => void;
 }) {
   const { t } = useI18n();
@@ -268,6 +367,7 @@ export const Inspector = memo(function Inspector({
             documents={documents}
             setDocuments={setDocuments}
             active={!closed && tab === "document"}
+            onNewNote={onNewNote}
             quote={quote}
           />
         </PanelBoundary>

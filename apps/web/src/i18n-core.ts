@@ -365,6 +365,13 @@ const zhCN = {
   Report: "报告",
   Transcript: "对话记录",
   "New ticket": "新建任务",
+  "Add a ticket, press Enter…": "添加任务，回车创建…",
+  "No tickets yet. Type above and press Enter to add one.":
+    "还没有任务，在上方输入标题并回车即可添加。",
+  "Saving…": "保存中…",
+  Unsaved: "未保存",
+  Draft: "草稿",
+  Conflict: "有冲突",
   "Ticket title": "任务标题",
   "Ticket description": "任务描述",
   "Create ticket": "创建任务",

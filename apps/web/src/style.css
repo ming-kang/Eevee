@@ -589,6 +589,7 @@
   .document-tabs button:focus-visible { @apply outline-offset-[-2px]; }
   .document-tabs button > svg { @apply size-3.5; }
   .document-tab-close { @apply mr-0.5 grid size-6 shrink-0 place-items-center rounded-sm hover:bg-fill hover:text-ink; }
+  .document-new-note { @apply ml-auto size-7 shrink-0; }
   .preview-tools { @apply gap-0.5; }
   .file-breadcrumb { @apply flex min-w-0 flex-1 items-center gap-1.5 pr-1.5 text-xs text-muted; }
   .file-breadcrumb > span { @apply max-w-1/3; }
@@ -703,6 +704,11 @@
   .workspace-switcher { @apply grid gap-1.5 border-b border-line px-3 py-2; }
   .workspace-path { @apply pl-6 text-xs text-muted; }
   input.note-title { @apply grow border-0 px-1 font-semibold; }
+  .note-save-status {
+    @apply shrink-0 rounded-md px-1.5 py-0.5 text-xs text-subtle transition-colors;
+  }
+  button.note-save-status { @apply cursor-pointer text-muted hover:bg-fill hover:text-ink; }
+  .note-save-status[data-state="conflict"] { color: var(--ev-warning-fg); }
   .document-editor { @apply min-h-0 flex-1 text-[13px]; }
   .document-dirty { @apply size-1.5 shrink-0 rounded-full bg-accent; }
   .file-conflict { @apply flex flex-wrap items-center gap-2 border-b border-line bg-surface px-3 py-2 text-sm; }
@@ -738,9 +744,20 @@
   .board-list { @apply flex-1 px-3.5 py-3; }
   .board-toolbar { @apply mb-3 flex items-center justify-between gap-2 px-0.5; }
   .board-toolbar h2 { @apply text-sm tracking-tight; }
-  .ticket-form { @apply mb-3 grid gap-2 rounded-xl border border-line bg-canvas p-2.5; }
-  .ticket-form textarea { @apply resize-y; }
-  .ticket-form .primary { @apply justify-self-end; }
+  .ticket-form {
+    @apply mb-3 grid gap-2 rounded-xl border border-line bg-canvas p-2 transition-colors;
+  }
+  .ticket-form:focus-within { border-color: var(--ev-accent); }
+  .ticket-form[data-expanded="false"] { @apply p-1.5; }
+  .ticket-quick-row { @apply flex items-center gap-1.5; }
+  .ticket-quick-icon { @apply ml-1 size-4 shrink-0 text-subtle; }
+  .ticket-quick-input { @apply min-w-0 grow border-0 bg-transparent px-1 py-1 text-sm shadow-none focus-visible:outline-none; }
+  .ticket-form textarea { @apply resize-y text-sm; }
+  .ticket-form-footer { @apply flex flex-wrap items-center justify-between gap-2 pt-0.5; }
+  .ticket-profile-select {
+    @apply h-8 max-w-44 rounded-lg border border-line bg-surface px-2 text-xs text-ink;
+  }
+  .ticket-form-actions { @apply ml-auto flex items-center gap-1.5; }
   .ticket-card { @apply mb-2 flex items-start gap-1 border border-line bg-surface px-2 transition-colors; border-radius: var(--ev-radius-card); }
   .ticket-card:hover { background: var(--ev-hover); }
   .ticket-card:has(.ticket-open[aria-current="true"]) { background: var(--ev-accent-soft); }

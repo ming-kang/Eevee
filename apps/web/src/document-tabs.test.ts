@@ -4,11 +4,13 @@ import {
   closeDocumentTab,
   type DocumentTab,
   type DocumentTabs,
+  deriveNoteTitle,
   documentTabId,
   documentTabsKey,
   openDocumentTab,
   parseDocumentTabs,
   pruneDocumentTabs,
+  replaceDocumentTab,
 } from "./document-tabs.ts";
 
 const empty: DocumentTabs = { tabs: [], active: null };
@@ -111,4 +113,26 @@ test("parses project-scoped storage and normalizes invalid, duplicate, and stale
   for (const raw of [null, "{", "null", "[]", '{"tabs":{}}']) {
     assert.deepEqual(parseDocumentTabs(raw), empty);
   }
+});
+
+test("supports local draft-note tabs, in-place promotion, pruning, and title derivation", () => {
+  const draft: DocumentTab = { kind: "draft-note", draftId: "draft-1" };
+  const opened = [file, draft, otherFile].reduce(openDocumentTab, empty);
+  const focused = openDocumentTab(opened, draft);
+  assert.equal(focused.active, "draft-note:draft-1");
+
+  const pruned = pruneDocumentTabs(focused, new Set(), new Set([file.workspaceId]));
+  assert.deepEqual(pruned, { tabs: [file, draft], active: "draft-note:draft-1" });
+
+  const promoted = replaceDocumentTab(pruned, documentTabId(draft), note);
+  assert.deepEqual(promoted, { tabs: [file, note], active: "note:weekly" });
+
+  assert.deepEqual(parseDocumentTabs(JSON.stringify(focused)), {
+    tabs: [file, otherFile],
+    active: null,
+  });
+
+  assert.equal(deriveNoteTitle("# Research Plan\nbody", "Untitled"), "Research Plan");
+  assert.equal(deriveNoteTitle("\n\n- [ ] Check baselines\nmore", "Untitled"), "Check baselines");
+  assert.equal(deriveNoteTitle("   \n\t ", "Untitled"), "Untitled");
 });
