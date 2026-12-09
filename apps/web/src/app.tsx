@@ -19,6 +19,7 @@ import {
   Plus,
   Settings as SettingsIcon,
   SlidersHorizontal,
+  Trees,
 } from "lucide-react";
 import {
   type CSSProperties,
@@ -74,7 +75,7 @@ import type { SettingsSection } from "./settings.tsx";
 import { readStorage, removeStorage, writeStorage } from "./storage.ts";
 import { THEME_PRESETS, useTheme } from "./theme.ts";
 import { showToast } from "./toast.tsx";
-import { Empty, ErrorLine } from "./ui.tsx";
+import { Dialog, Empty, ErrorLine } from "./ui.tsx";
 import { clearProjectDrafts } from "./use-draft.ts";
 import { useWorkbenchLayout } from "./workbench-layout.ts";
 import { clearProjectWorkedFolds } from "./worked-folds.ts";
@@ -92,6 +93,9 @@ const ShortcutsDialog = lazy(() =>
   import("./global-commands.tsx").then((m) => ({ default: m.ShortcutsDialog })),
 );
 const Inbox = lazy(() => import("./inbox.tsx").then((m) => ({ default: m.Inbox })));
+const MemoryPanel = lazy(() =>
+  import("./memory-modal.tsx").then((m) => ({ default: m.MemoryPanel })),
+);
 const ProjectEditor = lazy(() =>
   import("./projects.tsx").then((m) => ({ default: m.ProjectEditor })),
 );
@@ -147,6 +151,9 @@ function Workbench({
   overlay,
   setOverlay,
   appearance,
+  memoryOpen,
+  openMemory,
+  closeMemory,
 }: {
   project: ProjectSummary;
   projects: ProjectSummary[];
@@ -159,6 +166,9 @@ function Workbench({
   overlay?: Overlay;
   setOverlay: (overlay?: Overlay) => void;
   appearance: Command[];
+  memoryOpen: boolean;
+  openMemory: () => void;
+  closeMemory: () => void;
 }) {
   const { t } = useI18n();
   const [state, setState] = useState<ProjectState>();
@@ -472,6 +482,18 @@ function Workbench({
         ["Board", () => showInspector("board")],
       ] as const
     ).map(([key, run]) => ({ id: key, group: t("Navigate"), label: t(key), keywords: key, run })),
+    ...(!removed
+      ? [
+          {
+            id: "open-memory",
+            group: t("Navigate"),
+            label: t("Open Memory"),
+            keywords: "memory forest 记忆森林",
+            icon: <Trees />,
+            run: openMemory,
+          },
+        ]
+      : []),
     compactConversationCommand(t, () => {
       if (action.busy || removed) return;
       navigate("router");
@@ -736,6 +758,9 @@ function Workbench({
                 <InboxIcon /> {t("Inbox")}
                 {pending > 0 && <span className="badge">{pending}</span>}
               </button>
+              <button className="row" type="button" disabled={removed} onClick={openMemory}>
+                <Trees /> {t("Memory")}
+              </button>
             </nav>
             <div className="notes-heading">
               <h2>
@@ -812,6 +837,7 @@ function Workbench({
               start={openNav}
               end={openInspector}
               openModels={settings}
+              openMemory={openMemory}
               readiness={routerReadiness}
               activity={activityPill}
             />
@@ -902,6 +928,15 @@ function Workbench({
           />
         )}
       </main>
+      {memoryOpen && !removed && (
+        <Dialog title={t("Memory")} className="memory-modal" onClose={closeMemory}>
+          <PanelBoundary resetKeys={[project.id]}>
+            <Suspense fallback={<Empty>{t("Loading…")}</Empty>}>
+              <MemoryPanel projectId={project.id} />
+            </Suspense>
+          </PanelBoundary>
+        </Dialog>
+      )}
       {overlay === "palette" && (
         <Suspense fallback={null}>
           <CommandPalette items={buildCommands()} close={() => setOverlay(undefined)} />
@@ -960,6 +995,7 @@ export function App() {
   const [projectsRevision, setProjectsRevision] = useState(0);
   const loaded = useQuery(api.listProjects, projectsRevision);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [memoryProjectId, setMemoryProjectId] = useState<string>();
   const previousProjectList = useRef<readonly ProjectSummary[]>([]);
   const [activity, setActivity] = useState<ProjectActivity>({});
   useStream(
@@ -968,6 +1004,7 @@ export function App() {
       if (event.type === "removed") {
         cleanupProjectClientState(event.projectId);
         setProjects((current) => current.filter(({ id }) => id !== event.projectId));
+        setMemoryProjectId((current) => (current === event.projectId ? undefined : current));
       }
       setActivity((current) => updateProjectActivity(current, event));
       return undefined;
@@ -992,6 +1029,7 @@ export function App() {
     }
     previousProjectList.current = next;
     setProjects(next.filter(({ id }) => !isRetiredProject(id)));
+    setMemoryProjectId((current) => (current && !ids.has(current) ? undefined : current));
   }, [loaded.data]);
   const project = projects.find((item) => item.id === selected) ?? projects[0];
   const editingProject =
@@ -1003,6 +1041,8 @@ export function App() {
   );
   const newProject = useCallback(() => setDialog({ kind: "new" }), []);
   const activeProjectId = project?.id;
+  const openMemory = useCallback(() => setMemoryProjectId(activeProjectId), [activeProjectId]);
+  const closeMemory = useCallback(() => setMemoryProjectId(undefined), []);
   const editProject = useCallback(
     (id = activeProjectId) => {
       if (id) setDialog({ kind: "project", id });
@@ -1089,6 +1129,7 @@ export function App() {
   const select = useCallback((id: string) => {
     writeStorage(projectKey, id);
     setSelected(id);
+    setMemoryProjectId((current) => (current && !isRetiredProject(current) ? id : undefined));
   }, []);
   return (
     <>
@@ -1106,6 +1147,9 @@ export function App() {
           overlay={overlay}
           setOverlay={setOverlay}
           appearance={appearance}
+          memoryOpen={memoryProjectId === project.id}
+          openMemory={openMemory}
+          closeMemory={closeMemory}
         />
       ) : (
         <main className="welcome">

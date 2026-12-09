@@ -8,6 +8,7 @@ import {
   findQuotedTarget,
   formatMessageTime,
   isGroupedMessage,
+  latestRouterRetryKey,
   parseUserReferences,
   reduceSettledTranscript,
   reduceTranscript,
@@ -40,6 +41,39 @@ const reply = {
   timestamp: 5500,
   model: "example",
 };
+
+test("offers Router retry on only the latest completed, truncated, or stopped reply", () => {
+  for (const stopReason of ["stop", "length", "aborted"]) {
+    const settled = reduceSettledTranscript([
+      entry(1, [user, reply]),
+      entry(2, [user]),
+      entry(3, [{ ...reply, stopReason, content: stopReason === "aborted" ? "" : reply.content }]),
+      entry(4, [{ ...user, content: "Worker update" }], "eevee.notice"),
+    ]);
+    assert.equal(latestRouterRetryKey(settled, { busy: false }), "3:0");
+    assert.equal(latestRouterRetryKey(settled, { busy: true }), undefined);
+  }
+});
+
+test("uses a stopped user-only tail, but never retries a new unanswered message or a failed reply", () => {
+  const entries = [entry(1, [user, reply]), entry(2, [user])];
+  const tail = reduceSettledTranscript(entries);
+  assert.equal(latestRouterRetryKey(tail, { busy: false }), undefined);
+  assert.equal(
+    latestRouterRetryKey(tail, { busy: false, runFailure: { reason: "aborted" } }),
+    "2:0",
+  );
+  assert.equal(
+    latestRouterRetryKey(tail, { busy: true, runFailure: { reason: "aborted" } }),
+    undefined,
+  );
+  const failed = reduceSettledTranscript([
+    ...entries,
+    entry(3, [{ ...reply, stopReason: "error", errorMessage: "Failed" }]),
+  ]);
+  assert.equal(latestRouterRetryKey(failed, { busy: false }), undefined);
+  assert.equal(latestRouterRetryKey(reduceSettledTranscript([]), { busy: false }), undefined);
+});
 
 test("marks settled truncation, stopped turns and empty model completions", () => {
   const result = reduceTranscript([

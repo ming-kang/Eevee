@@ -1,4 +1,4 @@
-import { Check, ChevronRight, Copy, Reply, Wrench } from "lucide-react";
+import { Check, ChevronRight, Copy, Reply, RotateCcw, Wrench } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 import { useI18n } from "./i18n.tsx";
 import { showToast } from "./toast.tsx";
@@ -53,15 +53,17 @@ function formatAssistantMeta(
 export const MessageActions = memo(function MessageActions({
   text,
   quote,
+  retry,
 }: {
   text: string;
   quote?: (text: string) => void;
+  retry?: { run: () => void; busy: boolean };
 }) {
   const { t } = useI18n();
   const { feedback, copy } = useCopyFeedback(text);
   return (
-    <div className="message-actions">
-      {quote && (
+    <div className="message-actions" data-retry={Boolean(retry) || undefined}>
+      {quote && text.trim() && (
         <button
           type="button"
           className="footer-icon-action"
@@ -72,15 +74,29 @@ export const MessageActions = memo(function MessageActions({
           <Reply />
         </button>
       )}
-      <button
-        className="footer-icon-action"
-        type="button"
-        title={t(feedback ?? "Copy")}
-        aria-label={t(feedback ?? "Copy")}
-        onClick={() => void copy()}
-      >
-        {feedback === "Copied" ? <Check /> : <Copy />}
-      </button>
+      {text.trim() && (
+        <button
+          className="footer-icon-action"
+          type="button"
+          title={t(feedback ?? "Copy")}
+          aria-label={t(feedback ?? "Copy")}
+          onClick={() => void copy()}
+        >
+          {feedback === "Copied" ? <Check /> : <Copy />}
+        </button>
+      )}
+      {retry && (
+        <button
+          className="footer-icon-action message-retry"
+          type="button"
+          aria-busy={retry.busy}
+          disabled={retry.busy}
+          onClick={retry.run}
+        >
+          <RotateCcw aria-hidden="true" />
+          {t(retry.busy ? "Regenerating…" : "Regenerate reply")}
+        </button>
+      )}
     </div>
   );
 });

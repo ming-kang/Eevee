@@ -488,6 +488,33 @@ export type SettledTranscript = {
   prefixUnpairedResultIds: Set<string>;
 };
 
+export function latestRouterRetryKey(
+  settled: SettledTranscript,
+  live: Pick<ParsedConversationLive, "busy" | "runFailure">,
+): string | undefined {
+  if (live.busy) return undefined;
+  const failure = live.runFailure?.reason;
+  if (failure && failure !== "aborted" && failure !== "nothing_to_answer" && failure !== "reset")
+    return undefined;
+
+  const current = settled.messages.findLastIndex(
+    ({ message, notice, compaction }) =>
+      !notice && !compaction && (message.role === "user" || message.role === "assistant"),
+  );
+  const latest = settled.messages[current];
+  if (!latest) return undefined;
+  const { role, stopReason, errorMessage } = latest.message;
+  const offered =
+    role === "assistant" &&
+    (stopReason === "stop" ||
+      stopReason === "length" ||
+      stopReason === "aborted" ||
+      (stopReason === undefined && !errorMessage));
+  if (offered) return latest.key;
+  if (failure !== "aborted") return undefined;
+  return settled.finalItems.findLast(({ kind }) => kind === "user")?.key;
+}
+
 export function reduceSettledTranscript(entries: readonly EntryRecordPayload[]): SettledTranscript {
   const messages: FlatMessage[] = [];
   const results = new Map<string, FlatMessage["message"]>();

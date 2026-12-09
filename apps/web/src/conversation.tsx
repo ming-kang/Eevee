@@ -43,6 +43,7 @@ import {
   findMatches,
   formatMessageTime,
   isGroupedMessage,
+  latestRouterRetryKey,
   type Prose,
   reduceSettledTranscript,
   splitLiveTranscript,
@@ -147,6 +148,7 @@ const Message = memo(function Message({
   quote,
   openQuoteAnchor,
   speed,
+  retry,
 }: {
   item: Prose;
   mode: "chat" | "log";
@@ -161,6 +163,7 @@ const Message = memo(function Message({
   quote?: (text: string) => void;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
   speed?: number;
+  retry?: RetryAction;
 }) {
   const { t } = useI18n();
   const [preview, setPreview] = useState<AttachmentPreviewContent>();
@@ -192,7 +195,9 @@ const Message = memo(function Message({
             split.body || item.text || references.map(({ label }) => label).join(", ");
           return (
             <>
-              {chat && copyText.trim() && <MessageActions text={copyText} quote={quote} />}
+              {chat && (copyText.trim() || retry) && (
+                <MessageActions text={copyText} quote={quote} retry={retry} />
+              )}
               {!!item.images?.length && (
                 <div className="message-images">
                   {item.images.map(({ mimeType, data, blobUrl, index }) => {
@@ -265,8 +270,8 @@ const Message = memo(function Message({
         <RunError detail={item.text} />
       ) : (
         <>
-          {chat && item.kind === "assistant" && !item.streaming && item.text.trim() && (
-            <MessageActions text={item.text} quote={quote} />
+          {chat && item.kind === "assistant" && !item.streaming && (item.text.trim() || retry) && (
+            <MessageActions text={item.text} quote={quote} retry={retry} />
           )}
           {item.kind === "notice" && chat && item.workerId ? (
             <>
@@ -421,6 +426,8 @@ const SettledRows = memo(function SettledRows({ rows }: { rows: readonly ReactNo
   return rows;
 });
 
+type RetryAction = { run: () => void; busy: boolean };
+
 export const Transcript = memo(function Transcript({
   view,
   projectId,
@@ -433,6 +440,7 @@ export const Transcript = memo(function Transcript({
   withdrawing = false,
   workerNotice,
   retry,
+  retryTurn,
   quote,
   openQuoteAnchor,
 }: {
@@ -446,7 +454,8 @@ export const Transcript = memo(function Transcript({
   onWithdrawQueued?: (id: number) => void;
   withdrawing?: boolean;
   workerNotice?: WorkerNoticeResolver;
-  retry?: { run: () => void; busy: boolean };
+  retry?: RetryAction;
+  retryTurn?: RetryAction;
   quote?: (text: string) => void;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
 }) {
@@ -488,6 +497,10 @@ export const Transcript = memo(function Transcript({
     return [...older.filter((entry) => !seen.has(entry.id)), ...current];
   }, [viewEntries, older]);
   const settledTranscript = useMemo(() => reduceSettledTranscript(entries), [entries]);
+  const retryKey = useMemo(
+    () => (retryTurn && live ? latestRouterRetryKey(settledTranscript, live) : undefined),
+    [retryTurn, settledTranscript, live],
+  );
   const { prefix, tail } = useMemo(
     () => splitLiveTranscript(settledTranscript, live),
     [settledTranscript, live],
@@ -727,6 +740,7 @@ export const Transcript = memo(function Transcript({
           quote={quote}
           openQuoteAnchor={openQuoteAnchor}
           speed={settled.get(item.key)}
+          retry={retryKey === item.key ? retryTurn : undefined}
         />
       ),
     [
@@ -746,6 +760,8 @@ export const Transcript = memo(function Transcript({
       quote,
       openQuoteAnchor,
       settled,
+      retryKey,
+      retryTurn,
     ],
   );
   const prefixRows = useMemo(

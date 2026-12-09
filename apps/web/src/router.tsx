@@ -104,6 +104,7 @@ type ContextUsageProps = {
   entries?: ConversationViewPayload["entries"];
   compacting: boolean;
   compactionPolicy?: unknown;
+  openMemory: () => void;
 };
 
 const ContextUsageMeter = memo(function ContextUsageMeter({
@@ -112,6 +113,7 @@ const ContextUsageMeter = memo(function ContextUsageMeter({
   entries,
   compacting,
   compactionPolicy,
+  openMemory,
 }: ContextUsageProps) {
   const { t } = useI18n();
   const load = useCallback(
@@ -173,6 +175,7 @@ const ContextUsageMeter = memo(function ContextUsageMeter({
       used={used}
       contextWindow={contextWindow}
       compacting={compacting}
+      openMemory={openMemory}
     />
   );
 });
@@ -185,10 +188,12 @@ function ContextMeterButton({
   percent,
   warm,
   capped,
+  openMemory,
 }: ReturnType<typeof contextMeterState> & {
   used: number;
   contextWindow: number;
   compacting: boolean;
+  openMemory: () => void;
 }) {
   const { t } = useI18n();
   const id = useId();
@@ -258,6 +263,16 @@ function ContextMeterButton({
               })}
             </div>
           )}
+          <button
+            type="button"
+            className="button context-memory-link"
+            onClick={() => {
+              close(true);
+              openMemory();
+            }}
+          >
+            {t("Open Memory Forest")}
+          </button>
         </section>
       )}
     </>
@@ -378,6 +393,7 @@ const Composer = memo(function Composer({
   readiness,
   openModels,
   openQuoteAnchor,
+  openMemory,
 }: {
   projectId: string;
   notes: Note[];
@@ -394,6 +410,7 @@ const Composer = memo(function Composer({
   readiness?: RouterReadiness;
   openModels: (section: "models" | "providers") => void;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
+  openMemory: () => void;
 }) {
   const { t } = useI18n();
   const { draft, store, busy, error, storageError } = useDraft(routerDraftKey(projectId));
@@ -886,6 +903,7 @@ const Composer = memo(function Composer({
               entries={entries}
               compacting={compacting}
               compactionPolicy={compactionPolicy}
+              openMemory={openMemory}
             />
             {stop && (
               <button
@@ -944,6 +962,7 @@ export const Router = memo(function Router({
   activity,
   readiness,
   openModels,
+  openMemory,
   start,
   end,
 }: {
@@ -965,6 +984,7 @@ export const Router = memo(function Router({
   activity?: ReactNode;
   readiness?: RouterReadiness;
   openModels: (section: "models" | "providers") => void;
+  openMemory: () => void;
   start?: ReactNode;
   end?: ReactNode;
 }) {
@@ -1009,18 +1029,17 @@ export const Router = memo(function Router({
     () => restore(() => api.stopRouter(projectId)),
     [restore, projectId],
   );
-  const retryConfig = useMemo(
-    () =>
-      failed
-        ? {
-            busy: busy || parsed.live.busy,
-            run: () =>
-              void run(async () => {
-                await api.retryRouter(projectId);
-              }),
-          }
-        : undefined,
-    [failed, busy, parsed.live.busy, run, projectId],
+  const retryAction = useMemo(
+    () => ({
+      busy: busy || running || parsed.live.busy,
+      run: () => {
+        if (busy || running || parsed.live.busy) return;
+        void run(async () => {
+          await api.retryRouter(projectId);
+        });
+      },
+    }),
+    [busy, running, parsed.live.busy, run, projectId],
   );
   const workerNotice = useMemo<WorkerNoticeResolver>(
     () => ({
@@ -1107,7 +1126,8 @@ export const Router = memo(function Router({
           onWithdrawQueued={withdrawQueued}
           quote={quote}
           openQuoteAnchor={openQuoteAnchor}
-          retry={retryConfig}
+          retry={enabled && failed ? retryAction : undefined}
+          retryTurn={enabled && !failed && !running && !queued.length ? retryAction : undefined}
           workerNotice={workerNotice}
           empty={emptySurface}
           loadEarlier={loadEarlier}
@@ -1128,6 +1148,7 @@ export const Router = memo(function Router({
           stopping={busy}
           readiness={readiness}
           openModels={openModels}
+          openMemory={openMemory}
           openQuoteAnchor={openQuoteAnchor}
           stop={running ? stopRouter : undefined}
         />
