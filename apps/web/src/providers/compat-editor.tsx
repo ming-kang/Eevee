@@ -9,7 +9,7 @@ import {
   compatFieldText,
   compatKind,
   formatCompatValue,
-  isCompatTextValid,
+  parseCompatText,
   removeCompatKey,
   setCompatText,
   setCompatValue,
@@ -36,7 +36,15 @@ function Row({
   const wide = kind === "stringMap" || kind === "json";
   const pending = draft.pending[key];
   const value = draft.values[key];
-  const invalid = pending !== undefined && !isCompatTextValid(kind, pending);
+  let errorText: string | undefined;
+  if (pending?.trim()) {
+    try {
+      parseCompatText(kind, pending, key, t);
+    } catch (error) {
+      errorText = error instanceof Error ? error.message : String(error);
+    }
+  }
+  const invalid = errorText !== undefined;
   const inputRef = useRef<HTMLInputElement>(null);
   const areaRef = useRef<HTMLTextAreaElement>(null);
   const didFocus = useRef(false);
@@ -126,6 +134,11 @@ function Row({
             <X />
           </button>
         </>
+      )}
+      {errorText && (
+        <p className="field-error" role="alert">
+          {errorText}
+        </p>
       )}
     </div>
   );

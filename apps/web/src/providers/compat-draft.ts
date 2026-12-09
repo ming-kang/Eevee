@@ -78,6 +78,22 @@ export function isCompatTextValid(kind: CompatFieldInfo["kind"], text: string): 
   }
 }
 
+export function compatDraftError(
+  draft: CompatDraft,
+  compatFields: readonly CompatFieldInfo[],
+  t: Translate = translate.bind(undefined, "en"),
+): string | undefined {
+  for (const [key, text] of Object.entries(draft.pending)) {
+    if (!text.trim()) continue;
+    try {
+      parseCompatText(compatKind(compatFields, key), text, key, t);
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
+  }
+  return undefined;
+}
+
 export function compatFieldText(kind: CompatFieldInfo["kind"], value: unknown): string {
   if (value === undefined) return "";
   if (kind === "stringMap" && value && typeof value === "object" && !Array.isArray(value)) {

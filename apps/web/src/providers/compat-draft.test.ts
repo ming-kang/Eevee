@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { CompatFieldInfo } from "@eevee/protocol";
 import {
   buildCompatPayload,
+  compatDraftError,
   compatDraftFrom,
   compatDraftKeys,
   compatFieldText,
@@ -66,6 +67,15 @@ test("invalid pending values throw labeled errors", () => {
 test("unknown keys fall back to JSON parsing", () => {
   const draft = setCompatText(compatDraftFrom(), "customFlag", '"enabled"');
   assert.deepEqual(buildCompatPayload(draft, FIELDS), { customFlag: "enabled" });
+});
+
+test("compatDraftError reports the first invalid pending value", () => {
+  let draft = compatDraftFrom();
+  assert.equal(compatDraftError(draft, FIELDS), undefined);
+  draft = setCompatText(draft, "maxTokensField", "not a number");
+  assert.match(compatDraftError(draft, FIELDS) ?? "", /valid number/);
+  draft = setCompatText(draft, "maxTokensField", "42");
+  assert.equal(compatDraftError(draft, FIELDS), undefined);
 });
 
 test("stringMap fields parse key=value lines", () => {

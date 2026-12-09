@@ -8,8 +8,10 @@ import { Plus, ScanSearch, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import { api, invalidateModelCatalog, useAction } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
+import { isJsonObject } from "../provider-form.ts";
 import { showToast } from "../toast.tsx";
 import { Dialog, ErrorLine } from "../ui.tsx";
+import { compatDraftError } from "./compat-draft.ts";
 import { CompatEditor } from "./compat-editor.tsx";
 import { ApiSelect, HeadersEditor } from "./fields.tsx";
 import {
@@ -71,6 +73,10 @@ export function ModelEditor({
   );
   const availableAdvanced = ADVANCED_JSON_FIELDS.filter(
     (key) => !fields.advanced[key].trim() && !openAdvanced.includes(key),
+  );
+  const compatError = compatDraftError(fields.compat, compatFields, t);
+  const advancedInvalid = activeAdvanced.some(
+    (key) => fields.advanced[key].trim() !== "" && !isJsonObject(fields.advanced[key]),
   );
   return (
     <Dialog
@@ -327,38 +333,43 @@ export function ModelEditor({
               change={(rows) => setFields({ ...fields, headers: rows })}
             />
           </div>
-          {activeAdvanced.map((key) => (
-            <div className="field" key={key}>
-              <div className="compat-head">
-                <span className="field-label">{t(ADVANCED_LABELS[key])}</span>
-                <button
-                  type="button"
-                  className="icon compat-remove"
-                  aria-label={t("Remove {key}", { key: t(ADVANCED_LABELS[key]) })}
-                  title={t("Remove {key}", { key: t(ADVANCED_LABELS[key]) })}
-                  onClick={() => {
-                    setFields({ ...fields, advanced: { ...fields.advanced, [key]: "" } });
-                    setOpenAdvanced(openAdvanced.filter((item) => item !== key));
-                  }}
-                >
-                  <X />
-                </button>
+          {activeAdvanced.map((key) => {
+            const invalid =
+              fields.advanced[key].trim() !== "" && !isJsonObject(fields.advanced[key]);
+            return (
+              <div className="field" key={key}>
+                <div className="compat-head">
+                  <span className="field-label">{t(ADVANCED_LABELS[key])}</span>
+                  <button
+                    type="button"
+                    className="icon compat-remove"
+                    aria-label={t("Remove {key}", { key: t(ADVANCED_LABELS[key]) })}
+                    title={t("Remove {key}", { key: t(ADVANCED_LABELS[key]) })}
+                    onClick={() => {
+                      setFields({ ...fields, advanced: { ...fields.advanced, [key]: "" } });
+                      setOpenAdvanced(openAdvanced.filter((item) => item !== key));
+                    }}
+                  >
+                    <X />
+                  </button>
+                </div>
+                <textarea
+                  name={key}
+                  className="font-mono"
+                  rows={3}
+                  aria-invalid={invalid || undefined}
+                  value={fields.advanced[key]}
+                  placeholder="{}"
+                  onChange={(event) =>
+                    setFields({
+                      ...fields,
+                      advanced: { ...fields.advanced, [key]: event.target.value },
+                    })
+                  }
+                />
               </div>
-              <textarea
-                name={key}
-                className="font-mono"
-                rows={3}
-                value={fields.advanced[key]}
-                placeholder="{}"
-                onChange={(event) =>
-                  setFields({
-                    ...fields,
-                    advanced: { ...fields.advanced, [key]: event.target.value },
-                  })
-                }
-              />
-            </div>
-          ))}
+            );
+          })}
           {availableAdvanced.length > 0 && (
             <div className="provider-add-row">
               {availableAdvanced.map((key) => (
@@ -412,7 +423,11 @@ export function ModelEditor({
           >
             {t("Cancel")}
           </button>
-          <button className="primary" type="submit" disabled={busy || confirm}>
+          <button
+            className="primary"
+            type="submit"
+            disabled={busy || confirm || compatError !== undefined || advancedInvalid}
+          >
             {t(model ? "Save model" : "Add model")}
           </button>
         </div>

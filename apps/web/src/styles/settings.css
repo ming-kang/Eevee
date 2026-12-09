@@ -219,7 +219,8 @@
   .compat-key { @apply flex min-w-0 items-center gap-1.5 text-xs text-muted; }
   .compat-input, .compat-key-input { @apply h-8 w-full px-2 font-mono text-xs; }
   .compat-textarea { @apply w-full font-mono text-xs; }
-  .compat-input[aria-invalid="true"], .compat-textarea[aria-invalid="true"] { border-color: var(--ev-danger); }
+  .compat-input[aria-invalid="true"], .compat-textarea[aria-invalid="true"], .provider-modal textarea[aria-invalid="true"] { border-color: var(--ev-danger); }
+  .field-error { @apply col-span-full text-xs; color: var(--ev-danger); }
   .compat-remove { @apply size-6; }
   .compat-remove svg { @apply size-3.5; }
   .compat-inherited { @apply opacity-70; }

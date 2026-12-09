@@ -113,3 +113,12 @@ export function jsonObject(
     throw new Error(t("{label} must be a JSON object.", { label }));
   return value as Record<string, unknown>;
 }
+
+export function isJsonObject(text: string): boolean {
+  try {
+    jsonObject(text, "");
+    return true;
+  } catch {
+    return false;
+  }
+}

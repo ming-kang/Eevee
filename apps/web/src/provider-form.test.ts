@@ -7,6 +7,7 @@ import {
   credentialSource,
   headerRows,
   headerValues,
+  isJsonObject,
   jsonObject,
   modelDefaultPlaceholder,
   providerFieldPatch,
@@ -111,6 +112,8 @@ test("compatibility options accept objects or a blank reset", () => {
   assert.deepEqual(jsonObject('{"flag":false}', "Compat"), { flag: false });
   assert.equal(jsonObject(" ", "Compat"), null);
   assert.throws(() => jsonObject('["flag"]', "Compat"), /JSON object/);
+  assert.equal(isJsonObject('{"a":1}'), true);
+  assert.equal(isJsonObject("{bad"), false);
 });
 
 test("a stored credential takes precedence over a configured environment fallback", () => {

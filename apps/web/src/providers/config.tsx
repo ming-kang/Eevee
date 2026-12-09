@@ -18,7 +18,7 @@ import {
 import { Select } from "../select.tsx";
 import { showToast } from "../toast.tsx";
 import { ErrorLine } from "../ui.tsx";
-import { buildCompatPayload, compatDraftFrom } from "./compat-draft.ts";
+import { buildCompatPayload, compatDraftError, compatDraftFrom } from "./compat-draft.ts";
 import { CompatEditor } from "./compat-editor.tsx";
 import { ApiSelect, HeadersEditor } from "./fields.tsx";
 
@@ -44,6 +44,18 @@ export function ProviderConfig({
   const [saved, setSaved] = useState(false);
   const defaults = connectionDefaults(provider);
   const compatFields = catalog?.compatSchemas[fields.api || defaults.api || ""] ?? [];
+  const preservedRedacted = new Set(
+    Object.entries(provider.config?.headers ?? {})
+      .filter(([, value]) => value === REDACTED_SECRET)
+      .map(([key]) => key.toLowerCase()),
+  );
+  const compatError = compatDraftError(compat, compatFields, t);
+  let headersError: string | undefined;
+  try {
+    headerValues(headers, t, preservedRedacted);
+  } catch (error) {
+    headersError = error instanceof Error ? error.message : String(error);
+  }
   const action = useAction();
   return (
     <section className="provider-card">
@@ -58,11 +70,6 @@ export function ProviderConfig({
           void action.run(async () => {
             const patch = providerFieldPatch(fields, initial);
             if (authHeader !== provider.config?.authHeader) patch.authHeader = authHeader ?? null;
-            const preservedRedacted = new Set(
-              Object.entries(provider.config?.headers ?? {})
-                .filter(([, value]) => value === REDACTED_SECRET)
-                .map(([key]) => key.toLowerCase()),
-            );
             const nextHeaders = headerValues(headers, t, preservedRedacted);
             const previous = provider.config?.headers ?? {};
             if (
@@ -141,6 +148,11 @@ export function ProviderConfig({
           <CompatEditor compatFields={compatFields} draft={compat} change={setCompat} />
           <p className="font-medium">{t("Custom headers")}</p>
           <HeadersEditor rows={headers} change={setHeaders} />
+          {headersError && (
+            <p className="field-error" role="alert">
+              {headersError}
+            </p>
+          )}
         </fieldset>
         <ErrorLine message={action.error} />
         <div className="provider-actions">
@@ -149,7 +161,11 @@ export function ProviderConfig({
               {t("Saved")}
             </span>
           )}
-          <button type="submit" className="primary" disabled={action.busy}>
+          <button
+            type="submit"
+            className="primary"
+            disabled={action.busy || compatError !== undefined || headersError !== undefined}
+          >
             {t("Save configuration")}
           </button>
         </div>
