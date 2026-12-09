@@ -46,6 +46,7 @@ type Candidate = {
 };
 
 type Ranked = Candidate & {
+  readonly queryEcho: boolean;
   readonly coverage: number;
   readonly exact: number;
   readonly score: number;
@@ -204,6 +205,8 @@ export function searchLeaves(leaves: readonly Leaf[], options: MemorySearchOptio
     snippet: snippetOf(candidate, terms, idf, phrase),
   });
   if (options.before !== undefined) return hits.slice(0, options.limit).map(toHit);
+  const latestUser = leaves.findLast((leaf) => leaf.kind === "user");
+  const queryText = terms.map((term) => term.text).join(" ");
   const ranked = hits.map((candidate): Ranked => {
     let coverage = 0;
     let exactTerms = 0;
@@ -218,10 +221,15 @@ export function searchLeaves(leaves: readonly Leaf[], options: MemorySearchOptio
       score += weight * (idf[at] ?? 0) * ((match.tf * (BM25_K1 + 1)) / (match.tf + norm));
     }
     const exact = candidate.phraseAt !== -1 ? termCount + 1 : exactTerms;
-    return { ...candidate, coverage, exact, score };
+    const queryEcho =
+      candidate.leaf === latestUser &&
+      (queryTerms(candidate.lower).join(" ") === queryText ||
+        /^(?:please\s+)?(?:search|check|look in)\s+(?:my\s+)?memory\b/i.test(candidate.lower));
+    return { ...candidate, queryEcho, coverage, exact, score };
   });
   ranked.sort(
     (a, b) =>
+      Number(a.queryEcho) - Number(b.queryEcho) ||
       b.coverage - a.coverage ||
       b.exact - a.exact ||
       b.score - a.score ||

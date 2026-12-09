@@ -104,6 +104,17 @@ test("ranking prefers coverage, then exact phrase or terms, then BM25, then rece
   assert.deepEqual(ids(exact.search({ query: "err_code", limit: 10 })), [0, 1]);
 });
 
+test("search ranks the latest query echo below historical facts but still returns recent facts", async () => {
+  const store = await storeOf([
+    { text: "Bluefox deployment uses the staging cluster in Frankfurt.", kind: "assistant" },
+    "Search memory for bluefox",
+  ]);
+  assert.deepEqual(ids(store.search({ query: "bluefox", limit: 10 })), [0, 1]);
+  assert.deepEqual(ids(store.search({ query: "search", limit: 10 })), [1]);
+  const facts = await storeOf(["Bluefox is a service", "Bluefox token"]);
+  assert.deepEqual(ids(facts.search({ query: "bluefox token", limit: 10 })), [1]);
+});
+
 test("match all requires every term and match any widens to one", async () => {
   const store = await storeOf(["alpha only", "beta only", "alpha and beta"]);
   assert.deepEqual(ids(store.search({ query: "alpha beta", limit: 10 })), [2]);
