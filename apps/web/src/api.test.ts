@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
-import { fetchQuery, invalidateQueryCache, readQueryCache, subscribeToQuery } from "./api.ts";
+import {
+  compactRouter,
+  deleteProject,
+  fetchQuery,
+  invalidateQueryCache,
+  readQueryCache,
+  retireProject,
+  subscribeToQuery,
+  workspaceFetch,
+} from "./api.ts";
 
 test("prefix invalidation notifies subscribers and fences both in-flight results and deduplication", async () => {
   const key = "settings:project";
@@ -60,4 +69,43 @@ test("query cleanup does not produce an unhandled rejection on failure or abort"
   aborted.release();
   await assert.rejects(aborted.promise, { name: "AbortError" });
   await setImmediate();
+});
+
+test("deleting a project aborts in-flight workspace requests and prevents queued fetches", async (t) => {
+  const deletion = Promise.withResolvers<Response>();
+  const tree = Promise.withResolvers<Response>();
+  const fetch = t.mock.method(globalThis, "fetch", (input: string, init: RequestInit) =>
+    init?.method === "DELETE"
+      ? deletion.promise
+      : input.includes("other")
+        ? Promise.resolve(new Response())
+        : tree.promise,
+  );
+  const path = "/api/projects/delete-in-flight/files/tree";
+  const request = workspaceFetch(path);
+  const removing = deleteProject("delete-in-flight");
+  tree.resolve(new Response(null, { status: 404 }));
+  await assert.rejects(request, { name: "AbortError" });
+  await assert.rejects(workspaceFetch(path), { name: "AbortError" });
+  assert.equal(fetch.mock.callCount(), 2);
+  deletion.resolve(Response.json({ ok: true, id: "delete-in-flight" }));
+  await removing;
+  await assert.rejects(workspaceFetch(path), { name: "AbortError" });
+  retireProject("remote-removal");
+  await assert.rejects(workspaceFetch("/api/projects/remote-removal/files/tree"), {
+    name: "AbortError",
+  });
+  assert.equal((await workspaceFetch("/api/projects/other/files/tree")).ok, true);
+  assert.equal(fetch.mock.callCount(), 3);
+});
+
+test("manual compaction accepts both the current response and optional outcome fields", async (t) => {
+  const payloads = [{ ok: true }, { ok: true, compacted: false, reason: "No context yet" }];
+  t.mock.method(globalThis, "fetch", () => Promise.resolve(Response.json(payloads.shift())));
+  assert.deepEqual(await compactRouter("x"), { ok: true, compacted: undefined, reason: undefined });
+  assert.deepEqual(await compactRouter("x", { instructions: "focus" }), {
+    ok: true,
+    compacted: false,
+    reason: "No context yet",
+  });
 });

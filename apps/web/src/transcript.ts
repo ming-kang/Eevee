@@ -4,7 +4,9 @@ import {
   extractContentThinking,
   extractContentToolCalls,
   type ParsedConversationLive,
+  parseFilePart,
 } from "@eevee/protocol";
+import { isConversationBlobUrl } from "./preview.ts";
 import { settledTps } from "./tps.ts";
 
 export type ToolStep = {
@@ -43,6 +45,7 @@ export type Prose = {
   text: string;
   at?: number;
   images?: TranscriptUserImages;
+  references?: UserReference[];
   streaming?: boolean;
   model?: string;
   durationMs?: number;
@@ -51,7 +54,51 @@ export type Prose = {
   thinking?: string;
   thinkingActive?: boolean;
   speed?: number;
+  completion?: "length" | "aborted" | "empty";
 };
+
+type UserReference = { kind: "file" | "ticket"; label: string; detail?: string };
+
+export function parseUserReferences(source: string) {
+  const references = new Map<string, UserReference>();
+  function add(reference: UserReference) {
+    references.set(userReferenceKey(reference), reference);
+  }
+  const fileLabels = new Set<string>();
+  let text = source.replace(
+    /^(?:<file [^\n>]*>[\s\S]*?<\/file>|<ticket [^\n>]*>[\s\S]*?<\/ticket>)[ \t]*(?=\r?$)/gm,
+    (envelope) => {
+      const file = parseFilePart(envelope);
+      if (file) {
+        add({ kind: "file", label: file.name, detail: file.path });
+        fileLabels.add(file.name);
+        if (file.path) fileLabels.add(file.path);
+        return "";
+      }
+      const attributes = /^<ticket ([^\n>]+)>/.exec(envelope)?.[1];
+      if (!attributes) return envelope;
+      const id = /(?:^|\s)id="([^"]+)"/.exec(attributes)?.[1];
+      if (!id) return envelope;
+      const label = /(?:^|\s)title="([^"]*)"/
+        .exec(attributes)?.[1]
+        ?.replace(
+          /&(amp|quot|lt|gt);/g,
+          (entity) => ({ "&amp;": "&", "&quot;": '"', "&lt;": "<", "&gt;": ">" })[entity] ?? entity,
+        );
+      add({ kind: "ticket", label: label || id, detail: id });
+      return "";
+    },
+  );
+  if (!references.size) return { text: source, references: [] };
+  text = text.replace(/(^|[ \t])@"([^"\r\n]+)"[ \t]*/gm, (mention, space, label) =>
+    fileLabels.has(label) ? space : mention,
+  );
+  return { text: text.trim(), references: [...references.values()] };
+}
+
+export function userReferenceKey({ kind, label, detail }: UserReference) {
+  return JSON.stringify([kind, label, detail]);
+}
 
 type Compaction = { kind: "compaction"; key: string; text: string; delta?: number };
 type DateAnchor = { kind: "date"; key: string; date: string; weekday?: string };
@@ -301,23 +348,35 @@ function reduceMessagesSlice(
             const { type, mimeType, data, blobUrl } = asRecord(part);
             if (type !== "image" || typeof mimeType !== "string") return [];
             if (typeof data === "string") return [{ mimeType, data, index }];
-            return typeof blobUrl === "string" && blobUrl.startsWith("/api/projects/")
+            return typeof blobUrl === "string" && isConversationBlobUrl(blobUrl)
               ? [{ mimeType, blobUrl, index }]
               : [];
           })
         : [];
-      if (text.trim() || images.length)
+      const user = parseUserReferences(text);
+      if (user.text.trim() || user.references.length || images.length)
         items.push({
           kind: "user",
           key,
-          text,
+          text: user.text,
+          ...(user.references.length ? { references: user.references } : {}),
           ...(at !== undefined ? { at } : {}),
           ...(images.length ? { images } : {}),
         });
     } else if (message.role === "assistant") {
       const calls = extractContentToolCalls(message.content);
       const thinking = extractContentThinking(message.content).trim();
-      if (text.trim() || thinking) {
+      const completion =
+        message.stopReason === "length" || message.stopReason === "aborted"
+          ? message.stopReason
+          : !text.trim() &&
+              !calls.length &&
+              !message.errorMessage &&
+              message.stopReason !== "error" &&
+              message.stopReason !== "toolUse"
+            ? "empty"
+            : undefined;
+      if (text.trim() || thinking || completion) {
         if (!calls.length) finishGroup(!!text.trim() && !message.errorMessage);
         const rawModel = asRecord(message).model;
         const model = typeof rawModel === "string" ? rawModel : undefined;
@@ -336,13 +395,14 @@ function reduceMessagesSlice(
           text,
           model,
           durationMs,
+          ...(completion ? { completion } : {}),
           ...(at !== undefined ? { at } : {}),
           ...(thinking ? { thinking } : {}),
           ...(speed === undefined ? {} : { speed }),
         });
       }
       for (const call of calls) addCall(call.id, call.name, call.arguments, at);
-      if (!calls.length && text.trim()) turnStartedAt = undefined;
+      if (!calls.length && (text.trim() || completion)) turnStartedAt = undefined;
       lastActivityAt = at ?? lastActivityAt;
     } else if (isResultRole(message.role)) {
       if (
@@ -432,14 +492,42 @@ export function reduceSettledTranscript(entries: readonly EntryRecordPayload[]):
   const messages: FlatMessage[] = [];
   const results = new Map<string, FlatMessage["message"]>();
   const pairedResults = new Set<string>();
+  let reportEchoes: Set<string> | undefined;
+  const reportHeading = /^Worker [^\n]+ finished:\r?\n\s*/;
 
   for (const entry of entries) {
     const notice = entry.kind === "eevee.notice" || entry.kind === "eevee.task-notification";
     const compaction = entry.kind === "pi.compaction";
+    const reportType = notice ? asRecord(entry.data).type : undefined;
     const list = entry.model?.length ? entry.model : [{ role: "" }];
     for (let index = 0; index < list.length; index++) {
       const message = list[index];
       if (!message) continue;
+      if (reportType === "worker_report" || reportType === "worker_reports") {
+        const text = extractContentText(message.content).trim();
+        if (reportHeading.test(text)) {
+          if (reportEchoes?.has(text)) continue;
+          const parts =
+            reportType === "worker_reports"
+              ? text.split(/\r?\n\r?\n---\r?\n\r?\n(?=Worker [^\n]+ finished:)/)
+              : [text];
+          const reports = parts.map((part) => part.replace(reportHeading, ""));
+          reportEchoes = new Set([text, ...parts, ...reports, reports.join("\n\n---\n\n")]);
+        }
+      } else if (reportEchoes) {
+        const canEcho =
+          notice ||
+          entry.kind === "eevee.router-message" ||
+          (message.role === "assistant" &&
+            !message.errorMessage &&
+            message.stopReason !== "aborted" &&
+            message.stopReason !== "length" &&
+            !extractContentToolCalls(message.content).length);
+        const text = extractContentText(message.content).trim();
+        if (text && canEcho && reportEchoes.has(text)) continue;
+        if (text || message.role === "user" || message.role === "assistant")
+          reportEchoes = undefined;
+      }
       messages.push({
         message,
         key: `${entry.id}:${index}`,

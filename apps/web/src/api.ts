@@ -1,9 +1,97 @@
-import { EeveeClient } from "@eevee/protocol/client";
+import { type CompactConversationRequest, JsonValueSchema } from "@eevee/protocol";
+import { EeveeApiError, EeveeClient, HttpTransport } from "@eevee/protocol/client";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { formatRunError } from "./run-feedback.ts";
 
-export const api = new EeveeClient({ baseUrl: "" });
-export const errorMessage = (error: unknown) =>
-  error instanceof Error ? error.message : String(error);
+const deletedProjects = new Set<string>();
+const deletingProjects = new Set<string>();
+const workspaceRequests = new Map<string, Set<AbortController>>();
+
+export const workspaceFetch: typeof fetch = async (input, init) => {
+  const url = input instanceof Request ? input.url : String(input);
+  const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+  const path = new URL(url, "http://workspace.invalid").pathname;
+  const encodedId = /^\/api\/projects\/([^/]+)\/files(?:\/|$)/.exec(path)?.[1];
+  if (!encodedId || method.toUpperCase() !== "GET") return fetch(input, init);
+  const projectId = decodeURIComponent(encodedId);
+  const controller = new AbortController();
+  if (deletedProjects.has(projectId) || deletingProjects.has(projectId)) controller.abort();
+  const parent = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+  const signal = parent ? AbortSignal.any([parent, controller.signal]) : controller.signal;
+  signal.throwIfAborted();
+  const requests = workspaceRequests.get(projectId) ?? new Set<AbortController>();
+  workspaceRequests.set(projectId, requests);
+  requests.add(controller);
+  try {
+    const response = await fetch(input, { ...init, signal });
+    signal.throwIfAborted();
+    return response;
+  } finally {
+    requests.delete(controller);
+    if (!requests.size) workspaceRequests.delete(projectId);
+  }
+};
+
+export const api = new EeveeClient({ baseUrl: "", fetch: workspaceFetch });
+const transport = new HttpTransport({ baseUrl: "" });
+
+export async function compactRouter(projectId: string, input?: CompactConversationRequest) {
+  const payload = await transport.post(
+    `/projects/${encodeURIComponent(projectId)}/router/compact`,
+    JsonValueSchema,
+    input,
+  );
+  if (!payload || typeof payload !== "object" || !("ok" in payload) || payload.ok !== true)
+    throw new Error("Invalid compaction response.");
+  return {
+    ok: payload.ok,
+    compacted:
+      "compacted" in payload && typeof payload.compacted === "boolean"
+        ? payload.compacted
+        : undefined,
+    reason:
+      "reason" in payload && typeof payload.reason === "string"
+        ? payload.reason.trim() || undefined
+        : undefined,
+  };
+}
+
+function abortWorkspaceRequests(projectId: string) {
+  for (const request of workspaceRequests.get(projectId) ?? []) request.abort();
+}
+
+export function retireProject(projectId: string) {
+  deletedProjects.add(projectId);
+  abortWorkspaceRequests(projectId);
+}
+
+export function isRetiredProject(projectId: string) {
+  return deletedProjects.has(projectId);
+}
+
+export async function deleteProject(projectId: string) {
+  deletingProjects.add(projectId);
+  abortWorkspaceRequests(projectId);
+  try {
+    await api.deleteProject(projectId);
+    retireProject(projectId);
+  } finally {
+    deletingProjects.delete(projectId);
+    invalidateWorkspaceFiles(projectId);
+  }
+}
+
+function isAbort(error: unknown) {
+  return error instanceof Error && error.name === "AbortError";
+}
+
+export function errorMessage(error: unknown) {
+  if (error instanceof EeveeApiError && error.error.detail) {
+    const detail = formatRunError(error.error.detail);
+    if (detail.raw) return `${error.error.message}: ${detail.message}`;
+  }
+  return formatRunError(error instanceof Error ? error.message : String(error)).message;
+}
 
 type InFlightEntry = {
   promise: Promise<unknown>;
@@ -199,7 +287,7 @@ export function useQuery<T>(
         if (active && current.isCurrent()) setResult({ data });
       },
       (error) => {
-        if (active && current.isCurrent()) {
+        if (active && current.isCurrent() && !isAbort(error)) {
           setResult((previous) => ({ data: previous.data, error: errorMessage(error) }));
         }
       },

@@ -8,6 +8,7 @@ import {
   findQuotedTarget,
   formatMessageTime,
   isGroupedMessage,
+  parseUserReferences,
   reduceSettledTranscript,
   reduceTranscript,
   splitLiveTranscript,
@@ -39,6 +40,104 @@ const reply = {
   timestamp: 5500,
   model: "example",
 };
+
+test("marks settled truncation, stopped turns and empty model completions", () => {
+  const result = reduceTranscript([
+    entry(1, [{ ...reply, stopReason: "length" }]),
+    entry(2, [{ role: "assistant", stopReason: "aborted", content: "Partial" }]),
+    entry(3, [{ role: "assistant", stopReason: "aborted", content: "" }]),
+    entry(4, [{ role: "assistant", stopReason: "stop", content: "  " }]),
+    entry(5, [{ role: "assistant", stopReason: "stop", content: "", errorMessage: "failure" }]),
+    entry(6, [{ role: "assistant", stopReason: "toolUse", content: [call("x", "read")] }]),
+  ]);
+  assert.deepEqual(
+    result.flatMap((item) => (item.kind === "assistant" ? [item.completion] : [])),
+    ["length", "aborted", "aborted", "empty"],
+  );
+});
+
+test("extracts file and ticket chips and removes only the matching legacy file mention", () => {
+  const { text, references } = parseUserReferences(
+    'See @"README.md" and @"Unrelated.md".\n<file name="README.md" path="docs/README.md" type="text/markdown" size="6">\n# Docs\n</file>\n\n<ticket id="tk-1" title="Fix &quot;setup&quot;">\nTicket body\n</ticket>',
+  );
+  assert.equal(text, 'See and @"Unrelated.md".');
+  assert.deepEqual(references, [
+    { kind: "file", label: "README.md", detail: "docs/README.md" },
+    { kind: "ticket", label: 'Fix "setup"', detail: "tk-1" },
+  ]);
+  const literal = 'Example: <file name="README.md"> without a closing tag';
+  assert.deepEqual(parseUserReferences(literal), { text: literal, references: [] });
+  assert.deepEqual(parseUserReferences('<ticket title="Fix docs" id="tk-2">Body</ticket>'), {
+    text: "",
+    references: [{ kind: "ticket", label: "Fix docs", detail: "tk-2" }],
+  });
+});
+
+test("keeps the worker report card and suppresses its adjacent plaintext echo only", () => {
+  const report = "Worker worker-1 finished:\n\nUpdated the test suite.";
+  const card = {
+    ...entry(1, [{ role: "user", content: report }], "eevee.notice"),
+    data: { type: "worker_report", workerId: "worker-1" },
+  };
+  const items = reduceTranscript([
+    card,
+    entry(2, [{ role: "assistant", content: "Updated the test suite." }]),
+    entry(3, [{ role: "assistant", content: "Updated the test suite. I will check the build." }]),
+    entry(4, [user]),
+    entry(5, [{ role: "assistant", content: "Updated the test suite." }]),
+  ]);
+  assert.deepEqual(
+    items.map((item) => item.kind),
+    ["notice", "assistant", "user", "assistant"],
+  );
+});
+
+test("suppresses individual echoes of reports displayed together in a Worker notice", () => {
+  const notice = {
+    ...entry(
+      1,
+      [
+        {
+          role: "user",
+          content: "Worker a finished:\n\nFirst.\n\n---\n\nWorker b finished:\n\nSecond.",
+        },
+      ],
+      "eevee.notice",
+    ),
+    data: { type: "worker_reports" },
+  };
+  const items = reduceTranscript([
+    notice,
+    entry(2, [{ role: "assistant", content: "First." }]),
+    entry(3, [{ role: "assistant", content: "Second." }]),
+    entry(4, [{ role: "assistant", content: "New analysis." }]),
+  ]);
+  assert.deepEqual(
+    items.map((item) => item.kind),
+    ["notice", "assistant"],
+  );
+});
+
+test("accepts only complete transcript blob URLs and leaves valid inline data usable", () => {
+  const blobUrl = `/api/projects/example/blobs/${"a".repeat(64)}`;
+  const [message] = reduceTranscript([
+    entry(1, [
+      {
+        role: "user",
+        content: [
+          { type: "image", mimeType: "image/png", blobUrl: "/api/projects/example/blobs/abc..." },
+          { type: "image", mimeType: "image/png", blobUrl },
+          { type: "image", mimeType: "image/png", data: "aGVsbG8=" },
+        ],
+      },
+    ]),
+  ]);
+  assert.ok(message?.kind === "user");
+  assert.deepEqual(message.images, [
+    { mimeType: "image/png", blobUrl, index: 1 },
+    { mimeType: "image/png", data: "aGVsbG8=", index: 2 },
+  ]);
+});
 
 test("uses concise semantic tool summaries without dumping argument bodies", () => {
   const cases = [

@@ -31,7 +31,15 @@ import {
   useRef,
   useState,
 } from "react";
-import { api, invalidateWorkspaceFiles, useAction, useQuery, useStream } from "./api.ts";
+import {
+  api,
+  invalidateWorkspaceFiles,
+  isRetiredProject,
+  retireProject,
+  useAction,
+  useQuery,
+  useStream,
+} from "./api.ts";
 import { ThemeToggle } from "./appearance.tsx";
 import { activeBoardWork, type BoardSelection, resolveBoardSelection } from "./board.ts";
 import {
@@ -107,6 +115,7 @@ function clearProjectIcon(id: string) {
   iconCache.delete(id);
 }
 function cleanupProjectClientState(id: string) {
+  retireProject(id);
   invalidateWorkspaceFiles(id);
   clearProjectIcon(id);
   clearProjectDrafts(id);
@@ -418,11 +427,13 @@ function Workbench({
           if (file) openFile(file);
           else showToast("Quoted source is unavailable", target);
         },
-        (error: unknown) =>
+        (error: unknown) => {
+          if (error instanceof Error && error.name === "AbortError") return;
           showToast(
             "Quoted source is unavailable",
             error instanceof Error ? error.message : String(error),
-          ),
+          );
+        },
       );
     },
     [notes, openNote, openFile, project.id],
@@ -949,10 +960,15 @@ export function App() {
   const [projectsRevision, setProjectsRevision] = useState(0);
   const loaded = useQuery(api.listProjects, projectsRevision);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const previousProjectList = useRef<readonly ProjectSummary[]>([]);
   const [activity, setActivity] = useState<ProjectActivity>({});
   useStream(
     connectProjectSummaries,
     useCallback((event: ProjectSummariesStreamEvent) => {
+      if (event.type === "removed") {
+        cleanupProjectClientState(event.projectId);
+        setProjects((current) => current.filter(({ id }) => id !== event.projectId));
+      }
       setActivity((current) => updateProjectActivity(current, event));
       return undefined;
     }, []),
@@ -968,7 +984,14 @@ export function App() {
     }
   }, [dialog?.kind]);
   useEffect(() => {
-    if (loaded.data) setProjects(loaded.data.projects);
+    if (!loaded.data) return;
+    const next = loaded.data.projects;
+    const ids = new Set(next.map(({ id }) => id));
+    for (const { id } of previousProjectList.current) {
+      if (!ids.has(id)) retireProject(id);
+    }
+    previousProjectList.current = next;
+    setProjects(next.filter(({ id }) => !isRetiredProject(id)));
   }, [loaded.data]);
   const project = projects.find((item) => item.id === selected) ?? projects[0];
   const editingProject =

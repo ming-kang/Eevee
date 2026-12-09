@@ -8,6 +8,22 @@ export type Suggestion =
   | { kind: "ticket"; key: string; label: string; token: string }
   | { kind: "file"; key: string; label: string; token: string; file: WorkspaceFile };
 
+export function insertMention(
+  text: string,
+  reference: { start: number; end: number },
+  item: Pick<Suggestion, "kind" | "token">,
+) {
+  const token = item.kind === "file" ? "" : `${item.token} `;
+  return {
+    text: text.slice(0, reference.start) + token + text.slice(reference.end),
+    cursor: reference.start + token.length,
+  };
+}
+
+function mentionToken(title: string) {
+  return `@"${title.replace(/["\r\n]+/g, " ").trim()}"`;
+}
+
 export function mentionGroups(
   query: string,
   notes: readonly NoteMatch[],
@@ -34,7 +50,12 @@ export function mentionGroups(
       label: "Notes",
       kind: "note",
       items: matches(notes, (note) => [note.title, note.id], 5).map(
-        ({ id, title }): Suggestion => ({ kind: "note", key: id, label: title, token: `@${id}` }),
+        ({ id, title }): Suggestion => ({
+          kind: "note",
+          key: id,
+          label: title,
+          token: mentionToken(title),
+        }),
       ),
     },
     {
@@ -49,7 +70,7 @@ export function mentionGroups(
           kind: "ticket",
           key: id,
           label: title,
-          token: `@ticket:${id}`,
+          token: mentionToken(title),
         }),
       ),
     },
@@ -61,7 +82,7 @@ export function mentionGroups(
           kind: "file",
           key: `${file.workspace}:${file.path}`,
           label: file.label,
-          token: `@"${file.label}"`,
+          token: "",
           file,
         }),
       ),

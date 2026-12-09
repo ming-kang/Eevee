@@ -34,7 +34,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { api, useAction, useQuery } from "./api.ts";
+import { api, useAction, useQuery, workspaceFetch } from "./api.ts";
 import { directoryBreadcrumbs } from "./directory-browser-core.ts";
 import { selectedSource } from "./document-quote.ts";
 import {
@@ -436,7 +436,7 @@ const FilePreview = memo(function FilePreview({
   const mediaUrl = htmlPreview ? `${serveUrl}?refresh=${revision}` : `${url}&refresh=${revision}`;
   const loadSpreadsheet = useCallback(
     async (signal: AbortSignal) => {
-      const response = await fetch(url, { signal });
+      const response = await workspaceFetch(url, { signal });
       if (!response.ok) throw new Error(t("Workbook is unavailable."));
       if (Number(response.headers.get("Content-Length")) > MAX_SPREADSHEET_BYTES) {
         await response.body?.cancel();
@@ -449,7 +449,7 @@ const FilePreview = memo(function FilePreview({
   const load = useCallback(
     async (signal: AbortSignal) => {
       if (!textKind || tooLarge) return;
-      const response = await fetch(url, { signal, cache: "no-cache" });
+      const response = await workspaceFetch(url, { signal, cache: "no-cache" });
       if (!response.ok) throw new Error(`File is unavailable (${response.status}).`);
       if (Number(response.headers.get("Content-Length")) > MAX_PREVIEW_BYTES) {
         await response.body?.cancel();
@@ -853,8 +853,8 @@ export function Documents({
       return next;
     });
   }, []);
-  const revealTab = useCallback((button: HTMLButtonElement | null) => {
-    button?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  const revealTab = useCallback((tab: HTMLDivElement | null) => {
+    tab?.scrollIntoView({ inline: "nearest", block: "nearest" });
   }, []);
   const openExplorerFile = useCallback(
     (file: WorkspaceFile) => {
@@ -898,9 +898,13 @@ export function Documents({
             const dirty = dirtyTabs.has(tab.kind === "note" ? tab.noteId : id);
             const Icon = tab.kind === "note" ? FileText : File;
             return (
-              <div className="document-tab" key={id} data-active={selected}>
+              <div
+                className="document-tab"
+                key={id}
+                data-active={selected}
+                ref={selected ? revealTab : undefined}
+              >
                 <button
-                  ref={selected ? revealTab : undefined}
                   type="button"
                   aria-pressed={selected}
                   title={tab.kind === "note" ? title : tab.file.label}

@@ -176,13 +176,15 @@ function Diff({ source }: { source: string }) {
           // biome-ignore lint/suspicious/noArrayIndexKey: diff lines are ordered and can repeat.
           key={index}
           data-change={
-            line.startsWith("@@") || /^(?:---|\+\+\+) /.test(line)
-              ? "header"
-              : line.startsWith("+")
-                ? "added"
-                : line.startsWith("-")
-                  ? "removed"
-                  : undefined
+            line === "\\ No newline at end of file"
+              ? "meta"
+              : line.startsWith("@@") || /^(?:---|\+\+\+) /.test(line)
+                ? "header"
+                : line.startsWith("+")
+                  ? "added"
+                  : line.startsWith("-")
+                    ? "removed"
+                    : undefined
           }
         >
           {line}

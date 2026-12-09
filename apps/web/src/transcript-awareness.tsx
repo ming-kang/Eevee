@@ -3,7 +3,7 @@ import { ChevronRight } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
-import { classifyFailure, retryCountdown } from "./run-feedback.ts";
+import { classifyFailure, formatRunError, retryCountdown } from "./run-feedback.ts";
 import { settledTps, TpsTracker } from "./tps.ts";
 
 export function useTranscriptTps(view?: ConversationViewPayload, live?: ParsedConversationLive) {
@@ -185,6 +185,25 @@ function Countdown({ at, attempt }: { at: number; attempt?: number }) {
   );
 }
 
+export function RunError({ detail, standalone = true }: { detail: string; standalone?: boolean }) {
+  const { t } = useI18n();
+  const error = formatRunError(detail);
+  return (
+    <div
+      className={standalone ? "error run-error" : "run-error"}
+      role={standalone ? "alert" : undefined}
+    >
+      <p>{error.message}</p>
+      {error.raw && (
+        <details>
+          <summary>{t("Technical details")}</summary>
+          <pre>{error.raw}</pre>
+        </details>
+      )}
+    </div>
+  );
+}
+
 export const RunFeedback = memo(function RunFeedback({
   reason,
   detail,
@@ -212,12 +231,7 @@ export const RunFeedback = memo(function RunFeedback({
         )}
       </div>
       <p>{t(hint)}</p>
-      {(detail || reason) && (
-        <details>
-          <summary>{t("Technical details")}</summary>
-          <p>{detail || reason}</p>
-        </details>
-      )}
+      {detail && <RunError detail={detail} standalone={false} />}
     </aside>
   );
 });

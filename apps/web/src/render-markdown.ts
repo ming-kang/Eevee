@@ -1,5 +1,6 @@
 import { Marked, type MarkedExtension, Renderer, type Token } from "marked";
 import { type Locale, translate } from "./i18n-core.ts";
+import { isPlaceholderImageUrl } from "./preview.ts";
 
 type LowlightInstance = ReturnType<typeof import("lowlight")["createLowlight"]>;
 type HighlightNodes = ReturnType<LowlightInstance["highlight"]>["children"];
@@ -170,6 +171,7 @@ function createMarkdown(locale: Locale) {
       : label;
   };
   renderer.image = ({ href, text }) => {
+    if (isPlaceholderImageUrl(href)) return escapeHtml(text);
     const src = /^https:\/\//i.test(href) ? href : activeImageResolver?.(href);
     return src
       ? '<img src="' +
@@ -209,7 +211,7 @@ export function renderMarkdown(
   const prev = activeImageResolver;
   activeImageResolver = resolveImage;
   try {
-    return markdown[locale].parse(source, { async: false });
+    return markdown[locale].parse(source.replace(/^\uFEFF/, ""), { async: false });
   } finally {
     activeImageResolver = prev;
   }
@@ -239,6 +241,7 @@ export function renderMarkdownIncremental(
   state: StreamingMarkdownState | undefined,
   resolveImage?: (href: string) => string | undefined,
 ): { html: string; state: StreamingMarkdownState } {
+  source = source.replace(/^\uFEFF/, "");
   const katexReady = isKatexReady();
   const hlReady = isHighlighterReady();
   const reusable =

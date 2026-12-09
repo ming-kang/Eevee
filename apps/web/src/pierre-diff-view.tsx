@@ -53,7 +53,7 @@ const ZH_DIFFS_MESSAGES: Partial<DiffsMessages> = {
   failedToLoadUnchangedLines: "加载行失败",
   expandAll: "全部展开",
   expandLine: "显示完整行",
-  noNewlineAtEndOfFile: "文件末尾无换行符",
+  noNewlineAtEndOfFile: "\\ 文件末尾无换行符",
 };
 
 const EEVEE_DIFFS_UNSAFE_CSS = `
@@ -83,6 +83,17 @@ const EEVEE_DIFFS_UNSAFE_CSS = `
   [data-code]::-webkit-scrollbar-thumb:hover {
     background-color: var(--ev-scrollbar-hover);
   }
+  [data-code]::-webkit-scrollbar-track {
+    background: var(--ev-surface);
+  }
+  [data-no-newline],
+  [data-gutter-buffer="metadata"] {
+    background: var(--ev-canvas);
+    color: var(--ev-muted);
+  }
+  [data-no-newline]::before {
+    content: none;
+  }
 `;
 
 function readStoredDiffStyle(): "unified" | "split" {
@@ -99,7 +110,10 @@ function useSyncDiffsLocale() {
     if (locale === "zh-CN") {
       diffsI18n.set({ locale: "zh-CN", messages: ZH_DIFFS_MESSAGES });
     } else {
-      diffsI18n.set({ locale: "en", messages: {} });
+      diffsI18n.set({
+        locale: "en",
+        messages: { noNewlineAtEndOfFile: "\\ No newline at end of file" },
+      });
     }
   }, [locale]);
 }

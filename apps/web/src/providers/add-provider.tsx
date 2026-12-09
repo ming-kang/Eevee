@@ -152,13 +152,17 @@ function Custom({
   const [selected, setSelected] = useState<DiscoveredModels>([]);
   const action = useAction();
   const probe = useAction();
-  const connection = () => ({
-    baseUrl: baseUrl.trim(),
-    api: apiType,
-    apiKey: key.trim() || undefined,
-    authHeader: authHeader || undefined,
-    headers: headerValues(headers, t),
-  });
+  function connection() {
+    if (!baseUrl.trim()) throw new Error(t("Base URL is required."));
+    if (!URL.canParse(baseUrl.trim())) throw new Error(t("Enter a valid base URL."));
+    return {
+      baseUrl: baseUrl.trim(),
+      api: apiType,
+      apiKey: key.trim() || undefined,
+      authHeader: authHeader || undefined,
+      headers: headerValues(headers, t),
+    };
+  }
   function resetProbe() {
     setResult(undefined);
     setSelected([]);
@@ -166,9 +170,11 @@ function Custom({
   return (
     <form
       className="grid gap-4"
+      noValidate
       onSubmit={(event) => {
         event.preventDefault();
         void action.run(async () => {
+          if (!id.trim()) throw new Error(t("Provider ID is required."));
           const response = await api.createProvider({
             ...connection(),
             id: id.trim(),

@@ -50,6 +50,7 @@ export function modelPatch(
   model?: ModelDetail,
   t: Translate = translate.bind(undefined, "en"),
 ): UpsertProviderModelRequest {
+  if (!model && !fields.id.trim()) throw new Error(t("Model ID is required."));
   const initial = modelFields(model);
   const request: UpsertProviderModelRequest = model ? {} : { id: fields.id.trim() };
   if (fields.name.trim() !== initial.name) request.name = fields.name.trim() || null;

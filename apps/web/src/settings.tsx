@@ -73,6 +73,7 @@ function SettingsForm({
   return (
     <form
       className="stack settings-form"
+      noValidate
       onChange={() => setSaved(undefined)}
       onSubmit={(event) => {
         event.preventDefault();

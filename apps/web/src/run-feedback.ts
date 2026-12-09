@@ -1,3 +1,31 @@
+export function formatRunError(detail: string) {
+  const raw = detail.trim();
+  const match = /^(?:(?:HTTP\s+)?(\d{3})(?::|\s)\s*)?(\{[\s\S]*\})$/i.exec(raw);
+  if (match?.[2]) {
+    try {
+      const payload: unknown = JSON.parse(match[2]);
+      if (payload && typeof payload === "object") {
+        const error = "error" in payload ? payload.error : payload;
+        const message =
+          typeof error === "string"
+            ? error
+            : error && typeof error === "object" && "message" in error
+              ? error.message
+              : undefined;
+        if (typeof message === "string" && message.trim()) {
+          return {
+            message: match[1] ? `HTTP ${match[1]}: ${message.trim()}` : message.trim(),
+            raw,
+          };
+        }
+      }
+    } catch {
+      return { message: raw };
+    }
+  }
+  return { message: raw };
+}
+
 export function classifyFailure(reason = "", detail = "") {
   if (reason === "turn_limit") return "turnLimit";
   if (reason === "no_model") return "noModel";

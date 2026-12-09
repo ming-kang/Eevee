@@ -47,9 +47,11 @@ import {
   reduceSettledTranscript,
   splitLiveTranscript,
   type TranscriptItem,
+  userReferenceKey,
 } from "./transcript.ts";
 import {
   LivePhase,
+  RunError,
   RunFeedback,
   Thoughts,
   TypingDots,
@@ -185,7 +187,9 @@ const Message = memo(function Message({
         (() => {
           const split = item.text ? splitLeadingQuote(item.text) : { body: "" };
           const anchored = split.quote ? parseQuoteAnchor(split.quote) : undefined;
-          const copyText = split.body || item.text;
+          const references = item.references ?? [];
+          const copyText =
+            split.body || item.text || references.map(({ label }) => label).join(", ");
           return (
             <>
               {chat && copyText.trim() && <MessageActions text={copyText} quote={quote} />}
@@ -209,7 +213,7 @@ const Message = memo(function Message({
                   })}
                 </div>
               )}
-              {item.text && (
+              {(item.text || references.length > 0) && (
                 <>
                   {split.quote &&
                     (anchored?.anchor ? (
@@ -237,7 +241,17 @@ const Message = memo(function Message({
                         <span>{split.quote}</span>
                       </blockquote>
                     ))}
-                  <p className="whitespace-pre-wrap">{split.body}</p>
+                  {split.body && <p className="whitespace-pre-wrap">{split.body}</p>}
+                  {!!references.length && (
+                    <ul className="message-references">
+                      {references.map((reference) => (
+                        <li key={userReferenceKey(reference)} title={reference.detail}>
+                          <span>{t(reference.kind === "file" ? "File" : "Ticket")}</span>{" "}
+                          {reference.label}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </>
               )}
               {chat && time && <span className="bubble-time tabular-nums">{time}</span>}
@@ -248,7 +262,7 @@ const Message = memo(function Message({
           );
         })()
       ) : item.kind === "error" ? (
-        <ErrorLine message={item.text} />
+        <RunError detail={item.text} />
       ) : (
         <>
           {chat && item.kind === "assistant" && !item.streaming && item.text.trim() && (
@@ -290,6 +304,17 @@ const Message = memo(function Message({
             </>
           )}
         </>
+      )}
+      {item.completion && (
+        <p className="message-completion" data-completion={item.completion}>
+          {t(
+            item.completion === "length"
+              ? "Response truncated (reached output length limit)"
+              : item.completion === "aborted"
+                ? "Stopped"
+                : "Model returned an empty response.",
+          )}
+        </p>
       )}
       {openNotice && noticeLabel && !(chat && item.kind === "notice" && item.workerId) && (
         <button type="button" className="notice-action" onClick={openNotice}>
@@ -747,9 +772,9 @@ export const Transcript = memo(function Transcript({
   return (
     <div className="transcript-frame" data-mode={mode} ref={frame}>
       {quote && !hidden && <SelectionQuote scope={ref} quote={quote} />}
-      {chat && floatingDate && (
+      {chat && (
         <div className="floating-date-pill" aria-hidden="true">
-          <span className="tabular-nums">{floatingDate}</span>
+          {floatingDate && <span className="tabular-nums">{floatingDate}</span>}
         </div>
       )}
       {findOpen && (

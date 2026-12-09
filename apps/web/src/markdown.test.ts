@@ -9,6 +9,22 @@ import {
   type StreamingMarkdownState,
 } from "./render-markdown.ts";
 
+test("strips a UTF-8 BOM before parsing the first heading", () => {
+  assert.match(renderMarkdown("\uFEFF# Heading"), /<h1>Heading<\/h1>/);
+  assert.match(
+    renderMarkdownIncremental("\uFEFF# Heading", "en", undefined).html,
+    /<h1>Heading<\/h1>/,
+  );
+});
+
+test("does not request placeholder image URLs in settled or streaming markdown", () => {
+  const source =
+    "![pending](https://example.com/blobs/abc...) ![local](images/…/icon.png) ![query](/image?file=abc%2e%2e%2e.png)";
+  const resolve = () => assert.fail("should not resolve placeholder images");
+  assert.doesNotMatch(renderMarkdown(source, "en", resolve), /<img/);
+  assert.doesNotMatch(renderMarkdownIncremental(source, "en", undefined, resolve).html, /<img/);
+});
+
 test("renders Markdown and code without rendering raw HTML or script URLs", async () => {
   await loadHighlighter();
   const html = renderMarkdown(

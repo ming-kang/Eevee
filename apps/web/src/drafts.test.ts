@@ -145,15 +145,15 @@ test("mention groups rank exact then prefix then substring, omitting closed tick
   );
   assert.deepEqual(
     groups[0].items.map(({ token }) => token),
-    ["@exact", "@prefix", "@early"],
+    ['@"Road"', '@"Roadmap"', '@"Project roadmap"'],
   );
   assert.deepEqual(
     groups[1].items.map(({ token }) => token),
-    ["@ticket:tk-00000001"],
+    ['@"Roadmap review"'],
   );
   assert.deepEqual(
-    groups[2].items.map(({ token }) => token),
-    ['@"docs/road"', '@"roadmap/draft.txt"'],
+    groups[2].items.map(({ label }) => label),
+    ["docs/road", "roadmap/draft.txt"],
   );
   const initial = mentionGroups("", [{ id: "id", title: "Note" }], [], []);
   assert.equal(initial[0].items.length, 1);

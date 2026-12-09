@@ -1,6 +1,24 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { parseUnifiedDiff } from "./document-quote.ts";
 import { pierreCacheKey, readPatchSections } from "./pierre-preview.ts";
+
+test("a Git no-newline marker is metadata, not an added source line", () => {
+  const marker = "\\ No newline at end of file";
+  const patch = [
+    "--- a/file.txt",
+    "+++ b/file.txt",
+    "@@ -1 +1 @@",
+    "-old",
+    "+new",
+    marker,
+    "",
+  ].join("\n");
+  const [section] = readPatchSections("project", 0, "file.txt", patch);
+  assert.deepEqual(section?.file.additionLines, ["new"]);
+  assert.equal(section?.file.hunks[0]?.noEOFCRAdditions, true);
+  assert.deepEqual(parseUnifiedDiff(patch).at(-1), { kind: "meta", text: marker });
+});
 
 test("Pierre cache keys cover project, workspace, path, variant, and same-length edits", () => {
   const key = pierreCacheKey("one", 0, "src/file.ts", "code", "let x = 1;");

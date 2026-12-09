@@ -44,6 +44,7 @@ export function ModelEditor({
     >
       <form
         className="provider-modal-body"
+        noValidate
         onSubmit={(event) => {
           event.preventDefault();
           void action.run(async () => {

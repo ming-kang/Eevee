@@ -128,6 +128,15 @@ export function languageFor(name: string) {
   return languages[extension] ?? extension;
 }
 
+export function isConversationBlobUrl(url: string) {
+  return /^\/api\/projects\/[^/?#]+\/blobs\/[\da-f]{64}$/.test(url) && !isPlaceholderImageUrl(url);
+}
+
+export function isPlaceholderImageUrl(href: string) {
+  const resource = (href.split("#", 1)[0] ?? "").replace(/%2e/gi, ".");
+  return /\.{3}|…|%e2%80%a6/i.test(resource);
+}
+
 export function workspaceUrl(projectId: string, file: Pick<WorkspaceFile, "workspace" | "path">) {
   return (
     "/api/projects/" +
@@ -156,7 +165,8 @@ export function workspaceImageUrl(
   file: Pick<WorkspaceFile, "workspace" | "path">,
   href: string,
 ) {
-  if (!href || /^(?:[/#?]|[\w+.-]+:)|\\|%2f|%5c/i.test(href)) return undefined;
+  if (!href || isPlaceholderImageUrl(href) || /^(?:[/#?]|[\w+.-]+:)|\\|%2f|%5c/i.test(href))
+    return undefined;
   const origin = "https://workspace.invalid";
   const url = new URL(href, origin + workspaceServeUrl(projectId, file));
   return url.origin === origin &&

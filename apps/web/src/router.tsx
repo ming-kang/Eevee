@@ -32,14 +32,14 @@ import {
   useRef,
   useState,
 } from "react";
-import { api, invalidateQueryCache, useAction, useQuery } from "./api.ts";
+import { api, compactRouter, invalidateQueryCache, useAction, useQuery } from "./api.ts";
 import {
   AttachmentPreview,
   type AttachmentPreviewContent,
   imagePreview,
 } from "./attachment-preview.tsx";
 import { type BoardSelection, workerNoticeSelection } from "./board.ts";
-import { mentionGroups, type Suggestion } from "./composer-mentions.ts";
+import { insertMention, mentionGroups, type Suggestion } from "./composer-mentions.ts";
 import { pendingUserInputs, restoreQueuedText } from "./composer-queue.ts";
 import {
   compactInvocation,
@@ -531,8 +531,9 @@ const Composer = memo(function Composer({
       });
       return;
     }
+    const inserted = insertMention(text, reference, item);
     store.change((current) => ({
-      text: `${text.slice(0, reference.start) + item.token} ${text.slice(reference.end)}`,
+      text: inserted.text,
       attachments: file
         ? [
             ...current.attachments,
@@ -546,11 +547,10 @@ const Composer = memo(function Composer({
           ]
         : current.attachments,
     }));
-    const cursor = reference.start + item.token.length + 1;
     setReference(undefined);
     requestAnimationFrame(() => {
       textarea.current?.focus();
-      textarea.current?.setSelectionRange(cursor, cursor);
+      textarea.current?.setSelectionRange(inserted.cursor, inserted.cursor);
     });
   }
 
@@ -577,11 +577,17 @@ const Composer = memo(function Composer({
     }
     setReference(undefined);
     setSlash(undefined);
-    void store.send((submitted) => {
+    void store.send(async (submitted) => {
       const compact = compactInvocation(submitted.text);
       if (!compact) return api.sendRouterMessage(projectId, routerDraftMessage(submitted));
       if (submitted.attachments.length) throw new Error(t("Remove attachments before compacting."));
-      return api.compactRouter(projectId, compact);
+      const result = await compactRouter(projectId, compact);
+      if (result.reason) {
+        showToast("Compaction: {message}", result.reason);
+      } else {
+        showToast(result.compacted === false ? "Nothing to compact yet" : "Compaction started");
+      }
+      return result;
     });
   }
 
@@ -1007,14 +1013,14 @@ export const Router = memo(function Router({
     () =>
       failed
         ? {
-            busy,
+            busy: busy || parsed.live.busy,
             run: () =>
               void run(async () => {
                 await api.retryRouter(projectId);
               }),
           }
         : undefined,
-    [failed, busy, run, projectId],
+    [failed, busy, parsed.live.busy, run, projectId],
   );
   const workerNotice = useMemo<WorkerNoticeResolver>(
     () => ({

@@ -298,13 +298,16 @@
     background: color-mix(in oklab, var(--ev-canvas) 92%, transparent);
   }
   .floating-date-pill {
-    @apply pointer-events-none absolute top-2 left-1/2 z-10 -translate-x-1/2 select-none;
-    animation: ev-rise var(--ev-fast) var(--ev-ease-out);
+    @apply pointer-events-none grid h-6 shrink-0 place-items-center bg-canvas select-none;
   }
   .floating-date-pill > span {
-    backdrop-filter: blur(8px);
-    box-shadow: 0 2px 8px oklch(20% 0.008 72 / calc(0.08 * var(--ev-shadow-strength)));
+    animation: ev-rise var(--ev-fast) var(--ev-ease-out);
   }
+  .message-completion { @apply my-1 w-fit rounded-md bg-surface px-2 py-1 text-xs text-muted; }
+  .message-completion[data-completion="length"] { color: var(--ev-warning-fg); }
+  .message-references { @apply mt-1 flex flex-wrap gap-1.5 text-xs; }
+  .message-references li { @apply max-w-full rounded-md border border-line bg-canvas px-2 py-1 font-medium wrap-anywhere; }
+  .message-references li > span { @apply mr-0.5 text-muted; }
   .notice-action { @apply mt-2 inline-flex min-h-7 items-center gap-1 rounded-md px-2 text-xs font-semibold text-accent hover:bg-fill; }
   .notice-action > svg { @apply size-3.5; }
   .user-message { @apply max-w-[88%] self-end rounded-2xl rounded-br-md bg-fill px-4 py-2.5 leading-relaxed; font-family: var(--ev-font-prose); }
@@ -371,11 +374,13 @@
   }
   .thoughts-body { @apply max-h-72 whitespace-pre-wrap border-l border-line pl-3 text-sm leading-relaxed; }
   .run-feedback { @apply grid gap-1 rounded-lg border border-line bg-surface px-3 py-2 text-xs text-muted; }
-  .run-feedback > div { @apply flex flex-wrap items-center gap-2; }
+  .run-feedback > div:first-child { @apply flex flex-wrap items-center gap-2; }
   .run-feedback strong { color: var(--ev-warning-fg); }
   .run-feedback .button { @apply ml-auto; }
   .run-feedback details { @apply break-words; }
-  .run-feedback details p { @apply mt-1 whitespace-pre-wrap; }
+  .run-error { @apply min-w-0 whitespace-pre-wrap wrap-anywhere; }
+  .run-error details { @apply mt-1 text-xs text-muted; }
+  .run-error pre { @apply mt-1 max-h-48 overflow-auto whitespace-pre-wrap wrap-anywhere; }
   .compaction-row { @apply min-w-0 border-y border-line py-2 text-xs text-muted; }
   .compaction-row > summary, .run-feedback summary { @apply w-fit cursor-pointer hover:text-ink; }
   .compaction-row > .markdown { @apply mt-2; }
@@ -402,13 +407,18 @@
   .tool-heading { @apply flex flex-wrap items-center gap-x-2.5 gap-y-1 px-3 py-2 text-xs; }
   .tool-name { @apply font-semibold text-ink; }
   .tool-summary { @apply min-w-0 break-all text-muted; }
-  .tool-children { @apply mx-3 mb-2 grid gap-1.5 border-l border-line pl-2; }
+  .tool-children { @apply mx-2 mb-2 grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 border-l border-line pl-2; }
   .tool-status { @apply ml-auto capitalize; }
   .tool-status[data-failed="true"] { color: var(--ev-danger); }
-  .tool-preview { @apply mx-2 mb-2 max-h-52 overflow-auto rounded-md p-2.5 font-mono text-xs leading-relaxed; background: var(--ev-code-bg); }
+  .tool-preview { @apply mx-2 mb-2 min-w-0 max-h-52 overflow-auto rounded-md p-2.5 font-mono text-xs leading-relaxed; background: var(--ev-code-bg); }
   .tool-arguments { @apply max-h-36 overflow-auto whitespace-pre-wrap break-all px-3 pb-2 text-xs text-muted; }
   .tool-preview > span { display: block; min-width: max-content; }
-  .tool-preview > [data-change="header"] { @apply text-muted; }
+  .tool-preview > :is([data-change="header"], [data-change="meta"]) { @apply text-muted; }
+  .tool-preview::-webkit-scrollbar, .document-tab-strip::-webkit-scrollbar { height: 6px; }
+  .tool-preview::-webkit-scrollbar-thumb, .document-tab-strip::-webkit-scrollbar-thumb {
+    background: var(--ev-scrollbar);
+    border-radius: 3px;
+  }
   .tool-preview > [data-change="added"] { color: light-dark(#205737, #a5e4b7); background: light-dark(#e6f4eb, #193629); }
   .tool-preview > [data-change="removed"] { color: light-dark(#8c2f38, #ffc0c4); background: light-dark(#fae9ea, #40262d); }
   .worked-step > div > .transcript-action { @apply mx-2 mb-1; }
@@ -538,7 +548,9 @@
   .attachment-preview-panel { @apply grid max-h-[90dvh] min-w-[min(19rem,calc(100vw-2rem))] grid-rows-[auto_minmax(0,1fr)]; }
   .attachment-preview header { @apply flex items-center gap-1 border-b border-line px-2 py-1.5; }
   .attachment-preview header > span { @apply flex-1 px-2 text-sm font-medium; }
-  .attachment-preview img { @apply m-auto block max-h-[min(70dvh,42rem)] max-w-full object-contain; }
+  .attachment-preview-image { @apply grid min-h-[min(12rem,60dvh)] place-items-center bg-surface p-3; }
+  .attachment-preview img { @apply block max-h-[min(70dvh,42rem)] max-w-full object-contain; }
+  .attachment-preview img[data-tiny="true"] { @apply size-32; image-rendering: pixelated; }
   .attachment-preview pre { @apply m-0 overflow-auto p-4 text-sm break-words whitespace-pre-wrap; }
   .inbox-card { @apply rounded-xl border border-line bg-canvas p-4; box-shadow: var(--ev-shadow-panel); }
   .inbox-card + .inbox-card, details > .inbox-card { @apply mt-3; }
@@ -550,7 +562,16 @@
   .inbox-option details { @apply ml-6 text-sm; }
 
   .document-tabs { @apply flex h-(--ev-subheader-h) min-w-0 shrink-0 items-center gap-1.5 border-b border-line bg-canvas px-2; }
-  .document-tab-strip { @apply flex h-full min-w-0 items-center gap-1 overflow-x-auto px-0.5; }
+  .document-tab-strip {
+    @apply flex h-full min-w-0 items-center gap-1 overflow-x-auto px-1;
+    scroll-padding-inline: 0.25rem;
+    background:
+      linear-gradient(to right, var(--ev-canvas) 65%, transparent) left / 16px 100% local,
+      linear-gradient(to left, var(--ev-canvas) 65%, transparent) right / 16px 100% local,
+      linear-gradient(to right, var(--ev-border), transparent) left / 8px 100% scroll,
+      linear-gradient(to left, var(--ev-border), transparent) right / 8px 100% scroll;
+    background-repeat: no-repeat;
+  }
   .document-tab, .document-files {
     @apply flex h-7 shrink-0 items-center rounded-md border border-transparent text-xs text-muted;
   }
@@ -652,7 +673,7 @@
     color: var(--ev-accent);
   }
   .pierre-diff-scroll {
-    @apply min-h-0 flex-1 overflow-auto bg-canvas;
+    @apply min-h-0 min-w-0 flex-1 overflow-auto bg-canvas;
   }
   .pierre-code-shell {
     @apply relative flex min-h-0 flex-1 flex-col overflow-hidden bg-canvas;
@@ -802,6 +823,12 @@
   .directory-git { @apply inline-flex items-center gap-1 rounded border border-line px-1.5 text-xs text-muted; }
   .directory-git svg { @apply size-3; }
   .dialog-body { @apply p-4 sm:p-5; }
+  .project-dialog { @apply max-h-[calc(100vh-48px)] overflow-hidden; }
+  .project-dialog[open], .project-dialog .dialog-body, .project-form { @apply flex min-h-0 flex-col; }
+  .project-dialog > .bar { @apply shrink-0; }
+  .project-dialog .dialog-body { @apply p-0; }
+  .project-form-body { @apply min-h-0 overflow-y-auto p-4 sm:p-5; }
+  .project-form-footer { @apply flex shrink-0 flex-wrap items-center gap-2 border-t border-line bg-canvas px-4 py-3 sm:px-5; }
   .confirm-dialog { @apply w-[min(24rem,calc(100vw-2rem))]; }
   .confirm-dialog p { @apply text-sm text-muted; }
   .dialog-actions { @apply mt-5 flex justify-end gap-2; }

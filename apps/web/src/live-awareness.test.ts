@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { translate } from "./i18n-core.ts";
 import { appendQuote, markdownQuote, splitLeadingQuote } from "./quote.ts";
-import { classifyFailure, retryCountdown } from "./run-feedback.ts";
+import { classifyFailure, formatRunError, retryCountdown } from "./run-feedback.ts";
 import { estimateTokens, settledTps, TpsTracker } from "./tps.ts";
 import { rememberFold } from "./worked-folds.ts";
 
@@ -46,6 +46,16 @@ test("formats retry countdown using the next attempt and rounded-up seconds", ()
   assert.equal(translate("en", key, params), "Retrying (attempt 2) in 4s…");
   assert.equal(translate("zh-CN", key, params), "4 秒后重试（第 2 次）…");
   assert.deepEqual(retryCountdown(1000, undefined, 1800), { attempt: 2, seconds: 0 });
+});
+
+test("extracts provider messages with and without an HTTP status", () => {
+  const json = '{"error":{"message":"Provider unavailable.","type":"server_error"}}';
+  assert.deepEqual(formatRunError(json), { message: "Provider unavailable.", raw: json });
+  assert.deepEqual(formatRunError(`502 ${json}`), {
+    message: "HTTP 502: Provider unavailable.",
+    raw: `502 ${json}`,
+  });
+  assert.deepEqual(formatRunError("Connection lost."), { message: "Connection lost." });
 });
 
 test("formats multiline Markdown quotes and appends without touching the existing draft", () => {
