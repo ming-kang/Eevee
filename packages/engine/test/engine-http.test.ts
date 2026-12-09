@@ -24,6 +24,7 @@ import {
   type Message,
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
+import { LiveDoc } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { bool, obj } from "@earendil-works/pi-schema";
 import {
@@ -152,7 +153,6 @@ test("startEngineHttpServer rejects non-127.0.0.1 hosts, serves same-origin requ
           ["POST", "/projects/demo/conversations/router/messages"],
           ["GET", "/projects/demo/conversations/router/entries"],
           ["POST", "/projects/demo/conversations/router/interrupt"],
-          ["POST", "/projects/demo/conversations/router/retry"],
           ["GET", "/projects/demo/conversations/router/stream"],
           ["POST", "/projects/demo/questions/q1/answer"],
           ["GET", "/projects/demo/tickets/ticket-a1b2c3/tasks"],
@@ -1073,6 +1073,107 @@ test("built-in Worker profiles use configured models until an explicit profile s
       await engine.close();
     }
   });
+});
+
+test("Router retries failed and stopped turns and regenerates completed turns without another user entry", async (t) => {
+  for (const stopReason of ["error", "aborted", "stop", "length"] as const) {
+    await t.test(stopReason, async () => {
+      await withTempDir(async (dir) => {
+        const ws = join(dir, "workspace");
+        await mkdir(ws);
+        const faux = fauxProvider({
+          models: [{ id: MODEL_ID }],
+          ...(stopReason === "aborted" ? { tokensPerSecond: 30 } : {}),
+        });
+        const models = createModels();
+        models.setProvider(faux.provider);
+        const model = { provider: faux.provider.id, modelId: MODEL_ID };
+        const engine = await startForegroundEngine({
+          dataDir: join(dir, "home"),
+          port: 0,
+          models,
+          defaultModelSlots: { router: model },
+        });
+        try {
+          const client = new EeveeClient({ baseUrl: engine.url });
+          const projectId = (await client.createProject({ workspaces: [ws], title: "Retry" }))
+            .project.id;
+          const project = await engine.engine.openProject(projectId);
+          const original =
+            stopReason === "aborted"
+              ? fauxAssistantMessage("interrupted old reply ".repeat(80))
+              : fauxAssistantMessage("old reply", { stopReason, errorMessage: "fixture error" });
+          let retryMessages: Message[] = [];
+          faux.setResponses([
+            original,
+            (context) => {
+              retryMessages = [...context.messages];
+              return fauxAssistantMessage("new reply");
+            },
+          ]);
+          await client.sendRouterMessage(projectId, { text: "Retry this turn" });
+          if (stopReason === "aborted") {
+            await waitFor(async () => {
+              const live = await project.harness.snapshot(
+                LiveDoc,
+                project.root.id,
+                BACKGROUND_CONTEXT,
+              );
+              return (
+                live?.generation?.message?.content.length !== undefined &&
+                live.generation.message.content.length > 0
+              );
+            }, "a streamed partial to abort");
+            await client.pauseRouter(projectId);
+          }
+          await project.root.waitForIdle(BACKGROUND_CONTEXT);
+          const before = (await client.listRouterEntries(projectId)).entries;
+          assert.equal(
+            before.find((entry) => entry.model?.[0]?.role === "assistant")?.model?.[0]?.stopReason,
+            stopReason,
+          );
+          for await (const event of client.streamRouter(projectId, {
+            signal: AbortSignal.timeout(5000),
+          })) {
+            assert.equal(event.type, "snapshot");
+            assert.ok(
+              event.view.entries.some((entry) => entry.model?.[0]?.stopReason === stopReason),
+            );
+            break;
+          }
+          if (stopReason === "length") {
+            const response = await fetch(
+              `${engine.url}/api/projects/${projectId}/conversations/router/retry`,
+              { method: "POST" },
+            );
+            assert.equal(response.status, 202);
+            assert.deepEqual(await response.json(), { ok: true });
+          } else {
+            assert.deepEqual(await client.retryRouter(projectId), { ok: true });
+          }
+          await project.root.waitForIdle(BACKGROUND_CONTEXT);
+          assert.deepEqual(
+            retryMessages
+              .filter((message) => message.role !== "system")
+              .map(messageText)
+              .slice(1),
+            ["Retry this turn"],
+          );
+          const after = (await client.listRouterEntries(projectId)).entries.flatMap(
+            (entry) => entry.model ?? [],
+          );
+          assert.equal(after.filter((message) => message.content === "Retry this turn").length, 1);
+          assert.equal(
+            after.find((message) => JSON.stringify(message.content)?.includes("new reply"))
+              ?.stopReason,
+            "stop",
+          );
+        } finally {
+          await engine.close();
+        }
+      });
+    });
+  }
 });
 
 test("RouteTrie enforces static-before-param precedence regardless of registration order and preserves 405 Allow headers", async () => {

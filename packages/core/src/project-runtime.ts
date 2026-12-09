@@ -3,6 +3,7 @@ import { BACKGROUND_CONTEXT, type Context, withAbortSignal } from "@earendil-wor
 import {
   type AgentChange,
   type CompactionSettings,
+  type ContextEdit,
   type Conversation,
   ConversationBusy,
   type ConversationId,
@@ -14,6 +15,7 @@ import {
   LiveDoc,
   type Registry,
   type Storage,
+  UserEntry,
   type UserInput,
 } from "@earendil-works/pi-durable";
 import type { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
@@ -65,7 +67,7 @@ import {
 import { SerialPass } from "./serial-pass.ts";
 import { ProjectStateFeed } from "./state-feed.ts";
 import { type DailyUsageBucket, projectDailyUsage, projectUsage } from "./usage.ts";
-import { deriveRouterActivity, readRouterSummary } from "./views.ts";
+import { readRouterSummary } from "./views.ts";
 import { WorkerLauncher } from "./worker-launcher.ts";
 import {
   dispatchWorker,
@@ -474,17 +476,50 @@ export class ProjectRuntime {
   async retryRouter(context: Context): Promise<RouterSummary> {
     const harness = this.#requireHarness();
     const root = this.#requireRoot();
+    const view = await root.context(context);
+    const lastEntry = view.entries.at(-1)?.id;
+    const headEntry = view.head?.id;
+    const tail =
+      lastEntry === undefined || (headEntry !== undefined && headEntry > lastEntry)
+        ? headEntry
+        : lastEntry;
     await harness.commit(async (tx) => {
       const live = await tx.doc(LiveDoc, root.id);
-      const activity = deriveRouterActivity(live);
-      if (activity !== "failed") {
-        throw new ProjectError(
-          "invalid_action",
-          `Router cannot be retried (activity: ${activity}).`,
+      if (live.run !== undefined) {
+        throw new ProjectError("invalid_action", "Router is currently running.");
+      }
+      if (tail !== (await tx.latestEntryId(root.id))) {
+        throw new ProjectError("invalid_action", "Router history changed; try again.");
+      }
+      const edits: ContextEdit[] = [];
+      if (
+        live.runFailure === undefined ||
+        live.runFailure.reason === "nothing_to_answer" ||
+        live.runFailure.reason === "reset"
+      ) {
+        const promptIndex = view.contributions.findLastIndex((messages) =>
+          messages.some((message) => message.role === "user"),
         );
+        const prompt = view.entries[promptIndex];
+        const last = view.messages.findLast((message) => message.role !== "system");
+        if (prompt === undefined || !UserEntry.is(prompt) || last?.role !== "assistant") {
+          throw new ProjectError("invalid_action", "No completed Router turn to regenerate.");
+        }
+        for (let i = promptIndex + 1; i < view.entries.length; i++) {
+          const entry = view.entries[i];
+          if (
+            entry !== undefined &&
+            view.contributions[i]?.some(
+              (message) => message.role === "assistant" || message.role === "toolResult",
+            )
+          ) {
+            edits.push({ target: entry.id, action: "omit" });
+          }
+        }
       }
       try {
         await root.admit(tx, { type: "continue" });
+        if (edits.length > 0) await tx.appendEntry(root.id, { kind: "eevee.router-retry", edits });
       } catch (error) {
         if (error instanceof ConversationBusy) {
           throw new ProjectError("invalid_action", "Router is currently running.");

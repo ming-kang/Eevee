@@ -549,7 +549,9 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       ),
 
     retryRouter: async (projectId) => {
-      await inProject(deps, projectId, (handle) => handle.router.retry(BACKGROUND_CONTEXT));
+      await routerInputQueue.enqueue(projectId, () =>
+        inProject(deps, projectId, (handle) => handle.router.retry(BACKGROUND_CONTEXT)),
+      );
       return { ok: true };
     },
 

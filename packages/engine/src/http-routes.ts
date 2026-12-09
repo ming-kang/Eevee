@@ -634,9 +634,12 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       );
       sendJson(res, 200, await projects.restoreRouterInputs(params.projectId, id));
     }),
-    route("POST", "/projects/:projectId/router/retry", async ({ res, params }) => {
-      sendJson(res, 202, await projects.retryRouter(params.projectId));
-    }),
+    ...["/projects/:projectId/router/retry", "/projects/:projectId/conversations/router/retry"].map(
+      (path) =>
+        route("POST", path, async ({ res, params }) => {
+          sendJson(res, 202, await projects.retryRouter(params.projectId));
+        }),
+    ),
     ...[
       "/projects/:projectId/router/compact",
       "/projects/:projectId/conversations/router/compact",
