@@ -5,6 +5,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 ## [Unreleased]
 
 ### Fixed
+- Avoided Node.js `DEP0190` deprecation warning in `ev update` on Windows by invoking `ComSpec` (`cmd.exe /d /c`) directly instead of `spawnSync(..., { shell: true })`.
 - Corrected the Chinese localization of the `Lagoon` theme preset to `潟湖`.
 
 ## [0.0.3] - 2026-12-09

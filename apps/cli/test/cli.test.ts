@@ -21,7 +21,7 @@ import {
   startEngine,
 } from "../src/lifecycle.ts";
 import { parseLineCount, showLogs, tailLines } from "../src/logs.ts";
-import { compareVersions, NPM_PACKAGE_NAME, update } from "../src/update.ts";
+import { compareVersions, NPM_PACKAGE_NAME, resolveUpdateCommand, update } from "../src/update.ts";
 
 test("exposes all redesigned CLI commands and options with start as default", () => {
   const program = createProgram();
@@ -378,6 +378,19 @@ test("doctor checks Node version, dataDir, engine, non-destructive crashes, and 
 
 test("update supports semver comparison, npm mode (--check and install + no-open restart), and git mode", async (t) => {
   t.mock.method(console, "log", () => {});
+  assert.deepEqual(
+    resolveUpdateCommand("npm", ["install", "-g", "@astralyn/eevee"], "win32", {
+      ComSpec: "C:\\Windows\\System32\\cmd.exe",
+    }),
+    {
+      file: "C:\\Windows\\System32\\cmd.exe",
+      args: ["/d", "/c", "npm", "install", "-g", "@astralyn/eevee"],
+    },
+  );
+  assert.deepEqual(resolveUpdateCommand("npm", ["install", "-g", "@astralyn/eevee"], "linux", {}), {
+    file: "npm",
+    args: ["install", "-g", "@astralyn/eevee"],
+  });
   assert.equal(compareVersions("0.0.1", "0.0.2"), -1);
   assert.equal(compareVersions("0.10.0", "0.2.0"), 1);
   assert.equal(compareVersions("1.0.0-alpha.1", "1.0.0"), -1);

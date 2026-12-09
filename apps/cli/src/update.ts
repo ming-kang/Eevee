@@ -43,11 +43,27 @@ export function compareVersions(a: string, b: string): number {
 
 export type CommandRunner = (command: string, args: readonly string[], cwd?: string) => void;
 
+export function resolveUpdateCommand(
+  command: string,
+  args: readonly string[],
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): { readonly file: string; readonly args: readonly string[] } {
+  if (platform === "win32") {
+    return {
+      file: env.ComSpec || "cmd.exe",
+      args: ["/d", "/c", command, ...args],
+    };
+  }
+  return { file: command, args };
+}
+
 function defaultRunCommand(command: string, args: readonly string[], cwd?: string): void {
-  const result = spawnSync(command, args, {
+  const resolved = resolveUpdateCommand(command, args);
+  const result = spawnSync(resolved.file, resolved.args, {
     cwd,
     stdio: "inherit",
-    shell: process.platform === "win32",
+    windowsHide: true,
   });
   if (result.error) throw result.error;
   if (result.status !== 0) {
