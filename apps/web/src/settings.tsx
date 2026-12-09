@@ -500,11 +500,11 @@ function ModelsTab({ manage }: { manage: () => void }) {
   );
 }
 
-const skillModes = {
-  model: "Model",
-  user: "User",
-  disabled: "Disabled",
-} as const satisfies Record<SkillTriggerMode, LocaleKey>;
+const skillModes = [
+  ["model", "Model"],
+  ["user", "User"],
+  ["disabled", "Disable"],
+] as const satisfies readonly (readonly [SkillTriggerMode, LocaleKey])[];
 
 const globalSkills = api.skills(undefined);
 
@@ -520,32 +520,28 @@ function SkillsTab() {
       {data?.skills.map((skill) => (
         <div className="skill-row" key={skill.path} title={skill.description}>
           <span className="truncate font-medium">{skill.name}</span>
-          <Select
-            ariaLabel={skill.name}
-            disabled={action.busy}
-            value={skill.globalOverride ?? ""}
-            options={[
-              {
-                value: "",
-                label: t("Default ({mode})", {
-                  mode: t(skillModes[skill.effectiveMode]),
-                }),
-              },
-              { value: "model", label: t("Model") },
-              { value: "user", label: t("User") },
-              { value: "disabled", label: t("Disabled") },
-            ]}
-            onChange={(selectedValue) => {
-              const mode = (selectedValue || null) as SkillTriggerMode | null;
-              void action.run(async () => {
-                const policy = { ...data.globalPolicy };
-                if (mode) policy[skill.name] = mode;
-                else delete policy[skill.name];
-                await globalSkills.putPolicy({ policy });
-                setRevision((value) => value + 1);
-              });
-            }}
-          />
+          <fieldset className="segments skill-modes" aria-label={skill.name} disabled={action.busy}>
+            {skillModes.map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                className="tab"
+                aria-pressed={skill.effectiveMode === mode}
+                onClick={() => {
+                  if (skill.effectiveMode === mode) return;
+                  void action.run(async () => {
+                    const policy = { ...data.globalPolicy };
+                    if (mode === skill.defaultMode) delete policy[skill.name];
+                    else policy[skill.name] = mode;
+                    await globalSkills.putPolicy({ policy });
+                    setRevision((value) => value + 1);
+                  });
+                }}
+              >
+                {t(label)}
+              </button>
+            ))}
+          </fieldset>
         </div>
       ))}
       {data?.diagnostics.map((diagnostic) => (

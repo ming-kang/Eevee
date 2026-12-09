@@ -73,7 +73,8 @@
   }
   .settings-choice[aria-current="true"] { @apply border-accent; background: var(--ev-accent-soft); }
   .skill-row { @apply flex min-h-13 items-center justify-between gap-3 py-2; }
-  .skill-row > .select-trigger { @apply max-w-full shrink-0; }
+  .skill-row > .skill-modes { @apply w-fit flex-none shrink-0; }
+  .skill-modes .tab { @apply px-2.5; }
   .settings-content textarea.font-mono { @apply bg-surface text-[13px] leading-relaxed; }
   .settings-content .status[data-status="connected"] { background: var(--ev-positive-soft); color: var(--ev-positive); }
   .settings-content .status[data-status="auth_required"], .settings-content .status[data-status="degraded"] {

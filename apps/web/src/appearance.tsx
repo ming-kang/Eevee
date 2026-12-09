@@ -1,6 +1,14 @@
 import { Check, Monitor, Moon, Sun } from "lucide-react";
 import { useI18n } from "./i18n.tsx";
-import { THEME_PRESETS, useTheme } from "./theme.ts";
+import type { LocaleKey } from "./i18n-core.ts";
+import { THEME_PRESETS, type ThemePreset, useTheme } from "./theme.ts";
+
+export const THEME_PRESET_LABELS = {
+  paper: "Paper",
+  slate: "Slate",
+  graphite: "Graphite",
+  lagoon: "Lagoon",
+} as const satisfies Record<ThemePreset, LocaleKey>;
 
 const modes = [
   ["system", "System", Monitor],
@@ -46,8 +54,8 @@ export function Appearance() {
               onClick={() => setPreset(id)}
               style={{ background: swatches[scheme][0], color: swatches[scheme][3] }}
             >
-              <span className="flex justify-between gap-2 capitalize">
-                {id}
+              <span className="flex justify-between gap-2">
+                {t(THEME_PRESET_LABELS[id])}
                 {preset === id && <Check className="size-4" />}
               </span>
               <span className="appearance-swatches" aria-hidden="true">

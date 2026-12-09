@@ -7,6 +7,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 ### Changed
 - Changed the default Engine port from `4173` to `13300` to avoid colliding with Vite preview servers.
 - Moved Memory from a modal dialog into the center pane alongside Router and Inbox, with container-responsive layout.
+- Replaced the Skills mode dropdown in Settings with a 3-way segmented control (`Model | User | Disable`) and localized theme preset names (`纸笺` / `岩灰` / `石墨` / `泻湖`) in Chinese.
 
 ### Fixed
 - Top-left project switcher menu now closes automatically when clicking outside or pressing `Escape`.

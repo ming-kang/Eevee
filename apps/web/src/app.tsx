@@ -41,7 +41,7 @@ import {
   useQuery,
   useStream,
 } from "./api.ts";
-import { ThemeToggle } from "./appearance.tsx";
+import { THEME_PRESET_LABELS, ThemeToggle } from "./appearance.tsx";
 import { activeBoardWork, type BoardSelection, resolveBoardSelection } from "./board.ts";
 import {
   documentTabsKey,
@@ -1070,8 +1070,8 @@ export function App() {
       ...THEME_PRESETS.map(({ id }) => ({
         id,
         group: t("Appearance"),
-        label: t("Switch theme: {theme}", { theme: id[0]?.toUpperCase() + id.slice(1) }),
-        keywords: `Theme ${id}`,
+        label: t("Switch theme: {theme}", { theme: t(THEME_PRESET_LABELS[id]) }),
+        keywords: `Theme ${id} ${THEME_PRESET_LABELS[id]}`,
         run: () => setPreset(id),
       })),
       {
