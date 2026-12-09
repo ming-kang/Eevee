@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -132,6 +132,27 @@ async function serveTarball(tarball: string) {
   };
 }
 
+function runBinResult(
+  binPath: string,
+  args: readonly string[],
+): { status: number | null; stdout: string; stderr: string } {
+  const command = process.platform === "win32" ? (process.env.ComSpec ?? "cmd.exe") : binPath;
+  const commandArgs = process.platform === "win32" ? ["/d", "/c", binPath, ...args] : [...args];
+  const result = spawnSync(command, commandArgs, {
+    cwd: installDirectory,
+    encoding: "utf8",
+    env: smokeEnvironment,
+    timeout: 30_000,
+    windowsHide: true,
+  });
+  if (result.error) throw result.error;
+  return {
+    status: result.status,
+    stdout: (result.stdout ?? "").trim(),
+    stderr: (result.stderr ?? "").trim(),
+  };
+}
+
 function runBin(binPath: string, args: readonly string[]): string {
   const command = process.platform === "win32" ? (process.env.ComSpec ?? "cmd.exe") : binPath;
   const commandArgs = process.platform === "win32" ? ["/d", "/c", binPath, ...args] : [...args];
@@ -256,10 +277,13 @@ async function verifyInstallation(): Promise<void> {
       throw new Error("Web UI response did not return HTML.");
     }
 
-    const doctor = JSON.parse(runBin(installedBinPath, ["doctor", "--json"])) as {
+    const doctorResult = runBinResult(installedBinPath, ["doctor", "--json"]);
+    const doctor = JSON.parse(doctorResult.stdout) as {
+      ok: boolean;
       engine: { running: boolean };
       readiness: { checked: boolean };
     };
+    assertEqual(doctorResult.status, doctor.ok ? 0 : 1, "doctor exit status");
     assertEqual(doctor.engine.running, true, "doctor.engine.running");
     assertEqual(doctor.readiness.checked, true, "doctor.readiness.checked");
 
