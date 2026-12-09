@@ -1,6 +1,8 @@
 import { type OkResponse, OkResponseSchema } from "../schemas/common.ts";
 import {
   type CompactConversationRequest,
+  type CompactConversationResponse,
+  CompactConversationResponseSchema,
   type ListEntriesResponse,
   type ListPromptTemplatesResponse,
   ListPromptTemplatesResponseSchema,
@@ -88,10 +90,10 @@ export function createRouterClient(transport: HttpTransport) {
       projectId: string,
       input?: CompactConversationRequest,
       signal?: AbortSignal,
-    ): Promise<OkResponse> {
+    ): Promise<CompactConversationResponse> {
       return transport.post(
         `/projects/${encodeURIComponent(projectId)}/router/compact`,
-        OkResponseSchema,
+        CompactConversationResponseSchema,
         input,
         signal,
       );

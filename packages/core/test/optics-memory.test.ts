@@ -23,10 +23,47 @@ import {
   SystemEntry,
 } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
+import { MemoryMetaDoc } from "@eevee/memory";
 import { openProject, type ProjectHandle } from "../src/index.ts";
 import { createProjectConfigCell } from "./project-config-fixture.ts";
 
 const MODEL_ID = "faux-1";
+
+test("the Router automatically persists a memory view on a 16k model at a 1000-token threshold", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "eevee-small-context-"));
+  const faux = fauxProvider({ models: [{ id: MODEL_ID, contextWindow: 16_000 }] });
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const project = await openProject(new MemoryStorage(), {
+    projectId: "small-context",
+    config: createProjectConfigCell({
+      workspaces: [dir],
+      modelSlots: { router: { provider: faux.provider.id, modelId: MODEL_ID } },
+      limits: { routerContextTokens: 1_000 },
+    }),
+    models: () => models,
+    contextDirs: { globalDir: join(dir, "no-global") },
+  });
+  try {
+    const pad = "detailed context to recall during compaction ".repeat(25);
+    faux.setResponses([
+      fauxAssistantMessage(`First reply ${pad}`, { usage: makeUsage(100, 200) }),
+      fauxAssistantMessage(`Second reply ${pad}`, { usage: makeUsage(950, 200) }),
+      fauxAssistantMessage("Latest answer"),
+    ]);
+    for (let i = 0; i < 3; i++) {
+      await project.router.send(`Turn ${i}: ${pad}`);
+      await project.root.waitForIdle(BACKGROUND_CONTEXT);
+    }
+    const compacted = (await entries(project.root)).findLast((entry) => CompactionEntry.is(entry));
+    assert.ok(compacted);
+    const meta = await project.harness.snapshot(MemoryMetaDoc, project.root.id, BACKGROUND_CONTEXT);
+    assert.equal(meta?.activeView?.compactionEntryId, compacted.id);
+  } finally {
+    await project.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 function lastMessage(context: TranscriptContext): Message | undefined {
   return context.messages.findLast((message) => message.role !== "system");

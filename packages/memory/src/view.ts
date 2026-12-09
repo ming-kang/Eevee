@@ -94,9 +94,12 @@ function fitContextWindow(
   window: number | undefined,
   threshold: number,
 ): { readonly reserve: number; readonly usable: number } | undefined {
-  if (window === undefined) return undefined;
-  const reserve = Math.max(DEFAULT_COMPACTION_POLICY.reserveTokens, window - threshold);
-  if (!(window > reserve)) return undefined;
+  if (window === undefined || window <= 1) return undefined;
+  const minimumReserve = Math.min(
+    DEFAULT_COMPACTION_POLICY.reserveTokens,
+    Math.max(256, Math.floor(window * 0.25)),
+  );
+  const reserve = Math.min(window - 1, Math.max(minimumReserve, window - threshold));
   return { reserve, usable: window - reserve };
 }
 
@@ -113,7 +116,10 @@ export function compactionBudget(
   if (fitted === undefined) return null;
   return {
     reserveTokens: fitted.reserve,
-    keepRecentTokens: Math.round(fitted.usable * keepRecentRatio),
+    keepRecentTokens: Math.max(
+      0,
+      Math.min(fitted.usable, Math.round(fitted.usable * keepRecentRatio)),
+    ),
   };
 }
 

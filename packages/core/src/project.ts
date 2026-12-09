@@ -30,6 +30,7 @@ import type {
 import type { Dreamer, MemoryStore, RecallBudget, Summarize } from "@eevee/memory";
 import type {
   AnswerInboxRequest,
+  CompactConversationResponse,
   CreateNoteRequest,
   CreateTicketRequest,
   DeleteRequest,
@@ -140,7 +141,7 @@ export type ProjectRouterHandle = {
   pause(context?: Context): Promise<RouterSummary>;
   restoreInputs(id?: number, context?: Context): Promise<RestoreRouterInputsResponse>;
   retry(context?: Context): Promise<RouterSummary>;
-  compact(instructions?: string, context?: Context): Promise<void>;
+  compact(instructions?: string, context?: Context): Promise<CompactConversationResponse>;
   entries(
     query: Omit<EntryQuery, "conversationId">,
     limit: number,
@@ -258,7 +259,21 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     restoreInputs: (id, context = BACKGROUND_CONTEXT) => runtime.restoreRouterInputs(id, context),
     retry: (context = BACKGROUND_CONTEXT) => runtime.retryRouter(context),
     compact: async (instructions, context = BACKGROUND_CONTEXT) => {
-      await root.compact(instructions, context);
+      const task = await root.compact(instructions, context);
+      const {
+        state: { outcome },
+      } = await harness.waitForTask(task, context);
+      if (outcome.status !== "completed") {
+        return { ok: true, compacted: false, reason: `Compaction ${outcome.status}.` };
+      }
+      if (outcome.result.entryId === undefined && outcome.result.submissionId === undefined) {
+        return {
+          ok: true,
+          compacted: false,
+          reason: "Not enough conversation history to compact.",
+        };
+      }
+      return { ok: true, compacted: true };
     },
     entries: (query, limit, cursor, context = BACKGROUND_CONTEXT) =>
       root.entries(query, limit, cursor, context),

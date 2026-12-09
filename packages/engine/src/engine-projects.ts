@@ -21,6 +21,7 @@ import {
 import {
   type AnswerInboxRequest,
   type CompactConversationRequest,
+  type CompactConversationResponse,
   type CreateNoteRequest,
   type CreateProjectRequest,
   type CreateTicketRequest,
@@ -148,7 +149,10 @@ export type ProjectsHandle = {
   pauseRouter(projectId: string): Promise<OkResponse>;
   restoreRouterInputs(projectId: string, id?: number): Promise<RestoreRouterInputsResponse>;
   retryRouter(projectId: string): Promise<OkResponse>;
-  compactRouter(projectId: string, input?: CompactConversationRequest): Promise<OkResponse>;
+  compactRouter(
+    projectId: string,
+    input?: CompactConversationRequest,
+  ): Promise<CompactConversationResponse>;
   listRouterEntries(projectId: string, params?: ListEntriesParams): Promise<ListEntriesResponse>;
   watchRouter(
     projectId: string,
@@ -551,10 +555,9 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
 
     compactRouter: async (projectId, input) => {
       const instructions = input?.instructions?.trim() || undefined;
-      await inProject(deps, projectId, (handle) =>
+      return inProject(deps, projectId, (handle) =>
         handle.router.compact(instructions, BACKGROUND_CONTEXT),
       );
-      return { ok: true };
     },
 
     listRouterEntries: guardAsync(assertOpen, async (projectId, params = {}) => {

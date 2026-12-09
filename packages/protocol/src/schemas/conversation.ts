@@ -171,6 +171,13 @@ export const CompactConversationRequestSchema = obj({
 });
 export type CompactConversationRequest = Static<typeof CompactConversationRequestSchema>;
 
+export const CompactConversationResponseSchema = obj({
+  ok: lit(true),
+  compacted: opt(bool()),
+  reason: opt(str()),
+});
+export type CompactConversationResponse = Static<typeof CompactConversationResponseSchema>;
+
 export const WithdrawRouterInputRequestSchema = obj({
   id: int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
 });

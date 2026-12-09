@@ -407,6 +407,13 @@ test("spanText, leafPreview, composeView, and recallBudget preserve prefixes and
   assert.deepEqual(maximalSpans(13).map(labelOf), ["0+8", "8+4", "12+1"]);
 
   const tinyWindowBudget = recallBudget(10_000, 80_000);
-  assert.equal(tinyWindowBudget.compaction, null);
+  assert.deepEqual(tinyWindowBudget.compaction, {
+    reserveTokens: 2_500,
+    keepRecentTokens: 0,
+  });
+  assert.deepEqual(compactionBudget(16_000, 1_000, 0.1), {
+    reserveTokens: 15_000,
+    keepRecentTokens: 100,
+  });
   assert.equal(recallBudget(undefined, 80_000).compaction, null);
 });

@@ -153,7 +153,6 @@ test("startEngineHttpServer rejects non-127.0.0.1 hosts, serves same-origin requ
           ["GET", "/projects/demo/conversations/router/entries"],
           ["POST", "/projects/demo/conversations/router/interrupt"],
           ["POST", "/projects/demo/conversations/router/retry"],
-          ["POST", "/projects/demo/conversations/router/compact"],
           ["GET", "/projects/demo/conversations/router/stream"],
           ["POST", "/projects/demo/questions/q1/answer"],
           ["GET", "/projects/demo/tickets/ticket-a1b2c3/tasks"],
@@ -983,6 +982,42 @@ test("failed and stopped Workers can resume their transcript, and failure feeds 
         "report after resuming stopped Worker",
       );
       assert.equal((await client.listInbox(projectId)).inbox.length, 1);
+    } finally {
+      await engine.close();
+    }
+  });
+});
+
+test("router compaction reports a no-op before any turns", async () => {
+  await withTempDir(async (dir) => {
+    const ws = join(dir, "workspace");
+    await mkdir(ws);
+    const faux = fauxProvider({ models: [{ id: MODEL_ID, contextWindow: 16_000 }] });
+    const models = createModels();
+    models.setProvider(faux.provider);
+    const slot = { provider: faux.provider.id, modelId: MODEL_ID };
+    const engine = await startForegroundEngine({
+      dataDir: join(dir, "home"),
+      port: 0,
+      models,
+      defaultModelSlots: { router: slot },
+    });
+    try {
+      const client = new EeveeClient({ baseUrl: engine.url });
+      const projectId = (await client.createProject({ workspaces: [ws], title: "Compact" })).project
+        .id;
+      const result = await client.compactRouter(projectId);
+      assert.equal(result.ok, true);
+      assert.equal(result.compacted, false);
+      assert.match(result.reason ?? "", /nothing|not enough/i);
+      const response = await fetch(
+        `${engine.url}/api/projects/${projectId}/conversations/router/compact`,
+        {
+          method: "POST",
+        },
+      );
+      assert.equal(response.status, 202);
+      assert.deepEqual(await response.json(), result);
     } finally {
       await engine.close();
     }

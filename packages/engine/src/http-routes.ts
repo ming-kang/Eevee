@@ -637,14 +637,19 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     route("POST", "/projects/:projectId/router/retry", async ({ res, params }) => {
       sendJson(res, 202, await projects.retryRouter(params.projectId));
     }),
-    route("POST", "/projects/:projectId/router/compact", async ({ req, res, params }) => {
-      const input = await readOptionalBody(
-        req,
-        CompactConversationRequestSchema,
-        "CompactConversationRequest",
-      );
-      sendJson(res, 202, await projects.compactRouter(params.projectId, input));
-    }),
+    ...[
+      "/projects/:projectId/router/compact",
+      "/projects/:projectId/conversations/router/compact",
+    ].map((path) =>
+      route("POST", path, async ({ req, res, params }) => {
+        const input = await readOptionalBody(
+          req,
+          CompactConversationRequestSchema,
+          "CompactConversationRequest",
+        );
+        sendJson(res, 202, await projects.compactRouter(params.projectId, input));
+      }),
+    ),
     route("GET", "/projects/:projectId/router/entries", async ({ res, url, params }) => {
       const query = parseEntriesQuery(url);
       sendJson(res, 200, await projects.listRouterEntries(params.projectId, query));
