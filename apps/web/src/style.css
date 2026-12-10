@@ -440,11 +440,23 @@
   .message-images img { @apply max-h-40 max-w-full object-contain; }
   .activity { @apply flex items-center gap-2 text-xs font-medium text-muted; }
   .thoughts { @apply mb-1 min-w-0 text-muted; }
-  .thoughts-toggle { @apply block w-full rounded-md px-2 py-1 text-left hover:bg-fill; }
-  .thoughts-label { @apply flex items-center gap-1.5 text-xs font-medium; }
+  .thoughts-toggle { @apply block w-full cursor-pointer select-none text-left; }
+  .thoughts-label { @apply flex items-center gap-1.5 text-sm; }
   .thoughts-label svg { @apply size-3.5; }
+  .thoughts-toggle:is(:hover, :focus-visible) .thoughts-label { @apply text-ink; }
+  .thoughts-toggle[data-active="true"] .thoughts-label {
+    background: linear-gradient(110deg, var(--ev-fg) 35%, var(--ev-accent) 50%, var(--ev-fg) 65%);
+    background-size: 200% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: worked-shine 1.4s linear infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .thoughts-toggle[data-active="true"] .thoughts-label { animation: none; background: none; color: var(--ev-accent); }
+  }
   .thinking-preview {
-    @apply mt-1 block max-h-[4.5em] overflow-hidden whitespace-pre-wrap break-words pl-5 text-xs leading-[1.5] italic;
+    @apply mt-1 block max-h-[4.5em] overflow-hidden whitespace-pre-wrap break-words pl-5 text-sm leading-[1.5] italic;
   }
   .thinking-preview[data-overflow="true"] {
     mask-image: linear-gradient(to bottom, transparent 0%, #000 32%, #000 100%);
@@ -497,7 +509,6 @@
   .worked-step > :is(.tool-preview, .tool-arguments, .tool-output, .tool-outcome, .tool-children) { @apply ml-4; }
   .worked-thought { @apply min-w-0; }
   .worked-thought .thoughts { @apply mb-0; }
-  .worked-thought :is(.thoughts-toggle, .transcript-action) { @apply px-0; }
   .worked-collapse { @apply flex w-full items-center gap-2 rounded-md px-1 py-1.5 text-left text-muted hover:bg-fill/60 hover:text-ink; }
   .worked-collapse > svg { @apply size-3.5; }
   .worked-diff, .tool-diffstat { @apply inline-flex items-center gap-1 font-mono text-xs tabular-nums; }

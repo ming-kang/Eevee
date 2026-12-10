@@ -94,9 +94,10 @@ export const Thoughts = memo(function Thoughts({
   return (
     <div className="thoughts">
       <button
-        className={active && !open ? "thoughts-toggle" : "transcript-action"}
+        className="thoughts-toggle"
         type="button"
         aria-expanded={open}
+        data-active={active || undefined}
         onClick={() => setOpen(!open)}
       >
         <span className="thoughts-label">
