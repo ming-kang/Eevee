@@ -51,6 +51,9 @@ export default defineConfig({
     format: "es",
   },
   build: {
+    assetsInlineLimit(filePath) {
+      return filePath.endsWith(".woff2") ? false : undefined;
+    },
     outDir: "dist",
     emptyOutDir: true,
     sourcemap: true,
