@@ -84,10 +84,24 @@ test("Router readonly tools produce accurate tools/rules without false ls claims
 });
 
 test("Codemode replaces shell file-operation fallback guidance", () => {
-  const tools = [dummyTool("bash"), ...(createCodemodeExtension().tools ?? [])];
+  const extension = createCodemodeExtension();
+  assert.equal(extension.name, "eevee.codemode");
+  const [codemode] = extension.tools ?? [];
+  assert.ok(codemode);
+  assert.equal(codemode.name, "codemode");
+  assert.deepEqual(
+    Object.keys((codemode.parameters as { properties: Record<string, unknown> }).properties),
+    ["code"],
+  );
+  assert.match(codemode.description, /return await api\(\.\.\.\)/);
+  assert.equal(codemode.description.includes("models."), false);
+  const tools = [dummyTool("bash"), codemode];
   assert.match(renderToolsSection(tools) ?? "", /codemode: Run JavaScript/);
   const rules = renderRulesSection(tools) ?? "";
+  assert.match(rules, /return await api\(\.\.\.\) to check its signature/);
+  assert.match(rules, /await tools\.<name>\(args\)/);
   assert.match(rules, /Use codemode for nested ls, find, and grep/);
+  assert.doesNotMatch(rules, /inspect/);
   assert.doesNotMatch(rules, /Use bash for file operations/);
 });
 

@@ -345,7 +345,17 @@ test("groups live and persisted nested calls under their codemode parent", () =>
         toolCallId: "code",
         toolName: "codemode",
         content: "",
-        details: { nestedTools: [{ ...child, isError: true, error: "failed to search" }] },
+        details: {
+          calls: [
+            {
+              id: 1,
+              name: "grep",
+              args: JSON.stringify({ pattern: "needle" }),
+              status: "error",
+              error: "failed to search",
+            },
+          ],
+        },
       },
     ]),
   ]);
@@ -353,7 +363,23 @@ test("groups live and persisted nested calls under their codemode parent", () =>
   assert.equal(completed?.kind, "worked");
   assert.equal(toolSteps(completed)[0]?.children?.[0]?.status, "failed");
   assert.deepEqual(findMatches(settled, "needle"), [
-    { key: child.callId, groupKey: completed.key, occurrence: 0 },
+    { key: "code/c1", groupKey: completed.key, occurrence: 0 },
+  ]);
+  const legacy = reduceTranscript([
+    assistant,
+    entry(2, [
+      {
+        role: "toolResult",
+        toolCallId: "code",
+        toolName: "codemode",
+        content: "",
+        details: { nestedTools: [{ ...child, isError: true, error: "failed to search" }] },
+      },
+    ]),
+  ]);
+  assert.equal(toolSteps(legacy[0])[0]?.children?.[0]?.status, "failed");
+  assert.deepEqual(findMatches(legacy, "needle"), [
+    { key: child.callId, groupKey: legacy[0]?.key, occurrence: 0 },
   ]);
 });
 

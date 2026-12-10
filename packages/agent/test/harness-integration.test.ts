@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
@@ -19,6 +19,7 @@ type ToolResultEntry = {
   toolName?: string;
   isError?: boolean;
   content?: unknown;
+  details?: unknown;
 };
 
 async function toolResults(conversation: Conversation): Promise<ToolResultEntry[]> {
@@ -44,6 +45,13 @@ function resultText(result: ToolResultEntry): string {
     .join("");
 }
 
+function scriptValue<T>(text: string): T {
+  const marker = "\nOutput:\n";
+  const start = text.indexOf(marker);
+  assert.ok(start >= 0, `expected a codemode Output section in: ${text.slice(0, 200)}`);
+  return JSON.parse(text.slice(start + marker.length).trim()) as T;
+}
+
 async function runCodemode(code: string, timeoutMs?: number) {
   const th = await createTestHarness({
     extensions: [
@@ -65,44 +73,122 @@ async function runCodemode(code: string, timeoutMs?: number) {
     await submission.wait(BACKGROUND_CONTEXT);
     const result = (await toolResults(conversation)).find((item) => item.toolName === "codemode");
     assert.ok(result);
-    return { isError: result.isError, text: resultText(result) };
+    return { isError: result.isError, text: resultText(result), details: result.details };
   } finally {
     await th.cleanup();
   }
 }
 
 test("codemode runs structured tool calls with Promise.allSettled and reports errors", async () => {
-  const { isError, text } = await runCodemode(`
+  const { isError, text, details } = await runCodemode(`
     const [read, find, missing] = await Promise.allSettled([
       tools.read({ path: "wave.txt" }),
       tools.find({ pattern: "*.txt" }),
       tools.read({ path: "missing.txt" }),
     ]);
-    return { read, find, missing: missing.status };
+    return {
+      readStatus: read.status,
+      read: read.status === "fulfilled" ? read.value : undefined,
+      find: find.status === "fulfilled" ? find.value : undefined,
+      missingStatus: missing.status,
+      missingReason:
+        missing.status === "rejected" ? String(missing.reason?.message ?? missing.reason) : undefined,
+    };
   `);
   assert.equal(isError, false);
-  const { value } = JSON.parse(text);
-  assert.equal(value.read.value, "needle");
-  assert.match(JSON.stringify(value.find.value), /wave\.txt/);
-  assert.equal(value.missing, "rejected");
+  const value = scriptValue<{
+    readStatus: string;
+    read: string;
+    find: { paths: string[] };
+    missingStatus: string;
+    missingReason: string;
+  }>(text);
+  assert.equal(value.readStatus, "fulfilled");
+  assert.equal(value.read, "needle");
+  assert.deepEqual(value.find.paths, ["wave.txt"]);
+  assert.equal(value.missingStatus, "rejected");
+  assert.match(value.missingReason, /missing\.txt/);
+  const calls = (details as { calls?: { name: string; status: string }[] }).calls ?? [];
+  assert.deepEqual(
+    calls.map((call) => `${call.name}:${call.status}`),
+    ["read:ok", "find:ok", "read:error"],
+  );
   const failure = await runCodemode('throw new Error("script failure")');
   assert.equal(failure.isError, true);
+  assert.match(failure.text, /Script failed/);
   assert.match(failure.text, /script failure/);
+});
+
+test("codemode resolves schema-less tools to text and discovers APIs with api()", async () => {
+  const written = await runCodemode(`
+    const text = await tools.write({ path: "made.txt", content: "hello" });
+    return { text, readBack: await tools.read({ path: "made.txt" }) };
+  `);
+  assert.equal(written.isError, false);
+  const writtenValue = scriptValue<{ text: string; readBack: string }>(written.text);
+  assert.match(writtenValue.text, /Successfully wrote to made\.txt/);
+  assert.equal(writtenValue.readBack, "hello");
+
+  const discovered = await runCodemode(`
+    return {
+      byName: await api("find"),
+      searched: await api({ query: "search file contents" }),
+    };
+  `);
+  assert.equal(discovered.isError, false);
+  const apiValue = scriptValue<{ byName: string; searched: string }>(discovered.text);
+  assert.match(apiValue.byName, /tools\.find\(args: \{ pattern:/);
+  assert.match(apiValue.searched, /tools\.grep\(/);
+});
+
+test("codemode store/load persists across calls in a conversation", async () => {
+  const th = await createTestHarness({
+    extensions: [createCodemodeExtension(), createCodingToolsExtension({ searchTools: true })],
+  });
+  try {
+    const conversation = await th.createConversation();
+    const run = async (code: string) => {
+      th.faux.setResponses([
+        fauxAssistantMessage([fauxToolCall("codemode", { code })], { stopReason: "toolUse" }),
+        fauxAssistantMessage("done"),
+      ]);
+      const submission = await conversation.submit(
+        { type: "input", content: "go" },
+        BACKGROUND_CONTEXT,
+      );
+      await submission.wait(BACKGROUND_CONTEXT);
+      const result = (await toolResults(conversation)).find((item) => item.toolName === "codemode");
+      assert.ok(result);
+      return { isError: result.isError, text: resultText(result) };
+    };
+    const first = await run(`store("answer", 41); return load("answer") + 1;`);
+    assert.equal(first.isError, false);
+    assert.equal(scriptValue<number>(first.text), 42);
+    const second = await run(`return load("answer");`);
+    assert.equal(second.isError, false);
+    assert.equal(scriptValue<number>(second.text), 41);
+  } finally {
+    await th.cleanup();
+  }
 });
 
 test("codemode interrupts runaway scripts and spills large results", async () => {
   const timeout = await runCodemode("while (true) {}", 1_000);
   assert.equal(timeout.isError, true);
-  assert.match(timeout.text, /"kind":"timeout"/);
-  const large = await runCodemode('return "x".repeat(25000)');
+  assert.match(timeout.text, /Script timed out: Execution timed out after 1000 ms/);
+  const large = await runCodemode('return "x".repeat(100000)');
   assert.equal(large.isError, false);
-  assert.ok(Buffer.byteLength(large.text) <= 16 * 1024);
-  const path = large.text.match(/Full output: (.+)$/)?.[1];
+  assert.ok(
+    Buffer.byteLength(large.text) < 50_000,
+    `expected truncated output, got ${Buffer.byteLength(large.text)} bytes`,
+  );
+  assert.match(large.text, /\[Full output: .+ \(read with offset\/limit\)\]/);
+  const path = (large.details as { fullOutputPath?: string }).fullOutputPath;
   assert.ok(path);
   try {
-    assert.equal(JSON.parse(await readFile(path, "utf8")).value, "x".repeat(25_000));
+    assert.equal(await readFile(path, "utf8"), "x".repeat(100_000));
   } finally {
-    await rm(path);
+    await rm(dirname(path), { recursive: true, force: true });
   }
 });
 

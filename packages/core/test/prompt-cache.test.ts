@@ -201,12 +201,18 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
       "cwd",
       "agent-context",
       "skills",
+      "codemode",
       "project",
       "worker-role",
       "project-memory",
       "mcp_servers",
     ]);
     assert.equal(workerKeys.at(-1), "mcp_servers");
+    assert.ok(workerBaseline.sections?.codemode?.includes("Tools scripts can call:"));
+    assert.ok(workerBaseline.sections?.codemode?.includes("ls"));
+    assert.ok(workerBaseline.sections?.codemode?.includes("find"));
+    assert.ok(workerBaseline.sections?.codemode?.includes("grep"));
+    assert.equal(workerBaseline.sections?.codemode?.includes("models."), false);
     assert.equal(workerBaseline.sections?.preamble, WORKER_PREAMBLE);
     assert.equal(workerBaseline.sections?.instructions, undefined);
     assert.equal(workerBaseline.sections?.["worker-role"]?.includes("You are"), false);

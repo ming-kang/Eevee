@@ -137,9 +137,9 @@ export const cleanOutput = (text: string) =>
   text.replace(ansi, "").replace(/\r\n?/g, "\n").trimEnd();
 
 function nestedSteps(parent: string, details: unknown, live: Live["nestedTools"]): ToolStep[] {
-  const stored = asRecord(details).nestedTools;
+  const record = asRecord(details);
   const children = new Map<string, ToolStep>();
-  for (const raw of Array.isArray(stored) ? stored : []) {
+  for (const raw of Array.isArray(record.nestedTools) ? record.nestedTools : []) {
     const { callId, name, arguments: args, isError, error } = asRecord(raw);
     if (typeof callId !== "string" || typeof name !== "string") continue;
     children.set(callId, {
@@ -147,6 +147,26 @@ function nestedSteps(parent: string, details: unknown, live: Live["nestedTools"]
       name,
       args: asRecord(args),
       status: isError === false ? "done" : "failed",
+      output: typeof error === "string" ? cleanOutput(error) : "",
+    });
+  }
+  for (const raw of Array.isArray(record.calls) ? record.calls : []) {
+    const { id, name, args, status, error } = asRecord(raw);
+    if (typeof id !== "number" || typeof name !== "string") continue;
+    const callId = `${parent}/c${id}`;
+    let parsed: unknown;
+    if (typeof args === "string" && args !== "") {
+      try {
+        parsed = JSON.parse(args);
+      } catch {
+        parsed = undefined;
+      }
+    }
+    children.set(callId, {
+      key: callId,
+      name,
+      args: asRecord(parsed),
+      status: status === "ok" ? "done" : status === "running" ? "running" : "failed",
       output: typeof error === "string" ? cleanOutput(error) : "",
     });
   }
@@ -468,7 +488,9 @@ function reduceMessagesSlice(
           details: message.details,
           ...(message.toolName === "codemode" && message.toolCallId
             ? {
-                runsCode: Array.isArray(asRecord(message.details).nestedTools),
+                runsCode:
+                  Array.isArray(asRecord(message.details).nestedTools) ||
+                  Array.isArray(asRecord(message.details).calls),
                 children: nestedSteps(message.toolCallId, message.details, live?.nestedTools),
               }
             : {}),
