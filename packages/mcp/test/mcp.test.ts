@@ -886,6 +886,49 @@ test("deferred MCP tools are discovered by a CJK query and loaded only in that c
   }
 });
 
+test("deferred MCP tools are discovered by namespace text", async () => {
+  const server = new FakeMcpServer([tool("alpha", "Alpha tool")]);
+  const view = createPipeView({ srv: server }, [
+    stdioEntry("srv", { exposure: "deferred", description: "Handles zxqvarium invoicing" }),
+  ]);
+  const th = await createTestHarness();
+  const unbind = view.bindRegistry(th.registry);
+  try {
+    await view.ready();
+    const conversation = await th.createConversation({ extensions: null });
+    assert.deepEqual(
+      (await conversation.agent(BACKGROUND_CONTEXT)).tools.map((entry) => entry.name),
+      ["tool_search"],
+    );
+    th.faux.setResponses([
+      fauxAssistantMessage([fauxToolCall("tool_search", { query: "zxqvarium", limit: 1 })], {
+        stopReason: "toolUse",
+      }),
+      fauxAssistantMessage([fauxToolCall("mcp__srv__alpha", {})], { stopReason: "toolUse" }),
+      fauxAssistantMessage("done"),
+    ]);
+    const submission = await conversation.submit(
+      { type: "input", content: "go" },
+      BACKGROUND_CONTEXT,
+    );
+    await submission.wait(BACKGROUND_CONTEXT);
+    const results = await toolResults(conversation);
+    assert.equal(
+      resultText(required(results.find((result) => result.toolName === "tool_search"))),
+      "Loaded 1 tools:\n- mcp__srv__alpha: Alpha tool",
+    );
+    assert.equal(results.find((result) => result.toolName === "mcp__srv__alpha")?.isError, false);
+    assert.deepEqual(
+      (await conversation.agent(BACKGROUND_CONTEXT)).tools.map((entry) => entry.name),
+      ["tool_search", "mcp__srv__alpha"],
+    );
+  } finally {
+    unbind();
+    await view.close();
+    await th.cleanup();
+  }
+});
+
 test("MCP isError results reach the model as errors via direct exposure", async () => {
   const failing = tool("fail", "Return a structured failure", {
     outputSchema: {
