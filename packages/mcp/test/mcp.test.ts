@@ -21,6 +21,7 @@ import {
   type McpTransport,
   PipeTransport,
 } from "@earendil-works/pi-mcp";
+import { createCodemodeExtension } from "@eevee/agent";
 import { MCP_SERVERS_CHARACTER_BUDGET, renderMcpServersSection } from "../src/extension.ts";
 import {
   adaptMcpTools,
@@ -729,6 +730,162 @@ test("sanitizeMcpToolParameters guarantees a root object schema without top-leve
   const params = required(adapted).parameters as Record<string, unknown>;
   assert.equal(params.type, "object");
   assert.equal("oneOf" in params, false);
+});
+
+test("undeclarable MCP tools are tools-only for direct and deferred exposure but remain codemode-callable", async () => {
+  const server = new FakeMcpServer([
+    tool("normal_direct", "Normal direct tool", {
+      inputSchema: { type: "object", properties: { query: { type: "string" } } },
+    }),
+    tool("vector_search", "Vector search tool", {
+      inputSchema: { type: "object", properties: { $vectorSearch: { type: "string" } } },
+    }),
+    tool("nested_window", "Nested window tool", {
+      inputSchema: {
+        type: "object",
+        properties: {
+          window: {
+            type: "object",
+            properties: { "StartTime<": { type: "string" } },
+          },
+        },
+      },
+    }),
+    tool("deferred_ok", "Deferred normal tool", {
+      inputSchema: { type: "object", properties: { query: { type: "string" } } },
+    }),
+    tool("deferred_vector", "Deferred vector tool", {
+      inputSchema: { type: "object", properties: { $vectorSearch: { type: "string" } } },
+    }),
+    tool("hidden_bad", "Hidden vector tool", {
+      inputSchema: { type: "object", properties: { $vectorSearch: { type: "string" } } },
+    }),
+  ]);
+  server.callHandler = (name, args) => ({
+    content: [{ type: "text", text: `${name}:${JSON.stringify(args)}` }],
+  });
+  const view = createPipeView({ odd: server }, [
+    stdioEntry("odd", {
+      exposure: "direct",
+      toolExposure: { deferred_ok: "deferred", deferred_vector: "deferred", hidden_bad: "hidden" },
+    }),
+  ]);
+  const th = await createTestHarness({ extensions: [createCodemodeExtension()] });
+  const unbind = view.bindRegistry(th.registry);
+  try {
+    await view.ready();
+    const registrations = new Map(
+      (
+        view
+          .serverExtensions()
+          .find((extension) => extension.name === mcpServerExtensionName("odd"))?.tools ?? []
+      ).map((registration) => [registration.name, registration]),
+    );
+    assert.equal(registrations.has("mcp__odd__hidden_bad"), false);
+    for (const name of [
+      "mcp__odd__vector_search",
+      "mcp__odd__nested_window",
+      "mcp__odd__deferred_vector",
+    ]) {
+      const registration = required(registrations.get(name), name);
+      assert.deepEqual(registration.callers, ["tools"], name);
+      assert.equal(registration.deferred, undefined, name);
+    }
+    const normalDirect = required(registrations.get("mcp__odd__normal_direct"));
+    assert.equal(normalDirect.callers, undefined);
+    assert.equal(normalDirect.deferred, undefined);
+    const deferredOk = required(registrations.get("mcp__odd__deferred_ok"));
+    assert.equal(deferredOk.callers, undefined);
+    assert.equal(deferredOk.deferred, true);
+
+    const conversation = await th.createConversation({ extensions: null });
+    const agent = await conversation.agent(BACKGROUND_CONTEXT);
+    const offered = agent.tools.map((entry) => entry.name);
+    assert.ok(offered.includes("mcp__odd__normal_direct"));
+    assert.ok(offered.includes("tool_search"));
+    assert.ok(offered.includes("codemode"));
+    for (const name of [
+      "mcp__odd__vector_search",
+      "mcp__odd__nested_window",
+      "mcp__odd__deferred_vector",
+      "mcp__odd__deferred_ok",
+      "mcp__odd__hidden_bad",
+    ]) {
+      assert.ok(!offered.includes(name), `${name} must not be offered to the model`);
+    }
+    assert.deepEqual(
+      agent.deferred.map((entry) => entry.name),
+      ["mcp__odd__deferred_ok"],
+    );
+    const callable = agent.callable.map((entry) => entry.name);
+    for (const name of [
+      "mcp__odd__normal_direct",
+      "mcp__odd__vector_search",
+      "mcp__odd__nested_window",
+      "mcp__odd__deferred_ok",
+      "mcp__odd__deferred_vector",
+    ]) {
+      assert.ok(callable.includes(name), `${name} must remain callable by tools`);
+    }
+    assert.ok(!callable.includes("mcp__odd__hidden_bad"));
+
+    th.faux.setResponses([
+      fauxAssistantMessage([fauxToolCall("tool_search", { query: "vector", limit: 5 })], {
+        stopReason: "toolUse",
+      }),
+      fauxAssistantMessage("done"),
+    ]);
+    const searchSubmission = await conversation.submit(
+      { type: "input", content: "search vector" },
+      BACKGROUND_CONTEXT,
+    );
+    await searchSubmission.wait(BACKGROUND_CONTEXT);
+    const searchResults = await toolResults(conversation);
+    assert.equal(
+      resultText(required(searchResults.find((result) => result.toolName === "tool_search"))),
+      "No deferred tools matched.",
+    );
+
+    th.faux.setResponses([
+      fauxAssistantMessage(
+        [
+          fauxToolCall("codemode", {
+            code: [
+              'const vector = await tools.mcp__odd__vector_search({ "$vectorSearch": "pineapple" });',
+              'const nested = await tools.mcp__odd__nested_window({ window: { "StartTime<": "2026-01-01T00:00:00Z" } });',
+              "return { vector: vector.content[0].text, nested: nested.content[0].text };",
+            ].join("\n"),
+          }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("done"),
+    ]);
+    const codeSubmission = await conversation.submit(
+      { type: "input", content: "run vector search in codemode" },
+      BACKGROUND_CONTEXT,
+    );
+    await codeSubmission.wait(BACKGROUND_CONTEXT);
+    const codeResults = await toolResults(conversation);
+    const codemodeResult = required(codeResults.find((result) => result.toolName === "codemode"));
+    assert.equal(codemodeResult.isError, false, resultText(codemodeResult));
+    const marker = "\nOutput:\n";
+    const text = resultText(codemodeResult);
+    const start = text.indexOf(marker);
+    assert.ok(start >= 0, text.slice(0, 500));
+    assert.deepEqual(JSON.parse(text.slice(start + marker.length).trim()), {
+      vector: 'vector_search:{"$vectorSearch":"pineapple"}',
+      nested: 'nested_window:{"window":{"StartTime<":"2026-01-01T00:00:00Z"}}',
+    });
+    assert.deepEqual(
+      server.calls.map((call) => call.name),
+      ["vector_search", "nested_window"],
+    );
+  } finally {
+    unbind();
+    await view.close();
+    await th.cleanup();
+  }
 });
 
 test("sanitizes nested nullable, const, array, object, and enum tool parameters for strict providers", () => {

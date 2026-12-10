@@ -4,6 +4,7 @@ import {
   type CallToolResult,
   createMcpResultSchema,
   createMcpToolName,
+  isMcpInputSchemaDeclarable,
   type LlmContent,
   limitMcpContent,
   type McpOutputSaver,
@@ -231,13 +232,19 @@ export function adaptMcpTools(options: AdaptMcpToolsOptions): ToolRegistration[]
     const name = createMcpToolName(server, tool.name, (candidate) => taken.has(candidate));
     taken.add(name);
     const title = tool.title ?? tool.annotations?.title;
+    const parameters = sanitizeMcpToolParameters(tool.inputSchema);
+    const declarable = isMcpInputSchemaDeclarable(parameters);
     registrations.push({
       name,
       description:
         tool.description?.trim() || title || `MCP tool ${tool.name} from server ${server}`,
-      parameters: sanitizeMcpToolParameters(tool.inputSchema),
+      parameters,
       structuredOutputSchema: createMcpResultSchema(tool.outputSchema),
-      ...(exposure === "deferred" ? { deferred: true } : {}),
+      ...(declarable
+        ? exposure === "deferred"
+          ? { deferred: true as const }
+          : {}
+        : { callers: ["tools"] as const }),
       replay: tool.annotations?.readOnlyHint === true ? "safe" : "unsafe",
       execute: async (args, _api, context): Promise<ToolExecutionResult<McpToolDetails>> => {
         try {
