@@ -4,7 +4,7 @@ import type {
   ProviderDetail,
 } from "@eevee/protocol";
 import { ScanSearch } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { api, useAction } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 import { headerRows, headerValues } from "../provider-form.ts";
@@ -12,6 +12,7 @@ import { Select } from "../select.tsx";
 import { Dialog, ErrorLine } from "../ui.tsx";
 import { type DiscoveredModels, Discovery } from "./discovery.tsx";
 import { ApiSelect, HeadersEditor, SecretInput } from "./fields.tsx";
+import { providerPresetForUrl, providerSlug, providerSlugFromUrl } from "./provider-presets.ts";
 
 export function AddProvider({
   catalog,
@@ -150,6 +151,10 @@ function Custom({
   const [headers, setHeaders] = useState(headerRows);
   const [result, setResult] = useState<ProbeProviderResponse>();
   const [selected, setSelected] = useState<DiscoveredModels>([]);
+  const idTouched = useRef(false);
+  const nameTouched = useRef(false);
+  const apiTouched = useRef(false);
+  const presetSlug = useRef("");
   const action = useAction();
   const probe = useAction();
   function connection() {
@@ -163,10 +168,22 @@ function Custom({
       headers: headerValues(headers, t),
     };
   }
+  function applyPreset(url: string) {
+    const preset = providerPresetForUrl(url, catalog?.supportedApis ?? []);
+    if (!preset) {
+      presetSlug.current = "";
+      return;
+    }
+    if (!nameTouched.current && !name.trim()) setName(preset.name);
+    if (preset.api && !apiTouched.current) setApiType(preset.api);
+    if (!idTouched.current && (!id.trim() || id === presetSlug.current)) setId(preset.slug);
+    presetSlug.current = preset.slug;
+  }
   function resetProbe() {
     setResult(undefined);
     setSelected([]);
   }
+  const detectedPreset = providerPresetForUrl(baseUrl, catalog?.supportedApis ?? []);
   return (
     <form
       className="grid gap-4"
@@ -174,10 +191,16 @@ function Custom({
       onSubmit={(event) => {
         event.preventDefault();
         void action.run(async () => {
-          if (!id.trim()) throw new Error(t("Provider ID is required."));
+          const resolvedId =
+            id.trim() ||
+            providerSlug(name) ||
+            providerSlugFromUrl(baseUrl) ||
+            providerPresetForUrl(baseUrl)?.slug ||
+            "";
+          if (!resolvedId) throw new Error(t("Provider ID is required."));
           const response = await api.createProvider({
             ...connection(),
-            id: id.trim(),
+            id: resolvedId,
             name: name.trim() || undefined,
             models: selected.map(
               ({ id: modelId, name: modelName, contextWindow, maxTokens, input, reasoning }) => ({
@@ -203,7 +226,10 @@ function Custom({
               value={id}
               required
               placeholder="example-provider"
-              onChange={(event) => setId(event.target.value)}
+              onChange={(event) => {
+                idTouched.current = true;
+                setId(event.target.value);
+              }}
             />
           </label>
           <label>
@@ -212,7 +238,10 @@ function Custom({
               name="displayName"
               value={name}
               placeholder={t("Provider name")}
-              onChange={(event) => setName(event.target.value)}
+              onChange={(event) => {
+                nameTouched.current = true;
+                setName(event.target.value);
+              }}
             />
           </label>
           <label>
@@ -223,13 +252,22 @@ function Custom({
               required
               value={baseUrl}
               placeholder="https://api.example.com/v1"
-              onChange={(event) => setBaseUrl(event.target.value)}
+              onChange={(event) => {
+                setBaseUrl(event.target.value);
+                applyPreset(event.target.value);
+              }}
             />
           </label>
+          {detectedPreset && (
+            <p className="provider-preset-note" role="status">
+              {t("Detected provider: {name}", { name: detectedPreset.name })}
+            </p>
+          )}
           <ApiSelect
             apis={catalog?.supportedApis ?? []}
             value={apiType}
             change={(next) => {
+              apiTouched.current = true;
               setApiType(next);
               resetProbe();
             }}

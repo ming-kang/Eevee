@@ -9,9 +9,7 @@ import {
   ArrowRight,
   ChevronDown,
   ChevronUp,
-  Clock,
   List,
-  Pencil,
   Reply,
   Search,
   X,
@@ -381,6 +379,7 @@ const Message = memo(function Message({
             model={item.model}
             durationMs={item.durationMs}
             speed={speed ?? item.speed}
+            tokens={item.tokens}
           />
         ) : (
           <AssistantFooter
@@ -388,6 +387,7 @@ const Message = memo(function Message({
             model={item.model}
             durationMs={item.durationMs}
             speed={speed ?? item.speed}
+            tokens={item.tokens}
             quote={quote}
           />
         ))}
@@ -482,9 +482,6 @@ export const Transcript = memo(function Transcript({
   empty,
   hidden = false,
   mode = "log",
-  queued,
-  onWithdrawQueued,
-  withdrawing = false,
   workerNotice,
   retry,
   retryTurn,
@@ -497,9 +494,6 @@ export const Transcript = memo(function Transcript({
   empty?: ReactNode;
   hidden?: boolean;
   mode?: "chat" | "log";
-  queued?: readonly { id: number; text: string }[];
-  onWithdrawQueued?: (id: number) => void;
-  withdrawing?: boolean;
   workerNotice?: WorkerNoticeResolver;
   retry?: RetryAction;
   retryTurn?: RetryAction;
@@ -970,34 +964,6 @@ export const Transcript = memo(function Transcript({
               isGroupedMessage(item, tail[i + 1]),
             ),
           )}
-          {chat &&
-            queued?.map(({ id, text }) => (
-              <div
-                className="message user-message pending-message"
-                key={`queued:${id}`}
-                data-pending="true"
-              >
-                <p className="whitespace-pre-wrap">{text || t("Attachment")}</p>
-                <div className="pending-meta">
-                  <span className="pending-status">
-                    <Clock aria-hidden="true" />
-                    {t("Pending")}
-                  </span>
-                  {onWithdrawQueued && (
-                    <button
-                      type="button"
-                      className="pending-edit"
-                      title={t("Withdraw and edit")}
-                      aria-label={t("Withdraw and edit")}
-                      disabled={withdrawing}
-                      onClick={() => onWithdrawQueued(id)}
-                    >
-                      <Pencil />
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
           {showTypingDots && live ? (
             <TypingDots live={live} />
           ) : (

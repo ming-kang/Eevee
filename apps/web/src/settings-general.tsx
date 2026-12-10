@@ -3,9 +3,54 @@ import { ChevronRight, Download, RefreshCw, Upload } from "lucide-react";
 import { useRef, useState } from "react";
 import { api, invalidateModelCatalog, invalidateQueryCache, useAction, useQuery } from "./api.ts";
 import { Appearance } from "./appearance.tsx";
+import { notificationsEnabled, setNotificationsEnabled } from "./attention.ts";
 import { useI18n } from "./i18n.tsx";
 import { refreshReadiness } from "./readiness.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
+
+function NotificationsToggle() {
+  const { t } = useI18n();
+  const supported = typeof Notification !== "undefined";
+  const [enabled, setEnabled] = useState(() => notificationsEnabled());
+  const [blocked, setBlocked] = useState(() => supported && Notification.permission === "denied");
+  async function toggle(next: boolean) {
+    if (next && supported && Notification.permission !== "granted") {
+      const result = await Notification.requestPermission();
+      if (result !== "granted") {
+        setBlocked(result === "denied");
+        return;
+      }
+    }
+    setNotificationsEnabled(next);
+    setEnabled(next);
+    setBlocked(false);
+  }
+  return (
+    <section className="grid gap-3 border-t border-line py-4">
+      <h4>{t("Browser notifications")}</h4>
+      <div className="settings-inline-row">
+        <p className="text-sm text-muted">
+          {t("Get a system notification when Inbox needs you or a Worker finishes.")}
+        </p>
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            name="browserNotifications"
+            checked={enabled}
+            disabled={!supported}
+            onChange={(event) => void toggle(event.target.checked)}
+          />
+          {t(enabled ? "Enabled" : "Disabled")}
+        </label>
+      </div>
+      {blocked && (
+        <p className="text-sm text-muted">
+          {t("Browser notifications are blocked by the browser.")}
+        </p>
+      )}
+    </section>
+  );
+}
 
 function ConfigBackup() {
   const { t } = useI18n();
@@ -203,6 +248,7 @@ export function GeneralTab() {
     <>
       <h4 className="mb-3">{t("Appearance")}</h4>
       <Appearance />
+      <NotificationsToggle />
       <ConfigBackup />
       <details
         className="group border-t border-line py-4"

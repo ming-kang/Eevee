@@ -19,6 +19,7 @@ import {
   toolAction,
   toolDiff,
   toolSummary,
+  usageTokens,
   workedOpen,
 } from "./transcript.ts";
 
@@ -782,4 +783,22 @@ test("live frames share the entire settled prefix array without rebuilding it", 
   assert.equal(first.prefix, settled.prefixItems);
   assert.equal(second.prefix, first.prefix);
   assert.notDeepEqual(first.tail, second.tail);
+});
+
+test("assistant items carry total token usage for the message meta row", () => {
+  assert.equal(usageTokens(undefined), undefined);
+  assert.equal(usageTokens({ totalTokens: 42 }), 42);
+  assert.equal(usageTokens({ input: 10, output: 5, cacheRead: 3 }), 18);
+  assert.equal(usageTokens({ totalTokens: 0, input: 0 }), undefined);
+  const settled = reduceSettledTranscript([
+    entry(1, [user]),
+    entry(2, [
+      {
+        ...reply,
+        usage: { input: 100, output: 25, cacheRead: 0, cacheWrite: 0, totalTokens: 125 },
+      },
+    ]),
+  ]);
+  const item = settled.finalItems.find((candidate) => candidate.kind === "assistant");
+  assert.equal(item?.kind === "assistant" ? item.tokens : undefined, 125);
 });

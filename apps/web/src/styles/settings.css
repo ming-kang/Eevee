@@ -135,6 +135,7 @@
   .provider-card h4 > svg { @apply size-4 text-accent; }
   .provider-card .error, .provider-modal .error { @apply mx-0; }
   .provider-fields { @apply grid min-w-0 grid-cols-2 gap-3; }
+  .provider-preset-note { @apply col-span-full text-xs font-medium text-accent; }
   .provider-key-form { @apply grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2; }
   .provider-secret { @apply relative min-w-0; }
   .provider-secret input { @apply pr-10; }

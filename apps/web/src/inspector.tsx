@@ -2,9 +2,13 @@ import type { Note, ProjectSummary, Ticket, Worker } from "@eevee/protocol";
 import {
   ChevronRight,
   FileText,
+  GripVertical,
   KanbanSquare,
   PanelRightClose,
+  Pin,
+  PinOff,
   Plus,
+  RotateCcw,
   Workflow,
 } from "lucide-react";
 import {
@@ -18,6 +22,15 @@ import {
 } from "react";
 import { api, useAction, useQuery } from "./api.ts";
 import type { BoardSelection } from "./board.ts";
+import {
+  type BoardOrder,
+  loadBoardOrder,
+  moveTicket,
+  saveBoardOrder,
+  sortDoneTickets,
+  sortOpenTickets,
+  togglePin,
+} from "./board-order.ts";
 import { TicketToggle, WorkerStatus } from "./board-shared.tsx";
 import type { DocumentTabs } from "./document-tabs.ts";
 import { Documents } from "./documents.tsx";
@@ -63,6 +76,13 @@ function Board({
     if (creating) titleInput.current?.focus({ preventScroll: true });
   }, [creating]);
   const action = useAction();
+  const [boardOrder, setBoardOrder] = useState<BoardOrder>(() => loadBoardOrder(projectId));
+  const [dragId, setDragId] = useState<string>();
+  const [dropId, setDropId] = useState<string>();
+  function applyOrder(next: BoardOrder) {
+    setBoardOrder(next);
+    saveBoardOrder(projectId, next);
+  }
 
   function submitTicket(openAfter: boolean) {
     const trimmed = title.trim();
@@ -78,6 +98,7 @@ function Board({
       setTitle("");
       setBody("");
       setProfile("");
+      applyOrder({ order: moveTicket(boardOrder.order, ticket.id, 0), pinned: boardOrder.pinned });
       if (openAfter) {
         setCreating(false);
         open({ kind: "ticket", id: ticket.id });
@@ -95,33 +116,82 @@ function Board({
     setCreating(false);
     titleInput.current?.blur();
   }
-  const { workerMap, ordered, openTickets, doneTickets, orphanWorkers } = useMemo(() => {
+  const { workerMap, openTickets, doneTickets, orphanWorkers } = useMemo(() => {
     const map = new Map(workers.map((item) => [item.id, item]));
     const linked = new Set<string>();
-    const sorted = [...tickets].sort((a, b) => b.updatedAt - a.updatedAt);
-    const openList: Ticket[] = [];
-    const doneList: Ticket[] = [];
-    for (const ticket of sorted) {
-      if (ticket.workerId) linked.add(ticket.workerId);
-      if (ticket.status === "open") openList.push(ticket);
-      else if (ticket.status === "done") doneList.push(ticket);
-    }
+    for (const ticket of tickets) if (ticket.workerId) linked.add(ticket.workerId);
     const orphans = workers.filter((worker) => !linked.has(worker.id));
     return {
       workerMap: map,
-      ordered: sorted,
-      openTickets: openList,
-      doneTickets: doneList,
+      openTickets: sortOpenTickets(tickets, boardOrder),
+      doneTickets: sortDoneTickets(tickets),
       orphanWorkers: orphans,
     };
-  }, [tickets, workers]);
+  }, [tickets, workers, boardOrder]);
+  const hasTickets = openTickets.length > 0 || doneTickets.length > 0;
   const showDone = doneOpen ?? !openTickets.length;
 
-  function ticketCard(ticket: Ticket) {
+  function ticketCard(ticket: Ticket, reorderable = false) {
     const worker = ticket.workerId ? workerMap.get(ticket.workerId) : undefined;
     const preview = ticket.progress?.trim() || ticket.body;
+    const pinned = boardOrder.pinned.includes(ticket.id);
     return (
-      <article className="ticket-card" data-status={ticket.status} key={ticket.id}>
+      <article
+        className="ticket-card"
+        data-status={ticket.status}
+        data-worker-status={worker?.status}
+        data-dragging={(reorderable && dragId === ticket.id) || undefined}
+        data-drop-target={
+          (reorderable && dropId === ticket.id && dragId !== ticket.id) || undefined
+        }
+        key={ticket.id}
+        onDragOver={
+          reorderable && dragId && dragId !== ticket.id
+            ? (event) => {
+                event.preventDefault();
+                setDropId(ticket.id);
+              }
+            : undefined
+        }
+        onDrop={
+          reorderable
+            ? (event) => {
+                event.preventDefault();
+                if (!dragId || dragId === ticket.id) return;
+                const ids = openTickets.map((item) => item.id);
+                const from = ids.indexOf(dragId);
+                const to = ids.indexOf(ticket.id);
+                if (from >= 0 && to >= 0)
+                  applyOrder({
+                    pinned: boardOrder.pinned,
+                    order: moveTicket(ids, dragId, to),
+                  });
+                setDragId(undefined);
+                setDropId(undefined);
+              }
+            : undefined
+        }
+      >
+        {reorderable && (
+          <button
+            type="button"
+            className="icon ticket-grip"
+            draggable
+            aria-label={t("Drag to reorder ticket")}
+            title={t("Drag to reorder ticket")}
+            onDragStart={(event) => {
+              setDragId(ticket.id);
+              event.dataTransfer.effectAllowed = "move";
+              event.dataTransfer.setData("text/plain", ticket.id);
+            }}
+            onDragEnd={() => {
+              setDragId(undefined);
+              setDropId(undefined);
+            }}
+          >
+            <GripVertical />
+          </button>
+        )}
         <TicketToggle ticket={ticket} projectId={projectId} action={action} />
         <button
           type="button"
@@ -135,6 +205,24 @@ function Board({
           </span>
           {preview && <span className="ticket-progress">{preview}</span>}
         </button>
+        {reorderable && (
+          <button
+            type="button"
+            className="icon ticket-pin"
+            data-pinned={pinned || undefined}
+            aria-pressed={pinned}
+            aria-label={t(pinned ? "Unpin ticket" : "Pin ticket")}
+            title={t(pinned ? "Unpin ticket" : "Pin ticket")}
+            onClick={() =>
+              applyOrder({
+                order: boardOrder.order,
+                pinned: togglePin(boardOrder.pinned, ticket.id),
+              })
+            }
+          >
+            {pinned ? <PinOff /> : <Pin />}
+          </button>
+        )}
       </article>
     );
   }
@@ -143,23 +231,36 @@ function Board({
     <section className="board-list scroll" aria-label={t("Board")}>
       <div className="board-toolbar">
         <h2>{t("Tickets")}</h2>
-        <button
-          type="button"
-          className="icon button"
-          aria-label={t("New ticket")}
-          title={t("New ticket")}
-          aria-expanded={creating}
-          onClick={() => {
-            if (creating) {
-              cancelCreate();
-            } else {
-              setCreating(true);
-              requestAnimationFrame(() => titleInput.current?.focus({ preventScroll: true }));
-            }
-          }}
-        >
-          <Plus />
-        </button>
+        <span className="flex items-center gap-1">
+          {(boardOrder.order.length > 0 || boardOrder.pinned.length > 0) && (
+            <button
+              type="button"
+              className="icon ticket-order-reset"
+              aria-label={t("Reset ticket order")}
+              title={t("Reset ticket order")}
+              onClick={() => applyOrder({ order: [], pinned: [] })}
+            >
+              <RotateCcw />
+            </button>
+          )}
+          <button
+            type="button"
+            className="icon button"
+            aria-label={t("New ticket")}
+            title={t("New ticket")}
+            aria-expanded={creating}
+            onClick={() => {
+              if (creating) {
+                cancelCreate();
+              } else {
+                setCreating(true);
+                requestAnimationFrame(() => titleInput.current?.focus({ preventScroll: true }));
+              }
+            }}
+          >
+            <Plus />
+          </button>
+        </span>
       </div>
       <form
         className="ticket-form"
@@ -250,10 +351,10 @@ function Board({
         )}
       </form>
       <ErrorLine message={action.error} />
-      {!ordered.length && !orphanWorkers.length && (
+      {!hasTickets && !orphanWorkers.length && (
         <Empty>{t("No tickets yet. Type above and press Enter to add one.")}</Empty>
       )}
-      {openTickets.map(ticketCard)}
+      {openTickets.map((ticket) => ticketCard(ticket, true))}
       {orphanWorkers.map((item) => (
         <button
           type="button"
@@ -277,7 +378,7 @@ function Board({
           >
             <ChevronRight /> {t("Done ({count})", { count: doneTickets.length })}
           </button>
-          {showDone && doneTickets.map(ticketCard)}
+          {showDone && doneTickets.map((ticket) => ticketCard(ticket))}
         </section>
       )}
     </section>

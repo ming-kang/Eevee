@@ -1,5 +1,6 @@
 import {
   type ConversationViewPayload,
+  type InboxItem,
   MAX_ATTACHMENT_BYTES,
   MAX_MESSAGE_ATTACHMENTS,
   type MessageAttachment,
@@ -7,6 +8,7 @@ import {
   type Note,
   type ProjectSummary,
   parseConversationView,
+  type QueuedConversationInput,
   type RestoreRouterInputsResponse,
   type Ticket,
   type Worker,
@@ -14,9 +16,12 @@ import {
 import {
   ArrowRight,
   ArrowUp,
+  ChevronRight,
+  Clock,
   File,
   FileText,
   Paperclip,
+  Pencil,
   Reply,
   Square,
   Ticket as TicketIcon,
@@ -40,7 +45,12 @@ import {
 } from "./attachment-preview.tsx";
 import { type BoardSelection, workerNoticeSelection } from "./board.ts";
 import { insertMention, mentionGroups, type Suggestion } from "./composer-mentions.ts";
-import { pendingUserInputs, restoreQueuedText } from "./composer-queue.ts";
+import {
+  joinedRestoredText,
+  pendingUserInputs,
+  queuedRowText,
+  restoreQueuedText,
+} from "./composer-queue.ts";
 import {
   compactInvocation,
   filterSlashCommands,
@@ -49,10 +59,11 @@ import {
 } from "./composer-slash.ts";
 import { contextMeterState } from "./context-meter.ts";
 import { Transcript, useConversation, type WorkerNoticeResolver } from "./conversation.tsx";
-import { hasDraft, isLongPaste, routerDraftKey, routerDraftMessage } from "./drafts.ts";
+import { type Draft, hasDraft, isLongPaste, routerDraftKey, routerDraftMessage } from "./drafts.ts";
 import { useEscapeLayer } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
+import { InboxQuestionDock } from "./inbox.tsx";
 import { ModelCascader } from "./model-picker.tsx";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import { usePickerPopover } from "./picker-popover.ts";
@@ -381,6 +392,9 @@ const Composer = memo(function Composer({
   projectId,
   notes,
   tickets,
+  queued,
+  queueBusy,
+  onWithdrawQueued,
   model,
   entries,
   compacting,
@@ -398,6 +412,9 @@ const Composer = memo(function Composer({
   projectId: string;
   notes: Note[];
   tickets: Ticket[];
+  queued: readonly QueuedConversationInput[];
+  queueBusy: boolean;
+  onWithdrawQueued: (id: number) => Promise<RestoreRouterInputsResponse["restored"] | undefined>;
   model?: ModelChoice;
   entries?: ConversationViewPayload["entries"];
   compacting: boolean;
@@ -440,6 +457,10 @@ const Composer = memo(function Composer({
   const [dragOver, setDragOver] = useState(false);
   const dragDepth = useRef(0);
   const [preview, setPreview] = useState<AttachmentPreviewContent>();
+  const [queueOpen, setQueueOpen] = useState(true);
+  const [editing, setEditing] = useState(false);
+  const [detached, setDetached] = useState<Draft[]>([]);
+  const stash = useRef<Draft | undefined>(undefined);
   const files = useRef<HTMLInputElement>(null);
   const popup = useRef<HTMLFieldSetElement>(null);
   const slashId = useId();
@@ -586,6 +607,59 @@ const Composer = memo(function Composer({
     });
   }
 
+  function restoreStash() {
+    const saved = stash.current;
+    stash.current = undefined;
+    setEditing(false);
+    if (saved) store.change(() => saved);
+  }
+
+  async function editQueued(id: number) {
+    if (busy || queueBusy || stash.current) return;
+    const restored = await onWithdrawQueued(id);
+    if (!restored?.length) return;
+    stash.current = store.snapshot().draft;
+    setEditing(true);
+    setReference(undefined);
+    setSlash(undefined);
+    store.change((current) => ({ ...current, text: joinedRestoredText(restored) }));
+    textarea.current?.focus();
+  }
+
+  async function discardQueued(id: number) {
+    if (busy || queueBusy) return;
+    await onWithdrawQueued(id);
+  }
+
+  function cancelEdit() {
+    const current = store.snapshot().draft;
+    if (hasDraft(current)) setDetached((rows) => [...rows, current]);
+    restoreStash();
+    textarea.current?.focus();
+  }
+
+  function editDetached(index: number) {
+    if (busy || stash.current) return;
+    const row = detached[index];
+    if (!row) return;
+    stash.current = store.snapshot().draft;
+    setEditing(true);
+    setDetached((rows) => rows.filter((_, i) => i !== index));
+    setReference(undefined);
+    setSlash(undefined);
+    store.change(() => row);
+    textarea.current?.focus();
+  }
+
+  function sendDetached(index: number) {
+    const row = detached[index];
+    if (!row || busy || queueBusy) return;
+    void picker.run(async () => {
+      await api.sendRouterMessage(projectId, routerDraftMessage(row));
+      setDetached((rows) => rows.filter((_, i) => i !== index));
+    });
+  }
+
   function send() {
     if (picker.busy || !sendable || busy || stopping) return;
     if (readiness?.blocksRouter) {
@@ -594,7 +668,7 @@ const Composer = memo(function Composer({
     }
     setReference(undefined);
     setSlash(undefined);
-    void store.send(async (submitted) => {
+    const sent = store.send(async (submitted) => {
       const compact = compactInvocation(submitted.text);
       if (!compact) return api.sendRouterMessage(projectId, routerDraftMessage(submitted));
       if (submitted.attachments.length) throw new Error(t("Remove attachments before compacting."));
@@ -606,6 +680,10 @@ const Composer = memo(function Composer({
       }
       return result;
     });
+    void sent.then(() => {
+      const snapshot = store.snapshot();
+      if (stash.current && !snapshot.error && !hasDraft(snapshot.draft)) restoreStash();
+    });
   }
 
   return (
@@ -616,6 +694,103 @@ const Composer = memo(function Composer({
         send();
       }}
     >
+      {(queued.length > 0 || detached.length > 0 || editing) && (
+        <section className="composer-queue queue-tray" aria-label={t("Pending messages")}>
+          <button
+            type="button"
+            className="queue-tray-toggle"
+            aria-expanded={queueOpen}
+            onClick={() => setQueueOpen((open) => !open)}
+          >
+            <ChevronRight className={queueOpen ? "rotate-90" : undefined} aria-hidden="true" />
+            <Clock aria-hidden="true" />
+            <span>{t("{count} queued messages", { count: queued.length + detached.length })}</span>
+          </button>
+          {queueOpen && (
+            <ul>
+              {queued.map((input) => {
+                const label = queuedRowText(input, t("Attachment"));
+                return (
+                  <li key={input.id}>
+                    <span className="queue-tray-text" title={label}>
+                      {label}
+                    </span>
+                    <button
+                      type="button"
+                      className="icon queue-tray-action"
+                      aria-label={t("Edit queued message")}
+                      title={t("Edit queued message")}
+                      disabled={busy || queueBusy || editing}
+                      onClick={() => void editQueued(input.id)}
+                    >
+                      <Pencil />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon queue-tray-action"
+                      aria-label={t("Remove queued message")}
+                      title={t("Remove queued message")}
+                      disabled={busy || queueBusy}
+                      onClick={() => void discardQueued(input.id)}
+                    >
+                      <X />
+                    </button>
+                  </li>
+                );
+              })}
+              {detached.map((row, index) => {
+                const label = queuedRowText(row, t("Attachment"));
+                return (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: detached rows are plain drafts without ids.
+                  <li key={`detached:${index}`}>
+                    <span className="queue-tray-text" title={label}>
+                      {label}
+                    </span>
+                    <button
+                      type="button"
+                      className="icon queue-tray-action"
+                      aria-label={t("Send message")}
+                      title={t("Send message")}
+                      disabled={busy || queueBusy}
+                      onClick={() => sendDetached(index)}
+                    >
+                      <ArrowUp />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon queue-tray-action"
+                      aria-label={t("Edit queued message")}
+                      title={t("Edit queued message")}
+                      disabled={busy || queueBusy || editing}
+                      onClick={() => editDetached(index)}
+                    >
+                      <Pencil />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon queue-tray-action"
+                      aria-label={t("Dismiss")}
+                      title={t("Dismiss")}
+                      disabled={busy || queueBusy}
+                      onClick={() => setDetached((rows) => rows.filter((_, i) => i !== index))}
+                    >
+                      <X />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {editing && (
+            <div className="queue-editing">
+              <span>{t("Editing queued message")}</span>
+              <button type="button" className="button" disabled={busy} onClick={cancelEdit}>
+                {t("Cancel edit")}
+              </button>
+            </div>
+          )}
+        </section>
+      )}
       <fieldset
         className="composer-box"
         aria-label={t("Router composer")}
@@ -929,6 +1104,11 @@ const Composer = memo(function Composer({
           </div>
         </div>
       </fieldset>
+      {!text && !attachments.length && !replyQuote && (
+        <p className="composer-tips">
+          {t("Type / for commands, @ to reference notes, tickets and files")}
+        </p>
+      )}
       <ErrorLine
         message={error || picker.error || storageError || (reference ? matches.error : undefined)}
       />
@@ -954,6 +1134,7 @@ export const Router = memo(function Router({
   running,
   failed,
   pendingInbox,
+  questionItem,
   openInbox,
   quote,
   quoteRequest,
@@ -977,6 +1158,7 @@ export const Router = memo(function Router({
   running: boolean;
   failed: boolean;
   pendingInbox: number;
+  questionItem?: InboxItem;
   openInbox: () => void;
   quote: (text: string) => void;
   quoteRequest?: { text: string };
@@ -1023,9 +1205,25 @@ export const Router = memo(function Router({
     },
     [run, draftKey],
   );
-  const withdrawQueued = useCallback(
-    (id: number) => restore(() => api.withdrawRouterInput(projectId, id)),
-    [restore, projectId],
+  const [queueBusy, setQueueBusy] = useState(false);
+  const withdrawQueuedInput = useCallback(
+    async (id: number) => {
+      if (getDraftStore(draftKey).snapshot().busy) return undefined;
+      setQueueBusy(true);
+      try {
+        const { restored } = await api.withdrawRouterInput(projectId, id);
+        return restored;
+      } catch (withdrawError) {
+        showToast(
+          "Action failed: {message}",
+          withdrawError instanceof Error ? withdrawError.message : String(withdrawError),
+        );
+        return undefined;
+      } finally {
+        setQueueBusy(false);
+      }
+    },
+    [draftKey, projectId],
   );
   const stopRouter = useCallback(
     () => restore(() => api.stopRouter(projectId)),
@@ -1109,7 +1307,7 @@ export const Router = memo(function Router({
         </div>
       </header>
       <ErrorLine message={actionError || error || connectionError} />
-      {pendingInbox > 0 && (
+      {pendingInbox > 0 && !questionItem && (
         <button className="pending-inbox" type="button" onClick={openInbox}>
           <span className="attention-dot" aria-hidden="true" />
           <span className="truncate">{t("{count} pending in Inbox", { count: pendingInbox })}</span>
@@ -1123,9 +1321,6 @@ export const Router = memo(function Router({
           view={view}
           hidden={hidden}
           mode="chat"
-          queued={queued}
-          withdrawing={busy}
-          onWithdrawQueued={withdrawQueued}
           quote={quote}
           openQuoteAnchor={openQuoteAnchor}
           retry={enabled && failed ? retryAction : undefined}
@@ -1136,10 +1331,21 @@ export const Router = memo(function Router({
         />
       </PanelBoundary>
       <div className="composer-dock" data-has-messages={!!view?.entries.length || !!queued.length}>
+        {questionItem && (
+          <InboxQuestionDock
+            projectId={projectId}
+            item={questionItem}
+            moreCount={Math.max(0, pendingInbox - 1)}
+            openInbox={openInbox}
+          />
+        )}
         <Composer
           projectId={projectId}
           notes={notes}
           tickets={tickets}
+          queued={queued}
+          queueBusy={queueBusy}
+          onWithdrawQueued={withdrawQueuedInput}
           hidden={hidden}
           quoteRequest={quoteRequest}
           textarea={textarea}

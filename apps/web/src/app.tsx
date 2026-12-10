@@ -42,6 +42,13 @@ import {
   useStream,
 } from "./api.ts";
 import { THEME_PRESET_LABELS, ThemeToggle } from "./appearance.tsx";
+import {
+  attentionBadge,
+  attentionEvents,
+  attentionTitle,
+  notificationsEnabled,
+  notifyAttention,
+} from "./attention.ts";
 import { activeBoardWork, type BoardSelection, resolveBoardSelection } from "./board.ts";
 import {
   documentTabsKey,
@@ -905,6 +912,9 @@ function Workbench({
               running={state?.router.activity === "running"}
               failed={state?.router.activity === "failed"}
               pendingInbox={pending}
+              questionItem={items.find(
+                (item) => item.status === "pending" && item.kind === "question",
+              )}
               openInbox={openInbox}
               quote={quote}
               quoteRequest={quoteRequest}
@@ -1096,6 +1106,37 @@ export function App() {
     }, []),
   );
   const [selected, setSelected] = useState(() => readStorage(projectKey));
+  const previousActivity = useRef<ProjectActivity>({});
+  useEffect(() => {
+    document.title = attentionTitle(attentionBadge(activity));
+    const events = attentionEvents(previousActivity.current, activity);
+    previousActivity.current = activity;
+    if (!events.length || !notificationsEnabled() || document.visibilityState !== "hidden") return;
+    for (const event of events) {
+      const projectName = projects.find(({ id }) => id === event.projectId)?.title ?? "Eevee";
+      if (event.kind === "inbox")
+        notifyAttention(
+          "Eevee",
+          t("{count} new Inbox items in {project}", {
+            count: event.count,
+            project: projectName,
+          }),
+          `inbox:${event.projectId}`,
+        );
+      else if (event.kind === "worker-failed")
+        notifyAttention(
+          "Eevee",
+          t("Worker failed in {project}", { project: projectName }),
+          `worker-failed:${event.projectId}`,
+        );
+      else
+        notifyAttention(
+          "Eevee",
+          t("Worker finished in {project}", { project: projectName }),
+          `worker-finished:${event.projectId}`,
+        );
+    }
+  }, [activity, projects, t]);
   const [dialog, setDialog] = useState<AppDialog>();
   const [overlay, setOverlay] = useState<Overlay>();
   useEffect(() => {

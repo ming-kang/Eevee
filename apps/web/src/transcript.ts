@@ -66,6 +66,7 @@ export type Prose = {
   thinking?: string;
   thinkingActive?: boolean;
   speed?: number;
+  tokens?: number;
   completion?: "length" | "aborted" | "empty";
 };
 
@@ -416,6 +417,7 @@ function reduceMessagesSlice(
           message.errorMessage || message.stopReason === "aborted"
             ? undefined
             : settledTps(message.usage?.output, message.durationMs);
+        const tokens = usageTokens(message.usage);
         items.push({
           kind: "assistant",
           key,
@@ -426,6 +428,7 @@ function reduceMessagesSlice(
           ...(at !== undefined ? { at } : {}),
           ...(thinking ? { thinking } : {}),
           ...(speed === undefined ? {} : { speed }),
+          ...(tokens === undefined ? {} : { tokens }),
         });
       }
       for (const call of calls) addCall(call.id, call.name, call.arguments, at);
@@ -1015,6 +1018,25 @@ export function findMatches(items: readonly TranscriptItem[], query: string): Fi
     }
   }
   return matches;
+}
+
+export function usageTokens(
+  usage:
+    | {
+        readonly totalTokens?: number;
+        readonly input?: number;
+        readonly output?: number;
+        readonly cacheRead?: number;
+        readonly cacheWrite?: number;
+      }
+    | undefined,
+): number | undefined {
+  if (!usage) return undefined;
+  if (typeof usage.totalTokens === "number" && usage.totalTokens > 0) return usage.totalTokens;
+  const parts = [usage.input, usage.output, usage.cacheRead, usage.cacheWrite].filter(
+    (value): value is number => typeof value === "number" && value > 0,
+  );
+  return parts.length ? parts.reduce((sum, value) => sum + value, 0) : undefined;
 }
 
 export function workedOpen(item: Worked, userChoice?: boolean, revealingMatch = false): boolean {

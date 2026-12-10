@@ -378,15 +378,6 @@
   .message:is(:hover, :focus-within) > .row-time,
   .worked-toggle:is(:hover, :focus-visible) > .row-time,
   .notice:is(:hover, :focus-within) .row-time { opacity: 1; }
-  .pending-message {
-    @apply border border-dashed border-line-strong opacity-80;
-    background: color-mix(in oklab, var(--ev-fill) 65%, transparent);
-  }
-  .pending-meta { @apply mt-1.5 flex items-center justify-end gap-1.5 text-xs text-muted; }
-  .pending-status { @apply inline-flex items-center gap-1; }
-  .pending-status > svg { @apply size-3; }
-  .pending-edit { @apply inline-flex size-5 items-center justify-center rounded-md text-muted transition-colors hover:bg-canvas hover:text-ink; }
-  .pending-edit > svg { @apply size-3; }
   .user-reply-quote {
     @apply mb-2 rounded-lg px-2.5 py-1.5 text-xs leading-snug text-muted ring-1 ring-inset ring-line;
     background: color-mix(in oklab, var(--ev-canvas) 62%, transparent);
@@ -596,6 +587,13 @@
   .composer-queue-label { @apply shrink-0 text-muted; }
   .composer-queue .icon { @apply ml-auto size-7 shrink-0; }
   .composer-queue svg { @apply size-3; }
+  .queue-tray { @apply mx-0 w-full max-w-none px-0 pb-1; }
+  .queue-tray-toggle { @apply flex min-h-7 items-center gap-1.5 rounded-md px-1.5 text-xs font-medium text-muted transition-colors hover:bg-fill hover:text-ink; }
+  .queue-tray-toggle > svg { @apply size-3.5 shrink-0 transition-transform; }
+  .queue-tray-text { @apply min-w-0 flex-1 truncate; }
+  .queue-editing { @apply flex items-center justify-between gap-2 px-1.5 py-1 text-xs text-muted; }
+  .queue-editing .button { @apply min-h-6 px-2 text-xs; }
+  .composer-tips { @apply px-4 pt-1.5 text-center text-xs text-subtle; }
   .composer-box {
     @apply relative min-w-0 rounded-2xl border border-transparent bg-surface transition-colors;
     box-shadow: var(--ev-shadow-panel);
@@ -690,6 +688,12 @@
   .inbox-option small, .inbox-option summary { @apply text-muted; }
   .inbox-option small { @apply block; }
   .inbox-option details { @apply ml-6 text-sm; }
+  .inbox-dock { @apply mx-auto w-full max-w-(--ev-chat-max) shrink-0 px-(--ev-gutter) pt-3; }
+  .inbox-dock-header { @apply mb-2 flex items-center justify-between gap-2; }
+  .inbox-dock-kicker { @apply flex items-center gap-2 text-xs font-semibold text-ink; }
+  .inbox-dock-more { @apply inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-muted transition-colors hover:bg-fill hover:text-ink; }
+  .inbox-dock-more svg { @apply size-3.5; }
+  .inbox-dock .inbox-question-form { @apply rounded-xl border border-line bg-surface p-3; box-shadow: var(--ev-shadow-panel); }
 
   .document-tabs { @apply flex h-(--ev-subheader-h) min-w-0 shrink-0 items-center gap-1.5 border-b border-line bg-canvas px-2; }
   .document-tab-strip {
@@ -891,6 +895,14 @@
   .ticket-toggle { @apply rounded-full hover:text-accent; }
   .ticket-toggle[data-status="done"] { @apply text-accent; }
   .ticket-card .ticket-toggle { @apply mt-1; }
+  .ticket-grip { @apply mt-1.5 size-6 shrink-0 cursor-grab text-subtle opacity-0 transition-opacity hover:text-ink active:cursor-grabbing; }
+  .ticket-card:hover .ticket-grip, .ticket-grip:focus-visible { @apply opacity-100; }
+  .ticket-pin { @apply mt-1 size-6 shrink-0 text-subtle opacity-0 transition-opacity hover:text-ink; }
+  .ticket-card:hover .ticket-pin, .ticket-pin:focus-visible { @apply opacity-100; }
+  .ticket-pin[data-pinned="true"] { @apply text-accent opacity-100; }
+  .ticket-card[data-dragging="true"] { @apply opacity-50; }
+  .ticket-card[data-drop-target="true"] { box-shadow: inset 0 2px 0 var(--ev-accent); }
+  .ticket-card[data-worker-status="failed"] { border-left: 2px solid var(--ev-danger); }
   .ticket-open { @apply min-w-0 flex-1 rounded-lg py-2.5 pr-1 text-left; }
   .ticket-title { @apply text-sm font-semibold text-ink; }
   .ticket-card[data-status="done"] .ticket-title { @apply text-muted; }

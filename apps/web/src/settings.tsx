@@ -32,10 +32,16 @@ import {
   Workflow,
   X,
 } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { api, invalidateQueryCache, useAction, useQuery } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
+import {
+  emptyMcpForm,
+  type McpFormState,
+  mcpConfigFromForm,
+  mcpFormFromConfig,
+} from "./mcp-form.ts";
 import { ModelCascader } from "./model-picker.tsx";
 import {
   type BuiltinProfileId,
@@ -46,6 +52,7 @@ import {
 } from "./model-profiles-core.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import { OAuthPanel } from "./providers/auth.tsx";
+import { HeadersEditor } from "./providers/fields.tsx";
 import { ProvidersTab } from "./providers/workspace.tsx";
 import { refreshReadiness } from "./readiness.tsx";
 import { Select } from "./select.tsx";
@@ -551,11 +558,6 @@ function SkillsTab() {
   );
 }
 
-const mcpExamples = {
-  stdio: { type: "stdio", command: "", args: [] },
-  http: { type: "http", url: "", headers: {} },
-};
-const format = (value: unknown) => JSON.stringify(value, null, 2);
 const mcpStatuses = {
   idle: "Idle",
   connecting: "Connecting…",
@@ -681,29 +683,18 @@ function McpForm({
   const { t } = useI18n();
   const [selected, setSelected] = useState("");
   const [name, setName] = useState("");
-  const [config, setConfig] = useState(format(mcpExamples.stdio));
+  const [form, setForm] = useState<McpFormState>(() => emptyMcpForm());
+  const nextEnvId = useRef(0);
   const remove = useAction();
-  const exposure = useAction();
-  function setExposure(value: string) {
-    void exposure.run(async () => {
-      const input: unknown = JSON.parse(config);
-      if (typeof input !== "object" || input === null || Array.isArray(input)) {
-        throw new Error(t("Invalid MCP server configuration."));
-      }
-      setConfig(format({ ...input, exposure: value || undefined }));
-    });
+  function update(patch: Partial<McpFormState>) {
+    setForm((current) => ({ ...current, ...patch }));
   }
-  let currentExposure: unknown;
-  try {
-    const input: unknown = JSON.parse(config);
-    if (typeof input === "object" && input !== null && "exposure" in input) {
-      currentExposure = input.exposure;
-    }
-  } catch {}
   function open(next: string) {
     setSelected(next);
     setName(next);
-    setConfig(format(configs[next] ?? mcpExamples.stdio));
+    const nextForm = mcpFormFromConfig(configs[next]);
+    setForm(nextForm);
+    nextEnvId.current = nextForm.envRows.reduce((max, row) => Math.max(max, row.id + 1), 0);
   }
   return (
     <div className="stack">
@@ -775,19 +766,14 @@ function McpForm({
       </div>
       <SettingsForm
         label="Save server"
-        values={config}
+        values={form}
         save={async () => {
           const id = name.trim();
           if (!id) throw new Error(t("Server name is required."));
-          let input: unknown;
-          try {
-            input = JSON.parse(config);
-          } catch (cause) {
-            throw new Error(t("Enter valid JSON for the MCP configuration."), { cause });
-          }
+          const built = mcpConfigFromForm(form, t);
           let parsed: McpServerEntryInput;
           try {
-            parsed = parseWithSchema(McpServerEntryInputSchema, input, "MCP configuration");
+            parsed = parseWithSchema(McpServerEntryInputSchema, built, "MCP configuration");
           } catch (cause) {
             throw new Error(t("Invalid MCP server configuration."), { cause });
           }
@@ -806,49 +792,163 @@ function McpForm({
             onChange={(event) => setName(event.target.value)}
           />
         </label>
-        {!selected && (
-          <div className="flex gap-2">
-            <button
-              className="button"
-              type="button"
-              onClick={() => setConfig(format(mcpExamples.stdio))}
-            >
-              {t("stdio")}
-            </button>
-            <button
-              className="button"
-              type="button"
-              onClick={() => setConfig(format(mcpExamples.http))}
-            >
-              {t("HTTP")}
-            </button>
-          </div>
+        <div className="field">
+          <span>{t("Transport")}</span>
+          <fieldset className="segments" aria-label={t("Transport")}>
+            {(["stdio", "http"] as const).map((transport) => (
+              <button
+                key={transport}
+                type="button"
+                className="tab"
+                aria-pressed={form.transport === transport}
+                onClick={() => update({ transport })}
+              >
+                {t(transport === "http" ? "HTTP" : "stdio")}
+              </button>
+            ))}
+          </fieldset>
+        </div>
+        {form.transport === "stdio" ? (
+          <>
+            <label>
+              {t("Command")}
+              <input
+                name="mcpCommand"
+                className="font-mono"
+                spellCheck={false}
+                value={form.command}
+                onChange={(event) => update({ command: event.target.value })}
+                required
+              />
+            </label>
+            <label>
+              {t("Arguments (one per line)")}
+              <textarea
+                name="mcpArgs"
+                className="font-mono"
+                spellCheck={false}
+                rows={3}
+                value={form.argsText}
+                onChange={(event) => update({ argsText: event.target.value })}
+              />
+            </label>
+            <label>
+              {t("Working directory")}
+              <input
+                name="mcpCwd"
+                spellCheck={false}
+                value={form.cwd}
+                onChange={(event) => update({ cwd: event.target.value })}
+              />
+            </label>
+            <div className="grid gap-2">
+              <span className="font-medium">{t("Environment variables")}</span>
+              {form.envRows.map((row, index) => (
+                <div key={row.id} className="flex items-center gap-2">
+                  <input
+                    name={`mcpEnvName-${row.id}`}
+                    aria-label={t("Variable name {count}", { count: index + 1 })}
+                    placeholder={t("Name")}
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="font-mono"
+                    value={row.name}
+                    onChange={(event) =>
+                      update({
+                        envRows: form.envRows.map((item) =>
+                          item.id === row.id ? { ...item, name: event.target.value } : item,
+                        ),
+                      })
+                    }
+                  />
+                  <input
+                    name={`mcpEnvValue-${row.id}`}
+                    aria-label={t("Variable value {count}", { count: index + 1 })}
+                    placeholder={t("Value")}
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="font-mono"
+                    value={row.value}
+                    onChange={(event) =>
+                      update({
+                        envRows: form.envRows.map((item) =>
+                          item.id === row.id ? { ...item, value: event.target.value } : item,
+                        ),
+                      })
+                    }
+                  />
+                  <button
+                    type="button"
+                    className="icon"
+                    aria-label={t("Remove variable {count}", { count: index + 1 })}
+                    onClick={() =>
+                      update({ envRows: form.envRows.filter((item) => item.id !== row.id) })
+                    }
+                  >
+                    <Trash2 />
+                  </button>
+                </div>
+              ))}
+              <button
+                type="button"
+                className="button justify-self-start"
+                onClick={() => {
+                  const id = nextEnvId.current++;
+                  update({ envRows: [...form.envRows, { id, name: "", value: "" }] });
+                }}
+              >
+                <Plus /> {t("Add variable")}
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <label>
+              {t("Server URL")}
+              <input
+                type="url"
+                name="mcpUrl"
+                spellCheck={false}
+                value={form.url}
+                onChange={(event) => update({ url: event.target.value })}
+                required
+              />
+            </label>
+            <div className="grid gap-2">
+              <span className="font-medium">{t("Headers")}</span>
+              <HeadersEditor rows={[...form.headers]} change={(headers) => update({ headers })} />
+            </div>
+          </>
         )}
+        <label>
+          {t("Description")}
+          <input
+            name="mcpDescription"
+            value={form.description}
+            onChange={(event) => update({ description: event.target.value })}
+          />
+        </label>
         <div className="field">
           <span>{t("Tool exposure")}</span>
           <Select
             variant="field"
             ariaLabel={t("Tool exposure")}
-            value={typeof currentExposure === "string" ? currentExposure : ""}
+            value={form.exposure}
             options={[
               { value: "", label: t("Default") },
               ...MCP_EXPOSURES.map((value) => ({ value, label: t(mcpExposures[value]) })),
             ]}
-            onChange={setExposure}
+            onChange={(value) => update({ exposure: value })}
           />
         </div>
-        <ErrorLine message={exposure.error} />
-        <label>
-          {t("Configuration")}
-          <textarea
-            name="mcpServerConfig"
-            className="font-mono"
-            spellCheck={false}
-            rows={9}
-            value={config}
-            onChange={(event) => setConfig(event.target.value)}
-            required
-          />
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            name="mcpEnabled"
+            checked={form.enabled}
+            onChange={(event) => update({ enabled: event.target.checked })}
+          />{" "}
+          {t("Enabled")}
         </label>
       </SettingsForm>
       {selected && (
@@ -861,7 +961,7 @@ function McpForm({
               await globalMcp.deleteServer(selected);
               setSelected("");
               setName("");
-              setConfig(format(mcpExamples.stdio));
+              setForm(emptyMcpForm());
               refresh();
             })
           }

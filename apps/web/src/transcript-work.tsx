@@ -51,13 +51,18 @@ function useCopyFeedback(text: string) {
 
 function formatAssistantMeta(
   t: ReturnType<typeof useI18n>["t"],
+  locale: string,
   model?: string,
   durationMs?: number,
   speed?: number,
+  tokens?: number,
 ) {
   return [
     model,
     durationMs !== undefined ? duration(durationMs) : undefined,
+    tokens !== undefined
+      ? t("{count} tokens", { count: new Intl.NumberFormat(locale).format(tokens) })
+      : undefined,
     speed !== undefined ? t("{speed} tok/s", { speed }) : undefined,
   ].filter((part): part is string => Boolean(part));
 }
@@ -124,13 +129,15 @@ export const AssistantChatMeta = memo(function AssistantChatMeta({
   model,
   durationMs,
   speed,
+  tokens,
 }: {
   model?: string;
   durationMs?: number;
   speed?: number;
+  tokens?: number;
 }) {
-  const { t } = useI18n();
-  const meta = formatAssistantMeta(t, model, durationMs, speed);
+  const { t, locale } = useI18n();
+  const meta = formatAssistantMeta(t, locale, model, durationMs, speed, tokens);
   if (!meta.length) return null;
   return (
     <footer className="message-meta tabular-nums">
@@ -148,17 +155,19 @@ export const AssistantFooter = memo(function AssistantFooter({
   model,
   durationMs,
   speed,
+  tokens,
   quote,
 }: {
   text: string;
   model?: string;
   durationMs?: number;
   speed?: number;
+  tokens?: number;
   quote?: (text: string) => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { feedback, copy } = useCopyFeedback(text);
-  const meta = formatAssistantMeta(t, model, durationMs, speed);
+  const meta = formatAssistantMeta(t, locale, model, durationMs, speed, tokens);
   return (
     <footer className="assistant-footer">
       <button
