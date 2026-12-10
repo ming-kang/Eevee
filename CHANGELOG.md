@@ -5,6 +5,11 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 ## [Unreleased]
 
 ### Added
+- Ordered send gates in the Router composer: blocked, image-incapable-model, too-long, attaching, and empty-draft reasons now surface as a specific tip (flashing for 2s when the disabled send button is pressed) instead of a silently disabled button; very long messages are sent as a file attachment.
+- Send shortcut preference in Settings → General (`Enter` or `Mod+Enter`; touch devices always use `Mod+Enter`), plus a global `Mod+Shift+Backspace` shortcut to stop the Router.
+- Tool rows now name their operand (file basename, search pattern, MCP server/tool), show per-step duration for slower calls, and groups containing waiting or failed steps reopen automatically.
+- Live phase labels are debounced so Thinking/Running/Generating no longer flicker, the live Worked steps pane only auto-scrolls while pinned to the bottom, and off-screen shine animations pause via IntersectionObserver.
+- Hover states for buttons, rows, and pickers now also apply while their popup is open (`can-hover-or-open`), fixing sticky hover on touch devices.
 - Attention badge in the tab title counts pending Inbox items across projects, with opt-in browser notifications (Settings → General) when Inbox needs attention or a Worker finishes or fails while the tab is hidden.
 - Known provider hosts in the Custom provider form now auto-fill display name, provider ID, and API type from presets (OpenAI, Anthropic, Google AI, DeepSeek, Moonshot, and more), with manual edits respected.
 - Queued Router messages now live in a foldable tray above the composer: edit one in place (your draft is stashed and restored on send), remove it, or cancel an edit back to a detached row you can re-send. Message meta rows also show total tokens.

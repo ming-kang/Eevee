@@ -338,6 +338,7 @@ const shortcutGroups: ReadonlyArray<{
     title: "Create",
     rows: [
       ["Mod+I", "Focus composer"],
+      ["Mod+Shift+Backspace", "Stop Router"],
       ["Enter / Shift+Enter", "Send message / insert a line break"],
       ["Tab", "Choose a composer reference"],
       ["Mod+S", "Save note"],

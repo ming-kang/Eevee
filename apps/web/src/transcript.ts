@@ -28,6 +28,7 @@ export type ToolStep = {
     | "failed"
     | "unpaired";
   at?: number;
+  durationMs?: number;
 };
 
 export type ThoughtStep = {
@@ -241,7 +242,13 @@ function reduceMessagesSlice(
   function finishGroup(hasReply: boolean, running = false) {
     if (!group) return;
     group.live = running;
-    group.autoOpen = running || !hasReply;
+    group.autoOpen =
+      running ||
+      !hasReply ||
+      group.steps.some(
+        (step) =>
+          step.kind !== "thought" && (step.status === "failed" || step.status === "waiting"),
+      );
     if (group.startedAt !== undefined && workEndedAt !== undefined) {
       group.durationMs = Math.max(0, workEndedAt - group.startedAt);
     }
@@ -281,6 +288,9 @@ function reduceMessagesSlice(
             }
           : {}),
         at: result?.timestamp ?? at,
+        ...(result && at !== undefined && result.timestamp !== undefined && result.timestamp >= at
+          ? { durationMs: result.timestamp - at }
+          : {}),
       },
       at,
       id,
@@ -947,6 +957,40 @@ function actionLabel(label: ToolActionLabel, inProgress: boolean) {
   return typeof label === "string" ? label : inProgress ? label.doing : label.done;
 }
 
+function shortOperand(value: string, max = 32): string {
+  return value.length > max ? `${value.slice(0, max - 1)}…` : value;
+}
+
+export function toolOperandVerb(
+  name: string,
+  step: Pick<ToolStep, "args" | "details"> & { status?: ToolStep["status"] },
+  inProgress: boolean,
+): string | undefined {
+  const args = step.args ?? {};
+  const text = (key: string) => (typeof args[key] === "string" ? args[key] : undefined);
+  const path = text("path");
+  const base = path?.split(/[\\/]/).pop();
+  if (base && (name === "read" || name === "edit" || name === "write")) {
+    const verbs =
+      name === "read"
+        ? ["Reading", "Read"]
+        : name === "edit"
+          ? ["Editing", "Edited"]
+          : ["Creating", "Created"];
+    return `${inProgress ? verbs[0] : verbs[1]} ${shortOperand(base)}`;
+  }
+  if (name === "grep") {
+    const pattern = text("pattern");
+    if (pattern) return `${inProgress ? "Searching" : "Searched"} ${shortOperand(pattern)}`;
+  }
+  if (name.startsWith("mcp__")) {
+    const [server, ...rest] = name.slice(5).split("__");
+    const tool = rest.join("__");
+    if (server && tool) return `${inProgress ? "Calling" : "Called"} ${tool} on ${server}`;
+  }
+  return undefined;
+}
+
 export function toolAction(
   name: string,
   step?: Pick<ToolStep, "args" | "details"> & { status?: ToolStep["status"] },
@@ -966,6 +1010,10 @@ export function toolAction(
     const action = asRecord(step?.args).action;
     if (typeof action === "string" && Object.hasOwn(manage, action))
       return actionLabel(manage[action as keyof typeof manage], inProgress);
+  }
+  if (step) {
+    const operand = toolOperandVerb(name, step, inProgress);
+    if (operand) return operand;
   }
   const label = Object.hasOwn(toolActions, name)
     ? toolActions[name as keyof typeof toolActions]
@@ -1002,11 +1050,15 @@ export function findMatches(items: readonly TranscriptItem[], query: string): Fi
           continue;
         }
         for (const part of [step, ...(step.children ?? [])]) {
+          const action = toolAction(part.name, part);
+          const operand =
+            action !== undefined &&
+            toolOperandVerb(part.name, part, toolInProgress(part.status)) !== undefined;
           collect(
             [
               part.name,
-              toolAction(part.name, part),
-              toolSummary(part),
+              action,
+              operand ? undefined : toolSummary(part),
               toolDiff(part),
               part.output,
             ].join("\n"),

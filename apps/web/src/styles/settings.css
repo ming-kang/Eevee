@@ -22,7 +22,7 @@
   .appearance .segments .tab { @apply min-w-18; }
   .appearance .segments.appearance-size { @apply flex w-fit items-center gap-0; }
   .appearance .segments.appearance-size .tab { @apply min-w-0 flex-none rounded-md px-1.5 py-1; }
-  .appearance .segments.appearance-size .tab:disabled { @apply opacity-40 hover:bg-transparent; }
+  .appearance .segments.appearance-size .tab:disabled { @apply opacity-40 can-hover-or-open:bg-transparent; }
   .appearance-size input {
     @apply w-12 flex-none border-0 bg-transparent px-0 py-1 text-center text-sm text-ink outline-none;
     appearance: textfield;
@@ -42,7 +42,7 @@
     @apply grid min-w-0 gap-2.5 border border-line-strong p-3 text-left font-semibold;
     border-radius: var(--ev-radius-card);
   }
-  .appearance-preset:hover { @apply border-accent; }
+  .appearance-preset:is(:hover, [aria-expanded="true"]) { @apply border-accent; }
   .appearance-preset[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--ev-accent); }
   .appearance-swatches { @apply grid h-8 grid-cols-5 overflow-hidden rounded border border-line-strong; }
   .settings-content h3:not(.settings-heading) { @apply text-sm; }
@@ -107,7 +107,7 @@
   .provider-search input { @apply py-1.5 pl-8; }
   .provider-list { @apply grid content-start gap-1 p-0.5; }
   .provider-list-row { @apply grid gap-1.5 rounded-lg border border-transparent p-2 text-left; }
-  .provider-list-row:hover { background: var(--ev-hover); }
+  .provider-list-row:is(:hover, [aria-expanded="true"]) { background: var(--ev-hover); }
   .provider-list-row[aria-current="true"] { background: var(--ev-accent-soft); border-color: var(--ev-accent); }
   .provider-list-name { @apply flex min-w-0 items-center gap-2 font-semibold; }
   .provider-list-meta { @apply flex flex-wrap gap-1 pl-3.5; }
@@ -162,7 +162,7 @@
   }
   .provider-secret .icon { @apply absolute top-1/2 right-1 -translate-y-1/2; }
   .provider-oauth { @apply grid gap-2 border-t border-line pt-2; }
-  .provider-advanced > summary { @apply rounded py-1 text-sm font-medium text-muted hover:text-ink; }
+  .provider-advanced > summary { @apply rounded py-1 text-sm font-medium text-muted can-hover-or-open:text-ink; }
   .provider-advanced[open] > :not(summary) { @apply mt-2; }
   .provider-header-row { @apply grid grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_auto] items-center gap-2; }
   .provider-model-list { @apply max-h-72 rounded-lg border border-line; }
@@ -191,7 +191,7 @@
   .thinking-chip {
     @apply inline-flex h-7 items-center gap-1 rounded-md border border-transparent px-2 font-mono text-xs text-muted;
   }
-  .thinking-chip:hover:not(:disabled) { @apply text-ink; background: var(--ev-hover); }
+  .thinking-chip:is(:hover, [aria-expanded="true"]):not(:disabled) { @apply text-ink; background: var(--ev-hover); }
   .thinking-chip:disabled { @apply cursor-not-allowed opacity-60; }
   .thinking-chip[data-state="off"] { color: var(--ev-subtle); }
   .thinking-chip[data-state="off"] .thinking-chip-level { text-decoration: line-through; }
@@ -204,7 +204,7 @@
   .thinking-edit { @apply flex flex-wrap items-center gap-2 rounded-md border border-line bg-surface px-2.5 py-1.5 text-sm; }
   .thinking-edit > .font-mono { @apply text-xs text-muted; }
   .thinking-segment { @apply inline-flex overflow-hidden rounded-md border border-line; }
-  .thinking-segment button { @apply px-2.5 py-1 text-xs text-muted hover:text-ink; }
+  .thinking-segment button { @apply px-2.5 py-1 text-xs text-muted can-hover-or-open:text-ink; }
   .thinking-segment button[aria-pressed="true"] { @apply bg-fill font-medium text-ink; }
   .thinking-edit input { @apply h-7 min-w-0 flex-1 px-2 font-mono text-xs; }
   .compat-editor { @apply grid gap-1.5; }

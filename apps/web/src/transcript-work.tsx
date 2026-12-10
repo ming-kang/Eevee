@@ -18,6 +18,7 @@ import {
   workedOpen,
 } from "./transcript.ts";
 import { Thoughts } from "./transcript-awareness.tsx";
+import { useShineGate } from "./use-shine-gate.ts";
 import { storeWorkedFold, workedFold } from "./worked-folds.ts";
 
 function duration(ms: number) {
@@ -276,6 +277,9 @@ const ToolView = memo(function ToolView({
             <span data-added>+{stat.added}</span> <span data-removed>−{stat.removed}</span>
           </code>
         )}
+        {step.durationMs !== undefined && step.durationMs >= 1000 && (
+          <span className="tool-duration tabular-nums">{duration(step.durationMs)}</span>
+        )}
         {!(step.status === "failed" && step.output) &&
           (typeof exit === "number" ? (
             exit !== 0 && (
@@ -361,10 +365,12 @@ export const WorkedGroup = memo(function WorkedGroup({
   const [choice, setChoice] = useState(() => workedFold(foldKey));
   const open = workedOpen(item, choice, matchKey !== undefined);
   const stepsRef = useRef<HTMLDivElement>(null);
+  const shineRef = useShineGate<HTMLElement>();
+  const pinnedRef = useRef(true);
   const [scrolled, setScrolled] = useState(false);
   useEffect(() => {
     const node = stepsRef.current;
-    if (open && item.live && node) node.scrollTop = node.scrollHeight;
+    if (open && item.live && node && pinnedRef.current) node.scrollTop = node.scrollHeight;
   });
   const toolCount = item.steps.filter((step) => step.kind !== "thought").length;
   const diff = { added: 0, removed: 0 };
@@ -383,11 +389,13 @@ export const WorkedGroup = memo(function WorkedGroup({
   const liveAction = liveStep ? (toolAction(liveStep.name, liveStep) ?? liveStep.name) : undefined;
   const toggle = () => {
     if (!open) onExpand();
+    if (!open) pinnedRef.current = true;
     setChoice(!open);
     storeWorkedFold(foldKey, !open);
   };
   return (
     <section
+      ref={shineRef}
       className="worked"
       data-transcript-key={item.key}
       data-match={matchKey === item.key || undefined}
@@ -461,7 +469,11 @@ export const WorkedGroup = memo(function WorkedGroup({
             className="worked-steps"
             ref={stepsRef}
             data-scrolled={scrolled || undefined}
-            onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 1)}
+            onScroll={(event) => {
+              const node = event.currentTarget;
+              pinnedRef.current = node.scrollHeight - node.scrollTop - node.clientHeight < 48;
+              setScrolled(node.scrollTop > 1);
+            }}
           >
             {item.steps.map((step) =>
               step.kind === "thought" ? (

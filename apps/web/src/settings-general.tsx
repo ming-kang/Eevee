@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { api, invalidateModelCatalog, invalidateQueryCache, useAction, useQuery } from "./api.ts";
 import { Appearance } from "./appearance.tsx";
 import { notificationsEnabled, setNotificationsEnabled } from "./attention.ts";
+import { readSendShortcut, type SendShortcut, writeSendShortcut } from "./composer-gates.ts";
 import { useI18n } from "./i18n.tsx";
 import { refreshReadiness } from "./readiness.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
@@ -48,6 +49,44 @@ function NotificationsToggle() {
           {t("Browser notifications are blocked by the browser.")}
         </p>
       )}
+    </section>
+  );
+}
+
+function SendShortcutSetting() {
+  const { t } = useI18n();
+  const [pref, setPref] = useState<SendShortcut>(() => readSendShortcut());
+  function choose(next: SendShortcut) {
+    setPref(next);
+    writeSendShortcut(next);
+  }
+  return (
+    <section className="grid gap-3 border-t border-line py-4">
+      <h4>{t("Composer")}</h4>
+      <div className="settings-inline-row">
+        <div>
+          <h3 id="send-shortcut">{t("Send shortcut")}</h3>
+          <p className="text-sm text-muted">{t("On touch devices, Mod+Enter always sends.")}</p>
+        </div>
+        <fieldset className="segments appearance-pair" aria-labelledby="send-shortcut">
+          <button
+            type="button"
+            className="tab"
+            aria-pressed={pref === "enter"}
+            onClick={() => choose("enter")}
+          >
+            {t("Send with Enter")}
+          </button>
+          <button
+            type="button"
+            className="tab"
+            aria-pressed={pref === "mod_enter"}
+            onClick={() => choose("mod_enter")}
+          >
+            {t("Send with Mod+Enter")}
+          </button>
+        </fieldset>
+      </div>
     </section>
   );
 }
@@ -249,6 +288,7 @@ export function GeneralTab() {
       <h4 className="mb-3">{t("Appearance")}</h4>
       <Appearance />
       <NotificationsToggle />
+      <SendShortcutSetting />
       <ConfigBackup />
       <details
         className="group border-t border-line py-4"

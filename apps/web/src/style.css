@@ -70,7 +70,7 @@
   ) {
     scrollbar-width: thin;
     scrollbar-color: transparent transparent;
-    @media (hover: hover) {
+    @media (can-hover-or-open: hover) {
       &:hover {
         scrollbar-color: var(--ev-scrollbar) transparent;
       }
@@ -93,7 +93,7 @@
         background: var(--ev-scrollbar-thumb);
         border-radius: 999px;
       }
-      @media (hover: hover) {
+      @media (can-hover-or-open: hover) {
         &:hover {
           --ev-scrollbar-thumb: var(--ev-scrollbar);
         }
@@ -132,17 +132,17 @@
     @apply inline-flex shrink-0 items-center justify-center gap-2 rounded-lg text-sm font-medium transition-colors;
     transition-timing-function: var(--ev-ease-out);
   }
-  .button { @apply min-h-8 border border-line-strong bg-canvas px-3 py-1.5 hover:bg-fill; }
+  .button { @apply min-h-8 border border-line-strong bg-canvas px-3 py-1.5 can-hover-or-open:bg-fill; }
   .primary { @apply min-h-8 bg-accent px-3 py-1.5; color: var(--ev-accent-fg); }
-  .icon { @apply size-8 p-0 text-muted hover:bg-fill hover:text-ink; }
+  .icon { @apply size-8 p-0 text-muted can-hover-or-open:bg-fill can-hover-or-open:text-ink; }
   .primary.icon { color: var(--ev-accent-fg); }
-  .primary:hover, .primary.icon:hover { background: color-mix(in oklab, var(--ev-accent) 87%, var(--ev-canvas)); color: var(--ev-accent-fg); }
+  .primary:is(:hover, [data-popup-open], [aria-expanded="true"]), .primary.icon:is(:hover, [data-popup-open], [aria-expanded="true"]) { background: color-mix(in oklab, var(--ev-accent) 87%, var(--ev-canvas)); color: var(--ev-accent-fg); }
   .button[aria-pressed="true"], .icon[aria-pressed="true"] { @apply bg-fill text-ink; }
   .row {
     @apply flex min-h-9 w-full min-w-0 items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left transition-colors;
     transition-timing-function: var(--ev-ease-out);
   }
-  .row:hover { background: var(--ev-hover); }
+  .row:is(:hover, [data-popup-open], [aria-expanded="true"]) { background: var(--ev-hover); }
   .row > svg { @apply text-subtle; }
   .row[aria-current="true"] { @apply font-semibold text-ink; background: var(--ev-selected); }
   .row[aria-current="true"] > svg { @apply text-ink; }
@@ -219,8 +219,8 @@
     grid-auto-columns: minmax(0, 1fr);
     background: var(--ev-segment-track);
   }
-  .tab { @apply min-w-0 gap-1 px-1.5 py-1.5 text-xs text-muted hover:text-ink; }
-  .tab:hover { background: var(--ev-hover); }
+  .tab { @apply min-w-0 gap-1 px-1.5 py-1.5 text-xs text-muted can-hover-or-open:text-ink; }
+  .tab:is(:hover, [data-popup-open], [aria-expanded="true"]) { background: var(--ev-hover); }
   .tab[aria-pressed="true"] { @apply font-medium text-ink; background: var(--ev-segment-active); }
   .mobile-nav { @apply hidden; }
   .drawer-backdrop { @apply hidden; }
@@ -278,7 +278,7 @@
   .router-welcome .project-avatar { @apply size-16 rounded-2xl p-1; }
   .router-welcome h2 { @apply text-2xl font-semibold tracking-tight; }
   .router-welcome > div { @apply flex flex-wrap justify-center gap-2; }
-  .router-welcome .button { @apply rounded-full px-3.5 text-xs text-muted hover:text-ink; }
+  .router-welcome .button { @apply rounded-full px-3.5 text-xs text-muted can-hover-or-open:text-ink; }
   .message { @apply relative min-w-0 break-words; contain: style; }
   .transcript-frame[data-mode="chat"] .message[data-grouped="true"] { @apply -mt-2.5; }
   .transcript-frame[data-mode="chat"] .user-message[data-grouped="true"] { @apply rounded-tr-md; }
@@ -297,7 +297,7 @@
   .notice-kicker { @apply inline-flex items-center gap-2 text-xs font-medium text-ink; }
   .notice-dot { @apply size-1.5 shrink-0 rounded-full; background: var(--ev-positive); }
   .notice-header-end { @apply flex items-center gap-2.5; }
-  .notice-header-action { @apply inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-muted transition-colors hover:bg-fill hover:text-ink; }
+  .notice-header-action { @apply inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-muted transition-colors can-hover-or-open:bg-fill can-hover-or-open:text-ink; }
   .notice-header-action > svg { @apply size-3.5; }
   .notice-content { @apply flex min-h-0; }
   .notice-body { @apply min-w-0 flex-1 py-1 pl-2; }
@@ -329,7 +329,7 @@
   .message-references { @apply mt-1 flex flex-wrap gap-1.5 text-xs; }
   .message-references li { @apply max-w-full rounded-md border border-line bg-canvas px-2 py-1 font-medium wrap-anywhere; }
   .message-references li > span { @apply mr-0.5 text-muted; }
-  .notice-action { @apply mt-2 inline-flex min-h-7 items-center gap-1 rounded-md px-2 text-xs font-semibold text-accent hover:bg-fill; }
+  .notice-action { @apply mt-2 inline-flex min-h-7 items-center gap-1 rounded-md px-2 text-xs font-semibold text-accent can-hover-or-open:bg-fill; }
   .notice-action > svg { @apply size-3.5; }
   .user-message {
     @apply max-w-[88%] self-end rounded-2xl rounded-br-md bg-fill px-4 py-2.5 text-base leading-relaxed;
@@ -440,6 +440,7 @@
     background-clip: text;
     color: transparent;
     animation: worked-shine 1.4s linear infinite;
+    animation-delay: -0.7s;
   }
   @media (prefers-reduced-motion: reduce) {
     .thoughts-toggle[data-active="true"] .thoughts-label { animation: none; background: none; color: var(--ev-accent); }
@@ -460,7 +461,7 @@
   .run-error details { @apply mt-1 text-xs text-muted; }
   .run-error pre { @apply mt-1 max-h-48 overflow-auto whitespace-pre-wrap wrap-anywhere; }
   .compaction-row { @apply min-w-0 border-y border-line py-2 text-xs text-muted; }
-  .compaction-row > summary, .run-feedback summary { @apply w-fit cursor-pointer hover:text-ink; }
+  .compaction-row > summary, .run-feedback summary { @apply w-fit cursor-pointer can-hover-or-open:text-ink; }
   .compaction-row > .markdown { @apply mt-2; }
   .transcript-frame[data-mode="chat"] .compaction-row {
     @apply mx-auto my-0.5 w-fit max-w-full rounded-2xl border border-line bg-surface/80 px-3.5 py-1 text-center text-xs text-muted;
@@ -475,7 +476,7 @@
     content-visibility: auto;
     contain-intrinsic-size: auto 24px;
   }
-  .worked-toggle { @apply relative flex w-full cursor-pointer select-none items-center gap-2 text-left text-muted hover:text-ink; }
+  .worked-toggle { @apply relative flex w-full cursor-pointer select-none items-center gap-2 text-left text-muted can-hover-or-open:text-ink; }
   .worked-icon-swap { @apply inline-flex size-4 shrink-0 items-center justify-center; }
   .worked-icon-swap > svg { @apply size-3.5 transition-transform; }
   .worked-icon-swap > .worked-icon-chevron { display: none; }
@@ -498,7 +499,7 @@
   .worked-step > :is(.tool-preview, .tool-arguments, .tool-output, .tool-outcome, .tool-children) { @apply ml-4; }
   .worked-thought { @apply min-w-0; }
   .worked-thought .thoughts { @apply mb-0; }
-  .worked-collapse { @apply flex w-full items-center gap-2 rounded-md px-1 py-1.5 text-left text-muted hover:bg-fill/60 hover:text-ink; }
+  .worked-collapse { @apply flex w-full items-center gap-2 rounded-md px-1 py-1.5 text-left text-muted can-hover-or-open:bg-fill/60 can-hover-or-open:text-ink; }
   .worked-collapse > svg { @apply size-3.5; }
   .worked-diff, .tool-diffstat { @apply inline-flex items-center gap-1 font-mono text-xs tabular-nums; }
   .worked-diff [data-added], .tool-diffstat [data-added] { color: light-dark(#205737, #a5e4b7); }
@@ -511,7 +512,11 @@
     background-clip: text;
     color: transparent;
     animation: worked-shine 1.4s linear infinite;
+    animation-delay: -0.7s;
   }
+  [data-shine-paused="true"] .tool-name,
+  [data-shine-paused="true"] .thoughts-label { animation-play-state: paused; }
+  .tool-duration { @apply shrink-0 font-mono text-xs tabular-nums text-subtle; }
   @keyframes worked-shine {
     to { background-position: -200% 0; }
   }
@@ -526,7 +531,7 @@
   .tool-status[data-failed="true"] { color: var(--ev-danger); background: var(--ev-danger-soft); }
   .tool-output { @apply flex min-w-0 flex-col items-start gap-1; }
   .tool-output > .tool-preview { @apply self-stretch; }
-  .tool-outcome { @apply flex cursor-pointer items-start gap-1.5 rounded-md px-2.5 py-1.5 text-left font-mono text-xs text-muted hover:bg-fill/60; }
+  .tool-outcome { @apply flex cursor-pointer items-start gap-1.5 rounded-md px-2.5 py-1.5 text-left font-mono text-xs text-muted can-hover-or-open:bg-fill/60; }
   .tool-outcome > svg { @apply mt-px size-3.5 shrink-0; color: var(--ev-danger); }
   .tool-outcome > strong { @apply shrink-0 font-medium text-ink; }
   .tool-outcome > span { @apply min-w-0 flex-1 truncate; }
@@ -542,11 +547,11 @@
   }
   .tool-preview > [data-change="added"] { color: light-dark(#205737, #a5e4b7); background: light-dark(#e6f4eb, #193629); }
   .tool-preview > [data-change="removed"] { color: light-dark(#8c2f38, #ffc0c4); background: light-dark(#fae9ea, #40262d); }
-  .transcript-action { @apply inline-flex min-h-7 shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted hover:bg-fill hover:text-ink disabled:opacity-40; }
+  .transcript-action { @apply inline-flex min-h-7 shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted can-hover-or-open:bg-fill can-hover-or-open:text-ink disabled:opacity-40; }
   .transcript-action > svg { @apply size-3.5; }
   .transcript-action[aria-pressed="true"] { @apply text-accent; background: var(--ev-accent-soft); }
   .assistant-footer { @apply mt-1.5 flex min-w-0 items-center gap-1 text-xs text-muted/75; }
-  .footer-icon-action { @apply inline-flex size-6 min-h-6 min-w-6 shrink-0 items-center justify-center rounded-md text-muted/65 transition-colors hover:bg-fill hover:text-ink; }
+  .footer-icon-action { @apply inline-flex size-6 min-h-6 min-w-6 shrink-0 items-center justify-center rounded-md text-muted/65 transition-colors can-hover-or-open:bg-fill can-hover-or-open:text-ink; }
   .footer-icon-action > svg { @apply size-3.5; }
   .assistant-meta { @apply ml-1 truncate text-xs font-normal text-muted/75; }
   .transcript-find { @apply absolute right-3 top-2 z-20 flex w-[min(calc(100%-1.5rem),22rem)] items-center gap-1 rounded-(--ev-radius) bg-canvas px-1.5 py-1 text-muted; box-shadow: var(--ev-shadow-panel); }
@@ -564,11 +569,11 @@
   .conversation-outline { display: none; }
   @container (min-width: 860px) {
     .conversation-outline { @apply absolute right-3 top-[calc(var(--ev-header-h)+0.25rem)] z-10 block text-xs; }
-    .conversation-outline > summary { @apply ml-auto grid size-8 list-none place-items-center rounded-(--ev-radius) text-subtle hover:bg-fill hover:text-ink; }
+    .conversation-outline > summary { @apply ml-auto grid size-8 list-none place-items-center rounded-(--ev-radius) text-subtle can-hover-or-open:bg-fill can-hover-or-open:text-ink; }
     .conversation-outline > summary > svg { @apply size-4; }
     .conversation-outline > nav { @apply absolute right-0 mt-1 grid max-h-[55vh] w-56 overflow-auto rounded-lg bg-canvas p-1; box-shadow: var(--ev-shadow-panel); }
     .conversation-outline > nav > span { @apply px-2 py-1.5 font-semibold text-muted; }
-    .conversation-outline button { @apply truncate rounded px-2 py-1.5 text-left text-ink hover:bg-fill; }
+    .conversation-outline button { @apply truncate rounded px-2 py-1.5 text-left text-ink can-hover-or-open:bg-fill; }
     .conversation-outline button[data-heading="true"] { @apply pl-4 text-muted; }
   }
   .router { container-type: inline-size; }
@@ -588,7 +593,7 @@
   .composer-queue .icon { @apply ml-auto size-7 shrink-0; }
   .composer-queue svg { @apply size-3; }
   .queue-tray { @apply mx-0 w-full max-w-none px-0 pb-1; }
-  .queue-tray-toggle { @apply flex min-h-7 items-center gap-1.5 rounded-md px-1.5 text-xs font-medium text-muted transition-colors hover:bg-fill hover:text-ink; }
+  .queue-tray-toggle { @apply flex min-h-7 items-center gap-1.5 rounded-md px-1.5 text-xs font-medium text-muted transition-colors can-hover-or-open:bg-fill can-hover-or-open:text-ink; }
   .queue-tray-toggle > svg { @apply size-3.5 shrink-0 transition-transform; }
   .queue-tray-text { @apply min-w-0 flex-1 truncate; }
   .queue-editing { @apply flex items-center justify-between gap-2 px-1.5 py-1 text-xs text-muted; }
@@ -617,7 +622,7 @@
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
   }
-  .composer-reply-dismiss { @apply inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted hover:bg-fill hover:text-ink; }
+  .composer-reply-dismiss { @apply inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted can-hover-or-open:bg-fill can-hover-or-open:text-ink; }
   .composer-reply-dismiss > svg { @apply size-3.5; }
   .composer-box textarea {
     @apply block max-h-56 min-h-11 w-full resize-none rounded-2xl border-0 bg-transparent px-4 py-3 text-base leading-relaxed outline-none;
@@ -627,13 +632,14 @@
   .composer-actions::before { content: ""; flex: 1; }
   .composer-actions > .icon { @apply size-8 shrink-0; }
   .composer-actions > .send-router { @apply rounded-full; }
-  .composer-hint { @apply flex h-8 min-w-0 items-center gap-1.5 truncate rounded-(--ev-radius) px-2 text-xs text-muted hover:bg-fill hover:text-ink; }
+  .send-gate-wrap { @apply inline-flex shrink-0; }
+  .composer-hint { @apply flex h-8 min-w-0 items-center gap-1.5 truncate rounded-(--ev-radius) px-2 text-xs text-muted can-hover-or-open:bg-fill can-hover-or-open:text-ink; }
   .context-meter { @apply inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-2 text-xs whitespace-nowrap text-muted tabular-nums; }
-  button.context-meter { @apply bg-transparent hover:bg-fill aria-expanded:bg-fill; }
+  button.context-meter { @apply bg-transparent can-hover-or-open:bg-fill aria-expanded:bg-fill; }
   .context-meter-track { stroke: currentColor; opacity: 0.24; }
   .context-meter[data-warm] { color: var(--ev-warning-fg); }
   .context-memory-link { @apply mt-1 self-start; }
-  .pending-inbox { @apply relative flex min-h-9 items-center gap-2 border-b border-line bg-surface/60 px-(--ev-gutter) text-left text-xs font-medium text-ink tabular-nums transition-colors hover:bg-fill; }
+  .pending-inbox { @apply relative flex min-h-9 items-center gap-2 border-b border-line bg-surface/60 px-(--ev-gutter) text-left text-xs font-medium text-ink tabular-nums transition-colors can-hover-or-open:bg-fill; }
   .pinned-bar-arrow { @apply ml-auto size-3.5 text-subtle; }
   .pending-inbox svg:last-child { @apply ml-auto; }
   .quote-selection {
@@ -650,15 +656,15 @@
   }
   .quote-anchor > svg { @apply size-3 shrink-0 text-subtle; }
   .quote-anchor > span { @apply truncate; }
-  button.quote-anchor { @apply rounded-sm text-left transition-colors hover:text-accent; }
+  button.quote-anchor { @apply rounded-sm text-left transition-colors can-hover-or-open:text-accent; }
   button.quote-anchor:hover > svg { color: var(--ev-accent); }
 
   .attachments { @apply flex flex-wrap gap-1.5 px-2.5 pt-2.5; }
   .attachment { @apply inline-flex min-w-0 max-w-full items-center gap-1 rounded-lg border border-line bg-fill py-1 pr-1 pl-2 text-xs; }
-  .attachment-open { @apply inline-flex min-w-0 items-center gap-1.5 rounded-md text-left hover:text-accent; }
+  .attachment-open { @apply inline-flex min-w-0 items-center gap-1.5 rounded-md text-left can-hover-or-open:text-accent; }
   .attachment-open img { @apply size-8 shrink-0 rounded object-cover; }
   .attachment-open svg { @apply size-3.5 shrink-0 text-muted; }
-  .attachment-remove { @apply grid size-6 shrink-0 place-items-center rounded-md text-muted hover:bg-canvas hover:text-ink; }
+  .attachment-remove { @apply grid size-6 shrink-0 place-items-center rounded-md text-muted can-hover-or-open:bg-canvas can-hover-or-open:text-ink; }
   .attachment-remove svg { @apply size-3; }
   .suggestions {
     @apply absolute bottom-full z-10 mb-2 max-h-[min(22rem,43dvh)] w-full overflow-auto rounded-xl bg-canvas p-1.5;
@@ -691,7 +697,7 @@
   .inbox-dock { @apply mx-auto w-full max-w-(--ev-chat-max) shrink-0 px-(--ev-gutter) pt-3; }
   .inbox-dock-header { @apply mb-2 flex items-center justify-between gap-2; }
   .inbox-dock-kicker { @apply flex items-center gap-2 text-xs font-semibold text-ink; }
-  .inbox-dock-more { @apply inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-muted transition-colors hover:bg-fill hover:text-ink; }
+  .inbox-dock-more { @apply inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-muted transition-colors can-hover-or-open:bg-fill can-hover-or-open:text-ink; }
   .inbox-dock-more svg { @apply size-3.5; }
   .inbox-dock .inbox-question-form { @apply rounded-xl border border-line bg-surface p-3; box-shadow: var(--ev-shadow-panel); }
 
@@ -710,15 +716,15 @@
     @apply flex h-7 shrink-0 items-center rounded-md border border-transparent text-xs text-muted;
   }
   .document-tab { @apply max-w-36; }
-  .document-files { @apply gap-1.5 px-2 font-medium hover:bg-fill hover:text-ink; }
-  .document-tab:hover { @apply bg-fill text-ink; }
+  .document-files { @apply gap-1.5 px-2 font-medium can-hover-or-open:bg-fill can-hover-or-open:text-ink; }
+  .document-tab:is(:hover, [aria-expanded="true"]) { @apply bg-fill text-ink; }
   .document-tab[data-active="true"], .document-files[aria-pressed="true"] {
     @apply bg-fill font-medium text-ink;
   }
   .document-tab > button:first-child { @apply flex h-full min-w-0 items-center gap-1.5 rounded-md pl-2 pr-1; }
   .document-tabs button:focus-visible { @apply outline-offset-[-2px]; }
   .document-tabs button > svg { @apply size-3.5; }
-  .document-tab-close { @apply mr-0.5 grid size-6 shrink-0 place-items-center rounded-sm hover:bg-fill hover:text-ink; }
+  .document-tab-close { @apply mr-0.5 grid size-6 shrink-0 place-items-center rounded-sm can-hover-or-open:bg-fill can-hover-or-open:text-ink; }
   .document-new-note { @apply ml-auto size-7 shrink-0; }
   .preview-tools { @apply gap-0.5; }
   .file-breadcrumb { @apply flex min-w-0 flex-1 items-center gap-1.5 pr-1.5 text-xs text-muted; }
@@ -769,7 +775,7 @@
     --trees-status-ignored-override: var(--ev-subtle);
   }
   .git-changed-chip {
-    @apply inline-flex shrink-0 items-center rounded-md border border-line bg-surface px-2 py-1 text-xs font-medium text-muted tabular-nums whitespace-nowrap transition-colors hover:border-line-strong hover:text-ink;
+    @apply inline-flex shrink-0 items-center rounded-md border border-line bg-surface px-2 py-1 text-xs font-medium text-muted tabular-nums whitespace-nowrap transition-colors can-hover-or-open:border-line-strong can-hover-or-open:text-ink;
   }
   .git-changed-chip[aria-pressed="true"] {
     border-color: var(--ev-accent);
@@ -824,11 +830,11 @@
     @apply inline-flex items-center overflow-hidden rounded-md border border-line-strong bg-surface text-xs font-medium text-ink;
   }
   .pierre-quote-btn {
-    @apply inline-flex h-6 items-center gap-1.5 px-2 text-xs font-medium text-ink transition-colors hover:bg-fill;
+    @apply inline-flex h-6 items-center gap-1.5 px-2 text-xs font-medium text-ink transition-colors can-hover-or-open:bg-fill;
   }
   .pierre-quote-btn svg { @apply size-3 text-accent; }
   .pierre-quote-clear {
-    @apply grid h-6 w-6 place-items-center border-l border-line text-muted transition-colors hover:bg-fill hover:text-ink;
+    @apply grid h-6 w-6 place-items-center border-l border-line text-muted transition-colors can-hover-or-open:bg-fill can-hover-or-open:text-ink;
   }
   .pierre-quote-clear svg { @apply size-3; }
   .workspace-switcher { @apply grid gap-1.5 border-b border-line px-3 py-2; }
@@ -837,7 +843,7 @@
   .note-save-status {
     @apply shrink-0 rounded-md px-1.5 py-0.5 text-xs text-subtle transition-colors;
   }
-  button.note-save-status { @apply cursor-pointer text-muted hover:bg-fill hover:text-ink; }
+  button.note-save-status { @apply cursor-pointer text-muted can-hover-or-open:bg-fill can-hover-or-open:text-ink; }
   .note-save-status[data-state="conflict"] { color: var(--ev-warning-fg); }
   .document-editor { @apply min-h-0 flex-1 text-sm; }
   .document-dirty { @apply size-1.5 shrink-0 rounded-full bg-accent; }
@@ -889,15 +895,15 @@
   }
   .ticket-form-actions { @apply ml-auto flex items-center gap-1.5; }
   .ticket-card { @apply mb-2 flex items-start gap-1 border border-line bg-surface px-2 transition-colors; border-radius: var(--ev-radius-card); }
-  .ticket-card:hover { background: var(--ev-hover); }
+  .ticket-card:is(:hover, [aria-expanded="true"]) { background: var(--ev-hover); }
   .ticket-card:has(.ticket-open[aria-current="true"]) { background: var(--ev-accent-soft); }
   .ticket-head { @apply flex min-h-6 items-center justify-between gap-2; }
-  .ticket-toggle { @apply rounded-full hover:text-accent; }
+  .ticket-toggle { @apply rounded-full can-hover-or-open:text-accent; }
   .ticket-toggle[data-status="done"] { @apply text-accent; }
   .ticket-card .ticket-toggle { @apply mt-1; }
-  .ticket-grip { @apply mt-1.5 size-6 shrink-0 cursor-grab text-subtle opacity-0 transition-opacity hover:text-ink active:cursor-grabbing; }
+  .ticket-grip { @apply mt-1.5 size-6 shrink-0 cursor-grab text-subtle opacity-0 transition-opacity can-hover-or-open:text-ink active:cursor-grabbing; }
   .ticket-card:hover .ticket-grip, .ticket-grip:focus-visible { @apply opacity-100; }
-  .ticket-pin { @apply mt-1 size-6 shrink-0 text-subtle opacity-0 transition-opacity hover:text-ink; }
+  .ticket-pin { @apply mt-1 size-6 shrink-0 text-subtle opacity-0 transition-opacity can-hover-or-open:text-ink; }
   .ticket-card:hover .ticket-pin, .ticket-pin:focus-visible { @apply opacity-100; }
   .ticket-pin[data-pinned="true"] { @apply text-accent opacity-100; }
   .ticket-card[data-dragging="true"] { @apply opacity-50; }
@@ -908,7 +914,7 @@
   .ticket-card[data-status="done"] .ticket-title { @apply text-muted; }
   .ticket-progress { @apply mt-0.5 line-clamp-2 wrap-anywhere text-xs leading-relaxed text-muted; }
   .board-done { @apply mt-3 border-t border-line pt-2; }
-  .ticket-disclosure { @apply flex min-h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-xs font-medium text-muted hover:bg-fill; }
+  .ticket-disclosure { @apply flex min-h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-xs font-medium text-muted can-hover-or-open:bg-fill; }
   .ticket-disclosure > svg { @apply size-3.5 transition-transform; }
   .ticket-disclosure[aria-expanded="true"] > svg { @apply rotate-90; }
   .board-done .ticket-disclosure { @apply mb-1.5; }
@@ -917,7 +923,7 @@
   .board-detail:not([data-expanded="true"]) .board-detail-tools { @apply h-(--ev-subheader-h) border-b border-line bg-canvas px-3; }
   .board-detail-title { @apply flex items-start gap-1.5 px-4 pt-3 pb-3; }
   .board-detail-title h2 { @apply min-w-0 py-1 wrap-anywhere text-lg leading-tight tracking-tight; }
-  .board-back { @apply gap-1 rounded-lg pr-2 text-xs text-muted hover:bg-fill; }
+  .board-back { @apply gap-1 rounded-lg pr-2 text-xs text-muted can-hover-or-open:bg-fill; }
   .board-context { @apply grid grid-cols-1 gap-2 px-4 pb-3; }
   .board-context:empty { @apply hidden; }
   .board-context-linked { @apply shrink-0; }
@@ -929,14 +935,14 @@
   .ticket-banner { @apply max-h-[15dvh] overflow-auto rounded-md border-l-2 px-3 py-2 wrap-anywhere text-xs leading-relaxed text-muted; border-color: var(--ev-accent); background: var(--ev-accent-soft); }
   .worker-composer { @apply flex shrink-0 items-center gap-2 border-t border-line bg-canvas p-2.5; }
   .worker-row { @apply mb-2 min-h-12 border border-line bg-canvas px-3; border-radius: var(--ev-radius-card); }
-  .worker-row:hover { background: var(--ev-hover); }
+  .worker-row:is(:hover, [aria-expanded="true"]) { background: var(--ev-hover); }
   .worker-execution { @apply border-t border-line; }
   .worker-tasks { @apply shrink-0 border-b border-line px-3 py-2; }
   .worker-tasks-heading { @apply flex items-center gap-2 pb-1 text-xs font-medium text-muted; }
   .worker-tasks-heading svg, .worker-task-row svg { @apply size-3.5 shrink-0; }
   .worker-tasks-list { @apply max-h-[min(16rem,32dvh)] overflow-auto; }
   .worker-task-row { @apply flex min-h-8 items-center gap-2 text-xs; }
-  .worker-task-toggle { @apply flex min-w-0 flex-1 items-center gap-1.5 rounded px-1 py-1 text-left hover:bg-fill; }
+  .worker-task-toggle { @apply flex min-w-0 flex-1 items-center gap-1.5 rounded px-1 py-1 text-left can-hover-or-open:bg-fill; }
   .worker-task-stop { @apply flex min-h-0 items-center gap-1 px-1.5 py-1; }
   .worker-task-tail { @apply mx-1 my-1 min-h-16 max-h-32 overflow-auto rounded border border-line bg-surface p-2 text-xs; }
   .worker-execution .transcript-inner { @apply gap-4 px-4 py-4; }
@@ -984,7 +990,7 @@
   .memory-expand.icon { @apply mt-1.5 size-6 shrink-0; }
   .memory-expand.icon svg { @apply size-3.5; }
   .memory-children { @apply mt-2 ml-3 border-l border-line pl-2; }
-  .memory-span { @apply grid w-full min-w-0 gap-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-left hover:bg-fill; }
+  .memory-span { @apply grid w-full min-w-0 gap-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-left can-hover-or-open:bg-fill; }
   .memory-span[aria-current="true"] { @apply border-line-strong bg-fill; }
   .memory-span-title { @apply flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm font-medium; }
   .memory-span-title svg { @apply size-4 shrink-0 text-muted; }
@@ -1013,7 +1019,7 @@
   .directory-crumbs { @apply flex items-center gap-1 overflow-x-auto whitespace-nowrap text-sm; }
   .directory-crumb { @apply flex shrink-0 items-center gap-1 text-muted; }
   .directory-crumb svg { @apply size-3.5; }
-  .directory-crumb button { @apply rounded px-1 py-1 hover:bg-fill hover:text-ink; }
+  .directory-crumb button { @apply rounded px-1 py-1 can-hover-or-open:bg-fill can-hover-or-open:text-ink; }
   .directory-crumb button[aria-current] { @apply font-medium text-ink; }
   .directory-contents { @apply grid h-[min(20rem,36dvh)] min-h-32 grid-cols-[min(34%,11rem)_1fr] overflow-hidden rounded-lg border border-line; }
   .directory-shortcuts, .directory-entries { @apply min-w-0 overflow-y-auto p-1; }
@@ -1033,15 +1039,15 @@
   .confirm-dialog p { @apply text-sm text-muted; }
   .dialog-actions { @apply mt-5 flex justify-end gap-2; }
   .button.danger { color: var(--ev-danger); }
-  .button.danger:hover { background: var(--ev-danger-soft); }
-  .running-pill { @apply flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs text-muted tabular-nums hover:bg-fill hover:text-ink; }
+  .button.danger:is(:hover, [data-popup-open], [aria-expanded="true"]) { background: var(--ev-danger-soft); }
+  .running-pill { @apply flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs text-muted tabular-nums can-hover-or-open:bg-fill can-hover-or-open:text-ink; }
   .running-pill > .ev-dot { color: var(--ev-accent); }
   .transcript-skeleton { @apply mx-auto grid w-full max-w-(--ev-chat-max) gap-3 px-(--ev-gutter) py-6; }
   .transcript-skeleton > span { @apply h-3.5 rounded-full bg-fill motion-safe:animate-pulse; }
   .transcript-skeleton > span:nth-child(1) { @apply ml-auto h-9 w-2/5 rounded-2xl; }
   .transcript-skeleton > span:nth-child(2) { @apply w-11/12; }
   .transcript-skeleton > span:nth-child(3) { @apply w-3/5; }
-  .character { @apply grid min-w-0 place-items-center gap-1 rounded-lg border border-line bg-surface p-2 transition-colors hover:bg-fill; }
+  .character { @apply grid min-w-0 place-items-center gap-1 rounded-lg border border-line bg-surface p-2 transition-colors can-hover-or-open:bg-fill; }
   .character[aria-pressed="true"] { @apply border-accent; background: var(--ev-accent-soft); }
   .character img { @apply aspect-square w-full object-contain; }
   .character .character-logo { @apply size-3.5; }

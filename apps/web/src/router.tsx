@@ -31,6 +31,7 @@ import {
   memo,
   type ReactNode,
   useCallback,
+  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
@@ -44,6 +45,13 @@ import {
   imagePreview,
 } from "./attachment-preview.tsx";
 import { type BoardSelection, workerNoticeSelection } from "./board.ts";
+import {
+  readSendShortcut,
+  resolveEnterAction,
+  type SendMoment,
+  sendGate,
+  TOO_LONG_CHARS,
+} from "./composer-gates.ts";
 import { insertMention, mentionGroups, type Suggestion } from "./composer-mentions.ts";
 import {
   joinedRestoredText,
@@ -74,7 +82,7 @@ import { refreshReadiness } from "./readiness.tsx";
 import { QuoteAnchorLabel } from "./selection-quote.tsx";
 import { showToast } from "./toast.tsx";
 import { asRecord } from "./transcript.ts";
-import { livePhaseLabel } from "./transcript-awareness.tsx";
+import { useStableLivePhase } from "./transcript-awareness.tsx";
 import { ErrorLine } from "./ui.tsx";
 import { getDraftStore, useDraft } from "./use-draft.ts";
 
@@ -535,7 +543,43 @@ const Composer = memo(function Composer({
   const suggestions = groups.flatMap((group) => group.items);
   const count = slashOpen ? commands.length : suggestions.length;
   const selected = Math.min(active, count - 1);
-  const sendable = hasDraft(draft);
+  const { data: availableModels } = useQuery(loadAvailableModels, 0, true, {
+    cacheKey: "models:available",
+    staleTimeMs: 30_000,
+  });
+  const [gateFlash, setGateFlash] = useState<string>();
+  const gateFlashTimer = useRef<number>(undefined);
+  useEffect(() => () => window.clearTimeout(gateFlashTimer.current), []);
+  function flashGate(tip?: LocaleKey) {
+    if (!tip) return;
+    setGateFlash(t(tip));
+    window.clearTimeout(gateFlashTimer.current);
+    gateFlashTimer.current = window.setTimeout(() => setGateFlash(undefined), 2000);
+  }
+  function buildMoment(): SendMoment {
+    const info = model
+      ? availableModels?.models.find(
+          (item) => item.provider === model.provider && item.id === model.modelId,
+        )
+      : undefined;
+    return {
+      hasDraft: hasDraft(draft),
+      hasAttachments: attachments.length > 0,
+      hasImageAttachment: attachments.some(
+        (item) => item.kind !== "paste" && item.mimeType?.startsWith("image/"),
+      ),
+      submitting: busy,
+      attaching: picker.busy,
+      blocksRouter: readiness?.blocksRouter ?? false,
+      blockReason: readiness?.summary,
+      compactWithAttachments: attachments.length > 0 && compactInvocation(text) !== undefined,
+      textTooLong: text.length >= TOO_LONG_CHARS,
+      attachmentsFull: attachments.length >= MAX_MESSAGE_ATTACHMENTS,
+      modelSupportsImages: info?.input ? info.input.includes("image") : true,
+    };
+  }
+  const gate = sendGate(buildMoment());
+  const hintTip = gate.gate?.severity === "hint" && gate.gate ? t(gate.gate.tip) : undefined;
   useLayoutEffect(() => {
     if (selected >= 0) {
       popup.current?.querySelector("[aria-current=true]")?.scrollIntoView({ block: "nearest" });
@@ -661,17 +705,32 @@ const Composer = memo(function Composer({
   }
 
   function send() {
-    if (picker.busy || !sendable || busy || stopping) return;
-    if (readiness?.blocksRouter) {
-      showToast(readiness.summary);
+    if (stopping) return;
+    const activeGate = sendGate(buildMoment());
+    if (activeGate.sendDisabled) {
+      flashGate(activeGate.gate?.tip);
       return;
     }
+    if (busy || picker.busy) return;
     setReference(undefined);
     setSlash(undefined);
     const sent = store.send(async (submitted) => {
-      const compact = compactInvocation(submitted.text);
-      if (!compact) return api.sendRouterMessage(projectId, routerDraftMessage(submitted));
-      if (submitted.attachments.length) throw new Error(t("Remove attachments before compacting."));
+      const effective =
+        submitted.text.length >= TOO_LONG_CHARS &&
+        submitted.attachments.length < MAX_MESSAGE_ATTACHMENTS &&
+        !compactInvocation(submitted.text)
+          ? {
+              ...submitted,
+              text: "",
+              attachments: [
+                ...submitted.attachments,
+                { kind: "paste" as const, name: t("Pasted text"), text: submitted.text },
+              ],
+            }
+          : submitted;
+      const compact = compactInvocation(effective.text);
+      if (!compact) return api.sendRouterMessage(projectId, routerDraftMessage(effective));
+      if (effective.attachments.length) throw new Error(t("Remove attachments before compacting."));
       const result = await compactRouter(projectId, compact);
       if (result.reason) {
         showToast("Compaction: {message}", result.reason);
@@ -1031,7 +1090,7 @@ const Composer = memo(function Composer({
               setActive((selected + (event.key === "ArrowDown" ? 1 : -1) + count) % count);
               return;
             }
-            if (!event.shiftKey && (event.key === "Enter" || event.key === "Tab")) {
+            if (event.key === "Tab" && !event.shiftKey) {
               const command = commands[selected];
               const item = suggestions[selected];
               if (command) {
@@ -1040,7 +1099,26 @@ const Composer = memo(function Composer({
               } else if (item) {
                 event.preventDefault();
                 insert(item);
-              } else if (event.key === "Enter") {
+              }
+              return;
+            }
+            if (event.key === "Enter") {
+              const command = commands[selected];
+              const item = suggestions[selected];
+              if (command) {
+                event.preventDefault();
+                insertSlash(command);
+              } else if (item) {
+                event.preventDefault();
+                insert(item);
+              } else if (
+                resolveEnterAction({
+                  shift: event.shiftKey,
+                  mod: event.metaKey || event.ctrlKey,
+                  pref: readSendShortcut(),
+                  coarsePointer: window.matchMedia("(pointer: coarse)").matches,
+                }) === "send"
+              ) {
                 event.preventDefault();
                 send();
               }
@@ -1092,21 +1170,30 @@ const Composer = memo(function Composer({
                 <Square />
               </button>
             )}
-            <button
-              type="submit"
-              className="primary icon send-router"
-              aria-label={t("Send message")}
-              title={t("Send message")}
-              disabled={picker.busy || busy || stopping || !sendable}
+            <span
+              className="send-gate-wrap"
+              onPointerDownCapture={() => {
+                if (gate.sendDisabled) flashGate(gate.gate?.tip);
+              }}
             >
-              <ArrowUp />
-            </button>
+              <button
+                type="submit"
+                className="primary icon send-router"
+                aria-label={t("Send message")}
+                title={gate.sendDisabled && gate.gate ? t(gate.gate.tip) : t("Send message")}
+                disabled={picker.busy || busy || stopping || gate.sendDisabled}
+              >
+                <ArrowUp />
+              </button>
+            </span>
           </div>
         </div>
       </fieldset>
-      {!text && !attachments.length && !replyQuote && (
-        <p className="composer-tips">
-          {t("Type / for commands, @ to reference notes, tickets and files")}
+      {(gateFlash || hintTip || (!text && !attachments.length && !replyQuote)) && (
+        <p className="composer-tips" role={gateFlash ? "status" : undefined}>
+          {gateFlash ??
+            hintTip ??
+            t("Type / for commands, @ to reference notes, tickets and files")}
         </p>
       )}
       <ErrorLine
@@ -1184,10 +1271,9 @@ export const Router = memo(function Router({
   const textarea = useRef<HTMLTextAreaElement>(null);
   const parsed = parseConversationView(view);
   const queued = useMemo(() => pendingUserInputs(parsed.queuedInputs), [parsed.queuedInputs]);
+  const stablePhase = useStableLivePhase(parsed.live);
   const presence =
-    parsed.live.busy && parsed.live.retryAt === undefined
-      ? t(livePhaseLabel(parsed.live))
-      : undefined;
+    parsed.live.busy && parsed.live.retryAt === undefined ? t(stablePhase) : undefined;
   const restore = useCallback(
     (request: () => Promise<RestoreRouterInputsResponse>) => {
       const store = getDraftStore(draftKey);
@@ -1229,6 +1315,19 @@ export const Router = memo(function Router({
     () => restore(() => api.stopRouter(projectId)),
     [restore, projectId],
   );
+  const liveBusy = parsed.live.busy;
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (hidden || !enabled || event.repeat || event.isComposing) return;
+      if (document.querySelector("dialog[open]")) return;
+      if (!(event.metaKey || event.ctrlKey) || !event.shiftKey || event.key !== "Backspace") return;
+      if (!running && !liveBusy) return;
+      event.preventDefault();
+      stopRouter();
+    }
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, [hidden, enabled, running, liveBusy, stopRouter]);
   const retryAction = useMemo(
     () => ({
       busy: busy || running || parsed.live.busy,

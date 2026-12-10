@@ -1,3 +1,5 @@
+@variant can-hover-or-open (&:is(:hover, [data-popup-open], [aria-expanded="true"]));
+
 :root {
   --ev-canvas: oklch(97.4% 0.005 88);
   --ev-bg: var(--ev-canvas);

@@ -83,6 +83,34 @@ test("uses a stopped user-only tail, but never retries a new unanswered message 
   assert.equal(latestRouterRetryKey(reduceSettledTranscript([]), { busy: false }), undefined);
 });
 
+test("tool verbs carry their operand and steps carry duration", () => {
+  assert.equal(
+    toolAction("read", { args: { path: "src/deep/file.ts" }, status: "running" }),
+    "Reading file.ts",
+  );
+  assert.equal(
+    toolAction("edit", { args: { path: "src\\deep\\file.ts" }, status: "done" }),
+    "Edited file.ts",
+  );
+  assert.equal(toolAction("read", { status: "running" }), "Reading file");
+  const items = reduceTranscript([
+    entry(1, [user]),
+    entry(2, [
+      {
+        role: "assistant",
+        content: [call("a", "read", { path: "src/file.ts" })],
+        timestamp: 1100,
+      },
+    ]),
+    entry(3, [
+      { role: "toolResult", toolCallId: "a", content: "ok", timestamp: 2600 },
+      { role: "assistant", content: [{ type: "text", text: "Done." }], timestamp: 2700 },
+    ]),
+  ]);
+  const group = items.find((item) => item.kind === "worked");
+  assert.equal(toolSteps(group)[0]?.durationMs, 1500);
+});
+
 test("marks settled truncation, stopped turns and empty model completions", () => {
   const result = reduceTranscript([
     entry(1, [{ ...reply, stopReason: "length" }]),
@@ -183,11 +211,11 @@ test("accepts only complete transcript blob URLs and leaves valid inline data us
 
 test("uses concise semantic tool summaries without dumping argument bodies", () => {
   const cases = [
-    ["write", { path: "a.md", content: "private body" }, "Created file", "a.md"],
+    ["write", { path: "a.md", content: "private body" }, "Created a.md", "a.md"],
     [
       "grep",
       { pattern: "needle", path: "src", glob: "*.ts" },
-      "Searched file contents",
+      "Searched needle",
       "needle · src · *.ts",
     ],
     ["find", { pattern: "*.ts", path: "src" }, "Found files", "*.ts · src"],
@@ -222,7 +250,12 @@ test("uses concise semantic tool summaries without dumping argument bodies", () 
     ],
     ["tasks", { action: "kill", taskId: "job" }, "Killed task", "job"],
     ["tool_search", { query: "wiki" }, "Searched tools", "wiki"],
-    ["mcp__docs__read_page", { path: "guide" }, "Called MCP tool", "docs / read page · guide"],
+    [
+      "mcp__docs__read_page",
+      { path: "guide" },
+      "Called read_page on docs",
+      "docs / read page · guide",
+    ],
   ] as const;
   for (const [name, args, action, summary] of cases) {
     assert.equal(toolAction(name, { args }), action);
@@ -241,7 +274,7 @@ test("labels in-flight tool calls in the progressive tense", () => {
     ["ls", "Listing directory", "Listed directory"],
     ["tool_search", "Searching tools", "Searched tools"],
     ["codemode", "Inspecting tools", "Inspected tools"],
-    ["mcp__docs__read_page", "Calling MCP tool", "Called MCP tool"],
+    ["mcp__docs__read_page", "Calling read_page on docs", "Called read_page on docs"],
   ] as const;
   for (const status of ["preparing", "pending", "running", "sleeping", "waiting"] as const) {
     for (const [name, doing] of cases) {
@@ -575,7 +608,7 @@ test("groups multiple rounds until a final reply and leaves notices outside", ()
   assert.deepEqual(
     groups.map(({ live, autoOpen, steps }) => [live, autoOpen, steps.length]),
     [
-      [false, false, 2],
+      [false, true, 2],
       [false, true, 1],
     ],
   );

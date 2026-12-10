@@ -5,6 +5,7 @@ import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 import { classifyFailure, formatRunError, retryCountdown } from "./run-feedback.ts";
 import { settledTps, TpsTracker } from "./tps.ts";
+import { useShineGate } from "./use-shine-gate.ts";
 
 export function useTranscriptTps(view?: ConversationViewPayload, live?: ParsedConversationLive) {
   const tracker = useRef(new TpsTracker());
@@ -81,6 +82,7 @@ export const Thoughts = memo(function Thoughts({
   active?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const shineRef = useShineGate<HTMLDivElement>();
   const preview = useRef<HTMLSpanElement>(null);
   const trimmed = text.trim();
 
@@ -92,7 +94,7 @@ export const Thoughts = memo(function Thoughts({
   }, [trimmed, active, open]);
 
   return (
-    <div className="thoughts">
+    <div className="thoughts" ref={shineRef}>
       <button
         className="thoughts-toggle"
         type="button"
@@ -115,6 +117,24 @@ export const Thoughts = memo(function Thoughts({
   );
 });
 
+export const LIVE_PHASE_MIN_MS = 1200;
+
+export function useStableLivePhase(live: ParsedConversationLive): LocaleKey {
+  const phase = livePhaseLabel(live);
+  const [shown, setShown] = useState(phase);
+  const shownAt = useRef(Date.now());
+  useEffect(() => {
+    if (phase === shown) return;
+    const delay = Math.max(0, LIVE_PHASE_MIN_MS - (Date.now() - shownAt.current));
+    const timer = window.setTimeout(() => {
+      shownAt.current = Date.now();
+      setShown(phase);
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [phase, shown]);
+  return shown;
+}
+
 export function livePhaseLabel(live: ParsedConversationLive): LocaleKey {
   return live.compacting
     ? "Compacting"
@@ -135,7 +155,7 @@ export const LivePhase = memo(function LivePhase({
   speed?: number;
 }) {
   const { t } = useI18n();
-  const phase = livePhaseLabel(live);
+  const phase = useStableLivePhase(live);
   return (
     <p className="activity tabular-nums" role="status">
       <span className="ev-dot" aria-hidden="true" />
@@ -147,7 +167,7 @@ export const LivePhase = memo(function LivePhase({
 
 export const TypingDots = memo(function TypingDots({ live }: { live: ParsedConversationLive }) {
   const { t } = useI18n();
-  const phase = livePhaseLabel(live);
+  const phase = useStableLivePhase(live);
   return (
     <div className="typing-dots" role="status" aria-label={t(phase)}>
       <span aria-hidden="true" />
