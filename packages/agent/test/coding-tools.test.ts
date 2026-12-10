@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import type { ToolDiagnostic, ToolExecutionApi } from "@earendil-works/pi-durable";
 import type { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { parseGrepToolDetails } from "@eevee/protocol";
-import { withFileMutationQueue } from "../src/extensions/coding-tools/file-mutation-queue.ts";
 import {
   createCodingToolsExtension,
   createReadonlyToolsExtension,
@@ -38,25 +37,67 @@ async function withEnv(
   }
 }
 
-test("file mutation queue serializes normalized paths, not other files, and survives failure", async () => {
+test("concurrent edits to one file serialize by normalized path while other files proceed", async () => {
   await withEnv(async (env) => {
-    const path = join(env.cwd, "target.txt");
+    const edit = (createCodingToolsExtension().tools ?? []).find((tool) => tool.name === "edit");
+    assert.ok(edit);
+    const targetPath = join(env.cwd, "target.txt");
+    const differentPath = join(env.cwd, "different.txt");
+    await writeFile(targetPath, "alpha\nbeta\n");
+    await writeFile(differentPath, "gamma\n");
     const gate = Promise.withResolvers<void>();
-    const entered: string[] = [];
-    const first = withFileMutationQueue(path, async () => {
-      entered.push("first");
-      await gate.promise;
-      throw new Error("mutation failed");
-    });
-    const firstFailed = assert.rejects(first, /mutation failed/);
-    const second = withFileMutationQueue(`${env.cwd}/folder/../target.txt`, () =>
-      entered.push("second"),
-    );
-    await withFileMutationQueue(join(env.cwd, "different.txt"), () => entered.push("parallel"));
-    assert.deepEqual(entered, ["first", "parallel"]);
+    const firstWrite = Promise.withResolvers<void>();
+    const secondCanonical = Promise.withResolvers<void>();
+    let writes = 0;
+    let targetReads = 0;
+    let targetCanonicals = 0;
+    const gated = new Proxy(env, {
+      get(targetEnv, key) {
+        if (key === "writeFile") {
+          return async (...args: Parameters<NodeExecutionEnv["writeFile"]>) => {
+            writes += 1;
+            if (writes === 1) {
+              firstWrite.resolve();
+              await gate.promise;
+            }
+            return targetEnv.writeFile(...args);
+          };
+        }
+        if (key === "readTextFile") {
+          return async (...args: Parameters<NodeExecutionEnv["readTextFile"]>) => {
+            if (args[0].endsWith("target.txt")) targetReads += 1;
+            return targetEnv.readTextFile(...args);
+          };
+        }
+        if (key === "canonicalPath") {
+          return async (...args: Parameters<NodeExecutionEnv["canonicalPath"]>) => {
+            const result = await targetEnv.canonicalPath(...args);
+            if (args[0].endsWith("target.txt")) {
+              targetCanonicals += 1;
+              if (targetCanonicals === 2) secondCanonical.resolve();
+            }
+            return result;
+          };
+        }
+        const value = Reflect.get(targetEnv, key, targetEnv);
+        return typeof value === "function" ? value.bind(targetEnv) : value;
+      },
+    }) as unknown as NodeExecutionEnv;
+    const call = (path: string, edits: { oldText: string; newText: string }[]) =>
+      edit.execute({ path, edits }, apiFor(gated), BACKGROUND_CONTEXT);
+    const first = call("target.txt", [{ oldText: "alpha", newText: "ALPHA" }]);
+    await firstWrite.promise;
+    const second = call("folder/../target.txt", [{ oldText: "beta", newText: "BETA" }]);
+    await secondCanonical.promise;
+    await call("different.txt", [{ oldText: "gamma", newText: "GAMMA" }]);
+    assert.equal(targetReads, 1);
     gate.resolve();
-    await Promise.all([firstFailed, second]);
-    assert.deepEqual(entered, ["first", "parallel", "second"]);
+    await Promise.all([first, second]);
+    assert.equal(await readFile(targetPath, "utf8"), "ALPHA\nBETA\n");
+    assert.equal(await readFile(differentPath, "utf8"), "GAMMA\n");
+    await assert.rejects(call("target.txt", [{ oldText: "missing", newText: "x" }]));
+    await call("target.txt", [{ oldText: "BETA", newText: "BETA2" }]);
+    assert.equal(await readFile(targetPath, "utf8"), "ALPHA\nBETA2\n");
   });
 });
 
