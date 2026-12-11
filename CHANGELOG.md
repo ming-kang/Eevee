@@ -10,10 +10,10 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Tool rows now name their operand (file basename, search pattern, MCP server/tool), show per-step duration for slower calls, and groups containing waiting or failed steps reopen automatically.
 - Live phase labels are debounced so Thinking/Running/Generating no longer flicker, the live Worked steps pane only auto-scrolls while pinned to the bottom, and off-screen shine animations pause via IntersectionObserver.
 - Hover states for buttons, rows, and pickers now also apply while their popup is open (`can-hover-or-open`), fixing sticky hover on touch devices.
-- Attention badge in the tab title counts pending Inbox items across projects, with opt-in browser notifications (Settings → General) when Inbox needs attention or a Worker finishes or fails while the tab is hidden.
+- Attention badge in the tab title counts pending Inbox items across projects, with opt-in browser notifications (Settings → General) when Inbox needs attention or a Ticket finishes or fails while the tab is hidden.
 - Known provider hosts in the Custom provider form now auto-fill display name, provider ID, and API type from presets (OpenAI, Anthropic, Google AI, DeepSeek, Moonshot, and more), with manual edits respected.
 - Queued Router messages now live in a foldable tray above the composer: edit one in place (your draft is stashed and restored on send), remove it, or cancel an edit back to a detached row you can re-send. Message meta rows also show total tokens.
-- Manual Board order: drag tickets to reorder, pin important ones to the top, or reset the order. Worker progress updates no longer reshuffle cards, and a failed Worker marks its ticket card.
+- Manual Board order: drag tickets to reorder, pin important ones to the top, or reset the order. Ticket progress updates no longer reshuffle cards, and a failed run marks its ticket card.
 - Full pi-ai model settings in Provider model editor: per-model API type and base URL overrides, five-part cost (including `cost.imageOutput` for image models), custom headers, `promptCache`, `inputLimits`, `samplingParams`, and `samplingParamsByThinkingLevel`, with built-in match auto-fill now covering every comparable field.
 - Structured `compat` option editing for providers and models: catalog-driven controls (toggles, dropdowns, `key=value` maps, JSON) with dimmed provider-inherited rows and add/remove, replacing the raw JSON textarea.
 - Thinking level chips in the model editor: all seven levels stay on one row, disabled levels are struck through, and clicking a level enables it and opens inline effort mapping.
@@ -27,7 +27,6 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - The Board is labelled 黑板 in the Chinese UI, and Ticket cards show their running and failed background task counts. When the project-wide background task limit is hit, the error names each task's Ticket or the Router.
 - A pending Router question now appears as a card directly above the composer, so single questions can be answered without leaving the conversation; the full Inbox pane stays one click away for everything else.
 - Replaced the raw JSON textarea in MCP settings with a structured server form (transport, command/args/env/cwd or URL/headers, exposure, description, enabled); unrecognized advanced fields are preserved on save.
-- Polished Notes creation with local draft tabs (no empty `Untitled` notes persisted until typed), automatic title focus, `Enter`/`↓` jump to body, debounced autosave, and a `+` button in the Documents tab bar.
 - Polished Tickets creation with an always-ready quick-add input, expandable description and Worker profile selector, `Enter` continuous entry, `Mod+Enter` create-and-open, and `Esc` cancel.
 
 ### Fixed
