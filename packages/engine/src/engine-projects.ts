@@ -16,8 +16,6 @@ import {
   deduplicatedReceipt,
   type ListTasksOptions,
   type OutputReadOptions,
-  type ProjectTaskEvent,
-  type ProjectTaskWatch,
   type RouterSubmissionResult,
   type TaskOwner,
 } from "@eevee/core";
@@ -25,6 +23,8 @@ import {
   type AnswerInboxRequest,
   type CompactConversationRequest,
   type CompactConversationResponse,
+  type ConvertTodayNodeRequest,
+  type ConvertTodayNodeResponse,
   type CreateProjectRequest,
   type CreateTicketRequest,
   type DeleteProjectResponse,
@@ -71,6 +71,8 @@ import {
   type SendMessageRequest,
   type SendRouterMessageResponse,
   type SendTicketRequest,
+  type TicketEventsQuery,
+  type TicketEventsResponse,
   type TicketResponse,
   type TodayPageResponse,
   type UpdateProjectRequest,
@@ -124,6 +126,12 @@ export type ProjectsHandle = {
   update(projectId: string, patch: UpdateProjectRequest): Promise<GetProjectResponse>;
   delete(projectId: string): Promise<DeleteProjectResponse>;
   getState(projectId: string): Promise<ProjectState>;
+  markTicketSeen(projectId: string, ticketId: string): Promise<TicketResponse>;
+  listTicketEvents(
+    projectId: string,
+    ticketId: string,
+    query?: TicketEventsQuery,
+  ): Promise<TicketEventsResponse>;
   getMemory(projectId: string): ProjectMemoryResponse;
   putMemory(projectId: string, input: PutProjectMemoryRequest): ProjectMemoryResponse;
   getMemoryForest(projectId: string): Promise<MemoryForestResponse>;
@@ -160,6 +168,11 @@ export type ProjectsHandle = {
   listToday(projectId: string): Promise<ListTodayResponse>;
   getToday(projectId: string, date: string): Promise<TodayPageResponse>;
   editToday(projectId: string, date: string, input: EditTodayRequest): Promise<TodayPageResponse>;
+  convertToday(
+    projectId: string,
+    date: string,
+    input: ConvertTodayNodeRequest,
+  ): Promise<ConvertTodayNodeResponse>;
   searchToday(
     projectId: string,
     params: { readonly query?: string; readonly todo?: string },
@@ -218,10 +231,6 @@ export type ProjectsHandle = {
     options?: OutputReadOptions,
   ): Promise<OwnedTaskStream>;
   killTask(projectId: string, owner: TaskOwner, taskId: string): Promise<KillTaskResponse>;
-  watchProjectTasks(
-    projectId: string,
-    listener: (event: ProjectTaskEvent) => void,
-  ): Promise<ProjectTaskWatch>;
 
   answerInbox(
     projectId: string,
@@ -432,8 +441,18 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       return { ok: true, id: projectId };
     }),
 
+    markTicketSeen: (projectId, ticketId) =>
+      inProject(deps, projectId, async (handle) => ({
+        ticket: await handle.tickets.markSeen(ticketId),
+      })),
+
+    listTicketEvents: (projectId, ticketId, query = {}) =>
+      inProject(deps, projectId, (handle) => handle.tickets.events(ticketId, query)),
+
     getState: async (projectId) => {
-      const state = await inProject(deps, projectId, (handle) => handle.state(BACKGROUND_CONTEXT));
+      const state = await inProject(deps, projectId, (handle) =>
+        handle.snapshot(BACKGROUND_CONTEXT),
+      );
       deps.pool.cacheState(projectId, state);
       return state;
     },
@@ -577,6 +596,8 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       inProject(deps, projectId, async (handle) => ({
         page: await handle.today.edit(date, input),
       })),
+    convertToday: (projectId, date, input) =>
+      inProject(deps, projectId, (handle) => handle.today.convert(date, input)),
     searchToday: guardAsync(assertOpen, async (projectId, params) => {
       const validated = parseQueryParams(SearchTodayQuerySchema, params);
       return inProject(deps, projectId, async (handle) => ({
@@ -660,11 +681,6 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       inProject(deps, projectId, async (handle) => ({
         task: await handle.backgroundTasks.kill(owner, taskId, BACKGROUND_CONTEXT),
       })),
-
-    watchProjectTasks: (projectId, listener) =>
-      inProject(deps, projectId, (handle) =>
-        handle.backgroundTasks.watchProject(listener, BACKGROUND_CONTEXT),
-      ),
 
     answerInbox: (projectId, inboxId, input) =>
       inProject(deps, projectId, async (handle) => ({

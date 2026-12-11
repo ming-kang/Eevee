@@ -1,5 +1,6 @@
 export * from "./schemas/common.ts";
 export * from "./schemas/conversation.ts";
+export * from "./schemas/events.ts";
 export * from "./schemas/inbox.ts";
 export * from "./schemas/mcp.ts";
 export * from "./schemas/project.ts";

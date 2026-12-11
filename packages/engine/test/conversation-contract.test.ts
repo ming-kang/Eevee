@@ -142,7 +142,7 @@ test("Harness conversation views and patches satisfy the protocol schemas client
 
     releaseHold?.();
     await waitFor(
-      async () => (await opened.state()).router.activity === "idle",
+      async () => (await opened.snapshot()).router.activity === "idle",
       "router idle after tool call",
     );
 
@@ -156,7 +156,10 @@ test("Harness conversation views and patches satisfy the protocol schemas client
     assert.notEqual(settled.docs["pi.usage"], undefined);
 
     await opened.router.send("contract-fail");
-    await waitFor(async () => (await opened.state()).router.activity === "failed", "router failed");
+    await waitFor(
+      async () => (await opened.snapshot()).router.activity === "failed",
+      "router failed",
+    );
 
     const failed = await wireView(opened);
     assertViewContract(failed, "failed");

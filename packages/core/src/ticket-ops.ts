@@ -9,27 +9,36 @@ import {
   LiveDoc,
   type Tx,
 } from "@earendil-works/pi-durable";
-import { isTaskActiveStatus, listConversationTasks } from "@eevee/agent";
-import type {
-  CreateTicketRequest,
-  DeleteRequest,
-  Ticket,
-  TicketId,
-  TicketStatus,
-  TicketTodo,
-  TicketTodoInput,
-  UpdateTicketRequest,
+import {
+  type CreateTicketRequest,
+  clipText,
+  type DeleteRequest,
+  progressSummary,
+  STEER_PREVIEW_CHARS,
+  type Ticket,
+  type TicketEditedField,
+  type TicketId,
+  type TicketStatus,
+  type TicketTodo,
+  type TicketTodoInput,
+  ticketPreview,
+  type UpdateTicketRequest,
 } from "@eevee/protocol";
 import {
   ProjectIndexDoc,
   ROUTER_MESSAGE_ENTRY_KIND,
   type StoredTicket,
   type TicketCloser,
-  TicketReportsDoc,
   TicketRunDoc,
   TicketsDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
+import {
+  appendEvents,
+  retireTicketStreamInTx,
+  type TicketEventDraft,
+  ticketEvent,
+} from "./events.ts";
 import { invalidateTicketInboxInTx } from "./inbox-ops.ts";
 import { invalidateTicketReportsInTx } from "./notice.ts";
 import { assertExpectedRevision, bumpRevision } from "./revision.ts";
@@ -44,8 +53,6 @@ export const ACTIVE_TICKET_STATUSES: ReadonlySet<TicketStatus> = new Set(["runni
 export const SPEC_CHANGED_NOTE =
   "The Ticket's spec or to-dos changed since you last read it. Run ticket read before continuing.";
 
-const FAILED_TASK_STATUSES = new Set(["failed", "timed_out", "interrupted"]);
-
 const escapeAttribute = (text: string) =>
   text
     .replaceAll("&", "&amp;")
@@ -53,9 +60,7 @@ const escapeAttribute = (text: string) =>
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
 
-export type TicketTaskCounts = { readonly activeTasks: number; readonly failedTasks: number };
-
-export function toTicket(stored: Readonly<StoredTicket>, counts?: TicketTaskCounts): Ticket {
+export function toTicket(stored: Readonly<StoredTicket>): Ticket {
   return {
     id: stored.id,
     title: stored.title,
@@ -85,8 +90,8 @@ export function toTicket(stored: Readonly<StoredTicket>, counts?: TicketTaskCoun
             ...(stored.run.failure === undefined ? {} : { failure: { ...stored.run.failure } }),
           },
         }),
-    activeTasks: counts?.activeTasks ?? 0,
-    failedTasks: counts?.failedTasks ?? 0,
+    activeTasks: stored.activeTasks,
+    failedTasks: stored.failedTasks,
     createdAt: stored.createdAt,
     updatedAt: stored.updatedAt,
     revision: stored.revision,
@@ -103,29 +108,6 @@ function detachTicket(ticket: Readonly<StoredTicket>): StoredTicket {
   return JSON.parse(JSON.stringify(ticket)) as StoredTicket;
 }
 
-async function taskCounts(
-  reader: DocumentReader,
-  stored: Readonly<StoredTicket>,
-  context: Context,
-): Promise<TicketTaskCounts> {
-  if (stored.run === undefined) return { activeTasks: 0, failedTasks: 0 };
-  const tasks = await listConversationTasks(
-    reader,
-    stored.run.conversationId as ConversationId,
-    context,
-  );
-  const since = stored.lastSentAt ?? 0;
-  let activeTasks = 0;
-  let failedTasks = 0;
-  for (const task of tasks) {
-    if (isTaskActiveStatus(task.status)) activeTasks++;
-    else if (FAILED_TASK_STATUSES.has(task.status) && (task.endedAt ?? task.startedAt) >= since) {
-      failedTasks++;
-    }
-  }
-  return { activeTasks, failedTasks };
-}
-
 export async function listStoredTickets(
   reader: DocumentReader,
   context: Context,
@@ -137,11 +119,7 @@ export async function listStoredTickets(
 
 export async function listTickets(reader: DocumentReader, context: Context): Promise<Ticket[]> {
   const doc = await reader.snapshot(TicketsDoc, context);
-  return Promise.all(
-    (doc?.tickets ?? []).map(async (ticket) =>
-      toTicket(ticket, await taskCounts(reader, ticket, context)),
-    ),
-  );
+  return (doc?.tickets ?? []).map((ticket) => toTicket(ticket));
 }
 
 export async function readStoredTicket(
@@ -161,8 +139,7 @@ export async function readTicket(
   ticketId: string,
   context: Context,
 ): Promise<Ticket> {
-  const ticket = await readStoredTicket(reader, ticketId, context);
-  return toTicket(ticket, await taskCounts(reader, ticket, context));
+  return toTicket(await readStoredTicket(reader, ticketId, context));
 }
 
 export async function ticketForConversation(
@@ -233,6 +210,8 @@ export async function createTicketInTx(
     todos,
     status: "draft",
     ...(profile ? { profile } : {}),
+    activeTasks: 0,
+    failedTasks: 0,
     createdAt: now,
     updatedAt: now,
     revision: 1,
@@ -240,6 +219,22 @@ export async function createTicketInTx(
     nextTodoSeq: nextSeq,
   };
   doc.tickets.push(ticket);
+  const preview = ticketPreview(ticket.body);
+  await appendEvents(tx, [
+    ticketEvent(
+      ticket,
+      {
+        type: "ticket.created",
+        data: {
+          title,
+          todos: todos.map((todo) => ({ ...todo })),
+          ...(ticket.profile === undefined ? {} : { profile: ticket.profile }),
+          ...(preview === undefined ? {} : { preview }),
+        },
+      },
+      { revised: true },
+    ),
+  ]);
   return toTicket(ticket);
 }
 
@@ -266,8 +261,13 @@ export function formatTicketBrief(ticket: Readonly<StoredTicket>): string {
   return lines.join("\n");
 }
 
-async function withdrawTicketMessagesInTx(tx: Tx, ticketId: TicketId, now: number): Promise<void> {
-  await invalidateTicketInboxInTx(tx, ticketId, now);
+export async function withdrawTicketMessagesInTx(
+  tx: Tx,
+  ticketId: TicketId,
+  now: number,
+  options: { readonly detached?: boolean } = {},
+): Promise<void> {
+  await invalidateTicketInboxInTx(tx, ticketId, now, options);
   for (const submission of await invalidateTicketReportsInTx(tx, ticketId)) {
     tx.settleSubmission(submission, { status: "unanswered", reason: "invalidated" });
   }
@@ -283,6 +283,13 @@ export type TicketUpdateOptions = {
   readonly by: TicketCloser;
   readonly expectedRevision?: number;
 };
+
+function onlyChecksChanged(before: readonly TicketTodo[], after: readonly TicketTodo[]): boolean {
+  return (
+    before.length === after.length &&
+    after.every((todo, index) => todo.id === before[index]?.id && todo.text === before[index]?.text)
+  );
+}
 
 export async function updateTicket(
   harness: Harness,
@@ -300,41 +307,85 @@ export async function updateTicket(
     const ticket = await requireTicketInTx(tx, ticketId);
     assertExpectedRevision(`Ticket ${ticket.id}`, ticket, input.expectedRevision);
     const now = Date.now();
-    let specChanged = false;
+    const fields: TicketEditedField[] = [];
+    const checks: TicketTodo[] = [];
     if (input.title !== undefined) {
       const title = ticketTitle(input.title);
       if (title !== ticket.title) {
         ticket.title = title;
-        specChanged = true;
+        fields.push("title");
       }
     }
     if (input.body !== undefined && input.body !== ticket.body) {
       ticket.body = input.body;
-      specChanged = true;
+      fields.push("body");
     }
     if (input.todos !== undefined) {
       const { todos, nextSeq } = applyTodoList(ticket.todos, input.todos, ticket.nextTodoSeq);
       if (JSON.stringify(todos) !== JSON.stringify(ticket.todos)) {
+        if (onlyChecksChanged(ticket.todos, todos)) {
+          checks.push(...todos.filter((todo, index) => todo.done !== ticket.todos[index]?.done));
+        } else {
+          fields.push("todos");
+        }
         ticket.todos = todos;
-        specChanged = true;
       }
       ticket.nextTodoSeq = nextSeq;
     }
     if (input.profile !== undefined) {
-      const profile = input.profile?.trim();
-      if (profile) ticket.profile = profile;
-      else delete ticket.profile;
+      const profile = input.profile?.trim() || undefined;
+      if (profile !== ticket.profile) {
+        if (profile === undefined) delete ticket.profile;
+        else ticket.profile = profile;
+        fields.push("profile");
+      }
     }
+    const specChanged = checks.length > 0 || fields.some((field) => field !== "profile");
     if (specChanged) ticket.specVersion += 1;
     if (specChanged && ticket.status === "running" && ticket.run !== undefined) {
       await notifySpecChangeInTx(tx, ticket, handle);
     }
-    if (input.status !== undefined)
-      await closeTicketInTx(tx, ticket, input.status, options.by, now);
+    const statusEvents =
+      input.status === undefined
+        ? []
+        : await closeTicketInTx(tx, ticket, input.status, options.by, now);
+    if (fields.length === 0 && checks.length === 0 && statusEvents.length === 0) {
+      return detachTicket(ticket);
+    }
     bumpRevision(ticket, now);
+    const edited: TicketEventDraft[] =
+      fields.length === 0
+        ? []
+        : [
+            {
+              type: "ticket.edited",
+              data: {
+                fields,
+                ...(fields.includes("title") ? { title: ticket.title } : {}),
+                ...(fields.includes("todos")
+                  ? { todos: ticket.todos.map((todo) => ({ ...todo })) }
+                  : {}),
+                ...(fields.includes("profile") ? { profile: ticket.profile ?? null } : {}),
+                ...(fields.includes("body") ? { preview: ticketPreview(ticket.body) ?? null } : {}),
+              },
+            },
+          ];
+    await appendEvents(
+      tx,
+      [
+        ...edited,
+        ...checks.map(
+          (todo): TicketEventDraft => ({
+            type: "todo.checked",
+            data: { todoId: todo.id, text: todo.text, done: todo.done, by: options.by },
+          }),
+        ),
+        ...statusEvents,
+      ].map((draft) => ticketEvent(ticket, draft, { revised: true })),
+    );
     return detachTicket(ticket);
   }, context);
-  return toTicket(stored, await taskCounts(harness, stored, context));
+  return toTicket(stored);
 }
 
 async function notifySpecChangeInTx(
@@ -364,7 +415,7 @@ async function closeTicketInTx(
   status: "stopped" | "done",
   by: TicketCloser,
   now: number,
-): Promise<void> {
+): Promise<TicketEventDraft[]> {
   await withdrawTicketMessagesInTx(tx, ticket.id, now);
   const run = await tx.doc(TicketRunDoc, ticket.id, null);
   delete run.outcome;
@@ -373,41 +424,32 @@ async function closeTicketInTx(
     delete run.pendingPrompt;
     delete run.pendingPromptFrom;
     delete run.queueSeq;
+    delete run.queuedNoticed;
     if (!queued) {
       ticket.status = "stopping";
       run.stopBy = by;
       run.closeAs = status;
       if (ticket.run !== undefined) ticket.run.updatedAt = now;
-      return;
+      return [{ type: "ticket.status", data: { from: "running", to: "stopping" } }];
     }
   } else if (ticket.status === "stopping") {
     run.stopBy = by;
     run.closeAs = status;
-    return;
+    return [];
   }
-  const wasActive = ticket.status === "running";
+  const from = ticket.status;
+  if (from === status) return [];
   ticket.status = status;
   if (ticket.run !== undefined) ticket.run.updatedAt = now;
-  if (wasActive && status === "stopped" && by === "user") {
-    await queueStoppedNoticeInTx(tx, ticket, now);
+  const events: TicketEventDraft[] = [{ type: "ticket.status", data: { from, to: status } }];
+  if (from === "running" && status === "stopped") {
+    events.push({
+      type: "run.ended",
+      data: { outcome: "stopped", by, durationMs: Math.max(0, now - (run.runStartedAt ?? now)) },
+    });
   }
-}
-
-export async function queueStoppedNoticeInTx(
-  tx: Tx,
-  ticket: Readonly<StoredTicket>,
-  now: number,
-): Promise<void> {
-  if (ticket.run === undefined) return;
-  const reports = await tx.doc(TicketReportsDoc);
-  reports.pending.push({
-    ticketId: ticket.id,
-    status: "stopped",
-    conversationId: ticket.run.conversationId,
-    content: "stopped by the user from the board.",
-    finishedAt: now,
-    urgent: true,
-  });
+  delete run.runStartedAt;
+  return events;
 }
 
 export async function sendTicket(
@@ -451,7 +493,8 @@ export async function sendTicket(
     delete run.outcome;
     delete run.stopBy;
     delete run.closeAs;
-    ticket.lastSentAt = now;
+    ticket.failedTasks = 0;
+    const events: TicketEventDraft[] = [];
     if (ticket.run === undefined) {
       if (plan === undefined) {
         throw new ProjectError("ticket_busy", `Ticket ${ticket.id} changed; send again.`);
@@ -459,6 +502,7 @@ export async function sendTicket(
       const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
       await configure(tx, conversation.id, plan.agent);
       ticket.run = {
+        n: 1,
         conversationId: conversation.id,
         cwd: plan.cwd,
         ...(plan.profileId === undefined ? {} : { profile: plan.profileId }),
@@ -466,50 +510,64 @@ export async function sendTicket(
         startedAt: now,
         updatedAt: now,
       };
+      events.push({ type: "ticket.status", data: { from: ticket.status, to: "running" } });
       ticket.status = "running";
       run.pendingPrompt = `${formatTicketBrief(ticket)}\n\n${content}`;
       if (fromRouter) run.pendingPromptFrom = "router";
       else delete run.pendingPromptFrom;
       run.queueSeq = await nextQueueSeq(tx);
+      delete run.queuedNoticed;
       run.specVersionRead = ticket.specVersion;
-      bumpRevision(ticket, now);
-      return detachTicket(ticket);
-    }
-    const message =
-      run.specVersionRead === ticket.specVersion ? content : `${SPEC_CHANGED_NOTE}\n\n${content}`;
-    ticket.run.updatedAt = now;
-    if (ticket.status === "running") {
-      const live = await tx.doc(LiveDoc, ticket.run.conversationId as ConversationId);
-      if (live.run !== undefined && handle?.id === ticket.run.conversationId) {
-        await handle.admit(tx, {
-          type: "input",
-          content: message,
-          whenBusy: "steer",
-          ...(fromRouter
-            ? { entry: { kind: ROUTER_MESSAGE_ENTRY_KIND, data: { from: "router" } } }
-            : {}),
+    } else {
+      const message =
+        run.specVersionRead === ticket.specVersion ? content : `${SPEC_CHANGED_NOTE}\n\n${content}`;
+      ticket.run.updatedAt = now;
+      if (ticket.status === "running") {
+        const live = await tx.doc(LiveDoc, ticket.run.conversationId as ConversationId);
+        if (live.run !== undefined && handle?.id === ticket.run.conversationId) {
+          await handle.admit(tx, {
+            type: "input",
+            content: message,
+            whenBusy: "steer",
+            ...(fromRouter
+              ? { entry: { kind: ROUTER_MESSAGE_ENTRY_KIND, data: { from: "router" } } }
+              : {}),
+          });
+        } else if (run.pendingPrompt !== undefined) {
+          run.pendingPrompt = `${run.pendingPrompt}\n\n${message}`;
+          if (!fromRouter) delete run.pendingPromptFrom;
+        } else {
+          run.pendingPrompt = message;
+          if (fromRouter) run.pendingPromptFrom = "router";
+          else delete run.pendingPromptFrom;
+          run.queueSeq = await nextQueueSeq(tx);
+          delete run.queuedNoticed;
+        }
+        events.push({
+          type: "run.steered",
+          data: { preview: clipText(content.trim(), STEER_PREVIEW_CHARS), by: options.by },
         });
-      } else if (run.pendingPrompt !== undefined) {
-        run.pendingPrompt = `${run.pendingPrompt}\n\n${message}`;
-        if (!fromRouter) delete run.pendingPromptFrom;
       } else {
+        events.push({ type: "ticket.status", data: { from: ticket.status, to: "running" } });
+        ticket.status = "running";
+        ticket.run.n += 1;
+        delete ticket.run.failure;
         run.pendingPrompt = message;
         if (fromRouter) run.pendingPromptFrom = "router";
         else delete run.pendingPromptFrom;
         run.queueSeq = await nextQueueSeq(tx);
+        delete run.queuedNoticed;
+        delete run.runStartedAt;
       }
-    } else {
-      ticket.status = "running";
-      delete ticket.run.failure;
-      run.pendingPrompt = message;
-      if (fromRouter) run.pendingPromptFrom = "router";
-      else delete run.pendingPromptFrom;
-      run.queueSeq = await nextQueueSeq(tx);
     }
     bumpRevision(ticket, now);
+    await appendEvents(
+      tx,
+      events.map((draft) => ticketEvent(ticket, draft, { revised: true })),
+    );
     return detachTicket(ticket);
   }, context);
-  return toTicket(stored, await taskCounts(harness, stored, context));
+  return toTicket(stored);
 }
 
 export function deleteTicket(
@@ -528,10 +586,28 @@ export function deleteTicket(
     if (ACTIVE_TICKET_STATUSES.has(ticket.status)) {
       throw new ProjectError("ticket_busy", `Ticket ${id} is ${ticket.status}; stop it first.`);
     }
-    await withdrawTicketMessagesInTx(tx, ticket.id, Date.now());
+    await withdrawTicketMessagesInTx(tx, ticket.id, Date.now(), { detached: true });
     tickets.splice(index, 1);
+    await retireTicketStreamInTx(tx, id);
+    await appendEvents(tx, [{ type: "ticket.deleted", data: { ticketId: id } }]);
     return id;
   }, context);
+}
+
+export async function markTicketSeen(
+  host: TicketHost,
+  ticketId: string,
+  context: Context,
+): Promise<Ticket> {
+  const stored = await host.commit(async (tx) => {
+    const ticket = await requireTicketInTx(tx, ticketId);
+    if (ticket.failedTasks > 0) {
+      ticket.failedTasks = 0;
+      await appendEvents(tx, [ticketEvent(ticket, { type: "ticket.seen", data: {} })]);
+    }
+    return detachTicket(ticket);
+  }, context);
+  return toTicket(stored);
 }
 
 async function requireWorkerTicketInTx(tx: Tx, conversationId: number): Promise<StoredTicket> {
@@ -554,7 +630,7 @@ export async function workerReadTicket(
     run.specVersionRead = ticket.specVersion;
     return detachTicket(ticket);
   }, context);
-  return toTicket(stored, await taskCounts(host, stored, context));
+  return toTicket(stored);
 }
 
 export type WorkerTicketUpdate = {
@@ -572,6 +648,7 @@ export async function workerUpdateTicket(
 ): Promise<Ticket> {
   const stored = await host.commit(async (tx) => {
     const ticket = await requireWorkerTicketInTx(tx, conversationId);
+    const events: TicketEventDraft[] = [];
     const setDone = (ids: readonly string[] | undefined, done: boolean) => {
       for (const id of ids ?? []) {
         const todo = ticket.todos.find((item) => item.id === id.trim());
@@ -581,7 +658,12 @@ export async function workerUpdateTicket(
             `Unknown to-do ${id}. Known to-dos: ${ticket.todos.map((item) => item.id).join(", ") || "none"}.`,
           );
         }
+        if (todo.done === done) continue;
         todo.done = done;
+        events.push({
+          type: "todo.checked",
+          data: { todoId: todo.id, text: todo.text, done, by: "worker" },
+        });
       }
     };
     setDone(input.check, true);
@@ -590,13 +672,20 @@ export async function workerUpdateTicket(
       const progress = input.progress.trim();
       if (progress === "") delete ticket.progress;
       else ticket.progress = progress;
+      events.push({ type: "progress.set", data: { text: progressSummary(progress) ?? "" } });
     }
     if (input.outcome !== undefined) {
       const run = await tx.doc(TicketRunDoc, ticket.id, null);
       run.outcome = input.outcome;
     }
-    bumpRevision(ticket);
+    if (events.length > 0) {
+      bumpRevision(ticket);
+      await appendEvents(
+        tx,
+        events.map((draft) => ticketEvent(ticket, draft, { revised: true })),
+      );
+    }
     return detachTicket(ticket);
   }, context);
-  return toTicket(stored, await taskCounts(host, stored, context));
+  return toTicket(stored);
 }

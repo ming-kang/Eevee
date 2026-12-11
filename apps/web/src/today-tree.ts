@@ -32,3 +32,19 @@ export function todayRows(nodes: readonly TodayNode[]): TodayRow[] {
 export function openTodoCount(nodes: readonly TodayNode[]): number {
   return nodes.filter((node) => node.todo === "todo").length;
 }
+
+const MENTION_PATTERN = /@(tk-[a-z0-9]{8})\b/g;
+
+export function todayMentions(text: string): string[] {
+  return [...new Set(Array.from(text.matchAll(MENTION_PATTERN), (match) => match[1] as string))];
+}
+
+export function todayTextConflict(
+  base: string,
+  draft: string,
+  incoming: string,
+): "adopt" | "conflict" | "same" {
+  if (incoming === base) return "same";
+  if (draft === base || draft === incoming) return "adopt";
+  return "conflict";
+}

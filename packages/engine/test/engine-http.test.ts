@@ -29,22 +29,25 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { bool, obj } from "@earendil-works/pi-schema";
 import {
   ApiErrorSchema,
+  applyEvent,
   ConversationViewPayloadSchema,
   CreateProjectResponseSchema,
   GetProjectResponseSchema,
   HealthResponseSchema,
   ListProjectsResponseSchema,
   OkResponseSchema,
+  type ProjectState,
   ProjectStateSchema,
   parseWithSchema,
   ReadinessReportSchema,
   SystemDiagnosticsResponseSchema,
+  stateWithoutRouter,
 } from "@eevee/protocol";
 import {
   type ConversationStreamEvent,
   EeveeApiError,
   EeveeClient,
-  type ProjectStateStreamEvent,
+  type ProjectEventsStreamEvent,
 } from "@eevee/protocol/client";
 import { decodeCursor, encodeCursor } from "../src/cursor.ts";
 import { RouteTrie, route } from "../src/http-io.ts";
@@ -452,12 +455,9 @@ test("HTTP server validates request bodies/queries and maps 404/409 errors to Ap
         client.getProject("missing"),
         (error: unknown) => error instanceof EeveeApiError && error.status === 404,
       );
-      const stateStreamMissing = await fetch(
-        `${foreground.url}/api/projects/missing/state/stream`,
-        {
-          headers: auth,
-        },
-      );
+      const stateStreamMissing = await fetch(`${foreground.url}/api/projects/missing/events`, {
+        headers: auth,
+      });
       assert.equal(stateStreamMissing.status, 404);
       assert.ok(stateStreamMissing.headers.get("content-type")?.includes("application/json"));
       parseWithSchema(ApiErrorSchema, await stateStreamMissing.json());
@@ -575,14 +575,14 @@ test("HTTP endpoints satisfy protocol contracts, stream ProjectState (incl. remo
       assert.equal(fetched.project.memory, "Prefer concise output");
 
       // Stream state for dup and verify terminal `removed` event on deleteProject
-      const dupEvents: ProjectStateStreamEvent[] = [];
+      const dupEvents: ProjectEventsStreamEvent[] = [];
       const dupLoop = (async () => {
-        for await (const evt of client.streamProjectState(dup.project.id)) {
+        for await (const evt of client.streamProjectEvents(dup.project.id)) {
           dupEvents.push(evt);
         }
       })();
-      await waitFor(() => dupEvents.length >= 1, "initial state for dup project");
-      assert.equal(dupEvents[0]?.type, "state");
+      await waitFor(() => dupEvents.length >= 1, "initial snapshot for dup project");
+      assert.equal(dupEvents[0]?.type, "snapshot");
       await client.deleteProject(dup.project.id);
       await dupLoop;
       const lastDupEvt = dupEvents.at(-1);
@@ -590,14 +590,21 @@ test("HTTP endpoints satisfy protocol contracts, stream ProjectState (incl. remo
 
       const stateAbort = new AbortController();
       const convAbort = new AbortController();
-      const stateEvents: ProjectStateStreamEvent[] = [];
+      const stateEvents: ProjectEventsStreamEvent[] = [];
+      let folded: ProjectState | undefined;
       const convEvents: ConversationStreamEvent[] = [];
 
       const stateLoop = (async () => {
-        for await (const evt of client.streamProjectState(projectId, {
+        for await (const evt of client.streamProjectEvents(projectId, {
           signal: stateAbort.signal,
         })) {
           stateEvents.push(evt);
+          if (evt.type === "snapshot") folded = evt.state;
+          else if (evt.type === "event" && folded !== undefined) {
+            folded = applyEvent(folded, evt.event);
+          } else if (evt.type === "live" && folded !== undefined) {
+            folded = { ...folded, router: evt.router };
+          }
         }
       })();
 
@@ -627,11 +634,8 @@ test("HTTP endpoints satisfy protocol contracts, stream ProjectState (incl. remo
             (evt.type === "snapshot" || evt.type === "patch") &&
             JSON.stringify(evt.view.entries).includes("all work complete"),
         );
-        const hasIdleTicket = stateEvents.some(
-          (evt) =>
-            evt.type === "state" &&
-            evt.state.tickets.some((t) => t.id === ticketId && t.status === "review"),
-        );
+        const hasIdleTicket =
+          folded?.tickets.some((t) => t.id === ticketId && t.status === "review") ?? false;
         return hasRouterFinal && hasIdleTicket;
       }, "SSE conversation and state updates");
 
@@ -639,6 +643,10 @@ test("HTTP endpoints satisfy protocol contracts, stream ProjectState (incl. remo
       parseWithSchema(ProjectStateSchema, state);
       assert.equal(state.projectId, projectId);
       assert.equal(state.tickets.length, 1);
+      await waitFor(() => (folded?.seq ?? 0) >= state.seq, "event stream catches up");
+      assert.ok(folded !== undefined);
+      assert.deepEqual(stateWithoutRouter(folded), stateWithoutRouter(state));
+      assert.ok(stateEvents.some((evt) => evt.type === "event" && evt.event.type === "run.ended"));
 
       stateAbort.abort();
       convAbort.abort();

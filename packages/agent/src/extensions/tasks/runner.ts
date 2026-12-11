@@ -1,7 +1,7 @@
 import { createWriteStream, type WriteStream } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import { dirname } from "node:path";
-import type { ConversationId } from "@earendil-works/pi-durable";
+import type { ConversationId, Tx } from "@earendil-works/pi-durable";
 import { errorMessage } from "../../shared/guards.ts";
 import { alignUtf8End, alignUtf8Start, formatSize } from "../../shared/truncate.ts";
 import {
@@ -15,7 +15,7 @@ import {
   type TaskKillReason,
   type TaskShell,
 } from "./command.ts";
-import type { BackgroundTaskRecord } from "./docs.ts";
+import type { BackgroundTaskRecord, BackgroundTaskStatus } from "./docs.ts";
 import {
   needsDiskFallback,
   type OutputReadOptions,
@@ -72,6 +72,26 @@ export type TaskManagerOptions = {
   readonly maxFinishedPerConversation?: number;
   readonly describeConversation?: ConversationLabeler;
 };
+
+export type TaskTransition =
+  | {
+      readonly kind: "started";
+      readonly conversationId: ConversationId;
+      readonly taskId: string;
+      readonly command: string;
+      readonly at: number;
+    }
+  | {
+      readonly kind: "ended";
+      readonly conversationId: ConversationId;
+      readonly taskId: string;
+      readonly status: BackgroundTaskStatus;
+      readonly exitCode?: number;
+      readonly durationMs: number;
+      readonly at: number;
+    };
+
+export type TaskTransitionHook = (tx: Tx, transition: TaskTransition) => void | Promise<void>;
 
 export type ConversationLabeler = (
   conversationId: ConversationId,
@@ -299,6 +319,7 @@ export class TaskManager {
   readonly #queue: QueuedTaskEntry[] = [];
   readonly #pendingAdoptions = new Map<ConversationId, Set<Promise<void>>>();
   #describeConversation: ConversationLabeler | undefined;
+  #transitionHook: TaskTransitionHook | undefined;
 
   constructor(options: TaskManagerOptions = {}) {
     this.#logPath = options.logPath;
@@ -530,6 +551,41 @@ export class TaskManager {
 
   setConversationLabeler(labeler: ConversationLabeler | undefined): void {
     this.#describeConversation = labeler;
+  }
+
+  setTransitionHook(hook: TaskTransitionHook | undefined): void {
+    this.#transitionHook = hook;
+  }
+
+  async notifyStarted(
+    tx: Tx,
+    conversationId: ConversationId,
+    record: Readonly<BackgroundTaskRecord>,
+  ): Promise<void> {
+    await this.#transitionHook?.(tx, {
+      kind: "started",
+      conversationId,
+      taskId: record.id,
+      command: record.command,
+      at: record.startedAt,
+    });
+  }
+
+  async notifyEnded(
+    tx: Tx,
+    conversationId: ConversationId,
+    record: Readonly<BackgroundTaskRecord>,
+  ): Promise<void> {
+    const at = record.endedAt ?? record.startedAt;
+    await this.#transitionHook?.(tx, {
+      kind: "ended",
+      conversationId,
+      taskId: record.id,
+      status: record.status,
+      ...(record.exitCode === undefined ? {} : { exitCode: record.exitCode }),
+      durationMs: Math.max(0, at - record.startedAt),
+      at,
+    });
   }
 
   async describeConversation(conversationId: ConversationId): Promise<string> {

@@ -1,17 +1,29 @@
 import { randomBytes } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import type { DocumentReader, Tx } from "@earendil-works/pi-durable";
-import type {
-  EditTodayRequest,
-  TodayNode,
-  TodayPage,
-  TodaySearchMatch,
-  TodaySummary,
-  TodayTodoState,
+import {
+  type Actor,
+  type ConvertTodayNodeRequest,
+  type EditTodayRequest,
+  type Ticket,
+  TODAY_NODE_IDS_LIMIT,
+  type TodayNode,
+  type TodayPage,
+  type TodaySearchMatch,
+  type TodaySummary,
+  type TodayTodoState,
 } from "@eevee/protocol";
 import { localCalendarDate } from "./date-anchor.ts";
-import { ProjectIndexDoc, readProjectIndex, TodayDoc, type TodayPageState } from "./docs.ts";
+import {
+  ProjectIndexDoc,
+  readProjectIndex,
+  TicketsDoc,
+  TodayDoc,
+  type TodayPageState,
+} from "./docs.ts";
 import { ProjectError } from "./errors.ts";
+import { appendEvents, type EventDraft } from "./events.ts";
+import { createTicketInTx } from "./ticket-ops.ts";
 
 type TodayHost = DocumentReader & {
   commit<T>(change: (tx: Tx) => T | Promise<T>, context: Context): Promise<T>;
@@ -194,137 +206,215 @@ function touch(page: TodayPageState, now: number): void {
 
 export type TodayEditResult = { readonly page: TodayPage; readonly nodeIds: readonly string[] };
 
+const MENTION_PATTERN = /@(tk-[a-z0-9]{8})\b/g;
+
+export function ticketMentions(text: string): string[] {
+  return [...new Set([...text.matchAll(MENTION_PATTERN)].map((match) => match[1] as string))];
+}
+
+function mentionsByNode(nodes: readonly TodayNode[]): Map<string, Set<string>> {
+  return new Map(nodes.map((node) => [node.id, new Set(ticketMentions(node.text))]));
+}
+
+type TouchedPage = {
+  readonly date: string;
+  readonly page: TodayPageState;
+  readonly before: Map<string, Set<string>>;
+  readonly nodeIds: readonly string[];
+};
+
+async function todayEventsInTx(tx: Tx, pages: readonly TouchedPage[], actor: Actor): Promise<void> {
+  const { tickets } = await tx.doc(TicketsDoc);
+  const known = new Set(tickets.map((ticket) => ticket.id));
+  const drafts: EventDraft[] = [];
+  for (const { date, page, before, nodeIds } of pages) {
+    drafts.push({
+      type: "today.changed",
+      data: {
+        date,
+        revision: page.revision,
+        nodeIds: nodeIds.slice(0, TODAY_NODE_IDS_LIMIT),
+        actor,
+        nodeCount: page.nodes.length,
+        openTodos: page.nodes.filter((node) => node.todo === "todo").length,
+        updatedAt: page.updatedAt,
+      },
+    });
+    const seen = new Set<string>();
+    for (const node of page.nodes) {
+      const previous = before.get(node.id) ?? new Set<string>();
+      for (const ticketId of ticketMentions(node.text)) {
+        const key = `${ticketId}:${node.id}`;
+        if (previous.has(ticketId) || !known.has(ticketId) || seen.has(key)) continue;
+        seen.add(key);
+        drafts.push({ type: "ticket.mentioned", ticketId, data: { date, nodeId: node.id } });
+      }
+    }
+  }
+  await appendEvents(tx, drafts);
+}
+
 export async function editToday(
   host: TodayHost,
   date: string | undefined,
   input: EditTodayRequest,
   context: Context,
+  actor: Actor = "user",
 ): Promise<TodayEditResult> {
   const resolved = resolveTodayDate(date);
   return host.commit(async (tx) => {
     const page = await tx.doc(TodayDoc, resolved, null);
-    if (input.expectedRevision !== undefined && input.expectedRevision !== page.revision) {
-      throw new ProjectError(
-        "revision_conflict",
-        `Notes for ${resolved} changed since revision ${input.expectedRevision}; current revision is ${page.revision}.`,
-        { currentRevision: page.revision, current: toPage(resolved, page) },
-      );
+    const before = mentionsByNode(page.nodes);
+    const result = await applyTodayEdit(tx, page, resolved, input);
+    const touched: TouchedPage[] = [
+      {
+        date: resolved,
+        page,
+        before,
+        nodeIds: result.page.date === resolved ? result.nodeIds : [],
+      },
+    ];
+    if (result.page.date !== resolved) {
+      const destination = await tx.doc(TodayDoc, result.page.date, null);
+      touched.push({
+        date: result.page.date,
+        page: destination,
+        before: new Map(),
+        nodeIds: result.nodeIds,
+      });
     }
-    const index = await tx.doc(ProjectIndexDoc);
-    const now = Date.now();
-    const parentId = input.parentId === null ? undefined : input.parentId;
-    if (parentId !== undefined) requireNode(page.nodes, parentId, resolved);
-    const touched: string[] = [];
+    await todayEventsInTx(tx, touched, actor);
+    return result;
+  }, context);
+}
 
-    if (input.nodeId === undefined) {
-      if (input.remove === true) {
-        throw new ProjectError("invalid_message", "nodeId is required to remove a note.");
-      }
-      const text = input.text ?? "";
-      if (text.trim() === "") {
-        throw new ProjectError("invalid_message", "text is required to add a note.");
-      }
-      const parsed = parseOutline(text);
-      const added: TodayNode[] = [];
-      const stack: string[] = [];
-      for (const line of parsed) {
-        const id = newNodeId([...page.nodes, ...added]);
-        stack.length = line.depth;
-        const parent = line.depth === 0 ? parentId : stack[line.depth - 1];
-        const todo =
-          line.todo ??
-          (parsed.length === 1 && input.todo !== undefined && input.todo !== null
-            ? input.todo
-            : undefined);
-        added.push({
-          id,
-          ...(parent === undefined ? {} : { parentId: parent }),
-          text: line.text,
-          ...(todo === undefined ? {} : { todo }),
-        });
-        stack.push(id);
-      }
-      const at = insertAt(page.nodes, parentId, input.after);
-      page.nodes.splice(at, 0, ...added);
-      touched.push(...added.map((node) => node.id));
-      touch(page, now);
-      ensureDateListed(index, resolved);
-      return { page: toPage(resolved, page), nodeIds: touched };
-    }
+async function applyTodayEdit(
+  tx: Tx,
+  page: TodayPageState,
+  resolved: string,
+  input: EditTodayRequest,
+): Promise<TodayEditResult> {
+  if (input.expectedRevision !== undefined && input.expectedRevision !== page.revision) {
+    throw new ProjectError(
+      "revision_conflict",
+      `Notes for ${resolved} changed since revision ${input.expectedRevision}; current revision is ${page.revision}.`,
+      { currentRevision: page.revision, current: toPage(resolved, page) },
+    );
+  }
+  const index = await tx.doc(ProjectIndexDoc);
+  const now = Date.now();
+  const parentId = input.parentId === null ? undefined : input.parentId;
+  if (parentId !== undefined) requireNode(page.nodes, parentId, resolved);
+  const touched: string[] = [];
 
-    const node = requireNode(page.nodes, input.nodeId, resolved);
+  if (input.nodeId === undefined) {
     if (input.remove === true) {
-      if (input.recursive === true) {
-        const ids = subtreeIds(page.nodes, node.id);
-        page.nodes = page.nodes.filter((item) => !ids.has(item.id));
-      } else {
-        for (const child of page.nodes) {
-          if (child.parentId === node.id) {
-            if (node.parentId === undefined) delete child.parentId;
-            else child.parentId = node.parentId;
-          }
-        }
-        page.nodes = page.nodes.filter((item) => item.id !== node.id);
-      }
-      touch(page, now);
-      return { page: toPage(resolved, page), nodeIds: [node.id] };
+      throw new ProjectError("invalid_message", "nodeId is required to remove a note.");
     }
-
-    if (input.moveToDate !== undefined && input.moveToDate !== resolved) {
-      const target = resolveTodayDate(input.moveToDate);
-      const destination = await tx.doc(TodayDoc, target, null);
-      const ids = subtreeIds(page.nodes, node.id);
-      const moving = page.nodes.filter((item) => ids.has(item.id)).map(copyNode);
-      page.nodes = page.nodes.filter((item) => !ids.has(item.id));
-      const top = moving.find((item) => item.id === node.id);
-      if (top !== undefined) {
-        if (parentId === undefined) delete top.parentId;
-        else top.parentId = parentId;
-        if (input.text !== undefined) top.text = input.text;
-        if (input.todo !== undefined) {
-          if (input.todo === null) delete top.todo;
-          else top.todo = input.todo;
-        }
-      }
-      if (parentId !== undefined) requireNode(destination.nodes, parentId, target);
-      for (const item of moving) {
-        if (destination.nodes.some((existing) => existing.id === item.id)) {
-          const fresh = newNodeId([...destination.nodes, ...moving]);
-          for (const child of moving) if (child.parentId === item.id) child.parentId = fresh;
-          item.id = fresh;
-        }
-      }
-      destination.nodes.splice(insertAt(destination.nodes, parentId, input.after), 0, ...moving);
-      touch(page, now);
-      touch(destination, now);
-      ensureDateListed(index, target);
-      return { page: toPage(target, destination), nodeIds: moving.map((item) => item.id) };
+    const text = input.text ?? "";
+    if (text.trim() === "") {
+      throw new ProjectError("invalid_message", "text is required to add a note.");
     }
-
-    if (input.text !== undefined) node.text = input.text;
-    if (input.todo !== undefined) {
-      if (input.todo === null) delete node.todo;
-      else node.todo = input.todo;
+    const parsed = parseOutline(text);
+    const added: TodayNode[] = [];
+    const stack: string[] = [];
+    for (const line of parsed) {
+      const id = newNodeId([...page.nodes, ...added]);
+      stack.length = line.depth;
+      const parent = line.depth === 0 ? parentId : stack[line.depth - 1];
+      const todo =
+        line.todo ??
+        (parsed.length === 1 && input.todo !== undefined && input.todo !== null
+          ? input.todo
+          : undefined);
+      added.push({
+        id,
+        ...(parent === undefined ? {} : { parentId: parent }),
+        text: line.text,
+        ...(todo === undefined ? {} : { todo }),
+      });
+      stack.push(id);
     }
-    if (input.folded !== undefined) {
-      if (input.folded) node.folded = true;
-      else delete node.folded;
-    }
-    if (input.parentId !== undefined || input.after !== undefined) {
-      const nextParent = input.parentId === undefined ? node.parentId : parentId;
-      if (nextParent !== undefined && subtreeIds(page.nodes, node.id).has(nextParent)) {
-        throw new ProjectError("invalid_message", "A note cannot move under itself.");
-      }
-      const from = page.nodes.indexOf(node);
-      page.nodes.splice(from, 1);
-      if (nextParent === undefined) delete node.parentId;
-      else node.parentId = nextParent;
-      page.nodes.splice(insertAt(page.nodes, nextParent, input.after), 0, node);
-    }
+    const at = insertAt(page.nodes, parentId, input.after);
+    page.nodes.splice(at, 0, ...added);
+    touched.push(...added.map((node) => node.id));
     touch(page, now);
     ensureDateListed(index, resolved);
+    return { page: toPage(resolved, page), nodeIds: touched };
+  }
+
+  const node = requireNode(page.nodes, input.nodeId, resolved);
+  if (input.remove === true) {
+    if (input.recursive === true) {
+      const ids = subtreeIds(page.nodes, node.id);
+      page.nodes = page.nodes.filter((item) => !ids.has(item.id));
+    } else {
+      for (const child of page.nodes) {
+        if (child.parentId === node.id) {
+          if (node.parentId === undefined) delete child.parentId;
+          else child.parentId = node.parentId;
+        }
+      }
+      page.nodes = page.nodes.filter((item) => item.id !== node.id);
+    }
+    touch(page, now);
     return { page: toPage(resolved, page), nodeIds: [node.id] };
-  }, context);
+  }
+
+  if (input.moveToDate !== undefined && input.moveToDate !== resolved) {
+    const target = resolveTodayDate(input.moveToDate);
+    const destination = await tx.doc(TodayDoc, target, null);
+    const ids = subtreeIds(page.nodes, node.id);
+    const moving = page.nodes.filter((item) => ids.has(item.id)).map(copyNode);
+    page.nodes = page.nodes.filter((item) => !ids.has(item.id));
+    const top = moving.find((item) => item.id === node.id);
+    if (top !== undefined) {
+      if (parentId === undefined) delete top.parentId;
+      else top.parentId = parentId;
+      if (input.text !== undefined) top.text = input.text;
+      if (input.todo !== undefined) {
+        if (input.todo === null) delete top.todo;
+        else top.todo = input.todo;
+      }
+    }
+    if (parentId !== undefined) requireNode(destination.nodes, parentId, target);
+    for (const item of moving) {
+      if (destination.nodes.some((existing) => existing.id === item.id)) {
+        const fresh = newNodeId([...destination.nodes, ...moving]);
+        for (const child of moving) if (child.parentId === item.id) child.parentId = fresh;
+        item.id = fresh;
+      }
+    }
+    destination.nodes.splice(insertAt(destination.nodes, parentId, input.after), 0, ...moving);
+    touch(page, now);
+    touch(destination, now);
+    ensureDateListed(index, target);
+    return { page: toPage(target, destination), nodeIds: moving.map((item) => item.id) };
+  }
+
+  if (input.text !== undefined) node.text = input.text;
+  if (input.todo !== undefined) {
+    if (input.todo === null) delete node.todo;
+    else node.todo = input.todo;
+  }
+  if (input.folded !== undefined) {
+    if (input.folded) node.folded = true;
+    else delete node.folded;
+  }
+  if (input.parentId !== undefined || input.after !== undefined) {
+    const nextParent = input.parentId === undefined ? node.parentId : parentId;
+    if (nextParent !== undefined && subtreeIds(page.nodes, node.id).has(nextParent)) {
+      throw new ProjectError("invalid_message", "A note cannot move under itself.");
+    }
+    const from = page.nodes.indexOf(node);
+    page.nodes.splice(from, 1);
+    if (nextParent === undefined) delete node.parentId;
+    else node.parentId = nextParent;
+    page.nodes.splice(insertAt(page.nodes, nextParent, input.after), 0, node);
+  }
+  touch(page, now);
+  ensureDateListed(index, resolved);
+  return { page: toPage(resolved, page), nodeIds: [node.id] };
 }
 
 export function formatTodayOutline(
@@ -353,6 +443,61 @@ export function formatTodayOutline(
     for (const node of children.get(undefined) ?? []) visit(node, 0);
   }
   return lines.join("\n");
+}
+
+function outlineBody(nodes: readonly TodayNode[], rootId: string): string {
+  const lines: string[] = [];
+  const visit = (parentId: string, depth: number) => {
+    for (const node of nodes) {
+      if (node.parentId !== parentId) continue;
+      const box = node.todo === undefined ? "" : node.todo === "done" ? "[x] " : "[ ] ";
+      lines.push(`${"  ".repeat(depth)}- ${box}${node.text}`);
+      visit(node.id, depth + 1);
+    }
+  };
+  visit(rootId, 0);
+  return lines.join("\n");
+}
+
+export type TodayConvertResult = { readonly page: TodayPage; readonly ticket: Ticket };
+
+export async function convertTodayNode(
+  host: TodayHost,
+  date: string | undefined,
+  input: ConvertTodayNodeRequest,
+  context: Context,
+  actor: Actor = "user",
+): Promise<TodayConvertResult> {
+  const resolved = resolveTodayDate(date);
+  return host.commit(async (tx) => {
+    const page = await tx.doc(TodayDoc, resolved, null);
+    if (input.expectedRevision !== undefined && input.expectedRevision !== page.revision) {
+      throw new ProjectError(
+        "revision_conflict",
+        `Notes for ${resolved} changed since revision ${input.expectedRevision}; current revision is ${page.revision}.`,
+        { currentRevision: page.revision, current: toPage(resolved, page) },
+      );
+    }
+    const node = requireNode(page.nodes, input.nodeId, resolved);
+    const title = node.text.replace(MENTION_PATTERN, "").trim();
+    if (title === "") {
+      throw new ProjectError("invalid_message", "Write the note first, then convert it.");
+    }
+    const before = mentionsByNode(page.nodes);
+    const ticket = await createTicketInTx(tx, {
+      title,
+      body: outlineBody(page.nodes, node.id),
+    });
+    const ids = subtreeIds(page.nodes, node.id);
+    const mention = `@${ticket.id}`;
+    page.nodes = page.nodes
+      .filter((item) => item.id === node.id || !ids.has(item.id))
+      .map((item) => (item.id === node.id ? { ...item, text: mention } : item));
+    touch(page, Date.now());
+    ensureDateListed(await tx.doc(ProjectIndexDoc), resolved);
+    await todayEventsInTx(tx, [{ date: resolved, page, before, nodeIds: [node.id] }], actor);
+    return { page: toPage(resolved, page), ticket };
+  }, context);
 }
 
 export async function markRouterTodayRead(

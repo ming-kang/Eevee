@@ -1,14 +1,20 @@
 import type { BackgroundTaskRecord } from "@eevee/protocol";
 import type { TaskOwner, TaskStreamEvent } from "@eevee/protocol/client";
-import { ChevronRight, Square, Terminal } from "lucide-react";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { ChevronRight, Copy, Square, Terminal } from "lucide-react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, errorMessage, useAction, useStream } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
+import { useProjectSignal } from "./project-events.tsx";
+import { routerTaskEvent, ticketEventsTouchTasks } from "./project-events-core.ts";
+import { showToast } from "./toast.tsx";
 import { cleanOutput } from "./transcript.ts";
 import { ErrorLine } from "./ui.tsx";
 import {
   appendTaskOutput,
   isActiveTask,
+  isFailedTask,
+  mergeTaskList,
+  orderTasks,
   TASK_TAIL_LIMIT,
   taskElapsed,
 } from "./worker-tasks-core.ts";
@@ -89,64 +95,55 @@ function TaskTail({
 export function RunTasks({
   projectId,
   owner,
-  active,
+  focusTask,
 }: {
   projectId: string;
   owner: TaskOwner;
-  active: boolean;
+  focusTask?: { readonly taskId: string; readonly at: number };
 }) {
   const { t } = useI18n();
   const [tasks, setTasks] = useState<BackgroundTaskRecord[]>([]);
   const [opened, setOpened] = useState<string>();
   const [error, setError] = useState("");
   const [now, setNow] = useState(Date.now);
+  const [refresh, setRefresh] = useState(0);
   const tailId = useId();
+  const list = useRef<HTMLUListElement>(null);
   const action = useAction();
   const hasActive = tasks.some(isActiveTask);
-  const poll = active || hasActive;
+  useProjectSignal((signal) => {
+    if (
+      signal.type === "snapshot" ||
+      (owner.kind === "router"
+        ? routerTaskEvent(signal.event)
+        : ticketEventsTouchTasks(signal.event, owner.ticketId))
+    )
+      setRefresh((value) => value + 1);
+  });
   useEffect(() => {
+    void refresh;
     const abort = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let inFlight = false;
-    async function refresh() {
-      if (inFlight || abort.signal.aborted) return;
-      inFlight = true;
-      try {
-        const result = await api.listTasks(projectId, owner, { signal: abort.signal });
+    api.listTasks(projectId, owner, { signal: abort.signal }).then(
+      (result) => {
         if (abort.signal.aborted) return;
-        setTasks((previous) =>
-          result.tasks.map((task) => {
-            const current = previous.find(({ id }) => id === task.id);
-            return current && !isActiveTask(current) && isActiveTask(task) ? current : task;
-          }),
-        );
+        setTasks((previous) => mergeTaskList(previous, result.tasks));
         setError("");
-      } catch (cause) {
+      },
+      (cause) => {
         if (!abort.signal.aborted) setError(errorMessage(cause));
-      } finally {
-        inFlight = false;
-      }
-      if (poll && !abort.signal.aborted && !document.hidden) {
-        timer = setTimeout(refresh, 2000);
-      }
-    }
-    function handleVisibility() {
-      if (document.hidden) {
-        clearTimeout(timer);
-        timer = undefined;
-      } else if (poll && !abort.signal.aborted) {
-        clearTimeout(timer);
-        void refresh();
-      }
-    }
-    document.addEventListener("visibilitychange", handleVisibility);
-    void refresh();
-    return () => {
-      document.removeEventListener("visibilitychange", handleVisibility);
-      abort.abort();
-      clearTimeout(timer);
-    };
-  }, [poll, projectId, owner]);
+      },
+    );
+    return () => abort.abort();
+  }, [refresh, projectId, owner]);
+  useEffect(() => {
+    if (!focusTask) return;
+    setOpened(focusTask.taskId);
+    requestAnimationFrame(() =>
+      list.current
+        ?.querySelector(`[data-task-id="${CSS.escape(focusTask.taskId)}"]`)
+        ?.scrollIntoView({ block: "nearest" }),
+    );
+  }, [focusTask]);
   useEffect(() => {
     if (!hasActive) return;
     let timer: ReturnType<typeof setInterval> | undefined;
@@ -180,6 +177,7 @@ export function RunTasks({
       ),
     );
   }, []);
+  const ordered = useMemo(() => orderTasks(tasks), [tasks]);
   if (!tasks.length) return <ErrorLine message={error} />;
   return (
     <section className="worker-tasks" aria-label={t("Background tasks")}>
@@ -187,9 +185,9 @@ export function RunTasks({
         <Terminal /> {t("Background tasks")}
       </h3>
       <ErrorLine message={action.error || error} />
-      <ul className="worker-tasks-list scroll">
-        {tasks.map((task) => (
-          <li key={task.id}>
+      <ul ref={list} className="worker-tasks-list scroll">
+        {ordered.map((task) => (
+          <li key={task.id} data-task-id={task.id} data-failed={isFailedTask(task) || undefined}>
             <div className="worker-task-row">
               <button
                 className="worker-task-toggle"
@@ -205,7 +203,26 @@ export function RunTasks({
               <span className="status" data-status={task.status}>
                 {t(task.status)}
               </span>
+              {task.exitCode !== undefined && !isActiveTask(task) && (
+                <span className="tabular-nums text-muted worker-task-exit">
+                  {t("Exit code {code}", { code: task.exitCode })}
+                </span>
+              )}
               <span className="tabular-nums text-muted">{taskElapsed(task, now)}</span>
+              <button
+                type="button"
+                className="icon worker-task-copy"
+                aria-label={t("Copy command")}
+                title={t("Copy command")}
+                onClick={() =>
+                  void navigator.clipboard.writeText(task.command).then(
+                    () => showToast("Command copied"),
+                    () => showToast("Copy failed"),
+                  )
+                }
+              >
+                <Copy />
+              </button>
               {isActiveTask(task) && (
                 <button
                   type="button"

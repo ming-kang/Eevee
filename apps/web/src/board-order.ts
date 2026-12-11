@@ -1,4 +1,4 @@
-import type { Ticket } from "@eevee/protocol";
+import type { TicketSummary as Ticket } from "@eevee/protocol";
 import { isClosedTicket } from "./board.ts";
 import { readStorageJson, removeStorage, writeStorage } from "./storage.ts";
 

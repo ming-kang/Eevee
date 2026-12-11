@@ -20,16 +20,15 @@ import {
   extractFileOps,
   withToolPromptMeta,
 } from "@eevee/agent";
-import { type Ticket, TicketResponseSchema } from "@eevee/protocol";
-import { TicketReportsDoc, TicketRunDoc, TicketsDoc } from "../docs.ts";
+import { clipText, REPORT_PREVIEW_CHARS, type Ticket, TicketResponseSchema } from "@eevee/protocol";
+import { TicketRunDoc, TicketsDoc } from "../docs.ts";
+import { appendEvents, ticketEvent } from "../events.ts";
 import type { ProjectConfig } from "../project-config.ts";
 import { bumpRevision } from "../revision.ts";
 import { DEFAULT_WORKER_INSTRUCTIONS, WORKER_EXTENSION, WORKER_PREAMBLE } from "../roles.ts";
 import { workerReadTicket, workerUpdateTicket } from "../ticket-ops.ts";
 import { formatEditedPaths } from "../worker-report.ts";
 import { projectToolError, singleLine, toolErrorResult, toolResult } from "./tool-result.ts";
-
-export const MAX_REPORT_CHARS = 4000;
 
 export function formatTicketText(ticket: Ticket): string {
   const lines = [
@@ -175,22 +174,32 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
                 at: now,
               };
               bumpRevision(ticket, now);
-              const reports = await tx.doc(TicketReportsDoc);
-              const text = report.slice(0, MAX_REPORT_CHARS) || "(empty final reply)";
-              const suffix =
-                report.length > MAX_REPORT_CHARS
-                  ? "\n\n[Truncated; read the Ticket for the full report.]"
-                  : "";
-              const edited = formatEditedPaths(editedPaths);
-              reports.pending.push({
-                ticketId: ticket.id,
-                status,
-                conversationId: ticket.run.conversationId,
-                answerEntryId: task.input.answer,
-                content: text + suffix + (edited === "" ? "" : `\n\n${edited}`),
-                finishedAt: now,
-                ...(status === "blocked" ? { urgent: true } : {}),
-              });
+              const durationMs = Math.max(0, now - (state.runStartedAt ?? now));
+              delete state.runStartedAt;
+              await appendEvents(tx, [
+                ticketEvent(
+                  ticket,
+                  { type: "ticket.status", data: { from: "running", to: status } },
+                  { revised: true },
+                ),
+                ticketEvent(
+                  ticket,
+                  {
+                    type: "run.ended",
+                    data: {
+                      outcome: status,
+                      ...(report === "" ? {} : { preview: clipText(report, REPORT_PREVIEW_CHARS) }),
+                      reportRef: {
+                        conversationId: ticket.run.conversationId,
+                        entryId: task.input.answer,
+                      },
+                      editedCount: editedPaths.length,
+                      durationMs,
+                    },
+                  },
+                  { revised: true },
+                ),
+              ]);
             }
           }
           return { status: "terminal", outcome: { status: "completed", result: null } } as const;

@@ -59,6 +59,8 @@ import {
   readInboxItems,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
+import { ProjectEventFeed, type ProjectEventListener } from "./event-feed.ts";
+import { readLatestSeq } from "./events.ts";
 import { logOperation, observeProjectOperations } from "./operational-log.ts";
 import type { OpenProjectDeps, ProjectMemoryHandle } from "./project.ts";
 import { defaultWorkerModel, type ProjectConfig } from "./project-config.ts";
@@ -67,7 +69,6 @@ import {
   createCompactionUsageTracker,
   installProjectExtensions,
 } from "./project-extensions.ts";
-import { ProjectPump } from "./pump.ts";
 import {
   openRootConversation,
   reconfigureRoles,
@@ -75,8 +76,10 @@ import {
   resolveRouterCompactionSettings,
   resolveRouterMemoryBudget,
 } from "./role-config.ts";
+import { RouterFeed } from "./router-feed.ts";
+import { RunScheduler } from "./run-scheduler.ts";
 import { SerialPass } from "./serial-pass.ts";
-import { ProjectStateFeed } from "./state-feed.ts";
+import { recordTaskTransition } from "./task-events.ts";
 import { killConversationTasks } from "./task-ops.ts";
 import {
   createTicket,
@@ -88,7 +91,7 @@ import {
   updateTicket,
 } from "./ticket-ops.ts";
 import { type DailyUsageBucket, projectDailyUsage, projectUsage } from "./usage.ts";
-import { readRouterSummary } from "./views.ts";
+import { readProjectSnapshot, readRouterSummary } from "./views.ts";
 import { WorkerLauncher } from "./worker-launcher.ts";
 
 async function compactedRouterPrompt(tx: Tx, conversationId: ConversationId, firstKept: EntryId) {
@@ -205,8 +208,9 @@ export class ProjectRuntime {
   #memoryBinding: MemoryBinding | undefined;
   #unbindMcp: (() => void) | undefined;
   #unsubscribeMcp: (() => void) | undefined;
-  #stateFeed: ProjectStateFeed | undefined;
-  #pump: ProjectPump | undefined;
+  #events: ProjectEventFeed | undefined;
+  #scheduler: RunScheduler | undefined;
+  #routerFeed: RouterFeed | undefined;
   #dreamer: Dreamer | undefined;
   #mcpSyncPass: SerialPass | undefined;
   #closePromise: Promise<void> | undefined;
@@ -280,7 +284,11 @@ export class ProjectRuntime {
         BACKGROUND_CONTEXT,
       );
       this.#harness = harness;
-      this.#operations = observeProjectOperations(harness);
+      this.#operations = observeProjectOperations(
+        harness,
+        await readLatestSeq(harness, BACKGROUND_CONTEXT),
+      );
+      this.tasks.setTransitionHook(recordTaskTransition);
       if (this.#ownsTaskManager)
         this.tasks.setConversationLabeler((conversationId) =>
           this.#labelConversation(harness, conversationId),
@@ -352,18 +360,18 @@ export class ProjectRuntime {
       };
 
       const onError = this.#reportUnlessClosed();
-      this.#stateFeed = new ProjectStateFeed(harness, this.projectId, {
+      const reportError = this.#deps.onError === undefined ? {} : { onError: this.#deps.onError };
+      this.#events = await ProjectEventFeed.open(harness, {
         context: this.#livingContext,
-        pumpActive: () => this.#pump?.active ?? false,
-        ...(this.#deps.onError === undefined ? {} : { onError: this.#deps.onError }),
+        ...reportError,
       });
-      this.#pump = new ProjectPump(harness, {
+      this.#scheduler = new RunScheduler(harness, {
         context: this.#livingContext,
         maxActiveWorkers: () => this.#config().limits.maxActiveWorkers,
-        onActivityChange: () => this.#stateFeed?.request(),
         onTicketStopped: (ticketId) => this.#killTicketTasks(ticketId),
-        ...(this.#deps.onError === undefined ? {} : { onError: this.#deps.onError }),
+        ...reportError,
       });
+      this.#routerFeed = new RouterFeed(harness, { context: this.#livingContext, ...reportError });
 
       this.#mcpSyncPass = new SerialPass(async () => {
         if (!this.#living.signal.aborted) await this.#reconfigureTools(this.#livingContext);
@@ -386,7 +394,8 @@ export class ProjectRuntime {
         dreamer.sync(this.#livingContext),
       ]);
       dreamer.wake();
-      this.#pump.request();
+      this.#scheduler.request();
+      this.#routerFeed.request();
       harness.resume();
       this.#configPass.request();
       return { harness, root, memory: { store: memoryStore, dreamer } };
@@ -396,14 +405,25 @@ export class ProjectRuntime {
     }
   }
 
-  state(context: Context): Promise<ProjectState> {
-    if (this.#stateFeed === undefined) throw new Error("Project state feed is not open");
-    return this.#stateFeed.read(context);
+  snapshot(context: Context): Promise<ProjectState> {
+    return readProjectSnapshot(this.#requireHarness(), this.projectId, context);
   }
 
-  subscribeState(listener: (state: ProjectState) => void): () => void {
-    if (this.#stateFeed === undefined) throw new Error("Project state feed is not open");
-    return this.#stateFeed.subscribe(listener);
+  subscribeEvents(listener: ProjectEventListener): () => void {
+    if (this.#events === undefined) throw new Error("Project event feed is not open");
+    return this.#events.subscribe(listener);
+  }
+
+  get eventSeq(): number {
+    return this.#events?.seq ?? 0;
+  }
+
+  async settled(): Promise<void> {
+    await Promise.all([this.#scheduler?.idle(), this.#routerFeed?.idle(), this.#events?.idle()]);
+  }
+
+  get busy(): boolean {
+    return (this.#scheduler?.active ?? false) || (this.#routerFeed?.active ?? false);
   }
 
   async configApplied(context: Context): Promise<void> {
@@ -615,7 +635,7 @@ export class ProjectRuntime {
   ): Promise<Ticket> {
     const ticket = await updateTicket(this.#requireHarness(), id, input, context, options);
     if (ticket.status === "stopped" || ticket.status === "done") this.#killTicketTasks(ticket.id);
-    this.#pump?.request();
+    this.#scheduler?.request();
     return ticket;
   }
 
@@ -633,7 +653,7 @@ export class ProjectRuntime {
       context,
       options,
     );
-    this.#pump?.request();
+    this.#scheduler?.request();
     return ticket;
   }
 
@@ -737,7 +757,8 @@ export class ProjectRuntime {
     if (workerCompactionChanged(previous, next)) {
       await reconfigureWorkerCompactions(this.#requireHarness(), this.#launcher, context);
     }
-    if (previous.limits.maxActiveWorkers !== next.limits.maxActiveWorkers) this.#pump?.request();
+    if (previous.limits.maxActiveWorkers !== next.limits.maxActiveWorkers)
+      this.#scheduler?.request();
     if (routerChanged || !deepEqualJson(previous.modelSlots?.dreamer, next.modelSlots?.dreamer)) {
       this.#dreamer?.wake();
     }
@@ -818,9 +839,11 @@ export class ProjectRuntime {
     this.#unsubscribeMcp?.();
     this.#mcpSyncPass?.close();
     await this.#mcpSyncPass?.idle();
-    await this.#stateFeed?.close();
-    this.#pump?.close();
-    await this.#pump?.idle();
+    await this.#events?.close();
+    this.#scheduler?.close();
+    await this.#scheduler?.idle();
+    this.#routerFeed?.close();
+    await this.#routerFeed?.idle();
     await this.#dreamer?.close();
     await this.#compactionUsage.flushAndClose();
     try {

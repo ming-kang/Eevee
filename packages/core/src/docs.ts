@@ -8,7 +8,6 @@ import type {
   InboxPayload,
   QuestionItem,
   Ticket,
-  TicketId,
   TodayNode,
 } from "@eevee/protocol";
 
@@ -30,10 +29,9 @@ export type ProjectIndexState = {
 
 export type InboxItemDocState = InboxItem;
 
-export type StoredTicket = Omit<Ticket, "activeTasks" | "failedTasks"> & {
+export type StoredTicket = Ticket & {
   specVersion: number;
   nextTodoSeq: number;
-  lastSentAt?: number;
 };
 
 export type RouterSubmissionMode = "steer" | "followUp";
@@ -85,6 +83,8 @@ export type TicketRunState = {
   stopBy?: TicketCloser;
   closeAs?: "stopped" | "done";
   sentAt?: number;
+  runStartedAt?: number;
+  queuedNoticed?: boolean;
 };
 
 export const TicketRunDoc = defineDocFamily<TicketRunState, null>({
@@ -93,24 +93,6 @@ export const TicketRunDoc = defineDocFamily<TicketRunState, null>({
   scope: "session",
   family: true,
   initial: () => ({}),
-  checkpointWhen: () => true,
-});
-
-export type PendingTicketReport = {
-  ticketId: TicketId;
-  status: "review" | "blocked" | "failed" | "stopped";
-  conversationId: number;
-  answerEntryId?: number;
-  content: string;
-  finishedAt: number;
-  urgent?: boolean;
-};
-
-export const TicketReportsDoc = defineDoc<{ pending: PendingTicketReport[] }>({
-  kind: "eevee.ticket-reports",
-  version: 1,
-  scope: "session",
-  initial: () => ({ pending: [] }),
   checkpointWhen: () => true,
 });
 

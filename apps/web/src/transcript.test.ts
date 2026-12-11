@@ -736,7 +736,7 @@ test("reduceTranscript turns date anchors into dividers and labels router/task c
   assert.deepEqual(items, [
     { kind: "date", key: "1:0", date: "2026-12-07", weekday: "Mon" },
     { kind: "notice", key: "2:0", text: "Inspect README.md", from: "router" },
-    { kind: "notice", key: "3:0", text: "Background task exited with code 0." },
+    { kind: "notice", key: "3:0", text: "Background task exited with code 0.", taskId: "task-1" },
   ]);
 });
 

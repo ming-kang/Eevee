@@ -18,6 +18,17 @@ export const ListTasksQuerySchema = obj({
 });
 export type ListTasksQuery = Static<typeof ListTasksQuerySchema>;
 
+export const TicketEventsQuerySchema = obj({
+  before: opt(int({ minimum: 1 })),
+  limit: opt(int({ minimum: 1, maximum: 100 })),
+});
+export type TicketEventsQuery = Static<typeof TicketEventsQuerySchema>;
+
+export const ProjectEventsQuerySchema = obj({
+  after: opt(int({ minimum: 0 })),
+});
+export type ProjectEventsQuery = Static<typeof ProjectEventsQuerySchema>;
+
 export const SearchTodayQuerySchema = obj({
   query: opt(str()),
   todo: opt(TodayTodoStateSchema),

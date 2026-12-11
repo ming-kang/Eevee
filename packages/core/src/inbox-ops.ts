@@ -20,6 +20,7 @@ import {
   TicketsDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
+import { appendEvents, type EventDraft } from "./events.ts";
 import { admitNotice } from "./notice.ts";
 
 export type InboxMutationHost = DocumentReader & {
@@ -154,10 +155,23 @@ function removePendingInboxId(index: { pendingInboxIds?: InboxId[] }, inboxId: I
   if (at !== -1) pending.splice(at, 1);
 }
 
+function inboxResolvedEvent(
+  item: InboxItem,
+  how: "answered" | "dismissed" | "withdrawn",
+  detached = false,
+): EventDraft {
+  return {
+    type: "inbox.resolved",
+    ...(detached || item.ticketId === undefined ? {} : { ticketId: item.ticketId }),
+    data: { inboxId: item.id, how, item },
+  };
+}
+
 export async function invalidateTicketInboxInTx(
   tx: Tx,
   ticketId: string,
   now: number,
+  options: { readonly detached?: boolean } = {},
 ): Promise<void> {
   const index = await tx.doc(ProjectIndexDoc);
   const candidates = index.pendingInboxIds ?? index.inboxOrder;
@@ -167,17 +181,22 @@ export async function invalidateTicketInboxInTx(
   }
   const items = await Promise.all(candidates.map((id) => tx.doc(InboxItemDoc, id, null)));
   const remaining: InboxId[] = [];
+  const events: EventDraft[] = [];
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     if (item === undefined || item.status !== "pending") continue;
     if (item.ticketId === ticketId) {
       item.status = "dismissed";
       item.updatedAt = now;
+      events.push(
+        inboxResolvedEvent(cloneInboxItemDoc(item), "withdrawn", options.detached === true),
+      );
     } else {
       remaining.push(item.id);
     }
   }
   index.pendingInboxIds = remaining;
+  await appendEvents(tx, events);
 }
 
 export async function appendInboxItem(
@@ -199,7 +218,15 @@ export async function appendInboxItem(
   doc.payload = payload;
   doc.createdAt = now;
   doc.updatedAt = now;
-  return cloneInboxItemDoc(doc);
+  const item = cloneInboxItemDoc(doc);
+  await appendEvents(tx, [
+    {
+      type: "inbox.created",
+      ...(ticketId === undefined ? {} : { ticketId }),
+      data: { inboxId: item.id, kind: item.kind, item },
+    },
+  ]);
+  return item;
 }
 
 function validateAndApplyInboxAnswer(
@@ -309,6 +336,7 @@ export async function answerInboxItem(
     doc.updatedAt = now;
     removePendingInboxId(index, inboxId);
     const result = cloneInboxItemDoc(doc);
+    await appendEvents(tx, [inboxResolvedEvent(result, "answered")]);
 
     await admitNotice(tx, router, {
       content: formatInboxAnsweredNotice(result),
@@ -357,6 +385,7 @@ export async function dismissInboxItem(
     doc.updatedAt = now;
     removePendingInboxId(index, inboxId);
     const result = cloneInboxItemDoc(doc);
+    await appendEvents(tx, [inboxResolvedEvent(result, "dismissed")]);
 
     await admitNotice(tx, router, {
       content: formatInboxDismissedNotice(result),

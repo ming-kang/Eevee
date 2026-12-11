@@ -2,6 +2,7 @@ import {
   type GitFileStatusCode,
   MAX_PREVIEW_BYTES,
   type ProjectSummary,
+  type TicketSummary,
   type TodaySummary,
   type WorkspaceFile,
 } from "@eevee/protocol";
@@ -598,6 +599,8 @@ export function Documents({
   active = true,
   onOpenToday,
   quote,
+  tickets,
+  openTicket,
 }: {
   project: ProjectSummary;
   today: readonly TodaySummary[];
@@ -606,6 +609,8 @@ export function Documents({
   active?: boolean;
   onOpenToday?: () => void;
   quote?: (text: string) => void;
+  tickets?: readonly TicketSummary[];
+  openTicket?: (ticketId: string) => void;
 }) {
   const { t } = useI18n();
   const [dirtyTabs, setDirtyTabs] = useState<ReadonlySet<string>>(() => new Set());
@@ -798,6 +803,8 @@ export function Documents({
                   projectId={project.id}
                   date={tab.date}
                   revision={today.find((page) => page.date === tab.date)?.revision}
+                  tickets={tickets}
+                  openTicket={openTicket}
                 />
               </PanelBoundary>
             </div>

@@ -1,4 +1,4 @@
-import type { ProjectSummary, Ticket, TodaySummary } from "@eevee/protocol";
+import type { ProjectSummary, TicketSummary as Ticket, TodaySummary } from "@eevee/protocol";
 import {
   ChevronRight,
   FileText,
@@ -14,6 +14,7 @@ import {
   type Dispatch,
   memo,
   type SetStateAction,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -31,7 +32,12 @@ import {
   stepTicket,
   togglePin,
 } from "./board-order.ts";
-import { TicketStatusChip, TicketTaskBadge, TicketToggle } from "./board-shared.tsx";
+import {
+  TicketLastEvent,
+  TicketStatusChip,
+  TicketTaskBadge,
+  TicketToggle,
+} from "./board-shared.tsx";
 import type { DocumentTabs } from "./document-tabs.ts";
 import { Documents } from "./documents.tsx";
 import { useI18n } from "./i18n.tsx";
@@ -125,7 +131,7 @@ function Board({
   const showDone = doneOpen ?? !openTickets.length;
 
   function ticketCard(ticket: Ticket, reorderable = false) {
-    const preview = ticket.progress?.trim() || ticket.body;
+    const preview = ticket.progress?.trim() || ticket.preview;
     const pinned = boardOrder.pinned.includes(ticket.id);
     return (
       <article
@@ -214,6 +220,7 @@ function Board({
             </span>
           </span>
           {preview && <span className="ticket-progress">{preview}</span>}
+          {ticket.last && <TicketLastEvent event={ticket.last} />}
         </button>
         {reorderable && (
           <button
@@ -416,6 +423,10 @@ export const Inspector = memo(function Inspector({
   quote?: (text: string) => void;
 }) {
   const { t } = useI18n();
+  const openMentionedTicket = useCallback(
+    (ticketId: string) => openBoardItem({ kind: "ticket", id: ticketId }),
+    [openBoardItem],
+  );
   return (
     <aside
       id="workbench-inspector"
@@ -463,6 +474,8 @@ export const Inspector = memo(function Inspector({
             active={!closed && tab === "document"}
             onOpenToday={onOpenToday}
             quote={quote}
+            tickets={tickets}
+            openTicket={openMentionedTicket}
           />
         </PanelBoundary>
       </div>

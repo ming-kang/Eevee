@@ -63,6 +63,7 @@ export type Prose = {
   model?: string;
   durationMs?: number;
   ticketId?: string;
+  taskId?: string;
   from?: "router";
   thinking?: string;
   thinkingActive?: boolean;
@@ -369,7 +370,7 @@ function reduceMessagesSlice(
       }
     } else if (notice) {
       if (text.trim()) {
-        const { type, ticketId } = asRecord(data);
+        const { type, ticketId, taskId } = asRecord(data);
         items.push({
           kind: "notice",
           key,
@@ -377,6 +378,9 @@ function reduceMessagesSlice(
           ...(at !== undefined ? { at } : {}),
           ...(type === "ticket_report" && typeof ticketId === "string" && ticketId
             ? { ticketId }
+            : {}),
+          ...(kind === "eevee.task-notification" && typeof taskId === "string" && taskId
+            ? { taskId }
             : {}),
         });
       }

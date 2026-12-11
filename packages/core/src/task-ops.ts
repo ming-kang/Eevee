@@ -18,15 +18,12 @@ import {
   type OutputSlice,
   observeConversationTask,
   resolveTaskId,
-  TASK_RECORD_DOC_KIND,
   TaskLogUnavailableError,
   type TaskManager,
   type TaskStream,
 } from "@eevee/agent";
 import type { ProjectTaskItem, TaskCancelReason, TaskListStatusFilter } from "@eevee/protocol";
-import { TicketsDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
-import { SerialPass } from "./serial-pass.ts";
 import { listStoredTickets, readStoredTicket } from "./ticket-ops.ts";
 
 export type ListTasksOptions = {
@@ -289,71 +286,4 @@ export async function killConversationTasks(
     ),
   );
   return active.length;
-}
-
-export type ProjectTaskEvent = {
-  readonly kind: "started" | "changed" | "ended";
-  readonly task: ProjectTaskItem;
-};
-
-export type ProjectTaskWatch = {
-  readonly tasks: readonly ProjectTaskItem[];
-  stop(): void;
-};
-
-const projectTaskKey = (task: ProjectTaskItem) => `${task.ticketId ?? "router"}:${task.id}`;
-
-export async function watchProjectTasks(
-  harness: Harness,
-  taskManager: TaskManager | undefined,
-  listener: (event: ProjectTaskEvent) => void,
-  context: Context = BACKGROUND_CONTEXT,
-): Promise<ProjectTaskWatch> {
-  const read = async () =>
-    new Map(
-      (await listProjectTasks(harness, undefined, context, taskManager)).map((task) => [
-        projectTaskKey(task),
-        task,
-      ]),
-    );
-  let known = await read();
-  let stopped = false;
-  const pass = new SerialPass(async () => {
-    if (stopped) return;
-    const next = await read();
-    if (stopped) return;
-    for (const [key, task] of next) {
-      const previous = known.get(key);
-      if (previous === undefined) {
-        listener({ kind: isTaskActiveStatus(task.status) ? "started" : "ended", task });
-      } else if (JSON.stringify(previous) !== JSON.stringify(task)) {
-        const ended = isTaskActiveStatus(previous.status) && !isTaskActiveStatus(task.status);
-        listener({ kind: ended ? "ended" : "changed", task });
-      }
-    }
-    known = next;
-  });
-  const observation = harness.observeCommits({
-    advance: (publication) => {
-      if (
-        publication.changes.some(
-          (change) =>
-            change.type === "document" &&
-            (change.record.kind === TASK_RECORD_DOC_KIND ||
-              change.record.kind === TicketsDoc.definition.kind),
-        )
-      ) {
-        pass.request();
-      }
-    },
-    end: () => undefined,
-  });
-  return {
-    tasks: [...known.values()].sort((a, b) => a.startedAt - b.startedAt),
-    stop: () => {
-      stopped = true;
-      observation.detach();
-      pass.close();
-    },
-  };
 }

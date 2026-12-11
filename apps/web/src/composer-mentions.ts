@@ -1,4 +1,4 @@
-import type { Ticket, WorkspaceFile } from "@eevee/protocol";
+import type { TicketSummary as Ticket, WorkspaceFile } from "@eevee/protocol";
 import { isClosedTicket } from "./board.ts";
 
 type TicketMatch = Pick<Ticket, "id" | "title" | "status">;

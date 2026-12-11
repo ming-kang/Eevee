@@ -1,4 +1,4 @@
-import type { ModelChoice, Ticket } from "@eevee/protocol";
+import type { ModelChoice, Ticket, TicketSummary } from "@eevee/protocol";
 import {
   ArrowLeft,
   ArrowUp,
@@ -10,8 +10,16 @@ import {
   Square,
   Trash2,
 } from "lucide-react";
-import { type ReactNode, useCallback, useId, useLayoutEffect, useMemo, useState } from "react";
-import { api, useAction, useQuery } from "./api.ts";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useState,
+} from "react";
+import { api, errorMessage, useAction, useQuery } from "./api.ts";
 import { TicketStatusChip, TicketToggle } from "./board-shared.tsx";
 import { Transcript, useConversation } from "./conversation.tsx";
 import { ticketDraftKey } from "./drafts.ts";
@@ -20,6 +28,8 @@ import { Markdown } from "./markdown.tsx";
 import { thinkingLevelLabel } from "./model-picker-core.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import { usePickerPopover } from "./picker-popover.ts";
+import { ticketDetailKey } from "./project-events-core.ts";
+import { TicketTimeline } from "./ticket-timeline.tsx";
 import { showToast } from "./toast.tsx";
 import { ConfirmDialog, Empty, ErrorLine } from "./ui.tsx";
 import { useDraft } from "./use-draft.ts";
@@ -271,6 +281,10 @@ function TicketTodos({
   );
 }
 
+type RunView = "report" | "run" | "timeline";
+
+const RUN_VIEW_LABELS = { report: "Report", run: "Run", timeline: "Timeline" } as const;
+
 function TicketRun({
   projectId,
   ticket,
@@ -281,14 +295,16 @@ function TicketRun({
   quote: (text: string) => void;
 }) {
   const { t } = useI18n();
-  const [showTranscript, setShowTranscript] = useState(false);
+  const [chosenView, setChosenView] = useState<RunView>();
   const active = ticket.status === "running" || ticket.status === "stopping";
   const report = active ? undefined : ticket.report?.text;
+  const runView: RunView =
+    chosenView === "report" && !report ? "run" : (chosenView ?? (report ? "report" : "run"));
   const connect = useCallback(
     (signal: AbortSignal) => api.streamTicketRun(projectId, ticket.id, { signal }),
     [projectId, ticket.id],
   );
-  const { view, error } = useConversation(connect, !report || showTranscript);
+  const { view, error } = useConversation(connect, runView === "run");
   const loadEarlier = useCallback(
     async (before: number) => {
       const result = await api.listTicketRunEntries(projectId, ticket.id, {
@@ -301,6 +317,8 @@ function TicketRun({
     [projectId, ticket.id],
   );
   const owner = useMemo(() => ({ kind: "ticket" as const, ticketId: ticket.id }), [ticket.id]);
+  const [taskFocus, setTaskFocus] = useState<{ taskId: string; at: number }>();
+  const openTask = useCallback((taskId: string) => setTaskFocus({ taskId, at: Date.now() }), []);
 
   return (
     <div className="pane worker-execution">
@@ -309,35 +327,39 @@ function TicketRun({
         key={`${projectId}:${ticket.id}`}
         projectId={projectId}
         owner={owner}
-        active={active}
+        focusTask={taskFocus}
       />
-      {report && (
-        <nav className="worker-views" aria-label={t("Run views")}>
-          <button
-            type="button"
-            className="tab"
-            aria-pressed={!showTranscript}
-            onClick={() => setShowTranscript(false)}
-          >
-            {t("Report")}
-          </button>
-          <button
-            type="button"
-            className="tab"
-            aria-pressed={showTranscript}
-            onClick={() => setShowTranscript(true)}
-          >
-            {t("Run")}
-          </button>
-        </nav>
-      )}
-      {report && !showTranscript ? (
+      <nav className="worker-views" aria-label={t("Run views")}>
+        {(report ? (["report", "run", "timeline"] as const) : (["run", "timeline"] as const)).map(
+          (option) => (
+            <button
+              key={option}
+              type="button"
+              className="tab"
+              aria-pressed={runView === option}
+              onClick={() => setChosenView(option)}
+            >
+              {t(RUN_VIEW_LABELS[option])}
+            </button>
+          ),
+        )}
+      </nav>
+      {runView === "report" && report ? (
         <div className="worker-report scroll">
           <Markdown source={report} />
           <button type="button" className="transcript-action mt-2" onClick={() => quote(report)}>
             {t("Quote")}
           </button>
         </div>
+      ) : runView === "timeline" ? (
+        <TicketTimeline
+          projectId={projectId}
+          ticketId={ticket.id}
+          open={(target) => {
+            if (target.kind === "task") openTask(target.taskId);
+            else setChosenView(target.kind === "report" && !report ? "run" : target.kind);
+          }}
+        />
       ) : (
         <Transcript
           key={view?.conversation.id}
@@ -346,13 +368,98 @@ function TicketRun({
           quote={quote}
           empty={t("No run messages yet.")}
           loadEarlier={loadEarlier}
+          onOpenTask={openTask}
         />
       )}
     </div>
   );
 }
 
+type BoardDetailProps = {
+  projectId: string;
+  expanded: boolean;
+  inactive: boolean;
+  start?: ReactNode;
+  close: () => void;
+  togglePlacement: () => void;
+  quote: (text: string) => void;
+};
+
+function useTicketDetail(projectId: string, summary: TicketSummary) {
+  const key = ticketDetailKey(summary);
+  const [state, setState] = useState<{ key?: string; ticket?: Ticket; error?: string }>({});
+  useEffect(() => {
+    const controller = new AbortController();
+    api.getTicket(projectId, summary.id, controller.signal).then(
+      ({ ticket }) => {
+        if (!controller.signal.aborted) setState({ key, ticket });
+      },
+      (error) => {
+        if (!controller.signal.aborted)
+          setState((previous) => ({ ...previous, error: errorMessage(error) }));
+      },
+    );
+    return () => controller.abort();
+  }, [projectId, summary.id, key]);
+  if (!state.ticket || state.ticket.id !== summary.id) return { error: state.error };
+  const ticket: Ticket = {
+    ...state.ticket,
+    title: summary.title,
+    status: summary.status,
+    profile: summary.profile,
+    progress: summary.progress,
+    todos: summary.todos,
+    activeTasks: summary.activeTasks,
+    failedTasks: summary.failedTasks,
+  };
+  return { ticket, error: state.error };
+}
+
 export function BoardDetail({
+  ticket: summary,
+  ...props
+}: BoardDetailProps & { ticket: TicketSummary }) {
+  const { projectId } = props;
+  const { t } = useI18n();
+  const { ticket, error } = useTicketDetail(projectId, summary);
+  const failed = summary.failedTasks;
+  useEffect(() => {
+    if (failed === 0) return;
+    const controller = new AbortController();
+    api.markTicketSeen(projectId, summary.id, controller.signal).catch(() => {});
+    return () => controller.abort();
+  }, [projectId, summary.id, failed]);
+  if (ticket) return <BoardDetailView {...props} ticket={ticket} />;
+  return (
+    <section
+      className="pane board-detail"
+      data-expanded={props.expanded}
+      aria-label={t("Board detail")}
+      aria-hidden={props.inactive || undefined}
+      inert={props.inactive}
+    >
+      <header className={props.expanded ? "bar board-detail-tools" : "board-detail-tools"}>
+        {props.start}
+        <button
+          type="button"
+          className={props.expanded ? "button board-back" : "icon"}
+          aria-label={t(props.expanded ? "Back to Router" : "Back to Board")}
+          title={t(props.expanded ? "Back to Router" : "Back to Board")}
+          onClick={props.close}
+        >
+          <ArrowLeft />
+          {props.expanded && t("Router")}
+        </button>
+      </header>
+      <div className="board-detail-title">
+        <h2>{summary.title}</h2>
+      </div>
+      <ErrorLine message={error} />
+    </section>
+  );
+}
+
+function BoardDetailView({
   projectId,
   ticket,
   expanded,
@@ -361,16 +468,7 @@ export function BoardDetail({
   close,
   togglePlacement,
   quote,
-}: {
-  projectId: string;
-  ticket: Ticket;
-  expanded: boolean;
-  inactive: boolean;
-  start?: ReactNode;
-  close: () => void;
-  togglePlacement: () => void;
-  quote: (text: string) => void;
-}) {
+}: BoardDetailProps & { ticket: Ticket }) {
   const { t } = useI18n();
   const action = useAction();
   const backLabel = t(expanded ? "Back to Router" : "Back to Board");

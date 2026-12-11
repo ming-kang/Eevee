@@ -24,6 +24,7 @@ import {
   ListTasksQuerySchema,
   MemoryLeafKindSchema,
   ModelsQuerySchema,
+  ProjectEventsQuerySchema,
   type ProjectFilesQuery,
   ProjectFilesQuerySchema,
   type ProjectFileTreeQuery,
@@ -33,6 +34,8 @@ import {
   ReadTaskQuerySchema,
   type StreamTaskQuery,
   StreamTaskQuerySchema,
+  type TicketEventsQuery,
+  TicketEventsQuerySchema,
   TodayDateSchema,
   WindowQuerySchema,
 } from "@eevee/protocol";
@@ -245,6 +248,23 @@ export function parseListTasksQuery(url: URL): ListTasksOptions {
     status: queryString,
     limit: queryInt,
   });
+}
+
+export function parseTicketEventsQuery(url: URL): TicketEventsQuery {
+  return parseQueryWithSchema(url, TicketEventsQuerySchema, {
+    before: queryInt,
+    limit: queryInt,
+  });
+}
+
+export function parseProjectEventsAfter(
+  url: URL,
+  lastEventId: string | undefined,
+): number | undefined {
+  const query = parseQueryWithSchema(url, ProjectEventsQuerySchema, { after: queryInt });
+  if (query.after !== undefined) return query.after;
+  if (lastEventId === undefined || !/^\d+$/.test(lastEventId)) return undefined;
+  return Number(lastEventId);
 }
 
 const TASK_STREAM_QUERY_COERCERS = {

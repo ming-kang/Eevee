@@ -1,5 +1,5 @@
 import type { ProjectState, ProjectSummary, ReadinessReport, WorkspaceFile } from "@eevee/protocol";
-import type { ProjectStateStreamEvent, ProjectSummariesStreamEvent } from "@eevee/protocol/client";
+import type { ProjectSummariesStreamEvent } from "@eevee/protocol/client";
 import {
   CalendarDays,
   ChevronDown,
@@ -66,6 +66,7 @@ import {
   updateProjectActivity,
 } from "./project-activity.ts";
 import { ProjectAvatar } from "./project-avatar.tsx";
+import { ProjectSignalsProvider, useProjectFeed } from "./project-events.tsx";
 import { type QuoteAnchor, quoteAnchorLabel as quoteAnchorText } from "./quote.ts";
 import { refreshReadiness, useReadiness } from "./readiness.tsx";
 import { type ReadinessAttention, readinessAttention } from "./readiness-core.ts";
@@ -165,8 +166,6 @@ function Workbench({
   appearance: Command[];
 }) {
   const { t } = useI18n();
-  const [state, setState] = useState<ProjectState>();
-  const [removed, setRemoved] = useState(false);
   const [center, setCenter] = useState<"router" | "inbox" | "memory">("router");
   const [menuOpen, setMenuOpen] = useState(false);
   const [quoteRequest, setQuoteRequest] = useState<{ text: string }>();
@@ -185,26 +184,12 @@ function Workbench({
   const shell = useRef<HTMLElement>(null);
   const nextFocus = useRef<string>(null);
   const action = useAction();
-  const connect = useCallback(
-    (signal: AbortSignal) => api.streamProjectState(project.id, { signal }),
-    [project.id],
-  );
-  const error = useStream(
-    connect,
-    useCallback(
-      (event: ProjectStateStreamEvent) => {
-        if (event.type === "state") setState(event.state);
-        if (event.type === "removed") {
-          cleanupProjectClientState(project.id);
-          setRemoved(true);
-          setCenter((current) => (current === "memory" ? "router" : current));
-          return true;
-        }
-        return undefined;
-      },
-      [project.id],
-    ),
-  );
+  const handleRemoved = useCallback(() => {
+    cleanupProjectClientState(project.id);
+    setCenter((current) => (current === "memory" ? "router" : current));
+  }, [project.id]);
+  const feed = useProjectFeed(project.id, handleRemoved);
+  const { state, removed, error } = feed;
   const today = state?.today ?? EMPTY_TODAY;
   const loaded = state !== undefined;
   useEffect(() => {
@@ -676,7 +661,7 @@ function Workbench({
   );
 
   return (
-    <>
+    <ProjectSignalsProvider value={feed.subscribe}>
       <nav className="mobile-nav" aria-label={t("Workbench columns")}>
         {(["sidebar", "center", "inspector"] as const).map((column, index) => (
           <button
@@ -1028,7 +1013,7 @@ function Workbench({
           />
         </Suspense>
       )}
-    </>
+    </ProjectSignalsProvider>
   );
 }
 

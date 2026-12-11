@@ -31,6 +31,7 @@ import type { Dreamer, MemoryStore, RecallBudget, Summarize } from "@eevee/memor
 import type {
   AnswerInboxRequest,
   CompactConversationResponse,
+  ConvertTodayNodeRequest,
   CreateTicketRequest,
   DeleteRequest,
   EditTodayRequest,
@@ -42,6 +43,7 @@ import type {
   RestoreRouterInputsResponse,
   RouterSummary,
   Ticket,
+  TicketEventsResponse,
   TodayPage,
   TodaySearchMatch,
   TodaySummary,
@@ -49,6 +51,7 @@ import type {
   UpdateTicketRequest,
 } from "@eevee/protocol";
 import { type RouterSubmissionReceipt, readInboxItems } from "./docs.ts";
+import type { ProjectEventListener } from "./event-feed.ts";
 import {
   answerInboxItem,
   type CreateInboxItemInput,
@@ -70,20 +73,25 @@ export {
   type RouterSubmissionResult,
 } from "./project-runtime.ts";
 
+import { readTicketEvents } from "./events.ts";
 import {
   killTask,
   type ListTasksOptions,
   listProjectTasks,
   listTasks,
-  type ProjectTaskEvent,
-  type ProjectTaskWatch,
   readTaskOutput,
   subscribeTaskStream,
   type TaskOwner,
-  watchProjectTasks,
 } from "./task-ops.ts";
-import { deleteTicket, listTickets, readTicket } from "./ticket-ops.ts";
-import { editToday, listTodaySummaries, readTodayPage, searchToday } from "./today-ops.ts";
+import { deleteTicket, listTickets, markTicketSeen, readTicket } from "./ticket-ops.ts";
+import {
+  convertTodayNode,
+  editToday,
+  listTodaySummaries,
+  readTodayPage,
+  searchToday,
+  type TodayConvertResult,
+} from "./today-ops.ts";
 import type { DailyUsageBucket } from "./usage.ts";
 import type { AssertReadyFn } from "./worker-launcher.ts";
 
@@ -107,8 +115,6 @@ export type {
 export type { CreateInboxItemInput } from "./inbox-ops.ts";
 export type {
   ListTasksOptions,
-  ProjectTaskEvent,
-  ProjectTaskWatch,
   ResolvedTask,
   TaskOwner,
 } from "./task-ops.ts";
@@ -169,6 +175,11 @@ export type ProjectTodayHandle = {
   list(context?: Context): Promise<TodaySummary[]>;
   get(date?: string, context?: Context): Promise<TodayPage>;
   edit(date: string | undefined, input: EditTodayRequest, context?: Context): Promise<TodayPage>;
+  convert(
+    date: string | undefined,
+    input: ConvertTodayNodeRequest,
+    context?: Context,
+  ): Promise<TodayConvertResult>;
   search(
     input: { readonly query?: string; readonly todo?: TodayTodoState },
     context?: Context,
@@ -182,6 +193,12 @@ export type ProjectTicketsHandle = {
   update(ticketId: string, input: UpdateTicketRequest, context?: Context): Promise<Ticket>;
   send(ticketId: string, content: string, context?: Context): Promise<Ticket>;
   delete(ticketId: string, context?: Context, input?: DeleteRequest): Promise<string>;
+  markSeen(ticketId: string, context?: Context): Promise<Ticket>;
+  events(
+    ticketId: string,
+    options?: { readonly before?: number; readonly limit?: number },
+    context?: Context,
+  ): Promise<TicketEventsResponse>;
   entries(
     ticketId: string,
     query: Omit<EntryQuery, "conversationId">,
@@ -222,10 +239,6 @@ export type ProjectTasksHandle = {
     context?: Context,
   ): Promise<TaskStream>;
   kill(owner: TaskOwner, taskId: string, context?: Context): Promise<BackgroundTaskRecord>;
-  watchProject(
-    listener: (event: ProjectTaskEvent) => void,
-    context?: Context,
-  ): Promise<ProjectTaskWatch>;
 };
 
 export type ProjectInboxHandle = {
@@ -245,14 +258,19 @@ export type ProjectHandle = {
   readonly tickets: ProjectTicketsHandle;
   readonly backgroundTasks: ProjectTasksHandle;
   readonly inbox: ProjectInboxHandle;
-  state(context?: Context): Promise<ProjectState>;
-  subscribeState(listener: (state: ProjectState) => void): () => void;
+  snapshot(context?: Context): Promise<ProjectState>;
+  subscribeEvents(listener: ProjectEventListener): () => void;
+  readonly eventSeq: number;
+  settled(): Promise<void>;
+  readonly busy: boolean;
   usage(context?: Context): Promise<UsageState>;
   usageReport(context?: Context): ReturnType<ProjectRuntime["usageReport"]>;
   dailyUsage(context?: Context): Promise<DailyUsageBucket[]>;
   configApplied(context?: Context): Promise<void>;
   close(): Promise<void>;
 };
+
+export const CONVERTED_TICKET_PROMPT = "Start on this Ticket.";
 
 export async function openProject(storage: Storage, deps: OpenProjectDeps): Promise<ProjectHandle> {
   const runtime = new ProjectRuntime(deps);
@@ -295,6 +313,14 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     get: (date, context = BACKGROUND_CONTEXT) => readTodayPage(harness, date, context),
     edit: async (date, input, context = BACKGROUND_CONTEXT) =>
       (await editToday(harness, date, input, context)).page,
+    convert: async (date, input, context = BACKGROUND_CONTEXT) => {
+      const result = await convertTodayNode(harness, date, input, context);
+      if (input.send !== true) return result;
+      const ticket = await runtime.sendTicket(result.ticket.id, CONVERTED_TICKET_PROMPT, context, {
+        by: "user",
+      });
+      return { page: result.page, ticket };
+    },
     search: (input, context = BACKGROUND_CONTEXT) => searchToday(harness, input, context),
   };
 
@@ -308,6 +334,10 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
       runtime.sendTicket(ticketId, content, context, { by: "user" }),
     delete: (ticketId, context = BACKGROUND_CONTEXT, input) =>
       deleteTicket(harness, ticketId, context, input),
+    markSeen: (ticketId, context = BACKGROUND_CONTEXT) =>
+      markTicketSeen(harness, ticketId, context),
+    events: (ticketId, options = {}, context = BACKGROUND_CONTEXT) =>
+      readTicketEvents(harness, ticketId, options, context),
     entries: async (ticketId, query, limit, cursor, context = BACKGROUND_CONTEXT) =>
       (await runtime.resolveTicketConversation(ticketId, context)).entries(
         query,
@@ -334,8 +364,6 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
       subscribeTaskStream(harness, runtime.tasks, owner, taskId, options, context),
     kill: (owner, taskId, context = BACKGROUND_CONTEXT) =>
       killTask(harness, runtime.tasks, owner, taskId, context),
-    watchProject: (listener, context = BACKGROUND_CONTEXT) =>
-      watchProjectTasks(harness, runtime.tasks, listener, context),
   };
 
   const inbox: ProjectInboxHandle = {
@@ -356,8 +384,15 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     tickets,
     backgroundTasks,
     inbox,
-    state: (context = BACKGROUND_CONTEXT) => runtime.state(context),
-    subscribeState: (listener) => runtime.subscribeState(listener),
+    snapshot: (context = BACKGROUND_CONTEXT) => runtime.snapshot(context),
+    subscribeEvents: (listener) => runtime.subscribeEvents(listener),
+    get eventSeq() {
+      return runtime.eventSeq;
+    },
+    settled: () => runtime.settled(),
+    get busy() {
+      return runtime.busy;
+    },
     usage: async (context = BACKGROUND_CONTEXT) => (await runtime.usageReport(context)).usage,
     usageReport: (context = BACKGROUND_CONTEXT) => runtime.usageReport(context),
     dailyUsage: (context = BACKGROUND_CONTEXT) => runtime.dailyUsage(context),

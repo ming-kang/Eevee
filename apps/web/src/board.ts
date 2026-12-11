@@ -1,4 +1,4 @@
-import type { Ticket } from "@eevee/protocol";
+import type { TicketSummary as Ticket } from "@eevee/protocol";
 
 export type BoardSelection = { kind: "ticket"; id: string };
 

@@ -1,11 +1,11 @@
 import {
   CompactionTask,
-  type ConversationId,
   GenerationTask,
   type Harness,
   type TaskId,
 } from "@earendil-works/pi-durable";
-import { TicketsDoc } from "./docs.ts";
+import type { EeveeEvent } from "@eevee/protocol";
+import { EventsDoc } from "./events.ts";
 
 export function logOperation(
   event: string,
@@ -24,11 +24,12 @@ export function logOperation(
   );
 }
 
-export function observeProjectOperations(harness: Harness) {
+export function observeProjectOperations(harness: Harness, fromSeq: number) {
   const compactions = new Set<TaskId>();
-  const workerStates = new Map<ConversationId, string>();
+  let lastSeq = fromSeq;
   return harness.observeCommits({
     advance: ({ changes }) => {
+      const fresh: EeveeEvent[] = [];
       for (const change of changes) {
         if (change.type === "entry") {
           const { conversationId, byTaskId, model } = change.value;
@@ -75,23 +76,25 @@ export function observeProjectOperations(harness: Harness) {
         } else if (
           change.type === "document" &&
           change.kind === "change" &&
-          change.record.kind === TicketsDoc.definition.kind
+          change.record.kind === EventsDoc.definition.kind
         ) {
-          const tickets = (change.value as { tickets?: unknown }).tickets;
-          if (!Array.isArray(tickets)) continue;
-          for (const ticket of tickets as unknown[]) {
-            if (ticket === null || typeof ticket !== "object") continue;
-            const record = ticket as { id?: unknown; status?: unknown; run?: unknown };
-            if (typeof record.id !== "string" || typeof record.status !== "string") continue;
-            const run = record.run as { conversationId?: unknown } | undefined;
-            if (typeof run?.conversationId !== "number") continue;
-            const conversationId = run.conversationId as ConversationId;
-            const previous = workerStates.get(conversationId);
-            if (previous === record.status) continue;
-            workerStates.set(conversationId, record.status);
-            if (previous === undefined && record.status !== "running") continue;
-            logOperation(`ticket.${record.status}`, { conversationId, ticketId: record.id });
+          const events = (change.value as { events?: EeveeEvent[] }).events ?? [];
+          for (let i = events.length - 1; i >= 0; i--) {
+            const event = events[i];
+            if (event === undefined || event.seq <= lastSeq) break;
+            fresh.push(event);
           }
+        }
+      }
+      fresh.sort((a, b) => a.seq - b.seq);
+      for (const event of fresh) {
+        if (event.seq <= lastSeq) continue;
+        lastSeq = event.seq;
+        if (event.ticketId === undefined) continue;
+        if (event.type === "run.started") {
+          logOperation("ticket.running", { ticketId: event.ticketId });
+        } else if (event.type === "run.ended") {
+          logOperation(`ticket.${event.data.outcome}`, { ticketId: event.ticketId });
         }
       }
     },

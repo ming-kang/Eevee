@@ -241,6 +241,7 @@ async function reserveTaskRecord(
   record.startedAt = api.now();
   const logPath = manager.logPathOf(api.conversationId, taskId);
   if (logPath !== undefined) record.logPath = logPath;
+  await manager.notifyStarted(tx, api.conversationId, record);
   return { taskId, durableTaskId };
 }
 

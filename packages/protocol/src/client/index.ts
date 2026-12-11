@@ -30,10 +30,10 @@ export {
   createProjectsClient,
   type ListProjectFilesOptions,
   type ListProjectFileTreeOptions,
-  type ProjectStateStreamEvent,
+  type ProjectEventsStreamEvent,
   type ProjectSummariesStreamEvent,
   type ProjectsClient,
-  type StreamProjectStateOptions,
+  type StreamProjectEventsOptions,
   type StreamProjectSummariesOptions,
 } from "./projects.ts";
 export {
@@ -53,9 +53,7 @@ export { createScopedSkillsClient, type ScopedSkillsClient } from "./skills.ts";
 export {
   createTasksClient,
   type ListTasksOptions,
-  type ProjectTasksStreamEvent,
   type ReadTaskOptions,
-  type StreamProjectTasksOptions,
   type StreamTaskOptions,
   type TaskOwner,
   type TaskStreamEvent,

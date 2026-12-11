@@ -262,6 +262,7 @@ export async function killConversationTask(
         doc.status = "cancelled";
         doc.cancelReason = reason;
         doc.endedAt = ops.now();
+        await manager.notifyEnded(tx, conversationId, doc);
       }
     }, context);
     if (record.durableTaskId !== undefined) {

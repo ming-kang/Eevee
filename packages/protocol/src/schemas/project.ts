@@ -23,8 +23,8 @@ import {
   UsageMetricsSchema,
   UsageStateSchema,
 } from "./common.ts";
+import { TicketSummarySchema } from "./events.ts";
 import { InboxItemSchema } from "./inbox.ts";
-import { TicketSchema } from "./ticket.ts";
 import { TodaySummarySchema } from "./today.ts";
 
 export * from "./conversation.ts";
@@ -96,14 +96,22 @@ export type RouterSummary = Static<typeof RouterSummarySchema>;
 
 export const ProjectStateSchema = obj({
   projectId: ProjectIdSchema,
-  version: int({ minimum: 0 }),
+  seq: int({ minimum: 0 }),
   router: RouterSummarySchema,
   today: arr(TodaySummarySchema),
-  tickets: arr(TicketSchema),
+  tickets: arr(TicketSummarySchema),
   inbox: arr(InboxItemSchema),
-  quiescent: opt(bool()),
 });
 export type ProjectState = Static<typeof ProjectStateSchema>;
+
+export const ProjectSnapshotFrameSchema = obj({
+  seq: int({ minimum: 0 }),
+  state: ProjectStateSchema,
+});
+export type ProjectSnapshotFrame = Static<typeof ProjectSnapshotFrameSchema>;
+
+export const ProjectLiveFrameSchema = obj({ router: RouterSummarySchema });
+export type ProjectLiveFrame = Static<typeof ProjectLiveFrameSchema>;
 
 export const ProjectStateRemovedEventSchema = obj({
   projectId: ProjectIdSchema,
@@ -116,7 +124,6 @@ export const ProjectActivitySummarySchema = obj({
   runningTicketCount: int({ minimum: 0 }),
   pendingInboxCount: int({ minimum: 0 }),
   failedCount: int({ minimum: 0 }),
-  quiescent: opt(bool()),
 });
 export type ProjectActivitySummary = Static<typeof ProjectActivitySummarySchema>;
 

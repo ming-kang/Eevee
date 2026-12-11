@@ -62,6 +62,7 @@ export const TicketReportSchema = obj({
 export type TicketReport = Static<typeof TicketReportSchema>;
 
 export const TicketRunSchema = obj({
+  n: int({ minimum: 1 }),
   conversationId: int({ minimum: 1 }),
   cwd: str({ minLength: 1 }),
   model: opt(ModelChoiceSchema),

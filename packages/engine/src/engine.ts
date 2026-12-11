@@ -3,6 +3,7 @@ import { readOutputFileSlice } from "@eevee/agent";
 import type { ModelRuntime } from "@eevee/agent/models";
 import type { ProjectHandle } from "@eevee/core";
 import type {
+  EeveeEvent,
   ProjectActivitySummary,
   ProjectDiagnostic,
   ProjectState,
@@ -23,8 +24,8 @@ import { describeProjectDreamer } from "./engine-memory.ts";
 import type { ProjectsHandle } from "./engine-projects.ts";
 import type { ProvidersHandle } from "./engine-providers-manage.ts";
 import type { SkillsHandle } from "./engine-skills.ts";
+import type { PoolStateEvent, ProjectFrame } from "./event-hub.ts";
 import type { EngineMcpRuntime } from "./mcp-runtime.ts";
-import type { PoolStateEvent } from "./project-state-hub.ts";
 import { computeReadinessReport, type EngineRecoveryState } from "./readiness.ts";
 import type { EngineStore } from "./store.ts";
 import type { WorkspaceFileIndex } from "./workspace-files.ts";
@@ -50,8 +51,8 @@ export {
   type TaskOwner,
   taskStatusPhase,
 } from "./engine-task-stream.ts";
+export type { PoolStateEvent, ProjectFrame } from "./event-hub.ts";
 export type { OpenProjectStorage } from "./project-pool.ts";
-export type { PoolStateEvent } from "./project-state-hub.ts";
 export type { LoginSseFrame } from "./provider-login.ts";
 
 function summarizeDiagnosticCounts(state: ProjectState): {
@@ -126,6 +127,19 @@ export class Engine {
     return this.#ctx.pool.subscribeStateEvents(listener);
   }
 
+  subscribeProjectFrames(projectId: string, listener: (frame: ProjectFrame) => void): () => void {
+    this.#ctx.assertOpen();
+    return this.#ctx.pool.subscribeProjectFrames(projectId, listener);
+  }
+
+  cachedProjectState(projectId: string): ProjectState | undefined {
+    return this.#ctx.pool.getCachedState(projectId);
+  }
+
+  replayProjectEvents(projectId: string, after: number): EeveeEvent[] | undefined {
+    return this.#ctx.pool.replayEvents(projectId, after);
+  }
+
   async snapshotAllSummaries(
     shouldStop?: () => boolean,
   ): Promise<Record<string, ProjectActivitySummary>> {
@@ -183,7 +197,7 @@ export class Engine {
           };
         }
         const state = await handle
-          .state()
+          .snapshot()
           .then((live) => {
             this.#ctx.pool.cacheState(project.id, live);
             return live;

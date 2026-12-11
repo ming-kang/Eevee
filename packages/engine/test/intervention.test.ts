@@ -748,8 +748,8 @@ test("readWorkerTask supports head/tail/sinceBytes and killWorkerTask cancels ta
       );
 
       const handle = await foreground.engine.openProject(projectId);
-      const stateBeforeCheck = await client.getProjectState(projectId);
-      const convId = stateBeforeCheck.tickets.find((t) => t.id === workerId)?.run?.conversationId;
+      const ticketBeforeCheck = await client.getTicket(projectId, workerId);
+      const convId = ticketBeforeCheck.ticket.run?.conversationId;
       assert.ok(convId !== undefined);
       await waitFor(async () => {
         const live = await handle.harness.snapshot(

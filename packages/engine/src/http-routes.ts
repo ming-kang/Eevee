@@ -5,6 +5,7 @@ import {
   BuiltinModelMatchRequestSchema,
   CompactConversationRequestSchema,
   ConfigBundleSchema,
+  ConvertTodayNodeRequestSchema,
   CreateDirectoryRequestSchema,
   CreateProjectRequestSchema,
   CreateTicketRequestSchema,
@@ -55,10 +56,12 @@ import {
   parseListTasksQuery,
   parseMemorySearchQuery,
   parseModelsQuery,
+  parseProjectEventsAfter,
   parseProjectFilesQuery,
   parseProjectFileTreeQuery,
   parseReadTaskQuery,
   parseStreamTaskQuery,
+  parseTicketEventsQuery,
   parseWindowParams,
   prefixedRoute,
   type Route,
@@ -468,8 +471,10 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     route("GET", "/projects/:projectId/state", async ({ res, params }) => {
       sendJson(res, 200, await projects.getState(params.projectId));
     }),
-    route("GET", "/projects/:projectId/state/stream", async ({ req, res, params }) => {
-      await streams.handleProjectStateStream(req, res, params.projectId);
+    route("GET", "/projects/:projectId/events", async ({ req, res, url, params }) => {
+      const header = req.headers["last-event-id"];
+      const after = parseProjectEventsAfter(url, typeof header === "string" ? header : undefined);
+      await streams.handleProjectEventsStream(req, res, params.projectId, after);
     }),
     route("GET", "/projects/:projectId/memory", ({ res, params }) => {
       sendJson(res, 200, projects.getMemory(params.projectId));
@@ -687,6 +692,15 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       const result = await projects.getToday(params.projectId, params.date);
       sendJson(res, 200, result, revisionHeaders(result.page.revision));
     }),
+    route("POST", "/projects/:projectId/today/:date/convert", async ({ req, res, params }) => {
+      const input = await readBody(req, ConvertTodayNodeRequestSchema, "ConvertTodayNodeRequest");
+      const expectedRevision = expectedRevisionFrom(req, input.expectedRevision);
+      const result = await projects.convertToday(params.projectId, params.date, {
+        ...input,
+        ...(expectedRevision === undefined ? {} : { expectedRevision }),
+      });
+      sendJson(res, 200, result, revisionHeaders(result.page.revision));
+    }),
     route("PATCH", "/projects/:projectId/today/:date", async ({ req, res, params }) => {
       const input = await readBody(req, EditTodayRequestSchema, "EditTodayRequest");
       const expectedRevision = expectedRevisionFrom(req, input.expectedRevision);
@@ -705,6 +719,14 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     route("POST", "/projects/:projectId/tickets", async ({ req, res, params }) => {
       const input = await readBody(req, CreateTicketRequestSchema, "CreateTicketRequest");
       sendJson(res, 201, await projects.createTicket(params.projectId, input));
+    }),
+    route("GET", "/projects/:projectId/tickets/:ticketId/events", async ({ res, url, params }) => {
+      const query = parseTicketEventsQuery(url);
+      sendJson(res, 200, await projects.listTicketEvents(params.projectId, params.ticketId, query));
+    }),
+    route("POST", "/projects/:projectId/tickets/:ticketId/seen", async ({ res, params }) => {
+      const result = await projects.markTicketSeen(params.projectId, params.ticketId);
+      sendJson(res, 200, result, revisionHeaders(result.ticket.revision));
     }),
     route("GET", "/projects/:projectId/tickets/:ticketId", async ({ res, params }) => {
       const result = await projects.getTicket(params.projectId, params.ticketId);
@@ -764,9 +786,6 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
         await streams.handleTicketStream(req, res, params.projectId, params.ticketId, window);
       },
     ),
-    route("GET", "/projects/:projectId/tasks/stream", async ({ req, res, params }) => {
-      await streams.handleProjectTasksStream(req, res, params.projectId);
-    }),
     route("GET", "/projects/:projectId/router/tasks", async ({ res, url, params }) => {
       const query = parseListTasksQuery(url);
       sendJson(res, 200, await projects.listTasks(params.projectId, { kind: "router" }, query));

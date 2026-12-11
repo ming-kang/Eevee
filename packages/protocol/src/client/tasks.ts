@@ -14,10 +14,8 @@ import {
   type ListTasksResponse,
   ListTasksResponseSchema,
   type OutputSlice,
-  type ProjectTaskItem,
   type ReadTaskResponse,
   ReadTaskResponseSchema,
-  TaskActivityEventSchema,
   TaskStreamChunkEventSchema,
   TaskStreamSnapshotEventSchema,
   TaskStreamStatusEventSchema,
@@ -70,21 +68,6 @@ export type TaskStreamEvent =
 export type TaskOwner =
   | { readonly kind: "router" }
   | { readonly kind: "ticket"; readonly ticketId: TicketId };
-
-export type ProjectTasksStreamEvent =
-  | { readonly type: "snapshot"; readonly tasks: readonly ProjectTaskItem[] }
-  | {
-      readonly type: "task";
-      readonly kind: "started" | "changed" | "ended";
-      readonly task: ProjectTaskItem;
-    }
-  | {
-      readonly type: "end";
-      readonly reason: StreamEndEvent["reason"];
-      readonly message?: string;
-    };
-
-export type StreamProjectTasksOptions = { readonly signal?: AbortSignal };
 
 export function taskOwnerPath(projectId: string, owner: TaskOwner): string {
   const project = `/projects/${encodeURIComponent(projectId)}`;
@@ -215,47 +198,6 @@ export function createTasksClient(transport: HttpTransport) {
         `/projects/${encodeURIComponent(projectId)}/tasks${query}`,
         ListProjectTasksResponseSchema,
         opts?.signal,
-      );
-    },
-
-    streamProjectTasks(
-      projectId: string,
-      opts?: StreamProjectTasksOptions,
-    ): AsyncGenerator<ProjectTasksStreamEvent> {
-      return transport.streamDecodedSse<ProjectTasksStreamEvent>(
-        `/projects/${encodeURIComponent(projectId)}/tasks/stream`,
-        { signal: opts?.signal, isTerminal: (event) => event.type === "end" },
-        (sse) => {
-          if (sse.event === "snapshot") {
-            const parsed = transport.decodeSseEvent(
-              sse,
-              ListProjectTasksResponseSchema,
-              "project tasks snapshot SSE payload",
-            );
-            return { type: "snapshot", tasks: parsed.tasks };
-          }
-          if (sse.event === "task") {
-            const parsed = transport.decodeSseEvent(
-              sse,
-              TaskActivityEventSchema,
-              "project task SSE payload",
-            );
-            return { type: "task", kind: parsed.kind, task: parsed.task };
-          }
-          if (sse.event === "end") {
-            const parsed = transport.decodeSseEvent(
-              sse,
-              StreamEndEventSchema,
-              "project tasks end SSE payload",
-            );
-            return {
-              type: "end",
-              reason: parsed.reason,
-              ...(parsed.message === undefined ? {} : { message: parsed.message }),
-            };
-          }
-          return undefined;
-        },
       );
     },
   };

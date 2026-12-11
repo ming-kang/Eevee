@@ -8,7 +8,8 @@ import {
   type Tx,
 } from "@earendil-works/pi-durable";
 import { type NoticeData, parseNoticeData } from "@eevee/protocol";
-import { NOTICE_ENTRY_KIND, TicketReportsDoc } from "./docs.ts";
+import { NOTICE_ENTRY_KIND } from "./docs.ts";
+import { RouterOutboxDoc } from "./events.ts";
 
 const REPORT_SEPARATOR = "\n\n---\n\n";
 
@@ -33,7 +34,7 @@ export async function invalidateTicketReportsInTx(
   tx: Tx,
   ticketId: string,
 ): Promise<SubmissionId[]> {
-  const buffered = await tx.doc(TicketReportsDoc);
+  const buffered = await tx.doc(RouterOutboxDoc);
   for (let i = buffered.pending.length - 1; i >= 0; i--) {
     if (buffered.pending[i]?.ticketId === ticketId) buffered.pending.splice(i, 1);
   }

@@ -1,4 +1,4 @@
-import type { BackgroundTaskRecord } from "@eevee/protocol";
+import { type BackgroundTaskRecord, FAILED_TASK_STATUSES } from "@eevee/protocol";
 
 export const TASK_TAIL_LIMIT = 32 * 1024;
 
@@ -17,4 +17,24 @@ export function taskElapsed(task: BackgroundTaskRecord, now: number): string {
 
 export function appendTaskOutput(previous: string, chunk: string): string {
   return (previous + chunk).slice(-TASK_TAIL_LIMIT);
+}
+
+export function isFailedTask(task: { readonly status: string }): boolean {
+  return FAILED_TASK_STATUSES.has(task.status);
+}
+
+export function orderTasks(tasks: readonly BackgroundTaskRecord[]): BackgroundTaskRecord[] {
+  const rank = (task: BackgroundTaskRecord) =>
+    isFailedTask(task) ? 0 : isActiveTask(task) ? 1 : 2;
+  return [...tasks].sort((a, b) => rank(a) - rank(b) || b.startedAt - a.startedAt);
+}
+
+export function mergeTaskList(
+  previous: readonly BackgroundTaskRecord[],
+  next: readonly BackgroundTaskRecord[],
+): BackgroundTaskRecord[] {
+  return next.map((task) => {
+    const current = previous.find(({ id }) => id === task.id);
+    return current && !isActiveTask(current) && isActiveTask(task) ? current : task;
+  });
 }

@@ -144,6 +144,7 @@ const Message = memo(function Message({
   onJumpQuote,
   noticeLabel,
   onOpenNotice,
+  onOpenTask,
   quote,
   openQuoteAnchor,
   speed,
@@ -159,6 +160,7 @@ const Message = memo(function Message({
   onJumpQuote?: (key: string) => void;
   noticeLabel?: string;
   onOpenNotice?: (ticketId: string) => void;
+  onOpenTask?: (taskId: string) => void;
   quote?: (text: string) => void;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
   speed?: number;
@@ -372,6 +374,15 @@ const Message = memo(function Message({
           {noticeLabel} <ArrowRight />
         </button>
       )}
+      {item.taskId && onOpenTask && (
+        <button
+          type="button"
+          className="notice-action"
+          onClick={() => onOpenTask(item.taskId as string)}
+        >
+          {t("Show task")} <ArrowRight />
+        </button>
+      )}
       {item.kind === "assistant" &&
         !item.streaming &&
         item.text.trim() &&
@@ -484,6 +495,7 @@ export const Transcript = memo(function Transcript({
   hidden = false,
   mode = "log",
   workerNotice,
+  onOpenTask,
   retry,
   retryTurn,
   quote,
@@ -496,6 +508,7 @@ export const Transcript = memo(function Transcript({
   hidden?: boolean;
   mode?: "chat" | "log";
   workerNotice?: TicketNoticeResolver;
+  onOpenTask?: (taskId: string) => void;
   retry?: RetryAction;
   retryTurn?: RetryAction;
   quote?: (text: string) => void;
@@ -784,6 +797,7 @@ export const Transcript = memo(function Transcript({
           onJumpQuote={quoteTargets ? jumpToMessage : undefined}
           noticeLabel={item.ticketId ? workerNotice?.labelFor(item.ticketId) : undefined}
           onOpenNotice={workerNotice?.open}
+          onOpenTask={onOpenTask}
           quote={quote}
           openQuoteAnchor={openQuoteAnchor}
           speed={settled.get(item.key)}
@@ -804,6 +818,7 @@ export const Transcript = memo(function Transcript({
       quoteTargets,
       jumpToMessage,
       workerNotice,
+      onOpenTask,
       quote,
       openQuoteAnchor,
       settled,

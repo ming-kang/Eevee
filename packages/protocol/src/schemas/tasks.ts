@@ -1,4 +1,4 @@
-import { arr, bool, int, num, obj, oneOf, opt, type Static, str } from "@earendil-works/pi-schema";
+import { arr, bool, int, num, obj, opt, type Static, str } from "@earendil-works/pi-schema";
 import {
   BackgroundTaskStatusSchema,
   TaskCancelReasonSchema,
@@ -72,12 +72,6 @@ export const ListProjectTasksResponseSchema = obj({
   tasks: arr(ProjectTaskItemSchema),
 });
 export type ListProjectTasksResponse = Static<typeof ListProjectTasksResponseSchema>;
-
-export const TaskActivityEventSchema = obj({
-  kind: oneOf(["started", "changed", "ended"]),
-  task: ProjectTaskItemSchema,
-});
-export type TaskActivityEvent = Static<typeof TaskActivityEventSchema>;
 
 export const ListTasksResponseSchema = obj({
   tasks: arr(BackgroundTaskRecordSchema),

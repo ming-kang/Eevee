@@ -9,7 +9,7 @@ import {
   parseConversationView,
   type QueuedConversationInput,
   type RestoreRouterInputsResponse,
-  type Ticket,
+  type TicketSummary as Ticket,
 } from "@eevee/protocol";
 import {
   ArrowRight,
@@ -78,6 +78,7 @@ import { workspaceUrl } from "./preview.ts";
 import { ProjectAvatar } from "./project-avatar.tsx";
 import { parseQuoteAnchor, type QuoteAnchor } from "./quote.ts";
 import { refreshReadiness } from "./readiness.tsx";
+import { RouterTaskStrip } from "./router-tasks.tsx";
 import { QuoteAnchorLabel } from "./selection-quote.tsx";
 import { showToast } from "./toast.tsx";
 import { asRecord } from "./transcript.ts";
@@ -1336,6 +1337,11 @@ export const Router = memo(function Router({
     }),
     [busy, running, parsed.live.busy, run, projectId],
   );
+  const [taskFocus, setTaskFocus] = useState<{ taskId: string; at: number }>();
+  const openRouterTask = useCallback(
+    (taskId: string) => setTaskFocus({ taskId, at: Date.now() }),
+    [],
+  );
   const workerNotice = useMemo<TicketNoticeResolver>(
     () => ({
       labelFor: (ticketId: string) =>
@@ -1417,11 +1423,13 @@ export const Router = memo(function Router({
           retry={enabled && failed ? retryAction : undefined}
           retryTurn={enabled && !failed && !running && !queued.length ? retryAction : undefined}
           workerNotice={workerNotice}
+          onOpenTask={openRouterTask}
           empty={emptySurface}
           loadEarlier={loadEarlier}
         />
       </PanelBoundary>
       <div className="composer-dock" data-has-messages={!!view?.entries.length || !!queued.length}>
+        <RouterTaskStrip key={projectId} projectId={projectId} focus={taskFocus} />
         {questionItem && (
           <InboxQuestionDock
             projectId={projectId}

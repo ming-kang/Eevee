@@ -279,6 +279,7 @@ export function createRouterExtension(deps: RouterTicketDeps) {
                   ...(args.recursive === undefined ? {} : { recursive: args.recursive }),
                 },
                 context,
+                "router",
               );
               await markRouterTodayRead(api, page, context);
               return toolResult(

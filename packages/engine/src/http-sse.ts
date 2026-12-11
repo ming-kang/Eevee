@@ -5,8 +5,9 @@ import type {
   ConversationWatch,
   ConversationWindow,
 } from "@earendil-works/pi-durable";
-import { deriveProjectActivitySummary, type ProjectTaskEvent, type TaskOwner } from "@eevee/core";
-import type { Engine, LoginSseFrame, PoolStateEvent } from "./engine.ts";
+import { deriveProjectActivitySummary, type TaskOwner } from "@eevee/core";
+import type { ProjectState } from "@eevee/protocol";
+import type { Engine, LoginSseFrame, PoolStateEvent, ProjectFrame } from "./engine.ts";
 import type { StreamTaskQuery } from "./http-io.ts";
 
 const SSE_KEEPALIVE_MS = 20_000;
@@ -15,6 +16,7 @@ const SSE_MAX_BUFFERED_FRAMES = 256;
 const SSE_MAX_BUFFERED_BYTES = 4 * 1024 * 1024;
 export const SSE_MAX_FRAME_BYTES = SSE_MAX_BUFFERED_BYTES;
 const SNAPSHOT_TARGET_BYTES = SSE_MAX_FRAME_BYTES / 2;
+const PROJECT_EVENTS_MAX_QUEUED = 2_000;
 
 export type SseStreamDeps = {
   readonly engine: Engine;
@@ -27,10 +29,11 @@ export type SseStreamHandlers = {
     req: IncomingMessage,
     res: ServerResponse,
   ) => Promise<void>;
-  readonly handleProjectStateStream: (
+  readonly handleProjectEventsStream: (
     req: IncomingMessage,
     res: ServerResponse,
     projectId: string,
+    after: number | undefined,
   ) => Promise<void>;
   readonly handleRouterStream: (
     req: IncomingMessage,
@@ -52,11 +55,6 @@ export type SseStreamHandlers = {
     owner: TaskOwner,
     taskId: string,
     query: StreamTaskQuery,
-  ) => Promise<void>;
-  readonly handleProjectTasksStream: (
-    req: IncomingMessage,
-    res: ServerResponse,
-    projectId: string,
   ) => Promise<void>;
   readonly handleLoginStream: (
     req: IncomingMessage,
@@ -438,45 +436,70 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
     });
   }
 
-  async function handleProjectStateStream(
+  async function handleProjectEventsStream(
     req: IncomingMessage,
     res: ServerResponse,
     projectId: string,
+    after: number | undefined,
   ): Promise<void> {
     await new SseStream(req, res, deps).run(async (stream) => {
-      let removed = false;
+      await engine.openProject(projectId);
+      const queued: ProjectFrame[] = [];
+      let ready = false;
+      let lastSeq = 0;
+
+      const deliver = (frame: ProjectFrame) => {
+        if (stream.ended) return;
+        if (frame.type === "removed") {
+          void stream.finish({ event: "removed", data: { projectId } });
+          return;
+        }
+        if (frame.type === "live") {
+          stream.send("live", { router: frame.router });
+          return;
+        }
+        if (frame.event.seq <= lastSeq) return;
+        lastSeq = frame.event.seq;
+        stream.send("event", frame.event, frame.event.seq);
+      };
+
       stream.addDisposer(
-        engine.subscribeStateEvents((event) => {
-          if (event.projectId !== projectId || event.type !== "removed") return;
-          removed = true;
-          if (stream.opened && !stream.ended) {
-            void stream.finish({ event: "removed", data: { projectId } });
+        engine.subscribeProjectFrames(projectId, (frame) => {
+          if (stream.ended) return;
+          if (ready) {
+            deliver(frame);
+            return;
           }
+          if (queued.length >= PROJECT_EVENTS_MAX_QUEUED) {
+            queued.length = 0;
+            stream.disconnect();
+            return;
+          }
+          queued.push(frame);
         }),
       );
 
-      const handle = await engine.openProject(projectId);
-      const initial = await handle.state(BACKGROUND_CONTEXT);
+      const replay = after === undefined ? undefined : engine.replayProjectEvents(projectId, after);
+      let snapshot: ProjectState | undefined;
+      if (replay === undefined) {
+        const handle = await engine.openProject(projectId);
+        snapshot = await handle.snapshot(BACKGROUND_CONTEXT);
+      }
       if (!stream.open({ onServerClose: () => END_CLOSED_FRAME })) return;
-
-      let lastVersion = initial.version;
       stream.flush();
-      stream.send("state", initial);
 
-      if (removed) {
-        await stream.finish({ event: "removed", data: { projectId } });
-        return;
+      if (snapshot !== undefined) {
+        lastSeq = snapshot.seq;
+        stream.send("snapshot", { seq: snapshot.seq, state: snapshot }, snapshot.seq);
+      } else {
+        lastSeq = after ?? 0;
+        for (const event of replay ?? []) deliver({ type: "event", event });
+        const router = engine.cachedProjectState(projectId)?.router;
+        if (router !== undefined) deliver({ type: "live", router });
       }
-
-      if (!stream.ended) {
-        stream.addDisposer(
-          handle.subscribeState((state) => {
-            if (stream.ended || state.version <= lastVersion) return;
-            lastVersion = state.version;
-            stream.send("state", state);
-          }),
-        );
-      }
+      ready = true;
+      for (const frame of queued) deliver(frame);
+      queued.length = 0;
     });
   }
 
@@ -567,32 +590,6 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
     );
   }
 
-  async function handleProjectTasksStream(
-    req: IncomingMessage,
-    res: ServerResponse,
-    projectId: string,
-  ): Promise<void> {
-    await new SseStream(req, res, deps).run(async (stream) => {
-      const pending: ProjectTaskEvent[] = [];
-      let ready = false;
-      const watch = await engine.projects.watchProjectTasks(projectId, (event) => {
-        if (stream.ended) return;
-        if (!ready) {
-          pending.push(event);
-          return;
-        }
-        stream.send("task", event);
-      });
-      stream.addDisposer(() => watch.stop());
-      if (!stream.open({ onServerClose: () => END_CLOSED_FRAME })) return;
-      stream.flush();
-      stream.send("snapshot", { tasks: watch.tasks });
-      ready = true;
-      for (const event of pending) stream.send("task", event);
-      pending.length = 0;
-    });
-  }
-
   async function handleTaskStream(
     req: IncomingMessage,
     res: ServerResponse,
@@ -631,11 +628,10 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
 
   return {
     handleProjectSummariesStream,
-    handleProjectStateStream,
+    handleProjectEventsStream,
     handleRouterStream,
     handleTicketStream,
     handleTaskStream,
-    handleProjectTasksStream,
     handleLoginStream,
   };
 }

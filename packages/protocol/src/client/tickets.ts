@@ -1,5 +1,6 @@
 import type { DeleteRequest } from "../schemas/common.ts";
 import type { ListEntriesResponse } from "../schemas/conversation.ts";
+import { TicketEventsResponseSchema } from "../schemas/events.ts";
 import {
   type CreateTicketRequest,
   DeleteTicketResponseSchema,
@@ -15,7 +16,7 @@ import {
   type StreamConversationOptions,
   streamConversationView,
 } from "./conversation-stream.ts";
-import type { HttpTransport } from "./transport.ts";
+import { buildQuery, type HttpTransport } from "./transport.ts";
 
 export function createTicketsClient(transport: HttpTransport) {
   const base = (projectId: string) => `/projects/${encodeURIComponent(projectId)}/tickets`;
@@ -52,6 +53,18 @@ export function createTicketsClient(transport: HttpTransport) {
         DeleteTicketResponseSchema,
         input,
         signal,
+      ),
+    markTicketSeen: (projectId: string, ticketId: string, signal?: AbortSignal) =>
+      transport.post(`${path(projectId, ticketId)}/seen`, TicketResponseSchema, undefined, signal),
+    listTicketEvents: (
+      projectId: string,
+      ticketId: string,
+      opts?: { readonly before?: number; readonly limit?: number; readonly signal?: AbortSignal },
+    ) =>
+      transport.get(
+        `${path(projectId, ticketId)}/events${buildQuery({ before: opts?.before, limit: opts?.limit })}`,
+        TicketEventsResponseSchema,
+        opts?.signal,
       ),
     listTicketRunEntries: (
       projectId: string,

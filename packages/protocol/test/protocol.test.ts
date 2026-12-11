@@ -7,7 +7,7 @@ import {
   EeveeApiError,
   EeveeClient,
   type LoginStreamEvent,
-  type ProjectStateStreamEvent,
+  type ProjectEventsStreamEvent,
   type ProjectSummariesStreamEvent,
   type ScopedMcpClient,
   type ScopedSkillsClient,
@@ -697,17 +697,16 @@ test("parseSseStream handles chunk splits, CRLF/LF/CR, multi-line data, id, comm
 test("EeveeClient sends bearer auth, maps ApiError, validates payloads, and streams project state, summaries, and router", async () => {
   const sampleState = {
     projectId: "demo",
-    version: 1,
+    seq: 4,
     router: { activity: "idle" as const },
     today: [{ date: "2026-12-11", revision: 3, nodeCount: 2, openTodos: 1, updatedAt: 1 }],
     tickets: [
       {
         id: "tk-0a1b2c3d",
         title: "Fix login",
-        body: "",
         todos: [],
         status: "running" as const,
-        run: { conversationId: 3, cwd: "/ws", startedAt: 1, updatedAt: 1 },
+        run: { n: 1 },
         activeTasks: 0,
         failedTasks: 0,
         createdAt: 1,
@@ -716,6 +715,15 @@ test("EeveeClient sends bearer auth, maps ApiError, validates payloads, and stre
       },
     ],
     inbox: [makeSampleInboxItem({ ticketId: "tk-0a1b2c3d" })],
+  };
+  const sampleEvent = {
+    seq: 5,
+    v: 1,
+    at: 2,
+    type: "progress.set" as const,
+    ticketId: "tk-0a1b2c3d",
+    run: 1,
+    data: { text: "Halfway" },
   };
   const sampleSummary = {
     projectId: "demo",
@@ -786,12 +794,13 @@ test("EeveeClient sends bearer auth, maps ApiError, validates payloads, and stre
       if (url.endsWith("/projects/demo/state")) {
         return Response.json(sampleState);
       }
-      if (url.endsWith("/projects/demo/state/stream")) {
+      if (url.includes("/projects/demo/events")) {
         return sseResponse([
-          `event: state\ndata: ${JSON.stringify(sampleState)}\n\n`,
+          `id: 4\nevent: snapshot\ndata: ${JSON.stringify({ seq: 4, state: sampleState })}\n\n`,
+          `id: 5\nevent: event\ndata: ${JSON.stringify(sampleEvent)}\n\n`,
+          `event: live\ndata: ${JSON.stringify({ router: { activity: "running" } })}\n\n`,
           `event: removed\ndata: ${JSON.stringify({ projectId: "demo" })}\n\n`,
-          `event: end\ndata: ${JSON.stringify({ reason: "closed" })}\n\n`,
-          `event: state\ndata: ${JSON.stringify(sampleState)}\n\n`,
+          `id: 6\nevent: event\ndata: ${JSON.stringify(sampleEvent)}\n\n`,
         ]);
       }
       if (url.endsWith("/projects/summary/stream")) {
@@ -905,12 +914,15 @@ test("EeveeClient sends bearer auth, maps ApiError, validates payloads, and stre
 
   assert.deepEqual(await client.getProjectState("demo"), sampleState);
 
-  const stateEvents: ProjectStateStreamEvent[] = [];
-  for await (const event of client.streamProjectState("demo")) {
+  const stateEvents: ProjectEventsStreamEvent[] = [];
+  for await (const event of client.streamProjectEvents("demo", { after: 3 })) {
     stateEvents.push(event);
   }
+  assert.equal(new URL(requests.at(-1)?.url ?? "").searchParams.get("after"), "3");
   assert.deepEqual(stateEvents, [
-    { type: "state", state: sampleState },
+    { type: "snapshot", seq: 4, state: sampleState },
+    { type: "event", event: sampleEvent },
+    { type: "live", router: { activity: "running" } },
     { type: "removed", projectId: "demo" },
   ]);
 

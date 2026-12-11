@@ -6,16 +6,19 @@ import {
   type LiveState,
   ROOT_CONVERSATION_ID,
 } from "@earendil-works/pi-durable";
-import type {
-  ModelChoice,
-  ProjectActivitySummary,
-  ProjectId,
-  ProjectState,
-  RouterActivity,
-  RouterSummary,
-  RunFailureSummary,
+import {
+  type EeveeEvent,
+  type ModelChoice,
+  type ProjectActivitySummary,
+  type ProjectId,
+  type ProjectState,
+  type RouterActivity,
+  type RouterSummary,
+  type RunFailureSummary,
+  summarizeTicket,
 } from "@eevee/protocol";
 import { readInboxItems, readProjectIndex } from "./docs.ts";
+import { EventsDoc, readLatestSeq } from "./events.ts";
 import { listTickets } from "./ticket-ops.ts";
 import { listTodaySummaries } from "./today-ops.ts";
 
@@ -66,20 +69,41 @@ export async function readRouterSummary(
   };
 }
 
-export async function readProjectState(
+const SNAPSHOT_ATTEMPTS = 10;
+
+export async function readProjectSnapshot(
   reader: DocumentReader,
   projectId: ProjectId,
-  version: number,
   context: Context,
 ): Promise<ProjectState> {
-  const index = await readProjectIndex(reader, context);
-  const [router, today, tickets, inbox] = await Promise.all([
-    readRouterSummary(reader, context),
-    listTodaySummaries(reader, context),
-    listTickets(reader, context),
-    readInboxItems(reader, context, index),
-  ]);
-  return { projectId, version, router, today, tickets, inbox };
+  for (let attempt = 1; ; attempt++) {
+    const seq = await readLatestSeq(reader, context);
+    const index = await readProjectIndex(reader, context);
+    const [router, today, tickets, inbox] = await Promise.all([
+      readRouterSummary(reader, context),
+      listTodaySummaries(reader, context),
+      listTickets(reader, context),
+      readInboxItems(reader, context, index),
+    ]);
+    const streams = await Promise.all(
+      tickets.map((ticket) => reader.snapshot(EventsDoc, `ticket:${ticket.id}`, context)),
+    );
+    if ((await readLatestSeq(reader, context)) !== seq && attempt < SNAPSHOT_ATTEMPTS) continue;
+    return {
+      projectId,
+      seq,
+      router,
+      today,
+      tickets: tickets.map((ticket, i) => {
+        const last = streams[i]?.events.at(-1);
+        return summarizeTicket(
+          ticket,
+          last === undefined ? undefined : (JSON.parse(JSON.stringify(last)) as EeveeEvent),
+        );
+      }),
+      inbox,
+    };
+  }
 }
 
 export function deriveProjectActivitySummary(state: ProjectState): ProjectActivitySummary {
@@ -96,7 +120,6 @@ export function deriveProjectActivitySummary(state: ProjectState): ProjectActivi
   return {
     projectId: state.projectId,
     routerActivity: state.router.activity,
-    ...(state.quiescent === undefined ? {} : { quiescent: state.quiescent }),
     runningTicketCount,
     pendingInboxCount,
     failedCount,

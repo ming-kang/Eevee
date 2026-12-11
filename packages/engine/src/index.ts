@@ -31,6 +31,7 @@ export {
   type OwnedTaskStream,
   type OwnedTaskStreamCallbacks,
   type PoolStateEvent,
+  type ProjectFrame,
   type ProjectMcpHandle,
   type ProjectsHandle,
   type ProvidersHandle,

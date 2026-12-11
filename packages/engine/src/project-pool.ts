@@ -12,6 +12,7 @@ import {
 } from "@eevee/core";
 import type { McpView } from "@eevee/mcp";
 import type {
+  EeveeEvent,
   ProjectActivitySummary,
   ProjectDetail,
   ProjectId,
@@ -21,6 +22,7 @@ import type {
 import { type DataDirLayout, prepareProjectDirectory } from "./data-dir.ts";
 import type { EngineKnobs } from "./engine-config.ts";
 import { EngineError } from "./engine-error.ts";
+import { EventHub, type PoolStateEvent, type ProjectFrame } from "./event-hub.ts";
 import type { EngineMcpRuntime, ProjectMcpBinding } from "./mcp-runtime.ts";
 import {
   createProjectConfigSource,
@@ -28,7 +30,7 @@ import {
   type EngineProjectSnapshot,
   readEngineProjectSnapshot,
 } from "./project-config-source.ts";
-import { type PoolStateEvent, ProjectStateHub } from "./project-state-hub.ts";
+
 import { createProjectAssertReady } from "./readiness.ts";
 import type { EngineStore, ProjectDeletion } from "./store.ts";
 
@@ -112,7 +114,7 @@ export class ProjectPool {
   readonly #deps: ProjectPoolDeps;
   readonly #assertReady: AssertReadyFn;
   readonly #slots = new Map<string, ProjectSlot>();
-  readonly #states = new ProjectStateHub((projectId) => this.#isLive(projectId));
+  readonly #states = new EventHub((projectId) => this.#isLive(projectId));
   #closed = false;
 
   constructor(deps: ProjectPoolDeps) {
@@ -137,6 +139,14 @@ export class ProjectPool {
 
   subscribeStateEvents(listener: (event: PoolStateEvent) => void): () => void {
     return this.#states.subscribe(listener);
+  }
+
+  subscribeProjectFrames(projectId: string, listener: (frame: ProjectFrame) => void): () => void {
+    return this.#states.subscribeProject(projectId, listener);
+  }
+
+  replayEvents(projectId: string, after: number): EeveeEvent[] | undefined {
+    return this.#states.replay(projectId, after);
   }
 
   isProjectOpen(projectId: string): boolean {
@@ -232,7 +242,7 @@ export class ProjectPool {
       async (projectId, index) => {
         try {
           const handle = await this.openProject(projectId);
-          const state = await handle.state(BACKGROUND_CONTEXT);
+          const state = await handle.snapshot(BACKGROUND_CONTEXT);
           this.cacheState(projectId, state);
           resolved[index] = deriveProjectActivitySummary(state);
         } catch (error) {

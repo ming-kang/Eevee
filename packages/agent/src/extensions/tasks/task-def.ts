@@ -259,6 +259,7 @@ async function commitTerminalState(
     const doc = await tx.doc(TaskRecordDoc, conversationId, taskId, null);
     if (isTaskActiveStatus(doc.status)) {
       const notice = updateDoc(doc);
+      await manager.notifyEnded(tx, conversationId, doc);
       if (notice !== undefined && conv !== undefined) {
         await conv.admit(tx, {
           type: "input",

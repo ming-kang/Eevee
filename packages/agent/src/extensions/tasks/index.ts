@@ -106,6 +106,8 @@ export {
   type TaskLogStatus,
   TaskManager,
   type TaskManagerOptions,
+  type TaskTransition,
+  type TaskTransitionHook,
 } from "./runner.ts";
 export { DEFAULT_BACKGROUND_AFTER_MS } from "./shell-wrap.ts";
 export {

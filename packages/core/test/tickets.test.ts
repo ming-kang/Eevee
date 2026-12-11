@@ -24,16 +24,22 @@ import {
   SystemEntry,
 } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
-import { parseNoticeData } from "@eevee/protocol";
+import { applyEvent, type EeveeEvent, parseNoticeData, stateWithoutRouter } from "@eevee/protocol";
 import { localCalendarDate } from "../src/date-anchor.ts";
-import { DATE_ANCHOR_ENTRY_KIND, NOTICE_ENTRY_KIND, TicketReportsDoc } from "../src/docs.ts";
+import {
+  DATE_ANCHOR_ENTRY_KIND,
+  NOTICE_ENTRY_KIND,
+  type StoredTicket,
+  TicketsDoc,
+} from "../src/docs.ts";
+import { appendEvents, RouterOutboxDoc } from "../src/events.ts";
 import { openProject } from "../src/index.ts";
 import { admitNotice, ticketReportContent, ticketReportHeading } from "../src/notice.ts";
 import { routerOpening } from "../src/project-runtime.ts";
-import { QuiescenceLatch } from "../src/quiescence-latch.ts";
+import { createTicketInTx } from "../src/ticket-ops.ts";
 import { formatEditedPaths } from "../src/worker-report.ts";
 import { createProjectConfigCell } from "./project-config-fixture.ts";
-import { startTicket } from "./ticket-fixture.ts";
+import { isProjectQuiet, startTicket } from "./ticket-fixture.ts";
 
 const MODEL_ID = "faux-1";
 
@@ -101,8 +107,6 @@ test("Ticket pump admits FIFO up to its cap, batches reports, and keeps the proj
   });
   const storage = new MemoryStorage();
   const project = await openProject(storage, { projectId: "batch", config, models: () => models });
-  const quiescence: boolean[] = [];
-  const unsubscribe = project.subscribeState((state) => quiescence.push(state.quiescent === true));
   try {
     const a = await startTicket(project, { title: "A", prompt: "Run A" });
     const b = await startTicket(project, { title: "B", prompt: "Run B" });
@@ -117,7 +121,6 @@ test("Ticket pump admits FIFO up to its cap, batches reports, and keeps the proj
       new RegExp(`Open Tickets:.*${a.id} \\(running\\).*${c.id} \\(running\\)`),
     );
     assert.match(opening, new RegExp(`Pending Inbox:.*${inbox.id}`));
-    quiescence.length = 0;
     first.resolve();
     await waitFor(
       () => starts.length >= 4 && notices.length >= 1,
@@ -154,16 +157,15 @@ test("Ticket pump admits FIFO up to its cap, batches reports, and keeps the proj
       async () => (await project.tickets.list()).every((ticket) => ticket.status === "review"),
       "last two Tickets reach review",
     );
-    assert.equal((await project.state()).quiescent, false);
-    assert.ok(!quiescence.includes(true));
+    assert.equal(await isProjectQuiet(project), false);
     router.resolve();
-    await waitFor(async () => (await project.state()).quiescent === true, "confirmed idle");
+    await waitFor(() => isProjectQuiet(project), "confirmed idle");
     const entries = await project.router.entries({ order: "ascending" }, 100);
     const batches = entries.items.filter((item) => item.kind === NOTICE_ENTRY_KIND);
     assert.equal(batches.length, 2);
     assert.ok(batches.every((item) => parseNoticeData(item.data)?.type === "ticket_reports"));
     assert.deepEqual(
-      (await project.harness.snapshot(TicketReportsDoc, BACKGROUND_CONTEXT))?.pending,
+      (await project.harness.snapshot(RouterOutboxDoc, BACKGROUND_CONTEXT))?.pending,
       [],
     );
   } finally {
@@ -171,7 +173,6 @@ test("Ticket pump admits FIFO up to its cap, batches reports, and keeps the proj
     aReadyToFinish.resolve();
     later.resolve();
     router.resolve();
-    unsubscribe();
     await project.close();
     await rm(dir, { recursive: true, force: true });
   }
@@ -205,7 +206,7 @@ test("Router anchors only the first user message of each local calendar day", as
       t.mock.timers.setTime(now.getTime());
       await project.router.send(message);
       await project.root.waitForIdle(BACKGROUND_CONTEXT);
-      await waitFor(async () => (await project.state()).quiescent === true, "Router reply");
+      await waitFor(() => isProjectQuiet(project), "Router reply");
     }
     const entries = await project.router.entries({ order: "ascending" }, 100);
     const { timeZone } = localCalendarDate(firstDay);
@@ -271,15 +272,25 @@ test("opening a project recovers undelivered Ticket reports exactly once", async
     );
     try {
       await previous.commit(async (tx) => {
-        const reports = await tx.doc(TicketReportsDoc);
-        reports.pending.push({
-          ticketId: "tk-0000abcd",
-          status: "review",
-          conversationId: 2,
-          answerEntryId: 10,
-          finishedAt: Date.now(),
-          content: "Recovered report.",
-        });
+        const created = await createTicketInTx(tx, { title: "Recovered" });
+        const doc = await tx.doc(TicketsDoc);
+        const ticket = doc.tickets.find((item) => item.id === created.id) as StoredTicket;
+        ticket.status = "review";
+        ticket.run = { n: 1, conversationId: 2, cwd: dir, startedAt: 1, updatedAt: 1 };
+        ticket.report = { text: "Recovered report.", editedPaths: [], at: Date.now() };
+        await appendEvents(tx, [
+          {
+            type: "run.ended",
+            ticketId: created.id,
+            run: 1,
+            data: {
+              outcome: "review",
+              preview: "Recovered report.",
+              editedCount: 0,
+              durationMs: 5,
+            },
+          },
+        ]);
       }, BACKGROUND_CONTEXT);
     } finally {
       await previous.close(BACKGROUND_CONTEXT);
@@ -291,10 +302,7 @@ test("opening a project recovers undelivered Ticket reports exactly once", async
         models: () => models,
       });
       try {
-        await waitFor(
-          async () => (await project.state()).quiescent === true,
-          "report recovery and idle",
-        );
+        await waitFor(() => isProjectQuiet(project), "report recovery and idle");
         const entries = await project.router.entries({ order: "ascending" }, 100);
         const recovered = entries.items.filter((item) => item.kind === NOTICE_ENTRY_KIND);
         assert.equal(recovered.length, 1);
@@ -306,22 +314,6 @@ test("opening a project recovers undelivered Ticket reports exactly once", async
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
-});
-
-test("pending reports and a microtask activity change prevent quiescence", async () => {
-  const latch = new QuiescenceLatch();
-  const idle = {
-    routerActive: false,
-    workersActive: false,
-    pumpActive: false,
-    reportsPending: false,
-  };
-  assert.equal(await latch.update({ ...idle, reportsPending: true }), false);
-  const candidate = latch.update(idle);
-  queueMicrotask(() => latch.invalidate());
-  assert.equal(await candidate, false);
-  assert.equal(await latch.update(idle), true);
-  assert.equal(await latch.update({ ...idle, pumpActive: true }), false);
 });
 
 test("sending and stopping Tickets invalidate linked Inbox items and undelivered reports", async () => {
@@ -362,10 +354,7 @@ test("sending and stopping Tickets invalidate linked Inbox items and undelivered
     const resume = await startTicket(project, { title: "Resume", prompt: "initial resume worker" });
     const stop = await startTicket(project, { title: "Stop", prompt: "initial stop worker" });
     const keep = await startTicket(project, { title: "Keep", prompt: "unrelated worker" });
-    await waitFor(
-      async () => (await project.state()).quiescent === true,
-      "initial reports delivered",
-    );
+    await waitFor(() => isProjectQuiet(project), "initial reports delivered");
     await project.tickets.send(stop.id, "hold worker");
     await workerEntered.promise;
     await project.router.send("hold router");
@@ -433,10 +422,7 @@ test("sending and stopping Tickets invalidate linked Inbox items and undelivered
     assert.ok(!remaining.items.some((item) => item.id === stopId));
     releaseRouter.resolve();
     releaseWorker.resolve();
-    await waitFor(
-      async () => (await project.state()).quiescent === true,
-      "Router handles surviving report",
-    );
+    await waitFor(() => isProjectQuiet(project), "Router handles surviving report");
     const entries = await project.router.entries({ order: "ascending" }, 100);
     const reportTranscript = entries.items
       .filter((entry) => entry.kind === NOTICE_ENTRY_KIND)
@@ -536,6 +522,9 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, resume,
     models: () => models,
   });
 
+  const seen: EeveeEvent[] = [];
+  const unsubscribe = project.subscribeEvents({ event: (event) => seen.push(event) });
+  const before = await project.snapshot(BACKGROUND_CONTEXT);
   try {
     const manual = await project.tickets.create({
       title: "Draft outline",
@@ -620,7 +609,18 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, resume,
     const deletedId = await project.tickets.delete(manual.id);
     assert.equal(deletedId, manual.id);
     assert.equal((await project.tickets.list()).length, 1);
+
+    await waitFor(() => isProjectQuiet(project), "project to settle");
+    const after = await project.snapshot(BACKGROUND_CONTEXT);
+    await waitFor(async () => (seen.at(-1)?.seq ?? 0) >= after.seq, "event feed to catch up");
+    const folded = seen
+      .filter((event) => event.seq > before.seq && event.seq <= after.seq)
+      .reduce(applyEvent, before);
+    assert.equal(folded.seq, after.seq);
+    assert.deepEqual(stateWithoutRouter(folded), stateWithoutRouter(after));
+    assert.ok(seen.some((event) => event.type === "task.started" || event.type === "progress.set"));
   } finally {
+    unsubscribe();
     await project.close();
     await rm(dir, { recursive: true, force: true });
   }

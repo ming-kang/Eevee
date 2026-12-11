@@ -140,6 +140,8 @@ export {
   type TaskStreamCallbacks,
   type TaskStreamSnapshot,
   type TasksExtensionOptions,
+  type TaskTransition,
+  type TaskTransitionHook,
   taskStatusPhase,
   utf8Tail,
   utf8TailBytes,

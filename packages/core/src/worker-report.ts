@@ -1,3 +1,4 @@
+export const MAX_REPORT_CHARS = 4000;
 const MAX_EDITED_BYTES = 1024;
 const EDITED_PREFIX = "Edited (edit/write): ";
 const EDITED_PREFIX_BYTES = Buffer.byteLength(EDITED_PREFIX);

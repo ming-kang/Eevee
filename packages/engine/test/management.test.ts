@@ -574,8 +574,7 @@ test("settings, model profiles, project update, and memory take effect live on t
       }, "profile-runner ticket to reach review on fast-worker profile");
 
       assert.equal(workerObservedModel, "faux-2");
-      const stateWithProfile = await client.getProjectState(projectId);
-      const profiledTicket = stateWithProfile.tickets.find((t) => t.id === ticketId);
+      const profiledTicket = (await client.getTicket(projectId, ticketId)).ticket;
       assert.equal(profiledTicket?.profile, "fast-worker");
       assert.equal(profiledTicket?.run?.profile, "fast-worker");
       assert.deepEqual(profiledTicket?.run?.model, {
