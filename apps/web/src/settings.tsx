@@ -56,59 +56,11 @@ import { HeadersEditor } from "./providers/fields.tsx";
 import { ProvidersTab } from "./providers/workspace.tsx";
 import { refreshReadiness } from "./readiness.tsx";
 import { Select } from "./select.tsx";
+import { SettingsForm } from "./settings-form.tsx";
 import { GeneralTab } from "./settings-general.tsx";
 import { UsageTab } from "./settings-usage.tsx";
 import { showToast } from "./toast.tsx";
 import { Dialog, Empty, ErrorLine } from "./ui.tsx";
-
-function SettingsForm({
-  save,
-  children,
-  disabled,
-  label = "Save",
-  values,
-}: {
-  save: () => Promise<void>;
-  children: ReactNode;
-  disabled?: boolean;
-  label?: LocaleKey;
-  values?: unknown;
-}) {
-  const { t } = useI18n();
-  const action = useAction();
-  const [saved, setSaved] = useState<{ values: unknown }>();
-  return (
-    <form
-      className="stack settings-form"
-      noValidate
-      onChange={() => setSaved(undefined)}
-      onSubmit={(event) => {
-        event.preventDefault();
-        void action.run(async () => {
-          await save();
-          setSaved({ values });
-          refreshReadiness();
-          showToast("Settings saved");
-        });
-      }}
-    >
-      <fieldset className="stack" disabled={action.busy}>
-        {children}
-      </fieldset>
-      <ErrorLine message={action.error} />
-      <div className="flex items-center justify-end gap-2">
-        {saved && saved.values === values && (
-          <span className="status" role="status">
-            {t("Saved")}
-          </span>
-        )}
-        <button className="primary" type="submit" disabled={action.busy || disabled}>
-          {t(label)}
-        </button>
-      </div>
-    </form>
-  );
-}
 
 const roles = [
   ["router", "Router", "Main conversation and coordination"],

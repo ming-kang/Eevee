@@ -32,8 +32,10 @@ import {
   type ToolsSettings,
 } from "@eevee/protocol";
 import {
+  redactEngineSettings,
   redactMcpServerMap,
   redactModelsConfig,
+  restoreEngineSettings,
   restoreMcpServerMap,
   restoreModelsConfig,
   toModelsConfigInput,
@@ -46,6 +48,7 @@ import {
   McpServersMapSchema,
   pruneOrphanProjectMcpOverrides,
 } from "./mcp-config.ts";
+import { normalizeNetworkProxy } from "./network-proxy.ts";
 import type { KeyedSerialQueue } from "./serial-queue.ts";
 import { type EngineStore, mergeModelSlots, mergeToolsSettings } from "./store.ts";
 
@@ -110,6 +113,12 @@ export function mergeEngineSettings(
           ? validated.routerInstructions
           : undefined
         : current.routerInstructions;
+  const proxy =
+    validated.proxy === null
+      ? undefined
+      : validated.proxy !== undefined
+        ? normalizeNetworkProxy(validated.proxy)
+        : current.proxy;
   const maxActiveWorkers = validated.maxActiveWorkers ?? current.maxActiveWorkers;
   const routerContextTokens =
     validated.routerContextTokens === null
@@ -141,7 +150,14 @@ export function mergeEngineSettings(
     ...(mergedModels !== undefined ? { models: mergedModels } : {}),
     ...(mergedTools !== undefined ? { tools: mergedTools } : {}),
     ...(nextInstructions !== undefined ? { routerInstructions: nextInstructions } : {}),
+    ...(proxy === undefined ? {} : { proxy }),
   };
+}
+
+function normalizeEngineSettings(settings: EngineSettings): EngineSettings {
+  return settings.proxy === undefined
+    ? settings
+    : { ...settings, proxy: normalizeNetworkProxy(settings.proxy) };
 }
 
 export function putModelProfiles(
@@ -170,7 +186,9 @@ export async function putEngineSettings(
   next: EngineSettings,
   configApplied: () => Promise<void>,
 ): Promise<EngineSettings> {
-  const validated = parseWithSchema(EngineSettingsSchema, next, "EngineSettings");
+  const validated = normalizeEngineSettings(
+    parseWithSchema(EngineSettingsSchema, next, "EngineSettings"),
+  );
   store.setKv(KV_SETTINGS, validated);
   await configApplied();
   return validated;
@@ -277,9 +295,10 @@ export async function exportEngineConfig(
   const skillsPolicy = deps.store.getKvParsed(KV_SKILLS_POLICY, SkillPolicyMapSchema);
   const rawMcpServers = getMcpServersRecord(deps.store);
   const mcpServers = includeSecrets ? rawMcpServers : redactMcpServerMap(rawMcpServers);
+  const settings = readEngineSettings(deps.store);
   return {
     version: 1,
-    settings: readEngineSettings(deps.store),
+    settings: includeSecrets ? settings : redactEngineSettings(settings),
     modelProfiles: readModelProfiles(deps.store),
     mcpServers,
     ...(skillsPolicy === undefined ? {} : { skillsPolicy }),
@@ -313,6 +332,9 @@ export async function importEngineConfig(
   return deps.mutationQueue.enqueue("global", async () => {
     deps.assertOpen();
 
+    const nextSettings = normalizeEngineSettings(
+      restoreEngineSettings(bundle.settings, readEngineSettings(deps.store)),
+    );
     const previousGlobalMcp = getMcpServersRecord(deps.store);
     const restoredMcpServers = restoreMcpServerMap(bundle.mcpServers, previousGlobalMcp);
     const parsedMcp = parseMcpConfig({ mcpServers: restoredMcpServers });
@@ -403,7 +425,7 @@ export async function importEngineConfig(
         ];
         const prevProjects = deps.store.listProjectMcpEntries();
 
-        deps.store.setKv(KV_SETTINGS, bundle.settings);
+        deps.store.setKv(KV_SETTINGS, nextSettings);
         deps.store.setKv(KV_MODEL_PROFILES, bundle.modelProfiles);
         if (bundle.skillsPolicy !== undefined) {
           deps.store.setKv(KV_SKILLS_POLICY, bundle.skillsPolicy);

@@ -1,4 +1,10 @@
-import { type ConfigBundle, ConfigBundleSchema, parseWithSchema } from "@eevee/protocol";
+import {
+  type ConfigBundle,
+  ConfigBundleSchema,
+  isValidProxyUrl,
+  type NetworkProxy,
+  parseWithSchema,
+} from "@eevee/protocol";
 import { ChevronRight, Download, RefreshCw, Upload } from "lucide-react";
 import { useRef, useState } from "react";
 import { api, invalidateModelCatalog, invalidateQueryCache, useAction, useQuery } from "./api.ts";
@@ -6,7 +12,9 @@ import { Appearance } from "./appearance.tsx";
 import { notificationsEnabled, setNotificationsEnabled } from "./attention.ts";
 import { readSendShortcut, type SendShortcut, writeSendShortcut } from "./composer-gates.ts";
 import { useI18n } from "./i18n.tsx";
+import { normalizeProxyInput } from "./network-proxy-core.ts";
 import { refreshReadiness } from "./readiness.tsx";
+import { SettingsForm } from "./settings-form.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
 
 function NotificationsToggle() {
@@ -87,6 +95,81 @@ function SendShortcutSetting() {
           </button>
         </fieldset>
       </div>
+    </section>
+  );
+}
+
+function NetworkProxyForm({ proxy }: { proxy: NetworkProxy | undefined }) {
+  const { t } = useI18n();
+  const initial = { url: proxy?.url ?? "", noProxy: proxy?.noProxy ?? "" };
+  const [saved, setSaved] = useState(initial);
+  const [values, setValues] = useState(initial);
+  const url = normalizeProxyInput(values.url);
+  const invalid = url !== "" && !isValidProxyUrl(url);
+  const dirty = values.url !== saved.url || values.noProxy !== saved.noProxy;
+  return (
+    <SettingsForm
+      disabled={!dirty || invalid}
+      values={values}
+      save={async () => {
+        await api.patchSettings({
+          proxy: url === "" ? null : { url, noProxy: values.noProxy },
+        });
+        invalidateQueryCache("settings");
+        setSaved(values);
+      }}
+    >
+      <p className="text-sm text-muted">
+        {t(
+          "Send model requests, MCP servers, and Worker commands through an HTTP or HTTPS proxy. Changes apply immediately.",
+        )}
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label>
+          {t("Proxy URL")}
+          <input
+            name="proxyUrl"
+            inputMode="url"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="http://127.0.0.1:7890"
+            aria-invalid={invalid || undefined}
+            value={values.url}
+            onChange={(event) => setValues({ ...values, url: event.target.value })}
+            onBlur={() => setValues({ ...values, url })}
+          />
+        </label>
+        <label>
+          {t("Bypass proxy for")}
+          <input
+            name="noProxy"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="corp.example, 192.168.1.10"
+            value={values.noProxy}
+            onChange={(event) => setValues({ ...values, noProxy: event.target.value })}
+          />
+        </label>
+      </div>
+      <p className="text-xs text-muted">
+        {t(
+          invalid
+            ? "Enter an http:// or https:// proxy URL without a path."
+            : "Separate hosts with commas; localhost is always bypassed. Leave the URL blank to connect directly.",
+        )}
+      </p>
+    </SettingsForm>
+  );
+}
+
+function NetworkProxySetting() {
+  const { t } = useI18n();
+  const { data: settings, error } = useQuery(api.getSettings);
+  return (
+    <section className="grid gap-3 border-t border-line py-4">
+      <h4>{t("Network proxy")}</h4>
+      <ErrorLine message={error} />
+      {settings && <NetworkProxyForm proxy={settings.proxy} />}
     </section>
   );
 }
@@ -289,6 +372,7 @@ export function GeneralTab() {
       <Appearance />
       <NotificationsToggle />
       <SendShortcutSetting />
+      <NetworkProxySetting />
       <ConfigBackup />
       <details
         className="group border-t border-line py-4"

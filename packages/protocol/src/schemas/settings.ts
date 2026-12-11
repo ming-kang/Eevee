@@ -21,6 +21,12 @@ import { SkillPolicyMapSchema } from "./skills.ts";
 
 const CONTEXT_RATIO_SCHEMA = num({ minimum: MIN_CONTEXT_RATIO, maximum: MAX_CONTEXT_RATIO });
 
+export const NetworkProxySchema = obj({
+  url: str({ minLength: 1 }),
+  noProxy: opt(str()),
+});
+export type NetworkProxy = Static<typeof NetworkProxySchema>;
+
 export const EngineSettingsSchema = obj({
   maxActiveWorkers: opt(int({ minimum: 1 })),
   backgroundAfterMs: opt(int({ minimum: 0 })),
@@ -31,6 +37,7 @@ export const EngineSettingsSchema = obj({
   models: opt(ModelSlotsOverrideSchema),
   tools: opt(ToolsSettingsSchema),
   routerInstructions: opt(str()),
+  proxy: opt(NetworkProxySchema),
 });
 export type EngineSettings = Static<typeof EngineSettingsSchema>;
 
@@ -45,6 +52,7 @@ export const EngineSettingsPatchSchema = obj({
   tools: opt(nullable(ToolsSettingsSchema)),
   merge: opt(bool()),
   routerInstructions: opt(nullable(str())),
+  proxy: opt(nullable(NetworkProxySchema)),
 });
 export type EngineSettingsPatch = Static<typeof EngineSettingsPatchSchema>;
 

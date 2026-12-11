@@ -499,6 +499,15 @@ const zhCN = {
   "Duplicate variable name: {name}": "变量名重复：{name}",
   Appearance: "外观",
   General: "通用",
+  "Network proxy": "网络代理",
+  "Send model requests, MCP servers, and Worker commands through an HTTP or HTTPS proxy. Changes apply immediately.":
+    "让模型请求、MCP 服务器和 Worker 命令都通过 HTTP 或 HTTPS 代理。修改后立即生效。",
+  "Proxy URL": "代理地址",
+  "Bypass proxy for": "不走代理的地址",
+  "Enter an http:// or https:// proxy URL without a path.":
+    "请输入不带路径的 http:// 或 https:// 代理地址。",
+  "Separate hosts with commas; localhost is always bypassed. Leave the URL blank to connect directly.":
+    "多个主机用逗号分隔，localhost 始终直连。代理地址留空即为直连。",
   "Config Backup": "配置备份",
   "Export config": "导出配置",
   "Import config": "导入配置",

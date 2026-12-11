@@ -11,6 +11,7 @@ import {
   createSettingsHandle,
   type EngineKnobs,
   engineKnobs,
+  readEngineSettings,
   type SettingsHandle,
 } from "./engine-config.ts";
 import { EngineError } from "./engine-error.ts";
@@ -25,6 +26,7 @@ import type { ProviderDeps } from "./engine-providers.ts";
 import { createProvidersHandle, type ProvidersHandle } from "./engine-providers-manage.ts";
 import { createSkillsHandle, type SkillsDeps, type SkillsHandle } from "./engine-skills.ts";
 import { EngineMcpRuntime } from "./mcp-runtime.ts";
+import { bindProcessNetworkProxy, type ProcessNetworkProxy } from "./network-proxy.ts";
 import { type OpenProjectStorage, ProjectPool } from "./project-pool.ts";
 import { LoginSessionManager } from "./provider-login.ts";
 import { KeyedSerialQueue } from "./serial-queue.ts";
@@ -63,6 +65,7 @@ export type EngineContext = {
   readonly pool: ProjectPool;
   readonly workspaceIndex: WorkspaceFileIndex;
   readonly loginSessions: LoginSessionManager;
+  readonly networkProxy: ProcessNetworkProxy;
   readonly mutationQueue: KeyedSerialQueue;
   readonly knobs: EngineKnobs;
   readonly models: () => Models;
@@ -80,6 +83,7 @@ export async function disposeEngineContext(ctx: EngineContext): Promise<void> {
   await ctx.mutationQueue.drainAll().catch(() => undefined);
   await ctx.pool.closeAll();
   await ctx.mcpRuntime.close().catch(() => undefined);
+  ctx.networkProxy.dispose();
   ctx.store.close();
 }
 
@@ -93,12 +97,19 @@ export async function openEngineContext(
 
   const store = EngineStore.open(layout.engineDb);
   let mcpRuntime: EngineMcpRuntime | undefined;
+  let networkProxy: ProcessNetworkProxy | undefined;
   try {
     await sweepDeletedProjects(layout, store);
+    const proxy = bindProcessNetworkProxy(() => readEngineSettings(store).proxy);
+    networkProxy = proxy;
+    store.subscribe((change) => {
+      if (change.scope === "global") proxy.refresh();
+    });
     const modelRuntime = await ModelRuntime.open({ dir: layout.root, env: options.env });
     mcpRuntime = new EngineMcpRuntime({
       layout,
       store,
+      networkEnvironment: proxy.environment,
       ...(options.env === undefined ? {} : { env: options.env }),
       ...(options.createMcpTransport === undefined
         ? {}
@@ -246,6 +257,7 @@ export async function openEngineContext(
       pool,
       workspaceIndex,
       loginSessions,
+      networkProxy: proxy,
       mutationQueue,
       knobs,
       models,
@@ -258,6 +270,7 @@ export async function openEngineContext(
     };
   } catch (error) {
     await mcpRuntime?.close().catch(() => undefined);
+    networkProxy?.dispose();
     store.close();
     throw error;
   }

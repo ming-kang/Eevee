@@ -12,6 +12,7 @@ import {
 import { type DataDirLayout, prepareProjectDirectory } from "./data-dir.ts";
 import { EngineError } from "./engine-error.ts";
 import { globalMcpEntries } from "./mcp-config.ts";
+import type { ProxyEnvironment } from "./network-proxy.ts";
 import type { EngineProjectConfigSource } from "./project-config-source.ts";
 import { LoginSessionManager } from "./provider-login.ts";
 import type { EngineStore } from "./store.ts";
@@ -20,6 +21,7 @@ export type EngineMcpRuntimeOptions = {
   readonly layout: DataDirLayout;
   readonly store: EngineStore;
   readonly env?: McpEnv;
+  readonly networkEnvironment?: () => ProxyEnvironment;
   readonly createTransport?: McpTransportFactory;
 };
 
@@ -36,6 +38,7 @@ export class EngineMcpRuntime {
   readonly loginSessions = new LoginSessionManager();
   readonly #layout: DataDirLayout;
   readonly #store: EngineStore;
+  readonly #networkEnvironment: () => ProxyEnvironment;
   readonly #pool: McpConnectionPool;
   readonly #unsubscribe: () => void;
 
@@ -43,6 +46,7 @@ export class EngineMcpRuntime {
     this.#layout = options.layout;
     this.#store = options.store;
     this.env = options.env ?? process.env;
+    this.#networkEnvironment = options.networkEnvironment ?? (() => ({}));
     this.globalLogPath = join(options.layout.root, "logs", "mcp.log");
     this.oauth = new McpOAuth(options.layout.root);
     this.#pool = new McpConnectionPool({
@@ -60,7 +64,12 @@ export class EngineMcpRuntime {
   }
 
   globalContext(): McpScopeContext {
-    return { scope: "global", cwd: process.cwd(), env: this.env, logPath: this.globalLogPath };
+    return {
+      scope: "global",
+      cwd: process.cwd(),
+      env: { ...this.env, ...this.#networkEnvironment() },
+      logPath: this.globalLogPath,
+    };
   }
 
   projectContext(projectId: string, config: ProjectConfig): McpScopeContext {
@@ -76,7 +85,7 @@ export class EngineMcpRuntime {
     return {
       scope: `project:${projectId}`,
       cwd: config.workspaces[0],
-      env: config.env === undefined ? this.env : { ...this.env, ...config.env },
+      env: { ...this.env, ...this.#networkEnvironment(), ...config.env },
       roots: config.workspaces,
       logPath: join(logsDir, "mcp.log"),
     };

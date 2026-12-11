@@ -1,4 +1,5 @@
 import {
+  type EngineSettings,
   isMcpOverrideEntry,
   type McpServerEntryInput,
   type ModelEntryConfig,
@@ -11,11 +12,36 @@ import {
   mergeRedactedRecord,
   type ProviderConfig,
   type ProviderConfigPayload,
+  REDACTED_SECRET,
   redactEnvMap,
   redactHeaders,
   redactSecretValue,
   resolveRedactedSecret,
 } from "@eevee/protocol";
+
+function hasUrlCredentials(url: string): boolean {
+  if (!URL.canParse(url)) return false;
+  const parsed = new URL(url);
+  return parsed.username !== "" || parsed.password !== "";
+}
+
+export function redactEngineSettings(settings: EngineSettings): EngineSettings {
+  if (settings.proxy === undefined || !hasUrlCredentials(settings.proxy.url)) return settings;
+  return { ...settings, proxy: { ...settings.proxy, url: REDACTED_SECRET } };
+}
+
+export function restoreEngineSettings(
+  incoming: EngineSettings,
+  existing: EngineSettings,
+): EngineSettings {
+  if (incoming.proxy === undefined) return incoming;
+  const url = resolveRedactedSecret(incoming.proxy.url, existing.proxy?.url);
+  if (url === undefined) {
+    const { proxy: _dropped, ...rest } = incoming;
+    return rest;
+  }
+  return { ...incoming, proxy: { ...incoming.proxy, url } };
+}
 
 export function redactMcpServerEntry<T extends McpServerEntryInput>(entry: T): T {
   const clone = structuredClone(entry);

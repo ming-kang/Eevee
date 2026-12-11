@@ -2003,6 +2003,65 @@ test("project.env reaches project stdio MCP servers and restarts them on project
   });
 });
 
+test("proxy setting reaches the engine process and stdio MCP servers, and is undone on clear and close", async () => {
+  await withTempDir(async (dir) => {
+    const seenEnvs: Record<string, string | undefined>[] = [];
+    const envServer = new FakeMcpServer([mcpTool("ping", "Ping tool")]);
+    const proxyUrl = "http://user:secret@127.0.0.1:7890";
+    const terminalProxy = process.env.HTTPS_PROXY;
+
+    const foreground = await startForegroundEngine({
+      dataDir: join(dir, "home"),
+      port: 0,
+      env: { BASE_KEY: "base" },
+      createMcpTransport: (spec: TransportSpec) => {
+        seenEnvs.push({ ...spec.env });
+        return envServer.createTransport();
+      },
+    });
+
+    try {
+      const client = new EeveeClient({ baseUrl: foreground.url });
+      await client.upsertMcpServer("envcheck", {
+        config: { command: "envcheck-cmd", exposure: "direct" },
+      });
+      for (const url of ["socks5://127.0.0.1:1080", "127.0.0.1:7890", "http://127.0.0.1:7890/x"]) {
+        await assert.rejects(
+          client.patchSettings({ proxy: { url } }),
+          (err: unknown) =>
+            err instanceof EeveeApiError &&
+            err.status === 400 &&
+            err.error.code === "invalid_proxy",
+        );
+      }
+
+      const saved = await client.patchSettings({
+        proxy: { url: ` ${proxyUrl} `, noProxy: " corp.example, 10.0.0.1 " },
+      });
+      assert.deepEqual(saved.proxy, { url: proxyUrl, noProxy: "corp.example,10.0.0.1" });
+      assert.equal(process.env.HTTPS_PROXY, proxyUrl);
+      assert.equal(seenEnvs.at(-1)?.HTTPS_PROXY, proxyUrl);
+      assert.equal(seenEnvs.at(-1)?.NO_PROXY, "localhost,127.0.0.1,::1,corp.example,10.0.0.1");
+      assert.equal(seenEnvs.at(-1)?.BASE_KEY, "base");
+
+      const exported = await client.exportConfig();
+      assert.equal(exported.settings.proxy?.url, "[REDACTED]");
+      await client.importConfig(exported);
+      assert.equal((await client.getSettings()).proxy?.url, proxyUrl);
+
+      await client.patchSettings({ proxy: null });
+      assert.equal(process.env.HTTPS_PROXY, terminalProxy);
+      assert.equal(seenEnvs.at(-1)?.HTTPS_PROXY, undefined);
+
+      await client.patchSettings({ proxy: { url: proxyUrl } });
+      assert.equal(process.env.HTTPS_PROXY, proxyUrl);
+    } finally {
+      await foreground.close();
+    }
+    assert.equal(process.env.HTTPS_PROXY, terminalProxy);
+  });
+});
+
 test("provider auth single-concurrency lock rejects concurrent startLogin, setApiKey, and logout with 409 auth_in_progress", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
