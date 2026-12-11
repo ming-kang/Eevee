@@ -83,6 +83,24 @@ export function moveTicket(order: readonly string[], id: string, toIndex: number
   return [...rest.slice(0, index), id, ...rest.slice(index)];
 }
 
+export function stepTicket(
+  boardOrder: BoardOrder,
+  visibleIds: readonly string[],
+  id: string,
+  step: -1 | 1,
+): BoardOrder {
+  const pinned = boardOrder.pinned.includes(id);
+  const zone = visibleIds.filter((item) => boardOrder.pinned.includes(item) === pinned);
+  const index = zone.indexOf(id);
+  const neighbor = index < 0 ? undefined : zone[index + step];
+  if (neighbor === undefined) return boardOrder;
+  const swap = (ids: readonly string[]) =>
+    ids.map((item) => (item === id ? neighbor : item === neighbor ? id : item));
+  return pinned
+    ? { order: boardOrder.order, pinned: swap(boardOrder.pinned) }
+    : { order: swap(visibleIds), pinned: boardOrder.pinned };
+}
+
 export function togglePin(pinned: readonly string[], id: string): string[] {
   return pinned.includes(id) ? pinned.filter((item) => item !== id) : [id, ...pinned];
 }

@@ -31,6 +31,7 @@ import {
   type AttachmentPreviewContent,
   imagePreview,
 } from "./attachment-preview.tsx";
+import { followCooledDown, isPinnedToBottom, isScrollUpKey } from "./conversation-scroll.ts";
 import { useEscapeLayer } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
@@ -507,6 +508,10 @@ export const Transcript = memo(function Transcript({
   const inner = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
   const nearEnd = useRef(true);
+  const lastScrollUpAt = useRef(-Infinity);
+  const markScrollUp = () => {
+    lastScrollUpAt.current = performance.now();
+  };
   const savedScroll = useRef(0);
   const [showJump, setShowJump] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -620,7 +625,7 @@ export const Transcript = memo(function Transcript({
   const follow = useCallback(() => {
     const panel = ref.current;
     if (!panel?.clientHeight || hidden) return;
-    if (nearEnd.current) {
+    if (nearEnd.current && followCooledDown(lastScrollUpAt.current, performance.now())) {
       panel.scrollTop = panel.scrollHeight;
       savedScroll.current = panel.scrollTop;
     }
@@ -696,6 +701,7 @@ export const Transcript = memo(function Transcript({
 
   function jumpToLatest() {
     nearEnd.current = true;
+    lastScrollUpAt.current = -Infinity;
     follow();
     setShowJump(false);
     setUnreadCount(0);
@@ -889,9 +895,17 @@ export const Transcript = memo(function Transcript({
           </button>
         </search>
       )}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: only observes the user's own scrolling. */}
       <div
         className="transcript scroll"
         ref={ref}
+        onWheel={(event) => {
+          if (event.deltaY < 0) markScrollUp();
+        }}
+        onTouchMove={markScrollUp}
+        onKeyDown={(event) => {
+          if (isScrollUpKey(event.key)) markScrollUp();
+        }}
         onScroll={() => {
           if (hidden || scrollRaf.current !== undefined) return;
           scrollRaf.current = requestAnimationFrame(() => {
@@ -899,7 +913,7 @@ export const Transcript = memo(function Transcript({
             const panel = ref.current;
             if (!panel?.clientHeight || hidden) return;
             savedScroll.current = panel.scrollTop;
-            const atEnd = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 80;
+            const atEnd = isPinnedToBottom(panel);
             nearEnd.current = atEnd;
             setShowJump((previous) => (previous === !atEnd ? previous : !atEnd));
             if (atEnd) setUnreadCount((previous) => (previous === 0 ? previous : 0));

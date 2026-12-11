@@ -29,6 +29,7 @@ import {
   saveBoardOrder,
   sortDoneTickets,
   sortOpenTickets,
+  stepTicket,
   togglePin,
 } from "./board-order.ts";
 import { TicketToggle, WorkerStatus } from "./board-shared.tsx";
@@ -187,6 +188,22 @@ function Board({
             onDragEnd={() => {
               setDragId(undefined);
               setDropId(undefined);
+            }}
+            onKeyDown={(event) => {
+              if (!event.altKey || event.ctrlKey || event.metaKey) return;
+              const step = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
+              if (!step) return;
+              event.preventDefault();
+              const next = stepTicket(
+                boardOrder,
+                openTickets.map((item) => item.id),
+                ticket.id,
+                step,
+              );
+              if (next === boardOrder) return;
+              applyOrder(next);
+              const grip = event.currentTarget;
+              requestAnimationFrame(() => grip.focus({ preventScroll: true }));
             }}
           >
             <GripVertical />

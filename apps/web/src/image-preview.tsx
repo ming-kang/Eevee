@@ -1,6 +1,7 @@
 import { Minus, Plus } from "lucide-react";
-import { type PointerEvent, useEffect, useRef, useState } from "react";
+import { type PointerEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "./i18n.tsx";
+import { clampPan } from "./image-geometry.ts";
 
 type Point = { x: number; y: number };
 type ImageView = Point & { scale: number };
@@ -32,7 +33,24 @@ export function ImagePreview({
   const [view, setView] = useState(fit);
   const [dragging, setDragging] = useState(false);
   const viewport = useRef<HTMLDivElement>(null);
+  const framed = useRef<HTMLImageElement>(null);
   const pointers = useRef(new Map<number, Point>());
+  const pinchedAt = useRef(-Infinity);
+  const updateView = useCallback((change: (current: ImageView) => ImageView) => {
+    setView((current) => {
+      const next = change(current);
+      const node = viewport.current;
+      const image = framed.current;
+      if (next === current || !node || !image) return next;
+      // offsetWidth is the layout size, unaffected by the view transform.
+      const offset = clampPan(
+        next,
+        { width: image.offsetWidth * next.scale, height: image.offsetHeight * next.scale },
+        { width: node.clientWidth, height: node.clientHeight },
+      );
+      return { ...next, ...offset };
+    });
+  }, []);
   useEffect(() => {
     const node = viewport.current;
     if (!node) return;
@@ -45,18 +63,19 @@ export function ImagePreview({
         x: event.clientX - rect.x - rect.width / 2,
         y: event.clientY - rect.y - rect.height / 2,
       };
-      setView((current) => zoomAt(current, Math.exp(-delta * 0.002), anchor));
+      updateView((current) => zoomAt(current, Math.exp(-delta * 0.002), anchor));
     };
     node.addEventListener("wheel", wheel, { passive: false });
     return () => node.removeEventListener("wheel", wheel);
-  }, []);
-  const control = (factor: number) => setView((current) => zoomAt(current, factor, fit));
+  }, [updateView]);
+  const control = (factor: number) => updateView((current) => zoomAt(current, factor, fit));
   function release(event: PointerEvent) {
     pointers.current.delete(event.pointerId);
     setDragging(pointers.current.size > 0);
   }
   return (
     <div className="image-preview">
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: pan/zoom surface, not a control; the zoom buttons are the keyboard path. */}
       <div
         className="image-viewport"
         data-zoomed={view.scale > 1}
@@ -64,9 +83,21 @@ export function ImagePreview({
         ref={viewport}
         onPointerDown={(event) => {
           if (event.button !== 0 || pointers.current.size >= 2) return;
+          if (pointers.current.size === 1) pinchedAt.current = event.timeStamp;
           pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
           event.currentTarget.setPointerCapture(event.pointerId);
           setDragging(true);
+        }}
+        onDoubleClick={(event) => {
+          if (pointers.current.size > 0 || event.timeStamp - pinchedAt.current < 350) return;
+          const rect = event.currentTarget.getBoundingClientRect();
+          const anchor = {
+            x: event.clientX - rect.x - rect.width / 2,
+            y: event.clientY - rect.y - rect.height / 2,
+          };
+          updateView((current) =>
+            current.scale > 1 ? fit : zoomAt(current, 2 / current.scale, anchor),
+          );
         }}
         onLostPointerCapture={release}
         onPointerUp={release}
@@ -78,6 +109,7 @@ export function ImagePreview({
           const other = [...pointers.current].find(([id]) => id !== event.pointerId)?.[1];
           pointers.current.set(event.pointerId, next);
           if (other) {
+            pinchedAt.current = event.timeStamp;
             const distance = Math.hypot(previous.x - other.x, previous.y - other.y);
             const rect = event.currentTarget.getBoundingClientRect();
             if (distance > 0) {
@@ -85,12 +117,12 @@ export function ImagePreview({
                 x: (next.x + other.x - rect.width) / 2 - rect.x,
                 y: (next.y + other.y - rect.height) / 2 - rect.y,
               };
-              setView((current) =>
+              updateView((current) =>
                 zoomAt(current, Math.hypot(next.x - other.x, next.y - other.y) / distance, anchor),
               );
             }
           } else {
-            setView((current) =>
+            updateView((current) =>
               current.scale > 1
                 ? {
                     ...current,
@@ -103,6 +135,7 @@ export function ImagePreview({
         }}
       >
         <img
+          ref={framed}
           src={url}
           alt={name}
           draggable={false}

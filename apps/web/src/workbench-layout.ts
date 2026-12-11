@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   clampWidth,
+  collapsesOnDrag,
   DRAWER_MAX,
   INSPECTOR_DEFAULT,
   INSPECTOR_MAX,
   INSPECTOR_MIN,
   MOBILE_MAX,
-  NAV_COLLAPSE_THRESHOLD,
   NAV_DEFAULT,
   NAV_MAX,
   NAV_MIN,
@@ -113,11 +113,12 @@ export function useWorkbenchLayout(titleWidth: number) {
     previewNav,
     previewInspector,
     commitNav: (width: number, dragged: boolean) => {
-      if (dragged && width < NAV_COLLAPSE_THRESHOLD) setNavCollapsed(true);
+      if (dragged && collapsesOnDrag("left", width)) setNavCollapsed(true);
       else setNavWidth(clampWidth(width, widths.navMin, widths.navMax));
     },
-    commitInspector: (width: number) => {
-      setInspectorWidth(clampWidth(width, INSPECTOR_MIN, widths.inspectorMax));
+    commitInspector: (width: number, dragged: boolean) => {
+      if (dragged && collapsesOnDrag("right", width)) setInspectorCollapsed(true);
+      else setInspectorWidth(clampWidth(width, INSPECTOR_MIN, widths.inspectorMax));
     },
     resetNav,
     resetInspector,

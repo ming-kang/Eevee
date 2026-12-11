@@ -8,6 +8,7 @@ import {
   saveBoardOrder,
   sortDoneTickets,
   sortOpenTickets,
+  stepTicket,
   togglePin,
 } from "./board-order.ts";
 
@@ -89,4 +90,40 @@ test("order persists per project and prunes removed tickets", () => {
     pruneBoardOrder({ order: ["tk-a", "tk-gone"], pinned: ["tk-gone"] }, new Set(["tk-a"])),
     { order: ["tk-a"], pinned: [] },
   );
+});
+
+test("keyboard move swaps with the adjacent ticket and stops at the ends", () => {
+  const boardOrder = { order: ["tk-a", "tk-b", "tk-c"], pinned: [] };
+  const visible = ["tk-a", "tk-b", "tk-c"];
+  assert.deepEqual(stepTicket(boardOrder, visible, "tk-b", -1), {
+    order: ["tk-b", "tk-a", "tk-c"],
+    pinned: [],
+  });
+  assert.deepEqual(stepTicket(boardOrder, visible, "tk-b", 1), {
+    order: ["tk-a", "tk-c", "tk-b"],
+    pinned: [],
+  });
+  assert.equal(stepTicket(boardOrder, visible, "tk-a", -1), boardOrder);
+  assert.equal(stepTicket(boardOrder, visible, "tk-c", 1), boardOrder);
+  assert.equal(stepTicket(boardOrder, visible, "tk-missing", 1), boardOrder);
+});
+
+test("keyboard move stays inside the pinned and unpinned zones", () => {
+  const tickets = [ticket("a", 400), ticket("b", 300), ticket("c", 200), ticket("d", 100)];
+  const boardOrder = { order: ["tk-c", "tk-d"], pinned: ["tk-b", "tk-a"] };
+  const visible = sortOpenTickets(tickets, boardOrder).map(({ id }) => id);
+  assert.deepEqual(visible, ["tk-b", "tk-a", "tk-c", "tk-d"]);
+  const pinnedMoved = stepTicket(boardOrder, visible, "tk-b", 1);
+  assert.deepEqual(pinnedMoved.pinned, ["tk-a", "tk-b"]);
+  assert.deepEqual(
+    sortOpenTickets(tickets, pinnedMoved).map(({ id }) => id),
+    ["tk-a", "tk-b", "tk-c", "tk-d"],
+  );
+  const unpinnedMoved = stepTicket(boardOrder, visible, "tk-c", 1);
+  assert.deepEqual(unpinnedMoved, {
+    order: ["tk-b", "tk-a", "tk-d", "tk-c"],
+    pinned: ["tk-b", "tk-a"],
+  });
+  assert.equal(stepTicket(boardOrder, visible, "tk-a", 1), boardOrder);
+  assert.equal(stepTicket(boardOrder, visible, "tk-c", -1), boardOrder);
 });

@@ -1,8 +1,28 @@
 import { X } from "lucide-react";
-import { type ReactNode, useEffect, useId, useRef } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useEscapeLayer } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
-import { ToastHost } from "./toast.tsx";
+import type { LocaleKey } from "./i18n-core.ts";
+import { showToast, ToastHost } from "./toast.tsx";
+
+export function useCopyFeedback(successToast: LocaleKey) {
+  const [feedback, setFeedback] = useState<"Copied" | "Copy failed">();
+  const timeout = useRef<number>(undefined);
+  useEffect(() => () => window.clearTimeout(timeout.current), []);
+  async function copy(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setFeedback("Copied");
+      showToast(successToast);
+    } catch {
+      setFeedback("Copy failed");
+      showToast("Copy failed");
+    }
+    window.clearTimeout(timeout.current);
+    timeout.current = window.setTimeout(() => setFeedback(undefined), 1500);
+  }
+  return { feedback, copy };
+}
 
 export function ErrorLine({ message }: { message?: string }) {
   return message ? (

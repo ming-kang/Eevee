@@ -17,6 +17,8 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Full pi-ai model settings in Provider model editor: per-model API type and base URL overrides, five-part cost (including `cost.imageOutput` for image models), custom headers, `promptCache`, `inputLimits`, `samplingParams`, and `samplingParamsByThinkingLevel`, with built-in match auto-fill now covering every comparable field.
 - Structured `compat` option editing for providers and models: catalog-driven controls (toggles, dropdowns, `key=value` maps, JSON) with dimmed provider-inherited rows and add/remove, replacing the raw JSON textarea.
 - Thinking level chips in the model editor: all seven levels stay on one row, disabled levels are struck through, and clicking a level enables it and opens inline effort mapping.
+- Board tickets can be reordered from the keyboard with `Alt`+`↑`/`↓` on the drag grip (persisted like dragging; pinned tickets stay on top), the right pane collapses by dragging its sash past the threshold and `Esc` during a sash drag restores the starting widths, and the composer footer compresses in tiers as the conversation pane narrows.
+- Diff views show `+n −n` counts with a copy-whole-patch button, and the read-only code view gains copy and line-wrap controls. Image previews clamp panning at the edges and toggle zoom on double-click.
 
 ### Changed
 - A pending Router question now appears as a card directly above the composer, so single questions can be answered without leaving the conversation; the full Inbox pane stays one click away for everything else.
@@ -27,6 +29,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 ### Fixed
 - Avoided Node.js `DEP0190` deprecation warning in `ev update` on Windows by invoking `ComSpec` (`cmd.exe /d /c`) directly instead of `spawnSync(..., { shell: true })`.
 - Corrected the Chinese localization of the `Lagoon` theme preset to `潟湖`.
+- Streaming output no longer pulls the conversation back to the bottom as you start scrolling up, and in Safari the Enter that confirms an IME composition no longer sends the message.
 
 ## [0.0.3] - 2026-12-09
 

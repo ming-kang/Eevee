@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseUnifiedDiff } from "./document-quote.ts";
-import { pierreCacheKey, readPatchSections } from "./pierre-preview.ts";
+import {
+  countParsedLines,
+  pierreCacheKey,
+  readFileDiff,
+  readPatchSections,
+  serializeFilePatch,
+} from "./pierre-preview.ts";
 
 test("a Git no-newline marker is metadata, not an added source line", () => {
   const marker = "\\ No newline at end of file";
@@ -57,4 +63,24 @@ test("a fallback patch can contain several file diffs or a metadata-only change"
   );
   const mode = "diff --git a/file b/file\nold mode 100644\nnew mode 100755\n";
   assert.equal(readPatchSections("project", 0, "file", mode)[0]?.file.hunks.length, 0);
+});
+
+test("a contents diff serializes to a patch that parses back to the same changes", () => {
+  const edited = readFileDiff({
+    oldFile: { name: "file.txt", contents: "one\ntwo\n" },
+    newFile: { name: "file.txt", contents: "one\nchanged\nthree" },
+  });
+  const created = readFileDiff({ oldFile: null, newFile: { name: "new.txt", contents: "a\nb\n" } });
+  const deleted = readFileDiff({ oldFile: { name: "gone.txt", contents: "a\n" }, newFile: null });
+  assert.ok(edited && created && deleted);
+  assert.deepEqual(countParsedLines([edited]), { additions: 2, deletions: 1 });
+  assert.match(serializeFilePatch(created), /^new file mode 100644$/m);
+  assert.match(serializeFilePatch(deleted), /^deleted file mode 100644$/m);
+  for (const parsed of [edited, created, deleted]) {
+    const patch = serializeFilePatch(parsed);
+    const section = readPatchSections("project", 0, parsed.name, patch)[0];
+    assert.ok(section, patch);
+    assert.equal(section.file.type, parsed.type);
+    assert.deepEqual(countParsedLines([section.file]), countParsedLines([parsed]));
+  }
 });

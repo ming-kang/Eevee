@@ -65,6 +65,7 @@ import {
   type SlashCommand,
   slashQuery,
 } from "./composer-slash.ts";
+import { createCompositionGuard } from "./composition-guard.ts";
 import { contextMeterState } from "./context-meter.ts";
 import { Transcript, useConversation, type WorkerNoticeResolver } from "./conversation.tsx";
 import { type Draft, hasDraft, isLongPaste, routerDraftKey, routerDraftMessage } from "./drafts.ts";
@@ -253,7 +254,7 @@ function ContextMeterButton({
             />
           )}
         </svg>
-        {compacting ? t("Compacting") : `${percent}%`}
+        <span>{compacting ? t("Compacting") : `${percent}%`}</span>
       </button>
       {open && (
         <section
@@ -471,6 +472,7 @@ const Composer = memo(function Composer({
   const stash = useRef<Draft | undefined>(undefined);
   const files = useRef<HTMLInputElement>(null);
   const popup = useRef<HTMLFieldSetElement>(null);
+  const [compositionGuard] = useState(() => createCompositionGuard());
   const slashId = useId();
   const picker = useAction();
   const slashOpen = slash !== undefined;
@@ -1083,7 +1085,12 @@ const Composer = memo(function Composer({
             setReference(undefined);
             setSlash(undefined);
           }}
+          onCompositionEnd={() => compositionGuard.markCompositionEnd()}
           onKeyDown={(event) => {
+            if (compositionGuard.swallowKeyDown(event.key)) {
+              event.preventDefault();
+              return;
+            }
             if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
             if (count && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
               event.preventDefault();

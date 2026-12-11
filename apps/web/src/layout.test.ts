@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   clampWidth,
+  collapsesOnDrag,
   computeNavMinWidth,
+  isBeyondSashDeadZone,
   parseStoredCollapsed,
   parseStoredWidth,
   resolveEffectivePanelWidths,
@@ -75,4 +77,18 @@ test("widths round and clamp, while malformed preferences use defaults", () => {
   assert.equal(parseStoredWidth("406.5", 380, 300, 640), 407);
   assert.equal(parseStoredCollapsed("1"), true);
   for (const value of [null, "", "0", "true"]) assert.equal(parseStoredCollapsed(value), false);
+});
+
+test("dragging a sash past its over-drag allowance collapses the pane", () => {
+  assert.equal(collapsesOnDrag("left", 149), true);
+  assert.equal(collapsesOnDrag("left", 150), false);
+  assert.equal(collapsesOnDrag("right", 237), true);
+  assert.equal(collapsesOnDrag("right", 238), false);
+});
+
+test("a sash drag starts only after 4px of travel", () => {
+  assert.equal(isBeyondSashDeadZone(100, 103), false);
+  assert.equal(isBeyondSashDeadZone(100, 97), false);
+  assert.equal(isBeyondSashDeadZone(100, 104), true);
+  assert.equal(isBeyondSashDeadZone(100, 96), true);
 });

@@ -3,7 +3,6 @@ import { memo, useEffect, useRef, useState } from "react";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { formatRunError } from "./run-feedback.ts";
-import { showToast } from "./toast.tsx";
 import {
   asRecord,
   diffStats,
@@ -18,6 +17,7 @@ import {
   workedOpen,
 } from "./transcript.ts";
 import { Thoughts } from "./transcript-awareness.tsx";
+import { useCopyFeedback } from "./ui.tsx";
 import { useShineGate } from "./use-shine-gate.ts";
 import { storeWorkedFold, workedFold } from "./worked-folds.ts";
 
@@ -29,25 +29,6 @@ function duration(ms: number) {
   const m = Math.floor(s / 60);
   const rest = s % 60;
   return rest ? `${m}m ${rest}s` : `${m}m`;
-}
-
-function useCopyFeedback(text: string) {
-  const [feedback, setFeedback] = useState<"Copied" | "Copy failed">();
-  const timeout = useRef<number>(undefined);
-  useEffect(() => () => window.clearTimeout(timeout.current), []);
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(text);
-      setFeedback("Copied");
-      showToast("Reply copied");
-    } catch {
-      setFeedback("Copy failed");
-      showToast("Copy failed");
-    }
-    window.clearTimeout(timeout.current);
-    timeout.current = window.setTimeout(() => setFeedback(undefined), 1500);
-  }
-  return { feedback, copy };
 }
 
 function formatAssistantMeta(
@@ -80,7 +61,7 @@ export const MessageActions = memo(function MessageActions({
   time?: string;
 }) {
   const { t } = useI18n();
-  const { feedback, copy } = useCopyFeedback(text);
+  const { feedback, copy } = useCopyFeedback("Reply copied");
   return (
     <div className="message-actions" data-retry={Boolean(retry) || undefined}>
       {quote && text.trim() && (
@@ -100,7 +81,7 @@ export const MessageActions = memo(function MessageActions({
           type="button"
           title={t(feedback ?? "Copy")}
           aria-label={t(feedback ?? "Copy")}
-          onClick={() => void copy()}
+          onClick={() => void copy(text)}
         >
           {feedback === "Copied" ? <Check /> : <Copy />}
         </button>
@@ -167,7 +148,7 @@ export const AssistantFooter = memo(function AssistantFooter({
   quote?: (text: string) => void;
 }) {
   const { t, locale } = useI18n();
-  const { feedback, copy } = useCopyFeedback(text);
+  const { feedback, copy } = useCopyFeedback("Reply copied");
   const meta = formatAssistantMeta(t, locale, model, durationMs, speed, tokens);
   return (
     <footer className="assistant-footer">
@@ -176,7 +157,7 @@ export const AssistantFooter = memo(function AssistantFooter({
         type="button"
         title={t(feedback ?? "Copy")}
         aria-label={t(feedback ?? "Copy reply Markdown")}
-        onClick={() => void copy()}
+        onClick={() => void copy(text)}
       >
         {feedback === "Copied" ? <Check /> : <Copy />}
       </button>

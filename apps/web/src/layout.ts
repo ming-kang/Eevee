@@ -8,6 +8,16 @@ export const NAV_COLLAPSE_THRESHOLD = 150;
 export const INSPECTOR_DEFAULT = 380;
 export const INSPECTOR_MIN = 300;
 export const INSPECTOR_MAX = 640;
+const INSPECTOR_COLLAPSE_THRESHOLD = INSPECTOR_MIN - (NAV_MIN - NAV_COLLAPSE_THRESHOLD);
+const SASH_DEAD_ZONE_PX = 4;
+
+export function collapsesOnDrag(side: "left" | "right", width: number): boolean {
+  return width < (side === "left" ? NAV_COLLAPSE_THRESHOLD : INSPECTOR_COLLAPSE_THRESHOLD);
+}
+
+export function isBeyondSashDeadZone(startX: number, clientX: number): boolean {
+  return Math.abs(clientX - startX) >= SASH_DEAD_ZONE_PX;
+}
 
 export function maxNavWidth(viewportWidth: number): number {
   return Math.max(NAV_MIN, Math.min(NAV_MAX, Math.floor(viewportWidth * 0.34)));

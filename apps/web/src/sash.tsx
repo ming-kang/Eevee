@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { useEscapeLayer } from "./escape-stack.ts";
+import { isBeyondSashDeadZone } from "./layout.ts";
 
 export function Sash({
   side,
@@ -23,9 +25,14 @@ export function Sash({
   reset: () => void;
   stop: () => void;
 }) {
-  const drag = useRef<{ id: number; x: number; width: number; pending: number; frame: number }>(
-    null,
-  );
+  const drag = useRef<{
+    id: number;
+    x: number;
+    width: number;
+    pending: number;
+    frame: number;
+    moved: boolean;
+  }>(null);
   const [active, setActive] = useState(false);
   const direction = side === "left" ? 1 : -1;
   useEffect(
@@ -38,17 +45,21 @@ export function Sash({
     [stop],
   );
 
-  function end(id: number, x?: number) {
+  function finish(x?: number) {
     const current = drag.current;
-    if (!current || current.id !== id) return;
+    if (!current) return;
     drag.current = null;
     cancelAnimationFrame(current.frame);
     setActive(false);
-    if (x !== undefined && x !== current.x) {
+    if (x !== undefined && current.moved) {
       commit(current.width + direction * (x - current.x), true);
     }
     stop();
   }
+  function end(id: number, x?: number) {
+    if (drag.current?.id === id) finish(x);
+  }
+  useEscapeLayer(active, () => finish());
 
   return (
     <hr
@@ -71,6 +82,7 @@ export function Sash({
           width,
           pending: width,
           frame: 0,
+          moved: false,
         };
         setActive(true);
         preview(width);
@@ -78,6 +90,8 @@ export function Sash({
       onPointerMove={(event) => {
         const current = drag.current;
         if (!current || current.id !== event.pointerId) return;
+        if (!current.moved && !isBeyondSashDeadZone(current.x, event.clientX)) return;
+        current.moved = true;
         current.pending = current.width + direction * (event.clientX - current.x);
         if (current.frame) return;
         current.frame = requestAnimationFrame(() => {
