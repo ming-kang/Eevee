@@ -6,8 +6,6 @@ A proactive agent that delegates long-running work to background Workers you can
 
 You talk to a single Router, which shapes work into Tickets (with Markdown specifications and structured TODO checklists) and delegates each Ticket to a dedicated Worker running in parallel in the background. You can open any Worker at any time to read its full transcript and task logs, send it guidance, or stop it. Eevee is built on [Pi Durable](https://github.com/earendil-works/pi).
 
-> **Status:** early development (v0.0.1). The local Engine, CLI, and Web UI work end to end, but APIs and data formats may change.
-
 ## Features
 
 - **Router, Tickets, and Workers**: a read-only Router co-creates Tickets and coordinates work while dedicated Workers run in parallel in the background, each bound to its Ticket.

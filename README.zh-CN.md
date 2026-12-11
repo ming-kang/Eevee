@@ -6,8 +6,6 @@
 
 你只需与一个 Router 对话，它负责将工作规划为包含 Markdown 正文与结构化 TODO 清单的 Ticket，并派发给在后台并发运行的专属 Worker 执行。你可以随时打开任意 Worker，查看完整对话与任务日志、发送引导或中止它。Eevee 基于 [Pi Durable](https://github.com/earendil-works/pi) 构建。
 
-> **状态：** 早期开发阶段（v0.0.1）。本地 Engine、CLI 与 Web UI 已经完整可用，但 API 与数据格式仍可能变化。
-
 ## 特性
 
 - **Router、Ticket 与 Worker**：只读的 Router 负责共创 Ticket 与统筹调度，专属 Worker 在后台与对应 Ticket 绑定并并发执行。
