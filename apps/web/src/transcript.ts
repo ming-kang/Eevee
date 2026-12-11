@@ -62,7 +62,7 @@ export type Prose = {
   streaming?: boolean;
   model?: string;
   durationMs?: number;
-  workerId?: string;
+  ticketId?: string;
   from?: "router";
   thinking?: string;
   thinkingActive?: boolean;
@@ -369,14 +369,14 @@ function reduceMessagesSlice(
       }
     } else if (notice) {
       if (text.trim()) {
-        const { type, workerId } = asRecord(data);
+        const { type, ticketId } = asRecord(data);
         items.push({
           kind: "notice",
           key,
           text,
           ...(at !== undefined ? { at } : {}),
-          ...(type === "worker_report" && typeof workerId === "string" && workerId
-            ? { workerId }
+          ...(type === "ticket_report" && typeof ticketId === "string" && ticketId
+            ? { ticketId }
             : {}),
         });
       }
@@ -836,27 +836,20 @@ type ToolActionLabel = string | { doing: string; done: string };
 
 const manageActions = {
   note: {
-    list: { doing: "Listing notes", done: "Listed notes" },
-    read: { doing: "Reading note", done: "Read note" },
-    create: { doing: "Creating note", done: "Created note" },
-    update: { doing: "Updating note", done: "Updated note" },
+    read: { doing: "Reading notes", done: "Read notes" },
+    search: { doing: "Searching notes", done: "Searched notes" },
+    edit: { doing: "Editing notes", done: "Edited notes" },
   },
   ticket: {
     list: { doing: "Listing tickets", done: "Listed tickets" },
     read: { doing: "Reading ticket", done: "Read ticket" },
-    create: { doing: "Creating ticket", done: "Created ticket" },
     update: { doing: "Updating ticket", done: "Updated ticket" },
+    send: { doing: "Sending to ticket", done: "Sent to ticket" },
   },
   tasks: {
     list: { doing: "Listing tasks", done: "Listed tasks" },
     read: { doing: "Reading task output", done: "Read task output" },
     kill: { doing: "Killing task", done: "Killed task" },
-  },
-  worker: {
-    list: { doing: "Listing Workers", done: "Listed Workers" },
-    message: { doing: "Messaging Worker", done: "Messaged Worker" },
-    stop: { doing: "Stopping Worker", done: "Stopped Worker" },
-    dispatch: { doing: "Dispatching Worker", done: "Dispatched Worker" },
   },
 } satisfies Record<string, Record<string, ToolActionLabel>>;
 
@@ -896,23 +889,13 @@ export function toolSummary(step: ToolStep): string {
     case "ls":
       return join(text("path") ?? ".");
     case "note":
-      return join(actionOperand("note"), text("title") ?? text("reference"));
-    case "ticket":
-      return join(actionOperand("ticket"), text("ticketId"), text("title"));
-    case "dispatch_worker":
-      return join(text("ticketId") ?? text("resume"), text("description") ?? text("prompt"));
-    case "message_worker":
-      return join(text("workerId"), text("content"));
-    case "list_workers":
-      return join(text("workerId"));
-    case "stop_worker":
-      return join(text("workerId"));
-    case "worker":
       return join(
-        actionOperand("worker"),
-        text("workerId") ?? text("ticketId") ?? text("resume"),
-        text("description") ?? text("prompt"),
+        actionOperand("note"),
+        text("date") ?? text("nodeId"),
+        text("query") ?? text("text"),
       );
+    case "ticket":
+      return join(actionOperand("ticket"), text("ticketId"), text("title") ?? text("message"));
     case "tasks":
       return join(actionOperand("tasks"), text("taskId") ?? text("status"), text("filter"));
     case "tool_search":
@@ -955,11 +938,6 @@ const toolActions = {
   ls: { doing: "Listing directory", done: "Listed directory" },
   note: "Manage notes",
   ticket: "Manage tickets",
-  dispatch_worker: { doing: "Dispatching Worker", done: "Dispatched Worker" },
-  message_worker: { doing: "Messaging Worker", done: "Messaged Worker" },
-  list_workers: { doing: "Listing Workers", done: "Listed Workers" },
-  stop_worker: { doing: "Stopping Worker", done: "Stopped Worker" },
-  worker: "Manage Workers",
   tasks: "Manage background tasks",
   tool_search: { doing: "Searching tools", done: "Searched tools" },
   codemode: { doing: "Inspecting tools", done: "Inspected tools" },

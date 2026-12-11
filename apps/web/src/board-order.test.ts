@@ -15,14 +15,16 @@ import {
 const ticket = (
   id: string,
   updatedAt: number,
-  status: Ticket["status"] = "open",
+  status: Ticket["status"] = "draft",
   createdAt = updatedAt,
 ): Ticket => ({
   id: `tk-${id}`,
   title: id,
   body: "",
+  todos: [],
   status,
-  assignmentGeneration: 0,
+  activeTasks: 0,
+  failedTasks: 0,
   createdAt,
   updatedAt,
   revision: 1,

@@ -5,7 +5,7 @@ import { filterCommands, filterQuickOpen, type QuickOpenCandidate } from "./comm
 const commands = [
   { group: "Projects", label: "UI Overhaul" },
   { group: "Navigate", label: "Documents" },
-  { group: "Navigate", label: "看板", keywords: "Board" },
+  { group: "Navigate", label: "黑板", keywords: "Board" },
   { group: "Appearance", label: "Switch theme: Slate" },
 ];
 
@@ -20,7 +20,7 @@ test("matches substrings, ordered fuzzy characters, and group plus label", () =>
 });
 
 test("searches localized labels and command aliases", () => {
-  assert.deepEqual(filterCommands(commands, "看板"), [commands[2]]);
+  assert.deepEqual(filterCommands(commands, "黑板"), [commands[2]]);
   assert.deepEqual(filterCommands(commands, "board"), [commands[2]]);
 });
 
@@ -29,8 +29,8 @@ const quickOpenItems: QuickOpenCandidate[] = [
   { kind: "file", name: "app.tsx", path: "apps/web/src/app.tsx" },
   { kind: "file", name: "http-routes.ts", path: "packages/engine/src/http-routes.ts" },
   { kind: "file", name: "workspace-files.ts", path: "packages/engine/src/workspace-files.ts" },
-  { kind: "note", name: "Release Notes" },
-  { kind: "note", name: "Architecture" },
+  { kind: "today", name: "2026-12-11" },
+  { kind: "today", name: "2026-12-10" },
 ];
 
 test("quick open preserves order on blank query and ranks exact, prefix, and path matches", () => {
@@ -47,7 +47,7 @@ test("quick open preserves order on blank query and ranks exact, prefix, and pat
     filterQuickOpen(quickOpenItems, "doc").map((item) => item.name),
     ["documents.tsx"],
   );
-  assert.equal(filterQuickOpen(quickOpenItems, "rel nt")[0]?.name, "Release Notes");
+  assert.equal(filterQuickOpen(quickOpenItems, "12-11")[0]?.name, "2026-12-11");
 });
 
 test("quick open normalizes Windows backslashes and ranks filename prefix ahead of path match", () => {

@@ -1,10 +1,9 @@
-import type { Note, Ticket, WorkspaceFile } from "@eevee/protocol";
+import type { Ticket, WorkspaceFile } from "@eevee/protocol";
+import { isClosedTicket } from "./board.ts";
 
-type NoteMatch = Pick<Note, "id" | "title">;
 type TicketMatch = Pick<Ticket, "id" | "title" | "status">;
 
 export type Suggestion =
-  | { kind: "note"; key: string; label: string; token: string }
   | { kind: "ticket"; key: string; label: string; token: string }
   | { kind: "file"; key: string; label: string; token: string; file: WorkspaceFile };
 
@@ -26,7 +25,6 @@ function mentionToken(title: string) {
 
 export function mentionGroups(
   query: string,
-  notes: readonly NoteMatch[],
   tickets: readonly TicketMatch[],
   files: readonly WorkspaceFile[],
 ) {
@@ -47,22 +45,10 @@ export function mentionGroups(
   }
   return [
     {
-      label: "Notes",
-      kind: "note",
-      items: matches(notes, (note) => [note.title, note.id], 5).map(
-        ({ id, title }): Suggestion => ({
-          kind: "note",
-          key: id,
-          label: title,
-          token: mentionToken(title),
-        }),
-      ),
-    },
-    {
       label: "Open Tickets",
       kind: "ticket",
       items: matches(
-        tickets.filter(({ status }) => status === "open"),
+        tickets.filter((ticket) => !isClosedTicket(ticket)),
         (ticket) => [ticket.title, ticket.id],
         5,
       ).map(

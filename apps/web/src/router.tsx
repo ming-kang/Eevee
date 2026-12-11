@@ -5,13 +5,11 @@ import {
   MAX_MESSAGE_ATTACHMENTS,
   type MessageAttachment,
   type ModelChoice,
-  type Note,
   type ProjectSummary,
   parseConversationView,
   type QueuedConversationInput,
   type RestoreRouterInputsResponse,
   type Ticket,
-  type Worker,
 } from "@eevee/protocol";
 import {
   ArrowRight,
@@ -44,7 +42,7 @@ import {
   type AttachmentPreviewContent,
   imagePreview,
 } from "./attachment-preview.tsx";
-import { type BoardSelection, workerNoticeSelection } from "./board.ts";
+import { type BoardSelection, ticketNoticeSelection } from "./board.ts";
 import {
   readSendShortcut,
   resolveEnterAction,
@@ -67,7 +65,7 @@ import {
 } from "./composer-slash.ts";
 import { createCompositionGuard } from "./composition-guard.ts";
 import { contextMeterState } from "./context-meter.ts";
-import { Transcript, useConversation, type WorkerNoticeResolver } from "./conversation.tsx";
+import { type TicketNoticeResolver, Transcript, useConversation } from "./conversation.tsx";
 import { type Draft, hasDraft, isLongPaste, routerDraftKey, routerDraftMessage } from "./drafts.ts";
 import { useEscapeLayer } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
@@ -336,7 +334,7 @@ function WelcomeEmptySurface({
   );
 }
 
-const categoryIcons = { note: FileText, ticket: TicketIcon, file: File };
+const categoryIcons = { ticket: TicketIcon, file: File };
 
 const loadAvailableModels = (signal: AbortSignal) => api.listModels({ available: true, signal });
 
@@ -399,7 +397,6 @@ const RouterModelPicker = memo(function RouterModelPicker({
 
 const Composer = memo(function Composer({
   projectId,
-  notes,
   tickets,
   queued,
   queueBusy,
@@ -419,7 +416,6 @@ const Composer = memo(function Composer({
   openMemory,
 }: {
   projectId: string;
-  notes: Note[];
   tickets: Ticket[];
   queued: readonly QueuedConversationInput[];
   queueBusy: boolean;
@@ -537,7 +533,6 @@ const Composer = memo(function Composer({
   const groups = reference
     ? mentionGroups(
         reference.query,
-        notes,
         tickets,
         matches.data?.query === query ? (matches.data?.files ?? []) : [],
       )
@@ -1198,9 +1193,7 @@ const Composer = memo(function Composer({
       </fieldset>
       {(gateFlash || hintTip || (!text && !attachments.length && !replyQuote)) && (
         <p className="composer-tips" role={gateFlash ? "status" : undefined}>
-          {gateFlash ??
-            hintTip ??
-            t("Type / for commands, @ to reference notes, tickets and files")}
+          {gateFlash ?? hintTip ?? t("Type / for commands, @ to reference tickets and files")}
         </p>
       )}
       <ErrorLine
@@ -1221,9 +1214,7 @@ export const Router = memo(function Router({
   project,
   enabled = true,
   projectIcon,
-  notes,
   tickets,
-  workers,
   openBoardItem,
   running,
   failed,
@@ -1245,9 +1236,7 @@ export const Router = memo(function Router({
   project: ProjectSummary;
   enabled?: boolean;
   projectIcon?: string;
-  notes: Note[];
   tickets: Ticket[];
-  workers: Worker[];
   openBoardItem: (selection: BoardSelection) => void;
   running: boolean;
   failed: boolean;
@@ -1347,20 +1336,16 @@ export const Router = memo(function Router({
     }),
     [busy, running, parsed.live.busy, run, projectId],
   );
-  const workerNotice = useMemo<WorkerNoticeResolver>(
+  const workerNotice = useMemo<TicketNoticeResolver>(
     () => ({
-      labelFor: (workerId: string) => {
-        const selection = workerNoticeSelection(workerId, tickets, workers);
-        return selection
-          ? t(selection.kind === "ticket" ? "Open ticket" : "Open worker")
-          : undefined;
-      },
-      open: (workerId: string) => {
-        const selection = workerNoticeSelection(workerId, tickets, workers);
+      labelFor: (ticketId: string) =>
+        ticketNoticeSelection(ticketId, tickets) ? t("Open ticket") : undefined,
+      open: (ticketId: string) => {
+        const selection = ticketNoticeSelection(ticketId, tickets);
         if (selection) openBoardItem(selection);
       },
     }),
-    [tickets, workers, t, openBoardItem],
+    [tickets, t, openBoardItem],
   );
   const loadEarlier = useCallback(
     async (before: number) => {
@@ -1447,7 +1432,6 @@ export const Router = memo(function Router({
         )}
         <Composer
           projectId={projectId}
-          notes={notes}
           tickets={tickets}
           queued={queued}
           queueBusy={queueBusy}

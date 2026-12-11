@@ -45,24 +45,25 @@ export type { ListEntriesParams, ProjectsHandle } from "./engine-projects.ts";
 export type { ProvidersHandle } from "./engine-providers-manage.ts";
 export type { SkillsHandle } from "./engine-skills.ts";
 export {
+  type OwnedTaskStream,
+  type OwnedTaskStreamCallbacks,
+  type TaskOwner,
   taskStatusPhase,
-  type WorkerTaskStream,
-  type WorkerTaskStreamCallbacks,
 } from "./engine-task-stream.ts";
 export type { OpenProjectStorage } from "./project-pool.ts";
 export type { PoolStateEvent } from "./project-state-hub.ts";
 export type { LoginSseFrame } from "./provider-login.ts";
 
 function summarizeDiagnosticCounts(state: ProjectState): {
-  readonly runningWorkers: number;
-  readonly totalWorkers: number;
+  readonly runningTickets: number;
+  readonly totalTickets: number;
   readonly pendingInbox: number;
 } {
   return {
-    runningWorkers: state.workers.filter(
-      (worker) => worker.status === "running" || worker.status === "stopping",
+    runningTickets: state.tickets.filter(
+      (ticket) => ticket.status === "running" || ticket.status === "stopping",
     ).length,
-    totalWorkers: state.workers.length,
+    totalTickets: state.tickets.length,
     pendingInbox: state.inbox.filter((item) => item.status === "pending").length,
   };
 }
@@ -199,7 +200,7 @@ export class Engine {
           title: project.title,
           state: "active",
           ...(state === undefined
-            ? { runningWorkers: 0, totalWorkers: 0, pendingInbox: 0 }
+            ? { runningTickets: 0, totalTickets: 0, pendingInbox: 0 }
             : summarizeDiagnosticCounts(state)),
           dreamerRunning: dreamer.running,
           dreamer,

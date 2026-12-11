@@ -484,7 +484,7 @@ test("non-blocking Engine.open with slow MCP server, role filtering, and MCP log
     const brain: FauxResponseFactory = (context) => {
       const sys = getCurrentSystemPrompt(context.messages);
       const tools = getCurrentTools(context.messages).map((t) => t.name);
-      if (sys.includes("You are a background Worker")) {
+      if (sys.includes("You are the Worker for one Ticket.")) {
         workerTools = tools;
         return fauxAssistantMessage("worker-done");
       }
@@ -559,10 +559,8 @@ test("non-blocking Engine.open with slow MCP server, role filtering, and MCP log
         ok: true,
       });
       await handle.root.waitForIdle(BACKGROUND_CONTEXT);
-      await client.dispatchWorker(projectId, {
-        description: "Inspect MCP tools",
-        prompt: "inspect",
-      });
+      const { ticket } = await client.createTicket(projectId, { title: "Inspect MCP tools" });
+      await client.sendTicket(projectId, ticket.id, { content: "inspect" });
       await waitFor(() => workerTools.length > 0, "worker run observed tools");
 
       assert.equal(routerTools.includes("mcp__routeronly__r_ping"), true);

@@ -6,27 +6,30 @@ import {
   LiveDoc,
   ROOT_CONVERSATION_ID,
 } from "@earendil-works/pi-durable";
-import type { Worker, WorkerReportNoticeData } from "@eevee/protocol";
+import type { TicketId, TicketReportNoticeData } from "@eevee/protocol";
 import { localCalendarDate } from "./date-anchor.ts";
 import {
   DATE_ANCHOR_ENTRY_KIND,
   ROUTER_MESSAGE_ENTRY_KIND,
-  readProjectIndex,
-  WorkerDoc,
-  WorkerReportsDoc,
+  type StoredTicket,
+  TicketReportsDoc,
+  TicketRunDoc,
+  TicketsDoc,
 } from "./docs.ts";
-import { appendInboxItem } from "./inbox-ops.ts";
-import { admitNotice, workerReportContent } from "./notice.ts";
+import { admitNotice, ticketReportContent, ticketReportHeading } from "./notice.ts";
 import { DEFAULT_PROJECT_LIMITS } from "./project-config.ts";
+import { bumpRevision } from "./revision.ts";
 import { SerialPass } from "./serial-pass.ts";
+import { queueStoppedNoticeInTx } from "./ticket-ops.ts";
 import { DELIBERATE_FAILURE_REASONS } from "./views.ts";
 
 const REPORT_WINDOW_MS = 350;
 const MAX_REPORTS_PER_NOTICE = 8;
 
 const WATCHED_KINDS = new Set([
-  WorkerDoc.definition.kind,
-  WorkerReportsDoc.definition.kind,
+  TicketsDoc.definition.kind,
+  TicketRunDoc.definition.kind,
+  TicketReportsDoc.definition.kind,
   LiveDoc.definition.kind,
 ]);
 
@@ -37,6 +40,7 @@ export class ProjectPump {
   readonly #pass: SerialPass;
   readonly #maxActiveWorkers: () => number;
   readonly #onActivityChange: (() => void) | undefined;
+  readonly #onTicketStopped: ((ticketId: TicketId) => void) | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
@@ -46,6 +50,7 @@ export class ProjectPump {
       onError?: (error: unknown) => void;
       maxActiveWorkers?: () => number;
       onActivityChange?: () => void;
+      onTicketStopped?: (ticketId: TicketId) => void;
     } = {},
   ) {
     this.#harness = harness;
@@ -53,6 +58,7 @@ export class ProjectPump {
     this.#maxActiveWorkers =
       options.maxActiveWorkers ?? (() => DEFAULT_PROJECT_LIMITS.maxActiveWorkers);
     this.#onActivityChange = options.onActivityChange;
+    this.#onTicketStopped = options.onTicketStopped;
     this.#pass = new SerialPass(
       () => this.#run(),
       options.onError === undefined ? {} : { onError: options.onError },
@@ -102,27 +108,30 @@ export class ProjectPump {
   }
 
   async #run(): Promise<void> {
-    const index = await readProjectIndex(this.#harness, this.#context);
-    const docs = await Promise.all(
-      (index?.workerIds ?? []).map((id) => this.#harness.snapshot(WorkerDoc, id, this.#context)),
+    const board = await this.#harness.snapshot(TicketsDoc, this.#context);
+    const tickets = (board?.tickets ?? []).filter(
+      (ticket) =>
+        ticket.run !== undefined && (ticket.status === "running" || ticket.status === "stopping"),
     );
-    const active: Worker[] = [];
-    const queued: { worker: Worker; seq: number }[] = [];
-    for (const doc of docs) {
-      const worker = doc?.worker;
-      if (worker == null || (worker.status !== "running" && worker.status !== "stopping")) continue;
-      if (worker.status === "running" && doc?.pendingPrompt !== undefined) {
-        queued.push({ worker, seq: doc.queueSeq ?? 0 });
+    const runs = await Promise.all(
+      tickets.map((ticket) => this.#harness.snapshot(TicketRunDoc, ticket.id, this.#context)),
+    );
+    const active: StoredTicket[] = [];
+    const queued: { ticket: StoredTicket; seq: number }[] = [];
+    tickets.forEach((ticket, index) => {
+      const run = runs[index];
+      if (ticket.status === "running" && run?.pendingPrompt !== undefined) {
+        queued.push({ ticket, seq: run.queueSeq ?? 0 });
       } else {
-        active.push(worker);
+        active.push(ticket);
       }
-    }
-    await Promise.all(active.map((worker) => this.#advance(worker)));
+    });
+    await Promise.all(active.map((ticket) => this.#advance(ticket)));
     let available = Math.max(0, this.#maxActiveWorkers() - active.length);
     let admitted = false;
-    for (const { worker } of queued.sort((a, b) => a.seq - b.seq)) {
+    for (const { ticket } of queued.sort((a, b) => a.seq - b.seq)) {
       if (available === 0) break;
-      if (await this.#advance(worker, true)) {
+      if (await this.#advance(ticket, true)) {
         available--;
         admitted = true;
       }
@@ -130,16 +139,22 @@ export class ProjectPump {
     await this.#deliverReports(active.length > 0 || admitted);
   }
 
-  async #deliverReports(hasActiveWorkers: boolean): Promise<void> {
+  async #deliverReports(hasActiveTickets: boolean): Promise<void> {
     const harness = this.#harness;
     const context = this.#context;
-    const state = await harness.snapshot(WorkerReportsDoc, context);
+    const state = await harness.snapshot(TicketReportsDoc, context);
     const first = state?.pending[0];
     clearTimeout(this.#timer);
     this.#timer = undefined;
     if (first === undefined) return;
+    const urgent = state?.pending.some((report) => report.urgent === true) ?? false;
     const delay = first.finishedAt + REPORT_WINDOW_MS - Date.now();
-    if (hasActiveWorkers && delay > 0 && (state?.pending.length ?? 0) < MAX_REPORTS_PER_NOTICE) {
+    if (
+      !urgent &&
+      hasActiveTickets &&
+      delay > 0 &&
+      (state?.pending.length ?? 0) < MAX_REPORTS_PER_NOTICE
+    ) {
       this.#timer = setTimeout(() => this.request(), delay);
       this.#timer.unref();
       return;
@@ -147,24 +162,32 @@ export class ProjectPump {
     const root = await harness.conversation(ROOT_CONVERSATION_ID, context);
     if (root === undefined) return;
     await harness.commit(async (tx) => {
-      const doc = await tx.doc(WorkerReportsDoc);
+      const doc = await tx.doc(TicketReportsDoc);
       const batch = doc.pending.slice(0, MAX_REPORTS_PER_NOTICE);
       const currentFirst = batch[0];
       if (currentFirst === undefined) return;
+      const { tickets } = await tx.doc(TicketsDoc);
       const reports = batch.map(
-        ({ workerId, ticketId, conversationId, answerEntryId }): WorkerReportNoticeData => ({
-          type: "worker_report",
-          workerId,
-          ...(ticketId === undefined ? {} : { ticketId }),
+        ({ ticketId, status, conversationId, answerEntryId }): TicketReportNoticeData => ({
+          type: "ticket_report",
+          ticketId,
+          status,
           conversationId,
-          answerEntryId,
+          ...(answerEntryId === undefined ? {} : { answerEntryId }),
         }),
       );
-      const content = workerReportContent(
-        batch.map(
-          ({ workerId, ticketId, content }) =>
-            `Worker ${ticketId === undefined ? workerId : `${workerId} (${ticketId})`} finished:\n\n${content}`,
-        ),
+      const content = ticketReportContent(
+        batch.map((report) => {
+          const title = tickets.find((ticket) => ticket.id === report.ticketId)?.title;
+          const heading = ticketReportHeading({
+            ticketId: report.ticketId,
+            status: report.status,
+            ...(title === undefined ? {} : { title }),
+          });
+          return report.status === "review" || report.status === "blocked"
+            ? `${heading}\n\n${report.content}`
+            : `${heading} ${report.content}`;
+        }),
       );
       const report = reports[0];
       await admitNotice(tx, root, {
@@ -172,44 +195,49 @@ export class ProjectPump {
         data:
           reports.length === 1 && report !== undefined
             ? report
-            : { type: "worker_reports", reports },
-        requestId: `eevee.worker.report:${currentFirst.answerEntryId}`,
+            : { type: "ticket_reports", reports },
+        requestId: `eevee.ticket.report:${currentFirst.ticketId}:${currentFirst.finishedAt}`,
       });
       doc.pending.splice(0, batch.length);
     }, context);
   }
 
-  async #advance(worker: Worker, admit = false): Promise<boolean> {
+  async #advance(ticket: StoredTicket, admit = false): Promise<boolean> {
     const context = this.#context;
     const harness = this.#harness;
-    const conversation = await harness.conversation(
-      worker.conversationId as ConversationId,
-      context,
-    );
+    const run = ticket.run;
+    if (run === undefined) return false;
+    const conversation = await harness.conversation(run.conversationId as ConversationId, context);
     if (conversation === undefined) return false;
-    if (worker.status === "stopping") {
+    if (ticket.status === "stopping") {
       await conversation.abort(context, { background: true });
-      await harness.commit(async (tx) => {
-        const { worker: current } = await tx.doc(WorkerDoc, worker.id, null);
-        if (current?.status !== "stopping") return;
-        current.status = "stopped";
-        current.updatedAt = Date.now();
+      const stopped = await harness.commit(async (tx) => {
+        const { tickets } = await tx.doc(TicketsDoc);
+        const current = tickets.find((item) => item.id === ticket.id);
+        if (current?.status !== "stopping") return false;
+        const state = await tx.doc(TicketRunDoc, ticket.id, null);
+        const now = Date.now();
+        current.status = state.closeAs ?? "stopped";
+        if (current.run !== undefined) current.run.updatedAt = now;
+        if (current.status === "stopped" && state.stopBy === "user") {
+          await queueStoppedNoticeInTx(tx, current, now);
+        }
+        delete state.stopBy;
+        delete state.closeAs;
+        bumpRevision(current, now);
+        return true;
       }, context);
+      if (stopped) this.#onTicketStopped?.(ticket.id);
       return false;
     }
-    if (!admit) {
-      const liveSnapshot = await harness.snapshot(LiveDoc, conversation.id, context);
-      if (liveSnapshot?.run !== undefined || liveSnapshot?.runFailure === undefined) return false;
-    } else {
-      const needsDateAnchor = await harness.commit(async (tx) => {
-        const doc = await tx.doc(WorkerDoc, worker.id, null);
-        if (doc.worker?.status !== "running" || doc.pendingPrompt === undefined) {
-          return false;
-        }
+    if (admit) {
+      await harness.commit(async (tx) => {
+        const state = await tx.doc(TicketRunDoc, ticket.id, null);
+        if (state.pendingPrompt === undefined || state.today !== undefined) return;
         const live = await tx.doc(LiveDoc, conversation.id);
-        if (live.run !== undefined || doc.today !== undefined) return false;
+        if (live.run !== undefined) return;
         const { date, weekday, timeZone } = localCalendarDate();
-        doc.today = date;
+        state.today = date;
         await conversation.admit(tx, {
           type: "write",
           entry: {
@@ -220,53 +248,59 @@ export class ProjectPump {
             data: { date, timeZone, ...(weekday === undefined ? {} : { weekday }) },
           },
         });
-        return true;
       }, context);
-      void needsDateAnchor;
+    } else {
+      const liveSnapshot = await harness.snapshot(LiveDoc, conversation.id, context);
+      if (liveSnapshot?.run !== undefined || liveSnapshot?.runFailure === undefined) return false;
     }
     return harness.commit(async (tx) => {
-      const doc = await tx.doc(WorkerDoc, worker.id, null);
-      const current = doc.worker;
-      if (current?.status !== "running") return false;
+      const { tickets } = await tx.doc(TicketsDoc);
+      const current = tickets.find((item) => item.id === ticket.id);
+      if (current?.status !== "running" || current.run === undefined) return false;
+      const state = await tx.doc(TicketRunDoc, ticket.id, null);
       const live = await tx.doc(LiveDoc, conversation.id);
       if (live.run !== undefined) return false;
-      if (doc.pendingPrompt !== undefined) {
+      if (state.pendingPrompt !== undefined) {
         if (!admit) return false;
-        const content = doc.pendingPrompt;
         await conversation.admit(tx, {
           type: "input",
-          content,
-          ...(doc.pendingPromptFrom === "router"
+          content: state.pendingPrompt,
+          ...(state.pendingPromptFrom === "router"
             ? { entry: { kind: ROUTER_MESSAGE_ENTRY_KIND, data: { from: "router" } } }
             : {}),
         });
-        delete doc.pendingPrompt;
-        delete doc.pendingPromptFrom;
-        delete doc.queueSeq;
+        delete state.pendingPrompt;
+        delete state.pendingPromptFrom;
+        delete state.queueSeq;
         return true;
       }
       const failure = live.runFailure;
       if (failure === undefined) return false;
-      current.updatedAt = Date.now();
+      const now = Date.now();
+      current.run.updatedAt = now;
+      delete state.outcome;
       if (DELIBERATE_FAILURE_REASONS.has(failure.reason)) {
         current.status = "stopped";
+        bumpRevision(current, now);
         return false;
       }
       current.status = "failed";
-      current.failure = {
+      current.run.failure = {
         reason: failure.reason,
         ...(failure.detail === undefined ? {} : { detail: failure.detail }),
       };
-      await appendInboxItem(
-        tx,
-        {
-          kind: "failure",
-          message: `Worker ${current.id} failed: ${failure.reason}`,
-          ...(failure.detail === undefined ? {} : { detail: failure.detail }),
-        },
-        current.id,
-        current.updatedAt,
-      );
+      bumpRevision(current, now);
+      const reports = await tx.doc(TicketReportsDoc);
+      reports.pending.push({
+        ticketId: current.id,
+        status: "failed",
+        conversationId: current.run.conversationId,
+        content: (failure.reason + (failure.detail === undefined ? "" : ` (${failure.detail})`))
+          .replace(/\s+/g, " ")
+          .slice(0, 500),
+        finishedAt: now,
+        urgent: true,
+      });
       return false;
     }, context);
   }

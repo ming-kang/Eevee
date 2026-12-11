@@ -8,11 +8,11 @@ import {
   type Tx,
 } from "@earendil-works/pi-durable";
 import { type NoticeData, parseNoticeData } from "@eevee/protocol";
-import { NOTICE_ENTRY_KIND, WorkerReportsDoc } from "./docs.ts";
+import { NOTICE_ENTRY_KIND, TicketReportsDoc } from "./docs.ts";
 
 const REPORT_SEPARATOR = "\n\n---\n\n";
 
-export function workerReportContent(parts: readonly string[]): UserMessage["content"] {
+export function ticketReportContent(parts: readonly string[]): UserMessage["content"] {
   return parts.length === 1
     ? (parts[0] ?? "")
     : parts.map((text, index) => ({
@@ -21,13 +21,21 @@ export function workerReportContent(parts: readonly string[]): UserMessage["cont
       }));
 }
 
-export async function invalidateWorkerReportsInTx(
+export function ticketReportHeading(report: {
+  readonly ticketId: string;
+  readonly status: string;
+  readonly title?: string;
+}): string {
+  return `Ticket ${report.ticketId} [${report.status}]${report.title === undefined ? "" : ` ${report.title}`}:`;
+}
+
+export async function invalidateTicketReportsInTx(
   tx: Tx,
-  workerId: string,
+  ticketId: string,
 ): Promise<SubmissionId[]> {
-  const buffered = await tx.doc(WorkerReportsDoc);
+  const buffered = await tx.doc(TicketReportsDoc);
   for (let i = buffered.pending.length - 1; i >= 0; i--) {
-    if (buffered.pending[i]?.workerId === workerId) buffered.pending.splice(i, 1);
+    if (buffered.pending[i]?.ticketId === ticketId) buffered.pending.splice(i, 1);
   }
   const queued = await tx.doc(InboxDoc, ROOT_CONVERSATION_ID);
   const withdrawn: SubmissionId[] = [];
@@ -36,9 +44,9 @@ export async function invalidateWorkerReportsInTx(
     if (item === undefined || item.mode === "write" || item.entry?.kind !== NOTICE_ENTRY_KIND)
       continue;
     const notice = parseNoticeData(item.entry.data);
-    if (notice?.type !== "worker_report" && notice?.type !== "worker_reports") continue;
-    const reports = notice.type === "worker_report" ? [notice] : notice.reports;
-    const kept = reports.filter((report) => report.workerId !== workerId);
+    if (notice?.type !== "ticket_report" && notice?.type !== "ticket_reports") continue;
+    const reports = notice.type === "ticket_report" ? [notice] : notice.reports;
+    const kept = reports.filter((report) => report.ticketId !== ticketId);
     if (kept.length === reports.length) continue;
     if (kept.length === 0) {
       withdrawn.push(item.id);
@@ -56,19 +64,19 @@ export async function invalidateWorkerReportsInTx(
               : undefined,
           );
     const content = reports.flatMap((report, index) => {
-      if (report.workerId === workerId) return [];
-      const heading = `Worker ${report.ticketId === undefined ? report.workerId : `${report.workerId} (${report.ticketId})`} finished:`;
+      if (report.ticketId === ticketId) return [];
+      const prefix = ticketReportHeading(report).slice(0, -1);
       const part = parts.length === reports.length ? parts[index] : undefined;
       return [
-        part?.startsWith(heading)
+        part?.startsWith(prefix)
           ? part
-          : `${heading}\n\nSee the Worker transcript for its report.`,
+          : `${ticketReportHeading(report)} see the Ticket for its report.`,
       ];
     });
     const [first] = kept;
     item.entry.data =
-      kept.length === 1 && first !== undefined ? first : { type: "worker_reports", reports: kept };
-    item.content = workerReportContent(content);
+      kept.length === 1 && first !== undefined ? first : { type: "ticket_reports", reports: kept };
+    item.content = ticketReportContent(content);
   }
   return withdrawn;
 }

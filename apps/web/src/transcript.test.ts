@@ -220,34 +220,26 @@ test("uses concise semantic tool summaries without dumping argument bodies", () 
     ],
     ["find", { pattern: "*.ts", path: "src" }, "Found files", "*.ts · src"],
     ["ls", {}, "Listed directory", "."],
-    ["note", { action: "read", reference: "n1" }, "Read note", "n1"],
+    ["note", { action: "read", date: "2026-12-11" }, "Read notes", "2026-12-11"],
+    ["note", { action: "search", query: "deploy" }, "Searched notes", "deploy"],
+    [
+      "note",
+      { action: "edit", nodeId: "n-aaaaaaaa", text: "Ship it" },
+      "Edited notes",
+      "n-aaaaaaaa · Ship it",
+    ],
     ["ticket", { action: "update", ticketId: "t1" }, "Updated ticket", "t1"],
     ["ticket", { action: "list" }, "Listed tickets", ""],
     [
-      "dispatch_worker",
-      { ticketId: "tk-12345678", description: "Audit dependencies" },
-      "Dispatched Worker",
-      "tk-12345678 · Audit dependencies",
+      "ticket",
+      { action: "send", ticketId: "tk-12345678", message: "Check lint too" },
+      "Sent to ticket",
+      "tk-12345678 · Check lint too",
     ],
-    [
-      "message_worker",
-      { workerId: "worker-2", content: "Check lint too" },
-      "Messaged Worker",
-      "worker-2 · Check lint too",
-    ],
-    ["list_workers", {}, "Listed Workers", ""],
-    ["list_workers", { workerId: "worker-2" }, "Listed Workers", "worker-2"],
     ["memory", { action: "search", query: "baseline" }, "Searched memory", "baseline"],
     ["memory", { action: "zoom", id: 0, n: 2 }, "Opened memory", "0+2"],
     ["search", { query: "baseline" }, "Searched memory", "baseline"],
     ["zoom", { id: 0 }, "Opened memory", "0+1"],
-    ["stop_worker", { workerId: "worker-2" }, "Stopped Worker", "worker-2"],
-    [
-      "worker",
-      { action: "dispatch", description: "Audit dependencies" },
-      "Dispatched Worker",
-      "Audit dependencies",
-    ],
     ["tasks", { action: "kill", taskId: "job" }, "Killed task", "job"],
     ["tool_search", { query: "wiki" }, "Searched tools", "wiki"],
     [
@@ -280,24 +272,18 @@ test("labels in-flight tool calls in the progressive tense", () => {
     for (const [name, doing] of cases) {
       assert.equal(toolAction(name, { status }), doing);
     }
-    assert.equal(toolAction("note", { args: { action: "create" }, status }), "Creating note");
+    assert.equal(toolAction("note", { args: { action: "edit" }, status }), "Editing notes");
     assert.equal(toolAction("tasks", { args: { action: "kill" }, status }), "Killing task");
-    assert.equal(
-      toolAction("worker", { args: { action: "dispatch" }, status }),
-      "Dispatching Worker",
-    );
+    assert.equal(toolAction("ticket", { args: { action: "send" }, status }), "Sending to ticket");
     assert.equal(toolAction("memory", { args: { action: "search" }, status }), "Searching memory");
   }
   for (const status of ["done", "failed", "unpaired", undefined] as const) {
     for (const [name, , done] of cases) {
       assert.equal(toolAction(name, { status }), done);
     }
-    assert.equal(toolAction("note", { args: { action: "create" }, status }), "Created note");
+    assert.equal(toolAction("note", { args: { action: "edit" }, status }), "Edited notes");
     assert.equal(toolAction("tasks", { args: { action: "kill" }, status }), "Killed task");
-    assert.equal(
-      toolAction("worker", { args: { action: "dispatch" }, status }),
-      "Dispatched Worker",
-    );
+    assert.equal(toolAction("ticket", { args: { action: "send" }, status }), "Sent to ticket");
     assert.equal(toolAction("memory", { args: { action: "search" }, status }), "Searched memory");
   }
   assert.equal(toolAction("note", { status: "running" }), "Manage notes");
@@ -537,18 +523,18 @@ test("renders compaction as a row with the raw summary wrapper removed", () => {
   );
 });
 
-test("carries the worker ID only from structured worker report notices", () => {
-  const notice = entry(1, [{ role: "user", content: "Worker finished" }], "eevee.notice");
+test("carries the ticket ID only from structured ticket report notices", () => {
+  const notice = entry(1, [{ role: "user", content: "Ticket finished" }], "eevee.notice");
   assert.deepEqual(
     reduceTranscript([
-      { ...notice, data: { type: "worker_report", workerId: "w1", ticketId: "T1" } },
-      { ...notice, id: 2, data: { type: "inbox_answered", workerId: "w1" } },
-      { ...notice, id: 3, data: { type: "worker_report", workerId: 1 } },
+      { ...notice, data: { type: "ticket_report", ticketId: "tk-00000001" } },
+      { ...notice, id: 2, data: { type: "inbox_answered", ticketId: "tk-00000001" } },
+      { ...notice, id: 3, data: { type: "ticket_report", ticketId: 1 } },
     ]),
     [
-      { kind: "notice", key: "1:0", text: "Worker finished", workerId: "w1" },
-      { kind: "notice", key: "2:0", text: "Worker finished" },
-      { kind: "notice", key: "3:0", text: "Worker finished" },
+      { kind: "notice", key: "1:0", text: "Ticket finished", ticketId: "tk-00000001" },
+      { kind: "notice", key: "2:0", text: "Ticket finished" },
+      { kind: "notice", key: "3:0", text: "Ticket finished" },
     ],
   );
 });

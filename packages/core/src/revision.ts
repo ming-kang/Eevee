@@ -16,7 +16,7 @@ export function assertExpectedRevision<T extends Revisioned>(
   throw new ProjectError(
     "revision_conflict",
     `${label} changed since revision ${expectedRevision}; current revision is ${revision}.`,
-    { currentRevision: revision, current: withRevision(item) },
+    { currentRevision: revision, current: withRevision(JSON.parse(JSON.stringify(item)) as T) },
   );
 }
 

@@ -2,17 +2,17 @@ import type { WorkspaceFile } from "@eevee/protocol";
 import { asRecord } from "./transcript.ts";
 
 export type DocumentTab =
-  | { kind: "note"; noteId: string }
-  | { kind: "draft-note"; draftId: string }
+  | { kind: "today"; date: string }
   | { kind: "file"; workspaceId: string; file: Omit<WorkspaceFile, "workspace"> };
 
 export type DocumentTabs = { tabs: DocumentTab[]; active: string | null };
 
+const TODAY_DATE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
+
 export const documentTabsKey = (projectId: string) => `eevee:doc-tabs:${projectId}`;
 
 export function documentTabId(tab: DocumentTab) {
-  if (tab.kind === "note") return `note:${tab.noteId}`;
-  if (tab.kind === "draft-note") return `draft-note:${tab.draftId}`;
+  if (tab.kind === "today") return `today:${tab.date}`;
   return `file:${encodeURIComponent(tab.workspaceId)}:${tab.file.path}`;
 }
 
@@ -26,45 +26,6 @@ export function openDocumentTab(state: DocumentTabs, tab: DocumentTab): Document
   };
 }
 
-export function replaceDocumentTab(
-  state: DocumentTabs,
-  oldId: string,
-  nextTab: DocumentTab,
-): DocumentTabs {
-  const nextId = documentTabId(nextTab);
-  const oldIndex = state.tabs.findIndex((item) => documentTabId(item) === oldId);
-  if (oldIndex < 0) return openDocumentTab(state, nextTab);
-  const tabs: DocumentTab[] = [];
-  for (let i = 0; i < state.tabs.length; i++) {
-    const item = state.tabs[i];
-    if (!item) continue;
-    if (i === oldIndex) {
-      if (!tabs.some((existing) => documentTabId(existing) === nextId)) tabs.push(nextTab);
-    } else if (documentTabId(item) !== nextId) {
-      tabs.push(item);
-    }
-  }
-  return {
-    tabs,
-    active: state.active === oldId ? nextId : state.active,
-  };
-}
-
-export function deriveNoteTitle(content: string, fallback: string): string {
-  for (const rawLine of content.split(/\r?\n/)) {
-    const cleaned = rawLine
-      .trim()
-      .replace(/^#+\s+/, "")
-      .replace(/^>\s+/, "")
-      .replace(/^[-*+]\s+\[[ xX]\]\s+/, "")
-      .replace(/^[-*+]\s+/, "")
-      .replace(/^\d+\.\s+/, "")
-      .trim();
-    if (cleaned) return cleaned.length > 60 ? `${cleaned.slice(0, 59)}…` : cleaned;
-  }
-  return fallback;
-}
-
 export function closeDocumentTab(state: DocumentTabs, id: string): DocumentTabs {
   const index = state.tabs.findIndex((tab) => documentTabId(tab) === id);
   if (index < 0) return state;
@@ -75,13 +36,11 @@ export function closeDocumentTab(state: DocumentTabs, id: string): DocumentTabs 
 
 export function pruneDocumentTabs(
   state: DocumentTabs,
-  noteIds: ReadonlySet<string>,
   workspaceIds: ReadonlySet<string>,
 ): DocumentTabs {
   return state.tabs.reduce(
     (current, tab) =>
-      tab.kind === "draft-note" ||
-      (tab.kind === "note" ? noteIds.has(tab.noteId) : workspaceIds.has(tab.workspaceId))
+      tab.kind === "today" || workspaceIds.has(tab.workspaceId)
         ? current
         : closeDocumentTab(current, documentTabId(tab)),
     state,
@@ -96,10 +55,10 @@ export function parseDocumentTabs(raw: string | null): DocumentTabs {
     if (!Array.isArray(saved)) return empty;
     const tabs = new Map<string, DocumentTab>();
     for (const value of saved) {
-      const { kind, noteId, workspaceId, file } = asRecord(value);
+      const { kind, date, workspaceId, file } = asRecord(value);
       let tab: DocumentTab;
-      if (kind === "note" && typeof noteId === "string" && noteId) {
-        tab = { kind, noteId };
+      if (kind === "today" && typeof date === "string" && TODAY_DATE.test(date)) {
+        tab = { kind, date };
       } else if (kind === "file" && typeof workspaceId === "string" && workspaceId) {
         const { path, name, dir, label, mimeType, size } = asRecord(file);
         if (

@@ -1,11 +1,20 @@
-import type { DeleteRequest } from "../schemas/note.ts";
+import type { DeleteRequest } from "../schemas/common.ts";
+import type { ListEntriesResponse } from "../schemas/conversation.ts";
 import {
   type CreateTicketRequest,
   DeleteTicketResponseSchema,
   ListTicketsResponseSchema,
+  type SendTicketRequest,
   TicketResponseSchema,
   type UpdateTicketRequest,
 } from "../schemas/ticket.ts";
+import {
+  type ConversationStreamEvent,
+  type ListEntriesOptions,
+  listConversationEntries,
+  type StreamConversationOptions,
+  streamConversationView,
+} from "./conversation-stream.ts";
 import type { HttpTransport } from "./transport.ts";
 
 export function createTicketsClient(transport: HttpTransport) {
@@ -25,6 +34,12 @@ export function createTicketsClient(transport: HttpTransport) {
       input: UpdateTicketRequest,
       signal?: AbortSignal,
     ) => transport.patch(path(projectId, ticketId), TicketResponseSchema, input, signal),
+    sendTicket: (
+      projectId: string,
+      ticketId: string,
+      input: SendTicketRequest,
+      signal?: AbortSignal,
+    ) => transport.post(`${path(projectId, ticketId)}/send`, TicketResponseSchema, input, signal),
     deleteTicket: (
       projectId: string,
       ticketId: string,
@@ -38,6 +53,18 @@ export function createTicketsClient(transport: HttpTransport) {
         input,
         signal,
       ),
+    listTicketRunEntries: (
+      projectId: string,
+      ticketId: string,
+      opts?: ListEntriesOptions,
+    ): Promise<ListEntriesResponse> =>
+      listConversationEntries(transport, `${path(projectId, ticketId)}/run/entries`, opts),
+    streamTicketRun: (
+      projectId: string,
+      ticketId: string,
+      opts?: StreamConversationOptions,
+    ): AsyncGenerator<ConversationStreamEvent> =>
+      streamConversationView(transport, `${path(projectId, ticketId)}/run/stream`, opts),
   };
 }
 

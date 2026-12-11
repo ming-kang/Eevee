@@ -1,5 +1,5 @@
 import type { BackgroundTaskRecord } from "@eevee/protocol";
-import type { TaskStreamEvent } from "@eevee/protocol/client";
+import type { TaskOwner, TaskStreamEvent } from "@eevee/protocol/client";
 import { ChevronRight, Square, Terminal } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { api, errorMessage, useAction, useStream } from "./api.ts";
@@ -16,13 +16,13 @@ import {
 function TaskTail({
   id,
   projectId,
-  workerId,
+  owner,
   taskId,
   onStatus,
 }: {
   id: string;
   projectId: string;
-  workerId: string;
+  owner: TaskOwner;
   taskId: string;
   onStatus: (task: BackgroundTaskRecord) => void;
 }) {
@@ -34,12 +34,12 @@ function TaskTail({
   const pinned = useRef(true);
   const connect = useCallback(
     (signal: AbortSignal) =>
-      api.streamWorkerTask(projectId, workerId, taskId, {
+      api.streamTask(projectId, owner, taskId, {
         signal,
         mode: "tail",
         bytes: TASK_TAIL_LIMIT,
       }),
-    [projectId, workerId, taskId],
+    [projectId, owner, taskId],
   );
   const receive = useCallback(
     (event: TaskStreamEvent) => {
@@ -86,14 +86,14 @@ function TaskTail({
   );
 }
 
-export function WorkerTasks({
+export function RunTasks({
   projectId,
-  workerId,
-  workerActive,
+  owner,
+  active,
 }: {
   projectId: string;
-  workerId: string;
-  workerActive: boolean;
+  owner: TaskOwner;
+  active: boolean;
 }) {
   const { t } = useI18n();
   const [tasks, setTasks] = useState<BackgroundTaskRecord[]>([]);
@@ -103,7 +103,7 @@ export function WorkerTasks({
   const tailId = useId();
   const action = useAction();
   const hasActive = tasks.some(isActiveTask);
-  const poll = workerActive || hasActive;
+  const poll = active || hasActive;
   useEffect(() => {
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -112,7 +112,7 @@ export function WorkerTasks({
       if (inFlight || abort.signal.aborted) return;
       inFlight = true;
       try {
-        const result = await api.listWorkerTasks(projectId, workerId, { signal: abort.signal });
+        const result = await api.listTasks(projectId, owner, { signal: abort.signal });
         if (abort.signal.aborted) return;
         setTasks((previous) =>
           result.tasks.map((task) => {
@@ -146,7 +146,7 @@ export function WorkerTasks({
       abort.abort();
       clearTimeout(timer);
     };
-  }, [poll, projectId, workerId]);
+  }, [poll, projectId, owner]);
   useEffect(() => {
     if (!hasActive) return;
     let timer: ReturnType<typeof setInterval> | undefined;
@@ -213,7 +213,7 @@ export function WorkerTasks({
                   disabled={action.busy || task.status === "stopping"}
                   onClick={() =>
                     void action.run(async () => {
-                      update((await api.killWorkerTask(projectId, workerId, task.id)).task);
+                      update((await api.killTask(projectId, owner, task.id)).task);
                     })
                   }
                 >
@@ -225,7 +225,7 @@ export function WorkerTasks({
               <TaskTail
                 id={tailId}
                 projectId={projectId}
-                workerId={workerId}
+                owner={owner}
                 taskId={task.id}
                 onStatus={update}
               />

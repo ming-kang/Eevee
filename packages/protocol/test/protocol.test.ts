@@ -27,6 +27,7 @@ import {
   ConfigBundleSchema,
   ContentBlockSchema,
   CreateProjectRequestSchema,
+  DEFAULT_DISABLED_TOOLS,
   DEFAULT_MCP_EXPOSURE,
   DeleteProjectResponseSchema,
   DeleteProviderResponseSchema,
@@ -105,7 +106,6 @@ import {
   mergeRedactedHeaders,
   mergeRedactedRecord,
   modelCatalogUrl,
-  NoteIdSchema,
   NoticeDataSchema,
   normalizeMcpExposure,
   OkResponseSchema,
@@ -159,7 +159,6 @@ import {
   RefreshModelsRequestSchema,
   RefreshModelsResponseSchema,
   ReloadModelsResponseSchema,
-  ROUTER_TOGGLEABLE_TOOLS,
   RouterActivitySchema,
   RunFailureSummarySchema,
   redactEnvMap,
@@ -185,6 +184,11 @@ import {
   TaskNotificationDataSchema,
   THINKING_LEVELS,
   ThinkingLevelConfigSchema,
+  TicketIdSchema,
+  TicketReportNoticeDataSchema,
+  TicketStatusSchema,
+  TOGGLEABLE_TOOLS,
+  TodayNodeIdSchema,
   ToolResultEntryDataSchema,
   ToolsSettingsSchema,
   UpdateProjectRequestSchema,
@@ -198,11 +202,6 @@ import {
   validateProviderBaseUrlCode,
   validateTaskReadOptions,
   WindowQuerySchema,
-  WORKER_DEFAULT_DISABLED_TOOLS,
-  WORKER_TOGGLEABLE_TOOLS,
-  WorkerIdSchema,
-  WorkerReportNoticeDataSchema,
-  WorkerStatusSchema,
 } from "../src/index.ts";
 
 function sseResponse(chunks: readonly string[]): Response {
@@ -224,13 +223,13 @@ function sseResponse(chunks: readonly string[]): Response {
 function makeSampleInboxItem(
   overrides: {
     id?: string;
-    workerId?: string;
+    ticketId?: string;
     status?: "pending" | "answered" | "dismissed" | "expired";
   } = {},
 ) {
   return {
     id: overrides.id ?? "inb-1",
-    ...(overrides.workerId === undefined ? {} : { workerId: overrides.workerId }),
+    ...(overrides.ticketId === undefined ? {} : { ticketId: overrides.ticketId }),
     kind: "question" as const,
     status: overrides.status ?? "pending",
     payload: {
@@ -247,20 +246,29 @@ test("protocol schemas validate canonical IDs, enums, readiness, ApiError, and h
   assert.equal(compile(ProjectIdSchema).check("-bad"), false);
   assert.equal(compile(ProjectIdSchema).check("a".repeat(65)), false);
 
-  assert.equal(compile(WorkerIdSchema).check("worker-3"), true);
-  assert.equal(compile(WorkerIdSchema).check("worker-0"), false);
-  assert.equal(compile(NoteIdSchema).check("note-0123456789ab"), true);
-  assert.equal(compile(NoteIdSchema).check("note-short"), false);
+  assert.equal(compile(TicketIdSchema).check("tk-0a1b2c3d"), true);
+  assert.equal(compile(TicketIdSchema).check("worker-3"), false);
+  assert.equal(compile(TodayNodeIdSchema).check("n-0a1b2c3d"), true);
+  assert.equal(compile(TodayNodeIdSchema).check("note-0123456789ab"), false);
 
   assert.equal(compile(InboxIdSchema).check("inb-1"), true);
   assert.equal(compile(InboxIdSchema).check("inb-42"), true);
   assert.equal(compile(InboxIdSchema).check("inb-0"), false);
   assert.equal(compile(InboxIdSchema).check("q1"), false);
 
-  for (const status of ["running", "stopping", "finished", "stopped", "failed"]) {
-    assert.equal(compile(WorkerStatusSchema).check(status), true);
+  for (const status of [
+    "draft",
+    "running",
+    "stopping",
+    "review",
+    "blocked",
+    "stopped",
+    "failed",
+    "done",
+  ]) {
+    assert.equal(compile(TicketStatusSchema).check(status), true);
   }
-  assert.equal(compile(WorkerStatusSchema).check("draft"), false);
+  assert.equal(compile(TicketStatusSchema).check("finished"), false);
 
   for (const kind of ["question", "review", "failure"]) {
     assert.equal(compile(InboxKindSchema).check(kind), true);
@@ -566,8 +574,8 @@ test("tool settings and diagnostics schemas validate policies and reject removed
       id: "demo",
       title: "Demo",
       state: "active",
-      runningWorkers: 2,
-      totalWorkers: 5,
+      runningTickets: 2,
+      totalTickets: 5,
       pendingInbox: 1,
       dreamerRunning: true,
     }),
@@ -604,19 +612,19 @@ test("tool settings and diagnostics schemas validate policies and reject removed
     false,
   );
 
-  assert.deepEqual(ROUTER_TOGGLEABLE_TOOLS, ["read", "ls", "find", "grep"]);
-  assert.deepEqual(WORKER_TOGGLEABLE_TOOLS, [
+  assert.deepEqual(TOGGLEABLE_TOOLS, [
     "read",
     "write",
     "edit",
     "bash",
     "powershell",
+    "codemode",
     "tasks",
     "ls",
     "find",
     "grep",
   ]);
-  assert.deepEqual(WORKER_DEFAULT_DISABLED_TOOLS, ["powershell", "ls", "find", "grep"]);
+  assert.deepEqual(DEFAULT_DISABLED_TOOLS, ["powershell", "ls", "find", "grep"]);
 });
 
 test("parseSseStream handles chunk splits, CRLF/LF/CR, multi-line data, id, comments, and cancellation", async () => {
@@ -691,24 +699,28 @@ test("EeveeClient sends bearer auth, maps ApiError, validates payloads, and stre
     projectId: "demo",
     version: 1,
     router: { activity: "idle" as const },
-    notes: [],
-    tickets: [],
-    workers: [
+    today: [{ date: "2026-12-11", revision: 3, nodeCount: 2, openTodos: 1, updatedAt: 1 }],
+    tickets: [
       {
-        id: "worker-3",
-        conversationId: 3,
-        cwd: "/ws",
+        id: "tk-0a1b2c3d",
+        title: "Fix login",
+        body: "",
+        todos: [],
         status: "running" as const,
+        run: { conversationId: 3, cwd: "/ws", startedAt: 1, updatedAt: 1 },
+        activeTasks: 0,
+        failedTasks: 0,
         createdAt: 1,
         updatedAt: 1,
+        revision: 1,
       },
     ],
-    inbox: [makeSampleInboxItem({ workerId: "worker-3" })],
+    inbox: [makeSampleInboxItem({ ticketId: "tk-0a1b2c3d" })],
   };
   const sampleSummary = {
     projectId: "demo",
     routerActivity: "idle" as const,
-    runningWorkerCount: 1,
+    runningTicketCount: 1,
     pendingInboxCount: 1,
     failedCount: 0,
   };
@@ -1707,15 +1719,16 @@ test("conversation doc and Worker notice parsers, task helpers, and tightened MC
   assert.equal(parseAgentDocPayload({ maxTurns: 0 }), undefined);
 
   const workerReport = {
-    type: "worker_report",
-    workerId: "worker-3",
+    type: "ticket_report",
+    ticketId: "tk-0a1b2c3d",
+    status: "review",
     conversationId: 3,
     answerEntryId: 9,
   };
   const inboxAnsweredNotice = {
     type: "inbox_answered",
     inboxId: "inb-1",
-    workerId: "worker-3",
+    ticketId: "tk-0a1b2c3d",
     kind: "question",
     answers: ["yes"],
   };
@@ -1725,7 +1738,7 @@ test("conversation doc and Worker notice parsers, task helpers, and tightened MC
     kind: "failure",
   };
 
-  assert.equal(compile(WorkerReportNoticeDataSchema).check(workerReport), true);
+  assert.equal(compile(TicketReportNoticeDataSchema).check(workerReport), true);
   assert.equal(compile(InboxAnsweredNoticeDataSchema).check(inboxAnsweredNotice), true);
   assert.equal(compile(InboxDismissedNoticeDataSchema).check(inboxDismissedNotice), true);
   for (const notice of [workerReport, inboxAnsweredNotice, inboxDismissedNotice]) {
@@ -1746,7 +1759,7 @@ test("conversation doc and Worker notice parsers, task helpers, and tightened MC
     undefined,
   );
   assert.equal(
-    parseNoticeData({ type: "worker_report", workerId: "worker-3", conversationId: 3 }),
+    parseNoticeData({ type: "ticket_report", ticketId: "tk-0a1b2c3d", conversationId: 3 }),
     undefined,
   );
 
@@ -2229,7 +2242,7 @@ test("hardening schemas validate task lastOutputAt, affectedRoles, and dreamer d
   assert.equal(
     compile(ProjectTaskItemSchema).check({
       ...baseTask,
-      workerId: "worker-3",
+      ticketId: "tk-0a1b2c3d",
       lastOutputAt: 175,
     }),
     true,
@@ -2426,7 +2439,7 @@ test("tool UI details schemas and parse*ToolDetails helpers validate structured 
 
   const askUserPayload = {
     kind: "ask_user",
-    item: makeSampleInboxItem({ id: "inb-7", workerId: "worker-3" }),
+    item: makeSampleInboxItem({ id: "inb-7", ticketId: "tk-0a1b2c3d" }),
     extra: true,
   };
   assert.equal(compile(AskUserToolDetailsSchema).check(askUserPayload), true);

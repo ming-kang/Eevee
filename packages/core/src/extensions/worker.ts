@@ -1,4 +1,4 @@
-import { contentText } from "@earendil-works/pi-ai";
+import { contentText, StringEnum } from "@earendil-works/pi-ai";
 import {
   type Cursor,
   defineExtension,
@@ -13,44 +13,106 @@ import {
   section,
   wrapSection,
 } from "@earendil-works/pi-durable";
-import { obj, str } from "@earendil-works/pi-schema";
+import { arr, obj, opt, str } from "@earendil-works/pi-schema";
 import {
   computeFileLists,
   countActiveTasksInTx,
   extractFileOps,
   withToolPromptMeta,
 } from "@eevee/agent";
-import { TicketResponseSchema } from "@eevee/protocol";
-import { WorkerDoc, WorkerReportsDoc } from "../docs.ts";
-import { ProjectError } from "../errors.ts";
+import { type Ticket, TicketResponseSchema } from "@eevee/protocol";
+import { TicketReportsDoc, TicketRunDoc, TicketsDoc } from "../docs.ts";
 import type { ProjectConfig } from "../project-config.ts";
+import { bumpRevision } from "../revision.ts";
 import { DEFAULT_WORKER_INSTRUCTIONS, WORKER_EXTENSION, WORKER_PREAMBLE } from "../roles.ts";
-import { requireTicketAssignmentInTx, updateWorkerTicketProgress } from "../ticket-ops.ts";
-import { workerIdFor } from "../worker-ops.ts";
+import { workerReadTicket, workerUpdateTicket } from "../ticket-ops.ts";
 import { formatEditedPaths } from "../worker-report.ts";
-import { projectToolError, toolResult } from "./tool-result.ts";
+import { projectToolError, singleLine, toolErrorResult, toolResult } from "./tool-result.ts";
 
-const MAX_REPORT_CHARS = 4000;
+export const MAX_REPORT_CHARS = 4000;
+
+export function formatTicketText(ticket: Ticket): string {
+  const lines = [
+    `${ticket.id} | [${ticket.status}] ${singleLine(ticket.title)} | profile=${ticket.profile ?? "default"}`,
+  ];
+  if (ticket.body.trim() !== "") lines.push("", ticket.body);
+  if (ticket.todos.length > 0) {
+    lines.push("", "To-dos:");
+    for (const todo of ticket.todos)
+      lines.push(`- [${todo.done ? "x" : " "}] ${todo.id} ${todo.text}`);
+  }
+  if (ticket.progress) lines.push("", `Progress: ${ticket.progress}`);
+  if (ticket.run?.failure !== undefined) {
+    lines.push("", `Failure: ${ticket.run.failure.reason}`);
+    if (ticket.run.failure.detail) lines.push(ticket.run.failure.detail);
+  }
+  if (ticket.activeTasks > 0 || ticket.failedTasks > 0) {
+    lines.push("", `Background tasks: ${ticket.activeTasks} running, ${ticket.failedTasks} failed`);
+  }
+  if (ticket.report !== undefined) {
+    lines.push("", "Report:", ticket.report.text || "(empty final reply)");
+    const edited = formatEditedPaths(ticket.report.editedPaths);
+    if (edited !== "") lines.push("", edited);
+  }
+  return lines.join("\n");
+}
 
 export function createWorkerExtension(deps: { readonly config: () => ProjectConfig }) {
-  const progressTool = withToolPromptMeta(
+  const ticketTool = withToolPromptMeta(
     defineTool({
-      name: "ticket_progress",
-      description: "Update the brief progress note on your linked Ticket on the project board.",
+      name: "ticket",
+      description:
+        "Read your Ticket, or update its progress, tick or untick its to-dos, and set the outcome of this run.",
       parameters: obj({
-        progress: str({
-          minLength: 1,
-          description:
-            "Short note for the project board: current milestone, next step, or blocker.",
+        action: StringEnum(["read", "update"] as const, {
+          description: "read your Ticket, or update it",
         }),
+        progress: opt(
+          str({
+            description: "Short progress note for the board: milestone, next step, or blocker.",
+          }),
+        ),
+        check: opt(arr(str({ minLength: 1 }), { description: "To-do ids to tick, such as t1" })),
+        uncheck: opt(arr(str({ minLength: 1 }), { description: "To-do ids to untick" })),
+        outcome: opt(
+          StringEnum(["done", "blocked"] as const, {
+            description:
+              "Outcome of this run: done when the work is complete, blocked when you cannot continue",
+          }),
+        ),
       }),
       structuredOutputSchema: TicketResponseSchema,
       execute: async (args, api, context) => {
         try {
-          const workerId = workerIdFor(api.conversationId);
-          const ticket = await updateWorkerTicketProgress(api, workerId, args.progress, context);
+          if (args.action === "read") {
+            const ticket = await workerReadTicket(api, api.conversationId, context);
+            return toolResult(formatTicketText(ticket), { ticket });
+          }
+          if (
+            args.progress === undefined &&
+            args.check === undefined &&
+            args.uncheck === undefined &&
+            args.outcome === undefined
+          ) {
+            return toolErrorResult(
+              "Pass progress, check, uncheck or outcome when action='update'.",
+            );
+          }
+          const ticket = await workerUpdateTicket(
+            api,
+            api.conversationId,
+            {
+              ...(args.progress === undefined ? {} : { progress: args.progress }),
+              ...(args.check === undefined ? {} : { check: args.check }),
+              ...(args.uncheck === undefined ? {} : { uncheck: args.uncheck }),
+              ...(args.outcome === undefined ? {} : { outcome: args.outcome }),
+            },
+            context,
+          );
+          const open = ticket.todos.filter((todo) => !todo.done).map((todo) => todo.id);
           return toolResult(
-            `Updated progress on ${ticket.id} [${ticket.status}] for ${workerId}.`,
+            `Updated ${ticket.id}. Open to-dos: ${open.join(", ") || "none"}.` +
+              (args.outcome === undefined ? "" : ` Outcome: ${args.outcome}.`),
             { ticket },
           );
         } catch (error) {
@@ -58,11 +120,11 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
         }
       },
     }),
-    { promptSnippet: "Update progress on your linked Ticket" },
+    { promptSnippet: "Read your Ticket or update its progress, to-dos and outcome" },
   );
 
   const reportTask = defineTask<{ answer: EntryId; first?: EntryId }, { phase: "deliver" }, null>({
-    name: "eevee.worker-report",
+    name: "eevee.ticket-report",
     version: 1,
     initial: () => ({ phase: "deliver" }),
     phases: {
@@ -86,50 +148,50 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
           entries.push(...page.items);
           cursor = page.next;
         } while (cursor !== undefined);
-        const edited = formatEditedPaths(computeFileLists(extractFileOps(entries)).modifiedFiles);
-        const workerId = workerIdFor(runtime.conversationId);
+        const editedPaths = computeFileLists(extractFileOps(entries)).modifiedFiles;
         await runtime.commit(async (tx) => {
-          const { worker } = await tx.doc(WorkerDoc, workerId, null);
+          const { tickets } = await tx.doc(TicketsDoc);
+          const ticket = tickets.find(
+            (item) => item.run?.conversationId === runtime.conversationId,
+          );
           const inbox = await tx.doc(InboxDoc, runtime.conversationId);
           if (
-            worker?.status === "running" &&
+            ticket?.run !== undefined &&
+            ticket.status === "running" &&
             !inbox.items.some((item) => item.mode === "steer") &&
             (await countActiveTasksInTx(tx, runtime.conversationId)) === 0
           ) {
-            worker.status = "finished";
-            worker.updatedAt = Date.now();
-            worker.report = report;
-            worker.reportRef = {
-              conversationId: worker.conversationId,
-              entryId: task.input.answer,
-            };
-            if (worker.ticketId !== undefined) {
-              try {
-                await requireTicketAssignmentInTx(tx, worker);
-              } catch (error) {
-                if (!(error instanceof ProjectError) || error.code !== "stale_assignment")
-                  throw error;
-                return {
-                  status: "terminal",
-                  outcome: {
-                    status: "failed",
-                    error: { message: error.message, detail: { code: error.code } },
-                  },
-                } as const;
-              }
+            const state = await tx.doc(TicketRunDoc, ticket.id, null);
+            if (state.pendingPrompt === undefined) {
+              const now = Date.now();
+              const status = state.outcome === "blocked" ? "blocked" : "review";
+              delete state.outcome;
+              ticket.status = status;
+              ticket.run.updatedAt = now;
+              ticket.report = {
+                text: report,
+                editedPaths: [...editedPaths],
+                entryRef: { conversationId: ticket.run.conversationId, entryId: task.input.answer },
+                at: now,
+              };
+              bumpRevision(ticket, now);
+              const reports = await tx.doc(TicketReportsDoc);
+              const text = report.slice(0, MAX_REPORT_CHARS) || "(empty final reply)";
+              const suffix =
+                report.length > MAX_REPORT_CHARS
+                  ? "\n\n[Truncated; read the Ticket for the full report.]"
+                  : "";
+              const edited = formatEditedPaths(editedPaths);
+              reports.pending.push({
+                ticketId: ticket.id,
+                status,
+                conversationId: ticket.run.conversationId,
+                answerEntryId: task.input.answer,
+                content: text + suffix + (edited === "" ? "" : `\n\n${edited}`),
+                finishedAt: now,
+                ...(status === "blocked" ? { urgent: true } : {}),
+              });
             }
-            const reports = await tx.doc(WorkerReportsDoc);
-            const text = report.slice(0, MAX_REPORT_CHARS) || "(empty final reply)";
-            const suffix =
-              report.length > MAX_REPORT_CHARS ? "\n\n[Truncated; see the Worker transcript.]" : "";
-            reports.pending.push({
-              workerId,
-              ...(worker.ticketId === undefined ? {} : { ticketId: worker.ticketId }),
-              conversationId: worker.conversationId,
-              answerEntryId: task.input.answer,
-              content: text + suffix + (edited === "" ? "" : `\n\n${edited}`),
-              finishedAt: worker.updatedAt,
-            });
           }
           return { status: "terminal", outcome: { status: "completed", result: null } } as const;
         }, context);
@@ -145,7 +207,7 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
 
   return defineExtension({
     name: WORKER_EXTENSION,
-    tools: [progressTool],
+    tools: [ticketTool],
     sections: [
       section("project", () => {
         const { title, workspaces } = deps.config();

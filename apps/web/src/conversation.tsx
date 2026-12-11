@@ -128,9 +128,9 @@ export function useConversation(connect: Connection, enabled = true) {
   return { view, error: failed || error };
 }
 
-export type WorkerNoticeResolver = {
-  labelFor: (workerId: string) => string | undefined;
-  open: (workerId: string) => void;
+export type TicketNoticeResolver = {
+  labelFor: (ticketId: string) => string | undefined;
+  open: (ticketId: string) => void;
 };
 
 const Message = memo(function Message({
@@ -158,7 +158,7 @@ const Message = memo(function Message({
   quoteTarget?: string;
   onJumpQuote?: (key: string) => void;
   noticeLabel?: string;
-  onOpenNotice?: (workerId: string) => void;
+  onOpenNotice?: (ticketId: string) => void;
   quote?: (text: string) => void;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
   speed?: number;
@@ -171,16 +171,16 @@ const Message = memo(function Message({
   const time = chat ? formatMessageTime(item.at) : "";
   const className =
     item.kind === "user" ? "message user-message" : item.kind === "notice" ? "notice" : "message";
-  const workerNotice = chat && item.kind === "notice" && Boolean(item.workerId);
+  const workerNotice = chat && item.kind === "notice" && Boolean(item.ticketId);
   const stripTime =
     Boolean(time) &&
     chat &&
     (item.kind === "user" ||
       (item.kind === "assistant" && !item.streaming && (Boolean(item.text.trim()) || retry)));
-  const hasNoticeAction = Boolean(noticeLabel && item.workerId && onOpenNotice);
+  const hasNoticeAction = Boolean(noticeLabel && item.ticketId && onOpenNotice);
   const openNotice =
-    hasNoticeAction && item.workerId && onOpenNotice
-      ? () => onOpenNotice(item.workerId as string)
+    hasNoticeAction && item.ticketId && onOpenNotice
+      ? () => onOpenNotice(item.ticketId as string)
       : undefined;
   return (
     <div
@@ -283,7 +283,7 @@ const Message = memo(function Message({
           {chat && item.kind === "assistant" && !item.streaming && (item.text.trim() || retry) && (
             <MessageActions text={item.text} quote={quote} retry={retry} time={time} />
           )}
-          {item.kind === "notice" && chat && item.workerId ? (
+          {item.kind === "notice" && chat && item.ticketId ? (
             (() => {
               const longNotice = (item.text?.length ?? 0) > 320;
               return (
@@ -367,7 +367,7 @@ const Message = memo(function Message({
           )}
         </p>
       )}
-      {openNotice && noticeLabel && !(chat && item.kind === "notice" && item.workerId) && (
+      {openNotice && noticeLabel && !(chat && item.kind === "notice" && item.ticketId) && (
         <button type="button" className="notice-action" onClick={openNotice}>
           {noticeLabel} <ArrowRight />
         </button>
@@ -495,7 +495,7 @@ export const Transcript = memo(function Transcript({
   empty?: ReactNode;
   hidden?: boolean;
   mode?: "chat" | "log";
-  workerNotice?: WorkerNoticeResolver;
+  workerNotice?: TicketNoticeResolver;
   retry?: RetryAction;
   retryTurn?: RetryAction;
   quote?: (text: string) => void;
@@ -782,7 +782,7 @@ export const Transcript = memo(function Transcript({
           flashing={flashingKey === item.key}
           quoteTarget={quoteTargets?.get(item.key)}
           onJumpQuote={quoteTargets ? jumpToMessage : undefined}
-          noticeLabel={item.workerId ? workerNotice?.labelFor(item.workerId) : undefined}
+          noticeLabel={item.ticketId ? workerNotice?.labelFor(item.ticketId) : undefined}
           onOpenNotice={workerNotice?.open}
           quote={quote}
           openQuoteAnchor={openQuoteAnchor}

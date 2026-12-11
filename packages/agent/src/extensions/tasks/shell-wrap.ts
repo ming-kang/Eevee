@@ -196,9 +196,14 @@ async function checkAdmission(
 
   const activeTotal = manager.activeCount();
   if (activeTotal >= manager.maxActiveTotal) {
-    const listing = manager
-      .listActive()
-      .map((entry) => `- conv ${entry.conversationId} ${entry.taskId}: ${entry.command.command}`);
+    const listing = await Promise.all(
+      manager
+        .listActive()
+        .map(
+          async (entry) =>
+            `- ${await manager.describeConversation(entry.conversationId)} ${entry.taskId}: ${entry.command.command}`,
+        ),
+    );
     return (
       `Cannot start background task: total active limit (${manager.maxActiveTotal}) reached.\n` +
       `Active tasks:\n${listing.join("\n")}`

@@ -1,5 +1,5 @@
-import type { Note, WorkspaceFile } from "@eevee/protocol";
-import { File, FileText, Search } from "lucide-react";
+import type { TodaySummary, WorkspaceFile } from "@eevee/protocol";
+import { CalendarDays, File, FileText, Search } from "lucide-react";
 import {
   type KeyboardEvent,
   useCallback,
@@ -127,22 +127,22 @@ export function CommandPalette({ items, close }: { items: readonly Command[]; cl
 type QuickOpenEntry = QuickOpenCandidate &
   (
     | { kind: "file"; id: string; file: WorkspaceFile; detail?: string }
-    | { kind: "note"; id: string; note: Note }
+    | { kind: "today"; id: string; date: string }
   );
 
 export function QuickOpen({
   projectId,
-  notes,
+  today,
   openFiles = [],
   openFile,
-  openNote,
+  openToday,
   close,
 }: {
   projectId: string;
-  notes: readonly Note[];
+  today: readonly TodaySummary[];
   openFiles?: readonly WorkspaceFile[];
   openFile: (file: WorkspaceFile) => void;
-  openNote: (note: Note) => void;
+  openToday: (date: string) => void;
   close: () => void;
 }) {
   const { t } = useI18n();
@@ -184,11 +184,11 @@ export function QuickOpen({
   });
 
   const items = useMemo<QuickOpenEntry[]>(() => {
-    const noteEntries: QuickOpenEntry[] = notes.map((note) => ({
-      kind: "note",
-      id: `note:${note.id}`,
-      name: note.title,
-      note,
+    const todayEntries: QuickOpenEntry[] = today.map((page) => ({
+      kind: "today",
+      id: `today:${page.date}`,
+      name: page.date,
+      date: page.date,
     }));
     const seen = new Set<string>();
     const fileEntries: QuickOpenEntry[] = [];
@@ -205,8 +205,8 @@ export function QuickOpen({
         file,
       });
     }
-    return filterQuickOpen([...fileEntries, ...noteEntries], query);
-  }, [files, openFiles, notes, query]);
+    return filterQuickOpen([...fileEntries, ...todayEntries], query);
+  }, [files, openFiles, today, query]);
 
   const selected = items.length ? Math.min(index, items.length - 1) : -1;
 
@@ -220,7 +220,7 @@ export function QuickOpen({
   function choose(item: QuickOpenEntry | undefined) {
     if (!item) return;
     close();
-    if (item.kind === "note") openNote(item.note);
+    if (item.kind === "today") openToday(item.date);
     else openFile(item.file);
   }
 
@@ -252,8 +252,8 @@ export function QuickOpen({
           aria-expanded="true"
           aria-controls={listId}
           aria-activedescendant={selected >= 0 ? `${listId}-${selected}` : undefined}
-          aria-label={t("Quick open file or note")}
-          placeholder={t("Search files and notes…")}
+          aria-label={t("Quick open file or Today page")}
+          placeholder={t("Search files and Today pages…")}
           autoComplete="off"
           value={query}
           onChange={(event) => {
@@ -267,7 +267,7 @@ export function QuickOpen({
         {error && <p className="empty">{error}</p>}
         {!error && !items.length && (
           <p className="empty">
-            {files === undefined ? t("Loading…") : t("No matching files or notes.")}
+            {files === undefined ? t("Loading…") : t("No matching files or Today pages.")}
           </p>
         )}
         {items.map((item, row) => (
@@ -283,8 +283,8 @@ export function QuickOpen({
             onMouseMove={() => setIndex(row)}
             onClick={() => choose(item)}
           >
-            {item.kind === "note" ? (
-              <FileText aria-hidden="true" />
+            {item.kind === "today" ? (
+              <CalendarDays aria-hidden="true" />
             ) : previewKind(item.file.mimeType) === "download" ? (
               <File aria-hidden="true" />
             ) : (
@@ -296,7 +296,7 @@ export function QuickOpen({
                 {item.detail}
               </span>
             )}
-            <span className="palette-badge">{item.kind === "note" ? t("Note") : t("File")}</span>
+            <span className="palette-badge">{item.kind === "today" ? t("Today") : t("File")}</span>
           </button>
         ))}
       </div>

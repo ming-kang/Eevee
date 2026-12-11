@@ -4,12 +4,13 @@
 
 A proactive agent that delegates long-running work to background Workers you can watch and steer, and only interrupts you when it matters.
 
-You talk to a single Router, which shapes work into Tickets (with Markdown specifications and structured TODO checklists) and delegates each Ticket to a dedicated Worker running in parallel in the background. You can open any Worker at any time to read its full transcript and task logs, send it guidance, or stop it. Eevee is built on [Pi Durable](https://github.com/earendil-works/pi).
+You talk to a single Router, which shapes work into Tickets (with Markdown specifications and structured TODO checklists) and sends each Ticket to a dedicated Worker running in parallel in the background. The Worker writes progress, checked TODOs and its outcome back onto the Ticket. You can open any Ticket at any time to read its run transcript and task logs, send it guidance, or stop it. Eevee is built on [Pi Durable](https://github.com/earendil-works/pi).
 
 ## Features
 
-- **Router, Tickets, and Workers**: a read-only Router co-creates Tickets and coordinates work while dedicated Workers run in parallel in the background, each bound to its Ticket.
-- **Observable and steerable**: draft or edit Tickets, and inspect, guide, or stop any Worker or background task in real time.
+- **Router, Tickets, and Workers**: the Router researches and changes code itself, co-creates Tickets and coordinates work while dedicated Workers run in parallel in the background, one per Ticket. Finished runs land in `review` until the Router or you close them.
+- **Observable and steerable**: draft or edit Tickets, and inspect, guide, or stop any Ticket's run or background task in real time.
+- **Today**: one outline page per day for quick thoughts and to-dos, shared with the Router.
 - **Long-term memory**: a silent Dreamer organizes Router conversations into a binary forest that can be expanded one level at a time.
 - **Projects**: each project can bind multiple working directories and has its own memory and durable session store.
 - **Models and MCP**: configure named model profiles (`Quick`, `Balanced`, `Precise`), providers, models, MCP servers, and skills from the Web UI.

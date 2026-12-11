@@ -1,16 +1,9 @@
-import type {
-  Note,
-  ProjectState,
-  ProjectSummary,
-  ReadinessReport,
-  WorkspaceFile,
-} from "@eevee/protocol";
+import type { ProjectState, ProjectSummary, ReadinessReport, WorkspaceFile } from "@eevee/protocol";
 import type { ProjectStateStreamEvent, ProjectSummariesStreamEvent } from "@eevee/protocol/client";
 import {
-  BookOpen,
+  CalendarDays,
   ChevronDown,
   Command as CommandIcon,
-  FileText,
   Inbox as InboxIcon,
   MessageSquare,
   PanelLeftClose,
@@ -82,6 +75,7 @@ import type { SettingsSection } from "./settings.tsx";
 import { readStorage, removeStorage, writeStorage } from "./storage.ts";
 import { THEME_PRESETS, useTheme } from "./theme.ts";
 import { showToast } from "./toast.tsx";
+import { localTodayDate } from "./today-tree.ts";
 import { Empty, ErrorLine } from "./ui.tsx";
 import { clearProjectDrafts } from "./use-draft.ts";
 import { useWorkbenchLayout } from "./workbench-layout.ts";
@@ -135,10 +129,9 @@ function cleanupProjectClientState(id: string) {
   removeStorage(documentTabsKey(id));
 }
 
-const EMPTY_NOTES: Note[] = [];
+const EMPTY_TODAY: ProjectState["today"] = [];
 const EMPTY_INBOX: ProjectState["inbox"] = [];
 const EMPTY_TICKETS: ProjectState["tickets"] = [];
-const EMPTY_WORKERS: ProjectState["workers"] = [];
 
 type Overlay = "palette" | "quick-open" | "shortcuts";
 type AppDialog =
@@ -212,32 +205,30 @@ function Workbench({
       [project.id],
     ),
   );
-  const notes = state?.notes ?? EMPTY_NOTES;
-  const loadedNotes = state?.notes;
+  const today = state?.today ?? EMPTY_TODAY;
+  const loaded = state !== undefined;
   useEffect(() => {
-    if (!loadedNotes) return;
-    const noteIds = new Set(loadedNotes.map((note) => note.id));
+    if (!loaded) return;
     const workspaceIds = new Set(project.workspaces);
-    setDocuments((current) => pruneDocumentTabs(current, noteIds, workspaceIds));
-  }, [loadedNotes, project.workspaces]);
+    setDocuments((current) => pruneDocumentTabs(current, workspaceIds));
+  }, [loaded, project.workspaces]);
   useEffect(() => {
     if (removed) return;
     writeStorage(documentTabsKey(project.id), JSON.stringify(documents));
   }, [project.id, documents, removed]);
   const items = state?.inbox ?? EMPTY_INBOX;
   const tickets = state?.tickets ?? EMPTY_TICKETS;
-  const workers = state?.workers ?? EMPTY_WORKERS;
   const pending = useMemo(
     () => items.reduce((count, item) => count + (item.status === "pending" ? 1 : 0), 0),
     [items],
   );
-  const activeWork = useMemo(() => activeBoardWork(tickets, workers), [tickets, workers]);
+  const activeWork = useMemo(() => activeBoardWork(tickets), [tickets]);
   const detail = useMemo(
     () =>
       selection && (expanded || tab === "board")
-        ? resolveBoardSelection(selection, tickets, workers)
+        ? resolveBoardSelection(selection, tickets)
         : undefined,
-    [selection, expanded, tab, tickets, workers],
+    [selection, expanded, tab, tickets],
   );
   const detailExpanded = Boolean(detail && expanded);
   const detailDocked = Boolean(detail && !expanded);
@@ -444,13 +435,14 @@ function Workbench({
     return () => window.removeEventListener("keydown", shortcut);
   }, [togglePane, showInspector, drawerOpen, layout.closeInspector, navigate, removed]);
 
-  const openNote = useCallback(
-    (next: Note) => {
-      setDocuments((current) => openDocumentTab(current, { kind: "note", noteId: next.id }));
+  const openToday = useCallback(
+    (date: string) => {
+      setDocuments((current) => openDocumentTab(current, { kind: "today", date }));
       showInspector("document");
     },
     [showInspector],
   );
+  const openTodayNow = useCallback(() => openToday(localTodayDate()), [openToday]);
 
   const openFile = useCallback(
     (file: WorkspaceFile) => {
@@ -468,9 +460,7 @@ function Workbench({
   const openQuoteAnchor = useCallback(
     (anchor: QuoteAnchor) => {
       if (anchor.kind === "note") {
-        const note = notes.find((item) => item.id === anchor.id || item.id === `note-${anchor.id}`);
-        if (note) openNote(note);
-        else showToast("Quoted source is unavailable", quoteAnchorText(anchor));
+        showToast("Quoted source is unavailable", quoteAnchorText(anchor));
         return;
       }
       if (anchor.revision) return;
@@ -490,22 +480,8 @@ function Workbench({
         },
       );
     },
-    [notes, openNote, openFile, project.id],
+    [openFile, project.id],
   );
-
-  const newNote = useCallback(() => {
-    if (removed) return;
-    setDocuments((current) => {
-      const existing = current.tabs.find((item) => item.kind === "draft-note");
-      if (existing) return openDocumentTab(current, existing);
-      const draftId =
-        typeof crypto.randomUUID === "function"
-          ? crypto.randomUUID()
-          : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-      return openDocumentTab(current, { kind: "draft-note", draftId });
-    });
-    showInspector("document");
-  }, [removed, showInspector]);
 
   const buildCommands = (): Command[] => [
     ...projects.map((item) => ({
@@ -519,9 +495,9 @@ function Workbench({
     {
       id: "quick-open",
       group: t("Navigate"),
-      label: t("Quick open file or note"),
+      label: t("Quick open file or Today page"),
       keys: "Mod+P",
-      keywords: "quick open file note go to",
+      keywords: "quick open file today go to",
       run: () => setOverlay("quick-open"),
     },
     ...(
@@ -560,11 +536,11 @@ function Workbench({
       });
     }),
     {
-      id: "note",
-      group: t("Create"),
-      label: t("New note"),
-      keywords: "New Note 新建笔记",
-      run: newNote,
+      id: "today",
+      group: t("Navigate"),
+      label: t("Open Today"),
+      keywords: "Today notes 今日 笔记",
+      run: openTodayNow,
     },
     {
       id: "ticket",
@@ -840,29 +816,33 @@ function Workbench({
             </nav>
             <div className="notes-heading">
               <h2>
-                <BookOpen /> {t("Notes")}
+                <CalendarDays /> {t("Today")}
               </h2>
               <button
                 className="icon"
                 type="button"
-                aria-label={t("New note")}
-                disabled={action.busy || removed}
-                onClick={newNote}
+                aria-label={t("Open Today")}
+                title={t("Open Today")}
+                disabled={removed}
+                onClick={openTodayNow}
               >
                 <Plus />
               </button>
             </div>
             <div className="note-list">
-              {notes.map((item) => (
+              {today.map((item) => (
                 <button
                   className="row"
                   type="button"
-                  key={item.id}
-                  aria-current={tab === "document" && documents.active === `note:${item.id}`}
-                  onClick={() => openNote(item)}
+                  key={item.date}
+                  aria-current={tab === "document" && documents.active === `today:${item.date}`}
+                  onClick={() => openToday(item.date)}
                 >
-                  <FileText />
-                  <span className="truncate">{item.title}</span>
+                  <CalendarDays />
+                  <span className="grow truncate">{item.date}</span>
+                  {item.openTodos > 0 && (
+                    <span className="text-muted tabular-nums">{item.openTodos}</span>
+                  )}
                 </button>
               ))}
             </div>
@@ -905,9 +885,7 @@ function Workbench({
               project={project}
               enabled={!removed}
               projectIcon={projectIcon}
-              notes={notes}
               tickets={tickets}
-              workers={workers}
               openBoardItem={routerOpenBoardItem}
               running={state?.router.activity === "running"}
               failed={state?.router.activity === "failed"}
@@ -958,11 +936,10 @@ function Workbench({
         <PanelBoundary resetKeys={[project.id, tab, documents.active]}>
           <Inspector
             project={project}
-            notes={notes}
+            today={today}
             documents={documents}
             setDocuments={setDocuments}
             tickets={tickets}
-            workers={workers}
             tab={tab}
             setTab={setTab}
             creatingTicket={creatingTicket}
@@ -972,7 +949,7 @@ function Workbench({
             openBoardItem={inspectorOpenBoardItem}
             closed={layout.inspectorClosed}
             closePane={layout.mobile ? undefined : dismissInspector}
-            onNewNote={removed ? undefined : newNote}
+            onOpenToday={removed ? undefined : openTodayNow}
             quote={quote}
           />
         </PanelBoundary>
@@ -1043,10 +1020,10 @@ function Workbench({
         <Suspense fallback={null}>
           <QuickOpen
             projectId={project.id}
-            notes={notes}
+            today={today}
             openFiles={openFiles}
             openFile={openFile}
-            openNote={openNote}
+            openToday={openToday}
             close={() => setOverlay(undefined)}
           />
         </Suspense>
@@ -1058,17 +1035,17 @@ function Workbench({
 function ProjectBadges({ summary }: { summary: ProjectActivity[string] | undefined }) {
   const { t } = useI18n();
   if (!summary) return null;
-  const { runningWorkerCount, pendingInboxCount } = summary;
-  if (!runningWorkerCount && !pendingInboxCount) return null;
+  const { runningTicketCount, pendingInboxCount } = summary;
+  if (!runningTicketCount && !pendingInboxCount) return null;
   return (
     <span className="ml-auto flex shrink-0 items-center gap-2 text-xs tabular-nums">
-      {runningWorkerCount > 0 && (
+      {runningTicketCount > 0 && (
         <span
           className="flex items-center gap-1 text-muted"
-          title={t("{count} Workers running", { count: runningWorkerCount })}
+          title={t("{count} tickets running", { count: runningTicketCount })}
         >
           <span className="size-1.5 rounded-full bg-accent" aria-hidden="true" />
-          {runningWorkerCount}
+          {runningTicketCount}
         </span>
       )}
       {pendingInboxCount > 0 && (
@@ -1123,17 +1100,17 @@ export function App() {
           }),
           `inbox:${event.projectId}`,
         );
-      else if (event.kind === "worker-failed")
+      else if (event.kind === "ticket-failed")
         notifyAttention(
           "Eevee",
-          t("Worker failed in {project}", { project: projectName }),
-          `worker-failed:${event.projectId}`,
+          t("Ticket failed in {project}", { project: projectName }),
+          `ticket-failed:${event.projectId}`,
         );
       else
         notifyAttention(
           "Eevee",
-          t("Worker finished in {project}", { project: projectName }),
-          `worker-finished:${event.projectId}`,
+          t("Ticket finished in {project}", { project: projectName }),
+          `ticket-finished:${event.projectId}`,
         );
     }
   }, [activity, projects, t]);

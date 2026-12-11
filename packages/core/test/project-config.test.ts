@@ -9,6 +9,7 @@ import { AgentDoc } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import { openProject, type ProjectHandle } from "../src/index.ts";
 import { createProjectConfigCell } from "./project-config-fixture.ts";
+import { startTicket } from "./ticket-fixture.ts";
 
 async function waitFor(check: () => Promise<boolean>, description: string): Promise<void> {
   const deadline = Date.now() + 10_000;
@@ -43,7 +44,7 @@ test("project config changes reconfigure the Router and dispatch Workers immedia
     const routerModel = async () =>
       (await opened.harness.snapshot(AgentDoc, opened.root.id, BACKGROUND_CONTEXT))?.model;
 
-    const started = await opened.workers.dispatch({ description: "Queued", prompt: "queued-work" });
+    const started = await startTicket(opened, { title: "Queued", prompt: "queued-work" });
     assert.equal(started.status, "running");
     assert.deepEqual(await routerModel(), router);
 
@@ -54,8 +55,8 @@ test("project config changes reconfigure the Router and dispatch Workers immedia
     await opened.configApplied();
     assert.deepEqual(await routerModel(), { ...router, modelId: "faux-2" });
     await waitFor(
-      async () => (await opened.workers.get(started.id)).status === "finished",
-      "Worker finished without a start action",
+      async () => (await opened.tickets.get(started.id)).status === "review",
+      "Ticket reached review without a start action",
     );
   } finally {
     await project?.close();

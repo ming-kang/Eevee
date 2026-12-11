@@ -43,9 +43,7 @@ import {
   type WriteWorkspaceFileResponse,
   WriteWorkspaceFileResponseSchema,
 } from "../schemas/project.ts";
-import { type ListProjectTasksResponse, ListProjectTasksResponseSchema } from "../schemas/tasks.ts";
 import { buildQuery, type HttpTransport } from "./transport.ts";
-import type { ListTasksOptions } from "./workers.ts";
 
 export type ProjectStateStreamEvent =
   | { readonly type: "state"; readonly state: ProjectState }
@@ -326,18 +324,6 @@ export function createProjectsClient(transport: HttpTransport) {
       return transport.get(
         `/projects/${encodeURIComponent(projectId)}/files/tree${query}`,
         ProjectFileTreeResponseSchema,
-        opts?.signal,
-      );
-    },
-
-    listProjectTasks(
-      projectId: string,
-      opts?: ListTasksOptions,
-    ): Promise<ListProjectTasksResponse> {
-      const query = buildQuery({ status: opts?.status, limit: opts?.limit });
-      return transport.get(
-        `/projects/${encodeURIComponent(projectId)}/tasks${query}`,
-        ListProjectTasksResponseSchema,
         opts?.signal,
       );
     },

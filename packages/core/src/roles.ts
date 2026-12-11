@@ -8,15 +8,17 @@ import type {
 } from "@earendil-works/pi-durable";
 import { AGENT_EXTENSIONS, BASE_EXTENSION, type ModelChoice } from "@eevee/agent";
 import { MEMORY_EXTENSION } from "@eevee/memory";
-import { type ModelProfile, WORKER_DEFAULT_DISABLED_TOOLS } from "@eevee/protocol";
+import { DEFAULT_DISABLED_TOOLS, type ModelProfile } from "@eevee/protocol";
 import type { McpToolSource } from "./mcp-source.ts";
 
 export const ROUTER_EXTENSION = "eevee.router";
 export const WORKER_EXTENSION = "eevee.worker";
 
 export const ROUTER_EXTENSIONS = [
-  AGENT_EXTENSIONS.readonlyTools,
+  AGENT_EXTENSIONS.codingTools,
+  AGENT_EXTENSIONS.codemode,
   AGENT_EXTENSIONS.shellPaths,
+  AGENT_EXTENSIONS.tasks,
   MEMORY_EXTENSION,
   ROUTER_EXTENSION,
 ] as const;
@@ -30,17 +32,9 @@ export const WORKER_EXTENSIONS = [
   WORKER_EXTENSION,
 ] as const;
 
-export const ROUTER_COLLAB_TOOLS = [
-  "note",
-  "ticket",
-  "dispatch_worker",
-  "message_worker",
-  "list_workers",
-  "stop_worker",
-  "ask_user",
-] as const;
+export const ROUTER_COLLAB_TOOLS = ["ticket", "note", "ask_user"] as const;
 
-export const WORKER_COLLAB_TOOLS = ["ticket_progress"] as const;
+export const WORKER_COLLAB_TOOLS = ["ticket"] as const;
 
 export type ModelSlot = "router" | "worker" | "dreamer";
 export type ModelSlots = Partial<Record<ModelSlot, ModelChoice>>;
@@ -51,7 +45,7 @@ export type ToolPolicy = {
   readonly worker?: Readonly<Record<string, boolean>>;
 };
 
-export { WORKER_DEFAULT_DISABLED_TOOLS };
+export { DEFAULT_DISABLED_TOOLS };
 
 export type RoleSelection = {
   readonly snapshot: RegistrySnapshot;
@@ -67,15 +61,18 @@ export type RoleAgentOptions = RoleSelection & {
 };
 
 export const ROUTER_PREAMBLE =
-  "You are Router, the user's primary coordinator. Collaborate on Markdown Notes, track background work on the Ticket board, dispatch Workers, and use Inbox for decisions that need the user.";
+  "You are Router, the user's primary collaborator. Research and change code directly, keep today's notes with the user, shape larger work into Tickets and send each Ticket to its Worker, and use Inbox for decisions that need the user.";
 
 export const WORKER_PREAMBLE =
-  "You are a background Worker. Complete the assigned Ticket in the bound workspaces, update its progress when helpful, and report concisely.";
+  "You are the Worker for one Ticket. Complete it in the bound workspaces and report concisely.";
 
 export const DEFAULT_ROUTER_INSTRUCTIONS = `Keep synthesis and communication in your own hands. Notes are shared only with the user.
-Workers report back automatically; message them only while running or shortly after they finish.`;
+Research and small changes are yours to do directly; open a Ticket when the work should run in parallel, will take a long time, or deserves its own tracking.
+While a Ticket is running, avoid changing the files it is working on.
+A Ticket's Worker reports when its run ends; check review Tickets and close them with update status: done, and answer blocked ones with send.
+Check Today with note read at the start of a session, when the today line says it changed, and before suggesting what to do next.`;
 
-export const DEFAULT_WORKER_INSTRUCTIONS = `Complete the Router's request in the bound workspaces and verify your work. Use ticket_progress to note brief milestones on your Ticket. Your final reply is forwarded directly to the Router.`;
+export const DEFAULT_WORKER_INSTRUCTIONS = `Read your Ticket with ticket read, tick its to-dos and keep progress current with ticket update. If you cannot continue, set outcome: blocked, put the reason in progress, and finish your reply. Your final reply goes to the Router.`;
 
 export function parseModelSpec(spec: string, models: Models): ModelChoice | undefined {
   const separator = spec.indexOf("/");
@@ -119,11 +116,10 @@ export function resolveRoleToolFilters(
     for (const tool of extension.tools ?? []) registered.set(tool.name, tool);
   }
 
-  const disabled = new Set<string>(role === "worker" ? WORKER_DEFAULT_DISABLED_TOOLS : []);
+  const disabled = new Set<string>(DEFAULT_DISABLED_TOOLS);
   const overrides = role === "router" ? policy?.router : policy?.worker;
   const nestedOnly = new Set<string>();
   if (
-    role === "worker" &&
     overrides?.codemode !== false &&
     extensions.some((extension) => extension.name === AGENT_EXTENSIONS.codemode)
   ) {

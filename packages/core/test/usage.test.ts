@@ -32,6 +32,7 @@ import {
   projectDailyUsage,
 } from "../src/index.ts";
 import { createProjectConfigCell, type ProjectConfigCell } from "./project-config-fixture.ts";
+import { startTicket } from "./ticket-fixture.ts";
 
 type ProjectFixture = {
   readonly dir: string;
@@ -173,8 +174,8 @@ test("worker cached-compaction usage persists in CompactionUsageDoc and project.
     };
     fixture.faux.setResponses(responses(brain));
 
-    const started = await fixture.project.workers.dispatch({
-      description: "compactor",
+    const started = await startTicket(fixture.project, {
+      title: "compactor",
       prompt: `compaction-worker-task ${pad}`,
     });
 
@@ -293,13 +294,13 @@ test("changing workspaces in project config updates router cwd, rediscovery, and
     await fixture.project.root.waitForIdle(BACKGROUND_CONTEXT);
     assert.ok(secondSystem.includes("dir2-workspace-instructions-marker"));
 
-    const started = await fixture.project.workers.dispatch({
-      description: "mover",
+    const started = await startTicket(fixture.project, {
+      title: "mover",
       prompt: "mover-task",
     });
-    assert.equal(started.cwd, resolve(dir2));
+    assert.equal(started.run.cwd, resolve(dir2));
     await waitFor(
-      async () => (await fixture.project.workers.get(started.id)).status === "finished",
+      async () => (await fixture.project.tickets.get(started.id)).status === "review",
       "Worker report",
     );
   } finally {
@@ -348,8 +349,8 @@ test("projectDailyUsage persists watermarks in DailyUsageDoc, scans only unseen 
   });
 
   try {
-    const started = await fixture.project.workers.dispatch({
-      description: "Usage ticket",
+    const started = await startTicket(fixture.project, {
+      title: "Usage ticket",
       prompt: "Usage ticket",
     });
     const workerConvId = started.conversationId as ConversationId;

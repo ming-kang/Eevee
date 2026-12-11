@@ -144,6 +144,25 @@ async function hasNotification(conversation: Conversation): Promise<boolean> {
   return entries.some((entry) => entry.kind === TASK_NOTIFICATION_ENTRY_KIND);
 }
 
+test("TaskManager labels conversations through its labeler and falls back to the id", async () => {
+  const manager = new TaskManager();
+  try {
+    assert.equal(await manager.describeConversation(3 as ConversationId), "conv 3");
+    manager.setConversationLabeler((conversationId) =>
+      conversationId === 1 ? "Router" : undefined,
+    );
+    assert.equal(await manager.describeConversation(1 as ConversationId), "Router");
+    assert.equal(await manager.describeConversation(3 as ConversationId), "conv 3");
+    manager.setConversationLabeler(async () => 'Ticket tk-aaaaaaaa "Ship"');
+    assert.equal(
+      await manager.describeConversation(3 as ConversationId),
+      'Ticket tk-aaaaaaaa "Ship"',
+    );
+  } finally {
+    await manager.close();
+  }
+});
+
 test("clampReadBytes applies the read window bounds", () => {
   assert.equal(clampReadBytes(undefined), TASK_READ_DEFAULT_BYTES);
   assert.equal(clampReadBytes(Number.NaN), TASK_READ_DEFAULT_BYTES);

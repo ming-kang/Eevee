@@ -36,6 +36,9 @@
       "@eevee/engine": [
         "./packages/engine/src/index.ts"
       ],
+      "@eevee/engine/runtime": [
+        "./packages/engine/src/runtime.ts"
+      ],
       "@eevee/cli": [
         "./apps/cli/src/index.ts"
       ]

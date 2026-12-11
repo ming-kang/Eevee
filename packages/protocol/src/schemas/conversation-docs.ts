@@ -19,10 +19,10 @@ import {
   InboxKindSchema,
   TaskCancelReasonSchema,
   ThinkingLevelSchema,
+  TicketIdSchema,
   type UsageStatePayload,
   UsageStateSchema,
   validateWithSchema,
-  WorkerIdSchema,
 } from "./common.ts";
 
 export const TextContentBlockSchema = obj(
@@ -253,20 +253,20 @@ export const AgentDocPayloadSchema = obj(
 );
 export type AgentDocPayload = Static<typeof AgentDocPayloadSchema>;
 
-export const WorkerReportNoticeDataSchema = obj({
-  type: lit("worker_report"),
-  workerId: WorkerIdSchema,
+export const TicketReportNoticeDataSchema = obj({
+  type: lit("ticket_report"),
+  ticketId: TicketIdSchema,
+  status: oneOf(["review", "blocked", "failed", "stopped"]),
   conversationId: int({ minimum: 1 }),
-  answerEntryId: int({ minimum: 1 }),
-  ticketId: opt(str()),
+  answerEntryId: opt(int({ minimum: 1 })),
 });
-export type WorkerReportNoticeData = Static<typeof WorkerReportNoticeDataSchema>;
+export type TicketReportNoticeData = Static<typeof TicketReportNoticeDataSchema>;
 
 export const InboxAnsweredNoticeDataSchema = obj(
   {
     type: lit("inbox_answered"),
     inboxId: InboxIdSchema,
-    workerId: opt(WorkerIdSchema),
+    ticketId: opt(TicketIdSchema),
     kind: InboxKindSchema,
     answers: opt(arr(str())),
     response: opt(str()),
@@ -279,7 +279,7 @@ export const InboxDismissedNoticeDataSchema = obj(
   {
     type: lit("inbox_dismissed"),
     inboxId: InboxIdSchema,
-    workerId: opt(WorkerIdSchema),
+    ticketId: opt(TicketIdSchema),
     kind: InboxKindSchema,
   },
   { open: true },
@@ -287,8 +287,8 @@ export const InboxDismissedNoticeDataSchema = obj(
 export type InboxDismissedNoticeData = Static<typeof InboxDismissedNoticeDataSchema>;
 
 export const NoticeDataSchema = union([
-  WorkerReportNoticeDataSchema,
-  obj({ type: lit("worker_reports"), reports: arr(WorkerReportNoticeDataSchema) }),
+  TicketReportNoticeDataSchema,
+  obj({ type: lit("ticket_reports"), reports: arr(TicketReportNoticeDataSchema) }),
   InboxAnsweredNoticeDataSchema,
   InboxDismissedNoticeDataSchema,
 ]);

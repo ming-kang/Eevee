@@ -5,7 +5,7 @@ type SearchableCommand = {
 };
 
 export type QuickOpenCandidate = {
-  kind: "file" | "note";
+  kind: "file" | "today";
   name: string;
   path?: string;
 };

@@ -14,44 +14,42 @@ import type {
 import { discoverPromptTemplates, expandPromptTemplate } from "@eevee/agent";
 import {
   deduplicatedReceipt,
-  type ListWorkerTasksOptions,
+  type ListTasksOptions,
   type OutputReadOptions,
+  type ProjectTaskEvent,
+  type ProjectTaskWatch,
   type RouterSubmissionResult,
+  type TaskOwner,
 } from "@eevee/core";
 import {
   type AnswerInboxRequest,
   type CompactConversationRequest,
   type CompactConversationResponse,
-  type CreateNoteRequest,
   type CreateProjectRequest,
   type CreateTicketRequest,
-  type DeleteNoteResponse,
   type DeleteProjectResponse,
   type DeleteRequest,
   type DeleteTicketResponse,
-  type DispatchWorkerRequest,
+  type EditTodayRequest,
   EntriesQuerySchema,
   type EntryModelMessagePayload,
   type EntryRecordPayload,
   type GetProjectResponse,
   type InboxId,
   type InboxItemResponse,
-  type KillWorkerTaskResponse,
+  type KillTaskResponse,
   type ListEntriesResponse,
   type ListInboxResponse,
-  type ListNotesResponse,
   type ListProjectFilesResponse,
   type ListProjectTasksResponse,
   type ListPromptTemplatesResponse,
   ListTasksQuerySchema,
+  type ListTasksResponse,
   type ListTicketsResponse,
-  type ListWorkersResponse,
-  type ListWorkerTasksResponse,
+  type ListTodayResponse,
   type MemoryForestResponse,
   type MemorySearchResponse,
   type MemorySpanZoomResponse,
-  type MessageWorkerRequest,
-  type NoteResponse,
   type OkResponse,
   type ProjectDailyUsageResponse,
   type ProjectDetail,
@@ -65,17 +63,19 @@ import {
   type ProjectSummary,
   type ProjectUsageResponse,
   type PutProjectMemoryRequest,
-  type ReadWorkerTaskResponse,
+  type ReadTaskResponse,
   type RestoreRouterInputsResponse,
   type ScanOrder,
+  SearchTodayQuerySchema,
+  type SearchTodayResponse,
   type SendMessageRequest,
   type SendRouterMessageResponse,
+  type SendTicketRequest,
   type TicketResponse,
-  type UpdateNoteRequest,
+  type TodayPageResponse,
   type UpdateProjectRequest,
   type UpdateTicketRequest,
   validateTaskReadOptions as validateProtocolTaskReadOptions,
-  type WorkerResponse,
 } from "@eevee/protocol";
 import { type BlobContent, ProjectBlobStore } from "./conversation-blobs.ts";
 import { decodeCursor, encodeCursor } from "./cursor.ts";
@@ -102,10 +102,7 @@ import {
   searchProjectMemory,
 } from "./engine-memory.ts";
 import { expandMessageSkills } from "./engine-skills.ts";
-import {
-  subscribeWorkerTaskStream as subscribeCoreWorkerTaskStream,
-  type WorkerTaskStream,
-} from "./engine-task-stream.ts";
+import { type OwnedTaskStream, subscribeTaskStream } from "./engine-task-stream.ts";
 import { inProject, type ProjectOpsDeps } from "./project-ops-deps.ts";
 import { assertWorkspacesReady } from "./readiness.ts";
 import { KeyedSerialQueue } from "./serial-queue.ts";
@@ -160,11 +157,13 @@ export type ProjectsHandle = {
     window?: ConversationWindow,
   ): Promise<ConversationWatch>;
 
-  listNotes(projectId: string): Promise<ListNotesResponse>;
-  getNote(projectId: string, noteId: string): Promise<NoteResponse>;
-  createNote(projectId: string, input: CreateNoteRequest): Promise<NoteResponse>;
-  updateNote(projectId: string, noteId: string, input: UpdateNoteRequest): Promise<NoteResponse>;
-  deleteNote(projectId: string, noteId: string, input?: DeleteRequest): Promise<DeleteNoteResponse>;
+  listToday(projectId: string): Promise<ListTodayResponse>;
+  getToday(projectId: string, date: string): Promise<TodayPageResponse>;
+  editToday(projectId: string, date: string, input: EditTodayRequest): Promise<TodayPageResponse>;
+  searchToday(
+    projectId: string,
+    params: { readonly query?: string; readonly todo?: string },
+  ): Promise<SearchTodayResponse>;
   listTickets(projectId: string): Promise<ListTicketsResponse>;
   getTicket(projectId: string, ticketId: string): Promise<TicketResponse>;
   createTicket(projectId: string, input: CreateTicketRequest): Promise<TicketResponse>;
@@ -173,6 +172,11 @@ export type ProjectsHandle = {
     ticketId: string,
     input: UpdateTicketRequest,
   ): Promise<TicketResponse>;
+  sendTicket(
+    projectId: string,
+    ticketId: string,
+    input: SendTicketRequest,
+  ): Promise<TicketResponse>;
   deleteTicket(
     projectId: string,
     ticketId: string,
@@ -180,53 +184,44 @@ export type ProjectsHandle = {
   ): Promise<DeleteTicketResponse>;
   conversationBlobs(projectId: string): ProjectBlobStore;
   readBlob(projectId: string, blobId: string): Promise<BlobContent>;
-  listWorkers(projectId: string): Promise<ListWorkersResponse>;
-  getWorker(projectId: string, workerId: string): Promise<WorkerResponse>;
-  dispatchWorker(projectId: string, input: DispatchWorkerRequest): Promise<WorkerResponse>;
-  messageWorker(
-    projectId: string,
-    workerId: string,
-    input: MessageWorkerRequest,
-  ): Promise<WorkerResponse>;
-  stopWorker(projectId: string, workerId: string): Promise<WorkerResponse>;
   listInbox(projectId: string): Promise<ListInboxResponse>;
-  listWorkerEntries(
+  listTicketEntries(
     projectId: string,
-    workerId: string,
+    ticketId: string,
     params?: ListEntriesParams,
   ): Promise<ListEntriesResponse>;
-  watchWorker(
+  watchTicket(
     projectId: string,
-    workerId: string,
+    ticketId: string,
     context?: Context,
     window?: ConversationWindow,
   ): Promise<ConversationWatch>;
   listProjectTasks(
     projectId: string,
-    options?: ListWorkerTasksOptions,
+    options?: ListTasksOptions,
   ): Promise<ListProjectTasksResponse>;
-  listWorkerTasks(
+  listTasks(
     projectId: string,
-    workerId: string,
-    options?: ListWorkerTasksOptions,
-  ): Promise<ListWorkerTasksResponse>;
-  readWorkerTask(
+    owner: TaskOwner,
+    options?: ListTasksOptions,
+  ): Promise<ListTasksResponse>;
+  readTask(
     projectId: string,
-    workerId: string,
+    owner: TaskOwner,
     taskId: string,
     options?: OutputReadOptions,
-  ): Promise<ReadWorkerTaskResponse>;
-  subscribeWorkerTaskStream(
+  ): Promise<ReadTaskResponse>;
+  subscribeTaskStream(
     projectId: string,
-    workerId: string,
+    owner: TaskOwner,
     taskId: string,
     options?: OutputReadOptions,
-  ): Promise<WorkerTaskStream>;
-  killWorkerTask(
+  ): Promise<OwnedTaskStream>;
+  killTask(projectId: string, owner: TaskOwner, taskId: string): Promise<KillTaskResponse>;
+  watchProjectTasks(
     projectId: string,
-    workerId: string,
-    taskId: string,
-  ): Promise<KillWorkerTaskResponse>;
+    listener: (event: ProjectTaskEvent) => void,
+  ): Promise<ProjectTaskWatch>;
 
   answerInbox(
     projectId: string,
@@ -574,21 +569,23 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
     watchRouter: (projectId, context = BACKGROUND_CONTEXT, window) =>
       inProject(deps, projectId, (handle) => handle.router.watch(context, window)),
 
-    listNotes: (projectId) =>
-      inProject(deps, projectId, async (handle) => ({ notes: await handle.notes.list() })),
-    getNote: (projectId, id) =>
-      inProject(deps, projectId, async (handle) => ({ note: await handle.notes.get(id) })),
-    createNote: (projectId, input) =>
-      inProject(deps, projectId, async (handle) => ({ note: await handle.notes.create(input) })),
-    updateNote: (projectId, id, input) =>
+    listToday: (projectId) =>
+      inProject(deps, projectId, async (handle) => ({ pages: await handle.today.list() })),
+    getToday: (projectId, date) =>
+      inProject(deps, projectId, async (handle) => ({ page: await handle.today.get(date) })),
+    editToday: (projectId, date, input) =>
       inProject(deps, projectId, async (handle) => ({
-        note: await handle.notes.update(id, input),
+        page: await handle.today.edit(date, input),
       })),
-    deleteNote: (projectId, id, input) =>
-      inProject(deps, projectId, async (handle) => ({
-        ok: true,
-        id: await handle.notes.delete(id, BACKGROUND_CONTEXT, input),
-      })),
+    searchToday: guardAsync(assertOpen, async (projectId, params) => {
+      const validated = parseQueryParams(SearchTodayQuerySchema, params);
+      return inProject(deps, projectId, async (handle) => ({
+        matches: await handle.today.search({
+          ...(validated.query === undefined ? {} : { query: validated.query }),
+          ...(validated.todo === undefined ? {} : { todo: validated.todo }),
+        }),
+      }));
+    }),
     listTickets: (projectId) =>
       inProject(deps, projectId, async (handle) => ({ tickets: await handle.tickets.list() })),
     getTicket: (projectId, id) =>
@@ -601,6 +598,10 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       inProject(deps, projectId, async (handle) => ({
         ticket: await handle.tickets.update(id, input),
       })),
+    sendTicket: (projectId, id, input) =>
+      inProject(deps, projectId, async (handle) => ({
+        ticket: await handle.tickets.send(id, input.content),
+      })),
     deleteTicket: (projectId, id, input) =>
       inProject(deps, projectId, async (handle) => ({
         ok: true,
@@ -608,74 +609,62 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       })),
     conversationBlobs: guardSync(assertOpen, (projectId) => blobsFor(projectId)),
     readBlob: guardAsync(assertOpen, (projectId, blobId) => blobsFor(projectId).read(blobId)),
-    listWorkers: (projectId) =>
-      inProject(deps, projectId, async (handle) => ({ workers: await handle.workers.list() })),
-    getWorker: (projectId, id) =>
-      inProject(deps, projectId, async (handle) => ({ worker: await handle.workers.get(id) })),
-    dispatchWorker: (projectId, input) =>
-      inProject(deps, projectId, async (handle) => ({
-        worker: await handle.workers.dispatch(input),
-      })),
-    messageWorker: (projectId, id, input) =>
-      inProject(deps, projectId, async (handle) => ({
-        worker: await handle.workers.message(id, input.content),
-      })),
-    stopWorker: (projectId, id) =>
-      inProject(deps, projectId, async (handle) => ({ worker: await handle.workers.stop(id) })),
     listInbox: (projectId) =>
       inProject(deps, projectId, async (handle) => ({ inbox: await handle.inbox.list() })),
 
-    listWorkerEntries: guardAsync(assertOpen, async (projectId, workerId, params = {}) => {
+    listTicketEntries: guardAsync(assertOpen, async (projectId, ticketId, params = {}) => {
       const { query, limit, cursor } = prepareEntriesQuery(params);
       return inProject(deps, projectId, async (handle) =>
         blobsFor(projectId).project(
           toEntriesPage(
-            await handle.workers.entries(workerId, query, limit, cursor, BACKGROUND_CONTEXT),
+            await handle.tickets.entries(ticketId, query, limit, cursor, BACKGROUND_CONTEXT),
           ),
         ),
       );
     }),
 
-    watchWorker: (projectId, workerId, context = BACKGROUND_CONTEXT, window) =>
-      inProject(deps, projectId, (handle) => handle.workers.watch(workerId, context, window)),
+    watchTicket: (projectId, ticketId, context = BACKGROUND_CONTEXT, window) =>
+      inProject(deps, projectId, (handle) => handle.tickets.watch(ticketId, context, window)),
 
     listProjectTasks: guardAsync(assertOpen, async (projectId, options) => {
       const validated =
         options === undefined ? undefined : parseQueryParams(ListTasksQuerySchema, options);
       return inProject(deps, projectId, async (handle) => ({
-        tasks: [...(await handle.workers.listProjectTasks(validated, BACKGROUND_CONTEXT))],
+        tasks: [...(await handle.backgroundTasks.listProject(validated, BACKGROUND_CONTEXT))],
       }));
     }),
 
-    listWorkerTasks: guardAsync(assertOpen, async (projectId, workerId, options) => {
+    listTasks: guardAsync(assertOpen, async (projectId, owner, options) => {
       const validated =
         options === undefined ? undefined : parseQueryParams(ListTasksQuerySchema, options);
       return inProject(deps, projectId, async (handle) => ({
-        tasks: [...(await handle.workers.listTasks(workerId, validated, BACKGROUND_CONTEXT))],
+        tasks: [...(await handle.backgroundTasks.list(owner, validated, BACKGROUND_CONTEXT))],
       }));
     }),
 
-    readWorkerTask: guardAsync(assertOpen, async (projectId, workerId, taskId, options) => {
+    readTask: guardAsync(assertOpen, async (projectId, owner, taskId, options) => {
       validateTaskReadOptions(options);
       return inProject(deps, projectId, (handle) =>
-        handle.workers.readTask(workerId, taskId, options, BACKGROUND_CONTEXT),
+        handle.backgroundTasks.read(owner, taskId, options, BACKGROUND_CONTEXT),
       );
     }),
 
-    subscribeWorkerTaskStream: guardAsync(
-      assertOpen,
-      async (projectId, workerId, taskId, options) => {
-        validateTaskReadOptions(options);
-        return inProject(deps, projectId, (handle) =>
-          subscribeCoreWorkerTaskStream(handle, workerId, taskId, options),
-        );
-      },
-    ),
+    subscribeTaskStream: guardAsync(assertOpen, async (projectId, owner, taskId, options) => {
+      validateTaskReadOptions(options);
+      return inProject(deps, projectId, (handle) =>
+        subscribeTaskStream(handle, owner, taskId, options),
+      );
+    }),
 
-    killWorkerTask: (projectId, workerId, taskId) =>
+    killTask: (projectId, owner, taskId) =>
       inProject(deps, projectId, async (handle) => ({
-        task: await handle.workers.killTask(workerId, taskId, BACKGROUND_CONTEXT),
+        task: await handle.backgroundTasks.kill(owner, taskId, BACKGROUND_CONTEXT),
       })),
+
+    watchProjectTasks: (projectId, listener) =>
+      inProject(deps, projectId, (handle) =>
+        handle.backgroundTasks.watchProject(listener, BACKGROUND_CONTEXT),
+      ),
 
     answerInbox: (projectId, inboxId, input) =>
       inProject(deps, projectId, async (handle) => ({

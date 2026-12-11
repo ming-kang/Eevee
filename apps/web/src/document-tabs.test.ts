@@ -4,17 +4,15 @@ import {
   closeDocumentTab,
   type DocumentTab,
   type DocumentTabs,
-  deriveNoteTitle,
   documentTabId,
   documentTabsKey,
   openDocumentTab,
   parseDocumentTabs,
   pruneDocumentTabs,
-  replaceDocumentTab,
 } from "./document-tabs.ts";
 
 const empty: DocumentTabs = { tabs: [], active: null };
-const note: DocumentTab = { kind: "note", noteId: "weekly" };
+const note: DocumentTab = { kind: "today", date: "2026-12-11" };
 const file = {
   kind: "file",
   workspaceId: "workspace-a",
@@ -32,7 +30,7 @@ const otherFile = { ...file, workspaceId: "workspace-b" };
 test("opens new tabs in order and focuses an existing tab without duplicating it", () => {
   const documents = [note, file, otherFile].reduce(openDocumentTab, empty);
   const focused = openDocumentTab(documents, note);
-  assert.deepEqual(focused, { tabs: [note, file, otherFile], active: "note:weekly" });
+  assert.deepEqual(focused, { tabs: [note, file, otherFile], active: "today:2026-12-11" });
   const updated = { ...file, file: { ...file.file, size: 304 } };
   assert.deepEqual(openDocumentTab(focused, updated), {
     tabs: [note, updated, otherFile],
@@ -74,18 +72,14 @@ test("closing the active tab selects its next neighbor, then previous, then File
   assert.deepEqual(closeDocumentTab(previous, documentTabId(note)), empty);
 });
 
-test("prunes deleted notes and removed workspaces without losing surviving tabs", () => {
-  const documents = [file, note, otherFile, note].reduce(openDocumentTab, empty);
-  assert.deepEqual(pruneDocumentTabs(documents, new Set(), new Set([file.workspaceId])), {
-    tabs: [file],
-    active: documentTabId(file),
+test("prunes removed workspaces while keeping Today tabs", () => {
+  const documents = [file, note, otherFile].reduce(openDocumentTab, empty);
+  assert.deepEqual(pruneDocumentTabs(documents, new Set([file.workspaceId])), {
+    tabs: [file, note],
+    active: documentTabId(note),
   });
   assert.equal(
-    pruneDocumentTabs(
-      documents,
-      new Set([note.noteId]),
-      new Set([file.workspaceId, otherFile.workspaceId]),
-    ),
+    pruneDocumentTabs(documents, new Set([file.workspaceId, otherFile.workspaceId])),
     documents,
   );
 });
@@ -115,24 +109,13 @@ test("parses project-scoped storage and normalizes invalid, duplicate, and stale
   }
 });
 
-test("supports local draft-note tabs, in-place promotion, pruning, and title derivation", () => {
-  const draft: DocumentTab = { kind: "draft-note", draftId: "draft-1" };
-  const opened = [file, draft, otherFile].reduce(openDocumentTab, empty);
-  const focused = openDocumentTab(opened, draft);
-  assert.equal(focused.active, "draft-note:draft-1");
-
-  const pruned = pruneDocumentTabs(focused, new Set(), new Set([file.workspaceId]));
-  assert.deepEqual(pruned, { tabs: [file, draft], active: "draft-note:draft-1" });
-
-  const promoted = replaceDocumentTab(pruned, documentTabId(draft), note);
-  assert.deepEqual(promoted, { tabs: [file, note], active: "note:weekly" });
-
-  assert.deepEqual(parseDocumentTabs(JSON.stringify(focused)), {
-    tabs: [file, otherFile],
-    active: null,
-  });
-
-  assert.equal(deriveNoteTitle("# Research Plan\nbody", "Untitled"), "Research Plan");
-  assert.equal(deriveNoteTitle("\n\n- [ ] Check baselines\nmore", "Untitled"), "Check baselines");
-  assert.equal(deriveNoteTitle("   \n\t ", "Untitled"), "Untitled");
+test("drops saved Today tabs whose date is malformed", () => {
+  assert.deepEqual(
+    parseDocumentTabs(
+      JSON.stringify({
+        tabs: [note, { kind: "today", date: "yesterday" }, { kind: "note", noteId: "x" }],
+      }),
+    ),
+    { tabs: [note], active: null },
+  );
 });

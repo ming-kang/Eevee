@@ -59,8 +59,8 @@ for (const phase of ["marked", "renamed"] as const) {
       oldStorageId = storageId;
       const oldPaths = projectPaths(layout, storageId);
       assert.equal(await readFile(join(oldPaths.dir, ".owner"), "utf8"), storageId);
-      await engine.projects.createNote(project.id, { title: "Old project data" });
-      assert.equal((await engine.projects.listNotes(project.id)).notes.length, 1);
+      await engine.projects.createTicket(project.id, { title: "Old project data" });
+      assert.equal((await engine.projects.listTickets(project.id)).tickets.length, 1);
       const deletion = engine.store.markProjectDeleting(project.id);
       assert.ok(deletion);
       assert.deepEqual(engine.projects.list(), []);
@@ -82,7 +82,7 @@ for (const phase of ["marked", "renamed"] as const) {
       const recreated = await reopened.projects.create(input);
       assert.equal(recreated.id, "con");
       assert.notEqual(reopened.store.getProjectStorageId(recreated.id), oldStorageId);
-      assert.deepEqual(await reopened.projects.listNotes(recreated.id), { notes: [] });
+      assert.deepEqual(await reopened.projects.listTickets(recreated.id), { tickets: [] });
     } finally {
       await reopened.close();
     }
@@ -133,7 +133,7 @@ test("unreadable project documents are isolated from listing, recovery and readi
     assert.deepEqual(engine.projects.list(), [healthy]);
     await engine.recoverProjects();
     assert.deepEqual(await engine.ready(), { ready: true, issues: [] });
-    assert.deepEqual(await engine.projects.listNotes(healthy.id), { notes: [] });
+    assert.deepEqual(await engine.projects.listTickets(healthy.id), { tickets: [] });
     await assert.rejects(engine.openProject("newer"), isNotFound);
   } finally {
     await engine.close();

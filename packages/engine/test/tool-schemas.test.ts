@@ -72,13 +72,13 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
   });
   const router = createRouterExtension({
     config,
-    dispatch: async () => {
+    create: async () => {
       throw new Error("unused");
     },
-    message: async () => {
+    update: async () => {
       throw new Error("unused");
     },
-    stop: async () => {
+    send: async () => {
       throw new Error("unused");
     },
   });
@@ -113,12 +113,10 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
       ...(mcpView.extension().tools ?? []),
       ...mcpResources,
     ];
-    assert.ok(allTools.length >= 24, `expected at least 24 built-in tools, got ${allTools.length}`);
+    assert.ok(allTools.length >= 22, `expected at least 22 built-in tools, got ${allTools.length}`);
     for (const tool of allTools) {
       assertProviderCompatibleTool(tool);
-      if (
-        ["dispatch_worker", "message_worker", "stop_worker", "ticket_progress"].includes(tool.name)
-      ) {
+      if (["ticket", "note"].includes(tool.name)) {
         const parameters = tool.parameters;
         assert.ok(isRecord(parameters) && isRecord(parameters.properties));
         for (const [field, schema] of Object.entries(parameters.properties)) {

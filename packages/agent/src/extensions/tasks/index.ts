@@ -95,6 +95,7 @@ export {
 } from "./output.ts";
 export {
   type ActiveTaskEntry,
+  type ConversationLabeler,
   cleanupLog,
   createTaskManager,
   DEFAULT_MAX_ACTIVE_PER_CONVERSATION,

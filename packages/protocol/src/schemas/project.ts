@@ -24,9 +24,8 @@ import {
   UsageStateSchema,
 } from "./common.ts";
 import { InboxItemSchema } from "./inbox.ts";
-import { NoteSchema } from "./note.ts";
 import { TicketSchema } from "./ticket.ts";
-import { WorkerSchema } from "./worker.ts";
+import { TodaySummarySchema } from "./today.ts";
 
 export * from "./conversation.ts";
 
@@ -99,9 +98,8 @@ export const ProjectStateSchema = obj({
   projectId: ProjectIdSchema,
   version: int({ minimum: 0 }),
   router: RouterSummarySchema,
-  notes: arr(NoteSchema),
+  today: arr(TodaySummarySchema),
   tickets: arr(TicketSchema),
-  workers: arr(WorkerSchema),
   inbox: arr(InboxItemSchema),
   quiescent: opt(bool()),
 });
@@ -115,7 +113,7 @@ export type ProjectStateRemovedEvent = Static<typeof ProjectStateRemovedEventSch
 export const ProjectActivitySummarySchema = obj({
   projectId: ProjectIdSchema,
   routerActivity: RouterActivitySchema,
-  runningWorkerCount: int({ minimum: 0 }),
+  runningTicketCount: int({ minimum: 0 }),
   pendingInboxCount: int({ minimum: 0 }),
   failedCount: int({ minimum: 0 }),
   quiescent: opt(bool()),

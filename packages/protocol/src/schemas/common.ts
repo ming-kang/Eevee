@@ -25,8 +25,19 @@ export const API_PREFIX = "/api" as const;
 export const ProjectIdSchema = str({ pattern: "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$" });
 export type ProjectId = Static<typeof ProjectIdSchema>;
 
-export const WorkerIdSchema = str({ pattern: "^worker-[1-9][0-9]*$" });
-export type WorkerId = Static<typeof WorkerIdSchema>;
+export const TicketIdSchema = str({ pattern: "^tk-[a-z0-9]{8}$" });
+export type TicketId = Static<typeof TicketIdSchema>;
+
+export const EntryRefSchema = obj({
+  conversationId: int({ minimum: 1 }),
+  entryId: int({ minimum: 1 }),
+});
+export type EntryRef = Static<typeof EntryRefSchema>;
+
+export const RevisionSchema = int({ minimum: 1 });
+
+export const DeleteRequestSchema = obj({ expectedRevision: opt(RevisionSchema) });
+export type DeleteRequest = Static<typeof DeleteRequestSchema>;
 
 export const InboxIdSchema = str({ pattern: "^inb-[1-9][0-9]*$" });
 export type InboxId = Static<typeof InboxIdSchema>;
@@ -127,19 +138,19 @@ export const ToolsSettingsSchema = obj({
 });
 export type ToolsSettings = Static<typeof ToolsSettingsSchema>;
 
-export const ROUTER_TOGGLEABLE_TOOLS = ["read", "ls", "find", "grep"] as const;
-export const WORKER_TOGGLEABLE_TOOLS = [
+export const TOGGLEABLE_TOOLS = [
   "read",
   "write",
   "edit",
   "bash",
   "powershell",
+  "codemode",
   "tasks",
   "ls",
   "find",
   "grep",
 ] as const;
-export const WORKER_DEFAULT_DISABLED_TOOLS = ["powershell", "ls", "find", "grep"] as const;
+export const DEFAULT_DISABLED_TOOLS = ["powershell", "ls", "find", "grep"] as const;
 
 export const ApiErrorSchema = obj({
   code: str({ minLength: 1 }),

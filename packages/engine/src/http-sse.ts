@@ -5,7 +5,7 @@ import type {
   ConversationWatch,
   ConversationWindow,
 } from "@earendil-works/pi-durable";
-import { deriveProjectActivitySummary } from "@eevee/core";
+import { deriveProjectActivitySummary, type ProjectTaskEvent, type TaskOwner } from "@eevee/core";
 import type { Engine, LoginSseFrame, PoolStateEvent } from "./engine.ts";
 import type { StreamTaskQuery } from "./http-io.ts";
 
@@ -38,20 +38,25 @@ export type SseStreamHandlers = {
     projectId: string,
     window: ConversationWindow | undefined,
   ) => Promise<void>;
-  readonly handleWorkerStream: (
+  readonly handleTicketStream: (
     req: IncomingMessage,
     res: ServerResponse,
     projectId: string,
-    workerId: string,
+    ticketId: string,
     window: ConversationWindow | undefined,
   ) => Promise<void>;
   readonly handleTaskStream: (
     req: IncomingMessage,
     res: ServerResponse,
     projectId: string,
-    workerId: string,
+    owner: TaskOwner,
     taskId: string,
     query: StreamTaskQuery,
+  ) => Promise<void>;
+  readonly handleProjectTasksStream: (
+    req: IncomingMessage,
+    res: ServerResponse,
+    projectId: string,
   ) => Promise<void>;
   readonly handleLoginStream: (
     req: IncomingMessage,
@@ -546,37 +551,58 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
     );
   }
 
-  function handleWorkerStream(
+  function handleTicketStream(
     req: IncomingMessage,
     res: ServerResponse,
     projectId: string,
-    workerId: string,
+    ticketId: string,
     window: ConversationWindow | undefined,
   ): Promise<void> {
     return handleWatchStream(
       req,
       res,
       projectId,
-      (ctx, scope) => engine.projects.watchWorker(projectId, workerId, ctx, scope),
+      (ctx, scope) => engine.projects.watchTicket(projectId, ticketId, ctx, scope),
       window,
     );
+  }
+
+  async function handleProjectTasksStream(
+    req: IncomingMessage,
+    res: ServerResponse,
+    projectId: string,
+  ): Promise<void> {
+    await new SseStream(req, res, deps).run(async (stream) => {
+      const pending: ProjectTaskEvent[] = [];
+      let ready = false;
+      const watch = await engine.projects.watchProjectTasks(projectId, (event) => {
+        if (stream.ended) return;
+        if (!ready) {
+          pending.push(event);
+          return;
+        }
+        stream.send("task", event);
+      });
+      stream.addDisposer(() => watch.stop());
+      if (!stream.open({ onServerClose: () => END_CLOSED_FRAME })) return;
+      stream.flush();
+      stream.send("snapshot", { tasks: watch.tasks });
+      ready = true;
+      for (const event of pending) stream.send("task", event);
+      pending.length = 0;
+    });
   }
 
   async function handleTaskStream(
     req: IncomingMessage,
     res: ServerResponse,
     projectId: string,
-    workerId: string,
+    owner: TaskOwner,
     taskId: string,
     query: StreamTaskQuery,
   ): Promise<void> {
     await new SseStream(req, res, deps).run(async (stream) => {
-      const taskStream = await engine.projects.subscribeWorkerTaskStream(
-        projectId,
-        workerId,
-        taskId,
-        query,
-      );
+      const taskStream = await engine.projects.subscribeTaskStream(projectId, owner, taskId, query);
       stream.addDisposer(() => taskStream.close());
 
       if (!stream.open({ onServerClose: () => END_CLOSED_FRAME })) return;
@@ -607,8 +633,9 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
     handleProjectSummariesStream,
     handleProjectStateStream,
     handleRouterStream,
-    handleWorkerStream,
+    handleTicketStream,
     handleTaskStream,
+    handleProjectTasksStream,
     handleLoginStream,
   };
 }

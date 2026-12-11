@@ -15,7 +15,6 @@ import {
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
-import { ProjectIndexDoc, WorkerDoc } from "../src/docs.ts";
 import { openProject } from "../src/index.ts";
 import { createProjectConfigCell } from "./project-config-fixture.ts";
 
@@ -32,7 +31,16 @@ function messageText(message: Message): string {
   return "";
 }
 
-test("Router note, ticket, and split worker tools validate parameters and execute end-to-end", async () => {
+async function waitFor(check: () => Promise<boolean>, description: string): Promise<void> {
+  const deadline = Date.now() + 15_000;
+  for (;;) {
+    if (await check()) return;
+    assert.ok(Date.now() < deadline, `timed out waiting for ${description}`);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
+test("Router note and ticket tools validate parameters and execute end-to-end", async () => {
   const dir = await mkdtemp(join(tmpdir(), "eevee-core-router-tools-"));
   const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
   const models = createModels();
@@ -40,23 +48,24 @@ test("Router note, ticket, and split worker tools validate parameters and execut
 
   let step = 0;
   let createdTicketId = "";
-  let dispatchedWorkerId = "";
-  const historicalWorkerId = "worker-9000";
-  const historicalReport = `${"Old report heading ".repeat(100)}END OF REPORT`;
+  let noteId = "";
 
   const responder: FauxResponseFactory = (context) => {
     const last = lastNonSystem(context);
     if (last?.role === "user" && messageText(last).includes("worker-job")) {
       return fauxAssistantMessage("worker-complete");
     }
+    if (last?.role === "user" && messageText(last).includes("ping")) {
+      return fauxAssistantMessage("pong");
+    }
     for (const message of context.messages) {
       if (message.role !== "toolResult" || message.isError) continue;
       const text = messageText(message);
       if (message.toolName === "ticket") {
-        createdTicketId = /^Created (tk-\w+) \|/.exec(text)?.[1] ?? createdTicketId;
+        createdTicketId = /^Created draft (tk-\w+) \|/.exec(text)?.[1] ?? createdTicketId;
       }
-      if (message.toolName === "dispatch_worker") {
-        dispatchedWorkerId = /^Dispatched (worker-\d+) /.exec(text)?.[1] ?? dispatchedWorkerId;
+      if (message.toolName === "note") {
+        noteId = /^Added (n-\w+)/.exec(text)?.[1] ?? noteId;
       }
     }
     if (last?.role === "user" && messageText(last).includes("worker-complete")) {
@@ -68,10 +77,10 @@ test("Router note, ticket, and split worker tools validate parameters and execut
         return fauxAssistantMessage(
           [
             fauxToolCall("note", { action: "read" }),
-            fauxToolCall("note", { action: "create", title: "Plan", content: "v1" }),
-            fauxToolCall("ticket", { action: "create" }),
+            fauxToolCall("note", { action: "edit", text: "- [ ] Plan v1" }),
+            fauxToolCall("ticket", { action: "update" }),
             fauxToolCall("ticket", {
-              action: "create",
+              action: "update",
               title: "Audit",
               profile: "Quick",
               body: "Private ticket body",
@@ -82,27 +91,31 @@ test("Router note, ticket, and split worker tools validate parameters and execut
       case 1:
         return fauxAssistantMessage(
           [
-            fauxToolCall("note", { action: "update", reference: "Plan", content: "v2" }),
-            fauxToolCall("ticket", { action: "update", ticketId: createdTicketId, profile: null }),
+            fauxToolCall("note", { action: "edit", nodeId: noteId, text: "Plan v2", todo: "done" }),
+            fauxToolCall("ticket", { action: "update", ticketId: createdTicketId, profile: "" }),
+            fauxToolCall("ticket", { action: "send", ticketId: createdTicketId }),
           ],
           { stopReason: "toolUse" },
         );
       case 2:
         return fauxAssistantMessage(
-          [fauxToolCall("dispatch_worker", { ticketId: createdTicketId, prompt: "worker-job" })],
+          [
+            fauxToolCall("ticket", {
+              action: "send",
+              ticketId: createdTicketId,
+              message: "worker-job",
+            }),
+          ],
           { stopReason: "toolUse" },
         );
       case 3:
         return fauxAssistantMessage(
           [
-            fauxToolCall("note", { action: "list" }),
+            fauxToolCall("note", { action: "search", query: "plan" }),
+            fauxToolCall("note", { action: "search", todo: "none" }),
             fauxToolCall("ticket", { action: "list" }),
             fauxToolCall("ticket", { action: "read", ticketId: "bad-id" }),
-            fauxToolCall("list_workers", {}),
-            fauxToolCall("list_workers", { workerId: historicalWorkerId }),
-            fauxToolCall("list_workers", { workerId: "bad-id" }),
-            fauxToolCall("message_worker", { workerId: dispatchedWorkerId, content: "ping" }),
-            fauxToolCall("stop_worker", { workerId: dispatchedWorkerId }),
+            fauxToolCall("ticket", { action: "read", ticketId: createdTicketId }),
           ],
           { stopReason: "toolUse" },
         );
@@ -127,20 +140,11 @@ test("Router note, ticket, and split worker tools validate parameters and execut
   });
 
   try {
-    await project.harness.commit(async (tx) => {
-      (await tx.doc(ProjectIndexDoc)).workerIds.push(historicalWorkerId);
-      (await tx.doc(WorkerDoc, historicalWorkerId, null)).worker = {
-        id: historicalWorkerId,
-        conversationId: 9000,
-        status: "finished",
-        description: "Historical Worker",
-        cwd: dir,
-        report: historicalReport,
-        createdAt: 1,
-        updatedAt: 1,
-      };
-    }, BACKGROUND_CONTEXT);
     await project.router.send("exercise router tools");
+    await waitFor(
+      async () => (await project.tickets.list()).some((ticket) => ticket.status === "review"),
+      "Ticket report",
+    );
     await project.root.waitForIdle(BACKGROUND_CONTEXT);
 
     const page = await project.root.entries(
@@ -159,22 +163,23 @@ test("Router note, ticket, and split worker tools validate parameters and execut
         })),
     );
 
-    const notes = await project.notes.list();
-    assert.equal(notes.length, 1);
-    assert.equal(notes[0]?.title, "Plan");
-    assert.equal(notes[0]?.content, "v2");
+    const today = await project.today.get();
+    assert.equal(today.nodes.length, 1);
+    assert.equal(today.nodes[0]?.id, noteId);
+    assert.equal(today.nodes[0]?.text, "Plan v2");
+    assert.equal(today.nodes[0]?.todo, "done");
 
     const tickets = await project.tickets.list();
     assert.equal(tickets.length, 1);
+    assert.equal(tickets[0]?.id, createdTicketId);
     assert.equal(tickets[0]?.title, "Audit");
     assert.equal(tickets[0]?.profile, undefined);
+    assert.equal(tickets[0]?.status, "review");
+    assert.equal(tickets[0]?.report?.text, "worker-complete");
 
     assert.ok(
       toolResults.some(
-        (entry) =>
-          entry.name === "note" &&
-          entry.isError &&
-          entry.text.includes("reference is required when action='read'"),
+        (entry) => entry.name === "note" && !entry.isError && entry.text.startsWith("Notes for "),
       ),
     );
     assert.ok(
@@ -182,45 +187,38 @@ test("Router note, ticket, and split worker tools validate parameters and execut
         (entry) =>
           entry.name === "ticket" &&
           entry.isError &&
-          entry.text.includes("title is required when action='create'"),
-      ),
-    );
-    assert.ok(toolResults.some((entry) => entry.name === "dispatch_worker" && !entry.isError));
-    assert.ok(toolResults.some((entry) => entry.name === "list_workers" && !entry.isError));
-    const workerOutputs = toolResults.filter(
-      (entry) => entry.name === "list_workers" && !entry.isError,
-    );
-    const preview = workerOutputs
-      .flatMap((entry) => entry.text.split("\n"))
-      .find((line) =>
-        line.startsWith(
-          `- ${historicalWorkerId} | [finished] Historical Worker | ticket=none | profile=default | `,
-        ),
-      );
-    assert.ok(preview?.endsWith("…"));
-    assert.equal(preview?.split(" | ").at(-1)?.length, 120);
-    assert.ok(workerOutputs.some((entry) => entry.text.includes(historicalReport)));
-    assert.ok(
-      toolResults.some(
-        (entry) =>
-          entry.name === "list_workers" &&
-          entry.isError &&
-          entry.text.includes(`Recent workers: ${dispatchedWorkerId}`),
-      ),
-    );
-    assert.ok(
-      toolResults.some(
-        (entry) =>
-          entry.name === "note" &&
-          entry.text.startsWith(`- ${notes[0]?.id} | Plan | updated `) &&
-          !entry.text.includes("v2"),
+          entry.text.includes("title is required to create a Ticket."),
       ),
     );
     assert.ok(
       toolResults.some(
         (entry) =>
           entry.name === "ticket" &&
-          entry.text.startsWith(`- ${createdTicketId} | [open] Audit | worker=`) &&
+          entry.isError &&
+          entry.text.includes("message is required when action='send'."),
+      ),
+    );
+    assert.ok(
+      toolResults.some(
+        (entry) =>
+          entry.name === "note" &&
+          entry.isError &&
+          entry.text.includes("todo can be 'todo' or 'done' when searching."),
+      ),
+    );
+    assert.ok(
+      toolResults.some(
+        (entry) =>
+          entry.name === "note" && !entry.isError && entry.text.includes(`[x] Plan v2 {${noteId}}`),
+      ),
+    );
+    assert.ok(
+      toolResults.some(
+        (entry) =>
+          entry.name === "ticket" &&
+          !entry.isError &&
+          entry.text.startsWith(`- ${createdTicketId} | [`) &&
+          entry.text.includes("] Audit") &&
           !entry.text.includes("Private ticket body"),
       ),
     );
@@ -232,8 +230,20 @@ test("Router note, ticket, and split worker tools validate parameters and execut
           entry.text.includes(`Recent tickets: ${createdTicketId}`),
       ),
     );
-    assert.ok(toolResults.some((entry) => entry.name === "message_worker"));
-    assert.ok(toolResults.some((entry) => entry.name === "stop_worker"));
+    assert.ok(
+      toolResults.some(
+        (entry) =>
+          entry.name === "ticket" && !entry.isError && entry.text.includes("Private ticket body"),
+      ),
+    );
+
+    await project.tickets.send(createdTicketId, "ping");
+    await waitFor(
+      async () => (await project.tickets.get(createdTicketId)).report?.text === "pong",
+      "resumed Ticket report",
+    );
+    const stopped = await project.tickets.update(createdTicketId, { status: "stopped" });
+    assert.equal(stopped.status, "stopped");
   } finally {
     await project.close();
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });

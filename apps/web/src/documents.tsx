@@ -1,24 +1,22 @@
 import {
   type GitFileStatusCode,
   MAX_PREVIEW_BYTES,
-  type Note,
   type ProjectSummary,
+  type TodaySummary,
   type WorkspaceFile,
 } from "@eevee/protocol";
 import { EeveeApiError } from "@eevee/protocol/client";
 import {
+  CalendarDays,
   Check,
   ChevronRight,
   Copy,
   Download,
   Eye,
   File,
-  FileText,
   Folder,
   Pencil,
-  Plus,
   RefreshCw,
-  Trash2,
   X,
 } from "lucide-react";
 import {
@@ -42,10 +40,8 @@ import {
   closeDocumentTab,
   type DocumentTab,
   type DocumentTabs,
-  deriveNoteTitle,
   documentTabId,
   openDocumentTab,
-  replaceDocumentTab,
 } from "./document-tabs.ts";
 import { FileExplorer } from "./file-explorer.tsx";
 import type { WorkspaceGitInfo } from "./file-tree.ts";
@@ -65,6 +61,7 @@ import {
 import { anchoredQuote } from "./quote.ts";
 import { SelectionQuote } from "./selection-quote.tsx";
 import { showToast } from "./toast.tsx";
+import { TodayView } from "./today-view.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
 
 const CodeEditor = lazy(() => import("./code-editor.tsx"));
@@ -111,282 +108,6 @@ function useDirtyWarning(dirty: boolean) {
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
 }
-
-const AUTOSAVE_DELAY_MS = 800;
-
-const NoteEditor = memo(function NoteEditor({
-  projectId,
-  note,
-  draftId,
-  onDirty,
-  onDraftTitle,
-  onPromoted,
-  quote,
-}: {
-  projectId: string;
-  note?: Note;
-  draftId?: string;
-  onDirty: (id: string, dirty: boolean) => void;
-  onDraftTitle?: (draftId: string, title: string) => void;
-  onPromoted?: (draftId: string, created: Note) => void;
-  quote?: (text: string) => void;
-}) {
-  const { t } = useI18n();
-  const scope = useRef<HTMLFormElement>(null);
-  const titleInput = useRef<HTMLInputElement>(null);
-  const [base, setBase] = useState<Note | undefined>(note);
-  const [title, setTitle] = useState(note?.title ?? "");
-  const [content, setContent] = useState(note?.content ?? "");
-  const [preview, setPreview] = useState(false);
-  const [conflict, setConflict] = useState<Note>();
-  const action = useAction();
-  const titleRef = useRef(title);
-  const contentRef = useRef(content);
-  titleRef.current = title;
-  contentRef.current = content;
-
-  const isDraft = base === undefined;
-  const dirty = isDraft
-    ? Boolean(title.trim() || content.trim())
-    : title !== base.title || content !== base.content;
-  const dirtyKey = base ? base.id : draftId ? `draft-note:${draftId}` : "";
-
-  useEffect(() => {
-    if (draftId && !base) {
-      titleInput.current?.focus({ preventScroll: true });
-    }
-  }, [draftId, base]);
-
-  useEffect(() => {
-    if (draftId && isDraft) onDraftTitle?.(draftId, title);
-  }, [draftId, isDraft, onDraftTitle, title]);
-
-  useEffect(() => {
-    if (note && base && !dirty && note.revision > base.revision) {
-      setBase(note);
-      setTitle(note.title);
-      setContent(note.content);
-    }
-  }, [note, base, dirty]);
-
-  useEffect(() => {
-    if (!dirtyKey) return;
-    onDirty(dirtyKey, dirty);
-    return () => onDirty(dirtyKey, false);
-  }, [onDirty, dirtyKey, dirty]);
-  useDirtyWarning(dirty);
-
-  const focusBody = useCallback(() => {
-    setPreview(false);
-    requestAnimationFrame(() => {
-      const target = scope.current?.querySelector<HTMLElement>(".cm-content");
-      target?.focus({ preventScroll: true });
-    });
-  }, []);
-
-  const save = useCallback(
-    (overwrite = false) => {
-      if (action.busy || (conflict && !overwrite)) return;
-      const currentTitle = titleRef.current;
-      const currentContent = contentRef.current;
-      if (!base) {
-        if (!currentTitle.trim() && !currentContent.trim()) return;
-        const nextTitle = currentTitle.trim() || deriveNoteTitle(currentContent, t("Untitled"));
-        void action.run(async () => {
-          const result = await api.createNote(projectId, {
-            title: nextTitle,
-            content: currentContent,
-          });
-          setBase(result.note);
-          if (!titleRef.current.trim()) setTitle(result.note.title);
-          if (draftId) onPromoted?.(draftId, result.note);
-        });
-        return;
-      }
-      const trimmedTitle = currentTitle.trim();
-      if (!dirty || !trimmedTitle) return;
-      const expectedRevision = overwrite && conflict ? conflict.revision : base.revision;
-      void action.run(async () => {
-        try {
-          const result = await api.updateNote(projectId, base.id, {
-            title: trimmedTitle,
-            content: currentContent,
-            expectedRevision,
-          });
-          setBase(result.note);
-          if (titleRef.current.trim() === trimmedTitle) setTitle(result.note.title);
-          if (contentRef.current === currentContent) setContent(result.note.content);
-          setConflict(undefined);
-        } catch (error) {
-          if (!(error instanceof EeveeApiError) || error.status !== 409) throw error;
-          setConflict((await api.getNote(projectId, base.id)).note);
-        }
-      });
-    },
-    [action, base, conflict, dirty, draftId, onPromoted, projectId, t],
-  );
-
-  useEffect(() => {
-    if (!dirty || conflict || action.busy) return;
-    if (base && !title.trim()) return;
-    if (!base && !title.trim() && !content.trim()) return;
-    const timer = window.setTimeout(() => {
-      save();
-    }, AUTOSAVE_DELAY_MS);
-    return () => window.clearTimeout(timer);
-  }, [dirty, conflict, action.busy, base, title, content, save]);
-
-  function reload(current: Note) {
-    setBase(current);
-    setTitle(current.title);
-    setContent(current.content);
-    setConflict(undefined);
-  }
-
-  const canSaveNow = Boolean(
-    dirty && !action.busy && !conflict && (isDraft || Boolean(title.trim())),
-  );
-  const saveStatus = action.busy
-    ? t("Saving…")
-    : conflict
-      ? t("Conflict")
-      : isDraft
-        ? dirty
-          ? t("Unsaved")
-          : t("Draft")
-        : dirty
-          ? t("Unsaved")
-          : t("Saved");
-
-  return (
-    <form
-      ref={scope}
-      className="pane"
-      onSubmit={(event) => {
-        event.preventDefault();
-        save();
-      }}
-      onKeyDown={(event) => {
-        if (!event.defaultPrevented && (event.metaKey || event.ctrlKey) && event.key === "s") {
-          event.preventDefault();
-          save();
-        }
-      }}
-    >
-      <div className="panel-tools">
-        <input
-          ref={titleInput}
-          name="noteTitle"
-          className="note-title"
-          aria-label={t("Note title")}
-          placeholder={t("Untitled")}
-          value={title}
-          onChange={(event) => setTitle(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) return;
-            if (event.key === "Enter" || event.key === "ArrowDown") {
-              event.preventDefault();
-              focusBody();
-            }
-          }}
-        />
-        {canSaveNow ? (
-          <button type="submit" className="note-save-status" data-state="unsaved" title={t("Save")}>
-            {saveStatus}
-          </button>
-        ) : (
-          <span
-            className="note-save-status"
-            data-state={
-              action.busy ? "saving" : conflict ? "conflict" : isDraft ? "draft" : "saved"
-            }
-          >
-            {saveStatus}
-          </span>
-        )}
-        <button
-          type="button"
-          className="icon"
-          aria-label={preview ? t("Edit Markdown") : t("Preview Markdown")}
-          title={preview ? t("Edit Markdown") : t("Preview Markdown")}
-          aria-pressed={preview}
-          onClick={() => setPreview(!preview)}
-        >
-          {preview ? <Pencil /> : <Eye />}
-        </button>
-        {base && (
-          <button
-            type="button"
-            className="icon"
-            aria-label={t("Delete note")}
-            title={t("Delete note")}
-            disabled={action.busy}
-            onClick={() => {
-              if (!window.confirm(t("Delete this note?"))) return;
-              void action.run(async () => {
-                await api.deleteNote(projectId, base.id);
-                showToast("Note deleted");
-              });
-            }}
-          >
-            <Trash2 />
-          </button>
-        )}
-      </div>
-      <ErrorLine message={action.error} />
-      {conflict && (
-        <div className="file-conflict" role="alert">
-          <span>{t("Note changed elsewhere. Reload or overwrite with your edits.")}</span>
-          <button
-            className="tab"
-            type="button"
-            disabled={action.busy}
-            onClick={() => reload(conflict)}
-          >
-            {t("Reload note")}
-          </button>
-          <button
-            className="tab"
-            type="button"
-            disabled={action.busy || !dirty || !title.trim()}
-            onClick={() => save(true)}
-          >
-            {t("Overwrite")}
-          </button>
-        </div>
-      )}
-      {preview ? (
-        <div className="scroll document-prose">
-          <DocumentMarkdown source={content} />
-        </div>
-      ) : (
-        <Suspense fallback={<Empty>{t("Loading…")}</Empty>}>
-          <CodeEditor
-            value={content}
-            onChange={setContent}
-            onSave={save}
-            language="markdown"
-            label={t("Note Markdown")}
-            hint={t("Write a note…")}
-            disabled={false}
-          />
-        </Suspense>
-      )}
-      {quote && base && (
-        <SelectionQuote
-          scope={scope}
-          quote={quote}
-          format={(range, text) =>
-            anchoredQuote(
-              { kind: "note", id: base.id, title: base.title },
-              selectedSource(range, text).text,
-            )
-          }
-        />
-      )}
-    </form>
-  );
-});
 
 const Table = memo(function Table({
   source,
@@ -871,25 +592,23 @@ const FilePreview = memo(function FilePreview({
 
 export function Documents({
   project,
-  notes,
+  today,
   documents,
   setDocuments,
   active = true,
-  onNewNote,
+  onOpenToday,
   quote,
 }: {
   project: ProjectSummary;
-  notes: Note[];
+  today: readonly TodaySummary[];
   documents: DocumentTabs;
   setDocuments: Dispatch<SetStateAction<DocumentTabs>>;
   active?: boolean;
-  onNewNote?: () => void;
+  onOpenToday?: () => void;
   quote?: (text: string) => void;
 }) {
   const { t } = useI18n();
   const [dirtyTabs, setDirtyTabs] = useState<ReadonlySet<string>>(() => new Set());
-  const [draftTitles, setDraftTitles] = useState<Record<string, string>>({});
-  const promotedKeys = useRef(new Map<string, string>());
   const [recentFileTabs, setRecentFileTabs] = useState<string[]>([]);
   const [gitRevision, setGitRevision] = useState(0);
   const refreshGit = useCallback(() => setGitRevision((current) => current + 1), []);
@@ -978,42 +697,9 @@ export function Documents({
     },
     [project.workspaces, setDocuments],
   );
-  const onDraftTitle = useCallback((draftId: string, title: string) => {
-    setDraftTitles((current) =>
-      current[draftId] === title ? current : { ...current, [draftId]: title },
-    );
-  }, []);
-  const onPromoted = useCallback(
-    (draftId: string, created: Note) => {
-      const oldId = `draft-note:${draftId}`;
-      const nextId = `note:${created.id}`;
-      promotedKeys.current.set(nextId, oldId);
-      setDraftTitles((current) => {
-        if (!(draftId in current)) return current;
-        const next = { ...current };
-        delete next[draftId];
-        return next;
-      });
-      setDocuments((current) =>
-        replaceDocumentTab(current, oldId, { kind: "note", noteId: created.id }),
-      );
-    },
-    [setDocuments],
-  );
   function close(tab: DocumentTab) {
     const tabId = documentTabId(tab);
-    const dirtyId = tab.kind === "note" ? tab.noteId : tabId;
-    if (dirtyTabs.has(dirtyId) && !window.confirm(t("Discard unsaved changes?"))) return;
-    if (tab.kind === "draft-note") {
-      setDraftTitles((current) => {
-        if (!(tab.draftId in current)) return current;
-        const next = { ...current };
-        delete next[tab.draftId];
-        return next;
-      });
-    } else if (tab.kind === "note") {
-      promotedKeys.current.delete(tabId);
-    }
+    if (dirtyTabs.has(tabId) && !window.confirm(t("Discard unsaved changes?"))) return;
     setDocuments((current) => closeDocumentTab(current, tabId));
   }
   return (
@@ -1031,18 +717,14 @@ export function Documents({
           {documents.tabs.map((tab) => {
             const id = documentTabId(tab);
             const title =
-              tab.kind === "note"
-                ? (notes.find((note) => note.id === tab.noteId)?.title ?? t("Untitled"))
-                : tab.kind === "draft-note"
-                  ? draftTitles[tab.draftId]?.trim() || t("Untitled")
-                  : tab.file.name;
+              tab.kind === "today" ? t("Today {date}", { date: tab.date }) : tab.file.name;
             const selected = documents.active === id;
-            const dirty = dirtyTabs.has(tab.kind === "note" ? tab.noteId : id);
-            const Icon = tab.kind === "file" ? File : FileText;
+            const dirty = dirtyTabs.has(id);
+            const Icon = tab.kind === "file" ? File : CalendarDays;
             return (
               <div
                 className="document-tab"
-                key={promotedKeys.current.get(id) ?? id}
+                key={id}
                 data-active={selected}
                 ref={selected ? revealTab : undefined}
               >
@@ -1082,15 +764,15 @@ export function Documents({
             );
           })}
         </div>
-        {onNewNote && (
+        {onOpenToday && (
           <button
             type="button"
             className="icon document-new-note"
-            aria-label={t("New note")}
-            title={t("New note")}
-            onClick={onNewNote}
+            aria-label={t("Open Today")}
+            title={t("Open Today")}
+            onClick={onOpenToday}
           >
-            <Plus />
+            <CalendarDays />
           </button>
         )}
       </nav>
@@ -1108,33 +790,15 @@ export function Documents({
       {documents.tabs.map((tab) => {
         const id = documentTabId(tab);
         const selected = id === documents.active;
-        if (tab.kind === "draft-note") {
+        if (tab.kind === "today") {
           return (
             <div className="pane" key={id} hidden={!selected}>
               <PanelBoundary resetKeys={[project.id, id]}>
-                <NoteEditor
+                <TodayView
                   projectId={project.id}
-                  draftId={tab.draftId}
-                  onDirty={onDirty}
-                  onDraftTitle={onDraftTitle}
-                  onPromoted={onPromoted}
-                  quote={quote}
+                  date={tab.date}
+                  revision={today.find((page) => page.date === tab.date)?.revision}
                 />
-              </PanelBoundary>
-            </div>
-          );
-        }
-        if (tab.kind === "note") {
-          const note = notes.find((item) => item.id === tab.noteId);
-          const reactKey = promotedKeys.current.get(id) ?? id;
-          return (
-            <div className="pane" key={reactKey} hidden={!selected}>
-              <PanelBoundary resetKeys={[project.id, reactKey]}>
-                {note || promotedKeys.current.has(id) ? (
-                  <NoteEditor projectId={project.id} note={note} onDirty={onDirty} quote={quote} />
-                ) : (
-                  <Empty>{t("Loading note…")}</Empty>
-                )}
               </PanelBoundary>
             </div>
           );

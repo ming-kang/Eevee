@@ -4,12 +4,13 @@
 
 一个主动型智能体：把长耗时工作交给后台 Worker 执行，你可以随时观察和引导它们，Eevee 只在必要时打扰你。
 
-你只需与一个 Router 对话，它负责将工作规划为包含 Markdown 正文与结构化 TODO 清单的 Ticket，并派发给在后台并发运行的专属 Worker 执行。你可以随时打开任意 Worker，查看完整对话与任务日志、发送引导或中止它。Eevee 基于 [Pi Durable](https://github.com/earendil-works/pi) 构建。
+你只需与一个 Router 对话，它负责将工作规划为包含 Markdown 正文与结构化 TODO 清单的 Ticket，并发给在后台并发运行的专属 Worker 执行。Worker 会把进展、勾选的 TODO 和结果写回 Ticket。你可以随时打开任意 Ticket，查看运行记录与任务日志、发送引导或中止它。Eevee 基于 [Pi Durable](https://github.com/earendil-works/pi) 构建。
 
 ## 特性
 
-- **Router、Ticket 与 Worker**：只读的 Router 负责共创 Ticket 与统筹调度，专属 Worker 在后台与对应 Ticket 绑定并并发执行。
-- **可观测、可介入**：起草或编辑 Ticket，实时查看、引导或中止任意 Worker 与后台任务。
+- **Router、Ticket 与 Worker**：Router 可以自己调研和修改代码，负责共创 Ticket 与统筹调度；每个 Ticket 由一个专属 Worker 在后台并发执行，运行结束后进入 `review`，由 Router 或你关闭。
+- **可观测、可介入**：起草或编辑 Ticket，实时查看、引导或中止任意 Ticket 的运行与后台任务。
+- **今日**：每天一页大纲，随手记录想法和待办，与 Router 共享。
 - **长期记忆**：静默运行的 Dreamer 将 Router 会话整理为可逐层展开的二叉森林。
 - **项目**：每个项目可绑定多个工作目录，拥有独立的项目记忆与持久会话库。
 - **模型与 MCP**：通过 Web UI 管理命名模型 Profile（`Quick`、`Balanced`、`Precise`）、供应商、模型、MCP 服务器与技能。

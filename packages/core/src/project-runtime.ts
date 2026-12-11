@@ -20,6 +20,7 @@ import {
   LiveDoc,
   type Registry,
   ResetEntry,
+  ROOT_CONVERSATION_ID,
   type Storage,
   type Tx,
   UserEntry,
@@ -35,14 +36,16 @@ import {
   MemoryStore,
 } from "@eevee/memory";
 import {
-  type DispatchWorkerRequest,
+  type CreateTicketRequest,
   deepEqualJson,
   extractContentText,
   type ProjectId,
   type ProjectState,
   type RestoreRouterInputsResponse,
   type RouterSummary,
-  type Worker,
+  type Ticket,
+  type TicketId,
+  type UpdateTicketRequest,
 } from "@eevee/protocol";
 import { localCalendarDate } from "./date-anchor.ts";
 import {
@@ -74,16 +77,19 @@ import {
 } from "./role-config.ts";
 import { SerialPass } from "./serial-pass.ts";
 import { ProjectStateFeed } from "./state-feed.ts";
+import { killConversationTasks } from "./task-ops.ts";
+import {
+  createTicket,
+  listStoredTickets,
+  readStoredTicket,
+  sendTicket,
+  type TicketUpdateOptions,
+  ticketForConversation,
+  updateTicket,
+} from "./ticket-ops.ts";
 import { type DailyUsageBucket, projectDailyUsage, projectUsage } from "./usage.ts";
 import { readRouterSummary } from "./views.ts";
 import { WorkerLauncher } from "./worker-launcher.ts";
-import {
-  dispatchWorker,
-  listWorkers,
-  messageWorker,
-  readWorker,
-  stopWorker,
-} from "./worker-ops.ts";
 
 async function compactedRouterPrompt(tx: Tx, conversationId: ConversationId, firstKept: EntryId) {
   let cursor: Cursor | undefined;
@@ -106,16 +112,19 @@ async function compactedRouterPrompt(tx: Tx, conversationId: ConversationId, fir
 }
 
 export async function routerOpening(reader: DocumentReader, context: Context): Promise<string> {
-  const [workers, inbox] = await Promise.all([
-    listWorkers(reader, context),
+  const [tickets, inbox] = await Promise.all([
+    listStoredTickets(reader, context),
     readInboxItems(reader, context),
   ]);
-  const active = workers
-    .filter((worker) => worker.status === "running" || worker.status === "stopping")
-    .map(
-      (worker) =>
-        `${worker.id}${worker.ticketId === undefined ? "" : `/${worker.ticketId}`} (${worker.status})`,
-    );
+  const active = tickets
+    .filter(
+      (ticket) =>
+        ticket.status === "running" ||
+        ticket.status === "stopping" ||
+        ticket.status === "review" ||
+        ticket.status === "blocked",
+    )
+    .map((ticket) => `${ticket.id} (${ticket.status})`);
   const pending = inbox
     .filter((item) => item.status === "pending")
     .map((item) => `${item.id} (${item.kind})`);
@@ -123,7 +132,7 @@ export async function routerOpening(reader: DocumentReader, context: Context): P
     items.length === 0
       ? "none"
       : items.slice(0, 6).join(", ") + (items.length > 6 ? ` (+${items.length - 6} more)` : "");
-  return `Active Workers: ${brief(active)}\nPending Inbox: ${brief(pending)}`;
+  return `Open Tickets: ${brief(active)}\nPending Inbox: ${brief(pending)}`;
 }
 
 function routerModelChanged(previous: ProjectConfig, next: ProjectConfig): boolean {
@@ -238,10 +247,11 @@ export class ProjectRuntime {
       installProjectExtensions({
         registry: this.#registry,
         config: () => this.#config(),
-        dispatch: (input, context) => this.dispatch(input, context),
-        message: (id, content, context) =>
-          this.messageWorker(id, content, context, { from: "router" }),
-        stop: (id, context) => stopWorker(this.#requireHarness(), id, context),
+        createTicket: (input, context) => this.createTicket(input, context),
+        updateTicket: (id, input, context) =>
+          this.updateTicket(id, input, context, { by: "router" }),
+        sendTicket: (id, content, context) =>
+          this.sendTicket(id, content, context, { by: "router" }),
         contextDirs: this.#deps.contextDirs,
         extensions: this.#deps.extensions,
         taskManager: this.tasks,
@@ -271,6 +281,10 @@ export class ProjectRuntime {
       );
       this.#harness = harness;
       this.#operations = observeProjectOperations(harness);
+      if (this.#ownsTaskManager)
+        this.tasks.setConversationLabeler((conversationId) =>
+          this.#labelConversation(harness, conversationId),
+        );
 
       const root = await openRootConversation({
         harness,
@@ -347,6 +361,7 @@ export class ProjectRuntime {
         context: this.#livingContext,
         maxActiveWorkers: () => this.#config().limits.maxActiveWorkers,
         onActivityChange: () => this.#stateFeed?.request(),
+        onTicketStopped: (ticketId) => this.#killTicketTasks(ticketId),
         ...(this.#deps.onError === undefined ? {} : { onError: this.#deps.onError }),
       });
 
@@ -588,29 +603,82 @@ export class ProjectRuntime {
     return readRouterSummary(harness, context);
   }
 
-  dispatch(input: DispatchWorkerRequest, context: Context): Promise<Worker> {
-    return dispatchWorker(this.#requireHarness(), this.#launcher, input, context);
+  createTicket(input: CreateTicketRequest, context: Context): Promise<Ticket> {
+    return createTicket(this.#requireHarness(), input, context);
   }
 
-  messageWorker(
+  async updateTicket(
+    id: string,
+    input: UpdateTicketRequest,
+    context: Context,
+    options: TicketUpdateOptions,
+  ): Promise<Ticket> {
+    const ticket = await updateTicket(this.#requireHarness(), id, input, context, options);
+    if (ticket.status === "stopped" || ticket.status === "done") this.#killTicketTasks(ticket.id);
+    this.#pump?.request();
+    return ticket;
+  }
+
+  async sendTicket(
     id: string,
     content: string,
     context: Context,
-    options?: { readonly from?: "router" },
-  ): Promise<Worker> {
-    return messageWorker(this.#requireHarness(), id, content, context, options);
+    options: TicketUpdateOptions,
+  ): Promise<Ticket> {
+    const ticket = await sendTicket(
+      this.#requireHarness(),
+      this.#launcher,
+      id,
+      content,
+      context,
+      options,
+    );
+    this.#pump?.request();
+    return ticket;
   }
 
-  async resolveWorkerConversation(id: string, context: Context): Promise<Conversation> {
+  async resolveTicketConversation(id: string, context: Context): Promise<Conversation> {
     const harness = this.#requireHarness();
-    const worker = await readWorker(harness, id, context);
-    const conversation = await harness.conversation(
-      worker.conversationId as ConversationId,
-      context,
-    );
-    if (conversation === undefined)
-      throw new ProjectError("worker_not_found", `Worker ${id} has no conversation.`);
+    const ticket = await readStoredTicket(harness, id, context);
+    const conversation =
+      ticket.run === undefined
+        ? undefined
+        : await harness.conversation(ticket.run.conversationId as ConversationId, context);
+    if (conversation === undefined) {
+      throw new ProjectError("ticket_not_found", `Ticket ${ticket.id} has not been sent yet.`);
+    }
     return conversation;
+  }
+
+  async #labelConversation(
+    harness: Harness,
+    conversationId: ConversationId,
+  ): Promise<string | undefined> {
+    if (conversationId === ROOT_CONVERSATION_ID) return "Router";
+    const ticket = await ticketForConversation(harness, conversationId, this.#livingContext).catch(
+      () => undefined,
+    );
+    return ticket === undefined ? undefined : `Ticket ${ticket.id} "${ticket.title}"`;
+  }
+
+  #killTicketTasks(ticketId: TicketId | string): void {
+    const harness = this.#harness;
+    if (harness === undefined || this.#living.signal.aborted) return;
+    void readStoredTicket(harness, ticketId, this.#livingContext)
+      .then((ticket) =>
+        ticket.run === undefined
+          ? 0
+          : killConversationTasks(
+              harness,
+              this.tasks,
+              ticket.run.conversationId as ConversationId,
+              "abort",
+              this.#livingContext,
+            ),
+      )
+      .catch((error: unknown) => {
+        if (!this.#living.signal.aborted) this.#deps.onError?.(error);
+      });
   }
 
   async usageReport(context: Context) {

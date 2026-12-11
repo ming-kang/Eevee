@@ -21,9 +21,8 @@ import {
   type DailyUsageBucketStats,
   DailyUsageDoc,
   type DailyUsageState,
-  readProjectIndex,
 } from "./docs.ts";
-import { listWorkers } from "./worker-ops.ts";
+import { listStoredTickets } from "./ticket-ops.ts";
 
 export { addUsage };
 
@@ -120,13 +119,14 @@ export async function scanDailyUsageDeltas(
   routerConversationId: ConversationId,
   context: Context,
 ): Promise<DailyUsageScan> {
-  const [snapshot, index] = await Promise.all([
+  const [snapshot, tickets] = await Promise.all([
     reader.snapshot(DailyUsageDoc, context),
-    readProjectIndex(reader, context),
+    listStoredTickets(reader, context),
   ]);
-  const workers = await listWorkers(reader, context, index?.workerIds);
   const convIds = new Set<ConversationId>([routerConversationId]);
-  for (const worker of workers) convIds.add(worker.conversationId as ConversationId);
+  for (const ticket of tickets) {
+    if (ticket.run !== undefined) convIds.add(ticket.run.conversationId as ConversationId);
+  }
 
   const initialCursors = snapshot?.cursors ?? {};
   const scannedDeltas = await Promise.all(
@@ -296,10 +296,12 @@ export async function projectUsage(
   const [total, router, workers, memoryMeta, compactionUsage] = await Promise.all([
     harness.usage(context),
     harness.snapshot(UsageDoc, routerConversationId, context),
-    listWorkers(harness, context).then((workers) =>
+    listStoredTickets(harness, context).then((tickets) =>
       Promise.all(
-        workers.map(({ conversationId }) =>
-          harness.snapshot(UsageDoc, conversationId as ConversationId, context),
+        tickets.flatMap(({ run }) =>
+          run === undefined
+            ? []
+            : [harness.snapshot(UsageDoc, run.conversationId as ConversationId, context)],
         ),
       ),
     ),

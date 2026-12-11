@@ -6,10 +6,10 @@ import type {
   InboxId,
   InboxItem,
   InboxPayload,
-  Note,
   QuestionItem,
   Ticket,
-  Worker,
+  TicketId,
+  TodayNode,
 } from "@eevee/protocol";
 
 export type { InboxId, InboxItem, InboxPayload, QuestionItem } from "@eevee/protocol";
@@ -19,20 +19,21 @@ export const DATE_ANCHOR_ENTRY_KIND = "eevee.date-anchor";
 export const ROUTER_MESSAGE_ENTRY_KIND = "eevee.router-message";
 
 export type ProjectIndexState = {
-  workerIds: Worker["id"][];
   inboxOrder: InboxId[];
   pendingInboxIds?: InboxId[];
   nextInboxSeq: number;
-  nextWorkerQueueSeq?: number;
+  nextTicketQueueSeq?: number;
   routerInputDate?: string;
+  todayDates?: string[];
+  routerTodayRead?: { date: string; revision: number };
 };
 
 export type InboxItemDocState = InboxItem;
 
-export type StoredNote = Omit<Note, "revision"> & { revision?: number };
-export type StoredTicket = Omit<Ticket, "revision" | "assignmentGeneration"> & {
-  revision?: number;
-  assignmentGeneration?: number;
+export type StoredTicket = Omit<Ticket, "activeTasks" | "failedTasks"> & {
+  specVersion: number;
+  nextTodoSeq: number;
+  lastSentAt?: number;
 };
 
 export type RouterSubmissionMode = "steer" | "followUp";
@@ -60,58 +61,71 @@ export const ProjectIndexDoc = defineDoc<ProjectIndexState>({
   kind: "eevee.project-index",
   version: 1,
   scope: "session",
-  initial: () => ({ workerIds: [], inboxOrder: [], nextInboxSeq: 1 }),
-  checkpointWhen: () => true,
-});
-
-export const NotesDoc = defineDoc<{ notes: StoredNote[] }>({
-  kind: "eevee.notes",
-  version: 1,
-  scope: "session",
-  initial: () => ({ notes: [] }),
+  initial: () => ({ inboxOrder: [], nextInboxSeq: 1 }),
   checkpointWhen: () => true,
 });
 
 export const TicketsDoc = defineDoc<{ tickets: StoredTicket[] }>({
-  kind: "eevee.tickets",
+  kind: "eevee.ticket-board",
   version: 1,
   scope: "session",
   initial: () => ({ tickets: [] }),
   checkpointWhen: () => true,
 });
 
-export const WorkerDoc = defineDocFamily<
-  {
-    worker: Worker | null;
-    pendingPrompt?: string;
-    pendingPromptFrom?: "router";
-    queueSeq?: number;
-    today?: string;
-  },
-  null
->({
-  kind: "eevee.worker",
+export type TicketCloser = "router" | "user";
+
+export type TicketRunState = {
+  pendingPrompt?: string;
+  pendingPromptFrom?: "router";
+  queueSeq?: number;
+  today?: string;
+  specVersionRead?: number;
+  outcome?: "done" | "blocked";
+  stopBy?: TicketCloser;
+  closeAs?: "stopped" | "done";
+  sentAt?: number;
+};
+
+export const TicketRunDoc = defineDocFamily<TicketRunState, null>({
+  kind: "eevee.ticket-run",
   version: 1,
   scope: "session",
   family: true,
-  initial: () => ({ worker: null }),
+  initial: () => ({}),
   checkpointWhen: () => true,
 });
 
-export type PendingWorkerReport = {
-  workerId: string;
-  ticketId?: string;
+export type PendingTicketReport = {
+  ticketId: TicketId;
+  status: "review" | "blocked" | "failed" | "stopped";
   conversationId: number;
-  answerEntryId: number;
+  answerEntryId?: number;
   content: string;
   finishedAt: number;
+  urgent?: boolean;
 };
 
-export const WorkerReportsDoc = defineDoc<{ pending: PendingWorkerReport[] }>({
-  kind: "eevee.worker-reports",
+export const TicketReportsDoc = defineDoc<{ pending: PendingTicketReport[] }>({
+  kind: "eevee.ticket-reports",
   version: 1,
   scope: "session",
   initial: () => ({ pending: [] }),
+  checkpointWhen: () => true,
+});
+
+export type TodayPageState = {
+  nodes: TodayNode[];
+  revision: number;
+  updatedAt: number;
+};
+
+export const TodayDoc = defineDocFamily<TodayPageState, null>({
+  kind: "eevee.today",
+  version: 1,
+  scope: "session",
+  family: true,
+  initial: () => ({ nodes: [], revision: 0, updatedAt: 0 }),
   checkpointWhen: () => true,
 });
 
@@ -211,7 +225,7 @@ export function cloneInboxItemDoc(item: Readonly<InboxItemDocState>): InboxItem 
   }
   return {
     id: item.id,
-    ...(item.workerId === undefined ? {} : { workerId: item.workerId }),
+    ...(item.ticketId === undefined ? {} : { ticketId: item.ticketId }),
     kind: item.kind,
     status: item.status,
     payload,
@@ -227,14 +241,17 @@ export async function readProjectIndex(
   const index = await reader.snapshot(ProjectIndexDoc, context);
   if (index === undefined) return undefined;
   return {
-    workerIds: [...index.workerIds],
     inboxOrder: [...index.inboxOrder],
     ...(index.pendingInboxIds === undefined ? {} : { pendingInboxIds: [...index.pendingInboxIds] }),
     nextInboxSeq: index.nextInboxSeq,
-    ...(index.nextWorkerQueueSeq === undefined
+    ...(index.nextTicketQueueSeq === undefined
       ? {}
-      : { nextWorkerQueueSeq: index.nextWorkerQueueSeq }),
+      : { nextTicketQueueSeq: index.nextTicketQueueSeq }),
     ...(index.routerInputDate === undefined ? {} : { routerInputDate: index.routerInputDate }),
+    ...(index.todayDates === undefined ? {} : { todayDates: [...index.todayDates] }),
+    ...(index.routerTodayRead === undefined
+      ? {}
+      : { routerTodayRead: { ...index.routerTodayRead } }),
   };
 }
 

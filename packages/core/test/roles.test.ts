@@ -52,26 +52,19 @@ function removedToolNames(filter: ReturnType<typeof resolveRoleToolFilters>["too
   return (filter?.remove ?? []).map((tool) => tool.name);
 }
 
-test("Router uses readonly tools and binary-forest memory in prompt-cache extension order", () => {
+test("Router uses coding tools, tasks, and binary-forest memory in prompt-cache extension order", () => {
   assert.deepEqual(ROUTER_EXTENSIONS, [
-    AGENT_EXTENSIONS.readonlyTools,
+    AGENT_EXTENSIONS.codingTools,
+    AGENT_EXTENSIONS.codemode,
     AGENT_EXTENSIONS.shellPaths,
+    AGENT_EXTENSIONS.tasks,
     MEMORY_EXTENSION,
     ROUTER_EXTENSION,
   ]);
   const router = new Set<string>(ROUTER_EXTENSIONS);
-  assert.equal(router.has(AGENT_EXTENSIONS.codingTools), false);
-  assert.equal(router.has(AGENT_EXTENSIONS.tasks), false);
+  assert.equal(router.has(AGENT_EXTENSIONS.readonlyTools), false);
   assert.equal(router.has(AGENT_EXTENSIONS.cachedCompaction), false);
-  assert.deepEqual(ROUTER_COLLAB_TOOLS, [
-    "note",
-    "ticket",
-    "dispatch_worker",
-    "message_worker",
-    "list_workers",
-    "stop_worker",
-    "ask_user",
-  ]);
+  assert.deepEqual(ROUTER_COLLAB_TOOLS, ["ticket", "note", "ask_user"]);
 });
 
 test("Worker uses coding tools, tasks, and cached compaction", () => {
@@ -86,16 +79,16 @@ test("Worker uses coding tools, tasks, and cached compaction", () => {
   const worker = new Set<string>(WORKER_EXTENSIONS);
   assert.equal(worker.has(AGENT_EXTENSIONS.readonlyTools), false);
   assert.equal(worker.has(MEMORY_EXTENSION), false);
-  assert.deepEqual(WORKER_COLLAB_TOOLS, ["ticket_progress"]);
+  assert.deepEqual(WORKER_COLLAB_TOOLS, ["ticket"]);
 });
 
 test("role preambles define identity concisely and default instructions omit redundant identity", () => {
   assert.ok(ROUTER_PREAMBLE.startsWith("You are Router,"));
-  assert.ok(WORKER_PREAMBLE.startsWith("You are a background Worker."));
+  assert.ok(WORKER_PREAMBLE.startsWith("You are the Worker for one Ticket."));
   assert.equal(DEFAULT_ROUTER_INSTRUCTIONS.includes("You are"), false);
   assert.equal(DEFAULT_WORKER_INSTRUCTIONS.includes("You are"), false);
   assert.doesNotMatch(DEFAULT_ROUTER_INSTRUCTIONS, /\b(?:note|ticket|worker)\(/);
-  assert.ok(DEFAULT_ROUTER_INSTRUCTIONS.includes("Workers report back automatically"));
+  assert.ok(DEFAULT_ROUTER_INSTRUCTIONS.includes("Worker reports when its run ends"));
   assert.ok(DEFAULT_WORKER_INSTRUCTIONS.includes("Router"));
   assert.equal(DEFAULT_WORKER_INSTRUCTIONS.includes("message_router"), false);
 });
@@ -153,16 +146,13 @@ test("resolveRoleToolFilters applies Worker defaults and per-tool overrides", ()
   assert.deepEqual(removedToolNames(withGrep.tools), ["powershell", "ls", "find"]);
 });
 
-test("codemode is Worker-only and searches can be called without advertising them", () => {
+test("codemode serves Router and Worker and searches can be called without advertising them", () => {
   const registry = policyRegistry();
   registry.install(createCodemodeExtension());
   const selection = { snapshot: registry.snapshot() };
   const router = resolveRoleExtensions("router", selection);
   const worker = resolveRoleExtensions("worker", selection);
-  assert.equal(
-    router.some((extension) => extension.name === AGENT_EXTENSIONS.codemode),
-    false,
-  );
+  assert.ok(router.some((extension) => extension.tools?.some((tool) => tool.name === "codemode")));
   assert.ok(worker.some((extension) => extension.tools?.some((tool) => tool.name === "codemode")));
   const filters = resolveRoleToolFilters("worker", worker);
   assert.deepEqual(removedToolNames(filters.tools), ["powershell"]);

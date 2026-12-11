@@ -31,10 +31,10 @@ const AskUserParameters = obj({
         "Inbox item kind: 'question', 'review' (inferred from summary), or 'failure' (inferred from message)",
     }),
   ),
-  workerId: opt(
+  ticketId: opt(
     str({
       minLength: 1,
-      description: "Optional Worker id tied to this Inbox item",
+      description: "Optional Ticket id tied to this Inbox item",
     }),
   ),
   questions: opt(
@@ -125,7 +125,7 @@ export function createAskUserTool() {
           inboxId: str(),
           kind: InboxKindSchema,
           status: InboxStatusSchema,
-          workerId: opt(str()),
+          ticketId: opt(str()),
           item: InboxItemSchema,
         },
         { open: true },
@@ -139,7 +139,7 @@ export function createAskUserTool() {
           }
           input = {
             kind: "question",
-            ...(args.workerId === undefined ? {} : { workerId: args.workerId }),
+            ...(args.ticketId === undefined ? {} : { ticketId: args.ticketId }),
             items: args.questions,
           };
         } else if (kind === "review") {
@@ -148,7 +148,7 @@ export function createAskUserTool() {
           }
           input = {
             kind: "review",
-            ...(args.workerId === undefined ? {} : { workerId: args.workerId }),
+            ...(args.ticketId === undefined ? {} : { ticketId: args.ticketId }),
             summary: args.summary,
           };
         } else {
@@ -157,7 +157,7 @@ export function createAskUserTool() {
           }
           input = {
             kind: "failure",
-            ...(args.workerId === undefined ? {} : { workerId: args.workerId }),
+            ...(args.ticketId === undefined ? {} : { ticketId: args.ticketId }),
             message: args.message,
             ...(args.detail === undefined ? {} : { detail: args.detail }),
           };
@@ -165,20 +165,20 @@ export function createAskUserTool() {
 
         try {
           const item = await createInboxItem(api, input, context);
-          const workerSuffix = item.workerId === undefined ? "" : ` for ${item.workerId}`;
+          const ticketSuffix = item.ticketId === undefined ? "" : ` for ${item.ticketId}`;
           const details: AskUserToolDetails = { kind: "ask_user", item };
           return {
             output: [
               {
                 type: "text",
-                text: `Created ${item.kind} inbox item ${item.id}${workerSuffix}. You do not need to wait; the user's response will arrive automatically when submitted.`,
+                text: `Created ${item.kind} inbox item ${item.id}${ticketSuffix}. You do not need to wait; the user's response will arrive automatically when submitted.`,
               },
             ],
             structuredOutput: {
               inboxId: item.id,
               kind: item.kind,
               status: item.status,
-              ...(item.workerId === undefined ? {} : { workerId: item.workerId }),
+              ...(item.ticketId === undefined ? {} : { ticketId: item.ticketId }),
               item,
             },
             details,
@@ -192,7 +192,7 @@ export function createAskUserTool() {
       promptSnippet:
         "Create a non-blocking Inbox item (question, review, or failure escalation) for the user",
       promptGuidelines: [
-        "Ask only when a decision, review, or failure cannot be resolved with a sensible default. Batch related questions and link the Worker when relevant.",
+        "Ask only when a decision, review, or failure cannot be resolved with a sensible default. Batch related questions and link the Ticket when relevant.",
         "Keep coordinating while you wait. Treat answers as final decisions unless circumstances change.",
       ],
     },

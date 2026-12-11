@@ -1,6 +1,7 @@
 import { bool, int, obj, opt, type Static, str } from "@earendil-works/pi-schema";
 import { TASK_FILTER_MAX_CONTEXT_LINES } from "../tasks.ts";
 import { ScanOrderSchema, TaskListStatusFilterSchema, TaskReadModeSchema } from "./common.ts";
+import { TodayTodoStateSchema } from "./today.ts";
 
 export const EntriesQuerySchema = obj({
   order: opt(ScanOrderSchema),
@@ -16,6 +17,12 @@ export const ListTasksQuerySchema = obj({
   limit: opt(int({ minimum: 1, maximum: 100 })),
 });
 export type ListTasksQuery = Static<typeof ListTasksQuerySchema>;
+
+export const SearchTodayQuerySchema = obj({
+  query: opt(str()),
+  todo: opt(TodayTodoStateSchema),
+});
+export type SearchTodayQuery = Static<typeof SearchTodayQuerySchema>;
 
 const TASK_STREAM_QUERY_PROPERTIES = {
   mode: opt(TaskReadModeSchema),

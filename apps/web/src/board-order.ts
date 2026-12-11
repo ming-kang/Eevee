@@ -1,4 +1,5 @@
 import type { Ticket } from "@eevee/protocol";
+import { isClosedTicket } from "./board.ts";
 import { readStorageJson, removeStorage, writeStorage } from "./storage.ts";
 
 export type BoardOrder = {
@@ -59,7 +60,7 @@ export function sortOpenTickets(
   { order, pinned }: BoardOrder,
 ): Ticket[] {
   return tickets
-    .filter(({ status }) => status === "open")
+    .filter((ticket) => !isClosedTicket(ticket))
     .sort((a, b) => {
       const pinA = rank(pinned, a.id);
       const pinB = rank(pinned, b.id);
@@ -73,7 +74,7 @@ export function sortOpenTickets(
 
 export function sortDoneTickets(tickets: readonly Ticket[]): Ticket[] {
   return tickets
-    .filter(({ status }) => status === "done")
+    .filter(isClosedTicket)
     .sort((a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt);
 }
 

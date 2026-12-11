@@ -12,13 +12,12 @@ import {
   createCachedCompactionExtension,
   createCodemodeExtension,
   createCodingToolsExtension,
-  createReadonlyToolsExtension,
   createShellPathsExtension,
   createTasksExtension,
   type TaskManager,
 } from "@eevee/agent";
 import { accumulateUsage, createMemoryExtension, type MemoryBinding } from "@eevee/memory";
-import type { DispatchWorkerRequest, Worker } from "@eevee/protocol";
+import type { CreateTicketRequest, Ticket, UpdateTicketRequest } from "@eevee/protocol";
 import { CompactionUsageDoc } from "./docs.ts";
 import { createRouterExtension } from "./extensions/router.ts";
 import { createWorkerExtension } from "./extensions/worker.ts";
@@ -78,9 +77,13 @@ export function createCompactionUsageTracker(
 export type ProjectExtensionsOptions = {
   readonly registry: Registry;
   readonly config: () => ProjectConfig;
-  readonly dispatch: (input: DispatchWorkerRequest, context: Context) => Promise<Worker>;
-  readonly message: (id: string, content: string, context: Context) => Promise<Worker>;
-  readonly stop: (id: string, context: Context) => Promise<Worker>;
+  readonly createTicket: (input: CreateTicketRequest, context: Context) => Promise<Ticket>;
+  readonly updateTicket: (
+    id: string,
+    input: UpdateTicketRequest,
+    context: Context,
+  ) => Promise<Ticket>;
+  readonly sendTicket: (id: string, content: string, context: Context) => Promise<Ticket>;
   readonly contextDirs: OpenProjectDeps["contextDirs"];
   readonly extensions: OpenProjectDeps["extensions"];
   readonly taskManager: TaskManager;
@@ -97,7 +100,6 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
       workspaces: () => config().workspaces,
       skillPolicy: () => config().skillPolicy,
     }),
-    createReadonlyToolsExtension(),
     createCodingToolsExtension({ powerShell: true, searchTools: true }),
     createCodemodeExtension(),
     createShellPathsExtension(),
@@ -113,9 +115,9 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
     }),
     createRouterExtension({
       config,
-      dispatch: options.dispatch,
-      message: options.message,
-      stop: options.stop,
+      create: options.createTicket,
+      update: options.updateTicket,
+      send: options.sendTicket,
     }),
     createWorkerExtension({ config }),
     ...(options.extensions ?? []),

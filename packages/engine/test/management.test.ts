@@ -533,9 +533,7 @@ test("settings, model profiles, project update, and memory take effect live on t
       assert.ok(secondPrompt.includes("Memory v2 strict"));
       assert.ok(secondPrompt.includes("Project: Beta"));
       assert.ok(
-        secondPrompt.includes(
-          "Configured Worker model profiles (pass `profile` to `dispatch_worker`):",
-        ),
+        secondPrompt.includes("Configured Worker model profiles (set `profile` on a Ticket):"),
       );
       assert.ok(secondPrompt.includes("- fast-worker: Quick edits"));
       assert.ok(secondPrompt.includes("Prefer fast-worker for simple tasks."));
@@ -563,23 +561,24 @@ test("settings, model profiles, project update, and memory take effect live on t
           worker: { provider: faux.provider.id, modelId: MODEL_ID },
         },
       });
-      const { worker } = await client.dispatchWorker(projectId, {
-        description: "Profile runner",
-        prompt: "execute-profiled-task",
+      const { ticket } = await client.createTicket(projectId, {
+        title: "Profile runner",
         profile: "fast-worker",
       });
-      const ticketId = worker.id;
+      await client.sendTicket(projectId, ticket.id, { content: "execute-profiled-task" });
+      const ticketId = ticket.id;
       await waitFor(async () => {
         const state = await client.getProjectState(projectId);
-        const view = state.workers.find((t) => t.id === ticketId);
-        return view?.status === "finished";
-      }, "profile-runner ticket to finish on fast-worker profile");
+        const view = state.tickets.find((t) => t.id === ticketId);
+        return view?.status === "review";
+      }, "profile-runner ticket to reach review on fast-worker profile");
 
       assert.equal(workerObservedModel, "faux-2");
       const stateWithProfile = await client.getProjectState(projectId);
-      const profiledTicket = stateWithProfile.workers.find((t) => t.id === ticketId);
+      const profiledTicket = stateWithProfile.tickets.find((t) => t.id === ticketId);
       assert.equal(profiledTicket?.profile, "fast-worker");
-      assert.deepEqual(profiledTicket?.model, {
+      assert.equal(profiledTicket?.run?.profile, "fast-worker");
+      assert.deepEqual(profiledTicket?.run?.model, {
         provider: faux.provider.id,
         modelId: "faux-2",
       });
@@ -1435,7 +1434,7 @@ test("GET /projects/summary/stream multiplexes snapshots, creations, live update
       assert.equal(events[0]?.type, "snapshot");
       if (events[0]?.type === "snapshot") {
         assert.ok(Object.hasOwn(events[0].summaries, p1));
-        assert.equal(events[0].summaries[p1]?.runningWorkerCount, 0);
+        assert.equal(events[0].summaries[p1]?.runningTicketCount, 0);
       }
 
       const p2 = (await client.createProject({ workspaces: [ws2], title: "SummaryTwo" })).project
@@ -1445,20 +1444,21 @@ test("GET /projects/summary/stream multiplexes snapshots, creations, live update
         "summary event for newly created project p2",
       );
 
-      const { worker } = await client.dispatchWorker(p1, { prompt: "Do job" });
+      const { ticket } = await client.createTicket(p1, { title: "Job" });
+      await client.sendTicket(p1, ticket.id, { content: "Do job" });
       await waitFor(
         () =>
           events.some(
             (evt) =>
               evt.type === "summary" &&
               evt.projectId === p1 &&
-              evt.summary.runningWorkerCount === 1,
+              evt.summary.runningTicketCount === 1,
           ),
-        "live summary update for p1 running Worker",
+        "live summary update for p1 running Ticket",
       );
       await waitFor(
-        async () => (await client.getWorker(p1, worker.id)).worker.status === "finished",
-        "Worker finished before subscribing to the second snapshot",
+        async () => (await client.getTicket(p1, ticket.id)).ticket.status === "review",
+        "Ticket reached review before subscribing to the second snapshot",
       );
 
       const secondAbort = new AbortController();
@@ -1473,7 +1473,7 @@ test("GET /projects/summary/stream multiplexes snapshots, creations, live update
       assert.equal(foreground.engine.isProjectOpen(p1), true);
       assert.equal(secondEvents[0]?.type, "snapshot");
       if (secondEvents[0]?.type === "snapshot") {
-        assert.equal(secondEvents[0].summaries[p1]?.runningWorkerCount, 0);
+        assert.equal(secondEvents[0].summaries[p1]?.runningTicketCount, 0);
       }
 
       await client.deleteProject(p2);

@@ -30,8 +30,8 @@ import { openTaskStream, type TaskManagerStreamOptions, type TaskStream } from "
 const MEMORY_LOG_BYTES = 256 * 1024;
 
 export const DEFAULT_MAX_LOG_BYTES = 20 * 1024 * 1024;
-export const DEFAULT_MAX_ACTIVE_PER_CONVERSATION = 4;
-export const DEFAULT_MAX_ACTIVE_TOTAL = 8;
+export const DEFAULT_MAX_ACTIVE_PER_CONVERSATION = 8;
+export const DEFAULT_MAX_ACTIVE_TOTAL = 32;
 export const DEFAULT_MAX_FINISHED_PER_CONVERSATION = 32;
 
 export {
@@ -70,7 +70,12 @@ export type TaskManagerOptions = {
   readonly maxActivePerConversation?: number;
   readonly maxActiveTotal?: number;
   readonly maxFinishedPerConversation?: number;
+  readonly describeConversation?: ConversationLabeler;
 };
+
+export type ConversationLabeler = (
+  conversationId: ConversationId,
+) => string | undefined | Promise<string | undefined>;
 
 type TaskKey = string;
 
@@ -293,9 +298,11 @@ export class TaskManager {
   readonly #entries = new Map<TaskKey, TaskEntry>();
   readonly #queue: QueuedTaskEntry[] = [];
   readonly #pendingAdoptions = new Map<ConversationId, Set<Promise<void>>>();
+  #describeConversation: ConversationLabeler | undefined;
 
   constructor(options: TaskManagerOptions = {}) {
     this.#logPath = options.logPath;
+    this.#describeConversation = options.describeConversation;
     this.maxLogBytes = clampPositiveInt(options.maxLogBytes, DEFAULT_MAX_LOG_BYTES);
     this.logOverflowPolicy = options.logOverflowPolicy ?? "truncate";
     this.maxActivePerConversation = clampPositiveInt(
@@ -519,6 +526,15 @@ export class TaskManager {
   get(conversationId: ConversationId, taskId: string): RunningCommand | undefined {
     const entry = this.#entries.get(this.#key(conversationId, taskId));
     return entry?.state.phase === "running" ? entry.state.running : undefined;
+  }
+
+  setConversationLabeler(labeler: ConversationLabeler | undefined): void {
+    this.#describeConversation = labeler;
+  }
+
+  async describeConversation(conversationId: ConversationId): Promise<string> {
+    const label = await this.#describeConversation?.(conversationId);
+    return label === undefined || label === "" ? `conv ${conversationId}` : label;
   }
 
   activeCount(conversationId?: ConversationId): number {

@@ -28,6 +28,8 @@ export {
   type ListEntriesParams,
   type LoginSseFrame,
   type OpenProjectStorage,
+  type OwnedTaskStream,
+  type OwnedTaskStreamCallbacks,
   type PoolStateEvent,
   type ProjectMcpHandle,
   type ProjectsHandle,
@@ -36,8 +38,7 @@ export {
   type SettingsHandle,
   type SkillsHandle,
   StoreValidationError,
-  type WorkerTaskStream,
-  type WorkerTaskStreamCallbacks,
+  type TaskOwner,
 } from "./engine.ts";
 export {
   type EngineHttpServer,

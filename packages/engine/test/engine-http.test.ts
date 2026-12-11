@@ -276,18 +276,18 @@ test("GET /api/ready and assertReady enforce workspace, router model/auth, worke
           err instanceof EeveeApiError && err.status === 412 && err.error.code === "not_ready",
       );
 
-      const { note } = await client.createNote(projectId, {
+      const { ticket: draft } = await client.createTicket(projectId, {
         title: "Draft without worker",
-        content: "v1",
+        body: "v1",
       });
-      const edited = await client.updateNote(projectId, note.id, { content: "v2" });
-      assert.equal(edited.note.content, "v2");
+      const edited = await client.updateTicket(projectId, draft.id, { body: "v2" });
+      assert.equal(edited.ticket.body, "v2");
       await assert.rejects(
-        client.dispatchWorker(projectId, { prompt: "work" }),
+        client.sendTicket(projectId, draft.id, { content: "work" }),
         (err: unknown) =>
           err instanceof EeveeApiError && err.status === 412 && err.error.code === "not_ready",
       );
-      assert.deepEqual((await client.listWorkers(projectId)).workers, []);
+      assert.equal((await client.getTicket(projectId, draft.id)).ticket.status, "draft");
 
       // Configure authenticated router model + unauthenticated worker model
       await client.patchSettings({
@@ -308,7 +308,7 @@ test("GET /api/ready and assertReady enforce workspace, router model/auth, worke
       await handle.root.waitForIdle(BACKGROUND_CONTEXT);
 
       await assert.rejects(
-        client.dispatchWorker(projectId, { prompt: "work" }),
+        client.sendTicket(projectId, draft.id, { content: "work" }),
         (err: unknown) =>
           err instanceof EeveeApiError && err.status === 412 && err.error.code === "not_ready",
       );
@@ -322,8 +322,8 @@ test("GET /api/ready and assertReady enforce workspace, router model/auth, worke
       const fullReady = await client.ready();
       assert.deepEqual(fullReady, { ready: true, issues: [] });
 
-      const started = await client.dispatchWorker(projectId, { prompt: "work" });
-      assert.equal(started.worker.status, "running");
+      const started = await client.sendTicket(projectId, draft.id, { content: "work" });
+      assert.equal(started.ticket.status, "running");
     } finally {
       await foreground.close();
     }
@@ -488,14 +488,14 @@ test("HTTP server validates request bodies/queries and maps 404/409 errors to Ap
       parseWithSchema(ApiErrorSchema, await badMinMaxRes.json());
 
       await assert.rejects(
-        client.getWorker(projectId, "worker-999999"),
+        client.getTicket(projectId, "tk-99999999"),
         (error: unknown) =>
           error instanceof EeveeApiError &&
           error.status === 404 &&
-          error.error.code === "worker_not_found",
+          error.error.code === "ticket_not_found",
       );
       const missing = await fetch(
-        `${foreground.url}/api/projects/${projectId}/workers/worker-999999/stream`,
+        `${foreground.url}/api/projects/${projectId}/tickets/tk-99999999/run/stream`,
       );
       assert.equal(missing.status, 404);
       parseWithSchema(ApiErrorSchema, await missing.json());
@@ -617,11 +617,9 @@ test("HTTP endpoints satisfy protocol contracts, stream ProjectState (incl. remo
       const sent = await client.sendRouterMessage(projectId, { text: "start work" });
       parseWithSchema(OkResponseSchema, sent);
 
-      const { worker } = await client.dispatchWorker(projectId, {
-        description: "Help out",
-        prompt: "helper job",
-      });
-      ticketId = worker.id;
+      const { ticket } = await client.createTicket(projectId, { title: "Help out" });
+      await client.sendTicket(projectId, ticket.id, { content: "helper job" });
+      ticketId = ticket.id;
 
       await waitFor(() => {
         const hasRouterFinal = convEvents.some(
@@ -632,7 +630,7 @@ test("HTTP endpoints satisfy protocol contracts, stream ProjectState (incl. remo
         const hasIdleTicket = stateEvents.some(
           (evt) =>
             evt.type === "state" &&
-            evt.state.workers.some((t) => t.id === ticketId && t.status === "finished"),
+            evt.state.tickets.some((t) => t.id === ticketId && t.status === "review"),
         );
         return hasRouterFinal && hasIdleTicket;
       }, "SSE conversation and state updates");
@@ -640,7 +638,7 @@ test("HTTP endpoints satisfy protocol contracts, stream ProjectState (incl. remo
       const state = await client.getProjectState(projectId);
       parseWithSchema(ProjectStateSchema, state);
       assert.equal(state.projectId, projectId);
-      assert.equal(state.workers.length, 1);
+      assert.equal(state.tickets.length, 1);
 
       stateAbort.abort();
       convAbort.abort();
@@ -711,17 +709,17 @@ test("HTTP endpoints satisfy protocol contracts, stream ProjectState (incl. remo
       }
 
       const stateAfterReopen = await client.getProjectState(projectId);
-      assert.equal(stateAfterReopen.workers.length, 1);
-      assert.equal(stateAfterReopen.workers[0]?.id, ticketId);
-      assert.equal(stateAfterReopen.workers[0]?.description, "Help out");
-      assert.equal(stateAfterReopen.workers[0]?.status, "finished");
+      assert.equal(stateAfterReopen.tickets.length, 1);
+      assert.equal(stateAfterReopen.tickets[0]?.id, ticketId);
+      assert.equal(stateAfterReopen.tickets[0]?.title, "Help out");
+      assert.equal(stateAfterReopen.tickets[0]?.status, "review");
     } finally {
       await reopened.close();
     }
   });
 });
 
-test("Notes persist independently of Workers and workspace raw previews stay within their binding", async () => {
+test("Today pages persist across restarts and workspace raw previews stay within their binding", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
     const main = join(dir, "main");
@@ -736,19 +734,39 @@ test("Notes persist independently of Workers and workspace raw previews stay wit
     }
     const first = await startForegroundEngine({ dataDir: home, port: 0 });
     let projectId: string;
-    let noteId: string;
+    let nodeId: string;
+    const date = "2026-12-11";
     try {
       const client = new EeveeClient({ baseUrl: first.url });
       projectId = (await client.createProject({ workspaces: [main, extra], title: "Drafts" }))
         .project.id;
-      const { note } = await client.createNote(projectId, { title: "Outline", content: "# v1" });
-      noteId = note.id;
-      assert.deepEqual(await client.getNote(projectId, `@${noteId}`), { note });
-      const updated = await client.updateNote(projectId, "outline", { content: "# v2" });
-      assert.equal(updated.note.id, noteId);
-      assert.equal(updated.note.createdAt, note.createdAt);
-      assert.ok(updated.note.updatedAt >= note.updatedAt);
-      assert.deepEqual(await client.listNotes(projectId), { notes: [updated.note] });
+      const { page } = await client.editTodayPage(projectId, date, { text: "- [ ] Outline v1" });
+      const node = page.nodes[0];
+      assert.ok(node);
+      nodeId = node.id;
+      assert.equal(node.text, "Outline v1");
+      assert.equal(node.todo, "todo");
+      assert.deepEqual(await client.getTodayPage(projectId, date), { page });
+      const updated = await client.editTodayPage(projectId, date, {
+        nodeId,
+        text: "Outline v2",
+        expectedRevision: page.revision,
+      });
+      assert.equal(updated.page.nodes[0]?.text, "Outline v2");
+      assert.ok(updated.page.revision > page.revision);
+      await assert.rejects(
+        client.editTodayPage(projectId, date, {
+          nodeId,
+          text: "stale",
+          expectedRevision: page.revision,
+        }),
+        (err: unknown) => err instanceof EeveeApiError && err.status === 409,
+      );
+      const listed = await client.listTodayPages(projectId);
+      assert.deepEqual(
+        listed.pages.map((summary) => [summary.date, summary.nodeCount, summary.openTodos]),
+        [[date, 1, 1]],
+      );
 
       const raw = (path: string) =>
         fetch(
@@ -777,9 +795,11 @@ test("Notes persist independently of Workers and workspace raw previews stay wit
     const reopened = await startForegroundEngine({ dataDir: home, port: 0 });
     try {
       const client = new EeveeClient({ baseUrl: reopened.url });
-      assert.equal((await client.getNote(projectId, noteId)).note.content, "# v2");
-      assert.deepEqual(await client.deleteNote(projectId, noteId), { ok: true, id: noteId });
-      assert.deepEqual(await client.listNotes(projectId), { notes: [] });
+      assert.equal((await client.getTodayPage(projectId, date)).page.nodes[0]?.text, "Outline v2");
+      const removed = await client.editTodayPage(projectId, date, { nodeId, remove: true });
+      assert.deepEqual(removed.page.nodes, []);
+      const found = await client.searchToday(projectId, { query: "outline" });
+      assert.deepEqual(found.matches, []);
     } finally {
       await reopened.close();
     }
@@ -887,7 +907,7 @@ test("workspace serve resolves relative assets without opening CORS on other pat
   });
 });
 
-test("failed and stopped Workers can resume their transcript, and failure feeds Inbox", async () => {
+test("failed and stopped Tickets resume their run transcript, and failure reaches the Router", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
     const ws = join(dir, "workspace");
@@ -899,14 +919,14 @@ test("failed and stopped Workers can resume their transcript, and failure feeds 
     const brain: FauxResponseFactory = async (context, options) => {
       const last = lastMessage(context);
       const prompt = last === undefined ? "" : messageText(last);
-      if (prompt === "first attempt") {
+      if (prompt.endsWith("first attempt")) {
         return fauxAssistantMessage("", {
           stopReason: "error",
           errorMessage: "worker fixture failure",
         });
       }
-      if (prompt === "follow up") return fauxAssistantMessage("recovered report");
-      if (prompt === "interrupt me" && options?.signal !== undefined) {
+      if (prompt.endsWith("follow up")) return fauxAssistantMessage("recovered report");
+      if (prompt.endsWith("interrupt me") && options?.signal !== undefined) {
         const signal = options.signal;
         entered = true;
         if (!signal.aborted) {
@@ -916,7 +936,7 @@ test("failed and stopped Workers can resume their transcript, and failure feeds 
         }
         return fauxAssistantMessage("", { stopReason: "aborted" });
       }
-      if (prompt === "after stop") return fauxAssistantMessage("post-stop report");
+      if (prompt.endsWith("after stop")) return fauxAssistantMessage("post-stop report");
       return fauxAssistantMessage("router acknowledged");
     };
     faux.setResponses(Array.from({ length: 12 }, () => brain));
@@ -931,26 +951,33 @@ test("failed and stopped Workers can resume their transcript, and failure feeds 
       const client = new EeveeClient({ baseUrl: engine.url });
       const projectId = (await client.createProject({ workspaces: [ws], title: "Worker status" }))
         .project.id;
-      const { worker } = await client.dispatchWorker(projectId, { prompt: "first attempt" });
+      const { ticket: draft } = await client.createTicket(projectId, { title: "Flaky" });
+      const { ticket: worker } = await client.sendTicket(projectId, draft.id, {
+        content: "first attempt",
+      });
+      assert.ok(worker.run);
       await waitFor(
-        async () => (await client.getWorker(projectId, worker.id)).worker.status === "failed",
-        "Worker failure",
+        async () => (await client.getTicket(projectId, worker.id)).ticket.status === "failed",
+        "Ticket failure",
       );
-      const { inbox } = await client.listInbox(projectId);
-      assert.equal(inbox.length, 1);
-      assert.equal(inbox[0]?.workerId, worker.id);
-      assert.equal(inbox[0]?.kind, "failure");
-      assert.equal(inbox[0]?.status, "pending");
-      const resumed = await client.messageWorker(projectId, worker.id, {
+      assert.equal((await client.listInbox(projectId)).inbox.length, 0);
+      assert.ok((await client.getTicket(projectId, worker.id)).ticket.run?.failure);
+      await waitFor(
+        async () =>
+          JSON.stringify((await client.listRouterEntries(projectId)).entries).includes(
+            "worker fixture failure",
+          ),
+        "Router receives the failure notice",
+      );
+      const resumed = await client.sendTicket(projectId, worker.id, {
         content: "follow up",
       });
-      assert.equal(resumed.worker.conversationId, worker.conversationId);
-      assert.equal((await client.listInbox(projectId)).inbox[0]?.status, "dismissed");
+      assert.equal(resumed.ticket.run?.conversationId, worker.run.conversationId);
       await waitFor(
-        async () => (await client.getWorker(projectId, worker.id)).worker.status === "finished",
-        "resumed Worker report",
+        async () => (await client.getTicket(projectId, worker.id)).ticket.status === "review",
+        "resumed Ticket report",
       );
-      const { entries } = await client.listWorkerEntries(projectId, worker.id);
+      const { entries } = await client.listTicketRunEntries(projectId, worker.id);
       const transcript = JSON.stringify(entries);
       assert.match(transcript, /first attempt/);
       assert.match(transcript, /recovered report/);
@@ -959,29 +986,32 @@ test("failed and stopped Workers can resume their transcript, and failure feeds 
           JSON.stringify((await client.listRouterEntries(projectId)).entries).includes(
             "recovered report",
           ),
-        "Router receives the resumed Worker report",
+        "Router receives the resumed Ticket report",
       );
       const router = JSON.stringify((await client.listRouterEntries(projectId)).entries);
       assert.match(router, /recovered report/);
       assert.doesNotMatch(router, /first attempt/);
 
-      await client.messageWorker(projectId, worker.id, { content: "interrupt me" });
+      await client.sendTicket(projectId, worker.id, { content: "interrupt me" });
       await waitFor(() => entered, "interruptible Worker turn");
-      assert.equal((await client.stopWorker(projectId, worker.id)).worker.status, "stopping");
-      await waitFor(
-        async () => (await client.getWorker(projectId, worker.id)).worker.status === "stopped",
-        "Worker stopped",
+      assert.equal(
+        (await client.updateTicket(projectId, worker.id, { status: "stopped" })).ticket.status,
+        "stopping",
       );
-      const afterStop = await client.messageWorker(projectId, worker.id, {
+      await waitFor(
+        async () => (await client.getTicket(projectId, worker.id)).ticket.status === "stopped",
+        "Ticket stopped",
+      );
+      const afterStop = await client.sendTicket(projectId, worker.id, {
         content: "after stop",
       });
-      assert.equal(afterStop.worker.conversationId, worker.conversationId);
+      assert.equal(afterStop.ticket.run?.conversationId, worker.run.conversationId);
       await waitFor(
         async () =>
-          (await client.getWorker(projectId, worker.id)).worker.report === "post-stop report",
-        "report after resuming stopped Worker",
+          (await client.getTicket(projectId, worker.id)).ticket.report?.text === "post-stop report",
+        "report after resuming stopped Ticket",
       );
-      assert.equal((await client.listInbox(projectId)).inbox.length, 1);
+      assert.equal((await client.listInbox(projectId)).inbox.length, 0);
     } finally {
       await engine.close();
     }
@@ -1049,11 +1079,14 @@ test("built-in Worker profiles use configured models until an explicit profile s
       );
       const projectId = (await client.createProject({ workspaces: [ws], title: "Profiles" }))
         .project.id;
-      const { worker } = await client.dispatchWorker(projectId, {
-        prompt: "Do work",
+      const { ticket: draft } = await client.createTicket(projectId, {
+        title: "Work",
         profile: "Balanced",
       });
-      assert.equal(worker.profile, "Balanced");
+      const { ticket: worker } = await client.sendTicket(projectId, draft.id, {
+        content: "Do work",
+      });
+      assert.equal(worker.run?.profile, "Balanced");
       const reasoning = { ...model, modelId: "reasoning" };
       await client.patchSettings({ models: { worker: reasoning } });
       assert.deepEqual(
@@ -1066,7 +1099,13 @@ test("built-in Worker profiles use configured models until an explicit profile s
       await client.putModelProfiles({ profiles: [] });
       assert.deepEqual(await client.getModelProfiles(), { profiles: [] });
       await assert.rejects(
-        client.dispatchWorker(projectId, { prompt: "Do more work", profile: "Balanced" }),
+        (async () => {
+          const { ticket } = await client.createTicket(projectId, {
+            title: "More work",
+            profile: "Balanced",
+          });
+          await client.sendTicket(projectId, ticket.id, { content: "Do more work" });
+        })(),
         /Unknown model profile "Balanced"/,
       );
     } finally {
@@ -1247,15 +1286,19 @@ test("operational logs record lifecycle and runtime events as JSON without sensi
       await project.root.waitForIdle(BACKGROUND_CONTEXT);
       await project.memory.dreamer.sync();
       await project.memory.dreamer.idle();
-      const done = (await client.dispatchWorker(projectId, { prompt: "Finish the Worker" })).worker;
+      const start = async (title: string, content: string) => {
+        const { ticket } = await client.createTicket(projectId, { title });
+        return (await client.sendTicket(projectId, ticket.id, { content })).ticket;
+      };
+      const done = await start("Finish", "Finish the Worker");
       await waitFor(
-        async () => (await client.getWorker(projectId, done.id)).worker.status === "finished",
-        "completed Worker",
+        async () => (await client.getTicket(projectId, done.id)).ticket.status === "review",
+        "completed Ticket",
       );
-      const failed = (await client.dispatchWorker(projectId, { prompt: "Fail the Worker" })).worker;
+      const failed = await start("Fail", "Fail the Worker");
       await waitFor(
-        async () => (await client.getWorker(projectId, failed.id)).worker.status === "failed",
-        "failed Worker",
+        async () => (await client.getTicket(projectId, failed.id)).ticket.status === "failed",
+        "failed Ticket",
       );
     } finally {
       await engine.close();
@@ -1273,9 +1316,9 @@ test("operational logs record lifecycle and runtime events as JSON without sensi
     "http.error",
     "http.unhandled_error",
     "llm.error",
-    "worker.dispatch",
-    "worker.completed",
-    "worker.failed",
+    "ticket.running",
+    "ticket.review",
+    "ticket.failed",
     "compaction.run",
     "compaction.completed",
     "dreamer.run",
@@ -1475,20 +1518,21 @@ test("HTTP controls: settings patch without promptTemplates, env validation, and
       parseWithSchema(SystemDiagnosticsResponseSchema, diagBeforeOpen);
       const coldStat = diagBeforeOpen.projects.find((p) => p.id === coldProject.project.id);
       assert.equal(coldStat?.state, "not_open");
-      assert.equal(coldStat?.runningWorkers, 0);
-      assert.equal(coldStat?.totalWorkers, 0);
+      assert.equal(coldStat?.runningTickets, 0);
+      assert.equal(coldStat?.totalTickets, 0);
       assert.equal(coldStat?.pendingInbox, 0);
       assert.equal(coldStat?.dreamerRunning, false);
 
-      const { worker } = await client.dispatchWorker(projectId, { prompt: "Work item" });
+      const { ticket: worker } = await client.createTicket(projectId, { title: "Work item" });
+      await client.sendTicket(projectId, worker.id, { content: "Work item" });
       await waitFor(async () => {
         const state = await client.getProjectState(projectId);
-        return state.workers[0]?.status === "finished";
+        return state.tickets[0]?.status === "review";
       }, "ticket to settle idle");
 
       const handle = await foreground.engine.openProject(projectId);
       const review = await handle.inbox.create(
-        { kind: "review", workerId: worker.id, summary: "Review me" },
+        { kind: "review", ticketId: worker.id, summary: "Review me" },
         BACKGROUND_CONTEXT,
       );
 
@@ -1496,8 +1540,8 @@ test("HTTP controls: settings patch without promptTemplates, env validation, and
       parseWithSchema(SystemDiagnosticsResponseSchema, diagActive);
       const p1Active = diagActive.projects.find((p) => p.id === projectId);
       assert.equal(p1Active?.state, "active");
-      assert.equal(p1Active?.runningWorkers, 0);
-      assert.equal(p1Active?.totalWorkers, 1);
+      assert.equal(p1Active?.runningTickets, 0);
+      assert.equal(p1Active?.totalTickets, 1);
       assert.equal(p1Active?.pendingInbox, 1);
       await client.dismissInbox(projectId, review.id);
 
@@ -1582,8 +1626,8 @@ test("HTTP controls: settings patch without promptTemplates, env validation, and
       const p1Diag = diagAfterCancel.projects.find((p) => p.id === projectId);
       assert.ok(p1Diag);
       assert.equal(p1Diag.state, "active");
-      assert.equal(p1Diag.runningWorkers, 0);
-      assert.equal(p1Diag.totalWorkers, 1);
+      assert.equal(p1Diag.runningTickets, 0);
+      assert.equal(p1Diag.totalTickets, 1);
       assert.equal(p1Diag.pendingInbox, 0);
       assert.equal(p1Diag.dreamerRunning, false);
 
@@ -1690,7 +1734,7 @@ test("Router message requestIds deduplicate identical retries and reject reused 
   });
 });
 
-test("Notes and Tickets carry revisions, ETags, and reject stale expectedRevision or If-Match without overwriting", async () => {
+test("Tickets carry revisions, ETags, and reject stale expectedRevision or If-Match without overwriting", async () => {
   await withTempDir(async (dir) => {
     const ws = join(dir, "ws");
     await mkdir(ws);
@@ -1699,60 +1743,6 @@ test("Notes and Tickets carry revisions, ETags, and reject stale expectedRevisio
       const client = new EeveeClient({ baseUrl: foreground.url });
       const projectId = (await client.createProject({ workspaces: [ws] })).project.id;
       const base = `${foreground.url}/api/projects/${projectId}`;
-      const { note } = await client.createNote(projectId, { title: "Plan", content: "v1" });
-      assert.equal(note.revision, 1);
-
-      const fresh = await client.updateNote(projectId, note.id, {
-        content: "v2",
-        expectedRevision: 1,
-      });
-      assert.equal(fresh.note.revision, 2);
-      const got = await fetch(`${base}/notes/${note.id}`);
-      assert.equal(got.headers.get("etag"), '"r2"');
-
-      await assert.rejects(
-        client.updateNote(projectId, note.id, { content: "stale", expectedRevision: 1 }),
-        (err: unknown) =>
-          err instanceof EeveeApiError &&
-          err.status === 409 &&
-          err.error.code === "conflict" &&
-          err.error.currentRevision === 2 &&
-          (err.error.current as { content: string }).content === "v2",
-      );
-      const staleHeader = await fetch(`${base}/notes/${note.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", "If-Match": '"r1"' },
-        body: JSON.stringify({ content: "stale header" }),
-      });
-      assert.equal(staleHeader.status, 409);
-      assert.equal((await client.getNote(projectId, note.id)).note.content, "v2");
-
-      const matched = await fetch(`${base}/notes/${note.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", "If-Match": '"r2"' },
-        body: JSON.stringify({ content: "v3" }),
-      });
-      assert.equal(matched.status, 200);
-      assert.equal(matched.headers.get("etag"), '"r3"');
-      const malformed = await fetch(`${base}/notes/${note.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", "If-Match": "3" },
-        body: JSON.stringify({ content: "bad" }),
-      });
-      assert.equal(malformed.status, 400);
-      assert.equal(
-        (await client.updateNote(projectId, note.id, { content: "lww" })).note.revision,
-        4,
-      );
-
-      await assert.rejects(client.deleteNote(projectId, note.id, { expectedRevision: 3 }), {
-        status: 409,
-      });
-      assert.deepEqual(await client.deleteNote(projectId, note.id, { expectedRevision: 4 }), {
-        ok: true,
-        id: note.id,
-      });
-
       const { ticket } = await client.createTicket(projectId, { title: "Ship it" });
       assert.equal(ticket.revision, 1);
       const updated = await client.updateTicket(projectId, ticket.id, {

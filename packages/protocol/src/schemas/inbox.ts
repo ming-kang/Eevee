@@ -1,22 +1,13 @@
+import { arr, bool, lit, num, obj, opt, type Static, str, union } from "@earendil-works/pi-schema";
 import {
-  arr,
-  bool,
-  int,
-  lit,
-  num,
-  obj,
-  opt,
-  type Static,
-  str,
-  union,
-} from "@earendil-works/pi-schema";
-import { InboxIdSchema, InboxKindSchema, InboxStatusSchema, WorkerIdSchema } from "./common.ts";
+  EntryRefSchema,
+  InboxIdSchema,
+  InboxKindSchema,
+  InboxStatusSchema,
+  TicketIdSchema,
+} from "./common.ts";
 
-export const EntryRefSchema = obj({
-  conversationId: int({ minimum: 1 }),
-  entryId: int({ minimum: 1 }),
-});
-export type EntryRef = Static<typeof EntryRefSchema>;
+export { type EntryRef, EntryRefSchema } from "./common.ts";
 
 export const QuestionOptionSchema = union([
   str({ minLength: 1 }),
@@ -59,7 +50,7 @@ export type InboxPayload = Static<typeof InboxPayloadSchema>;
 
 export const InboxItemSchema = obj({
   id: InboxIdSchema,
-  workerId: opt(WorkerIdSchema),
+  ticketId: opt(TicketIdSchema),
   kind: InboxKindSchema,
   status: InboxStatusSchema,
   payload: InboxPayloadSchema,

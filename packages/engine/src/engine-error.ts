@@ -67,11 +67,10 @@ export class EngineError extends Error {
 const PROJECT_ERROR_HTTP: Record<ProjectErrorCode, readonly [status: number, code: string]> = {
   not_ready: [412, "not_ready"],
   invalid_action: [409, "invalid_action"],
-  note_not_found: [404, "note_not_found"],
-  note_ambiguous: [400, "note_ambiguous"],
+  today_node_not_found: [404, "today_node_not_found"],
   ticket_not_found: [404, "ticket_not_found"],
-  worker_not_found: [404, "worker_not_found"],
-  worker_busy: [409, "worker_busy"],
+  ticket_busy: [409, "ticket_busy"],
+  not_ticket_worker: [409, "not_ticket_worker"],
   invalid_profile: [400, "invalid_request"],
   invalid_model: [400, "invalid_request"],
   invalid_message: [400, "invalid_request"],
@@ -83,7 +82,6 @@ const PROJECT_ERROR_HTTP: Record<ProjectErrorCode, readonly [status: number, cod
   task_not_running: [409, "task_not_running"],
   log_unavailable: [410, "log_unavailable"],
   revision_conflict: [409, "conflict"],
-  stale_assignment: [409, "stale_assignment"],
   idempotency_mismatch: [422, "idempotency_mismatch"],
 };
 

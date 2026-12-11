@@ -9,6 +9,7 @@ import type { Agent, Conversation, ConversationId } from "@earendil-works/pi-dur
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import { openProject, type ProjectHandle, type ToolPolicy } from "../src/index.ts";
 import { createProjectConfigCell } from "./project-config-fixture.ts";
+import { startTicket } from "./ticket-fixture.ts";
 
 const MODEL_ID = "faux-1";
 
@@ -66,7 +67,7 @@ test("live tool policy reconfigures existing Workers, prompts, and newly dispatc
     });
     const p = project;
 
-    const started1 = await p.workers.dispatch({ description: "first", prompt: "first-worker" });
+    const started1 = await startTicket(p, { title: "first", prompt: "first-worker" });
     const firstConversation = await p.harness.conversation(
       started1.conversationId as ConversationId,
       BACKGROUND_CONTEXT,
@@ -116,7 +117,7 @@ test("live tool policy reconfigures existing Workers, prompts, and newly dispatc
     assert.equal(toolNames(router.agent).includes("ls"), false);
     assert.equal(router.sections.tools?.includes("- ls:"), false);
 
-    const started2 = await p.workers.dispatch({ description: "second", prompt: "second-worker" });
+    const started2 = await startTicket(p, { title: "second", prompt: "second-worker" });
     const secondConversation = await p.harness.conversation(
       started2.conversationId as ConversationId,
       BACKGROUND_CONTEXT,

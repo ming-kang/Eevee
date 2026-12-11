@@ -19,8 +19,8 @@ export function attentionBadge(activity: ProjectActivity): number {
 
 export type AttentionEvent =
   | { kind: "inbox"; projectId: string; count: number }
-  | { kind: "worker-finished"; projectId: string }
-  | { kind: "worker-failed"; projectId: string };
+  | { kind: "ticket-finished"; projectId: string }
+  | { kind: "ticket-failed"; projectId: string };
 
 export function attentionEvents(
   previous: ProjectActivity,
@@ -36,9 +36,9 @@ export function attentionEvents(
         projectId,
         count: summary.pendingInboxCount - before.pendingInboxCount,
       });
-    if (summary.failedCount > before.failedCount) events.push({ kind: "worker-failed", projectId });
-    else if (summary.runningWorkerCount < before.runningWorkerCount)
-      events.push({ kind: "worker-finished", projectId });
+    if (summary.failedCount > before.failedCount) events.push({ kind: "ticket-failed", projectId });
+    else if (summary.runningTicketCount < before.runningTicketCount)
+      events.push({ kind: "ticket-finished", projectId });
   }
   return events;
 }

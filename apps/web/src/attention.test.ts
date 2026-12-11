@@ -12,12 +12,12 @@ import {
 const summary = (
   projectId: string,
   pendingInboxCount = 0,
-  runningWorkerCount = 0,
+  runningTicketCount = 0,
   failedCount = 0,
 ): ProjectActivitySummary => ({
   projectId,
   routerActivity: "idle",
-  runningWorkerCount,
+  runningTicketCount,
   pendingInboxCount,
   failedCount,
 });
@@ -38,8 +38,8 @@ test("events fire only on increases and finishes, never for a first snapshot", (
   const after = { a: summary("a", 2, 1, 0), b: summary("b", 1, 0, 1), c: summary("c", 3) };
   assert.deepEqual(attentionEvents(before, after), [
     { kind: "inbox", projectId: "a", count: 2 },
-    { kind: "worker-finished", projectId: "a" },
-    { kind: "worker-failed", projectId: "b" },
+    { kind: "ticket-finished", projectId: "a" },
+    { kind: "ticket-failed", projectId: "b" },
   ]);
   assert.deepEqual(attentionEvents(after, after), []);
 });

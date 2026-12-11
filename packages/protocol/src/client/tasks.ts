@@ -3,35 +3,25 @@ import {
   StreamEndEventSchema,
   type TaskListStatusFilter,
   type TaskReadMode,
-  type WorkerId,
+  type TicketId,
 } from "../schemas/common.ts";
-import type { ListEntriesResponse } from "../schemas/conversation.ts";
 import {
   type BackgroundTaskRecord,
-  type KillWorkerTaskResponse,
-  KillWorkerTaskResponseSchema,
-  type ListWorkerTasksResponse,
-  ListWorkerTasksResponseSchema,
+  type KillTaskResponse,
+  KillTaskResponseSchema,
+  type ListProjectTasksResponse,
+  ListProjectTasksResponseSchema,
+  type ListTasksResponse,
+  ListTasksResponseSchema,
   type OutputSlice,
-  type ReadWorkerTaskResponse,
-  ReadWorkerTaskResponseSchema,
+  type ProjectTaskItem,
+  type ReadTaskResponse,
+  ReadTaskResponseSchema,
+  TaskActivityEventSchema,
   TaskStreamChunkEventSchema,
   TaskStreamSnapshotEventSchema,
   TaskStreamStatusEventSchema,
 } from "../schemas/tasks.ts";
-import {
-  type DispatchWorkerRequest,
-  ListWorkersResponseSchema,
-  type MessageWorkerRequest,
-  WorkerResponseSchema,
-} from "../schemas/worker.ts";
-import {
-  type ConversationStreamEvent,
-  type ListEntriesOptions,
-  listConversationEntries,
-  type StreamConversationOptions,
-  streamConversationView,
-} from "./conversation-stream.ts";
 import { buildQuery, type HttpTransport } from "./transport.ts";
 
 export type ListTasksOptions = {
@@ -77,99 +67,53 @@ export type TaskStreamEvent =
       readonly message?: string;
     };
 
-function workerBasePath(projectId: string, workerId: WorkerId): string {
-  return `/projects/${encodeURIComponent(projectId)}/workers/${encodeURIComponent(workerId)}`;
+export type TaskOwner =
+  | { readonly kind: "router" }
+  | { readonly kind: "ticket"; readonly ticketId: TicketId };
+
+export type ProjectTasksStreamEvent =
+  | { readonly type: "snapshot"; readonly tasks: readonly ProjectTaskItem[] }
+  | {
+      readonly type: "task";
+      readonly kind: "started" | "changed" | "ended";
+      readonly task: ProjectTaskItem;
+    }
+  | {
+      readonly type: "end";
+      readonly reason: StreamEndEvent["reason"];
+      readonly message?: string;
+    };
+
+export type StreamProjectTasksOptions = { readonly signal?: AbortSignal };
+
+export function taskOwnerPath(projectId: string, owner: TaskOwner): string {
+  const project = `/projects/${encodeURIComponent(projectId)}`;
+  return owner.kind === "router"
+    ? `${project}/router/tasks`
+    : `${project}/tickets/${encodeURIComponent(owner.ticketId)}/run/tasks`;
 }
 
-export function createWorkersClient(transport: HttpTransport) {
+export function createTasksClient(transport: HttpTransport) {
   return {
-    listWorkers(projectId: string, signal?: AbortSignal) {
-      return transport.get(
-        `/projects/${encodeURIComponent(projectId)}/workers`,
-        ListWorkersResponseSchema,
-        signal,
-      );
-    },
-
-    getWorker(projectId: string, workerId: WorkerId, signal?: AbortSignal) {
-      return transport.get(workerBasePath(projectId, workerId), WorkerResponseSchema, signal);
-    },
-
-    dispatchWorker(projectId: string, input: DispatchWorkerRequest, signal?: AbortSignal) {
-      return transport.post(
-        `/projects/${encodeURIComponent(projectId)}/workers`,
-        WorkerResponseSchema,
-        input,
-        signal,
-      );
-    },
-
-    messageWorker(
+    listTasks(
       projectId: string,
-      workerId: WorkerId,
-      input: MessageWorkerRequest,
-      signal?: AbortSignal,
-    ) {
-      return transport.post(
-        `${workerBasePath(projectId, workerId)}/messages`,
-        WorkerResponseSchema,
-        input,
-        signal,
-      );
-    },
-
-    stopWorker(projectId: string, workerId: WorkerId, signal?: AbortSignal) {
-      return transport.post(
-        `${workerBasePath(projectId, workerId)}/stop`,
-        WorkerResponseSchema,
-        undefined,
-        signal,
-      );
-    },
-
-    listWorkerEntries(
-      projectId: string,
-      workerId: WorkerId,
-      opts?: ListEntriesOptions,
-    ): Promise<ListEntriesResponse> {
-      return listConversationEntries(
-        transport,
-        `${workerBasePath(projectId, workerId)}/entries`,
-        opts,
-      );
-    },
-
-    streamWorker(
-      projectId: string,
-      workerId: WorkerId,
-      opts?: StreamConversationOptions,
-    ): AsyncGenerator<ConversationStreamEvent> {
-      return streamConversationView(
-        transport,
-        `${workerBasePath(projectId, workerId)}/stream`,
-        opts,
-      );
-    },
-
-    listWorkerTasks(
-      projectId: string,
-      workerId: WorkerId,
+      owner: TaskOwner,
       opts?: ListTasksOptions,
-    ): Promise<ListWorkerTasksResponse> {
+    ): Promise<ListTasksResponse> {
       const query = buildQuery({ status: opts?.status, limit: opts?.limit });
       return transport.get(
-        `${workerBasePath(projectId, workerId)}/tasks${query}`,
-        ListWorkerTasksResponseSchema,
+        `${taskOwnerPath(projectId, owner)}${query}`,
+        ListTasksResponseSchema,
         opts?.signal,
       );
     },
 
-    readWorkerTask(
+    readTask(
       projectId: string,
-      workerId: WorkerId,
+      owner: TaskOwner,
       taskId: string,
       opts?: ReadTaskOptions,
-    ): Promise<ReadWorkerTaskResponse> {
+    ): Promise<ReadTaskResponse> {
       const query = buildQuery({
         mode: opts?.mode,
         bytes: opts?.bytes,
@@ -179,15 +123,15 @@ export function createWorkersClient(transport: HttpTransport) {
         contextLines: opts?.contextLines,
       });
       return transport.get(
-        `${workerBasePath(projectId, workerId)}/tasks/${encodeURIComponent(taskId)}${query}`,
-        ReadWorkerTaskResponseSchema,
+        `${taskOwnerPath(projectId, owner)}/${encodeURIComponent(taskId)}${query}`,
+        ReadTaskResponseSchema,
         opts?.signal,
       );
     },
 
-    streamWorkerTask(
+    streamTask(
       projectId: string,
-      workerId: WorkerId,
+      owner: TaskOwner,
       taskId: string,
       opts?: StreamTaskOptions,
     ): AsyncGenerator<TaskStreamEvent> {
@@ -196,7 +140,7 @@ export function createWorkersClient(transport: HttpTransport) {
         bytes: opts?.bytes,
         sinceBytes: opts?.sinceBytes,
       });
-      const path = `${workerBasePath(projectId, workerId)}/tasks/${encodeURIComponent(taskId)}/stream${query}`;
+      const path = `${taskOwnerPath(projectId, owner)}/${encodeURIComponent(taskId)}/stream${query}`;
       return transport.streamDecodedSse<TaskStreamEvent>(
         path,
         { signal: opts?.signal, isTerminal: (event) => event.type === "end" },
@@ -248,20 +192,73 @@ export function createWorkersClient(transport: HttpTransport) {
       );
     },
 
-    killWorkerTask(
+    killTask(
       projectId: string,
-      workerId: WorkerId,
+      owner: TaskOwner,
       taskId: string,
       signal?: AbortSignal,
-    ): Promise<KillWorkerTaskResponse> {
+    ): Promise<KillTaskResponse> {
       return transport.post(
-        `${workerBasePath(projectId, workerId)}/tasks/${encodeURIComponent(taskId)}/kill`,
-        KillWorkerTaskResponseSchema,
+        `${taskOwnerPath(projectId, owner)}/${encodeURIComponent(taskId)}/kill`,
+        KillTaskResponseSchema,
         undefined,
         signal,
+      );
+    },
+
+    listProjectTasks(
+      projectId: string,
+      opts?: ListTasksOptions,
+    ): Promise<ListProjectTasksResponse> {
+      const query = buildQuery({ status: opts?.status, limit: opts?.limit });
+      return transport.get(
+        `/projects/${encodeURIComponent(projectId)}/tasks${query}`,
+        ListProjectTasksResponseSchema,
+        opts?.signal,
+      );
+    },
+
+    streamProjectTasks(
+      projectId: string,
+      opts?: StreamProjectTasksOptions,
+    ): AsyncGenerator<ProjectTasksStreamEvent> {
+      return transport.streamDecodedSse<ProjectTasksStreamEvent>(
+        `/projects/${encodeURIComponent(projectId)}/tasks/stream`,
+        { signal: opts?.signal, isTerminal: (event) => event.type === "end" },
+        (sse) => {
+          if (sse.event === "snapshot") {
+            const parsed = transport.decodeSseEvent(
+              sse,
+              ListProjectTasksResponseSchema,
+              "project tasks snapshot SSE payload",
+            );
+            return { type: "snapshot", tasks: parsed.tasks };
+          }
+          if (sse.event === "task") {
+            const parsed = transport.decodeSseEvent(
+              sse,
+              TaskActivityEventSchema,
+              "project task SSE payload",
+            );
+            return { type: "task", kind: parsed.kind, task: parsed.task };
+          }
+          if (sse.event === "end") {
+            const parsed = transport.decodeSseEvent(
+              sse,
+              StreamEndEventSchema,
+              "project tasks end SSE payload",
+            );
+            return {
+              type: "end",
+              reason: parsed.reason,
+              ...(parsed.message === undefined ? {} : { message: parsed.message }),
+            };
+          }
+          return undefined;
+        },
       );
     },
   };
 }
 
-export type WorkersClient = ReturnType<typeof createWorkersClient>;
+export type TasksClient = ReturnType<typeof createTasksClient>;

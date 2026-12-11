@@ -6,7 +6,7 @@ test("project switcher only signals pending Inbox items in listed, inactive proj
   const summary = {
     projectId: "active",
     routerActivity: "idle" as const,
-    runningWorkerCount: 2,
+    runningTicketCount: 2,
     pendingInboxCount: 1,
     failedCount: 0,
   };

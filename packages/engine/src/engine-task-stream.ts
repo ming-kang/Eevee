@@ -1,16 +1,17 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { type TaskStream, type TaskStreamCallbacks, taskStatusPhase } from "@eevee/agent";
-import type { OutputReadOptions, ProjectHandle } from "@eevee/core";
+import type { OutputReadOptions, ProjectHandle, TaskOwner } from "@eevee/core";
 
+export type { TaskOwner };
 export { taskStatusPhase };
-export type WorkerTaskStreamCallbacks = TaskStreamCallbacks;
-export type WorkerTaskStream = TaskStream;
+export type OwnedTaskStreamCallbacks = TaskStreamCallbacks;
+export type OwnedTaskStream = TaskStream;
 
-export function subscribeWorkerTaskStream(
+export function subscribeTaskStream(
   handle: ProjectHandle,
-  workerId: string,
+  owner: TaskOwner,
   taskId: string,
   options?: OutputReadOptions,
-): Promise<WorkerTaskStream> {
-  return handle.workers.subscribeTaskStream(workerId, taskId, options, BACKGROUND_CONTEXT);
+): Promise<OwnedTaskStream> {
+  return handle.backgroundTasks.subscribeStream(owner, taskId, options, BACKGROUND_CONTEXT);
 }

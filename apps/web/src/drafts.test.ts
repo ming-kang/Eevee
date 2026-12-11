@@ -12,8 +12,8 @@ import {
   routerDraftKey,
   routerDraftMessage,
   submitDraft,
+  ticketDraftKey,
   withRequestId,
-  workerDraftKey,
   writeDraft,
   writeDraftOverflow,
 } from "./drafts.ts";
@@ -37,19 +37,19 @@ const paste = { kind: "paste", name: "Pasted text", text: "Keep this\r\n  exactl
 test("drafts round-trip losslessly under context-specific keys", () => {
   const storage = memoryStorage();
   const router = routerDraftKey("a");
-  const worker = workerDraftKey("a", "w");
+  const worker = ticketDraftKey("a", "w");
   assert.equal(router, "eevee:draft:router:a");
-  assert.equal(worker, "eevee:draft:worker:a:w");
+  assert.equal(worker, "eevee:draft:ticket:a:w");
   const draft = { text: "  Unsent\n", attachments: [photo, paste] };
   writeDraft(storage, router, draft);
-  writeDraft(storage, worker, { text: "Worker follow-up", attachments: [] });
+  writeDraft(storage, worker, { text: "Ticket follow-up", attachments: [] });
   assert.deepEqual(readDraft(storage, router), draft);
-  assert.equal(readDraft(storage, worker).text, "Worker follow-up");
-  for (const key of [routerDraftKey("b"), workerDraftKey("b", "w"), workerDraftKey("a", "v")])
+  assert.equal(readDraft(storage, worker).text, "Ticket follow-up");
+  for (const key of [routerDraftKey("b"), ticketDraftKey("b", "w"), ticketDraftKey("a", "v")])
     assert.deepEqual(readDraft(storage, key), emptyDraft());
   writeDraft(storage, router, emptyDraft());
   assert.equal(storage.getItem(router), null);
-  assert.equal(readDraft(storage, worker).text, "Worker follow-up");
+  assert.equal(readDraft(storage, worker).text, "Ticket follow-up");
 });
 
 test("missing or malformed storage does not prevent composing", () => {
@@ -127,35 +127,31 @@ test("mention groups rank exact then prefix then substring, omitting closed tick
   const groups = mentionGroups(
     "RoAd",
     [
-      { id: "early", title: "Project roadmap" },
-      { id: "unrelated", title: "Operations" },
-      { id: "prefix", title: "Roadmap" },
-      { id: "exact", title: "Road" },
-    ],
-    [
       { id: "tk-00000000", title: "Road", status: "done" },
-      { id: "tk-00000001", title: "Roadmap review", status: "open" },
+      { id: "tk-00000001", title: "Roadmap review", status: "review" },
+      { id: "tk-00000002", title: "Road trip", status: "stopped" },
+      { id: "tk-00000003", title: "Road", status: "draft" },
     ],
     [file("draft.txt", "roadmap"), file("road", "docs"), file("other.txt", "docs")],
   );
 
   assert.deepEqual(
     groups.map(({ label }) => label),
-    ["Notes", "Open Tickets", "Workspace Files"],
+    ["Open Tickets", "Workspace Files"],
   );
   assert.deepEqual(
     groups[0].items.map(({ token }) => token),
-    ['@"Road"', '@"Roadmap"', '@"Project roadmap"'],
+    ['@"Road"', '@"Roadmap review"'],
   );
   assert.deepEqual(
-    groups[1].items.map(({ token }) => token),
-    ['@"Roadmap review"'],
-  );
-  assert.deepEqual(
-    groups[2].items.map(({ label }) => label),
+    groups[1].items.map(({ label }) => label),
     ["docs/road", "roadmap/draft.txt"],
   );
-  const initial = mentionGroups("", [{ id: "id", title: "Note" }], [], []);
+  const initial = mentionGroups(
+    "",
+    [{ id: "tk-00000004", title: "Ticket", status: "running" }],
+    [],
+  );
   assert.equal(initial[0].items.length, 1);
   assert.equal(initial[1].items.length, 0);
 });

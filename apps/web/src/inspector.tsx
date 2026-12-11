@@ -1,4 +1,4 @@
-import type { Note, ProjectSummary, Ticket, Worker } from "@eevee/protocol";
+import type { ProjectSummary, Ticket, TodaySummary } from "@eevee/protocol";
 import {
   ChevronRight,
   FileText,
@@ -9,7 +9,6 @@ import {
   PinOff,
   Plus,
   RotateCcw,
-  Workflow,
 } from "lucide-react";
 import {
   type Dispatch,
@@ -32,7 +31,7 @@ import {
   stepTicket,
   togglePin,
 } from "./board-order.ts";
-import { TicketToggle, WorkerStatus } from "./board-shared.tsx";
+import { TicketStatusChip, TicketTaskBadge, TicketToggle } from "./board-shared.tsx";
 import type { DocumentTabs } from "./document-tabs.ts";
 import { Documents } from "./documents.tsx";
 import { useI18n } from "./i18n.tsx";
@@ -49,7 +48,6 @@ type Tab = (typeof tabs)[number][0];
 function Board({
   projectId,
   tickets,
-  workers,
   selection,
   open,
   creating,
@@ -57,7 +55,6 @@ function Board({
 }: {
   projectId: string;
   tickets: Ticket[];
-  workers: Worker[];
   selection?: BoardSelection;
   open: (selection: BoardSelection) => void;
   creating: boolean;
@@ -117,30 +114,23 @@ function Board({
     setCreating(false);
     titleInput.current?.blur();
   }
-  const { workerMap, openTickets, doneTickets, orphanWorkers } = useMemo(() => {
-    const map = new Map(workers.map((item) => [item.id, item]));
-    const linked = new Set<string>();
-    for (const ticket of tickets) if (ticket.workerId) linked.add(ticket.workerId);
-    const orphans = workers.filter((worker) => !linked.has(worker.id));
-    return {
-      workerMap: map,
+  const { openTickets, doneTickets } = useMemo(
+    () => ({
       openTickets: sortOpenTickets(tickets, boardOrder),
       doneTickets: sortDoneTickets(tickets),
-      orphanWorkers: orphans,
-    };
-  }, [tickets, workers, boardOrder]);
+    }),
+    [tickets, boardOrder],
+  );
   const hasTickets = openTickets.length > 0 || doneTickets.length > 0;
   const showDone = doneOpen ?? !openTickets.length;
 
   function ticketCard(ticket: Ticket, reorderable = false) {
-    const worker = ticket.workerId ? workerMap.get(ticket.workerId) : undefined;
     const preview = ticket.progress?.trim() || ticket.body;
     const pinned = boardOrder.pinned.includes(ticket.id);
     return (
       <article
         className="ticket-card"
         data-status={ticket.status}
-        data-worker-status={worker?.status}
         data-dragging={(reorderable && dragId === ticket.id) || undefined}
         data-drop-target={
           (reorderable && dropId === ticket.id && dragId !== ticket.id) || undefined
@@ -218,7 +208,10 @@ function Board({
         >
           <span className="ticket-head">
             <span className="ticket-title truncate">{ticket.title}</span>
-            {worker && <WorkerStatus worker={worker} />}
+            <span className="ticket-badges">
+              <TicketTaskBadge ticket={ticket} />
+              {ticket.status !== "draft" && <TicketStatusChip status={ticket.status} />}
+            </span>
           </span>
           {preview && <span className="ticket-progress">{preview}</span>}
         </button>
@@ -368,32 +361,17 @@ function Board({
         )}
       </form>
       <ErrorLine message={action.error} />
-      {!hasTickets && !orphanWorkers.length && (
-        <Empty>{t("No tickets yet. Type above and press Enter to add one.")}</Empty>
-      )}
+      {!hasTickets && <Empty>{t("No tickets yet. Type above and press Enter to add one.")}</Empty>}
       {openTickets.map((ticket) => ticketCard(ticket, true))}
-      {orphanWorkers.map((item) => (
-        <button
-          type="button"
-          className="row worker-row"
-          key={item.id}
-          aria-current={selection?.kind === "worker" && selection.id === item.id}
-          onClick={() => open({ kind: "worker", id: item.id })}
-        >
-          <Workflow />
-          <span className="grow truncate">{item.description || item.id}</span>
-          <WorkerStatus worker={item} />
-        </button>
-      ))}
       {doneTickets.length > 0 && (
-        <section className="board-done" aria-label={t("Done tickets")}>
+        <section className="board-done" aria-label={t("Closed tickets")}>
           <button
             type="button"
             className="ticket-disclosure"
             aria-expanded={showDone}
             onClick={() => setDoneOpen(!showDone)}
           >
-            <ChevronRight /> {t("Done ({count})", { count: doneTickets.length })}
+            <ChevronRight /> {t("Closed ({count})", { count: doneTickets.length })}
           </button>
           {showDone && doneTickets.map((ticket) => ticketCard(ticket))}
         </section>
@@ -404,11 +382,10 @@ function Board({
 
 export const Inspector = memo(function Inspector({
   project,
-  notes,
+  today,
   documents,
   setDocuments,
   tickets,
-  workers,
   tab,
   setTab,
   creatingTicket,
@@ -418,15 +395,14 @@ export const Inspector = memo(function Inspector({
   openBoardItem,
   closed,
   closePane,
-  onNewNote,
+  onOpenToday,
   quote,
 }: {
   project: ProjectSummary;
-  notes: Note[];
+  today: readonly TodaySummary[];
   documents: DocumentTabs;
   setDocuments: Dispatch<SetStateAction<DocumentTabs>>;
   tickets: Ticket[];
-  workers: Worker[];
   tab: Tab;
   setTab: (tab: Tab) => void;
   creatingTicket: boolean;
@@ -436,7 +412,7 @@ export const Inspector = memo(function Inspector({
   openBoardItem: (selection: BoardSelection) => void;
   closed: boolean;
   closePane?: () => void;
-  onNewNote?: () => void;
+  onOpenToday?: () => void;
   quote?: (text: string) => void;
 }) {
   const { t } = useI18n();
@@ -481,11 +457,11 @@ export const Inspector = memo(function Inspector({
         <PanelBoundary resetKeys={[project.id, tab, documents.active]}>
           <Documents
             project={project}
-            notes={notes}
+            today={today}
             documents={documents}
             setDocuments={setDocuments}
             active={!closed && tab === "document"}
-            onNewNote={onNewNote}
+            onOpenToday={onOpenToday}
             quote={quote}
           />
         </PanelBoundary>
@@ -496,7 +472,6 @@ export const Inspector = memo(function Inspector({
             <Board
               projectId={project.id}
               tickets={tickets}
-              workers={workers}
               selection={selection}
               open={openBoardItem}
               creating={creatingTicket}

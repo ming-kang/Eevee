@@ -14,8 +14,8 @@ type Storage = Pick<globalThis.Storage, "getItem" | "setItem" | "removeItem">;
 
 export const emptyDraft = (): Draft => ({ text: "", attachments: [] });
 export const routerDraftKey = (projectId: string) => `eevee:draft:router:${projectId}`;
-export const workerDraftKey = (projectId: string, workerId: string) =>
-  `eevee:draft:worker:${projectId}:${workerId}`;
+export const ticketDraftKey = (projectId: string, ticketId: string) =>
+  `eevee:draft:ticket:${projectId}:${ticketId}`;
 
 function isAttachment(value: unknown): value is DraftAttachment {
   if (value === null || typeof value !== "object" || !("kind" in value)) return false;

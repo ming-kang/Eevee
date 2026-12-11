@@ -16,9 +16,8 @@ import type {
   RunFailureSummary,
 } from "@eevee/protocol";
 import { readInboxItems, readProjectIndex } from "./docs.ts";
-import { listNotes } from "./note-ops.ts";
 import { listTickets } from "./ticket-ops.ts";
-import { listWorkers } from "./worker-ops.ts";
+import { listTodaySummaries } from "./today-ops.ts";
 
 export const DELIBERATE_FAILURE_REASONS = new Set(["aborted", "reset"]);
 
@@ -74,22 +73,21 @@ export async function readProjectState(
   context: Context,
 ): Promise<ProjectState> {
   const index = await readProjectIndex(reader, context);
-  const [router, notes, tickets, workers, inbox] = await Promise.all([
+  const [router, today, tickets, inbox] = await Promise.all([
     readRouterSummary(reader, context),
-    listNotes(reader, context),
+    listTodaySummaries(reader, context),
     listTickets(reader, context),
-    listWorkers(reader, context, index?.workerIds ?? []),
     readInboxItems(reader, context, index),
   ]);
-  return { projectId, version, router, notes, tickets, workers, inbox };
+  return { projectId, version, router, today, tickets, inbox };
 }
 
 export function deriveProjectActivitySummary(state: ProjectState): ProjectActivitySummary {
-  let runningWorkerCount = 0;
+  let runningTicketCount = 0;
   let failedCount = state.router.activity === "failed" ? 1 : 0;
-  for (const worker of state.workers) {
-    if (worker.status === "running" || worker.status === "stopping") runningWorkerCount++;
-    else if (worker.status === "failed") failedCount++;
+  for (const ticket of state.tickets) {
+    if (ticket.status === "running" || ticket.status === "stopping") runningTicketCount++;
+    else if (ticket.status === "failed") failedCount++;
   }
   let pendingInboxCount = 0;
   for (const item of state.inbox) {
@@ -99,7 +97,7 @@ export function deriveProjectActivitySummary(state: ProjectState): ProjectActivi
     projectId: state.projectId,
     routerActivity: state.router.activity,
     ...(state.quiescent === undefined ? {} : { quiescent: state.quiescent }),
-    runningWorkerCount,
+    runningTicketCount,
     pendingInboxCount,
     failedCount,
   };

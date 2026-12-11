@@ -26,6 +26,7 @@ import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import { MemoryMetaDoc } from "@eevee/memory";
 import { openProject, type ProjectHandle } from "../src/index.ts";
 import { createProjectConfigCell } from "./project-config-fixture.ts";
+import { startTicket } from "./ticket-fixture.ts";
 
 const MODEL_ID = "faux-1";
 
@@ -166,10 +167,7 @@ test("updating projectMemory appends only one incremental pi.system entry on the
     await project.router.send("router-turn-1");
     await project.root.waitForIdle(BACKGROUND_CONTEXT);
 
-    const started = await project.workers.dispatch({
-      description: "memw",
-      prompt: "worker-turn-1",
-    });
+    const started = await startTicket(project, { title: "memw", prompt: "worker-turn-1" });
     const workerConv = await project.harness.conversation(
       started.conversationId as ConversationId,
       BACKGROUND_CONTEXT,
@@ -200,11 +198,11 @@ test("updating projectMemory appends only one incremental pi.system entry on the
     const routerDelta = routerSysAfter.at(-1)?.model?.[0] as SystemMessage;
     assert.deepEqual(Object.keys(routerDelta.sections ?? {}), ["project-memory"]);
 
-    const workers = project.workers;
-    await workers.message(started.id, "worker-turn-2");
+    const tickets = project.tickets;
+    await tickets.send(started.id, "worker-turn-2");
     await waitFor(
-      async () => (await workers.get(started.id)).status === "finished",
-      "resumed Worker",
+      async () => (await tickets.get(started.id)).status === "review",
+      "resumed Ticket",
     );
 
     const workerSysAfter = (await entries(workerConv)).filter((e) => SystemEntry.is(e));
@@ -282,7 +280,7 @@ test("Router compaction replaces history with <memory> forest view and usage() i
     assert.ok(summaryText.includes("\n</memory>"));
     assert.ok(
       summaryText.includes(
-        `<opening>\nActive Workers: none\nPending Inbox: ${item.id} (failure)\n</opening>\n</memory>`,
+        `<opening>\nOpen Tickets: none\nPending Inbox: ${item.id} (failure)\n</opening>\n</memory>`,
       ),
     );
 

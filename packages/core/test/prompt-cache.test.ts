@@ -31,6 +31,7 @@ import {
   WORKER_PREAMBLE,
 } from "../src/index.ts";
 import { createProjectConfigCell } from "./project-config-fixture.ts";
+import { startTicket } from "./ticket-fixture.ts";
 
 const MODEL_ID = "faux-1";
 
@@ -115,6 +116,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
       contextDirs: { globalDir: join(dir, "no-global"), userHomeDir: null },
     });
 
+    const draft = await project.tickets.create({ title: "cachew" });
     const brain: FauxResponseFactory = (context) => {
       const last = lastMessage(context);
       if (last?.role === "user") {
@@ -122,9 +124,10 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
         if (text.includes("router-turn-1")) {
           return fauxAssistantMessage(
             [
-              fauxToolCall("dispatch_worker", {
-                description: "cachew",
-                prompt: "worker-turn-1",
+              fauxToolCall("ticket", {
+                action: "send",
+                ticketId: draft.id,
+                message: "worker-turn-1",
               }),
             ],
             { stopReason: "toolUse" },
@@ -136,7 +139,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
         if (text.includes("worker-turn-2")) return fauxAssistantMessage("worker-done-2");
         if (text.includes("worker-done-2")) return fauxAssistantMessage("router-saw-worker-2");
       }
-      if (last?.role === "toolResult" && last.toolName === "dispatch_worker")
+      if (last?.role === "toolResult" && last.toolName === "ticket")
         return fauxAssistantMessage("started cachew");
       throw new Error(`unexpected context: ${JSON.stringify(context.messages)}`);
     };
@@ -155,10 +158,10 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     }, "worker handoff observed by router");
     await project.root.waitForIdle(BACKGROUND_CONTEXT);
 
-    const [worker] = await project.workers.list();
-    assert.ok(worker);
+    const worker = await project.tickets.get(draft.id);
+    assert.ok(worker?.run);
     const workerConv = await project.harness.conversation(
-      worker.conversationId as ConversationId,
+      worker.run.conversationId as ConversationId,
       BACKGROUND_CONTEXT,
     );
     assert.ok(workerConv);
@@ -173,19 +176,17 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
       "cwd",
       "agent-context",
       "skills",
+      "codemode",
       "memory",
       "project",
       "router-role",
       "model-profiles",
       "project-memory",
+      "today",
       "mcp_servers",
     ]);
     assert.equal(routerBaseline.sections?.preamble, ROUTER_PREAMBLE);
     assert.equal(routerBaseline.sections?.instructions, undefined);
-    assert.ok(routerBaseline.sections?.tools?.includes("- dispatch_worker:"));
-    assert.ok(routerBaseline.sections?.tools?.includes("- message_worker:"));
-    assert.ok(routerBaseline.sections?.tools?.includes("- list_workers:"));
-    assert.ok(routerBaseline.sections?.tools?.includes("- stop_worker:"));
     assert.ok(routerBaseline.sections?.tools?.includes("- note:"));
     assert.ok(routerBaseline.sections?.tools?.includes("- ticket:"));
     assert.ok(routerBaseline.sections?.tools?.includes("- ask_user:"));
@@ -230,7 +231,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     const routerMemDelta = routerSysAfter.at(-1)?.model?.[0] as SystemMessage;
     assert.deepEqual(Object.keys(routerMemDelta.sections ?? {}), ["project-memory"]);
 
-    await project.workers.message(worker.id, "worker-turn-2");
+    await project.tickets.send(worker.id, "worker-turn-2");
     await waitFor(
       async () => (await systemEntries(workerConv)).length > workerSysCountBefore,
       "Worker prompt delta",
@@ -282,7 +283,7 @@ test("custom routerInstructions and workerInstructions render inside router-role
     await p.router.send("hello");
     await p.root.waitForIdle(BACKGROUND_CONTEXT);
 
-    const started = await p.workers.dispatch({ description: "customw", prompt: "run-custom" });
+    const started = await startTicket(p, { title: "customw", prompt: "run-custom" });
     const workerConv = await project.harness.conversation(
       started.conversationId as ConversationId,
       BACKGROUND_CONTEXT,

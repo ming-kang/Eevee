@@ -83,6 +83,7 @@ export {
   type CommandOutcome,
   type CommandOutput,
   type CommandOutputBytes,
+  type ConversationLabeler,
   clampReadBytes,
   cleanupLog,
   countActiveTasksInTx,

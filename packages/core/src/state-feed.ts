@@ -6,14 +6,15 @@ import {
   LiveDoc,
   ROOT_CONVERSATION_ID,
 } from "@earendil-works/pi-durable";
+import { TASK_RECORD_DOC_KIND } from "@eevee/agent";
 import type { ProjectId, ProjectState } from "@eevee/protocol";
 import {
   InboxItemDoc,
-  NotesDoc,
   ProjectIndexDoc,
+  TicketReportsDoc,
+  TicketRunDoc,
   TicketsDoc,
-  WorkerDoc,
-  WorkerReportsDoc,
+  TodayDoc,
 } from "./docs.ts";
 import { QuiescenceLatch } from "./quiescence-latch.ts";
 import { SerialPass } from "./serial-pass.ts";
@@ -21,12 +22,13 @@ import { readProjectState } from "./views.ts";
 
 const STATE_WATCHED_KINDS = new Set([
   ProjectIndexDoc.definition.kind,
-  WorkerDoc.definition.kind,
-  WorkerReportsDoc.definition.kind,
+  TicketReportsDoc.definition.kind,
+  TicketRunDoc.definition.kind,
   InboxItemDoc.definition.kind,
   LiveDoc.definition.kind,
-  NotesDoc.definition.kind,
+  TodayDoc.definition.kind,
   TicketsDoc.definition.kind,
+  TASK_RECORD_DOC_KIND,
   AgentDoc.definition.kind,
 ]);
 
@@ -34,9 +36,8 @@ function stateSignature(state: ProjectState): string {
   return JSON.stringify({
     projectId: state.projectId,
     router: state.router,
-    notes: state.notes,
+    today: state.today,
     tickets: state.tickets,
-    workers: state.workers,
     inbox: state.inbox,
     quiescent: state.quiescent,
   });
@@ -106,13 +107,13 @@ export class ProjectStateFeed {
     const revision = this.#latch.revision;
     const [next, reports] = await Promise.all([
       readProjectState(this.#harness, this.#projectId, this.#version, context),
-      this.#harness.snapshot(WorkerReportsDoc, context),
+      this.#harness.snapshot(TicketReportsDoc, context),
     ]);
     const quiescent = await this.#latch.update(
       {
         routerActive: next.router.activity !== "idle" && next.router.activity !== "failed",
-        workersActive: next.workers.some(
-          (worker) => worker.status === "running" || worker.status === "stopping",
+        workersActive: next.tickets.some(
+          (ticket) => ticket.status === "running" || ticket.status === "stopping",
         ),
         pumpActive: this.#pumpActive(),
         reportsPending: (reports?.pending.length ?? 0) > 0,
@@ -152,14 +153,14 @@ export class ProjectStateFeed {
     const revision = this.#latch.revision;
     const [next, reports] = await Promise.all([
       readProjectState(this.#harness, this.#projectId, this.#version, this.#context),
-      this.#harness.snapshot(WorkerReportsDoc, this.#context),
+      this.#harness.snapshot(TicketReportsDoc, this.#context),
     ]);
     if (revision !== this.#latch.revision) return;
     const quiescent = await this.#latch.update(
       {
         routerActive: next.router.activity !== "idle" && next.router.activity !== "failed",
-        workersActive: next.workers.some(
-          (worker) => worker.status === "running" || worker.status === "stopping",
+        workersActive: next.tickets.some(
+          (ticket) => ticket.status === "running" || ticket.status === "stopping",
         ),
         pumpActive: this.#pumpActive(),
         reportsPending: (reports?.pending.length ?? 0) > 0,

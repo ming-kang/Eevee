@@ -29,8 +29,8 @@ import {
   type ToolPolicy,
   type WorkerRole,
 } from "./roles.ts";
+import { listStoredTickets } from "./ticket-ops.ts";
 import type { WorkerLauncher } from "./worker-launcher.ts";
-import { listWorkers } from "./worker-ops.ts";
 
 export function sameExtensionOrder(
   current: readonly Extension[],
@@ -170,10 +170,11 @@ export async function reconfigureRoles(
   const workerPrepared = prepareRoleToolConfig("worker", workerExtensions, selection.toolPolicy);
   await Promise.all([
     configureRoleConversation(harness, root, "router", selection, context),
-    listWorkers(harness, context).then((workers) =>
+    listStoredTickets(harness, context).then((tickets) =>
       Promise.all(
-        workers.map(async (worker) => {
-          const convId = worker.conversationId as ConversationId;
+        tickets.map(async (ticket) => {
+          if (ticket.run === undefined) return;
+          const convId = ticket.run.conversationId as ConversationId;
           const conversation = await harness.conversation(convId, context);
           if (conversation !== undefined) {
             await configureRoleConversation(harness, conversation, "worker", selection, context, {
@@ -261,12 +262,15 @@ export async function reconfigureWorkerCompactions(
   launcher: WorkerLauncher,
   context: Context,
 ): Promise<void> {
-  const workers = await listWorkers(harness, context);
+  const tickets = await listStoredTickets(harness, context);
   await Promise.all(
-    workers.map(async (worker) => {
-      const compaction = launcher.workerCompaction(worker.model ?? launcher.defaultWorkerModel());
+    tickets.map(async (ticket) => {
+      if (ticket.run === undefined) return;
+      const compaction = launcher.workerCompaction(
+        ticket.run.model ?? launcher.defaultWorkerModel(),
+      );
       if (compaction === undefined) return;
-      const convId = worker.conversationId as ConversationId;
+      const convId = ticket.run.conversationId as ConversationId;
       const [conversation, state] = await Promise.all([
         harness.conversation(convId, context),
         harness.snapshot(AgentDoc, convId, context),

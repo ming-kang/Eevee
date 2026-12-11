@@ -1,4 +1,4 @@
-import type { ModelChoice, Ticket, Worker } from "@eevee/protocol";
+import type { ModelChoice, Ticket } from "@eevee/protocol";
 import {
   ArrowLeft,
   ArrowUp,
@@ -10,11 +10,11 @@ import {
   Square,
   Trash2,
 } from "lucide-react";
-import { type ReactNode, useCallback, useId, useLayoutEffect, useState } from "react";
+import { type ReactNode, useCallback, useId, useLayoutEffect, useMemo, useState } from "react";
 import { api, useAction, useQuery } from "./api.ts";
-import { TicketToggle, WorkerStatus } from "./board-shared.tsx";
+import { TicketStatusChip, TicketToggle } from "./board-shared.tsx";
 import { Transcript, useConversation } from "./conversation.tsx";
-import { workerDraftKey } from "./drafts.ts";
+import { ticketDraftKey } from "./drafts.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { thinkingLevelLabel } from "./model-picker-core.ts";
@@ -23,7 +23,7 @@ import { usePickerPopover } from "./picker-popover.ts";
 import { showToast } from "./toast.tsx";
 import { ConfirmDialog, Empty, ErrorLine } from "./ui.tsx";
 import { useDraft } from "./use-draft.ts";
-import { WorkerTasks } from "./worker-tasks.tsx";
+import { RunTasks } from "./worker-tasks.tsx";
 
 function modelLabel(model: ModelChoice, full = false) {
   return [
@@ -34,16 +34,17 @@ function modelLabel(model: ModelChoice, full = false) {
     .join(" · ");
 }
 
-function WorkerProfile({ worker }: { worker: Worker }) {
+function RunProfile({ ticket }: { ticket: Ticket }) {
   const { data } = useQuery(api.getModelProfiles, 0, true, {
     cacheKey: "model-profiles",
     staleTimeMs: 30_000,
   });
   const { t } = useI18n();
-  const label = worker.profile ?? worker.model?.modelId;
+  const run = ticket.run;
+  const label = run?.profile ?? run?.model?.modelId;
   if (!label) return null;
-  const profile = data?.profiles.find(({ id }) => id === worker.profile);
-  const title = [label, profile?.description, worker.model && modelLabel(worker.model, true)]
+  const profile = data?.profiles.find(({ id }) => id === run?.profile);
+  const title = [label, profile?.description, run?.model && modelLabel(run.model, true)]
     .filter(Boolean)
     .join("\n");
   return (
@@ -183,9 +184,12 @@ function TicketProfilePicker({
   );
 }
 
-function WorkerComposer({ projectId, workerId }: { projectId: string; workerId: string }) {
+function TicketComposer({ projectId, ticket }: { projectId: string; ticket: Ticket }) {
   const { t } = useI18n();
-  const { draft, store, busy, error, storageError } = useDraft(workerDraftKey(projectId, workerId));
+  const { draft, store, busy, error, storageError } = useDraft(
+    ticketDraftKey(projectId, ticket.id),
+  );
+  const label = t(ticket.run ? "Send to ticket" : "Send ticket");
   return (
     <>
       <ErrorLine message={error || storageError} />
@@ -195,19 +199,19 @@ function WorkerComposer({ projectId, workerId }: { projectId: string; workerId: 
           event.preventDefault();
           if (draft.text.trim()) {
             void store.send((submitted) =>
-              api.messageWorker(projectId, workerId, { content: submitted.text.trim() }),
+              api.sendTicket(projectId, ticket.id, { content: submitted.text.trim() }),
             );
           }
         }}
       >
         <input
           type="text"
-          name="workerMessage"
+          name="ticketMessage"
           className="input grow"
           value={draft.text}
           readOnly={busy}
-          placeholder={t("Message worker…")}
-          aria-label={t("Message worker")}
+          placeholder={t(ticket.run ? "Message ticket…" : "Instructions to start…")}
+          aria-label={label}
           onChange={(event) => {
             const text = event.target.value;
             store.change((current) => ({ ...current, text }));
@@ -216,7 +220,8 @@ function WorkerComposer({ projectId, workerId }: { projectId: string; workerId: 
         <button
           type="submit"
           className="icon primary"
-          aria-label={t("Send message to worker")}
+          aria-label={label}
+          title={label}
           disabled={busy || !draft.text.trim()}
         >
           <ArrowUp />
@@ -226,47 +231,88 @@ function WorkerComposer({ projectId, workerId }: { projectId: string; workerId: 
   );
 }
 
-function WorkerExecution({
+function TicketTodos({
   projectId,
-  worker,
+  ticket,
+  action,
+}: {
+  projectId: string;
+  ticket: Ticket;
+  action: ReturnType<typeof useAction>;
+}) {
+  const { t } = useI18n();
+  if (!ticket.todos.length) return null;
+  return (
+    <ul className="ticket-todos" aria-label={t("To-dos")}>
+      {ticket.todos.map((todo) => (
+        <li key={todo.id}>
+          <label>
+            <input
+              type="checkbox"
+              checked={todo.done}
+              disabled={action.busy}
+              onChange={(event) => {
+                const done = event.target.checked;
+                void action.run(async () => {
+                  await api.updateTicket(projectId, ticket.id, {
+                    todos: ticket.todos.map((item) =>
+                      item.id === todo.id ? { ...item, done } : item,
+                    ),
+                    expectedRevision: ticket.revision,
+                  });
+                });
+              }}
+            />
+            <span>{todo.text}</span>
+          </label>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function TicketRun({
+  projectId,
+  ticket,
   quote,
 }: {
   projectId: string;
-  worker: Worker;
+  ticket: Ticket;
   quote: (text: string) => void;
 }) {
   const { t } = useI18n();
   const [showTranscript, setShowTranscript] = useState(false);
-  const report =
-    worker.status === "running" || worker.status === "stopping" ? undefined : worker.report;
+  const active = ticket.status === "running" || ticket.status === "stopping";
+  const report = active ? undefined : ticket.report?.text;
   const connect = useCallback(
-    (signal: AbortSignal) => api.streamWorker(projectId, worker.id, { signal }),
-    [projectId, worker.id],
+    (signal: AbortSignal) => api.streamTicketRun(projectId, ticket.id, { signal }),
+    [projectId, ticket.id],
   );
   const { view, error } = useConversation(connect, !report || showTranscript);
   const loadEarlier = useCallback(
     async (before: number) => {
-      const result = await api.listWorkerEntries(projectId, worker.id, {
+      const result = await api.listTicketRunEntries(projectId, ticket.id, {
         maxEntryId: before - 1,
         order: "descending",
         limit: 60,
       });
       return { entries: [...result.entries].reverse() };
     },
-    [projectId, worker.id],
+    [projectId, ticket.id],
   );
+  const owner = useMemo(() => ({ kind: "ticket" as const, ticketId: ticket.id }), [ticket.id]);
 
   return (
     <div className="pane worker-execution">
       <ErrorLine message={error} />
-      <WorkerTasks
-        key={`${projectId}:${worker.id}`}
+      <RunTasks
+        key={`${projectId}:${ticket.id}`}
         projectId={projectId}
-        workerId={worker.id}
-        workerActive={worker.status === "running" || worker.status === "stopping"}
+        owner={owner}
+        active={active}
       />
       {report && (
-        <nav className="worker-views" aria-label={t("Worker views")}>
+        <nav className="worker-views" aria-label={t("Run views")}>
           <button
             type="button"
             className="tab"
@@ -281,7 +327,7 @@ function WorkerExecution({
             aria-pressed={showTranscript}
             onClick={() => setShowTranscript(true)}
           >
-            {t("Transcript")}
+            {t("Run")}
           </button>
         </nav>
       )}
@@ -298,12 +344,9 @@ function WorkerExecution({
           projectId={projectId}
           view={view}
           quote={quote}
-          empty={t("No worker messages.")}
+          empty={t("No run messages yet.")}
           loadEarlier={loadEarlier}
         />
-      )}
-      {worker.status !== "stopping" && (
-        <WorkerComposer projectId={projectId} workerId={worker.id} />
       )}
     </div>
   );
@@ -311,7 +354,6 @@ function WorkerExecution({
 
 export function BoardDetail({
   projectId,
-  worker,
   ticket,
   expanded,
   inactive,
@@ -321,8 +363,7 @@ export function BoardDetail({
   quote,
 }: {
   projectId: string;
-  worker?: Worker;
-  ticket?: Ticket;
+  ticket: Ticket;
   expanded: boolean;
   inactive: boolean;
   start?: ReactNode;
@@ -334,11 +375,13 @@ export function BoardDetail({
   const action = useAction();
   const backLabel = t(expanded ? "Back to Router" : "Back to Board");
   const placementLabel = t(expanded ? "Dock to right" : "Expand to center");
-  const title = ticket?.title ?? (worker?.description || worker?.id);
   const [contextOpen, setContextOpen] = useState<boolean>();
   const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const body = ticket?.body;
-  const showContext = contextOpen ?? !worker;
+  const body = ticket.body;
+  const hasRun = ticket.run !== undefined;
+  const showContext = contextOpen ?? !hasRun;
+  const active = ticket.status === "running" || ticket.status === "stopping";
+  const failure = ticket.run?.failure;
 
   return (
     <section
@@ -361,21 +404,18 @@ export function BoardDetail({
           {expanded && t("Router")}
         </button>
         <div className="grow" />
-        {worker && <WorkerStatus worker={worker} />}
-        {worker ? (
-          <WorkerProfile worker={worker} />
+        <TicketStatusChip status={ticket.status} />
+        {hasRun ? (
+          <RunProfile ticket={ticket} />
         ) : (
-          ticket &&
-          !ticket.workerId && (
-            <TicketProfilePicker
-              key={ticket.id}
-              projectId={projectId}
-              ticket={ticket}
-              action={action}
-            />
-          )
+          <TicketProfilePicker
+            key={ticket.id}
+            projectId={projectId}
+            ticket={ticket}
+            action={action}
+          />
         )}
-        {ticket && (
+        {!active && (
           <button
             type="button"
             className="icon"
@@ -387,7 +427,7 @@ export function BoardDetail({
             <Trash2 />
           </button>
         )}
-        {ticket && confirmingDelete && (
+        {confirmingDelete && (
           <ConfirmDialog
             title={t("Delete ticket")}
             message={t("Delete this ticket?")}
@@ -403,16 +443,16 @@ export function BoardDetail({
             }}
           />
         )}
-        {worker?.status === "running" && (
+        {ticket.status === "running" && (
           <button
             type="button"
             className="icon"
-            aria-label={t("Stop worker")}
-            title={t("Stop worker")}
+            aria-label={t("Stop ticket")}
+            title={t("Stop ticket")}
             disabled={action.busy}
             onClick={() =>
               void action.run(async () => {
-                await api.stopWorker(projectId, worker.id);
+                await api.updateTicket(projectId, ticket.id, { status: "stopped" });
               })
             }
           >
@@ -430,13 +470,13 @@ export function BoardDetail({
         </button>
       </header>
       <div className="board-detail-title">
-        {ticket && <TicketToggle ticket={ticket} projectId={projectId} action={action} />}
-        <h2>{title}</h2>
+        <TicketToggle ticket={ticket} projectId={projectId} action={action} />
+        <h2>{ticket.title}</h2>
       </div>
-      <ErrorLine message={action.error || worker?.failure?.detail || worker?.failure?.reason} />
-      <div className={worker ? "board-context board-context-linked" : "board-context scroll"}>
+      <ErrorLine message={action.error || failure?.detail || failure?.reason} />
+      <div className={hasRun ? "board-context board-context-linked" : "board-context scroll"}>
         {body &&
-          (worker ? (
+          (hasRun ? (
             <div className="ticket-context">
               <button
                 type="button"
@@ -461,14 +501,18 @@ export function BoardDetail({
           ) : (
             <Markdown source={body} />
           ))}
-        {ticket?.progress?.trim() && <div className="ticket-banner">{ticket.progress}</div>}
-        {!worker && !body && !ticket?.progress?.trim() && <Empty>{t("No details.")}</Empty>}
+        <TicketTodos projectId={projectId} ticket={ticket} action={action} />
+        {ticket.progress?.trim() && <div className="ticket-banner">{ticket.progress}</div>}
+        {!hasRun && !body && !ticket.todos.length && !ticket.progress?.trim() && (
+          <Empty>{t("No details.")}</Empty>
+        )}
       </div>
-      {worker && (
-        <PanelBoundary resetKeys={[projectId, worker.id]}>
-          <WorkerExecution key={worker.id} projectId={projectId} worker={worker} quote={quote} />
+      {hasRun && (
+        <PanelBoundary resetKeys={[projectId, ticket.id]}>
+          <TicketRun key={ticket.id} projectId={projectId} ticket={ticket} quote={quote} />
         </PanelBoundary>
       )}
+      {ticket.status !== "stopping" && <TicketComposer projectId={projectId} ticket={ticket} />}
     </section>
   );
 }

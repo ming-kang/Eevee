@@ -17,7 +17,7 @@ import {
   ProjectIndexDoc,
   type QuestionItem,
   readInboxItem,
-  WorkerDoc,
+  TicketsDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { admitNotice } from "./notice.ts";
@@ -31,26 +31,26 @@ export type InboxMutationHost = DocumentReader & {
 export type CreateInboxItemInput =
   | {
       readonly kind: "question";
-      readonly workerId?: string;
+      readonly ticketId?: string;
       readonly items: readonly QuestionItem[];
     }
   | {
       readonly kind: "review";
-      readonly workerId?: string;
+      readonly ticketId?: string;
       readonly summary: string;
       readonly answerRef?: EntryRef;
     }
   | {
       readonly kind: "failure";
-      readonly workerId?: string;
+      readonly ticketId?: string;
       readonly message: string;
       readonly detail?: string;
     };
 
 export function formatInboxAnsweredNotice(item: InboxItem): string {
-  const workerSuffix = item.workerId === undefined ? "" : ` (${item.workerId})`;
+  const ticketSuffix = item.ticketId === undefined ? "" : ` (${item.ticketId})`;
   if (item.payload.kind === "question") {
-    const lines = [`User answered inbox item ${item.id}${workerSuffix}:`];
+    const lines = [`User answered inbox item ${item.id}${ticketSuffix}:`];
     const answers = item.payload.answers ?? [];
     for (let i = 0; i < item.payload.items.length; i += 1) {
       const q = item.payload.items[i];
@@ -61,21 +61,21 @@ export function formatInboxAnsweredNotice(item: InboxItem): string {
   }
   if (item.payload.kind === "review") {
     return [
-      `User responded to review inbox item ${item.id}${workerSuffix}:`,
+      `User responded to review inbox item ${item.id}${ticketSuffix}:`,
       `Summary: ${item.payload.summary}`,
       `Response: ${item.payload.response ?? ""}`,
     ].join("\n");
   }
   return [
-    `User responded to failure inbox item ${item.id}${workerSuffix}:`,
+    `User responded to failure inbox item ${item.id}${ticketSuffix}:`,
     `Failure: ${item.payload.message}`,
     `Response: ${item.payload.response ?? ""}`,
   ].join("\n");
 }
 
 export function formatInboxDismissedNotice(item: InboxItem): string {
-  const workerSuffix = item.workerId === undefined ? "" : ` (${item.workerId})`;
-  return `User dismissed ${item.kind} inbox item ${item.id}${workerSuffix}.`;
+  const ticketSuffix = item.ticketId === undefined ? "" : ` (${item.ticketId})`;
+  return `User dismissed ${item.kind} inbox item ${item.id}${ticketSuffix}.`;
 }
 
 export async function createInboxItem(
@@ -83,7 +83,7 @@ export async function createInboxItem(
   input: CreateInboxItemInput,
   context: Context = BACKGROUND_CONTEXT,
 ): Promise<InboxItem> {
-  const workerId = input.workerId?.trim();
+  const ticketId = input.ticketId?.trim();
 
   let payload: InboxPayload;
   if (input.kind === "question") {
@@ -132,17 +132,18 @@ export async function createInboxItem(
 
   return host.commit(async (tx) => {
     let answerRef = input.kind === "review" ? input.answerRef : undefined;
-    if (workerId !== undefined) {
-      const { worker } = await tx.doc(WorkerDoc, workerId, null);
-      if (worker === null)
-        throw new ProjectError("worker_not_found", `Unknown Worker ${workerId}.`);
-      answerRef ??= worker.reportRef;
+    if (ticketId !== undefined) {
+      const { tickets } = await tx.doc(TicketsDoc);
+      const ticket = tickets.find((item) => item.id === ticketId);
+      if (ticket === undefined)
+        throw new ProjectError("ticket_not_found", `Unknown Ticket ${ticketId}.`);
+      answerRef ??= ticket.report?.entryRef;
     }
     const linked =
       payload.kind === "review" && answerRef !== undefined
         ? { ...payload, answerRef: { ...answerRef } }
         : payload;
-    return appendInboxItem(tx, linked, workerId, host.now?.() ?? Date.now());
+    return appendInboxItem(tx, linked, ticketId, host.now?.() ?? Date.now());
   }, context);
 }
 
@@ -153,9 +154,9 @@ function removePendingInboxId(index: { pendingInboxIds?: InboxId[] }, inboxId: I
   if (at !== -1) pending.splice(at, 1);
 }
 
-export async function invalidateWorkerInboxInTx(
+export async function invalidateTicketInboxInTx(
   tx: Tx,
-  workerId: string,
+  ticketId: string,
   now: number,
 ): Promise<void> {
   const index = await tx.doc(ProjectIndexDoc);
@@ -169,7 +170,7 @@ export async function invalidateWorkerInboxInTx(
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     if (item === undefined || item.status !== "pending") continue;
-    if (item.workerId === workerId) {
+    if (item.ticketId === ticketId) {
       item.status = "dismissed";
       item.updatedAt = now;
     } else {
@@ -182,7 +183,7 @@ export async function invalidateWorkerInboxInTx(
 export async function appendInboxItem(
   tx: Tx,
   payload: InboxPayload,
-  workerId: string | undefined,
+  ticketId: string | undefined,
   now: number,
 ): Promise<InboxItem> {
   const index = await tx.doc(ProjectIndexDoc);
@@ -192,7 +193,7 @@ export async function appendInboxItem(
   if (index.pendingInboxIds !== undefined) index.pendingInboxIds.push(id);
   const doc = await tx.doc(InboxItemDoc, id, null);
   doc.id = id;
-  if (workerId !== undefined) doc.workerId = workerId;
+  if (ticketId !== undefined) doc.ticketId = ticketId;
   doc.kind = payload.kind;
   doc.status = "pending";
   doc.payload = payload;
@@ -315,7 +316,7 @@ export async function answerInboxItem(
         type: "inbox_answered",
         inboxId: result.id,
         kind: result.kind,
-        ...(result.workerId === undefined ? {} : { workerId: result.workerId }),
+        ...(result.ticketId === undefined ? {} : { ticketId: result.ticketId }),
         ...(answers === undefined ? {} : { answers: [...answers] }),
         ...(response === undefined ? {} : { response }),
       },
@@ -363,7 +364,7 @@ export async function dismissInboxItem(
         type: "inbox_dismissed",
         inboxId: result.id,
         kind: result.kind,
-        ...(result.workerId === undefined ? {} : { workerId: result.workerId }),
+        ...(result.ticketId === undefined ? {} : { ticketId: result.ticketId }),
       },
       requestId: `eevee.inbox.dismissed:${result.id}`,
       onAbort: "keep",

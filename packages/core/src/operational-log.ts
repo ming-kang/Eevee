@@ -5,7 +5,7 @@ import {
   type Harness,
   type TaskId,
 } from "@earendil-works/pi-durable";
-import { WorkerDoc } from "./docs.ts";
+import { TicketsDoc } from "./docs.ts";
 
 export function logOperation(
   event: string,
@@ -16,6 +16,7 @@ export function logOperation(
     readonly status?: number;
     readonly route?: string;
     readonly reason?: string;
+    readonly ticketId?: string;
   } = {},
 ): void {
   console.error(
@@ -27,7 +28,7 @@ export function observeProjectOperations(harness: Harness) {
   const compactions = new Set<TaskId>();
   const workerStates = new Map<ConversationId, string>();
   return harness.observeCommits({
-    advance: ({ changes, seq }) => {
+    advance: ({ changes }) => {
       for (const change of changes) {
         if (change.type === "entry") {
           const { conversationId, byTaskId, model } = change.value;
@@ -74,29 +75,22 @@ export function observeProjectOperations(harness: Harness) {
         } else if (
           change.type === "document" &&
           change.kind === "change" &&
-          change.record.kind === WorkerDoc.definition.kind
+          change.record.kind === TicketsDoc.definition.kind
         ) {
-          const worker = change.value.worker;
-          if (
-            worker === null ||
-            typeof worker !== "object" ||
-            !("conversationId" in worker) ||
-            typeof worker.conversationId !== "number" ||
-            !("status" in worker) ||
-            typeof worker.status !== "string"
-          )
-            continue;
-          const conversationId = worker.conversationId as ConversationId;
-          const { status } = worker;
-          const previous = workerStates.get(conversationId);
-          if (previous === status) continue;
-          workerStates.set(conversationId, status);
-          if (status === "running" && change.record.createdAt === seq) {
-            logOperation("worker.dispatch", { conversationId });
-          } else if (status === "finished" || status === "failed" || status === "stopped") {
-            logOperation(status === "finished" ? "worker.completed" : `worker.${status}`, {
-              conversationId,
-            });
+          const tickets = (change.value as { tickets?: unknown }).tickets;
+          if (!Array.isArray(tickets)) continue;
+          for (const ticket of tickets as unknown[]) {
+            if (ticket === null || typeof ticket !== "object") continue;
+            const record = ticket as { id?: unknown; status?: unknown; run?: unknown };
+            if (typeof record.id !== "string" || typeof record.status !== "string") continue;
+            const run = record.run as { conversationId?: unknown } | undefined;
+            if (typeof run?.conversationId !== "number") continue;
+            const conversationId = run.conversationId as ConversationId;
+            const previous = workerStates.get(conversationId);
+            if (previous === record.status) continue;
+            workerStates.set(conversationId, record.status);
+            if (previous === undefined && record.status !== "running") continue;
+            logOperation(`ticket.${record.status}`, { conversationId, ticketId: record.id });
           }
         }
       }

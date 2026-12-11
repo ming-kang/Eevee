@@ -900,6 +900,10 @@
   .ticket-card:is(:hover, [aria-expanded="true"]) { background: var(--ev-hover); }
   .ticket-card:has(.ticket-open[aria-current="true"]) { background: var(--ev-accent-soft); }
   .ticket-head { @apply flex min-h-6 items-center justify-between gap-2; }
+  .ticket-badges { @apply flex shrink-0 items-center gap-2; }
+  .ticket-tasks { @apply inline-flex items-center gap-1 text-xs text-muted; }
+  .ticket-tasks > svg { @apply size-3.5; }
+  .ticket-tasks[data-failed="true"] { color: var(--ev-danger); }
   .ticket-toggle { @apply rounded-full can-hover-or-open:text-accent; }
   .ticket-toggle[data-status="done"] { @apply text-accent; }
   .ticket-card .ticket-toggle { @apply mt-1; }

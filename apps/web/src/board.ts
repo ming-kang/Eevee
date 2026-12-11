@@ -1,56 +1,40 @@
-import type { Ticket, Worker } from "@eevee/protocol";
+import type { Ticket } from "@eevee/protocol";
 
-export type BoardSelection = { kind: "ticket" | "worker"; id: string };
+export type BoardSelection = { kind: "ticket"; id: string };
 
-export function workerNoticeSelection(
-  workerId: string,
+export const ACTIVE_TICKET_STATUSES: ReadonlySet<Ticket["status"]> = new Set([
+  "running",
+  "stopping",
+]);
+export const CLOSED_TICKET_STATUSES: ReadonlySet<Ticket["status"]> = new Set(["stopped", "done"]);
+
+export function isClosedTicket(ticket: Pick<Ticket, "status">) {
+  return CLOSED_TICKET_STATUSES.has(ticket.status);
+}
+
+export function ticketNoticeSelection(
+  ticketId: string,
   tickets: Ticket[],
-  workers: Worker[],
 ): BoardSelection | undefined {
-  const worker = workers.find((item) => item.id === workerId);
-  const ticket = tickets.find((item) => item.id === worker?.ticketId || item.workerId === workerId);
-  if (ticket) return { kind: "ticket", id: ticket.id };
-  if (worker) return { kind: "worker", id: worker.id };
+  const ticket = tickets.find((item) => item.id === ticketId);
+  return ticket && { kind: "ticket", id: ticket.id };
 }
 
-export function resolveBoardSelection(
-  selection: BoardSelection,
-  tickets: Ticket[],
-  workers: Worker[],
-) {
-  if (selection.kind === "worker") {
-    const worker = workers.find((item) => item.id === selection.id);
-    return worker && { worker, ticket: undefined };
-  }
+export function resolveBoardSelection(selection: BoardSelection, tickets: Ticket[]) {
   const ticket = tickets.find((item) => item.id === selection.id);
-  return ticket && { ticket, worker: workers.find((worker) => worker.id === ticket.workerId) };
+  return ticket && { ticket };
 }
 
-export function activeBoardWork(tickets: Ticket[], workers: Worker[]) {
-  const active = workers.filter(({ status }) => status === "running" || status === "stopping");
+export function activeBoardWork(tickets: Ticket[]) {
+  const active = tickets.filter(({ status }) => ACTIVE_TICKET_STATUSES.has(status));
   if (!active.length) return undefined;
-
-  const activeIds = new Set(active.map(({ id }) => id));
-  const ticket = tickets.reduce<Ticket | undefined>((latest, item) => {
-    if (!item.workerId || !activeIds.has(item.workerId)) return latest;
-    return !latest || item.updatedAt > latest.updatedAt ? item : latest;
-  }, undefined);
-  const count = active.length;
-  if (ticket) {
-    return {
-      count,
-      selection: { kind: "ticket", id: ticket.id } satisfies BoardSelection,
-      title: ticket.title,
-      progress: ticket.progress,
-    };
-  }
-  const worker = active.reduce((latest, item) =>
+  const ticket = active.reduce((latest, item) =>
     item.updatedAt > latest.updatedAt ? item : latest,
   );
   return {
-    count,
-    selection: { kind: "worker", id: worker.id } satisfies BoardSelection,
-    title: worker.description || worker.id,
-    progress: undefined,
+    count: active.length,
+    selection: { kind: "ticket", id: ticket.id } satisfies BoardSelection,
+    title: ticket.title,
+    progress: ticket.progress,
   };
 }

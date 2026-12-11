@@ -1,9 +1,9 @@
-import { arr, bool, int, num, obj, opt, type Static, str } from "@earendil-works/pi-schema";
+import { arr, bool, int, num, obj, oneOf, opt, type Static, str } from "@earendil-works/pi-schema";
 import {
   BackgroundTaskStatusSchema,
   TaskCancelReasonSchema,
   TaskShellSchema,
-  WorkerIdSchema,
+  TicketIdSchema,
 } from "./common.ts";
 
 const BACKGROUND_TASK_RECORD_PROPERTIES = {
@@ -31,7 +31,7 @@ export type BackgroundTaskRecord = BackgroundTaskRecordPayload;
 
 export const ProjectTaskItemSchema = obj({
   ...BACKGROUND_TASK_RECORD_PROPERTIES,
-  workerId: WorkerIdSchema,
+  ticketId: opt(TicketIdSchema),
 });
 export type ProjectTaskItem = Static<typeof ProjectTaskItemSchema>;
 
@@ -73,18 +73,24 @@ export const ListProjectTasksResponseSchema = obj({
 });
 export type ListProjectTasksResponse = Static<typeof ListProjectTasksResponseSchema>;
 
-export const ListWorkerTasksResponseSchema = obj({
+export const TaskActivityEventSchema = obj({
+  kind: oneOf(["started", "changed", "ended"]),
+  task: ProjectTaskItemSchema,
+});
+export type TaskActivityEvent = Static<typeof TaskActivityEventSchema>;
+
+export const ListTasksResponseSchema = obj({
   tasks: arr(BackgroundTaskRecordSchema),
 });
-export type ListWorkerTasksResponse = Static<typeof ListWorkerTasksResponseSchema>;
+export type ListTasksResponse = Static<typeof ListTasksResponseSchema>;
 
-export const ReadWorkerTaskResponseSchema = obj({
+export const ReadTaskResponseSchema = obj({
   task: BackgroundTaskRecordSchema,
   output: TaskOutputSliceSchema,
 });
-export type ReadWorkerTaskResponse = Static<typeof ReadWorkerTaskResponseSchema>;
+export type ReadTaskResponse = Static<typeof ReadTaskResponseSchema>;
 
-export const KillWorkerTaskResponseSchema = obj({
+export const KillTaskResponseSchema = obj({
   task: BackgroundTaskRecordSchema,
 });
-export type KillWorkerTaskResponse = Static<typeof KillWorkerTaskResponseSchema>;
+export type KillTaskResponse = Static<typeof KillTaskResponseSchema>;

@@ -12,7 +12,7 @@ import {
   type Static,
   str,
 } from "@earendil-works/pi-schema";
-import type { ListWorkerTasksOptions, OutputReadOptions } from "@eevee/core";
+import type { ListTasksOptions, OutputReadOptions } from "@eevee/core";
 import { parseTimeBound } from "@eevee/memory";
 import {
   type ApiError,
@@ -33,6 +33,7 @@ import {
   ReadTaskQuerySchema,
   type StreamTaskQuery,
   StreamTaskQuerySchema,
+  TodayDateSchema,
   WindowQuerySchema,
 } from "@eevee/protocol";
 import { isBlobId } from "./conversation-blobs.ts";
@@ -239,7 +240,7 @@ export function parseEntriesQuery(url: URL): ListEntriesParams {
   });
 }
 
-export function parseListTasksQuery(url: URL): ListWorkerTasksOptions {
+export function parseListTasksQuery(url: URL): ListTasksOptions {
   return parseQueryWithSchema(url, ListTasksQuerySchema, {
     status: queryString,
     limit: queryInt,
@@ -407,9 +408,8 @@ type PathParams = {
   readonly projectId: string;
   readonly workspace: string;
   readonly filePath: string;
-  readonly noteId: string;
+  readonly date: string;
   readonly ticketId: string;
-  readonly workerId: string;
   readonly inboxId: InboxId;
   readonly providerId: string;
   readonly modelId: string;
@@ -424,9 +424,8 @@ const PATH_PARAM_PARSERS: { readonly [K in keyof PathParams]: (raw: string) => P
   projectId: (raw) => parseWithSchema(ProjectIdSchema, raw, "projectId"),
   workspace: (raw) => raw,
   filePath: (raw) => raw,
-  noteId: (raw) => parseNonEmptySegment(raw, "noteId"),
+  date: (raw) => parseWithSchema(TodayDateSchema, raw, "date"),
   ticketId: (raw) => parseNonEmptySegment(raw, "ticketId"),
-  workerId: (raw) => parseNonEmptySegment(raw, "workerId"),
   inboxId: (raw) => parseWithSchema(InboxIdSchema, raw, "inboxId"),
   providerId: (raw) => parseNonEmptySegment(raw, "providerId"),
   modelId: (raw) => parseNonEmptySegment(raw, "modelId"),
