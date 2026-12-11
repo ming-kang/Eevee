@@ -385,6 +385,7 @@ const Message = memo(function Message({
       )}
       {item.kind === "assistant" &&
         !item.streaming &&
+        !item.interim &&
         item.text.trim() &&
         (chat ? (
           <AssistantChatMeta

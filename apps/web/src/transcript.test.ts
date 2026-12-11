@@ -406,7 +406,7 @@ test("shows rolling thoughts while thinking, then keeps completed thoughts as a 
   assert.equal(settled.speed, 30);
 });
 
-test("nests each thinking block inside the work group before the calls it produced", () => {
+test("keeps mid-turn narration in the flow and folds only thinking and calls", () => {
   const items = reduceTranscript([
     entry(1, [
       user,
@@ -442,24 +442,64 @@ test("nests each thinking block inside the work group before the calls it produc
   ]);
   assert.deepEqual(
     items.map((item) => item.kind),
-    ["user", "worked", "assistant"],
+    ["user", "worked", "assistant", "worked", "assistant"],
   );
-  const group = items[1];
-  assert.ok(group?.kind === "worked");
+  const [, first, narration, second, final] = items;
+  assert.ok(first?.kind === "worked");
   assert.deepEqual(
-    group.steps.map((step) => step.kind ?? "tool"),
-    ["thought", "tool", "thought", "tool"],
+    first.steps.map((step) => step.kind ?? "tool"),
+    ["thought", "tool"],
   );
-  const firstNote = group.steps[0];
-  assert.ok(firstNote?.kind === "thought" && firstNote.thinking === "Check the files");
-  const secondNote = group.steps[2];
-  assert.ok(
-    secondNote?.kind === "thought" &&
-      secondNote.thinking === "Now edit" &&
-      secondNote.text === "I will edit it.",
+  assert.ok(first.steps[0]?.kind === "thought" && first.steps[0].thinking === "Check the files");
+  assert.equal(first.durationMs, 500);
+  assert.equal(first.autoOpen, false);
+  assert.deepEqual(narration, {
+    kind: "assistant",
+    key: "2:1",
+    text: "I will edit it.",
+    thinking: "Now edit",
+    interim: true,
+    at: 1600,
+  });
+  assert.ok(second?.kind === "worked");
+  assert.deepEqual(
+    second.steps.map((step) => step.kind ?? "tool"),
+    ["tool"],
   );
-  const final = items[2];
-  assert.ok(final?.kind === "assistant" && final.thinking === "Summarize");
+  assert.equal(second.startedAt, 1600);
+  assert.equal(second.durationMs, 400);
+  assert.ok(final?.kind === "assistant" && final.thinking === "Summarize" && !final.interim);
+});
+
+test("streams narration between the settled work group and the calls it announces", () => {
+  const items = reduceTranscript(
+    [
+      entry(1, [user, { role: "assistant", content: [call("a", "read")], timestamp: 1100 }]),
+      entry(2, [{ role: "toolResult", toolCallId: "a", content: "a", timestamp: 1500 }]),
+    ],
+    {
+      busy: true,
+      partialText: "Now I will edit it.",
+      partialThinking: "Edit next",
+      partialToolCalls: [{ id: "b", name: "edit", arguments: {} }],
+      activeTools: [],
+    },
+  );
+  assert.deepEqual(
+    items.map((item) => item.key),
+    ["1:0", "worked:a", "streaming", "worked:b"],
+  );
+  const [, settled, streaming, live] = items;
+  assert.ok(settled?.kind === "worked" && !settled.live);
+  assert.deepEqual(streaming, {
+    kind: "assistant",
+    key: "streaming",
+    text: "Now I will edit it.",
+    thinking: "Edit next",
+    streaming: true,
+  });
+  assert.ok(live?.kind === "worked" && live.live);
+  assert.equal(live.liveThinking, undefined);
 });
 
 test("keeps thinking as a top-level item when its calls were already consumed", () => {

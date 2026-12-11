@@ -67,6 +67,7 @@ export type Prose = {
   from?: "router";
   thinking?: string;
   thinkingActive?: boolean;
+  interim?: boolean;
   speed?: number;
   tokens?: number;
   completion?: "length" | "aborted" | "empty";
@@ -422,12 +423,22 @@ function reduceMessagesSlice(
             ? "empty"
             : undefined;
       if (calls.length) {
-        if (thinking || text.trim())
+        if (text.trim()) {
+          finishGroup(true);
+          items.push({
+            kind: "assistant",
+            key,
+            text: text.trim(),
+            ...(thinking ? { thinking } : {}),
+            interim: true,
+            ...(at !== undefined ? { at } : {}),
+          });
+          turnStartedAt = at ?? turnStartedAt;
+        } else if (thinking)
           pendingNote = {
             kind: "thought",
             key: `thought:${key}`,
-            ...(thinking ? { thinking } : {}),
-            ...(text.trim() ? { text: text.trim() } : {}),
+            thinking,
             ...(at !== undefined ? { at } : {}),
           };
         if (completion)
@@ -472,7 +483,7 @@ function reduceMessagesSlice(
         items.push({
           kind: "assistant",
           key: note.key,
-          text: note.text ?? "",
+          text: "",
           ...(note.thinking ? { thinking: note.thinking } : {}),
           ...(note.at !== undefined ? { at: note.at } : {}),
         });
@@ -520,30 +531,27 @@ function reduceMessagesSlice(
         }
       : undefined;
 
-  if (live?.partialThinking?.trim()) {
-    if (group) {
-      group.liveThinking = live.partialThinking;
-      if (live.partialText.trim())
-        items.push({
-          kind: "assistant",
-          key: "streaming",
-          text: live.partialText,
-          streaming: true,
-        });
-    } else {
+  const partialThinking = live?.partialThinking?.trim() ? live.partialThinking : undefined;
+  if (live?.partialText.trim()) {
+    finishGroup(true);
+    items.push({
+      kind: "assistant",
+      key: "streaming",
+      text: live.partialText,
+      streaming: true,
+      ...(partialThinking ? { thinking: partialThinking } : {}),
+    });
+  } else if (live && partialThinking) {
+    if (group) group.liveThinking = partialThinking;
+    else
       items.push({
         kind: "assistant",
         key: "streaming",
-        text: live.partialText,
+        text: "",
         streaming: true,
-        thinking: live.partialThinking,
-        thinkingActive:
-          live.busy &&
-          !live.partialText &&
-          !live.partialToolCalls.length &&
-          !live.activeTools.length,
+        thinking: partialThinking,
+        thinkingActive: live.busy && !live.partialToolCalls.length && !live.activeTools.length,
       });
-    }
   }
   for (const call of live?.partialToolCalls ?? [])
     addCall(call.id, call.name, call.arguments, undefined, true);
@@ -552,8 +560,6 @@ function reduceMessagesSlice(
     false,
     Boolean(live?.busy || live?.activeTools.some((slot) => slot.status !== "done")),
   );
-  if (live?.partialText.trim() && !live.partialThinking?.trim())
-    items.push({ kind: "assistant", key: "streaming", text: live.partialText, streaming: true });
 
   return {
     items,
