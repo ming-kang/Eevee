@@ -96,7 +96,9 @@ test("reading preferences persist and apply to the root immediately and at start
   values.set("eevee-prose-font", "invalid");
   values.set("eevee-font-size", "invalid");
   values.set("eevee-chat-width", "invalid");
+  values.set("eevee-theme-preset", "invalid");
   runInNewContext(boot, bootContext);
+  assert.equal(bootDataset.themePreset, "paper");
   assert.equal(bootDataset.proseFont, "wenkai");
   assert.equal(bootDataset.fontSize, "15");
   assert.equal(bootDataset.chatWidth, "standard");

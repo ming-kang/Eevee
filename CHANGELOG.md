@@ -33,6 +33,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - A pending Router question now appears as a card directly above the composer, so single questions can be answered without leaving the conversation; the full Inbox pane stays one click away for everything else.
 - Replaced the raw JSON textarea in MCP settings with a structured server form (transport, command/args/env/cwd or URL/headers, exposure, description, enabled); unrecognized advanced fields are preserved on save.
 - Polished Tickets creation with an always-ready quick-add input, expandable description and Worker profile selector, `Enter` continuous entry, `Mod+Enter` create-and-open, and `Esc` cancel.
+- Refreshed the Web UI look across all four theme presets: hairline borders with soft layered shadows, larger rounded corners, a floating rounded composer, translucent blurred menus and pickers, borderless Markdown tables, sticky code block headers, and system fonts for UI chrome. The reading font size setting now scales only message text.
 - Assistant narration between tool calls now stays in the conversation flow instead of being folded into the Worked group; only thinking and tool steps fold.
 
 ### Fixed
