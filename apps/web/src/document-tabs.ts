@@ -26,6 +26,19 @@ export function openDocumentTab(state: DocumentTabs, tab: DocumentTab): Document
   };
 }
 
+export function replaceDocumentTab(
+  state: DocumentTabs,
+  id: string,
+  tab: DocumentTab,
+): DocumentTabs {
+  const index = state.tabs.findIndex((item) => documentTabId(item) === id);
+  const nextId = documentTabId(tab);
+  if (index < 0 || state.tabs.some((item) => documentTabId(item) === nextId)) {
+    return openDocumentTab(state, tab);
+  }
+  return { active: nextId, tabs: state.tabs.map((item, i) => (i === index ? tab : item)) };
+}
+
 export function closeDocumentTab(state: DocumentTabs, id: string): DocumentTabs {
   const index = state.tabs.findIndex((tab) => documentTabId(tab) === id);
   if (index < 0) return state;

@@ -48,3 +48,62 @@ export function todayTextConflict(
   if (draft === base || draft === incoming) return "adopt";
   return "conflict";
 }
+
+export function todaySubtreeRows(nodes: readonly TodayNode[], rootId: string): TodayRow[] {
+  const rows = todayRows(
+    nodes.map((node) => (node.id === rootId ? { ...node, folded: false } : node)),
+  );
+  const start = rows.findIndex((row) => row.node.id === rootId);
+  if (start < 0) return [];
+  const base = rows[start]?.depth ?? 0;
+  const end = rows.findIndex((row, index) => index > start && row.depth <= base);
+  return rows
+    .slice(start + 1, end < 0 ? undefined : end)
+    .map((row) => ({ ...row, depth: row.depth - base - 1 }));
+}
+
+export function todayPath(nodes: readonly TodayNode[], nodeId: string): TodayNode[] {
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const path: TodayNode[] = [];
+  for (let node = byId.get(nodeId); node && path.length <= nodes.length; ) {
+    path.unshift(node);
+    node = node.parentId === undefined ? undefined : byId.get(node.parentId);
+  }
+  return path;
+}
+
+export type TodayPlacement = { readonly parentId: string | null; readonly after: string | null };
+
+export function indentPlacement(
+  nodes: readonly TodayNode[],
+  nodeId: string,
+): TodayPlacement | undefined {
+  const node = nodes.find((item) => item.id === nodeId);
+  if (!node) return undefined;
+  const siblings = nodes.filter((item) => item.parentId === node.parentId);
+  const previous = siblings[siblings.indexOf(node) - 1];
+  if (!previous) return undefined;
+  const lastChild = nodes.filter((item) => item.parentId === previous.id).at(-1);
+  return { parentId: previous.id, after: lastChild?.id ?? null };
+}
+
+export function outdentPlacement(
+  nodes: readonly TodayNode[],
+  nodeId: string,
+): TodayPlacement | undefined {
+  const node = nodes.find((item) => item.id === nodeId);
+  const parent =
+    node?.parentId === undefined ? undefined : nodes.find((item) => item.id === node.parentId);
+  if (!parent) return undefined;
+  return { parentId: parent.parentId ?? null, after: parent.id };
+}
+
+export function earlierTodayDates(
+  pages: readonly { readonly date: string; readonly nodeCount: number }[],
+  date: string,
+): string[] {
+  return pages
+    .filter((page) => page.date < date && page.nodeCount > 0)
+    .map((page) => page.date)
+    .sort((a, b) => b.localeCompare(a));
+}

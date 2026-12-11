@@ -2,10 +2,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { TodayNode } from "@eevee/protocol";
 import {
+  earlierTodayDates,
+  indentPlacement,
   localTodayDate,
   openTodoCount,
+  outdentPlacement,
   todayMentions,
+  todayPath,
   todayRows,
+  todaySubtreeRows,
   todayTextConflict,
 } from "./today-tree.ts";
 
@@ -53,4 +58,47 @@ test("adopts outside edits unless the line has unsaved changes", () => {
   assert.equal(todayTextConflict("a", "a", "b"), "adopt");
   assert.equal(todayTextConflict("a", "b", "b"), "adopt");
   assert.equal(todayTextConflict("a", "mine", "theirs"), "conflict");
+});
+
+test("focus shows a node's subtree with depths relative to it, even when it is folded", () => {
+  const folded = nodes.map((node) => (node.id === "n-aaaaaaaa" ? { ...node, folded: true } : node));
+  assert.deepEqual(
+    todaySubtreeRows(folded, "n-aaaaaaaa").map(({ node, depth }) => [node.id, depth]),
+    [
+      ["n-bbbbbbbb", 0],
+      ["n-cccccccc", 1],
+    ],
+  );
+  assert.deepEqual(todaySubtreeRows(nodes, "n-dddddddd"), []);
+  assert.deepEqual(todaySubtreeRows(nodes, "n-99999999"), []);
+  assert.deepEqual(
+    todayPath(nodes, "n-cccccccc").map((node) => node.id),
+    ["n-aaaaaaaa", "n-bbbbbbbb", "n-cccccccc"],
+  );
+});
+
+test("indent nests a line under its previous sibling and outdent lifts it after its parent", () => {
+  assert.deepEqual(indentPlacement(nodes, "n-dddddddd"), {
+    parentId: "n-aaaaaaaa",
+    after: "n-bbbbbbbb",
+  });
+  assert.equal(indentPlacement(nodes, "n-aaaaaaaa"), undefined);
+  assert.deepEqual(indentPlacement(nodes, "n-bbbbbbbb"), undefined);
+  assert.deepEqual(outdentPlacement(nodes, "n-cccccccc"), {
+    parentId: "n-aaaaaaaa",
+    after: "n-bbbbbbbb",
+  });
+  assert.deepEqual(outdentPlacement(nodes, "n-bbbbbbbb"), { parentId: null, after: "n-aaaaaaaa" });
+  assert.equal(outdentPlacement(nodes, "n-aaaaaaaa"), undefined);
+});
+
+test("earlier days list non-empty pages before the shown date, newest first", () => {
+  const pages = [
+    { date: "2026-12-09", nodeCount: 2 },
+    { date: "2026-12-11", nodeCount: 1 },
+    { date: "2026-12-10", nodeCount: 0 },
+    { date: "2026-12-08", nodeCount: 4 },
+  ];
+  assert.deepEqual(earlierTodayDates(pages, "2026-12-11"), ["2026-12-09", "2026-12-08"]);
+  assert.deepEqual(earlierTodayDates(pages, "2026-12-08"), []);
 });

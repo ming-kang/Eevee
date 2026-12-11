@@ -1160,6 +1160,7 @@ test("project usage sums conversation pi.usage and Dreamer MemoryMetaDoc.usage",
       assert.equal(daily.projectId, projectId);
       assert.deepEqual(daily.daily, usageRes.daily);
       assert.equal(daily.daily[0]?.totalTokens, usageRes.byRole?.router.totalTokens);
+      assert.deepEqual(await client.getProjectTicketUsage(projectId), { projectId, tickets: {} });
     } finally {
       await foreground.close();
     }

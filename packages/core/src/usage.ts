@@ -288,6 +288,49 @@ function cloneUsageRecord(
   return out;
 }
 
+export type TicketUsageTotals = {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  totalTokens: number;
+  cost: number;
+};
+
+export function sumUsageTotals(
+  buckets: readonly Readonly<Record<string, JsonRepresentation<Usage>>>[],
+): TicketUsageTotals {
+  const totals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: 0 };
+  for (const bucket of buckets) {
+    for (const usage of Object.values(bucket)) {
+      totals.input += usage.input;
+      totals.output += usage.output;
+      totals.cacheRead += usage.cacheRead;
+      totals.cacheWrite += usage.cacheWrite;
+      totals.totalTokens += usage.totalTokens;
+      totals.cost += usage.cost.total;
+    }
+  }
+  return totals;
+}
+
+export async function ticketUsage(
+  harness: Harness,
+  context: Context,
+): Promise<Record<string, TicketUsageTotals>> {
+  const tickets = await listStoredTickets(harness, context);
+  const entries = await Promise.all(
+    tickets.map(async ({ id, run }) => {
+      if (run === undefined) return undefined;
+      const doc = await harness.snapshot(UsageDoc, run.conversationId as ConversationId, context);
+      if (doc === undefined) return undefined;
+      const totals = sumUsageTotals([doc.models, doc.tools]);
+      return totals.totalTokens > 0 || totals.cost > 0 ? ([id, totals] as const) : undefined;
+    }),
+  );
+  return Object.fromEntries(entries.filter((entry) => entry !== undefined));
+}
+
 export async function projectUsage(
   harness: Harness,
   routerConversationId: ConversationId,

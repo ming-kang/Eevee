@@ -42,6 +42,7 @@ import type { DocumentTabs } from "./document-tabs.ts";
 import { Documents } from "./documents.tsx";
 import { useI18n } from "./i18n.tsx";
 import { PanelBoundary } from "./panel-boundary.tsx";
+import { TicketUsageBadge, useTicketUsage } from "./ticket-usage.tsx";
 import { showToast } from "./toast.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
 
@@ -80,6 +81,7 @@ function Board({
     if (creating) titleInput.current?.focus({ preventScroll: true });
   }, [creating]);
   const action = useAction();
+  const usage = useTicketUsage(projectId);
   const [boardOrder, setBoardOrder] = useState<BoardOrder>(() => loadBoardOrder(projectId));
   const [dragId, setDragId] = useState<string>();
   const [dropId, setDropId] = useState<string>();
@@ -216,6 +218,7 @@ function Board({
             <span className="ticket-title truncate">{ticket.title}</span>
             <span className="ticket-badges">
               <TicketTaskBadge ticket={ticket} />
+              <TicketUsageBadge usage={usage[ticket.id]} />
               {ticket.status !== "draft" && <TicketStatusChip status={ticket.status} />}
             </span>
           </span>

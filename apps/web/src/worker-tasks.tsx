@@ -13,8 +13,10 @@ import {
   appendTaskOutput,
   isActiveTask,
   isFailedTask,
+  lastOutputLine,
   mergeTaskList,
   orderTasks,
+  TASK_LAST_LINE_BYTES,
   TASK_TAIL_LIMIT,
   taskElapsed,
 } from "./worker-tasks-core.ts";
@@ -89,6 +91,57 @@ function TaskTail({
         {cleanOutput(output) || t(ready ? "No task output yet." : "Loading…")}
       </pre>
     </section>
+  );
+}
+
+function TaskLastLine({
+  projectId,
+  owner,
+  taskId,
+  onStatus,
+}: {
+  projectId: string;
+  owner: TaskOwner;
+  taskId: string;
+  onStatus: (task: BackgroundTaskRecord) => void;
+}) {
+  const [output, setOutput] = useState("");
+  const connect = useCallback(
+    (signal: AbortSignal) =>
+      api.streamTask(projectId, owner, taskId, {
+        signal,
+        mode: "tail",
+        bytes: TASK_LAST_LINE_BYTES,
+      }),
+    [projectId, owner, taskId],
+  );
+  const receive = useCallback(
+    (event: TaskStreamEvent) => {
+      switch (event.type) {
+        case "snapshot":
+          onStatus(event.task);
+          setOutput(event.output.text);
+          break;
+        case "status":
+          onStatus(event.task);
+          break;
+        case "chunk":
+          setOutput((previous) => (previous + event.text).slice(-TASK_LAST_LINE_BYTES));
+          break;
+        case "end":
+          return true;
+      }
+      return undefined;
+    },
+    [onStatus],
+  );
+  useStream(connect, receive);
+  const line = lastOutputLine(cleanOutput(output));
+  if (!line) return null;
+  return (
+    <div className="worker-task-last" title={line}>
+      {line}
+    </div>
   );
 }
 
@@ -238,6 +291,14 @@ export function RunTasks({
                 </button>
               )}
             </div>
+            {opened !== task.id && isActiveTask(task) && (
+              <TaskLastLine
+                projectId={projectId}
+                owner={owner}
+                taskId={task.id}
+                onStatus={update}
+              />
+            )}
             {opened === task.id && (
               <TaskTail
                 id={tailId}

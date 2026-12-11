@@ -9,6 +9,7 @@ import {
   openDocumentTab,
   parseDocumentTabs,
   pruneDocumentTabs,
+  replaceDocumentTab,
 } from "./document-tabs.ts";
 
 const empty: DocumentTabs = { tabs: [], active: null };
@@ -35,6 +36,20 @@ test("opens new tabs in order and focuses an existing tab without duplicating it
   assert.deepEqual(openDocumentTab(focused, updated), {
     tabs: [note, updated, otherFile],
     active: "file:workspace-a:data/weekly.csv",
+  });
+});
+
+test("jumping a Today tab to another date replaces it in place or focuses an open one", () => {
+  const documents = [note, file].reduce(openDocumentTab, empty);
+  const earlier: DocumentTab = { kind: "today", date: "2026-12-01" };
+  assert.deepEqual(replaceDocumentTab(documents, documentTabId(note), earlier), {
+    tabs: [earlier, file],
+    active: "today:2026-12-01",
+  });
+  const both = openDocumentTab(documents, earlier);
+  assert.deepEqual(replaceDocumentTab(both, documentTabId(note), earlier), {
+    tabs: [note, file, earlier],
+    active: "today:2026-12-01",
   });
 });
 

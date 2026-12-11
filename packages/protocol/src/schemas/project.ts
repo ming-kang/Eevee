@@ -251,6 +251,22 @@ export const ProjectUsageResponseSchema = obj({
 });
 export type ProjectUsageResponse = Static<typeof ProjectUsageResponseSchema>;
 
+export const TicketUsageSchema = obj({
+  input: num({ minimum: 0 }),
+  output: num({ minimum: 0 }),
+  cacheRead: num({ minimum: 0 }),
+  cacheWrite: num({ minimum: 0 }),
+  totalTokens: num({ minimum: 0 }),
+  cost: num({ minimum: 0 }),
+});
+export type TicketUsage = Static<typeof TicketUsageSchema>;
+
+export const ProjectTicketUsageResponseSchema = obj({
+  projectId: ProjectIdSchema,
+  tickets: map(TicketUsageSchema),
+});
+export type ProjectTicketUsageResponse = Static<typeof ProjectTicketUsageResponseSchema>;
+
 export const ProjectDailyUsageResponseSchema = obj({
   projectId: ProjectIdSchema,
   daily: arr(DailyUsageBucketSchema),

@@ -1,22 +1,54 @@
-import type { EditTodayRequest, TicketSummary, TodayNode, TodayPage } from "@eevee/protocol";
+import type {
+  EditTodayRequest,
+  TicketSummary,
+  TodayNode,
+  TodayPage,
+  TodaySummary,
+} from "@eevee/protocol";
 import { EeveeApiError } from "@eevee/protocol/client";
-import { ChevronRight, KanbanSquare, Plus, Send, Trash2 } from "lucide-react";
+import {
+  ArrowLeft,
+  CalendarArrowUp,
+  ChevronRight,
+  Focus,
+  KanbanSquare,
+  Plus,
+  Send,
+  Trash2,
+} from "lucide-react";
 import { memo, useCallback, useEffect, useState } from "react";
 import { api, useAction, useQuery } from "./api.ts";
 import { TicketStatusChip } from "./board-shared.tsx";
 import { useI18n } from "./i18n.tsx";
 import { showToast } from "./toast.tsx";
-import { openTodoCount, todayMentions, todayRows, todayTextConflict } from "./today-tree.ts";
+import {
+  earlierTodayDates,
+  indentPlacement,
+  localTodayDate,
+  openTodoCount,
+  outdentPlacement,
+  todayMentions,
+  todayPath,
+  todayRows,
+  todaySubtreeRows,
+  todayTextConflict,
+} from "./today-tree.ts";
 import { Empty, ErrorLine } from "./ui.tsx";
+
+const EARLIER_DAYS_STEP = 7;
 
 function TodayText({
   node,
   disabled,
   save,
+  indent,
+  outdent,
 }: {
   node: TodayNode;
   disabled: boolean;
   save: (text: string) => void;
+  indent: () => void;
+  outdent: () => void;
 }) {
   const { t } = useI18n();
   const [text, setText] = useState(node.text);
@@ -59,6 +91,10 @@ function TodayText({
             event.preventDefault();
             setText(node.text);
             setConflict(undefined);
+          } else if (event.key === "Tab" && conflict === undefined && text.trim() === node.text) {
+            event.preventDefault();
+            if (event.shiftKey) outdent();
+            else indent();
           }
         }}
       />
@@ -126,19 +162,30 @@ function TodayMentions({
   );
 }
 
-const NO_TICKETS: readonly TicketSummary[] = [];
+type TodayFocus = { readonly date: string; readonly nodeId: string };
 
-export const TodayView = memo(function TodayView({
+const NO_TICKETS: readonly TicketSummary[] = [];
+const NO_PAGES: readonly TodaySummary[] = [];
+
+function TodayDay({
   projectId,
   date,
+  today,
   revision = 0,
-  tickets = NO_TICKETS,
+  primary,
+  focusId,
+  setFocus,
+  tickets,
   openTicket,
 }: {
   projectId: string;
   date: string;
+  today: string;
   revision?: number;
-  tickets?: readonly TicketSummary[];
+  primary: boolean;
+  focusId?: string;
+  setFocus: (focus: TodayFocus | undefined) => void;
+  tickets: readonly TicketSummary[];
   openTicket?: (ticketId: string) => void;
 }) {
   const { t } = useI18n();
@@ -160,6 +207,13 @@ export const TodayView = memo(function TodayView({
     );
   }, [query.data]);
 
+  const shown = page?.date === date ? page : undefined;
+  const focused = focusId ? shown?.nodes.find((node) => node.id === focusId) : undefined;
+
+  useEffect(() => {
+    if (focusId && shown && !focused) setFocus(undefined);
+  }, [focusId, shown, focused, setFocus]);
+
   const edit = useCallback(
     (input: EditTodayRequest, after?: () => void) => {
       void action.run(async () => {
@@ -168,7 +222,8 @@ export const TodayView = memo(function TodayView({
             ...input,
             ...(page ? { expectedRevision: page.revision } : {}),
           });
-          setPage(result.page);
+          if (result.page.date === date) setPage(result.page);
+          else setReload((value) => value + 1);
           after?.();
         } catch (error) {
           if (error instanceof EeveeApiError && error.status === 409)
@@ -201,23 +256,58 @@ export const TodayView = memo(function TodayView({
     [action, projectId, date, page],
   );
 
-  const shown = page?.date === date ? page : undefined;
-  const rows = shown ? todayRows(shown.nodes) : [];
+  const placeAndEdit = (nodeId: string, placement: ReturnType<typeof indentPlacement>) => {
+    if (placement) edit({ nodeId, parentId: placement.parentId, after: placement.after });
+  };
+
+  const rows = !shown
+    ? []
+    : focused
+      ? todaySubtreeRows(shown.nodes, focused.id)
+      : todayRows(shown.nodes);
   const open = shown ? openTodoCount(shown.nodes) : 0;
+  const canMove = date < today;
+  const showAdd = primary || focused !== undefined;
+  const path = focused && shown ? todayPath(shown.nodes, focused.id) : [];
 
   return (
-    <section className="today-view scroll" aria-label={t("Today {date}", { date })}>
-      <header className="today-header">
-        <h2>{date}</h2>
-        {open > 0 && (
-          <span className="text-muted">{t("{count} open to-dos", { count: open })}</span>
-        )}
-      </header>
+    <section
+      className="today-day"
+      data-primary={primary || undefined}
+      aria-label={t("Today {date}", { date })}
+    >
+      {focused ? (
+        <nav className="today-focus" aria-label={t("Focused line")}>
+          <button type="button" className="button today-back" onClick={() => setFocus(undefined)}>
+            <ArrowLeft /> {date}
+          </button>
+          {path.slice(0, -1).map((node) => (
+            <button
+              type="button"
+              key={node.id}
+              className="today-crumb truncate"
+              onClick={() => setFocus({ date, nodeId: node.id })}
+            >
+              {node.text}
+            </button>
+          ))}
+          <h3 className="today-focus-title">{focused.text}</h3>
+        </nav>
+      ) : (
+        !primary && (
+          <header className="today-day-header">
+            <h3>{date}</h3>
+            {open > 0 && (
+              <span className="text-muted">{t("{count} open to-dos", { count: open })}</span>
+            )}
+          </header>
+        )
+      )}
       <ErrorLine message={action.error || query.error} />
       {!shown ? (
         <Empty>{t("Loading…")}</Empty>
       ) : !rows.length ? (
-        <Empty>{t("Nothing here yet. Add a line below.")}</Empty>
+        showAdd && <Empty>{t("Nothing here yet. Add a line below.")}</Empty>
       ) : (
         <ul className="today-outline">
           {rows.map(({ node, depth, childCount }) => (
@@ -256,80 +346,198 @@ export const TodayView = memo(function TodayView({
                 node={node}
                 disabled={action.busy}
                 save={(text) => edit({ nodeId: node.id, text })}
+                indent={() => placeAndEdit(node.id, indentPlacement(shown?.nodes ?? [], node.id))}
+                outdent={() =>
+                  node.parentId !== focused?.id &&
+                  placeAndEdit(node.id, outdentPlacement(shown?.nodes ?? [], node.id))
+                }
               />
               <TodayMentions text={node.text} tickets={tickets} openTicket={openTicket} />
-              {!todayMentions(node.text).length && (
-                <>
+              <span className="today-actions">
+                <button
+                  type="button"
+                  className="icon today-action"
+                  aria-label={t("Focus on this line")}
+                  title={t("Focus on this line")}
+                  onClick={() => setFocus({ date, nodeId: node.id })}
+                >
+                  <Focus />
+                </button>
+                {canMove && (
                   <button
                     type="button"
-                    className="icon today-convert"
-                    aria-label={t("Convert to ticket")}
-                    title={t("Convert to ticket")}
+                    className="icon today-action"
+                    aria-label={t("Move to today")}
+                    title={t("Move to today")}
                     disabled={action.busy}
-                    onClick={() => convert(node.id, false)}
+                    onClick={() => edit({ nodeId: node.id, moveToDate: today })}
                   >
-                    <KanbanSquare />
+                    <CalendarArrowUp />
                   </button>
-                  <button
-                    type="button"
-                    className="icon today-convert"
-                    aria-label={t("Convert and send")}
-                    title={t("Convert and send")}
-                    disabled={action.busy}
-                    onClick={() => convert(node.id, true)}
-                  >
-                    <Send />
-                  </button>
-                </>
-              )}
-              <button
-                type="button"
-                className="icon today-remove"
-                aria-label={t("Remove line")}
-                title={t("Remove line")}
-                disabled={action.busy}
-                onClick={() => edit({ nodeId: node.id, remove: true, recursive: true })}
-              >
-                <Trash2 />
-              </button>
+                )}
+                {!todayMentions(node.text).length && (
+                  <>
+                    <button
+                      type="button"
+                      className="icon today-action today-convert"
+                      aria-label={t("Convert to ticket")}
+                      title={t("Convert to ticket")}
+                      disabled={action.busy}
+                      onClick={() => convert(node.id, false)}
+                    >
+                      <KanbanSquare />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon today-action today-convert"
+                      aria-label={t("Convert and send")}
+                      title={t("Convert and send")}
+                      disabled={action.busy}
+                      onClick={() => convert(node.id, true)}
+                    >
+                      <Send />
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  className="icon today-action today-remove"
+                  aria-label={t("Remove line")}
+                  title={t("Remove line")}
+                  disabled={action.busy}
+                  onClick={() => edit({ nodeId: node.id, remove: true, recursive: true })}
+                >
+                  <Trash2 />
+                </button>
+              </span>
             </li>
           ))}
         </ul>
       )}
-      <form
-        className="today-add"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!draft.trim() || action.busy) return;
-          edit({ text: draft }, () => setDraft(""));
-        }}
-      >
-        <textarea
-          name="todayDraft"
-          aria-label={t("Add to Today")}
-          placeholder={t("Add a line; use - [ ] for a to-do…")}
-          rows={2}
-          value={draft}
-          disabled={action.busy || !shown}
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) return;
-            if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-              event.preventDefault();
-              event.currentTarget.form?.requestSubmit();
-            }
+      {showAdd && (
+        <form
+          className="today-add"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!draft.trim() || action.busy) return;
+            edit({ text: draft, ...(focused ? { parentId: focused.id } : {}) }, () => setDraft(""));
           }}
-        />
-        <button
-          type="submit"
-          className="icon primary"
-          aria-label={t("Add to Today")}
-          title={t("Add to Today")}
-          disabled={action.busy || !draft.trim()}
         >
-          <Plus />
+          <textarea
+            name="todayDraft"
+            aria-label={t("Add to Today")}
+            placeholder={t("Add a line; use - [ ] for a to-do…")}
+            rows={2}
+            value={draft}
+            disabled={action.busy || !shown}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                event.preventDefault();
+                event.currentTarget.form?.requestSubmit();
+              }
+            }}
+          />
+          <button
+            type="submit"
+            className="icon primary"
+            aria-label={t("Add to Today")}
+            title={t("Add to Today")}
+            disabled={action.busy || !draft.trim()}
+          >
+            <Plus />
+          </button>
+        </form>
+      )}
+    </section>
+  );
+}
+
+export const TodayView = memo(function TodayView({
+  projectId,
+  date,
+  pages = NO_PAGES,
+  tickets = NO_TICKETS,
+  openTicket,
+  openDate,
+}: {
+  projectId: string;
+  date: string;
+  pages?: readonly TodaySummary[];
+  tickets?: readonly TicketSummary[];
+  openTicket?: (ticketId: string) => void;
+  openDate?: (date: string) => void;
+}) {
+  const { t } = useI18n();
+  const [focus, setFocus] = useState<TodayFocus>();
+  const [earlierShown, setEarlierShown] = useState(EARLIER_DAYS_STEP);
+  const today = localTodayDate();
+  const revisionOf = (day: string) => pages.find((page) => page.date === day)?.revision;
+  const open = pages.find((page) => page.date === date)?.openTodos ?? 0;
+  const earlier = focus ? [] : earlierTodayDates(pages, date);
+  const dayProps = { projectId, today, setFocus, tickets, openTicket };
+
+  return (
+    <section className="today-view scroll" aria-label={t("Today {date}", { date })}>
+      <header className="today-header">
+        <h2>{date}</h2>
+        {open > 0 && (
+          <span className="text-muted">{t("{count} open to-dos", { count: open })}</span>
+        )}
+        {openDate && (
+          <span className="today-jump">
+            {date !== today && (
+              <button type="button" className="button" onClick={() => openDate(today)}>
+                {t("Today")}
+              </button>
+            )}
+            <input
+              type="date"
+              name="todayJump"
+              aria-label={t("Go to date")}
+              title={t("Go to date")}
+              value={date}
+              max="9999-12-31"
+              onChange={(event) => {
+                const next = event.target.value;
+                if (/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(next) && next !== date) openDate(next);
+              }}
+            />
+          </span>
+        )}
+      </header>
+      {focus && focus.date !== date ? (
+        <TodayDay
+          key={`focus:${focus.date}`}
+          {...dayProps}
+          date={focus.date}
+          revision={revisionOf(focus.date)}
+          primary={false}
+          focusId={focus.nodeId}
+        />
+      ) : (
+        <TodayDay
+          key={date}
+          {...dayProps}
+          date={date}
+          revision={revisionOf(date)}
+          primary
+          focusId={focus?.nodeId}
+        />
+      )}
+      {earlier.slice(0, earlierShown).map((day) => (
+        <TodayDay key={day} {...dayProps} date={day} revision={revisionOf(day)} primary={false} />
+      ))}
+      {earlier.length > earlierShown && (
+        <button
+          type="button"
+          className="button today-more"
+          onClick={() => setEarlierShown((count) => count + EARLIER_DAYS_STEP)}
+        >
+          {t("Show earlier days")}
         </button>
-      </form>
+      )}
     </section>
   );
 });

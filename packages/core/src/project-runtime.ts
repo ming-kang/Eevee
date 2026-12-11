@@ -90,7 +90,13 @@ import {
   ticketForConversation,
   updateTicket,
 } from "./ticket-ops.ts";
-import { type DailyUsageBucket, projectDailyUsage, projectUsage } from "./usage.ts";
+import {
+  type DailyUsageBucket,
+  projectDailyUsage,
+  projectUsage,
+  type TicketUsageTotals,
+  ticketUsage,
+} from "./usage.ts";
 import { readProjectSnapshot, readRouterSummary } from "./views.ts";
 import { WorkerLauncher } from "./worker-launcher.ts";
 
@@ -704,6 +710,10 @@ export class ProjectRuntime {
   async usageReport(context: Context) {
     await this.#compactionUsage.idle();
     return projectUsage(this.#requireHarness(), this.#requireRoot().id, context);
+  }
+
+  ticketUsage(context: Context): Promise<Record<string, TicketUsageTotals>> {
+    return ticketUsage(this.#requireHarness(), context);
   }
 
   async dailyUsage(context: Context): Promise<DailyUsageBucket[]> {

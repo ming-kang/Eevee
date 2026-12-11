@@ -198,6 +198,17 @@ test("worker cached-compaction usage persists in CompactionUsageDoc and project.
     const beforeTokens = usageBefore.models[key]?.totalTokens ?? 0;
     assert.ok(beforeTokens > 0);
     const beforeCost = usageBefore.models[key]?.cost.total ?? 0;
+    const report = await fixture.project.usageReport();
+    const byTicket = await fixture.project.ticketUsage();
+    assert.deepEqual(Object.keys(byTicket), [started.id]);
+    const ticketTotals = byTicket[started.id];
+    assert.ok(ticketTotals !== undefined && ticketTotals.totalTokens > 0);
+    assert.equal(ticketTotals.totalTokens, report.byRole.worker.totalTokens);
+    assert.equal(ticketTotals.cost, report.byRole.worker.cost);
+    assert.equal(
+      ticketTotals.input + ticketTotals.output + ticketTotals.cacheRead + ticketTotals.cacheWrite,
+      ticketTotals.totalTokens,
+    );
 
     const compactTask = await workerConversation.compact(undefined, BACKGROUND_CONTEXT);
     const settled = await fixture.project.harness.waitForTask(compactTask, BACKGROUND_CONTEXT);

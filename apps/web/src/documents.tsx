@@ -43,6 +43,7 @@ import {
   type DocumentTabs,
   documentTabId,
   openDocumentTab,
+  replaceDocumentTab,
 } from "./document-tabs.ts";
 import { FileExplorer } from "./file-explorer.tsx";
 import type { WorkspaceGitInfo } from "./file-tree.ts";
@@ -802,9 +803,14 @@ export function Documents({
                 <TodayView
                   projectId={project.id}
                   date={tab.date}
-                  revision={today.find((page) => page.date === tab.date)?.revision}
+                  pages={today}
                   tickets={tickets}
                   openTicket={openTicket}
+                  openDate={(next) =>
+                    setDocuments((current) =>
+                      replaceDocumentTab(current, id, { kind: "today", date: next }),
+                    )
+                  }
                 />
               </PanelBoundary>
             </div>

@@ -41,6 +41,8 @@ import {
   ProjectSummariesSnapshotEventSchema,
   ProjectSummaryRemovedEventSchema,
   ProjectSummaryUpdateEventSchema,
+  type ProjectTicketUsageResponse,
+  ProjectTicketUsageResponseSchema,
   type ProjectUsageResponse,
   ProjectUsageResponseSchema,
   type PutProjectMemoryRequest,
@@ -329,6 +331,14 @@ export function createProjectsClient(transport: HttpTransport) {
       return transport.get(
         `/projects/${encodeURIComponent(id)}/usage`,
         ProjectUsageResponseSchema,
+        signal,
+      );
+    },
+
+    getProjectTicketUsage(id: string, signal?: AbortSignal): Promise<ProjectTicketUsageResponse> {
+      return transport.get(
+        `/projects/${encodeURIComponent(id)}/usage/tickets`,
+        ProjectTicketUsageResponseSchema,
         signal,
       );
     },

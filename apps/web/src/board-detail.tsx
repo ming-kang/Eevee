@@ -30,6 +30,7 @@ import { PanelBoundary } from "./panel-boundary.tsx";
 import { usePickerPopover } from "./picker-popover.ts";
 import { ticketDetailKey } from "./project-events-core.ts";
 import { TicketTimeline } from "./ticket-timeline.tsx";
+import { TicketUsageBadge, useTicketUsage } from "./ticket-usage.tsx";
 import { showToast } from "./toast.tsx";
 import { ConfirmDialog, Empty, ErrorLine } from "./ui.tsx";
 import { useDraft } from "./use-draft.ts";
@@ -480,6 +481,7 @@ function BoardDetailView({
   const showContext = contextOpen ?? !hasRun;
   const active = ticket.status === "running" || ticket.status === "stopping";
   const failure = ticket.run?.failure;
+  const usage = useTicketUsage(projectId)[ticket.id];
 
   return (
     <section
@@ -503,6 +505,7 @@ function BoardDetailView({
         </button>
         <div className="grow" />
         <TicketStatusChip status={ticket.status} />
+        <TicketUsageBadge usage={usage} detailed />
         {hasRun ? (
           <RunProfile ticket={ticket} />
         ) : (

@@ -10,11 +10,12 @@ import {
   type Static,
   str,
 } from "@earendil-works/pi-schema";
-import { RevisionSchema } from "./common.ts";
 import { TicketSchema } from "./ticket.ts";
 
 export const TodayDateSchema = str({ pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" });
 export type TodayDate = Static<typeof TodayDateSchema>;
+
+export const TodayRevisionSchema = int({ minimum: 0 });
 
 export const TodayNodeIdSchema = str({ pattern: "^n-[a-z0-9]{8}$" });
 export type TodayNodeId = Static<typeof TodayNodeIdSchema>;
@@ -34,7 +35,7 @@ export type TodayNode = Static<typeof TodayNodeSchema>;
 export const TodayPageSchema = obj({
   date: TodayDateSchema,
   nodes: arr(TodayNodeSchema),
-  revision: int({ minimum: 0 }),
+  revision: TodayRevisionSchema,
   updatedAt: num(),
 });
 export type TodayPage = Static<typeof TodayPageSchema>;
@@ -58,7 +59,7 @@ export const EditTodayRequestSchema = obj({
   remove: opt(bool()),
   recursive: opt(bool()),
   moveToDate: opt(TodayDateSchema),
-  expectedRevision: opt(RevisionSchema),
+  expectedRevision: opt(TodayRevisionSchema),
 });
 export type EditTodayRequest = Static<typeof EditTodayRequestSchema>;
 
@@ -77,7 +78,7 @@ export type SearchTodayResponse = Static<typeof SearchTodayResponseSchema>;
 export const ConvertTodayNodeRequestSchema = obj({
   nodeId: TodayNodeIdSchema,
   send: opt(bool()),
-  expectedRevision: opt(RevisionSchema),
+  expectedRevision: opt(TodayRevisionSchema),
 });
 export type ConvertTodayNodeRequest = Static<typeof ConvertTodayNodeRequestSchema>;
 

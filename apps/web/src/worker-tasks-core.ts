@@ -38,3 +38,16 @@ export function mergeTaskList(
     return current && !isActiveTask(current) && isActiveTask(task) ? current : task;
   });
 }
+
+export const TASK_LAST_LINE_BYTES = 2048;
+const TASK_LAST_LINE_LIMIT = 200;
+
+export function lastOutputLine(text: string): string {
+  const lines = text.split(/\r\n|\r|\n/);
+  for (let index = lines.length - 1; index >= 0; index--) {
+    const line = lines[index]?.trim();
+    if (line)
+      return line.length > TASK_LAST_LINE_LIMIT ? `…${line.slice(-TASK_LAST_LINE_LIMIT)}` : line;
+  }
+  return "";
+}

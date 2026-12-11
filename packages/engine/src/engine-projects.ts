@@ -61,6 +61,7 @@ import {
   type ProjectMemoryResponse,
   type ProjectState,
   type ProjectSummary,
+  type ProjectTicketUsageResponse,
   type ProjectUsageResponse,
   type PutProjectMemoryRequest,
   type ReadTaskResponse,
@@ -143,6 +144,7 @@ export type ProjectsHandle = {
   ): Promise<MemorySearchResponse>;
   getUsage(projectId: string): Promise<ProjectUsageResponse>;
   getDailyUsage(projectId: string): Promise<ProjectDailyUsageResponse>;
+  getTicketUsage(projectId: string): Promise<ProjectTicketUsageResponse>;
   listFiles(projectId: string, params?: ProjectFilesQuery): Promise<ListProjectFilesResponse>;
   listFileTree(projectId: string, params?: ProjectFileTreeQuery): Promise<ProjectFileTreeResponse>;
 
@@ -481,6 +483,12 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
           ...(daily.length > 0 ? { daily } : {}),
         };
       }),
+
+    getTicketUsage: (projectId) =>
+      inProject(deps, projectId, async (handle) => ({
+        projectId,
+        tickets: await handle.ticketUsage(BACKGROUND_CONTEXT),
+      })),
 
     getDailyUsage: (projectId) =>
       inProject(deps, projectId, async (handle) => ({

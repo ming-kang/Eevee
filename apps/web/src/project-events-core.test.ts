@@ -11,6 +11,7 @@ import {
   RECENT_TASK_MS,
   routerStripTasks,
   seedStripTasks,
+  stripSummary,
   taskLabel,
   ticketDetailKey,
   ticketEventsTouchTasks,
@@ -161,6 +162,15 @@ test("router strip tracks router tasks only and drops ended ones after a while",
   assert.deepEqual(pruneStripTasks(tasks, 3000 + RECENT_TASK_MS), []);
   assert.equal(ticketEventsTouchTasks(ticketTask, TICKET), true);
   assert.equal(ticketEventsTouchTasks(started, TICKET), false);
+});
+
+test("router strip summary counts failed first, then running, then finished", () => {
+  const running = { taskId: "a", command: "sleep 9", startedAt: 1 };
+  const done = { ...running, taskId: "b", ended: { at: 2, status: "completed", exitCode: 0 } };
+  const failed = { ...running, taskId: "c", ended: { at: 3, status: "failed", exitCode: 2 } };
+  assert.deepEqual(stripSummary([running, done, failed]), { label: "{count} failed", count: 1 });
+  assert.deepEqual(stripSummary([running, done]), { label: "{count} running", count: 1 });
+  assert.deepEqual(stripSummary([done]), { label: "{count} finished", count: 1 });
 });
 
 test("router strip seeds running and recently ended tasks from the task list", () => {

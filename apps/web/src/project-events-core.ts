@@ -325,6 +325,19 @@ export function seedStripTasks(
   return [...seeded, ...previous].sort((a, b) => a.startedAt - b.startedAt);
 }
 
+export type StripSummary = {
+  readonly label: "{count} failed" | "{count} running" | "{count} finished";
+  readonly count: number;
+};
+
+export function stripSummary(tasks: readonly StripTask[]): StripSummary {
+  const failed = tasks.filter((task) => task.ended && FAILED_TASK_STATUSES.has(task.ended.status));
+  if (failed.length) return { label: "{count} failed", count: failed.length };
+  const running = tasks.filter((task) => task.ended === undefined).length;
+  if (running) return { label: "{count} running", count: running };
+  return { label: "{count} finished", count: tasks.length };
+}
+
 export function pruneStripTasks(tasks: readonly StripTask[], now: number): StripTask[] {
   const kept = tasks.filter((task) => recent(task, now));
   return kept.length === tasks.length ? (tasks as StripTask[]) : kept;

@@ -908,6 +908,7 @@
   .ticket-card:has(.ticket-open[aria-current="true"]) { background: var(--ev-accent-soft); }
   .ticket-head { @apply flex min-h-6 items-center justify-between gap-2; }
   .ticket-badges { @apply flex shrink-0 items-center gap-2; }
+  .ticket-usage { @apply shrink-0 text-xs text-muted tabular-nums whitespace-nowrap; }
   .ticket-tasks { @apply inline-flex items-center gap-1 text-xs text-muted; }
   .ticket-tasks > svg { @apply size-3.5; }
   .ticket-tasks[data-failed="true"] { color: var(--ev-danger); }
@@ -963,6 +964,7 @@
   .worker-task-stop { @apply flex min-h-0 items-center gap-1 px-1.5 py-1; }
   .worker-tasks-list > li[data-failed="true"] .worker-task-toggle code { color: var(--ev-danger); }
   .worker-task-copy { @apply size-6; }
+  .worker-task-last { @apply truncate pb-1 pl-6 font-mono text-xs text-muted; }
   .worker-task-tail { @apply mx-1 my-1 min-h-16 max-h-32 overflow-auto rounded border border-line bg-surface p-2 text-xs; }
   .worker-execution .transcript-inner { @apply gap-4 px-4 py-4; }
   .board-detail[data-expanded="true"] .board-detail-title,
@@ -978,12 +980,44 @@
   .worker-views { @apply flex shrink-0 gap-1 px-4 pt-2; }
   .worker-views .tab[aria-pressed="true"] { @apply bg-fill shadow-none; }
   .worker-report { @apply flex-1 px-4 py-4; }
+  .today-view { @apply flex-1 px-5 py-4; }
+  .today-header { @apply mb-3 flex flex-wrap items-center gap-x-3 gap-y-2; }
+  .today-header h2 { @apply text-lg tracking-tight tabular-nums; }
+  .today-header .text-muted, .today-day-header .text-muted { @apply text-xs; }
+  .today-jump { @apply ml-auto flex items-center gap-2; }
+  .today-jump .button { @apply min-h-7 rounded-md px-2 py-1 text-xs; }
+  .today-jump input { @apply w-auto py-1 text-xs; }
+  .today-day:not([data-primary="true"]) { @apply mt-5 border-t border-line pt-3; }
+  .today-day-header { @apply mb-1.5 flex items-baseline gap-3; }
+  .today-day-header h3 { @apply text-sm text-muted tabular-nums; }
+  .today-outline { @apply grid gap-0.5; }
+  .today-row { @apply flex min-h-8 items-start gap-1 rounded-md pr-1 can-hover-or-open:bg-fill; }
+  .today-bullet { @apply mx-[0.8125rem] mt-[0.8125rem] size-1.5 shrink-0 rounded-full bg-current text-subtle; }
+  .today-fold { @apply size-8 shrink-0; }
+  .today-fold svg { @apply transition-transform; }
+  .today-fold[aria-expanded="true"]:not(:hover) { background: transparent; }
+  .today-row input[type="checkbox"] { @apply mt-2 size-4 shrink-0; }
+  input.today-text { @apply rounded-md border-0 px-1.5 py-1.5 text-sm; background: transparent; }
+  input.today-text:focus { background: var(--ev-control-bg); }
+  input.today-text[data-done="true"] { @apply text-subtle line-through; }
+  .today-actions { @apply flex shrink-0 items-center opacity-0 transition-opacity; }
+  .today-row:hover .today-actions, .today-row:focus-within .today-actions { @apply opacity-100; }
+  @media (hover: none) { .today-actions { @apply opacity-100; } }
+  .today-action { @apply size-7 text-subtle; }
+  .today-add { @apply mt-3 flex items-end gap-2; }
+  .today-add textarea { @apply resize-none; }
+  .today-add .icon { @apply shrink-0; }
+  .today-focus { @apply mb-2 flex flex-wrap items-center gap-1 text-xs text-muted; }
+  .today-back { @apply flex min-h-7 items-center gap-1 rounded-md border-0 bg-transparent px-1.5 py-1 text-xs tabular-nums; }
+  .today-crumb { @apply max-w-48 rounded-md px-1.5 py-1 can-hover-or-open:bg-fill can-hover-or-open:text-ink; }
+  .today-crumb::before { content: "› "; @apply text-subtle; }
+  .today-focus-title { @apply w-full px-1.5 pt-1 text-base text-ink; }
+  .today-more { @apply mt-4 rounded-md text-xs text-muted; }
   .today-text-wrap { @apply flex min-w-0 flex-1 flex-col gap-1; }
   .today-text[data-conflict="true"] { box-shadow: inset 0 -1px 0 var(--ev-warning); }
   .today-conflict { @apply flex flex-wrap items-center gap-2 text-xs; color: var(--ev-warning); }
-  .today-mentions { @apply flex min-w-0 shrink flex-wrap items-center gap-1; }
+  .today-mentions { @apply mt-1 flex min-w-0 shrink flex-wrap items-center gap-1; }
   .today-mention { @apply inline-flex max-w-56 min-w-0 items-center gap-1.5 rounded-md border border-line px-1.5 py-0.5 text-xs can-hover-or-open:bg-fill; }
-  .today-convert { @apply size-7 shrink-0 text-subtle; }
   .ticket-timeline { @apply flex min-h-0 flex-1 flex-col gap-1 overflow-auto px-4 py-3; }
   .timeline-run-head .timeline-time { @apply ml-auto; }
   .timeline-run[data-failed="true"] .timeline-run-head { color: var(--ev-danger); }

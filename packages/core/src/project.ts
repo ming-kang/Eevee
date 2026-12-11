@@ -92,7 +92,7 @@ import {
   searchToday,
   type TodayConvertResult,
 } from "./today-ops.ts";
-import type { DailyUsageBucket } from "./usage.ts";
+import type { DailyUsageBucket, TicketUsageTotals } from "./usage.ts";
 import type { AssertReadyFn } from "./worker-launcher.ts";
 
 export type {
@@ -266,6 +266,7 @@ export type ProjectHandle = {
   usage(context?: Context): Promise<UsageState>;
   usageReport(context?: Context): ReturnType<ProjectRuntime["usageReport"]>;
   dailyUsage(context?: Context): Promise<DailyUsageBucket[]>;
+  ticketUsage(context?: Context): Promise<Record<string, TicketUsageTotals>>;
   configApplied(context?: Context): Promise<void>;
   close(): Promise<void>;
 };
@@ -396,6 +397,7 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     usage: async (context = BACKGROUND_CONTEXT) => (await runtime.usageReport(context)).usage,
     usageReport: (context = BACKGROUND_CONTEXT) => runtime.usageReport(context),
     dailyUsage: (context = BACKGROUND_CONTEXT) => runtime.dailyUsage(context),
+    ticketUsage: (context = BACKGROUND_CONTEXT) => runtime.ticketUsage(context),
     configApplied: (context = BACKGROUND_CONTEXT) => runtime.configApplied(context),
     close: () => runtime.close(),
   };

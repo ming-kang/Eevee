@@ -4,6 +4,7 @@ import {
   appendTaskOutput,
   isActiveTask,
   isFailedTask,
+  lastOutputLine,
   mergeTaskList,
   orderTasks,
   TASK_TAIL_LIMIT,
@@ -49,4 +50,15 @@ test("a refreshed list never moves a task back from ended to active", () => {
   const stale = { id: "a", command: "x", status: "running", startedAt: 1 } as const;
   assert.deepEqual(mergeTaskList([ended], [stale]), [ended]);
   assert.deepEqual(mergeTaskList([stale], [ended]), [ended]);
+});
+
+test("a running task row shows the last non-empty output line", () => {
+  assert.equal(lastOutputLine(""), "");
+  assert.equal(lastOutputLine("line-one\nlast-line\n\n  \n"), "last-line");
+  assert.equal(lastOutputLine("building\r 40%\r 80%  "), "80%");
+  assert.equal(lastOutputLine("a\r\nb\r\n"), "b");
+  const long = "x".repeat(300);
+  const shown = lastOutputLine(long);
+  assert.equal(shown.length, 201);
+  assert.ok(shown.startsWith("…"));
 });

@@ -748,7 +748,12 @@ test("Today pages persist across restarts and workspace raw previews stay within
       const client = new EeveeClient({ baseUrl: first.url });
       projectId = (await client.createProject({ workspaces: [main, extra], title: "Drafts" }))
         .project.id;
-      const { page } = await client.editTodayPage(projectId, date, { text: "- [ ] Outline v1" });
+      const empty = await client.getTodayPage(projectId, date);
+      assert.equal(empty.page.revision, 0);
+      const { page } = await client.editTodayPage(projectId, date, {
+        text: "- [ ] Outline v1",
+        expectedRevision: empty.page.revision,
+      });
       const node = page.nodes[0];
       assert.ok(node);
       nodeId = node.id;
