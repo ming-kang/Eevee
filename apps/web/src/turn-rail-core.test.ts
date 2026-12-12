@@ -15,7 +15,7 @@ test("turns pair each question with the first final reply, skipping narration an
     { kind: "user", key: "u3", text: "Make tickets" },
   ];
   assert.deepEqual(turnPreviews(items), [
-    { key: "u1", question: "Look at the repo", answer: "Plan Merge env first." },
+    { key: "u1", question: "Look at the repo", answer: "Plan: Merge env first." },
     { key: "u3", question: "Make tickets", answer: "" },
   ]);
 });

@@ -26,6 +26,7 @@ import { Transcript, useConversation } from "./conversation.tsx";
 import { ticketDraftKey } from "./drafts.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
+import { plainText } from "./markdown-text.ts";
 import { thinkingLevelLabel } from "./model-picker-core.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import { usePickerPopover } from "./picker-popover.ts";
@@ -596,14 +597,7 @@ function BoardDetailView({
               >
                 <ChevronRight />
                 <span>{t("Ticket context")}</span>
-                {!showContext && (
-                  <span className="truncate ticket-summary">
-                    {body
-                      .trim()
-                      .split(/\r?\n/, 1)[0]
-                      ?.replace(/[`*_#>]/g, "")}
-                  </span>
-                )}
+                {!showContext && <span className="truncate ticket-summary">{plainText(body)}</span>}
               </button>
               {showContext && (
                 <div className="ticket-context-body scroll">

@@ -42,6 +42,7 @@ import {
 import type { DocumentTabs } from "./document-tabs.ts";
 import { Documents } from "./documents.tsx";
 import { useI18n } from "./i18n.tsx";
+import { plainText } from "./markdown-text.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import { TicketUsageBadge, useTicketUsage } from "./ticket-usage.tsx";
 import { showToast } from "./toast.tsx";
@@ -133,7 +134,7 @@ function Board({
   const showDone = doneOpen ?? !openTickets.length;
 
   function ticketCard(ticket: Ticket, reorderable = false) {
-    const preview = ticket.progress?.trim() || ticket.preview;
+    const preview = plainText(ticket.progress?.trim() || ticket.preview || "");
     const pinned = boardOrder.pinned.includes(ticket.id);
     return (
       <article
