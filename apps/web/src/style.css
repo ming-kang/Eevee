@@ -1217,9 +1217,14 @@
   .today-row:hover .today-actions, .today-row:focus-within .today-actions { @apply opacity-100; }
   @media (hover: none) { .today-actions { @apply opacity-100; } }
   .today-action { @apply size-7 text-subtle; }
-  .today-add { @apply mt-3 flex items-end gap-2; }
-  .today-add textarea { @apply resize-none; }
-  .today-add .icon { @apply shrink-0; }
+  .today-add {
+    @apply mt-3 flex items-start gap-1.5 rounded-xl border border-line p-1.5 transition-colors;
+    background: var(--ev-input);
+  }
+  .today-add:focus-within { border-color: var(--ev-border-strong); }
+  .today-add-icon { @apply mt-1.5 ml-1 size-4 shrink-0 text-subtle; }
+  .today-add textarea { @apply max-h-48 min-w-0 grow resize-none border-0 bg-transparent px-1 py-1 text-sm shadow-none focus-visible:outline-none; field-sizing: content; }
+  .today-add .icon { @apply size-7 shrink-0 self-end rounded-full; corner-shape: round; }
   .today-focus { @apply mb-2 flex flex-wrap items-center gap-1 text-xs text-muted; }
   .today-back { @apply flex min-h-7 items-center gap-1 rounded-md border-0 bg-transparent px-1.5 py-1 text-xs tabular-nums; }
   .today-crumb { @apply max-w-48 rounded-md px-1.5 py-1 can-hover-or-open:bg-fill can-hover-or-open:text-ink; }

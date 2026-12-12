@@ -8,6 +8,7 @@ import type {
 import { EeveeApiError } from "@eevee/protocol/client";
 import {
   ArrowLeft,
+  ArrowUp,
   CalendarArrowUp,
   ChevronRight,
   Focus,
@@ -419,11 +420,12 @@ function TodayDay({
             edit({ text: draft, ...(focused ? { parentId: focused.id } : {}) }, () => setDraft(""));
           }}
         >
+          <Plus className="today-add-icon" aria-hidden="true" />
           <textarea
             name="todayDraft"
             aria-label={t("Add to Today")}
             placeholder={t("Add a line…")}
-            rows={2}
+            rows={1}
             value={draft}
             disabled={action.busy || !shown}
             onChange={(event) => setDraft(event.target.value)}
@@ -435,15 +437,17 @@ function TodayDay({
               }
             }}
           />
-          <button
-            type="submit"
-            className="icon primary"
-            aria-label={t("Add to Today")}
-            title={t("Add to Today")}
-            disabled={action.busy || !draft.trim()}
-          >
-            <Plus />
-          </button>
+          {draft.trim() && (
+            <button
+              type="submit"
+              className="icon primary"
+              aria-label={t("Add to Today")}
+              title={t("Add to Today")}
+              disabled={action.busy}
+            >
+              <ArrowUp />
+            </button>
+          )}
         </form>
       )}
     </section>
