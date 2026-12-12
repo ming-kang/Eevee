@@ -30,7 +30,7 @@
   h1, h2, h3 { @apply font-medium; }
   label, .field { @apply grid gap-1.5 min-w-0 text-sm font-medium; }
   input:not([type="file"], [type="checkbox"], [type="radio"]), select, textarea {
-    @apply w-full min-w-0 rounded-lg border border-line-strong px-3 py-2 text-sm text-ink transition-shadow;
+    @apply w-full min-w-0 rounded-lg border border-line-strong px-3 py-2 text-sm font-normal text-ink transition-shadow;
     background: var(--ev-control-bg);
   }
   select { appearance: auto; }

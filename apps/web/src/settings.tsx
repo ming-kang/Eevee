@@ -502,6 +502,7 @@ export function Settings({
             className="row"
             key={item}
             aria-current={tab === item}
+            data-autofocus={tab === item || undefined}
             onClick={() => setTab(item)}
           >
             <Icon aria-hidden="true" />

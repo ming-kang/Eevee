@@ -23,12 +23,12 @@
   .context-meter-bar > div { @apply h-full rounded-full bg-muted transition-[width]; }
   .context-meter-popover[data-warm] .context-meter-bar > div { background: var(--ev-warning); }
   .context-meter-popover[aria-busy="true"] .context-meter-bar > div { animation: ev-dot 1.2s ease-in-out infinite; }
-  .select-trigger { @apply justify-between; }
-  .select-trigger-field {
+  .button.select-trigger { @apply justify-between; }
+  .button.select-trigger-field {
     @apply min-h-[38px] w-full px-3 py-2 text-sm font-normal;
     background: var(--ev-control-bg);
   }
-  .select-trigger-compact {
+  .button.select-trigger-compact {
     @apply min-h-8 w-full px-2.5 py-1 text-xs font-medium;
     background: var(--ev-control-bg);
   }
