@@ -1,8 +1,6 @@
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { open, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import { promisify } from "node:util";
-import { errorCode } from "@eevee/agent";
 import type {
   GitFileStatusCode,
   ProjectGitStatusResponse,
@@ -11,23 +9,31 @@ import type {
   WorkspaceGitStatus,
 } from "@eevee/protocol";
 import { EngineError } from "./engine-error.ts";
+import { terminateProcessTree } from "./process-tree.ts";
 import { resolveInsideWorkspace } from "./workspace-files.ts";
 
-const execFileAsync = promisify(execFile);
-
 const GIT_TIMEOUT_MS = 5_000;
-const GIT_MAX_BUFFER = 4 * 1024 * 1024;
+const GIT_PIPE_RELEASE_MS = 2_000;
+const GIT_MAX_STDOUT_BYTES = 4 * 1024 * 1024;
+const GIT_MAX_STDERR_CHARS = 64 * 1024;
 const MAX_DIFF_BYTES = 512 * 1024;
-const MAX_HEAD_BLOB_BUFFER = MAX_DIFF_BYTES + 16 * 1024;
 const BINARY_SNIFF_BYTES = 8_192;
 const UTF8_FATAL_DECODER = new TextDecoder("utf-8", { fatal: true });
 const inflightWorkspaceStatus = new Map<string, Promise<WorkspaceGitStatus>>();
+
+type GitProcessResult = {
+  readonly ok: boolean;
+  readonly stdout: Buffer;
+  readonly stderr: string;
+  readonly overflowed: boolean;
+  readonly timedOut: boolean;
+};
 
 type GitExecResult = {
   readonly ok: boolean;
   readonly stdout: string;
   readonly stderr: string;
-  readonly limited?: boolean;
+  readonly limited: boolean;
 };
 
 type TextBlobResult =
@@ -37,44 +43,81 @@ type TextBlobResult =
   | { readonly kind: "missing" }
   | { readonly kind: "failed" };
 
-function isGitMaxBufferError(error: unknown): boolean {
-  const code = errorCode(error);
-  return (
-    code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" || code === "ERR_CHILD_PROCESS_STDOUT_MAXBUFFER"
-  );
+// Resolves only once every process holding git's pipes has exited. On Windows, PATH's git.exe
+// is often a launcher whose real git.exe outlives it and keeps workspace files mapped, so an
+// early stop must end the whole tree, never just the launcher.
+function spawnGit(
+  cwd: string,
+  args: readonly string[],
+  maxStdoutBytes: number,
+): Promise<GitProcessResult> {
+  return new Promise((resolvePromise) => {
+    const child = spawn("git", args, {
+      cwd,
+      detached: process.platform !== "win32",
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+    });
+    const stdout: Buffer[] = [];
+    let stdoutBytes = 0;
+    let stderr = "";
+    let overflowed = false;
+    let timedOut = false;
+    let failed = false;
+    let stopping = false;
+    const stop = () => {
+      if (stopping) return;
+      stopping = true;
+      clearTimeout(timer);
+      void terminateProcessTree(child).then(() => {
+        setTimeout(() => {
+          child.stdout.destroy();
+          child.stderr.destroy();
+        }, GIT_PIPE_RELEASE_MS).unref();
+      });
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      stop();
+    }, GIT_TIMEOUT_MS);
+    child.stdout.on("data", (chunk: Buffer) => {
+      if (overflowed) return;
+      const room = maxStdoutBytes - stdoutBytes;
+      stdout.push(chunk.subarray(0, room));
+      stdoutBytes += Math.min(chunk.length, room);
+      if (chunk.length > room) {
+        overflowed = true;
+        stop();
+      }
+    });
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+      if (stderr.length < GIT_MAX_STDERR_CHARS) stderr += chunk;
+    });
+    child.on("error", () => {
+      failed = true;
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolvePromise({
+        ok: code === 0 && !failed && !overflowed && !timedOut,
+        stdout: Buffer.concat(stdout),
+        stderr,
+        overflowed,
+        timedOut,
+      });
+    });
+  });
 }
 
 async function runGit(cwd: string, args: readonly string[]): Promise<GitExecResult> {
-  try {
-    const { stdout, stderr } = await execFileAsync("git", ["--literal-pathspecs", ...args], {
-      cwd,
-      timeout: GIT_TIMEOUT_MS,
-      maxBuffer: GIT_MAX_BUFFER,
-      windowsHide: true,
-      encoding: "utf8",
-      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
-    });
-    return { ok: true, stdout, stderr };
-  } catch (error) {
-    const stdout =
-      typeof error === "object" &&
-      error !== null &&
-      "stdout" in error &&
-      typeof error.stdout === "string"
-        ? error.stdout
-        : "";
-    const stderr =
-      typeof error === "object" &&
-      error !== null &&
-      "stderr" in error &&
-      typeof error.stderr === "string"
-        ? error.stderr
-        : "";
-    const limited =
-      isGitMaxBufferError(error) ||
-      (typeof error === "object" && error !== null && "killed" in error && error.killed === true);
-    return { ok: false, stdout, stderr, limited };
-  }
+  const result = await spawnGit(cwd, ["--literal-pathspecs", ...args], GIT_MAX_STDOUT_BYTES);
+  return {
+    ok: result.ok,
+    stdout: result.stdout.toString("utf8"),
+    stderr: result.stderr,
+    limited: result.overflowed || result.timedOut,
+  };
 }
 
 function decodeUtf8OrBinary(
@@ -98,25 +141,9 @@ function decodeUtf8OrBinary(
 }
 
 async function readGitHeadBlob(cwd: string, repoRelPath: string): Promise<TextBlobResult> {
-  try {
-    const { stdout } = await execFileAsync("git", ["show", `HEAD:${repoRelPath}`], {
-      cwd,
-      timeout: GIT_TIMEOUT_MS,
-      maxBuffer: MAX_HEAD_BLOB_BUFFER,
-      windowsHide: true,
-      encoding: "buffer",
-      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
-    });
-    if (stdout.length > MAX_DIFF_BYTES) {
-      return { kind: "too-large" };
-    }
-    return decodeUtf8OrBinary(stdout);
-  } catch (error) {
-    if (isGitMaxBufferError(error)) {
-      return { kind: "too-large" };
-    }
-    return { kind: "failed" };
-  }
+  const result = await spawnGit(cwd, ["show", `HEAD:${repoRelPath}`], MAX_DIFF_BYTES);
+  if (result.overflowed) return { kind: "too-large" };
+  return result.ok ? decodeUtf8OrBinary(result.stdout) : { kind: "failed" };
 }
 
 async function readWorkspaceBlob(realPath: string): Promise<TextBlobResult> {
