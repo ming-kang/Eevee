@@ -45,7 +45,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - On touch devices, message actions (copy, reply, retry) stay visible below each message instead of waiting for hover.
 - Inbox questions show options as selectable cards with the Router's recommendation marked, and the free-text field reads "Other…". Your answers appear in the conversation as a question-and-answer card instead of the raw notice text, and the Inbox pane matches the chat width.
 - Settings → Providers keeps a single primary action per view, with lighter header actions; Settings → Skills shows each skill's description and explains the Model / User / Disable modes on hover; Settings → MCP shows the server form only when adding or editing a server.
-- The composer is one row: attach, message, send. The model picker moved out of it (pick the Router model in Settings → Models), the hint line below it is gone, and the context meter only appears past half the budget or while compacting. The Ticket composer uses the same style.
+- The composer is one row: attach, message, send. The model picker moved out of it (pick the Router model in Settings → Models) and the hint line below it is gone. The Ticket composer uses the same style.
 - What the model reads is plainer: Inbox notices and the `ask_user` result no longer carry internal Inbox ids, memory and compaction inputs show tool calls as readable text instead of JSON, and `ask_user`'s code mode result drops the full Inbox item.
 - Chinese UI copy is shorter and more consistent: "Changes" and "Diff" replace 已变更 and 差异, token counts read "2.7万 token", Compact stays in English, and Today shows "12月12日周六" instead of an ISO date.
 

@@ -187,7 +187,6 @@ const ContextUsageMeter = memo(function ContextUsageMeter({
       modelOverrides: asRecord(policy.modelOverrides),
     },
   });
-  if (!state.visible) return null;
   return (
     <ContextMeterButton
       {...state}
