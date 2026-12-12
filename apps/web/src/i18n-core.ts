@@ -115,7 +115,6 @@ const zhCN = {
   "Context used {percent}%": "上下文已用 {percent}%",
   Memory: "记忆",
   "Open Memory": "打开记忆",
-  "Compact Now": "Compact Now",
   "Memory search match": "记忆搜索匹配方式",
   "Memory message kind": "记忆消息类型",
   "All terms": "匹配所有词",
@@ -127,7 +126,6 @@ const zhCN = {
   "Select a span to inspect it.": "选一条记忆查看详情。",
   "Memory builds as you converse with Router or run compaction.":
     "和 Router 对话或压缩上下文后，记忆会逐步形成。",
-  "Compact Router context now": "立即压缩 Router 上下文",
   "Memory overview": "记忆概览",
   "What Router reads now: older parts are summarized, the latest is raw":
     "Router 现在读到的记忆：越早越概括，最近的是原文",
@@ -161,10 +159,6 @@ const zhCN = {
   "Dreamer working · {count} left": "Dreamer 整理中 · 还有 {count} 条",
   "Dreamer failing": "Dreamer 出错",
   "Dreamer off": "Dreamer 未启用",
-  "More actions": "更多操作",
-  "Compact context": "压缩上下文",
-  "No compaction performed": "未执行压缩",
-  "Compaction requested": "已请求压缩",
   "Preview {name}": "预览 {name}",
   "Remove {name}": "移除 {name}",
   "Pasted text": "粘贴的文本",

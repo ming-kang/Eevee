@@ -1235,9 +1235,6 @@
   .memory-search-box { @apply relative flex min-w-0 items-center; }
   .memory-search-box > svg { @apply pointer-events-none absolute left-2.5 size-3.5 text-subtle; }
   .memory-search-box > input { @apply h-8 w-56 min-w-0 rounded-lg py-0 pl-8 text-[13px]; }
-  .memory-menu .picker-row { @apply h-auto py-2; }
-  .memory-menu-item { @apply grid gap-0.5 text-left; }
-  .memory-menu-item > span:last-child { @apply text-xs text-muted; }
   .memory-panel { @apply flex min-h-0 flex-1 flex-col; container-type: inline-size; }
 
   /* Overview: the shape of what Router reads, the view budget and the Dreamer. */
@@ -1267,8 +1264,7 @@
   .memory-dreamer[data-state="failing"] .ev-dot { color: var(--ev-danger); }
   .memory-dreamer[data-state="unavailable"] .ev-dot { color: var(--ev-subtle); }
   .memory-dreamer-detail { @apply max-w-64 text-caption wrap-anywhere; }
-  .memory-feedback, .memory-overview .error { @apply text-xs wrap-anywhere; }
-  .memory-feedback { @apply text-muted; }
+  .memory-overview .error { @apply text-xs wrap-anywhere; }
 
   .memory-columns { @apply grid min-h-0 flex-1 grid-cols-[minmax(0,2fr)_minmax(0,3fr)]; }
   .memory-browser { @apply flex min-h-0 min-w-0 flex-col border-r border-line bg-canvas; }

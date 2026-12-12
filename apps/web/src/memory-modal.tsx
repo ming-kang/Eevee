@@ -8,7 +8,6 @@ import {
   ArrowLeft,
   ChevronDown,
   ChevronRight,
-  Ellipsis,
   Layers,
   Search,
   Sparkles,
@@ -26,7 +25,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { api, useAction, useQuery } from "./api.ts";
+import { api, useQuery } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 import { Markdown } from "./markdown.tsx";
@@ -44,7 +43,6 @@ import {
   memoryTitle,
   stackDepth,
 } from "./memory.ts";
-import { usePickerPopover } from "./picker-popover.ts";
 import { useMemoryPulse } from "./project-events.tsx";
 import { Select } from "./select.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
@@ -465,54 +463,6 @@ function Overview({
   );
 }
 
-function MoreMenu({ compacting, onCompact }: { compacting: boolean; onCompact: () => void }) {
-  const { t } = useI18n();
-  const id = useId();
-  const { open, setOpen, close, position, trigger, popover } = usePickerPopover("down", 240, 200);
-  return (
-    <>
-      <button
-        type="button"
-        className="icon"
-        ref={trigger}
-        aria-label={t("More actions")}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={open ? id : undefined}
-        onClick={() => setOpen(!open)}
-      >
-        <Ellipsis />
-      </button>
-      {open && (
-        <div
-          popover="manual"
-          className="picker-surface picker-popover memory-menu"
-          ref={popover}
-          id={id}
-          role="menu"
-          style={position}
-        >
-          <button
-            type="button"
-            role="menuitem"
-            className="picker-row"
-            disabled={compacting}
-            onClick={() => {
-              close(true);
-              onCompact();
-            }}
-          >
-            <span className="memory-menu-item">
-              <span>{t(compacting ? "Compacting" : "Compact context")}</span>
-              <span>{t("Compact Router context now")}</span>
-            </span>
-          </button>
-        </div>
-      )}
-    </>
-  );
-}
-
 export function MemoryPanel({
   projectId,
   connectionError,
@@ -532,8 +482,6 @@ export function MemoryPanel({
   const [query, setQuery] = useState("");
   const [match, setMatch] = useState<Match>("all");
   const [kind, setKind] = useState<MemoryLeafKind>();
-  const [feedback, setFeedback] = useState<{ compacted?: boolean; reason?: string }>();
-  const action = useAction();
 
   // The engine pushes a memory pulse over /events whenever the forest changes (at most once a
   // second); refetch only then instead of polling.
@@ -612,15 +560,6 @@ export function MemoryPanel({
     now,
   };
 
-  function compact() {
-    if (action.busy) return;
-    setFeedback(undefined);
-    void action.run(async () => {
-      setFeedback(await api.compactRouter(projectId));
-      setForestRevision((current) => current + 1);
-    });
-  }
-
   const today = memoryDayKey(now);
   const yesterday = memoryDayKey(now - DAY_MS);
   const dayLabel = (key: string, at: number) => {
@@ -631,23 +570,7 @@ export function MemoryPanel({
   };
   const omitted = data?.recentOmitted;
 
-  const status = (
-    <>
-      <ErrorLine message={action.error || forest.error || connectionError} />
-      {feedback && (
-        <p className="memory-feedback" role="status">
-          {t(
-            feedback.compacted === true
-              ? "Context compacted"
-              : feedback.compacted === false
-                ? "No compaction performed"
-                : "Compaction requested",
-          )}
-          {feedback.reason && ` · ${feedback.reason}`}
-        </p>
-      )}
-    </>
-  );
+  const status = <ErrorLine message={forest.error || connectionError} />;
 
   return (
     <section className="pane memory-pane" aria-label={t("Memory")}>
@@ -669,7 +592,6 @@ export function MemoryPanel({
               onChange={(event) => setInput(event.target.value)}
             />
           </search>
-          <MoreMenu compacting={action.busy} onCompact={compact} />
           {end}
         </div>
       </header>

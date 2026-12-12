@@ -37,7 +37,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { api, compactRouter, errorMessage, useAction, useQuery } from "./api.ts";
+import { api, compactRouter, useAction, useQuery } from "./api.ts";
 import {
   AttachmentPreview,
   type AttachmentPreviewContent,
@@ -122,7 +122,6 @@ type ContextUsageProps = {
   entries?: ConversationViewPayload["entries"];
   compacting: boolean;
   compactionPolicy?: unknown;
-  onCompact: () => void;
 };
 
 const ContextUsageMeter = memo(function ContextUsageMeter({
@@ -131,7 +130,6 @@ const ContextUsageMeter = memo(function ContextUsageMeter({
   entries,
   compacting,
   compactionPolicy,
-  onCompact,
 }: ContextUsageProps) {
   const { t } = useI18n();
   const load = useCallback(
@@ -187,9 +185,7 @@ const ContextUsageMeter = memo(function ContextUsageMeter({
       modelOverrides: asRecord(policy.modelOverrides),
     },
   });
-  return (
-    <ContextMeterButton {...state} used={used} compacting={compacting} onCompact={onCompact} />
-  );
+  return <ContextMeterButton {...state} used={used} compacting={compacting} />;
 });
 
 function ContextMeterButton({
@@ -198,17 +194,15 @@ function ContextMeterButton({
   limit,
   percent,
   warm,
-  onCompact,
 }: ReturnType<typeof contextMeterState> & {
   used: number;
   compacting: boolean;
-  onCompact: () => void;
 }) {
   const { t } = useI18n();
   const id = useId();
   const { open, setOpen, close, position, trigger, popover } = usePickerPopover<HTMLElement>(
     "up",
-    240,
+    160,
     120,
     "center",
   );
@@ -255,26 +249,12 @@ function ContextMeterButton({
           style={position}
           aria-label={t("Context usage")}
         >
-          <div className="context-meter-row">
-            <span>
-              {compactTokens(used)} <span className="text-subtle">/ {compactTokens(limit)}</span>
-            </span>
-            <span className="text-muted">{percent}%</span>
-          </div>
+          <span>
+            {compactTokens(used)} <span className="text-subtle">/ {compactTokens(limit)}</span>
+          </span>
           <div className="context-meter-bar" aria-hidden="true">
             <div style={{ width: `${Math.min(100, (used / limit) * 100)}%` }} />
           </div>
-          <button
-            type="button"
-            className="context-meter-compact"
-            disabled={compacting}
-            onClick={() => {
-              close(true);
-              onCompact();
-            }}
-          >
-            {t("Compact Now")}
-          </button>
         </section>
       )}
     </>
@@ -394,11 +374,6 @@ const Composer = memo(function Composer({
 }) {
   const { t } = useI18n();
   const { draft, store, busy, error, storageError } = useDraft(routerDraftKey(projectId));
-  const compactNow = useCallback(() => {
-    compactWithToast(projectId).catch((error: unknown) =>
-      showToast("Compaction: {message}", errorMessage(error)),
-    );
-  }, [projectId]);
   const handledQuote = useRef(quoteRequest);
   useLayoutEffect(() => {
     if (!quoteRequest || hidden || busy || handledQuote.current === quoteRequest) return;
@@ -1116,7 +1091,6 @@ const Composer = memo(function Composer({
               entries={entries}
               compacting={compacting}
               compactionPolicy={compactionPolicy}
-              onCompact={compactNow}
             />
             {stop && (
               <button

@@ -18,17 +18,11 @@
     display: flex;
     animation: ev-rise var(--ev-fast) var(--ev-ease-out);
   }
-  .context-meter-popover { @apply gap-2 px-3.5 py-3 text-[13px] tabular-nums; }
-  .context-meter-row { @apply flex items-center justify-between gap-3 whitespace-nowrap; }
+  .context-meter-popover { @apply gap-1.5 px-3 py-2.5 text-[13px] leading-4 whitespace-nowrap tabular-nums; }
   .context-meter-bar { @apply h-1 overflow-hidden rounded-full bg-fill; }
   .context-meter-bar > div { @apply h-full rounded-full bg-muted transition-[width]; }
   .context-meter-popover[data-warm] .context-meter-bar > div { background: var(--ev-warning); }
   .context-meter-popover[aria-busy="true"] .context-meter-bar > div { animation: ev-dot 1.2s ease-in-out infinite; }
-  .context-meter-compact {
-    @apply mt-0.5 h-7 self-center rounded-full px-3 text-xs font-medium text-ink transition-colors;
-    corner-shape: round;
-  }
-  .context-meter-compact:not(:disabled):hover { background: var(--ev-hover); }
   .select-trigger { @apply justify-between; }
   .select-trigger-field {
     @apply min-h-[38px] w-full px-3 py-2 text-sm font-normal;
