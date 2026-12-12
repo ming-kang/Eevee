@@ -23,6 +23,7 @@ import {
   type McpServerExtensionEntry,
   type McpServerExtensionSource,
   mcpServerExtensionName,
+  toolsMayArrive,
 } from "./extension.ts";
 import type { McpConnectionPool, McpLease } from "./pool.ts";
 import type { McpResourceHost, McpResourceServerInfo } from "./resources.ts";
@@ -52,6 +53,7 @@ type CachedServerExtension = {
   readonly config: McpServerEntry["config"];
   readonly tools: readonly McpTool[];
   readonly instructions: string | undefined;
+  readonly pending: boolean;
   readonly entry: McpServerExtensionEntry;
 };
 
@@ -397,12 +399,14 @@ export class McpView implements McpResourceHost {
     const connection = binding.lease?.connection;
     if (connection === undefined) return undefined;
     const { tools, instructions } = connection;
+    const pending = toolsMayArrive(connection.status);
     const cached = this.#extensionCache.get(connection);
     if (
       cached !== undefined &&
       deepEqualJson(cached.config, binding.entry.config) &&
       (cached.tools === tools || (cached.tools.length === 0 && tools.length === 0)) &&
-      cached.instructions === instructions
+      cached.instructions === instructions &&
+      cached.pending === pending
     ) {
       return cached.entry;
     }
@@ -414,6 +418,7 @@ export class McpView implements McpResourceHost {
       config: binding.entry.config,
       tools,
       instructions,
+      pending,
       entry,
     });
     return entry;

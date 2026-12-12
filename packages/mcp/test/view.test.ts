@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { type Conversation, defineExtension, defineTool } from "@earendil-works/pi-durable";
+import { obj } from "@earendil-works/pi-schema";
+import { createCodemodeExtension } from "@eevee/agent";
 import {
   MCP_EXTENSION,
   McpConnectionPool,
@@ -8,8 +13,19 @@ import {
   mcpServerExtensionName,
 } from "../src/index.ts";
 import { FakeMcpServer, fakeTransports, scope, TEST_CLIENT_INFO, waitFor } from "./fake-server.ts";
+import { createTestHarness, extractText } from "./harness.ts";
 
 const SERVER_EXTENSION = mcpServerExtensionName("srv");
+
+async function toolResultText(conversation: Conversation, toolName: string): Promise<string> {
+  const { items } = await conversation.entries({}, 100, undefined, BACKGROUND_CONTEXT);
+  for (const entry of items) {
+    if (entry.kind !== "pi.tool-result") continue;
+    const [result] = (entry as { model?: { toolName?: string; content?: unknown }[] }).model ?? [];
+    if (result?.toolName === toolName) return extractText(result.content);
+  }
+  throw new Error(`no ${toolName} result`);
+}
 
 function setup() {
   const server = new FakeMcpServer();
@@ -173,5 +189,85 @@ test("applied() waits for connections bound by apply but not for later reconnect
   } finally {
     await view.close();
     await pool.close();
+  }
+});
+
+test("a server's namespace is pending while it connects, also when it has no tools", async () => {
+  const { server, createView, close } = setup();
+  server.tools = [];
+  const view = createView();
+  const pending = () => view.serverExtensions()[0]?.namespace?.pending;
+  try {
+    const release = server.holdInitialize();
+    const applied = view.apply(servers(), scope("project:a"));
+    assert.equal(pending(), true);
+    release();
+    await applied;
+    assert.equal(pending(), undefined);
+
+    const releaseReconnect = server.holdInitialize();
+    const reconnecting = view.reconnect("srv");
+    assert.equal(pending(), true);
+    releaseReconnect();
+    await reconnecting;
+    assert.equal(pending(), undefined);
+  } finally {
+    await view.close();
+    await close();
+  }
+});
+
+test("a codemode script started while a server connects calls its tool once it is connected", async () => {
+  const { server, createView, close } = setup();
+  const view = createView();
+  const finishConnecting = server.holdInitialize();
+  const th = await createTestHarness({
+    extensions: [
+      createCodemodeExtension(),
+      defineExtension({
+        name: "test.connect",
+        tools: [
+          defineTool({
+            name: "finish_connecting",
+            description: "Lets the MCP server finish connecting.",
+            parameters: obj({}),
+            execute: async () => {
+              finishConnecting();
+              return { output: [{ type: "text", text: "released" }] };
+            },
+          }),
+        ],
+      }),
+    ],
+  });
+  const unbind = view.bindRegistry(th.registry);
+  try {
+    void view.apply(servers(), scope("project:a"));
+    const conversation = await th.createConversation({ extensions: null });
+    th.faux.setResponses([
+      fauxAssistantMessage(
+        [
+          fauxToolCall("codemode", {
+            code: [
+              "await tools.finish_connecting({});",
+              "return (await tools.mcp__srv__ping({})).content[0].text;",
+            ].join("\n"),
+          }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("done"),
+    ]);
+    const submission = await conversation.submit(
+      { type: "input", content: "ping the server" },
+      BACKGROUND_CONTEXT,
+    );
+    await submission.wait(BACKGROUND_CONTEXT);
+    assert.match(await toolResultText(conversation, "codemode"), /called from/);
+  } finally {
+    unbind();
+    await view.close();
+    await close();
+    await th.cleanup();
   }
 });

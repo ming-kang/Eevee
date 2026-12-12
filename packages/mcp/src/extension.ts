@@ -52,6 +52,10 @@ function firstLine(text: string): string {
   return (text.split("\n", 1)[0] ?? "").trimEnd();
 }
 
+export function toolsMayArrive(status: McpServerStatus): boolean {
+  return status === "connecting";
+}
+
 export function configuredExposures(entry: McpServerEntry): Set<string> {
   return new Set([
     entry.config.exposure ?? DEFAULT_MCP_EXPOSURE,
@@ -164,6 +168,7 @@ export function createMcpServerExtensionEntry(options: {
       name: mcpNamespace(entry.name),
       description: summary || `MCP server ${entry.name}`,
       ...(instructions === undefined ? {} : { instructions }),
+      ...(toolsMayArrive(connection.status) ? { pending: true } : {}),
     },
     tools: adaptMcpTools({
       server: entry.name,
