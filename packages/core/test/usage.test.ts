@@ -74,7 +74,6 @@ async function openFixture(options: FixtureOptions = {}): Promise<ProjectFixture
 
 async function closeFixture(fixture: ProjectFixture): Promise<void> {
   await fixture.project.root.waitForIdle(BACKGROUND_CONTEXT);
-  await fixture.project.memory.dreamer.idle();
   await fixture.project.close().catch(() => undefined);
   await rm(fixture.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }

@@ -13,7 +13,6 @@ import {
 import type { McpView } from "@eevee/mcp";
 import type {
   EeveeEvent,
-  MemoryPulse,
   ProjectActivitySummary,
   ProjectDetail,
   ProjectId,
@@ -25,7 +24,6 @@ import type { EngineKnobs } from "./engine-config.ts";
 import { EngineError } from "./engine-error.ts";
 import { EventHub, type PoolStateEvent, type ProjectFrame } from "./event-hub.ts";
 import type { EngineMcpRuntime, ProjectMcpBinding } from "./mcp-runtime.ts";
-import { SqliteLeafStore } from "./memory-leaf-store.ts";
 import {
   createProjectConfigSource,
   type EngineProjectConfigSource,
@@ -149,10 +147,6 @@ export class ProjectPool {
 
   replayEvents(projectId: string, after: number): EeveeEvent[] | undefined {
     return this.#states.replay(projectId, after);
-  }
-
-  memoryPulse(projectId: string): MemoryPulse | undefined {
-    return this.#states.memory(projectId);
   }
 
   isProjectOpen(projectId: string): boolean {
@@ -385,7 +379,6 @@ export class ProjectPool {
         },
         taskLogPath: (conversationId, taskId) =>
           join(paths.logsDir, `${conversationId}-${taskId}.log`),
-        memoryLeafStorage: () => new SqliteLeafStore(paths.memoryDb),
         ...(this.#deps.onReport === undefined
           ? {}
           : { onReport: (report) => this.#deps.onReport?.(project.id, report) }),

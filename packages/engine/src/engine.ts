@@ -4,7 +4,6 @@ import type { ModelRuntime } from "@eevee/agent/models";
 import type { ProjectHandle } from "@eevee/core";
 import type {
   EeveeEvent,
-  MemoryPulse,
   ProjectActivitySummary,
   ProjectDiagnostic,
   ProjectState,
@@ -21,7 +20,6 @@ import {
   openEngineContext,
 } from "./engine-context.ts";
 import type { EngineMcpAccessor } from "./engine-mcp.ts";
-import { describeProjectDreamer } from "./engine-memory.ts";
 import type { ProjectsHandle } from "./engine-projects.ts";
 import type { ProvidersHandle } from "./engine-providers-manage.ts";
 import type { SkillsHandle } from "./engine-skills.ts";
@@ -141,10 +139,6 @@ export class Engine {
     return this.#ctx.pool.replayEvents(projectId, after);
   }
 
-  projectMemoryPulse(projectId: string): MemoryPulse | undefined {
-    return this.#ctx.pool.memoryPulse(projectId);
-  }
-
   async snapshotAllSummaries(
     shouldStop?: () => boolean,
   ): Promise<Record<string, ProjectActivitySummary>> {
@@ -180,25 +174,16 @@ export class Engine {
   async diagnostics(): Promise<SystemDiagnosticsResponse> {
     this.#ctx.assertOpen();
     const projects = this.store.listProjects();
-    const models = this.#ctx.models();
-    const dreamerChoice = this.#ctx.knobs.current().modelSlots.dreamer;
     const projectStats: ProjectDiagnostic[] = await Promise.all(
       projects.map(async (project) => {
         const handle = this.#ctx.pool.getOpenHandle(project.id);
         if (handle === undefined) {
           const cached = this.#ctx.pool.getCachedState(project.id);
-          const dreamer = await describeProjectDreamer({
-            state: "not_open",
-            models,
-            dreamerChoice,
-          });
           return {
             id: project.id,
             title: project.title,
             state: "not_open",
             ...(cached === undefined ? {} : summarizeDiagnosticCounts(cached)),
-            dreamerRunning: dreamer.running,
-            dreamer,
           };
         }
         const state = await handle
@@ -208,12 +193,6 @@ export class Engine {
             return live;
           })
           .catch(() => this.#ctx.pool.getCachedState(project.id));
-        const dreamer = await describeProjectDreamer({
-          state: "active",
-          models,
-          dreamerChoice,
-          dreamerStatus: handle.memory.dreamer.status(),
-        });
         return {
           id: project.id,
           title: project.title,
@@ -221,8 +200,6 @@ export class Engine {
           ...(state === undefined
             ? { runningTickets: 0, totalTickets: 0, pendingInbox: 0 }
             : summarizeDiagnosticCounts(state)),
-          dreamerRunning: dreamer.running,
-          dreamer,
         };
       }),
     );

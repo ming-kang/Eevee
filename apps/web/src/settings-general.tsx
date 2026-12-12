@@ -309,17 +309,6 @@ function DiagnosticsRows() {
     ],
     [t("Active projects"), number.format(activeProjects.length)],
     [
-      t("Dreamer"),
-      t("{running} running · {failing} failing", {
-        running: number.format(
-          activeProjects.filter(({ dreamerRunning }) => dreamerRunning).length,
-        ),
-        failing: number.format(
-          activeProjects.filter(({ dreamer }) => dreamer?.state === "failing").length,
-        ),
-      }),
-    ],
-    [
       t("MCP"),
       t("{count} of {total} connected", {
         count: number.format(data.mcp.status.filter(({ status }) => status === "connected").length),

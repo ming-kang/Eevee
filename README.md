@@ -11,7 +11,6 @@ You talk to a single Router, which shapes work into Tickets (with Markdown speci
 - **Router, Tickets, and Workers**: the Router researches and changes code itself, co-creates Tickets and coordinates work while dedicated Workers run in parallel in the background, one per Ticket. Finished runs land in `review` until the Router or you close them.
 - **Observable and steerable**: draft or edit Tickets, and inspect, guide, or stop any Ticket's run or background task in real time.
 - **Today**: one outline page per day for quick thoughts and to-dos, shared with the Router.
-- **Long-term memory**: a silent Dreamer organizes Router conversations into a binary forest that can be expanded one level at a time.
 - **Projects**: each project can bind multiple working directories and has its own memory and durable session store.
 - **Models and MCP**: configure named model profiles (`Quick`, `Balanced`, `Precise`), providers, models, MCP servers, and skills from the Web UI.
 - **Local Engine**: one background process serving the same-origin Web UI on `127.0.0.1`, with no sign-in required.

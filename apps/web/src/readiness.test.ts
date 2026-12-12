@@ -41,18 +41,22 @@ test("points an unconfigured Router model at Models and blocks sending", () => {
   });
 });
 
-test("points unconfigured Worker and Dreamer models at Models without blocking sending", () => {
-  for (const [code, area] of [
-    ["worker_model_unconfigured", "worker_model"],
-    ["dreamer_model_unconfigured", "engine"],
-  ] as const) {
-    const attention = readinessAttention(
-      { ready: false, issues: [{ code, area, message: "Model not configured." }] },
-      projects,
-    );
-    assert.equal(attention?.blocksRouter, false);
-    assert.deepEqual(attention?.target, { kind: "settings", section: "models" });
-  }
+test("points an unconfigured Worker model at Models without blocking sending", () => {
+  const attention = readinessAttention(
+    {
+      ready: false,
+      issues: [
+        {
+          code: "worker_model_unconfigured",
+          area: "worker_model",
+          message: "Model not configured.",
+        },
+      ],
+    },
+    projects,
+  );
+  assert.equal(attention?.blocksRouter, false);
+  assert.deepEqual(attention?.target, { kind: "settings", section: "models" });
 });
 
 test("points missing provider configuration and authentication at Providers", () => {

@@ -11,7 +11,6 @@ import {
   opt,
   type Static,
   str,
-  unknown,
   unsafe,
 } from "@earendil-works/pi-schema";
 import { ENV_VAR_NAME_PATTERN } from "../context-budget.ts";
@@ -21,18 +20,11 @@ import {
   RouterActivitySchema,
   RunFailureSummarySchema,
   ToolsSettingsSchema,
-  UsageMetricsSchema,
   UsageStateSchema,
 } from "./common.ts";
 import { TicketSummarySchema } from "./events.ts";
 import { InboxItemSchema } from "./inbox.ts";
 import { TodaySummarySchema } from "./today.ts";
-import {
-  MemoryCallStatusSchema,
-  MemorySearchMatchOffsetSchema,
-  type MemorySearchOrder,
-  MemorySearchOrderSchema,
-} from "./tool-details.ts";
 
 export * from "./conversation.ts";
 
@@ -159,94 +151,6 @@ export type ProjectMemoryResponse = Static<typeof ProjectMemoryResponseSchema>;
 export const PutProjectMemoryRequestSchema = obj({ memory: nullable(str()) });
 export type PutProjectMemoryRequest = Static<typeof PutProjectMemoryRequestSchema>;
 
-export const MemoryLeafKindSchema = oneOf(["user", "assistant", "tool"]);
-export type MemoryLeafKind = Static<typeof MemoryLeafKindSchema>;
-
-export const MemoryTurnCallSchema = obj({
-  tool: str({ minLength: 1 }),
-  args: map(unknown()),
-  status: MemoryCallStatusSchema,
-  output: opt(str()),
-  details: opt(unknown()),
-});
-export type MemoryTurnCall = Static<typeof MemoryTurnCallSchema>;
-
-export const MemoryForestNodeSchema = obj({
-  fromEntryId: opt(str()),
-  toEntryId: opt(str()),
-  extractorVersion: opt(int({ minimum: 1 })),
-  id: int({ minimum: 0 }),
-  n: int({ minimum: 1 }),
-  label: str({ minLength: 1 }),
-  text: str(),
-  summarized: bool(),
-  leafKind: opt(MemoryLeafKindSchema),
-  at: opt(num()),
-  fullText: opt(str()),
-  calls: opt(arr(MemoryTurnCallSchema)),
-  startAt: opt(num()),
-  endAt: opt(num()),
-});
-export type MemoryForestNode = Static<typeof MemoryForestNodeSchema>;
-
-export const MemoryForestBudgetSchema = obj({
-  targetTokens: int({ minimum: 1 }),
-  effectiveTokens: int({ minimum: 1 }),
-  contextWindow: opt(int({ minimum: 1 })),
-  memoryViewRatio: num({ minimum: 0, maximum: 1 }),
-  viewMinTokens: int({ minimum: 0 }),
-  viewMaxTokens: int({ minimum: 0 }),
-  headroomTokens: int({ minimum: 0 }),
-});
-export type MemoryForestBudget = Static<typeof MemoryForestBudgetSchema>;
-
-export const MemoryDreamerStatusSchema = obj({
-  active: bool(),
-  modelKey: opt(str()),
-  inFlight: int({ minimum: 0 }),
-  queuedLeaves: int({ minimum: 0 }),
-  queuedMerges: int({ minimum: 0 }),
-  retrying: int({ minimum: 0 }),
-  failing: bool(),
-  reason: opt(str()),
-  lastError: opt(str()),
-});
-export type MemoryDreamerStatus = Static<typeof MemoryDreamerStatusSchema>;
-
-export const MemorySearchHitSchema = obj({
-  id: int({ minimum: 0 }),
-  kind: MemoryLeafKindSchema,
-  at: num(),
-  snippet: str(),
-  matches: arr(MemorySearchMatchOffsetSchema),
-});
-export type MemorySearchHit = Static<typeof MemorySearchHitSchema>;
-
-export type MemorySearchQueryOptions = {
-  readonly order?: MemorySearchOrder;
-  readonly before?: number;
-  readonly snapshot?: number;
-  readonly offset?: number;
-  readonly limit?: number;
-  readonly kind?: MemoryLeafKind;
-  readonly tool?: string;
-  readonly since?: string | number;
-  readonly until?: string | number;
-  readonly match?: "all" | "any";
-};
-
-export const MemorySearchResponseSchema = obj({
-  projectId: ProjectIdSchema,
-  query: str(),
-  order: MemorySearchOrderSchema,
-  hits: arr(MemorySearchHitSchema),
-  more: opt(lit(true)),
-  snapshot: opt(int({ minimum: 0 })),
-  nextOffset: opt(int({ minimum: 1 })),
-  nextBefore: opt(int({ minimum: 1 })),
-});
-export type MemorySearchResponse = Static<typeof MemorySearchResponseSchema>;
-
 export const DailyUsageBucketSchema = obj({
   date: str({ pattern: "^\\d{4}-\\d{2}-\\d{2}$" }),
   input: num({ minimum: 0 }),
@@ -263,7 +167,6 @@ const UsageRoleTotalsSchema = obj({ totalTokens: num({ minimum: 0 }), cost: num(
 export const ProjectUsageRolesSchema = obj({
   router: UsageRoleTotalsSchema,
   worker: UsageRoleTotalsSchema,
-  dreamer: UsageRoleTotalsSchema,
   compaction: UsageRoleTotalsSchema,
 });
 export type ProjectUsageRoles = Static<typeof ProjectUsageRolesSchema>;
@@ -297,44 +200,6 @@ export const ProjectDailyUsageResponseSchema = obj({
   daily: arr(DailyUsageBucketSchema),
 });
 export type ProjectDailyUsageResponse = Static<typeof ProjectDailyUsageResponseSchema>;
-
-export const MemoryForestResponseSchema = obj({
-  projectId: ProjectIdSchema,
-  leafCount: int({ minimum: 0 }),
-  nodeCount: int({ minimum: 0 }),
-  pendingLeaves: int({ minimum: 0 }),
-  pendingMerges: int({ minimum: 0 }),
-  dreamer: MemoryDreamerStatusSchema,
-  budget: MemoryForestBudgetSchema,
-  usage: map(UsageMetricsSchema),
-  activeView: arr(MemoryForestNodeSchema),
-  viewTokens: opt(int({ minimum: 0 })),
-  recent: arr(MemoryForestNodeSchema),
-  recentOmitted: opt(int({ minimum: 1 })),
-  roots: arr(MemoryForestNodeSchema),
-});
-export type MemoryForestResponse = Static<typeof MemoryForestResponseSchema>;
-
-export const MemoryPulseSchema = obj({
-  leafCount: int({ minimum: 0 }),
-  nodeCount: int({ minimum: 0 }),
-  pendingLeaves: int({ minimum: 0 }),
-  pendingMerges: int({ minimum: 0 }),
-  viewId: opt(int({ minimum: 0 })),
-  inFlight: int({ minimum: 0 }),
-  retrying: int({ minimum: 0 }),
-  failing: bool(),
-});
-export type MemoryPulse = Static<typeof MemoryPulseSchema>;
-
-export const ProjectMemoryFrameSchema = obj({ memory: MemoryPulseSchema });
-export type ProjectMemoryFrame = Static<typeof ProjectMemoryFrameSchema>;
-
-export const MemorySpanZoomResponseSchema = obj({
-  span: MemoryForestNodeSchema,
-  children: opt(arr(MemoryForestNodeSchema)),
-});
-export type MemorySpanZoomResponse = Static<typeof MemorySpanZoomResponseSchema>;
 
 export const WorkspaceFileSchema = obj({
   workspace: int({ minimum: 0 }),

@@ -28,13 +28,6 @@ import type {
   TaskStream,
 } from "@eevee/agent";
 import type {
-  Dreamer,
-  LeafStorageFactory,
-  MemoryStore,
-  RecallBudget,
-  Summarize,
-} from "@eevee/memory";
-import type {
   AnswerInboxRequest,
   CompactConversationResponse,
   ConvertTodayNodeRequest,
@@ -43,7 +36,6 @@ import type {
   EditTodayRequest,
   InboxId,
   InboxItem,
-  MemoryPulse,
   ProjectId,
   ProjectState,
   ProjectTaskItem,
@@ -141,17 +133,9 @@ export type OpenProjectDeps = {
   readonly assertReady?: AssertReadyFn;
   readonly contextDirs?: ProjectContextDirs;
   readonly settings?: HarnessSettings;
-  readonly memoryLeafStorage?: LeafStorageFactory;
-  readonly memorySummarizer?: () => Summarize | undefined;
-  readonly memoryBudget?: () => RecallBudget;
   readonly extensions?: readonly Extension[];
   readonly onReport?: (report: Report) => void;
   readonly onError?: (error: unknown) => void;
-};
-
-export type ProjectMemoryHandle = {
-  readonly store: MemoryStore;
-  readonly dreamer: Dreamer;
 };
 
 export type ProjectRouterHandle = {
@@ -260,7 +244,6 @@ export type ProjectHandle = {
   readonly harness: Harness;
   readonly root: Conversation;
   readonly tasks: TaskManager;
-  readonly memory: ProjectMemoryHandle;
   readonly router: ProjectRouterHandle;
   readonly today: ProjectTodayHandle;
   readonly tickets: ProjectTicketsHandle;
@@ -268,9 +251,6 @@ export type ProjectHandle = {
   readonly inbox: ProjectInboxHandle;
   snapshot(context?: Context): Promise<ProjectState>;
   subscribeEvents(listener: ProjectEventListener): () => void;
-  /** Fires when the memory forest's shape changes (deduplicated, not throttled). */
-  subscribeMemory(listener: (pulse: MemoryPulse) => void): () => void;
-  memoryPulse(): MemoryPulse | undefined;
   readonly eventSeq: number;
   settled(): Promise<void>;
   readonly busy: boolean;
@@ -286,7 +266,7 @@ export const CONVERTED_TICKET_PROMPT = "Start on this Ticket.";
 
 export async function openProject(storage: Storage, deps: OpenProjectDeps): Promise<ProjectHandle> {
   const runtime = new ProjectRuntime(deps);
-  const { harness, root, memory } = await runtime.start(storage);
+  const { harness, root } = await runtime.start(storage);
 
   const router: ProjectRouterHandle = {
     send: (content, context = BACKGROUND_CONTEXT, options) =>
@@ -390,7 +370,6 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     harness,
     root,
     tasks: runtime.tasks,
-    memory,
     router,
     today,
     tickets,
@@ -398,8 +377,6 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     inbox,
     snapshot: (context = BACKGROUND_CONTEXT) => runtime.snapshot(context),
     subscribeEvents: (listener) => runtime.subscribeEvents(listener),
-    subscribeMemory: (listener) => runtime.subscribeMemory(listener),
-    memoryPulse: () => runtime.memoryPulse(),
     get eventSeq() {
       return runtime.eventSeq;
     },

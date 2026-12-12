@@ -177,7 +177,6 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
       "agent-context",
       "skills",
       "codemode",
-      "memory",
       "project",
       "router-role",
       "model-profiles",

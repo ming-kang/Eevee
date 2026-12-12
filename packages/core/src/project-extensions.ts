@@ -1,11 +1,6 @@
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { Usage } from "@earendil-works/pi-ai";
-import {
-  type Extension,
-  type Harness,
-  type Registry,
-  ROOT_CONVERSATION_ID,
-} from "@earendil-works/pi-durable";
+import type { Extension, Harness, Registry } from "@earendil-works/pi-durable";
 import {
   type CachedCompactionEvent,
   createBaseExtension,
@@ -16,7 +11,6 @@ import {
   createTasksExtension,
   type TaskManager,
 } from "@eevee/agent";
-import { accumulateUsage, createMemoryExtension, type MemoryBinding } from "@eevee/memory";
 import type { CreateTicketRequest, Ticket, UpdateTicketRequest } from "@eevee/protocol";
 import { CompactionUsageDoc } from "./docs.ts";
 import { createRouterExtension } from "./extensions/router.ts";
@@ -24,6 +18,7 @@ import { createWorkerExtension } from "./extensions/worker.ts";
 import type { OpenProjectDeps } from "./project.ts";
 import type { ProjectConfig } from "./project-config.ts";
 import { SerialPass } from "./serial-pass.ts";
+import { accumulateUsage } from "./usage.ts";
 
 export type CompactionUsageTracker = {
   record(event: CachedCompactionEvent): void;
@@ -88,7 +83,6 @@ export type ProjectExtensionsOptions = {
   readonly extensions: OpenProjectDeps["extensions"];
   readonly taskManager: TaskManager;
   readonly onCompact: (event: CachedCompactionEvent) => void;
-  readonly getMemoryBinding: () => MemoryBinding | undefined;
   readonly getHarness: () => Harness;
 };
 
@@ -109,10 +103,6 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
       env: () => config().env,
     }),
     createCachedCompactionExtension({ onCompact: options.onCompact }),
-    createMemoryExtension({
-      resolve: (conversationId) =>
-        conversationId === ROOT_CONVERSATION_ID ? options.getMemoryBinding() : undefined,
-    }),
     createRouterExtension({
       config,
       create: options.createTicket,

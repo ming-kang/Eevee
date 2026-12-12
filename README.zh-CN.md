@@ -11,7 +11,6 @@
 - **Router、Ticket 与 Worker**：Router 可以自己调研和修改代码，负责共创 Ticket 与统筹调度；每个 Ticket 由一个专属 Worker 在后台并发执行，运行结束后进入 `review`，由 Router 或你关闭。
 - **可观测、可介入**：起草或编辑 Ticket，实时查看、引导或中止任意 Ticket 的运行与后台任务。
 - **今日**：每天一页大纲，随手记录想法和待办，与 Router 共享。
-- **长期记忆**：静默运行的 Dreamer 将 Router 会话整理为可逐层展开的二叉森林。
 - **项目**：每个项目可绑定多个工作目录，拥有独立的项目记忆与持久会话库。
 - **模型与 MCP**：通过 Web UI 管理命名模型 Profile（`Quick`、`Balanced`、`Precise`）、供应商、模型、MCP 服务器与技能。
 - **本地 Engine**：由单一后台进程在 `127.0.0.1` 提供同源 Web UI，无需登录。

@@ -88,12 +88,6 @@ import {
   type McpStateResponse,
   McpStateResponseSchema,
   McpStdioServerConfigSchema,
-  MemoryDreamerStatusSchema,
-  MemoryRowDetailSchema,
-  MemoryRowKindSchema,
-  MemorySearchResponseSchema,
-  MemorySearchToolDetailsSchema,
-  MemoryZoomToolDetailsSchema,
   ModelDetailSchema,
   ModelEntryConfigSchema,
   ModelInfoSchema,
@@ -118,8 +112,6 @@ import {
   ProbeProviderRequestSchema,
   ProbeProviderResponseSchema,
   ProjectDiagnosticSchema,
-  ProjectDreamerDiagnosticSchema,
-  ProjectDreamerStateSchema,
   ProjectIdSchema,
   type ProjectMcpStateResponse,
   ProjectMcpStateResponseSchema,
@@ -140,8 +132,6 @@ import {
   parseConversationView,
   parseGrepToolDetails,
   parseLiveDocPayload,
-  parseMemorySearchToolDetails,
-  parseMemoryZoomToolDetails,
   parseNoticeData,
   parseOptionalWithSchema,
   parseShellToolDetails,
@@ -578,7 +568,6 @@ test("tool settings and diagnostics schemas validate policies and reject removed
       runningTickets: 2,
       totalTickets: 5,
       pendingInbox: 1,
-      dreamerRunning: true,
     }),
     true,
   );
@@ -588,7 +577,6 @@ test("tool settings and diagnostics schemas validate policies and reject removed
       title: "Demo",
       state: "active",
       activeWorkers: 1,
-      dreamerRunning: false,
     }),
     false,
   );
@@ -726,16 +714,6 @@ test("EeveeClient sends bearer auth, maps ApiError, validates payloads, and stre
     run: 1,
     data: { text: "Halfway" },
   };
-  const sampleMemoryPulse = {
-    leafCount: 12,
-    nodeCount: 20,
-    pendingLeaves: 1,
-    pendingMerges: 0,
-    viewId: 9,
-    inFlight: 1,
-    retrying: 0,
-    failing: false,
-  };
   const sampleSummary = {
     projectId: "demo",
     routerActivity: "idle" as const,
@@ -810,7 +788,6 @@ test("EeveeClient sends bearer auth, maps ApiError, validates payloads, and stre
           `id: 4\nevent: snapshot\ndata: ${JSON.stringify({ seq: 4, state: sampleState })}\n\n`,
           `id: 5\nevent: event\ndata: ${JSON.stringify(sampleEvent)}\n\n`,
           `event: live\ndata: ${JSON.stringify({ router: { activity: "running" } })}\n\n`,
-          `event: memory\ndata: ${JSON.stringify({ memory: sampleMemoryPulse })}\n\n`,
           `event: removed\ndata: ${JSON.stringify({ projectId: "demo" })}\n\n`,
           `id: 6\nevent: event\ndata: ${JSON.stringify(sampleEvent)}\n\n`,
         ]);
@@ -935,7 +912,6 @@ test("EeveeClient sends bearer auth, maps ApiError, validates payloads, and stre
     { type: "snapshot", seq: 4, state: sampleState },
     { type: "event", event: sampleEvent },
     { type: "live", router: { activity: "running" } },
-    { type: "memory", memory: sampleMemoryPulse },
     { type: "removed", projectId: "demo" },
   ]);
 
@@ -2059,68 +2035,6 @@ test("ListDirectoriesQuerySchema, ListDirectoriesResponseSchema, and client.list
   assert.equal(requests[1], "/api/fs/directories?path=%7E%2FProjects&limit=50");
 });
 
-test("client.searchProjectMemory sends order, paging, and tool filters and parses match offsets", async () => {
-  const page = {
-    projectId: "demo",
-    query: "TS2322",
-    order: "relevance",
-    hits: [
-      {
-        id: 3,
-        kind: "assistant",
-        at: 1_700_000_000,
-        snippet: "error TS2322",
-        matches: [
-          {
-            term: "ts2322",
-            entry: 9,
-            field: "output",
-            fieldOffset: 6,
-            tool: "bash",
-            offset: 40,
-            length: 6,
-          },
-        ],
-      },
-    ],
-    more: true,
-    snapshot: 12,
-    nextOffset: 1,
-  };
-  assert.equal(compile(MemorySearchResponseSchema).check(page), true);
-  assert.equal(
-    compile(MemorySearchResponseSchema).check({
-      ...page,
-      hits: [{ ...page.hits[0], matches: undefined }],
-    }),
-    false,
-  );
-  const requests: string[] = [];
-  const client = new EeveeClient({
-    baseUrl: "http://127.0.0.1:4173",
-    fetch: async (input) => {
-      const url = new URL(String(input));
-      requests.push(`${url.pathname}${url.search}`);
-      return Response.json(page);
-    },
-  });
-  assert.deepEqual(
-    await client.searchProjectMemory("demo", "TS2322", {
-      order: "relevance",
-      snapshot: 12,
-      offset: 1,
-      limit: 1,
-      kind: "tool",
-      tool: "bash",
-    }),
-    page,
-  );
-  assert.equal(
-    requests[0],
-    "/api/projects/demo/memory/search?q=TS2322&order=relevance&snapshot=12&offset=1&limit=1&kind=tool&tool=bash",
-  );
-});
-
 test("context-budget helpers, ProjectEnvSchema, and EngineSettingsPatchSchema enforce contracts", () => {
   assert.equal(effectiveContextTokens(1_000_000, 400_000), 400_000);
   assert.equal(effectiveContextTokens(200_000, 400_000), 200_000 - 16_384);
@@ -2316,7 +2230,7 @@ test("parseToolResultDiagnostics validates pi.tool-result payloads and ignores e
   assert.equal(parseToolResultDiagnostics({ diagnostics: [{ severity: 123 }] }), undefined);
 });
 
-test("hardening schemas validate task lastOutputAt, affectedRoles, and dreamer diagnostics", () => {
+test("hardening schemas validate task lastOutputAt and affectedRoles", () => {
   const baseTask = {
     id: "task-1",
     command: "npm test",
@@ -2373,56 +2287,6 @@ test("hardening schemas validate task lastOutputAt, affectedRoles, and dreamer d
     true,
   );
   assert.equal(compile(DeleteProviderResponseSchema).check({ ok: false }), false);
-
-  for (const state of ["running", "idle", "disabled", "failing", "not_open"]) {
-    assert.equal(compile(ProjectDreamerStateSchema).check(state), true);
-  }
-  assert.equal(compile(ProjectDreamerStateSchema).check("paused"), false);
-
-  const dreamerDiag = {
-    active: true,
-    running: true,
-    state: "failing" as const,
-    reason: "Provider auth expired",
-    modelKey: "anthropic/claude-haiku-4-5",
-    inFlight: 0,
-    queued: 3,
-    retrying: 1,
-    lastError: "401 Unauthorized",
-  };
-  assert.equal(compile(ProjectDreamerDiagnosticSchema).check(dreamerDiag), true);
-  assert.equal(
-    compile(ProjectDreamerDiagnosticSchema).check({ ...dreamerDiag, reason: "" }),
-    false,
-  );
-  assert.equal(
-    compile(ProjectDreamerDiagnosticSchema).check({ ...dreamerDiag, queued: -1 }),
-    false,
-  );
-  assert.equal(
-    compile(ProjectDiagnosticSchema).check({
-      id: "demo",
-      title: "Demo",
-      state: "active",
-      dreamerRunning: true,
-      dreamer: dreamerDiag,
-    }),
-    true,
-  );
-
-  assert.equal(
-    compile(MemoryDreamerStatusSchema).check({
-      active: false,
-      inFlight: 0,
-      queuedLeaves: 0,
-      queuedMerges: 0,
-      retrying: 0,
-      failing: true,
-      reason: "Model unavailable",
-      lastError: "HTTP 503",
-    }),
-    true,
-  );
 });
 
 test("EeveeClient exportConfig supports includeSecrets option and AbortSignal, and deleteProvider parses affectedRoles", async () => {
@@ -2535,134 +2399,6 @@ test("tool UI details schemas and parse*ToolDetails helpers validate structured 
   assert.deepEqual(parseAskUserToolDetails(askUserPayload), askUserPayload);
   assert.equal(parseAskUserToolDetails({ kind: "ask_user", item: { id: "bad" } }), undefined);
   assert.equal(parseAskUserToolDetails(undefined), undefined);
-
-  for (const rowKind of ["user", "assistant", "tool"]) {
-    assert.equal(compile(MemoryRowKindSchema).check(rowKind), true);
-  }
-  assert.equal(compile(MemoryRowKindSchema).check("system"), false);
-
-  const memoryRow = {
-    start: 0,
-    size: 4,
-    span: "0..3",
-    kind: "assistant",
-    at: 1_700_000_000,
-    pending: false,
-    text: "Summary of turns 0..3",
-    custom: 1,
-  };
-  assert.equal(compile(MemoryRowDetailSchema).check(memoryRow), true);
-  assert.equal(compile(MemoryRowDetailSchema).check({ ...memoryRow, size: 0 }), false);
-
-  const zoomLeaf = {
-    kind: "memory_zoom",
-    mode: "leaf",
-    span: "5",
-    start: 5,
-    size: 1,
-    leafKind: "user",
-    at: 1_700_000_123,
-    text: "Please fix the bug",
-    offset: 0,
-    length: 18,
-    total: 40,
-    nextOffset: 18,
-    extra: "ok",
-  };
-  const zoomBranch = {
-    kind: "memory_zoom",
-    mode: "branch",
-    span: "0..3",
-    start: 0,
-    size: 4,
-    rows: [memoryRow],
-    extra: "ok",
-  };
-  assert.equal(compile(MemoryZoomToolDetailsSchema).check(zoomLeaf), true);
-  assert.equal(compile(MemoryZoomToolDetailsSchema).check(zoomBranch), true);
-  assert.deepEqual(parseMemoryZoomToolDetails(zoomLeaf), zoomLeaf);
-  assert.deepEqual(parseMemoryZoomToolDetails(zoomBranch), zoomBranch);
-  assert.equal(parseMemoryZoomToolDetails({ ...zoomLeaf, size: 2 }), undefined);
-  assert.equal(parseMemoryZoomToolDetails({ ...zoomBranch, size: 1 }), undefined);
-  assert.equal(parseMemoryZoomToolDetails({ kind: "memory_zoom", mode: "root" }), undefined);
-  assert.equal(parseMemoryZoomToolDetails({ ...zoomLeaf, nextOffset: 0 }), undefined);
-  const turnCall = {
-    call: 1,
-    tool: "bash",
-    arguments: '{"command":"npm test"}',
-    status: "failed",
-    exitCode: 1,
-    outputChars: 4_096,
-    diagnosticsChars: 40,
-  };
-  const zoomTurn = {
-    ...zoomLeaf,
-    leafKind: "assistant",
-    text: "Running the tests.",
-    calls: [turnCall, { call: 2, tool: "read", arguments: "{}", outputChars: 0 }],
-  };
-  assert.deepEqual(parseMemoryZoomToolDetails(zoomTurn), zoomTurn);
-  const zoomCall = { ...zoomLeaf, leafKind: "assistant", call: 1, field: "diagnostics" };
-  assert.deepEqual(parseMemoryZoomToolDetails(zoomCall), zoomCall);
-  assert.equal(parseMemoryZoomToolDetails({ ...zoomCall, field: "prose" }), undefined);
-  assert.equal(parseMemoryZoomToolDetails({ ...zoomCall, call: 0 }), undefined);
-  assert.equal(
-    parseMemoryZoomToolDetails({ ...zoomTurn, calls: [{ ...turnCall, status: "running" }] }),
-    undefined,
-  );
-
-  const searchHit = {
-    start: 7,
-    size: 1,
-    span: "7+1",
-    kind: "assistant",
-    at: 1_700_000_000,
-    text: "…oauth token expired…",
-    matches: [
-      { term: "oauth", offset: 30, length: 5 },
-      {
-        term: "oauth",
-        entry: 42,
-        field: "output",
-        fieldOffset: 3,
-        tool: "bash",
-        call: 2,
-        offset: 80,
-        length: 5,
-      },
-    ],
-  };
-  const searchPayload = {
-    kind: "memory_search",
-    query: "oauth",
-    order: "relevance",
-    hits: [searchHit],
-    more: true,
-    snapshot: 20,
-    nextOffset: 10,
-    extra: true,
-  };
-  assert.equal(compile(MemorySearchToolDetailsSchema).check(searchPayload), true);
-  assert.deepEqual(parseMemorySearchToolDetails(searchPayload), searchPayload);
-  const recentPayload = { kind: "memory_search", query: "oauth", order: "recent", hits: [] };
-  assert.deepEqual(parseMemorySearchToolDetails({ ...recentPayload, nextBefore: 12 }), {
-    ...recentPayload,
-    nextBefore: 12,
-  });
-  assert.equal(parseMemorySearchToolDetails({ ...recentPayload, nextBefore: 0 }), undefined);
-  assert.equal(parseMemorySearchToolDetails({ ...searchPayload, order: "newest" }), undefined);
-  assert.equal(
-    parseMemorySearchToolDetails({ ...searchPayload, hits: [{ ...searchHit, size: 4 }] }),
-    undefined,
-  );
-  assert.equal(
-    parseMemorySearchToolDetails({
-      ...searchPayload,
-      hits: [{ ...searchHit, matches: [{ term: "oauth", field: "prose", offset: 0, length: 5 }] }],
-    }),
-    undefined,
-  );
-  assert.equal(parseMemorySearchToolDetails({ kind: "memory_search", hits: [] }), undefined);
 });
 
 test("ConfigBundleSchema validates modelsConfig against ModelsConfigInputSchema", () => {

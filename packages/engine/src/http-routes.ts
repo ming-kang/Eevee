@@ -54,7 +54,6 @@ import {
   parseExportConfigQuery,
   parseListDirectoriesQuery,
   parseListTasksQuery,
-  parseMemorySearchQuery,
   parseModelsQuery,
   parseProjectEventsAfter,
   parseProjectFilesQuery,
@@ -482,16 +481,6 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     route("PUT", "/projects/:projectId/memory", async ({ req, res, params }) => {
       const input = await readBody(req, PutProjectMemoryRequestSchema, "PutProjectMemoryRequest");
       sendJson(res, 200, projects.putMemory(params.projectId, input));
-    }),
-    route("GET", "/projects/:projectId/memory/forest", async ({ res, params }) => {
-      sendJson(res, 200, await projects.getMemoryForest(params.projectId));
-    }),
-    route("GET", "/projects/:projectId/memory/spans/:span", async ({ res, params }) => {
-      sendJson(res, 200, await projects.getMemorySpan(params.projectId, params.span));
-    }),
-    route("GET", "/projects/:projectId/memory/search", async ({ res, url, params }) => {
-      const { q, ...options } = parseMemorySearchQuery(url);
-      sendJson(res, 200, await projects.searchMemory(params.projectId, q, options));
     }),
     route("GET", "/projects/:projectId/usage", async ({ res, params }) => {
       sendJson(res, 200, await projects.getUsage(params.projectId));

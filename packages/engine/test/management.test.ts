@@ -20,7 +20,6 @@ import {
   type Provider,
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
-import { CompactionEntry, configure, defineDoc, UserEntry } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import {
   LATEST_PROTOCOL_VERSION,
@@ -31,7 +30,6 @@ import {
 import { int, obj } from "@earendil-works/pi-schema";
 import { AuthStorage } from "@eevee/agent/models";
 import type { TransportSpec } from "@eevee/mcp";
-import { MemoryMetaDoc, type MemoryMetaState } from "@eevee/memory";
 import {
   ApiErrorSchema,
   ConfigBundleSchema,
@@ -1102,7 +1100,7 @@ test("EngineStore.subscribe reports each changed scope once, after the outermost
   });
 });
 
-test("project usage sums conversation pi.usage and Dreamer usage from current and pre-upgrade memory docs", async () => {
+test("project usage sums conversation pi.usage by role and by day", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
     const ws = join(dir, "ws");
@@ -1131,51 +1129,11 @@ test("project usage sums conversation pi.usage and Dreamer usage from current an
       await client.sendRouterMessage(projectId, { text: "count usage" });
       await handle.root.waitForIdle(BACKGROUND_CONTEXT);
 
-      await handle.harness.commit(async (tx) => {
-        const meta = await tx.doc(MemoryMetaDoc, handle.root.id);
-        meta.usage["dreamer-provider/dreamer-mini"] = {
-          input: 500,
-          output: 80,
-          cacheRead: 0,
-          cacheWrite: 0,
-          totalTokens: 580,
-          cost: { input: 0.05, output: 0.04, cacheRead: 0, cacheWrite: 0, total: 0.09 },
-        };
-      }, BACKGROUND_CONTEXT);
-      const preUpgradeMemoryMeta = defineDoc<{
-        buckets: string[];
-        usage: MemoryMetaState["usage"];
-      }>({
-        kind: "eevee.memory-meta",
-        version: 1,
-        scope: "conversation",
-        history: "latest",
-        fork: "initial",
-        initial: () => ({ buckets: [], usage: {} }),
-        checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 20,
-      });
-      await handle.harness.commit(async (tx) => {
-        const meta = await tx.doc(preUpgradeMemoryMeta, handle.root.id);
-        meta.usage["dreamer-provider/dreamer-mini"] = {
-          input: 400,
-          output: 20,
-          cacheRead: 0,
-          cacheWrite: 0,
-          totalTokens: 420,
-          cost: { input: 0.125, output: 0.125, cacheRead: 0, cacheWrite: 0, total: 0.25 },
-        };
-      }, BACKGROUND_CONTEXT);
-
       const usageRes = await client.getProjectUsage(projectId);
       parseWithSchema(ProjectUsageResponseSchema, usageRes);
       assert.equal(usageRes.projectId, projectId);
       const routerKey = `${faux.provider.id}/${MODEL_ID}`;
       assert.ok((usageRes.usage.models[routerKey]?.totalTokens ?? 0) > 0);
-      const dreamerModel = usageRes.usage.models["dreamer-provider/dreamer-mini"];
-      assert.equal(dreamerModel?.totalTokens, 1000);
-      assert.ok(Math.abs((dreamerModel?.cost.total ?? 0) - 0.34) < 1e-9);
-      assert.equal(usageRes.byRole?.dreamer.totalTokens, 1000);
-      assert.ok(Math.abs((usageRes.byRole?.dreamer.cost ?? 0) - 0.34) < 1e-9);
       assert.equal(
         usageRes.byRole?.router.totalTokens,
         usageRes.usage.models[routerKey]?.totalTokens,
@@ -1769,237 +1727,35 @@ test("GET /projects/summary/stream opens cold projects with bounded concurrency 
   });
 });
 
-test("memory settings defaults, ratio validation, forest inspection, and memory search", async () => {
+test("context settings patch and reset Router and Worker budgets independently", async () => {
   await withTempDir(async (dir) => {
-    const home = join(dir, "home");
-    const ws = join(dir, "workspace");
-    await mkdir(ws, { recursive: true });
-
-    const faux = fauxProvider({
-      models: [{ id: MODEL_ID, contextWindow: 1_000_000 }],
-    });
-    const models = createModels();
-    models.setProvider(faux.provider);
-    faux.setResponses([
-      () => fauxAssistantMessage("## Decision\n\n- We use SQLite WAL mode for durability."),
-      () => fauxAssistantMessage("Summary line for memory node."),
-      () => fauxAssistantMessage("Summary line for memory node."),
-      () => fauxAssistantMessage("Summary line for memory node."),
-    ]);
-
-    const foreground = await startForegroundEngine({
-      dataDir: home,
-      port: 0,
-      models,
-      defaultModelSlots: {
-        router: { provider: faux.provider.id, modelId: MODEL_ID },
-        worker: { provider: faux.provider.id, modelId: MODEL_ID },
-      },
-    });
-
+    const foreground = await startForegroundEngine({ dataDir: join(dir, "home"), port: 0 });
     try {
       const client = new EeveeClient({ baseUrl: foreground.url });
-      const projectId = (await client.createProject({ workspaces: [ws], title: "Forest" })).project
-        .id;
-      const defaultForest = await client.getProjectMemoryForest(projectId);
-      assert.equal(defaultForest.budget.targetTokens, 400_000);
-      assert.equal(defaultForest.budget.effectiveTokens, 400_000);
-      assert.equal(defaultForest.budget.memoryViewRatio, 0.1);
-      assert.equal(defaultForest.budget.viewMaxTokens, 40_000);
-      assert.equal(defaultForest.budget.headroomTokens, 360_000);
-
       const updated = await client.patchSettings({
         routerContextTokens: 360_000,
-        routerMemoryViewRatio: 0.15,
         workerContextTokens: 320_000,
         workerKeepRecentRatio: 0.1,
       });
       assert.equal(updated.routerContextTokens, 360_000);
-      assert.equal(updated.routerMemoryViewRatio, 0.15);
       assert.equal(updated.workerContextTokens, 320_000);
       assert.equal(updated.workerKeepRecentRatio, 0.1);
-
-      const handle = await foreground.engine.openProject(projectId);
-      await client.sendRouterMessage(projectId, {
-        text: "Why did we pick SQLite WAL mode?",
-      });
-      await handle.root.waitForIdle(BACKGROUND_CONTEXT);
-
-      const forest = await client.getProjectMemoryForest(projectId);
-      assert.equal(forest.projectId, projectId);
-      assert.equal(forest.leafCount, 2);
-      assert.equal(forest.budget.targetTokens, 360_000);
-      assert.equal(forest.budget.effectiveTokens, 360_000);
-      assert.equal(forest.budget.contextWindow, 1_000_000);
-      assert.equal(forest.budget.viewMaxTokens, 54_000);
-      assert.equal(forest.budget.headroomTokens, 306_000);
-      assert.deepEqual(
-        forest.roots.map((n) => n.label),
-        ["0+2"],
-      );
-      assert.equal(forest.viewTokens, undefined);
-      assert.deepEqual(
-        forest.recent.map((n) => n.label),
-        ["0+1", "1+1"],
-      );
-      assert.equal(forest.recentOmitted, undefined);
-      for (const node of [...forest.roots, ...forest.recent]) {
-        assert.doesNotMatch(node.text, /zoom it/, "UI text never carries the model-facing hint");
-      }
-      assert.ok(forest.recent[0]?.text.includes("SQLite WAL"));
-      assert.equal(
-        forest.recent[1]?.text,
-        "## Decision\n\n- We use SQLite WAL mode for durability.",
-        "a message kept word for word shows its own lines",
-      );
-
-      const zoomed = await client.getProjectMemorySpan(projectId, "0+2");
-      assert.equal(zoomed.span.label, "0+2");
-      assert.deepEqual(
-        zoomed.children?.map((n) => n.label),
-        ["0+1", "1+1"],
-      );
-
-      const leaf = await client.getProjectMemorySpan(projectId, "0+1");
-      assert.equal(leaf.span.leafKind, "user");
-      assert.ok(leaf.span.fullText?.includes("SQLite WAL"));
-      assert.equal(leaf.children, undefined);
-
-      await assert.rejects(
-        () => client.getProjectMemorySpan(projectId, "bad"),
-        (err: unknown) => err instanceof EeveeApiError && err.status === 400,
-      );
-
-      const search = await client.searchProjectMemory(projectId, "SQLite WAL");
-      assert.equal(search.projectId, projectId);
-      assert.ok(search.hits.length >= 1);
-      assert.ok(search.hits.some((hit) => hit.snippet.includes("SQLite WAL")));
-      const userHits = await client.searchProjectMemory(projectId, "sqlite", { kind: "user" });
-      assert.deepEqual(
-        userHits.hits.map((hit) => [hit.id, hit.kind]),
-        [[0, "user"]],
-      );
-      const userAt = userHits.hits[0]?.at ?? 0;
-      assert.equal(
-        (await client.searchProjectMemory(projectId, "sqlite", { kind: "user", since: userAt + 1 }))
-          .hits.length,
-        0,
-      );
-      assert.equal(
-        (await client.searchProjectMemory(projectId, "sqlite", { kind: "user", until: userAt }))
-          .hits.length,
-        1,
-      );
-      assert.equal(
-        (await client.searchProjectMemory(projectId, "sqlite zebra-unmatched")).hits.length,
-        0,
-      );
-      assert.ok(
-        (await client.searchProjectMemory(projectId, "sqlite zebra-unmatched", { match: "any" }))
-          .hits.length >= 1,
-      );
-      const paged = await client.searchProjectMemory(projectId, "sqlite", {
-        kind: "user",
-        before: 1,
-        limit: 1,
-      });
-      assert.deepEqual(
-        paged.hits.map((hit) => hit.id),
-        [0],
-      );
-      assert.equal(paged.nextBefore, undefined);
-
-      await handle.harness.commit(async (tx) => {
-        const head = await tx.latestEntryId(handle.root.id);
-        assert.ok(head);
-        await tx.appendEntry(handle.root.id, {
-          kind: CompactionEntry.kind,
-          head,
-          data: { reason: "manual" },
-          model: [
-            {
-              role: "user",
-              content: "<memory>\n0+1|Legacy summary\n</memory>",
-              timestamp: Date.now(),
-            },
-          ],
-        });
-        for (let i = 0; i < 101; i++) {
-          await tx.appendEntry(handle.root.id, {
-            kind: UserEntry.kind,
-            model: [{ role: "user", content: `Later message ${i}`, timestamp: Date.now() }],
-          });
-        }
-      }, BACKGROUND_CONTEXT);
-      assert.equal(handle.memory.store.activeView(), undefined);
-      const legacyForest = await client.getProjectMemoryForest(projectId);
-      assert.deepEqual(
-        legacyForest.activeView.map(({ label, text }) => [label, text]),
-        [["0+1", "Legacy summary"]],
-      );
-
-      await handle.harness.commit(
-        (tx) => configure(tx, handle.root.id, { compaction: { keepRecentTokens: 15 } }),
-        BACKGROUND_CONTEXT,
-      );
-      const compaction = await handle.root.compact(undefined, BACKGROUND_CONTEXT);
-      await handle.harness.waitForTask(compaction, BACKGROUND_CONTEXT);
-      const committedForest = await client.getProjectMemoryForest(projectId);
-      const committedView = handle.memory.store.activeView();
-      assert.ok(committedView && committedView.spans.length > 1);
-      const expectedSpans = committedView.spans.map(({ start, size }) => [start, size]);
-      assert.deepEqual(
-        committedForest.activeView.map(({ id, n }) => [id, n]),
-        expectedSpans,
-      );
-
-      await handle.harness.commit(async (tx) => {
-        for (let i = 0; i < 101; i++) {
-          await tx.appendEntry(handle.root.id, {
-            kind: UserEntry.kind,
-            model: [{ role: "user", content: `After compaction ${i}`, timestamp: Date.now() }],
-          });
-        }
-      }, BACKGROUND_CONTEXT);
-      const continued = await client.getProjectMemoryForest(projectId);
-      assert.deepEqual(
-        continued.activeView.map(({ id, n }) => [id, n]),
-        expectedSpans,
-      );
-      assert.deepEqual(
-        continued.activeView.map((node) => node.text),
-        committedForest.activeView.map((node) => node.text),
-      );
-      assert.equal(continued.viewTokens, committedForest.viewTokens);
-      assert.ok((continued.viewTokens ?? 0) > 0);
-      const viewEnd = Math.max(...continued.activeView.map(({ id, n }) => id + n));
-      assert.equal(continued.recent.length, 100);
-      assert.equal(continued.recent.at(-1)?.id, continued.leafCount - 1);
-      assert.equal(continued.recentOmitted, continued.leafCount - viewEnd - 100);
-      assert.equal(continued.recent[0]?.id, viewEnd + (continued.recentOmitted ?? 0));
-      assert.ok(continued.recent.every((node) => node.n === 1));
 
       const resetRouter = await client.patchSettings({ routerContextTokens: null });
       assert.equal(resetRouter.routerContextTokens, undefined);
       assert.equal(resetRouter.workerContextTokens, 320_000);
-      assert.equal((await client.getProjectMemoryForest(projectId)).budget.targetTokens, 400_000);
 
       const resetWorker = await client.patchSettings({ workerContextTokens: null });
       assert.equal(resetWorker.workerContextTokens, undefined);
       assert.equal(resetWorker.workerKeepRecentRatio, 0.1);
       assert.deepEqual(await client.getSettings(), resetWorker);
 
-      const resetRatios = await client.patchSettings({
-        routerMemoryViewRatio: null,
-        workerKeepRecentRatio: null,
-      });
-      assert.equal(resetRatios.routerMemoryViewRatio, undefined);
-      assert.equal(resetRatios.workerKeepRecentRatio, undefined);
-      assert.equal((await client.getProjectMemoryForest(projectId)).budget.memoryViewRatio, 0.1);
-      const keptRatio = await client.patchSettings({ routerMemoryViewRatio: 0.2 });
-      assert.equal(keptRatio.routerMemoryViewRatio, 0.2);
+      const resetRatio = await client.patchSettings({ workerKeepRecentRatio: null });
+      assert.equal(resetRatio.workerKeepRecentRatio, undefined);
+      const keptRatio = await client.patchSettings({ workerKeepRecentRatio: 0.2 });
+      assert.equal(keptRatio.workerKeepRecentRatio, 0.2);
       assert.equal(
-        (await client.patchSettings({ workerContextTokens: 1000 })).routerMemoryViewRatio,
+        (await client.patchSettings({ workerContextTokens: 1000 })).workerKeepRecentRatio,
         0.2,
       );
     } finally {
@@ -2172,160 +1928,6 @@ test("provider auth single-concurrency lock rejects concurrent startLogin, setAp
 
       assert.deepEqual(await client.setProviderApiKey("lock-a", { key: "k-after" }), { ok: true });
       assert.deepEqual(await client.logoutProvider("lock-a"), { ok: true });
-    } finally {
-      await foreground.close();
-    }
-  });
-});
-
-test("diagnostics and memory forest report Dreamer activation state and reason across not_open, unconfigured, missing auth, idle, and failing states", async () => {
-  await withTempDir(async (dir) => {
-    const home = join(dir, "home");
-    const ws = join(dir, "ws");
-    await mkdir(ws, { recursive: true });
-
-    const routerFaux = fauxProvider({ models: [{ id: MODEL_ID }] });
-    routerFaux.setResponses([() => fauxAssistantMessage("Acknowledged detailed notes.")]);
-
-    const failingDreamerFaux = fauxProvider({ models: [{ id: "dreamer-fail" }] });
-    failingDreamerFaux.setResponses([
-      () =>
-        fauxAssistantMessage("", {
-          stopReason: "error",
-          errorMessage: "dreamer upstream 503",
-        }),
-    ]);
-    const failingDreamerProvider = createProvider({
-      id: "dreamer-fail-provider",
-      name: "Failing Dreamer Provider",
-      baseUrl: "https://dreamer-fail.example.com",
-      models: [
-        {
-          id: "dreamer-fail",
-          name: "Dreamer Fail",
-          api: "openai-completions",
-          provider: "dreamer-fail-provider",
-          baseUrl: "https://dreamer-fail.example.com",
-          input: ["text"],
-          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-          reasoning: false,
-          contextWindow: 32_000,
-          maxTokens: 4_096,
-        },
-      ],
-      api: failingDreamerFaux.provider,
-      auth: {
-        apiKey: {
-          name: "Failing Dreamer Key",
-          resolve: async () => ({ auth: { apiKey: "dreamer-test-key" }, source: "test" }),
-        },
-      },
-    });
-
-    const credentials = new AuthStorage(join(home, "auth.json"));
-    const models = createModels({ credentials });
-    models.setProvider(routerFaux.provider);
-    models.setProvider(failingDreamerProvider);
-    models.setProvider(createOAuthTestProvider("unauthed-dreamer", routerFaux));
-
-    const foreground = await startForegroundEngine({
-      dataDir: home,
-      port: 0,
-      models,
-      credentials,
-      defaultModelSlots: {
-        router: { provider: routerFaux.provider.id, modelId: MODEL_ID },
-        worker: { provider: routerFaux.provider.id, modelId: MODEL_ID },
-      },
-      onPumpError: () => {},
-    });
-
-    try {
-      const client = new EeveeClient({ baseUrl: foreground.url });
-      const projectId = (await client.createProject({ workspaces: [ws], title: "DreamerDiag" }))
-        .project.id;
-
-      const diagNotOpen = await client.getDiagnostics();
-      const projNotOpen = diagNotOpen.projects.find((p) => p.id === projectId);
-      assert.equal(projNotOpen?.state, "not_open");
-      assert.equal(projNotOpen?.dreamerRunning, false);
-      assert.deepEqual(projNotOpen?.dreamer, {
-        active: false,
-        running: false,
-        state: "not_open",
-        reason: "Project is not open",
-      });
-
-      const handle = await foreground.engine.openProject(projectId);
-      const diagUnconfigured = await client.getDiagnostics();
-      const projUnconf = diagUnconfigured.projects.find((p) => p.id === projectId);
-      assert.equal(projUnconf?.dreamer?.state, "disabled");
-      assert.equal(projUnconf?.dreamer?.active, false);
-      assert.equal(projUnconf?.dreamer?.reason, "No dreamer model configured");
-      const forestUnconf = await client.getProjectMemoryForest(projectId);
-      assert.equal(forestUnconf.dreamer.active, false);
-      assert.equal(forestUnconf.dreamer.reason, "No dreamer model configured");
-
-      await client.patchSettings({
-        models: { dreamer: { provider: routerFaux.provider.id, modelId: "missing-model" } },
-      });
-      const diagMissing = await client.getDiagnostics();
-      const projMissing = diagMissing.projects.find((p) => p.id === projectId);
-      assert.equal(projMissing?.dreamer?.state, "disabled");
-      assert.equal(projMissing?.dreamer?.active, false);
-      assert.match(projMissing?.dreamer?.reason ?? "", /was not found/);
-
-      await client.patchSettings({
-        models: { dreamer: { provider: "unauthed-dreamer", modelId: "oauth-model-1" } },
-      });
-      const diagNoAuth = await client.getDiagnostics();
-      const projNoAuth = diagNoAuth.projects.find((p) => p.id === projectId);
-      assert.equal(projNoAuth?.dreamer?.state, "disabled");
-      assert.equal(projNoAuth?.dreamer?.active, false);
-      assert.match(projNoAuth?.dreamer?.reason ?? "", /not authenticated/);
-      const forestNoAuth = await client.getProjectMemoryForest(projectId);
-      assert.equal(forestNoAuth.dreamer.active, false);
-      assert.match(forestNoAuth.dreamer.reason ?? "", /not authenticated/);
-
-      await client.patchSettings({
-        models: { dreamer: { provider: routerFaux.provider.id, modelId: MODEL_ID } },
-      });
-      const diagIdle = await client.getDiagnostics();
-      const projIdle = diagIdle.projects.find((p) => p.id === projectId);
-      assert.equal(projIdle?.dreamer?.state, "idle");
-      assert.equal(projIdle?.dreamer?.active, true);
-      assert.equal(projIdle?.dreamer?.running, false);
-      assert.equal(projIdle?.dreamerRunning, false);
-      assert.equal(projIdle?.dreamer?.modelKey, `${routerFaux.provider.id}/${MODEL_ID}`);
-      const forestIdle = await client.getProjectMemoryForest(projectId);
-      assert.equal(forestIdle.dreamer.active, true);
-      assert.ok((forestIdle.dreamer.reason ?? "").length > 0);
-
-      await client.patchSettings({
-        models: {
-          dreamer: { provider: failingDreamerProvider.id, modelId: "dreamer-fail" },
-        },
-      });
-      await client.sendRouterMessage(projectId, {
-        text: `Long architectural specification: ${"decision record item ".repeat(300)}`,
-      });
-      await handle.root.waitForIdle(BACKGROUND_CONTEXT);
-      handle.memory.dreamer.wake();
-      await waitFor(
-        () => handle.memory.dreamer.status().failing,
-        "dreamer to record summarization failure",
-      );
-
-      const diagFailing = await client.getDiagnostics();
-      const projFailing = diagFailing.projects.find((p) => p.id === projectId);
-      assert.equal(projFailing?.dreamer?.state, "failing");
-      assert.match(projFailing?.dreamer?.lastError ?? "", /dreamer upstream 503/);
-      assert.match(projFailing?.dreamer?.reason ?? "", /dreamer upstream 503/);
-
-      const forestFailing = await client.getProjectMemoryForest(projectId);
-      assert.equal(forestFailing.dreamer.failing, true);
-      assert.match(forestFailing.dreamer.lastError ?? "", /dreamer upstream 503/);
-      assert.match(forestFailing.dreamer.reason ?? "", /dreamer upstream 503/);
     } finally {
       await foreground.close();
     }

@@ -47,9 +47,6 @@ import {
   type ListTasksResponse,
   type ListTicketsResponse,
   type ListTodayResponse,
-  type MemoryForestResponse,
-  type MemorySearchResponse,
-  type MemorySpanZoomResponse,
   type OkResponse,
   type ProjectDailyUsageResponse,
   type ProjectDetail,
@@ -96,14 +93,7 @@ import {
   parseQueryParams,
   toEngineError,
 } from "./engine-error.ts";
-import {
-  getProjectMemory,
-  getProjectMemoryForest,
-  getProjectMemorySpan,
-  type ProjectMemorySearchOptions,
-  putProjectMemory,
-  searchProjectMemory,
-} from "./engine-memory.ts";
+import { getProjectMemory, putProjectMemory } from "./engine-memory.ts";
 import { expandMessageSkills } from "./engine-skills.ts";
 import { type OwnedTaskStream, subscribeTaskStream } from "./engine-task-stream.ts";
 import { inProject, type ProjectOpsDeps } from "./project-ops-deps.ts";
@@ -135,13 +125,6 @@ export type ProjectsHandle = {
   ): Promise<TicketEventsResponse>;
   getMemory(projectId: string): ProjectMemoryResponse;
   putMemory(projectId: string, input: PutProjectMemoryRequest): ProjectMemoryResponse;
-  getMemoryForest(projectId: string): Promise<MemoryForestResponse>;
-  getMemorySpan(projectId: string, span: string): Promise<MemorySpanZoomResponse>;
-  searchMemory(
-    projectId: string,
-    query: string,
-    options?: ProjectMemorySearchOptions,
-  ): Promise<MemorySearchResponse>;
   getUsage(projectId: string): Promise<ProjectUsageResponse>;
   getDailyUsage(projectId: string): Promise<ProjectDailyUsageResponse>;
   getTicketUsage(projectId: string): Promise<ProjectTicketUsageResponse>;
@@ -462,13 +445,6 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
     getMemory: guardSync(assertOpen, (projectId) => getProjectMemory(deps, projectId)),
     putMemory: guardSync(assertOpen, (projectId, input) =>
       putProjectMemory(deps, projectId, input),
-    ),
-    getMemoryForest: guardAsync(assertOpen, (projectId) => getProjectMemoryForest(deps, projectId)),
-    getMemorySpan: guardAsync(assertOpen, (projectId, span) =>
-      getProjectMemorySpan(deps, projectId, span),
-    ),
-    searchMemory: guardAsync(assertOpen, (projectId, query, options) =>
-      searchProjectMemory(deps, projectId, query, options),
     ),
 
     getUsage: (projectId) =>

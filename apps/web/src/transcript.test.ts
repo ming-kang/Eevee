@@ -235,10 +235,6 @@ test("uses concise semantic tool summaries without dumping argument bodies", () 
       "Sent to ticket",
       "tk-12345678 · Check lint too",
     ],
-    ["memory", { action: "search", query: "baseline" }, "Searched memory", "baseline"],
-    ["memory", { action: "zoom", id: 0, n: 2 }, "Opened memory", "0+2"],
-    ["search", { query: "baseline" }, "Searched memory", "baseline"],
-    ["zoom", { id: 0 }, "Opened memory", "0+1"],
     ["tasks", { action: "kill", taskId: "job" }, "Killed task", "job"],
     ["tool_search", { query: "wiki" }, "Searched tools", "wiki"],
     [
@@ -274,7 +270,6 @@ test("labels in-flight tool calls in the progressive tense", () => {
     assert.equal(toolAction("note", { args: { action: "edit" }, status }), "Editing notes");
     assert.equal(toolAction("tasks", { args: { action: "kill" }, status }), "Killing task");
     assert.equal(toolAction("ticket", { args: { action: "send" }, status }), "Sending to ticket");
-    assert.equal(toolAction("memory", { args: { action: "search" }, status }), "Searching memory");
   }
   for (const status of ["done", "failed", "unpaired", undefined] as const) {
     for (const [name, , done] of cases) {
@@ -283,7 +278,6 @@ test("labels in-flight tool calls in the progressive tense", () => {
     assert.equal(toolAction("note", { args: { action: "edit" }, status }), "Edited notes");
     assert.equal(toolAction("tasks", { args: { action: "kill" }, status }), "Killed task");
     assert.equal(toolAction("ticket", { args: { action: "send" }, status }), "Sent to ticket");
-    assert.equal(toolAction("memory", { args: { action: "search" }, status }), "Searched memory");
   }
   assert.equal(toolAction("note", { status: "running" }), "Manage notes");
 });

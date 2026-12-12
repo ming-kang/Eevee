@@ -30,7 +30,7 @@ test("names singular counts and folds overflow into a remainder", () => {
       step("a", "read", { path: "a.ts" }),
       step("b", "edit", { path: "a.ts" }),
       step("c", "bash", { command: "npm test" }),
-      step("d", "memory", { action: "search", query: "env" }),
+      step("d", "note", { action: "read" }),
       step("e", "mcp__docs__lookup", { query: "merge" }),
     ]),
     "Read 1 file, edited 1 file, ran 1 command +2",

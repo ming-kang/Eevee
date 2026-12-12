@@ -17,14 +17,6 @@ import {
   ListProjectFilesResponseSchema,
   type ListProjectsResponse,
   ListProjectsResponseSchema,
-  type MemoryForestResponse,
-  MemoryForestResponseSchema,
-  type MemoryPulse,
-  type MemorySearchQueryOptions,
-  type MemorySearchResponse,
-  MemorySearchResponseSchema,
-  type MemorySpanZoomResponse,
-  MemorySpanZoomResponseSchema,
   type ProjectActivitySummary,
   type ProjectDailyUsageResponse,
   ProjectDailyUsageResponseSchema,
@@ -33,7 +25,6 @@ import {
   type ProjectGitStatusResponse,
   ProjectGitStatusResponseSchema,
   ProjectLiveFrameSchema,
-  ProjectMemoryFrameSchema,
   type ProjectMemoryResponse,
   ProjectMemoryResponseSchema,
   ProjectSnapshotFrameSchema,
@@ -62,7 +53,6 @@ export type ProjectEventsStreamEvent =
   | { readonly type: "snapshot"; readonly seq: number; readonly state: ProjectState }
   | { readonly type: "event"; readonly event: EeveeEvent }
   | { readonly type: "live"; readonly router: RouterSummary }
-  | { readonly type: "memory"; readonly memory: MemoryPulse }
   | { readonly type: "reset"; readonly reason: EventsResetFrame["reason"] }
   | { readonly type: "removed"; readonly projectId: ProjectId }
   | {
@@ -187,14 +177,6 @@ export function createProjectsClient(transport: HttpTransport) {
             );
             return { type: "live", router: frame.router };
           }
-          if (sse.event === "memory") {
-            const frame = transport.decodeSseEvent(
-              sse,
-              ProjectMemoryFrameSchema,
-              "project memory SSE payload",
-            );
-            return { type: "memory", memory: frame.memory };
-          }
           if (sse.event === "reset") {
             const frame = transport.decodeSseEvent(
               sse,
@@ -294,50 +276,6 @@ export function createProjectsClient(transport: HttpTransport) {
         `/projects/${encodeURIComponent(id)}/memory`,
         ProjectMemoryResponseSchema,
         input,
-        signal,
-      );
-    },
-
-    getProjectMemoryForest(id: string, signal?: AbortSignal): Promise<MemoryForestResponse> {
-      return transport.get(
-        `/projects/${encodeURIComponent(id)}/memory/forest`,
-        MemoryForestResponseSchema,
-        signal,
-      );
-    },
-
-    getProjectMemorySpan(
-      id: string,
-      span: string,
-      signal?: AbortSignal,
-    ): Promise<MemorySpanZoomResponse> {
-      return transport.get(
-        `/projects/${encodeURIComponent(id)}/memory/spans/${encodeURIComponent(span)}`,
-        MemorySpanZoomResponseSchema,
-        signal,
-      );
-    },
-
-    searchProjectMemory(
-      id: string,
-      query: string,
-      options?: MemorySearchQueryOptions,
-      signal?: AbortSignal,
-    ): Promise<MemorySearchResponse> {
-      const qs = new URLSearchParams({ q: query });
-      if (options?.order !== undefined) qs.set("order", options.order);
-      if (options?.before !== undefined) qs.set("before", String(options.before));
-      if (options?.snapshot !== undefined) qs.set("snapshot", String(options.snapshot));
-      if (options?.offset !== undefined) qs.set("offset", String(options.offset));
-      if (options?.limit !== undefined) qs.set("limit", String(options.limit));
-      if (options?.kind !== undefined) qs.set("kind", options.kind);
-      if (options?.tool !== undefined) qs.set("tool", options.tool);
-      if (options?.since !== undefined) qs.set("since", String(options.since));
-      if (options?.until !== undefined) qs.set("until", String(options.until));
-      if (options?.match !== undefined) qs.set("match", options.match);
-      return transport.get(
-        `/projects/${encodeURIComponent(id)}/memory/search?${qs.toString()}`,
-        MemorySearchResponseSchema,
         signal,
       );
     },

@@ -35,7 +35,6 @@ import {
 import { appendEvents, RouterOutboxDoc } from "../src/events.ts";
 import { openProject } from "../src/index.ts";
 import { admitNotice, ticketReportContent, ticketReportHeading } from "../src/notice.ts";
-import { routerOpening } from "../src/project-runtime.ts";
 import { createTicketInTx } from "../src/ticket-ops.ts";
 import { formatEditedPaths } from "../src/worker-report.ts";
 import { createProjectConfigCell } from "./project-config-fixture.ts";
@@ -114,13 +113,6 @@ test("Ticket pump admits FIFO up to its cap, batches reports, and keeps the proj
     const d = await startTicket(project, { title: "D", prompt: "Run D" });
     await waitFor(() => starts.length >= 2, "first two Workers");
     assert.deepEqual([...starts].sort(), ["A", "B"]);
-    const inbox = await project.inbox.create({ kind: "failure", message: "Pending failure." });
-    const opening = await routerOpening(project.harness, BACKGROUND_CONTEXT);
-    assert.match(
-      opening,
-      new RegExp(`Open Tickets:.*${a.id} \\(running\\).*${c.id} \\(running\\)`),
-    );
-    assert.match(opening, new RegExp(`Pending Inbox:.*${inbox.id}`));
     first.resolve();
     await waitFor(
       () => starts.length >= 4 && notices.length >= 1,

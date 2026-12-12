@@ -10,7 +10,6 @@ import { Empty, ErrorLine } from "./ui.tsx";
 const roles = [
   ["router", "Router"],
   ["worker", "Worker"],
-  ["dreamer", "Dreamer"],
   ["compaction", "Compaction"],
 ] as const;
 

@@ -31,7 +31,6 @@ export const EngineSettingsSchema = obj({
   maxActiveWorkers: opt(int({ minimum: 1 })),
   backgroundAfterMs: opt(int({ minimum: 0 })),
   routerContextTokens: opt(int({ minimum: 1 })),
-  routerMemoryViewRatio: opt(CONTEXT_RATIO_SCHEMA),
   workerContextTokens: opt(int({ minimum: 1 })),
   workerKeepRecentRatio: opt(CONTEXT_RATIO_SCHEMA),
   models: opt(ModelSlotsOverrideSchema),
@@ -45,7 +44,6 @@ export const EngineSettingsPatchSchema = obj({
   maxActiveWorkers: opt(int({ minimum: 1 })),
   backgroundAfterMs: opt(int({ minimum: 0 })),
   routerContextTokens: opt(nullable(int({ minimum: 1 }))),
-  routerMemoryViewRatio: opt(nullable(CONTEXT_RATIO_SCHEMA)),
   workerContextTokens: opt(nullable(int({ minimum: 1 }))),
   workerKeepRecentRatio: opt(nullable(CONTEXT_RATIO_SCHEMA)),
   models: opt(nullable(ModelSlotsPatchSchema)),
@@ -102,28 +100,6 @@ export const CreateDirectoryRequestSchema = obj({
 });
 export type CreateDirectoryRequest = Static<typeof CreateDirectoryRequestSchema>;
 
-export const ProjectDreamerStateSchema = oneOf([
-  "running",
-  "idle",
-  "disabled",
-  "failing",
-  "not_open",
-]);
-export type ProjectDreamerState = Static<typeof ProjectDreamerStateSchema>;
-
-export const ProjectDreamerDiagnosticSchema = obj({
-  active: bool(),
-  running: bool(),
-  state: ProjectDreamerStateSchema,
-  reason: str({ minLength: 1 }),
-  modelKey: opt(str()),
-  inFlight: opt(int({ minimum: 0 })),
-  queued: opt(int({ minimum: 0 })),
-  retrying: opt(int({ minimum: 0 })),
-  lastError: opt(str()),
-});
-export type ProjectDreamerDiagnostic = Static<typeof ProjectDreamerDiagnosticSchema>;
-
 export const ProjectDiagnosticSchema = obj({
   id: str({ minLength: 1 }),
   title: str({ minLength: 1 }),
@@ -131,8 +107,6 @@ export const ProjectDiagnosticSchema = obj({
   runningTickets: opt(int({ minimum: 0 })),
   totalTickets: opt(int({ minimum: 0 })),
   pendingInbox: opt(int({ minimum: 0 })),
-  dreamerRunning: bool(),
-  dreamer: opt(ProjectDreamerDiagnosticSchema),
 });
 export type ProjectDiagnostic = Static<typeof ProjectDiagnosticSchema>;
 

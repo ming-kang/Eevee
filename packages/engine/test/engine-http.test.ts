@@ -638,15 +638,11 @@ test("HTTP endpoints satisfy protocol contracts, stream ProjectState (incl. remo
           folded?.tickets.some((t) => t.id === ticketId && t.status === "review") ?? false;
         return hasRouterFinal && hasIdleTicket;
       }, "SSE conversation and state updates");
-      await waitFor(
-        () => stateEvents.some((evt) => evt.type === "memory" && evt.memory.leafCount > 0),
-        "memory pulse on the project events stream",
-      );
       const stateSeqs = stateEvents.flatMap((evt) => (evt.type === "event" ? [evt.event.seq] : []));
       assert.deepEqual(
         stateSeqs,
         [...stateSeqs].sort((a, b) => a - b),
-        "memory frames do not disturb event order",
+        "events arrive in seq order",
       );
 
       const state = await client.getProjectState(projectId);
@@ -1145,7 +1141,7 @@ test("Router retries failed and stopped turns and regenerates completed turns wi
         const ws = join(dir, "workspace");
         await mkdir(ws);
         const faux = fauxProvider({
-          models: [{ id: MODEL_ID }],
+          models: [{ id: MODEL_ID, ...(mode === "compacted" ? { contextWindow: 16_000 } : {}) }],
           ...(stopReason === "aborted" ? { tokensPerSecond: 30 } : {}),
         });
         const models = createModels();
@@ -1165,10 +1161,17 @@ test("Router retries failed and stopped turns and regenerates completed turns wi
           const original =
             stopReason === "aborted"
               ? fauxAssistantMessage("interrupted old reply ".repeat(80))
-              : fauxAssistantMessage("old reply", { stopReason, errorMessage: "fixture error" });
+              : fauxAssistantMessage(
+                  mode === "compacted" ? "old reply ".repeat(500) : "old reply",
+                  {
+                    stopReason,
+                    errorMessage: "fixture error",
+                  },
+                );
           let retryMessages: Message[] = [];
           faux.setResponses([
             original,
+            ...(mode === "compacted" ? [fauxAssistantMessage("## Goal\nRetry this turn.")] : []),
             (context) => {
               retryMessages = [...context.messages];
               return fauxAssistantMessage("new reply");
@@ -1251,10 +1254,8 @@ test("operational logs record lifecycle and runtime events as JSON without sensi
     const ws = join(dir, "workspace");
     await mkdir(ws);
     const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
-    const dreamer = fauxProvider({ provider: "dreamer-fixture", models: [{ id: "dreamer" }] });
     const models = createModels();
     models.setProvider(faux.provider);
-    models.setProvider(dreamer.provider);
     const model = { provider: faux.provider.id, modelId: MODEL_ID };
     faux.setResponses(
       Array.from({ length: 10 }, () => (context: TranscriptContext) => {
@@ -1264,18 +1265,11 @@ test("operational logs record lifecycle and runtime events as JSON without sensi
           : fauxAssistantMessage("Done");
       }),
     );
-    dreamer.setResponses([
-      fauxAssistantMessage("", { stopReason: "error", errorMessage: failure }),
-    ]);
     const engine = await startForegroundEngine({
       dataDir: join(dir, "home"),
       port: 0,
       models,
-      defaultModelSlots: {
-        router: model,
-        worker: model,
-        dreamer: { provider: dreamer.provider.id, modelId: "dreamer" },
-      },
+      defaultModelSlots: { router: model, worker: model },
     });
     try {
       const server = await startEngineHttpServer(engine.engine, {
@@ -1303,12 +1297,8 @@ test("operational logs record lifecycle and runtime events as JSON without sensi
           env: { TEST_SECRET: envValue },
         })
       ).project.id;
-      const project = await engine.engine.openProject(projectId);
+      await engine.engine.openProject(projectId);
       await client.compactRouter(projectId);
-      await client.sendRouterMessage(projectId, { text: "Long content for Dreamer. ".repeat(150) });
-      await project.root.waitForIdle(BACKGROUND_CONTEXT);
-      await project.memory.dreamer.sync();
-      await project.memory.dreamer.idle();
       const start = async (title: string, content: string) => {
         const { ticket } = await client.createTicket(projectId, { title });
         return (await client.sendTicket(projectId, ticket.id, { content })).ticket;
@@ -1344,8 +1334,6 @@ test("operational logs record lifecycle and runtime events as JSON without sensi
     "ticket.failed",
     "compaction.run",
     "compaction.completed",
-    "dreamer.run",
-    "dreamer.failed",
   ])
     assert.ok(
       entries.some((entry) => entry.event === event),
@@ -1544,7 +1532,6 @@ test("HTTP controls: settings patch without promptTemplates, env validation, and
       assert.equal(coldStat?.runningTickets, 0);
       assert.equal(coldStat?.totalTickets, 0);
       assert.equal(coldStat?.pendingInbox, 0);
-      assert.equal(coldStat?.dreamerRunning, false);
 
       const { ticket: worker } = await client.createTicket(projectId, { title: "Work item" });
       await client.sendTicket(projectId, worker.id, { content: "Work item" });
@@ -1586,13 +1573,13 @@ test("HTTP controls: settings patch without promptTemplates, env validation, and
       assert.equal(patchedConfigSlice.models?.worker, undefined);
       assert.equal(patchedConfigSlice.routerInstructions, "Prefer concise bullet answers.");
 
-      const patchedMemorySlice = await client.patchSettings({
+      const patchedContextSlice = await client.patchSettings({
         models: { dreamer: null },
         routerContextTokens: 360_000,
       });
-      assert.equal(patchedMemorySlice.models?.router?.modelId, MODEL_ID);
-      assert.equal(patchedMemorySlice.models?.dreamer, undefined);
-      assert.equal(patchedMemorySlice.routerInstructions, "Prefer concise bullet answers.");
+      assert.equal(patchedContextSlice.models?.router?.modelId, MODEL_ID);
+      assert.equal(patchedContextSlice.models?.dreamer, undefined);
+      assert.equal(patchedContextSlice.routerInstructions, "Prefer concise bullet answers.");
 
       const clearedInstructions = await client.patchSettings({
         routerInstructions: null,
@@ -1652,41 +1639,9 @@ test("HTTP controls: settings patch without promptTemplates, env validation, and
       assert.equal(p1Diag.runningTickets, 0);
       assert.equal(p1Diag.totalTickets, 1);
       assert.equal(p1Diag.pendingInbox, 0);
-      assert.equal(p1Diag.dreamerRunning, false);
 
       const badExport = await fetch(`${foreground.url}/api/config/export?includeSecrets=maybe`, {});
       assert.equal(badExport.status, 400);
-
-      const badMemBefore = await fetch(
-        `${foreground.url}/api/projects/${encodeURIComponent(projectId)}/memory/search?q=hi&before=abc`,
-        {},
-      );
-      assert.equal(badMemBefore.status, 400);
-
-      const badMemLimit = await fetch(
-        `${foreground.url}/api/projects/${encodeURIComponent(projectId)}/memory/search?q=hi&limit=0`,
-        {},
-      );
-      assert.equal(badMemLimit.status, 400);
-
-      const memSearch = (query: string) =>
-        fetch(
-          `${foreground.url}/api/projects/${encodeURIComponent(projectId)}/memory/search?q=hi&${query}`,
-        );
-      for (const query of [
-        "kind=system",
-        "match=some",
-        "since=yesterday",
-        "until=2026-02-30",
-        "since=2026-12-08&until=2026-12-07",
-      ]) {
-        assert.equal((await memSearch(query)).status, 400, query);
-      }
-      const goodFilters = await memSearch(
-        "kind=user&since=2026-12-07&until=1900000000000&match=any&limit=5",
-      );
-      assert.equal(goodFilters.status, 200);
-      assert.deepEqual(((await goodFilters.json()) as { hits: unknown[] }).hits, []);
     } finally {
       await foreground.close();
     }

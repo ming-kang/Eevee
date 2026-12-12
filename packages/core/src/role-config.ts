@@ -7,19 +7,14 @@ import {
   type CompactionSettings,
   type Conversation,
   type ConversationId,
+  DEFAULT_COMPACTION_POLICY,
   type Extension,
   type Harness,
   type Registry,
   ROOT_CONVERSATION_ID,
 } from "@earendil-works/pi-durable";
 import type { ModelChoice } from "@eevee/agent";
-import {
-  compactionBudget,
-  DEFAULT_MEMORY_VIEW_RATIO,
-  DEFAULT_WORKER_KEEP_RECENT_RATIO,
-  type RecallBudget,
-  recallBudget,
-} from "@eevee/memory";
+import { DEFAULT_WORKER_KEEP_RECENT_RATIO } from "@eevee/protocol";
 import type { McpToolSource } from "./mcp-source.ts";
 import {
   buildRouterAgent,
@@ -188,37 +183,50 @@ export async function reconfigureRoles(
   ]);
 }
 
-export function resolveRouterMemoryBudget(options: {
+function compactionBudget(
+  window: number | undefined,
+  threshold: number,
+  keepRecentRatio: number,
+): CompactionSettings | null {
+  if (window === undefined || window <= 1) return null;
+  const minimumReserve = Math.min(
+    DEFAULT_COMPACTION_POLICY.reserveTokens,
+    Math.max(256, Math.floor(window * 0.25)),
+  );
+  const reserve = Math.min(window - 1, Math.max(minimumReserve, window - threshold));
+  const usable = window - reserve;
+  return {
+    reserveTokens: reserve,
+    keepRecentTokens: Math.max(0, Math.min(usable, Math.round(usable * keepRecentRatio))),
+  };
+}
+
+function resolveCompactionSettings(options: {
   readonly models: Models;
   readonly model: ModelChoice | undefined;
-  readonly routerContextTokens: number;
-  readonly routerMemoryViewRatio?: number;
-  readonly memoryBudget?: () => RecallBudget;
-}): RecallBudget {
-  if (options.memoryBudget !== undefined) return options.memoryBudget();
+  readonly contextTokens: number;
+  readonly keepRecentRatio: number;
+  readonly settingsCompaction?: CompactionSettings;
+}): CompactionSettings | null | undefined {
+  if (options.settingsCompaction !== undefined) return undefined;
   const contextWindow =
     options.model === undefined
       ? undefined
       : options.models.getModel(options.model.provider, options.model.modelId)?.contextWindow;
-  return recallBudget(
-    contextWindow,
-    options.routerContextTokens,
-    options.routerMemoryViewRatio ?? DEFAULT_MEMORY_VIEW_RATIO,
-  );
+  return compactionBudget(contextWindow, options.contextTokens, options.keepRecentRatio);
 }
 
 export function resolveRouterCompactionSettings(options: {
   readonly models: Models;
   readonly model: ModelChoice | undefined;
   readonly routerContextTokens: number;
-  readonly routerMemoryViewRatio?: number;
-  readonly memoryBudget?: () => RecallBudget;
   readonly settingsCompaction?: CompactionSettings;
 }): CompactionSettings | null | undefined {
-  if (options.memoryBudget === undefined && options.settingsCompaction !== undefined) {
-    return undefined;
-  }
-  return resolveRouterMemoryBudget(options).compaction;
+  return resolveCompactionSettings({
+    ...options,
+    contextTokens: options.routerContextTokens,
+    keepRecentRatio: DEFAULT_WORKER_KEEP_RECENT_RATIO,
+  });
 }
 
 export function resolveWorkerCompactionSettings(options: {
@@ -228,18 +236,11 @@ export function resolveWorkerCompactionSettings(options: {
   readonly workerKeepRecentRatio?: number;
   readonly settingsCompaction?: CompactionSettings;
 }): CompactionSettings | null | undefined {
-  if (options.settingsCompaction !== undefined) {
-    return undefined;
-  }
-  const contextWindow =
-    options.model === undefined
-      ? undefined
-      : options.models.getModel(options.model.provider, options.model.modelId)?.contextWindow;
-  return compactionBudget(
-    contextWindow,
-    options.workerContextTokens,
-    options.workerKeepRecentRatio ?? DEFAULT_WORKER_KEEP_RECENT_RATIO,
-  );
+  return resolveCompactionSettings({
+    ...options,
+    contextTokens: options.workerContextTokens,
+    keepRecentRatio: options.workerKeepRecentRatio ?? DEFAULT_WORKER_KEEP_RECENT_RATIO,
+  });
 }
 
 function sameCompactionSettings(

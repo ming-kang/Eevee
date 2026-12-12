@@ -16,11 +16,7 @@ test("workspace manifest DAG enforces unidirectional boundaries", () => {
   assert.deepEqual(
     checkWorkspaceManifest({
       workspaceName: "@eevee/core",
-      dependencies: {
-        "@eevee/protocol": "0.0.1",
-        "@eevee/agent": "0.0.1",
-        "@eevee/memory": "0.0.1",
-      },
+      dependencies: { "@eevee/protocol": "0.0.1", "@eevee/agent": "0.0.1" },
     }),
     [],
   );
@@ -34,9 +30,9 @@ test("workspace manifest DAG enforces unidirectional boundaries", () => {
   assert.match(
     checkWorkspaceManifest({
       workspaceName: "@eevee/agent",
-      dependencies: { "@eevee/memory": "0.0.1" },
+      dependencies: { "@eevee/core": "0.0.1" },
     })[0] ?? "",
-    /forbidden workspace dependency -> @eevee\/memory/,
+    /forbidden workspace dependency -> @eevee\/core/,
   );
   assert.match(
     checkWorkspaceManifest({
@@ -56,7 +52,7 @@ test("source boundary checker catches layer, runtime, extension, and relative im
       file: join(coreDir, "src/index.ts"),
       sourceText:
         'import { AGENT_EXTENSIONS } from "@eevee/agent";\nimport { TicketRecordSchema } from "@eevee/protocol";',
-      declaredDeps: new Set(["@eevee/protocol", "@eevee/agent", "@eevee/memory"]),
+      declaredDeps: new Set(["@eevee/protocol", "@eevee/agent"]),
     }),
     [],
   );
@@ -66,7 +62,7 @@ test("source boundary checker catches layer, runtime, extension, and relative im
       workspaceDir: coreDir,
       file: join(coreDir, "src/index.ts"),
       sourceText: 'import { EeveeClient } from "@eevee/protocol/client";',
-      declaredDeps: new Set(["@eevee/protocol", "@eevee/agent", "@eevee/memory"]),
+      declaredDeps: new Set(["@eevee/protocol", "@eevee/agent"]),
     })[0] ?? "",
     /must not import HTTP client transport/,
   );
@@ -77,7 +73,7 @@ test("source boundary checker catches layer, runtime, extension, and relative im
       workspaceDir: coreDir,
       file: join(coreDir, "src/index.ts"),
       sourceText: 'import { DatabaseSync } from "node:sqlite";',
-      declaredDeps: new Set(["@eevee/agent", "@eevee/memory"]),
+      declaredDeps: new Set(["@eevee/agent"]),
     })[0] ?? "",
     /storage\/transport-agnostic/,
   );

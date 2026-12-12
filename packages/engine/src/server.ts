@@ -33,7 +33,6 @@ export type StartForegroundEngineOptions = {
   readonly maxActiveWorkers?: number;
   readonly backgroundAfterMs?: number;
   readonly routerContextTokens?: number;
-  readonly routerMemoryViewRatio?: number;
   readonly workerContextTokens?: number;
   readonly workerKeepRecentRatio?: number;
   readonly recoverProjects?: boolean;
@@ -138,7 +137,6 @@ async function startEngine(
     maxActiveWorkers: options.maxActiveWorkers,
     backgroundAfterMs: options.backgroundAfterMs,
     routerContextTokens: options.routerContextTokens,
-    routerMemoryViewRatio: options.routerMemoryViewRatio,
     workerContextTokens: options.workerContextTokens,
     workerKeepRecentRatio: options.workerKeepRecentRatio,
     onReport: options.onReport,

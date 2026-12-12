@@ -16,7 +16,6 @@ import {
   type ProjectConfig,
 } from "@eevee/core";
 import { adaptMcpTools, createMcpResourceTools, McpConnectionPool, McpView } from "@eevee/mcp";
-import { createMemoryExtension } from "@eevee/memory";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -87,7 +86,6 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
   const readonlyTools = createReadonlyToolsExtension();
   const tasks = createTasksExtension();
   const codemode = createCodemodeExtension();
-  const memory = createMemoryExtension({ resolve: () => undefined });
   const pool = new McpConnectionPool({ clientInfo: { name: "test", version: "0.0.0" } });
   const mcpView = new McpView({ pool });
   const mcpResources = createMcpResourceTools({
@@ -109,11 +107,10 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
       ...(readonlyTools.tools ?? []),
       ...(tasks.tools ?? []),
       ...(codemode.tools ?? []),
-      ...(memory.tools ?? []),
       ...(mcpView.extension().tools ?? []),
       ...mcpResources,
     ];
-    assert.ok(allTools.length >= 22, `expected at least 22 built-in tools, got ${allTools.length}`);
+    assert.ok(allTools.length >= 21, `expected at least 21 built-in tools, got ${allTools.length}`);
     for (const tool of allTools) {
       assertProviderCompatibleTool(tool);
       if (["ticket", "note"].includes(tool.name)) {

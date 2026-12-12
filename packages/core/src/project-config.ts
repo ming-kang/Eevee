@@ -1,7 +1,6 @@
 import { DEFAULT_BACKGROUND_AFTER_MS, type ModelChoice } from "@eevee/agent";
 import {
   DEFAULT_ROUTER_CONTEXT_TOKENS,
-  DEFAULT_ROUTER_MEMORY_VIEW_RATIO,
   DEFAULT_WORKER_CONTEXT_TOKENS,
   DEFAULT_WORKER_KEEP_RECENT_RATIO,
   type ModelProfilesDocument,
@@ -13,7 +12,6 @@ export type ProjectLimits = {
   readonly maxActiveWorkers: number;
   readonly backgroundAfterMs: number;
   readonly routerContextTokens: number;
-  readonly routerMemoryViewRatio: number;
   readonly workerContextTokens: number;
   readonly workerKeepRecentRatio: number;
 };
@@ -22,7 +20,6 @@ export const PROJECT_LIMIT_KEYS = [
   "maxActiveWorkers",
   "backgroundAfterMs",
   "routerContextTokens",
-  "routerMemoryViewRatio",
   "workerContextTokens",
   "workerKeepRecentRatio",
 ] as const satisfies readonly (keyof ProjectLimits)[];
@@ -31,7 +28,6 @@ export const DEFAULT_PROJECT_LIMITS: ProjectLimits = {
   maxActiveWorkers: 4,
   backgroundAfterMs: DEFAULT_BACKGROUND_AFTER_MS,
   routerContextTokens: DEFAULT_ROUTER_CONTEXT_TOKENS,
-  routerMemoryViewRatio: DEFAULT_ROUTER_MEMORY_VIEW_RATIO,
   workerContextTokens: DEFAULT_WORKER_CONTEXT_TOKENS,
   workerKeepRecentRatio: DEFAULT_WORKER_KEEP_RECENT_RATIO,
 };

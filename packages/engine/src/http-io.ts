@@ -2,18 +2,8 @@ import { isUtf8 } from "node:buffer";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { gzipSync } from "node:zlib";
 import type { ConversationWindow, EntryId } from "@earendil-works/pi-durable";
-import {
-  bool,
-  int,
-  obj,
-  oneOf,
-  opt,
-  type Schema,
-  type Static,
-  str,
-} from "@earendil-works/pi-schema";
+import { bool, obj, opt, type Schema, type Static } from "@earendil-works/pi-schema";
 import type { ListTasksOptions, OutputReadOptions } from "@eevee/core";
-import { parseTimeBound } from "@eevee/memory";
 import {
   type ApiError,
   EntriesQuerySchema,
@@ -22,8 +12,6 @@ import {
   type ListDirectoriesQuery,
   ListDirectoriesQuerySchema,
   ListTasksQuerySchema,
-  MemoryLeafKindSchema,
-  MemorySearchOrderSchema,
   ModelsQuerySchema,
   ProjectEventsQuerySchema,
   type ProjectFilesQuery,
@@ -43,7 +31,6 @@ import {
 import { isBlobId } from "./conversation-blobs.ts";
 import { EngineError, type ListEntriesParams } from "./engine.ts";
 import { parseQueryParams } from "./engine-error.ts";
-import type { ProjectMemorySearchOptions } from "./engine-memory.ts";
 
 const MAX_JSON_BODY_BYTES = 2 * 1024 * 1024;
 export const MAX_MESSAGE_BODY_BYTES = 24 * 1024 * 1024;
@@ -331,73 +318,6 @@ export function parseExportConfigQuery(url: URL): { readonly includeSecrets: boo
   return { includeSecrets: parsed.includeSecrets === true };
 }
 
-const MemorySearchQuerySchema = obj({
-  q: opt(str()),
-  order: opt(MemorySearchOrderSchema),
-  before: opt(int({ minimum: 0 })),
-  snapshot: opt(int({ minimum: 0 })),
-  offset: opt(int({ minimum: 0 })),
-  limit: opt(int({ minimum: 1, maximum: 50 })),
-  kind: opt(MemoryLeafKindSchema),
-  tool: opt(str({ minLength: 1 })),
-  since: opt(str()),
-  until: opt(str()),
-  match: opt(oneOf(["all", "any"])),
-});
-
-function queryTimeBound(key: "since" | "until", raw: string | undefined): number | undefined {
-  if (raw === undefined) return undefined;
-  const bound = parseTimeBound(raw, key);
-  if (bound === undefined) {
-    throw new EngineError(
-      400,
-      "invalid_query",
-      `Query parameter ${key} must be an ISO date, datetime or epoch ms`,
-    );
-  }
-  return bound;
-}
-
-export function parseMemorySearchQuery(
-  url: URL,
-): ProjectMemorySearchOptions & { readonly q: string } {
-  const parsed = parseQueryWithSchema(url, MemorySearchQuerySchema, {
-    q: queryString,
-    order: queryString,
-    before: queryInt,
-    snapshot: queryInt,
-    offset: queryInt,
-    limit: queryInt,
-    kind: queryString,
-    tool: queryString,
-    since: queryString,
-    until: queryString,
-    match: queryString,
-  });
-  const since = queryTimeBound("since", parsed.since);
-  const until = queryTimeBound("until", parsed.until);
-  if (since !== undefined && until !== undefined && since > until) {
-    throw new EngineError(
-      400,
-      "invalid_query",
-      "Query parameter since must not be later than until",
-    );
-  }
-  return {
-    q: parsed.q ?? "",
-    ...(parsed.order === undefined ? {} : { order: parsed.order }),
-    ...(parsed.before === undefined ? {} : { before: parsed.before }),
-    ...(parsed.snapshot === undefined ? {} : { snapshot: parsed.snapshot }),
-    ...(parsed.offset === undefined ? {} : { offset: parsed.offset }),
-    ...(parsed.limit === undefined ? {} : { limit: parsed.limit }),
-    ...(parsed.kind === undefined ? {} : { kind: parsed.kind }),
-    ...(parsed.tool === undefined ? {} : { tool: parsed.tool }),
-    ...(since === undefined ? {} : { since }),
-    ...(until === undefined ? {} : { until }),
-    ...(parsed.match === undefined ? {} : { match: parsed.match }),
-  };
-}
-
 export function parseWindowParams(url: URL, req: IncomingMessage): ConversationWindow | undefined {
   const query = parseQueryWithSchema(url, WindowQuerySchema, {
     from: queryInt,
@@ -449,7 +369,6 @@ type PathParams = {
   readonly sessionId: string;
   readonly serverName: string;
   readonly taskId: string;
-  readonly span: string;
   readonly blobId: string;
 };
 
@@ -465,7 +384,6 @@ const PATH_PARAM_PARSERS: { readonly [K in keyof PathParams]: (raw: string) => P
   sessionId: (raw) => parseNonEmptySegment(raw, "sessionId"),
   serverName: (raw) => parseNonEmptySegment(raw, "serverName"),
   taskId: (raw) => parseNonEmptySegment(raw, "taskId"),
-  span: (raw) => parseNonEmptySegment(raw, "span"),
   blobId: (raw) => {
     if (!isBlobId(raw)) throw new EngineError(400, "invalid_request", "Invalid blob ID");
     return raw;

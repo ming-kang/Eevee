@@ -12,7 +12,6 @@ import {
   type ConversationId,
   type Cursor,
   createRegistry,
-  type DocumentReader,
   type EntryId,
   Harness,
   type HarnessSettings,
@@ -29,18 +28,9 @@ import {
 import type { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { createManagedExecutionEnv, TaskManager } from "@eevee/agent";
 import {
-  createSummarizer,
-  Dreamer,
-  ENTRY_PAGE,
-  type EntryPager,
-  type MemoryBinding,
-  MemoryStore,
-} from "@eevee/memory";
-import {
   type CreateTicketRequest,
   deepEqualJson,
   extractContentText,
-  type MemoryPulse,
   type ProjectId,
   type ProjectState,
   type RestoreRouterInputsResponse,
@@ -58,15 +48,12 @@ import {
   type RouterSubmissionMode,
   type RouterSubmissionReceipt,
   RouterSubmissionsDoc,
-  readInboxItems,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { ProjectEventFeed, type ProjectEventListener } from "./event-feed.ts";
 import { readLatestSeq } from "./events.ts";
-import { routerToolFacts } from "./extensions/router.ts";
-import { MemoryPulseFeed, type MemoryPulseListener, readMemoryPulse } from "./memory-pulse.ts";
 import { logOperation, observeProjectOperations } from "./operational-log.ts";
-import type { OpenProjectDeps, ProjectMemoryHandle } from "./project.ts";
+import type { OpenProjectDeps } from "./project.ts";
 import { defaultWorkerModel, type ProjectConfig } from "./project-config.ts";
 import {
   type CompactionUsageTracker,
@@ -78,7 +65,6 @@ import {
   reconfigureRoles,
   reconfigureWorkerCompactions,
   resolveRouterCompactionSettings,
-  resolveRouterMemoryBudget,
 } from "./role-config.ts";
 import { RouterFeed } from "./router-feed.ts";
 import { RunScheduler } from "./run-scheduler.ts";
@@ -87,7 +73,6 @@ import { recordTaskTransition } from "./task-events.ts";
 import { killConversationTasks } from "./task-ops.ts";
 import {
   createTicket,
-  listStoredTickets,
   readStoredTicket,
   sendTicket,
   type TicketUpdateOptions,
@@ -104,12 +89,14 @@ import {
 import { readProjectSnapshot, readRouterSummary } from "./views.ts";
 import { WorkerLauncher } from "./worker-launcher.ts";
 
+const ROUTER_SCAN_PAGE = 200;
+
 async function compactedRouterPrompt(tx: Tx, conversationId: ConversationId, firstKept: EntryId) {
   let cursor: Cursor | undefined;
   do {
     const page = await tx.scanEntries(
       { conversationId, maxEntryId: firstKept },
-      ENTRY_PAGE,
+      ROUTER_SCAN_PAGE,
       cursor,
     );
     for (const entry of page.items) {
@@ -124,35 +111,10 @@ async function compactedRouterPrompt(tx: Tx, conversationId: ConversationId, fir
   return undefined;
 }
 
-export async function routerOpening(reader: DocumentReader, context: Context): Promise<string> {
-  const [tickets, inbox] = await Promise.all([
-    listStoredTickets(reader, context),
-    readInboxItems(reader, context),
-  ]);
-  const active = tickets
-    .filter(
-      (ticket) =>
-        ticket.status === "running" ||
-        ticket.status === "stopping" ||
-        ticket.status === "review" ||
-        ticket.status === "blocked",
-    )
-    .map((ticket) => `${ticket.id} (${ticket.status})`);
-  const pending = inbox
-    .filter((item) => item.status === "pending")
-    .map((item) => `${item.id} (${item.kind})`);
-  const brief = (items: string[]) =>
-    items.length === 0
-      ? "none"
-      : items.slice(0, 6).join(", ") + (items.length > 6 ? ` (+${items.length - 6} more)` : "");
-  return `Open Tickets: ${brief(active)}\nPending Inbox: ${brief(pending)}`;
-}
-
 function routerModelChanged(previous: ProjectConfig, next: ProjectConfig): boolean {
   return (
     !deepEqualJson(previous.modelSlots?.router, next.modelSlots?.router) ||
-    previous.limits.routerContextTokens !== next.limits.routerContextTokens ||
-    previous.limits.routerMemoryViewRatio !== next.limits.routerMemoryViewRatio
+    previous.limits.routerContextTokens !== next.limits.routerContextTokens
   );
 }
 
@@ -215,15 +177,11 @@ export class ProjectRuntime {
   #harness: Harness | undefined;
   #operations: CommitObservation | undefined;
   #root: Conversation | undefined;
-  #memoryBinding: MemoryBinding | undefined;
   #unbindMcp: (() => void) | undefined;
   #unsubscribeMcp: (() => void) | undefined;
   #events: ProjectEventFeed | undefined;
   #scheduler: RunScheduler | undefined;
   #routerFeed: RouterFeed | undefined;
-  #dreamer: Dreamer | undefined;
-  #memoryStore: MemoryStore | undefined;
-  #memoryPulse: MemoryPulseFeed | undefined;
   #mcpSyncPass: SerialPass | undefined;
   #closePromise: Promise<void> | undefined;
 
@@ -256,7 +214,6 @@ export class ProjectRuntime {
   async start(storage: Storage): Promise<{
     readonly harness: Harness;
     readonly root: Conversation;
-    readonly memory: ProjectMemoryHandle;
   }> {
     try {
       const config = this.#config();
@@ -272,7 +229,6 @@ export class ProjectRuntime {
         extensions: this.#deps.extensions,
         taskManager: this.tasks,
         onCompact: this.#compactionUsage.record,
-        getMemoryBinding: () => this.#memoryBinding,
         getHarness: () => this.#requireHarness(),
       });
       this.#unbindMcp = this.#deps.mcp?.bindRegistry(this.#registry);
@@ -319,70 +275,6 @@ export class ProjectRuntime {
       });
       this.#root = root;
 
-      const memoryStore = await MemoryStore.open(
-        harness,
-        root.id,
-        this.#livingContext,
-        this.#deps.memoryLeafStorage,
-        routerToolFacts,
-      );
-      this.#memoryStore = memoryStore;
-      const history: EntryPager = (minEntryId, cursor, context) =>
-        root.entries(
-          { ...(minEntryId === undefined ? {} : { minEntryId }), order: "ascending" },
-          ENTRY_PAGE,
-          cursor,
-          context,
-        );
-      const dreamer = new Dreamer({
-        store: memoryStore,
-        pager: history,
-        summarizer: () => {
-          const choice = this.#config().modelSlots?.dreamer;
-          const summarize =
-            this.#deps.memorySummarizer !== undefined
-              ? this.#deps.memorySummarizer()
-              : choice === undefined
-                ? undefined
-                : createSummarizer(this.#deps.models(), choice);
-          if (summarize === undefined) return undefined;
-          return async (task, signal) => {
-            logOperation("dreamer.run", { conversationId: root.id });
-            const result = await summarize(task, signal);
-            logOperation("dreamer.completed", { conversationId: root.id });
-            return result;
-          };
-        },
-        harness,
-        context: this.#livingContext,
-        onChange: () => this.#memoryPulse?.changed(),
-        onError: (error, info) => {
-          logOperation("dreamer.failed", { conversationId: root.id, reason: info.phase });
-          this.#deps.onError?.(error);
-        },
-      });
-      this.#dreamer = dreamer;
-      this.#memoryPulse = new MemoryPulseFeed(() => readMemoryPulse(memoryStore, dreamer));
-      this.#memoryBinding = {
-        store: memoryStore,
-        budget: () => {
-          const current = this.#config();
-          return resolveRouterMemoryBudget({
-            models: this.#deps.models(),
-            model: current.modelSlots?.router,
-            routerContextTokens: current.limits.routerContextTokens,
-            routerMemoryViewRatio: current.limits.routerMemoryViewRatio,
-            ...(this.#deps.memoryBudget === undefined
-              ? {}
-              : { memoryBudget: this.#deps.memoryBudget }),
-          });
-        },
-        readable: () => dreamer.readable(),
-        sync: (context) => dreamer.sync(context),
-        history,
-        opening: routerOpening,
-      };
-
       const onError = this.#reportUnlessClosed();
       const reportError = this.#deps.onError === undefined ? {} : { onError: this.#deps.onError };
       this.#events = await ProjectEventFeed.open(harness, {
@@ -415,13 +307,12 @@ export class ProjectRuntime {
       await Promise.all([
         this.#reconfigureTools(this.#livingContext),
         reconfigureWorkerCompactions(harness, this.#launcher, this.#livingContext),
-        dreamer.sync(this.#livingContext),
       ]);
       this.#scheduler.request();
       this.#routerFeed.request();
       harness.resume();
       this.#configPass.request();
-      return { harness, root, memory: { store: memoryStore, dreamer } };
+      return { harness, root };
     } catch (error) {
       await this.close().catch(() => undefined);
       throw error;
@@ -435,15 +326,6 @@ export class ProjectRuntime {
   subscribeEvents(listener: ProjectEventListener): () => void {
     if (this.#events === undefined) throw new Error("Project event feed is not open");
     return this.#events.subscribe(listener);
-  }
-
-  subscribeMemory(listener: MemoryPulseListener): () => void {
-    if (this.#memoryPulse === undefined) throw new Error("Project memory is not open");
-    return this.#memoryPulse.subscribe(listener);
-  }
-
-  memoryPulse(): MemoryPulse | undefined {
-    return this.#memoryPulse?.current;
   }
 
   get eventSeq(): number {
@@ -795,9 +677,6 @@ export class ProjectRuntime {
     }
     if (previous.limits.maxActiveWorkers !== next.limits.maxActiveWorkers)
       this.#scheduler?.request();
-    if (routerChanged || !deepEqualJson(previous.modelSlots?.dreamer, next.modelSlots?.dreamer)) {
-      this.#dreamer?.wake();
-    }
   }
 
   #routerModelChange(config: ProjectConfig): AgentChange {
@@ -815,8 +694,6 @@ export class ProjectRuntime {
       models: this.#deps.models(),
       model: config.modelSlots?.router,
       routerContextTokens: config.limits.routerContextTokens,
-      routerMemoryViewRatio: config.limits.routerMemoryViewRatio,
-      ...(this.#deps.memoryBudget === undefined ? {} : { memoryBudget: this.#deps.memoryBudget }),
       ...(this.#deps.settings?.compaction === undefined
         ? {}
         : { settingsCompaction: this.#deps.settings.compaction }),
@@ -880,9 +757,6 @@ export class ProjectRuntime {
     await this.#scheduler?.idle();
     this.#routerFeed?.close();
     await this.#routerFeed?.idle();
-    await this.#dreamer?.close();
-    await this.#memoryStore?.close();
-    this.#memoryPulse?.close();
     await this.#compactionUsage.flushAndClose();
     try {
       await this.#harness?.close(BACKGROUND_CONTEXT);

@@ -15,7 +15,6 @@ import {
   ConfigBundleSchema,
   DEFAULT_MODEL_PROFILE_PRESETS,
   DEFAULT_ROUTER_CONTEXT_TOKENS,
-  DEFAULT_ROUTER_MEMORY_VIEW_RATIO,
   DEFAULT_WORKER_CONTEXT_TOKENS,
   deepEqualJson,
   type EngineSettings,
@@ -53,11 +52,7 @@ import type { KeyedSerialQueue } from "./serial-queue.ts";
 import { type EngineStore, mergeModelSlots, mergeToolsSettings } from "./store.ts";
 
 export { mergeModelSlots, mergeToolsSettings } from "./store.ts";
-export {
-  DEFAULT_ROUTER_CONTEXT_TOKENS,
-  DEFAULT_ROUTER_MEMORY_VIEW_RATIO,
-  DEFAULT_WORKER_CONTEXT_TOKENS,
-};
+export { DEFAULT_ROUTER_CONTEXT_TOKENS, DEFAULT_WORKER_CONTEXT_TOKENS };
 
 export const KV_SETTINGS = "settings";
 export const KV_MODEL_PROFILES = "model_profiles";
@@ -68,7 +63,6 @@ export type EngineDefaults = {
   readonly maxActiveWorkers?: number;
   readonly backgroundAfterMs?: number;
   readonly routerContextTokens?: number;
-  readonly routerMemoryViewRatio?: number;
   readonly workerContextTokens?: number;
   readonly workerKeepRecentRatio?: number;
 };
@@ -128,10 +122,6 @@ export function mergeEngineSettings(
     validated.workerContextTokens === null
       ? undefined
       : (validated.workerContextTokens ?? current.workerContextTokens);
-  const routerMemoryViewRatio =
-    validated.routerMemoryViewRatio === null
-      ? undefined
-      : (validated.routerMemoryViewRatio ?? current.routerMemoryViewRatio);
   const workerKeepRecentRatio =
     validated.workerKeepRecentRatio === null
       ? undefined
@@ -144,7 +134,6 @@ export function mergeEngineSettings(
         ? { backgroundAfterMs: current.backgroundAfterMs }
         : {}),
     ...(routerContextTokens === undefined ? {} : { routerContextTokens }),
-    ...(routerMemoryViewRatio === undefined ? {} : { routerMemoryViewRatio }),
     ...(workerContextTokens === undefined ? {} : { workerContextTokens }),
     ...(workerKeepRecentRatio === undefined ? {} : { workerKeepRecentRatio }),
     ...(mergedModels !== undefined ? { models: mergedModels } : {}),

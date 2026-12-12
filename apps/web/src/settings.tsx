@@ -1,6 +1,5 @@
 import {
   DEFAULT_ROUTER_CONTEXT_TOKENS,
-  DEFAULT_ROUTER_MEMORY_VIEW_RATIO,
   DEFAULT_WORKER_CONTEXT_TOKENS,
   DEFAULT_WORKER_KEEP_RECENT_RATIO,
   type EngineSettings,
@@ -258,12 +257,6 @@ const contextBudgetFields = [
     placeholder: DEFAULT_ROUTER_CONTEXT_TOKENS.toLocaleString(),
   },
   {
-    field: "routerMemoryViewRatio",
-    label: "Router memory view ratio",
-    kind: "ratio",
-    placeholder: formatPercent(DEFAULT_ROUTER_MEMORY_VIEW_RATIO),
-  },
-  {
     field: "workerContextTokens",
     label: "Worker context tokens",
     kind: "tokens",
@@ -301,10 +294,6 @@ function ContextBudget({ settings }: { settings: EngineSettings }) {
   const { t } = useI18n();
   const initial: Record<ContextBudgetField, string> = {
     routerContextTokens: settings.routerContextTokens?.toString() ?? "",
-    routerMemoryViewRatio:
-      settings.routerMemoryViewRatio === undefined
-        ? ""
-        : formatPercent(settings.routerMemoryViewRatio),
     workerContextTokens: settings.workerContextTokens?.toString() ?? "",
     workerKeepRecentRatio:
       settings.workerKeepRecentRatio === undefined

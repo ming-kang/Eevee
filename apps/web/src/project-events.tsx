@@ -1,12 +1,5 @@
-import type { MemoryPulse, ProjectState } from "@eevee/protocol";
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import type { ProjectState } from "@eevee/protocol";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "./api.ts";
 import {
   foldProjectFrame,
@@ -18,55 +11,12 @@ import {
 type SignalListener = (signal: ProjectFeedSignal) => void;
 type Subscribe = (listener: SignalListener) => () => void;
 
-/**
- * The memory forest's latest shape, pushed over /events at most once a second. Kept apart from
- * the event/snapshot signals so only the Memory panel re-renders when the Dreamer works.
- */
-type MemoryPulseSource = {
-  readonly get: () => MemoryPulse | undefined;
-  readonly subscribe: (listener: () => void) => () => void;
-};
-
 type ProjectFeed = {
   readonly state: ProjectState | undefined;
   readonly error: string;
   readonly removed: boolean;
   readonly subscribe: Subscribe;
-  readonly memory: MemoryPulseSource;
 };
-
-function createMemoryPulseSource(): MemoryPulseSource & {
-  readonly set: (pulse: MemoryPulse | undefined) => void;
-} {
-  let current: MemoryPulse | undefined;
-  const listeners = new Set<() => void>();
-  return {
-    get: () => current,
-    set: (pulse) => {
-      if (pulse === current) return;
-      current = pulse;
-      for (const listener of [...listeners]) listener();
-    },
-    subscribe: (listener) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-  };
-}
-
-const EMPTY_MEMORY_SOURCE: MemoryPulseSource = {
-  get: () => undefined,
-  subscribe: () => () => {},
-};
-const ProjectMemory = createContext<MemoryPulseSource>(EMPTY_MEMORY_SOURCE);
-export const ProjectMemoryProvider = ProjectMemory.Provider;
-
-export function useMemoryPulse(): MemoryPulse | undefined {
-  const source = useContext(ProjectMemory);
-  return useSyncExternalStore(source.subscribe, source.get, source.get);
-}
 
 const RECONNECT_MS = 2000;
 
@@ -87,7 +37,6 @@ export function useProjectFeed(projectId: string, onRemoved: () => void): Projec
   const listeners = useRef(new Set<SignalListener>());
   const removedCallback = useRef(onRemoved);
   removedCallback.current = onRemoved;
-  const [memory] = useState(createMemoryPulseSource);
   const [subscribe] = useState<Subscribe>(() => (listener: SignalListener) => {
     listeners.current.add(listener);
     return () => {
@@ -105,7 +54,6 @@ export function useProjectFeed(projectId: string, onRemoved: () => void): Projec
     setState(undefined);
     setRemoved(false);
     setError("");
-    memory.set(undefined);
 
     const emit = (next: ProjectFeedSignal) => {
       for (const listener of [...listeners.current]) {
@@ -155,10 +103,6 @@ export function useProjectFeed(projectId: string, onRemoved: () => void): Projec
             break;
           }
           if (frame.type === "end") break;
-          if (frame.type === "memory") {
-            memory.set(frame.memory);
-            continue;
-          }
           const step = foldProjectFrame(current, frame);
           if (step.gap) {
             resume = false;
@@ -189,9 +133,9 @@ export function useProjectFeed(projectId: string, onRemoved: () => void): Projec
       controller.abort();
       clearTimeout(retry);
     };
-  }, [projectId, memory]);
+  }, [projectId]);
 
-  return { state, error, removed, subscribe, memory };
+  return { state, error, removed, subscribe };
 }
 
 export function useNow(intervalMs: number) {

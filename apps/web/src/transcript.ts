@@ -947,14 +947,6 @@ export function toolSummary(step: ToolStep): string {
       return join(actionOperand("tasks"), text("taskId") ?? text("status"), text("filter"));
     case "tool_search":
       return join(text("query") ?? text("pattern"));
-    case "memory":
-    case "search":
-    case "zoom":
-      return (text("action") ?? step.name) === "search"
-        ? join(text("query"))
-        : typeof args.id === "number"
-          ? `${args.id}+${typeof args.n === "number" ? args.n : 1}`
-          : "";
     case "codemode":
       return Array.isArray(args.inspect)
         ? join(...args.inspect.filter((name) => typeof name === "string"))
@@ -1043,15 +1035,6 @@ export function toolAction(
   step?: Pick<ToolStep, "args" | "details"> & { status?: ToolStep["status"] },
 ) {
   const inProgress = toolInProgress(step?.status);
-  if (name === "memory" || name === "search" || name === "zoom") {
-    const kind = asRecord(step?.details).kind;
-    const action = asRecord(step?.args).action ?? name;
-    if (kind === "memory_search" || action === "search")
-      return inProgress ? "Searching memory" : "Searched memory";
-    if (kind === "memory_zoom" || action === "zoom")
-      return inProgress ? "Opening memory" : "Opened memory";
-    return inProgress ? "Recalling memory" : "Recalled memory";
-  }
   const manage = manageActions[name as keyof typeof manageActions];
   if (manage) {
     const action = asRecord(step?.args).action;

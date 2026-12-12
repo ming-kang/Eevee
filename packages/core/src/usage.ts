@@ -1,5 +1,5 @@
 import type { Context } from "@earendil-works/chord/context";
-import type { JsonRepresentation } from "@earendil-works/chord/json";
+import { copyJson, type JsonRepresentation } from "@earendil-works/chord/json";
 import type { Usage } from "@earendil-works/pi-ai";
 import {
   type ConversationId,
@@ -11,7 +11,6 @@ import {
   UsageDoc,
   type UsageState,
 } from "@earendil-works/pi-durable";
-import { accumulateUsage, addUsage, MemoryMetaDoc, PreTurnMemoryUsageDoc } from "@eevee/memory";
 import type {
   ProjectUsageRoles,
   DailyUsageBucket as ProtocolDailyUsageBucket,
@@ -23,8 +22,6 @@ import {
   type DailyUsageState,
 } from "./docs.ts";
 import { listStoredTickets } from "./ticket-ops.ts";
-
-export { addUsage };
 
 export type DailyUsageBucket = Readonly<ProtocolDailyUsageBucket>;
 
@@ -48,6 +45,61 @@ export type DailyUsageReader = DocumentReader & Pick<Harness, "conversation">;
 export type DailyUsageWriter = Pick<Harness, "commit">;
 
 const DAILY_ENTRY_PAGE_LIMIT = 500;
+
+function addUsage(
+  total: JsonRepresentation<Usage>,
+  usage: Usage | JsonRepresentation<Usage>,
+): void {
+  total.input += usage.input;
+  total.output += usage.output;
+  total.cacheRead += usage.cacheRead;
+  total.cacheWrite += usage.cacheWrite;
+  total.totalTokens += usage.totalTokens;
+  if (usage.cacheWrite1h !== undefined) {
+    total.cacheWrite1h = (total.cacheWrite1h ?? 0) + usage.cacheWrite1h;
+  }
+  if (usage.reasoning !== undefined) {
+    total.reasoning = (total.reasoning ?? 0) + usage.reasoning;
+  }
+  if (usage.imageOutput !== undefined) {
+    total.imageOutput = (total.imageOutput ?? 0) + usage.imageOutput;
+  }
+  total.cost.input += usage.cost.input;
+  total.cost.output += usage.cost.output;
+  total.cost.cacheRead += usage.cost.cacheRead;
+  total.cost.cacheWrite += usage.cost.cacheWrite;
+  total.cost.total += usage.cost.total;
+}
+
+export function accumulateUsage(
+  totals: Record<string, JsonRepresentation<Usage>>,
+  modelKey: string,
+  usage: Usage | JsonRepresentation<Usage>,
+): void {
+  const existing = Object.hasOwn(totals, modelKey) ? totals[modelKey] : undefined;
+  if (existing === undefined) {
+    const copy = copyJson(usage, {
+      omitUndefinedProperties: true,
+    }) as JsonRepresentation<Usage>;
+    try {
+      Object.defineProperty(totals, modelKey, {
+        value: copy,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    } catch (error) {
+      // Chord Draft proxies reject defineProperty while their set trap safely isolates reserved keys.
+      if (error instanceof TypeError && Object.isExtensible(totals)) {
+        totals[modelKey] = copy;
+      } else {
+        throw error;
+      }
+    }
+  } else {
+    addUsage(existing, usage);
+  }
+}
 
 function mergeModelUsage(
   models: Record<string, JsonRepresentation<Usage>>,
@@ -336,7 +388,7 @@ export async function projectUsage(
   routerConversationId: ConversationId,
   context: Context,
 ): Promise<{ usage: UsageState; byRole: ProjectUsageRoles }> {
-  const [total, router, workers, memoryMeta, preTurnMemory, compactionUsage] = await Promise.all([
+  const [total, router, workers, compactionUsage] = await Promise.all([
     harness.usage(context),
     harness.snapshot(UsageDoc, routerConversationId, context),
     listStoredTickets(harness, context).then((tickets) =>
@@ -348,16 +400,12 @@ export async function projectUsage(
         ),
       ),
     ),
-    harness.snapshot(MemoryMetaDoc, routerConversationId, context),
-    harness.snapshot(PreTurnMemoryUsageDoc, routerConversationId, context),
     harness.snapshot(CompactionUsageDoc, context),
   ]);
-  const dreamerUsage = [memoryMeta?.usage ?? {}, preTurnMemory?.usage ?? {}];
   const combined: UsageState = {
     models: cloneUsageRecord(total.models),
     tools: cloneUsageRecord(total.tools),
   };
-  for (const usage of dreamerUsage) mergeModelUsage(combined.models, usage);
   mergeModelUsage(combined.models, compactionUsage?.models ?? {});
   return {
     usage: combined,
@@ -366,7 +414,6 @@ export async function projectUsage(
       worker: usageRoleTotals(
         workers.flatMap((worker) => (worker ? [worker.models, worker.tools] : [])),
       ),
-      dreamer: usageRoleTotals(dreamerUsage),
       compaction: usageRoleTotals([compactionUsage?.models ?? {}]),
     },
   };

@@ -41,10 +41,6 @@ function stepActivity(step: Pick<ToolStep, "key" | "name" | "args">): Activity {
     case "ls":
     case "tool_search":
       return { category: "search", done: "Searched files" };
-    case "memory":
-    case "search":
-    case "zoom":
-      return { category: "memory", done: "Recalled memory" };
     case "note":
       return action === "edit"
         ? { category: "note-edit", done: "Updated notes" }

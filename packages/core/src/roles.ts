@@ -7,7 +7,6 @@ import type {
   ToolRegistration,
 } from "@earendil-works/pi-durable";
 import { AGENT_EXTENSIONS, BASE_EXTENSION, type ModelChoice } from "@eevee/agent";
-import { MEMORY_EXTENSION } from "@eevee/memory";
 import { DEFAULT_DISABLED_TOOLS, type ModelProfile } from "@eevee/protocol";
 import type { McpToolSource } from "./mcp-source.ts";
 
@@ -19,7 +18,7 @@ export const ROUTER_EXTENSIONS = [
   AGENT_EXTENSIONS.codemode,
   AGENT_EXTENSIONS.shellPaths,
   AGENT_EXTENSIONS.tasks,
-  MEMORY_EXTENSION,
+  AGENT_EXTENSIONS.cachedCompaction,
   ROUTER_EXTENSION,
 ] as const;
 
