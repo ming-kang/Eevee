@@ -1,4 +1,5 @@
 import type { TicketSummary as Ticket } from "@eevee/protocol";
+import type { LocaleKey } from "./i18n-core.ts";
 
 export type BoardSelection = { kind: "ticket"; id: string };
 
@@ -7,6 +8,23 @@ export const ACTIVE_TICKET_STATUSES: ReadonlySet<Ticket["status"]> = new Set([
   "stopping",
 ]);
 export const CLOSED_TICKET_STATUSES: ReadonlySet<Ticket["status"]> = new Set(["stopped", "done"]);
+
+export const TICKET_STATUS_LABELS = {
+  draft: "Draft",
+  running: "Running",
+  stopping: "Stopping",
+  review: "Ready for review",
+  blocked: "Blocked",
+  stopped: "Stopped",
+  failed: "Failed",
+  done: "Done",
+} as const satisfies Record<Ticket["status"], LocaleKey>;
+
+export const QUIET_TICKET_STATUSES: ReadonlySet<Ticket["status"]> = new Set([
+  "draft",
+  "stopped",
+  "done",
+]);
 
 export function isClosedTicket(ticket: Pick<Ticket, "status">) {
   return CLOSED_TICKET_STATUSES.has(ticket.status);

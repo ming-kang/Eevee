@@ -40,7 +40,19 @@
     border-color: var(--ev-accent);
     box-shadow: 0 0 0 3px var(--ev-accent-soft);
   }
-  input[type="checkbox"] { accent-color: var(--ev-accent); }
+  input[type="checkbox"]:not(.switch) {
+    @apply relative size-4 shrink-0 cursor-pointer appearance-none rounded-[5px] transition-colors disabled:cursor-default disabled:opacity-50;
+    background: var(--ev-control-bg);
+    box-shadow: inset 0 0 0 1.5px var(--ev-border-strong);
+  }
+  input[type="checkbox"]:not(.switch):checked { background: var(--ev-accent); box-shadow: none; }
+  input[type="checkbox"]:not(.switch):checked::after {
+    @apply absolute inset-0;
+    content: "";
+    background: var(--ev-accent-fg);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / 11px no-repeat;
+  }
+  :is(.ticket-todos, .today-row) input[type="checkbox"] { @apply rounded-full; corner-shape: round; }
   input[type="checkbox"].switch {
     @apply relative h-5 w-8 shrink-0 cursor-pointer appearance-none rounded-full transition-colors disabled:cursor-default disabled:opacity-50;
     corner-shape: round;
@@ -1044,11 +1056,10 @@
   .markdown :is(th, td):last-child { @apply pr-0; }
   .board-list { @apply flex-1 px-3.5 py-3; }
   .ticket-form {
-    @apply mb-3 grid gap-2 rounded-2xl border-0 p-2 transition-shadow;
-    --ev-stroke-color: var(--ev-border);
+    @apply mb-2 grid gap-2 rounded-xl border border-line p-2 transition-colors;
     background: var(--ev-input);
-    box-shadow: var(--ev-shadow-soft);
   }
+  .ticket-form:focus-within { border-color: var(--ev-border-strong); }
   .ticket-form[data-expanded="false"] { @apply p-1.5; }
   .ticket-quick-row { @apply flex items-center gap-1.5; }
   .ticket-quick-icon { @apply ml-1 size-4 shrink-0 text-subtle; }
@@ -1059,46 +1070,53 @@
     @apply h-8 max-w-44 rounded-lg border border-line bg-surface px-2 text-xs text-ink;
   }
   .ticket-form-actions { @apply ml-auto flex items-center gap-1.5; }
-  .ticket-card { @apply relative mb-2 flex items-start gap-2 border border-line pr-3 pl-3 transition-colors; border-radius: var(--ev-radius-card); }
-  .ticket-card { --ev-card-fill: var(--ev-surface); background: var(--ev-card-fill); }
-  .ticket-card:is(:hover, [aria-expanded="true"]) { --ev-card-fill: linear-gradient(var(--ev-hover), var(--ev-hover)), var(--ev-surface); }
-  .ticket-card:has(.ticket-open[aria-current="true"]) { --ev-card-fill: linear-gradient(var(--ev-selected), var(--ev-selected)), var(--ev-surface); border-color: var(--ev-border-strong); }
-  .ticket-head { @apply flex min-h-6 items-center gap-2; }
-  .ticket-head > .ticket-title { @apply flex-1; }
+  .ticket-row { @apply relative flex items-start gap-1.5 rounded-xl px-1.5 transition-colors; }
+  .ticket-row:hover { background: var(--ev-hover); }
+  .ticket-row:has(.ticket-open[aria-current="true"]) { background: var(--ev-selected); }
+  .ticket-row[data-dragging="true"] { @apply opacity-50; }
+  .ticket-row[data-drop-target="true"] { box-shadow: inset 0 2px 0 var(--ev-accent); }
+  .ticket-open { @apply grid min-w-0 flex-1 gap-0.5 py-2 pr-1 text-left; }
+  .ticket-head { @apply flex min-h-6 min-w-0 items-center gap-2; }
+  .ticket-title { @apply min-w-0 flex-1 truncate text-sm text-ink; }
+  .ticket-row:is([data-status="done"], [data-status="stopped"]) .ticket-title { @apply text-muted; }
   .ticket-pinned-mark { @apply size-3 shrink-0 text-accent; }
-  .ticket-meta { @apply mt-1.5 flex min-w-0 items-center gap-3 text-xs text-subtle empty:hidden; }
-  .ticket-meta > .ticket-usage { @apply text-subtle; }
+  .ticket-age { @apply shrink-0 text-xs text-subtle tabular-nums; }
+  .ticket-line { @apply flex min-w-0 items-baseline gap-1.5 text-xs leading-5; }
+  .ticket-preview { @apply min-w-0 truncate text-muted; }
+  .ticket-status { @apply shrink-0 text-xs font-medium text-muted; }
+  .ticket-status:is([data-status="running"], [data-status="stopping"], [data-status="review"]) { color: var(--ev-accent); }
+  .ticket-status[data-status="blocked"] { color: var(--ev-warning); }
+  .ticket-status[data-status="failed"] { color: var(--ev-danger); }
+  .ticket-status + .ticket-preview::before { @apply mr-1.5; content: "·"; }
   .ticket-todo-count { @apply inline-flex shrink-0 items-center gap-1 tabular-nums; }
   .ticket-todo-count > svg { @apply size-3.5; }
   .ticket-usage { @apply shrink-0 text-xs text-muted tabular-nums whitespace-nowrap; }
-  .ticket-tasks { @apply inline-flex items-center gap-1 text-xs text-muted; }
-  .ticket-tasks > svg { @apply size-3.5; }
-  .ticket-tasks[data-failed="true"] { color: var(--ev-danger); }
-  .ticket-toggle { @apply rounded-full can-hover-or-open:text-accent; }
-  .ticket-toggle[data-status="done"] { @apply text-accent; }
-  .ticket-card .ticket-toggle { @apply mt-2; }
-  .ticket-grip { @apply absolute top-2.5 left-0 h-6 w-3 min-w-3 cursor-grab text-subtle opacity-0 transition-opacity can-hover-or-open:text-ink active:cursor-grabbing; }
+  .ticket-toggle { @apply rounded-full text-subtle; }
+  .ticket-toggle:is([data-status="running"], [data-status="stopping"], [data-status="review"]) { color: var(--ev-accent); }
+  .ticket-toggle[data-status="blocked"] { color: var(--ev-warning); }
+  .ticket-toggle[data-status="failed"] { color: var(--ev-danger); }
+  .ticket-toggle:is([data-status="running"], [data-status="stopping"]) > .ticket-state { animation: ev-spin 1.6s linear infinite; }
+  .ticket-done-hint { @apply hidden; }
+  @media (hover: hover) {
+    .ticket-toggle:not(:disabled):hover > .ticket-state { @apply hidden; }
+    .ticket-toggle:not(:disabled):hover > .ticket-done-hint { @apply block text-accent; }
+  }
+  .ticket-row .ticket-toggle { @apply mt-1.5; }
+  .ticket-grip { @apply absolute top-2.5 -left-3 h-6 w-3 min-w-3 cursor-grab text-subtle opacity-0 transition-opacity can-hover-or-open:text-ink active:cursor-grabbing; }
   .ticket-grip > svg { @apply size-3.5; }
-  .ticket-card:hover .ticket-grip, .ticket-grip:focus-visible { @apply opacity-100; }
-  .ticket-pin { @apply pointer-events-none absolute top-2.5 right-2 size-6 text-subtle opacity-0 transition-opacity can-hover-or-open:text-ink; background: var(--ev-card-fill); }
-  .ticket-card:hover .ticket-pin, .ticket-pin:focus-visible { @apply pointer-events-auto opacity-100; }
+  .ticket-row:hover .ticket-grip, .ticket-grip:focus-visible { @apply opacity-100; }
+  .ticket-pin { @apply pointer-events-none absolute top-1.5 right-1 size-7 text-subtle opacity-0 transition-opacity can-hover-or-open:text-ink; }
+  .ticket-row:hover .ticket-pin, .ticket-pin:focus-visible { @apply pointer-events-auto opacity-100; }
+  .ticket-row:has(.ticket-pin) :is(:hover, :focus-within) .ticket-age, .ticket-row:has(.ticket-pin):hover .ticket-age { @apply invisible; }
   .ticket-pin[data-pinned="true"] { @apply text-accent; }
-  .ticket-card[data-dragging="true"] { @apply opacity-50; }
-  .ticket-card[data-drop-target="true"] { box-shadow: inset 0 2px 0 var(--ev-accent); }
-  .ticket-card[data-worker-status="failed"] { border-left: 2px solid var(--ev-danger); }
-  .ticket-open { @apply min-w-0 flex-1 rounded-lg py-2.5 pr-1 text-left; }
-  .ticket-title { @apply text-sm font-medium text-ink; }
-  .ticket-card[data-status="done"] .ticket-title { @apply text-muted; }
-  .ticket-progress { @apply mt-0.5 line-clamp-2 wrap-anywhere text-xs leading-relaxed text-muted; }
-  .ticket-last { @apply flex min-w-0 flex-1 items-center gap-2 rounded text-xs text-subtle; }
-  .ticket-last-time { @apply ml-auto shrink-0 tabular-nums; }
-  .ticket-last[data-fresh="true"] { animation: ticket-last-flash 1600ms var(--ev-ease-out); }
-  @keyframes ticket-last-flash { from { background: var(--ev-accent-soft); } to { background: transparent; } }
-  .board-done { @apply mt-3 border-t border-line pt-2; }
+  .board-done { @apply mt-4; }
+  .board-group { @apply mb-1 flex min-h-8 items-center gap-1 rounded-lg px-2 text-sm text-muted can-hover-or-open:text-ink; }
+  .board-group-count { @apply text-subtle tabular-nums; }
+  .board-group > svg { @apply size-3.5 text-subtle transition-transform; }
+  .board-group[aria-expanded="false"] > svg { @apply -rotate-90; }
   .ticket-disclosure { @apply flex min-h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-xs font-medium text-muted can-hover-or-open:bg-fill; }
   .ticket-disclosure > svg { @apply size-3.5 transition-transform; }
   .ticket-disclosure[aria-expanded="true"] > svg { @apply rotate-90; }
-  .board-done .ticket-disclosure { @apply mb-1.5; }
   .board-detail { @apply overflow-hidden bg-canvas; }
   .board-detail-tools { @apply flex shrink-0 items-center gap-1.5; }
   .board-detail:not([data-expanded="true"]) .board-detail-tools { @apply h-(--ev-subheader-h) border-b border-line bg-canvas px-3; }
@@ -1108,9 +1126,16 @@
   .board-detail-meta { @apply flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-subtle empty:hidden; }
   .board-detail-meta > .ticket-usage { @apply text-subtle; }
   .ticket-todos { @apply grid gap-px; }
+  .ticket-todos li { @apply relative; }
+  .ticket-todos li:not(:last-child)::after {
+    @apply absolute top-[1.625rem] -bottom-1.5 left-3.5;
+    content: "";
+    width: var(--ev-hairline);
+    background: var(--ev-border-strong);
+  }
   .ticket-todos label { @apply flex cursor-pointer items-start gap-2.5 rounded-lg px-1.5 py-1 text-sm leading-6 font-normal text-ink transition-colors; }
   .ticket-todos label:hover { background: var(--ev-hover); }
-  .ticket-todos input[type="checkbox"] { @apply mt-1 size-4 shrink-0 cursor-pointer; }
+  .ticket-todos input[type="checkbox"] { @apply mt-1; }
   .ticket-todos li[data-done="true"] label > span { @apply text-muted line-through; text-decoration-color: var(--ev-caption); }
   .board-back { @apply gap-1 rounded-lg pr-2 text-xs text-muted can-hover-or-open:bg-fill; }
   .board-context { @apply grid grid-cols-1 gap-2 px-4 pb-3; }
@@ -1180,7 +1205,7 @@
   .today-fold { @apply size-8 shrink-0; }
   .today-fold svg { @apply transition-transform; }
   .today-fold[aria-expanded="true"]:not(:hover) { background: transparent; }
-  .today-row input[type="checkbox"] { @apply mt-2 size-4 shrink-0; }
+  .today-row input[type="checkbox"] { @apply mt-2; }
   input.today-text { @apply rounded-md border-0 px-1.5 py-1.5 text-sm; background: transparent; }
   input.today-text:focus { background: var(--ev-control-bg); }
   input.today-text[data-done="true"] { @apply text-subtle line-through; }

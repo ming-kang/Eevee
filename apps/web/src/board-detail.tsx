@@ -21,7 +21,7 @@ import {
   useState,
 } from "react";
 import { api, errorMessage, useAction, useQuery } from "./api.ts";
-import { TicketStatusChip, TicketToggle } from "./board-shared.tsx";
+import { TicketStatus, TicketToggle } from "./board-shared.tsx";
 import { Transcript, useConversation } from "./conversation.tsx";
 import { ticketDraftKey } from "./drafts.ts";
 import { useI18n } from "./i18n.tsx";
@@ -572,7 +572,7 @@ function BoardDetailView({
         <div className="board-detail-heading">
           <h2>{ticket.title}</h2>
           <div className="board-detail-meta">
-            <TicketStatusChip status={ticket.status} />
+            <TicketStatus status={ticket.status} />
             {ticket.todos.length > 0 && (
               <span className="ticket-todo-count" title={t("To-dos")}>
                 <ListChecks aria-hidden="true" />

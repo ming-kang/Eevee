@@ -273,14 +273,17 @@ function Custom({
         </div>
         <details className="provider-advanced">
           <summary>{t("Advanced options")}</summary>
-          <label className="flex items-center">
+          <label className="settings-switch">
+            {t("Send authorization header")}
             <input
               type="checkbox"
+              role="switch"
+              aria-checked={authHeader}
+              className="switch"
               name="authHeader"
               checked={authHeader}
               onChange={(event) => setAuthHeader(event.target.checked)}
-            />{" "}
-            {t("Send authorization header")}
+            />
           </label>
           <p className="font-medium">{t("Custom headers")}</p>
           <HeadersEditor

@@ -1,7 +1,7 @@
 import type { TicketSummary } from "@eevee/protocol";
 import { ArrowRight, ChevronDown, FilePen } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { TicketStatusChip } from "./board-shared.tsx";
+import { TicketStatus } from "./board-shared.tsx";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import type { QuoteAnchor } from "./quote.ts";
@@ -97,7 +97,7 @@ function ReportCard({
         <span className="report-heading">
           <span className="report-title">{report.title ?? report.ticketId}</span>
           {TICKET_STATUSES.has(report.status) && (
-            <TicketStatusChip status={report.status as TicketSummary["status"]} />
+            <TicketStatus status={report.status as TicketSummary["status"]} />
           )}
         </span>
         <span className="notice-header-end">

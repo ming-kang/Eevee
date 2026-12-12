@@ -880,14 +880,17 @@ function McpForm({
               onChange={(value) => update({ exposure: value })}
             />
           </div>
-          <label className="flex items-center gap-2">
+          <label className="settings-switch">
+            {t("Enabled")}
             <input
               type="checkbox"
+              role="switch"
+              aria-checked={form.enabled}
+              className="switch"
               name="mcpEnabled"
               checked={form.enabled}
               onChange={(event) => update({ enabled: event.target.checked })}
-            />{" "}
-            {t("Enabled")}
+            />
           </label>
         </SettingsForm>
       )}

@@ -11,6 +11,7 @@ import {
   RECENT_TASK_MS,
   routerStripTasks,
   seedStripTasks,
+  shortAge,
   stripSummary,
   taskLabel,
   ticketDetailKey,
@@ -205,4 +206,15 @@ test("ticket detail key changes on revision, status and run", () => {
   assert.equal(ticketDetailKey(ticket), "3:running:2");
   assert.notEqual(ticketDetailKey({ ...ticket, status: "review" }), ticketDetailKey(ticket));
   assert.equal(ticketDetailKey({ revision: 1, status: "draft" }), "1:draft:0");
+});
+
+test("short ages read like 5m, 5h and 3d, and show a date after a week", () => {
+  const now = new Date(2026, 11, 12, 12).getTime();
+  const minute = 60_000;
+  assert.equal(shortAge(now - 10_000, now, "en"), "now");
+  assert.equal(shortAge(now - 5 * minute, now, "en"), "5m");
+  assert.equal(shortAge(now - 5 * 60 * minute, now, "en"), "5h");
+  assert.equal(shortAge(now - 3 * 24 * 60 * minute, now, "en"), "3d");
+  assert.equal(shortAge(new Date(2026, 10, 2).getTime(), now, "en"), "Nov 2");
+  assert.equal(shortAge(now - 5 * 60 * minute, now, "zh-CN"), "5小时");
 });

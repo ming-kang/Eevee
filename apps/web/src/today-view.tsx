@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { memo, useCallback, useEffect, useState } from "react";
 import { api, useAction, useQuery } from "./api.ts";
-import { TicketStatusChip } from "./board-shared.tsx";
+import { TicketStatus } from "./board-shared.tsx";
 import { useI18n } from "./i18n.tsx";
 import { showToast } from "./toast.tsx";
 import {
@@ -154,7 +154,7 @@ function TodayMentions({
             onClick={() => openTicket?.(id)}
           >
             <span className="truncate">{ticket.title}</span>
-            <TicketStatusChip status={ticket.status} />
+            <TicketStatus status={ticket.status} />
           </button>
         );
       })}

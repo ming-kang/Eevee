@@ -1,10 +1,9 @@
 import type { ProjectSummary, TicketSummary as Ticket, TodaySummary } from "@eevee/protocol";
 import {
-  ChevronRight,
+  ChevronDown,
   FileText,
   GripVertical,
   KanbanSquare,
-  ListChecks,
   PanelRightClose,
   Pin,
   PinOff,
@@ -22,7 +21,7 @@ import {
   useState,
 } from "react";
 import { api, useAction, useQuery } from "./api.ts";
-import type { BoardSelection } from "./board.ts";
+import { type BoardSelection, QUIET_TICKET_STATUSES } from "./board.ts";
 import {
   type BoardOrder,
   loadBoardOrder,
@@ -33,18 +32,14 @@ import {
   stepTicket,
   togglePin,
 } from "./board-order.ts";
-import {
-  TicketLastEvent,
-  TicketStatusChip,
-  TicketTaskBadge,
-  TicketToggle,
-} from "./board-shared.tsx";
+import { TicketStatus, TicketToggle } from "./board-shared.tsx";
 import type { DocumentTabs } from "./document-tabs.ts";
 import { Documents } from "./documents.tsx";
 import { useI18n } from "./i18n.tsx";
 import { plainText } from "./markdown-text.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
-import { TicketUsageBadge, useTicketUsage } from "./ticket-usage.tsx";
+import { useNow } from "./project-events.tsx";
+import { shortAge } from "./project-events-core.ts";
 import { showToast } from "./toast.tsx";
 import { ErrorLine } from "./ui.tsx";
 
@@ -53,6 +48,8 @@ const tabs = [
   ["board", "Board", KanbanSquare],
 ] as const;
 type Tab = (typeof tabs)[number][0];
+
+const AGE_TICK_MS = 30_000;
 
 function Board({
   projectId,
@@ -69,7 +66,7 @@ function Board({
   creating: boolean;
   setCreating: (creating: boolean) => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [profile, setProfile] = useState("");
@@ -83,7 +80,7 @@ function Board({
     if (creating) titleInput.current?.focus({ preventScroll: true });
   }, [creating]);
   const action = useAction();
-  const usage = useTicketUsage(projectId);
+  const now = useNow(AGE_TICK_MS);
   const [boardOrder, setBoardOrder] = useState<BoardOrder>(() => loadBoardOrder(projectId));
   const [dragId, setDragId] = useState<string>();
   const [dropId, setDropId] = useState<string>();
@@ -135,10 +132,11 @@ function Board({
 
   function ticketCard(ticket: Ticket, reorderable = false) {
     const preview = plainText(ticket.progress?.trim() || ticket.preview || "");
+    const loud = !QUIET_TICKET_STATUSES.has(ticket.status);
     const pinned = boardOrder.pinned.includes(ticket.id);
     return (
       <article
-        className="ticket-card"
+        className="ticket-row"
         data-status={ticket.status}
         data-dragging={(reorderable && dragId === ticket.id) || undefined}
         data-drop-target={
@@ -216,22 +214,18 @@ function Board({
           onClick={() => open({ kind: "ticket", id: ticket.id })}
         >
           <span className="ticket-head">
-            <span className="ticket-title truncate">{ticket.title}</span>
+            <span className="ticket-title">{ticket.title}</span>
             {pinned && <Pin className="ticket-pinned-mark" aria-label={t("Unpin ticket")} />}
-            {ticket.status !== "draft" && <TicketStatusChip status={ticket.status} />}
+            <time className="ticket-age" dateTime={new Date(ticket.updatedAt).toISOString()}>
+              {shortAge(ticket.updatedAt, now, locale)}
+            </time>
           </span>
-          {preview && <span className="ticket-progress">{preview}</span>}
-          <span className="ticket-meta">
-            {ticket.todos.length > 0 && (
-              <span className="ticket-todo-count" title={t("To-dos")}>
-                <ListChecks aria-hidden="true" />
-                {ticket.todos.filter((todo) => todo.done).length}/{ticket.todos.length}
-              </span>
-            )}
-            <TicketTaskBadge ticket={ticket} />
-            <TicketUsageBadge usage={usage[ticket.id]} />
-            {ticket.last && <TicketLastEvent event={ticket.last} />}
-          </span>
+          {(loud || preview) && (
+            <span className="ticket-line">
+              {loud && <TicketStatus status={ticket.status} />}
+              {preview && <span className="ticket-preview">{preview}</span>}
+            </span>
+          )}
         </button>
         {reorderable && (
           <button
@@ -362,11 +356,13 @@ function Board({
         <section className="board-done" aria-label={t("Closed tickets")}>
           <button
             type="button"
-            className="ticket-disclosure"
+            className="board-group"
             aria-expanded={showDone}
             onClick={() => setDoneOpen(!showDone)}
           >
-            <ChevronRight /> {t("Closed ({count})", { count: doneTickets.length })}
+            {t("Closed")}
+            <span className="board-group-count">· {doneTickets.length}</span>
+            <ChevronDown />
           </button>
           {showDone && doneTickets.map((ticket) => ticketCard(ticket))}
         </section>

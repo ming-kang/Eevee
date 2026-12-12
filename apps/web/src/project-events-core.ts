@@ -237,6 +237,24 @@ export function relativeTime(at: number, now: number, locale: string): string {
   return format.format(Math.round(seconds / 86_400), "day");
 }
 
+const AGE_UNITS = [
+  ["day", 86_400],
+  ["hour", 3600],
+  ["minute", 60],
+] as const;
+
+export function shortAge(at: number, now: number, locale: string): string {
+  const seconds = Math.max(0, Math.round((now - at) / 1000));
+  if (seconds < 45)
+    return new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(0, "second");
+  if (seconds >= 7 * 86_400)
+    return new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(at);
+  const [unit, size] = AGE_UNITS.find(([, size]) => seconds >= size) ?? AGE_UNITS[2];
+  return new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay: "narrow" }).format(
+    Math.max(1, Math.round(seconds / size)),
+  );
+}
+
 export type StripTaskEnd = {
   readonly at: number;
   readonly status: string;
