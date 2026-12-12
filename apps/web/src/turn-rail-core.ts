@@ -1,3 +1,4 @@
+import { plainText } from "./markdown-text.ts";
 import type { TranscriptItem } from "./transcript.ts";
 
 export type TurnPreview = { key: string; question: string; answer: string };
@@ -5,26 +6,17 @@ export type TurnPreview = { key: string; question: string; answer: string };
 const QUESTION_CHARS = 160;
 const ANSWER_CHARS = 280;
 
-export function previewText(text: string, max: number): string {
-  return text
-    .replace(/```[\s\S]*?(```|$)/g, " ")
-    .replace(/[#*_`>|[\]]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, max);
-}
-
 export function turnPreviews(items: readonly TranscriptItem[]): TurnPreview[] {
   const turns: TurnPreview[] = [];
   for (const item of items) {
     if (item.kind === "user") {
-      const question = previewText(item.text, QUESTION_CHARS);
+      const question = plainText(item.text).slice(0, QUESTION_CHARS);
       if (question) turns.push({ key: item.key, question, answer: "" });
       continue;
     }
     const current = turns.at(-1);
     if (!current || current.answer || item.kind !== "assistant" || item.interim) continue;
-    current.answer = previewText(item.text, ANSWER_CHARS);
+    current.answer = plainText(item.text).slice(0, ANSWER_CHARS);
   }
   return turns;
 }
@@ -37,4 +29,14 @@ export function activeTurnIndex(tops: readonly number[], anchor: number, atEnd: 
     if (top <= anchor) active = index;
   });
   return active;
+}
+
+export function revealScrollTop(
+  scrollTop: number,
+  viewHeight: number,
+  top: number,
+  height: number,
+) {
+  if (top >= scrollTop && top + height <= scrollTop + viewHeight) return scrollTop;
+  return Math.max(0, top - (viewHeight - height) / 2);
 }

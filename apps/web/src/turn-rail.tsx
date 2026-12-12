@@ -1,7 +1,7 @@
 import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "./i18n.tsx";
 import type { TranscriptItem } from "./transcript.ts";
-import { activeTurnIndex, turnPreviews } from "./turn-rail-core.ts";
+import { activeTurnIndex, revealScrollTop, turnPreviews } from "./turn-rail-core.ts";
 
 const READING_ANCHOR = 0.3;
 const END_SLACK_PX = 8;
@@ -20,6 +20,7 @@ export function TurnRail({
   const [active, setActive] = useState(-1);
   const [hover, setHover] = useState<{ index: number; top: number }>();
   const railRef = useRef<HTMLDivElement>(null);
+  const navRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     const panel = scrollRef.current;
@@ -51,6 +52,18 @@ export function TurnRail({
     };
   }, [scrollRef, turns]);
 
+  useEffect(() => {
+    const nav = navRef.current;
+    const tick = nav?.children[active];
+    if (!nav || !(tick instanceof HTMLElement)) return;
+    nav.scrollTop = revealScrollTop(
+      nav.scrollTop,
+      nav.clientHeight,
+      tick.offsetTop - nav.offsetTop,
+      tick.offsetHeight,
+    );
+  }, [active]);
+
   if (turns.length < 2) return null;
   const focus = hover?.index ?? active;
   const preview = hover ? turns[hover.index] : undefined;
@@ -61,7 +74,11 @@ export function TurnRail({
   };
   return (
     <div className="turn-rail" ref={railRef}>
-      <nav aria-label={t("Conversation turns")} onMouseLeave={() => setHover(undefined)}>
+      <nav
+        ref={navRef}
+        aria-label={t("Conversation turns")}
+        onMouseLeave={() => setHover(undefined)}
+      >
         {turns.map((turn, index) => (
           <button
             key={turn.key}

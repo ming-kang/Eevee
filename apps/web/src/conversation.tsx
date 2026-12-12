@@ -4,17 +4,7 @@ import {
   parseConversationView,
 } from "@eevee/protocol";
 import type { ConversationStreamEvent } from "@eevee/protocol/client";
-import {
-  ArrowDown,
-  ArrowRight,
-  ChevronDown,
-  ChevronUp,
-  List,
-  Reply,
-  Search,
-  X,
-} from "lucide-react";
-import { marked, type Tokens } from "marked";
+import { ArrowDown, ArrowRight, ChevronDown, ChevronUp, Reply, Search, X } from "lucide-react";
 import {
   memo,
   type ReactNode,
@@ -445,22 +435,6 @@ function findTarget(panel: HTMLElement | null, key: string) {
   return panel?.querySelector<HTMLElement>(`[data-transcript-key="${CSS.escape(key)}"]`);
 }
 
-function outlineItems(items: readonly TranscriptItem[]) {
-  return items.flatMap((item) => {
-    if (item.kind === "user" && item.text.trim())
-      return [{ key: item.key, text: item.text.trim().split("\n")[0] ?? "", heading: -1 }];
-    if (item.kind !== "assistant" || item.streaming) return [];
-    return marked
-      .lexer(item.text)
-      .filter((token): token is Tokens.Heading => token.type === "heading")
-      .map((token, heading) => ({
-        key: item.key,
-        text: token.text,
-        heading,
-      }));
-  });
-}
-
 const extractLeadingQuote = (text: string) => splitLeadingQuote(text).quote;
 
 const SettledRows = memo(function SettledRows({ rows }: { rows: readonly ReactNode[] }) {
@@ -546,7 +520,6 @@ export const Transcript = memo(function Transcript({
     () => splitLiveTranscript(settledTranscript, live),
     [settledTranscript, live],
   );
-  const outline = useMemo(() => outlineItems(settledTranscript.finalItems), [settledTranscript]);
   const quoteTargets = useMemo(
     () =>
       mode === "chat"
@@ -716,16 +689,6 @@ export const Transcript = memo(function Transcript({
     window.clearTimeout(flashTimer.current);
     flashTimer.current = window.setTimeout(() => setFlashingKey(undefined), 1500);
   }, []);
-  function jumpToOutline(key: string, heading: number) {
-    const target = findTarget(ref.current, key);
-    const element =
-      heading < 0
-        ? target
-        : target?.querySelectorAll<HTMLElement>(".markdown > :is(h1, h2, h3, h4, h5, h6)")[heading];
-    if (!element) return;
-    nearEnd.current = false;
-    scrollToItem(element, true);
-  }
   const before = older[0]?.id ?? view?.entries[0]?.id;
   const chat = mode === "chat";
   const conversationId = view?.conversation.id;
@@ -1010,32 +973,7 @@ export const Transcript = memo(function Transcript({
           <ArrowDown />
         </button>
       )}
-      {chat && (
-        <TurnRail items={settledTranscript.finalItems} scrollRef={ref} onJump={jumpToMessage} />
-      )}
-      {outline.length > 1 && (
-        <details className="conversation-outline">
-          <summary aria-label={t("Conversation outline")} title={t("Conversation outline")}>
-            <List />
-          </summary>
-          <nav aria-label={t("Conversation outline")}>
-            {outline.map(({ key, text, heading }) => (
-              <button
-                key={`${key}:${heading}`}
-                type="button"
-                data-heading={heading >= 0 || undefined}
-                title={text}
-                onClick={(event) => {
-                  event.currentTarget.closest("details")?.removeAttribute("open");
-                  jumpToOutline(key, heading);
-                }}
-              >
-                {text}
-              </button>
-            ))}
-          </nav>
-        </details>
-      )}
+      <TurnRail items={settledTranscript.finalItems} scrollRef={ref} onJump={jumpToMessage} />
     </div>
   );
 });

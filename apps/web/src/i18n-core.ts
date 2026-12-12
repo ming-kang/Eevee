@@ -89,7 +89,6 @@ const zhCN = {
   "Next match": "下一处",
   "Close find": "关闭查找",
   "Conversation turns": "对话轮次",
-  "Conversation outline": "对话大纲",
   "Earlier messages": "更早的消息",
   References: "引用",
   Attachment: "附件",

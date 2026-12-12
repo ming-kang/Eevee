@@ -73,7 +73,6 @@
     .project-popover,
     .worker-tasks-list,
     .worker-task-tail,
-    .conversation-outline > nav,
     .composer-queue,
     .sheet-strip,
     .ticket-banner,
@@ -207,13 +206,13 @@
     @apply absolute top-[calc(100%+0.25rem)] left-0 right-0 max-h-[50vh] overflow-auto rounded-2xl p-1;
     animation: ev-rise var(--ev-fast) var(--ev-ease-out);
   }
-  :is(.project-popover, .suggestions, .conversation-outline > nav, .picker-surface) {
+  :is(.project-popover, .suggestions, .picker-surface) {
     --ev-stroke-color: var(--ev-border-faint);
     background: var(--ev-menu-fill);
     backdrop-filter: var(--ev-menu-filter);
     box-shadow: var(--ev-shadow-prominent);
   }
-  :root[data-theme="dark"] :is(.project-popover, .suggestions, .conversation-outline > nav, .picker-surface) {
+  :root[data-theme="dark"] :is(.project-popover, .suggestions, .picker-surface) {
     --ev-stroke-color: var(--ev-border-strong);
   }
   .project-popover .project-avatar { @apply size-6; }
@@ -676,7 +675,7 @@
     corner-shape: round;
     color: var(--ev-accent-fg);
   }
-  .conversation-outline, .turn-rail { display: none; }
+  .turn-rail { display: none; }
   @container (min-width: 860px) {
     .turn-rail { @apply absolute top-1/2 left-3 z-10 block -translate-y-1/2; }
     .turn-rail > nav { @apply flex max-h-[60vh] flex-col items-start overflow-y-auto overscroll-contain py-1; scrollbar-width: none; }
@@ -695,14 +694,6 @@
     }
     .turn-rail-preview > strong { @apply truncate text-sm font-medium text-ink; }
     .turn-rail-preview > span { @apply line-clamp-3 text-xs leading-5 text-muted; }
-    .conversation-outline { @apply absolute right-3 top-[calc(var(--ev-header-h)+0.25rem)] z-10 block text-xs; }
-    .conversation-outline > summary { @apply ml-auto grid size-8 list-none place-items-center rounded-lg text-subtle can-hover-or-open:text-ink; }
-    .conversation-outline > summary:is(:hover, [aria-expanded="true"]) { background: var(--ev-hover); }
-    .conversation-outline > summary > svg { @apply size-4; }
-    .conversation-outline > nav { @apply absolute right-0 mt-1 grid max-h-[55vh] w-60 overflow-auto rounded-2xl p-1; }
-    .conversation-outline button { @apply truncate rounded-xl px-2.5 py-1.5 text-left text-ink; }
-    .conversation-outline button:hover { background: var(--ev-hover); }
-    .conversation-outline button[data-heading="true"] { @apply pl-4 text-muted; }
   }
   .router { container-type: inline-size; }
   .composer-dock { display: contents; }
