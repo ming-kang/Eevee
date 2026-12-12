@@ -458,9 +458,8 @@ export function createMemoryExtension(options: MemoryExtensionOptions): Extensio
     }
     const lines = hits.map((hit) => {
       const line = `${hit.index}+1|${hit.kind} · ${formatTime(hit.at)}|${hit.snippet}`;
-      if (hit.text.length <= 512) return line;
-      const start = Math.max(0, Math.min(hit.snippetStart - 136, hit.text.length - 512));
-      return `${line}\n  zoom id=${hit.index} offset=${start} length=512`;
+      if (!hit.zoom) return line;
+      return `${line}\n  zoom id=${hit.index} offset=${hit.zoom.offset} length=${hit.zoom.length}`;
     });
     const { nextBefore } = page;
     const more = page.ranked && page.more;

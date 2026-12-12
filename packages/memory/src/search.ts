@@ -26,7 +26,7 @@ export type MemorySearchOptions = {
 
 export type SearchHit = Leaf & {
   readonly snippet: string;
-  readonly snippetStart: number;
+  readonly zoom?: { readonly offset: number; readonly length: number };
   readonly matches: MemorySearchMatchOffset[];
   readonly snapshot: number;
 };
@@ -80,6 +80,7 @@ type Ranked = Candidate & {
 };
 
 const SNIPPET_CHARS = 240;
+const ZOOM_WINDOW = 512;
 const BM25_K1 = 1.2;
 const BM25_B = 0.75;
 const LOOSE_WEIGHT = 0.5;
@@ -207,7 +208,14 @@ function snippetAround(text: string, at: number, length: number) {
   const start = Math.min(latest, Math.max(0, center - Math.floor(SNIPPET_CHARS / 2)));
   const slice = text.slice(start, start + SNIPPET_CHARS);
   return {
-    snippetStart: start,
+    ...(text.length > ZOOM_WINDOW
+      ? {
+          zoom: {
+            offset: Math.max(0, Math.min(center - ZOOM_WINDOW / 2, text.length - ZOOM_WINDOW)),
+            length: ZOOM_WINDOW,
+          },
+        }
+      : {}),
     snippet: `${start > 0 ? "…" : ""}${oneLine(slice)}${start + SNIPPET_CHARS < text.length ? "…" : ""}`,
   };
 }
