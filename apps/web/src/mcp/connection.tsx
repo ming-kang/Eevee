@@ -9,7 +9,12 @@ import { useI18n } from "../i18n.tsx";
 import { HeadersEditor } from "../providers/fields.tsx";
 import { SettingsForm } from "../settings-form.tsx";
 import { globalMcp } from "./client.ts";
-import { type McpFormState, mcpConfigFromForm, mcpFormFromConfig } from "./form.ts";
+import {
+  type McpFormState,
+  mcpConfigFromForm,
+  mcpFormFromConfig,
+  parseMcpServersJson,
+} from "./form.ts";
 
 export function McpConnection({
   name: savedName,
@@ -179,6 +184,37 @@ export function McpConnection({
           onChange={(event) => update({ description: event.target.value })}
         />
       </label>
+    </SettingsForm>
+  );
+}
+
+export function McpImport({ saved }: { saved: (name: string) => void }) {
+  const { t } = useI18n();
+  const [text, setText] = useState("");
+  return (
+    <SettingsForm
+      label="Add servers"
+      values={text}
+      save={async () => {
+        const servers = Object.entries(parseMcpServersJson(text, t)).map(
+          ([name, config]) =>
+            [name, parseWithSchema(McpServerEntryInputSchema, config, name)] as const,
+        );
+        for (const [name, config] of servers) await globalMcp.upsertServer(name, { config });
+        const [first] = servers;
+        if (first) saved(first[0]);
+      }}
+    >
+      <textarea
+        name="mcpJson"
+        className="font-mono"
+        rows={12}
+        spellCheck={false}
+        aria-label={t("JSON")}
+        placeholder={'{ "mcpServers": { … } }'}
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+      />
     </SettingsForm>
   );
 }

@@ -5,7 +5,7 @@ import { useQuery } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
 import { ErrorLine } from "../ui.tsx";
 import { globalMcp } from "./client.ts";
-import { McpConnection } from "./connection.tsx";
+import { McpConnection, McpImport } from "./connection.tsx";
 import { McpServerPane, McpStatusDot } from "./server.tsx";
 
 export function McpTab() {
@@ -18,12 +18,17 @@ export function McpTab() {
   }, [data]);
   const state = data ?? latest;
   const [selection, setSelection] = useState<string | null>();
+  const [mode, setMode] = useState<"form" | "json">("form");
   const names = state
     ? [...new Set([...Object.keys(state.servers), ...state.status.map(({ name }) => name)])]
     : [];
   const selected =
     selection === null ? undefined : (names.find((name) => name === selection) ?? names[0]);
   const refresh = () => setRevision((value) => value + 1);
+  const added = (name: string) => {
+    setSelection(name);
+    refresh();
+  };
   return (
     <div className="settings-split">
       <aside className="settings-split-list" aria-label={t("MCP")}>
@@ -69,13 +74,21 @@ export function McpTab() {
             <>
               <header className="settings-split-head">
                 <h4 className="settings-split-title">{t("New server")}</h4>
+                <fieldset className="segments" aria-label={t("New server")}>
+                  {(["form", "json"] as const).map((item) => (
+                    <button
+                      key={item}
+                      type="button"
+                      className="tab"
+                      aria-pressed={mode === item}
+                      onClick={() => setMode(item)}
+                    >
+                      {t(item === "form" ? "Form" : "JSON")}
+                    </button>
+                  ))}
+                </fieldset>
               </header>
-              <McpConnection
-                saved={(name) => {
-                  setSelection(name);
-                  refresh();
-                }}
-              />
+              {mode === "form" ? <McpConnection saved={added} /> : <McpImport saved={added} />}
             </>
           ) : (
             <McpServerPane

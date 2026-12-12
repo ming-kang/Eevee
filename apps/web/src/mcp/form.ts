@@ -187,3 +187,45 @@ export function withRole(
   const kept = Object.fromEntries(Object.entries(next).filter(([, value]) => value === false));
   return Object.keys(kept).length ? { ...rest, roles: kept } : rest;
 }
+
+const IMPORTED_KEYS = new Set([
+  ...knownKeys,
+  "description",
+  "enabled",
+  "timeout",
+  "exposure",
+  "toolExposure",
+  "roles",
+]);
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+function importedEntry(value: Record<string, unknown>): Record<string, unknown> {
+  const entry = Object.fromEntries(Object.entries(value).filter(([key]) => IMPORTED_KEYS.has(key)));
+  if (typeof value.serverUrl === "string" && entry.url === undefined) entry.url = value.serverUrl;
+  if (value.disabled === true) entry.enabled = false;
+  return entry;
+}
+
+/** Reads `mcpServers` (Claude, Cursor), `servers` (VS Code) or a bare name → server map. */
+export function parseMcpServersJson(text: string, t: Translate): Record<string, unknown> {
+  let root: unknown;
+  try {
+    root = JSON.parse(text);
+  } catch {
+    throw new Error(t("Invalid JSON."));
+  }
+  const servers = isRecord(root)
+    ? isRecord(root.mcpServers)
+      ? root.mcpServers
+      : isRecord(root.servers)
+        ? root.servers
+        : root
+    : {};
+  const entries = Object.entries(servers).filter(
+    (entry): entry is [string, Record<string, unknown>] => isRecord(entry[1]),
+  );
+  if (!entries.length) throw new Error(t("No servers found in JSON."));
+  return Object.fromEntries(entries.map(([name, value]) => [name, importedEntry(value)]));
+}

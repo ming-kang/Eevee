@@ -6,6 +6,7 @@ import {
   joinCommandLine,
   mcpConfigFromForm,
   mcpFormFromConfig,
+  parseMcpServersJson,
   roleEnabled,
   splitCommandLine,
   withEnabled,
@@ -134,4 +135,37 @@ test("a command line splits on spaces outside quotes and joins back the same way
     '"C:/Program Files/nodejs/node.exe" server.mjs "" \'say "hi"\'',
   );
   assert.deepEqual(splitCommandLine(joinCommandLine(parts)), parts);
+});
+
+test("pasted JSON from other MCP clients becomes servers keyed by name", () => {
+  const claude = JSON.stringify({
+    mcpServers: {
+      github: {
+        command: "npx",
+        args: ["-y", "@modelcontextprotocol/server-github"],
+        env: { GITHUB_TOKEN: "x" },
+        disabled: true,
+        autoApprove: ["list_issues"],
+      },
+      linear: { serverUrl: "https://mcp.linear.app/mcp" },
+    },
+  });
+  assert.deepEqual(parseMcpServersJson(claude, t), {
+    github: {
+      command: "npx",
+      args: ["-y", "@modelcontextprotocol/server-github"],
+      env: { GITHUB_TOKEN: "x" },
+      enabled: false,
+    },
+    linear: { url: "https://mcp.linear.app/mcp" },
+  });
+  assert.deepEqual(
+    parseMcpServersJson('{"servers":{"fs":{"type":"stdio","command":"mcp-fs"}}}', t),
+    { fs: { type: "stdio", command: "mcp-fs" } },
+  );
+  assert.deepEqual(parseMcpServersJson('{"docs":{"url":"https://docs.example/mcp"}}', t), {
+    docs: { url: "https://docs.example/mcp" },
+  });
+  assert.throws(() => parseMcpServersJson("{", t), /Invalid JSON/);
+  assert.throws(() => parseMcpServersJson('{"command":"npx"}', t), /No servers/);
 });

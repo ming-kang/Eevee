@@ -141,6 +141,7 @@
   .settings-list-count { @apply ml-auto text-xs font-normal text-muted tabular-nums; }
   .settings-split-detail { @apply flex min-w-0 flex-col gap-3 pt-1 pl-6; }
   .settings-split-head { @apply flex flex-wrap items-center justify-between gap-x-3 gap-y-2 pb-1; }
+  .settings-split-head > .segments { @apply flex-none; }
   .settings-split-title { @apply text-xl break-words tracking-tight; }
   .settings-actions { @apply flex flex-wrap items-center justify-end gap-1.5; }
   .settings-actions .button, .settings-actions .primary { @apply gap-1 px-2 text-xs; }
