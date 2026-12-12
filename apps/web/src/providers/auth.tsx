@@ -1,5 +1,5 @@
 import type { LoginAuthEvent, LoginPromptEvent, ProviderDetail } from "@eevee/protocol";
-import { ExternalLink, KeyRound } from "lucide-react";
+import { ExternalLink } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { api, errorMessage, useAction } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
@@ -253,9 +253,7 @@ export function ProviderAuth({
   return (
     <section className="provider-card">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h4>
-          <KeyRound /> {t("Authentication")}
-        </h4>
+        <h4>{t("Authentication")}</h4>
         <span
           className="status"
           data-status={provider.configured ? "finished" : undefined}

@@ -5,7 +5,6 @@ import {
   type ProviderDetail,
   REDACTED_SECRET,
 } from "@eevee/protocol";
-import { Settings2 } from "lucide-react";
 import { useState } from "react";
 import { api, invalidateModelCatalog, useAction } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
@@ -59,9 +58,7 @@ export function ProviderConfig({
   const action = useAction();
   return (
     <section className="provider-card">
-      <h4>
-        <Settings2 /> {t("Configuration")}
-      </h4>
+      <h4>{t("Configuration")}</h4>
       <form
         className="grid gap-3"
         onChange={() => setSaved(false)}
