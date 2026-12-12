@@ -70,7 +70,7 @@
   --ev-ease-out: cubic-bezier(0.4, 0, 0.2, 1);
 
   --ev-font-system-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Helvetica, Arial, sans-serif;
-  --ev-font-wenkai: "LXGW WenKai", "LXGW WenKai Screen", "Mallos Serif", var(--ev-font-system-sans);
+  --ev-font-wenkai: "LXGW WenKai", "LXGW WenKai Screen", "Niphra Serif", var(--ev-font-system-sans);
   --ev-font-mono: "SF Mono", "JetBrains Mono", "Cascadia Code", Consolas, "Maple Mono NF CN", Menlo, "PingFang SC", "Microsoft YaHei";
   --ev-font-prose: var(--ev-font-wenkai);
   --ev-ui-size: 15px;

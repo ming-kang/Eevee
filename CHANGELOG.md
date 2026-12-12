@@ -59,6 +59,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Chinese UI copy is shorter and more consistent: "Changes" and "Diff" replace 已变更 and 差异, token counts read "2.7万 token", Compact stays in English, and Today shows "12月12日周六" instead of an ISO date.
 
 ### Fixed
+- On Windows, stdio MCP servers started through a wrapper (`cmd /c x.bat`, a `.cmd` shim) no longer keep running after the Engine exits, and stopping a stdio MCP server whose launcher leaves the server running no longer hangs.
 - On Windows, opening the diff of a very large change no longer leaves a `git` process running that keeps the file locked, which could make the next write to it fail with "unknown error". Git calls that hit the output cap or time out now end the whole process tree before returning.
 - Ticket reports that arrive together in one Router notice now show as separate cards instead of raw text; report notices also carry the Ticket title and edited files, so the cards no longer depend on parsing the notice text.
 - Avoided Node.js `DEP0190` deprecation warning in `ev update` on Windows by invoking `ComSpec` (`cmd.exe /d /c`) directly instead of `spawnSync(..., { shell: true })`.
