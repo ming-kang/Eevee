@@ -238,7 +238,7 @@
   .provider-model-result[data-status="finished"] { color: var(--ev-positive); }
   .provider-model-result[data-status="failed"] { color: var(--ev-danger); }
   .provider-modal.modal { width: min(39rem, 94vw); }
-  .provider-modal .bar { @apply sticky top-0 z-10 bg-canvas; }
+  .provider-modal .bar { @apply sticky top-0 z-10; background: var(--ev-raised); }
   .provider-modal-body { @apply grid gap-4; }
   .provider-discovery-tools { @apply grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2; }
   .provider-discovery-list { @apply max-h-52 overflow-auto rounded-lg border border-line bg-surface; }
