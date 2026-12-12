@@ -73,7 +73,7 @@ export function memoryBody(text: string) {
   return text.replace(KIND_PREFIX, "").trim();
 }
 
-export type MemoryRowGroup =
+type MemoryRowGroup =
   | { readonly kind: "raw"; readonly key: "raw"; readonly items: readonly MemoryForestNode[] }
   | {
       readonly kind: "day";
@@ -120,7 +120,7 @@ export function groupMemoryRows(
   return groups;
 }
 
-export type MemorySpanRef = { readonly start: number; readonly n: number; readonly label: string };
+type MemorySpanRef = { readonly start: number; readonly n: number; readonly label: string };
 
 export function parseMemoryLabel(label: string): MemorySpanRef | undefined {
   const match = /^(\d+)\+(\d+)$/.exec(label);

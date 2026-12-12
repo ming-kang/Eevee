@@ -1,7 +1,7 @@
 import type { ProjectSummary, ReadinessIssue, ReadinessReport } from "@eevee/protocol";
 import type { LocaleKey } from "./i18n-core.ts";
 
-export type ReadinessTarget =
+type ReadinessTarget =
   | { kind: "settings"; section: "providers" | "models" }
   | { kind: "project"; projectId?: string };
 
@@ -13,7 +13,7 @@ export type ReadinessAttention = {
   target: ReadinessTarget;
 };
 
-export function summarizeIssue(issue: ReadinessIssue): LocaleKey {
+function summarizeIssue(issue: ReadinessIssue): LocaleKey {
   if (issue.code === "dreamer_model_unconfigured") return "Choose a default Dreamer model.";
   switch (issue.area) {
     case "router_model":

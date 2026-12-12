@@ -3,7 +3,7 @@ import type { LocaleKey } from "./i18n-core.ts";
 
 export type EnvRow = { readonly id: number; readonly name: string; readonly value: string };
 
-export type EnvIssue = {
+type EnvIssue = {
   readonly rowId: number;
   readonly message: LocaleKey;
   readonly params: Readonly<Record<string, string | number>>;

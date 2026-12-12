@@ -24,7 +24,7 @@ function text(args: ToolStep["args"], key: string) {
   return typeof value === "string" && value ? value : undefined;
 }
 
-export function stepActivity(step: Pick<ToolStep, "key" | "name" | "args">): Activity {
+function stepActivity(step: Pick<ToolStep, "key" | "name" | "args">): Activity {
   const args = step.args;
   const path = text(args, "path") ?? text(args, "file_path");
   const action = text(args, "action");

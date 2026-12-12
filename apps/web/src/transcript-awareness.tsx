@@ -117,7 +117,7 @@ export const Thoughts = memo(function Thoughts({
   );
 });
 
-export const LIVE_PHASE_MIN_MS = 1200;
+const LIVE_PHASE_MIN_MS = 1200;
 
 export function useStableLivePhase(live: ParsedConversationLive): LocaleKey {
   const phase = livePhaseLabel(live);
@@ -135,7 +135,7 @@ export function useStableLivePhase(live: ParsedConversationLive): LocaleKey {
   return shown;
 }
 
-export function livePhaseLabel(live: ParsedConversationLive): LocaleKey {
+function livePhaseLabel(live: ParsedConversationLive): LocaleKey {
   return live.compacting
     ? "Compacting"
     : live.activeTools.some((tool) => tool.status !== "done") || live.partialToolCalls.length

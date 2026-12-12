@@ -3,11 +3,8 @@ import type { LocaleKey } from "./i18n-core.ts";
 
 export type BoardSelection = { kind: "ticket"; id: string };
 
-export const ACTIVE_TICKET_STATUSES: ReadonlySet<Ticket["status"]> = new Set([
-  "running",
-  "stopping",
-]);
-export const CLOSED_TICKET_STATUSES: ReadonlySet<Ticket["status"]> = new Set(["stopped", "done"]);
+const ACTIVE_TICKET_STATUSES: ReadonlySet<Ticket["status"]> = new Set(["running", "stopping"]);
+const CLOSED_TICKET_STATUSES: ReadonlySet<Ticket["status"]> = new Set(["stopped", "done"]);
 
 export const TICKET_STATUS_LABELS = {
   draft: "Draft",

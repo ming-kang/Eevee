@@ -18,7 +18,7 @@ import { Empty, ErrorLine } from "./ui.tsx";
 const PAGE_SIZE = 100;
 const RELATIVE_TIME_TICK_MS = 30_000;
 
-export type TimelineTarget =
+type TimelineTarget =
   | { readonly kind: "report" }
   | { readonly kind: "run" }
   | { readonly kind: "task"; readonly taskId: string };

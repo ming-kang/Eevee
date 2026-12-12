@@ -1,6 +1,6 @@
 import type { QuestionItem } from "@eevee/protocol";
 
-export type QuestionChoice = {
+type QuestionChoice = {
   label: string;
   description?: string;
   preview?: string;

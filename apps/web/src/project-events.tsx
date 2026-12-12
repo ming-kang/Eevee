@@ -22,12 +22,12 @@ type Subscribe = (listener: SignalListener) => () => void;
  * The memory forest's latest shape, pushed over /events at most once a second. Kept apart from
  * the event/snapshot signals so only the Memory panel re-renders when the Dreamer works.
  */
-export type MemoryPulseSource = {
+type MemoryPulseSource = {
   readonly get: () => MemoryPulse | undefined;
   readonly subscribe: (listener: () => void) => () => void;
 };
 
-export type ProjectFeed = {
+type ProjectFeed = {
   readonly state: ProjectState | undefined;
   readonly error: string;
   readonly removed: boolean;

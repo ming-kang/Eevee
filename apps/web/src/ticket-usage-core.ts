@@ -26,7 +26,7 @@ export function formatUsageCost(cost: number): string {
   return (cost < 1 ? smallCost : largeCost).format(cost);
 }
 
-export type TicketUsageLabel = {
+type TicketUsageLabel = {
   readonly tokens: string;
   readonly cost?: string;
 };

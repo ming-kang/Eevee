@@ -606,7 +606,7 @@ function reduceMessagesSlice(
   };
 }
 
-export type SettledTranscript = {
+type SettledTranscript = {
   messages: readonly FlatMessage[];
   finalItems: readonly TranscriptItem[];
   prefixItems: readonly TranscriptItem[];
@@ -842,7 +842,7 @@ function argumentValue(value: unknown): string {
   return typeof value === "string" ? value : (JSON.stringify(value) ?? "");
 }
 
-export function summarizeArguments(args: ToolStep["args"]): string {
+function summarizeArguments(args: ToolStep["args"]): string {
   return Object.entries(args ?? {})
     .map(([key, value]) => `${key}: ${argumentValue(value)}`)
     .join("\n");
@@ -1008,7 +1008,7 @@ function shortOperand(value: string, max = 32): string {
   return value.length > max ? `${value.slice(0, max - 1)}…` : value;
 }
 
-export function toolOperandVerb(
+function toolOperandVerb(
   name: string,
   step: Pick<ToolStep, "args" | "details"> & { status?: ToolStep["status"] },
   inProgress: boolean,
@@ -1070,7 +1070,7 @@ export function toolAction(
   return label === undefined ? undefined : actionLabel(label, inProgress);
 }
 
-export type FindMatch = { key: string; groupKey?: string; occurrence: number };
+type FindMatch = { key: string; groupKey?: string; occurrence: number };
 
 export function findMatches(items: readonly TranscriptItem[], query: string): FindMatch[] {
   const needle = query.trim().toLowerCase();

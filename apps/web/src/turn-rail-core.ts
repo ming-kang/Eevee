@@ -1,7 +1,7 @@
 import { plainText } from "./markdown-text.ts";
 import type { TranscriptItem } from "./transcript.ts";
 
-export type TurnPreview = { key: string; question: string; answer: string };
+type TurnPreview = { key: string; question: string; answer: string };
 
 const QUESTION_CHARS = 160;
 const ANSWER_CHARS = 280;

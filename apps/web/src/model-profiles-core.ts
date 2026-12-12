@@ -18,7 +18,7 @@ export const BUILTIN_MODEL_PROFILES = [
 
 export type BuiltinProfileId = (typeof BUILTIN_MODEL_PROFILES)[number]["id"];
 
-export type BuiltinProfileEntry = {
+type BuiltinProfileEntry = {
   readonly id: BuiltinProfileId;
   readonly description: string;
   readonly model: ModelChoice | null;
@@ -46,7 +46,7 @@ export function splitModelProfiles(profiles: readonly ModelProfile[]): {
   return { builtins, custom };
 }
 
-export function composeModelProfiles(
+function composeModelProfiles(
   builtins: readonly BuiltinProfileEntry[],
   custom: readonly ModelProfile[],
 ): ModelProfile[] {

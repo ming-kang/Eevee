@@ -158,7 +158,7 @@ function math(
 const COLLAPSED_CODE_LINES = 20;
 const MIN_HIDDEN_CODE_LINES = 6;
 
-export function collapsedCodeLines(text: string): number {
+function collapsedCodeLines(text: string): number {
   const hidden = text.replace(/\n$/, "").split("\n").length - COLLAPSED_CODE_LINES;
   return hidden >= MIN_HIDDEN_CODE_LINES ? hidden : 0;
 }

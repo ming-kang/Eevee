@@ -59,7 +59,7 @@ export function isPointInSafeTriangle(point: Point, anchor: Point, submenuRect: 
   );
 }
 
-export type PickerFocus = { row: number; level: number | null };
+type PickerFocus = { row: number; level: number | null };
 type PickerCommand = { kind: "focus" | "select"; focus: PickerFocus };
 
 export function pickerKey(

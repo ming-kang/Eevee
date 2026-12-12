@@ -32,7 +32,7 @@ export type PierreFileTreeHandle = {
   focusTree(): void;
 };
 
-export type PierreFileTreeProps = {
+type PierreFileTreeProps = {
   readonly ref?: Ref<PierreFileTreeHandle>;
   readonly expansionKey: string;
   readonly paths: readonly string[];

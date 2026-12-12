@@ -1,10 +1,10 @@
 export const MOBILE_MAX = 880;
 export const DRAWER_MAX = 1200;
-export const CENTER_MIN = 440;
+const CENTER_MIN = 440;
 export const NAV_DEFAULT = 252;
 export const NAV_MIN = 212;
 export const NAV_MAX = 400;
-export const NAV_COLLAPSE_THRESHOLD = 150;
+const NAV_COLLAPSE_THRESHOLD = 150;
 export const INSPECTOR_DEFAULT = 380;
 export const INSPECTOR_MIN = 300;
 export const INSPECTOR_MAX = 640;
@@ -19,7 +19,7 @@ export function isBeyondSashDeadZone(startX: number, clientX: number): boolean {
   return Math.abs(clientX - startX) >= SASH_DEAD_ZONE_PX;
 }
 
-export function maxNavWidth(viewportWidth: number): number {
+function maxNavWidth(viewportWidth: number): number {
   return Math.max(NAV_MIN, Math.min(NAV_MAX, Math.floor(viewportWidth * 0.34)));
 }
 

@@ -1,6 +1,6 @@
 import type { TodayNode } from "@eevee/protocol";
 
-export type TodayRow = {
+type TodayRow = {
   readonly node: TodayNode;
   readonly depth: number;
   readonly childCount: number;
@@ -81,7 +81,7 @@ export function todayPath(nodes: readonly TodayNode[], nodeId: string): TodayNod
   return path;
 }
 
-export type TodayPlacement = { readonly parentId: string | null; readonly after: string | null };
+type TodayPlacement = { readonly parentId: string | null; readonly after: string | null };
 
 export function indentPlacement(
   nodes: readonly TodayNode[],

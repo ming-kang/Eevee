@@ -1133,7 +1133,7 @@ const Composer = memo(function Composer({
   );
 });
 
-export type RouterReadiness = {
+type RouterReadiness = {
   summary: LocaleKey;
   blocksRouter: boolean;
   section?: "models" | "providers";

@@ -8,7 +8,7 @@ import type { Translate } from "../i18n-core.ts";
 import { type EnvRow, envRowsFromRecord, projectEnvFromRows } from "../project-env.ts";
 import { type HeaderRow, headerRows, headerValues } from "../provider-form.ts";
 
-export type McpTransport = "stdio" | "http";
+type McpTransport = "stdio" | "http";
 
 export type McpFormState = {
   readonly transport: McpTransport;

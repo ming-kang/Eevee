@@ -104,7 +104,7 @@ type CachedEntry = {
   at: number;
 };
 
-export type QueryCacheOptions = {
+type QueryCacheOptions = {
   readonly cacheKey?: string;
   readonly staleTimeMs?: number;
 };

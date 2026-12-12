@@ -1,7 +1,7 @@
 import type { ProjectActivity } from "./project-activity.ts";
 import { readStorage, writeStorage } from "./storage.ts";
 
-export const NOTIFICATIONS_STORAGE_KEY = "eevee:browser-notifications";
+const NOTIFICATIONS_STORAGE_KEY = "eevee:browser-notifications";
 
 export function notificationsEnabled(storage?: Pick<Storage, "getItem">): boolean {
   return readStorage(NOTIFICATIONS_STORAGE_KEY, storage) === "1";
@@ -17,7 +17,7 @@ export function attentionBadge(activity: ProjectActivity): number {
   return total;
 }
 
-export type AttentionEvent =
+type AttentionEvent =
   | { kind: "inbox"; projectId: string; count: number }
   | { kind: "ticket-finished"; projectId: string }
   | { kind: "ticket-failed"; projectId: string };

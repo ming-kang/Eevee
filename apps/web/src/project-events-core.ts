@@ -17,7 +17,7 @@ export type ProjectFeedSignal =
   | { readonly type: "event"; readonly event: EeveeEvent }
   | { readonly type: "snapshot"; readonly state: ProjectState };
 
-export type FoldStep = {
+type FoldStep = {
   readonly state: ProjectState | undefined;
   readonly signal?: ProjectFeedSignal;
   readonly gap?: true;
@@ -66,7 +66,7 @@ export type TimelineItem =
       readonly ended?: TaskEnded;
     };
 
-export type TimelineRun = {
+type TimelineRun = {
   readonly run: number | undefined;
   readonly items: readonly TimelineItem[];
   readonly failed: boolean;
@@ -255,7 +255,7 @@ export function shortAge(at: number, now: number, locale: string): string {
   );
 }
 
-export type StripTaskEnd = {
+type StripTaskEnd = {
   readonly at: number;
   readonly status: string;
   readonly exitCode?: number;
@@ -343,7 +343,7 @@ export function seedStripTasks(
   return [...seeded, ...previous].sort((a, b) => a.startedAt - b.startedAt);
 }
 
-export type StripSummary = {
+type StripSummary = {
   readonly label: "{count} failed" | "{count} running" | "{count} finished";
   readonly count: number;
 };

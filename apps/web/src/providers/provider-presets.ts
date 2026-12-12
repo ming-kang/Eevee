@@ -1,4 +1,4 @@
-export type ProviderPreset = {
+type ProviderPreset = {
   readonly name: string;
   readonly slug: string;
   readonly api?: string;

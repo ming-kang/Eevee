@@ -4,7 +4,7 @@ import { readStorage, writeStorage } from "./storage.ts";
 export const TOO_LONG_CHARS = 30_000;
 
 export type SendShortcut = "enter" | "mod_enter";
-export const SEND_SHORTCUT_KEY = "eevee:send-shortcut";
+const SEND_SHORTCUT_KEY = "eevee:send-shortcut";
 
 export function readSendShortcut(storage?: Pick<Storage, "getItem">): SendShortcut {
   return readStorage(SEND_SHORTCUT_KEY, storage) === "mod_enter" ? "mod_enter" : "enter";
@@ -38,12 +38,12 @@ export type SendMoment = {
   readonly modelSupportsImages: boolean;
 };
 
-export type SendGate = {
+type SendGate = {
   readonly code: string;
   readonly tip: LocaleKey;
 };
 
-export type SendGateResult = {
+type SendGateResult = {
   readonly gate?: SendGate;
   readonly sendDisabled: boolean;
   readonly editable: boolean;

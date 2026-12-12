@@ -142,7 +142,7 @@ function openDraft(key: string) {
   };
 }
 
-export type DraftStore = ReturnType<typeof openDraft>;
+type DraftStore = ReturnType<typeof openDraft>;
 
 const drafts = new Map<string, DraftStore>();
 

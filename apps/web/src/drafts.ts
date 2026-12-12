@@ -2,8 +2,8 @@ import type { MessageAttachment } from "@eevee/protocol";
 import { markdownQuote } from "./quote.ts";
 import { readStorage, readStorageJson, removeStorage, writeStorage } from "./storage.ts";
 
-export type DraftAttachment = MessageAttachment | { kind: "paste"; name: string; text: string };
-export type DraftQuote = { text: string; label?: string };
+type DraftAttachment = MessageAttachment | { kind: "paste"; name: string; text: string };
+type DraftQuote = { text: string; label?: string };
 export type Draft = {
   text: string;
   attachments: DraftAttachment[];

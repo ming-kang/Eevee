@@ -1,31 +1,31 @@
 import { useSyncExternalStore } from "react";
 import { readStorage, writeStorage } from "./storage.ts";
 
-export type ThemePreference = "system" | "light" | "dark";
-export type ThemeScheme = "light" | "dark";
-export type ProseFont = "wenkai" | "sans" | "mono";
-export type FontSize = number;
-export type ChatWidth = "standard" | "wide";
+type ThemePreference = "system" | "light" | "dark";
+type ThemeScheme = "light" | "dark";
+type ProseFont = "wenkai" | "sans" | "mono";
+type FontSize = number;
+type ChatWidth = "standard" | "wide";
 
 export const THEME_PRESETS = ["paper", "slate", "graphite", "lagoon"] as const;
 export type ThemePreset = (typeof THEME_PRESETS)[number];
 
-export const THEME_STORAGE_KEY = "eevee-theme";
-export const THEME_PRESET_STORAGE_KEY = "eevee-theme-preset";
-export const DEFAULT_THEME_PRESET: ThemePreset = "paper";
+const THEME_STORAGE_KEY = "eevee-theme";
+const THEME_PRESET_STORAGE_KEY = "eevee-theme-preset";
+const DEFAULT_THEME_PRESET: ThemePreset = "paper";
 const PROSE_FONT_STORAGE_KEY = "eevee-prose-font";
 const FONT_SIZE_STORAGE_KEY = "eevee-font-size";
 const CHAT_WIDTH_STORAGE_KEY = "eevee-chat-width";
 
 export const FONT_SIZE_MIN = 12;
 export const FONT_SIZE_MAX = 20;
-export const DEFAULT_FONT_SIZE = 15;
+const DEFAULT_FONT_SIZE = 15;
 
-export function clampFontSize(value: number) {
+function clampFontSize(value: number) {
   return Math.min(FONT_SIZE_MAX, Math.max(FONT_SIZE_MIN, Math.round(value)));
 }
 
-export function parseFontSize(value: string | null | undefined) {
+function parseFontSize(value: string | null | undefined) {
   const parsed = Number(value?.trim());
   return Number.isFinite(parsed) && parsed > 0 ? clampFontSize(parsed) : DEFAULT_FONT_SIZE;
 }

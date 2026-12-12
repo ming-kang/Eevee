@@ -13,20 +13,14 @@ export type WorkspaceGitInfo = {
   readonly entries: readonly WorkspaceGitEntry[];
 };
 
-export type PierreGitStatus =
-  | "added"
-  | "deleted"
-  | "ignored"
-  | "modified"
-  | "renamed"
-  | "untracked";
+type PierreGitStatus = "added" | "deleted" | "ignored" | "modified" | "renamed" | "untracked";
 
 export type PierreGitStatusEntry = {
   readonly path: string;
   readonly status: PierreGitStatus;
 };
 
-export function splitFilePath(path: string) {
+function splitFilePath(path: string) {
   const parts = path.split("/");
   const name = parts.pop() ?? "";
   return { name, directory: parts.join("/") };
@@ -59,7 +53,7 @@ export function collectAllAncestorDirPaths(paths: readonly string[]): string[] {
   return [...dirs];
 }
 
-export function mapGitStatusToPierre(code: GitFileStatusCode): PierreGitStatus {
+function mapGitStatusToPierre(code: GitFileStatusCode): PierreGitStatus {
   switch (code) {
     case "A":
       return "added";
@@ -92,7 +86,7 @@ function uniqueRootSegments(
   return result;
 }
 
-export type PierreTreeData = {
+type PierreTreeData = {
   readonly paths: readonly string[];
   readonly gitStatus: readonly PierreGitStatusEntry[];
   readonly rootDirs: readonly string[];

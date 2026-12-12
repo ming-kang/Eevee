@@ -1,8 +1,8 @@
 import type { WorkspaceGitDiffResponse } from "@eevee/protocol";
 
-export type SelectedSource = { text: string; start?: number; end?: number };
+type SelectedSource = { text: string; start?: number; end?: number };
 
-export type LineRangeSelection = {
+type LineRangeSelection = {
   readonly start: number;
   readonly end: number;
   readonly side?: "additions" | "deletions";
@@ -15,7 +15,7 @@ export type ExtractedLineSelection = {
   readonly end: number;
 };
 
-export type DiffLine =
+type DiffLine =
   | { kind: "hunk"; text: string }
   | { kind: "meta"; text: string }
   | { kind: "add"; text: string; newLine: number }

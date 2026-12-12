@@ -7,7 +7,7 @@ export type BoardOrder = {
   readonly pinned: readonly string[];
 };
 
-export const EMPTY_BOARD_ORDER: BoardOrder = { order: [], pinned: [] };
+const EMPTY_BOARD_ORDER: BoardOrder = { order: [], pinned: [] };
 
 const boardOrderKey = (projectId: string) => `eevee:board-order:${projectId}`;
 const limit = 500;
