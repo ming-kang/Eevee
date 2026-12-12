@@ -37,7 +37,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { api, compactRouter, useAction, useQuery } from "./api.ts";
+import { api, compactRouter, errorMessage, useAction, useQuery } from "./api.ts";
 import {
   AttachmentPreview,
   type AttachmentPreviewContent,
@@ -122,7 +122,7 @@ type ContextUsageProps = {
   entries?: ConversationViewPayload["entries"];
   compacting: boolean;
   compactionPolicy?: unknown;
-  openMemory: () => void;
+  onCompact: () => void;
 };
 
 const ContextUsageMeter = memo(function ContextUsageMeter({
@@ -131,7 +131,7 @@ const ContextUsageMeter = memo(function ContextUsageMeter({
   entries,
   compacting,
   compactionPolicy,
-  openMemory,
+  onCompact,
 }: ContextUsageProps) {
   const { t } = useI18n();
   const load = useCallback(
@@ -188,40 +188,30 @@ const ContextUsageMeter = memo(function ContextUsageMeter({
     },
   });
   return (
-    <ContextMeterButton
-      {...state}
-      used={used}
-      contextWindow={contextWindow}
-      compacting={compacting}
-      openMemory={openMemory}
-    />
+    <ContextMeterButton {...state} used={used} compacting={compacting} onCompact={onCompact} />
   );
 });
 
 function ContextMeterButton({
   used,
-  contextWindow,
   compacting,
   limit,
   percent,
   warm,
-  capped,
-  openMemory,
+  onCompact,
 }: ReturnType<typeof contextMeterState> & {
   used: number;
-  contextWindow: number;
   compacting: boolean;
-  openMemory: () => void;
+  onCompact: () => void;
 }) {
   const { t } = useI18n();
   const id = useId();
   const { open, setOpen, close, position, trigger, popover } = usePickerPopover<HTMLElement>(
     "up",
-    300,
-    180,
+    240,
+    120,
     "center",
   );
-  const heading = t("Context used {percent}%", { percent });
 
   return (
     <>
@@ -231,7 +221,7 @@ function ContextMeterButton({
         ref={trigger}
         data-warm={warm || undefined}
         aria-busy={compacting}
-        aria-label={compacting ? t("Compacting") : heading}
+        aria-label={compacting ? t("Compacting") : t("Context used {percent}%", { percent })}
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         onClick={() => (open ? close() : setOpen(true))}
@@ -259,42 +249,43 @@ function ContextMeterButton({
           id={id}
           className="picker-surface picker-popover context-meter-popover"
           data-warm={warm || undefined}
+          aria-busy={compacting}
           popover="manual"
           ref={popover}
           style={position}
           aria-label={t("Context usage")}
         >
-          <div className="flex items-baseline justify-between gap-2">
-            <strong>{heading}</strong>
-            <span className="text-muted whitespace-nowrap">
-              {compactTokens(used)} / {compactTokens(limit)}
+          <div className="context-meter-row">
+            <span>
+              {compactTokens(used)} <span className="text-subtle">/ {compactTokens(limit)}</span>
             </span>
+            <span className="text-muted">{percent}%</span>
           </div>
           <div className="context-meter-bar" aria-hidden="true">
             <div style={{ width: `${Math.min(100, (used / limit) * 100)}%` }} />
           </div>
-          {capped && (
-            <div className="text-xs text-muted">
-              {t("Model window {window} · Auto-compact at {limit}", {
-                window: compactTokens(contextWindow),
-                limit: compactTokens(limit),
-              })}
-            </div>
-          )}
           <button
             type="button"
-            className="button context-memory-link"
+            className="context-meter-compact"
+            disabled={compacting}
             onClick={() => {
               close(true);
-              openMemory();
+              onCompact();
             }}
           >
-            {t("Open Memory Forest")}
+            {t("Compact Now")}
           </button>
         </section>
       )}
     </>
   );
+}
+
+async function compactWithToast(projectId: string, input?: Parameters<typeof compactRouter>[1]) {
+  const result = await compactRouter(projectId, input);
+  if (result.reason) showToast("Compaction: {message}", result.reason);
+  else showToast(result.compacted === false ? "Nothing to compact yet" : "Compaction started");
+  return result;
 }
 
 const starters = [
@@ -382,7 +373,6 @@ const Composer = memo(function Composer({
   readiness,
   openModels,
   openQuoteAnchor,
-  openMemory,
 }: {
   projectId: string;
   tickets: Ticket[];
@@ -401,10 +391,14 @@ const Composer = memo(function Composer({
   readiness?: RouterReadiness;
   openModels: (section: "models" | "providers") => void;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
-  openMemory: () => void;
 }) {
   const { t } = useI18n();
   const { draft, store, busy, error, storageError } = useDraft(routerDraftKey(projectId));
+  const compactNow = useCallback(() => {
+    compactWithToast(projectId).catch((error: unknown) =>
+      showToast("Compaction: {message}", errorMessage(error)),
+    );
+  }, [projectId]);
   const handledQuote = useRef(quoteRequest);
   useLayoutEffect(() => {
     if (!quoteRequest || hidden || busy || handledQuote.current === quoteRequest) return;
@@ -697,13 +691,7 @@ const Composer = memo(function Composer({
       const compact = compactInvocation(effective.text);
       if (!compact) return api.sendRouterMessage(projectId, routerDraftMessage(effective));
       if (effective.attachments.length) throw new Error(t("Remove attachments before compacting."));
-      const result = await compactRouter(projectId, compact);
-      if (result.reason) {
-        showToast("Compaction: {message}", result.reason);
-      } else {
-        showToast(result.compacted === false ? "Nothing to compact yet" : "Compaction started");
-      }
-      return result;
+      return compactWithToast(projectId, compact);
     });
     void sent.then(() => {
       const snapshot = store.snapshot();
@@ -1128,7 +1116,7 @@ const Composer = memo(function Composer({
               entries={entries}
               compacting={compacting}
               compactionPolicy={compactionPolicy}
-              openMemory={openMemory}
+              onCompact={compactNow}
             />
             {stop && (
               <button
@@ -1198,7 +1186,6 @@ export const Router = memo(function Router({
   activity,
   readiness,
   openModels,
-  openMemory,
   connectionError,
   start,
   end,
@@ -1220,7 +1207,6 @@ export const Router = memo(function Router({
   activity?: ReactNode;
   readiness?: RouterReadiness;
   openModels: (section: "models" | "providers") => void;
-  openMemory: () => void;
   connectionError?: string;
   start?: ReactNode;
   end?: ReactNode;
@@ -1423,7 +1409,6 @@ export const Router = memo(function Router({
           stopping={busy}
           readiness={readiness}
           openModels={openModels}
-          openMemory={openMemory}
           openQuoteAnchor={openQuoteAnchor}
           stop={running ? stopRouter : undefined}
         />

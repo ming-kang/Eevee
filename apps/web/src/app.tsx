@@ -66,7 +66,11 @@ import {
   updateProjectActivity,
 } from "./project-activity.ts";
 import { ProjectAvatar } from "./project-avatar.tsx";
-import { ProjectSignalsProvider, useProjectFeed } from "./project-events.tsx";
+import {
+  ProjectMemoryProvider,
+  ProjectSignalsProvider,
+  useProjectFeed,
+} from "./project-events.tsx";
 import { type QuoteAnchor, quoteAnchorLabel as quoteAnchorText } from "./quote.ts";
 import { refreshReadiness, useReadiness } from "./readiness.tsx";
 import { type ReadinessAttention, readinessAttention } from "./readiness-core.ts";
@@ -662,357 +666,358 @@ function Workbench({
 
   return (
     <ProjectSignalsProvider value={feed.subscribe}>
-      <nav className="mobile-nav" aria-label={t("Workbench columns")}>
-        {(["sidebar", "center", "inspector"] as const).map((column, index) => (
-          <button
-            type="button"
-            className="button"
-            key={column}
-            aria-pressed={surface === column}
-            onClick={() => setSurface(column)}
-          >
-            {t((["Project", "Conversation", "Inspector"] as const)[index] ?? "Conversation")}
-          </button>
-        ))}
-      </nav>
-      <main
-        ref={shell}
-        className="workbench"
-        data-surface={surface}
-        data-nav-closed={layout.navClosed}
-        data-inspector-closed={layout.inspectorClosed}
-        data-resizing={layout.resizing}
-        style={
-          {
-            "--nav-width": `${layout.nav}px`,
-            "--inspector-width": `${layout.inspector}px`,
-            "--drawer-width": `${layout.drawerWidth}px`,
-          } as CSSProperties
-        }
-      >
-        <aside
-          id="workbench-sidebar"
-          className="sidebar pane"
-          aria-label={t("Project navigation")}
-          aria-hidden={layout.navClosed || drawerOpen || undefined}
-          inert={layout.navClosed || drawerOpen}
-        >
-          <header className="bar sidebar-header">
-            <details
-              className="project-menu"
-              ref={menu}
-              onToggle={(event) => setMenuOpen(event.currentTarget.open)}
+      <ProjectMemoryProvider value={feed.memory}>
+        <nav className="mobile-nav" aria-label={t("Workbench columns")}>
+          {(["sidebar", "center", "inspector"] as const).map((column, index) => (
+            <button
+              type="button"
+              className="button"
+              key={column}
+              aria-pressed={surface === column}
+              onClick={() => setSurface(column)}
             >
-              <summary>
-                <ProjectAvatar icon={projectIcon} />
-                <span className="truncate" title={project.title}>
-                  {project.title}
-                </span>
-                <span ref={measure} className="project-name-measure" aria-hidden="true">
-                  {project.title}
-                </span>
-                <span className="relative size-1.5 shrink-0">
-                  {hasOtherPendingInbox(activity, projects, project.id) && (
-                    <span
-                      className="attention-dot absolute inset-0"
-                      role="img"
-                      aria-label={t("Pending Inbox in another project")}
-                      title={t("Pending Inbox in another project")}
-                    />
-                  )}
-                </span>
-                <ChevronDown />
-              </summary>
-              <div className="project-popover">
-                {projects.map((item) => (
+              {t((["Project", "Conversation", "Inspector"] as const)[index] ?? "Conversation")}
+            </button>
+          ))}
+        </nav>
+        <main
+          ref={shell}
+          className="workbench"
+          data-surface={surface}
+          data-nav-closed={layout.navClosed}
+          data-inspector-closed={layout.inspectorClosed}
+          data-resizing={layout.resizing}
+          style={
+            {
+              "--nav-width": `${layout.nav}px`,
+              "--inspector-width": `${layout.inspector}px`,
+              "--drawer-width": `${layout.drawerWidth}px`,
+            } as CSSProperties
+          }
+        >
+          <aside
+            id="workbench-sidebar"
+            className="sidebar pane"
+            aria-label={t("Project navigation")}
+            aria-hidden={layout.navClosed || drawerOpen || undefined}
+            inert={layout.navClosed || drawerOpen}
+          >
+            <header className="bar sidebar-header">
+              <details
+                className="project-menu"
+                ref={menu}
+                onToggle={(event) => setMenuOpen(event.currentTarget.open)}
+              >
+                <summary>
+                  <ProjectAvatar icon={projectIcon} />
+                  <span className="truncate" title={project.title}>
+                    {project.title}
+                  </span>
+                  <span ref={measure} className="project-name-measure" aria-hidden="true">
+                    {project.title}
+                  </span>
+                  <span className="relative size-1.5 shrink-0">
+                    {hasOtherPendingInbox(activity, projects, project.id) && (
+                      <span
+                        className="attention-dot absolute inset-0"
+                        role="img"
+                        aria-label={t("Pending Inbox in another project")}
+                        title={t("Pending Inbox in another project")}
+                      />
+                    )}
+                  </span>
+                  <ChevronDown />
+                </summary>
+                <div className="project-popover">
+                  {projects.map((item) => (
+                    <button
+                      className="row"
+                      type="button"
+                      key={item.id}
+                      aria-current={project.id === item.id}
+                      onClick={() => {
+                        if (menu.current) menu.current.open = false;
+                        select(item.id);
+                      }}
+                    >
+                      <ProjectAvatar icon={getProjectIcon(item.id)} />
+                      <span className="truncate">{item.title}</span>
+                      <ProjectBadges summary={activity[item.id]} />
+                    </button>
+                  ))}
                   <button
                     className="row"
                     type="button"
-                    key={item.id}
-                    aria-current={project.id === item.id}
                     onClick={() => {
                       if (menu.current) menu.current.open = false;
-                      select(item.id);
+                      create();
                     }}
                   >
-                    <ProjectAvatar icon={getProjectIcon(item.id)} />
-                    <span className="truncate">{item.title}</span>
-                    <ProjectBadges summary={activity[item.id]} />
+                    <Plus /> {t("New project")}
                   </button>
-                ))}
+                </div>
+              </details>
+              {!layout.mobile && (
                 <button
-                  className="row"
                   type="button"
+                  className="icon"
+                  data-pane-control="left-close"
+                  aria-label={t("Collapse sidebar")}
+                  title={t("Collapse sidebar")}
+                  aria-controls="workbench-sidebar"
                   onClick={() => {
                     if (menu.current) menu.current.open = false;
-                    create();
+                    nextFocus.current = "left-open";
+                    layout.toggleNav();
                   }}
                 >
-                  <Plus /> {t("New project")}
+                  <PanelLeftClose />
                 </button>
-              </div>
-            </details>
-            {!layout.mobile && (
-              <button
-                type="button"
-                className="icon"
-                data-pane-control="left-close"
-                aria-label={t("Collapse sidebar")}
-                title={t("Collapse sidebar")}
-                aria-controls="workbench-sidebar"
-                onClick={() => {
-                  if (menu.current) menu.current.open = false;
-                  nextFocus.current = "left-open";
-                  layout.toggleNav();
-                }}
-              >
-                <PanelLeftClose />
-              </button>
-            )}
-          </header>
-          <div className="sidebar-content scroll">
-            <nav className="side-nav" aria-label={t("Conversation")}>
-              <button
-                className="row"
-                type="button"
-                aria-current={!detailExpanded && center === "router"}
-                onClick={() => navigate("router")}
-              >
-                <MessageSquare /> {t("Router")}
-              </button>
-              <button
-                className="row"
-                type="button"
-                aria-current={!detailExpanded && center === "inbox"}
-                onClick={() => navigate("inbox")}
-              >
-                <InboxIcon /> {t("Inbox")}
-                {pending > 0 && <span className="badge">{pending}</span>}
-              </button>
-              <button
-                className="row"
-                type="button"
-                aria-current={!detailExpanded && center === "memory"}
-                disabled={removed}
-                onClick={openMemory}
-              >
-                <Trees /> {t("Memory")}
-              </button>
-            </nav>
-            <div className="notes-heading">
-              <h2>
-                <CalendarDays /> {t("Today")}
-              </h2>
-              <button
-                className="icon"
-                type="button"
-                aria-label={t("Open Today")}
-                title={t("Open Today")}
-                disabled={removed}
-                onClick={openTodayNow}
-              >
-                <Plus />
-              </button>
-            </div>
-            <div className="note-list">
-              {today.map((item) => (
+              )}
+            </header>
+            <div className="sidebar-content scroll">
+              <nav className="side-nav" aria-label={t("Conversation")}>
                 <button
                   className="row"
                   type="button"
-                  key={item.date}
-                  aria-current={tab === "document" && documents.active === `today:${item.date}`}
-                  onClick={() => openToday(item.date)}
+                  aria-current={!detailExpanded && center === "router"}
+                  onClick={() => navigate("router")}
                 >
-                  <CalendarDays />
-                  <span className="grow truncate">{item.date}</span>
-                  {item.openTodos > 0 && (
-                    <span className="text-muted tabular-nums">{item.openTodos}</span>
-                  )}
+                  <MessageSquare /> {t("Router")}
                 </button>
-              ))}
-            </div>
-            <ErrorLine
-              message={
-                action.error ||
-                (removed
-                  ? t("Project was removed.")
-                  : detailExpanded || layout.mobile
-                    ? error
-                    : undefined)
-              }
-            />
-          </div>
-          <div className="sidebar-footer">
-            <button className="row" type="button" onClick={() => edit()}>
-              <SlidersHorizontal /> {t("Project settings")}
-            </button>
-            <div className="flex items-center gap-1">
-              <SettingsButton attention={attention} open={() => settings("general")} />
-              <button
-                type="button"
-                className="icon"
-                aria-label={t("Open command palette")}
-                title={t("Open command palette")}
-                onClick={() => setOverlay("palette")}
-              >
-                <CommandIcon />
-              </button>
-              <ThemeToggle />
-            </div>
-          </div>
-        </aside>
-        <div className="center pane" inert={drawerOpen || detailExpanded}>
-          <PanelBoundary
-            resetKeys={[project.id, center]}
-            hidden={center !== "router" || detailExpanded}
-          >
-            <Router
-              project={project}
-              enabled={!removed}
-              projectIcon={projectIcon}
-              tickets={tickets}
-              openBoardItem={routerOpenBoardItem}
-              running={state?.router.activity === "running"}
-              failed={state?.router.activity === "failed"}
-              pendingInbox={pending}
-              questionItem={items.find(
-                (item) => item.status === "pending" && item.kind === "question",
-              )}
-              openInbox={openInbox}
-              quote={quote}
-              quoteRequest={quoteRequest}
-              openQuoteAnchor={openQuoteAnchor}
-              hidden={center !== "router" || detailExpanded}
-              start={openNav}
-              end={openInspector}
-              openModels={settings}
-              openMemory={openMemory}
-              connectionError={error}
-              readiness={routerReadiness}
-              activity={activityPill}
-            />
-          </PanelBoundary>
-          {center === "inbox" && !detailExpanded && (
-            <PanelBoundary resetKeys={[project.id]}>
-              <Suspense fallback={null}>
-                <Inbox
-                  projectId={project.id}
-                  items={items}
-                  connectionError={error}
-                  start={openNav}
-                  end={openInspector}
-                />
-              </Suspense>
-            </PanelBoundary>
-          )}
-          {center === "memory" && !detailExpanded && !removed && (
-            <PanelBoundary resetKeys={[project.id]}>
-              <Suspense fallback={null}>
-                <MemoryPanel
-                  projectId={project.id}
-                  connectionError={error}
-                  start={openNav}
-                  end={openInspector}
-                />
-              </Suspense>
-            </PanelBoundary>
-          )}
-        </div>
-        <PanelBoundary resetKeys={[project.id, tab, documents.active]}>
-          <Inspector
-            project={project}
-            today={today}
-            documents={documents}
-            setDocuments={setDocuments}
-            tickets={tickets}
-            tab={tab}
-            setTab={setTab}
-            creatingTicket={creatingTicket}
-            setCreatingTicket={setCreatingTicket}
-            selection={selection}
-            detailDocked={detailDocked}
-            openBoardItem={inspectorOpenBoardItem}
-            closed={layout.inspectorClosed}
-            closePane={layout.mobile ? undefined : dismissInspector}
-            onOpenToday={removed ? undefined : openTodayNow}
-            quote={quote}
-          />
-        </PanelBoundary>
-        {selection && detail && (
-          <PanelBoundary
-            resetKeys={[project.id, selection.id, detailExpanded]}
-            hidden={detailInactive}
-          >
-            <Suspense fallback={null}>
-              <BoardDetail
-                key={selection.id}
-                projectId={project.id}
-                {...detail}
-                expanded={detailExpanded}
-                inactive={detailInactive}
-                start={detailExpanded && openNav}
-                close={closeBoardDetail}
-                togglePlacement={() => openBoardItem(selection, !detailExpanded)}
-                quote={quote}
+                <button
+                  className="row"
+                  type="button"
+                  aria-current={!detailExpanded && center === "inbox"}
+                  onClick={() => navigate("inbox")}
+                >
+                  <InboxIcon /> {t("Inbox")}
+                  {pending > 0 && <span className="badge">{pending}</span>}
+                </button>
+                <button
+                  className="row"
+                  type="button"
+                  aria-current={!detailExpanded && center === "memory"}
+                  disabled={removed}
+                  onClick={openMemory}
+                >
+                  <Trees /> {t("Memory")}
+                </button>
+              </nav>
+              <div className="notes-heading">
+                <h2>
+                  <CalendarDays /> {t("Today")}
+                </h2>
+                <button
+                  className="icon"
+                  type="button"
+                  aria-label={t("Open Today")}
+                  title={t("Open Today")}
+                  disabled={removed}
+                  onClick={openTodayNow}
+                >
+                  <Plus />
+                </button>
+              </div>
+              <div className="note-list">
+                {today.map((item) => (
+                  <button
+                    className="row"
+                    type="button"
+                    key={item.date}
+                    aria-current={tab === "document" && documents.active === `today:${item.date}`}
+                    onClick={() => openToday(item.date)}
+                  >
+                    <CalendarDays />
+                    <span className="grow truncate">{item.date}</span>
+                    {item.openTodos > 0 && (
+                      <span className="text-muted tabular-nums">{item.openTodos}</span>
+                    )}
+                  </button>
+                ))}
+              </div>
+              <ErrorLine
+                message={
+                  action.error ||
+                  (removed
+                    ? t("Project was removed.")
+                    : detailExpanded || layout.mobile
+                      ? error
+                      : undefined)
+                }
               />
-            </Suspense>
+            </div>
+            <div className="sidebar-footer">
+              <button className="row" type="button" onClick={() => edit()}>
+                <SlidersHorizontal /> {t("Project settings")}
+              </button>
+              <div className="flex items-center gap-1">
+                <SettingsButton attention={attention} open={() => settings("general")} />
+                <button
+                  type="button"
+                  className="icon"
+                  aria-label={t("Open command palette")}
+                  title={t("Open command palette")}
+                  onClick={() => setOverlay("palette")}
+                >
+                  <CommandIcon />
+                </button>
+                <ThemeToggle />
+              </div>
+            </div>
+          </aside>
+          <div className="center pane" inert={drawerOpen || detailExpanded}>
+            <PanelBoundary
+              resetKeys={[project.id, center]}
+              hidden={center !== "router" || detailExpanded}
+            >
+              <Router
+                project={project}
+                enabled={!removed}
+                projectIcon={projectIcon}
+                tickets={tickets}
+                openBoardItem={routerOpenBoardItem}
+                running={state?.router.activity === "running"}
+                failed={state?.router.activity === "failed"}
+                pendingInbox={pending}
+                questionItem={items.find(
+                  (item) => item.status === "pending" && item.kind === "question",
+                )}
+                openInbox={openInbox}
+                quote={quote}
+                quoteRequest={quoteRequest}
+                openQuoteAnchor={openQuoteAnchor}
+                hidden={center !== "router" || detailExpanded}
+                start={openNav}
+                end={openInspector}
+                openModels={settings}
+                connectionError={error}
+                readiness={routerReadiness}
+                activity={activityPill}
+              />
+            </PanelBoundary>
+            {center === "inbox" && !detailExpanded && (
+              <PanelBoundary resetKeys={[project.id]}>
+                <Suspense fallback={null}>
+                  <Inbox
+                    projectId={project.id}
+                    items={items}
+                    connectionError={error}
+                    start={openNav}
+                    end={openInspector}
+                  />
+                </Suspense>
+              </PanelBoundary>
+            )}
+            {center === "memory" && !detailExpanded && !removed && (
+              <PanelBoundary resetKeys={[project.id]}>
+                <Suspense fallback={null}>
+                  <MemoryPanel
+                    projectId={project.id}
+                    connectionError={error}
+                    start={openNav}
+                    end={openInspector}
+                  />
+                </Suspense>
+              </PanelBoundary>
+            )}
+          </div>
+          <PanelBoundary resetKeys={[project.id, tab, documents.active]}>
+            <Inspector
+              project={project}
+              today={today}
+              documents={documents}
+              setDocuments={setDocuments}
+              tickets={tickets}
+              tab={tab}
+              setTab={setTab}
+              creatingTicket={creatingTicket}
+              setCreatingTicket={setCreatingTicket}
+              selection={selection}
+              detailDocked={detailDocked}
+              openBoardItem={inspectorOpenBoardItem}
+              closed={layout.inspectorClosed}
+              closePane={layout.mobile ? undefined : dismissInspector}
+              onOpenToday={removed ? undefined : openTodayNow}
+              quote={quote}
+            />
           </PanelBoundary>
+          {selection && detail && (
+            <PanelBoundary
+              resetKeys={[project.id, selection.id, detailExpanded]}
+              hidden={detailInactive}
+            >
+              <Suspense fallback={null}>
+                <BoardDetail
+                  key={selection.id}
+                  projectId={project.id}
+                  {...detail}
+                  expanded={detailExpanded}
+                  inactive={detailInactive}
+                  start={detailExpanded && openNav}
+                  close={closeBoardDetail}
+                  togglePlacement={() => openBoardItem(selection, !detailExpanded)}
+                  quote={quote}
+                />
+              </Suspense>
+            </PanelBoundary>
+          )}
+          {drawerOpen && (
+            <button
+              type="button"
+              className="drawer-backdrop"
+              aria-label={t("Dismiss inspector")}
+              tabIndex={-1}
+              onClick={dismissInspector}
+            />
+          )}
+          {!layout.mobile && !layout.navClosed && !drawerOpen && (
+            <Sash
+              side="left"
+              label={t("Resize sidebar")}
+              controls="workbench-sidebar"
+              min={layout.navMin}
+              max={layout.navMax}
+              width={layout.nav}
+              preview={layout.previewNav}
+              commit={layout.commitNav}
+              reset={layout.resetNav}
+              stop={layout.stopResize}
+            />
+          )}
+          {!layout.mobile && !layout.drawer && !layout.inspectorClosed && (
+            <Sash
+              side="right"
+              label={t("Resize inspector")}
+              controls="workbench-inspector"
+              min={INSPECTOR_MIN}
+              max={layout.inspectorMax}
+              width={layout.inspector}
+              preview={layout.previewInspector}
+              commit={layout.commitInspector}
+              reset={layout.resetInspector}
+              stop={layout.stopResize}
+            />
+          )}
+        </main>
+        {overlay === "palette" && (
+          <Suspense fallback={null}>
+            <CommandPalette items={buildCommands()} close={() => setOverlay(undefined)} />
+          </Suspense>
         )}
-        {drawerOpen && (
-          <button
-            type="button"
-            className="drawer-backdrop"
-            aria-label={t("Dismiss inspector")}
-            tabIndex={-1}
-            onClick={dismissInspector}
-          />
+        {overlay === "quick-open" && (
+          <Suspense fallback={null}>
+            <QuickOpen
+              projectId={project.id}
+              today={today}
+              openFiles={openFiles}
+              openFile={openFile}
+              openToday={openToday}
+              close={() => setOverlay(undefined)}
+            />
+          </Suspense>
         )}
-        {!layout.mobile && !layout.navClosed && !drawerOpen && (
-          <Sash
-            side="left"
-            label={t("Resize sidebar")}
-            controls="workbench-sidebar"
-            min={layout.navMin}
-            max={layout.navMax}
-            width={layout.nav}
-            preview={layout.previewNav}
-            commit={layout.commitNav}
-            reset={layout.resetNav}
-            stop={layout.stopResize}
-          />
-        )}
-        {!layout.mobile && !layout.drawer && !layout.inspectorClosed && (
-          <Sash
-            side="right"
-            label={t("Resize inspector")}
-            controls="workbench-inspector"
-            min={INSPECTOR_MIN}
-            max={layout.inspectorMax}
-            width={layout.inspector}
-            preview={layout.previewInspector}
-            commit={layout.commitInspector}
-            reset={layout.resetInspector}
-            stop={layout.stopResize}
-          />
-        )}
-      </main>
-      {overlay === "palette" && (
-        <Suspense fallback={null}>
-          <CommandPalette items={buildCommands()} close={() => setOverlay(undefined)} />
-        </Suspense>
-      )}
-      {overlay === "quick-open" && (
-        <Suspense fallback={null}>
-          <QuickOpen
-            projectId={project.id}
-            today={today}
-            openFiles={openFiles}
-            openFile={openFile}
-            openToday={openToday}
-            close={() => setOverlay(undefined)}
-          />
-        </Suspense>
-      )}
+      </ProjectMemoryProvider>
     </ProjectSignalsProvider>
   );
 }

@@ -4,12 +4,17 @@ import {
   type DreamerStatus,
   effectiveContextTokens,
   endOf,
+  estimateTokens,
+  fitTokens,
   type LeafKind,
+  LINE_TOKENS,
   labelOf,
+  leafSpan,
+  lineOf,
   type MemorySearchMatch,
   type MemoryStore,
   maximalSpans,
-  PENDING_LINE,
+  oneLine,
   parseLabel,
   recallBudget,
   type Span,
@@ -157,14 +162,24 @@ export function putProjectMemory(
   return { projectId: updated.id, memory: updated.memory ?? null };
 }
 
+/** Messages after the last compaction, still raw in the Router's context. */
+export const MEMORY_RECENT_LIMIT = 100;
+
 function buildForestNode(
   store: MemoryStore,
   span: Span,
   includeFullText = false,
 ): MemoryForestNode {
   const built = store.node(span);
-  const text = spanText(store, span) ?? PENDING_LINE;
   const firstLeaf = store.leaf(span.start);
+  // Unsummarized nodes keep the model-facing "zoom it" hint out of the UI: a leaf shows its
+  // own preview, a branch shows nothing until the Dreamer writes it.
+  const text =
+    built !== undefined
+      ? (spanText(store, span) ?? "")
+      : span.size === 1 && firstLeaf !== undefined
+        ? fitTokens(oneLine(firstLeaf.text), LINE_TOKENS)
+        : "";
   const lastLeaf = store.leaf(endOf(span) - 1);
   return {
     id: span.start,
@@ -206,7 +221,17 @@ export async function getProjectMemoryForest(
     const budget = recallBudget(contextWindow, targetTokens, memoryViewRatio);
     const headroomTokens = Math.max(0, effectiveTokens - budget.view.max);
 
-    const activeSpans = store.activeSpans() ?? [];
+    const activeSpans = (store.activeSpans() ?? []).filter((span) => endOf(span) <= leafCount);
+    const viewTokens = activeSpans.reduce(
+      (sum, span) => sum + estimateTokens(lineOf(store, span)) + 1,
+      0,
+    );
+    const rawStart = activeSpans.reduce((end, span) => Math.max(end, endOf(span)), 0);
+    const recentFrom = Math.max(rawStart, leafCount - MEMORY_RECENT_LIMIT);
+    const recent: MemoryForestNode[] = [];
+    for (let index = recentFrom; index < leafCount; index++) {
+      recent.push(buildForestNode(store, leafSpan(index), false));
+    }
 
     const dreamerStatus = dreamer.status();
     const dreamerChoice = knobs.modelSlots.dreamer;
@@ -241,9 +266,10 @@ export async function getProjectMemoryForest(
         headroomTokens,
       },
       usage: store.usage(),
-      activeView: activeSpans
-        .filter((span) => endOf(span) <= leafCount)
-        .map((span) => buildForestNode(store, span, false)),
+      activeView: activeSpans.map((span) => buildForestNode(store, span, false)),
+      ...(activeSpans.length === 0 ? {} : { viewTokens }),
+      recent,
+      ...(recentFrom > rawStart ? { recentOmitted: recentFrom - rawStart } : {}),
       roots: maximalSpans(leafCount).map((span) => buildForestNode(store, span, false)),
     };
   });

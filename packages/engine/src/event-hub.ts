@@ -2,6 +2,7 @@ import type { ProjectHandle } from "@eevee/core";
 import {
   applyEvent,
   type EeveeEvent,
+  type MemoryPulse,
   type ProjectId,
   type ProjectState,
   type RouterSummary,
@@ -10,6 +11,8 @@ import {
 
 export const HUB_BUFFER_EVENTS = 2_000;
 export const HUB_BUFFER_MS = 10 * 60 * 1000;
+/** Memory frames are coalesced to at most one per interval per project. */
+export const HUB_MEMORY_INTERVAL_MS = 1_000;
 
 export type PoolStateEvent =
   | { readonly type: "state"; readonly projectId: string; readonly state: ProjectState }
@@ -18,18 +21,22 @@ export type PoolStateEvent =
 export type ProjectFrame =
   | { readonly type: "event"; readonly event: EeveeEvent }
   | { readonly type: "live"; readonly router: RouterSummary }
+  // Like `live`, memory frames carry no seq and never enter the replay buffer.
+  | { readonly type: "memory"; readonly memory: MemoryPulse }
   | { readonly type: "removed" };
 
 type StateListener = (event: PoolStateEvent) => void;
 type FrameListener = (frame: ProjectFrame) => void;
-type EventSource = Pick<ProjectHandle, "snapshot" | "subscribeEvents"> & {
-  readonly eventSeq: number;
-};
+type EventSource = Pick<ProjectHandle, "snapshot" | "subscribeEvents"> &
+  Partial<Pick<ProjectHandle, "subscribeMemory" | "memoryPulse">> & {
+    readonly eventSeq: number;
+  };
 
 export type EventHubOptions = {
   readonly verifyEvery?: number;
   readonly onMismatch?: (projectId: string, seq: number) => void;
   readonly now?: () => number;
+  readonly memoryIntervalMs?: number;
 };
 
 type Buffered = { readonly event: EeveeEvent; readonly receivedAt: number };
@@ -40,7 +47,11 @@ class ProjectChannel {
   readonly listeners = new Set<FrameListener>();
   pending: EeveeEvent[] | undefined = [];
   router: RouterSummary | undefined;
+  memory: MemoryPulse | undefined;
+  memorySentAt = Number.NEGATIVE_INFINITY;
+  memoryTimer: ReturnType<typeof setTimeout> | undefined;
   stop: () => void = () => {};
+  stopMemory: () => void = () => {};
   sinceVerify = 0;
 
   constructor(source: EventSource) {
@@ -100,6 +111,12 @@ export class EventHub {
       event: (event) => this.#onEvent(projectId, channel, event),
       live: (router) => this.#onLive(projectId, channel, router),
     });
+    if (source.subscribeMemory !== undefined) {
+      channel.memory = source.memoryPulse?.();
+      channel.stopMemory = source.subscribeMemory((pulse) =>
+        this.#onMemory(projectId, channel, pulse),
+      );
+    }
     void source
       .snapshot()
       .then((state) => this.#prime(projectId, channel, state))
@@ -112,6 +129,9 @@ export class EventHub {
     const channel = this.#channels.get(projectId);
     if (channel === undefined) return;
     channel.stop();
+    channel.stopMemory();
+    if (channel.memoryTimer !== undefined) clearTimeout(channel.memoryTimer);
+    channel.memoryTimer = undefined;
     this.#channels.delete(projectId);
   }
 
@@ -141,6 +161,11 @@ export class EventHub {
     return () => {
       channel.listeners.delete(listener);
     };
+  }
+
+  /** The newest memory pulse, for a client that has just (re)connected. */
+  memory(projectId: string): MemoryPulse | undefined {
+    return this.#channels.get(projectId)?.memory;
   }
 
   replay(projectId: string, after: number): EeveeEvent[] | undefined {
@@ -207,6 +232,34 @@ export class EventHub {
     for (const listener of [...channel.listeners]) {
       try {
         listener({ type: "live", router });
+      } catch {}
+    }
+  }
+
+  #onMemory(projectId: string, channel: ProjectChannel, memory: MemoryPulse): void {
+    if (this.#channels.get(projectId) !== channel) return;
+    channel.memory = memory;
+    if (channel.memoryTimer !== undefined) return;
+    const interval = this.#options.memoryIntervalMs ?? HUB_MEMORY_INTERVAL_MS;
+    const wait = channel.memorySentAt + interval - this.#now();
+    if (wait <= 0) {
+      this.#sendMemory(channel);
+      return;
+    }
+    channel.memoryTimer = setTimeout(() => {
+      channel.memoryTimer = undefined;
+      if (this.#channels.get(projectId) === channel) this.#sendMemory(channel);
+    }, wait);
+    channel.memoryTimer.unref?.();
+  }
+
+  #sendMemory(channel: ProjectChannel): void {
+    const memory = channel.memory;
+    if (memory === undefined) return;
+    channel.memorySentAt = this.#now();
+    for (const listener of [...channel.listeners]) {
+      try {
+        listener({ type: "memory", memory });
       } catch {}
     }
   }

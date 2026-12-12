@@ -1812,6 +1812,16 @@ test("memory settings defaults, ratio validation, forest inspection, and memory 
         forest.roots.map((n) => n.label),
         ["0+2"],
       );
+      assert.equal(forest.viewTokens, undefined);
+      assert.deepEqual(
+        forest.recent.map((n) => n.label),
+        ["0+1", "1+1"],
+      );
+      assert.equal(forest.recentOmitted, undefined);
+      for (const node of [...forest.roots, ...forest.recent]) {
+        assert.doesNotMatch(node.text, /zoom it/, "UI text never carries the model-facing hint");
+      }
+      assert.ok(forest.recent[0]?.text.includes("SQLite WAL"));
 
       const zoomed = await client.getProjectMemorySpan(projectId, "0+2");
       assert.equal(zoomed.span.label, "0+2");
@@ -1925,6 +1935,13 @@ test("memory settings defaults, ratio validation, forest inspection, and memory 
         continued.activeView.map(({ id, n }) => [id, n]),
         expectedSpans,
       );
+      assert.ok((continued.viewTokens ?? 0) > 0);
+      const viewEnd = Math.max(...continued.activeView.map(({ id, n }) => id + n));
+      assert.equal(continued.recent.length, 100);
+      assert.equal(continued.recent.at(-1)?.id, continued.leafCount - 1);
+      assert.equal(continued.recentOmitted, continued.leafCount - viewEnd - 100);
+      assert.equal(continued.recent[0]?.id, viewEnd + (continued.recentOmitted ?? 0));
+      assert.ok(continued.recent.every((node) => node.n === 1));
 
       const resetRouter = await client.patchSettings({ routerContextTokens: null });
       assert.equal(resetRouter.routerContextTokens, undefined);

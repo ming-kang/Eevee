@@ -39,6 +39,7 @@ import {
   type CreateTicketRequest,
   deepEqualJson,
   extractContentText,
+  type MemoryPulse,
   type ProjectId,
   type ProjectState,
   type RestoreRouterInputsResponse,
@@ -61,6 +62,7 @@ import {
 import { ProjectError } from "./errors.ts";
 import { ProjectEventFeed, type ProjectEventListener } from "./event-feed.ts";
 import { readLatestSeq } from "./events.ts";
+import { MemoryPulseFeed, type MemoryPulseListener, readMemoryPulse } from "./memory-pulse.ts";
 import { logOperation, observeProjectOperations } from "./operational-log.ts";
 import type { OpenProjectDeps, ProjectMemoryHandle } from "./project.ts";
 import { defaultWorkerModel, type ProjectConfig } from "./project-config.ts";
@@ -218,6 +220,7 @@ export class ProjectRuntime {
   #scheduler: RunScheduler | undefined;
   #routerFeed: RouterFeed | undefined;
   #dreamer: Dreamer | undefined;
+  #memoryPulse: MemoryPulseFeed | undefined;
   #mcpSyncPass: SerialPass | undefined;
   #closePromise: Promise<void> | undefined;
 
@@ -341,12 +344,14 @@ export class ProjectRuntime {
         },
         harness,
         context: this.#livingContext,
+        onChange: () => this.#memoryPulse?.changed(),
         onError: (error, info) => {
           logOperation("dreamer.failed", { conversationId: root.id, reason: info.phase });
           this.#deps.onError?.(error);
         },
       });
       this.#dreamer = dreamer;
+      this.#memoryPulse = new MemoryPulseFeed(() => readMemoryPulse(memoryStore, dreamer));
       this.#memoryBinding = {
         store: memoryStore,
         budget: () => {
@@ -418,6 +423,15 @@ export class ProjectRuntime {
   subscribeEvents(listener: ProjectEventListener): () => void {
     if (this.#events === undefined) throw new Error("Project event feed is not open");
     return this.#events.subscribe(listener);
+  }
+
+  subscribeMemory(listener: MemoryPulseListener): () => void {
+    if (this.#memoryPulse === undefined) throw new Error("Project memory is not open");
+    return this.#memoryPulse.subscribe(listener);
+  }
+
+  memoryPulse(): MemoryPulse | undefined {
+    return this.#memoryPulse?.current;
   }
 
   get eventSeq(): number {
@@ -855,6 +869,7 @@ export class ProjectRuntime {
     this.#routerFeed?.close();
     await this.#routerFeed?.idle();
     await this.#dreamer?.close();
+    this.#memoryPulse?.close();
     await this.#compactionUsage.flushAndClose();
     try {
       await this.#harness?.close(BACKGROUND_CONTEXT);

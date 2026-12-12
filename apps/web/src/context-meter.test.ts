@@ -12,7 +12,7 @@ test("measures usage against the 400k effective budget of a 1M model", () => {
       contextWindow: 1_000_000,
       compactionPolicy: { reserveTokens: 600_000 },
     }),
-    { limit: 400_000, percent: 36, warm: false, capped: true },
+    { limit: 400_000, percent: 36, warm: false },
   );
 });
 
@@ -24,7 +24,7 @@ test("subtracts the standard reserve and warms at 90% of the threshold", () => {
       contextWindow: 200_000,
       compactionPolicy: { reserveTokens: 16_384 },
     }),
-    { limit: 183_616, percent: 90, warm: true, capped: true },
+    { limit: 183_616, percent: 90, warm: true },
   );
 });
 
@@ -39,7 +39,7 @@ test("prefers a matching model override and clamps over-budget usage", () => {
         modelOverrides: { "deepseek/deepseek-v4-pro": { reserveTokens: 300_000 } },
       },
     }),
-    { limit: 700_000, percent: 100, warm: true, capped: true },
+    { limit: 700_000, percent: 100, warm: true },
   );
 });
 
@@ -54,7 +54,6 @@ test("only active compaction warms a meter with compaction disabled", () => {
     limit: 400_000,
     percent: 93,
     warm: false,
-    capped: true,
   });
   assert.equal(contextMeterState({ ...input, compacting: true }).warm, true);
 });
@@ -68,7 +67,7 @@ test("uses the physical window for missing or invalid reserves", () => {
         contextWindow: 200_000,
         compactionPolicy: { reserveTokens },
       }),
-      { limit: 200_000, percent: 13, warm: false, capped: false },
+      { limit: 200_000, percent: 13, warm: false },
     );
   }
 });

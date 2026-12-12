@@ -13,6 +13,7 @@ import {
 import type { McpView } from "@eevee/mcp";
 import type {
   EeveeEvent,
+  MemoryPulse,
   ProjectActivitySummary,
   ProjectDetail,
   ProjectId,
@@ -147,6 +148,10 @@ export class ProjectPool {
 
   replayEvents(projectId: string, after: number): EeveeEvent[] | undefined {
     return this.#states.replay(projectId, after);
+  }
+
+  memoryPulse(projectId: string): MemoryPulse | undefined {
+    return this.#states.memory(projectId);
   }
 
   isProjectOpen(projectId: string): boolean {

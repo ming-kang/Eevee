@@ -19,6 +19,7 @@ import {
   ListProjectsResponseSchema,
   type MemoryForestResponse,
   MemoryForestResponseSchema,
+  type MemoryPulse,
   type MemorySearchQueryOptions,
   type MemorySearchResponse,
   MemorySearchResponseSchema,
@@ -32,6 +33,7 @@ import {
   type ProjectGitStatusResponse,
   ProjectGitStatusResponseSchema,
   ProjectLiveFrameSchema,
+  ProjectMemoryFrameSchema,
   type ProjectMemoryResponse,
   ProjectMemoryResponseSchema,
   ProjectSnapshotFrameSchema,
@@ -60,6 +62,7 @@ export type ProjectEventsStreamEvent =
   | { readonly type: "snapshot"; readonly seq: number; readonly state: ProjectState }
   | { readonly type: "event"; readonly event: EeveeEvent }
   | { readonly type: "live"; readonly router: RouterSummary }
+  | { readonly type: "memory"; readonly memory: MemoryPulse }
   | { readonly type: "reset"; readonly reason: EventsResetFrame["reason"] }
   | { readonly type: "removed"; readonly projectId: ProjectId }
   | {
@@ -183,6 +186,14 @@ export function createProjectsClient(transport: HttpTransport) {
               "project live SSE payload",
             );
             return { type: "live", router: frame.router };
+          }
+          if (sse.event === "memory") {
+            const frame = transport.decodeSseEvent(
+              sse,
+              ProjectMemoryFrameSchema,
+              "project memory SSE payload",
+            );
+            return { type: "memory", memory: frame.memory };
           }
           if (sse.event === "reset") {
             const frame = transport.decodeSseEvent(

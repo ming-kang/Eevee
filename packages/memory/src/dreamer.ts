@@ -48,6 +48,8 @@ export type DreamerDeps = {
   readonly retryMaxMs?: number;
   readonly now?: () => number;
   readonly onError?: (error: unknown, info: DreamerErrorInfo) => void;
+  /** Called after any pass that may have changed leaves, nodes, the active view or the queue. */
+  readonly onChange?: () => void;
 };
 
 export const ENTRY_PAGE = 200;
@@ -167,6 +169,7 @@ export class Dreamer {
         if (this.#closed) return;
         this.#ingestError = { message: errorMessage(error), seq: ++this.#errorSeq };
         this.#report(error, { phase: "ingest" });
+        this.#changed();
       },
     );
   }
@@ -286,6 +289,11 @@ export class Dreamer {
       }
     }
     this.#scheduleRetry();
+    this.#changed();
+  }
+
+  #changed(): void {
+    if (!this.#closed) this.#deps.onChange?.();
   }
 
   #track(label: string, work: Promise<void>): void {

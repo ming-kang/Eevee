@@ -37,6 +37,7 @@ import type {
   EditTodayRequest,
   InboxId,
   InboxItem,
+  MemoryPulse,
   ProjectId,
   ProjectState,
   ProjectTaskItem,
@@ -260,6 +261,9 @@ export type ProjectHandle = {
   readonly inbox: ProjectInboxHandle;
   snapshot(context?: Context): Promise<ProjectState>;
   subscribeEvents(listener: ProjectEventListener): () => void;
+  /** Fires when the memory forest's shape changes (deduplicated, not throttled). */
+  subscribeMemory(listener: (pulse: MemoryPulse) => void): () => void;
+  memoryPulse(): MemoryPulse | undefined;
   readonly eventSeq: number;
   settled(): Promise<void>;
   readonly busy: boolean;
@@ -387,6 +391,8 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     inbox,
     snapshot: (context = BACKGROUND_CONTEXT) => runtime.snapshot(context),
     subscribeEvents: (listener) => runtime.subscribeEvents(listener),
+    subscribeMemory: (listener) => runtime.subscribeMemory(listener),
+    memoryPulse: () => runtime.memoryPulse(),
     get eventSeq() {
       return runtime.eventSeq;
     },

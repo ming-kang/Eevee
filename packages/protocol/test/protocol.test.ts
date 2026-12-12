@@ -725,6 +725,16 @@ test("EeveeClient sends bearer auth, maps ApiError, validates payloads, and stre
     run: 1,
     data: { text: "Halfway" },
   };
+  const sampleMemoryPulse = {
+    leafCount: 12,
+    nodeCount: 20,
+    pendingLeaves: 1,
+    pendingMerges: 0,
+    viewId: 9,
+    inFlight: 1,
+    retrying: 0,
+    failing: false,
+  };
   const sampleSummary = {
     projectId: "demo",
     routerActivity: "idle" as const,
@@ -799,6 +809,7 @@ test("EeveeClient sends bearer auth, maps ApiError, validates payloads, and stre
           `id: 4\nevent: snapshot\ndata: ${JSON.stringify({ seq: 4, state: sampleState })}\n\n`,
           `id: 5\nevent: event\ndata: ${JSON.stringify(sampleEvent)}\n\n`,
           `event: live\ndata: ${JSON.stringify({ router: { activity: "running" } })}\n\n`,
+          `event: memory\ndata: ${JSON.stringify({ memory: sampleMemoryPulse })}\n\n`,
           `event: removed\ndata: ${JSON.stringify({ projectId: "demo" })}\n\n`,
           `id: 6\nevent: event\ndata: ${JSON.stringify(sampleEvent)}\n\n`,
         ]);
@@ -923,6 +934,7 @@ test("EeveeClient sends bearer auth, maps ApiError, validates payloads, and stre
     { type: "snapshot", seq: 4, state: sampleState },
     { type: "event", event: sampleEvent },
     { type: "live", router: { activity: "running" } },
+    { type: "memory", memory: sampleMemoryPulse },
     { type: "removed", projectId: "demo" },
   ]);
 

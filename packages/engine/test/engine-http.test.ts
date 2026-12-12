@@ -638,6 +638,16 @@ test("HTTP endpoints satisfy protocol contracts, stream ProjectState (incl. remo
           folded?.tickets.some((t) => t.id === ticketId && t.status === "review") ?? false;
         return hasRouterFinal && hasIdleTicket;
       }, "SSE conversation and state updates");
+      await waitFor(
+        () => stateEvents.some((evt) => evt.type === "memory" && evt.memory.leafCount > 0),
+        "memory pulse on the project events stream",
+      );
+      const stateSeqs = stateEvents.flatMap((evt) => (evt.type === "event" ? [evt.event.seq] : []));
+      assert.deepEqual(
+        stateSeqs,
+        [...stateSeqs].sort((a, b) => a - b),
+        "memory frames do not disturb event order",
+      );
 
       const state = await client.getProjectState(projectId);
       parseWithSchema(ProjectStateSchema, state);

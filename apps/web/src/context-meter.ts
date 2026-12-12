@@ -31,6 +31,5 @@ export function contextMeterState({
     limit,
     percent: Math.min(100, Math.round((used / limit) * 100)),
     warm: compacting || (compactionPolicy.enabled !== false && used >= limit * 0.9),
-    capped: limit < contextWindow,
   };
 }

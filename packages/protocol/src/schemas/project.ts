@@ -283,9 +283,27 @@ export const MemoryForestResponseSchema = obj({
   budget: MemoryForestBudgetSchema,
   usage: map(UsageMetricsSchema),
   activeView: arr(MemoryForestNodeSchema),
+  viewTokens: opt(int({ minimum: 0 })),
+  recent: arr(MemoryForestNodeSchema),
+  recentOmitted: opt(int({ minimum: 1 })),
   roots: arr(MemoryForestNodeSchema),
 });
 export type MemoryForestResponse = Static<typeof MemoryForestResponseSchema>;
+
+export const MemoryPulseSchema = obj({
+  leafCount: int({ minimum: 0 }),
+  nodeCount: int({ minimum: 0 }),
+  pendingLeaves: int({ minimum: 0 }),
+  pendingMerges: int({ minimum: 0 }),
+  viewId: opt(int({ minimum: 0 })),
+  inFlight: int({ minimum: 0 }),
+  retrying: int({ minimum: 0 }),
+  failing: bool(),
+});
+export type MemoryPulse = Static<typeof MemoryPulseSchema>;
+
+export const ProjectMemoryFrameSchema = obj({ memory: MemoryPulseSchema });
+export type ProjectMemoryFrame = Static<typeof ProjectMemoryFrameSchema>;
 
 export const MemorySpanZoomResponseSchema = obj({
   span: MemoryForestNodeSchema,

@@ -4,6 +4,7 @@ import type { ModelRuntime } from "@eevee/agent/models";
 import type { ProjectHandle } from "@eevee/core";
 import type {
   EeveeEvent,
+  MemoryPulse,
   ProjectActivitySummary,
   ProjectDiagnostic,
   ProjectState,
@@ -138,6 +139,10 @@ export class Engine {
 
   replayProjectEvents(projectId: string, after: number): EeveeEvent[] | undefined {
     return this.#ctx.pool.replayEvents(projectId, after);
+  }
+
+  projectMemoryPulse(projectId: string): MemoryPulse | undefined {
+    return this.#ctx.pool.memoryPulse(projectId);
   }
 
   async snapshotAllSummaries(

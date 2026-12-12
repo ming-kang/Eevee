@@ -458,6 +458,10 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
           stream.send("live", { router: frame.router });
           return;
         }
+        if (frame.type === "memory") {
+          stream.send("memory", { memory: frame.memory });
+          return;
+        }
         if (frame.event.seq <= lastSeq) return;
         lastSeq = frame.event.seq;
         stream.send("event", frame.event, frame.event.seq);
@@ -496,6 +500,10 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
         for (const event of replay ?? []) deliver({ type: "event", event });
         const router = engine.cachedProjectState(projectId)?.router;
         if (router !== undefined) deliver({ type: "live", router });
+      }
+      const memory = engine.projectMemoryPulse(projectId);
+      if (memory !== undefined && !queued.some((frame) => frame.type === "memory")) {
+        deliver({ type: "memory", memory });
       }
       ready = true;
       for (const frame of queued) deliver(frame);
