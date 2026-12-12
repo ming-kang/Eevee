@@ -26,7 +26,7 @@ export function TicketUsageBadge({
   detailed?: boolean;
 }) {
   const { t, locale } = useI18n();
-  const label = ticketUsageLabel(usage, locale);
+  const label = ticketUsageLabel(usage);
   if (!usage || !label) return null;
   const number = new Intl.NumberFormat(locale);
   const title = [

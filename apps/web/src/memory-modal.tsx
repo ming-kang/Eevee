@@ -46,6 +46,7 @@ import {
 } from "./memory.ts";
 import { useMemoryPulse } from "./project-events.tsx";
 import { Select } from "./select.tsx";
+import { formatTokens } from "./ticket-usage-core.ts";
 import { Empty, ErrorLine } from "./ui.tsx";
 
 const kinds = { user: "User", assistant: "Assistant", tool: "Tool" } satisfies Record<
@@ -313,11 +314,7 @@ function Overview({
   navigation: Navigation;
   children?: ReactNode;
 }) {
-  const { t, locale } = useI18n();
-  const tokens = useMemo(
-    () => new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 }),
-    [locale],
-  );
+  const { t } = useI18n();
   const summarized = data.activeView;
   const newestRaw = data.recent.at(-1)?.label;
   const dreamer = data.dreamer;
@@ -381,7 +378,7 @@ function Overview({
       )}
       {used !== undefined && limit > 0 && (
         <span className="memory-meter" title={t("Memory view")}>
-          <b>{tokens.format(used)}</b> / {tokens.format(limit)}
+          <b>{formatTokens(used)}</b> / {formatTokens(limit)}
         </span>
       )}
       {dreamerLine && (

@@ -6,18 +6,24 @@ export function ticketUsageStale(signal: ProjectFeedSignal): boolean {
   return signal.event.type === "run.ended" || signal.event.type === "ticket.deleted";
 }
 
-export function formatUsageCost(cost: number, locale: string): string {
-  return new Intl.NumberFormat(locale, {
-    style: "currency",
-    currency: "USD",
-    ...(cost < 1 ? { maximumSignificantDigits: 2 } : { maximumFractionDigits: 2 }),
-  }).format(cost);
+const tokenFormat = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+const smallCost = new Intl.NumberFormat("en", {
+  style: "currency",
+  currency: "USD",
+  maximumSignificantDigits: 2,
+});
+const largeCost = new Intl.NumberFormat("en", {
+  style: "currency",
+  currency: "USD",
+  maximumFractionDigits: 2,
+});
+
+export function formatTokens(tokens: number): string {
+  return tokenFormat.format(tokens);
 }
 
-export function formatUsageTokens(tokens: number, locale: string): string {
-  return new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 }).format(
-    tokens,
-  );
+export function formatUsageCost(cost: number): string {
+  return (cost < 1 ? smallCost : largeCost).format(cost);
 }
 
 export type TicketUsageLabel = {
@@ -25,13 +31,10 @@ export type TicketUsageLabel = {
   readonly cost?: string;
 };
 
-export function ticketUsageLabel(
-  usage: TicketUsage | undefined,
-  locale: string,
-): TicketUsageLabel | undefined {
+export function ticketUsageLabel(usage: TicketUsage | undefined): TicketUsageLabel | undefined {
   if (!usage || (usage.totalTokens <= 0 && usage.cost <= 0)) return undefined;
-  const tokens = formatUsageTokens(usage.totalTokens, locale);
+  const tokens = formatTokens(usage.totalTokens);
   if (usage.cost <= 0) return { tokens };
-  const cost = formatUsageCost(usage.cost, locale);
+  const cost = formatUsageCost(usage.cost);
   return { tokens, cost };
 }

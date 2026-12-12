@@ -323,9 +323,9 @@ function TodayDay({
                   >
                     <ChevronRight className={node.folded ? "" : "rotate-90"} />
                   </button>
-                ) : (
+                ) : node.todo === undefined ? (
                   <span className="today-bullet" aria-hidden="true" />
-                )}
+                ) : null}
                 {node.todo !== undefined && (
                   <input
                     type="checkbox"

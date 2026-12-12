@@ -4,6 +4,7 @@ import { api, useQuery } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
 import { Select } from "./select.tsx";
 import { lastUsageDays, summarizeUsage } from "./settings-usage-core.ts";
+import { formatUsageCost } from "./ticket-usage-core.ts";
 import { Empty, ErrorLine } from "./ui.tsx";
 
 const roles = [
@@ -15,14 +16,9 @@ const roles = [
 
 function DailyUsageChart({ daily }: { daily: DailyUsageBucket[] }) {
   const { t, locale } = useI18n();
-  const { number, currency, dateFormat } = useMemo(
+  const { number, dateFormat } = useMemo(
     () => ({
       number: new Intl.NumberFormat(locale),
-      currency: new Intl.NumberFormat(locale, {
-        style: "currency",
-        currency: "USD",
-        maximumFractionDigits: 4,
-      }),
       dateFormat: new Intl.DateTimeFormat(locale, {
         month: "short",
         day: "numeric",
@@ -48,7 +44,7 @@ function DailyUsageChart({ daily }: { daily: DailyUsageBucket[] }) {
           const label = t("{date} · {tokens} tokens · {cost}", {
             date: dateLabel(date),
             tokens: number.format(tokens),
-            cost: currency.format(cost),
+            cost: formatUsageCost(cost),
           });
           return (
             <li
@@ -91,14 +87,9 @@ function ProjectUsage({ projectId }: { projectId: string }) {
   );
   const summary = useQuery(loadSummary);
   const daily = useQuery(loadDaily);
-  const { number, currency } = useMemo(
+  const { number } = useMemo(
     () => ({
       number: new Intl.NumberFormat(locale),
-      currency: new Intl.NumberFormat(locale, {
-        style: "currency",
-        currency: "USD",
-        maximumFractionDigits: 4,
-      }),
     }),
     [locale],
   );
@@ -116,7 +107,7 @@ function ProjectUsage({ projectId }: { projectId: string }) {
             </div>
             <div className="settings-card">
               <dt className="text-sm text-muted">{t("Estimated cost")}</dt>
-              <dd className="mt-1 text-xl font-semibold">{currency.format(totals.cost)}</dd>
+              <dd className="mt-1 text-xl font-semibold">{formatUsageCost(totals.cost)}</dd>
             </div>
           </dl>
           {summary.data?.byRole && (
@@ -134,7 +125,7 @@ function ProjectUsage({ projectId }: { projectId: string }) {
                       <dd>
                         {t("{count} tokens", { count: number.format(stats?.totalTokens ?? 0) })}
                       </dd>
-                      <dd className="text-right">{currency.format(stats?.cost ?? 0)}</dd>
+                      <dd className="text-right">{formatUsageCost(stats?.cost ?? 0)}</dd>
                     </div>
                   );
                 })}

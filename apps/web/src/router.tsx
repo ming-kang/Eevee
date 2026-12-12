@@ -79,6 +79,7 @@ import { ProjectAvatar } from "./project-avatar.tsx";
 import { parseQuoteAnchor, type QuoteAnchor } from "./quote.ts";
 import { RouterTaskStrip } from "./router-tasks.tsx";
 import { QuoteAnchorLabel } from "./selection-quote.tsx";
+import { formatTokens } from "./ticket-usage-core.ts";
 import { showToast } from "./toast.tsx";
 import { asRecord } from "./transcript.ts";
 import { useStableLivePhase } from "./transcript-awareness.tsx";
@@ -112,8 +113,6 @@ function encodeFile(file: File): Promise<MessageAttachment> {
   });
 }
 
-const tokens = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
-const compactTokens = (value: number) => tokens.format(value).toLowerCase();
 const utf8Encoder = new TextEncoder();
 
 type ContextUsageProps = {
@@ -250,7 +249,7 @@ function ContextMeterButton({
           aria-label={t("Context usage")}
         >
           <span>
-            {compactTokens(used)} <span className="text-subtle">/ {compactTokens(limit)}</span>
+            {formatTokens(used)} <span className="text-subtle">/ {formatTokens(limit)}</span>
           </span>
           <div className="context-meter-bar" aria-hidden="true">
             <div style={{ width: `${Math.min(100, (used / limit) * 100)}%` }} />

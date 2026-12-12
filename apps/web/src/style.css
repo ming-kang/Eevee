@@ -688,8 +688,8 @@
     color: var(--ev-accent-fg);
   }
   .turn-rail { display: none; }
-  @container (min-width: 860px) {
-    .turn-rail { @apply absolute top-1/2 left-3 z-10 block -translate-y-1/2; }
+  @container (min-width: 480px) {
+    .turn-rail { @apply absolute top-1/2 left-1.5 z-10 block -translate-y-1/2; }
     .turn-rail > nav { @apply flex max-h-[60vh] flex-col items-start overflow-y-auto overscroll-contain py-1; scrollbar-width: none; }
     .turn-rail button { @apply flex h-2.5 w-7 shrink-0 items-center; color: var(--ev-caption); }
     .turn-rail button > span { @apply h-0.5 w-2.5 rounded-full bg-current opacity-60 transition-[width,opacity] duration-150; }
@@ -699,13 +699,19 @@
     .turn-rail button[aria-current="true"] { color: var(--ev-fg); }
     .turn-rail button:hover > span { @apply h-1; }
     .turn-rail-preview {
-      @apply pointer-events-none absolute left-9 grid w-[min(20rem,40cqi)] -translate-y-1/2 gap-1 rounded-xl px-3 py-2;
+      @apply pointer-events-none absolute left-9 grid w-[min(20rem,75cqi)] -translate-y-1/2 gap-1 rounded-xl px-3 py-2;
       background: var(--ev-menu-fill);
       backdrop-filter: var(--ev-menu-filter);
       box-shadow: var(--ev-shadow-prominent);
     }
     .turn-rail-preview > strong { @apply truncate text-sm font-medium text-ink; }
     .turn-rail-preview > span { @apply line-clamp-3 text-xs leading-5 text-muted; }
+  }
+  @container (480px <= width < 860px) {
+    .transcript-frame:has(.turn-rail) .transcript-inner { padding-inline: max(var(--ev-gutter), 2.5rem); }
+  }
+  @container (min-width: 860px) {
+    .turn-rail { @apply left-3; }
   }
   .router { container-type: inline-size; }
   .composer-dock { display: contents; }
@@ -1206,6 +1212,7 @@
   .today-fold svg { @apply transition-transform; }
   .today-fold[aria-expanded="true"]:not(:hover) { background: transparent; }
   .today-row input[type="checkbox"] { @apply mt-2; }
+  .today-row > input[type="checkbox"]:first-child { @apply mx-2; }
   input.today-text { @apply rounded-md border-0 px-1.5 py-1.5 text-sm; background: transparent; }
   input.today-text:focus { background: var(--ev-control-bg); }
   input.today-text[data-done="true"] { @apply text-subtle line-through; }
