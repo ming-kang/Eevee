@@ -4,7 +4,7 @@
   }
   .palette-input { @apply flex items-center gap-2.5 border-b border-line px-4 py-2.5; }
   .palette-input > svg { @apply size-4 shrink-0 text-subtle; }
-  .palette-input input:not([type="file"], [type="checkbox"]) { @apply border-0 bg-transparent px-0 outline-none; }
+  .palette-input input:not([type="file"], [type="checkbox"]) { @apply border-0 bg-transparent px-0 shadow-none outline-none; }
   .palette-results { @apply max-h-[min(27rem,65dvh)] overflow-y-auto overscroll-contain p-2; }
   .palette-results h3 { @apply px-2.5 pt-2 pb-1 text-xs font-normal text-caption; }
   .palette-results .row[aria-selected="true"] { background: var(--ev-selected); }

@@ -101,11 +101,6 @@
   .settings-profile-model { @apply min-w-0; }
   .settings-profile-model > .picker-trigger { @apply min-h-9 w-full justify-between; }
   .settings-form + .settings-form { @apply border-t border-line pt-3; }
-  .settings-choice {
-    @apply min-h-10 flex-wrap border border-line bg-surface;
-    border-radius: var(--ev-radius-card);
-  }
-  .settings-choice[aria-current="true"] { border-color: var(--ev-fg); background: var(--ev-selected); }
   .skill-row {
     @apply flex min-h-14 items-center justify-between gap-3 py-2.5;
     box-shadow: inset 0 var(--ev-hairline) 0 var(--ev-border);
@@ -251,8 +246,6 @@
   .provider-discovery-list { @apply max-h-52 overflow-auto rounded-lg border border-line bg-surface; }
   .provider-discovery-row { @apply grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 border-b border-line px-2.5 py-2 last:border-b-0; }
   .provider-match { @apply flex items-center justify-between gap-2 border-b border-line px-2.5 py-2 last:border-b-0; }
-  .provider-thinking { @apply grid gap-1.5; }
-  .provider-thinking > div { @apply grid grid-cols-[4.5rem_minmax(0,1fr)_minmax(0,1fr)] items-center gap-2 text-muted; }
   .provider-cost { @apply grid grid-cols-5 gap-2; }
   .provider-cost label { @apply grid gap-1; }
   .provider-cost-label { @apply truncate text-xs text-muted; }

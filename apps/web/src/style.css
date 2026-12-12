@@ -53,6 +53,13 @@
     mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / 11px no-repeat;
   }
   :is(.ticket-todos, .today-row) input[type="checkbox"] { @apply rounded-full; corner-shape: round; }
+  input[type="radio"] {
+    @apply relative size-4 shrink-0 cursor-pointer appearance-none rounded-full transition-shadow disabled:cursor-default disabled:opacity-50;
+    corner-shape: round;
+    background: var(--ev-control-bg);
+    box-shadow: inset 0 0 0 1.5px var(--ev-border-strong);
+  }
+  input[type="radio"]:checked { box-shadow: inset 0 0 0 5px var(--ev-accent); }
   input[type="checkbox"].switch {
     @apply relative h-5 w-8 shrink-0 cursor-pointer appearance-none rounded-full transition-colors disabled:cursor-default disabled:opacity-50;
     corner-shape: round;
@@ -94,7 +101,6 @@
     .provider-discovery-list,
     .settings-split-page,
     .settings-tabs,
-    .diff-view,
     .cm-scroller
   ) {
     scrollbar-width: thin;
@@ -733,7 +739,6 @@
   .composer { @apply relative mx-auto w-full max-w-[calc(var(--ev-chat-max)+16px)] shrink-0 px-[calc(var(--ev-gutter)-8px)] pb-3 pt-2; container-type: inline-size; }
   .composer-queue { @apply mx-auto max-h-36 w-full max-w-(--ev-chat-max) shrink-0 overflow-auto px-(--ev-gutter); }
   .composer-queue li { @apply flex min-w-0 items-center gap-2 border-b border-line px-1 text-xs; border-bottom-width: 0.5px; }
-  .composer-queue-label { @apply shrink-0 text-muted; }
   .composer-queue .icon { @apply ml-auto size-7 shrink-0; }
   .composer-queue svg { @apply size-3; }
   .queue-tray { @apply mx-0 w-full max-w-none px-0 pb-1; }
@@ -873,7 +878,7 @@
   .inbox-option label { @apply flex cursor-pointer items-start gap-2.5 rounded-lg border border-line px-3 py-2 transition-colors; }
   .inbox-option label:hover { background: var(--ev-hover); }
   .inbox-option label:has(input:checked) { border-color: var(--ev-accent); background: var(--ev-accent-soft); }
-  .inbox-option input { @apply mt-1 shrink-0; accent-color: var(--ev-accent); }
+  .inbox-option input { @apply mt-0.5 shrink-0; }
   .inbox-option small, .inbox-option summary { @apply text-muted; }
   .inbox-option small { @apply block text-xs; }
   .inbox-option details { @apply mt-1 ml-9 text-sm; }
@@ -1019,12 +1024,6 @@
   .pierre-quote-clear svg { @apply size-3; }
   .workspace-switcher { @apply grid gap-1.5 border-b border-line px-3 py-2; }
   .workspace-path { @apply pl-6 text-xs text-muted; }
-  input.note-title { @apply grow border-0 px-1 font-semibold; }
-  .note-save-status {
-    @apply shrink-0 rounded-md px-1.5 py-0.5 text-xs text-subtle transition-colors;
-  }
-  button.note-save-status { @apply cursor-pointer text-muted can-hover-or-open:bg-fill can-hover-or-open:text-ink; }
-  .note-save-status[data-state="conflict"] { color: var(--ev-warning-fg); }
   .document-editor { @apply min-h-0 flex-1 text-sm; }
   .document-dirty { @apply size-1.5 shrink-0 rounded-full bg-accent; }
   .file-conflict { @apply flex flex-wrap items-center gap-2 border-b border-line bg-surface px-3 py-2 text-sm; }
@@ -1165,8 +1164,6 @@
   .worker-composer > input:focus-visible { box-shadow: none; }
   .worker-composer > .icon { @apply size-8 shrink-0 rounded-full; corner-shape: round; }
   .worker-composer > .primary.icon:disabled { @apply text-subtle opacity-100; background: var(--ev-fill); }
-  .worker-row { @apply mb-2 min-h-12 border border-line bg-canvas px-3; border-radius: var(--ev-radius-card); }
-  .worker-row:is(:hover, [aria-expanded="true"]) { background: var(--ev-hover); }
   .worker-execution { @apply border-t border-line; }
   .worker-tasks { @apply shrink-0 border-b border-line px-3 py-2; }
   .worker-tasks-heading { @apply flex items-center gap-2 pb-1 text-xs font-medium text-muted; }
@@ -1457,6 +1454,8 @@
   .markdown h3 { font-size: calc(var(--ev-ui-size) + 4px); line-height: calc(var(--ev-ui-size) + 12px); }
   .markdown :is(h4, h5, h6) { @apply my-4 font-semibold; font-size: var(--ev-ui-size); }
   .markdown :is(h4, h5, h6):has(+ :is(ul, ol)) { @apply mb-2; }
+  :is(.notice-body, .ticket-context-body) .markdown :is(h1, h2, h3) { @apply mb-2 font-semibold; font-size: inherit; line-height: inherit; }
+  :is(.notice-body, .ticket-context-body) .markdown > :is(h1, h2, h3):not(:first-child) { @apply mt-5; }
   .markdown :is(ul, ol) { padding-left: 18px; }
   .markdown ul { @apply list-disc; }
   .markdown ol { @apply list-decimal; }
