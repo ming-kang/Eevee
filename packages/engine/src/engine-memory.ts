@@ -1,3 +1,4 @@
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
 import {
   type DreamerStatus,
@@ -10,10 +11,10 @@ import {
   LINE_TOKENS,
   labelOf,
   leafSpan,
-  lineOf,
   type MemorySearchMatch,
   type MemoryStore,
   maximalSpans,
+  PENDING_LINE,
   parseLabel,
   recallBudget,
   type Span,
@@ -222,12 +223,11 @@ export async function getProjectMemoryForest(
     const budget = recallBudget(contextWindow, targetTokens, memoryViewRatio);
     const headroomTokens = Math.max(0, effectiveTokens - budget.view.max);
 
-    const activeSpans = (store.activeSpans() ?? []).filter((span) => endOf(span) <= leafCount);
-    const viewTokens = activeSpans.reduce(
-      (sum, span) => sum + estimateTokens(lineOf(store, span)) + 1,
-      0,
+    const lines = (await store.committedLines(BACKGROUND_CONTEXT)).filter(
+      ({ span }) => endOf(span) <= leafCount,
     );
-    const rawStart = activeSpans.reduce((end, span) => Math.max(end, endOf(span)), 0);
+    const viewTokens = lines.reduce((sum, { line }) => sum + estimateTokens(line) + 1, 0);
+    const rawStart = lines.reduce((end, { span }) => Math.max(end, endOf(span)), 0);
     const recentFrom = Math.max(rawStart, leafCount - MEMORY_RECENT_LIMIT);
     const recent: MemoryForestNode[] = [];
     for (let index = recentFrom; index < leafCount; index++) {
@@ -267,8 +267,12 @@ export async function getProjectMemoryForest(
         headroomTokens,
       },
       usage: store.usage(),
-      activeView: activeSpans.map((span) => buildForestNode(store, span, false)),
-      ...(activeSpans.length === 0 ? {} : { viewTokens }),
+      activeView: lines.map(({ span, text }) => ({
+        ...buildForestNode(store, span),
+        text,
+        summarized: !text.startsWith(PENDING_LINE),
+      })),
+      ...(lines.length === 0 ? {} : { viewTokens }),
       recent,
       ...(recentFrom > rawStart ? { recentOmitted: recentFrom - rawStart } : {}),
       roots: maximalSpans(leafCount).map((span) => buildForestNode(store, span, false)),

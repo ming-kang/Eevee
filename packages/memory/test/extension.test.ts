@@ -40,7 +40,6 @@ import {
   type EntryPager,
   ingestEntries,
   leafOf,
-  leafPreview,
   leafSpan,
   MEMORY_EXTENSION,
   type MemoryBinding,
@@ -54,6 +53,7 @@ import {
   type SummaryTask,
   sourceOf,
 } from "../src/index.ts";
+import { LeafProjector } from "../src/leaf.ts";
 
 type CapturedCall = {
   readonly messages: readonly Message[];
@@ -396,8 +396,16 @@ test("compaction replaces old turns with a <memory> forest view and supports zoo
       addedLeaves.push(store.leaf(i));
     }
     assert.equal(
-      addedLeaves.some((leaf) => leaf?.kind === "tool" && leaf.text.startsWith("memory:")),
+      addedLeaves.some((leaf) =>
+        leaf?.fields?.some(
+          (field) => field.tool === "memory" || field.tool === "search" || field.tool === "zoom",
+        ),
+      ),
       false,
+    );
+    assert.ok(
+      addedLeaves.some((leaf) => leaf?.fields?.some((field) => field.tool === "probe_memory")),
+      "probe_memory round must be grouped while memory lookups are excluded",
     );
   } finally {
     await dreamer?.close();
@@ -912,21 +920,47 @@ test("large toolResult preserves middle content for leafOf and search; leaf zoom
     );
     assert.ok(toolEntry, "expected dump_large_output toolResult entry");
 
-    const rawToolLeaf = leafOf(toolEntry);
+    assert.equal(leafOf(toolEntry), undefined);
+    const callEntry = entriesPage.items.find((entry) =>
+      (entry.model ?? []).some(
+        (message) =>
+          message.role === "assistant" &&
+          message.content.some(
+            (part) => part.type === "toolCall" && part.name === "dump_large_output",
+          ),
+      ),
+    );
+    assert.ok(callEntry, "expected dump_large_output assistant entry");
+    const rawProjector = new LeafProjector();
+    assert.deepEqual(rawProjector.extract(callEntry), []);
+    const [rawToolLeaf] = rawProjector.extract(toolEntry);
     assert.ok(rawToolLeaf);
-    assert.equal(rawToolLeaf.kind, "tool");
-    assert.equal(rawToolLeaf.text, `dump_large_output: ${largeToolOutput}`);
+    assert.equal(rawToolLeaf.kind, "assistant");
+    assert.equal(rawToolLeaf.entry, callEntry.id);
+    assert.deepEqual(rawToolLeaf.results, [toolEntry.id]);
+    assert.equal(rawToolLeaf.text, `dump_large_output {}: ${largeToolOutput}`);
     assert.ok(rawToolLeaf.text.includes(toolMiddleToken));
+    assert.ok(
+      rawToolLeaf.fields?.some(
+        (field) =>
+          field.field === "output" &&
+          field.entry === toolEntry.id &&
+          field.tool === "dump_large_output" &&
+          field.text === largeToolOutput,
+      ),
+    );
 
     const toolHits = store.search({ query: toolMiddleToken, limit: 10 });
     assert.equal(toolHits.length, 1);
-    assert.equal(toolHits[0]?.kind, "tool");
+    assert.equal(toolHits[0]?.kind, "assistant");
     assert.ok(toolHits[0]?.snippet.includes(toolMiddleToken));
     toolLeafIndex = toolHits[0]?.index ?? -1;
     assert.ok(toolLeafIndex >= 0);
     const storedToolLeaf = store.leaf(toolLeafIndex);
     assert.ok(storedToolLeaf);
-    assert.equal(storedToolLeaf.kind, "tool");
+    assert.equal(storedToolLeaf.kind, "assistant");
+    assert.equal(storedToolLeaf.entry, rawToolLeaf.entry);
+    assert.deepEqual(storedToolLeaf.results, [toolEntry.id]);
     assert.equal(storedToolLeaf.text, `dump_large_output {}: ${largeToolOutput}`);
     assert.ok(storedToolLeaf.source?.includes("dump_large_output"));
     assert.equal(storedToolLeaf.source?.includes(toolMiddleToken), false);
@@ -934,6 +968,10 @@ test("large toolResult preserves middle content for leafOf and search; leaf zoom
     assert.deepEqual(toolHits[0]?.matches, [
       {
         term: toolMiddleToken.toLowerCase(),
+        entry: toolEntry.id,
+        field: "output",
+        tool: "dump_large_output",
+        fieldOffset: largeToolOutput.indexOf(toolMiddleToken),
         offset: storedToolLeaf.text.indexOf(toolMiddleToken),
         length: toolMiddleToken.length,
       },
@@ -954,7 +992,7 @@ test("large toolResult preserves middle content for leafOf and search; leaf zoom
     assert.equal(userTask.input[0]?.includes(userMiddleToken), false);
     assert.ok(store.node(leafSpan(toolLeafIndex)));
     const toolTask = capturedTasks.find((task) =>
-      task.input[0]?.startsWith("tool: dump_large_output"),
+      task.input[0]?.startsWith("assistant: dump_large_output"),
     );
     assert.ok(
       toolTask,
@@ -1016,7 +1054,7 @@ test("large toolResult preserves middle content for leafOf and search; leaf zoom
     assert.equal(zoomedTool.kind, "leaf");
     assert.equal(zoomedTool.id, toolLeafIndex);
     assert.equal(zoomedTool.n, 1);
-    assert.equal(zoomedTool.leafKind, "tool");
+    assert.equal(zoomedTool.leafKind, "assistant");
     assert.equal(zoomedTool.text, storedToolLeaf.text.slice(0, 8_000));
     assert.equal(zoomedTool.offset, 0);
     assert.equal(zoomedTool.length, 8_000);
@@ -1158,7 +1196,7 @@ test("zoom and search populate structured UI details for leaves, branches with p
     assert.equal(store.leafCount(), 4);
 
     await store.putNode(leafSpan(0), "summary of leaf 0", BACKGROUND_CONTEXT);
-    await store.putNode({ start: 0, size: 2 }, "summary of branch 0+2", BACKGROUND_CONTEXT);
+    await store.putNode(leafSpan(1), "summary of leaf 1", BACKGROUND_CONTEXT);
 
     const leaf0 = store.leaf(0);
     const leaf1 = store.leaf(1);
@@ -1229,8 +1267,7 @@ test("zoom and search populate structured UI details for leaves, branches with p
           span: "1+1",
           kind: leaf1.kind,
           at: leaf1.at,
-          pending: true,
-          text: `${PENDING_LINE} ${leafPreview(leaf1)}`,
+          text: "summary of leaf 1",
         },
       ],
     };
@@ -1239,7 +1276,7 @@ test("zoom and search populate structured UI details for leaves, branches with p
       zoomBranchLeafChildren.details as Extract<MemoryZoomToolDetails, { mode: "branch" }>
     ).rows;
     assert.equal("pending" in (leafBranchRows[0] ?? {}), false);
-    assert.equal(leafBranchRows[1]?.pending, true);
+    assert.equal("pending" in (leafBranchRows[1] ?? {}), false);
 
     assert.equal(zoomBranchSubtreeChildren.isError, false);
     const branchSubtreeDetails: MemoryZoomToolDetails = {
@@ -1253,7 +1290,7 @@ test("zoom and search populate structured UI details for leaves, branches with p
           start: 0,
           size: 2,
           span: "0+2",
-          text: "summary of branch 0+2",
+          text: "summary of leaf 0 summary of leaf 1",
         },
         {
           start: 2,

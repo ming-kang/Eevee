@@ -9,7 +9,15 @@ import type {
   Page,
 } from "@earendil-works/pi-durable";
 import { sourceOf } from "./leaf.ts";
-import { labelOf, leafSpan, mergeDue, parentOf, partnerOf, type Span, splitSpan } from "./span.ts";
+import {
+  fourWayChildren,
+  fourWayParentOf,
+  isSummarySpan,
+  labelOf,
+  leafSpan,
+  mergeDue,
+  type Span,
+} from "./span.ts";
 import { CURRENT_EXTRACTOR_VERSION, type MemoryStore, type NodeUsage } from "./store.ts";
 import { type Summarize, SummaryResponseError, type SummaryTask } from "./summarizer.ts";
 import { clipMiddle, estimateTokens, fitTokens, oneLine } from "./text.ts";
@@ -70,7 +78,7 @@ export async function ingestEntries(
   let cursor: Cursor | undefined;
   do {
     const page = await pager(from, cursor, context);
-    store.ingest(page.items);
+    await store.ingestAsync(page.items, context);
     cursor = page.next;
   } while (cursor !== undefined);
   await store.syncActiveView(context);
@@ -342,6 +350,7 @@ export class Dreamer {
   }
 
   #enqueue(span: Span): void {
+    if (!isSummarySpan(span)) return;
     const label = labelOf(span);
     if (this.#pending.has(label) || this.#deps.store.node(span) !== undefined) return;
     const plan = this.#plan(span);
@@ -526,9 +535,9 @@ export class Dreamer {
       const text = freeLeafLine(leaf);
       return text === undefined ? { kind: "model" } : { kind: "free", text };
     }
-    const [left, right] = splitSpan(span).map((child) => store.node(child));
-    if (left === undefined || right === undefined) return undefined;
-    const joined = `${left}\n${right}`;
+    const children = fourWayChildren(span).map((child) => store.node(child));
+    if (children.some((child) => child === undefined)) return undefined;
+    const joined = children.join("\n");
     return estimateTokens(oneLine(joined)) <= LINE_TOKENS
       ? { kind: "free", text: joined }
       : { kind: "model" };
@@ -561,9 +570,9 @@ export class Dreamer {
         }
       );
     }
-    const [left, right] = splitSpan(span).map((child) => store.node(child));
-    if (left === undefined || right === undefined) return undefined;
-    return { input: [left, right], context: [] };
+    const children = fourWayChildren(span).map((child) => store.node(child));
+    if (children.some((child) => child === undefined)) return undefined;
+    return { input: children as string[], context: [] };
   }
 
   async #build(node: PendingNode, summarize: Summarize): Promise<void> {
@@ -601,8 +610,11 @@ export class Dreamer {
     const pending = this.#pending.get(labelOf(span));
     if (pending !== undefined) this.#removePending(pending);
     this.#pruneNodeCount = store.nodeCount();
-    const parent = parentOf(span);
-    if (store.node(partnerOf(span)) !== undefined && store.node(parent) === undefined) {
+    const parent = fourWayParentOf(span);
+    if (
+      store.node(parent) === undefined &&
+      fourWayChildren(parent).every((child) => store.node(child) !== undefined)
+    ) {
       this.#enqueue(parent);
     }
   }

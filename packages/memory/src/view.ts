@@ -10,12 +10,14 @@ import {
   canMerge,
   covers,
   endOf,
+  isVirtualSpan,
   labelOf,
   leafSpan,
   mergeDue,
   parentOf,
   parseLabel,
   type Span,
+  splitSpan,
 } from "./span.ts";
 import { estimateTokens, fitTokens, oneLine } from "./text.ts";
 
@@ -65,8 +67,20 @@ export function freeLeafLine(leaf: Pick<Leaf, "kind" | "text">): string | undefi
   return estimateTokens(line) <= LINE_TOKENS ? line : undefined;
 }
 
-export function spanText(store: MemoryNodeReader, span: Span): string | undefined {
+function builtText(store: MemoryNodeReader, span: Span): string | undefined {
   const built = store.node(span);
+  if (built !== undefined) return built;
+  if (!isVirtualSpan(span)) return undefined;
+  const [left, right] = splitSpan(span);
+  const leftText = builtText(store, left);
+  const rightText = builtText(store, right);
+  return leftText === undefined || rightText === undefined
+    ? undefined
+    : `${leftText}\n${rightText}`;
+}
+
+export function spanText(store: MemoryNodeReader, span: Span): string | undefined {
+  const built = builtText(store, span);
   if (built !== undefined) return oneLine(built);
   if (span.size !== 1) return undefined;
   const leaf = store.leaf(span.start);
@@ -77,6 +91,10 @@ export const lineOf = (store: MemoryNodeReader, span: Span): string =>
   `${labelOf(span)}|${spanText(store, span) ?? PENDING_LINE}`;
 
 export function parseMemorySpans(entry: EntryRecord | undefined): Span[] | undefined {
+  return parseMemoryLines(entry)?.map(({ span }) => span);
+}
+
+export function parseMemoryLines(entry: EntryRecord | undefined) {
   if (entry === undefined || !CompactionEntry.is(entry)) return undefined;
   const text = (entry.model ?? [])
     .filter((message): message is UserMessage => message.role === "user")
@@ -85,15 +103,15 @@ export function parseMemorySpans(entry: EntryRecord | undefined): Span[] | undef
   const match = MEMORY_BLOCK.exec(text);
   const body = match?.[1]?.split("\n<opening>\n", 1)[0];
   if (!body) return undefined;
-  const spans: Span[] = [];
+  const lines = [];
   for (const line of body.split("\n")) {
     const bar = line.indexOf("|");
     if (bar === -1) return undefined;
     const span = parseLabel(line.slice(0, bar));
     if (span === undefined) return undefined;
-    spans.push(span);
+    lines.push({ span, line, text: line.slice(bar + 1) });
   }
-  return spans.length > 0 ? spans : undefined;
+  return lines;
 }
 
 function fitContextWindow(
@@ -318,7 +336,7 @@ export function composeView(
     store.leafCount(),
     budget,
     sizeOf,
-    (span) => store.node(span) !== undefined,
+    (span) => builtText(store, span) !== undefined,
   );
   const spans = fold(built, store.leafCount(), budget, sizeOf, () => true);
   const rendered: string[] = [];

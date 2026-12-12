@@ -1,5 +1,5 @@
 import type { Leaf, LeafKind } from "./leaf.ts";
-import { estimateTokens, oneLine } from "./text.ts";
+import { oneLine } from "./text.ts";
 
 export type MemorySearchMatch = "all" | "any";
 
@@ -7,6 +7,10 @@ export type MemorySearchOrder = "relevance" | "recent";
 
 export type MemorySearchMatchOffset = {
   readonly term: string;
+  readonly entry?: number;
+  readonly field?: string;
+  readonly fieldOffset?: number;
+  readonly tool?: string;
   readonly offset: number;
   readonly length: number;
 };
@@ -19,6 +23,7 @@ export type MemorySearchOptions = {
   readonly snapshot?: number;
   readonly offset?: number;
   readonly kind?: LeafKind;
+  readonly tool?: string;
   readonly since?: number;
   readonly until?: number;
   readonly match?: MemorySearchMatch;
@@ -50,57 +55,14 @@ function orderOf(options: MemorySearchOptions): MemorySearchOrder {
     : "relevance";
 }
 
-type Term = {
-  readonly text: string;
-  readonly compact: string;
-  readonly parts: readonly string[];
-};
-
-type TermMatch = {
-  readonly level: 0 | 1 | 2;
-  readonly tf: number;
-  readonly at: number;
-  readonly length: number;
-};
-
-type Candidate = {
-  readonly leaf: Leaf;
-  readonly lower: string;
-  readonly length: number;
-  readonly matches: readonly TermMatch[];
-  readonly offsets: MemorySearchMatchOffset[];
-  readonly phraseAt: number;
-};
-
-type Ranked = Candidate & {
-  readonly queryEcho: boolean;
-  readonly coverage: number;
-  readonly exact: number;
-  readonly score: number;
-};
-
 const SNIPPET_CHARS = 240;
 const ZOOM_WINDOW = 512;
-const BM25_K1 = 1.2;
-const BM25_B = 0.75;
-const LOOSE_WEIGHT = 0.5;
 const DAY_MS = 86_400_000;
-const TERM_PATTERN = /[\p{L}\p{N}\p{M}_@#$./\\:-]+/gu;
+const TERM_PATTERN = /[\p{L}\p{N}\p{M}_@#$%./\\:-]+/gu;
 const HAS_WORD = /[\p{L}\p{N}]/u;
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
 const ZONELESS_DATETIME = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/;
 const EPOCH_MS = /^\d+$/;
-
-const compactOf = (lower: string): string => lower.replace(/[_-]/g, "");
-
-export function subwordsOf(term: string): string[] {
-  return term
-    .replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, "$1 $2")
-    .replace(/(\p{Lu}+)(\p{Lu}\p{Ll})/gu, "$1 $2")
-    .split(/[^\p{L}\p{N}\p{M}]+/u)
-    .map((part) => part.toLowerCase())
-    .filter(Boolean);
-}
 
 export function queryTerms(query: string): string[] {
   const seen = new Set<string>();
@@ -115,91 +77,18 @@ export function queryTerms(query: string): string[] {
   return terms;
 }
 
-function termOf(raw: string): Term {
-  const text = raw.toLowerCase();
-  return { text, compact: compactOf(text), parts: subwordsOf(raw) };
-}
-
-function countOf(haystack: string, needle: string, from: number): number {
-  let count = 0;
-  for (let at = from; at !== -1; at = haystack.indexOf(needle, at + needle.length)) count++;
-  return count;
-}
-
-type LeafMeta = {
-  readonly lower: string;
-  readonly tokens: number;
-  readonly hasSep: boolean;
-  compact?: string;
-};
-
-const leafMetaCache = new WeakMap<Leaf, LeafMeta>();
-
-function leafMetaOf(leaf: Leaf): LeafMeta {
-  let meta = leafMetaCache.get(leaf);
-  if (meta === undefined) {
-    const lower = leaf.text.toLowerCase();
-    meta = {
-      lower,
-      tokens: Math.max(1, estimateTokens(leaf.text)),
-      hasSep: lower.includes("_") || lower.includes("-"),
-    };
-    leafMetaCache.set(leaf, meta);
-  }
-  return meta;
-}
-
-const NO_MATCH: TermMatch = { level: 0, tf: 0, at: -1, length: 0 };
-
-function originalRange(
-  text: string,
-  at: number,
-  length: number,
-  compact: boolean,
-): { at: number; length: number } {
+function originalRange(text: string, at: number, length: number): { at: number; length: number } {
   let raw = 0;
   let normalized = 0;
   let start = -1;
   for (const ch of text) {
-    const width = compact && (ch === "_" || ch === "-") ? 0 : ch.toLowerCase().length;
+    const width = ch.toLowerCase().length;
     if (start < 0 && normalized + width > at) start = raw;
     raw += ch.length;
     normalized += width;
     if (normalized >= at + length) break;
   }
   return { at: start, length: raw - start };
-}
-
-function matchTerm(meta: LeafMeta, term: Term, text: string): TermMatch {
-  const lower = meta.lower;
-  const at = lower.indexOf(term.text);
-  if (at !== -1) {
-    const range =
-      lower.length === text.length
-        ? { at, length: term.text.length }
-        : originalRange(text, at, term.text.length, false);
-    return { level: 2, tf: countOf(lower, term.text, at), ...range };
-  }
-  const first = term.parts[0];
-  if (first === undefined) return NO_MATCH;
-  let loose = false;
-  if (term.compact !== "" && (meta.hasSep || term.compact !== term.text)) {
-    meta.compact ??= meta.hasSep ? compactOf(lower) : lower;
-    const index = meta.compact.indexOf(term.compact);
-    if (index !== -1)
-      return { level: 1, tf: 1, ...originalRange(text, index, term.compact.length, true) };
-  }
-  if (!loose && term.parts.length > 1) {
-    loose = true;
-    for (let i = 0; i < term.parts.length; i++) {
-      if (!lower.includes(term.parts[i] as string)) {
-        loose = false;
-        break;
-      }
-    }
-  }
-  if (!loose) return NO_MATCH;
-  return { level: 1, tf: 1, ...originalRange(text, lower.indexOf(first), first.length, false) };
 }
 
 function snippetAround(text: string, at: number, length: number) {
@@ -220,187 +109,107 @@ function snippetAround(text: string, at: number, length: number) {
   };
 }
 
-export class SearchIndex {
-  readonly blocks: { bits: Uint32Array; tokens: number; lastUser?: number }[] = [];
-
-  append(leaf: Leaf): void {
-    const slot = Math.floor(leaf.index / BLOCK);
-    this.blocks[slot] ??= { bits: new Uint32Array(512), tokens: 0 };
-    const block = this.blocks[slot];
-    const meta = leafMetaOf(leaf);
-    block.tokens += meta.tokens;
-    if (leaf.kind === "user") block.lastUser = leaf.index;
-    const text = compactOf(meta.lower);
-    for (let i = 1; i < text.length; i++) {
-      const bit = pairHash(text, i);
-      const word = bit >>> 5;
-      block.bits[word] = (block.bits[word] ?? 0) | (1 << (bit & 31));
-    }
-  }
+export function searchLeaves(leaves: readonly Leaf[], options: MemorySearchOptions): SearchHit[] {
+  return searchCandidates(
+    leaves,
+    options,
+    Math.min(leaves.length, options.snapshot ?? options.before ?? leaves.length),
+  );
 }
 
-const BLOCK = 64;
-const pairHash = (s: string, i: number) =>
-  Math.imul(s.charCodeAt(i - 1) * 65536 + s.charCodeAt(i), 2654435761) >>> 18;
+type RankedHit = { hit: SearchHit; score: number; coverage: number };
 
-function mayContain(bits: Uint32Array, text: string): boolean {
-  for (let i = 1; i < text.length; i++) {
-    const bit = pairHash(text, i);
-    if (!((bits[bit >>> 5] ?? 0) & (1 << (bit & 31)))) return false;
-  }
-  return true;
-}
-
-export function searchLeaves(
-  leaves: readonly Leaf[],
+export function searchCandidates(
+  leaves: Iterable<Leaf>,
   options: MemorySearchOptions,
-  indexData?: SearchIndex,
+  snapshot: number,
 ): SearchHit[] {
-  const terms = queryTerms(options.query).map(termOf);
-  if (terms.length === 0 || options.limit <= 0) return [];
-  const termCount = terms.length;
-  const requireAll = (options.match ?? "all") === "all";
-  const phrase = termCount > 1 ? oneLine(options.query).toLowerCase() : "";
-  const order = orderOf(options);
-  const offset = Math.max(0, Math.floor(options.offset ?? 0));
-  const end = Math.min(leaves.length, options.snapshot ?? options.before ?? leaves.length);
-  const pagedEarlyStop = order === "recent" && termCount === 1;
-  const hits: Candidate[] = [];
-  const df = new Array<number>(termCount).fill(0);
-  let corpus = 0;
-  let totalLength = 0;
-  let latestUser: Leaf | undefined;
-  const unfiltered =
-    options.kind === undefined && options.since === undefined && options.until === undefined;
-  for (let index = end - 1; index >= 0; index--) {
-    const block = indexData?.blocks[Math.floor(index / BLOCK)];
+  const terms = queryTerms(options.query).map((term) => term.toLowerCase());
+  if (!terms.length || options.limit <= 0) return [];
+  const phrase = terms.join(" ");
+  const recent = orderOf(options) === "recent";
+  const offset = Math.max(0, options.offset ?? 0);
+  const ranked: RankedHit[] = [];
+  const keep = offset + options.limit;
+  const compare = (a: RankedHit, b: RankedHit) =>
+    (recent ? 0 : b.coverage - a.coverage || b.score - a.score) || b.hit.index - a.hit.index;
+  for (const leaf of leaves) {
     if (
-      block &&
-      unfiltered &&
-      index % BLOCK === BLOCK - 1 &&
-      !terms.some(
-        (term) =>
-          mayContain(block.bits, term.compact) ||
-          (term.parts.length > 1 && term.parts.every((part) => mayContain(block.bits, part))),
-      )
-    ) {
-      corpus += BLOCK;
-      totalLength += block.tokens;
-      if (block.lastUser !== undefined) latestUser ??= leaves[block.lastUser];
-      index -= BLOCK - 1;
+      leaf.index >= snapshot ||
+      leaf.at < (options.since ?? -Infinity) ||
+      leaf.at > (options.until ?? Infinity)
+    )
       continue;
-    }
-    const leaf = leaves[index] as Leaf;
-    if (leaf.kind === "user") latestUser ??= leaf;
-    if (options.kind !== undefined && leaf.kind !== options.kind) continue;
-    if (options.since !== undefined && leaf.at < options.since) continue;
-    if (options.until !== undefined && leaf.at > options.until) continue;
-    const meta = leafMetaOf(leaf);
-    corpus++;
-    totalLength += meta.tokens;
-    const matches = new Array<TermMatch>(termCount);
-    let matchedCount = 0;
-    for (let at = 0; at < termCount; at++) {
-      const match = matchTerm(meta, terms[at] as Term, leaf.text);
-      matches[at] = match;
-      if (match.level > 0) {
-        df[at] = (df[at] ?? 0) + 1;
-        matchedCount++;
+    const fields = leaf.fields?.length
+      ? leaf.fields
+      : [{ entry: leaf.entry, field: "prose", text: leaf.text, tool: undefined }];
+    const matches: MemorySearchMatchOffset[] = [];
+    const seen = new Set<string>();
+    let best = -Infinity;
+    let cursor = 0;
+    let argsStart = 0;
+    for (const field of fields) {
+      const path = field.field === "path";
+      const base = leaf.text.indexOf(field.text, path ? argsStart : cursor);
+      if (base < 0) continue;
+      if (!path) cursor = base + field.text.length;
+      if (field.field === "arguments") argsStart = base;
+      const kind = field.field === "prose" ? leaf.kind : "tool";
+      if (options.kind !== undefined && options.kind !== kind) continue;
+      if (options.tool !== undefined && options.tool !== field.tool) continue;
+      const lower = field.text.toLowerCase();
+      const score =
+        (field.field === "arguments" ? -2 : 0) +
+        Number(lower.includes(phrase)) +
+        1 / (1 + lower.length);
+      for (const term of terms) {
+        const pos = lower.indexOf(term);
+        if (pos < 0) continue;
+        seen.add(term);
+        const range =
+          lower.length === field.text.length
+            ? { at: pos, length: term.length }
+            : originalRange(field.text, pos, term.length);
+        const match = {
+          term,
+          offset: base + range.at,
+          length: range.length,
+          ...(field.field === "prose"
+            ? {}
+            : {
+                entry: field.entry,
+                field: field.field,
+                fieldOffset: range.at,
+                ...(field.tool ? { tool: field.tool } : {}),
+              }),
+        };
+        if (score > best) {
+          best = score;
+          matches.unshift(match);
+        } else matches.push(match);
       }
     }
-    const isHit = requireAll ? matchedCount === termCount : matchedCount > 0;
-    if (!isHit) continue;
-    hits.push({
-      leaf,
-      lower: meta.lower,
-      length: meta.tokens,
-      matches,
-      offsets: matches.flatMap((match, at) =>
-        match.level === 0
-          ? []
-          : [
-              {
-                term: (terms[at] as Term).text,
-                offset: match.at,
-                length: match.length,
-              },
-            ],
-      ),
-      phraseAt: phrase === "" ? -1 : meta.lower.indexOf(phrase),
+    const first = matches[0];
+    if (!first || (options.match !== "any" && seen.size !== terms.length)) continue;
+    const focus = matches.reduce(
+      (a, b) => (a.field === b.field && b.length > a.length ? b : a),
+      first,
+    );
+    const echo =
+      leaf.kind === "user" &&
+      /^(?:please\s+)?(?:search|check|look in)\s+(?:my\s+)?memory\b/i.test(leaf.text);
+    ranked.push({
+      hit: { ...leaf, snapshot, matches, ...snippetAround(leaf.text, focus.offset, focus.length) },
+      score: best - (echo ? 5 : 0),
+      coverage: seen.size,
     });
-    if (pagedEarlyStop && hits.length >= offset + options.limit) break;
-  }
-  const idf = df.map((count) => Math.log(1 + (corpus - count + 0.5) / (count + 0.5)));
-  const averageLength = corpus === 0 ? 1 : totalLength / corpus;
-  const toHit = (candidate: Candidate): SearchHit => ({
-    ...candidate.leaf,
-    ...snippetOf(candidate, terms, idf, phrase),
-    matches: candidate.offsets,
-    snapshot: end,
-  });
-  if (order === "recent") return hits.slice(offset, offset + options.limit).map(toHit);
-  const queryText = terms.map((term) => term.text).join(" ");
-  const ranked = hits.map((candidate): Ranked => {
-    let coverage = 0;
-    let exactTerms = 0;
-    let score = 0;
-    const norm = BM25_K1 * (1 - BM25_B + (BM25_B * candidate.length) / averageLength);
-    for (let at = 0; at < termCount; at++) {
-      const match = candidate.matches[at] as TermMatch;
-      if (match.level === 0) continue;
-      coverage++;
-      if (match.level === 2) exactTerms++;
-      const weight = match.level === 2 ? 1 : LOOSE_WEIGHT;
-      score += weight * (idf[at] ?? 0) * ((match.tf * (BM25_K1 + 1)) / (match.tf + norm));
+    if (ranked.length >= keep * 2) {
+      ranked.sort(compare);
+      ranked.length = keep;
     }
-    const exact = candidate.phraseAt !== -1 ? termCount + 1 : exactTerms;
-    const queryEcho =
-      candidate.leaf === latestUser &&
-      (queryTerms(candidate.lower).join(" ") === queryText ||
-        /^(?:please\s+)?(?:search|check|look in)\s+(?:my\s+)?memory\b/i.test(candidate.lower));
-    return { ...candidate, queryEcho, coverage, exact, score };
-  });
-  ranked.sort(
-    (a, b) =>
-      Number(a.queryEcho) - Number(b.queryEcho) ||
-      b.coverage - a.coverage ||
-      b.exact - a.exact ||
-      b.score - a.score ||
-      b.leaf.index - a.leaf.index,
-  );
-  return ranked.slice(offset, offset + options.limit).map(toHit);
-}
-
-function snippetOf(
-  candidate: Candidate,
-  terms: readonly Term[],
-  idf: readonly number[],
-  phrase: string,
-) {
-  const text = candidate.leaf.text;
-  if (candidate.phraseAt !== -1) {
-    const range =
-      candidate.lower.length === text.length
-        ? { at: candidate.phraseAt, length: phrase.length }
-        : originalRange(text, candidate.phraseAt, phrase.length, false);
-    return snippetAround(text, range.at, range.length);
   }
-  let best: { match: TermMatch; weight: number; length: number } | undefined;
-  candidate.matches.forEach((match, at) => {
-    if (match.level === 0) return;
-    const weight = (idf[at] ?? 0) * (match.level === 2 ? 1 : LOOSE_WEIGHT);
-    const length = terms[at]?.text.length ?? 0;
-    if (
-      best === undefined ||
-      weight > best.weight ||
-      (weight === best.weight && length > best.length)
-    ) {
-      best = { match, weight, length };
-    }
-  });
-  return best === undefined
-    ? snippetAround(text, 0, 0)
-    : snippetAround(text, best.match.at, best.match.length);
+  ranked.sort(compare);
+  return ranked.slice(offset, offset + options.limit).map(({ hit }) => hit);
 }
 
 export function pageSearch(

@@ -4,6 +4,7 @@ import type { Usage } from "@earendil-works/pi-ai";
 import {
   CompactionEntry,
   type ConversationId,
+  type Cursor,
   defineDoc,
   defineDocFamily,
   type EntryId,
@@ -12,28 +13,30 @@ import {
   type SubmissionId,
   type TaskId,
 } from "@earendil-works/pi-durable";
-import { type Leaf, type LeafDraft, LeafProjector } from "./leaf.ts";
+import { type Leaf, type LeafDraft, type LeafKind, LeafProjector } from "./leaf.ts";
 import {
   type MemorySearchOptions,
   type MemorySearchPage,
   pageSearch,
+  queryTerms,
   type SearchHit,
-  SearchIndex,
-  searchLeaves,
+  searchCandidates,
 } from "./search.ts";
 import {
   endOf,
-  isLeftHalf,
+  fourWayChildren,
+  fourWayParentOf,
+  isSummarySpan,
+  isVirtualSpan,
   labelOf,
   leafSpan,
-  parentOf,
   parseLabel,
-  partnerOf,
   type Span,
+  splitSpan,
 } from "./span.ts";
-import { type Budget, parseMemorySpans } from "./view.ts";
+import { type Budget, parseMemoryLines, parseMemorySpans } from "./view.ts";
 
-export const CURRENT_EXTRACTOR_VERSION = 2;
+export const CURRENT_EXTRACTOR_VERSION = 3;
 
 export type SourceAnchors = {
   fromEntryId?: string;
@@ -60,12 +63,62 @@ export type NodeUsage = {
   readonly usage: Usage;
 };
 
+export type LeafStorageInput = LeafDraft & { readonly index: number };
+
+export type LeafStorage = {
+  count(): number;
+  insertLeaves(leaves: readonly LeafStorageInput[]): void;
+  leaf(index: number): Leaf | undefined;
+  matchingLeaves(terms: readonly string[], before: number): Iterable<Leaf>;
+  truncate(count: number): void;
+  close(): void;
+};
+
+export type LeafStorageFactory = (conversationId: ConversationId) => LeafStorage | undefined;
+
+type StoreHarness = Pick<Harness, "snapshot" | "commit"> & Partial<Pick<Harness, "conversation">>;
+
+export type LeafRef = {
+  entry: number;
+  kind: LeafKind;
+  at: number;
+  results?: number[];
+};
+
 export type MemoryMetaState = {
   buckets: string[];
   usage: Record<string, JsonRepresentation<Usage>>;
   activeView?: ActiveView;
   preparedViews?: Record<string, PreparedView>;
+  leafRefs?: LeafRef[];
+  scannedThrough?: number;
 };
+
+const SCAN_PAGE = 200;
+
+type PublishPlan = {
+  leaves: Leaf[];
+  newRefs: LeafRef[];
+  baseRows: number;
+};
+
+function refOf(draft: LeafDraft): LeafRef {
+  return {
+    entry: draft.entry,
+    kind: draft.kind,
+    at: draft.at,
+    ...(draft.results === undefined ? {} : { results: [...draft.results] }),
+  };
+}
+
+function matchesRef(draft: LeafDraft, ref: LeafRef): boolean {
+  return (
+    draft.entry === ref.entry &&
+    draft.kind === ref.kind &&
+    draft.at === ref.at &&
+    JSON.stringify(draft.results ?? null) === JSON.stringify(ref.results ?? null)
+  );
+}
 
 export type MemoryBucketState = {
   nodes: Record<string, string>;
@@ -155,36 +208,45 @@ export function accumulateUsage(
 
 export class MemoryStore {
   readonly conversationId: ConversationId;
-  readonly #harness: Pick<Harness, "snapshot" | "commit">;
+  readonly #harness: StoreHarness;
   readonly #nodes = new Map<string, string>();
   readonly #provenance = new Map<string, NodeProvenance>();
   readonly #preparedTasks = new Set<string>();
   readonly #usage: Record<string, JsonRepresentation<Usage>> = {};
   readonly #leaves: Leaf[] = [];
-  readonly #searchIndex = new SearchIndex();
+  readonly #leafStorage: LeafStorage | undefined;
   #scanned: number | undefined;
+  #stableThrough: number | undefined;
+  #refs: LeafRef[] = [];
+  #persistedRefCount = 0;
+  #refsDirty = false;
+  #closed = false;
   #head: EntryRecord | undefined;
   #activeView: ActiveView | undefined;
 
   private constructor(
-    harness: Pick<Harness, "snapshot" | "commit">,
+    harness: StoreHarness,
     conversationId: ConversationId,
+    leafStorage?: LeafStorage,
   ) {
     this.#harness = harness;
     this.conversationId = conversationId;
+    this.#leafStorage = leafStorage;
   }
 
   static async open(
-    harness: Pick<Harness, "snapshot" | "commit">,
+    harness: StoreHarness,
     conversationId: ConversationId,
     context: Context,
+    leafStorage?: LeafStorageFactory,
   ): Promise<MemoryStore> {
     const meta = await harness.snapshot(MemoryMetaDoc, conversationId, context);
     const keys = meta?.buckets ?? [];
     const buckets = await Promise.all(
       keys.map((key) => harness.snapshot(MemoryBucketDoc, conversationId, key, context)),
     );
-    const store = new MemoryStore(harness, conversationId);
+    const storage = leafStorage?.(conversationId);
+    const store = new MemoryStore(harness, conversationId, storage);
     store.#activeView = meta?.activeView;
     for (const id of Object.keys(meta?.preparedViews ?? {})) store.#preparedTasks.add(id);
     for (const [modelKey, usage] of Object.entries(meta?.usage ?? {})) {
@@ -193,37 +255,249 @@ export class MemoryStore {
     for (const bucket of buckets) {
       if (bucket === undefined) continue;
       for (const [label, text] of Object.entries(bucket.nodes)) {
+        const span = parseLabel(label);
+        if (span !== undefined && isVirtualSpan(span)) continue;
         store.#nodes.set(label, text);
       }
       for (const [label, provenance] of Object.entries(bucket.provenance ?? {})) {
+        const span = parseLabel(label);
+        if (span !== undefined && isVirtualSpan(span)) continue;
         store.#provenance.set(label, provenance);
+      }
+    }
+    if (storage !== undefined) {
+      try {
+        const refs = (meta?.leafRefs ?? []).map((ref) => ({
+          entry: ref.entry,
+          kind: ref.kind,
+          at: ref.at,
+          ...(ref.results === undefined ? {} : { results: [...ref.results] }),
+        }));
+        for (const ref of refs) {
+          const covered = ref.results?.at(-1) ?? ref.entry;
+          store.#coveredThrough.push(Math.max(store.#coveredThrough.at(-1) ?? 0, covered));
+        }
+        store.#refs = refs;
+        store.#persistedRefCount = refs.length;
+        store.#stableThrough = meta?.scannedThrough ?? store.#coveredThrough.at(-1);
+        const rows = storage.count();
+        if (rows > refs.length) {
+          storage.truncate(refs.length);
+        } else if (rows < refs.length) {
+          await store.#rebuildStorage(context);
+        }
+        store.#scanned = store.#stableThrough;
+      } catch (error) {
+        storage.close();
+        throw error;
       }
     }
     return store;
   }
 
-  readonly #projector = new LeafProjector();
+  readonly #coveredThrough: number[] = [];
+  #projector = new LeafProjector();
 
   ingest(entries: readonly EntryRecord[]): void {
-    const newest = entries.at(-1)?.id;
-    if (newest === undefined) return;
-    const drafts: LeafDraft[] = [];
-    for (const entry of entries) {
-      if (this.#scanned !== undefined && entry.id <= this.#scanned) continue;
-      this.observeHead(entry);
-      drafts.push(...this.#projector.extract(entry));
+    const extracted = this.#extractDrafts(entries);
+    if (extracted === undefined) return;
+    const stable = this.#stableCandidate(extracted.newest);
+    const plan = this.#preparePublish(extracted.drafts);
+    if (this.#leafStorage !== undefined) {
+      try {
+        this.#leafStorage.insertLeaves(plan.leaves);
+      } catch (error) {
+        this.#resetToStable();
+        throw error;
+      }
+      this.#applyPublish(plan, extracted.newest, stable);
+      this.#refsDirty = true;
+      return;
     }
-    this.append(drafts, newest);
+    this.#applyPublish(plan, extracted.newest, stable);
+  }
+
+  async ingestAsync(entries: readonly EntryRecord[], context: Context): Promise<void> {
+    const storage = this.#leafStorage;
+    if (storage === undefined) {
+      this.ingest(entries);
+      return;
+    }
+    const extracted = this.#extractDrafts(entries);
+    if (extracted === undefined) return;
+    const stable = this.#stableCandidate(extracted.newest);
+    const plan = this.#preparePublish(extracted.drafts);
+    try {
+      storage.insertLeaves(plan.leaves);
+    } catch (error) {
+      this.#resetToStable();
+      throw error;
+    }
+    const baseRefCount = this.#persistedRefCount;
+    const appendedRefs = [...this.#refs.slice(baseRefCount), ...plan.newRefs];
+    try {
+      await this.#commitLeafRefs(context, baseRefCount, appendedRefs, stable);
+    } catch (error) {
+      storage.truncate(plan.baseRows);
+      this.#resetToStable();
+      throw error;
+    }
+    this.#applyPublish(plan, extracted.newest, stable);
+    this.#persistedRefCount = baseRefCount + appendedRefs.length;
+    this.#refsDirty = false;
+  }
+
+  async flushLeafRefs(context: Context): Promise<void> {
+    if (this.#leafStorage === undefined || !this.#refsDirty) return;
+    const baseRefCount = this.#persistedRefCount;
+    const appendedRefs = this.#refs.slice(baseRefCount);
+    await this.#commitLeafRefs(context, baseRefCount, appendedRefs, this.#stableThrough);
+    this.#persistedRefCount = baseRefCount + appendedRefs.length;
+    this.#refsDirty = false;
+  }
+
+  async #commitLeafRefs(
+    context: Context,
+    baseRefCount: number,
+    appendedRefs: readonly LeafRef[],
+    stable: number | undefined,
+  ): Promise<void> {
+    const copies = appendedRefs.map((ref) => ({
+      entry: ref.entry,
+      kind: ref.kind,
+      at: ref.at,
+      ...(ref.results === undefined ? {} : { results: [...ref.results] }),
+    }));
+    await this.#harness.commit(async (tx) => {
+      const meta = await tx.doc(MemoryMetaDoc, this.conversationId);
+      meta.leafRefs ??= [];
+      if (meta.leafRefs.length !== baseRefCount)
+        throw new Error("Memory leaf progress changed during ingestion");
+      for (const ref of copies) meta.leafRefs.push(ref);
+      if (stable !== undefined) {
+        meta.scannedThrough = Math.max(meta.scannedThrough ?? -1, stable);
+      }
+    }, context);
   }
 
   scannedThrough(): number | undefined {
     return this.#scanned;
   }
 
+  stableThrough(): number | undefined {
+    return this.#stableThrough;
+  }
+
+  async close(): Promise<void> {
+    if (this.#closed) return;
+    this.#closed = true;
+    this.#leafStorage?.close();
+  }
+
+  #extractDrafts(
+    entries: readonly EntryRecord[],
+  ): { drafts: LeafDraft[]; newest: number } | undefined {
+    const newest = entries.at(-1)?.id;
+    if (newest === undefined) return undefined;
+    const drafts: LeafDraft[] = [];
+    for (const entry of entries) {
+      if (this.#scanned !== undefined && entry.id <= this.#scanned) continue;
+      this.observeHead(entry);
+      drafts.push(...this.#projector.extract(entry));
+    }
+    return { drafts, newest };
+  }
+
+  #stableCandidate(newest: number): number {
+    const pending = this.#projector.pendingEntry();
+    const capped = pending === undefined ? newest : Math.min(newest, pending - 1);
+    return this.#stableThrough === undefined ? capped : Math.max(this.#stableThrough, capped);
+  }
+
+  #preparePublish(drafts: readonly LeafDraft[]): PublishPlan {
+    const base = this.leafCount();
+    const leaves = drafts.map((draft, index) => ({ ...draft, index: base + index }));
+    return {
+      leaves,
+      newRefs: this.#leafStorage === undefined ? [] : leaves.map(refOf),
+      baseRows: this.#leafStorage?.count() ?? 0,
+    };
+  }
+
+  #applyPublish(plan: PublishPlan, fedThrough: number, stable: number): void {
+    for (const leaf of plan.leaves) {
+      const covered = leaf.results?.at(-1) ?? leaf.entry;
+      this.#coveredThrough.push(Math.max(this.#coveredThrough.at(-1) ?? 0, covered));
+      if (this.#leafStorage === undefined) this.#leaves.push(leaf);
+    }
+    for (const ref of plan.newRefs) this.#refs.push(ref);
+    if (stable > (this.#stableThrough ?? Number.NEGATIVE_INFINITY)) {
+      this.#stableThrough = stable;
+    }
+    if (fedThrough > (this.#scanned ?? Number.NEGATIVE_INFINITY)) {
+      this.#scanned = fedThrough;
+    }
+  }
+
+  #resetToStable(): void {
+    this.#projector = new LeafProjector();
+    this.#scanned = this.#stableThrough;
+  }
+
+  async #rebuildStorage(context: Context): Promise<void> {
+    const storage = this.#leafStorage as LeafStorage;
+    const stable = this.#stableThrough;
+    if (stable === undefined) {
+      throw new Error("Cannot rebuild leaf storage without a stable scanned watermark");
+    }
+    if (this.#harness.conversation === undefined) {
+      throw new Error("Rebuilding leaf storage requires Harness.conversation");
+    }
+    const conversation = await this.#harness.conversation(this.conversationId, context);
+    if (conversation === undefined) {
+      throw new Error("Cannot rebuild leaf storage for an unknown conversation");
+    }
+    const projector = new LeafProjector();
+    let ordinal = 0;
+    let cursor: Cursor | undefined;
+    do {
+      const page = await conversation.entries(
+        { maxEntryId: stable as EntryId, order: "ascending" },
+        SCAN_PAGE,
+        cursor,
+        context,
+      );
+      const rows: LeafStorageInput[] = [];
+      for (const entry of page.items) {
+        for (const draft of projector.extract(entry)) {
+          const ref = this.#refs[ordinal];
+          if (ref === undefined || !matchesRef(draft, ref)) {
+            throw new Error("Rebuilt leaf does not match the persisted leaf reference");
+          }
+          rows.push({ ...draft, index: ordinal });
+          ordinal++;
+        }
+      }
+      storage.insertLeaves(rows);
+      cursor = page.next;
+    } while (cursor !== undefined);
+    if (ordinal !== this.#refs.length) {
+      throw new Error("Rebuilt leaf does not match the persisted leaf reference");
+    }
+  }
+
   observeHead(entry: EntryRecord): void {
     if (entry.head !== undefined && (this.#head === undefined || this.#head.id < entry.id)) {
       this.#head = entry;
     }
+  }
+
+  async committedLines(context: Context) {
+    const head = await this.#harness.commit(
+      (tx) => tx.latestHeadMarker(this.conversationId),
+      context,
+    );
+    return parseMemoryLines(head) ?? [];
   }
 
   activeView(): ActiveView | undefined {
@@ -313,40 +587,46 @@ export class MemoryStore {
 
   append(drafts: readonly LeafDraft[], scannedThrough: number): Leaf[] {
     const scanned = this.#scanned ?? Number.NEGATIVE_INFINITY;
-    let index = this.#leaves.length;
-    const added: Leaf[] = [];
-    for (const draft of drafts) {
-      if (draft.entry <= scanned) continue;
-      const leaf = { ...draft, index: index++ };
-      this.#searchIndex.append(leaf);
-      this.#leaves.push(leaf);
-      added.push(leaf);
-    }
-    if (scannedThrough > scanned) this.#scanned = scannedThrough;
-    return added;
+    const plan = this.#preparePublish(drafts.filter((draft) => draft.entry > scanned));
+    this.#leafStorage?.insertLeaves(plan.leaves);
+    this.#applyPublish(plan, scannedThrough, scannedThrough);
+    if (this.#leafStorage !== undefined) this.#refsDirty = true;
+    return plan.leaves;
   }
 
   leafCount(): number {
-    return this.#leaves.length;
+    return this.#leafStorage === undefined ? this.#leaves.length : this.#refs.length;
   }
 
   leaf(index: number): Leaf | undefined {
+    if (this.#closed) return undefined;
+    if (this.#leafStorage !== undefined) {
+      return index < 0 || index >= this.#refs.length ? undefined : this.#leafStorage.leaf(index);
+    }
     return this.#leaves[index];
   }
 
   leavesBefore(entry: number): number {
     let low = 0;
-    let high = this.#leaves.length;
+    let high = this.leafCount();
     while (low < high) {
       const mid = Math.floor((low + high) / 2);
-      if ((this.#leaves[mid] as Leaf).entry < entry) low = mid + 1;
+      if ((this.#coveredThrough[mid] as number) < entry) low = mid + 1;
       else high = mid;
     }
     return low;
   }
 
   node(span: Span): string | undefined {
-    return this.#nodes.get(labelOf(span));
+    const stored = this.#nodes.get(labelOf(span));
+    if (stored !== undefined) return stored;
+    if (!isVirtualSpan(span)) return undefined;
+    const [left, right] = splitSpan(span);
+    const leftText = this.#nodes.get(labelOf(left));
+    const rightText = this.#nodes.get(labelOf(right));
+    return leftText === undefined || rightText === undefined
+      ? undefined
+      : `${leftText}\n${rightText}`;
   }
 
   sourceAnchors(span: Span): SourceAnchors {
@@ -354,7 +634,7 @@ export class MemoryStore {
     const to = this.leaf(endOf(span) - 1);
     return {
       ...(from === undefined ? {} : { fromEntryId: String(from.entry) }),
-      ...(to === undefined ? {} : { toEntryId: String(to.entry) }),
+      ...(to === undefined ? {} : { toEntryId: String(to.results?.at(-1) ?? to.entry) }),
     };
   }
 
@@ -377,6 +657,7 @@ export class MemoryStore {
     usage?: NodeUsage,
     provenance?: NodeProvenance,
   ): Promise<void> {
+    if (isVirtualSpan(span)) return;
     const label = labelOf(span);
     if (this.#nodes.has(label)) return;
     const key = bucketKey(span);
@@ -409,30 +690,47 @@ export class MemoryStore {
 
   pendingLeaves(): number[] {
     const pending: number[] = [];
-    for (const leaf of this.#leaves) {
-      if (!this.#nodes.has(labelOf(leafSpan(leaf.index)))) {
-        pending.push(leaf.index);
+    for (let index = 0; index < this.leafCount(); index++) {
+      if (!this.#nodes.has(labelOf(leafSpan(index)))) {
+        pending.push(index);
       }
     }
     return pending;
   }
 
   pendingMerges(): Span[] {
-    const pending: Span[] = [];
+    const parents = new Map<string, Span>();
     for (const label of this.#nodes.keys()) {
       const span = parseLabel(label);
-      if (span === undefined || !isLeftHalf(span)) continue;
-      if (!this.#nodes.has(labelOf(partnerOf(span)))) continue;
-      const parent = parentOf(span);
+      if (span === undefined || !isSummarySpan(span)) continue;
+      const parent = fourWayParentOf(span);
+      parents.set(labelOf(parent), parent);
+    }
+    const pending: Span[] = [];
+    for (const parent of parents.values()) {
       if (this.#nodes.has(labelOf(parent))) continue;
-      pending.push(parent);
+      if (fourWayChildren(parent).every((child) => this.#nodes.has(labelOf(child)))) {
+        pending.push(parent);
+      }
     }
     pending.sort((a, b) => a.start - b.start || a.size - b.size);
     return pending;
   }
 
   search(options: MemorySearchOptions): SearchHit[] {
-    return searchLeaves(this.#leaves, options, this.#searchIndex);
+    if (this.#closed) return [];
+    const count = this.leafCount();
+    const snapshot = Math.min(count, options.snapshot ?? options.before ?? count);
+    const candidates: Iterable<Leaf> =
+      this.#leafStorage === undefined
+        ? this.#leaves
+        : this.#leafStorage.matchingLeaves(
+            queryTerms(options.query)
+              .map((term) => term.toLowerCase())
+              .filter((term) => term !== ""),
+            snapshot,
+          );
+    return searchCandidates(candidates, options, snapshot);
   }
 
   searchPage(options: MemorySearchOptions): MemorySearchPage {

@@ -59,13 +59,16 @@ export {
   parseTimeBound,
   queryTerms,
   type SearchHit,
-  subwordsOf,
 } from "./search.ts";
 export {
   canMerge,
   covers,
   endOf,
+  fourWayChildren,
+  fourWayParentOf,
   isLeftHalf,
+  isSummarySpan,
+  isVirtualSpan,
   labelOf,
   leafSpan,
   maximalSpans,
@@ -82,6 +85,9 @@ export {
   accumulateUsage,
   addUsage,
   CURRENT_EXTRACTOR_VERSION,
+  type LeafStorage,
+  type LeafStorageFactory,
+  type LeafStorageInput,
   MemoryBucketDoc,
   type MemoryBucketState,
   MemoryMetaDoc,
@@ -216,6 +222,10 @@ const NEIGHBOR_SCHEMA = arr(
 
 const MATCH_OFFSET_SCHEMA = obj({
   term: str(),
+  entry: opt(int()),
+  field: opt(str()),
+  fieldOffset: opt(int({ minimum: 0 })),
+  tool: opt(str()),
   offset: int({ minimum: 0 }),
   length: int({ minimum: 1 }),
 });
@@ -531,6 +541,12 @@ export function createMemoryExtension(options: MemoryExtensionOptions): Extensio
             "Search: relevance (default) ranks best hits first; recent pages newest-first",
         }),
       ),
+      tool: opt(
+        str({
+          minLength: 1,
+          description: "Search only fields of this tool, including calls inside an assistant turn",
+        }),
+      ),
       kind: opt(
         StringEnum(["user", "assistant", "tool"] as const, {
           description: "Search: only messages of this kind",
@@ -632,6 +648,7 @@ export function createMemoryExtension(options: MemoryExtensionOptions): Extensio
           ...(args.snapshot === undefined ? {} : { snapshot: args.snapshot }),
           ...(args.offset === undefined ? {} : { offset: args.offset }),
           ...(args.kind === undefined ? {} : { kind: args.kind }),
+          ...(args.tool === undefined ? {} : { tool: args.tool }),
           ...(since === undefined ? {} : { since }),
           ...(until === undefined ? {} : { until }),
           ...(args.match === undefined ? {} : { match: args.match }),

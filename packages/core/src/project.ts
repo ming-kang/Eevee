@@ -27,7 +27,13 @@ import type {
   TaskManager,
   TaskStream,
 } from "@eevee/agent";
-import type { Dreamer, MemoryStore, RecallBudget, Summarize } from "@eevee/memory";
+import type {
+  Dreamer,
+  LeafStorageFactory,
+  MemoryStore,
+  RecallBudget,
+  Summarize,
+} from "@eevee/memory";
 import type {
   AnswerInboxRequest,
   CompactConversationResponse,
@@ -135,6 +141,7 @@ export type OpenProjectDeps = {
   readonly assertReady?: AssertReadyFn;
   readonly contextDirs?: ProjectContextDirs;
   readonly settings?: HarnessSettings;
+  readonly memoryLeafStorage?: LeafStorageFactory;
   readonly memorySummarizer?: () => Summarize | undefined;
   readonly memoryBudget?: () => RecallBudget;
   readonly extensions?: readonly Extension[];

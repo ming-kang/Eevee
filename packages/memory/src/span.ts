@@ -25,10 +25,48 @@ export function parseLabel(label: string): Span | undefined {
   return spanAt(Number(match[1]), Number(match[2]));
 }
 
+function exponentOf(size: number): number | undefined {
+  if (!Number.isSafeInteger(size) || size < 1) return undefined;
+  let exponent = 0;
+  let value = 1;
+  while (value < size) {
+    if (value > Number.MAX_SAFE_INTEGER / 2) return undefined;
+    value *= 2;
+    exponent++;
+  }
+  return value === size ? exponent : undefined;
+}
+
+export const isVirtualSpan = (span: Span): boolean => {
+  const exponent = exponentOf(span.size);
+  return exponent !== undefined && exponent % 2 === 1;
+};
+
+export const isSummarySpan = (span: Span): boolean => {
+  const exponent = exponentOf(span.size);
+  return exponent !== undefined && exponent % 2 === 0;
+};
+
 export const parentOf = (span: Span): Span => ({
   start: isLeftHalf(span) ? span.start : span.start - span.size,
   size: span.size * 2,
 });
+
+export function fourWayParentOf(span: Span): Span {
+  const size = span.size * 4;
+  return { start: span.start - (span.start % size), size };
+}
+
+export function fourWayChildren(span: Span): readonly [Span, Span, Span, Span] {
+  if (span.size < 4) throw new RangeError("A four-way span covers at least four leaves");
+  const size = span.size / 4;
+  return [
+    { start: span.start, size },
+    { start: span.start + size, size },
+    { start: span.start + size * 2, size },
+    { start: span.start + size * 3, size },
+  ];
+}
 
 export const partnerOf = (span: Span): Span => ({
   start: isLeftHalf(span) ? span.start + span.size : span.start - span.size,

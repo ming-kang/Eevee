@@ -1907,9 +1907,10 @@ test("memory settings defaults, ratio validation, forest inspection, and memory 
         }
       }, BACKGROUND_CONTEXT);
       assert.equal(handle.memory.store.activeView(), undefined);
+      const legacyForest = await client.getProjectMemoryForest(projectId);
       assert.deepEqual(
-        (await client.getProjectMemoryForest(projectId)).activeView.map((node) => node.label),
-        ["0+1"],
+        legacyForest.activeView.map(({ label, text }) => [label, text]),
+        [["0+1", "Legacy summary"]],
       );
 
       await handle.harness.commit(
@@ -1940,6 +1941,11 @@ test("memory settings defaults, ratio validation, forest inspection, and memory 
         continued.activeView.map(({ id, n }) => [id, n]),
         expectedSpans,
       );
+      assert.deepEqual(
+        continued.activeView.map((node) => node.text),
+        committedForest.activeView.map((node) => node.text),
+      );
+      assert.equal(continued.viewTokens, committedForest.viewTokens);
       assert.ok((continued.viewTokens ?? 0) > 0);
       const viewEnd = Math.max(...continued.activeView.map(({ id, n }) => id + n));
       assert.equal(continued.recent.length, 100);

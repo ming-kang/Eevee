@@ -11,7 +11,6 @@ import {
   MemoryStore,
   parseTimeBound,
   queryTerms,
-  subwordsOf,
 } from "../src/index.ts";
 
 const DAY = 86_400_000;
@@ -51,9 +50,6 @@ test("queryTerms keeps paths, symbols and CJK fragments while splitting on punct
   ]);
   assert.deepEqual(queryTerms("登录，故障 登录"), ["登录", "故障"]);
   assert.deepEqual(queryTerms("  -- ... "), []);
-  assert.deepEqual(subwordsOf("routerMemoryViewRatio"), ["router", "memory", "view", "ratio"]);
-  assert.deepEqual(subwordsOf("OAuthToken"), ["o", "auth", "token"]);
-  assert.deepEqual(subwordsOf("HTTPServer_err-code"), ["http", "server", "err", "code"]);
 });
 
 test("search matches CJK substrings and multi-fragment Chinese queries", async () => {
@@ -63,7 +59,7 @@ test("search matches CJK substrings and multi-fragment Chinese queries", async (
   assert.deepEqual(ids(store.search({ query: "修复登录", limit: 10 })), [0]);
 });
 
-test("search matches camelCase and snake_case identifiers across spellings", async () => {
+test("search distinguishes literal identifiers while ignoring case", async () => {
   const store = await storeOf([
     "Refreshed the OAuthToken cache",
     "set routerMemoryViewRatio to 0.2",
@@ -71,13 +67,13 @@ test("search matches camelCase and snake_case identifiers across spellings", asy
     "nothing relevant here",
   ]);
   assert.deepEqual(ids(store.search({ query: "oauth", limit: 10 })), [0]);
-  assert.deepEqual(ids(store.search({ query: "oauth_token", limit: 10 })), [0]);
+  assert.deepEqual(ids(store.search({ query: "oauth_token", limit: 10 })), []);
   assert.deepEqual(ids(store.search({ query: "memory", limit: 10 })).sort(), [1, 2]);
-  assert.deepEqual(ids(store.search({ query: "memoryView", limit: 10 })).sort(), [1, 2]);
+  assert.deepEqual(ids(store.search({ query: "memoryView", limit: 10 })).sort(), [1]);
   assert.deepEqual(ids(store.search({ query: "packages/memory/src/store.ts", limit: 10 })), []);
 });
 
-test("ranking prefers coverage, then exact phrase or terms, then BM25, then recency", async () => {
+test("ranking prefers coverage, then exact phrase or terms, then shorter fields, then recency", async () => {
   const store = await storeOf([
     "deploy failed with timeout",
     "the deploy pipeline is fine",
@@ -95,16 +91,21 @@ test("ranking prefers coverage, then exact phrase or terms, then BM25, then rece
   const tie = await storeOf(["alpha beta", "alpha beta"]);
   assert.deepEqual(ids(tie.search({ query: "alpha", limit: 10 })), [1, 0]);
 
-  const bm25 = await storeOf([`rare ${"filler ".repeat(200)}`, "rare token"]);
-  assert.deepEqual(ids(bm25.search({ query: "rare", limit: 10 })), [1, 0]);
+  const concise = await storeOf([`rare ${"filler ".repeat(200)}`, "rare token"]);
+  assert.deepEqual(ids(concise.search({ query: "rare", limit: 10 })), [1, 0]);
   assert.deepEqual(
-    ids(bm25.search({ query: "rare", limit: 10, before: 2, order: "relevance" })),
+    ids(concise.search({ query: "rare", limit: 10, before: 2, order: "relevance" })),
     [1, 0],
   );
 
+  const path = "C:\\logs\\100%_ok.ts";
+  const paths = await storeOf([`🚀 ${path}`, "C:\\logs\\100XXok.ts"]);
+  const matches = paths.search({ query: path, limit: 5 });
+  assert.deepEqual(ids(matches), [0]);
+  assert.equal(matches[0]?.matches[0]?.offset, 3);
   const exact = await storeOf(["err_code raised", "errcode raised"]);
-  assert.deepEqual(ids(exact.search({ query: "errcode", limit: 10 })), [1, 0]);
-  assert.deepEqual(ids(exact.search({ query: "err_code", limit: 10 })), [0, 1]);
+  assert.deepEqual(ids(exact.search({ query: "errcode", limit: 10 })), [1]);
+  assert.deepEqual(ids(exact.search({ query: "err_code", limit: 10 })), [0]);
 });
 
 test("search ranks the latest query echo below historical facts but still returns recent facts", async () => {
@@ -274,6 +275,46 @@ test("snippets center on the rarest matched term or the exact phrase", async () 
   const phraseStore = await storeOf([`${filler} exact phrase here ${filler}`]);
   const [phraseHit] = phraseStore.search({ query: "exact phrase", limit: 1 });
   assert.ok(phraseHit?.snippet.includes("exact phrase here"));
+});
+
+test("tool filter finds grouped evidence ahead of query echoes and zooms past long arguments", async () => {
+  const store = await storeOf([]);
+  const args = `rg TS2322 ${"x".repeat(9000)}`;
+  const output = "📂缓存 100% error TS2322";
+  store.append(
+    [
+      {
+        entry: 1,
+        at: T0,
+        kind: "assistant",
+        text: `${args}: ${output}`,
+        fields: [
+          { entry: 1, field: "arguments", text: args, tool: "bash" },
+          { entry: 2, field: "output", text: output, tool: "bash" },
+        ],
+      },
+      {
+        entry: 3,
+        at: T0,
+        kind: "assistant",
+        text: "rg TS2322",
+        fields: [{ entry: 3, field: "arguments", text: "rg TS2322", tool: "bash" }],
+      },
+    ],
+    3,
+  );
+  const hits = store.search({ query: "TS2322", kind: "tool", limit: 2 });
+  assert.deepEqual(ids(hits), [0, 1]);
+  const hit = hits[0];
+  assert.ok(hit?.zoom);
+  assert.equal(hit.matches[0]?.entry, 2);
+  assert.equal(hit.matches[0]?.field, "output");
+  assert.equal(hit.matches[0]?.fieldOffset, output.indexOf("TS2322"));
+  const memory = await toolFor(store);
+  const zoom = await memory({ action: "zoom", id: hit.index, ...hit.zoom });
+  assert.ok(textOf(zoom).includes(output));
+  assert.equal(store.search({ query: "缓存 100%", limit: 2, tool: "read" }).length, 0);
+  assert.equal(store.search({ query: "缓存 100%", limit: 2, tool: "bash" }).length, 1);
 });
 
 test("parseTimeBound accepts ISO dates, datetimes and epoch ms", () => {
