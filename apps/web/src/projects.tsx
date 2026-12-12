@@ -113,6 +113,7 @@ export function ProjectEditor({
                 <input
                   id={nameId}
                   name="projectTitle"
+                  data-autofocus={!project || undefined}
                   value={title}
                   onChange={(event) => setTitle(event.target.value)}
                   required
@@ -158,15 +159,16 @@ export function ProjectEditor({
                   >
                     <FolderOpen />
                   </button>
-                  <button
-                    type="button"
-                    className="icon"
-                    disabled={paths.length === 1}
-                    aria-label={t("Remove directory {count}", { count: index + 1 })}
-                    onClick={() => setPaths(paths.filter((item) => item.id !== id))}
-                  >
-                    <Trash2 />
-                  </button>
+                  {paths.length > 1 && (
+                    <button
+                      type="button"
+                      className="icon"
+                      aria-label={t("Remove directory {count}", { count: index + 1 })}
+                      onClick={() => setPaths(paths.filter((item) => item.id !== id))}
+                    >
+                      <Trash2 />
+                    </button>
+                  )}
                 </div>
               ))}
               <button
