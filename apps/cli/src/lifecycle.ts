@@ -10,6 +10,7 @@ import {
   readEngineState,
   resolveDataDir,
 } from "@eevee/engine/runtime";
+import { resolveDefaultPort } from "./args.ts";
 import { recordCrash, takeCrashNotices } from "./crashes.ts";
 
 const REQUIRED_NODE_MAJOR = 26;
@@ -24,18 +25,6 @@ export function warnUnsupportedNode(): void {
   if (!meetsNodeRequirement(process.version)) {
     console.warn(`Eevee requires Node.js ${REQUIRED_NODE_VERSION}; found ${process.version}.`);
   }
-}
-
-export function parsePort(value: string): number {
-  const parsedPort = Number(value);
-  if (!/^\d+$/.test(value) || !Number.isInteger(parsedPort) || parsedPort > 65535) {
-    throw new Error("Port must be an integer between 0 and 65535");
-  }
-  return parsedPort;
-}
-
-export function resolveDefaultPort(env: NodeJS.ProcessEnv): number {
-  return parsePort(env.EEVEE_PORT ?? "13300");
 }
 
 export function portFromUrl(url: string): number | undefined {
@@ -216,8 +205,8 @@ export async function runForegroundEngine(
     });
     process.on("SIGINT", shutdown);
     process.on("SIGTERM", shutdown);
-    console.log(`Eevee is running at ${handle.url} (pid ${handle.state.pid})`);
     if (!background) {
+      console.log(`Eevee is running at ${handle.url} (pid ${handle.state.pid})`);
       showCrashNotices(env);
       if (options.open !== false) openUrl(handle.url);
     }
@@ -240,6 +229,7 @@ export async function startEngine(
   const openUrl = options.openBrowser ?? openBrowser;
   const layout = dataDirLayout(resolveDataDir(env));
   let state = await getEngineStatus(env);
+  const alreadyRunning = state !== undefined;
   if (state === undefined) {
     await mkdir(layout.root, { recursive: true });
     const log = await open(layout.daemonLogFile, "a", 0o600);
@@ -290,7 +280,9 @@ export async function startEngine(
       );
     }
   }
-  console.log(`Eevee is running at ${state.url} (pid ${state.pid})`);
+  console.log(
+    `Eevee is ${alreadyRunning ? "already " : ""}running at ${state.url} (pid ${state.pid})`,
+  );
   showCrashNotices(env);
   if (options.open !== false) openUrl(state.url);
   return state;

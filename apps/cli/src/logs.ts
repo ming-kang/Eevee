@@ -2,12 +2,47 @@ import { watch } from "node:fs";
 import { open, readFile, stat } from "node:fs/promises";
 import { dataDirLayout, resolveDataDir } from "@eevee/engine/runtime";
 
-export function parseLineCount(value: string): number {
-  const parsed = Number(value);
-  if (!/^\d+$/.test(value) || !Number.isSafeInteger(parsed)) {
-    throw new Error("Lines must be a non-negative integer");
+const EVENT_WIDTH = 18;
+
+function pad(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+function formatLocalTime(at: Date): string {
+  return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}:${pad(at.getMinutes())}:${pad(at.getSeconds())}`;
+}
+
+function parseLogEvent(line: string): Record<string, unknown> | undefined {
+  if (!line.startsWith("{")) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(line);
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : undefined;
+  } catch {
+    return undefined;
   }
-  return parsed;
+}
+
+export function formatLogLine(line: string): string {
+  const entry = parseLogEvent(line);
+  if (!entry) return line;
+  const { time, event, ...fields } = entry;
+  const at = typeof time === "string" ? new Date(time) : undefined;
+  if (typeof event !== "string" || !at || Number.isNaN(at.getTime())) return line;
+  const details = Object.entries(fields)
+    .map(([key, value]) => `${key}=${typeof value === "string" ? value : JSON.stringify(value)}`)
+    .join(" ");
+  return `${formatLocalTime(at)}  ${event.padEnd(EVENT_WIDTH)} ${details}`.trimEnd();
+}
+
+function formattedWriter(write: (chunk: string) => void): (chunk: string) => void {
+  let pending = "";
+  return (chunk) => {
+    const lines = (pending + chunk).replace(/\r\n/g, "\n").split("\n");
+    pending = lines.pop() ?? "";
+    if (lines.length > 0) write(`${lines.map(formatLogLine).join("\n")}\n`);
+  };
 }
 
 export function tailLines(content: string, count: number): string {
@@ -57,6 +92,7 @@ async function readChunkFromOffset(
 export type LogsOptions = {
   readonly lines?: number;
   readonly follow?: boolean;
+  readonly raw?: boolean;
   readonly write?: (chunk: string) => void;
   readonly signal?: AbortSignal;
 };
@@ -65,6 +101,7 @@ export async function showLogs(env: NodeJS.ProcessEnv, options: LogsOptions = {}
   const lines = options.lines ?? 50;
   const follow = options.follow === true;
   const write = options.write ?? ((chunk: string) => process.stdout.write(chunk));
+  const writeLog = options.raw ? write : formattedWriter(write);
   const { daemonLogFile } = dataDirLayout(resolveDataDir(env));
 
   let offset = 0;
@@ -74,7 +111,7 @@ export async function showLogs(env: NodeJS.ProcessEnv, options: LogsOptions = {}
     offset = info.size;
     const content = await readFile(daemonLogFile, "utf8");
     const output = tailLines(content, lines);
-    if (output.length > 0) write(output);
+    if (output.length > 0) writeLog(output);
   } catch (error) {
     if (!isEnoent(error)) throw error;
     exists = false;
@@ -103,7 +140,7 @@ export async function showLogs(env: NodeJS.ProcessEnv, options: LogsOptions = {}
         queued = false;
         const { text, nextOffset } = await readChunkFromOffset(daemonLogFile, offset);
         offset = nextOffset;
-        if (text.length > 0) write(text);
+        if (text.length > 0) writeLog(text);
         if (!exists && nextOffset > 0) {
           exists = true;
           attachWatcher();

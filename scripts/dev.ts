@@ -1,11 +1,10 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
-import { open, readFile, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { get as httpGet } from "node:http";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -15,7 +14,7 @@ const webDir = join(root, "apps", "web");
 const webDistIndex = join(webDir, "dist", "index.html");
 const viteBin = join(root, "node_modules", "vite", "bin", "vite.js");
 const DEFAULT_PORT = 13300;
-const START_FLAGS = new Set(["--foreground", "--port", "--no-open", "--open"]);
+const START_FLAGS = new Set(["-f", "--foreground", "-p", "--port", "--no-open", "--open"]);
 const IGNORED_DIRS = new Set(["node_modules", "dist", ".git"]);
 const WEB_INPUT_PATHS = [
   join(webDir, "index.html"),
@@ -44,7 +43,7 @@ type RunningEngine = {
 
 export function hasHelpOrVersionFlag(args: readonly string[]): boolean {
   return (
-    args[0] === "help" || args.some((arg) => ["-h", "--help", "-V", "--version"].includes(arg))
+    args[0] === "help" || args.some((arg) => ["-h", "--help", "-v", "--version"].includes(arg))
   );
 }
 
@@ -75,7 +74,7 @@ export function parsePortSpec(
 ): PortSpec {
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
-    if (arg === "--port") {
+    if (arg === "--port" || arg === "-p") {
       const port = parsePortValue(args[index + 1]);
       return port === undefined ? { kind: "invalid" } : { kind: "explicit", port };
     }
@@ -90,37 +89,6 @@ export function parsePortSpec(
     return port === undefined ? { kind: "invalid" } : { kind: "explicit", port };
   }
   return { kind: "default", port: DEFAULT_PORT };
-}
-
-export function parseLogsArgs(args: readonly string[]): {
-  readonly follow: boolean;
-  readonly lines: number;
-} {
-  let follow = false;
-  let lines = 50;
-  for (let index = 0; index < args.length; index++) {
-    const arg = args[index];
-    if (arg === "-f" || arg === "--follow") {
-      follow = true;
-    } else if (arg === "-n" || arg === "--lines") {
-      const raw = args[++index];
-      const parsed = raw && /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
-      if (!Number.isInteger(parsed) || parsed < 1) {
-        throw new Error("Usage: evdev logs [-f|--follow] [-n|--lines <count>]");
-      }
-      lines = parsed;
-    } else if (arg?.startsWith("--lines=")) {
-      const raw = arg.slice("--lines=".length);
-      const parsed = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
-      if (!Number.isInteger(parsed) || parsed < 1) {
-        throw new Error("Usage: evdev logs [-f|--follow] [-n|--lines <count>]");
-      }
-      lines = parsed;
-    } else {
-      throw new Error(`Unknown option for logs: ${arg ?? ""}`);
-    }
-  }
-  return { follow, lines };
 }
 
 function hasNewerFile(target: string, cutoffMs: number): boolean {
@@ -407,73 +375,12 @@ async function runWeb(viteArgs: readonly string[], dataDir: string): Promise<num
   });
 }
 
-async function runLogs(rest: readonly string[], dataDir: string): Promise<number> {
-  if (hasHelpOrVersionFlag(rest)) {
-    console.log("Usage: evdev logs [-f|--follow] [-n|--lines <count>]");
-    console.log("Show or follow the local Engine daemon.log.");
-    return 0;
-  }
-  const { follow, lines } = parseLogsArgs(rest);
-  const logFile = join(dataDir, "daemon.log");
-  let offset = 0;
-
-  if (existsSync(logFile)) {
-    const content = await readFile(logFile, "utf8");
-    offset = Buffer.byteLength(content, "utf8");
-    const allLines = content.split(/\r?\n/);
-    if (allLines.at(-1) === "") allLines.pop();
-    const tail = allLines.slice(-lines);
-    if (tail.length > 0) process.stdout.write(`${tail.join("\n")}\n`);
-  } else if (!follow) {
-    console.log(`No daemon log yet: ${logFile}`);
-    return 0;
-  } else {
-    console.log(`Waiting for ${logFile}...`);
-  }
-
-  if (!follow) return 0;
-
-  let stopped = false;
-  const stop = () => {
-    stopped = true;
-  };
-  process.on("SIGINT", stop);
-  process.on("SIGTERM", stop);
-  try {
-    while (!stopped) {
-      await delay(250);
-      if (stopped) break;
-      try {
-        const { size } = await stat(logFile);
-        if (size < offset) offset = 0;
-        if (size > offset) {
-          const handle = await open(logFile, "r");
-          try {
-            const length = size - offset;
-            const buffer = Buffer.alloc(length);
-            const { bytesRead } = await handle.read(buffer, 0, length, offset);
-            offset += bytesRead;
-            process.stdout.write(buffer.subarray(0, bytesRead));
-          } finally {
-            await handle.close();
-          }
-        }
-      } catch {}
-    }
-  } finally {
-    process.off("SIGINT", stop);
-    process.off("SIGTERM", stop);
-  }
-  return 0;
-}
-
 function printDevHints(): void {
   console.log(`\nDevelopment source: ${root}`);
   console.log("  (no arguments)    auto-build stale Web UI, start Engine, and open Web UI");
   console.log("  restart [opts]    stop Engine, rebuild stale Web UI, and start fresh");
   console.log("  web [vite opts]   ensure Engine is running and start Vite HMR dev server");
   console.log("  build             force-rebuild the Web UI (apps/web/dist)");
-  console.log("  logs [-f] [-n N]  view or follow daemon.log");
 }
 
 async function main(): Promise<void> {
@@ -494,11 +401,6 @@ async function main(): Promise<void> {
 
   if (command === "web") {
     process.exitCode = await runWeb(args.slice(1), dataDir);
-    return;
-  }
-
-  if (command === "logs") {
-    process.exitCode = await runLogs(args.slice(1), dataDir);
     return;
   }
 
@@ -524,7 +426,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   try {
     await main();
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
+    console.error(`error: ${error instanceof Error ? error.message : String(error)}`);
     process.exitCode = 1;
   }
 }

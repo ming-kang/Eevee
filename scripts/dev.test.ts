@@ -6,7 +6,6 @@ import { test } from "node:test";
 import {
   checkWebDistStatus,
   isStartInvocation,
-  parseLogsArgs,
   parsePortSpec,
   requiresWebDist,
   resolveStartPortArgs,
@@ -19,6 +18,8 @@ test("requiresWebDist and isStartInvocation classify commands and flags", () => 
   assert.equal(requiresWebDist(["--port", "4174"]), true);
   assert.equal(requiresWebDist(["--port=4174"]), true);
   assert.equal(requiresWebDist(["--no-open"]), true);
+  assert.equal(requiresWebDist(["-f"]), true);
+  assert.equal(requiresWebDist(["-p", "4174"]), true);
   assert.equal(requiresWebDist(["restart"]), true);
   assert.equal(requiresWebDist(["restart", "--help"]), false);
   assert.equal(requiresWebDist(["start", "--help"]), false);
@@ -41,17 +42,10 @@ test("parsePortSpec distinguishes default, explicit, and invalid ports", () => {
   assert.deepEqual(parsePortSpec([], {}), { kind: "default", port: 13300 });
   assert.deepEqual(parsePortSpec(["--port", "4175"], {}), { kind: "explicit", port: 4175 });
   assert.deepEqual(parsePortSpec(["start", "--port=4176"], {}), { kind: "explicit", port: 4176 });
+  assert.deepEqual(parsePortSpec(["-p", "4177"], {}), { kind: "explicit", port: 4177 });
   assert.deepEqual(parsePortSpec([], { EEVEE_PORT: "4180" }), { kind: "explicit", port: 4180 });
   assert.deepEqual(parsePortSpec(["--port", "abc"], {}), { kind: "invalid" });
   assert.deepEqual(parsePortSpec(["--port=99999"], {}), { kind: "invalid" });
-});
-
-test("parseLogsArgs parses follow and line count options", () => {
-  assert.deepEqual(parseLogsArgs([]), { follow: false, lines: 50 });
-  assert.deepEqual(parseLogsArgs(["-f", "-n", "20"]), { follow: true, lines: 20 });
-  assert.deepEqual(parseLogsArgs(["--follow", "--lines=10"]), { follow: true, lines: 10 });
-  assert.throws(() => parseLogsArgs(["-n", "0"]));
-  assert.throws(() => parseLogsArgs(["--bogus"]));
 });
 
 test("checkWebDistStatus detects missing, fresh, and stale builds while ignoring tests", async () => {

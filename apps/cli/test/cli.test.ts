@@ -7,20 +7,20 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { ENGINE_VERSION, type EngineRuntimeState } from "@eevee/engine/runtime";
+import { CommanderError } from "commander";
+import { parseLineCount, parsePort, resolveDefaultPort, withDefaultCommand } from "../src/args.ts";
 import { listRecentCrashes, recordCrash, takeCrashNotices } from "../src/crashes.ts";
 import { formatDoctorReport, printDoctor, runDoctor } from "../src/doctor.ts";
-import { createProgram } from "../src/index.ts";
+import { createProgram, runCli } from "../src/index.ts";
 import {
   extractStartupFailureDetail,
   openEngine,
-  parsePort,
   portFromUrl,
   printEngineStatus,
-  resolveDefaultPort,
   restartEngine,
   startEngine,
 } from "../src/lifecycle.ts";
-import { parseLineCount, showLogs, tailLines } from "../src/logs.ts";
+import { formatLogLine, showLogs, tailLines } from "../src/logs.ts";
 import { compareVersions, NPM_PACKAGE_NAME, resolveUpdateCommand, update } from "../src/update.ts";
 
 test("exposes all redesigned CLI commands and options with start as default", () => {
@@ -51,6 +51,7 @@ test("exposes all redesigned CLI commands and options with start as default", ()
   const logs = byName.get("logs");
   assert.ok(logs?.options.some((option) => option.short === "-f" && option.long === "--follow"));
   assert.ok(logs?.options.some((option) => option.short === "-n" && option.long === "--lines"));
+  assert.ok(logs?.options.some((option) => option.long === "--raw"));
 
   const doctor = byName.get("doctor");
   assert.ok(doctor?.options.some((option) => option.long === "--json"));
@@ -60,6 +61,53 @@ test("exposes all redesigned CLI commands and options with start as default", ()
   assert.ok(updateCmd?.options.some((option) => option.long === "--npm"));
 });
 
+test("bare ev and leading start options route to start; typos get a suggestion; -v prints the version", async (t) => {
+  assert.deepEqual(withDefaultCommand([]), ["start"]);
+  assert.deepEqual(withDefaultCommand(["--no-open", "-p", "4000"]), [
+    "start",
+    "--no-open",
+    "-p",
+    "4000",
+  ]);
+  assert.deepEqual(withDefaultCommand(["status", "--json"]), ["status", "--json"]);
+  assert.deepEqual(withDefaultCommand(["statu"]), ["statu"]);
+  for (const flag of ["-v", "--version", "-h", "--help"]) {
+    assert.deepEqual(withDefaultCommand([flag]), [flag]);
+  }
+
+  const previousExitCode = process.exitCode;
+  t.after(() => {
+    process.exitCode = previousExitCode;
+  });
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  t.mock.method(process.stdout, "write", (chunk: unknown) => stdout.push(String(chunk)) > 0);
+  t.mock.method(process.stderr, "write", (chunk: unknown) => stderr.push(String(chunk)) > 0);
+
+  await assert.rejects(
+    () => createProgram({}).parseAsync(["statu"], { from: "user" }),
+    (error: unknown) =>
+      error instanceof CommanderError && error.code === "commander.unknownCommand",
+  );
+
+  stderr.length = 0;
+  await runCli(["statu"], {});
+  assert.equal(process.exitCode, 1);
+  assert.equal(stderr.join(""), "error: unknown command 'statu'\n(Did you mean status?)\n");
+
+  stderr.length = 0;
+  await runCli(["start"], { EEVEE_PORT: "nope" });
+  assert.equal(process.exitCode, 1);
+  assert.equal(
+    stderr.join(""),
+    'error: EEVEE_PORT must be an integer between 0 and 65535, got "nope".\n',
+  );
+
+  await runCli(["-v"], {});
+  assert.equal(process.exitCode, 0);
+  assert.equal(stdout.join(""), `${ENGINE_VERSION}\n`);
+});
+
 test("CLI entry and command modules keep heavy @eevee/engine imports lazy for fast cold startup", async () => {
   const indexSource = await readFile(new URL("../src/index.ts", import.meta.url), "utf8");
   const staticImports = [...indexSource.matchAll(/^\s*import\s+[^;]+from\s+"([^"]+)"/gm)].map(
@@ -67,24 +115,21 @@ test("CLI entry and command modules keep heavy @eevee/engine imports lazy for fa
   );
   assert.deepEqual(
     staticImports.sort(),
-    ["@eevee/engine/runtime", "commander", "node:fs", "node:url"].sort(),
+    ["./args.ts", "@eevee/engine/runtime", "commander", "node:fs", "node:url"].sort(),
   );
 
-  for (const file of ["index.ts", "lifecycle.ts", "logs.ts", "doctor.ts", "update.ts"]) {
+  for (const file of ["index.ts", "args.ts", "lifecycle.ts", "logs.ts", "doctor.ts", "update.ts"]) {
     const source = await readFile(new URL(`../src/${file}`, import.meta.url), "utf8");
     const eagerEngine = /^\s*import\s+(?!type\b)[^;]+from\s+"@eevee\/engine"/m.test(source);
     assert.equal(eagerEngine, false, `${file} must not statically import @eevee/engine`);
   }
 });
 
-test("parsePort and portFromUrl validate ports across commands", async () => {
+test("parsePort and portFromUrl validate ports across commands", async (t) => {
+  t.mock.method(process.stderr, "write", () => true);
   assert.equal(resolveDefaultPort({}), 13300);
-  assert.equal(
-    createProgram({})
-      .commands.find((command) => command.name() === "start")
-      ?.options.find((option) => option.long === "--port")?.defaultValue,
-    "13300",
-  );
+  assert.equal(resolveDefaultPort({ EEVEE_PORT: " 4200 " }), 4200);
+  assert.throws(() => resolveDefaultPort({ EEVEE_PORT: "nope" }), /EEVEE_PORT must be an integer/);
   assert.equal(parsePort("0"), 0);
   assert.equal(parsePort("13300"), 13300);
   assert.equal(parsePort("65535"), 65535);
@@ -97,7 +142,11 @@ test("parsePort and portFromUrl validate ports across commands", async () => {
 
   await assert.rejects(
     () => createProgram().parseAsync(["start", "--port", "70000"], { from: "user" }),
-    /Port must be an integer between 0 and 65535/,
+    /option '-p, --port <port>' argument '70000' is invalid\. Port must be an integer between 0 and 65535/,
+  );
+  await assert.rejects(
+    () => createProgram({ EEVEE_PORT: "nope" }).parseAsync(["start"], { from: "user" }),
+    /EEVEE_PORT must be an integer between 0 and 65535, got "nope"/,
   );
   await assert.rejects(
     () => createProgram().parseAsync(["restart", "--port", "nope"], { from: "user" }),
@@ -288,6 +337,59 @@ test("logs handles missing log file, -n line slicing, and -f follow tailing", as
     controller.abort();
     await followPromise;
     assert.equal(followed.join(""), "line4\nline5\n");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("logs format JSON events as local time, event and fields unless --raw", async () => {
+  const at = "2026-12-12T01:41:36.822Z";
+  const local = new Date(at);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const stamp = `${local.getFullYear()}-${pad(local.getMonth() + 1)}-${pad(local.getDate())} ${pad(local.getHours())}:${pad(local.getMinutes())}:${pad(local.getSeconds())}`;
+  const listen = `{"time":"${at}","pid":18716,"event":"engine.listen","port":13300}`;
+  const failure = `{"time":"${at}","pid":1,"event":"llm.error","detail":{"status":429}}`;
+
+  assert.equal(formatLogLine(listen), `${stamp}  engine.listen      pid=18716 port=13300`);
+  assert.equal(formatLogLine(failure), `${stamp}  llm.error          pid=1 detail={"status":429}`);
+  for (const passthrough of ["plain text", "{not json", '{"event":"x"}', "[1,2]", ""]) {
+    assert.equal(formatLogLine(passthrough), passthrough);
+  }
+
+  const root = await mkdtemp(join(tmpdir(), "eevee-logs-format-"));
+  const env = { EEVEE_HOME: root };
+  const logFile = join(root, "daemon.log");
+  try {
+    await writeFile(logFile, `${listen}\r\nEevee is running\r\n`, "utf8");
+    const formatted: string[] = [];
+    await showLogs(env, { write: (chunk) => formatted.push(chunk) });
+    assert.equal(
+      formatted.join(""),
+      `${stamp}  engine.listen      pid=18716 port=13300\nEevee is running\n`,
+    );
+
+    const raw: string[] = [];
+    await showLogs(env, { raw: true, write: (chunk) => raw.push(chunk) });
+    assert.equal(raw.join(""), `${listen}\nEevee is running\n`);
+
+    const followed: string[] = [];
+    const controller = new AbortController();
+    const following = showLogs(env, {
+      lines: 0,
+      follow: true,
+      signal: controller.signal,
+      write: (chunk) => followed.push(chunk),
+    });
+    await delay(50);
+    await appendFile(logFile, listen.slice(0, 20), "utf8");
+    await delay(400);
+    assert.equal(followed.join(""), "");
+    await appendFile(logFile, `${listen.slice(20)}\n`, "utf8");
+    const deadline = Date.now() + 2_000;
+    while (followed.length === 0 && Date.now() < deadline) await delay(30);
+    controller.abort();
+    await following;
+    assert.equal(followed.join(""), `${stamp}  engine.listen      pid=18716 port=13300\n`);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

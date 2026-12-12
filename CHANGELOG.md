@@ -23,6 +23,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Today lines can be converted into a Ticket, or converted and sent in one step; the line becomes an `@tk-…` mention. If the Router edits a line you are typing in, you can keep yours or take the Router's.
 - The Router's background tasks appear in a strip above the composer, and task notices in the transcript link to their task.
 - Network proxy in Settings → General: an HTTP or HTTPS proxy URL plus bypass hosts, applied immediately to the Engine's own requests (models, provider login, MCP over HTTP) and to everything it starts (Worker and Router commands, stdio MCP servers). Loopback addresses are always bypassed, and config exports redact proxy credentials unless secrets are included.
+- `ev logs` shows daemon events as local time, event name and fields; `--raw` prints the log as written.
 - `/events` streams a throttled `memory` frame (at most one per second per project) when the Memory forest or the Dreamer changes, so the Memory page refreshes without polling. The frame is not sequenced and never enters the replay buffer. The Memory forest response adds `viewTokens`, the raw `recent` messages after the active view, and `recentOmitted`.
 
 ### Changed
@@ -49,6 +50,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - The composer is one row: attach, message, send. The model picker moved out of it (pick the Router model in Settings → Models) and the hint line below it is gone. The Ticket composer uses the same style.
 - The context ring in the composer opens a small read-out: tokens used against the auto-compact threshold over a thin bar. The model window line and the Memory shortcut are gone.
 - What the model reads is plainer: Inbox notices and the `ask_user` result no longer carry internal Inbox ids, memory and compaction inputs show tool calls as readable text instead of JSON, and `ask_user`'s code mode result drops the full Inbox item.
+- CLI: `ev -v` prints the version (replacing `-V`). A mistyped command such as `ev statu` is reported as unknown with a suggestion instead of being passed to `start`. Invalid `--port`, `--lines` and `EEVEE_PORT` values name the option or variable, and every error starts with `error:`. `ev start` says when the Engine was already running, and the background daemon no longer writes a duplicate "running at" line to its log.
 - Chinese UI copy is shorter and more consistent: "Changes" and "Diff" replace 已变更 and 差异, token counts read "2.7万 token", Compact stays in English, and Today shows "12月12日周六" instead of an ISO date.
 
 ### Fixed

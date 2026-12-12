@@ -66,13 +66,8 @@ import { enableCompileCache } from "node:module";
 import { fileURLToPath } from "node:url";
 
 enableCompileCache();
-const { createProgram } = await import("./cli-runtime.js");
-try {
-  await createProgram(process.env, fileURLToPath(import.meta.url)).parseAsync(process.argv);
-} catch (error) {
-  console.error(error instanceof Error ? error.message : String(error));
-  process.exitCode = 1;
-}
+const { runCli } = await import("./cli-runtime.js");
+await runCli(process.argv.slice(2), process.env, fileURLToPath(import.meta.url));
 `;
 const cliPath = join(outDir, "cli.js");
 writeFileSync(cliPath, launcher);
