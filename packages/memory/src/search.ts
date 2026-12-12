@@ -26,6 +26,7 @@ export type MemorySearchOptions = {
 
 export type SearchHit = Leaf & {
   readonly snippet: string;
+  readonly snippetStart: number;
   readonly matches: MemorySearchMatchOffset[];
   readonly snapshot: number;
 };
@@ -200,12 +201,15 @@ function matchTerm(meta: LeafMeta, term: Term, text: string): TermMatch {
   return { level: 1, tf: 1, ...originalRange(text, lower.indexOf(first), first.length, false) };
 }
 
-function snippetAround(text: string, at: number, length: number): string {
+function snippetAround(text: string, at: number, length: number) {
   const center = Math.max(0, at) + Math.floor(length / 2);
   const latest = Math.max(0, text.length - SNIPPET_CHARS);
   const start = Math.min(latest, Math.max(0, center - Math.floor(SNIPPET_CHARS / 2)));
   const slice = text.slice(start, start + SNIPPET_CHARS);
-  return `${start > 0 ? "…" : ""}${oneLine(slice)}${start + SNIPPET_CHARS < text.length ? "…" : ""}`;
+  return {
+    snippetStart: start,
+    snippet: `${start > 0 ? "…" : ""}${oneLine(slice)}${start + SNIPPET_CHARS < text.length ? "…" : ""}`,
+  };
 }
 
 export class SearchIndex {
@@ -322,7 +326,7 @@ export function searchLeaves(
   const averageLength = corpus === 0 ? 1 : totalLength / corpus;
   const toHit = (candidate: Candidate): SearchHit => ({
     ...candidate.leaf,
-    snippet: snippetOf(candidate, terms, idf, phrase),
+    ...snippetOf(candidate, terms, idf, phrase),
     matches: candidate.offsets,
     snapshot: end,
   });
@@ -364,9 +368,15 @@ function snippetOf(
   terms: readonly Term[],
   idf: readonly number[],
   phrase: string,
-): string {
+) {
   const text = candidate.leaf.text;
-  if (candidate.phraseAt !== -1) return snippetAround(text, candidate.phraseAt, phrase.length);
+  if (candidate.phraseAt !== -1) {
+    const range =
+      candidate.lower.length === text.length
+        ? { at: candidate.phraseAt, length: phrase.length }
+        : originalRange(text, candidate.phraseAt, phrase.length, false);
+    return snippetAround(text, range.at, range.length);
+  }
   let best: { match: TermMatch; weight: number; length: number } | undefined;
   candidate.matches.forEach((match, at) => {
     if (match.level === 0) return;

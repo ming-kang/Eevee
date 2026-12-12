@@ -334,6 +334,45 @@ test("codemode records only final findings and call counts, excluding pure memor
   );
 });
 
+test("failed bash keeps a diagnostic among distinct passing checks", () => {
+  const lines = Array.from({ length: 600 }, (_, i) => `ok ${i} unrelated check ${i}`);
+  const diagnostic = "src/queue.ts:84:12 error TS2319: ledger";
+  lines[300] = diagnostic;
+  const output = lines.join("\n");
+  const leaf = leafOf(
+    makeEntry(1, "pi.tool-result", [toolResultMsg("bash", [{ type: "text", text: output }], true)]),
+  );
+  assert.ok(leaf?.source);
+  assert.ok(leaf.text.endsWith(output));
+  assert.ok(leaf.source.includes(diagnostic));
+  assert.ok(leaf.source.includes(lines[0] ?? ""));
+  assert.ok(leaf.source.endsWith("check 599"));
+  assert.ok(estimateTokens(leaf.source) <= 1024);
+});
+
+test("failed bash projections retain a buried diagnostic without changing raw output", () => {
+  const noise = "log line\n".repeat(1100);
+  const diagnostic = "Atlas diagnostic failure ERR_PEARL_672 src/atlas.ts:184";
+  const output = `Atlas test\n${noise}${diagnostic}\n${noise}failed`;
+  const projector = new LeafProjector();
+  projector.extract(
+    makeEntry(1, "pi.assistant", [
+      assistantMsg([
+        { type: "toolCall", id: "tc-1", name: "bash", arguments: { command: "npm test Atlas" } },
+      ]),
+    ]),
+  );
+  const [leaf] = projector.extract(
+    makeEntry(2, "pi.tool-result", [toolResultMsg("bash", [{ type: "text", text: output }], true)]),
+  );
+  assert.ok(leaf?.source);
+  assert.ok(leaf.text.endsWith(output));
+  assert.ok(leaf.source.includes(diagnostic));
+  assert.ok(leaf.source.startsWith("bash npm test Atlas"));
+  assert.ok(leaf.source.endsWith("failed"));
+  assert.ok(estimateTokens(leaf.source) <= 1024);
+});
+
 test("leafOf skips head markers, system, failed assistants, thinking, and memory lookup tools", () => {
   const compactionHead = makeEntry(1, CompactionEntry.kind, [userMsg("<memory>...</memory>")], 1);
   assert.equal(leafOf(compactionHead), undefined);

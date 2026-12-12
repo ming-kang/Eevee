@@ -503,6 +503,22 @@ test("memory zoom context shows neighboring messages around a full leaf", async 
   assert.equal("after" in tail.structuredOutput, false);
 });
 
+test("long search hits give the model a bounded zoom centered on the rare term", async () => {
+  const full = `bash ${"a".repeat(20261)} diagnostic TS2319 at queue.ts:84 ${"b".repeat(30000)}`;
+  const memory = await toolFor(await storeOf([full, "bash status", "bash check"]));
+  const result = await memory({ action: "search", query: "bash TS2319" });
+  const hint = /zoom id=(\d+) offset=(\d+) length=(\d+)/.exec(textOf(result));
+  assert.ok(hint);
+  const page = await memory({
+    action: "zoom",
+    id: Number(hint[1]),
+    offset: Number(hint[2]),
+    length: Number(hint[3]),
+  });
+  assert.ok(Number(hint[3]) <= 512);
+  assert.match(textOf(page), /diagnostic TS2319 at queue.ts:84/);
+});
+
 test("memory zoom bounds leaf text and pages long leaves by offset and length", async () => {
   const full = `${"a".repeat(9_000)}NEEDLE${"b".repeat(9_000)}`;
   const store = await storeOf([full]);

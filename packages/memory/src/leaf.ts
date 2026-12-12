@@ -23,13 +23,41 @@ export const proseOf = (leaf: Content) => (leaf.kind === "tool" ? "" : leaf.text
 
 type PendingCall = { entry: number; call: ToolCall };
 
-function bounded(text: string): string {
+function collapseRuns(output: string): string {
+  const lines = output.split("\n");
+  const result: string[] = [];
+  for (let start = 0; start < lines.length; ) {
+    let end = start + 1;
+    while (end < lines.length && lines[end] === lines[start]) end++;
+    const count = end - start;
+    if (count >= 3) result.push(`${lines[start]} [×${count}]`);
+    else result.push(...lines.slice(start, end));
+    start = end;
+  }
+  return result.join("\n");
+}
+
+function bounded(text: string, preserveDiagnostics = false): string {
   if (estimateTokens(text) <= OBSERVATION_TOKENS) return text;
   const head = fitTokens(text, OBSERVATION_TOKENS / 2);
   const tail = Array.from(text.slice(-4096)).reverse().join("");
-  return `${head} ${Array.from(fitTokens(tail, OBSERVATION_TOKENS / 2 - 2))
+  const end = Array.from(fitTokens(tail, OBSERVATION_TOKENS / 2 - 2))
     .reverse()
-    .join("")}`;
+    .join("");
+  if (preserveDiagnostics) {
+    const prefix = fitTokens(text, 252);
+    const middle = text.slice(prefix.length - 1, text.length - end.length + 1);
+    const diagnostics = middle
+      .split("\n")
+      .filter((line) =>
+        /\b(?:error|failure|failed|fatal|exception|panic)\b|错误|失败/iu.test(line),
+      );
+    if (diagnostics.length) {
+      const evidence = fitTokens([...new Set(diagnostics)].join("\n"), 256);
+      return `${prefix}\n${evidence}\n${end}`;
+    }
+  }
+  return `${head} ${end}`;
 }
 
 function codeSummary(details: unknown): string | undefined {
@@ -80,6 +108,8 @@ function project(
       break;
     }
     case "bash":
+      if (result.isError && estimateTokens(output) > OBSERVATION_TOKENS)
+        output = collapseRuns(output);
       if (typeof args.command === "string") label += ` ${args.command}`;
       if (
         details &&
@@ -100,7 +130,7 @@ function project(
       if (["grep", "ls", "find"].includes(name) && !result.isError)
         output = fitTokens(oneLine(output), 64);
   }
-  return bounded(`${label}${status}: ${output}`);
+  return bounded(`${label}${status}: ${output}`, name === "bash" && result.isError);
 }
 
 function visible(message: Exclude<Message, { role: "system" }>): string {
