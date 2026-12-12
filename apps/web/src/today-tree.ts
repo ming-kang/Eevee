@@ -11,6 +11,19 @@ export function localTodayDate(now: Date = new Date()): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
+export function formatDay(
+  date: string,
+  locale: string,
+  { today = localTodayDate(), weekday = false }: { today?: string; weekday?: boolean } = {},
+): string {
+  return new Intl.DateTimeFormat(locale, {
+    ...(date.slice(0, 4) === today.slice(0, 4) ? {} : { year: "numeric" }),
+    month: weekday ? "long" : "short",
+    day: "numeric",
+    ...(weekday ? { weekday: "short" } : {}),
+  }).format(new Date(`${date}T00:00`));
+}
+
 export function todayRows(nodes: readonly TodayNode[]): TodayRow[] {
   const children = new Map<string | undefined, TodayNode[]>();
   for (const node of nodes) {

@@ -63,6 +63,16 @@ test("adds copy and wrap controls and escapes the fenced code language label", (
   assert.doesNotMatch(html, /<img/);
 });
 
+test("collapses only code blocks that hide a meaningful number of lines", () => {
+  const code = (lines: number) =>
+    `\`\`\`js\n${Array.from({ length: lines }, (_, i) => `line${i}`).join("\n")}\n\`\`\``;
+  assert.doesNotMatch(renderMarkdown(code(25)), /data-collapsed|fence-expand/);
+  const html = renderMarkdown(code(30));
+  assert.match(html, /<div class="fenced-code" data-collapsed="true">/);
+  assert.match(html, /data-code-action="expand" data-hidden-lines="10"[^>]*>Show 10 more lines</);
+  assert.match(renderMarkdown(code(30), "zh-CN"), />展开其余 10 行</);
+});
+
 test("renders TeX delimiters, without consuming code, escaped dollars or currency", async () => {
   await loadKatex();
   const source = [

@@ -23,6 +23,7 @@ import { useI18n } from "./i18n.tsx";
 import { showToast } from "./toast.tsx";
 import {
   earlierTodayDates,
+  formatDay,
   indentPlacement,
   localTodayDate,
   openTodoCount,
@@ -469,10 +470,11 @@ export const TodayView = memo(function TodayView({
   openTicket?: (ticketId: string) => void;
   openDate?: (date: string) => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [focus, setFocus] = useState<TodayFocus>();
   const [earlierShown, setEarlierShown] = useState(EARLIER_DAYS_STEP);
   const today = localTodayDate();
+  const heading = formatDay(date, locale, { today, weekday: true });
   const revisionOf = (day: string) => pages.find((page) => page.date === day)?.revision;
   const open = pages.find((page) => page.date === date)?.openTodos ?? 0;
   const earlier = focus ? [] : earlierTodayDates(pages, date);
@@ -481,7 +483,9 @@ export const TodayView = memo(function TodayView({
   return (
     <section className="today-view scroll" aria-label={t("Today {date}", { date })}>
       <header className="today-header">
-        <h2>{date}</h2>
+        <h2>
+          <time dateTime={date}>{heading}</time>
+        </h2>
         {open > 0 && (
           <span className="text-muted">{t("{count} open to-dos", { count: open })}</span>
         )}

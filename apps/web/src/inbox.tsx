@@ -1,8 +1,9 @@
 import type { InboxItem } from "@eevee/protocol";
-import { ArrowRight, Inbox as InboxIcon } from "lucide-react";
+import { ArrowRight, ChevronRight, Inbox as InboxIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { api, useAction } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
+import { questionChoices } from "./inbox-question.ts";
 import { Markdown } from "./markdown.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
 
@@ -51,9 +52,8 @@ function QuestionForm({
                 question.multiSelect ? "Choose one or more options" : "Choose an option",
               )}
             >
-              {question.options.map((option, optionIndex) => {
-                const { label, description, preview } =
-                  typeof option === "string" ? { label: option } : option;
+              {questionChoices(question).map((choice, optionIndex) => {
+                const { label, description, preview, recommended } = choice;
                 const id = `${idPrefix}-question-${index}-option-${optionIndex}`;
                 const selected = selections[index]?.includes(label) ?? false;
                 return (
@@ -93,6 +93,9 @@ function QuestionForm({
                       />
                       <span>
                         {label}
+                        {recommended && (
+                          <span className="inbox-recommended">{t("Recommended")}</span>
+                        )}
                         {description && <small>{description}</small>}
                       </span>
                     </label>
@@ -111,7 +114,7 @@ function QuestionForm({
             id={`${idPrefix}-answer-${index}`}
             name={`inboxAnswer-${index}`}
             aria-label={t("Answer {count}", { count: index + 1 })}
-            placeholder={t("Answer")}
+            placeholder={t(question.options?.length ? "Other…" : "Answer")}
             value={answers[index] ?? ""}
             disabled={action.busy}
             onChange={(event) => setAnswers({ ...answers, [index]: event.target.value })}
@@ -194,13 +197,17 @@ function Item({ projectId, item }: { projectId: string; item: InboxItem }) {
         {pending ? (
           <QuestionForm projectId={projectId} item={item} idPrefix={item.id} />
         ) : (
-          payload.items.map((question, index) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: answers correspond to question positions in the item.
-            <div className="stack" key={`${index}:${question.question}`}>
-              <Markdown source={question.question} />
-              {payload.answers?.[index] && <Markdown source={payload.answers[index]} />}
-            </div>
-          ))
+          <dl className="inbox-answers">
+            {payload.items.map((question, index) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: answers correspond to question positions in the item.
+              <div key={`${index}:${question.question}`}>
+                <dt>
+                  <Markdown source={question.question} />
+                </dt>
+                <dd>{payload.answers?.[index] || "—"}</dd>
+              </div>
+            ))}
+          </dl>
         )}
       </div>
     );
@@ -295,19 +302,24 @@ export function Inbox({
         {end}
       </header>
       <ErrorLine message={connectionError} />
-      <div className="scroll inset stack">
-        {!pending.length && <Empty>{t("Inbox is clear.")}</Empty>}
-        {pending.map((item) => (
-          <Item key={item.id} projectId={projectId} item={item} />
-        ))}
-        {resolved.length > 0 && (
-          <details className="stack">
-            <summary>{t("Resolved ({count})", { count: resolved.length })}</summary>
-            {resolved.map((item) => (
-              <Item key={item.id} projectId={projectId} item={item} />
-            ))}
-          </details>
-        )}
+      <div className="scroll inset">
+        <div className="inbox-list stack">
+          {!pending.length && <Empty>{t("Inbox is clear.")}</Empty>}
+          {pending.map((item) => (
+            <Item key={item.id} projectId={projectId} item={item} />
+          ))}
+          {resolved.length > 0 && (
+            <details className="inbox-resolved stack">
+              <summary>
+                <ChevronRight aria-hidden="true" />
+                {t("Resolved ({count})", { count: resolved.length })}
+              </summary>
+              {resolved.map((item) => (
+                <Item key={item.id} projectId={projectId} item={item} />
+              ))}
+            </details>
+          )}
+        </div>
       </div>
     </section>
   );

@@ -34,6 +34,8 @@ import {
 import { followCooledDown, isPinnedToBottom, isScrollUpKey } from "./conversation-scroll.ts";
 import { useEscapeLayer } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
+import { parseInboxNotice } from "./inbox-notice.ts";
+import { InboxReplyNotice } from "./inbox-reply-notice.tsx";
 import { Markdown } from "./markdown.tsx";
 import { parseQuoteAnchor, type QuoteAnchor, splitLeadingQuote } from "./quote.ts";
 import { QuoteAnchorLabel, SelectionQuote } from "./selection-quote.tsx";
@@ -63,7 +65,9 @@ import {
   MessageActions,
   WorkedGroup,
 } from "./transcript-work.tsx";
+import { TurnRail } from "./turn-rail.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
+import { WorkerReportNotice } from "./worker-report-notice.tsx";
 
 type Connection = (signal: AbortSignal) => AsyncIterable<ConversationStreamEvent>;
 export function useConversation(connect: Connection, enabled = true) {
@@ -143,6 +147,7 @@ const Message = memo(function Message({
   quoteTarget,
   onJumpQuote,
   noticeLabel,
+  noticeLabelFor,
   onOpenNotice,
   onOpenTask,
   quote,
@@ -159,6 +164,7 @@ const Message = memo(function Message({
   quoteTarget?: string;
   onJumpQuote?: (key: string) => void;
   noticeLabel?: string;
+  noticeLabelFor?: (ticketId: string) => string | undefined;
   onOpenNotice?: (ticketId: string) => void;
   onOpenTask?: (taskId: string) => void;
   quote?: (text: string) => void;
@@ -168,12 +174,12 @@ const Message = memo(function Message({
 }) {
   const { t } = useI18n();
   const [preview, setPreview] = useState<AttachmentPreviewContent>();
-  const [noticeOpen, setNoticeOpen] = useState(false);
   const chat = mode === "chat";
   const time = chat ? formatMessageTime(item.at) : "";
   const className =
     item.kind === "user" ? "message user-message" : item.kind === "notice" ? "notice" : "message";
-  const workerNotice = chat && item.kind === "notice" && Boolean(item.ticketId);
+  const inboxNotice = item.kind === "notice" ? parseInboxNotice(item.text) : undefined;
+  const workerNotice = chat && item.kind === "notice" && Boolean(item.ticketId) && !inboxNotice;
   const stripTime =
     Boolean(time) &&
     chat &&
@@ -285,15 +291,20 @@ const Message = memo(function Message({
           {chat && item.kind === "assistant" && !item.streaming && (item.text.trim() || retry) && (
             <MessageActions text={item.text} quote={quote} retry={retry} time={time} />
           )}
-          {item.kind === "notice" && chat && item.ticketId ? (
-            (() => {
-              const longNotice = (item.text?.length ?? 0) > 320;
-              return (
+          {inboxNotice ? (
+            <InboxReplyNotice notice={inboxNotice} />
+          ) : item.kind === "notice" && chat && item.ticketId ? (
+            <WorkerReportNotice
+              text={item.text}
+              time={time}
+              labelFor={noticeLabelFor}
+              onOpen={onOpenNotice}
+              openFile={openQuoteAnchor}
+              fallback={
                 <>
                   <header className="notice-header">
-                    <span className="notice-kicker">
-                      <span className="notice-dot" aria-hidden="true" />
-                      {t("Worker update")}
+                    <span className="report-heading">
+                      <span className="report-title">{t("Worker update")}</span>
                     </span>
                     <span className="notice-header-end">
                       {openNotice && noticeLabel && (
@@ -301,47 +312,14 @@ const Message = memo(function Message({
                           {noticeLabel} <ArrowRight />
                         </button>
                       )}
-                      {longNotice && (
-                        <button
-                          type="button"
-                          className="footer-icon-action notice-collapse"
-                          aria-expanded={noticeOpen}
-                          aria-label={t(noticeOpen ? "Collapse" : "Expand")}
-                          onClick={() => setNoticeOpen(!noticeOpen)}
-                        >
-                          <ChevronDown />
-                        </button>
-                      )}
-                      {time && (
-                        <span className="row-time tabular-nums" aria-hidden="true">
-                          {time}
-                        </span>
-                      )}
                     </span>
                   </header>
-                  <div className="notice-content">
-                    <div
-                      className="notice-rail"
-                      role="presentation"
-                      aria-hidden="true"
-                      data-collapsible={longNotice || undefined}
-                      onClick={longNotice ? () => setNoticeOpen(!noticeOpen) : undefined}
-                    >
-                      <div className="notice-rail-line" />
-                    </div>
-                    <div
-                      className="notice-body"
-                      data-collapsed={(longNotice && !noticeOpen) || undefined}
-                    >
-                      {item.thinking && (
-                        <Thoughts text={item.thinking} active={item.thinkingActive} />
-                      )}
-                      {item.text && <Markdown source={item.text} streaming={item.streaming} />}
-                    </div>
+                  <div className="notice-body">
+                    {item.text && <Markdown source={item.text} streaming={item.streaming} />}
                   </div>
                 </>
-              );
-            })()
+              }
+            />
           ) : (
             <>
               {item.from === "router" &&
@@ -423,7 +401,7 @@ function highlightMatch(target: HTMLElement, query: string, occurrence: number) 
     acceptNode: (node) =>
       node.parentElement?.closest(
         "button, .assistant-footer, .tool-status, .fence-toolbar, .row-time",
-      ) && !node.parentElement?.closest(".worked-toggle > span:first-of-type")
+      ) && !node.parentElement?.closest(".tool-heading")
         ? NodeFilter.FILTER_REJECT
         : NodeFilter.FILTER_ACCEPT,
   });
@@ -797,6 +775,7 @@ export const Transcript = memo(function Transcript({
           quoteTarget={quoteTargets?.get(item.key)}
           onJumpQuote={quoteTargets ? jumpToMessage : undefined}
           noticeLabel={item.ticketId ? workerNotice?.labelFor(item.ticketId) : undefined}
+          noticeLabelFor={workerNotice?.labelFor}
           onOpenNotice={workerNotice?.open}
           onOpenTask={onOpenTask}
           quote={quote}
@@ -1027,6 +1006,9 @@ export const Transcript = memo(function Transcript({
           {unreadCount > 0 && <span className="jump-badge tabular-nums">{unreadCount}</span>}
           <ArrowDown />
         </button>
+      )}
+      {chat && (
+        <TurnRail items={settledTranscript.finalItems} scrollRef={ref} onJump={jumpToMessage} />
       )}
       {outline.length > 1 && (
         <details className="conversation-outline">

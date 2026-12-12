@@ -51,6 +51,16 @@ async function handleCodeAction(event: MouseEvent<HTMLDivElement>, t: Translate)
   const button = event.target.closest<HTMLButtonElement>("button[data-code-action]");
   const fence = button?.closest(".fenced-code");
   if (!button || !fence) return;
+  if (button.dataset.codeAction === "expand") {
+    const collapsed = fence.getAttribute("data-collapsed") !== "true";
+    fence.setAttribute("data-collapsed", String(collapsed));
+    button.setAttribute("aria-expanded", String(!collapsed));
+    button.textContent = collapsed
+      ? t("Show {count} more lines", { count: Number(button.dataset.hiddenLines) })
+      : t("Collapse");
+    if (collapsed) fence.scrollIntoView({ block: "nearest" });
+    return;
+  }
   if (button.dataset.codeAction === "wrap") {
     const wrapped = fence.classList.toggle("is-wrapped");
     button.setAttribute("aria-pressed", String(wrapped));
@@ -123,6 +133,7 @@ export const Markdown = memo(function Markdown({
     // biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: delegates native button activation.
     <div
       className="markdown"
+      data-streaming={streaming || undefined}
       onClick={onClick}
       // biome-ignore lint/security/noDangerouslySetInnerHtml: rendered by our restricted Markdown renderer.
       dangerouslySetInnerHTML={html}

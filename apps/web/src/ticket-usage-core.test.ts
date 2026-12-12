@@ -9,12 +9,10 @@ test("ticket usage reads as cost, or tokens when the model has no price", () => 
   assert.equal(ticketUsageLabel(undefined, "en"), undefined);
   assert.equal(ticketUsageLabel({ ...usage, totalTokens: 0, cost: 0 }, "en"), undefined);
   assert.deepEqual(ticketUsageLabel({ ...usage, cost: 0.012345 }, "en"), {
-    short: "$0.012",
     tokens: "1.5K",
     cost: "$0.012",
   });
   assert.deepEqual(ticketUsageLabel({ ...usage, cost: 0 }, "en"), {
-    short: "1.5K",
     tokens: "1.5K",
   });
   assert.equal(formatUsageCost(12.3456, "en"), "$12.35");

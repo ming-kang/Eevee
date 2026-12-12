@@ -54,7 +54,7 @@ export function ProvidersTab() {
   return (
     <div className="provider-workspace">
       <aside className="provider-sidebar" aria-label={t("Providers")}>
-        <button type="button" className="primary" onClick={() => setAdded(true)}>
+        <button type="button" className="button provider-add" onClick={() => setAdded(true)}>
           <Plus /> {t("Add provider")}
         </button>
         <div className="provider-search">
@@ -225,7 +225,7 @@ function ProviderPane({
               })
             }
           >
-            <RotateCcw /> {t("Reload")}
+            <RotateCcw /> {t("Reload config")}
           </button>
           <button
             type="button"

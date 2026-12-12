@@ -63,6 +63,7 @@ import {
 import { anchoredQuote } from "./quote.ts";
 import { SelectionQuote } from "./selection-quote.tsx";
 import { showToast } from "./toast.tsx";
+import { formatDay, localTodayDate } from "./today-tree.ts";
 import { TodayView } from "./today-view.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
 
@@ -613,7 +614,8 @@ export function Documents({
   tickets?: readonly TicketSummary[];
   openTicket?: (ticketId: string) => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const todayDate = localTodayDate();
   const [dirtyTabs, setDirtyTabs] = useState<ReadonlySet<string>>(() => new Set());
   const [recentFileTabs, setRecentFileTabs] = useState<string[]>([]);
   const [gitRevision, setGitRevision] = useState(0);
@@ -724,6 +726,12 @@ export function Documents({
             const id = documentTabId(tab);
             const title =
               tab.kind === "today" ? t("Today {date}", { date: tab.date }) : tab.file.name;
+            const label =
+              tab.kind === "file"
+                ? title
+                : tab.date === todayDate
+                  ? t("Today")
+                  : formatDay(tab.date, locale, { today: todayDate });
             const selected = documents.active === id;
             const dirty = dirtyTabs.has(id);
             const Icon = tab.kind === "file" ? File : CalendarDays;
@@ -747,7 +755,7 @@ export function Documents({
                   }}
                 >
                   <Icon />
-                  <span className="truncate">{title}</span>
+                  <span className="truncate">{label}</span>
                   {dirty && (
                     <span
                       className="document-dirty"

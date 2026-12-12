@@ -21,7 +21,6 @@ export function formatUsageTokens(tokens: number, locale: string): string {
 }
 
 export type TicketUsageLabel = {
-  readonly short: string;
   readonly tokens: string;
   readonly cost?: string;
 };
@@ -32,7 +31,7 @@ export function ticketUsageLabel(
 ): TicketUsageLabel | undefined {
   if (!usage || (usage.totalTokens <= 0 && usage.cost <= 0)) return undefined;
   const tokens = formatUsageTokens(usage.totalTokens, locale);
-  if (usage.cost <= 0) return { short: tokens, tokens };
+  if (usage.cost <= 0) return { tokens };
   const cost = formatUsageCost(usage.cost, locale);
-  return { short: cost, tokens, cost };
+  return { tokens, cost };
 }

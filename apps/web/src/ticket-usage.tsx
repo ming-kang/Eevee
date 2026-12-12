@@ -40,7 +40,7 @@ export function TicketUsageBadge({
   ].join("\n");
   const text = detailed
     ? [t("{count} tokens", { count: label.tokens }), label.cost].filter(Boolean).join(" · ")
-    : label.short;
+    : (label.cost ?? t("{count} tokens", { count: label.tokens }));
   return (
     <span className="ticket-usage" title={title}>
       <span className="sr-only">{t("Usage")}: </span>

@@ -19,6 +19,7 @@ import {
 import { Thoughts } from "./transcript-awareness.tsx";
 import { useCopyFeedback } from "./ui.tsx";
 import { useShineGate } from "./use-shine-gate.ts";
+import { failedSteps, stepHeading, summarizeWork } from "./work-summary.ts";
 import { storeWorkedFold, workedFold } from "./worked-folds.ts";
 
 function duration(ms: number) {
@@ -220,39 +221,44 @@ function Diff({ source }: { source: string }) {
 
 const RUNNING_STATUSES = new Set<ToolStep["status"]>(["preparing", "pending", "running"]);
 
-const ToolView = memo(function ToolView({
-  step,
-  matchKey,
-  nested,
-}: {
-  step: ToolStep;
-  matchKey?: string;
-  nested?: boolean;
-}) {
-  const { t } = useI18n();
-  const common = step.name === "read" || step.name === "edit" || step.name === "bash";
+function stepStatusLabel(step: ToolStep, exit: unknown): string | undefined {
+  if (typeof exit === "number") return exit === 0 ? undefined : `Exit ${exit}`;
+  if (step.status === "done" || RUNNING_STATUSES.has(step.status)) return undefined;
+  if (step.status === "unpaired") return "No result";
+  return step.status.charAt(0).toUpperCase() + step.status.slice(1);
+}
+
+const ToolView = memo(function ToolView({ step, matchKey }: { step: ToolStep; matchKey?: string }) {
   const reveal = matchKey === step.key;
   const action = toolAction(step.name, step);
   const summary = toolSummary(step);
+  const { label, detail, mono } = stepHeading(step);
   const diff = step.name === "edit" ? toolDiff(step) : "";
   const stat = diff ? diffStats(diff) : undefined;
   const exit = step.name === "bash" ? asRecord(step.details).exitCode : undefined;
+  const failedWithOutput = step.status === "failed" && Boolean(step.output);
+  const code = step.runsCode && typeof step.args?.code === "string" ? step.args.code : "";
+  const argumentsText = !action && summary ? summary : "";
+  const output = failedWithOutput ? "" : step.output;
+  const expandable = Boolean(code || argumentsText || diff || output);
   const [expanded, setExpanded] = useState(false);
   const [outcomeOpen, setOutcomeOpen] = useState(false);
-  return (
-    <article
-      className="worked-step"
-      data-transcript-key={step.key}
-      data-match={reveal || undefined}
-      data-running={RUNNING_STATUSES.has(step.status) || undefined}
-    >
-      <header className="tool-heading">
-        <span className="tool-name" title={step.name}>
-          {step.runsCode
-            ? `${toolInProgress(step.status) ? "Running" : "Ran"} code · ${step.children?.length ?? 0} tool ${step.children?.length === 1 ? "call" : "calls"}`
-            : (action ?? step.name)}
-        </span>
-        {action && summary && <code className="tool-summary">{summary}</code>}
+  const open = expandable && (reveal || expanded);
+  const status = failedWithOutput ? undefined : stepStatusLabel(step, exit);
+  const heading = (
+    <>
+      <span className="tool-name" title={step.name}>
+        {step.runsCode
+          ? `${toolInProgress(step.status) ? "Running" : "Ran"} code · ${step.children?.length ?? 0} tool ${step.children?.length === 1 ? "call" : "calls"}`
+          : label}
+      </span>
+      {action && detail && (
+        <code className="tool-summary" data-mono={mono || undefined}>
+          {detail}
+        </code>
+      )}
+      {expandable && <ChevronRight className="tool-chevron" aria-hidden="true" />}
+      <span className="tool-meta">
         {stat && stat.added + stat.removed > 0 && (
           <code className="tool-diffstat">
             <span data-added>+{stat.added}</span> <span data-removed>−{stat.removed}</span>
@@ -261,32 +267,46 @@ const ToolView = memo(function ToolView({
         {step.durationMs !== undefined && step.durationMs >= 1000 && (
           <span className="tool-duration tabular-nums">{duration(step.durationMs)}</span>
         )}
-        {!(step.status === "failed" && step.output) &&
-          (typeof exit === "number" ? (
-            exit !== 0 && (
-              <span className="status tool-status" data-failed>
-                {t("Exit {code}", { code: exit })}
-              </span>
-            )
-          ) : step.status !== "done" ? (
-            <span className="status tool-status" data-failed={step.status === "failed"}>
-              {step.status === "unpaired" ? "No result" : step.status}
-            </span>
-          ) : null)}
-      </header>
-      {step.runsCode && typeof step.args?.code === "string" && (
-        <pre className="tool-preview">{step.args.code}</pre>
+        {status && (
+          <span className="status tool-status" data-failed={step.status === "failed" || undefined}>
+            {status}
+          </span>
+        )}
+      </span>
+    </>
+  );
+  return (
+    <article
+      className="worked-step"
+      data-transcript-key={step.key}
+      data-match={reveal || undefined}
+      data-running={RUNNING_STATUSES.has(step.status) || undefined}
+      data-open={open || undefined}
+    >
+      {expandable ? (
+        <button
+          type="button"
+          className="tool-heading"
+          aria-expanded={open}
+          onClick={() => setExpanded(!open)}
+        >
+          {heading}
+        </button>
+      ) : (
+        <div className="tool-heading">{heading}</div>
       )}
-      {!action && summary && <pre className="tool-arguments">{summary}</pre>}
-      {diff && <Diff source={diff} />}
+      {open && code && <pre className="tool-preview">{code}</pre>}
+      {open && argumentsText && <pre className="tool-arguments">{argumentsText}</pre>}
+      {open && diff && <Diff source={diff} />}
+      {open && output && <pre className="tool-preview">{output}</pre>}
       {!!step.children?.length && (
         <div className="tool-children">
           {step.children.map((child) => (
-            <ToolView key={child.key} step={child} matchKey={matchKey} nested />
+            <ToolView key={child.key} step={child} matchKey={matchKey} />
           ))}
         </div>
       )}
-      {step.status === "failed" && step.output && (
+      {failedWithOutput && (
         <button
           type="button"
           className="tool-outcome"
@@ -295,29 +315,10 @@ const ToolView = memo(function ToolView({
           onClick={() => setOutcomeOpen(!outcomeOpen)}
         >
           <OctagonAlert aria-hidden="true" />
-          <strong>
-            {typeof exit === "number" ? t("Exit {code}", { code: exit }) : t("Failed")}
-          </strong>
+          <strong>{typeof exit === "number" ? `Exit ${exit}` : "Failed"}</strong>
           <span>{formatRunError(step.output).message}</span>
         </button>
       )}
-      {step.output &&
-        step.status !== "failed" &&
-        (common && !nested ? (
-          <pre className={diff ? "tool-arguments" : "tool-preview"}>{step.output}</pre>
-        ) : (
-          <div className="tool-output">
-            <button
-              className="transcript-action"
-              type="button"
-              aria-expanded={reveal || expanded}
-              onClick={() => setExpanded(!expanded)}
-            >
-              <ChevronRight className={reveal || expanded ? "rotate-90" : ""} /> Output
-            </button>
-            {(reveal || expanded) && <pre className="tool-preview">{step.output}</pre>}
-          </div>
-        ))}
     </article>
   );
 });
@@ -353,7 +354,8 @@ export const WorkedGroup = memo(function WorkedGroup({
     const node = stepsRef.current;
     if (open && item.live && node && pinnedRef.current) node.scrollTop = node.scrollHeight;
   });
-  const toolCount = item.steps.filter((step) => step.kind !== "thought").length;
+  const summary = summarizeWork(item.steps);
+  const failed = failedSteps(item.steps);
   const diff = { added: 0, removed: 0 };
   for (const step of item.steps) {
     if (step.kind === "thought" || step.name !== "edit") continue;
@@ -368,6 +370,7 @@ export const WorkedGroup = memo(function WorkedGroup({
       )
     : undefined;
   const liveAction = liveStep ? (toolAction(liveStep.name, liveStep) ?? liveStep.name) : undefined;
+  const longGroup = item.steps.length > 6;
   const toggle = () => {
     if (!open) onExpand();
     if (!open) pinnedRef.current = true;
@@ -411,10 +414,14 @@ export const WorkedGroup = memo(function WorkedGroup({
             </>
           )}
         </span>
-        <span>
-          {item.live ? "Working" : "Worked"}
-          {(item.live || item.durationMs !== undefined) && " for "}
-          {(item.live || item.durationMs !== undefined) && (
+        <span className="worked-title" data-live={item.live || undefined}>
+          {item.live
+            ? (liveAction ?? (item.liveThinking ? "Thinking" : "Working"))
+            : summary || "Worked"}
+        </span>
+        {(item.live || item.durationMs !== undefined) && (
+          <>
+            <span aria-hidden="true">·</span>
             <span className="tabular-nums">
               {item.live ? (
                 <LiveDuration startedAt={item.startedAt} />
@@ -422,14 +429,6 @@ export const WorkedGroup = memo(function WorkedGroup({
                 duration(item.durationMs ?? 0)
               )}
             </span>
-          )}
-        </span>
-        <span aria-hidden="true">·</span>
-        <span>{toolCount === 1 ? "1 step" : `${toolCount} steps`}</span>
-        {liveAction && (
-          <>
-            <span aria-hidden="true">·</span>
-            <span className="worked-live-action">{liveAction}</span>
           </>
         )}
         {diff.added + diff.removed > 0 && (
@@ -437,6 +436,7 @@ export const WorkedGroup = memo(function WorkedGroup({
             <span data-added>+{diff.added}</span> <span data-removed>−{diff.removed}</span>
           </span>
         )}
+        {failed > 0 && <span className="worked-failed">{failed} failed</span>}
         <span className="row-time" aria-hidden="true">
           {formatMessageTime(item.startedAt)}
         </span>
@@ -449,6 +449,7 @@ export const WorkedGroup = memo(function WorkedGroup({
           <div
             className="worked-steps"
             ref={stepsRef}
+            data-live={item.live || undefined}
             data-scrolled={scrolled || undefined}
             onScroll={(event) => {
               const node = event.currentTarget;
@@ -468,9 +469,11 @@ export const WorkedGroup = memo(function WorkedGroup({
                 <Thoughts text={item.liveThinking} active />
               </div>
             )}
-            <button className="worked-collapse" type="button" onClick={toggle}>
-              <ChevronRight className="-rotate-90" /> {t("Collapse")}
-            </button>
+            {longGroup && !item.live && (
+              <button className="worked-collapse" type="button" onClick={toggle}>
+                <ChevronRight className="-rotate-90" /> {t("Collapse")}
+              </button>
+            )}
           </div>
         </div>
       )}

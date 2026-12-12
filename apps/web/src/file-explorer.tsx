@@ -283,7 +283,8 @@ export const FileExplorer = memo(function FileExplorer({
             aria-pressed={filterChanged}
             onClick={() => setChangedOnly((current) => !current)}
           >
-            {t("Changed ({count})", { count: changedCount })}
+            {t("Changes")}
+            <span className="git-changed-count">{changedCount}</span>
           </button>
         )}
         {activeFile && (

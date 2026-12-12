@@ -34,7 +34,11 @@
     @apply flex min-h-14 flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2.5;
     box-shadow: inset 0 var(--ev-hairline) 0 var(--ev-border);
   }
-  .settings-inline-row > :is(.segments, .picker-trigger, .settings-profile-actions) { @apply ml-auto max-w-full; }
+  .settings-inline-row > :is(.segments, .picker-trigger, .settings-profile-actions, .switch) { @apply ml-auto max-w-full; }
+  .settings-inline-row > .segments { @apply flex-none; }
+  :is(.settings-content > h4, .settings-content section:not(.settings-inline-row, .provider-card) > h4) { @apply text-xs font-medium text-subtle; }
+  .settings-inline-row h4 { @apply text-sm font-medium text-ink; }
+  .settings-inline-row h4 + p { @apply text-xs; }
   .settings-profile-actions { @apply flex items-center gap-1.5; }
   .appearance-presets { @apply grid grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] gap-3; }
   .appearance-preset {
@@ -84,6 +88,8 @@
   .skill-row { @apply flex min-h-13 items-center justify-between gap-3 py-2; }
   .skill-row > .skill-modes { @apply w-fit flex-none shrink-0; }
   .skill-modes .tab { @apply px-2.5; }
+  .skill-name { @apply grid min-w-0 gap-0.5; }
+  .skill-description { @apply truncate text-xs text-muted; }
   .settings-content textarea.font-mono { @apply bg-surface text-sm leading-relaxed; }
   .settings-content .status[data-status="connected"] { background: var(--ev-positive-soft); color: var(--ev-positive); }
   .settings-content .status[data-status="auth_required"], .settings-content .status[data-status="degraded"] {
@@ -119,6 +125,10 @@
   .provider-name { @apply text-xl break-words tracking-tight; }
   .provider-actions { @apply flex flex-wrap items-center justify-end gap-1.5; }
   .provider-actions .button, .provider-actions .primary { @apply gap-1 px-2 text-xs; }
+  .provider-detail-head .provider-actions .button { @apply border-transparent text-muted; }
+  .provider-detail-head .provider-actions .button:hover:not(:disabled) { @apply text-ink; }
+  .provider-detail-head .provider-actions .provider-danger { color: var(--ev-danger); }
+  .provider-add { @apply justify-center; }
   .provider-danger { color: var(--ev-danger); }
   .provider-danger:hover { background: var(--ev-danger-soft); }
   .provider-diagnostics {
@@ -209,8 +219,8 @@
   .compat-editor { @apply grid gap-1.5; }
   .compat-head { @apply flex items-center justify-between gap-2; }
   .compat-head .field-label { @apply text-sm font-medium; }
-  .compat-head .button { @apply h-7 gap-1 px-2 text-xs; }
-  .compat-head .button svg { @apply size-3.5; }
+  :is(.compat-head, .provider-models .provider-actions) .button, .button.provider-inline-add { @apply h-7 min-h-7 gap-1 px-2 text-xs; }
+  :is(.compat-head, .provider-models .provider-actions) .button svg, .button.provider-inline-add svg { @apply size-3.5; }
   .compat-row {
     @apply grid grid-cols-[minmax(7rem,10rem)_minmax(0,1fr)_auto] items-center gap-2;
   }

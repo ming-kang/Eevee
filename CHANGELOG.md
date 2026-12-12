@@ -35,6 +35,17 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Polished Tickets creation with an always-ready quick-add input, expandable description and Worker profile selector, `Enter` continuous entry, `Mod+Enter` create-and-open, and `Esc` cancel.
 - Refreshed the Web UI look across all four theme presets: hairline borders with soft layered shadows, larger rounded corners, a floating rounded composer, translucent blurred menus and pickers, borderless Markdown tables, sticky code block headers, and system fonts for UI chrome. The reading font size setting now scales only message text.
 - Assistant narration between tool calls now stays in the conversation flow instead of being folded into the Worked group; only thinking and tool steps fold.
+- Worked groups summarize what happened ("Ran 2 commands, read 3 files · 2s") instead of a step count, show the running step while live, and flag failed steps. Steps are one-line rows that expand on click, so file reads and command output no longer fill the transcript.
+- Worker reports in the Router conversation read as cards: the Ticket title and status lead, the raw report heading is gone, and edited files appear as chips that open the file.
+- Long code blocks collapse after 20 lines with a "Show N more lines" control.
+- Ticket cards keep only the title and status on the first line; to-do progress, usage and the latest event share one meta row, and the drag grip and pin no longer reserve space. The Ticket detail shows status, to-dos, usage and model under the title, fixes the to-do checklist layout, labels the progress note, and swaps the Quote link for copy and reply actions.
+- The Memory page uses plain counts, kind filters and an All / In context switch instead of native dropdowns, and chapter cards lead with their summary rather than a span id.
+- Settings → General separates section labels from rows and uses a switch for system notifications; role rows in Settings → Models put the role name first.
+- Long chats get a turn rail on the right edge: one tick per question marks where you are, and hovering a tick previews the question and answer before jumping to it.
+- On touch devices, message actions (copy, reply, retry) stay visible below each message instead of waiting for hover.
+- Inbox questions show options as selectable cards with the Router's recommendation marked, and the free-text field reads "Other…". Your answers appear in the conversation as a question-and-answer card instead of the raw notice text, and the Inbox pane matches the chat width.
+- Settings → Providers keeps a single primary action per view, with lighter header actions; Settings → Skills shows each skill's description and explains the Model / User / Disable modes on hover; Settings → MCP shows the server form only when adding or editing a server.
+- Chinese UI copy is shorter and more consistent: "Changes" and "Diff" replace 已变更 and 差异, token counts read "2.7万 token", Compact stays in English, and Today shows "12月12日周六" instead of an ISO date.
 
 ### Fixed
 - Avoided Node.js `DEP0190` deprecation warning in `ev update` on Windows by invoking `ComSpec` (`cmd.exe /d /c`) directly instead of `spawnSync(..., { shell: true })`.

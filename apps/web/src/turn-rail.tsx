@@ -1,0 +1,89 @@
+import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
+import { useI18n } from "./i18n.tsx";
+import type { TranscriptItem } from "./transcript.ts";
+import { activeTurnIndex, turnPreviews } from "./turn-rail-core.ts";
+
+const READING_ANCHOR = 0.3;
+const END_SLACK_PX = 8;
+
+export function TurnRail({
+  items,
+  scrollRef,
+  onJump,
+}: {
+  items: readonly TranscriptItem[];
+  scrollRef: RefObject<HTMLElement | null>;
+  onJump: (key: string) => void;
+}) {
+  const { t } = useI18n();
+  const turns = useMemo(() => turnPreviews(items), [items]);
+  const [active, setActive] = useState(-1);
+  const [hover, setHover] = useState<{ index: number; top: number }>();
+  const railRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const panel = scrollRef.current;
+    if (!panel || turns.length < 2) return;
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
+      const box = panel.getBoundingClientRect();
+      const tops = turns.map((turn) => {
+        const target = panel.querySelector(`[data-transcript-key="${CSS.escape(turn.key)}"]`);
+        return target ? target.getBoundingClientRect().top - box.top + panel.scrollTop : 0;
+      });
+      const atEnd = panel.scrollHeight - panel.scrollTop - panel.clientHeight < END_SLACK_PX;
+      setActive(
+        activeTurnIndex(tops, panel.scrollTop + panel.clientHeight * READING_ANCHOR, atEnd),
+      );
+    };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(measure);
+    };
+    measure();
+    panel.addEventListener("scroll", schedule, { passive: true });
+    const observer = new ResizeObserver(schedule);
+    observer.observe(panel);
+    return () => {
+      cancelAnimationFrame(frame);
+      panel.removeEventListener("scroll", schedule);
+      observer.disconnect();
+    };
+  }, [scrollRef, turns]);
+
+  if (turns.length < 2) return null;
+  const focus = hover?.index ?? active;
+  const preview = hover ? turns[hover.index] : undefined;
+  const show = (index: number, target: HTMLElement) => {
+    const rail = railRef.current?.getBoundingClientRect();
+    const tick = target.getBoundingClientRect();
+    setHover({ index, top: tick.top + tick.height / 2 - (rail?.top ?? 0) });
+  };
+  return (
+    <div className="turn-rail" ref={railRef}>
+      <nav aria-label={t("Conversation turns")} onMouseLeave={() => setHover(undefined)}>
+        {turns.map((turn, index) => (
+          <button
+            key={turn.key}
+            type="button"
+            aria-label={turn.question}
+            aria-current={index === active || undefined}
+            data-distance={Math.min(Math.abs(index - focus), 3)}
+            onMouseEnter={(event) => show(index, event.currentTarget)}
+            onFocus={(event) => show(index, event.currentTarget)}
+            onBlur={() => setHover(undefined)}
+            onClick={() => onJump(turn.key)}
+          >
+            <span />
+          </button>
+        ))}
+      </nav>
+      {preview && hover && (
+        <div className="turn-rail-preview" style={{ top: hover.top }} aria-hidden="true">
+          <strong>{preview.question}</strong>
+          {preview.answer && <span>{preview.answer}</span>}
+        </div>
+      )}
+    </div>
+  );
+}

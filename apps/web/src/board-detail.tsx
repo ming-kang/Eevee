@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  ListChecks,
   Maximize2,
   Minimize2,
   Square,
@@ -32,6 +33,7 @@ import { ticketDetailKey } from "./project-events-core.ts";
 import { TicketTimeline } from "./ticket-timeline.tsx";
 import { TicketUsageBadge, useTicketUsage } from "./ticket-usage.tsx";
 import { showToast } from "./toast.tsx";
+import { AssistantFooter } from "./transcript-work.tsx";
 import { ConfirmDialog, Empty, ErrorLine } from "./ui.tsx";
 import { useDraft } from "./use-draft.ts";
 import { RunTasks } from "./worker-tasks.tsx";
@@ -256,7 +258,7 @@ function TicketTodos({
   return (
     <ul className="ticket-todos" aria-label={t("To-dos")}>
       {ticket.todos.map((todo) => (
-        <li key={todo.id}>
+        <li key={todo.id} data-done={todo.done || undefined}>
           <label>
             <input
               type="checkbox"
@@ -348,9 +350,7 @@ function TicketRun({
       {runView === "report" && report ? (
         <div className="worker-report scroll">
           <Markdown source={report} />
-          <button type="button" className="transcript-action mt-2" onClick={() => quote(report)}>
-            {t("Quote")}
-          </button>
+          <AssistantFooter text={report} quote={quote} />
         </div>
       ) : runView === "timeline" ? (
         <TicketTimeline
@@ -504,11 +504,7 @@ function BoardDetailView({
           {expanded && t("Router")}
         </button>
         <div className="grow" />
-        <TicketStatusChip status={ticket.status} />
-        <TicketUsageBadge usage={usage} detailed />
-        {hasRun ? (
-          <RunProfile ticket={ticket} />
-        ) : (
+        {!hasRun && (
           <TicketProfilePicker
             key={ticket.id}
             projectId={projectId}
@@ -572,7 +568,20 @@ function BoardDetailView({
       </header>
       <div className="board-detail-title">
         <TicketToggle ticket={ticket} projectId={projectId} action={action} />
-        <h2>{ticket.title}</h2>
+        <div className="board-detail-heading">
+          <h2>{ticket.title}</h2>
+          <div className="board-detail-meta">
+            <TicketStatusChip status={ticket.status} />
+            {ticket.todos.length > 0 && (
+              <span className="ticket-todo-count" title={t("To-dos")}>
+                <ListChecks aria-hidden="true" />
+                {ticket.todos.filter((todo) => todo.done).length}/{ticket.todos.length}
+              </span>
+            )}
+            <TicketUsageBadge usage={usage} detailed />
+            {hasRun && <RunProfile ticket={ticket} />}
+          </div>
+        </div>
       </div>
       <ErrorLine message={action.error || failure?.detail || failure?.reason} />
       <div className={hasRun ? "board-context board-context-linked" : "board-context scroll"}>
@@ -589,7 +598,10 @@ function BoardDetailView({
                 <span>{t("Ticket context")}</span>
                 {!showContext && (
                   <span className="truncate ticket-summary">
-                    {body.trim().split(/\r?\n/, 1)[0]}
+                    {body
+                      .trim()
+                      .split(/\r?\n/, 1)[0]
+                      ?.replace(/[`*_#>]/g, "")}
                   </span>
                 )}
               </button>
@@ -603,7 +615,12 @@ function BoardDetailView({
             <Markdown source={body} />
           ))}
         <TicketTodos projectId={projectId} ticket={ticket} action={action} />
-        {ticket.progress?.trim() && <div className="ticket-banner">{ticket.progress}</div>}
+        {ticket.progress?.trim() && (
+          <div className="ticket-banner">
+            <span className="ticket-banner-label">{t("Progress")}</span>
+            {ticket.progress}
+          </div>
+        )}
         {!hasRun && !body && !ticket.todos.length && !ticket.progress?.trim() && (
           <Empty>{t("No details.")}</Empty>
         )}

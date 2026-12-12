@@ -11,6 +11,7 @@ import {
   memoryDreamerState,
   memoryLeafLabel,
 } from "./memory.ts";
+import { Select } from "./select.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
 
 const kinds = { user: "User", assistant: "Assistant", tool: "Tool" } satisfies Record<
@@ -33,23 +34,16 @@ type SpanNavigation = {
   dates: Intl.DateTimeFormat;
 };
 
-function SpanMeta({ span, dates }: { span: MemoryForestNode; dates: Intl.DateTimeFormat }) {
-  const { t } = useI18n();
+function spanTime(span: MemoryForestNode, dates: Intl.DateTimeFormat) {
   const start = span.startAt ?? span.at;
   const end = span.endAt;
-  return (
-    <span className="memory-meta">
-      {span.leafKind ? t(kinds[span.leafKind]) : t("{count} memory rows", { count: span.n })}
-      {" · "}
-      {span.label}
-      {start !== undefined && (
-        <>
-          {" · "}
-          {end !== undefined && end >= start ? dates.formatRange(start, end) : dates.format(start)}
-        </>
-      )}
-    </span>
-  );
+  if (start === undefined) return "";
+  return end !== undefined && end > start ? dates.formatRange(start, end) : dates.format(start);
+}
+
+function SpanKicker({ span }: { span: MemoryForestNode }) {
+  const { t } = useI18n();
+  return span.leafKind ? t(kinds[span.leafKind]) : t("{count} memory rows", { count: span.n });
 }
 
 function ActiveBadge({ active }: { active: boolean }) {
@@ -58,22 +52,22 @@ function ActiveBadge({ active }: { active: boolean }) {
 }
 
 function SpanButton({ span, navigation }: { span: MemoryForestNode; navigation: SpanNavigation }) {
-  const { t } = useI18n();
   const Icon = span.n > 1 ? Folder : FileText;
   return (
     <button
       type="button"
       className="memory-span"
+      title={span.label}
       aria-current={navigation.selected === span.label || undefined}
       onClick={() => navigation.select(span.label)}
     >
       <span className="memory-span-title">
         <Icon aria-hidden="true" />
-        {span.n > 1 ? t("Chapter {span}", { span: span.label }) : t(kinds[span.leafKind ?? "user"])}
+        <SpanKicker span={span} />
         <ActiveBadge active={navigation.active.has(span.label)} />
+        <span className="memory-span-time">{spanTime(span, navigation.dates)}</span>
       </span>
       <span className="memory-preview">{span.text}</span>
-      <SpanMeta span={span} dates={navigation.dates} />
     </button>
   );
 }
@@ -152,11 +146,14 @@ function SpanDetail({ label, navigation }: { label: string; navigation: SpanNavi
       <header className="memory-detail-header">
         <div className="memory-span-title">
           <h3>
-            {span.leafKind ? t(kinds[span.leafKind]) : t("Chapter {span}", { span: span.label })}
+            <SpanKicker span={span} />
           </h3>
           <ActiveBadge active={navigation.active.has(span.label)} />
         </div>
-        <SpanMeta span={span} dates={navigation.dates} />
+        <span className="memory-meta">
+          {spanTime(span, navigation.dates)}
+          <code>{span.label}</code>
+        </span>
       </header>
       <ErrorLine message={error} />
       {span.fullText !== undefined ? (
@@ -177,6 +174,14 @@ function SpanDetail({ label, navigation }: { label: string; navigation: SpanNavi
 }
 
 type Match = NonNullable<MemorySearchQueryOptions["match"]>;
+
+const SEARCH_DELAY_MS = 250;
+const kindFilters = [
+  [undefined, "All"],
+  ["user", "User"],
+  ["assistant", "Assistant"],
+  ["tool", "Tool"],
+] as const satisfies readonly (readonly [MemoryLeafKind | undefined, LocaleKey])[];
 
 export function MemoryPanel({
   projectId,
@@ -213,7 +218,13 @@ export function MemoryPanel({
   const activeView = forest.data?.activeView;
   const active = useMemo(() => activeMemoryLabels(activeView ?? []), [activeView]);
   const dates = useMemo(
-    () => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }),
+    () =>
+      new Intl.DateTimeFormat(locale, {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
     [locale],
   );
   const navigation = {
@@ -228,6 +239,10 @@ export function MemoryPanel({
     const timer = window.setInterval(() => setForestRevision((current) => current + 1), 8000);
     return () => window.clearInterval(timer);
   }, []);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setQuery(input.trim()), SEARCH_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [input]);
 
   function compact() {
     if (action.busy) return;
@@ -264,8 +279,7 @@ export function MemoryPanel({
           <div className="memory-stats">
             {data && (
               <>
-                <span>{t("{count} leaves", { count: data.leafCount })}</span>
-                <span>{t("{count} nodes", { count: data.nodeCount })}</span>
+                <span>{t("{count} memory rows", { count: data.leafCount })}</span>
                 {dreamerState && (
                   <span className="memory-status" data-state={dreamerState}>
                     <span className="ev-dot" aria-hidden="true" />
@@ -275,7 +289,13 @@ export function MemoryPanel({
               </>
             )}
           </div>
-          <button type="button" className="button" disabled={action.busy} onClick={compact}>
+          <button
+            type="button"
+            className="button memory-compact"
+            title={t("Compact Router context now")}
+            disabled={action.busy}
+            onClick={compact}
+          >
             {t(action.busy ? "Compacting" : "Compact now")}
           </button>
           {dreamerDetail && <p className="memory-feedback">{dreamerDetail}</p>}
@@ -295,69 +315,68 @@ export function MemoryPanel({
         </div>
         <div className="memory-columns">
           <section className="memory-browser" aria-label={t("Memory Forest")}>
-            <search>
-              <form
-                className="memory-search"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  setQuery(input.trim());
-                }}
-              >
-                <div className="memory-search-box">
-                  <input
-                    type="search"
-                    aria-label={t("Search memory")}
-                    placeholder={t("Search memory")}
-                    value={input}
-                    onChange={(event) => {
-                      setInput(event.target.value);
-                      if (!event.target.value.trim()) setQuery("");
-                    }}
-                  />
-                  <button type="submit" className="button" aria-label={t("Search memory")}>
-                    <Search aria-hidden="true" />
-                  </button>
-                </div>
-                <div className="memory-filters">
-                  <select
-                    aria-label={t("Memory search match")}
+            <search className="memory-search">
+              <div className="memory-search-box">
+                <Search aria-hidden="true" />
+                <input
+                  type="search"
+                  aria-label={t("Search memory")}
+                  placeholder={t("Search memory")}
+                  value={input}
+                  onChange={(event) => setInput(event.target.value)}
+                />
+              </div>
+              <div className="memory-filters">
+                <fieldset className="segments" aria-label={t("Memory message kind")}>
+                  {kindFilters.map(([value, label]) => (
+                    <button
+                      key={label}
+                      type="button"
+                      className="tab"
+                      aria-pressed={kind === value}
+                      onClick={() => setKind(value)}
+                    >
+                      {t(label)}
+                    </button>
+                  ))}
+                </fieldset>
+                {/\s/.test(input.trim()) && (
+                  <Select
+                    variant="compact"
+                    ariaLabel={t("Memory search match")}
                     value={match}
-                    onChange={(event) => setMatch(event.target.value === "any" ? "any" : "all")}
-                  >
-                    <option value="all">{t("All terms")}</option>
-                    <option value="any">{t("Any term")}</option>
-                  </select>
-                  <select
-                    aria-label={t("Memory message kind")}
-                    value={kind ?? ""}
-                    onChange={(event) => {
-                      const value = event.target.value;
-                      setKind(
-                        value === "user" || value === "assistant" || value === "tool"
-                          ? value
-                          : undefined,
-                      );
-                    }}
-                  >
-                    <option value="">{t("All kinds")}</option>
-                    <option value="user">{t("User")}</option>
-                    <option value="assistant">{t("Assistant")}</option>
-                    <option value="tool">{t("Tool")}</option>
-                  </select>
-                </div>
-              </form>
+                    minWidth={140}
+                    options={[
+                      { value: "all", label: t("All terms") },
+                      { value: "any", label: t("Any term") },
+                    ]}
+                    onChange={setMatch}
+                  />
+                )}
+              </div>
             </search>
             <div className="memory-list-heading">
               <h3>{t(query ? "Search results" : "Memory Forest")}</h3>
               {!query && !!data?.leafCount && (
-                <label className="memory-toggle">
-                  <input
-                    type="checkbox"
-                    checked={activeOnly}
-                    onChange={(event) => setActiveOnly(event.target.checked)}
-                  />
-                  {t("Active only")}
-                </label>
+                <fieldset className="segments memory-scope" aria-label={t("Memory Forest")}>
+                  <button
+                    type="button"
+                    className="tab"
+                    aria-pressed={!activeOnly}
+                    onClick={() => setActiveOnly(false)}
+                  >
+                    {t("All")}
+                  </button>
+                  <button
+                    type="button"
+                    className="tab"
+                    aria-pressed={activeOnly}
+                    title={t("Spans Router currently reads")}
+                    onClick={() => setActiveOnly(true)}
+                  >
+                    {t("In context")}
+                  </button>
+                </fieldset>
               )}
             </div>
             <div className="memory-list scroll">
@@ -381,8 +400,10 @@ export function MemoryPanel({
                                 onClick={() => select(label)}
                               >
                                 <span className="memory-span-title">
+                                  <FileText aria-hidden="true" />
                                   {t(kinds[hit.kind])}
                                   <ActiveBadge active={active.has(label)} />
+                                  <span className="memory-span-time">{dates.format(hit.at)}</span>
                                 </span>
                                 <span className="memory-snippet">
                                   {highlightMemorySnippet(hit.snippet, query).map(
@@ -392,9 +413,6 @@ export function MemoryPanel({
                                       return highlighted ? <mark key={key}>{text}</mark> : text;
                                     },
                                   )}
-                                </span>
-                                <span className="memory-meta">
-                                  {label} · {dates.format(hit.at)}
                                 </span>
                               </button>
                             </li>

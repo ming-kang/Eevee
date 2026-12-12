@@ -141,7 +141,7 @@ export function HeadersEditor({
       ))}
       <button
         type="button"
-        className="button justify-self-start"
+        className="button provider-inline-add justify-self-start"
         onClick={() => {
           next.current = Math.max(next.current, ...rows.map(({ id }) => id + 1));
           change([...rows, { id: next.current++, name: "", value: "" }]);

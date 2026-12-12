@@ -133,7 +133,8 @@ test("localizes document editing and preview controls", () => {
 test("localizes quick open, command palette settings, and Git diff controls", () => {
   assert.equal(translate("zh-CN", "Quick open file or note"), "快速打开文件或笔记");
   assert.equal(translate("zh-CN", "Open profile settings"), "打开配置设置");
-  assert.equal(translate("zh-CN", "Changed ({count})", { count: 3 }), "已变更（3）");
-  assert.equal(translate("zh-CN", "Diff"), "差异");
-  assert.equal(translate("zh-CN", "Binary file changed."), "二进制文件已变更。");
+  assert.equal(translate("zh-CN", "Changes"), "变更");
+  assert.equal(translate("zh-CN", "Diff"), "Diff");
+  assert.equal(translate("zh-CN", "View Git diff"), "查看 diff");
+  assert.equal(translate("zh-CN", "Binary file changed."), "二进制文件有变更。");
 });

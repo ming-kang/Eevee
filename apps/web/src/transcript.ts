@@ -1053,7 +1053,6 @@ export function findMatches(items: readonly TranscriptItem[], query: string): Fi
     if (item.kind === "date") continue;
     if (item.kind !== "worked") collect(item.text, item.key);
     else {
-      collect("Worked", item.key, item.key);
       for (const step of item.steps) {
         if (step.kind === "thought") {
           collect([step.text ?? "", step.thinking ?? ""].join("\n"), step.key, item.key);

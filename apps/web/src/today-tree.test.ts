@@ -3,6 +3,7 @@ import test from "node:test";
 import type { TodayNode } from "@eevee/protocol";
 import {
   earlierTodayDates,
+  formatDay,
   indentPlacement,
   localTodayDate,
   openTodoCount,
@@ -101,4 +102,13 @@ test("earlier days list non-empty pages before the shown date, newest first", ()
   ];
   assert.deepEqual(earlierTodayDates(pages, "2026-12-11"), ["2026-12-09", "2026-12-08"]);
   assert.deepEqual(earlierTodayDates(pages, "2026-12-08"), []);
+});
+
+test("formats day labels without the year unless it differs from today", () => {
+  assert.equal(formatDay("2026-12-12", "en", { today: "2026-12-13" }), "Dec 12");
+  assert.equal(formatDay("2025-12-12", "en", { today: "2026-12-13" }), "Dec 12, 2025");
+  assert.equal(
+    formatDay("2026-12-12", "zh-CN", { today: "2026-12-13", weekday: true }),
+    "12月12日周六",
+  );
 });

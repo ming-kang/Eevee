@@ -5,7 +5,7 @@ import type {
   ProviderDetail,
   SmokeTestModelResponse,
 } from "@eevee/protocol";
-import { FlaskConical, Pencil, Plus, ScanSearch, Search } from "lucide-react";
+import { FlaskConical, Pencil, Plus, ScanSearch, Search, Workflow } from "lucide-react";
 import { useCallback, useState } from "react";
 import { api, invalidateModelCatalog, useAction, useQuery } from "../api.ts";
 import { useI18n } from "../i18n.tsx";
@@ -184,13 +184,13 @@ export function ProviderModels({
     <section className="provider-card provider-models">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4>
-          {t("Models")} <span className="status">{provider.models.length}</span>
+          <Workflow /> {t("Models")} <span className="status">{provider.models.length}</span>
         </h4>
         <div className="provider-actions">
           <button type="button" className="button" onClick={() => setProbe(true)}>
             <ScanSearch /> {t("Probe & import")}
           </button>
-          <button type="button" className="primary" onClick={() => setEditor("new")}>
+          <button type="button" className="button" onClick={() => setEditor("new")}>
             <Plus /> {t("Add model")}
           </button>
         </div>

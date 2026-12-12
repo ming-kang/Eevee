@@ -4,6 +4,7 @@ import {
   FileText,
   GripVertical,
   KanbanSquare,
+  ListChecks,
   PanelRightClose,
   Pin,
   PinOff,
@@ -216,14 +217,21 @@ function Board({
         >
           <span className="ticket-head">
             <span className="ticket-title truncate">{ticket.title}</span>
-            <span className="ticket-badges">
-              <TicketTaskBadge ticket={ticket} />
-              <TicketUsageBadge usage={usage[ticket.id]} />
-              {ticket.status !== "draft" && <TicketStatusChip status={ticket.status} />}
-            </span>
+            {pinned && <Pin className="ticket-pinned-mark" aria-label={t("Unpin ticket")} />}
+            {ticket.status !== "draft" && <TicketStatusChip status={ticket.status} />}
           </span>
           {preview && <span className="ticket-progress">{preview}</span>}
-          {ticket.last && <TicketLastEvent event={ticket.last} />}
+          <span className="ticket-meta">
+            {ticket.todos.length > 0 && (
+              <span className="ticket-todo-count" title={t("To-dos")}>
+                <ListChecks aria-hidden="true" />
+                {ticket.todos.filter((todo) => todo.done).length}/{ticket.todos.length}
+              </span>
+            )}
+            <TicketTaskBadge ticket={ticket} />
+            <TicketUsageBadge usage={usage[ticket.id]} />
+            {ticket.last && <TicketLastEvent event={ticket.last} />}
+          </span>
         </button>
         {reorderable && (
           <button
@@ -371,7 +379,7 @@ function Board({
         )}
       </form>
       <ErrorLine message={action.error} />
-      {!hasTickets && <Empty>{t("No tickets yet. Type above and press Enter to add one.")}</Empty>}
+      {!hasTickets && <Empty>{t("No tickets yet.")}</Empty>}
       {openTickets.map((ticket) => ticketCard(ticket, true))}
       {doneTickets.length > 0 && (
         <section className="board-done" aria-label={t("Closed tickets")}>

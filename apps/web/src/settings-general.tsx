@@ -36,21 +36,25 @@ function NotificationsToggle() {
   }
   return (
     <section className="grid gap-3 border-t border-line py-4">
-      <h4>{t("Browser notifications")}</h4>
+      <h4>{t("Notifications")}</h4>
       <div className="settings-inline-row">
-        <p className="text-sm text-muted">
-          {t("Get a system notification when Inbox needs you or a Worker finishes.")}
-        </p>
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            name="browserNotifications"
-            checked={enabled}
-            disabled={!supported}
-            onChange={(event) => void toggle(event.target.checked)}
-          />
-          {t(enabled ? "Enabled" : "Disabled")}
-        </label>
+        <div>
+          <h3 id="browser-notifications">{t("System notifications")}</h3>
+          <p className="text-sm text-muted">
+            {t("Get a system notification when Inbox needs you or a Worker finishes.")}
+          </p>
+        </div>
+        <input
+          type="checkbox"
+          role="switch"
+          aria-checked={enabled}
+          className="switch"
+          name="browserNotifications"
+          aria-labelledby="browser-notifications"
+          checked={enabled}
+          disabled={!supported}
+          onChange={(event) => void toggle(event.target.checked)}
+        />
       </div>
       {blocked && (
         <p className="text-sm text-muted">

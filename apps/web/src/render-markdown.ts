@@ -155,6 +155,14 @@ function math(
   };
 }
 
+const COLLAPSED_CODE_LINES = 20;
+const MIN_HIDDEN_CODE_LINES = 6;
+
+export function collapsedCodeLines(text: string): number {
+  const hidden = text.replace(/\n$/, "").split("\n").length - COLLAPSED_CODE_LINES;
+  return hidden >= MIN_HIDDEN_CODE_LINES ? hidden : 0;
+}
+
 let activeImageResolver: ((href: string) => string | undefined) | undefined;
 
 function createMarkdown(locale: Locale) {
@@ -187,11 +195,15 @@ function createMarkdown(locale: Locale) {
   const copyText = escapeHtml(translate(locale, "Copy"));
   renderer.code = ({ lang, text }) => {
     const language = lang?.trim().split(/\s+/)[0];
-    return `<div class="fenced-code"><div class="fence-toolbar">
+    const hiddenLines = collapsedCodeLines(text);
+    const expand = hiddenLines
+      ? `<button type="button" class="fence-expand" data-code-action="expand" data-hidden-lines="${hiddenLines}" aria-expanded="false">${escapeHtml(translate(locale, "Show {count} more lines", { count: hiddenLines }))}</button>`
+      : "";
+    return `<div class="fenced-code"${hiddenLines ? ' data-collapsed="true"' : ""}><div class="fence-toolbar">
       <span>${escapeHtml(language || "code")}</span>
       <button type="button" class="transcript-action" data-code-action="wrap" aria-pressed="false" aria-label="${wrapAria}">${wrapText}</button>
       <button type="button" class="transcript-action" data-code-action="copy" aria-label="${copyAria}" aria-live="polite">${copyText}</button>
-    </div><pre><code>${highlightCode(text, language)}</code></pre></div>`;
+    </div><pre><code>${highlightCode(text, language)}</code></pre>${expand}</div>`;
   };
   return new Marked(
     { renderer, gfm: true },
