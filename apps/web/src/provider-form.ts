@@ -18,13 +18,6 @@ export function providerFields(provider?: ProviderFormSource) {
   };
 }
 
-export function modelDefaultPlaceholder(provider: ProviderFormSource, field: "baseUrl" | "api") {
-  const value = provider.models[0]?.[field];
-  return value && provider.models.every((model) => model[field] === value)
-    ? `Override model default: ${value}`
-    : "Set provider override";
-}
-
 type Fields = ReturnType<typeof providerFields>;
 
 export function providerFieldPatch(fields: Fields, original?: Fields): UpsertProviderRequest {

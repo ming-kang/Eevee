@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   anchoredQuote,
-  appendQuote,
   markdownQuote,
   parseQuoteAnchor,
   quoteAnchorLabel,
@@ -25,8 +24,8 @@ test("formats file and note anchors as the first quoted line", () => {
     "`docs/readme.md`\ntext",
   );
   assert.equal(
-    appendQuote("", anchoredQuote({ kind: "note", id: "3", title: "实验参数记录" }, "lr = 3e-4")),
-    "> `@note-3 · 实验参数记录`\n> lr = 3e-4\n\n",
+    markdownQuote(anchoredQuote({ kind: "note", id: "3", title: "实验参数记录" }, "lr = 3e-4")),
+    "> `@note-3 · 实验参数记录`\n> lr = 3e-4",
   );
   assert.equal(quoteAnchorLabel({ kind: "note", id: "n-1" }), "@note-n-1");
   assert.equal(quoteAnchorLabel({ kind: "note", id: "note-4ecd99" }), "@note-4ecd99");

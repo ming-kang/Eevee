@@ -68,16 +68,6 @@ export function parseCompatText(
   }
 }
 
-export function isCompatTextValid(kind: CompatFieldInfo["kind"], text: string): boolean {
-  if (!text.trim()) return true;
-  try {
-    parseCompatText(kind, text, "", (key) => key);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export function compatDraftError(
   draft: CompatDraft,
   compatFields: readonly CompatFieldInfo[],

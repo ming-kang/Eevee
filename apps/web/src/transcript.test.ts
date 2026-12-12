@@ -6,7 +6,6 @@ import {
   buildQuotedTargets,
   diffStats,
   findMatches,
-  findQuotedTarget,
   formatMessageTime,
   isGroupedMessage,
   latestRouterRetryKey,
@@ -844,11 +843,6 @@ test("formats message timestamps, groups consecutive same-sender turns, and loca
   assert.equal(isGroupedMessage(first, second), true);
   assert.equal(isGroupedMessage(second, third), false);
   assert.equal(isGroupedMessage(third, fourth), false);
-  assert.equal(
-    findQuotedTarget(items, "rollout plan for the weekend deploy", fifth.key),
-    fourth.key,
-  );
-  assert.equal(findQuotedTarget(items, "nonexistent quote", fifth.key), undefined);
   const targets = buildQuotedTargets(items, (text) => {
     const match = /^> (.+)\n\n/.exec(text);
     return match?.[1];

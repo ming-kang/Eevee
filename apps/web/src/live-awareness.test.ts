@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { translate } from "./i18n-core.ts";
-import { appendQuote, markdownQuote, splitLeadingQuote } from "./quote.ts";
+import { markdownQuote, splitLeadingQuote } from "./quote.ts";
 import { classifyFailure, formatRunError, retryCountdown } from "./run-feedback.ts";
 import { estimateTokens, settledTps, TpsTracker } from "./tps.ts";
 import { rememberFold } from "./worked-folds.ts";
@@ -58,11 +58,8 @@ test("extracts provider messages with and without an HTTP status", () => {
   assert.deepEqual(formatRunError("Connection lost."), { message: "Connection lost." });
 });
 
-test("formats multiline Markdown quotes and appends without touching the existing draft", () => {
+test("formats multiline Markdown quotes and splits a leading quote from the reply", () => {
   assert.equal(markdownQuote("first\r\n\r\nsecond"), "> first\n>\n> second");
-  assert.equal(appendQuote("draft\n", "reply"), "draft\n\n> reply\n\n");
-  assert.equal(appendQuote("", "reply"), "> reply\n\n");
-  assert.equal(appendQuote("draft\n\n", " "), "draft\n\n");
   assert.deepEqual(splitLeadingQuote("> quoted line\n> second\n\nMy reply"), {
     quote: "quoted line\nsecond",
     body: "My reply",

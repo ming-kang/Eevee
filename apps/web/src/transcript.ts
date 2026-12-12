@@ -1171,25 +1171,6 @@ function normalizeForQuoteMatch(text: string): string {
   return text.trim().replace(/\s+/g, " ").toLowerCase();
 }
 
-export function findQuotedTarget(
-  items: readonly TranscriptItem[],
-  quote: string,
-  beforeKey: string,
-): string | undefined {
-  const needle = normalizeForQuoteMatch(quote);
-  if (!needle) return undefined;
-  const end = items.findIndex((item) => item.key === beforeKey);
-  const start = end === -1 ? items.length - 1 : end - 1;
-  for (let index = start; index >= 0; index--) {
-    const item = items[index];
-    if (!item || (item.kind !== "user" && item.kind !== "assistant" && item.kind !== "notice")) {
-      continue;
-    }
-    if (normalizeForQuoteMatch(item.text).includes(needle)) return item.key;
-  }
-  return undefined;
-}
-
 export function buildQuotedTargets(
   items: readonly TranscriptItem[],
   extractQuote: (text: string) => string | undefined,

@@ -2,14 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { MemoryForestNode } from "@eevee/protocol";
 import {
-  activeMemoryLabels,
   groupMemoryRows,
   highlightMemorySnippet,
   memoryAncestors,
   memoryBody,
   memoryDayKey,
   memoryDreamerState,
-  memoryLeafLabel,
   memoryNeighbours,
   memoryPulseKey,
   memoryRouterView,
@@ -17,14 +15,6 @@ import {
   parseMemoryLabel,
   stackDepth,
 } from "./memory.ts";
-
-test("Memory marks exact active spans, not their ancestors or descendants", () => {
-  const span = { id: 0, n: 2, label: "0+2", text: "", summarized: true };
-  const active = activeMemoryLabels([span]);
-  assert.equal(active.has("0+2"), true);
-  assert.equal(active.has("0+4"), false);
-  assert.equal(active.has(memoryLeafLabel(0)), false);
-});
 
 test("Dreamer state prioritizes failures and distinguishes busy, ready, and unavailable", () => {
   const ready = {

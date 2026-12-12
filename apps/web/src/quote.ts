@@ -8,13 +8,6 @@ export function markdownQuote(text: string) {
     .join("\n");
 }
 
-export function appendQuote(draft: string, text: string) {
-  const quote = markdownQuote(text);
-  if (!quote) return draft;
-  const gap = draft.endsWith("\n\n") ? "" : draft.endsWith("\n") ? "\n" : "\n\n";
-  return `${draft}${draft ? gap : ""}${quote}\n\n`;
-}
-
 export function splitLeadingQuote(text: string): { quote?: string; body: string } {
   const normalized = text.replace(/\r\n?/g, "\n");
   const lines = normalized.split("\n");

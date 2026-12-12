@@ -9,7 +9,6 @@ import {
   headerValues,
   isJsonObject,
   jsonObject,
-  modelDefaultPlaceholder,
   providerFieldPatch,
   providerFields,
 } from "./provider-form.ts";
@@ -127,13 +126,4 @@ test("model defaults are hints, not provider settings", () => {
   const model = { baseUrl: "http://localhost:0", api: "faux" };
   const provider = { name: "Local review", models: [model] };
   assert.deepEqual(providerFields(provider), { name: "Local review", baseUrl: "", api: "" });
-  assert.equal(
-    modelDefaultPlaceholder(provider, "baseUrl"),
-    "Override model default: http://localhost:0",
-  );
-  assert.equal(modelDefaultPlaceholder(provider, "api"), "Override model default: faux");
-  assert.equal(
-    modelDefaultPlaceholder({ ...provider, models: [model, { ...model, api: "other" }] }, "api"),
-    "Set provider override",
-  );
 });

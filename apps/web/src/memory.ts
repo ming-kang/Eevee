@@ -14,10 +14,6 @@ export function memoryDreamerState(status: MemoryDreamerStatus) {
   return "ready";
 }
 
-export function activeMemoryLabels(spans: readonly MemoryForestNode[]) {
-  return new Set(spans.map(({ label }) => label));
-}
-
 export function memoryLeafLabel(id: number) {
   return `${id}+1`;
 }
