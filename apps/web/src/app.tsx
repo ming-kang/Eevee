@@ -509,10 +509,9 @@ function Workbench({
           {
             id: "open-memory",
             group: t("Navigate"),
-            label: t("Open Memory"),
+            label: t("Memory"),
             keys: "Alt+3",
-            keywords: "memory forest 记忆森林",
-            icon: <Trees />,
+            keywords: "open memory forest 记忆森林",
             run: openMemory,
           },
         ]
@@ -527,8 +526,8 @@ function Workbench({
     {
       id: "today",
       group: t("Navigate"),
-      label: t("Open Today"),
-      keywords: "Today notes 今日 笔记",
+      label: t("Today"),
+      keywords: "open today notes 今日 笔记",
       run: openTodayNow,
     },
     {

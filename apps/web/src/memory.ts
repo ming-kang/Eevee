@@ -55,13 +55,23 @@ export function stackDepth(n: number) {
 }
 
 const KIND_PREFIX = /^(?:user|assistant|tool):\s*/i;
+const BLOCK_MARKER = /(^|[:：])\s*(?:#{1,6}|[-*+])\s+/g;
+const LINK = /!?\[([^\]]*)\]\([^)]*\)/g;
+const INLINE_MARKER = /\*\*|~~|`/g;
 const FIRST_SENTENCE = /^[\s\S]*?(?:[。！？；]|[.!?](?=\s|$))/u;
 
-/** A row's title: the summary's first sentence, without the line's kind prefix. */
+/** A row's title: plain text of the first sentence, without the kind prefix or Markdown marks. */
 export function memoryTitle(text: string, max = 120) {
-  const line = text.replace(KIND_PREFIX, "").replace(/\s+/g, " ").trim();
+  const line = text
+    .replace(KIND_PREFIX, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(BLOCK_MARKER, "$1 ")
+    .replace(LINK, "$1")
+    .replace(INLINE_MARKER, "")
+    .trim();
   if (!line) return "";
-  const first = (FIRST_SENTENCE.exec(line)?.[0] ?? line).trim().replace(/[。；.;]$/u, "");
+  const first = (FIRST_SENTENCE.exec(line)?.[0] ?? line).trim().replace(/[。；：.;:]$/u, "");
   const chars = [...first];
   return chars.length > max
     ? `${chars

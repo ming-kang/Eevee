@@ -262,9 +262,6 @@ export function CompatEditor({
           </button>
         </div>
       )}
-      {keys.length === 0 && inheritedRows.length === 0 && !adding && (
-        <p className="text-xs text-muted">{t("No compatibility overrides")}</p>
-      )}
     </fieldset>
   );
 }

@@ -14,6 +14,7 @@ export function TicketLastEvent({ event }: { event: EeveeEvent }) {
   const now = useNow(RELATIVE_TIME_TICK_MS);
   const first = useRef(event.seq);
   const fresh = event.seq !== first.current;
+  if (event.type === "ticket.created") return null;
   return (
     <span className="ticket-last" key={event.seq} data-fresh={fresh || undefined}>
       <span className="truncate">{describeEvent(event, t)}</span>

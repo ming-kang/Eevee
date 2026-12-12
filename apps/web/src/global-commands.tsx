@@ -12,7 +12,7 @@ import {
 import { api, useQuery } from "./api.ts";
 import { filterCommands, filterQuickOpen, type QuickOpenCandidate } from "./command-palette.ts";
 import { useEscapeLayer } from "./escape-stack.ts";
-import type { Command } from "./global-commands-core.ts";
+import { type Command, shortcutLabel } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 import { previewKind } from "./preview.ts";
@@ -114,7 +114,7 @@ export function CommandPalette({ items, close }: { items: readonly Command[]; cl
             >
               {item.icon}
               <span className="grow truncate">{item.label}</span>
-              {item.keys && <kbd>{item.keys}</kbd>}
+              {item.keys && <kbd>{shortcutLabel(item.keys)}</kbd>}
             </button>
           </div>
         ))}
@@ -313,7 +313,7 @@ const shortcutGroups: ReadonlyArray<{
     title: "Navigate",
     rows: [
       ["Mod+Shift+P / Mod+K", "Open command palette"],
-      ["Mod+P", "Quick open file or note"],
+      ["Mod+P", "Quick open file or Today page"],
       ["Alt+1 / 2 / 3", "Switch center view"],
       ["Mod+,", "Open settings"],
       ["Mod+Shift+,", "Open project settings"],
@@ -341,7 +341,7 @@ const shortcutGroups: ReadonlyArray<{
       ["Mod+Shift+Backspace", "Stop Router"],
       ["Enter / Shift+Enter", "Send message / insert a line break"],
       ["Tab", "Choose a composer reference"],
-      ["Mod+S", "Save note"],
+      ["Mod+S", "Save"],
     ],
   },
 ];
@@ -358,7 +358,7 @@ export function ShortcutsDialog({ close }: { close: () => void }) {
               <div key={label}>
                 <dt>{t(label)}</dt>
                 <dd>
-                  <kbd>{keys}</kbd>
+                  <kbd>{shortcutLabel(keys)}</kbd>
                 </dd>
               </div>
             ))}

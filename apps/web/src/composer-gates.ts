@@ -27,7 +27,6 @@ export function resolveEnterAction(input: {
 
 export type SendMoment = {
   readonly hasDraft: boolean;
-  readonly hasAttachments: boolean;
   readonly hasImageAttachment: boolean;
   readonly submitting: boolean;
   readonly attaching: boolean;
@@ -42,7 +41,6 @@ export type SendMoment = {
 export type SendGate = {
   readonly code: string;
   readonly tip: LocaleKey;
-  readonly severity: "hint" | "draft" | "hard";
 };
 
 export type SendGateResult = {
@@ -51,48 +49,27 @@ export type SendGateResult = {
   readonly editable: boolean;
 };
 
-const severityRank = { hint: 0, draft: 1, hard: 2 } as const;
-
 export function sendGate(moment: SendMoment): SendGateResult {
   const active: SendGate[] = [];
   if (moment.blocksRouter && moment.blockReason)
-    active.push({ code: "blocked", tip: moment.blockReason, severity: "hard" });
+    active.push({ code: "blocked", tip: moment.blockReason });
   if (moment.compactWithAttachments)
     active.push({
       code: "compact_with_attachments",
       tip: "Remove attachments before compacting.",
-      severity: "draft",
     });
   if (moment.hasImageAttachment && !moment.modelSupportsImages)
-    active.push({
-      code: "model_does_not_support_images",
-      tip: "This model cannot read images.",
-      severity: "draft",
-    });
+    active.push({ code: "model_does_not_support_images", tip: "This model cannot read images." });
   if (moment.textTooLong && moment.attachmentsFull)
     active.push({
       code: "too_long_full",
       tip: "Message is too long. Remove an attachment to attach it as a file.",
-      severity: "draft",
     });
-  else if (moment.textTooLong)
-    active.push({
-      code: "too_long",
-      tip: "Very long messages are sent as a file attachment.",
-      severity: "hint",
-    });
-  if (moment.attaching)
-    active.push({ code: "attaching", tip: "Adding attachments…", severity: "draft" });
-  if (moment.submitting) active.push({ code: "submitting", tip: "Sending…", severity: "hint" });
-  if (!moment.hasDraft) active.push({ code: "empty", tip: "Message is empty", severity: "draft" });
+  if (moment.attaching) active.push({ code: "attaching", tip: "Adding attachments…" });
   const first = active[0];
-  const severity = active.reduce(
-    (max, gate) => (severityRank[gate.severity] > severityRank[max] ? gate.severity : max),
-    "hint" as SendGate["severity"],
-  );
   return {
-    ...(first ? { gate: { ...first, severity } } : {}),
-    sendDisabled: severity !== "hint" && active.length > 0,
+    ...(first ? { gate: first } : {}),
+    sendDisabled: !moment.hasDraft || first !== undefined,
     editable: !moment.submitting,
   };
 }

@@ -11,6 +11,7 @@ import { api, invalidateModelCatalog, invalidateQueryCache, useAction, useQuery 
 import { Appearance } from "./appearance.tsx";
 import { notificationsEnabled, setNotificationsEnabled } from "./attention.ts";
 import { readSendShortcut, type SendShortcut, writeSendShortcut } from "./composer-gates.ts";
+import { shortcutLabel } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import { normalizeProxyInput } from "./network-proxy-core.ts";
 import { refreshReadiness } from "./readiness.tsx";
@@ -35,15 +36,9 @@ function NotificationsToggle() {
     setBlocked(false);
   }
   return (
-    <section className="grid gap-3 border-t border-line py-4">
-      <h4>{t("Notifications")}</h4>
+    <>
       <div className="settings-inline-row">
-        <div>
-          <h3 id="browser-notifications">{t("System notifications")}</h3>
-          <p className="text-sm text-muted">
-            {t("Get a system notification when Inbox needs you or a Worker finishes.")}
-          </p>
-        </div>
+        <h3 id="browser-notifications">{t("System notifications")}</h3>
         <input
           type="checkbox"
           role="switch"
@@ -56,12 +51,10 @@ function NotificationsToggle() {
           onChange={(event) => void toggle(event.target.checked)}
         />
       </div>
-      {blocked && (
-        <p className="text-sm text-muted">
-          {t("Browser notifications are blocked by the browser.")}
-        </p>
-      )}
-    </section>
+      <ErrorLine
+        message={blocked ? t("Browser notifications are blocked by the browser.") : undefined}
+      />
+    </>
   );
 }
 
@@ -73,33 +66,27 @@ function SendShortcutSetting() {
     writeSendShortcut(next);
   }
   return (
-    <section className="grid gap-3 border-t border-line py-4">
-      <h4>{t("Composer")}</h4>
-      <div className="settings-inline-row">
-        <div>
-          <h3 id="send-shortcut">{t("Send shortcut")}</h3>
-          <p className="text-sm text-muted">{t("On touch devices, Mod+Enter always sends.")}</p>
-        </div>
-        <fieldset className="segments appearance-pair" aria-labelledby="send-shortcut">
-          <button
-            type="button"
-            className="tab"
-            aria-pressed={pref === "enter"}
-            onClick={() => choose("enter")}
-          >
-            {t("Send with Enter")}
-          </button>
-          <button
-            type="button"
-            className="tab"
-            aria-pressed={pref === "mod_enter"}
-            onClick={() => choose("mod_enter")}
-          >
-            {t("Send with Mod+Enter")}
-          </button>
-        </fieldset>
-      </div>
-    </section>
+    <div className="settings-inline-row">
+      <h3 id="send-shortcut">{t("Send shortcut")}</h3>
+      <fieldset className="segments appearance-pair" aria-labelledby="send-shortcut">
+        <button
+          type="button"
+          className="tab"
+          aria-pressed={pref === "enter"}
+          onClick={() => choose("enter")}
+        >
+          Enter
+        </button>
+        <button
+          type="button"
+          className="tab"
+          aria-pressed={pref === "mod_enter"}
+          onClick={() => choose("mod_enter")}
+        >
+          {shortcutLabel("Mod+Enter")}
+        </button>
+      </fieldset>
+    </div>
   );
 }
 
@@ -123,11 +110,6 @@ function NetworkProxyForm({ proxy }: { proxy: NetworkProxy | undefined }) {
         setSaved(values);
       }}
     >
-      <p className="text-sm text-muted">
-        {t(
-          "Send model requests, MCP servers, and Worker commands through an HTTP or HTTPS proxy. Changes apply immediately.",
-        )}
-      </p>
       <div className="grid gap-3 sm:grid-cols-2">
         <label>
           {t("Proxy URL")}
@@ -155,23 +137,17 @@ function NetworkProxyForm({ proxy }: { proxy: NetworkProxy | undefined }) {
           />
         </label>
       </div>
-      <p className="text-xs text-muted">
-        {t(
-          invalid
-            ? "Enter an http:// or https:// proxy URL without a path."
-            : "Separate hosts with commas; localhost is always bypassed. Leave the URL blank to connect directly.",
-        )}
-      </p>
+      <ErrorLine
+        message={invalid ? t("Enter an http:// or https:// proxy URL without a path.") : undefined}
+      />
     </SettingsForm>
   );
 }
 
 function NetworkProxySetting() {
-  const { t } = useI18n();
   const { data: settings, error } = useQuery(api.getSettings);
   return (
-    <section className="grid gap-3 border-t border-line py-4">
-      <h4>{t("Network proxy")}</h4>
+    <section className="settings-block">
       <ErrorLine message={error} />
       {settings && <NetworkProxyForm proxy={settings.proxy} />}
     </section>
@@ -186,8 +162,7 @@ function ConfigBackup() {
   const fileInput = useRef<HTMLInputElement>(null);
   const action = useAction();
   return (
-    <section className="grid gap-3 border-t border-line py-4">
-      <h4>{t("Config Backup")}</h4>
+    <section className="settings-block">
       <div className="flex flex-wrap items-center gap-2">
         <button
           className="button"
@@ -372,18 +347,17 @@ export function GeneralTab() {
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   return (
     <>
-      <h4 className="mb-3">{t("Appearance")}</h4>
       <Appearance />
       <NotificationsToggle />
       <SendShortcutSetting />
       <NetworkProxySetting />
       <ConfigBackup />
       <details
-        className="group border-t border-line py-4"
+        className="group settings-block"
         onToggle={(event) => setDiagnosticsOpen(event.currentTarget.open)}
       >
         <summary className="flex cursor-pointer list-none items-center gap-2 font-medium [&::-webkit-details-marker]:hidden">
-          <ChevronRight className="text-muted group-open:rotate-90" /> {t("System Diagnostics")}
+          <ChevronRight className="text-muted group-open:rotate-90" /> {t("Diagnostics")}
         </summary>
         {diagnosticsOpen && <DiagnosticsRows />}
       </details>

@@ -63,9 +63,9 @@ import { showToast } from "./toast.tsx";
 import { Dialog, Empty, ErrorLine } from "./ui.tsx";
 
 const roles = [
-  ["router", "Router", "Main conversation and coordination"],
-  ["worker", "Worker", "Background task execution"],
-  ["dreamer", "Dreamer", "Long-term memory consolidation"],
+  ["router", "Router"],
+  ["worker", "Worker"],
+  ["dreamer", "Dreamer"],
 ] as const;
 
 function Roles({
@@ -109,12 +109,9 @@ function Roles({
   return (
     <div className="stack">
       <div>
-        {roles.map(([role, label, description]) => (
+        {roles.map(([role, label]) => (
           <section className="settings-inline-row" key={role} aria-label={t(label)}>
-            <div>
-              <h4>{t(label)}</h4>
-              <p className="text-sm text-muted">{t(description)}</p>
-            </div>
+            <h4>{t(label)}</h4>
             <ModelCascader
               value={choices[role]}
               models={models}
@@ -172,14 +169,11 @@ function ProfileEditor({
 
   return (
     <div className="stack">
-      <h3>{t("Worker Profiles")}</h3>
+      <h3>{t("Worker profiles")}</h3>
       <div>
         {builtins.map((profile) => (
           <section className="settings-inline-row" key={profile.id} aria-label={profile.id}>
-            <div className="min-w-0">
-              <h4>{profile.id}</h4>
-              <p className="text-sm text-muted">{profile.description}</p>
-            </div>
+            <h4 title={profile.description}>{profile.id}</h4>
             <div className="settings-profile-actions">
               <ModelCascader
                 value={profile.model}
@@ -206,19 +200,6 @@ function ProfileEditor({
       </div>
       <ErrorLine message={builtinAction.error} />
       <div className="settings-custom-profiles">
-        <div className="settings-section-header">
-          <h4>{t("Custom Profiles")}</h4>
-          <button
-            type="button"
-            className="button"
-            onClick={() => {
-              setCustom([...custom, { key: nextKey, id: "", model: null, description: "" }]);
-              setNextKey(nextKey + 1);
-            }}
-          >
-            <Plus /> {t("Add profile")}
-          </button>
-        </div>
         {showCustomForm && (
           <SettingsForm
             label="Save profiles"
@@ -232,64 +213,62 @@ function ProfileEditor({
               setPersisted(saved);
             }}
           >
-            {custom.length > 0 && (
-              <>
-                <div className="settings-profile-head" aria-hidden="true">
-                  <span>{t("Profile name")}</span>
-                  <span>{t("Description")}</span>
-                  <span>{t("Model")}</span>
-                  <span />
-                </div>
-                {custom.map((profile) => {
-                  const update = (fields: Partial<typeof profile>) =>
-                    setCustom((current) =>
-                      current.map((item) =>
-                        item.key === profile.key ? { ...item, ...fields } : item,
-                      ),
-                    );
-                  return (
-                    <section key={profile.key} className="settings-profile">
-                      <input
-                        name={`customProfileId-${profile.key}`}
-                        aria-label={t("Profile name")}
-                        placeholder={t("Profile name")}
-                        required
-                        value={profile.id}
-                        onChange={(event) => update({ id: event.target.value })}
-                      />
-                      <input
-                        name={`customProfileDescription-${profile.key}`}
-                        aria-label={t("Description")}
-                        placeholder={t("Description")}
-                        required
-                        value={profile.description}
-                        onChange={(event) => update({ description: event.target.value })}
-                      />
-                      <div className="settings-profile-model">
-                        <ModelCascader
-                          value={profile.model}
-                          models={models}
-                          placement="down"
-                          manage={manage}
-                          onChange={(model) => update({ model })}
-                        />
-                      </div>
-                      <button
-                        className="icon"
-                        type="button"
-                        aria-label={t("Remove profile")}
-                        title={t("Remove profile")}
-                        onClick={() => setCustom(custom.filter((item) => item.key !== profile.key))}
-                      >
-                        <Trash2 />
-                      </button>
-                    </section>
-                  );
-                })}
-              </>
-            )}
+            {custom.map((profile) => {
+              const update = (fields: Partial<typeof profile>) =>
+                setCustom((current) =>
+                  current.map((item) => (item.key === profile.key ? { ...item, ...fields } : item)),
+                );
+              return (
+                <section key={profile.key} className="settings-profile">
+                  <input
+                    name={`customProfileId-${profile.key}`}
+                    aria-label={t("Profile name")}
+                    placeholder={t("Profile name")}
+                    required
+                    value={profile.id}
+                    onChange={(event) => update({ id: event.target.value })}
+                  />
+                  <input
+                    name={`customProfileDescription-${profile.key}`}
+                    aria-label={t("Description")}
+                    placeholder={t("Description")}
+                    required
+                    value={profile.description}
+                    onChange={(event) => update({ description: event.target.value })}
+                  />
+                  <div className="settings-profile-model">
+                    <ModelCascader
+                      value={profile.model}
+                      models={models}
+                      placement="down"
+                      manage={manage}
+                      onChange={(model) => update({ model })}
+                    />
+                  </div>
+                  <button
+                    className="icon"
+                    type="button"
+                    aria-label={t("Remove profile")}
+                    title={t("Remove profile")}
+                    onClick={() => setCustom(custom.filter((item) => item.key !== profile.key))}
+                  >
+                    <Trash2 />
+                  </button>
+                </section>
+              );
+            })}
           </SettingsForm>
         )}
+        <button
+          type="button"
+          className="button justify-self-start"
+          onClick={() => {
+            setCustom([...custom, { key: nextKey, id: "", model: null, description: "" }]);
+            setNextKey(nextKey + 1);
+          }}
+        >
+          <Plus /> {t("Add profile")}
+        </button>
       </div>
     </div>
   );
@@ -381,7 +360,7 @@ function ContextBudget({ settings }: { settings: EngineSettings }) {
 
   return (
     <section>
-      <h3>{t("Context Budget")}</h3>
+      <h3>{t("Context budget")}</h3>
       <SettingsForm
         disabled={!dirty}
         values={values}
@@ -419,9 +398,6 @@ function ContextBudget({ settings }: { settings: EngineSettings }) {
             );
           })}
         </div>
-        <p className="text-xs text-muted">
-          {t("Leave blank to use the defaults: 400k tokens and 10% (1–85%).")}
-        </p>
       </SettingsForm>
     </section>
   );
@@ -435,7 +411,7 @@ function ModelsTab({ manage }: { manage: () => void }) {
   return (
     <div className="settings-model-sections">
       <section>
-        <h3>{t("Default Models")}</h3>
+        <h3>{t("Default models")}</h3>
         <ErrorLine message={settingsError || modelError} />
         {settings && models ? (
           <Roles settings={settings} models={models.models} manage={manage} />
@@ -448,7 +424,7 @@ function ModelsTab({ manage }: { manage: () => void }) {
           <ProfileEditor document={profiles} models={models.models} manage={manage} />
         ) : (
           <>
-            <h3>{t("Worker Profiles")}</h3>
+            <h3>{t("Worker profiles")}</h3>
             <ErrorLine message={profilesError} />
             {!profilesError && !modelError && <Empty>{t("Loading…")}</Empty>}
           </>
@@ -460,10 +436,10 @@ function ModelsTab({ manage }: { manage: () => void }) {
 }
 
 const skillModes = [
-  ["model", "Model", "The model can use it on its own"],
-  ["user", "User", "Only through / commands"],
-  ["disabled", "Disable", "Unavailable"],
-] as const satisfies readonly (readonly [SkillTriggerMode, LocaleKey, LocaleKey])[];
+  ["model", "Auto"],
+  ["user", "Manual"],
+  ["disabled", "Off"],
+] as const satisfies readonly (readonly [SkillTriggerMode, LocaleKey])[];
 
 const globalSkills = api.skills(undefined);
 
@@ -487,12 +463,11 @@ function SkillsTab() {
             )}
           </div>
           <fieldset className="segments skill-modes" aria-label={skill.name} disabled={action.busy}>
-            {skillModes.map(([mode, label, hint]) => (
+            {skillModes.map(([mode, label]) => (
               <button
                 key={mode}
                 type="button"
                 className="tab"
-                title={t(hint)}
                 aria-pressed={skill.effectiveMode === mode}
                 onClick={() => {
                   if (skill.effectiveMode === mode) return;
@@ -664,7 +639,6 @@ function McpForm({
   return (
     <div className="stack">
       <div className="grid gap-2">
-        {!ids.length && !editing && <Empty>{t("No MCP servers yet.")}</Empty>}
         {ids.map((id) => {
           const server = servers.find((item) => item.name === id);
           const config = configs[id];
@@ -1015,11 +989,8 @@ export function Settings({
           tab === "providers" ? "settings-content provider-content" : "settings-content scroll"
         }
         key={tab}
-        aria-labelledby="settings-section"
+        aria-label={t(settingsTabs.find(([id]) => id === tab)?.[1] ?? "General")}
       >
-        <h3 id="settings-section" className="settings-heading">
-          {t(settingsTabs.find(([id]) => id === tab)?.[1] ?? "General")}
-        </h3>
         <PanelBoundary resetKeys={[activeProjectId, tab]}>
           {tab === "general" && <GeneralTab />}
           {tab === "providers" && <ProvidersTab />}

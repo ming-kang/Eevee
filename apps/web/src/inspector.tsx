@@ -45,7 +45,7 @@ import { useI18n } from "./i18n.tsx";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import { TicketUsageBadge, useTicketUsage } from "./ticket-usage.tsx";
 import { showToast } from "./toast.tsx";
-import { Empty, ErrorLine } from "./ui.tsx";
+import { ErrorLine } from "./ui.tsx";
 
 const tabs = [
   ["document", "Documents", FileText],
@@ -130,7 +130,6 @@ function Board({
     }),
     [tickets, boardOrder],
   );
-  const hasTickets = openTickets.length > 0 || doneTickets.length > 0;
   const showDone = doneOpen ?? !openTickets.length;
 
   function ticketCard(ticket: Ticket, reorderable = false) {
@@ -257,39 +256,6 @@ function Board({
 
   return (
     <section className="board-list scroll" aria-label={t("Board")}>
-      <div className="board-toolbar">
-        <h2>{t("Tickets")}</h2>
-        <span className="flex items-center gap-1">
-          {(boardOrder.order.length > 0 || boardOrder.pinned.length > 0) && (
-            <button
-              type="button"
-              className="icon ticket-order-reset"
-              aria-label={t("Reset ticket order")}
-              title={t("Reset ticket order")}
-              onClick={() => applyOrder({ order: [], pinned: [] })}
-            >
-              <RotateCcw />
-            </button>
-          )}
-          <button
-            type="button"
-            className="icon button"
-            aria-label={t("New ticket")}
-            title={t("New ticket")}
-            aria-expanded={creating}
-            onClick={() => {
-              if (creating) {
-                cancelCreate();
-              } else {
-                setCreating(true);
-                requestAnimationFrame(() => titleInput.current?.focus({ preventScroll: true }));
-              }
-            }}
-          >
-            <Plus />
-          </button>
-        </span>
-      </div>
       <form
         className="ticket-form"
         data-expanded={creating}
@@ -311,7 +277,7 @@ function Board({
             name="ticketTitle"
             className="ticket-quick-input"
             aria-label={t("Ticket title")}
-            placeholder={t("Add a ticket, press Enter…")}
+            placeholder={t("New ticket…")}
             value={title}
             disabled={action.busy}
             onFocus={() => {
@@ -326,13 +292,24 @@ function Board({
               }
             }}
           />
+          {!creating && (boardOrder.order.length > 0 || boardOrder.pinned.length > 0) && (
+            <button
+              type="button"
+              className="icon ticket-order-reset"
+              aria-label={t("Reset ticket order")}
+              title={t("Reset ticket order")}
+              onClick={() => applyOrder({ order: [], pinned: [] })}
+            >
+              <RotateCcw />
+            </button>
+          )}
         </div>
         {creating && (
           <>
             <textarea
               name="ticketDescription"
               aria-label={t("Ticket description")}
-              placeholder={t("Description (optional)")}
+              placeholder={t("Description")}
               rows={2}
               value={body}
               disabled={action.busy}
@@ -379,7 +356,6 @@ function Board({
         )}
       </form>
       <ErrorLine message={action.error} />
-      {!hasTickets && <Empty>{t("No tickets yet.")}</Empty>}
       {openTickets.map((ticket) => ticketCard(ticket, true))}
       {doneTickets.length > 0 && (
         <section className="board-done" aria-label={t("Closed tickets")}>

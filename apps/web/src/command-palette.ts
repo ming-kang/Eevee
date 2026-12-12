@@ -22,10 +22,11 @@ function fuzzyWord(haystack: string, word: string) {
 
 export function filterCommands<T extends SearchableCommand>(items: readonly T[], query: string) {
   const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
-  return items.filter(({ label, group, keywords }) => {
+  const matches = items.filter(({ label, group, keywords }) => {
     const fields = [label.toLowerCase(), group.toLowerCase(), keywords?.toLowerCase() ?? ""];
     return words.every((word) => fields.some((field) => fuzzyWord(field, word)));
   });
+  return [...Map.groupBy(matches, (item) => item.group).values()].flat();
 }
 
 function isSegmentPrefix(haystack: string, word: string): boolean {

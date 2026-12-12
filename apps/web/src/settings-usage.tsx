@@ -39,10 +39,7 @@ function DailyUsageChart({ daily }: { daily: DailyUsageBucket[] }) {
   const dateLabel = (date: string) => dateFormat.format(new Date(date));
   return (
     <section className="settings-card grid gap-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-        <h4>{t("Daily usage")}</h4>
-        <span className="text-xs text-muted">{t("Last 14 days · UTC")}</span>
-      </div>
+      <h4 title={t("Last 14 days · UTC")}>{t("Daily usage")}</h4>
       <ol
         className="grid grid-cols-14 gap-1.5 border-b border-line pb-1"
         aria-label={t("Daily usage")}
@@ -165,8 +162,7 @@ export function UsageTab({
   if (!projects.length) return <Empty>{t("No projects yet.")}</Empty>;
   return (
     <div className="grid gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-sm text-muted">{t("Project")}</span>
+      <div className="flex">
         <Select
           ariaLabel={t("Select project")}
           value={projectId}

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { filterCommands, filterQuickOpen, type QuickOpenCandidate } from "./command-palette.ts";
+import { shortcutLabel } from "./global-commands-core.ts";
 
 const commands = [
   { group: "Projects", label: "UI Overhaul" },
@@ -11,6 +12,18 @@ const commands = [
 
 test("blank queries preserve grouping and command order", () => {
   assert.deepEqual(filterCommands(commands, "   "), commands);
+});
+
+test("each group appears once, at its first position", () => {
+  const scattered = [
+    { group: "Navigate", label: "Router" },
+    { group: "Router", label: "Compact conversation" },
+    { group: "Navigate", label: "Today" },
+  ];
+  assert.deepEqual(
+    filterCommands(scattered, "").map((item) => item.label),
+    ["Router", "Today", "Compact conversation"],
+  );
 });
 
 test("matches substrings, ordered fuzzy characters, and group plus label", () => {
@@ -63,4 +76,12 @@ test("quick open normalizes Windows backslashes and ranks filename prefix ahead 
     filterQuickOpen(items, "src\\app\\index").map((item) => item.name),
     ["index.ts"],
   );
+});
+
+test("shortcut labels use the platform's modifier names", () => {
+  assert.equal(shortcutLabel("Mod+Shift+B", false), "Ctrl+Shift+B");
+  assert.equal(shortcutLabel("Alt+1 / 2 / 3", false), "Alt+1 / 2 / 3");
+  assert.equal(shortcutLabel("Mod+Shift+B", true), "⌘⇧B");
+  assert.equal(shortcutLabel("Mod+Alt+B", true), "⌘⌥B");
+  assert.equal(shortcutLabel("Esc", true), "Esc");
 });

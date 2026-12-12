@@ -75,6 +75,19 @@ test("titles take the first sentence and drop the kind prefix", () => {
   assert.equal(memoryBody("tool: rg -n prune"), "rg -n prune");
 });
 
+test("titles drop Markdown syntax from one-line previews", () => {
+  assert.equal(
+    memoryTitle("assistant: ## Testing Add node:test cases."),
+    "Testing Add node:test cases",
+  );
+  assert.equal(
+    memoryTitle("Here is a quick tour of **Demo**: - `README.md` describes it."),
+    "Here is a quick tour of Demo: README.md describes it",
+  );
+  assert.equal(memoryTitle("- Read [the docs](https://example.com) first"), "Read the docs first");
+  assert.equal(memoryTitle("Keep a - b and ask_user as is"), "Keep a - b and ask_user as is");
+});
+
 test("Router view is the compacted spans then the raw tail, grouped newest first", () => {
   const day1 = new Date(2026, 11, 10, 10).getTime();
   const day2 = new Date(2026, 11, 11, 9).getTime();

@@ -157,17 +157,11 @@ export function InboxQuestionDock({
   const { t } = useI18n();
   return (
     <section className="inbox-dock" aria-label={t("Inbox")}>
-      <header className="inbox-dock-header">
-        <span className="inbox-dock-kicker">
-          <span className="attention-dot" aria-hidden="true" />
-          {t("Router asked a question")}
-        </span>
-        {moreCount > 0 && (
-          <button type="button" className="inbox-dock-more" onClick={openInbox}>
-            {t("{count} more in Inbox", { count: moreCount })} <ArrowRight />
-          </button>
-        )}
-      </header>
+      {moreCount > 0 && (
+        <button type="button" className="inbox-dock-more" onClick={openInbox}>
+          {t("{count} more in Inbox", { count: moreCount })} <ArrowRight />
+        </button>
+      )}
       <QuestionForm projectId={projectId} item={item} idPrefix={`dock-${item.id}`} />
     </section>
   );
@@ -180,19 +174,14 @@ function Item({ projectId, item }: { projectId: string; item: InboxItem }) {
   const { payload } = item;
   const pending = item.status === "pending";
   const canAnswer = payload.kind === "review" && response.trim();
-  const header = (
-    <header className="flex items-center justify-between">
-      <h2>
-        {t(item.kind === "question" ? "Question" : item.kind === "review" ? "Review" : "Failure")}
-      </h2>
-      {!pending && (
-        <span className="status">{t(item.status === "answered" ? "Answered" : "Dismissed")}</span>
-      )}
-    </header>
+  const header = !pending && (
+    <span className="status inbox-card-status">
+      {t(item.status === "answered" ? "Answered" : "Dismissed")}
+    </span>
   );
   if (payload.kind === "question") {
     return (
-      <div className="inbox-card stack">
+      <div className="inbox-card stack" data-kind={item.kind}>
         {header}
         {pending ? (
           <QuestionForm projectId={projectId} item={item} idPrefix={item.id} />
@@ -215,6 +204,7 @@ function Item({ projectId, item }: { projectId: string; item: InboxItem }) {
   return (
     <form
       className="inbox-card stack"
+      data-kind={item.kind}
       onSubmit={(event) => {
         event.preventDefault();
         if (pending && canAnswer)

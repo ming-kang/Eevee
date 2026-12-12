@@ -183,7 +183,6 @@ function Custom({
     setResult(undefined);
     setSelected([]);
   }
-  const detectedPreset = providerPresetForUrl(baseUrl, catalog?.supportedApis ?? []);
   return (
     <form
       className="grid gap-4"
@@ -258,11 +257,6 @@ function Custom({
               }}
             />
           </label>
-          {detectedPreset && (
-            <p className="provider-preset-note" role="status">
-              {t("Detected provider: {name}", { name: detectedPreset.name })}
-            </p>
-          )}
           <ApiSelect
             apis={catalog?.supportedApis ?? []}
             value={apiType}

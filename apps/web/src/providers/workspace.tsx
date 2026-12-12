@@ -3,7 +3,6 @@ import type {
   ListProvidersResponse,
   ProviderCatalogResponse,
   ProviderDetail,
-  ProviderSummary,
 } from "@eevee/protocol";
 import { CircleAlert, Plus, RefreshCw, RotateCcw, Search, Trash2 } from "lucide-react";
 import { useCallback, useState } from "react";
@@ -18,24 +17,6 @@ import { AddProvider } from "./add-provider.tsx";
 import { ProviderAuth } from "./auth.tsx";
 import { ProviderConfig } from "./config.tsx";
 import { ProviderModels } from "./models.tsx";
-
-function ProviderBadges({ provider }: { provider: ProviderSummary }) {
-  const { t } = useI18n();
-  return (
-    <>
-      <span className="status">{provider.kind === "custom" ? t("Custom") : t("Built-in")}</span>
-      <span className="status" data-status={provider.configured ? "finished" : undefined}>
-        {provider.configured
-          ? provider.authType === "oauth"
-            ? "OAuth"
-            : provider.authType === "api_key"
-              ? t("API key")
-              : t("Configured")
-          : t("Not configured")}
-      </span>
-    </>
-  );
-}
 
 export function ProvidersTab() {
   const { t } = useI18n();
@@ -81,7 +62,12 @@ export function ProvidersTab() {
               }}
             >
               <span className="provider-list-name">
-                <span className="provider-dot" data-configured={provider.configured} />
+                <span
+                  className="provider-dot"
+                  data-configured={provider.configured}
+                  role="img"
+                  aria-label={t(provider.configured ? "Configured" : "Not configured")}
+                />
                 <span className="truncate">{provider.name}</span>
                 <span
                   className="provider-count"
@@ -89,9 +75,6 @@ export function ProvidersTab() {
                 >
                   {provider.modelCount}
                 </span>
-              </span>
-              <span className="provider-list-meta">
-                <ProviderBadges provider={provider} />
               </span>
             </button>
           ))}
@@ -203,13 +186,9 @@ function ProviderPane({
   return (
     <>
       <header className="provider-detail-head">
-        <div className="min-w-0">
-          <h4 className="provider-name">{provider.name}</h4>
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            <code className="status font-mono">{provider.id}</code>
-            <ProviderBadges provider={provider} />
-          </div>
-        </div>
+        <h4 className="provider-name" title={provider.id}>
+          {provider.name}
+        </h4>
         <div className="provider-actions">
           <button
             type="button"

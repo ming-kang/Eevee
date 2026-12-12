@@ -34,7 +34,7 @@ import { TicketTimeline } from "./ticket-timeline.tsx";
 import { TicketUsageBadge, useTicketUsage } from "./ticket-usage.tsx";
 import { showToast } from "./toast.tsx";
 import { AssistantFooter } from "./transcript-work.tsx";
-import { ConfirmDialog, Empty, ErrorLine } from "./ui.tsx";
+import { ConfirmDialog, ErrorLine } from "./ui.tsx";
 import { useDraft } from "./use-draft.ts";
 import { RunTasks } from "./worker-tasks.tsx";
 
@@ -620,9 +620,6 @@ function BoardDetailView({
             <span className="ticket-banner-label">{t("Progress")}</span>
             {ticket.progress}
           </div>
-        )}
-        {!hasRun && !body && !ticket.todos.length && !ticket.progress?.trim() && (
-          <Empty>{t("No details.")}</Empty>
         )}
       </div>
       {hasRun && (

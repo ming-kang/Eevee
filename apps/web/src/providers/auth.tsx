@@ -256,7 +256,11 @@ export function ProviderAuth({
         <h4>
           <KeyRound /> {t("Authentication")}
         </h4>
-        <span className="status" data-status={provider.configured ? "finished" : undefined}>
+        <span
+          className="status"
+          data-status={provider.configured ? "finished" : undefined}
+          title={source}
+        >
           {provider.configured
             ? provider.authType === "oauth"
               ? t("OAuth connected")
@@ -264,11 +268,6 @@ export function ProviderAuth({
             : t("Not configured")}
         </span>
       </div>
-      {source && (
-        <p className="text-xs text-muted">
-          {t("Credential source:")} <code>{source}</code>
-        </p>
-      )}
       {provider.authAccountLabel && (
         <p className="text-xs text-muted">{provider.authAccountLabel}</p>
       )}

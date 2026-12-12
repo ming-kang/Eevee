@@ -12,6 +12,13 @@ export type Command = {
   run: () => void;
 };
 
+const apple = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/.test(navigator.userAgent);
+
+export function shortcutLabel(keys: string, mac = apple) {
+  if (!mac) return keys.replaceAll("Mod+", "Ctrl+");
+  return keys.replaceAll("Mod+", "⌘").replaceAll("Alt+", "⌥").replaceAll("Shift+", "⇧");
+}
+
 export function compactConversationCommand(t: Translate, run: () => void): Command {
   return {
     id: "compact-conversation",

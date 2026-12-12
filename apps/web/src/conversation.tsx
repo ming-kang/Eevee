@@ -1019,7 +1019,6 @@ export const Transcript = memo(function Transcript({
             <List />
           </summary>
           <nav aria-label={t("Conversation outline")}>
-            <span>{t("Outline")}</span>
             {outline.map(({ key, text, heading }) => (
               <button
                 key={`${key}:${heading}`}

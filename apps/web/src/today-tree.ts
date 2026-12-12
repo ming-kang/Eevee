@@ -42,10 +42,6 @@ export function todayRows(nodes: readonly TodayNode[]): TodayRow[] {
   return rows;
 }
 
-export function openTodoCount(nodes: readonly TodayNode[]): number {
-  return nodes.filter((node) => node.todo === "todo").length;
-}
-
 const MENTION_PATTERN = /@(tk-[a-z0-9]{8})\b/g;
 
 export function todayMentions(text: string): string[] {

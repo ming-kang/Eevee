@@ -142,8 +142,10 @@ export function ProviderConfig({
               />
             </div>
           </div>
-          {provider.connectionNote && (
-            <p className="text-xs text-muted">{provider.connectionNote.text}</p>
+          {provider.connectionNote?.warning && (
+            <p className="field-error" role="alert">
+              {provider.connectionNote.text}
+            </p>
           )}
           <CompatEditor compatFields={compatFields} draft={compat} change={setCompat} />
           <p className="font-medium">{t("Custom headers")}</p>

@@ -106,7 +106,6 @@ function ModelRow({ model, edit }: { model: ModelDetail; edit: () => void }) {
     model.id !== model.name ? model.id : "",
     t("{count} context", { count: formatContextWindow(model.contextWindow) }),
     ...(model.reasoning ? [t("Reasoning")] : []),
-    ...(model.isCustom ? [t("Custom")] : []),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -213,7 +212,7 @@ export function ProviderModels({
           ))}
         </ul>
       ) : (
-        <Empty>{t(provider.models.length ? "No matching models" : "No models yet.")}</Empty>
+        provider.models.length > 0 && <Empty>{t("No matching models")}</Empty>
       )}
       {editor && (
         <ModelEditor

@@ -6,7 +6,6 @@ import {
   formatDay,
   indentPlacement,
   localTodayDate,
-  openTodoCount,
   outdentPlacement,
   todayMentions,
   todayPath,
@@ -42,8 +41,7 @@ test("hides the children of a folded node", () => {
   );
 });
 
-test("counts open to-dos and formats the local date", () => {
-  assert.equal(openTodoCount(nodes), 2);
+test("formats the local date", () => {
   assert.equal(localTodayDate(new Date(2026, 0, 5, 23, 59)), "2026-01-05");
 });
 

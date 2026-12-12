@@ -312,14 +312,15 @@ export function ModelEditor({
               ))}
             </div>
           </div>
-          <div className="field">
-            <span>{t("Thinking levels")}</span>
-            <ThinkingLevelChips
-              value={thinking}
-              disabled={!fields.reasoning}
-              change={(next) => setFields({ ...fields, thinkingLevels: next })}
-            />
-          </div>
+          {fields.reasoning && (
+            <div className="field">
+              <span>{t("Thinking levels")}</span>
+              <ThinkingLevelChips
+                value={thinking}
+                change={(next) => setFields({ ...fields, thinkingLevels: next })}
+              />
+            </div>
+          )}
           <CompatEditor
             compatFields={compatFields}
             draft={fields.compat}

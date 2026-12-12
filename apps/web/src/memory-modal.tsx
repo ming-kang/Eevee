@@ -7,6 +7,7 @@ import type {
 import {
   ArrowLeft,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Layers,
   Search,
@@ -51,11 +52,6 @@ const kinds = { user: "User", assistant: "Assistant", tool: "Tool" } satisfies R
   MemoryLeafKind,
   LocaleKey
 >;
-const messageHeadings = {
-  user: "User message",
-  assistant: "Assistant message",
-  tool: "Tool output",
-} satisfies Record<MemoryLeafKind, LocaleKey>;
 const kindIcons = { user: User, assistant: Sparkles, tool: Terminal } satisfies Record<
   MemoryLeafKind,
   unknown
@@ -132,31 +128,6 @@ function useSpan(projectId: string, label: string, revision: number) {
   return useQuery(load, revision, Boolean(label));
 }
 
-function RowMeta({ span, navigation }: { span: MemoryForestNode; navigation: Navigation }) {
-  const { t } = useI18n();
-  if (navigation.raw.has(span.label)) {
-    return (
-      <>
-        <span className="memory-chip" data-tone="raw">
-          {t("Raw")}
-        </span>
-        <span>{t(kinds[span.leafKind ?? "user"])}</span>
-      </>
-    );
-  }
-  if (span.n === 1) return <span>{t(kinds[span.leafKind ?? "user"])}</span>;
-  return (
-    <>
-      {!span.summarized && (
-        <span className="memory-chip" data-tone="pending">
-          {t("Not summarized yet")}
-        </span>
-      )}
-      <span>{t("{count} messages", { count: span.n })}</span>
-    </>
-  );
-}
-
 function MemoryRow({
   span,
   navigation,
@@ -202,7 +173,7 @@ function MemoryRow({
           type="button"
           className="memory-row-main"
           aria-current={selected || undefined}
-          title={span.label}
+          title={title}
           onClick={() => {
             navigation.select(span.label);
             if (branch) setExpanded(true);
@@ -216,9 +187,6 @@ function MemoryRow({
           </span>
           <span className="memory-row-time">
             {rowTime(span, navigation.formats, navigation.now)}
-          </span>
-          <span className="memory-row-meta">
-            <RowMeta span={span} navigation={navigation} />
           </span>
         </button>
       </div>
@@ -257,13 +225,13 @@ function RowChildren({
 function Crumbs({ label, navigation }: { label: string; navigation: Navigation }) {
   const { t } = useI18n();
   const ancestors = memoryAncestors(label, navigation.view);
+  if (!ancestors.length) return null;
   return (
     <nav className="memory-crumbs" aria-label={t("Memory path")}>
-      <span>{t("Router view")}</span>
-      {ancestors.map((span) => (
+      {ancestors.map((span, index) => (
         <span key={span.label} className="memory-crumb">
-          <ChevronRight aria-hidden="true" />
-          <button type="button" title={span.label} onClick={() => navigation.select(span.label)}>
+          {index > 0 && <ChevronRight aria-hidden="true" />}
+          <button type="button" onClick={() => navigation.select(span.label)}>
             {t("{count} messages", { count: span.n })}
           </button>
         </span>
@@ -277,7 +245,6 @@ function SpanDetail({ label, navigation }: { label: string; navigation: Navigati
   const { data, error } = useSpan(navigation.projectId, label, navigation.revision);
   if (!data) return error ? <ErrorLine message={error} /> : <Empty>{t("Loading…")}</Empty>;
   const { span, children } = data;
-  const raw = navigation.raw.has(span.label);
   const inView = navigation.view.has(span.label);
   const leafKind = span.leafKind ?? "user";
   const leaf = span.n === 1 && span.leafKind !== undefined;
@@ -285,66 +252,54 @@ function SpanDetail({ label, navigation }: { label: string; navigation: Navigati
   return (
     <article className="memory-detail-body">
       <Crumbs label={span.label} navigation={navigation} />
-      <h3>{leaf ? t(messageHeadings[leafKind]) : spanTitle(span, t)}</h3>
+      {!leaf && <h3>{spanTitle(span, t)}</h3>}
       <div className="memory-detail-meta">
+        {leaf && <KindIcon span={span} />}
         <span>{fullTime(span, navigation.formats)}</span>
         {span.n > 1 && <span>{t("{count} messages", { count: span.n })}</span>}
-        {raw ? (
-          <span className="memory-chip" data-tone="raw">
-            {t("Raw · in context")}
-          </span>
-        ) : (
-          inView && <span className="memory-chip">{t("In context")}</span>
-        )}
-        {span.n > 1 && !span.summarized && (
-          <span className="memory-chip" data-tone="pending">
-            {t("Not summarized yet")}
-          </span>
-        )}
-        <code>{span.label}</code>
+        {inView && <span className="memory-chip">{t("In context")}</span>}
+        <span className="memory-pager">
+          <button
+            type="button"
+            className="icon"
+            aria-label={t("Earlier")}
+            title={t("Earlier")}
+            disabled={neighbours.earlier === undefined}
+            onClick={() => neighbours.earlier && navigation.select(neighbours.earlier)}
+          >
+            <ChevronLeft />
+          </button>
+          <button
+            type="button"
+            className="icon"
+            aria-label={t("Later")}
+            title={t("Later")}
+            disabled={neighbours.later === undefined}
+            onClick={() => neighbours.later && navigation.select(neighbours.later)}
+          >
+            <ChevronRight />
+          </button>
+        </span>
       </div>
       <ErrorLine message={error} />
-      {span.fullText !== undefined ? (
+      {span.fullText !== undefined && leafKind !== "assistant" ? (
         <div className="memory-message" data-kind={leafKind}>
           {span.fullText}
         </div>
-      ) : span.summarized ? (
-        <div className="memory-prose">
-          <Markdown source={memoryBody(span.text)} />
-        </div>
       ) : (
-        <p className="memory-detail-note">
-          {t("Dreamer has not summarized this part yet. The next level shows what it covers.")}
-        </p>
+        (span.fullText !== undefined || span.summarized) && (
+          <div className="memory-prose">
+            <Markdown source={span.fullText ?? memoryBody(span.text)} />
+          </div>
+        )
       )}
       {!!children?.length && (
-        <section className="memory-detail-children">
-          <h4>{t("Next level · {count} parts", { count: children.length })}</h4>
-          <ul className="memory-rows">
-            {children.map((child) => (
-              <MemoryRow key={child.label} span={child} navigation={navigation} nested />
-            ))}
-          </ul>
-        </section>
+        <ul className="memory-rows memory-detail-children">
+          {children.map((child) => (
+            <MemoryRow key={child.label} span={child} navigation={navigation} nested />
+          ))}
+        </ul>
       )}
-      <footer className="memory-pager">
-        <button
-          type="button"
-          className="memory-pager-step"
-          disabled={neighbours.earlier === undefined}
-          onClick={() => neighbours.earlier && navigation.select(neighbours.earlier)}
-        >
-          {t("← Earlier")}
-        </button>
-        <button
-          type="button"
-          className="memory-pager-step"
-          disabled={neighbours.later === undefined}
-          onClick={() => neighbours.later && navigation.select(neighbours.later)}
-        >
-          {t("Later →")}
-        </button>
-      </footer>
     </article>
   );
 }
@@ -365,8 +320,6 @@ function Overview({
   );
   const summarized = data.activeView;
   const newestRaw = data.recent.at(-1)?.label;
-  const first = summarized[0] ?? data.recent[0];
-  const firstAt = first && (first.startAt ?? first.at);
   const dreamer = data.dreamer;
   const state = memoryDreamerState(dreamer);
   const pending = data.pendingLeaves + data.pendingMerges;
@@ -377,7 +330,7 @@ function Overview({
         ? t("Dreamer failing")
         : state === "unavailable"
           ? t("Dreamer off")
-          : t("Dreamer idle");
+          : undefined;
   const dreamerDetail =
     state === "failing"
       ? (dreamer.lastError ?? dreamer.reason)
@@ -389,76 +342,59 @@ function Overview({
   const rawSelected = navigation.selected !== undefined && navigation.raw.has(navigation.selected);
   return (
     <section className="memory-overview" aria-label={t("Memory overview")}>
-      <div className="memory-overview-main">
-        <h2>{t("What Router reads now: older parts are summarized, the latest is raw")}</h2>
-        {data.leafCount > 0 && (
-          <div className="memory-strip">
-            {summarized.map((span, index) => {
-              const pendingSpan = !span.summarized && span.n > 1;
-              const tint = Math.round(10 + (index / Math.max(1, summarized.length - 1)) * 26);
-              return (
-                <button
-                  key={span.label}
-                  type="button"
-                  style={
-                    { flexGrow: Math.sqrt(span.n), "--memory-tint": `${tint}%` } as CSSProperties
-                  }
-                  data-pending={pendingSpan || undefined}
-                  aria-current={navigation.selected === span.label || undefined}
-                  title={memoryTitle(span.text) || span.label}
-                  onClick={() => navigation.select(span.label)}
-                >
-                  {pendingSpan ? t("Not summarized yet") : t("{count} messages", { count: span.n })}
-                </button>
-              );
-            })}
-            {newestRaw !== undefined && (
+      {data.leafCount > 0 && (
+        <div className="memory-strip">
+          {summarized.map((span, index) => {
+            const pendingSpan = !span.summarized && span.n > 1;
+            const tint = Math.round(10 + (index / Math.max(1, summarized.length - 1)) * 26);
+            return (
               <button
+                key={span.label}
                 type="button"
-                data-raw="true"
-                style={{ flexGrow: Math.sqrt(data.recent.length) * 1.3 }}
-                aria-current={rawSelected || undefined}
-                title={t("Raw messages after the last compaction")}
-                onClick={() => navigation.select(newestRaw)}
+                style={
+                  { flexGrow: Math.sqrt(span.n), "--memory-tint": `${tint}%` } as CSSProperties
+                }
+                data-pending={pendingSpan || undefined}
+                aria-current={navigation.selected === span.label || undefined}
+                aria-label={t("{count} messages", { count: span.n })}
+                title={memoryTitle(span.text) || t("Waiting for Dreamer")}
+                onClick={() => navigation.select(span.label)}
               >
-                {t("Raw")}
+                {span.n}
               </button>
-            )}
-          </div>
-        )}
-        {firstAt !== undefined && (
-          <div className="memory-strip-axis">
-            <span>{navigation.formats.day.format(firstAt)}</span>
-            <span>{t("Now")}</span>
-          </div>
-        )}
-        {children}
-      </div>
-      <dl className="memory-overview-facts">
-        {used !== undefined && limit > 0 && (
-          <div className="memory-meter">
-            <dt>{t("Memory view")}</dt>
-            <dd>
-              <b>{tokens.format(used)}</b> / {tokens.format(limit)} tokens
-            </dd>
-            <dd className="memory-meter-bar" aria-hidden="true">
-              <span style={{ width: `${Math.min(100, (used / limit) * 100)}%` }} />
-            </dd>
-          </div>
-        )}
-        <div className="memory-dreamer" data-state={state} title={dreamer.modelKey}>
-          <dt className="sr-only">Dreamer</dt>
-          <dd>
-            <span className="ev-dot" aria-hidden="true" />
-            {dreamerLine}
-          </dd>
-          {dreamerDetail && <dd className="memory-dreamer-detail">{dreamerDetail}</dd>}
+            );
+          })}
+          {newestRaw !== undefined && (
+            <button
+              type="button"
+              data-raw="true"
+              style={{ flexGrow: Math.sqrt(data.recent.length) * 1.3 }}
+              aria-current={rawSelected || undefined}
+              aria-label={t("Latest")}
+              title={t("Latest")}
+              onClick={() => navigation.select(newestRaw)}
+            >
+              {data.recent.length}
+            </button>
+          )}
         </div>
-        <div>
-          <dt className="sr-only">{t("Messages")}</dt>
-          <dd>{t("{count} messages in total", { count: data.leafCount })}</dd>
-        </div>
-      </dl>
+      )}
+      {used !== undefined && limit > 0 && (
+        <span className="memory-meter" title={t("Memory view")}>
+          <b>{tokens.format(used)}</b> / {tokens.format(limit)}
+        </span>
+      )}
+      {dreamerLine && (
+        <span
+          className="memory-dreamer"
+          data-state={state}
+          title={dreamerDetail ?? dreamer.modelKey}
+        >
+          <span className="ev-dot" aria-hidden="true" />
+          {dreamerLine}
+        </span>
+      )}
+      {children}
     </section>
   );
 }
@@ -677,14 +613,6 @@ export function MemoryPanel({
                                   <span className="memory-row-time">
                                     {formats.dayTime.format(hit.at)}
                                   </span>
-                                  <span className="memory-row-meta">
-                                    {raw.has(label) && (
-                                      <span className="memory-chip" data-tone="raw">
-                                        {t("Raw")}
-                                      </span>
-                                    )}
-                                    <span>{t(kinds[hit.kind])}</span>
-                                  </span>
                                 </button>
                               </div>
                             </li>
@@ -699,31 +627,18 @@ export function MemoryPanel({
               ) : !data ? (
                 !forest.error && <Empty>{t("Loading…")}</Empty>
               ) : data.leafCount === 0 ? (
-                <Empty>{t("Memory builds as you converse with Router or run compaction.")}</Empty>
+                <Empty>{t("No memory yet.")}</Empty>
               ) : (
                 groups.map((group) => (
                   <section key={group.key} className="memory-group">
-                    <h3>
-                      <span>
-                        {group.kind === "raw"
-                          ? t("Latest · raw in context")
-                          : dayLabel(group.key, group.at)}
-                      </span>
-                      {group.kind === "raw" && (
-                        <span>{t("{count} messages", { count: data.recent.length })}</span>
-                      )}
-                    </h3>
+                    <h3>{group.kind === "raw" ? t("Latest") : dayLabel(group.key, group.at)}</h3>
                     <ul className="memory-rows">
                       {group.items.map((span) => (
                         <MemoryRow key={span.label} span={span} navigation={navigation} />
                       ))}
                     </ul>
                     {group.kind === "raw" && omitted !== undefined && (
-                      <p className="memory-omitted">
-                        {t("{count} earlier raw messages are not listed. Search to find them.", {
-                          count: omitted,
-                        })}
-                      </p>
+                      <p className="memory-omitted">{t("+{count} more", { count: omitted })}</p>
                     )}
                   </section>
                 ))
@@ -735,11 +650,7 @@ export function MemoryPanel({
               <ArrowLeft aria-hidden="true" />
               {t("Back to list")}
             </button>
-            {selected ? (
-              <SpanDetail key={selected} label={selected} navigation={navigation} />
-            ) : (
-              !!(query || data?.leafCount) && <Empty>{t("Select a span to inspect it.")}</Empty>
-            )}
+            {selected && <SpanDetail key={selected} label={selected} navigation={navigation} />}
           </section>
         </div>
       </div>

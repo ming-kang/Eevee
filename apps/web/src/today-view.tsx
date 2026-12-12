@@ -26,7 +26,6 @@ import {
   formatDay,
   indentPlacement,
   localTodayDate,
-  openTodoCount,
   outdentPlacement,
   todayMentions,
   todayPath,
@@ -266,7 +265,6 @@ function TodayDay({
     : focused
       ? todaySubtreeRows(shown.nodes, focused.id)
       : todayRows(shown.nodes);
-  const open = shown ? openTodoCount(shown.nodes) : 0;
   const canMove = date < today;
   const showAdd = primary || focused !== undefined;
   const path = focused && shown ? todayPath(shown.nodes, focused.id) : [];
@@ -298,122 +296,119 @@ function TodayDay({
         !primary && (
           <header className="today-day-header">
             <h3>{date}</h3>
-            {open > 0 && (
-              <span className="text-muted">{t("{count} open to-dos", { count: open })}</span>
-            )}
           </header>
         )
       )}
       <ErrorLine message={action.error || query.error} />
       {!shown ? (
         <Empty>{t("Loading…")}</Empty>
-      ) : !rows.length ? (
-        showAdd && <Empty>{t("Nothing here yet. Add a line below.")}</Empty>
       ) : (
-        <ul className="today-outline">
-          {rows.map(({ node, depth, childCount }) => (
-            <li
-              key={node.id}
-              className="today-row"
-              style={{ paddingInlineStart: `${depth * 1.25}rem` }}
-            >
-              {childCount > 0 ? (
-                <button
-                  type="button"
-                  className="icon today-fold"
-                  aria-expanded={!node.folded}
-                  aria-label={t(node.folded ? "Expand" : "Collapse")}
-                  title={t(node.folded ? "Expand" : "Collapse")}
+        rows.length > 0 && (
+          <ul className="today-outline">
+            {rows.map(({ node, depth, childCount }) => (
+              <li
+                key={node.id}
+                className="today-row"
+                style={{ paddingInlineStart: `${depth * 1.25}rem` }}
+              >
+                {childCount > 0 ? (
+                  <button
+                    type="button"
+                    className="icon today-fold"
+                    aria-expanded={!node.folded}
+                    aria-label={t(node.folded ? "Expand" : "Collapse")}
+                    title={t(node.folded ? "Expand" : "Collapse")}
+                    disabled={action.busy}
+                    onClick={() => edit({ nodeId: node.id, folded: !node.folded })}
+                  >
+                    <ChevronRight className={node.folded ? "" : "rotate-90"} />
+                  </button>
+                ) : (
+                  <span className="today-bullet" aria-hidden="true" />
+                )}
+                {node.todo !== undefined && (
+                  <input
+                    type="checkbox"
+                    aria-label={t("Done")}
+                    checked={node.todo === "done"}
+                    disabled={action.busy}
+                    onChange={(event) =>
+                      edit({ nodeId: node.id, todo: event.target.checked ? "done" : "todo" })
+                    }
+                  />
+                )}
+                <TodayText
+                  node={node}
                   disabled={action.busy}
-                  onClick={() => edit({ nodeId: node.id, folded: !node.folded })}
-                >
-                  <ChevronRight className={node.folded ? "" : "rotate-90"} />
-                </button>
-              ) : (
-                <span className="today-bullet" aria-hidden="true" />
-              )}
-              {node.todo !== undefined && (
-                <input
-                  type="checkbox"
-                  aria-label={t("Done")}
-                  checked={node.todo === "done"}
-                  disabled={action.busy}
-                  onChange={(event) =>
-                    edit({ nodeId: node.id, todo: event.target.checked ? "done" : "todo" })
+                  save={(text) => edit({ nodeId: node.id, text })}
+                  indent={() => placeAndEdit(node.id, indentPlacement(shown?.nodes ?? [], node.id))}
+                  outdent={() =>
+                    node.parentId !== focused?.id &&
+                    placeAndEdit(node.id, outdentPlacement(shown?.nodes ?? [], node.id))
                   }
                 />
-              )}
-              <TodayText
-                node={node}
-                disabled={action.busy}
-                save={(text) => edit({ nodeId: node.id, text })}
-                indent={() => placeAndEdit(node.id, indentPlacement(shown?.nodes ?? [], node.id))}
-                outdent={() =>
-                  node.parentId !== focused?.id &&
-                  placeAndEdit(node.id, outdentPlacement(shown?.nodes ?? [], node.id))
-                }
-              />
-              <TodayMentions text={node.text} tickets={tickets} openTicket={openTicket} />
-              <span className="today-actions">
-                <button
-                  type="button"
-                  className="icon today-action"
-                  aria-label={t("Focus on this line")}
-                  title={t("Focus on this line")}
-                  onClick={() => setFocus({ date, nodeId: node.id })}
-                >
-                  <Focus />
-                </button>
-                {canMove && (
+                <TodayMentions text={node.text} tickets={tickets} openTicket={openTicket} />
+                <span className="today-actions">
                   <button
                     type="button"
                     className="icon today-action"
-                    aria-label={t("Move to today")}
-                    title={t("Move to today")}
-                    disabled={action.busy}
-                    onClick={() => edit({ nodeId: node.id, moveToDate: today })}
+                    aria-label={t("Focus on this line")}
+                    title={t("Focus on this line")}
+                    onClick={() => setFocus({ date, nodeId: node.id })}
                   >
-                    <CalendarArrowUp />
+                    <Focus />
                   </button>
-                )}
-                {!todayMentions(node.text).length && (
-                  <>
+                  {canMove && (
                     <button
                       type="button"
-                      className="icon today-action today-convert"
-                      aria-label={t("Convert to ticket")}
-                      title={t("Convert to ticket")}
+                      className="icon today-action"
+                      aria-label={t("Move to today")}
+                      title={t("Move to today")}
                       disabled={action.busy}
-                      onClick={() => convert(node.id, false)}
+                      onClick={() => edit({ nodeId: node.id, moveToDate: today })}
                     >
-                      <KanbanSquare />
+                      <CalendarArrowUp />
                     </button>
-                    <button
-                      type="button"
-                      className="icon today-action today-convert"
-                      aria-label={t("Convert and send")}
-                      title={t("Convert and send")}
-                      disabled={action.busy}
-                      onClick={() => convert(node.id, true)}
-                    >
-                      <Send />
-                    </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  className="icon today-action today-remove"
-                  aria-label={t("Remove line")}
-                  title={t("Remove line")}
-                  disabled={action.busy}
-                  onClick={() => edit({ nodeId: node.id, remove: true, recursive: true })}
-                >
-                  <Trash2 />
-                </button>
-              </span>
-            </li>
-          ))}
-        </ul>
+                  )}
+                  {!todayMentions(node.text).length && (
+                    <>
+                      <button
+                        type="button"
+                        className="icon today-action today-convert"
+                        aria-label={t("Convert to ticket")}
+                        title={t("Convert to ticket")}
+                        disabled={action.busy}
+                        onClick={() => convert(node.id, false)}
+                      >
+                        <KanbanSquare />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon today-action today-convert"
+                        aria-label={t("Convert and send")}
+                        title={t("Convert and send")}
+                        disabled={action.busy}
+                        onClick={() => convert(node.id, true)}
+                      >
+                        <Send />
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    className="icon today-action today-remove"
+                    aria-label={t("Remove line")}
+                    title={t("Remove line")}
+                    disabled={action.busy}
+                    onClick={() => edit({ nodeId: node.id, remove: true, recursive: true })}
+                  >
+                    <Trash2 />
+                  </button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )
       )}
       {showAdd && (
         <form
@@ -427,7 +422,7 @@ function TodayDay({
           <textarea
             name="todayDraft"
             aria-label={t("Add to Today")}
-            placeholder={t("Add a line; use - [ ] for a to-do…")}
+            placeholder={t("Add a line…")}
             rows={2}
             value={draft}
             disabled={action.busy || !shown}
@@ -476,7 +471,6 @@ export const TodayView = memo(function TodayView({
   const today = localTodayDate();
   const heading = formatDay(date, locale, { today, weekday: true });
   const revisionOf = (day: string) => pages.find((page) => page.date === day)?.revision;
-  const open = pages.find((page) => page.date === date)?.openTodos ?? 0;
   const earlier = focus ? [] : earlierTodayDates(pages, date);
   const dayProps = { projectId, today, setFocus, tickets, openTicket };
 
@@ -486,9 +480,6 @@ export const TodayView = memo(function TodayView({
         <h2>
           <time dateTime={date}>{heading}</time>
         </h2>
-        {open > 0 && (
-          <span className="text-muted">{t("{count} open to-dos", { count: open })}</span>
-        )}
         {openDate && (
           <span className="today-jump">
             {date !== today && (

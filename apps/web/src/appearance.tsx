@@ -52,8 +52,7 @@ export function Appearance() {
   return (
     <div className="appearance">
       <section className="appearance-theme">
-        <h3 id="appearance-preset">{t("Theme preset")}</h3>
-        <fieldset className="appearance-presets" aria-labelledby="appearance-preset">
+        <fieldset className="appearance-presets" aria-label={t("Theme preset")}>
           {THEME_PRESETS.map(({ id, swatches }) => (
             <button
               key={id}
@@ -93,7 +92,7 @@ export function Appearance() {
         </fieldset>
       </div>
       <div className="settings-inline-row">
-        <h3 id="appearance-font">{t("Reading Font")}</h3>
+        <h3 id="appearance-font">{t("Reading font")}</h3>
         <fieldset className="segments appearance-modes" aria-labelledby="appearance-font">
           {readingFonts.map(([value, label]) => (
             <button
@@ -113,7 +112,7 @@ export function Appearance() {
         <FontSizeStepper value={fontSize} change={setFontSize} />
       </div>
       <div className="settings-inline-row">
-        <h3 id="appearance-width">{t("Chat Width")}</h3>
+        <h3 id="appearance-width">{t("Chat width")}</h3>
         <fieldset className="segments appearance-pair" aria-labelledby="appearance-width">
           {chatWidths.map(([value, label]) => (
             <button

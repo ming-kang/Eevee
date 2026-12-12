@@ -10,7 +10,6 @@ import {
 
 const moment = (patch: Partial<SendMoment> = {}): SendMoment => ({
   hasDraft: true,
-  hasAttachments: false,
   hasImageAttachment: false,
   submitting: false,
   attaching: false,
@@ -22,33 +21,40 @@ const moment = (patch: Partial<SendMoment> = {}): SendMoment => ({
   ...patch,
 });
 
-test("empty drafts block with an explanation instead of a silent disabled button", () => {
+test("empty drafts disable sending silently without a tip", () => {
   const result = sendGate(moment({ hasDraft: false }));
-  assert.equal(result.gate?.code, "empty");
-  assert.equal(result.gate?.tip, "Message is empty");
+  assert.equal(result.gate, undefined);
   assert.equal(result.sendDisabled, true);
 });
 
-test("the first active rule provides the tip while severity takes the strongest", () => {
+test("an empty draft does not mask a real reason", () => {
+  const blocked = sendGate(
+    moment({ hasDraft: false, blocksRouter: true, blockReason: "Choose a default Router model." }),
+  );
+  assert.equal(blocked.gate?.code, "blocked");
+  assert.equal(blocked.sendDisabled, true);
+});
+
+test("the first active rule provides the tip", () => {
   const result = sendGate(
     moment({
+      compactWithAttachments: true,
       blocksRouter: true,
       blockReason: "Choose a default Router model.",
-      compactWithAttachments: true,
     }),
   );
   assert.equal(result.gate?.code, "blocked");
-  assert.equal(result.gate?.severity, "hard");
+  assert.equal(result.gate?.tip, "Choose a default Router model.");
   assert.equal(result.sendDisabled, true);
 });
 
-test("hint-only gates never disable sending", () => {
+test("long drafts and in-flight sends neither block nor explain themselves", () => {
   const submitting = sendGate(moment({ submitting: true }));
-  assert.equal(submitting.gate?.code, "submitting");
+  assert.equal(submitting.gate, undefined);
   assert.equal(submitting.sendDisabled, false);
   assert.equal(submitting.editable, false);
   const tooLong = sendGate(moment({ textTooLong: true }));
-  assert.equal(tooLong.gate?.code, "too_long");
+  assert.equal(tooLong.gate, undefined);
   assert.equal(tooLong.sendDisabled, false);
 });
 

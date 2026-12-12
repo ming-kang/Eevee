@@ -499,7 +499,6 @@ const Composer = memo(function Composer({
       : undefined;
     return {
       hasDraft: hasDraft(draft),
-      hasAttachments: attachments.length > 0,
       hasImageAttachment: attachments.some(
         (item) => item.kind !== "paste" && item.mimeType?.startsWith("image/"),
       ),
@@ -514,7 +513,6 @@ const Composer = memo(function Composer({
     };
   }
   const gate = sendGate(buildMoment());
-  const hintTip = gate.gate?.severity === "hint" && gate.gate ? t(gate.gate.tip) : undefined;
   useLayoutEffect(() => {
     if (selected >= 0) {
       popup.current?.querySelector("[aria-current=true]")?.scrollIntoView({ block: "nearest" });
@@ -949,6 +947,9 @@ const Composer = memo(function Composer({
             })}
           </div>
         )}
+        <ErrorLine
+          message={error || picker.error || storageError || (reference ? matches.error : undefined)}
+        />
         <div className="composer-row">
           <input
             ref={files}
@@ -1119,18 +1120,15 @@ const Composer = memo(function Composer({
               >
                 <ArrowUp />
               </button>
+              {gateFlash && (
+                <span className="send-gate-tip" role="status">
+                  {gateFlash}
+                </span>
+              )}
             </span>
           </div>
         </div>
       </fieldset>
-      {(gateFlash || hintTip) && (
-        <p className="composer-tips" role={gateFlash ? "status" : undefined}>
-          {gateFlash ?? hintTip}
-        </p>
-      )}
-      <ErrorLine
-        message={error || picker.error || storageError || (reference ? matches.error : undefined)}
-      />
       {preview && <AttachmentPreview content={preview} close={() => setPreview(undefined)} />}
     </form>
   );

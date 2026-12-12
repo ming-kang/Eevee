@@ -178,18 +178,18 @@ export const TypingDots = memo(function TypingDots({ live }: { live: ParsedConve
 });
 
 const failureCopy = {
-  rateLimit: ["Rate limited", "Wait a moment or switch models."],
+  rateLimit: ["Rate limited"],
   auth: ["Authentication failed", "Check the provider credentials in Settings."],
   context: [
     "Context too large",
     "Compact the conversation or switch to a model with more context.",
   ],
-  network: ["Connection problem", "Check your connection, then try again."],
-  model: ["Model error", "Try again or switch models."],
+  network: ["Connection problem"],
+  model: ["Model error"],
   noModel: ["No model configured", "Choose a model in Settings."],
-  turnLimit: ["Turn limit reached", "Retry to continue from the current state."],
-  interrupted: ["Run interrupted", "Retry to continue from the current state."],
-} satisfies Record<ReturnType<typeof classifyFailure>, [LocaleKey, LocaleKey]>;
+  turnLimit: ["Turn limit reached"],
+  interrupted: ["Run interrupted"],
+} satisfies Record<ReturnType<typeof classifyFailure>, [LocaleKey, LocaleKey?]>;
 
 function Countdown({ at, attempt }: { at: number; attempt?: number }) {
   const { t } = useI18n();
@@ -250,7 +250,7 @@ export const RunFeedback = memo(function RunFeedback({
           </button>
         )}
       </div>
-      <p>{t(hint)}</p>
+      {hint && <p>{t(hint)}</p>}
       {detail && <RunError detail={detail} standalone={false} />}
     </aside>
   );

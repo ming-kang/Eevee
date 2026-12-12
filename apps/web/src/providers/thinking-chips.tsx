@@ -13,11 +13,9 @@ function chipState(rule: ThinkingLevelConfig[Level]): "off" | "on" | "set" | "in
 export function ThinkingLevelChips({
   value,
   change,
-  disabled,
 }: {
   value: ThinkingLevelConfig;
   change: (value: ThinkingLevelConfig) => void;
-  disabled?: boolean;
 }) {
   const { t } = useI18n();
   const uid = useId();
@@ -30,7 +28,7 @@ export function ThinkingLevelChips({
 
   return (
     <div className="thinking-chips-wrap">
-      <fieldset className="thinking-chips" disabled={disabled}>
+      <fieldset className="thinking-chips">
         <legend className="sr-only">{t("Thinking levels")}</legend>
         {THINKING_LEVELS.map((level) => {
           const current = value[level];
@@ -50,7 +48,6 @@ export function ThinkingLevelChips({
               data-state={state}
               aria-pressed={selected === level}
               title={title}
-              disabled={disabled}
               onClick={() => {
                 if (selected === level) {
                   setSelected(undefined);
@@ -67,7 +64,7 @@ export function ThinkingLevelChips({
           );
         })}
       </fieldset>
-      <fieldset className="thinking-edit-wrap" disabled={disabled}>
+      <fieldset className="thinking-edit-wrap">
         {selected && rule && (
           <div className="thinking-edit">
             <span className="font-mono">{selected}</span>
@@ -111,9 +108,6 @@ export function ThinkingLevelChips({
           </div>
         )}
       </fieldset>
-      {disabled && (
-        <p className="text-xs text-muted">{t("Enable reasoning to configure thinking levels.")}</p>
-      )}
     </div>
   );
 }
