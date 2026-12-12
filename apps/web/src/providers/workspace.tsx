@@ -33,12 +33,12 @@ export function ProvidersTab() {
   const id = selection ?? items[0]?.id;
   const reloadList = async () => setLatest(await api.listProviders());
   return (
-    <div className="provider-workspace">
-      <aside className="provider-sidebar" aria-label={t("Providers")}>
-        <button type="button" className="button provider-add" onClick={() => setAdded(true)}>
+    <div className="settings-split">
+      <aside className="settings-split-list" aria-label={t("Providers")}>
+        <button type="button" className="button settings-split-add" onClick={() => setAdded(true)}>
           <Plus /> {t("Add provider")}
         </button>
-        <div className="provider-search">
+        <div className="settings-search">
           <Search />
           <input
             type="search"
@@ -49,28 +49,28 @@ export function ProvidersTab() {
             onChange={(event) => setSearch(event.target.value)}
           />
         </div>
-        <div className="provider-list scroll">
+        <div className="settings-list scroll">
           {items.map((provider) => (
             <button
               type="button"
               key={provider.id}
-              className="provider-list-row"
+              className="settings-list-row"
               aria-current={id === provider.id}
               onClick={() => {
                 setCreated(undefined);
                 setSelection(provider.id);
               }}
             >
-              <span className="provider-list-name">
+              <span className="settings-list-name">
                 <span
-                  className="provider-dot"
+                  className="status-dot"
                   data-configured={provider.configured}
                   role="img"
                   aria-label={t(provider.configured ? "Configured" : "Not configured")}
                 />
                 <span className="truncate">{provider.name}</span>
                 <span
-                  className="provider-count"
+                  className="settings-list-count"
                   title={t("{count} models", { count: provider.modelCount })}
                 >
                   {provider.modelCount}
@@ -89,7 +89,7 @@ export function ProvidersTab() {
           )}
         </div>
       </aside>
-      <div className="provider-detail scroll">
+      <div className="settings-split-detail scroll">
         <ErrorLine message={initial.error || catalog.error} />
         {!!data?.diagnostics?.length && (
           <aside className="provider-diagnostics" role="status">
@@ -185,11 +185,11 @@ function ProviderPane({
   const deleteLabel = t(provider.kind === "custom" ? "Delete" : "Revert overrides");
   return (
     <>
-      <header className="provider-detail-head">
-        <h4 className="provider-name" title={provider.id}>
+      <header className="settings-split-head">
+        <h4 className="settings-split-title" title={provider.id}>
           {provider.name}
         </h4>
-        <div className="provider-actions">
+        <div className="settings-actions">
           <button
             type="button"
             className="button"
@@ -225,7 +225,7 @@ function ProviderPane({
           {removable && (
             <button
               type="button"
-              className="button provider-danger"
+              className="button settings-danger"
               disabled={action.busy}
               onClick={() => setConfirm(!confirm)}
             >
@@ -244,7 +244,7 @@ function ProviderPane({
               { provider: provider.name },
             )}
           </p>
-          <div className="provider-actions">
+          <div className="settings-actions">
             <button
               type="button"
               className="button"
@@ -255,7 +255,7 @@ function ProviderPane({
             </button>
             <button
               type="button"
-              className="button provider-danger"
+              className="button settings-danger"
               disabled={action.busy}
               onClick={() =>
                 void action.run(async () => {

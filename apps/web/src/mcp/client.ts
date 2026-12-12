@@ -1,0 +1,23 @@
+import type { McpExposure, McpServerSnapshot } from "@eevee/protocol";
+import { api } from "../api.ts";
+import type { LocaleKey } from "../i18n-core.ts";
+
+export const globalMcp = api.mcp(undefined);
+
+export const MCP_STATUS_LABELS = {
+  idle: "Idle",
+  connecting: "Connecting…",
+  connected: "Connected",
+  auth_required: "Authentication required",
+  degraded: "Degraded",
+  disconnected: "Disconnected",
+  failed: "Failed",
+  disabled: "Disabled",
+  closed: "Closed",
+} as const satisfies Record<McpServerSnapshot["status"], LocaleKey>;
+
+export const MCP_EXPOSURE_LABELS = {
+  direct: "Always",
+  deferred: "On demand",
+  hidden: "Hidden",
+} as const satisfies Record<McpExposure, LocaleKey>;

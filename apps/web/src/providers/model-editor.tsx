@@ -396,10 +396,10 @@ export function ModelEditor({
           </p>
         )}
         <ErrorLine message={action.error || match.error} />
-        <div className="provider-actions">
+        <div className="settings-actions">
           {(model?.isCustom || model?.hasOverride) && (
             <button
-              className="button provider-danger mr-auto"
+              className="button settings-danger mr-auto"
               type="button"
               disabled={busy}
               onClick={() => {

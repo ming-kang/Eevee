@@ -1,0 +1,96 @@
+import type { McpStateResponse } from "@eevee/protocol";
+import { Plus } from "lucide-react";
+import { useEffect, useState } from "react";
+import { useQuery } from "../api.ts";
+import { useI18n } from "../i18n.tsx";
+import { ErrorLine } from "../ui.tsx";
+import { globalMcp } from "./client.ts";
+import { McpConnection } from "./connection.tsx";
+import { McpServerPane, McpStatusDot } from "./server.tsx";
+
+export function McpTab() {
+  const { t } = useI18n();
+  const [revision, setRevision] = useState(0);
+  const { data, error } = useQuery(globalMcp.getState, revision);
+  const [latest, setLatest] = useState<McpStateResponse>();
+  useEffect(() => {
+    if (data) setLatest(data);
+  }, [data]);
+  const state = data ?? latest;
+  const [selection, setSelection] = useState<string | null>();
+  const names = state
+    ? [...new Set([...Object.keys(state.servers), ...state.status.map(({ name }) => name)])]
+    : [];
+  const selected =
+    selection === null ? undefined : (names.find((name) => name === selection) ?? names[0]);
+  const refresh = () => setRevision((value) => value + 1);
+  return (
+    <div className="settings-split">
+      <aside className="settings-split-list" aria-label={t("MCP")}>
+        <button
+          type="button"
+          className="button settings-split-add"
+          onClick={() => setSelection(null)}
+        >
+          <Plus /> {t("New server")}
+        </button>
+        <div className="settings-list scroll">
+          {names.map((name) => {
+            const server = state?.status.find((item) => item.name === name);
+            return (
+              <button
+                type="button"
+                key={name}
+                className="settings-list-row"
+                aria-current={selected === name}
+                onClick={() => setSelection(name)}
+              >
+                <span className="settings-list-name">
+                  <McpStatusDot status={server?.status} />
+                  <span className="truncate">{name}</span>
+                  {!!server?.toolCount && (
+                    <span
+                      className="settings-list-count"
+                      title={t("{count} tools", { count: server.toolCount })}
+                    >
+                      {server.toolCount}
+                    </span>
+                  )}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </aside>
+      <div className="settings-split-detail scroll">
+        <ErrorLine message={error} />
+        {state &&
+          (selected === undefined ? (
+            <>
+              <header className="settings-split-head">
+                <h4 className="settings-split-title">{t("New server")}</h4>
+              </header>
+              <McpConnection
+                saved={(name) => {
+                  setSelection(name);
+                  refresh();
+                }}
+              />
+            </>
+          ) : (
+            <McpServerPane
+              key={selected}
+              name={selected}
+              config={state.servers[selected]}
+              server={state.status.find(({ name }) => name === selected)}
+              refresh={refresh}
+              removed={() => {
+                setSelection(undefined);
+                refresh();
+              }}
+            />
+          ))}
+      </div>
+    </div>
+  );
+}

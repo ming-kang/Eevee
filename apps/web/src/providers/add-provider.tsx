@@ -297,7 +297,7 @@ function Custom({
       </fieldset>
       <ErrorLine message={probe.error || action.error} />
       {result && <Discovery result={result} selected={selected} change={setSelected} />}
-      <div className="provider-actions">
+      <div className="settings-actions">
         <button
           type="button"
           className="button"

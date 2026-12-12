@@ -57,7 +57,7 @@ export function ProviderConfig({
   }
   const action = useAction();
   return (
-    <section className="provider-card">
+    <section className="settings-section">
       <h4>{t("Configuration")}</h4>
       <form
         className="grid gap-3"
@@ -154,7 +154,7 @@ export function ProviderConfig({
           )}
         </fieldset>
         <ErrorLine message={action.error} />
-        <div className="provider-actions">
+        <div className="settings-actions">
           {saved && (
             <span className="status" role="status" data-status="finished">
               {t("Saved")}

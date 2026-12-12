@@ -28,7 +28,7 @@ export function Discovery({
   return (
     <div className="grid gap-2">
       <div className="provider-discovery-tools">
-        <div className="provider-search">
+        <div className="settings-search">
           <Search />
           <input
             type="search"

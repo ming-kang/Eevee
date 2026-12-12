@@ -39,7 +39,7 @@
   }
   .settings-inline-row > :is(.segments, .picker-trigger, .settings-profile-actions, .switch) { @apply ml-auto max-w-full; }
   .settings-inline-row > .segments { @apply flex-none; }
-  :is(.settings-content > h4, .settings-content section:not(.settings-inline-row, .provider-card) > h4) { @apply text-xs font-medium text-subtle; }
+  :is(.settings-content > h4, .settings-content section:not(.settings-inline-row, .settings-section) > h4) { @apply text-xs font-medium text-subtle; }
   .settings-inline-row h4 { @apply text-sm font-medium text-ink; }
   .settings-inline-row h4 + p { @apply text-xs; }
   .settings-profile-actions { @apply flex items-center gap-1.5; }
@@ -125,43 +125,79 @@
     color: var(--ev-warning-fg);
   }
 
-  .provider-content { @apply flex min-h-0 min-w-0 flex-col overflow-hidden pb-4; }
-  .provider-workspace { @apply grid min-h-0 grow grid-cols-[minmax(12rem,1fr)_minmax(0,2.8fr)] overflow-hidden; }
-  .provider-sidebar { @apply flex min-h-0 min-w-0 flex-col gap-2.5 border-r border-line pt-1 pr-4; }
-  .provider-search { @apply relative min-w-0; }
-  .provider-search svg { @apply pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-subtle; }
-  .provider-search input { @apply py-1.5 pl-8; }
-  .provider-list { @apply grid content-start gap-1 p-0.5; }
-  .provider-list-row { @apply grid gap-1.5 rounded-lg border border-transparent p-2 text-left; }
-  .provider-list-row:is(:hover, [aria-expanded="true"]) { background: var(--ev-hover); }
-  .provider-list-row[aria-current="true"] { background: var(--ev-selected); }
-  .provider-list-name { @apply flex min-w-0 items-center gap-2 font-semibold; }
-  .provider-dot { @apply size-1.5 shrink-0 rounded-full bg-subtle; }
-  .provider-dot[data-configured="true"] { background: var(--ev-positive); }
-  .provider-count { @apply ml-auto text-xs font-normal text-muted tabular-nums; }
-  .provider-detail { @apply flex min-w-0 flex-col gap-3 pt-1 pl-6; }
-  .provider-detail-head { @apply flex flex-wrap items-center justify-between gap-x-3 gap-y-2 pb-1; }
-  .provider-name { @apply text-xl break-words tracking-tight; }
-  .provider-actions { @apply flex flex-wrap items-center justify-end gap-1.5; }
-  .provider-actions .button, .provider-actions .primary { @apply gap-1 px-2 text-xs; }
-  .provider-detail-head .provider-actions .button { @apply border-transparent text-muted; }
-  .provider-detail-head .provider-actions .button:hover:not(:disabled) { @apply text-ink; }
-  .provider-detail-head .provider-actions .provider-danger { color: var(--ev-danger); }
-  .provider-add { @apply justify-center; }
-  .provider-danger { color: var(--ev-danger); }
-  .provider-danger:hover { background: var(--ev-danger-soft); }
+  .settings-split-page { @apply flex min-h-0 min-w-0 flex-col overflow-hidden pb-4; }
+  .settings-split { @apply grid min-h-0 grow grid-cols-[minmax(12rem,1fr)_minmax(0,2.8fr)] overflow-hidden; }
+  .settings-split-list { @apply flex min-h-0 min-w-0 flex-col gap-2.5 border-r border-line pt-1 pr-4; }
+  .settings-search { @apply relative min-w-0; }
+  .settings-search svg { @apply pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-subtle; }
+  .settings-search input { @apply py-1.5 pl-8; }
+  .settings-list { @apply grid content-start gap-1 p-0.5; }
+  .settings-list-row { @apply grid gap-1.5 rounded-lg border border-transparent p-2 text-left; }
+  .settings-list-row:is(:hover, [aria-expanded="true"]) { background: var(--ev-hover); }
+  .settings-list-row[aria-current="true"] { background: var(--ev-selected); }
+  .settings-list-name { @apply flex min-w-0 items-center gap-2 font-semibold; }
+  .status-dot { @apply size-1.5 shrink-0 rounded-full bg-subtle; }
+  .status-dot[data-configured="true"] { background: var(--ev-positive); }
+  .settings-list-count { @apply ml-auto text-xs font-normal text-muted tabular-nums; }
+  .settings-split-detail { @apply flex min-w-0 flex-col gap-3 pt-1 pl-6; }
+  .settings-split-head { @apply flex flex-wrap items-center justify-between gap-x-3 gap-y-2 pb-1; }
+  .settings-split-title { @apply text-xl break-words tracking-tight; }
+  .settings-actions { @apply flex flex-wrap items-center justify-end gap-1.5; }
+  .settings-actions .button, .settings-actions .primary { @apply gap-1 px-2 text-xs; }
+  .settings-split-head .settings-actions .button { @apply border-transparent text-muted; }
+  .settings-split-head .settings-actions .button:hover:not(:disabled) { @apply text-ink; }
+  .settings-split-head .settings-actions .settings-danger { color: var(--ev-danger); }
+  .settings-split-add { @apply justify-center; }
+  .settings-danger { color: var(--ev-danger); }
+  .settings-danger:hover { background: var(--ev-danger-soft); }
   .provider-diagnostics {
     @apply rounded-lg px-3 py-2 text-xs break-words;
     color: var(--ev-warning-fg);
     background: var(--ev-warning-soft);
   }
-  .provider-card {
+  .settings-section {
     @apply grid min-w-0 gap-3 pt-4 pb-2;
     box-shadow: inset 0 var(--ev-hairline) 0 var(--ev-border);
   }
-  .provider-card h4 { @apply flex items-center gap-2 text-sm font-semibold; }
-  .provider-model-count { @apply font-normal text-muted tabular-nums; }
-  .provider-card .error, .provider-modal .error { @apply mx-0; }
+  .settings-section h4 { @apply flex items-center gap-2 text-sm font-semibold; }
+  .settings-section-head { @apply flex flex-wrap items-center justify-between gap-2; }
+  .settings-section-count { @apply font-normal text-muted tabular-nums; }
+  .status-dot[data-status="connected"] { background: var(--ev-positive); }
+  .status-dot:is([data-status="connecting"], [data-status="idle"]) {
+    background: var(--ev-accent);
+    animation: ev-dot 1.2s ease-in-out infinite;
+  }
+  .status-dot:is([data-status="auth_required"], [data-status="degraded"]) { background: var(--ev-warning); }
+  .status-dot:is([data-status="failed"], [data-status="disconnected"]) { background: var(--ev-danger); }
+  .status-dot:is([data-status="disabled"], [data-status="closed"]) {
+    background: transparent;
+    box-shadow: inset 0 0 0 1px var(--ev-subtle);
+  }
+  .mcp-status { @apply flex items-center gap-2 text-sm text-muted; }
+  .mcp-error { @apply font-mono text-xs break-words; color: var(--ev-danger); }
+  .mcp-default { @apply flex items-center gap-1 text-xs text-muted; }
+  .select-trigger.mcp-exposure {
+    @apply min-h-7 w-auto gap-1 border-transparent bg-transparent px-2 py-0.5 text-xs font-normal text-muted;
+    box-shadow: none;
+  }
+  .select-trigger.mcp-exposure:hover:not(:disabled) { @apply text-ink; background: var(--ev-hover); }
+  .mcp-tools { @apply -mx-2.5 grid; }
+  .mcp-tool { @apply grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-lg px-2.5 py-1.5; }
+  .mcp-tool:hover { background: var(--ev-hover); }
+  .mcp-tool-name { @apply truncate font-mono text-[13px]; }
+  .mcp-tool-description { @apply col-start-1 truncate text-xs text-muted; }
+  .mcp-tool-exposure { @apply col-start-2 row-span-2 row-start-1; }
+  .mcp-tool[data-exposure="hidden"] :is(.mcp-tool-name, .mcp-tool-description) { @apply opacity-50; }
+  .settings-section.mcp-roles { @apply flex flex-wrap items-center justify-between gap-3; }
+  .mcp-logs > summary { @apply flex cursor-pointer list-none items-center gap-1.5; }
+  .mcp-logs > summary::-webkit-details-marker { display: none; }
+  .mcp-logs > summary > svg { @apply size-4 text-muted transition-transform; }
+  .mcp-logs[open] > summary > svg { @apply rotate-90; }
+  .mcp-log {
+    @apply max-h-56 rounded-lg p-2.5 font-mono text-xs whitespace-pre-wrap wrap-anywhere;
+    background: var(--ev-code-bg);
+  }
+  .settings-section .error, .provider-modal .error { @apply mx-0; }
   .provider-fields { @apply grid min-w-0 grid-cols-2 gap-3; }
   .provider-key-form { @apply grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2; }
   .provider-secret { @apply relative min-w-0; }
@@ -237,8 +273,8 @@
   .compat-editor { @apply grid gap-1.5; }
   .compat-head { @apply flex items-center justify-between gap-2; }
   .compat-head .field-label { @apply text-sm font-medium; }
-  :is(.compat-head, .provider-models .provider-actions) .button, .button.provider-inline-add { @apply h-7 min-h-7 gap-1 px-2 text-xs; }
-  :is(.compat-head, .provider-models .provider-actions) .button svg, .button.provider-inline-add svg { @apply size-3.5; }
+  :is(.compat-head, .provider-models .settings-actions) .button, .button.provider-inline-add { @apply h-7 min-h-7 gap-1 px-2 text-xs; }
+  :is(.compat-head, .provider-models .settings-actions) .button svg, .button.provider-inline-add svg { @apply size-3.5; }
   .compat-row {
     @apply grid grid-cols-[minmax(7rem,10rem)_minmax(0,1fr)_auto] items-center gap-2;
   }
@@ -268,11 +304,11 @@
     .settings-tabs { @apply shrink-0 flex-row border-r-0 border-b p-2; }
     .settings-tabs .row { @apply w-auto shrink-0; }
     .settings-content { @apply grow pt-4; }
-    .provider-content { @apply overflow-auto px-3 pt-3; }
-    .provider-workspace { @apply block overflow-visible; }
-    .provider-sidebar { @apply border-r-0 border-b pr-0 pb-3; }
-    .provider-list { @apply max-h-40; }
-    .provider-detail { @apply overflow-visible pt-3 pl-0; }
+    .settings-split-page { @apply overflow-auto px-3 pt-3; }
+    .settings-split { @apply block overflow-visible; }
+    .settings-split-list { @apply border-r-0 border-b pr-0 pb-3; }
+    .settings-list { @apply max-h-40; }
+    .settings-split-detail { @apply overflow-visible pt-3 pl-0; }
   }
   @media (max-width: 450px) {
     .provider-fields { @apply grid-cols-1; }

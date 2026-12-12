@@ -251,7 +251,7 @@ export function ProviderAuth({
   const action = useAction();
   const source = credentialSource(provider);
   return (
-    <section className="provider-card">
+    <section className="settings-section">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4>{t("Authentication")}</h4>
         <span

@@ -55,7 +55,7 @@ function ProbeModels({
         {!data && !error && <Empty>{t("Discovering models…")}</Empty>}
         <ErrorLine message={error || action.error} />
         {data && <Discovery result={data} selected={selected} change={setSelected} />}
-        <div className="provider-actions">
+        <div className="settings-actions">
           <button type="button" className="button" onClick={close}>
             {t("Cancel")}
           </button>
@@ -130,7 +130,7 @@ function ModelRow({ model, edit }: { model: ModelDetail; edit: () => void }) {
           )}
         </div>
       </div>
-      <div className="provider-actions">
+      <div className="settings-actions">
         <button
           type="button"
           className="button"
@@ -180,12 +180,12 @@ export function ProviderModels({
     (model) => model.name.toLowerCase().includes(query) || model.id.toLowerCase().includes(query),
   );
   return (
-    <section className="provider-card provider-models">
+    <section className="settings-section provider-models">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4>
-          {t("Models")} <span className="provider-model-count">{provider.models.length}</span>
+          {t("Models")} <span className="settings-section-count">{provider.models.length}</span>
         </h4>
-        <div className="provider-actions">
+        <div className="settings-actions">
           <button type="button" className="button" onClick={() => setProbe(true)}>
             <ScanSearch /> {t("Probe & import")}
           </button>
@@ -194,7 +194,7 @@ export function ProviderModels({
           </button>
         </div>
       </div>
-      <div className="provider-search">
+      <div className="settings-search">
         <Search />
         <input
           type="search"
