@@ -63,6 +63,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Ticket reports that arrive together in one Router notice now show as separate cards instead of raw text; report notices also carry the Ticket title and edited files, so the cards no longer depend on parsing the notice text.
 - Avoided Node.js `DEP0190` deprecation warning in `ev update` on Windows by invoking `ComSpec` (`cmd.exe /d /c`) directly instead of `spawnSync(..., { shell: true })`.
 - Corrected the Chinese localization of the `Lagoon` theme preset to `潟湖`.
+- Deleting a project also forgets its manual Board order in the browser.
 - Streaming output no longer pulls the conversation back to the bottom as you start scrolling up, and in Safari the Enter that confirms an IME composition no longer sends the message.
 
 ## [0.0.3] - 2026-12-09

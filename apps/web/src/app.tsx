@@ -43,6 +43,7 @@ import {
   notifyAttention,
 } from "./attention.ts";
 import { activeBoardWork, type BoardSelection, resolveBoardSelection } from "./board.ts";
+import { clearBoardOrder } from "./board-order.ts";
 import {
   documentTabsKey,
   openDocumentTab,
@@ -131,6 +132,7 @@ function cleanupProjectClientState(id: string) {
   clearProjectDrafts(id);
   clearProjectTreeExpansion(id);
   clearProjectWorkedFolds(id);
+  clearBoardOrder(id);
   removeStorage(documentTabsKey(id));
 }
 

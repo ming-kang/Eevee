@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Ticket } from "@eevee/protocol";
 import {
+  clearBoardOrder,
   loadBoardOrder,
   moveTicket,
-  pruneBoardOrder,
   saveBoardOrder,
   sortDoneTickets,
   sortOpenTickets,
@@ -81,6 +81,7 @@ test("order persists per project and prunes removed tickets", () => {
   const storage = {
     getItem: (key: string) => values.get(key) ?? null,
     setItem: (key: string, value: string) => void values.set(key, value),
+    removeItem: (key: string) => void values.delete(key),
   };
   saveBoardOrder("p1", { order: ["tk-a", "tk-a", "tk-b"], pinned: ["tk-c"] }, storage);
   assert.deepEqual(loadBoardOrder("p1", storage), {
@@ -88,10 +89,8 @@ test("order persists per project and prunes removed tickets", () => {
     pinned: ["tk-c"],
   });
   assert.deepEqual(loadBoardOrder("missing", storage), { order: [], pinned: [] });
-  assert.deepEqual(
-    pruneBoardOrder({ order: ["tk-a", "tk-gone"], pinned: ["tk-gone"] }, new Set(["tk-a"])),
-    { order: ["tk-a"], pinned: [] },
-  );
+  clearBoardOrder("p1", storage);
+  assert.deepEqual(loadBoardOrder("p1", storage), { order: [], pinned: [] });
 });
 
 test("keyboard move swaps with the adjacent ticket and stops at the ends", () => {

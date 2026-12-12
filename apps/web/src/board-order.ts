@@ -41,13 +41,8 @@ export function saveBoardOrder(
   writeStorage(boardOrderKey(projectId), JSON.stringify(order), storage);
 }
 
-export function clearBoardOrder(projectId: string) {
-  removeStorage(boardOrderKey(projectId));
-}
-
-export function pruneBoardOrder(order: BoardOrder, validIds: ReadonlySet<string>): BoardOrder {
-  const keep = (ids: readonly string[]) => ids.filter((id) => validIds.has(id));
-  return { order: keep(order.order), pinned: keep(order.pinned) };
+export function clearBoardOrder(projectId: string, storage?: Pick<Storage, "removeItem">) {
+  removeStorage(boardOrderKey(projectId), storage);
 }
 
 function rank(ids: readonly string[], id: string): number {
