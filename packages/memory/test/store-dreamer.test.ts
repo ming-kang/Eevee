@@ -842,6 +842,86 @@ test("Dreamer.status() tracks failing and lastError across summarize retries and
   }
 });
 
+test("Dreamer retries only persistence after a completed model call", async () => {
+  const { harness } = await openHarness(new MemoryStorage());
+  try {
+    const conv = await harness.createConversation(
+      { ownership: { kind: "ownerless" } },
+      BACKGROUND_CONTEXT,
+    );
+    await writeUserEntry(conv, "long input ".repeat(300));
+    const store = await MemoryStore.open(harness, conv.id, BACKGROUND_CONTEXT);
+    const put = store.putNode.bind(store);
+    let writes = 0;
+    let calls = 0;
+    let now = 0;
+    const usage = makeUsage(700, 8);
+    store.putNode = async (...args) => {
+      if (++writes < 3) throw new Error("busy");
+      assert.deepEqual(args[3], { modelKey: "test/model", usage });
+      return put(...args);
+    };
+    const dreamer = new Dreamer({
+      store,
+      pager: pagerFor(conv),
+      context: BACKGROUND_CONTEXT,
+      now: () => now,
+      onError: () => {},
+      summarizer: () => async () => ({ text: `summary ${++calls}`, modelKey: "test/model", usage }),
+    });
+    try {
+      await dreamer.sync();
+      await dreamer.idle();
+      for (const delay of [30_000, 60_000]) {
+        assert.equal(dreamer.status().retrying, 1);
+        now += delay;
+        await dreamer.idle();
+      }
+      assert.equal(writes, 3);
+      assert.equal(calls, 1);
+      assert.equal(store.node(leafSpan(0)), "summary 1");
+      assert.equal(dreamer.status().failing, false);
+    } finally {
+      await dreamer.close();
+    }
+  } finally {
+    await harness.close(BACKGROUND_CONTEXT);
+  }
+});
+
+test("Dreamer.close aborts in-flight summaries without persisting late replies", async () => {
+  const { harness } = await openHarness(new MemoryStorage());
+  try {
+    const conv = await harness.createConversation(
+      { ownership: { kind: "ownerless" } },
+      BACKGROUND_CONTEXT,
+    );
+    await writeUserEntry(conv, "long input ".repeat(300));
+    const store = await MemoryStore.open(harness, conv.id, BACKGROUND_CONTEXT);
+    const gate = deferred();
+    let signal: AbortSignal | undefined;
+    const dreamer = new Dreamer({
+      store,
+      pager: pagerFor(conv),
+      context: BACKGROUND_CONTEXT,
+      summarizer: () => async (_, current) => {
+        signal = current;
+        await gate.promise;
+        return { text: "late reply" };
+      },
+    });
+    await dreamer.sync();
+    const closing = dreamer.close();
+    gate.resolve();
+    await closing;
+    assert.equal(signal?.aborted, true);
+    assert.equal(store.node(leafSpan(0)), undefined);
+    assert.equal(dreamer.status().failing, false);
+  } finally {
+    await harness.close(BACKGROUND_CONTEXT);
+  }
+});
+
 test("Dreamer.status() tracks store and ingest failures and clears on #settle recovery", async () => {
   const storage = new MemoryStorage();
   const { harness } = await openHarness(storage);
