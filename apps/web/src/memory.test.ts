@@ -88,6 +88,13 @@ test("titles drop Markdown syntax from one-line previews", () => {
   assert.equal(memoryTitle("Keep a - b and ask_user as is"), "Keep a - b and ask_user as is");
 });
 
+test("titles of messages kept word for word lead with their heading", () => {
+  assert.equal(
+    memoryTitle("## Testing\n\n- Add node:test cases.\n- Run them in CI."),
+    "Testing: Add node:test cases",
+  );
+});
+
 test("Router view is the compacted spans then the raw tail, grouped newest first", () => {
   const day1 = new Date(2026, 11, 10, 10).getTime();
   const day2 = new Date(2026, 11, 11, 9).getTime();

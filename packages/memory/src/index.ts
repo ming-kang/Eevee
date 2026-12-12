@@ -99,6 +99,7 @@ export {
   DEFAULT_WORKER_KEEP_RECENT_RATIO,
   effectiveContextTokens,
   fold,
+  freeLeafLine,
   LINE_TOKENS,
   leafPreview,
   lineOf,

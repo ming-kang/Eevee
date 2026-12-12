@@ -6,6 +6,7 @@ import {
   endOf,
   estimateTokens,
   fitTokens,
+  freeLeafLine,
   type LeafKind,
   LINE_TOKENS,
   labelOf,
@@ -14,7 +15,6 @@ import {
   type MemorySearchMatch,
   type MemoryStore,
   maximalSpans,
-  oneLine,
   parseLabel,
   recallBudget,
   type Span,
@@ -172,13 +172,15 @@ function buildForestNode(
 ): MemoryForestNode {
   const built = store.node(span);
   const firstLeaf = store.leaf(span.start);
-  // Unsummarized nodes keep the model-facing "zoom it" hint out of the UI: a leaf shows its
-  // own preview, a branch shows nothing until the Dreamer writes it.
+  // A leaf shows its own lines unless only a model summary fits; a branch shows nothing until
+  // the Dreamer writes it, so the model-facing "zoom it" hint never reaches the UI.
   const text =
-    built !== undefined
-      ? (spanText(store, span) ?? "")
-      : span.size === 1 && firstLeaf !== undefined
-        ? fitTokens(oneLine(firstLeaf.text), LINE_TOKENS)
+    span.size === 1 &&
+    firstLeaf !== undefined &&
+    (built === undefined || freeLeafLine(firstLeaf) !== undefined)
+      ? fitTokens(firstLeaf.text, LINE_TOKENS)
+      : built !== undefined
+        ? (spanText(store, span) ?? "")
         : "";
   const lastLeaf = store.leaf(endOf(span) - 1);
   return {

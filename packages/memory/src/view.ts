@@ -5,7 +5,7 @@ import {
   DEFAULT_COMPACTION_POLICY,
   type EntryRecord,
 } from "@earendil-works/pi-durable";
-import { type Leaf, sourceOf } from "./leaf.ts";
+import { type Leaf, proseOf, sourceOf } from "./leaf.ts";
 import {
   canMerge,
   covers,
@@ -58,6 +58,15 @@ const MEMORY_BLOCK = /(?:^|\n)<memory>\n([\s\S]*?)\n<\/memory>(?:\n|$)/;
 
 export const leafPreview = (leaf: Pick<Leaf, "kind" | "text">): string =>
   fitTokens(oneLine(sourceOf(leaf)), LINE_TOKENS);
+
+/** The leaf's own words as its node line, or undefined when only a model summary fits. */
+export function freeLeafLine(leaf: Pick<Leaf, "kind" | "text">): string | undefined {
+  const line = oneLine(sourceOf(leaf));
+  if (estimateTokens(line) <= LINE_TOKENS) return line;
+  return estimateTokens(oneLine(proseOf(leaf))) <= LINE_TOKENS
+    ? fitTokens(line, LINE_TOKENS)
+    : undefined;
+}
 
 export function spanText(store: MemoryNodeReader, span: Span): string | undefined {
   const built = store.node(span);

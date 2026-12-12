@@ -8,12 +8,12 @@ import type {
   Harness,
   Page,
 } from "@earendil-works/pi-durable";
-import { leafOf, proseOf, sourceOf } from "./leaf.ts";
+import { leafOf, sourceOf } from "./leaf.ts";
 import { labelOf, leafSpan, mergeDue, parentOf, partnerOf, type Span, splitSpan } from "./span.ts";
 import { CURRENT_EXTRACTOR_VERSION, type MemoryStore, type NodeUsage } from "./store.ts";
 import { type Summarize, SummaryResponseError, type SummaryTask } from "./summarizer.ts";
 import { clipMiddle, estimateTokens, fitTokens, oneLine } from "./text.ts";
-import { LINE_TOKENS, leafPreview } from "./view.ts";
+import { freeLeafLine, LINE_TOKENS, leafPreview } from "./view.ts";
 
 export type EntryPager = (
   minEntryId: EntryId | undefined,
@@ -366,12 +366,8 @@ export class Dreamer {
     if (span.size === 1) {
       const leaf = store.leaf(span.start);
       if (leaf === undefined) return { kind: "drop" };
-      const line = oneLine(sourceOf(leaf));
-      if (estimateTokens(line) <= LINE_TOKENS) return { kind: "free", text: line };
-      const prose = oneLine(proseOf(leaf));
-      return estimateTokens(prose) <= LINE_TOKENS
-        ? { kind: "free", text: fitTokens(line, LINE_TOKENS) }
-        : { kind: "model" };
+      const text = freeLeafLine(leaf);
+      return text === undefined ? { kind: "model" } : { kind: "free", text };
     }
     const [left, right] = splitSpan(span).map((child) => store.node(child));
     if (left === undefined || right === undefined) return { kind: "drop" };

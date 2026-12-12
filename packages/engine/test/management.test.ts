@@ -1756,7 +1756,7 @@ test("memory settings defaults, ratio validation, forest inspection, and memory 
     const models = createModels();
     models.setProvider(faux.provider);
     faux.setResponses([
-      () => fauxAssistantMessage("We decided to use SQLite WAL mode for durability."),
+      () => fauxAssistantMessage("## Decision\n\n- We use SQLite WAL mode for durability."),
       () => fauxAssistantMessage("Summary line for memory node."),
       () => fauxAssistantMessage("Summary line for memory node."),
       () => fauxAssistantMessage("Summary line for memory node."),
@@ -1822,6 +1822,11 @@ test("memory settings defaults, ratio validation, forest inspection, and memory 
         assert.doesNotMatch(node.text, /zoom it/, "UI text never carries the model-facing hint");
       }
       assert.ok(forest.recent[0]?.text.includes("SQLite WAL"));
+      assert.equal(
+        forest.recent[1]?.text,
+        "## Decision\n\n- We use SQLite WAL mode for durability.",
+        "a message kept word for word shows its own lines",
+      );
 
       const zoomed = await client.getProjectMemorySpan(projectId, "0+2");
       assert.equal(zoomed.span.label, "0+2");
