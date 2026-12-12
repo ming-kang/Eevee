@@ -463,10 +463,10 @@ test("answerInbox and dismissInbox handle valid answers, 404, 400 count mismatch
             { stopReason: "toolUse" },
           );
         }
-        if (text.includes("User answered inbox item inb-1")) {
+        if (text.includes("The user answered your questions")) {
           return fauxAssistantMessage("using port 8080 on localhost");
         }
-        if (text.includes("User dismissed review inbox item")) {
+        if (text.includes("The user dismissed your review request")) {
           return fauxAssistantMessage("noted dismissed review");
         }
       }

@@ -259,6 +259,8 @@ export const TicketReportNoticeDataSchema = obj({
   status: oneOf(["review", "blocked", "failed", "stopped"]),
   conversationId: int({ minimum: 1 }),
   answerEntryId: opt(int({ minimum: 1 })),
+  title: opt(str()),
+  editedPaths: opt(arr(str())),
 });
 export type TicketReportNoticeData = Static<typeof TicketReportNoticeDataSchema>;
 
@@ -270,6 +272,8 @@ export const InboxAnsweredNoticeDataSchema = obj(
     kind: InboxKindSchema,
     answers: opt(arr(str())),
     response: opt(str()),
+    questions: opt(arr(str())),
+    subject: opt(str()),
   },
   { open: true },
 );

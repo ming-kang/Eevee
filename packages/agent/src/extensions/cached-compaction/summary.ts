@@ -146,6 +146,19 @@ function sameMessage(candidate: Message, message: Message): boolean {
   return candidate === message || JSON.stringify(candidate) === JSON.stringify(message);
 }
 
+function argumentText(value: unknown, key?: string): string[] {
+  if (typeof value === "string") {
+    const line = value.replace(/\s+/g, " ").trim();
+    return line ? [line] : [];
+  }
+  if (typeof value === "number" || typeof value === "boolean")
+    return [key === undefined ? String(value) : `${key}=${value}`];
+  if (Array.isArray(value)) return value.flatMap((item) => argumentText(item, key));
+  if (value !== null && typeof value === "object")
+    return Object.entries(value).flatMap(([name, item]) => argumentText(item, name));
+  return [];
+}
+
 function messagePreview(message: Message): string | undefined {
   let text: string | undefined;
   if (message.role === "user") {
@@ -156,7 +169,7 @@ function messagePreview(message: Message): string | undefined {
         block.type === "text"
           ? [block.text]
           : block.type === "toolCall"
-            ? [`[tool call: ${block.name} ${JSON.stringify(block.arguments)}]`]
+            ? [`[tool call: ${[block.name, ...argumentText(block.arguments)].join(" ")}]`]
             : [],
       )
       .join("\n");

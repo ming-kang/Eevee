@@ -6,6 +6,8 @@ export const MEMORY_TOOL = "memory";
 const LOOKUPS: ReadonlySet<string> = new Set([MEMORY_TOOL, "search", "zoom"]);
 const EXCLUDED_STOP_REASONS: ReadonlySet<string> = new Set(["aborted", "error", "deferred"]);
 const CALL_MARK = "→ ";
+const CALL_VALUE_CHARS = 120;
+const CALL_TEXT_CHARS = 240;
 
 export type LeafKind = "user" | "assistant" | "tool";
 
@@ -61,7 +63,7 @@ function textOf(message: Exclude<Message, { role: "system" }>): string {
         .map((part) => {
           if (part.type === "text") return part.text;
           if (part.type !== "toolCall" || LOOKUPS.has(part.name)) return "";
-          return `${CALL_MARK}${part.name} ${JSON.stringify(part.arguments)}`;
+          return `${CALL_MARK}${describeCall(part.name, part.arguments)}`;
         })
         .filter(Boolean)
         .join("\n");
@@ -74,4 +76,25 @@ function textOf(message: Exclude<Message, { role: "system" }>): string {
       return `${message.toolName}${status}: ${output}`;
     }
   }
+}
+
+const clip = (text: string, limit: number) =>
+  text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
+
+function callValues(value: unknown, key?: string): string[] {
+  if (typeof value === "string") {
+    const line = value.replace(/\s+/g, " ").trim();
+    return line ? [clip(line, CALL_VALUE_CHARS)] : [];
+  }
+  if (typeof value === "number" || typeof value === "boolean")
+    return [key === undefined ? String(value) : `${key}=${value}`];
+  if (Array.isArray(value)) return value.flatMap((item) => callValues(item, key));
+  if (value !== null && typeof value === "object")
+    return Object.entries(value).flatMap(([name, item]) => callValues(item, name));
+  return [];
+}
+
+function describeCall(name: string, args: unknown): string {
+  const values = clip([...new Set(callValues(args))].join(" · "), CALL_TEXT_CHARS);
+  return values ? `${name}: ${values}` : name;
 }

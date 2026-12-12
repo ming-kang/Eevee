@@ -31,3 +31,34 @@ export function parseInboxNotice(text: string): InboxNotice | undefined {
   }));
   return pairs.length ? { status: "answered", kind: "question", pairs } : undefined;
 }
+
+const record = (value: unknown): Record<string, unknown> =>
+  value !== null && typeof value === "object" ? (value as Record<string, unknown>) : {};
+const strings = (value: unknown) =>
+  Array.isArray(value) && value.every((item) => typeof item === "string") ? value : undefined;
+
+export function inboxNoticeOf(data: unknown): InboxNotice | undefined {
+  const { type, kind, questions, answers, subject, response } = record(data);
+  if (typeof kind !== "string") return undefined;
+  if (type === "inbox_dismissed") return { status: "dismissed", kind };
+  if (type !== "inbox_answered") return undefined;
+  if (kind === "question") {
+    const asked = strings(questions);
+    const given = strings(answers) ?? [];
+    return asked
+      ? {
+          status: "answered",
+          kind,
+          pairs: asked.map((question, index) => ({ question, answer: given[index] ?? "" })),
+        }
+      : undefined;
+  }
+  if ((kind === "review" || kind === "failure") && typeof subject === "string")
+    return {
+      status: "answered",
+      kind,
+      subject,
+      response: typeof response === "string" ? response : "",
+    };
+  return undefined;
+}

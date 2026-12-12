@@ -178,8 +178,10 @@ const Message = memo(function Message({
   const time = chat ? formatMessageTime(item.at) : "";
   const className =
     item.kind === "user" ? "message user-message" : item.kind === "notice" ? "notice" : "message";
-  const inboxNotice = item.kind === "notice" ? parseInboxNotice(item.text) : undefined;
-  const workerNotice = chat && item.kind === "notice" && Boolean(item.ticketId) && !inboxNotice;
+  const inboxNotice =
+    item.kind === "notice" ? (item.inbox ?? parseInboxNotice(item.text)) : undefined;
+  const workerNotice =
+    chat && item.kind === "notice" && Boolean(item.reports?.length) && !inboxNotice;
   const stripTime =
     Boolean(time) &&
     chat &&
@@ -293,9 +295,10 @@ const Message = memo(function Message({
           )}
           {inboxNotice ? (
             <InboxReplyNotice notice={inboxNotice} />
-          ) : item.kind === "notice" && chat && item.ticketId ? (
+          ) : workerNotice ? (
             <WorkerReportNotice
               text={item.text}
+              meta={item.reports}
               time={time}
               labelFor={noticeLabelFor}
               onOpen={onOpenNotice}
@@ -347,7 +350,7 @@ const Message = memo(function Message({
           )}
         </p>
       )}
-      {openNotice && noticeLabel && !(chat && item.kind === "notice" && item.ticketId) && (
+      {openNotice && noticeLabel && !workerNotice && (
         <button type="button" className="notice-action" onClick={openNotice}>
           {noticeLabel} <ArrowRight />
         </button>

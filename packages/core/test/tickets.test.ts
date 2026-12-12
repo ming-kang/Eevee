@@ -277,7 +277,7 @@ test("opening a project recovers undelivered Ticket reports exactly once", async
         const ticket = doc.tickets.find((item) => item.id === created.id) as StoredTicket;
         ticket.status = "review";
         ticket.run = { n: 1, conversationId: 2, cwd: dir, startedAt: 1, updatedAt: 1 };
-        ticket.report = { text: "Recovered report.", editedPaths: [], at: Date.now() };
+        ticket.report = { text: "Recovered report.", editedPaths: ["src/a.ts"], at: Date.now() };
         await appendEvents(tx, [
           {
             type: "run.ended",
@@ -286,7 +286,7 @@ test("opening a project recovers undelivered Ticket reports exactly once", async
             data: {
               outcome: "review",
               preview: "Recovered report.",
-              editedCount: 0,
+              editedCount: 1,
               durationMs: 5,
             },
           },
@@ -306,7 +306,10 @@ test("opening a project recovers undelivered Ticket reports exactly once", async
         const entries = await project.router.entries({ order: "ascending" }, 100);
         const recovered = entries.items.filter((item) => item.kind === NOTICE_ENTRY_KIND);
         assert.equal(recovered.length, 1);
-        assert.equal(parseNoticeData(recovered[0]?.data)?.type, "ticket_report");
+        const data = parseNoticeData(recovered[0]?.data);
+        assert.equal(data?.type, "ticket_report");
+        assert.equal(data?.type === "ticket_report" && data.title, "Recovered");
+        assert.deepEqual(data?.type === "ticket_report" && data.editedPaths, ["src/a.ts"]);
       } finally {
         await project.close();
       }

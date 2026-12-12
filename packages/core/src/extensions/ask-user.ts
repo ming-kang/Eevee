@@ -2,13 +2,8 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { defineTool, type ToolExecutionResult } from "@earendil-works/pi-durable";
 import { arr, bool, obj, opt, type Static, str } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
-import {
-  type AskUserToolDetails,
-  InboxItemSchema,
-  InboxKindSchema,
-  InboxStatusSchema,
-} from "@eevee/protocol";
-import { type CreateInboxItemInput, createInboxItem } from "../inbox-ops.ts";
+import { type AskUserToolDetails, InboxKindSchema, InboxStatusSchema } from "@eevee/protocol";
+import { type CreateInboxItemInput, createInboxItem, formatInboxCreated } from "../inbox-ops.ts";
 import { projectToolError, toolErrorResult } from "./tool-result.ts";
 
 const AskUserOptionSchema = obj({
@@ -126,7 +121,6 @@ export function createAskUserTool() {
           kind: InboxKindSchema,
           status: InboxStatusSchema,
           ticketId: opt(str()),
-          item: InboxItemSchema,
         },
         { open: true },
       ),
@@ -165,21 +159,14 @@ export function createAskUserTool() {
 
         try {
           const item = await createInboxItem(api, input, context);
-          const ticketSuffix = item.ticketId === undefined ? "" : ` for ${item.ticketId}`;
           const details: AskUserToolDetails = { kind: "ask_user", item };
           return {
-            output: [
-              {
-                type: "text",
-                text: `Created ${item.kind} inbox item ${item.id}${ticketSuffix}. You do not need to wait; the user's response will arrive automatically when submitted.`,
-              },
-            ],
+            output: [{ type: "text", text: formatInboxCreated(item) }],
             structuredOutput: {
               inboxId: item.id,
               kind: item.kind,
               status: item.status,
               ...(item.ticketId === undefined ? {} : { ticketId: item.ticketId }),
-              item,
             },
             details,
           };

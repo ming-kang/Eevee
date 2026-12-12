@@ -1751,6 +1751,8 @@ test("conversation doc and Worker notice parsers, task helpers, and tightened MC
   };
 
   assert.equal(compile(TicketReportNoticeDataSchema).check(workerReport), true);
+  const describedReport = { ...workerReport, title: "Docs", editedPaths: ["README.md"] };
+  assert.deepEqual(parseNoticeData(describedReport), describedReport);
   assert.equal(compile(InboxAnsweredNoticeDataSchema).check(inboxAnsweredNotice), true);
   assert.equal(compile(InboxDismissedNoticeDataSchema).check(inboxDismissedNotice), true);
   for (const notice of [workerReport, inboxAnsweredNotice, inboxDismissedNotice]) {

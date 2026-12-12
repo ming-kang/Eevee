@@ -324,9 +324,39 @@ test("leafOf skips head markers, system, failed assistants, thinking, and memory
   const assistantLeaf = leafOf(richAssistant);
   assert.ok(assistantLeaf);
   assert.equal(assistantLeaf.kind, "assistant");
-  assert.equal(assistantLeaf.text, 'Checking file\n→ read {"path":"src/app.ts"}');
+  assert.equal(assistantLeaf.text, "Checking file\n→ read: src/app.ts");
   assert.equal(proseOf(assistantLeaf), "Checking file");
-  assert.equal(sourceOf(assistantLeaf), 'assistant: Checking file\n→ read {"path":"src/app.ts"}');
+  assert.equal(sourceOf(assistantLeaf), "assistant: Checking file\n→ read: src/app.ts");
+
+  const nestedCall = leafOf(
+    makeEntry(11, "pi.assistant", [
+      assistantMsg([
+        {
+          type: "toolCall",
+          id: "c5",
+          name: "ask_user",
+          arguments: {
+            kind: "question",
+            questions: [
+              {
+                question: "Which\nlayout?",
+                recommended: "Sections",
+                multiSelect: true,
+                options: [{ label: "Sections", description: "One per topic" }, "Table"],
+              },
+            ],
+          },
+        },
+        { type: "toolCall", id: "c6", name: "bash", arguments: { command: "x".repeat(400) } },
+      ]),
+    ]),
+  );
+  assert.equal(
+    nestedCall?.text.split("\n")[0],
+    "→ ask_user: question · Which layout? · Sections · multiSelect=true · One per topic · Table",
+  );
+  assert.equal(nestedCall?.text.includes("{"), false);
+  assert.ok((nestedCall?.text.split("\n")[1]?.length ?? 0) < 260);
 
   const toolErr = makeEntry(8, "pi.tool-result", [
     toolResultMsg("read", [{ type: "text", text: "ENOENT" }], true),

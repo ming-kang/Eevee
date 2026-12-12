@@ -1,3 +1,5 @@
+import type { TicketReportMeta } from "./transcript.ts";
+
 export type TicketReport = {
   ticketId: string;
   status: string;
@@ -39,7 +41,7 @@ function parseOne(part: string): TicketReport | undefined {
   return { ticketId, status, ...(title ? { title } : {}), body, edited, moreEdited };
 }
 
-export function parseTicketReports(text: string): TicketReport[] {
+function reportChunks(text: string): string[] {
   const chunks: string[] = [];
   for (const part of text.split(REPORT_SEPARATOR)) {
     if (HEADING_INLINE.test(part) || HEADING_LINE.test(part.split("\n", 1)[0] ?? ""))
@@ -47,5 +49,40 @@ export function parseTicketReports(text: string): TicketReport[] {
     else if (chunks.length > 0) chunks[chunks.length - 1] += REPORT_SEPARATOR + part;
     else return [];
   }
-  return chunks.flatMap((chunk) => parseOne(chunk) ?? []);
+  return chunks;
+}
+
+function described(report: TicketReport, chunk: string, meta?: TicketReportMeta): TicketReport {
+  if (!meta) return report;
+  const status = meta.status ?? report.status;
+  const heading = `Ticket ${meta.ticketId} [${status}]${meta.title ? ` ${meta.title}` : ""}:`;
+  const body = chunk.startsWith(heading)
+    ? (parseOne(`Ticket ${meta.ticketId} [${status}]:${chunk.slice(heading.length)}`)?.body ??
+      report.body)
+    : report.body;
+  return {
+    ...report,
+    status,
+    ...(meta.title ? { title: meta.title } : {}),
+    body,
+    ...(meta.editedPaths ? { edited: meta.editedPaths, moreEdited: 0 } : {}),
+  };
+}
+
+export function ticketReports(
+  text: string,
+  meta: readonly TicketReportMeta[] = [],
+): TicketReport[] {
+  const chunks = reportChunks(text);
+  return chunks.flatMap((chunk) => {
+    const report = parseOne(chunk);
+    if (!report) return [];
+    return [
+      described(
+        report,
+        chunk,
+        meta.find((item) => item.ticketId === report.ticketId),
+      ),
+    ];
+  });
 }

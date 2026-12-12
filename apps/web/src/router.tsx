@@ -20,6 +20,7 @@ import {
   FileText,
   Paperclip,
   Pencil,
+  Plus,
   Reply,
   Square,
   Ticket as TicketIcon,
@@ -36,7 +37,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { api, compactRouter, invalidateQueryCache, useAction, useQuery } from "./api.ts";
+import { api, compactRouter, useAction, useQuery } from "./api.ts";
 import {
   AttachmentPreview,
   type AttachmentPreviewContent,
@@ -71,13 +72,11 @@ import { useEscapeLayer } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 import { InboxQuestionDock } from "./inbox.tsx";
-import { ModelCascader } from "./model-picker.tsx";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import { usePickerPopover } from "./picker-popover.ts";
 import { workspaceUrl } from "./preview.ts";
 import { ProjectAvatar } from "./project-avatar.tsx";
 import { parseQuoteAnchor, type QuoteAnchor } from "./quote.ts";
-import { refreshReadiness } from "./readiness.tsx";
 import { RouterTaskStrip } from "./router-tasks.tsx";
 import { QuoteAnchorLabel } from "./selection-quote.tsx";
 import { showToast } from "./toast.tsx";
@@ -188,6 +187,7 @@ const ContextUsageMeter = memo(function ContextUsageMeter({
       modelOverrides: asRecord(policy.modelOverrides),
     },
   });
+  if (!state.visible) return null;
   return (
     <ContextMeterButton
       {...state}
@@ -339,12 +339,10 @@ const categoryIcons = { ticket: TicketIcon, file: File };
 
 const loadAvailableModels = (signal: AbortSignal) => api.listModels({ available: true, signal });
 
-const RouterModelPicker = memo(function RouterModelPicker({
-  model,
+const RouterModelSetup = memo(function RouterModelSetup({
   readiness,
   openModels,
 }: {
-  model?: ModelChoice;
   readiness?: RouterReadiness;
   openModels: (section: "models" | "providers") => void;
 }) {
@@ -353,46 +351,17 @@ const RouterModelPicker = memo(function RouterModelPicker({
     cacheKey: "models:available",
     staleTimeMs: 30_000,
   });
-  const { data: settings } = useQuery(api.getSettings, 0, true, {
-    cacheKey: "settings",
-    staleTimeMs: 30_000,
-  });
-  const action = useAction();
-  if (!data?.models.length) {
-    return (
-      <button
-        type="button"
-        className="composer-hint"
-        title={readiness && t(readiness.summary)}
-        onClick={() => openModels(readiness?.section ?? "providers")}
-      >
-        <span className="attention-dot" aria-hidden="true" />
-        {t("Set up model")}
-      </button>
-    );
-  }
+  if (!data || data.models.length) return null;
   return (
-    <ModelCascader
-      models={data.models}
-      value={settings?.models?.router ?? model ?? null}
-      placement="up"
-      manage={() => openModels("providers")}
-      disabled={action.busy}
-      onChange={(router) =>
-        void action.run(async () => {
-          try {
-            await api.patchSettings({ models: { router } });
-            invalidateQueryCache("settings");
-            refreshReadiness();
-          } catch (error) {
-            showToast(
-              "Could not set model",
-              error instanceof Error ? error.message : String(error),
-            );
-          }
-        })
-      }
-    />
+    <button
+      type="button"
+      className="composer-hint"
+      title={readiness && t(readiness.summary)}
+      onClick={() => openModels(readiness?.section ?? "providers")}
+    >
+      <span className="attention-dot" aria-hidden="true" />
+      {t("Set up model")}
+    </button>
   );
 });
 
@@ -1018,117 +987,7 @@ const Composer = memo(function Composer({
             })}
           </div>
         )}
-        <textarea
-          ref={textarea}
-          id="routerMessage"
-          name="routerMessage"
-          rows={1}
-          aria-label={t("Message Router")}
-          aria-controls={commands.length ? slashId : undefined}
-          placeholder={t("Message Router…")}
-          value={text}
-          readOnly={busy}
-          onChange={(event) => {
-            const next = event.target.value;
-            store.change((current) => ({ ...current, text: next }));
-            const query = slashQuery(next, event.target.selectionStart);
-            setSlash(query);
-            setReference(
-              query === undefined ? referenceAt(next, event.target.selectionStart) : undefined,
-            );
-            setActive(0);
-          }}
-          onPaste={(event) => {
-            if (busy) return;
-            const images = Array.from(event.clipboardData.files).filter((file) =>
-              file.type.startsWith("image/"),
-            );
-            if (images.length) {
-              event.preventDefault();
-              addFiles(images);
-              setReference(undefined);
-              setSlash(undefined);
-              return;
-            }
-            const pasted = event.clipboardData.getData("text/plain");
-            if (!isLongPaste(pasted)) return;
-            event.preventDefault();
-            setReference(undefined);
-            setSlash(undefined);
-            if (picker.busy) return;
-            if (attachments.length >= MAX_MESSAGE_ATTACHMENTS) {
-              void picker.run(async () => {
-                throw new Error(t("Remove an attachment before pasting long text."));
-              });
-              return;
-            }
-            store.change((current) => ({
-              ...current,
-              attachments: [
-                ...current.attachments,
-                { kind: "paste", name: t("Pasted text"), text: pasted },
-              ],
-            }));
-          }}
-          onSelect={(event) => {
-            if (reference) setReference(referenceAt(text, event.currentTarget.selectionStart));
-            if (slashOpen && event.currentTarget.selectionStart !== text.length)
-              setSlash(undefined);
-          }}
-          onFocus={() => setFocused(true)}
-          onBlur={() => {
-            setFocused(false);
-            setReference(undefined);
-            setSlash(undefined);
-          }}
-          onCompositionEnd={() => compositionGuard.markCompositionEnd()}
-          onKeyDown={(event) => {
-            if (compositionGuard.swallowKeyDown(event.key)) {
-              event.preventDefault();
-              return;
-            }
-            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-            if (count && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
-              event.preventDefault();
-              setActive((selected + (event.key === "ArrowDown" ? 1 : -1) + count) % count);
-              return;
-            }
-            if (event.key === "Tab" && !event.shiftKey) {
-              const command = commands[selected];
-              const item = suggestions[selected];
-              if (command) {
-                event.preventDefault();
-                insertSlash(command);
-              } else if (item) {
-                event.preventDefault();
-                insert(item);
-              }
-              return;
-            }
-            if (event.key === "Enter") {
-              const command = commands[selected];
-              const item = suggestions[selected];
-              if (command) {
-                event.preventDefault();
-                insertSlash(command);
-              } else if (item) {
-                event.preventDefault();
-                insert(item);
-              } else if (
-                resolveEnterAction({
-                  shift: event.shiftKey,
-                  mod: event.metaKey || event.ctrlKey,
-                  pref: readSendShortcut(),
-                  coarsePointer: window.matchMedia("(pointer: coarse)").matches,
-                }) === "send"
-              ) {
-                event.preventDefault();
-                send();
-              }
-            }
-          }}
-        />
-        <div className="composer-footer">
+        <div className="composer-row">
           <input
             ref={files}
             id="routerAttachments"
@@ -1144,15 +1003,126 @@ const Composer = memo(function Composer({
           />
           <button
             type="button"
-            className="icon"
+            className="icon composer-attach"
             aria-label={t("Attach files")}
+            title={t("Attach files")}
             disabled={picker.busy || busy}
             onClick={() => files.current?.click()}
           >
-            <Paperclip />
+            <Plus />
           </button>
-          <RouterModelPicker model={model} readiness={readiness} openModels={openModels} />
+          <textarea
+            ref={textarea}
+            id="routerMessage"
+            name="routerMessage"
+            rows={1}
+            aria-label={t("Message Router")}
+            aria-controls={commands.length ? slashId : undefined}
+            placeholder={t("Message Router…")}
+            value={text}
+            readOnly={busy}
+            onChange={(event) => {
+              const next = event.target.value;
+              store.change((current) => ({ ...current, text: next }));
+              const query = slashQuery(next, event.target.selectionStart);
+              setSlash(query);
+              setReference(
+                query === undefined ? referenceAt(next, event.target.selectionStart) : undefined,
+              );
+              setActive(0);
+            }}
+            onPaste={(event) => {
+              if (busy) return;
+              const images = Array.from(event.clipboardData.files).filter((file) =>
+                file.type.startsWith("image/"),
+              );
+              if (images.length) {
+                event.preventDefault();
+                addFiles(images);
+                setReference(undefined);
+                setSlash(undefined);
+                return;
+              }
+              const pasted = event.clipboardData.getData("text/plain");
+              if (!isLongPaste(pasted)) return;
+              event.preventDefault();
+              setReference(undefined);
+              setSlash(undefined);
+              if (picker.busy) return;
+              if (attachments.length >= MAX_MESSAGE_ATTACHMENTS) {
+                void picker.run(async () => {
+                  throw new Error(t("Remove an attachment before pasting long text."));
+                });
+                return;
+              }
+              store.change((current) => ({
+                ...current,
+                attachments: [
+                  ...current.attachments,
+                  { kind: "paste", name: t("Pasted text"), text: pasted },
+                ],
+              }));
+            }}
+            onSelect={(event) => {
+              if (reference) setReference(referenceAt(text, event.currentTarget.selectionStart));
+              if (slashOpen && event.currentTarget.selectionStart !== text.length)
+                setSlash(undefined);
+            }}
+            onFocus={() => setFocused(true)}
+            onBlur={() => {
+              setFocused(false);
+              setReference(undefined);
+              setSlash(undefined);
+            }}
+            onCompositionEnd={() => compositionGuard.markCompositionEnd()}
+            onKeyDown={(event) => {
+              if (compositionGuard.swallowKeyDown(event.key)) {
+                event.preventDefault();
+                return;
+              }
+              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+              if (count && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+                event.preventDefault();
+                setActive((selected + (event.key === "ArrowDown" ? 1 : -1) + count) % count);
+                return;
+              }
+              if (event.key === "Tab" && !event.shiftKey) {
+                const command = commands[selected];
+                const item = suggestions[selected];
+                if (command) {
+                  event.preventDefault();
+                  insertSlash(command);
+                } else if (item) {
+                  event.preventDefault();
+                  insert(item);
+                }
+                return;
+              }
+              if (event.key === "Enter") {
+                const command = commands[selected];
+                const item = suggestions[selected];
+                if (command) {
+                  event.preventDefault();
+                  insertSlash(command);
+                } else if (item) {
+                  event.preventDefault();
+                  insert(item);
+                } else if (
+                  resolveEnterAction({
+                    shift: event.shiftKey,
+                    mod: event.metaKey || event.ctrlKey,
+                    pref: readSendShortcut(),
+                    coarsePointer: window.matchMedia("(pointer: coarse)").matches,
+                  }) === "send"
+                ) {
+                  event.preventDefault();
+                  send();
+                }
+              }
+            }}
+          />
           <div className="composer-actions">
+            <RouterModelSetup readiness={readiness} openModels={openModels} />
             <ContextUsageMeter
               provider={model?.provider}
               modelId={model?.modelId}
@@ -1192,9 +1162,9 @@ const Composer = memo(function Composer({
           </div>
         </div>
       </fieldset>
-      {(gateFlash || hintTip || (!text && !attachments.length && !replyQuote)) && (
+      {(gateFlash || hintTip) && (
         <p className="composer-tips" role={gateFlash ? "status" : undefined}>
-          {gateFlash ?? hintTip ?? t("Type / for commands, @ to reference tickets and files")}
+          {gateFlash ?? hintTip}
         </p>
       )}
       <ErrorLine

@@ -48,35 +48,54 @@ export type CreateInboxItemInput =
       readonly detail?: string;
     };
 
+const aboutTicket = (item: InboxItem) =>
+  item.ticketId === undefined ? "" : ` about Ticket ${item.ticketId}`;
+
+const INBOX_KIND_LABELS = {
+  question: "question",
+  review: "review request",
+  failure: "failure report",
+} as const satisfies Record<InboxItem["kind"], string>;
+
 export function formatInboxAnsweredNotice(item: InboxItem): string {
-  const ticketSuffix = item.ticketId === undefined ? "" : ` (${item.ticketId})`;
+  const about = aboutTicket(item);
   if (item.payload.kind === "question") {
-    const lines = [`User answered inbox item ${item.id}${ticketSuffix}:`];
+    const { items } = item.payload;
     const answers = item.payload.answers ?? [];
-    for (let i = 0; i < item.payload.items.length; i += 1) {
-      const q = item.payload.items[i];
-      if (q === undefined) continue;
-      lines.push(`${i + 1}. ${q.question}\n   Answer: ${answers[i] ?? ""}`);
-    }
+    const lines = [
+      `The user answered your ${items.length === 1 ? "question" : "questions"}${about}:`,
+    ];
+    items.forEach((question, index) => {
+      lines.push(`${index + 1}. ${question.question}\n   Answer: ${answers[index] ?? ""}`);
+    });
     return lines.join("\n");
   }
   if (item.payload.kind === "review") {
     return [
-      `User responded to review inbox item ${item.id}${ticketSuffix}:`,
+      `The user replied to your review request${about}:`,
       `Summary: ${item.payload.summary}`,
       `Response: ${item.payload.response ?? ""}`,
     ].join("\n");
   }
   return [
-    `User responded to failure inbox item ${item.id}${ticketSuffix}:`,
+    `The user replied to your failure report${about}:`,
     `Failure: ${item.payload.message}`,
     `Response: ${item.payload.response ?? ""}`,
   ].join("\n");
 }
 
 export function formatInboxDismissedNotice(item: InboxItem): string {
-  const ticketSuffix = item.ticketId === undefined ? "" : ` (${item.ticketId})`;
-  return `User dismissed ${item.kind} inbox item ${item.id}${ticketSuffix}.`;
+  return `The user dismissed your ${INBOX_KIND_LABELS[item.kind]}${aboutTicket(item)}.`;
+}
+
+export function formatInboxCreated(item: InboxItem): string {
+  return `Added your ${INBOX_KIND_LABELS[item.kind]}${aboutTicket(item)} to the Inbox. You do not need to wait; the user's response will arrive automatically.`;
+}
+
+function answeredNoticeContext(payload: InboxPayload) {
+  if (payload.kind === "question")
+    return { questions: payload.items.map((question) => question.question) };
+  return { subject: payload.kind === "review" ? payload.summary : payload.message };
 }
 
 export async function createInboxItem(
@@ -347,6 +366,7 @@ export async function answerInboxItem(
         ...(result.ticketId === undefined ? {} : { ticketId: result.ticketId }),
         ...(answers === undefined ? {} : { answers: [...answers] }),
         ...(response === undefined ? {} : { response }),
+        ...answeredNoticeContext(result.payload),
       },
       requestId: `eevee.inbox.answered:${result.id}`,
       onAbort: "keep",

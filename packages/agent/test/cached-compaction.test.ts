@@ -173,7 +173,7 @@ test("keptStart formats user/assistant previews, truncates at 400 chars, and cou
 
   const toolBoundary = keptStart(conversation, [reply, tailDuplicate]);
   assert.deepEqual(toolBoundary, {
-    text: 'checking\n[tool call: read {"path":"a.ts"}]',
+    text: "checking\n[tool call: read a.ts]",
     fromEnd: 1,
     count: 2,
   });
@@ -191,13 +191,13 @@ test("keptStart formats user/assistant previews, truncates at 400 chars, and cou
 
 test("summaryInstruction includes kept-start, occurrence disambiguation, tool call note, and focus", () => {
   const prompt = summaryInstruction(
-    { text: '[tool call: read {"path":"a.ts"}]', fromEnd: 2, count: 4 },
+    { text: "[tool call: read a.ts]", fromEnd: 2, count: 4 },
     "keep error traces",
   );
   assert.ok(prompt.includes("followed by the last 4 messages"));
   assert.ok(prompt.includes("occurrence 2, counting backward"));
   assert.ok(prompt.includes("Tool calls are written as [tool call: name arguments]."));
-  assert.ok(prompt.includes('<kept-start>\n[tool call: read {"path":"a.ts"}]\n</kept-start>'));
+  assert.ok(prompt.includes("<kept-start>\n[tool call: read a.ts]\n</kept-start>"));
   assert.ok(prompt.includes("Additional focus from the user:\nkeep error traces"));
 });
 

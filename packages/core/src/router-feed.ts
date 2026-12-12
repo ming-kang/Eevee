@@ -29,6 +29,9 @@ function isUrgent(event: RunEnded): boolean {
   return event.data.outcome !== "review";
 }
 
+const reportsEdits = (event: RunEnded) =>
+  event.data.outcome !== "failed" && event.data.outcome !== "stopped";
+
 function reportBody(ticket: StoredTicket | undefined, event: RunEnded): string {
   const { outcome } = event.data;
   if (outcome === "failed") {
@@ -145,6 +148,7 @@ export class RouterFeed {
       const parts = found.flatMap(({ event, ticket }) => {
         const conversationId = event.data.reportRef?.conversationId ?? ticket?.run?.conversationId;
         if (event.ticketId === undefined || conversationId === undefined) return [];
+        const editedPaths = reportsEdits(event) ? (ticket?.report?.editedPaths ?? []) : [];
         const report: TicketReportNoticeData = {
           type: "ticket_report",
           ticketId: event.ticketId,
@@ -153,6 +157,8 @@ export class RouterFeed {
           ...(event.data.reportRef === undefined
             ? {}
             : { answerEntryId: event.data.reportRef.entryId }),
+          ...(ticket === undefined ? {} : { title: ticket.title }),
+          ...(editedPaths.length ? { editedPaths: [...editedPaths] } : {}),
         };
         const heading = ticketReportHeading({
           ticketId: event.ticketId,

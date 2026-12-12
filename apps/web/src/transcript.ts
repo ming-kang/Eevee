@@ -6,6 +6,7 @@ import {
   type ParsedConversationLive,
   parseFilePart,
 } from "@eevee/protocol";
+import { type InboxNotice, inboxNoticeOf } from "./inbox-notice.ts";
 import { isConversationBlobUrl } from "./preview.ts";
 import { settledTps } from "./tps.ts";
 
@@ -63,6 +64,8 @@ export type Prose = {
   model?: string;
   durationMs?: number;
   ticketId?: string;
+  reports?: TicketReportMeta[];
+  inbox?: InboxNotice;
   taskId?: string;
   from?: "router";
   thinking?: string;
@@ -72,6 +75,37 @@ export type Prose = {
   tokens?: number;
   completion?: "length" | "aborted" | "empty";
 };
+
+export type TicketReportMeta = {
+  ticketId: string;
+  status?: string;
+  title?: string;
+  editedPaths?: string[];
+};
+
+function reportMeta(value: unknown): TicketReportMeta | undefined {
+  const { ticketId, status, title, editedPaths } = asRecord(value);
+  if (typeof ticketId !== "string" || !ticketId) return undefined;
+  return {
+    ticketId,
+    ...(typeof status === "string" ? { status } : {}),
+    ...(typeof title === "string" && title ? { title } : {}),
+    ...(Array.isArray(editedPaths)
+      ? { editedPaths: editedPaths.filter((path): path is string => typeof path === "string") }
+      : {}),
+  };
+}
+
+function ticketReportsOf(data: unknown): TicketReportMeta[] {
+  const record = asRecord(data);
+  const list =
+    record.type === "ticket_report"
+      ? [record]
+      : record.type === "ticket_reports" && Array.isArray(record.reports)
+        ? record.reports
+        : [];
+  return list.flatMap((report) => reportMeta(report) ?? []);
+}
 
 type UserReference = { kind: "file" | "ticket"; label: string; detail?: string };
 
@@ -371,15 +405,18 @@ function reduceMessagesSlice(
       }
     } else if (notice) {
       if (text.trim()) {
-        const { type, ticketId, taskId } = asRecord(data);
+        const { type, taskId } = asRecord(data);
+        const reports = ticketReportsOf(data);
+        const single = type === "ticket_report" ? reports[0] : undefined;
+        const inbox = inboxNoticeOf(data);
         items.push({
           kind: "notice",
           key,
           text,
           ...(at !== undefined ? { at } : {}),
-          ...(type === "ticket_report" && typeof ticketId === "string" && ticketId
-            ? { ticketId }
-            : {}),
+          ...(single ? { ticketId: single.ticketId } : {}),
+          ...(reports.length ? { reports } : {}),
+          ...(inbox ? { inbox } : {}),
           ...(kind === "eevee.task-notification" && typeof taskId === "string" && taskId
             ? { taskId }
             : {}),

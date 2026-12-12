@@ -572,11 +572,43 @@ test("carries the ticket ID only from structured ticket report notices", () => {
       { ...notice, id: 3, data: { type: "ticket_report", ticketId: 1 } },
     ]),
     [
-      { kind: "notice", key: "1:0", text: "Ticket finished", ticketId: "tk-00000001" },
+      {
+        kind: "notice",
+        key: "1:0",
+        text: "Ticket finished",
+        ticketId: "tk-00000001",
+        reports: [{ ticketId: "tk-00000001" }],
+      },
       { kind: "notice", key: "2:0", text: "Ticket finished" },
       { kind: "notice", key: "3:0", text: "Ticket finished" },
     ],
   );
+});
+
+test("keeps every Ticket from a batched report notice", () => {
+  const notice = entry(1, [{ role: "user", content: "Two tickets finished" }], "eevee.notice");
+  const [item] = reduceTranscript([
+    {
+      ...notice,
+      data: {
+        type: "ticket_reports",
+        reports: [
+          { type: "ticket_report", ticketId: "tk-00000001", status: "review", title: "Docs" },
+          { type: "ticket_report", ticketId: "tk-00000002", status: "failed" },
+          { type: "ticket_report", ticketId: 3, status: "review" },
+        ],
+      },
+    },
+  ]);
+  assert.deepEqual(item, {
+    kind: "notice",
+    key: "1:0",
+    text: "Two tickets finished",
+    reports: [
+      { ticketId: "tk-00000001", status: "review", title: "Docs" },
+      { ticketId: "tk-00000002", status: "failed" },
+    ],
+  });
 });
 
 test("preserves image-only user turns and images alongside user text", () => {

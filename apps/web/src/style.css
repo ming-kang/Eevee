@@ -737,9 +737,9 @@
   .queue-editing .button { @apply min-h-6 px-2 text-xs; }
   .composer-tips { @apply px-4 pt-2 text-center text-xs text-caption; }
   .composer-box {
-    @apply relative min-w-0 border-0 pt-2;
+    @apply relative min-w-0 border-0;
     --ev-stroke-color: var(--ev-border);
-    border-radius: var(--ev-radius-panel);
+    border-radius: 1.375rem;
     background: var(--ev-input);
     box-shadow: var(--ev-shadow-soft);
     transition: box-shadow var(--ev-fast) var(--ev-ease-out);
@@ -748,7 +748,7 @@
   .composer-drop-label { @apply pointer-events-none absolute right-3 top-3 z-20 flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium text-accent; background: var(--ev-raised); box-shadow: var(--ev-shadow-panel); }
   .composer-drop-label svg, .stop-router svg { @apply size-3.5; }
   .composer-reply {
-    @apply mx-2 mt-0.5 mb-1 flex min-w-0 items-start gap-2 rounded-2xl px-3 py-2;
+    @apply mx-2 mt-2 mb-0 flex min-w-0 items-start gap-2 rounded-2xl px-3 py-2;
     background: var(--ev-code-bg);
     box-shadow: inset 0 0 0 var(--ev-hairline) var(--ev-border-faint);
   }
@@ -765,23 +765,23 @@
   .composer-reply-dismiss { @apply inline-flex size-6 shrink-0 items-center justify-center rounded-lg text-subtle can-hover-or-open:text-ink; }
   .composer-reply-dismiss:hover { background: var(--ev-hover); }
   .composer-reply-dismiss > svg { @apply size-3.5; }
+  .composer-row { @apply flex items-end gap-1 p-1.5; }
   .composer-box textarea {
-    @apply block max-h-80 min-h-9 w-full resize-none rounded-none border-0 bg-transparent py-1 pr-3 pl-4 outline-none;
+    @apply block max-h-80 min-h-8 min-w-0 flex-1 resize-none rounded-none border-0 bg-transparent px-1.5 py-1 outline-none;
     font-family: var(--ev-font-system-sans);
     font-size: var(--ev-ui-size);
     line-height: calc(var(--ev-ui-size) + 10px);
     caret-color: var(--ev-accent);
   }
   .composer-box textarea:focus-visible { box-shadow: none; }
-  .composer-footer { @apply flex items-center gap-2 px-2 pt-3 pb-2; }
-  .composer-footer > .icon:first-of-type { @apply rounded-full text-ink; corner-shape: round; background: var(--ev-fill); }
-  .composer-footer > .icon:first-of-type:is(:hover, [aria-expanded="true"]):not(:disabled) { background: var(--ev-selected); }
-  .composer-footer .picker-trigger { @apply h-7 rounded-lg px-2 text-[13px] font-medium text-muted; }
-  .composer-actions { display: contents; }
-  .composer-actions::before { content: ""; flex: 1; }
+  .composer-attach.icon { @apply size-8 shrink-0 rounded-full text-subtle; corner-shape: round; }
+  .composer-attach.icon:is(:hover, [aria-expanded="true"]):not(:disabled) { @apply text-ink; }
+  .composer-attach svg { @apply size-[18px]; }
+  .composer-actions { @apply flex shrink-0 items-center gap-1; }
   .composer-actions > .icon, .send-gate-wrap > .icon { @apply size-8 shrink-0 rounded-full; corner-shape: round; }
   .send-router.primary.icon { background: var(--ev-accent); color: var(--ev-accent-fg); }
   .send-router.primary.icon:is(:hover, [aria-expanded="true"]):not(:disabled) { background: var(--ev-accent-hover); color: var(--ev-accent-fg); }
+  .send-router.primary.icon:disabled { @apply text-subtle opacity-100; background: var(--ev-fill); }
   .send-gate-wrap { @apply inline-flex shrink-0; }
   .composer-hint { @apply flex h-8 min-w-0 items-center gap-1.5 truncate rounded-lg px-2 text-xs text-subtle can-hover-or-open:text-ink; }
   .composer-hint:is(:hover, [aria-expanded="true"]) { background: var(--ev-hover); }
@@ -796,8 +796,7 @@
   }
   @container (max-width: 319px) {
     .context-meter { display: none; }
-    .composer-footer { @apply gap-0.5 px-1 pb-1; }
-    .composer-box textarea { @apply px-2; }
+    .composer-row { @apply gap-0.5 p-1; }
   }
   .pending-inbox { @apply relative flex min-h-9 items-center gap-2 border-b border-line px-(--ev-gutter) text-left text-xs font-medium text-ink tabular-nums transition-colors; background: var(--ev-sidebar); }
   .pending-inbox:hover { background: var(--ev-fill); }
@@ -820,7 +819,7 @@
   button.quote-anchor { @apply rounded-sm text-left transition-colors can-hover-or-open:text-accent; }
   button.quote-anchor:hover > svg { color: var(--ev-accent); }
 
-  .attachments { @apply flex flex-wrap gap-2 px-3 pt-1 pb-1; }
+  .attachments { @apply flex flex-wrap gap-2 px-3 pt-2.5 pb-0; }
   .attachment { @apply inline-flex min-w-0 max-w-full items-center gap-1 rounded-xl border border-line py-1 pr-1 pl-2 text-xs; background: var(--ev-canvas); }
   .attachment-open { @apply inline-flex min-w-0 items-center gap-1.5 rounded-md text-left can-hover-or-open:text-accent; }
   .attachment-open img { @apply size-8 shrink-0 rounded object-cover; }
@@ -1130,7 +1129,17 @@
   .ticket-context-body .markdown { @apply text-sm; }
   .ticket-banner-label { @apply mr-2 font-medium text-subtle; }
   .ticket-banner { @apply max-h-[15dvh] overflow-auto rounded-xl px-3 py-2 wrap-anywhere text-xs leading-relaxed text-muted; background: var(--ev-code-bg); box-shadow: inset 0 0 0 var(--ev-hairline) var(--ev-border-faint); }
-  .worker-composer { @apply flex shrink-0 items-center gap-2 border-t border-line bg-canvas p-2.5; }
+  .worker-composer {
+    @apply mx-3 mb-3 flex shrink-0 items-center gap-1 p-1.5 pl-3;
+    --ev-stroke-color: var(--ev-border);
+    border-radius: 1.375rem;
+    background: var(--ev-input);
+    box-shadow: var(--ev-shadow-soft);
+  }
+  .worker-composer > input { @apply h-8 min-w-0 flex-1 border-0 bg-transparent px-0 shadow-none outline-none; }
+  .worker-composer > input:focus-visible { box-shadow: none; }
+  .worker-composer > .icon { @apply size-8 shrink-0 rounded-full; corner-shape: round; }
+  .worker-composer > .primary.icon:disabled { @apply text-subtle opacity-100; background: var(--ev-fill); }
   .worker-row { @apply mb-2 min-h-12 border border-line bg-canvas px-3; border-radius: var(--ev-radius-card); }
   .worker-row:is(:hover, [aria-expanded="true"]) { background: var(--ev-hover); }
   .worker-execution { @apply border-t border-line; }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseTicketReports } from "./ticket-report.ts";
+import { ticketReports } from "./ticket-report.ts";
 
 test("splits a Worker report into its title, status, body, and edited files", () => {
   const text = [
@@ -16,7 +16,7 @@ test("splits a Worker report into its title, status, body, and edited files", ()
     "",
     "Edited (edit/write): src/env.js, src/config.js (+3 more)",
   ].join("\n");
-  assert.deepEqual(parseTicketReports(text), [
+  assert.deepEqual(ticketReports(text), [
     {
       ticketId: "tk-1",
       status: "review",
@@ -33,7 +33,7 @@ test("reads inline failure reasons and several reports in one notice", () => {
     "Ticket tk-1 [failed] Add tests: model_error (rate limited)\n\n---\n\n" +
     "Ticket tk-2 [stopped]: stopped by the user from the board.";
   assert.deepEqual(
-    parseTicketReports(text).map(({ ticketId, status, title, body, edited }) => [
+    ticketReports(text).map(({ ticketId, status, title, body, edited }) => [
       ticketId,
       status,
       title,
@@ -48,5 +48,35 @@ test("reads inline failure reasons and several reports in one notice", () => {
 });
 
 test("leaves notices that are not Ticket reports alone", () => {
-  assert.deepEqual(parseTicketReports("Worker a finished:\n\nFirst."), []);
+  assert.deepEqual(ticketReports("Worker a finished:\n\nFirst."), []);
+});
+
+test("prefers the notice's structured title and full edited list over the text", () => {
+  const text =
+    "Ticket tk-1 [failed] Fix: parser: model_error (rate limited)\n\n---\n\n" +
+    "Ticket tk-2 [review] Docs:\n\nUpdated.\n\nEdited (edit/write): a.md (+2 more)";
+  assert.deepEqual(
+    ticketReports(text, [
+      { ticketId: "tk-1", status: "failed", title: "Fix: parser" },
+      { ticketId: "tk-2", status: "review", title: "Docs", editedPaths: ["a.md", "b.md", "c.md"] },
+    ]),
+    [
+      {
+        ticketId: "tk-1",
+        status: "failed",
+        title: "Fix: parser",
+        body: "model_error (rate limited)",
+        edited: [],
+        moreEdited: 0,
+      },
+      {
+        ticketId: "tk-2",
+        status: "review",
+        title: "Docs",
+        body: "Updated.",
+        edited: ["a.md", "b.md", "c.md"],
+        moreEdited: 0,
+      },
+    ],
+  );
 });

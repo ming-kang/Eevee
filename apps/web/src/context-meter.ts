@@ -1,3 +1,5 @@
+const CONTEXT_METER_VISIBLE_PERCENT = 50;
+
 export function contextMeterState({
   used,
   contextWindow,
@@ -27,10 +29,12 @@ export function contextMeterState({
     typeof reserve === "number" && reserve > 0 && reserve < contextWindow
       ? contextWindow - reserve
       : contextWindow;
+  const percent = Math.min(100, Math.round((used / limit) * 100));
   return {
     limit,
-    percent: Math.min(100, Math.round((used / limit) * 100)),
+    percent,
     warm: compacting || (compactionPolicy.enabled !== false && used >= limit * 0.9),
     capped: limit < contextWindow,
+    visible: compacting || percent >= CONTEXT_METER_VISIBLE_PERCENT,
   };
 }

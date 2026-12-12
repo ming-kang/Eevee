@@ -45,9 +45,12 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - On touch devices, message actions (copy, reply, retry) stay visible below each message instead of waiting for hover.
 - Inbox questions show options as selectable cards with the Router's recommendation marked, and the free-text field reads "Other…". Your answers appear in the conversation as a question-and-answer card instead of the raw notice text, and the Inbox pane matches the chat width.
 - Settings → Providers keeps a single primary action per view, with lighter header actions; Settings → Skills shows each skill's description and explains the Model / User / Disable modes on hover; Settings → MCP shows the server form only when adding or editing a server.
+- The composer is one row: attach, message, send. The model picker moved out of it (pick the Router model in Settings → Models), the hint line below it is gone, and the context meter only appears past half the budget or while compacting. The Ticket composer uses the same style.
+- What the model reads is plainer: Inbox notices and the `ask_user` result no longer carry internal Inbox ids, memory and compaction inputs show tool calls as readable text instead of JSON, and `ask_user`'s code mode result drops the full Inbox item.
 - Chinese UI copy is shorter and more consistent: "Changes" and "Diff" replace 已变更 and 差异, token counts read "2.7万 token", Compact stays in English, and Today shows "12月12日周六" instead of an ISO date.
 
 ### Fixed
+- Ticket reports that arrive together in one Router notice now show as separate cards instead of raw text; report notices also carry the Ticket title and edited files, so the cards no longer depend on parsing the notice text.
 - Avoided Node.js `DEP0190` deprecation warning in `ev update` on Windows by invoking `ComSpec` (`cmd.exe /d /c`) directly instead of `spawnSync(..., { shell: true })`.
 - Corrected the Chinese localization of the `Lagoon` theme preset to `潟湖`.
 - Streaming output no longer pulls the conversation back to the bottom as you start scrolling up, and in Safari the Enter that confirms an IME composition no longer sends the message.

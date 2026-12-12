@@ -5,7 +5,8 @@ import { TicketStatusChip } from "./board-shared.tsx";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import type { QuoteAnchor } from "./quote.ts";
-import { parseTicketReports, type TicketReport } from "./ticket-report.ts";
+import { type TicketReport, ticketReports } from "./ticket-report.ts";
+import type { TicketReportMeta } from "./transcript.ts";
 
 const LONG_REPORT_CHARS = 320;
 const EDITED_PREVIEW = 4;
@@ -156,6 +157,7 @@ function ReportCard({
 
 export function WorkerReportNotice({
   text,
+  meta,
   time,
   labelFor,
   onOpen,
@@ -163,20 +165,21 @@ export function WorkerReportNotice({
   fallback,
 }: {
   text: string;
+  meta?: readonly TicketReportMeta[];
   time?: string;
   labelFor?: (ticketId: string) => string | undefined;
   onOpen?: (ticketId: string) => void;
   openFile?: (anchor: QuoteAnchor) => void;
   fallback: ReactNode;
 }) {
-  const reports = parseTicketReports(text);
+  const reports = ticketReports(text, meta);
   if (reports.length === 0) return fallback;
-  return reports.map((report, index) => (
+  return reports.map((report) => (
     <ReportCard
       key={`${report.ticketId}:${report.status}`}
       report={report}
       openLabel={labelFor?.(report.ticketId)}
-      time={index === 0 ? time : undefined}
+      time={time}
       onOpen={onOpen}
       openFile={openFile}
     />
