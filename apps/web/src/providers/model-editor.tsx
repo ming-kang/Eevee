@@ -399,7 +399,7 @@ export function ModelEditor({
         <div className="settings-actions">
           {(model?.isCustom || model?.hasOverride) && (
             <button
-              className="button settings-danger mr-auto"
+              className="button danger mr-auto"
               type="button"
               disabled={busy}
               onClick={() => {

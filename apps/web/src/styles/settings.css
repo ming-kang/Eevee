@@ -150,10 +150,8 @@
   .settings-actions .button, .settings-actions .primary { @apply gap-1 px-2 text-xs; }
   .settings-split-head .settings-actions .button { @apply border-transparent text-muted; }
   .settings-split-head .settings-actions .button:hover:not(:disabled) { @apply text-ink; }
-  .settings-split-head .settings-actions .settings-danger { color: var(--ev-danger); }
-  .settings-split-add { @apply justify-center; }
-  .settings-danger { color: var(--ev-danger); }
-  .settings-danger:hover { background: var(--ev-danger-soft); }
+  .settings-split-head .settings-actions .button.danger,
+  .settings-split-head .settings-actions .button.danger:hover:not(:disabled) { color: var(--ev-danger); }
   .provider-diagnostics {
     @apply rounded-lg px-3 py-2 text-xs break-words;
     color: var(--ev-warning-fg);
@@ -287,7 +285,7 @@
   .compat-textarea { @apply w-full font-mono text-xs; }
   .compat-input[aria-invalid="true"], .compat-textarea[aria-invalid="true"], .provider-modal textarea[aria-invalid="true"] { border-color: var(--ev-danger); }
   .field-error { @apply col-span-full text-xs; color: var(--ev-danger); }
-  .compat-remove { @apply size-6; }
+  .icon.compat-remove { @apply size-6; }
   .compat-remove svg { @apply size-3.5; }
   .compat-inherited { @apply opacity-70; }
   .compat-inherited .compat-key { text-decoration: none; }

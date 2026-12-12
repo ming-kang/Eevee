@@ -35,7 +35,7 @@ export function ProvidersTab() {
   return (
     <div className="settings-split">
       <aside className="settings-split-list" aria-label={t("Providers")}>
-        <button type="button" className="button settings-split-add" onClick={() => setAdded(true)}>
+        <button type="button" className="button" onClick={() => setAdded(true)}>
           <Plus /> {t("Add provider")}
         </button>
         <div className="settings-search">
@@ -225,7 +225,7 @@ function ProviderPane({
           {removable && (
             <button
               type="button"
-              className="button settings-danger"
+              className="button danger"
               disabled={action.busy}
               onClick={() => setConfirm(!confirm)}
             >
@@ -255,7 +255,7 @@ function ProviderPane({
             </button>
             <button
               type="button"
-              className="button settings-danger"
+              className="button danger"
               disabled={action.busy}
               onClick={() =>
                 void action.run(async () => {

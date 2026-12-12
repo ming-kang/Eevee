@@ -81,7 +81,7 @@ export function McpServerPane({
           {config && (
             <button
               type="button"
-              className="button settings-danger"
+              className="button danger"
               disabled={action.busy}
               onClick={() => setConfirming(true)}
             >

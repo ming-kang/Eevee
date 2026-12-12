@@ -32,11 +32,7 @@ export function McpTab() {
   return (
     <div className="settings-split">
       <aside className="settings-split-list" aria-label={t("MCP")}>
-        <button
-          type="button"
-          className="button settings-split-add"
-          onClick={() => setSelection(null)}
-        >
+        <button type="button" className="button" onClick={() => setSelection(null)}>
           <Plus /> {t("New server")}
         </button>
         <div className="settings-list scroll">
