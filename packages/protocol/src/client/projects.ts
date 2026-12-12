@@ -325,9 +325,13 @@ export function createProjectsClient(transport: HttpTransport) {
       signal?: AbortSignal,
     ): Promise<MemorySearchResponse> {
       const qs = new URLSearchParams({ q: query });
+      if (options?.order !== undefined) qs.set("order", options.order);
       if (options?.before !== undefined) qs.set("before", String(options.before));
+      if (options?.snapshot !== undefined) qs.set("snapshot", String(options.snapshot));
+      if (options?.offset !== undefined) qs.set("offset", String(options.offset));
       if (options?.limit !== undefined) qs.set("limit", String(options.limit));
       if (options?.kind !== undefined) qs.set("kind", options.kind);
+      if (options?.tool !== undefined) qs.set("tool", options.tool);
       if (options?.since !== undefined) qs.set("since", String(options.since));
       if (options?.until !== undefined) qs.set("until", String(options.until));
       if (options?.match !== undefined) qs.set("match", options.match);

@@ -65,6 +65,39 @@ export type AskUserToolDetails = Static<typeof AskUserToolDetailsSchema>;
 export const MemoryRowKindSchema = oneOf(["user", "assistant", "tool"]);
 export type MemoryRowKind = Static<typeof MemoryRowKindSchema>;
 
+export const MemorySearchOrderSchema = oneOf(["relevance", "recent"]);
+export type MemorySearchOrder = Static<typeof MemorySearchOrderSchema>;
+
+export const MemorySearchMatchOffsetSchema = obj({
+  term: str(),
+  entry: opt(int()),
+  field: opt(oneOf(["path", "arguments", "output", "diagnostics"])),
+  fieldOffset: opt(int({ minimum: 0 })),
+  tool: opt(str()),
+  call: opt(int({ minimum: 1 })),
+  offset: int({ minimum: 0 }),
+  length: int({ minimum: 1 }),
+});
+export type MemorySearchMatchOffset = Static<typeof MemorySearchMatchOffsetSchema>;
+
+export const MemoryCallFieldSchema = oneOf(["arguments", "output", "diagnostics"]);
+export type MemoryCallField = Static<typeof MemoryCallFieldSchema>;
+
+export const MemoryCallStatusSchema = oneOf(["done", "failed", "unknown"]);
+export type MemoryCallStatus = Static<typeof MemoryCallStatusSchema>;
+
+export const MemoryCallSummarySchema = obj({
+  call: int({ minimum: 1 }),
+  tool: str(),
+  arguments: str(),
+  argumentsChars: opt(int({ minimum: 0 })),
+  status: opt(MemoryCallStatusSchema),
+  exitCode: opt(int()),
+  outputChars: int({ minimum: 0 }),
+  diagnosticsChars: opt(int({ minimum: 0 })),
+});
+export type MemoryCallSummary = Static<typeof MemoryCallSummarySchema>;
+
 export const MemoryRowDetailSchema = obj(
   {
     start: int({ minimum: 0 }),
@@ -90,6 +123,13 @@ export const MemoryZoomToolDetailsSchema = union([
       leafKind: MemoryRowKindSchema,
       at: num(),
       text: str(),
+      offset: opt(int({ minimum: 0 })),
+      length: opt(int({ minimum: 0 })),
+      total: opt(int({ minimum: 0 })),
+      nextOffset: opt(int({ minimum: 1 })),
+      call: opt(int({ minimum: 1 })),
+      field: opt(MemoryCallFieldSchema),
+      calls: opt(arr(MemoryCallSummarySchema)),
       before: opt(arr(MemoryRowDetailSchema)),
       after: opt(arr(MemoryRowDetailSchema)),
     },
@@ -110,12 +150,29 @@ export const MemoryZoomToolDetailsSchema = union([
 ]);
 export type MemoryZoomToolDetails = Static<typeof MemoryZoomToolDetailsSchema>;
 
+export const MemorySearchHitDetailSchema = obj(
+  {
+    start: int({ minimum: 0 }),
+    size: lit(1),
+    span: str(),
+    kind: MemoryRowKindSchema,
+    at: num(),
+    text: str(),
+    matches: opt(arr(MemorySearchMatchOffsetSchema)),
+  },
+  { open: true },
+);
+export type MemorySearchHitDetail = Static<typeof MemorySearchHitDetailSchema>;
+
 export const MemorySearchToolDetailsSchema = obj(
   {
     kind: lit("memory_search"),
     query: str(),
-    hits: arr(MemoryRowDetailSchema),
+    order: opt(MemorySearchOrderSchema),
+    hits: arr(MemorySearchHitDetailSchema),
     more: opt(lit(true)),
+    snapshot: opt(int({ minimum: 0 })),
+    nextOffset: opt(int({ minimum: 1 })),
     nextBefore: opt(int({ minimum: 1 })),
   },
   { open: true },

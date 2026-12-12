@@ -1349,6 +1349,7 @@
   .memory-row-title { @apply truncate text-sm leading-relaxed text-ink; }
   .memory-row-title[data-pending] { @apply text-muted; }
   .memory-row-time { @apply pt-0.5 text-xs text-subtle tabular-nums; }
+  .memory-row-tool { @apply mr-1.5; font-family: var(--ev-font-mono); }
   .memory-row-children { @apply pl-5; }
   .memory-row-children > .memory-rows { @apply pt-0.5; }
   .memory-row[data-nested] .memory-row-main { @apply py-1.5; }
@@ -1373,6 +1374,7 @@
   .memory-prose { @apply mt-3.5 text-[15px] leading-relaxed; }
   .memory-message { @apply mt-3.5 rounded-xl bg-fill px-3 py-2.5 text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere; }
   .memory-message[data-kind="tool"] { @apply text-[12.5px]; font-family: var(--ev-font-mono); background: var(--ev-code-bg); }
+  .memory-calls { @apply mt-3.5 flex min-w-0 flex-col gap-1; }
   .memory-detail-children { @apply mt-5 pr-3; }
 
   @container (max-width: 680px) {

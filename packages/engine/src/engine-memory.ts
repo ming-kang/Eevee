@@ -1,17 +1,20 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
+import type { Conversation, Cursor, EntryId, EntryRecord } from "@earendil-works/pi-durable";
 import {
   type DreamerStatus,
+  ENTRY_PAGE,
   effectiveContextTokens,
   endOf,
   estimateTokens,
   fitTokens,
   freeLeafLine,
-  type LeafKind,
+  isTurnLeaf,
+  type Leaf,
   LINE_TOKENS,
   labelOf,
   leafSpan,
-  type MemorySearchMatch,
+  type MemorySearchOptions,
   type MemoryStore,
   maximalSpans,
   PENDING_LINE,
@@ -20,12 +23,14 @@ import {
   type Span,
   spanText,
   splitSpan,
+  turnCalls,
 } from "@eevee/memory";
 import type {
   MemoryForestNode,
   MemoryForestResponse,
   MemorySearchResponse,
   MemorySpanZoomResponse,
+  MemoryTurnCall,
   ModelChoice,
   ProjectDreamerDiagnostic,
   ProjectMemoryResponse,
@@ -165,6 +170,41 @@ export function putProjectMemory(
 /** Messages after the last compaction, still raw in the Router's context. */
 export const MEMORY_RECENT_LIMIT = 100;
 
+function ownWords(leaf: Leaf): string {
+  return isTurnLeaf(leaf) ? (leaf.source ?? leaf.text) : leaf.text;
+}
+
+function fullTextOf(leaf: Leaf): string | undefined {
+  if (!isTurnLeaf(leaf)) return leaf.text;
+  return leaf.prose === undefined || leaf.prose === "" ? undefined : leaf.prose;
+}
+
+async function readTurnCalls(root: Conversation, leaf: Leaf): Promise<MemoryTurnCall[]> {
+  const entries: EntryRecord[] = [];
+  let cursor: Cursor | undefined;
+  do {
+    const page = await root.entries(
+      {
+        minEntryId: leaf.entry as EntryId,
+        maxEntryId: Math.max(leaf.entry, ...(leaf.results ?? [])) as EntryId,
+        order: "ascending",
+      },
+      ENTRY_PAGE,
+      cursor,
+      BACKGROUND_CONTEXT,
+    );
+    entries.push(...page.items);
+    cursor = page.next;
+  } while (cursor !== undefined);
+  return turnCalls(leaf, entries).map(({ tool, args, result }) => ({
+    tool,
+    args,
+    status: result === undefined ? "unknown" : result.isError ? "failed" : "done",
+    ...(result === undefined ? {} : { output: result.output }),
+    ...(result?.details === undefined ? {} : { details: result.details }),
+  }));
+}
+
 function buildForestNode(
   store: MemoryStore,
   span: Span,
@@ -178,11 +218,12 @@ function buildForestNode(
     span.size === 1 &&
     firstLeaf !== undefined &&
     (built === undefined || freeLeafLine(firstLeaf) !== undefined)
-      ? fitTokens(firstLeaf.text, LINE_TOKENS)
+      ? fitTokens(ownWords(firstLeaf), LINE_TOKENS)
       : built !== undefined
         ? (spanText(store, span) ?? "")
         : "";
   const lastLeaf = store.leaf(endOf(span) - 1);
+  const fullText = includeFullText && firstLeaf !== undefined ? fullTextOf(firstLeaf) : undefined;
   return {
     id: span.start,
     n: span.size,
@@ -194,7 +235,7 @@ function buildForestNode(
       ? {
           leafKind: firstLeaf.kind,
           at: firstLeaf.at,
-          ...(includeFullText ? { fullText: firstLeaf.text } : {}),
+          ...(fullText === undefined ? {} : { fullText }),
         }
       : {}),
     ...(firstLeaf !== undefined ? { startAt: firstLeaf.at } : {}),
@@ -302,7 +343,12 @@ export async function getProjectMemorySpan(
         `Memory span ${labelOf(parsed)} exceeds current leaf count (${leafCount}).`,
       );
     }
-    const span = buildForestNode(store, parsed, true);
+    const node = buildForestNode(store, parsed, true);
+    const leaf = parsed.size === 1 ? store.leaf(parsed.start) : undefined;
+    const span =
+      leaf !== undefined && isTurnLeaf(leaf)
+        ? { ...node, calls: await readTurnCalls(handle.root, leaf) }
+        : node;
     const children =
       parsed.size > 1
         ? splitSpan(parsed).map((child) => buildForestNode(store, child, false))
@@ -314,13 +360,8 @@ export async function getProjectMemorySpan(
   });
 }
 
-export type ProjectMemorySearchOptions = {
-  readonly before?: number;
+export type ProjectMemorySearchOptions = Omit<MemorySearchOptions, "query" | "limit"> & {
   readonly limit?: number;
-  readonly kind?: LeafKind;
-  readonly since?: number;
-  readonly until?: number;
-  readonly match?: MemorySearchMatch;
 };
 
 export async function searchProjectMemory(
@@ -336,21 +377,23 @@ export async function searchProjectMemory(
   const limit = Math.min(50, Math.max(1, options?.limit ?? 20));
   return inProject(deps, projectId, async (handle) => {
     await handle.memory.dreamer.readable();
-    const { hits, ranked, more, nextBefore } = handle.memory.store.searchPage({
-      ...options,
-      query: trimmed,
-      limit,
-    });
+    const page = handle.memory.store.searchPage({ ...options, query: trimmed, limit });
+    const { nextOffset, nextBefore } = page;
     return {
       projectId,
       query: trimmed,
-      hits: hits.map((hit) => ({
+      order: page.order,
+      hits: page.hits.map((hit) => ({
         id: hit.index,
         kind: hit.kind,
         at: hit.at,
         snippet: hit.snippet,
+        matches: hit.matches,
       })),
-      ...(ranked && more ? { more: true as const } : {}),
+      ...(page.ranked && page.more ? { more: true as const } : {}),
+      ...(nextOffset === undefined || page.snapshot === undefined
+        ? {}
+        : { snapshot: page.snapshot, nextOffset }),
       ...(nextBefore === undefined ? {} : { nextBefore }),
     };
   });

@@ -1741,3 +1741,107 @@ superseded proposals and routine steps. Output only the line.`,
   nextReply = fauxAssistantMessage("   ");
   await assert.rejects(withReasoning(task, undefined), /came back empty/);
 });
+
+test("the forest groups leaves by position: leaves of any length build the same spans, and model merges only cover aligned groups", async () => {
+  const { harness } = await openHarness(new MemoryStorage());
+  const long = (index: number) => `leaf-${index} ${"design detail ".repeat(60)}`;
+  const shapes = {
+    uniform: (index: number) => long(index),
+    mixed: (index: number) => (index % 3 === 0 ? `leaf-${index} ok` : long(index)),
+  };
+  const head = (text: string | undefined) => Number(/leaf-(\d+)/.exec(text ?? "")?.[1]);
+  try {
+    const built: Record<string, { labels: string[]; tasks: SummaryTask[] }> = {};
+    for (const [shape, textOf] of Object.entries(shapes)) {
+      const conv = await harness.createConversation(
+        { ownership: { kind: "ownerless" } },
+        BACKGROUND_CONTEXT,
+      );
+      for (let index = 0; index < 16; index++) await writeUserEntry(conv, textOf(index));
+      const store = await MemoryStore.open(harness, conv.id, BACKGROUND_CONTEXT);
+      const tasks: SummaryTask[] = [];
+      const dreamer = new Dreamer({
+        store,
+        pager: pagerFor(conv),
+        summarizer: () => async (task) => {
+          tasks.push(task);
+          return { text: `leaf-${head(task.input[0])} summary ${"note ".repeat(30)}` };
+        },
+        context: BACKGROUND_CONTEXT,
+      });
+      await dreamer.sync();
+      await dreamer.idle();
+      await dreamer.close();
+      const labels: string[] = [];
+      for (const size of [1, 2, 4, 8, 16]) {
+        for (let start = 0; start < 16; start += size) {
+          if (size === 2 || size === 8) {
+            assert.equal(store.nodeProvenance({ start, size }), undefined, "virtual levels");
+          } else if (store.node({ start, size }) !== undefined) {
+            labels.push(labelOf({ start, size }));
+          }
+        }
+      }
+      assert.equal(labels.length, 21, shape);
+      assert.ok(store.node({ start: 0, size: 16 }), shape);
+      built[shape] = { labels, tasks };
+    }
+    assert.deepEqual(built.mixed?.labels, built.uniform?.labels);
+    assert.ok((built.mixed?.tasks.length ?? 0) < (built.uniform?.tasks.length ?? 0));
+    for (const { tasks } of Object.values(built)) {
+      for (const task of tasks.filter((candidate) => candidate.input.length > 1)) {
+        assert.equal(task.input.length, 4);
+        const heads = task.input.map(head);
+        const step = (heads[1] ?? 0) - (heads[0] ?? 0);
+        assert.ok(step === 1 || step === 4, String(heads));
+        assert.deepEqual(
+          heads,
+          [0, 1, 2, 3].map((offset) => (heads[0] ?? 0) + offset * step),
+        );
+        assert.equal((heads[0] ?? 0) % (4 * step), 0, String(heads));
+      }
+    }
+  } finally {
+    await harness.close(BACKGROUND_CONTEXT);
+  }
+});
+
+test("without a Dreamer model, short leaves and merges that fit are built while a long leaf and its group wait", async () => {
+  const { harness } = await openHarness(new MemoryStorage());
+  try {
+    const conv = await harness.createConversation(
+      { ownership: { kind: "ownerless" } },
+      BACKGROUND_CONTEXT,
+    );
+    for (let index = 0; index < 8; index++) {
+      await writeUserEntry(
+        conv,
+        index === 5 ? `long leaf ${"design detail ".repeat(80)}` : `short note ${index}`,
+      );
+    }
+    const store = await MemoryStore.open(harness, conv.id, BACKGROUND_CONTEXT);
+    const dreamer = new Dreamer({
+      store,
+      pager: pagerFor(conv),
+      summarizer: () => undefined,
+      context: BACKGROUND_CONTEXT,
+    });
+    await dreamer.sync();
+    await dreamer.idle();
+    await dreamer.close();
+
+    assert.equal(store.leafCount(), 8);
+    for (const index of [0, 1, 2, 3, 4, 6, 7]) {
+      assert.equal(store.node(leafSpan(index)), `user: short note ${index}`);
+    }
+    assert.equal(
+      store.node({ start: 0, size: 4 }),
+      [0, 1, 2, 3].map((index) => `user: short note ${index}`).join("\n"),
+    );
+    assert.equal(store.node(leafSpan(5)), undefined);
+    assert.equal(store.node({ start: 4, size: 4 }), undefined);
+    assert.deepEqual(store.pendingLeaves(), [5]);
+  } finally {
+    await harness.close(BACKGROUND_CONTEXT);
+  }
+});

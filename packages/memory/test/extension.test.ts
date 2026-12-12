@@ -776,7 +776,7 @@ test("memory compaction uses binding.sync instead of ingestEntries when sync is 
   }
 });
 
-test("large toolResult preserves middle content for leafOf and search; leaf zoom is bounded and pages to the middle while Dreamer clips summarizer input to SOURCE_CHARS", async () => {
+test("large toolResult preserves middle content for leafOf and search; a turn zoom lists its calls and pages one call's output to the middle while Dreamer clips summarizer input to SOURCE_CHARS", async () => {
   const bindings = new Map<ConversationId, MemoryBinding>();
   const toolMiddleToken = "UNIQUE_MIDDLE_TOOL_TOKEN_7741";
   const userMiddleToken = "UNIQUE_MIDDLE_USER_TOKEN_9912";
@@ -811,32 +811,29 @@ test("large toolResult preserves middle content for leafOf and search; leaf zoom
         async execute(_args, api, context) {
           zoomToolResult = await api.executeTool(
             "memory",
-            { action: "zoom", id: toolLeafIndex, n: 1 },
+            { action: "zoom", id: toolLeafIndex, n: 1, call: 1 },
             context,
           );
-          const firstTool = zoomToolResult.structuredOutput as {
-            nextOffset?: number;
-            total: number;
-          };
+          const firstTool = zoomToolResult.structuredOutput as { nextOffset?: number };
           zoomToolPage2Result = await api.executeTool(
             "memory",
             {
               action: "zoom",
               id: toolLeafIndex,
-              n: 1,
+              call: 1,
+              field: "output",
               offset: firstTool.nextOffset ?? 8_000,
               length: 8_000,
             },
             context,
           );
-          const prefixLength = firstTool.total - largeToolOutput.length;
           zoomToolMiddleResult = await api.executeTool(
             "memory",
             {
               action: "zoom",
               id: toolLeafIndex,
-              n: 1,
-              offset: prefixLength + largeToolOutput.indexOf(toolMiddleToken) - 100,
+              call: 1,
+              offset: largeToolOutput.indexOf(toolMiddleToken) - 100,
               length: 1_000,
             },
             context,
@@ -896,6 +893,7 @@ test("large toolResult preserves middle content for leafOf and search; leaf zoom
       store,
       budget: () => ({ compaction: null, view: { min: 100, max: 200 } }),
       sync: (ctx) => dreamer?.sync(ctx) ?? Promise.resolve(),
+      history: pagerFor(conv),
     });
 
     faux.setResponses([
@@ -971,6 +969,7 @@ test("large toolResult preserves middle content for leafOf and search; leaf zoom
         entry: toolEntry.id,
         field: "output",
         tool: "dump_large_output",
+        call: 1,
         fieldOffset: largeToolOutput.indexOf(toolMiddleToken),
         offset: storedToolLeaf.text.indexOf(toolMiddleToken),
         length: toolMiddleToken.length,
@@ -1028,15 +1027,24 @@ test("large toolResult preserves middle content for leafOf and search; leaf zoom
     assert.ok(zoomToolMsg, "expected direct zoom(id, 1) toolResult message");
     assert.equal(zoomToolMsg.isError, false);
     const zoomToolText = contentText(zoomToolMsg.content);
-    assert.ok(zoomToolText.includes(storedToolLeaf.text.slice(0, 8_000)));
-    assert.ok(
-      zoomToolText.includes(
-        `(chars 0..8000 of ${storedToolLeaf.text.length}; zoom again with offset=8000 for more)`,
+    assert.match(
+      zoomToolText,
+      new RegExp(
+        `^${toolLeafIndex}\\+1\\|assistant · [^\\n]+\\ncalls:\\n1\\. dump_large_output \\{\\} → done · output ${largeToolOutput.length} chars\\nOpen one with call=<number>`,
       ),
-      zoomToolText.slice(0, 160),
     );
-    assert.equal(zoomToolText.includes(toolMiddleToken), false);
-    assert.ok(zoomToolText.length < 9_000);
+    assert.equal(
+      zoomToolText.includes("AAAA"),
+      false,
+      "the turn opens as its calls, not their output",
+    );
+    assert.deepEqual(toolHits[0]?.zoom, {
+      call: 1,
+      field: "output",
+      offset:
+        largeToolOutput.indexOf(toolMiddleToken) + Math.floor(toolMiddleToken.length / 2) - 256,
+      length: 512,
+    });
 
     assert.ok(zoomToolResult && zoomToolPage2Result && zoomToolMiddleResult);
     assert.equal(zoomToolResult.isError, false);
@@ -1050,15 +1058,19 @@ test("large toolResult preserves middle content for leafOf and search; leaf zoom
       length: number;
       total: number;
       nextOffset?: number;
+      call?: number;
+      field?: string;
     };
     assert.equal(zoomedTool.kind, "leaf");
     assert.equal(zoomedTool.id, toolLeafIndex);
     assert.equal(zoomedTool.n, 1);
     assert.equal(zoomedTool.leafKind, "assistant");
-    assert.equal(zoomedTool.text, storedToolLeaf.text.slice(0, 8_000));
+    assert.equal(zoomedTool.call, 1);
+    assert.equal(zoomedTool.field, "output");
+    assert.equal(zoomedTool.text, largeToolOutput.slice(0, 8_000));
     assert.equal(zoomedTool.offset, 0);
     assert.equal(zoomedTool.length, 8_000);
-    assert.equal(zoomedTool.total, storedToolLeaf.text.length);
+    assert.equal(zoomedTool.total, largeToolOutput.length);
     assert.equal(zoomedTool.nextOffset, 8_000);
     assert.equal((zoomToolResult.details as { kind?: string }).kind, "memory_zoom");
     const toolDetails = zoomToolResult.details as {
@@ -1074,16 +1086,16 @@ test("large toolResult preserves middle content for leafOf and search; leaf zoom
     const zoomedToolPage2 = zoomToolPage2Result.structuredOutput as typeof zoomedTool;
     assert.equal(zoomToolPage2Result.isError, false);
     assert.equal(zoomedToolPage2.offset, 8_000);
-    assert.equal(zoomedToolPage2.text, storedToolLeaf.text.slice(8_000, 16_000));
+    assert.equal(zoomedToolPage2.text, largeToolOutput.slice(8_000, 16_000));
 
     const zoomedToolMiddle = zoomToolMiddleResult.structuredOutput as typeof zoomedTool;
     assert.equal(zoomToolMiddleResult.isError, false);
-    assert.equal(zoomedToolMiddle.offset, storedToolLeaf.text.indexOf(toolMiddleToken) - 100);
+    assert.equal(zoomedToolMiddle.offset, largeToolOutput.indexOf(toolMiddleToken) - 100);
     assert.equal(zoomedToolMiddle.length, 1_000);
     assert.ok(zoomedToolMiddle.text.includes(toolMiddleToken));
     assert.equal(
       zoomedToolMiddle.text,
-      storedToolLeaf.text.slice(zoomedToolMiddle.offset, zoomedToolMiddle.offset + 1_000),
+      largeToolOutput.slice(zoomedToolMiddle.offset, zoomedToolMiddle.offset + 1_000),
     );
 
     assert.ok(zoomUserResult && zoomUserMiddleResult);
@@ -1364,6 +1376,429 @@ test("zoom and search populate structured UI details for leaves, branches with p
     assert.equal("snapshot" in (searchAll.details as Record<string, unknown>), false);
     assert.equal("nextOffset" in (searchAll.details as Record<string, unknown>), false);
   } finally {
+    await harness.close(BACKGROUND_CONTEXT);
+  }
+});
+
+test("zooming an assistant turn lists its calls with status first, opens one call's fields by page, and search hits inside a call name that zoom", async () => {
+  const bindings = new Map<ConversationId, MemoryBinding>();
+  const failure = `src/api.ts(3,1): error TS2322: Type 'string' is not assignable to type 'number'.\n${"trace line\n".repeat(80)}`;
+  const checkExt = defineExtension({
+    name: "test.checks",
+    tools: [
+      defineTool({
+        name: "run_check",
+        description: "Type-check one target.",
+        parameters: obj({ target: str() }),
+        async execute(args) {
+          return args.target === "api"
+            ? {
+                output: [{ type: "text", text: failure }],
+                isError: true,
+                details: { exitCode: 2 },
+                diagnostics: [{ severity: "error", code: "TS2322", message: "Type mismatch" }],
+              }
+            : { output: [{ type: "text", text: "web: 0 errors" }], details: { exitCode: 0 } };
+        },
+      }),
+    ],
+  });
+  const { harness, faux, memoryExt } = await createMemoryHarness({
+    bindings,
+    extraExtensions: [checkExt],
+  });
+  let dreamer: Dreamer | undefined;
+  try {
+    const conv = await harness.createConversation(
+      {
+        ownership: { kind: "ownerless" },
+        agent: {
+          model: { provider: faux.provider.id, modelId: "faux-1" },
+          extensions: [memoryExt, checkExt],
+        },
+      },
+      BACKGROUND_CONTEXT,
+    );
+    const store = await MemoryStore.open(harness, conv.id, BACKGROUND_CONTEXT);
+    dreamer = new Dreamer({
+      store,
+      pager: pagerFor(conv),
+      summarizer: () => deterministicSummarizer,
+      harness,
+      context: BACKGROUND_CONTEXT,
+    });
+    bindings.set(conv.id, {
+      store,
+      budget: () => ({ compaction: null, view: { min: 100, max: 200 } }),
+      sync: (ctx) => dreamer?.sync(ctx) ?? Promise.resolve(),
+      history: pagerFor(conv),
+    });
+
+    faux.setResponses([
+      fauxAssistantMessage(
+        [
+          { type: "text", text: "Running both checks." },
+          fauxToolCall("run_check", { target: "api" }),
+          fauxToolCall("run_check", { target: "web" }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("The api check failed."),
+    ]);
+    await submitAndWait(conv, "Run the checks.");
+    await dreamer.sync();
+    await dreamer.idle();
+    const turnId = 1;
+    assert.equal(store.leaf(turnId)?.kind, "assistant");
+    assert.ok(store.leaf(turnId)?.results);
+
+    const calls: CapturedCall[] = [];
+    faux.setResponses([
+      fauxAssistantMessage(
+        [
+          fauxToolCall("memory", { action: "zoom", id: turnId }),
+          fauxToolCall("memory", { action: "zoom", id: turnId, call: 1, length: 100 }),
+          fauxToolCall("memory", { action: "zoom", id: turnId, call: 1, offset: 100 }),
+          fauxToolCall("memory", { action: "zoom", id: turnId, call: 1, field: "diagnostics" }),
+          fauxToolCall("memory", { action: "zoom", id: turnId, call: 2, field: "arguments" }),
+          fauxToolCall("memory", { action: "zoom", id: turnId, call: 3 }),
+          fauxToolCall("memory", { action: "zoom", id: turnId, field: "output" }),
+          fauxToolCall("memory", { action: "zoom", id: 0, n: 2, call: 1 }),
+          fauxToolCall("memory", { action: "zoom", id: 0, call: 1 }),
+          fauxToolCall("memory", { action: "search", query: "TS2322 assignable" }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      (context: TranscriptContext, options?: SimpleStreamOptions) => {
+        calls.push({ messages: [...context.messages], options });
+        return fauxAssistantMessage("Read the failed check.");
+      },
+    ]);
+    await submitAndWait(conv, "Open the failed check.");
+
+    const results = (calls[0]?.messages ?? []).filter(
+      (message): message is ToolResultMessage =>
+        message.role === "toolResult" && message.toolName === "memory",
+    );
+    assert.equal(results.length, 10);
+    const [
+      overview,
+      firstPage,
+      secondPage,
+      diagnostics,
+      args,
+      outOfRange,
+      fieldWithoutCall,
+      branchCall,
+      callessLeaf,
+      search,
+    ] = results.map((result) => ({
+      text: contentText(result.content),
+      isError: result.isError,
+      details: result.details as MemoryZoomToolDetails | MemorySearchToolDetails,
+    }));
+
+    assert.ok(overview && !overview.isError);
+    const overviewDetails = overview.details as Extract<MemoryZoomToolDetails, { mode: "leaf" }>;
+    const outputChars = overviewDetails.calls?.[0]?.outputChars ?? 0;
+    assert.equal(
+      outputChars,
+      failure.length,
+      "the output is the tool's own, without Pi's diagnostics block",
+    );
+    assert.match(
+      overview.text,
+      new RegExp(
+        [
+          `^1\\+1\\|assistant · [^\\n]+`,
+          "Running both checks\\.",
+          "calls:",
+          `1\\. run_check \\{"target":"api"\\} → failed \\(exit 2\\) · output ${outputChars} chars · diagnostics \\d+ chars`,
+          `2\\. run_check \\{"target":"web"\\} → done \\(exit 0\\) · output 13 chars`,
+          'Open one with call=<number> and field="output" \\(default\\), "arguments" or "diagnostics"; page it with offset\\.$',
+        ].join("\\n"),
+      ),
+    );
+    assert.equal(overview.text.includes("trace line"), false);
+    assert.deepEqual(
+      overviewDetails.calls?.map(({ call, tool, status, exitCode }) => ({
+        call,
+        tool,
+        status,
+        exitCode,
+      })),
+      [
+        { call: 1, tool: "run_check", status: "failed", exitCode: 2 },
+        { call: 2, tool: "run_check", status: "done", exitCode: 0 },
+      ],
+    );
+    assert.equal(overviewDetails.text, "Running both checks.");
+
+    assert.ok(firstPage && !firstPage.isError);
+    assert.equal(
+      firstPage.text,
+      `1+1|assistant · ${firstPage.text.split("\n")[0]?.split(" · ")[1]} · call 1 run_check output → failed (exit 2) (chars 0..100 of ${outputChars}; zoom again with call=1 field=output offset=100 for more)\n${failure.slice(0, 100)}`,
+    );
+    const firstDetails = firstPage.details as Extract<MemoryZoomToolDetails, { mode: "leaf" }>;
+    assert.equal(firstDetails.call, 1);
+    assert.equal(firstDetails.field, "output");
+    assert.equal(firstDetails.nextOffset, 100);
+    assert.equal(firstDetails.calls, undefined);
+
+    assert.ok(secondPage && !secondPage.isError);
+    assert.ok(secondPage.text.endsWith(failure.slice(100)));
+    assert.equal(secondPage.text.includes("<harness>"), false);
+    assert.equal((secondPage.details as { nextOffset?: number }).nextOffset, undefined);
+
+    assert.ok(diagnostics && !diagnostics.isError);
+    assert.match(
+      diagnostics.text,
+      /call 1 run_check diagnostics → failed \(exit 2\)\n[^\n]*TS2322[^\n]*Type mismatch/,
+    );
+
+    assert.ok(args && !args.isError);
+    assert.match(args.text, /call 2 run_check arguments → done \(exit 0\)\n\{"target":"web"\}$/);
+
+    assert.deepEqual(
+      [outOfRange, fieldWithoutCall, branchCall, callessLeaf].map((result) => [
+        result?.isError,
+        result?.text,
+      ]),
+      [
+        [true, "Message 1 made 2 tool calls; call is 1 to 2."],
+        [true, "field needs call, the number of the tool call to open."],
+        [true, "call only applies to a leaf zoom (n=1)."],
+        [true, "Message 0 made no tool calls."],
+      ],
+    );
+
+    assert.ok(search && !search.isError);
+    const searchDetails = search.details as MemorySearchToolDetails;
+    const hit = searchDetails.hits.find((candidate) => candidate.span === "1+1");
+    assert.ok(hit, search.text);
+    assert.ok(
+      hit.matches?.some((match) => match.call === 1 && match.field === "output"),
+      JSON.stringify(hit.matches),
+    );
+    assert.match(search.text, /zoom id=1 call=1 field=output offset=\d+ length=\d+/);
+  } finally {
+    await dreamer?.close();
+    await harness.close(BACKGROUND_CONTEXT);
+  }
+});
+
+test("twenty parallel reads finishing out of order across pages add one leaf, and each file's call is found and opened on its own", async () => {
+  const bindings = new Map<ConversationId, MemoryBinding>();
+  const files = Array.from({ length: 20 }, (_, index) => `src/file_${index + 1}.ts`);
+  const bodyOf = (path: string) => `export const TOKEN_${path.replace(/\D/g, "")}_BODY = 1;`;
+  const readExt = defineExtension({
+    name: "test.parallel-read",
+    tools: [
+      defineTool({
+        name: "read_file",
+        description: "Read one file.",
+        parameters: obj({ path: str() }),
+        async execute(args) {
+          const index = files.indexOf(args.path);
+          await new Promise((resolve) => setTimeout(resolve, (files.length - index) * 3));
+          return { output: [{ type: "text", text: bodyOf(args.path) }] };
+        },
+      }),
+    ],
+  });
+  const { harness, faux, memoryExt } = await createMemoryHarness({
+    bindings,
+    extraExtensions: [readExt],
+  });
+  let dreamer: Dreamer | undefined;
+  try {
+    const conv = await harness.createConversation(
+      {
+        ownership: { kind: "ownerless" },
+        agent: {
+          model: { provider: faux.provider.id, modelId: "faux-1" },
+          extensions: [memoryExt, readExt],
+        },
+      },
+      BACKGROUND_CONTEXT,
+    );
+    const store = await MemoryStore.open(harness, conv.id, BACKGROUND_CONTEXT);
+    const smallPages: EntryPager = (minEntryId, cursor, ctx) =>
+      conv.entries(
+        { ...(minEntryId === undefined ? {} : { minEntryId }), order: "ascending" },
+        3,
+        cursor,
+        ctx,
+      );
+    dreamer = new Dreamer({
+      store,
+      pager: smallPages,
+      summarizer: () => deterministicSummarizer,
+      harness,
+      context: BACKGROUND_CONTEXT,
+    });
+    const binding: MemoryBinding = {
+      store,
+      budget: () => ({ compaction: null, view: { min: 100, max: 200 } }),
+      history: smallPages,
+    };
+    bindings.set(conv.id, binding);
+
+    faux.setResponses([
+      fauxAssistantMessage(
+        files.map((path) => fauxToolCall("read_file", { path })),
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("Read all twenty files."),
+    ]);
+    await submitAndWait(conv, "Read every file.");
+    await dreamer.sync();
+    await dreamer.idle();
+
+    assert.deepEqual(
+      Array.from({ length: store.leafCount() }, (_, index) => store.leaf(index)?.kind),
+      ["user", "assistant", "assistant"],
+      "the whole round is one leaf",
+    );
+    const turn = store.leaf(1);
+    assert.ok(turn?.results);
+    assert.equal(turn.results.length, 20);
+    const resultEntries = (
+      await conv.entries({ order: "ascending" }, 500, undefined, BACKGROUND_CONTEXT)
+    ).items.filter((entry) => entry.model?.some((message) => message.role === "toolResult"));
+    const completion = resultEntries.map((entry) => {
+      const message = entry.model?.find(
+        (candidate): candidate is ToolResultMessage => candidate.role === "toolResult",
+      );
+      return contentText(message?.content ?? []);
+    });
+    assert.notDeepEqual(completion, files.map(bodyOf), "results were written out of call order");
+
+    const memoryTool = memoryExt.tools?.find((tool) => tool.name === "memory") as unknown as {
+      execute(
+        args: Record<string, unknown>,
+        api: { conversationId: ConversationId },
+        context: typeof BACKGROUND_CONTEXT,
+      ): Promise<{ output: { text: string }[]; isError?: boolean; details: MemoryZoomToolDetails }>;
+    };
+    const run = (args: Record<string, unknown>) =>
+      memoryTool.execute(args, { conversationId: conv.id }, BACKGROUND_CONTEXT);
+
+    const overview = await run({ action: "zoom", id: 1 });
+    assert.equal(overview.isError, undefined);
+    const calls = overview.details.mode === "leaf" ? overview.details.calls : undefined;
+    assert.deepEqual(
+      calls?.map(({ call, arguments: args, status }) => [call, args, status]),
+      files.map((path, index) => [index + 1, JSON.stringify({ path }), "done"]),
+    );
+
+    for (const [index, path] of files.entries()) {
+      const token = `TOKEN_${index + 1}_BODY`;
+      const [hit, ...others] = store.search({ query: token, limit: 5 });
+      assert.equal(others.length, 0, token);
+      assert.equal(hit?.index, 1);
+      assert.deepEqual(
+        hit.matches.map(({ call, field, tool }) => [call, field, tool]),
+        [[index + 1, "output", "read_file"]],
+      );
+      assert.equal(hit.zoom?.call, index + 1);
+      const opened = await run({ action: "zoom", id: 1, ...hit.zoom });
+      assert.ok(opened.output[0]?.text.endsWith(`\n${bodyOf(path)}`), opened.output[0]?.text);
+      const byPath = store.search({ query: path, limit: 5 });
+      assert.deepEqual(byPath[0]?.zoom, {
+        call: index + 1,
+        field: "arguments",
+        offset: 0,
+        length: 512,
+      });
+    }
+  } finally {
+    await dreamer?.close();
+    await harness.close(BACKGROUND_CONTEXT);
+  }
+});
+
+test("summaries finished after a compaction leave its injected snapshot untouched and serve the next compaction", async () => {
+  const bindings = new Map<ConversationId, MemoryBinding>();
+  const { harness, faux, memoryExt } = await createMemoryHarness({
+    bindings,
+    settings: {
+      compaction: { enabled: true, keepRecentTokens: 15, reserveTokens: 1000, backgroundTokens: 0 },
+      retry: { enabled: false },
+    },
+  });
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let dreamer: Dreamer | undefined;
+  try {
+    const conv = await harness.createConversation(
+      {
+        ownership: { kind: "ownerless" },
+        agent: {
+          model: { provider: faux.provider.id, modelId: "faux-1" },
+          extensions: [memoryExt],
+        },
+      },
+      BACKGROUND_CONTEXT,
+    );
+    const store = await MemoryStore.open(harness, conv.id, BACKGROUND_CONTEXT);
+    let written = 0;
+    dreamer = new Dreamer({
+      store,
+      pager: pagerFor(conv),
+      summarizer: () => async () => {
+        await gate;
+        written++;
+        return { text: `LATE-SUMMARY-${written}` };
+      },
+      harness,
+      context: BACKGROUND_CONTEXT,
+    });
+    bindings.set(conv.id, {
+      store,
+      budget: () => ({ compaction: null, view: { min: 2, max: 40 } }),
+      sync: (ctx) => dreamer?.sync(ctx) ?? Promise.resolve(),
+    });
+    faux.setResponses([
+      fauxAssistantMessage("A long first answer that needs a model summary ".repeat(15)),
+      fauxAssistantMessage("Second answer."),
+      fauxAssistantMessage("Third answer."),
+    ]);
+    await submitAndWait(conv, "A long first question that needs a model summary ".repeat(15));
+    await submitAndWait(conv, "Second question.");
+
+    const first = await conv.compact(undefined, BACKGROUND_CONTEXT);
+    await harness.waitForTask(first, BACKGROUND_CONTEXT);
+    await conv.waitForIdle(BACKGROUND_CONTEXT);
+    const [injected] = await compactionEntries(conv);
+    assert.ok(injected);
+    const injectedText = entryText(injected);
+    assert.ok(injectedText.includes(PENDING_LINE), injectedText);
+    assert.equal(written, 0);
+
+    release();
+    await dreamer.idle();
+    assert.ok(written > 0);
+
+    const [unchanged] = await compactionEntries(conv);
+    assert.equal(unchanged?.id, injected.id);
+    assert.equal(entryText(unchanged as EntryRecord), injectedText);
+    assert.doesNotMatch(injectedText, /LATE-SUMMARY/);
+
+    await submitAndWait(conv, "Third question.");
+    const second = await conv.compact(undefined, BACKGROUND_CONTEXT);
+    await harness.waitForTask(second, BACKGROUND_CONTEXT);
+    await conv.waitForIdle(BACKGROUND_CONTEXT);
+    const entries = await compactionEntries(conv);
+    assert.equal(entries.length, 2);
+    const nextText = entryText(entries[1] as EntryRecord);
+    assert.match(nextText, /LATE-SUMMARY-\d/);
+    assert.equal(nextText.includes(PENDING_LINE), false, nextText);
+  } finally {
+    release();
+    await dreamer?.close();
     await harness.close(BACKGROUND_CONTEXT);
   }
 });

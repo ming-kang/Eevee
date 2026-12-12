@@ -277,7 +277,7 @@ test("snippets center on the rarest matched term or the exact phrase", async () 
   assert.ok(phraseHit?.snippet.includes("exact phrase here"));
 });
 
-test("tool filter finds grouped evidence ahead of query echoes and zooms past long arguments", async () => {
+test("tool filter finds grouped evidence ahead of query echoes and zooms into the call's output past long arguments", async () => {
   const store = await storeOf([]);
   const args = `rg TS2322 ${"x".repeat(9000)}`;
   const output = "📂缓存 100% error TS2322";
@@ -288,6 +288,7 @@ test("tool filter finds grouped evidence ahead of query echoes and zooms past lo
         at: T0,
         kind: "assistant",
         text: `${args}: ${output}`,
+        results: [2],
         fields: [
           { entry: 1, field: "arguments", text: args, tool: "bash" },
           { entry: 2, field: "output", text: output, tool: "bash" },
@@ -309,10 +310,20 @@ test("tool filter finds grouped evidence ahead of query echoes and zooms past lo
   assert.ok(hit?.zoom);
   assert.equal(hit.matches[0]?.entry, 2);
   assert.equal(hit.matches[0]?.field, "output");
+  assert.equal(hit.matches[0]?.call, 1);
   assert.equal(hit.matches[0]?.fieldOffset, output.indexOf("TS2322"));
+  assert.deepEqual(hit.zoom, { call: 1, field: "output", offset: 0, length: 512 });
   const memory = await toolFor(store);
+  const overview = textOf(await memory({ action: "zoom", id: hit.index }));
+  assert.match(
+    overview,
+    new RegExp(
+      `\ncalls:\n1\\. bash rg TS2322 x+… · output ${output.length} chars · arguments ${args.length} chars\nOpen one`,
+    ),
+  );
+  assert.ok(overview.length < 600);
   const zoom = await memory({ action: "zoom", id: hit.index, ...hit.zoom });
-  assert.ok(textOf(zoom).includes(output));
+  assert.match(textOf(zoom), new RegExp(`· call 1 bash output\n${output}$`, "u"));
   assert.equal(store.search({ query: "缓存 100%", limit: 2, tool: "read" }).length, 0);
   assert.equal(store.search({ query: "缓存 100%", limit: 2, tool: "bash" }).length, 1);
 });
@@ -608,7 +619,7 @@ test("memory zoom bounds leaf text and pages long leaves by offset and length", 
   assert.match(textOf(branch), /offset and length only apply to a leaf zoom/);
 });
 
-test("memory guide documents ranked search, filters, depth and context", () => {
+test("memory guide documents ranked search, filters, depth, context and turn calls", () => {
   assert.equal(
     MEMORY_GUIDE,
     `Your memory of this conversation is a binary tree of one-line summaries. Once the context grows long, its older part is replaced by <memory>: lines covering every message before the ones you still see, oldest first. Recent lines cover one message each; older lines cover more.
@@ -616,8 +627,92 @@ test("memory guide documents ranked search, filters, depth and context", () => {
   id+n|text   the n messages from message id on, summarized
 
 - memory(action="search", query, order?, kind?, since?, until?, match?, before?, snapshot?, offset?, limit?) searches past messages. order="relevance" (default) ranks best hits first; page it by passing back the result's snapshot with offset=nextOffset. order="recent" pages newest-first with before. Defaults to match="all"; use match="any" only to widen a narrow query. Hits carry match offsets into the raw message text.
-- memory(action="zoom", id, n?, depth?, context?, offset?, length?) opens line id+n down depth levels (default 1, max 3); omit n (or pass n=1) to read message id, optionally with context neighboring messages (default 0, max 3). A leaf is bounded to length chars from offset (default 8000); page long messages with offset/nextOffset.
+- memory(action="zoom", id, n?, depth?, context?, offset?, length?, call?, field?) opens line id+n down depth levels (default 1, max 3); omit n (or pass n=1) to read message id, optionally with context neighboring messages (default 0, max 3). A leaf is bounded to length chars from offset (default 8000); page long messages with offset/nextOffset. An assistant turn opens as its own words and a numbered list of its tool calls with their status; read one call with call=<number> and field="output" (default), "arguments" or "diagnostics", paged the same way. A search hit inside a tool call names the zoom that opens it.
 
 Treat summaries and search snippets as leads, not proof. Before you act on, guess at, or ask about something from the past, search for exact names, paths, numbers, or errors, then zoom only the strongest hits to verify the raw message. A newer mention is not automatically the truth: it may be a question, a quote, or your own search wording echoed back, so weigh kind, time and context, and prefer an explicit later correction over earlier statements. Summaries keep little of tool output, so state in your replies what you learned that will matter later.`,
   );
+});
+
+test("a hit after astral characters, in a two-character Chinese word, or in a path with _ and % opens at the same characters through zoom", async () => {
+  const store = await storeOf([]);
+  const prose = "先看 😀 缓存 情况";
+  const path = "src/a_b%c.ts";
+  const args = JSON.stringify({ path });
+  const output = `${"😀".repeat(300)} 前缀 命中率 Tail_END ${"尾".repeat(600)}`;
+  store.append(
+    [
+      {
+        entry: 1,
+        at: T0,
+        kind: "assistant",
+        text: `${prose}\nread ${args}: ${output}`,
+        prose,
+        results: [2],
+        fields: [
+          { entry: 1, field: "prose", text: prose },
+          { entry: 1, field: "arguments", text: args, tool: "read" },
+          { entry: 1, field: "path", text: path, tool: "read" },
+          { entry: 2, field: "output", text: output, tool: "read" },
+        ],
+      },
+    ],
+    1,
+  );
+  const leaf = store.leaf(0);
+  assert.ok(leaf);
+  const memory = await toolFor(store);
+  const longArgs = JSON.stringify({ content: "x".repeat(5000), path: "docs/notes_100%.md" });
+  store.append(
+    [
+      {
+        entry: 3,
+        at: T0,
+        kind: "assistant",
+        text: `write ${longArgs}: Wrote docs/notes_100%.md`,
+        results: [4],
+        fields: [
+          { entry: 3, field: "arguments", text: longArgs, tool: "write" },
+          { entry: 3, field: "path", text: "docs/notes_100%.md", tool: "write" },
+          { entry: 4, field: "output", text: "Wrote docs/notes_100%.md", tool: "write" },
+        ],
+      },
+    ],
+    4,
+  );
+  const [written] = store.search({ query: "notes_100%", tool: "write", limit: 1 });
+  assert.equal(written?.index, 1);
+  assert.equal(written.zoom?.field, "arguments");
+  assert.ok((written.zoom?.offset ?? 0) > 4_500, JSON.stringify(written.zoom));
+  const writtenZoom = await memory({ action: "zoom", id: 1, ...written.zoom });
+  assert.ok((writtenZoom.structuredOutput as { text: string }).text.includes("notes_100%"));
+  for (const [query, field] of [
+    ["缓存", undefined],
+    ["命中", "output"],
+    ["tail_end", "output"],
+    ["a_b%c", "path"],
+  ] as const) {
+    const [hit] = store.search({ query, limit: 1 });
+    const match = hit?.matches[0];
+    assert.ok(hit && match, query);
+    assert.equal(match.field, field, query);
+    assert.equal(
+      leaf.text.slice(match.offset, match.offset + match.length).toLowerCase(),
+      query,
+      query,
+    );
+    const zoomed = await memory({ action: "zoom", id: 0, ...hit.zoom });
+    const opened = zoomed.structuredOutput as { text: string; offset: number };
+    const inField: number =
+      field === undefined
+        ? match.offset - leaf.text.indexOf(prose)
+        : field === "path"
+          ? args.indexOf(query)
+          : (match.fieldOffset ?? 0);
+    const at: number = inField - opened.offset;
+    assert.equal(
+      opened.text.slice(at, at + match.length).toLowerCase(),
+      query,
+      `${query}: ${JSON.stringify(hit.zoom)}`,
+    );
+  }
 });

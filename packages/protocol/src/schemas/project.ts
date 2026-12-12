@@ -11,6 +11,7 @@ import {
   opt,
   type Static,
   str,
+  unknown,
   unsafe,
 } from "@earendil-works/pi-schema";
 import { ENV_VAR_NAME_PATTERN } from "../context-budget.ts";
@@ -26,6 +27,12 @@ import {
 import { TicketSummarySchema } from "./events.ts";
 import { InboxItemSchema } from "./inbox.ts";
 import { TodaySummarySchema } from "./today.ts";
+import {
+  MemoryCallStatusSchema,
+  MemorySearchMatchOffsetSchema,
+  type MemorySearchOrder,
+  MemorySearchOrderSchema,
+} from "./tool-details.ts";
 
 export * from "./conversation.ts";
 
@@ -155,6 +162,15 @@ export type PutProjectMemoryRequest = Static<typeof PutProjectMemoryRequestSchem
 export const MemoryLeafKindSchema = oneOf(["user", "assistant", "tool"]);
 export type MemoryLeafKind = Static<typeof MemoryLeafKindSchema>;
 
+export const MemoryTurnCallSchema = obj({
+  tool: str({ minLength: 1 }),
+  args: map(unknown()),
+  status: MemoryCallStatusSchema,
+  output: opt(str()),
+  details: opt(unknown()),
+});
+export type MemoryTurnCall = Static<typeof MemoryTurnCallSchema>;
+
 export const MemoryForestNodeSchema = obj({
   fromEntryId: opt(str()),
   toEntryId: opt(str()),
@@ -167,6 +183,7 @@ export const MemoryForestNodeSchema = obj({
   leafKind: opt(MemoryLeafKindSchema),
   at: opt(num()),
   fullText: opt(str()),
+  calls: opt(arr(MemoryTurnCallSchema)),
   startAt: opt(num()),
   endAt: opt(num()),
 });
@@ -201,13 +218,18 @@ export const MemorySearchHitSchema = obj({
   kind: MemoryLeafKindSchema,
   at: num(),
   snippet: str(),
+  matches: arr(MemorySearchMatchOffsetSchema),
 });
 export type MemorySearchHit = Static<typeof MemorySearchHitSchema>;
 
 export type MemorySearchQueryOptions = {
+  readonly order?: MemorySearchOrder;
   readonly before?: number;
+  readonly snapshot?: number;
+  readonly offset?: number;
   readonly limit?: number;
   readonly kind?: MemoryLeafKind;
+  readonly tool?: string;
   readonly since?: string | number;
   readonly until?: string | number;
   readonly match?: "all" | "any";
@@ -216,8 +238,11 @@ export type MemorySearchQueryOptions = {
 export const MemorySearchResponseSchema = obj({
   projectId: ProjectIdSchema,
   query: str(),
+  order: MemorySearchOrderSchema,
   hits: arr(MemorySearchHitSchema),
   more: opt(lit(true)),
+  snapshot: opt(int({ minimum: 0 })),
+  nextOffset: opt(int({ minimum: 1 })),
   nextBefore: opt(int({ minimum: 1 })),
 });
 export type MemorySearchResponse = Static<typeof MemorySearchResponseSchema>;

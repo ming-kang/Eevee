@@ -46,9 +46,10 @@ import {
   spanAt,
   spanText,
   splitSpan,
+  turnCalls,
 } from "../src/index.ts";
 
-import { LeafProjector } from "../src/leaf.ts";
+import { type LeafFieldKind, LeafProjector } from "../src/leaf.ts";
 import { searchLeaves } from "../src/search.ts";
 
 function makeEntry(
@@ -384,6 +385,112 @@ test("grouped round emits one leaf for out-of-order parallel results across entr
     { entry: 2, field: "output", text: "raw b", tool: "read" },
   ]);
   assert.equal(projector.pendingEntry(), undefined);
+});
+
+test("turnCalls pairs a turn's calls with the results its leaf kept, in call order", () => {
+  const entries = [
+    makeEntry(1, "pi.assistant", [
+      assistantMsg([
+        { type: "text", text: "Checking" },
+        { type: "toolCall", id: "r", name: "read", arguments: { path: "a.ts" } },
+        { type: "toolCall", id: "m", name: "memory", arguments: { action: "search" } },
+        { type: "toolCall", id: "b", name: "bash", arguments: { command: "npm test" } },
+        { type: "toolCall", id: "c", name: "codemode", arguments: { code: "x" } },
+        { type: "toolCall", id: "w", name: "write", arguments: { path: "b.ts" } },
+      ]),
+    ]),
+    makeEntry(2, "pi.tool-result", [
+      {
+        ...toolResultMsg("bash", [{ type: "text", text: "TS2322" }], true),
+        toolCallId: "b",
+        details: { exitCode: 2 },
+      },
+    ]),
+    makeEntry(3, "pi.tool-result", [
+      { ...toolResultMsg("memory", [{ type: "text", text: "lookup" }]), toolCallId: "m" },
+    ]),
+    makeEntry(4, "pi.tool-result", [
+      {
+        ...toolResultMsg("codemode", [{ type: "text", text: "only lookups" }]),
+        toolCallId: "c",
+        details: { calls: [{ name: "memory", status: "ok" }] },
+      },
+    ]),
+    makeEntry(5, "pi.tool-result", [
+      { ...toolResultMsg("read", [{ type: "text", text: "raw a" }]), toolCallId: "r" },
+    ]),
+  ];
+  const projector = new LeafProjector();
+  const leaf = entries.flatMap((entry) => projector.extract(entry))[0];
+  assert.equal(leaf, undefined, "the write call is still open");
+  const sealed = projector.extract(
+    makeEntry(6, "pi.assistant", [assistantMsg([{ type: "text", text: "Next turn" }])]),
+  )[0];
+  assert.ok(sealed);
+  assert.deepEqual(sealed.results, [2, 5]);
+  assert.deepEqual(turnCalls(sealed, entries), [
+    {
+      tool: "read",
+      args: { path: "a.ts" },
+      result: { entry: 5, isError: false, output: "raw a" },
+    },
+    {
+      tool: "bash",
+      args: { command: "npm test" },
+      result: { entry: 2, isError: true, output: "TS2322", details: { exitCode: 2 } },
+    },
+    { tool: "write", args: { path: "b.ts" } },
+  ]);
+  assert.deepEqual(turnCalls({ entry: 6, results: [] }, entries), []);
+});
+
+test("tool facts describe their calls while Memory keeps unknown and failed outcomes", () => {
+  const projector = new LeafProjector((call, result) =>
+    call.name === "ticket"
+      ? `ticket ${String(call.arguments.action)}${result === undefined || result.isError ? "" : ` → ${result.content.length} part`}`
+      : undefined,
+  );
+  projector.extract(
+    makeEntry(1, "pi.assistant", [
+      assistantMsg([
+        { type: "toolCall", id: "a", name: "ticket", arguments: { action: "list", noise: "x" } },
+        { type: "toolCall", id: "b", name: "ticket", arguments: { action: "send" } },
+        { type: "toolCall", id: "c", name: "grep", arguments: { pattern: "TODO" } },
+        { type: "toolCall", id: "d", name: "ticket", arguments: { action: "read" } },
+      ]),
+    ]),
+  );
+  projector.extract(
+    makeEntry(2, "pi.tool-result", [
+      { ...toolResultMsg("ticket", [{ type: "text", text: "- tk-1" }]), toolCallId: "a" },
+    ]),
+  );
+  projector.extract(
+    makeEntry(3, "pi.tool-result", [
+      {
+        ...toolResultMsg("ticket", [{ type: "text", text: "unknown ticket" }], true),
+        toolCallId: "b",
+      },
+    ]),
+  );
+  projector.extract(
+    makeEntry(4, "pi.tool-result", [
+      { ...toolResultMsg("grep", [{ type: "text", text: "a.ts:1" }]), toolCallId: "c" },
+    ]),
+  );
+  const [leaf] = projector.extract(
+    makeEntry(5, "pi.assistant", [assistantMsg([{ type: "text", text: "next" }])]),
+  );
+  assert.ok(leaf);
+  assert.equal(
+    sourceOf(leaf),
+    'assistant: ticket list → 1 part; ticket send (error): unknown ticket; grep {"pattern":"TODO"}: a.ts:1; ticket read (result unknown)',
+  );
+  assert.match(
+    leaf.text,
+    /ticket \{"action":"list","noise":"x"\}: - tk-1/,
+    "raw text keeps evidence",
+  );
 });
 
 test("pending round queues intervening user and notice leaves in original order", () => {
@@ -1184,4 +1291,60 @@ test("spanText, leafPreview, composeView, and recallBudget preserve prefixes and
     keepRecentTokens: 100,
   });
   assert.equal(recallBudget(undefined, 80_000).compaction, null);
+});
+
+test("the diagnostics block Pi appends to a tool's output is kept once, as diagnostics, not inside the output or the line", () => {
+  const roundWith = (content: string[], data?: unknown) => {
+    const projector = new LeafProjector();
+    projector.extract(
+      makeEntry(1, "pi.assistant", [
+        assistantMsg([
+          { type: "toolCall", id: "r", name: "read", arguments: { path: "missing.md" } },
+        ]),
+      ]),
+    );
+    const entry = {
+      ...makeEntry(2, "pi.tool-result", [
+        {
+          ...toolResultMsg(
+            "read",
+            content.map((text) => ({ type: "text" as const, text })),
+            true,
+          ),
+          toolCallId: "r",
+        },
+      ]),
+      ...(data === undefined ? {} : { data }),
+    } as EntryRecord;
+    return projector.extract(entry)[0];
+  };
+  const fieldText = (leaf: Pick<Leaf, "fields"> | undefined, kind: LeafFieldKind) =>
+    leaf?.fields?.find((field) => field.field === kind)?.text;
+
+  const failed = roundWith(
+    ["partial listing", "<harness>\n[error] ENOENT: no such file or directory\n</harness>"],
+    { diagnostics: [{ severity: "error", code: "ENOENT", message: "no such file or directory" }] },
+  );
+  assert.ok(failed);
+  assert.equal(fieldText(failed, "output"), "partial listing");
+  assert.equal(fieldText(failed, "diagnostics"), "error ENOENT: no such file or directory");
+  assert.equal(failed.text.includes("<harness>"), false);
+  assert.equal(
+    failed.source,
+    "read missing.md (error): partial listing\nerror ENOENT: no such file or directory",
+  );
+
+  const onlyDiagnostics = roundWith(["<harness>\n[error] ENOENT: no such file\n</harness>"], {
+    diagnostics: [{ severity: "error", message: "ENOENT: no such file" }],
+  });
+  assert.equal(fieldText(onlyDiagnostics, "output"), undefined);
+  assert.equal(onlyDiagnostics?.source, "read missing.md (error): error: ENOENT: no such file");
+
+  const quoted = "<harness>\n[error] text the tool itself printed\n</harness>";
+  const toolText = roundWith(["before", quoted]);
+  assert.equal(
+    fieldText(toolText, "output"),
+    `before\n${quoted}`,
+    "without Pi diagnostics the text is the tool's own",
+  );
 });

@@ -3,8 +3,11 @@ import type {
   MemoryForestNode,
   MemoryForestResponse,
   MemoryPulse,
+  MemorySearchHit,
+  MemoryTurnCall,
 } from "@eevee/protocol";
 import { plainText } from "./markdown-text.ts";
+import type { ToolStep } from "./transcript.ts";
 
 export function memoryDreamerState(status: MemoryDreamerStatus) {
   if (status.failing) return "failing";
@@ -20,8 +23,14 @@ export function memoryLeafLabel(id: number) {
 
 export function highlightMemorySnippet(snippet: string, query: string) {
   const patterns = new Set<string>();
-  for (const term of query.match(/[\p{L}\p{N}\p{M}_-]+/gu) ?? []) {
-    const parts = term
+  for (const raw of query.match(/[\p{L}\p{N}\p{M}_@#$%./\\:-]+/gu) ?? []) {
+    const literal = raw.replace(/^:+/, "").replace(/[.:]+$/, "");
+    if (!/[\p{L}\p{N}]/u.test(literal)) continue;
+    if (/[@#$%./\\:]/.test(literal)) {
+      patterns.add(literal.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&"));
+      continue;
+    }
+    const parts = literal
       .replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, "$1 $2")
       .replace(/(\p{Lu}+)(\p{Lu}\p{Ll})/gu, "$1 $2")
       .split(/[ _-]+/)
@@ -41,6 +50,43 @@ export function highlightMemorySnippet(snippet: string, query: string) {
   }
   if (end < snippet.length) segments.push({ text: snippet.slice(end), highlighted: false });
   return segments;
+}
+
+const SNIPPET_LEAD_CHARS = 24;
+
+export function focusMemorySnippet(
+  segments: readonly { text: string; highlighted: boolean }[],
+): { text: string; highlighted: boolean }[] {
+  const first = segments.findIndex(({ highlighted }) => highlighted);
+  const lead = first > 0 ? (segments[0]?.text ?? "") : "";
+  if (lead.length <= SNIPPET_LEAD_CHARS) return [...segments];
+  const tail = lead.slice(-SNIPPET_LEAD_CHARS);
+  const space = tail.search(/\s/);
+  const kept = space < 0 ? tail : tail.slice(space + 1);
+  return [{ text: `…${kept}`, highlighted: false }, ...segments.slice(first)];
+}
+
+const CALL_STATUS = {
+  done: "done",
+  failed: "failed",
+  unknown: "unpaired",
+} as const satisfies Record<MemoryTurnCall["status"], ToolStep["status"]>;
+
+/** A turn's calls as transcript steps, so Memory shows them the way the conversation did. */
+export function memoryCallSteps(label: string, calls: readonly MemoryTurnCall[]): ToolStep[] {
+  return calls.map((call, index) => ({
+    key: `${label}:${index}`,
+    name: call.tool,
+    args: call.args,
+    output: call.output ?? "",
+    ...(call.details === undefined ? {} : { details: call.details }),
+    status: CALL_STATUS[call.status],
+  }));
+}
+
+/** The tool whose call or result holds a hit's best match; undefined when the words matched. */
+export function memoryHitTool(hit: Pick<MemorySearchHit, "matches">) {
+  return hit.matches[0]?.tool;
 }
 
 /**

@@ -31,12 +31,15 @@ import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
 import { Markdown } from "./markdown.tsx";
 import {
+  focusMemorySnippet,
   groupMemoryRows,
   highlightMemorySnippet,
   memoryAncestors,
   memoryBody,
+  memoryCallSteps,
   memoryDayKey,
   memoryDreamerState,
+  memoryHitTool,
   memoryLeafLabel,
   memoryNeighbours,
   memoryPulseKey,
@@ -47,6 +50,7 @@ import {
 import { useMemoryPulse } from "./project-events.tsx";
 import { Select } from "./select.tsx";
 import { formatTokens } from "./ticket-usage-core.ts";
+import { ToolView } from "./transcript-work.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
 
 const kinds = { user: "User", assistant: "Assistant", tool: "Tool" } satisfies Record<
@@ -293,6 +297,13 @@ function SpanDetail({ label, navigation }: { label: string; navigation: Navigati
             <Markdown source={span.fullText ?? memoryBody(span.text)} />
           </div>
         )
+      )}
+      {!!span.calls?.length && (
+        <div className="memory-calls">
+          {memoryCallSteps(span.label, span.calls).map((step) => (
+            <ToolView key={step.key} step={step} />
+          ))}
+        </div>
       )}
       {!!children?.length && (
         <ul className="memory-rows memory-detail-children">
@@ -579,7 +590,8 @@ export function MemoryPanel({
                       <ol className="memory-rows">
                         {results.data.hits.map((hit) => {
                           const label = memoryLeafLabel(hit.id);
-                          const Icon = kindIcons[hit.kind];
+                          const tool = memoryHitTool(hit);
+                          const Icon = kindIcons[tool === undefined ? hit.kind : "tool"];
                           const current = selected === label;
                           let offset = 0;
                           return (
@@ -599,15 +611,16 @@ export function MemoryPanel({
                                   onClick={() => select(label)}
                                 >
                                   <span className="memory-snippet">
-                                    {highlightMemorySnippet(hit.snippet, query).map(
-                                      ({ text, highlighted }) => {
-                                        const key = offset;
-                                        offset += text.length;
-                                        return highlighted ? <mark key={key}>{text}</mark> : text;
-                                      },
-                                    )}
+                                    {focusMemorySnippet(
+                                      highlightMemorySnippet(hit.snippet, query),
+                                    ).map(({ text, highlighted }) => {
+                                      const key = offset;
+                                      offset += text.length;
+                                      return highlighted ? <mark key={key}>{text}</mark> : text;
+                                    })}
                                   </span>
                                   <span className="memory-row-time">
+                                    {tool && <code className="memory-row-tool">{tool}</code>}
                                     {formats.dayTime.format(hit.at)}
                                   </span>
                                 </button>

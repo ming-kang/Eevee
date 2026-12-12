@@ -91,6 +91,7 @@ import {
   MemoryDreamerStatusSchema,
   MemoryRowDetailSchema,
   MemoryRowKindSchema,
+  MemorySearchResponseSchema,
   MemorySearchToolDetailsSchema,
   MemoryZoomToolDetailsSchema,
   ModelDetailSchema,
@@ -2058,6 +2059,68 @@ test("ListDirectoriesQuerySchema, ListDirectoriesResponseSchema, and client.list
   assert.equal(requests[1], "/api/fs/directories?path=%7E%2FProjects&limit=50");
 });
 
+test("client.searchProjectMemory sends order, paging, and tool filters and parses match offsets", async () => {
+  const page = {
+    projectId: "demo",
+    query: "TS2322",
+    order: "relevance",
+    hits: [
+      {
+        id: 3,
+        kind: "assistant",
+        at: 1_700_000_000,
+        snippet: "error TS2322",
+        matches: [
+          {
+            term: "ts2322",
+            entry: 9,
+            field: "output",
+            fieldOffset: 6,
+            tool: "bash",
+            offset: 40,
+            length: 6,
+          },
+        ],
+      },
+    ],
+    more: true,
+    snapshot: 12,
+    nextOffset: 1,
+  };
+  assert.equal(compile(MemorySearchResponseSchema).check(page), true);
+  assert.equal(
+    compile(MemorySearchResponseSchema).check({
+      ...page,
+      hits: [{ ...page.hits[0], matches: undefined }],
+    }),
+    false,
+  );
+  const requests: string[] = [];
+  const client = new EeveeClient({
+    baseUrl: "http://127.0.0.1:4173",
+    fetch: async (input) => {
+      const url = new URL(String(input));
+      requests.push(`${url.pathname}${url.search}`);
+      return Response.json(page);
+    },
+  });
+  assert.deepEqual(
+    await client.searchProjectMemory("demo", "TS2322", {
+      order: "relevance",
+      snapshot: 12,
+      offset: 1,
+      limit: 1,
+      kind: "tool",
+      tool: "bash",
+    }),
+    page,
+  );
+  assert.equal(
+    requests[0],
+    "/api/projects/demo/memory/search?q=TS2322&order=relevance&snapshot=12&offset=1&limit=1&kind=tool&tool=bash",
+  );
+});
+
 test("context-budget helpers, ProjectEnvSchema, and EngineSettingsPatchSchema enforce contracts", () => {
   assert.equal(effectiveContextTokens(1_000_000, 400_000), 400_000);
   assert.equal(effectiveContextTokens(200_000, 400_000), 200_000 - 16_384);
@@ -2500,6 +2563,10 @@ test("tool UI details schemas and parse*ToolDetails helpers validate structured 
     leafKind: "user",
     at: 1_700_000_123,
     text: "Please fix the bug",
+    offset: 0,
+    length: 18,
+    total: 40,
+    nextOffset: 18,
     extra: "ok",
   };
   const zoomBranch = {
@@ -2518,17 +2585,83 @@ test("tool UI details schemas and parse*ToolDetails helpers validate structured 
   assert.equal(parseMemoryZoomToolDetails({ ...zoomLeaf, size: 2 }), undefined);
   assert.equal(parseMemoryZoomToolDetails({ ...zoomBranch, size: 1 }), undefined);
   assert.equal(parseMemoryZoomToolDetails({ kind: "memory_zoom", mode: "root" }), undefined);
+  assert.equal(parseMemoryZoomToolDetails({ ...zoomLeaf, nextOffset: 0 }), undefined);
+  const turnCall = {
+    call: 1,
+    tool: "bash",
+    arguments: '{"command":"npm test"}',
+    status: "failed",
+    exitCode: 1,
+    outputChars: 4_096,
+    diagnosticsChars: 40,
+  };
+  const zoomTurn = {
+    ...zoomLeaf,
+    leafKind: "assistant",
+    text: "Running the tests.",
+    calls: [turnCall, { call: 2, tool: "read", arguments: "{}", outputChars: 0 }],
+  };
+  assert.deepEqual(parseMemoryZoomToolDetails(zoomTurn), zoomTurn);
+  const zoomCall = { ...zoomLeaf, leafKind: "assistant", call: 1, field: "diagnostics" };
+  assert.deepEqual(parseMemoryZoomToolDetails(zoomCall), zoomCall);
+  assert.equal(parseMemoryZoomToolDetails({ ...zoomCall, field: "prose" }), undefined);
+  assert.equal(parseMemoryZoomToolDetails({ ...zoomCall, call: 0 }), undefined);
+  assert.equal(
+    parseMemoryZoomToolDetails({ ...zoomTurn, calls: [{ ...turnCall, status: "running" }] }),
+    undefined,
+  );
 
+  const searchHit = {
+    start: 7,
+    size: 1,
+    span: "7+1",
+    kind: "assistant",
+    at: 1_700_000_000,
+    text: "…oauth token expired…",
+    matches: [
+      { term: "oauth", offset: 30, length: 5 },
+      {
+        term: "oauth",
+        entry: 42,
+        field: "output",
+        fieldOffset: 3,
+        tool: "bash",
+        call: 2,
+        offset: 80,
+        length: 5,
+      },
+    ],
+  };
   const searchPayload = {
     kind: "memory_search",
     query: "oauth",
-    hits: [memoryRow],
-    nextBefore: 12,
+    order: "relevance",
+    hits: [searchHit],
+    more: true,
+    snapshot: 20,
+    nextOffset: 10,
     extra: true,
   };
   assert.equal(compile(MemorySearchToolDetailsSchema).check(searchPayload), true);
   assert.deepEqual(parseMemorySearchToolDetails(searchPayload), searchPayload);
-  assert.equal(parseMemorySearchToolDetails({ ...searchPayload, nextBefore: 0 }), undefined);
+  const recentPayload = { kind: "memory_search", query: "oauth", order: "recent", hits: [] };
+  assert.deepEqual(parseMemorySearchToolDetails({ ...recentPayload, nextBefore: 12 }), {
+    ...recentPayload,
+    nextBefore: 12,
+  });
+  assert.equal(parseMemorySearchToolDetails({ ...recentPayload, nextBefore: 0 }), undefined);
+  assert.equal(parseMemorySearchToolDetails({ ...searchPayload, order: "newest" }), undefined);
+  assert.equal(
+    parseMemorySearchToolDetails({ ...searchPayload, hits: [{ ...searchHit, size: 4 }] }),
+    undefined,
+  );
+  assert.equal(
+    parseMemorySearchToolDetails({
+      ...searchPayload,
+      hits: [{ ...searchHit, matches: [{ term: "oauth", field: "prose", offset: 0, length: 5 }] }],
+    }),
+    undefined,
+  );
   assert.equal(parseMemorySearchToolDetails({ kind: "memory_search", hits: [] }), undefined);
 });
 

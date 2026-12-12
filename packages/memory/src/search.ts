@@ -1,4 +1,11 @@
-import type { Leaf, LeafKind } from "./leaf.ts";
+import {
+  type CallField,
+  isTurnLeaf,
+  type Leaf,
+  type LeafFieldKind,
+  type LeafKind,
+  leafCalls,
+} from "./leaf.ts";
 import { oneLine } from "./text.ts";
 
 export type MemorySearchMatch = "all" | "any";
@@ -8,9 +15,10 @@ export type MemorySearchOrder = "relevance" | "recent";
 export type MemorySearchMatchOffset = {
   readonly term: string;
   readonly entry?: number;
-  readonly field?: string;
+  readonly field?: Exclude<LeafFieldKind, "prose">;
   readonly fieldOffset?: number;
   readonly tool?: string;
+  readonly call?: number;
   readonly offset: number;
   readonly length: number;
 };
@@ -29,9 +37,16 @@ export type MemorySearchOptions = {
   readonly match?: MemorySearchMatch;
 };
 
+export type ZoomHint = {
+  readonly call?: number;
+  readonly field?: CallField;
+  readonly offset: number;
+  readonly length: number;
+};
+
 export type SearchHit = Leaf & {
   readonly snippet: string;
-  readonly zoom?: { readonly offset: number; readonly length: number };
+  readonly zoom?: ZoomHint;
   readonly matches: MemorySearchMatchOffset[];
   readonly snapshot: number;
 };
@@ -91,21 +106,47 @@ function originalRange(text: string, at: number, length: number): { at: number; 
   return { at: start, length: raw - start };
 }
 
+const zoomWindow = (total: number, at: number, length: number) => ({
+  offset: Math.max(
+    0,
+    Math.min(Math.max(0, at) + Math.floor(length / 2) - ZOOM_WINDOW / 2, total - ZOOM_WINDOW),
+  ),
+  length: ZOOM_WINDOW,
+});
+
 function snippetAround(text: string, at: number, length: number) {
   const center = Math.max(0, at) + Math.floor(length / 2);
   const latest = Math.max(0, text.length - SNIPPET_CHARS);
   const start = Math.min(latest, Math.max(0, center - Math.floor(SNIPPET_CHARS / 2)));
   const slice = text.slice(start, start + SNIPPET_CHARS);
+  return `${start > 0 ? "…" : ""}${oneLine(slice)}${start + SNIPPET_CHARS < text.length ? "…" : ""}`;
+}
+
+function zoomHint(leaf: Leaf, focus: MemorySearchMatchOffset): ZoomHint | undefined {
+  if (!isTurnLeaf(leaf)) {
+    return leaf.text.length > ZOOM_WINDOW
+      ? zoomWindow(leaf.text.length, focus.offset, focus.length)
+      : undefined;
+  }
+  if (focus.call === undefined || focus.field === undefined) {
+    const prose = leaf.prose?.length ?? 0;
+    return prose > ZOOM_WINDOW ? zoomWindow(prose, focus.offset, focus.length) : undefined;
+  }
+  const opened = leafCalls(leaf)[focus.call - 1];
+  if (focus.field === "path") {
+    const args = opened?.arguments ?? "";
+    const term = leaf.text.slice(focus.offset, focus.offset + focus.length).toLowerCase();
+    return {
+      call: focus.call,
+      field: "arguments",
+      ...zoomWindow(args.length, Math.max(0, args.toLowerCase().indexOf(term)), focus.length),
+    };
+  }
+  const total = opened?.[focus.field]?.length ?? 0;
   return {
-    ...(text.length > ZOOM_WINDOW
-      ? {
-          zoom: {
-            offset: Math.max(0, Math.min(center - ZOOM_WINDOW / 2, text.length - ZOOM_WINDOW)),
-            length: ZOOM_WINDOW,
-          },
-        }
-      : {}),
-    snippet: `${start > 0 ? "…" : ""}${oneLine(slice)}${start + SNIPPET_CHARS < text.length ? "…" : ""}`,
+    call: focus.call,
+    field: focus.field,
+    ...zoomWindow(total, focus.fieldOffset ?? 0, focus.length),
   };
 }
 
@@ -142,13 +183,16 @@ export function searchCandidates(
       continue;
     const fields = leaf.fields?.length
       ? leaf.fields
-      : [{ entry: leaf.entry, field: "prose", text: leaf.text, tool: undefined }];
+      : [{ entry: leaf.entry, field: "prose" as const, text: leaf.text, tool: undefined }];
     const matches: MemorySearchMatchOffset[] = [];
     const seen = new Set<string>();
+    const turn = isTurnLeaf(leaf);
     let best = -Infinity;
     let cursor = 0;
     let argsStart = 0;
+    let call = 0;
     for (const field of fields) {
+      if (field.field === "arguments") call++;
       const path = field.field === "path";
       const base = leaf.text.indexOf(field.text, path ? argsStart : cursor);
       if (base < 0) continue;
@@ -158,12 +202,14 @@ export function searchCandidates(
       if (options.kind !== undefined && options.kind !== kind) continue;
       if (options.tool !== undefined && options.tool !== field.tool) continue;
       const lower = field.text.toLowerCase();
+      const found = terms.map((term) => lower.indexOf(term));
       const score =
         (field.field === "arguments" ? -2 : 0) +
+        found.filter((pos) => pos >= 0).length +
         Number(lower.includes(phrase)) +
         1 / (1 + lower.length);
-      for (const term of terms) {
-        const pos = lower.indexOf(term);
+      for (const [index, term] of terms.entries()) {
+        const pos = found[index] ?? -1;
         if (pos < 0) continue;
         seen.add(term);
         const range =
@@ -181,6 +227,7 @@ export function searchCandidates(
                 field: field.field,
                 fieldOffset: range.at,
                 ...(field.tool ? { tool: field.tool } : {}),
+                ...(turn && call > 0 ? { call } : {}),
               }),
         };
         if (score > best) {
@@ -198,8 +245,15 @@ export function searchCandidates(
     const echo =
       leaf.kind === "user" &&
       /^(?:please\s+)?(?:search|check|look in)\s+(?:my\s+)?memory\b/i.test(leaf.text);
+    const zoom = zoomHint(leaf, focus);
     ranked.push({
-      hit: { ...leaf, snapshot, matches, ...snippetAround(leaf.text, focus.offset, focus.length) },
+      hit: {
+        ...leaf,
+        snapshot,
+        matches,
+        snippet: snippetAround(leaf.text, focus.offset, focus.length),
+        ...(zoom === undefined ? {} : { zoom }),
+      },
       score: best - (echo ? 5 : 0),
       coverage: seen.size,
     });

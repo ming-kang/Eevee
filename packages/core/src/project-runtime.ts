@@ -32,6 +32,7 @@ import {
   createSummarizer,
   Dreamer,
   ENTRY_PAGE,
+  type EntryPager,
   type MemoryBinding,
   MemoryStore,
 } from "@eevee/memory";
@@ -62,6 +63,7 @@ import {
 import { ProjectError } from "./errors.ts";
 import { ProjectEventFeed, type ProjectEventListener } from "./event-feed.ts";
 import { readLatestSeq } from "./events.ts";
+import { routerToolFacts } from "./extensions/router.ts";
 import { MemoryPulseFeed, type MemoryPulseListener, readMemoryPulse } from "./memory-pulse.ts";
 import { logOperation, observeProjectOperations } from "./operational-log.ts";
 import type { OpenProjectDeps, ProjectMemoryHandle } from "./project.ts";
@@ -322,17 +324,19 @@ export class ProjectRuntime {
         root.id,
         this.#livingContext,
         this.#deps.memoryLeafStorage,
+        routerToolFacts,
       );
       this.#memoryStore = memoryStore;
+      const history: EntryPager = (minEntryId, cursor, context) =>
+        root.entries(
+          { ...(minEntryId === undefined ? {} : { minEntryId }), order: "ascending" },
+          ENTRY_PAGE,
+          cursor,
+          context,
+        );
       const dreamer = new Dreamer({
         store: memoryStore,
-        pager: (minEntryId, cursor, context) =>
-          root.entries(
-            { ...(minEntryId === undefined ? {} : { minEntryId }), order: "ascending" },
-            ENTRY_PAGE,
-            cursor,
-            context,
-          ),
+        pager: history,
         summarizer: () => {
           const choice = this.#config().modelSlots?.dreamer;
           const summarize =
@@ -375,6 +379,7 @@ export class ProjectRuntime {
         },
         readable: () => dreamer.readable(),
         sync: (context) => dreamer.sync(context),
+        history,
         opening: routerOpening,
       };
 

@@ -23,6 +23,7 @@ import {
   ListDirectoriesQuerySchema,
   ListTasksQuerySchema,
   MemoryLeafKindSchema,
+  MemorySearchOrderSchema,
   ModelsQuerySchema,
   ProjectEventsQuerySchema,
   type ProjectFilesQuery,
@@ -332,9 +333,13 @@ export function parseExportConfigQuery(url: URL): { readonly includeSecrets: boo
 
 const MemorySearchQuerySchema = obj({
   q: opt(str()),
+  order: opt(MemorySearchOrderSchema),
   before: opt(int({ minimum: 0 })),
+  snapshot: opt(int({ minimum: 0 })),
+  offset: opt(int({ minimum: 0 })),
   limit: opt(int({ minimum: 1, maximum: 50 })),
   kind: opt(MemoryLeafKindSchema),
+  tool: opt(str({ minLength: 1 })),
   since: opt(str()),
   until: opt(str()),
   match: opt(oneOf(["all", "any"])),
@@ -358,9 +363,13 @@ export function parseMemorySearchQuery(
 ): ProjectMemorySearchOptions & { readonly q: string } {
   const parsed = parseQueryWithSchema(url, MemorySearchQuerySchema, {
     q: queryString,
+    order: queryString,
     before: queryInt,
+    snapshot: queryInt,
+    offset: queryInt,
     limit: queryInt,
     kind: queryString,
+    tool: queryString,
     since: queryString,
     until: queryString,
     match: queryString,
@@ -376,9 +385,13 @@ export function parseMemorySearchQuery(
   }
   return {
     q: parsed.q ?? "",
+    ...(parsed.order === undefined ? {} : { order: parsed.order }),
     ...(parsed.before === undefined ? {} : { before: parsed.before }),
+    ...(parsed.snapshot === undefined ? {} : { snapshot: parsed.snapshot }),
+    ...(parsed.offset === undefined ? {} : { offset: parsed.offset }),
     ...(parsed.limit === undefined ? {} : { limit: parsed.limit }),
     ...(parsed.kind === undefined ? {} : { kind: parsed.kind }),
+    ...(parsed.tool === undefined ? {} : { tool: parsed.tool }),
     ...(since === undefined ? {} : { since }),
     ...(until === undefined ? {} : { until }),
     ...(parsed.match === undefined ? {} : { match: parsed.match }),

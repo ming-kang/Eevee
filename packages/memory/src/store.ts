@@ -13,7 +13,7 @@ import {
   type SubmissionId,
   type TaskId,
 } from "@earendil-works/pi-durable";
-import { type Leaf, type LeafDraft, type LeafKind, LeafProjector } from "./leaf.ts";
+import { type Leaf, type LeafDraft, type LeafKind, LeafProjector, type ToolFacts } from "./leaf.ts";
 import {
   type MemorySearchOptions,
   type MemorySearchPage,
@@ -137,6 +137,19 @@ export const MemoryMetaDoc = defineDoc<MemoryMetaState>({
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 20,
 });
 
+/** Where forests from before turn-grouped leaves kept their Dreamer usage; read, never written. */
+export const PreTurnMemoryUsageDoc = defineDoc<{
+  usage: Record<string, JsonRepresentation<Usage>>;
+}>({
+  kind: "eevee.memory-meta",
+  version: 1,
+  scope: "conversation",
+  history: "latest",
+  fork: "initial",
+  initial: () => ({ usage: {} }),
+  checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 20,
+});
+
 export const MemoryBucketDoc = defineDocFamily<MemoryBucketState, null>({
   kind: `eevee.memory-bucket.v${CURRENT_EXTRACTOR_VERSION}`,
   version: 1,
@@ -215,6 +228,8 @@ export class MemoryStore {
   readonly #usage: Record<string, JsonRepresentation<Usage>> = {};
   readonly #leaves: Leaf[] = [];
   readonly #leafStorage: LeafStorage | undefined;
+  readonly #toolFacts: ToolFacts | undefined;
+  #projector: LeafProjector;
   #scanned: number | undefined;
   #stableThrough: number | undefined;
   #refs: LeafRef[] = [];
@@ -227,11 +242,14 @@ export class MemoryStore {
   private constructor(
     harness: StoreHarness,
     conversationId: ConversationId,
-    leafStorage?: LeafStorage,
+    leafStorage: LeafStorage | undefined,
+    toolFacts: ToolFacts | undefined,
   ) {
     this.#harness = harness;
     this.conversationId = conversationId;
     this.#leafStorage = leafStorage;
+    this.#toolFacts = toolFacts;
+    this.#projector = new LeafProjector(toolFacts);
   }
 
   static async open(
@@ -239,6 +257,7 @@ export class MemoryStore {
     conversationId: ConversationId,
     context: Context,
     leafStorage?: LeafStorageFactory,
+    toolFacts?: ToolFacts,
   ): Promise<MemoryStore> {
     const meta = await harness.snapshot(MemoryMetaDoc, conversationId, context);
     const keys = meta?.buckets ?? [];
@@ -246,7 +265,7 @@ export class MemoryStore {
       keys.map((key) => harness.snapshot(MemoryBucketDoc, conversationId, key, context)),
     );
     const storage = leafStorage?.(conversationId);
-    const store = new MemoryStore(harness, conversationId, storage);
+    const store = new MemoryStore(harness, conversationId, storage, toolFacts);
     store.#activeView = meta?.activeView;
     for (const id of Object.keys(meta?.preparedViews ?? {})) store.#preparedTasks.add(id);
     for (const [modelKey, usage] of Object.entries(meta?.usage ?? {})) {
@@ -296,7 +315,6 @@ export class MemoryStore {
   }
 
   readonly #coveredThrough: number[] = [];
-  #projector = new LeafProjector();
 
   ingest(entries: readonly EntryRecord[]): void {
     const extracted = this.#extractDrafts(entries);
@@ -440,7 +458,7 @@ export class MemoryStore {
   }
 
   #resetToStable(): void {
-    this.#projector = new LeafProjector();
+    this.#projector = new LeafProjector(this.#toolFacts);
     this.#scanned = this.#stableThrough;
   }
 
@@ -457,7 +475,7 @@ export class MemoryStore {
     if (conversation === undefined) {
       throw new Error("Cannot rebuild leaf storage for an unknown conversation");
     }
-    const projector = new LeafProjector();
+    const projector = new LeafProjector(this.#toolFacts);
     let ordinal = 0;
     let cursor: Cursor | undefined;
     do {

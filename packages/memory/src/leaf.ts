@@ -33,6 +33,15 @@ type Content = Pick<Leaf, "kind" | "text" | "source" | "prose">;
 export const sourceOf = (leaf: Content) => `${leaf.kind}: ${leaf.source ?? leaf.text}`;
 export const proseOf = (leaf: Content) => leaf.prose ?? (leaf.kind === "tool" ? "" : leaf.text);
 
+/**
+ * A tool's one-clause account of a call, from its arguments and, once present, its result.
+ * Memory still marks unknown and failed results; undefined leaves the call to Memory's own reading.
+ */
+export type ToolFacts = (
+  call: ToolCall,
+  result: ToolResultMessage | undefined,
+) => string | undefined;
+
 type CallState = {
   readonly call: ToolCall;
   readonly callEntry: number;
@@ -162,7 +171,14 @@ function project(
   result: ToolResultMessage | undefined,
   output: string,
   diagnosticsText: string | undefined,
+  facts: ToolFacts | undefined,
 ): string | undefined {
+  const fact = facts?.(call, result);
+  if (fact !== undefined) {
+    if (result === undefined) return `${fact} (result unknown)`;
+    if (!result.isError) return bounded(fact);
+    return bounded(`${fact} (error): ${outcomeText(output, diagnosticsText)}`, true);
+  }
   const name = call.name;
   const args = call.arguments ?? {};
   const details: unknown = result?.details;
@@ -212,10 +228,7 @@ function project(
   if (result === undefined) return `${label} (result unknown)`;
   if (!includeOutput) return bounded(label);
   const status = result.isError ? " (error)" : "";
-  const raw =
-    diagnosticsText === undefined
-      ? `${label}${status}: ${output}`
-      : `${label}${status}: ${output}\n${diagnosticsText}`;
+  const raw = `${label}${status}: ${outcomeText(output, diagnosticsText)}`;
   const preserveDiagnostics =
     result.isError &&
     (name === "bash" ||
@@ -225,6 +238,9 @@ function project(
   return bounded(raw, preserveDiagnostics);
 }
 
+const outcomeText = (output: string, diagnosticsText: string | undefined) =>
+  [output, diagnosticsText ?? ""].filter((part) => part !== "").join("\n");
+
 function visible(message: Exclude<Message, { role: "system" }>): string {
   if (typeof message.content === "string") return message.content;
   return message.content
@@ -232,6 +248,18 @@ function visible(message: Exclude<Message, { role: "system" }>): string {
       part.type === "text" ? [part.text] : part.type === "image" ? ["[image]"] : [],
     )
     .join("\n");
+}
+
+const PI_DIAGNOSTICS_BLOCK = /^<harness>\n[\s\S]*\n<\/harness>$/;
+
+// Pi appends `data.diagnostics` to the content as a closing <harness> block; Memory keeps them once, as diagnostics.
+function ownOutput(message: ToolResultMessage, entry: EntryRecord): string {
+  const last = message.content.at(-1);
+  const appended =
+    Array.isArray(recordOf(entry.data)?.diagnostics) &&
+    last?.type === "text" &&
+    PI_DIAGNOSTICS_BLOCK.test(last.text);
+  return visible(appended ? { ...message, content: message.content.slice(0, -1) } : message);
 }
 
 function fieldOf(entry: number, field: LeafFieldKind, text: string, tool?: string): LeafField {
@@ -360,7 +388,7 @@ function taskNotificationDraft(
   };
 }
 
-function roundDraft(round: Round): LeafDraft | undefined {
+function roundDraft(round: Round, facts: ToolFacts | undefined): LeafDraft | undefined {
   const prose = round.prose.trim() === "" ? "" : round.prose;
   const effective = round.calls.filter((state) => state.skipped !== true);
   if (effective.length === 0) {
@@ -387,7 +415,8 @@ function roundDraft(round: Round): LeafDraft | undefined {
         ? `${argsText} (path: ${path})`
         : argsText;
     const clause =
-      state.clause ?? project(state.call, state.result, state.output ?? "", state.diagnostics);
+      state.clause ??
+      project(state.call, state.result, state.output ?? "", state.diagnostics, facts);
     if (clause !== undefined && !seenClauses.has(clause)) {
       seenClauses.add(clause);
       clauses.push(clause);
@@ -397,9 +426,8 @@ function roundDraft(round: Round): LeafDraft | undefined {
         fields.push(fieldOf(state.resultEntry, "output", state.output, name));
       if (state.diagnostics !== undefined)
         fields.push(fieldOf(state.resultEntry, "diagnostics", state.diagnostics, name));
-      const diagnostics = state.diagnostics === undefined ? "" : `\n${state.diagnostics}`;
       textParts.push(
-        `${name} ${renderedArgs}${state.result.isError ? " (error)" : ""}: ${state.output ?? ""}${diagnostics}`,
+        `${name} ${renderedArgs}${state.result.isError ? " (error)" : ""}: ${outcomeText(state.output ?? "", state.diagnostics)}`,
       );
     } else {
       textParts.push(`${name} ${renderedArgs}: (result unknown)`);
@@ -420,8 +448,13 @@ function roundDraft(round: Round): LeafDraft | undefined {
 }
 
 export class LeafProjector {
+  readonly #facts: ToolFacts | undefined;
   #open: Round | undefined;
   #queue: LeafDraft[] = [];
+
+  constructor(facts?: ToolFacts) {
+    this.#facts = facts;
+  }
 
   pendingEntry(): number | undefined {
     return this.#open?.entry ?? this.#queue[0]?.entry;
@@ -469,7 +502,7 @@ export class LeafProjector {
 
   #sealOpen(out: LeafDraft[]): void {
     if (this.#open === undefined) return;
-    const draft = roundDraft(this.#open);
+    const draft = roundDraft(this.#open, this.#facts);
     this.#open = undefined;
     if (draft !== undefined) out.push(draft);
   }
@@ -511,9 +544,9 @@ export class LeafProjector {
         candidate.call.name === message.toolName,
     );
     if (state === undefined) return;
-    const output = visible(message);
+    const output = ownOutput(message, entry);
     const diagnostics = diagnosticsTextOf(entry);
-    const clause = project(state.call, message, output, diagnostics);
+    const clause = project(state.call, message, output, diagnostics, this.#facts);
     state.result = message;
     state.resultEntry = entry.id;
     state.output = output;
@@ -529,3 +562,95 @@ export class LeafProjector {
 }
 
 export const leafOf = (entry: EntryRecord) => new LeafProjector().extract(entry)[0];
+
+export const isTurnLeaf = (leaf: Pick<Leaf, "results">) => leaf.results !== undefined;
+
+export type CallField = "arguments" | "output" | "diagnostics";
+
+export type LeafCall = { readonly tool: string } & Partial<Record<CallField, string>>;
+
+/** A turn leaf's calls in the order its fields keep them, each with its raw evidence. */
+export function leafCalls(leaf: Pick<Leaf, "fields">): LeafCall[] {
+  const calls: ({ tool: string } & Partial<Record<CallField, string>>)[] = [];
+  for (const field of leaf.fields ?? []) {
+    if (field.field === "arguments") calls.push({ tool: field.tool ?? "", arguments: field.text });
+    else if (field.field === "output" || field.field === "diagnostics") {
+      const call = calls.at(-1);
+      if (call !== undefined) call[field.field] = field.text;
+    }
+  }
+  return calls;
+}
+
+export type TurnCall = {
+  readonly tool: string;
+  readonly args: Record<string, unknown>;
+  readonly result?: {
+    readonly entry: number;
+    readonly isError: boolean;
+    readonly output: string;
+    readonly details?: unknown;
+  };
+};
+
+/**
+ * The calls of a turn leaf from its Pi entries, each with the result the leaf kept. `entries` must
+ * cover the leaf's entry through its last result; calls the leaf skipped are left out.
+ */
+export function turnCalls(
+  leaf: Pick<Leaf, "entry" | "results">,
+  entries: readonly EntryRecord[],
+): TurnCall[] {
+  const assistant = entries
+    .find((entry) => entry.id === leaf.entry)
+    ?.model?.find(
+      (message): message is Extract<Message, { role: "assistant" }> =>
+        message.role === "assistant" && !EXCLUDED.has(message.stopReason),
+    );
+  if (assistant === undefined) return [];
+  const kept = new Set(leaf.results ?? []);
+  const results = new Map<string, NonNullable<TurnCall["result"]>>();
+  const answered = new Set<string>();
+  for (const entry of entries) {
+    if (entry.id <= leaf.entry) continue;
+    for (const message of entry.model ?? []) {
+      if (message.role !== "toolResult") continue;
+      const key = `${message.toolCallId}\n${message.toolName}`;
+      answered.add(key);
+      if (!kept.has(entry.id) || results.has(key)) continue;
+      results.set(key, {
+        entry: entry.id,
+        isError: message.isError,
+        output: visible(message),
+        ...(message.details === undefined ? {} : { details: message.details }),
+      });
+    }
+  }
+  return assistant.content.flatMap((part) => {
+    if (part.type !== "toolCall" || LOOKUPS.has(part.name)) return [];
+    const key = `${part.id}\n${part.name}`;
+    const result = results.get(key);
+    if (result === undefined && answered.has(key)) return [];
+    const call = { tool: part.name, args: part.arguments ?? {} };
+    return [result === undefined ? call : { ...call, result }];
+  });
+}
+
+/** Pairs each leaf call with the Pi call it records, matching tool and arguments in order. */
+export function alignTurnCalls(
+  calls: readonly LeafCall[],
+  turn: readonly TurnCall[],
+): (TurnCall | undefined)[] {
+  let next = 0;
+  return calls.map((call) => {
+    for (let at = next; at < turn.length; at++) {
+      const candidate = turn[at] as TurnCall;
+      if (candidate.tool !== call.tool || JSON.stringify(candidate.args) !== call.arguments) {
+        continue;
+      }
+      next = at + 1;
+      return candidate;
+    }
+    return undefined;
+  });
+}

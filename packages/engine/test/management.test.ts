@@ -20,7 +20,7 @@ import {
   type Provider,
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
-import { CompactionEntry, configure, UserEntry } from "@earendil-works/pi-durable";
+import { CompactionEntry, configure, defineDoc, UserEntry } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import {
   LATEST_PROTOCOL_VERSION,
@@ -31,7 +31,7 @@ import {
 import { int, obj } from "@earendil-works/pi-schema";
 import { AuthStorage } from "@eevee/agent/models";
 import type { TransportSpec } from "@eevee/mcp";
-import { MemoryMetaDoc } from "@eevee/memory";
+import { MemoryMetaDoc, type MemoryMetaState } from "@eevee/memory";
 import {
   ApiErrorSchema,
   ConfigBundleSchema,
@@ -1102,7 +1102,7 @@ test("EngineStore.subscribe reports each changed scope once, after the outermost
   });
 });
 
-test("project usage sums conversation pi.usage and Dreamer MemoryMetaDoc.usage", async () => {
+test("project usage sums conversation pi.usage and Dreamer usage from current and pre-upgrade memory docs", async () => {
   await withTempDir(async (dir) => {
     const home = join(dir, "home");
     const ws = join(dir, "ws");
@@ -1142,15 +1142,40 @@ test("project usage sums conversation pi.usage and Dreamer MemoryMetaDoc.usage",
           cost: { input: 0.05, output: 0.04, cacheRead: 0, cacheWrite: 0, total: 0.09 },
         };
       }, BACKGROUND_CONTEXT);
+      const preUpgradeMemoryMeta = defineDoc<{
+        buckets: string[];
+        usage: MemoryMetaState["usage"];
+      }>({
+        kind: "eevee.memory-meta",
+        version: 1,
+        scope: "conversation",
+        history: "latest",
+        fork: "initial",
+        initial: () => ({ buckets: [], usage: {} }),
+        checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 20,
+      });
+      await handle.harness.commit(async (tx) => {
+        const meta = await tx.doc(preUpgradeMemoryMeta, handle.root.id);
+        meta.usage["dreamer-provider/dreamer-mini"] = {
+          input: 400,
+          output: 20,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 420,
+          cost: { input: 0.125, output: 0.125, cacheRead: 0, cacheWrite: 0, total: 0.25 },
+        };
+      }, BACKGROUND_CONTEXT);
 
       const usageRes = await client.getProjectUsage(projectId);
       parseWithSchema(ProjectUsageResponseSchema, usageRes);
       assert.equal(usageRes.projectId, projectId);
       const routerKey = `${faux.provider.id}/${MODEL_ID}`;
       assert.ok((usageRes.usage.models[routerKey]?.totalTokens ?? 0) > 0);
-      assert.equal(usageRes.usage.models["dreamer-provider/dreamer-mini"]?.totalTokens, 580);
-      assert.equal(usageRes.usage.models["dreamer-provider/dreamer-mini"]?.cost.total, 0.09);
-      assert.deepEqual(usageRes.byRole?.dreamer, { totalTokens: 580, cost: 0.09 });
+      const dreamerModel = usageRes.usage.models["dreamer-provider/dreamer-mini"];
+      assert.equal(dreamerModel?.totalTokens, 1000);
+      assert.ok(Math.abs((dreamerModel?.cost.total ?? 0) - 0.34) < 1e-9);
+      assert.equal(usageRes.byRole?.dreamer.totalTokens, 1000);
+      assert.ok(Math.abs((usageRes.byRole?.dreamer.cost ?? 0) - 0.34) < 1e-9);
       assert.equal(
         usageRes.byRole?.router.totalTokens,
         usageRes.usage.models[routerKey]?.totalTokens,

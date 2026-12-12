@@ -1,8 +1,9 @@
 import type { Context } from "@earendil-works/chord/context";
-import { StringEnum } from "@earendil-works/pi-ai";
+import { StringEnum, type ToolResultMessage } from "@earendil-works/pi-ai";
 import { defineExtension, defineTool, section, wrapSection } from "@earendil-works/pi-durable";
 import { arr, bool, int, obj, opt, type Static, str, union } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
+import { fitTokens, oneLine, type ToolFacts } from "@eevee/memory";
 import {
   type CreateTicketRequest,
   ListTicketsResponseSchema,
@@ -23,7 +24,7 @@ import {
   routerTodayLine,
   searchToday,
 } from "../today-ops.ts";
-import { createAskUserTool } from "./ask-user.ts";
+import { askUserFacts, createAskUserTool } from "./ask-user.ts";
 import { projectToolError, singleLine, toolErrorResult, toolResult } from "./tool-result.ts";
 import { formatTicketText } from "./worker.ts";
 
@@ -39,6 +40,102 @@ const ticketLabel = (ticket: Ticket) => {
       : "";
   return `${ticket.id} | [${ticket.status}] ${singleLine(ticket.title)}${todos}${tasks}`;
 };
+
+const SEND_HINT = "Send it with action='send' to start its Worker.";
+const EXCERPT_TOKENS = 48;
+const TICKET_STATE = /tk-[a-z0-9]{8} \| \[[a-z]+\] /;
+const NOTE_EDITED = /^(Added|Updated|Removed) (.+) on (\d{4}-\d{2}-\d{2})/;
+
+const excerpt = (text: string) => `"${fitTokens(oneLine(text), EXCERPT_TOKENS)}"`;
+
+function succeededText(result: ToolResultMessage | undefined): string | undefined {
+  if (result === undefined || result.isError) return undefined;
+  return result.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
+}
+
+const listedCount = (text: string, noun: string) => {
+  const count = text.split("\n").filter((line) => line.startsWith("- ")).length;
+  return count === 0 ? "none" : `${count} ${noun}${count === 1 ? "" : "s"}`;
+};
+
+function ticketState(text: string | undefined): string | undefined {
+  const line = text?.split("\n", 1)[0] ?? "";
+  const at = line.search(TICKET_STATE);
+  if (at < 0) return undefined;
+  const state = line.slice(at);
+  return state.endsWith(`. ${SEND_HINT}`) ? state.slice(0, -SEND_HINT.length - 2) : state;
+}
+
+const ticketFacts: ToolFacts = (call, result) => {
+  const args = call.arguments;
+  const text = (key: string) =>
+    typeof args[key] === "string" && args[key] !== "" ? (args[key] as string) : undefined;
+  const output = succeededText(result);
+  const target = ticketState(output) ?? text("ticketId");
+  switch (args.action) {
+    case "list":
+      return output === undefined ? "ticket list" : `ticket list: ${listedCount(output, "ticket")}`;
+    case "read":
+      return `ticket read ${target ?? "?"}`;
+    case "send": {
+      const message = text("message");
+      return `ticket send ${target ?? "?"}${message === undefined ? "" : `: ${excerpt(message)}`}`;
+    }
+    case "update": {
+      const title = text("title");
+      if (text("ticketId") === undefined)
+        return `ticket create ${target ?? (title === undefined ? "?" : excerpt(title))}`;
+      const changed = ["title", "body", "todos", "profile"].filter(
+        (key) => args[key] !== undefined,
+      );
+      if (text("status") !== undefined) changed.push(`status=${text("status")}`);
+      return `ticket update ${target}${changed.length === 0 ? "" : ` (${changed.join(", ")})`}`;
+    }
+    default:
+      return undefined;
+  }
+};
+
+const noteFacts: ToolFacts = (call, result) => {
+  const args = call.arguments;
+  const text = (key: string) =>
+    typeof args[key] === "string" && args[key] !== "" ? (args[key] as string) : undefined;
+  const output = succeededText(result);
+  const day = text("date") ?? "today";
+  const todo = text("todo") === undefined ? "" : ` todo=${text("todo")}`;
+  switch (args.action) {
+    case "read":
+      return `note read ${day}${text("nodeId") === undefined ? "" : ` ${text("nodeId")}`}`;
+    case "search": {
+      const query = text("query");
+      const found = output === undefined ? "" : `: ${listedCount(output, "match")}`;
+      return `note search${query === undefined ? "" : ` ${excerpt(query)}`}${todo}${found}`;
+    }
+    case "edit": {
+      const edited = NOTE_EDITED.exec(output ?? "");
+      const nodeId = text("nodeId");
+      const change =
+        edited !== null
+          ? `${edited[3]}: ${edited[1]?.toLowerCase()} ${edited[2]}`
+          : `${day}: ${args.remove === true ? "remove" : nodeId === undefined ? "add" : "update"}${nodeId === undefined ? "" : ` ${nodeId}`}`;
+      const words = text("text");
+      return `note edit ${change}${words === undefined ? "" : ` ${excerpt(words)}`}${todo}`;
+    }
+    default:
+      return undefined;
+  }
+};
+
+const ROUTER_TOOL_FACTS: Readonly<Record<string, ToolFacts>> = {
+  ticket: ticketFacts,
+  note: noteFacts,
+  ask_user: askUserFacts,
+};
+
+export const routerToolFacts: ToolFacts = (call, result) =>
+  Object.hasOwn(ROUTER_TOOL_FACTS, call.name)
+    ? ROUTER_TOOL_FACTS[call.name]?.(call, result)
+    : undefined;
 
 export type RouterTicketDeps = {
   readonly config: () => ProjectConfig;
@@ -150,10 +247,7 @@ export function createRouterExtension(deps: RouterTicketDeps) {
                   },
                   context,
                 );
-                return toolResult(
-                  `Created draft ${ticketLabel(ticket)}. Send it with action='send' to start its Worker.`,
-                  { ticket },
-                );
+                return toolResult(`Created draft ${ticketLabel(ticket)}. ${SEND_HINT}`, { ticket });
               }
               const ticket = await deps.update(
                 args.ticketId,

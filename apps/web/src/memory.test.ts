@@ -2,12 +2,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { MemoryForestNode } from "@eevee/protocol";
 import {
+  focusMemorySnippet,
   groupMemoryRows,
   highlightMemorySnippet,
   memoryAncestors,
   memoryBody,
+  memoryCallSteps,
   memoryDayKey,
   memoryDreamerState,
+  memoryHitTool,
   memoryNeighbours,
   memoryPulseKey,
   memoryRouterView,
@@ -31,7 +34,7 @@ test("Dreamer state prioritizes failures and distinguishes busy, ready, and unav
   assert.equal(memoryDreamerState({ ...ready, active: false, queuedLeaves: 1 }), "unavailable");
 });
 
-test("Memory snippets safely highlight English, CJK, and mixed identifier spellings", () => {
+test("Memory snippets safely highlight English, CJK, mixed identifier spellings, and whole paths", () => {
   const snippet = "Build 中文 with parseConfig and load_value. <tag>";
   const parts = highlightMemorySnippet(snippet, "build 中文 parse_config loadValue");
   assert.equal(parts.map(({ text }) => text).join(""), snippet);
@@ -40,6 +43,34 @@ test("Memory snippets safely highlight English, CJK, and mixed identifier spelli
     ["Build", "中文", "parseConfig", "load_value"],
   );
   assert.deepEqual(highlightMemorySnippet("Text", ".*"), [{ text: "Text", highlighted: false }]);
+  assert.deepEqual(
+    highlightMemorySnippet(
+      "read notes.md, then src/a.ts: missing.md (error)",
+      "missing.md src/a.ts.",
+    ),
+    [
+      { text: "read notes.md, then ", highlighted: false },
+      { text: "src/a.ts", highlighted: true },
+      { text: ": ", highlighted: false },
+      { text: "missing.md", highlighted: true },
+      { text: " (error)", highlighted: false },
+    ],
+  );
+});
+
+test("a search snippet drops its long lead-in so a two-line row still shows the first match", () => {
+  const snippet =
+    '…before answering. read {"path":"notes.md"}: Storage: SQLite WAL. read {"path":"missing.md"} (error)';
+  const focused = focusMemorySnippet(highlightMemorySnippet(snippet, "missing"));
+  assert.equal(
+    focused.map(({ text }) => text).join(""),
+    '…WAL. read {"path":"missing.md"} (error)',
+  );
+  assert.deepEqual(focused[1], { text: "missing", highlighted: true });
+  const short = highlightMemorySnippet("read missing.md", "missing");
+  assert.deepEqual(focusMemorySnippet(short), short);
+  const none = highlightMemorySnippet("x".repeat(80), "absent");
+  assert.deepEqual(focusMemorySnippet(none), none);
 });
 
 const node = (id: number, n: number, at?: number): MemoryForestNode => ({
@@ -147,4 +178,43 @@ test("pulse keys change with the forest shape and are empty without a pulse", ()
   assert.equal(memoryPulseKey(undefined), "");
   assert.notEqual(memoryPulseKey(pulse), memoryPulseKey({ ...pulse, nodeCount: 5 }));
   assert.equal(memoryPulseKey(pulse), memoryPulseKey({ ...pulse }));
+});
+
+test("a turn's calls become transcript steps, an unanswered call reading as unpaired", () => {
+  assert.deepEqual(
+    memoryCallSteps("4+1", [
+      { tool: "read", args: { path: "a.ts" }, status: "done", output: "body" },
+      {
+        tool: "bash",
+        args: { command: "npm test" },
+        status: "failed",
+        output: "TS2322",
+        details: { exitCode: 2 },
+      },
+      { tool: "write", args: { path: "b.ts" }, status: "unknown" },
+    ]),
+    [
+      { key: "4+1:0", name: "read", args: { path: "a.ts" }, output: "body", status: "done" },
+      {
+        key: "4+1:1",
+        name: "bash",
+        args: { command: "npm test" },
+        output: "TS2322",
+        details: { exitCode: 2 },
+        status: "failed",
+      },
+      { key: "4+1:2", name: "write", args: { path: "b.ts" }, output: "", status: "unpaired" },
+    ],
+  );
+});
+
+test("a search hit names the tool of its best match and none for matched words", () => {
+  const match = { term: "ts2322", offset: 10, length: 6 };
+  assert.equal(
+    memoryHitTool({
+      matches: [{ ...match, entry: 9, field: "output", fieldOffset: 2, tool: "bash" }, match],
+    }),
+    "bash",
+  );
+  assert.equal(memoryHitTool({ matches: [match] }), undefined);
 });

@@ -11,7 +11,7 @@ import {
   UsageDoc,
   type UsageState,
 } from "@earendil-works/pi-durable";
-import { accumulateUsage, addUsage, MemoryMetaDoc } from "@eevee/memory";
+import { accumulateUsage, addUsage, MemoryMetaDoc, PreTurnMemoryUsageDoc } from "@eevee/memory";
 import type {
   ProjectUsageRoles,
   DailyUsageBucket as ProtocolDailyUsageBucket,
@@ -336,7 +336,7 @@ export async function projectUsage(
   routerConversationId: ConversationId,
   context: Context,
 ): Promise<{ usage: UsageState; byRole: ProjectUsageRoles }> {
-  const [total, router, workers, memoryMeta, compactionUsage] = await Promise.all([
+  const [total, router, workers, memoryMeta, preTurnMemory, compactionUsage] = await Promise.all([
     harness.usage(context),
     harness.snapshot(UsageDoc, routerConversationId, context),
     listStoredTickets(harness, context).then((tickets) =>
@@ -349,13 +349,15 @@ export async function projectUsage(
       ),
     ),
     harness.snapshot(MemoryMetaDoc, routerConversationId, context),
+    harness.snapshot(PreTurnMemoryUsageDoc, routerConversationId, context),
     harness.snapshot(CompactionUsageDoc, context),
   ]);
+  const dreamerUsage = [memoryMeta?.usage ?? {}, preTurnMemory?.usage ?? {}];
   const combined: UsageState = {
     models: cloneUsageRecord(total.models),
     tools: cloneUsageRecord(total.tools),
   };
-  mergeModelUsage(combined.models, memoryMeta?.usage ?? {});
+  for (const usage of dreamerUsage) mergeModelUsage(combined.models, usage);
   mergeModelUsage(combined.models, compactionUsage?.models ?? {});
   return {
     usage: combined,
@@ -364,7 +366,7 @@ export async function projectUsage(
       worker: usageRoleTotals(
         workers.flatMap((worker) => (worker ? [worker.models, worker.tools] : [])),
       ),
-      dreamer: usageRoleTotals([memoryMeta?.usage ?? {}]),
+      dreamer: usageRoleTotals(dreamerUsage),
       compaction: usageRoleTotals([compactionUsage?.models ?? {}]),
     },
   };

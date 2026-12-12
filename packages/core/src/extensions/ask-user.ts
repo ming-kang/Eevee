@@ -2,6 +2,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { defineTool, type ToolExecutionResult } from "@earendil-works/pi-durable";
 import { arr, bool, obj, opt, type Static, str } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
+import { fitTokens, oneLine, type ToolFacts } from "@eevee/memory";
 import { type AskUserToolDetails, InboxKindSchema, InboxStatusSchema } from "@eevee/protocol";
 import { type CreateInboxItemInput, createInboxItem, formatInboxCreated } from "../inbox-ops.ts";
 import { projectToolError, toolErrorResult } from "./tool-result.ts";
@@ -106,6 +107,34 @@ export function normalizeAskUserArgs(raw: unknown): Static<typeof AskUserParamet
     : list;
   return args as Static<typeof AskUserParameters>;
 }
+
+const ASKED_TOKENS = 96;
+
+const textOf = (value: unknown) => (typeof value === "string" ? value : undefined);
+
+function questionLine(item: unknown): string | undefined {
+  const entry = asObject(item);
+  const question = textOf(entry?.question);
+  if (question === undefined) return undefined;
+  const labels = Array.isArray(entry?.options)
+    ? entry.options.flatMap((option) => textOf(asObject(option)?.label) ?? [])
+    : [];
+  return labels.length === 0 ? question : `${question} (${labels.join(" / ")})`;
+}
+
+export const askUserFacts: ToolFacts = (call, result) => {
+  const args = asObject(normalizeAskUserArgs(call.arguments)) ?? {};
+  const kind = textOf(args.kind) ?? "question";
+  const subject =
+    kind === "question"
+      ? (Array.isArray(args.questions) ? args.questions : [])
+          .flatMap((item) => questionLine(item) ?? [])
+          .join("; ")
+      : (textOf(kind === "review" ? args.summary : args.message) ?? "");
+  const ticketId = textOf(args.ticketId);
+  const asked = `ask_user ${kind}${ticketId === undefined ? "" : ` for ${ticketId}`}: ${fitTokens(oneLine(subject), ASKED_TOKENS)}`;
+  return result !== undefined && !result.isError ? `${asked} (awaiting the user)` : asked;
+};
 
 export function createAskUserTool() {
   return withToolPromptMeta(

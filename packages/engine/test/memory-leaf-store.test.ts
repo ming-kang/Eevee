@@ -22,6 +22,8 @@ import {
   ingestEntries,
   type LeafStorageFactory,
   MemoryStore,
+  parseLabel,
+  type Span,
 } from "@eevee/memory";
 import { SqliteLeafStore } from "../src/memory-leaf-store.ts";
 
@@ -391,5 +393,115 @@ test("SqliteLeafStore matches literal lowercased terms with instr semantics", as
     assert.equal(leaves.leaf(0), undefined);
   } finally {
     await cleanup(undefined);
+  }
+});
+
+test("a round restarted mid-turn, with user input between its results and call ids reused by the next round, replays to the same leaves", async () => {
+  const { dbPath, harness, conv, cleanup } = await setup();
+  let store: MemoryStore | undefined;
+  const reopen = async () => {
+    await store?.close();
+    store = await MemoryStore.open(harness, conv.id, CTX, factoryFor(dbPath));
+    await ingestEntries(store, pagerFor(conv, undefined, 2), CTX);
+    return store;
+  };
+  try {
+    await writeUser(conv, "start");
+    await writeEntry(conv, "pi.assistant", assistantWithCalls(1000));
+    const alpha = await writeEntry(conv, "pi.tool-result", toolResult("tc-a", "alpha body", 1001));
+    assert.equal((await reopen()).leafCount(), 1);
+    await writeUser(conv, "middle note");
+    assert.equal((await reopen()).leafCount(), 1, "the open round holds back the note after it");
+    const beta = await writeEntry(conv, "pi.tool-result", toolResult("tc-b", "beta body", 1002));
+    await reopen();
+    await writeEntry(conv, "pi.assistant", assistantWithCalls(2000));
+    const delta = await writeEntry(conv, "pi.tool-result", toolResult("tc-b", "delta body", 2001));
+    await reopen();
+    const gamma = await writeEntry(conv, "pi.tool-result", toolResult("tc-a", "gamma body", 2002));
+    await writeUser(conv, "next");
+    const replayed = await reopen();
+
+    const leaves = Array.from({ length: replayed.leafCount() }, (_, index) => replayed.leaf(index));
+    assert.deepEqual(
+      leaves.map((leaf) => [leaf?.kind, leaf?.results]),
+      [
+        ["user", undefined],
+        ["assistant", [alpha, beta]],
+        ["user", undefined],
+        ["assistant", [delta, gamma]],
+        ["user", undefined],
+      ],
+    );
+    assert.equal(leaves[2]?.text, "middle note");
+    const [first, second] = [leaves[1]?.text ?? "", leaves[3]?.text ?? ""];
+    assert.ok(first.includes("alpha body") && first.includes("beta body"));
+    assert.ok(!first.includes("gamma body") && !first.includes("delta body"));
+    assert.ok(second.includes("gamma body") && second.includes("delta body"));
+    assert.ok(!second.includes("alpha body") && !second.includes("beta body"));
+
+    await replayed.close();
+    for (const suffix of ["", "-wal", "-shm"]) {
+      await rm(`${dbPath}${suffix}`, { force: true, maxRetries: 10, retryDelay: 100 });
+    }
+    store = await MemoryStore.open(harness, conv.id, CTX, factoryFor(dbPath));
+    assert.deepEqual(
+      Array.from({ length: store.leafCount() }, (_, index) => store?.leaf(index)),
+      leaves,
+      "rebuilding from Pi refs gives the same leaves",
+    );
+  } finally {
+    await cleanup(store);
+  }
+});
+
+test("deleting memory.sqlite keeps the summary forest, and rebuilding its leaves asks no model", async () => {
+  const { dbPath, harness, conv, cleanup } = await setup();
+  let store: MemoryStore | undefined;
+  let summaries = 0;
+  const summarizer = () => async (task: { input: readonly string[] }) => {
+    summaries++;
+    return { text: `summary of ${task.input.length} (${task.input[0]?.slice(0, 12)})` };
+  };
+  try {
+    for (const word of ["alpha", "beta", "gamma", "delta"]) {
+      await writeUser(conv, `${word} ${"long design discussion ".repeat(80)}`);
+    }
+    store = await MemoryStore.open(harness, conv.id, CTX, factoryFor(dbPath));
+    const first = new Dreamer({ store, pager: pagerFor(conv), summarizer, context: CTX });
+    await first.sync();
+    await first.idle();
+    await first.close();
+    const built = summaries;
+    assert.ok(built > 0);
+    const labels = ["0+1", "1+1", "2+1", "3+1", "0+4"];
+    const nodes = labels.map((label) => store?.node(parseLabel(label) as Span));
+    assert.ok(
+      nodes.every((node) => node !== undefined),
+      JSON.stringify(nodes),
+    );
+    await store.close();
+    store = undefined;
+
+    for (const suffix of ["", "-wal", "-shm"]) {
+      await rm(`${dbPath}${suffix}`, { force: true, maxRetries: 10, retryDelay: 100 });
+    }
+
+    store = await MemoryStore.open(harness, conv.id, CTX, factoryFor(dbPath));
+    assert.equal(store.leafCount(), 4);
+    assert.deepEqual(
+      labels.map((label) => store?.node(parseLabel(label) as Span)),
+      nodes,
+    );
+    const second = new Dreamer({ store, pager: pagerFor(conv), summarizer, context: CTX });
+    await second.sync();
+    await second.idle();
+    await second.close();
+    assert.equal(summaries, built, "no model request after the rebuild");
+    assert.deepEqual(
+      store.search({ query: "gamma", limit: 5 }).map((hit) => hit.index),
+      [2],
+    );
+  } finally {
+    await cleanup(store);
   }
 });
