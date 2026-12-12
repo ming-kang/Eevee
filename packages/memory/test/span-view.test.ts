@@ -19,7 +19,11 @@ import {
   estimateTokens,
   fitTokens,
   fold,
+  fourWayChildren,
+  fourWayParentOf,
   isLeftHalf,
+  isSummarySpan,
+  isVirtualSpan,
   type Leaf,
   labelOf,
   leafOf,
@@ -43,6 +47,9 @@ import {
   spanText,
   splitSpan,
 } from "../src/index.ts";
+
+import { LeafProjector } from "../src/leaf.ts";
+import { searchLeaves } from "../src/search.ts";
 
 function makeEntry(
   id: number,
@@ -160,6 +167,26 @@ test("spanAt, parseLabel, and geometry helpers validate spans and compute parent
   assert.throws(() => splitSpan(leafSpan(0)), RangeError);
 
   assert.equal(mergeDue({ start: 4, size: 4 }, 41), 17);
+  assert.equal(isSummarySpan(leafSpan(3)), true);
+  assert.equal(isSummarySpan({ start: 0, size: 4 }), true);
+  assert.equal(isSummarySpan({ start: 0, size: 16 }), true);
+  assert.equal(isSummarySpan({ start: 0, size: 2 }), false);
+  assert.equal(isSummarySpan({ start: 0, size: 8 }), false);
+  assert.equal(isVirtualSpan({ start: 0, size: 2 }), true);
+  assert.equal(isVirtualSpan({ start: 4, size: 8 }), true);
+  assert.equal(isVirtualSpan({ start: 0, size: 32 }), true);
+  assert.equal(isVirtualSpan({ start: 0, size: 4 }), false);
+  assert.equal(isVirtualSpan(leafSpan(0)), false);
+  assert.deepEqual(fourWayParentOf(leafSpan(3)), { start: 0, size: 4 });
+  assert.deepEqual(fourWayParentOf({ start: 20, size: 4 }), { start: 16, size: 16 });
+  assert.deepEqual(fourWayParentOf({ start: 12, size: 4 }), { start: 0, size: 16 });
+  assert.deepEqual(fourWayChildren({ start: 4, size: 16 }), [
+    { start: 4, size: 4 },
+    { start: 8, size: 4 },
+    { start: 12, size: 4 },
+    { start: 16, size: 4 },
+  ]);
+  assert.throws(() => fourWayChildren(leafSpan(0)), RangeError);
 
   assert.equal(covers([{ start: 0, size: 2 }, leafSpan(2)], 3), true);
   assert.equal(covers([{ start: 0, size: 2 }, leafSpan(3)], 4), false);
@@ -273,6 +300,668 @@ test("text helpers estimate CJK/ASCII tokens, normalize whitespace, and fit or c
   assert.ok(clipped.endsWith("fghij"));
 });
 
+test("search offsets address original characters after case folding and preserve separators", () => {
+  for (const [text, query, expected] of [
+    ["abc foo_bar", "FOO_bar", "foo_bar"],
+    ["İ Hello", "hello", "Hello"],
+  ] as const) {
+    const [hit] = searchLeaves([{ index: 0, entry: 1, kind: "user", at: 1, text }], {
+      query,
+      limit: 1,
+    });
+    const match = hit?.matches[0];
+    assert.ok(match);
+    assert.equal(text.slice(match.offset, match.offset + match.length), expected);
+  }
+});
+
+test("escaped tool paths can be located verbatim in the zoom text", () => {
+  const projector = new LeafProjector();
+  const path = String.raw`C:\logs\100%_ok.ts`;
+  projector.extract(
+    makeEntry(1, "pi.assistant", [
+      assistantMsg([{ type: "toolCall", id: "a", name: "read", arguments: { path } }]),
+    ]),
+  );
+  const [leaf] = projector.extract(
+    makeEntry(2, "pi.tool-result", [
+      { ...toolResultMsg("read", [{ type: "text", text: "done" }]), toolCallId: "a" },
+    ]),
+  );
+  assert.ok(leaf);
+  const [hit] = searchLeaves([{ ...leaf, index: 0 }], { query: path, tool: "read", limit: 1 });
+  const match = hit?.matches[0];
+  assert.ok(match);
+  assert.equal(match.field, "path");
+  assert.equal(leaf.text.slice(match.offset, match.offset + match.length), path);
+});
+
+test("grouped round emits one leaf for out-of-order parallel results across entries and retains raw fields", () => {
+  const projector = new LeafProjector();
+  const calls = makeEntry(1, "pi.assistant", [
+    assistantMsg([
+      { type: "toolCall", id: "a", name: "read", arguments: { path: "a.ts" } },
+      { type: "toolCall", id: "b", name: "read", arguments: { path: "b.ts" } },
+    ]),
+  ]);
+  assert.deepEqual(projector.extract(calls), []);
+  assert.equal(projector.pendingEntry(), 1);
+  assert.deepEqual(
+    projector.extract(
+      makeEntry(2, "pi.tool-result", [
+        {
+          ...toolResultMsg("read", [{ type: "text", text: "raw b" }]),
+          toolCallId: "b",
+        },
+      ]),
+    ),
+    [],
+  );
+  assert.equal(projector.pendingEntry(), 1);
+  const [leaf] = projector.extract(
+    makeEntry(3, "pi.tool-result", [
+      {
+        ...toolResultMsg("read", [{ type: "text", text: "raw a" }]),
+        toolCallId: "a",
+      },
+    ]),
+  );
+  assert.ok(leaf);
+  assert.equal(leaf.entry, 1);
+  assert.equal(leaf.kind, "assistant");
+  assert.equal(leaf.prose, "");
+  assert.equal(proseOf(leaf), "");
+  assert.deepEqual(leaf.results, [2, 3]);
+  assert.equal(sourceOf(leaf), "assistant: read a.ts; read b.ts");
+  assert.match(leaf.text, /read \{"path":"a\.ts"\}: raw a/);
+  assert.match(leaf.text, /read \{"path":"b\.ts"\}: raw b/);
+  assert.deepEqual(leaf.fields, [
+    { entry: 1, field: "arguments", text: '{"path":"a.ts"}', tool: "read" },
+    { entry: 1, field: "path", text: "a.ts", tool: "read" },
+    { entry: 3, field: "output", text: "raw a", tool: "read" },
+    { entry: 1, field: "arguments", text: '{"path":"b.ts"}', tool: "read" },
+    { entry: 1, field: "path", text: "b.ts", tool: "read" },
+    { entry: 2, field: "output", text: "raw b", tool: "read" },
+  ]);
+  assert.equal(projector.pendingEntry(), undefined);
+});
+
+test("pending round queues intervening user and notice leaves in original order", () => {
+  const projector = new LeafProjector();
+  projector.extract(
+    makeEntry(1, "pi.assistant", [
+      assistantMsg([{ type: "toolCall", id: "x", name: "read", arguments: { path: "a.ts" } }]),
+    ]),
+  );
+  assert.deepEqual(projector.extract(makeEntry(2, "pi.user", [userMsg("inserted question")])), []);
+  const notice = {
+    ...makeEntry(3, "eevee.notice", [
+      userMsg(
+        "The user answered your question:\n1. 数据库选型？\n   Answer: SQLite，暂时不要引入外部服务",
+      ),
+    ]),
+    data: {
+      type: "inbox_answered",
+      inboxId: "inb-1",
+      kind: "question",
+      questions: ["数据库选型？"],
+      answers: ["SQLite，暂时不要引入外部服务"],
+    },
+  } as EntryRecord;
+  assert.deepEqual(projector.extract(notice), []);
+  assert.equal(projector.pendingEntry(), 1);
+  const leaves = projector.extract(
+    makeEntry(4, "pi.tool-result", [
+      {
+        ...toolResultMsg("read", [{ type: "text", text: "raw a" }]),
+        toolCallId: "x",
+      },
+    ]),
+  );
+  assert.deepEqual(
+    leaves.map((leaf) => leaf.entry),
+    [1, 2, 3],
+  );
+  assert.equal(leaves[1]?.text, "inserted question");
+  assert.equal(leaves[2]?.kind, "user");
+  assert.equal(leaves[2]?.text, "数据库选型？\nAnswer: SQLite，暂时不要引入外部服务");
+});
+
+test("next valid assistant seals pending round with unknown results; orphan, mismatched, and reused call ids do not cross rounds", () => {
+  const projector = new LeafProjector();
+  projector.extract(
+    makeEntry(1, "pi.assistant", [
+      assistantMsg([
+        { type: "text", text: "working" },
+        { type: "toolCall", id: "x", name: "read", arguments: { path: "a.ts" } },
+        { type: "toolCall", id: "y", name: "bash", arguments: { command: "npm run check" } },
+      ]),
+    ]),
+  );
+  assert.deepEqual(
+    projector.extract(
+      makeEntry(2, "pi.tool-result", [
+        {
+          ...toolResultMsg("bash", [{ type: "text", text: "orphan output" }]),
+          toolCallId: "nope",
+        },
+      ]),
+    ),
+    [],
+  );
+  assert.deepEqual(
+    projector.extract(
+      makeEntry(3, "pi.tool-result", [
+        {
+          ...toolResultMsg("bash", [{ type: "text", text: "mismatched output" }]),
+          toolCallId: "x",
+        },
+      ]),
+    ),
+    [],
+  );
+  assert.deepEqual(
+    projector.extract(
+      makeEntry(4, "pi.tool-result", [
+        {
+          ...toolResultMsg("read", [{ type: "text", text: "raw a" }]),
+          toolCallId: "x",
+        },
+      ]),
+    ),
+    [],
+  );
+  const sealed = projector.extract(
+    makeEntry(5, "pi.assistant", [assistantMsg([{ type: "text", text: "done" }])]),
+  );
+  assert.equal(sealed.length, 2);
+  const [grouped, plain] = sealed;
+  assert.ok(grouped && plain);
+  assert.equal(grouped.entry, 1);
+  assert.deepEqual(grouped.results, [4]);
+  assert.ok(grouped.source?.includes("npm run check"));
+  assert.ok(grouped.source?.includes("(result unknown)"));
+  assert.match(grouped.text, /bash \{"command":"npm run check"\}: \(result unknown\)/);
+  assert.equal(grouped.text.includes("orphan output"), false);
+  assert.equal(grouped.text.includes("mismatched output"), false);
+  assert.ok(grouped.fields?.some((field) => field.field === "arguments" && field.tool === "bash"));
+  assert.equal(
+    grouped.fields?.some((field) => field.field === "output" && field.tool === "bash"),
+    false,
+  );
+  assert.equal(plain.entry, 5);
+  assert.equal(plain.text, "done");
+  assert.equal(projector.pendingEntry(), undefined);
+
+  projector.extract(
+    makeEntry(6, "pi.assistant", [
+      assistantMsg([{ type: "toolCall", id: "x", name: "read", arguments: { path: "b.ts" } }]),
+    ]),
+  );
+  const [second] = projector.extract(
+    makeEntry(7, "pi.tool-result", [
+      {
+        ...toolResultMsg("read", [{ type: "text", text: "raw b" }]),
+        toolCallId: "x",
+      },
+    ]),
+  );
+  assert.ok(second);
+  assert.equal(second.entry, 6);
+  assert.deepEqual(second.results, [7]);
+  assert.equal(sourceOf(second), "assistant: read b.ts");
+  assert.equal(second.text.includes("raw a"), false);
+  assert.deepEqual(
+    projector.extract(
+      makeEntry(8, "pi.tool-result", [
+        {
+          ...toolResultMsg("read", [{ type: "text", text: "raw a late" }]),
+          toolCallId: "x",
+        },
+      ]),
+    ),
+    [],
+  );
+});
+
+test("lookup calls and pure-lookup codemode results are excluded without recording evidence", () => {
+  const projector = new LeafProjector();
+  assert.deepEqual(
+    projector.extract(
+      makeEntry(1, "pi.assistant", [
+        assistantMsg([
+          { type: "text", text: "Checking" },
+          { type: "toolCall", id: "z", name: "zoom", arguments: { id: 0 } },
+          { type: "toolCall", id: "r", name: "read", arguments: { path: "a.ts" } },
+        ]),
+      ]),
+    ),
+    [],
+  );
+  assert.deepEqual(
+    projector.extract(
+      makeEntry(2, "pi.tool-result", [
+        {
+          ...toolResultMsg("zoom", [{ type: "text", text: "zoom-output-secret" }]),
+          toolCallId: "z",
+        },
+      ]),
+    ),
+    [],
+  );
+  assert.equal(projector.pendingEntry(), 1);
+  const [leaf] = projector.extract(
+    makeEntry(3, "pi.tool-result", [
+      {
+        ...toolResultMsg("read", [{ type: "text", text: "raw a" }]),
+        toolCallId: "r",
+      },
+    ]),
+  );
+  assert.ok(leaf);
+  assert.deepEqual(leaf.results, [3]);
+  assert.equal(leaf.text.includes("zoom-output-secret"), false);
+  assert.equal(
+    leaf.fields?.some((field) => field.tool === "zoom"),
+    false,
+  );
+
+  projector.extract(
+    makeEntry(4, "pi.assistant", [
+      assistantMsg([{ type: "toolCall", id: "c", name: "codemode", arguments: { code: "x" } }]),
+    ]),
+  );
+  assert.deepEqual(
+    projector.extract(
+      makeEntry(5, "pi.tool-result", [
+        {
+          ...toolResultMsg("codemode", [{ type: "text", text: "lookup secret" }]),
+          toolCallId: "c",
+          details: { calls: [{ name: "memory", status: "ok" }] },
+        },
+      ]),
+    ),
+    [],
+  );
+  assert.equal(projector.pendingEntry(), undefined);
+
+  const [plain] = projector.extract(
+    makeEntry(6, "pi.assistant", [
+      assistantMsg([
+        { type: "text", text: "plain after lookup" },
+        { type: "toolCall", id: "s", name: "search", arguments: { query: "foo" } },
+      ]),
+    ]),
+  );
+  assert.ok(plain);
+  assert.equal(plain.text, "plain after lookup");
+  assert.equal(plain.results, undefined);
+  assert.deepEqual(
+    projector.extract(
+      makeEntry(7, "pi.tool-result", [
+        {
+          ...toolResultMsg("search", [{ type: "text", text: "search secret" }]),
+          toolCallId: "s",
+        },
+      ]),
+    ),
+    [],
+  );
+});
+
+test("codemode records only final findings and call counts, excluding pure memory lookups", () => {
+  const round = (calls: readonly { name: string; status: string }[]) => {
+    const projector = new LeafProjector();
+    projector.extract(
+      makeEntry(2, "pi.assistant", [
+        assistantMsg([
+          { type: "toolCall", id: "tc-1", name: "codemode", arguments: { code: "run()" } },
+        ]),
+      ]),
+    );
+    return projector.extract(
+      makeEntry(3, "pi.tool-result", [
+        {
+          ...toolResultMsg("codemode", [{ type: "text", text: "finding" }]),
+          details: { calls },
+        },
+      ]),
+    )[0];
+  };
+  assert.equal(round([{ name: "memory", status: "ok" }]), undefined);
+  const leaf = round([
+    { name: "read", status: "success" },
+    { name: "read", status: "success" },
+    { name: "grep", status: "error" },
+  ]);
+  assert.ok(leaf);
+  assert.equal(leaf.entry, 2);
+  assert.equal(leaf.kind, "assistant");
+  assert.deepEqual(leaf.results, [3]);
+  assert.equal(leaf.source, "codemode [read×2, grep×1, 1 failed]: finding");
+  assert.deepEqual(leaf.fields, [
+    { entry: 2, field: "arguments", text: '{"code":"run()"}', tool: "codemode" },
+    { entry: 3, field: "output", text: "finding", tool: "codemode" },
+  ]);
+  assert.equal(
+    round([{ name: "read", status: "cancelled" }])?.source,
+    "codemode [read×1, 1 failed]: finding",
+  );
+});
+
+test("async notices attribute inbox, ticket, and task entries from structured data", () => {
+  const answered = leafOf({
+    ...makeEntry(1, "eevee.notice", [
+      userMsg(
+        "The user answered your question:\n1. 数据库选型？\n   Answer: SQLite，暂时不要引入外部服务",
+      ),
+    ]),
+    data: {
+      type: "inbox_answered",
+      inboxId: "inb-1",
+      kind: "question",
+      questions: ["数据库选型？"],
+      answers: ["SQLite，暂时不要引入外部服务"],
+    },
+  } as EntryRecord);
+  assert.ok(answered);
+  assert.equal(answered.kind, "user");
+  assert.equal(answered.text, "数据库选型？\nAnswer: SQLite，暂时不要引入外部服务");
+  assert.equal(proseOf(answered), answered.text);
+  assert.equal(answered.text.includes("The user answered"), false);
+  assert.deepEqual(answered.fields, [
+    { entry: 1, field: "prose", text: "数据库选型？\nAnswer: SQLite，暂时不要引入外部服务" },
+  ]);
+
+  const review = leafOf({
+    ...makeEntry(2, "eevee.notice", [
+      userMsg("The user replied to your review request:\nSummary: 存储接口草案\nResponse: 批准"),
+    ]),
+    data: {
+      type: "inbox_answered",
+      inboxId: "inb-2",
+      kind: "review",
+      subject: "存储接口草案",
+      response: "批准，但不要引入外部服务",
+    },
+  } as EntryRecord);
+  assert.equal(review?.kind, "user");
+  assert.equal(review?.text, "存储接口草案\nResponse: 批准，但不要引入外部服务");
+
+  const dismissed = leafOf({
+    ...makeEntry(3, "eevee.notice", [userMsg("The user dismissed your question.")]),
+    data: { type: "inbox_dismissed", inboxId: "inb-3", kind: "question" },
+  } as EntryRecord);
+  assert.equal(dismissed?.kind, "user");
+  assert.equal(dismissed?.text, "Dismissed question inb-3");
+  assert.equal(dismissed?.text.includes("SQLite"), false);
+
+  const ticketText = "Ticket T-1 [review] 存储接口:\n\nWorker report body";
+  const ticket = leafOf({
+    ...makeEntry(4, "eevee.notice", [userMsg(ticketText)]),
+    data: {
+      type: "ticket_report",
+      ticketId: "T-1",
+      status: "review",
+      conversationId: 99,
+      title: "存储接口",
+    },
+  } as EntryRecord);
+  assert.ok(ticket);
+  assert.equal(ticket.kind, "tool");
+  assert.equal(ticket.text, ticketText);
+  assert.equal(proseOf(ticket), ticketText);
+  assert.equal(sourceOf(ticket), "tool: Ticket T-1 [review] 存储接口");
+  assert.deepEqual(ticket.fields, [{ entry: 4, field: "prose", text: ticketText }]);
+
+  const reportsText =
+    "Ticket T-1 [review] 存储接口:\n\nfirst body\n\n---\n\nTicket T-2 [failed]:\n\nsecond body";
+  const reports = leafOf({
+    ...makeEntry(5, "eevee.notice", [userMsg(reportsText)]),
+    data: {
+      type: "ticket_reports",
+      reports: [
+        {
+          type: "ticket_report",
+          ticketId: "T-1",
+          status: "review",
+          conversationId: 99,
+          title: "存储接口",
+        },
+        { type: "ticket_report", ticketId: "T-2", status: "failed", conversationId: 100 },
+      ],
+    },
+  } as EntryRecord);
+  assert.equal(reports?.kind, "tool");
+  assert.equal(
+    reports && sourceOf(reports),
+    "tool: Ticket T-1 [review] 存储接口; Ticket T-2 [failed]",
+  );
+
+  const taskText =
+    "Background task task-3 failed with code 1.\nCommand: npm test\n\nOutput (tail):\nsrc/a.ts:42 TS2322 actual";
+  const task = leafOf({
+    ...makeEntry(6, "eevee.task-notification", [userMsg(taskText)]),
+    data: {
+      taskId: "task-3",
+      status: "failed",
+      command: "npm test",
+      exitCode: 1,
+      error: "exit 1",
+    },
+  } as EntryRecord);
+  assert.ok(task);
+  assert.equal(task.kind, "tool");
+  assert.equal(proseOf(task), "");
+  assert.equal(sourceOf(task), "tool: task task-3 [failed] [exit 1]: npm test (exit 1)");
+  assert.deepEqual(task.fields, [
+    { entry: 6, field: "arguments", text: "npm test" },
+    { entry: 6, field: "output", text: taskText },
+    { entry: 6, field: "diagnostics", text: "exit 1" },
+  ]);
+
+  assert.equal(
+    leafOf({
+      ...makeEntry(7, "eevee.notice", [userMsg("mystery")]),
+      data: { type: "something_else" },
+    } as EntryRecord),
+    undefined,
+  );
+});
+
+test("grouped source preserves execution status and structured diagnostics while text and fields retain raw evidence", () => {
+  const round = (options: {
+    call: {
+      id: string;
+      name: string;
+      arguments: { path?: string; content?: string; command?: string; background?: boolean };
+    };
+    output: string;
+    isError?: boolean;
+    details?: ToolResultMessage["details"];
+    data?: unknown;
+  }) => {
+    const projector = new LeafProjector();
+    projector.extract(
+      makeEntry(1, "pi.assistant", [
+        assistantMsg([
+          {
+            type: "toolCall",
+            id: options.call.id,
+            name: options.call.name,
+            arguments: options.call.arguments,
+          },
+        ]),
+      ]),
+    );
+    const entry = {
+      ...makeEntry(2, "pi.tool-result", [
+        {
+          ...toolResultMsg(
+            options.call.name,
+            [{ type: "text", text: options.output }],
+            options.isError,
+          ),
+          toolCallId: options.call.id,
+          ...(options.details === undefined ? {} : { details: options.details }),
+        },
+      ]),
+      ...(options.data === undefined ? {} : { data: options.data }),
+    } as EntryRecord;
+    return projector.extract(entry)[0];
+  };
+
+  const written = round({
+    call: {
+      id: "w",
+      name: "write",
+      arguments: { path: "src/a.ts", content: "line1\nSECRET_BODY" },
+    },
+    output: "wrote file",
+  });
+  assert.ok(written);
+  assert.equal(written.source, "write src/a.ts (2 lines)");
+  assert.equal(written.source?.includes("SECRET_BODY"), false);
+  assert.ok(written.text.includes("SECRET_BODY"));
+  assert.deepEqual(
+    written.fields?.find((field) => field.field === "path"),
+    {
+      entry: 1,
+      field: "path",
+      text: "src/a.ts",
+      tool: "write",
+    },
+  );
+  assert.ok(
+    written.fields?.some(
+      (field) => field.field === "arguments" && field.text.includes("SECRET_BODY"),
+    ),
+  );
+
+  const failed = round({
+    call: { id: "b", name: "bash", arguments: { command: `run ${"x".repeat(2000)}` } },
+    output: "src/a.ts:42 error TS2322 actual output",
+    isError: true,
+    details: { exitCode: 1 },
+    data: {
+      diagnostics: [{ severity: "error", code: "TS2322", message: "src/a.ts:42 TS2322 mismatch" }],
+    },
+  });
+  assert.ok(failed);
+  assert.ok(failed.source?.includes("[exit 1]"));
+  assert.ok(failed.source?.includes("(error)"));
+  assert.ok(failed.source?.includes("TS2322"));
+  assert.deepEqual(
+    failed.fields?.find((field) => field.field === "diagnostics"),
+    {
+      entry: 2,
+      field: "diagnostics",
+      text: "error TS2322: src/a.ts:42 TS2322 mismatch",
+      tool: "bash",
+    },
+  );
+  assert.deepEqual(
+    failed.fields?.find((field) => field.field === "output"),
+    {
+      entry: 2,
+      field: "output",
+      text: "src/a.ts:42 error TS2322 actual output",
+      tool: "bash",
+    },
+  );
+  assert.ok(failed.text.includes("TS2322 mismatch"));
+
+  const backgrounded = round({
+    call: { id: "bg", name: "bash", arguments: { command: "npm run dev", background: true } },
+    output: "Started background task task-7.",
+    details: { backgrounded: true, taskId: "task-7" },
+  });
+  assert.ok(backgrounded?.source?.includes("[background task-7]"));
+
+  const timedOut = round({
+    call: { id: "t", name: "bash", arguments: { command: "npm test" } },
+    output: "timed out",
+    isError: true,
+    details: { timedOut: true },
+  });
+  assert.ok(timedOut?.source?.includes("[timed out]"));
+  assert.ok(timedOut?.source?.includes("(error)"));
+});
+
+test("repeated reads merge in grouped source but keep separate field evidence", () => {
+  const projector = new LeafProjector();
+  projector.extract(
+    makeEntry(1, "pi.assistant", [
+      assistantMsg([
+        { type: "toolCall", id: "r1", name: "read", arguments: { path: "a.ts" } },
+        { type: "toolCall", id: "r2", name: "read", arguments: { path: "a.ts" } },
+      ]),
+    ]),
+  );
+  projector.extract(
+    makeEntry(2, "pi.tool-result", [
+      { ...toolResultMsg("read", [{ type: "text", text: "same raw" }]), toolCallId: "r1" },
+    ]),
+  );
+  const [leaf] = projector.extract(
+    makeEntry(3, "pi.tool-result", [
+      { ...toolResultMsg("read", [{ type: "text", text: "same raw" }]), toolCallId: "r2" },
+    ]),
+  );
+  assert.ok(leaf);
+  assert.equal(sourceOf(leaf), "assistant: read a.ts");
+  assert.deepEqual(leaf.results, [2, 3]);
+  assert.equal(leaf.fields?.filter((field) => field.field === "output").length, 2);
+  assert.equal(leaf.text.split("same raw").length - 1, 2);
+});
+
+test("failed bash keeps a diagnostic among distinct passing checks", () => {
+  const lines = Array.from({ length: 600 }, (_, i) => `ok ${i} unrelated check ${i}`);
+  const diagnostic = "src/queue.ts:84:12 error TS2319: ledger";
+  lines[300] = diagnostic;
+  const output = lines.join("\n");
+  const bashProjector = new LeafProjector();
+  bashProjector.extract(
+    makeEntry(1, "pi.assistant", [
+      assistantMsg([
+        { type: "toolCall", id: "tc-1", name: "bash", arguments: { command: "npm run check" } },
+      ]),
+    ]),
+  );
+  const [leaf] = bashProjector.extract(
+    makeEntry(2, "pi.tool-result", [toolResultMsg("bash", [{ type: "text", text: output }], true)]),
+  );
+  assert.ok(leaf?.source);
+  assert.ok(leaf.text.endsWith(output));
+  assert.ok(leaf.source.includes(diagnostic));
+  assert.ok(leaf.source.includes(lines[0] ?? ""));
+  assert.ok(leaf.source.endsWith("check 599"));
+  assert.ok(estimateTokens(leaf.source) <= 1024);
+});
+
+test("failed bash projections retain a buried diagnostic without changing raw output", () => {
+  const noise = "log line\n".repeat(1100);
+  const diagnostic = "Atlas diagnostic failure ERR_PEARL_672 src/atlas.ts:184";
+  const output = `Atlas test\n${noise}${diagnostic}\n${noise}failed`;
+  const projector = new LeafProjector();
+  projector.extract(
+    makeEntry(1, "pi.assistant", [
+      assistantMsg([
+        { type: "toolCall", id: "tc-1", name: "bash", arguments: { command: "npm test Atlas" } },
+      ]),
+    ]),
+  );
+  const [leaf] = projector.extract(
+    makeEntry(2, "pi.tool-result", [toolResultMsg("bash", [{ type: "text", text: output }], true)]),
+  );
+  assert.ok(leaf?.source);
+  assert.ok(leaf.text.endsWith(output));
+  assert.ok(leaf.source.includes(diagnostic));
+  assert.ok(leaf.source.startsWith("bash npm test Atlas"));
+  assert.ok(leaf.source.endsWith("failed"));
+  assert.ok(estimateTokens(leaf.source) <= 1024);
+});
+
 test("leafOf skips head markers, system, failed assistants, thinking, and memory lookup tools", () => {
   const compactionHead = makeEntry(1, CompactionEntry.kind, [userMsg("<memory>...</memory>")], 1);
   assert.equal(leafOf(compactionHead), undefined);
@@ -321,50 +1010,95 @@ test("leafOf skips head markers, system, failed assistants, thinking, and memory
       { type: "toolCall", id: "c4", name: "read", arguments: { path: "src/app.ts" } },
     ]),
   ]);
-  const assistantLeaf = leafOf(richAssistant);
-  assert.ok(assistantLeaf);
-  assert.equal(assistantLeaf.kind, "assistant");
-  assert.equal(assistantLeaf.text, "Checking file\n→ read: src/app.ts");
-  assert.equal(proseOf(assistantLeaf), "Checking file");
-  assert.equal(sourceOf(assistantLeaf), "assistant: Checking file\n→ read: src/app.ts");
-
-  const nestedCall = leafOf(
-    makeEntry(11, "pi.assistant", [
-      assistantMsg([
-        {
-          type: "toolCall",
-          id: "c5",
-          name: "ask_user",
-          arguments: {
-            kind: "question",
-            questions: [
-              {
-                question: "Which\nlayout?",
-                recommended: "Sections",
-                multiSelect: true,
-                options: [{ label: "Sections", description: "One per topic" }, "Table"],
-              },
-            ],
-          },
-        },
-        { type: "toolCall", id: "c6", name: "bash", arguments: { command: "x".repeat(400) } },
-      ]),
+  const richProjector = new LeafProjector();
+  assert.deepEqual(richProjector.extract(richAssistant), []);
+  assert.equal(richProjector.pendingEntry(), 7);
+  const [assistantLeaf] = richProjector.extract(
+    makeEntry(12, "pi.tool-result", [
+      {
+        ...toolResultMsg("read", [{ type: "text", text: "file body" }]),
+        toolCallId: "c4",
+      },
     ]),
   );
-  assert.equal(
-    nestedCall?.text.split("\n")[0],
-    "→ ask_user: question · Which layout? · Sections · multiSelect=true · One per topic · Table",
+  assert.ok(assistantLeaf);
+  assert.equal(assistantLeaf.kind, "assistant");
+  assert.equal(assistantLeaf.entry, 7);
+  assert.equal(assistantLeaf.prose, "Checking file");
+  assert.equal(proseOf(assistantLeaf), "Checking file");
+  assert.equal(sourceOf(assistantLeaf), "assistant: Checking file; read src/app.ts");
+  assert.deepEqual(assistantLeaf.results, [12]);
+  assert.equal(assistantLeaf.text.includes("must be omitted"), false);
+  assert.equal(assistantLeaf.source?.includes("must be omitted"), false);
+
+  const nestedProjector = new LeafProjector();
+  const nestedEntry = makeEntry(11, "pi.assistant", [
+    assistantMsg([
+      {
+        type: "toolCall",
+        id: "c5",
+        name: "ask_user",
+        arguments: {
+          kind: "question",
+          questions: [
+            {
+              question: "Which\nlayout?",
+              recommended: "Sections",
+              multiSelect: true,
+              options: [{ label: "Sections", description: "One per topic" }, "Table"],
+            },
+          ],
+        },
+      },
+      { type: "toolCall", id: "c6", name: "bash", arguments: { command: "x".repeat(400) } },
+    ]),
+  ]);
+  assert.equal(leafOf(nestedEntry), undefined);
+  assert.deepEqual(nestedProjector.extract(nestedEntry), []);
+  nestedProjector.extract(
+    makeEntry(13, "pi.tool-result", [
+      {
+        ...toolResultMsg("ask_user", [{ type: "text", text: "Added your question to the Inbox." }]),
+        toolCallId: "c5",
+      },
+    ]),
   );
-  assert.equal(nestedCall?.text.includes("{"), false);
-  assert.ok((nestedCall?.text.split("\n")[1]?.length ?? 0) < 260);
+  const [nestedLeaf] = nestedProjector.extract(
+    makeEntry(14, "pi.tool-result", [
+      {
+        ...toolResultMsg("bash", [{ type: "text", text: "done" }]),
+        toolCallId: "c6",
+      },
+    ]),
+  );
+  assert.ok(nestedLeaf);
+  assert.deepEqual(nestedLeaf.results, [13, 14]);
+  assert.ok(nestedLeaf.source?.includes("Added your question to the Inbox."));
+  assert.ok(nestedLeaf.text.includes("Which"));
+  assert.ok(nestedLeaf.text.includes("x".repeat(400)));
 
   const toolErr = makeEntry(8, "pi.tool-result", [
     toolResultMsg("read", [{ type: "text", text: "ENOENT" }], true),
   ]);
-  const toolLeaf = leafOf(toolErr);
+  assert.equal(leafOf(toolErr), undefined);
+  const toolProjector = new LeafProjector();
+  toolProjector.extract(
+    makeEntry(20, "pi.assistant", [
+      assistantMsg([
+        {
+          type: "toolCall",
+          id: "tc-1",
+          name: "read",
+          arguments: { path: "src/missing.ts" },
+        },
+      ]),
+    ]),
+  );
+  const [toolLeaf] = toolProjector.extract(toolErr);
   assert.ok(toolLeaf);
-  assert.equal(toolLeaf.kind, "tool");
-  assert.equal(toolLeaf.text, "read (error): ENOENT");
+  assert.equal(toolLeaf.kind, "assistant");
+  assert.equal(toolLeaf.text, 'read {"path":"src/missing.ts"} (error): ENOENT');
+  assert.equal(sourceOf(toolLeaf), "assistant: read src/missing.ts (error): ENOENT");
   assert.equal(proseOf(toolLeaf), "");
 
   const userWithImage = makeEntry(9, "pi.user", [
@@ -376,6 +1110,10 @@ test("leafOf skips head markers, system, failed assistants, thinking, and memory
   const userLeaf = leafOf(userWithImage);
   assert.equal(userLeaf?.kind, "user");
   assert.equal(userLeaf?.text, "See screenshot\n[image]");
+  assert.equal(userLeaf?.prose, "See screenshot\n[image]");
+  assert.deepEqual(userLeaf?.fields, [
+    { entry: 9, field: "prose", text: "See screenshot\n[image]" },
+  ]);
 });
 
 test("spanText, leafPreview, composeView, and recallBudget preserve prefixes and fall back cleanly", () => {
@@ -393,17 +1131,17 @@ test("spanText, leafPreview, composeView, and recallBudget preserve prefixes and
     ["3+1", "m3"],
     ["4+1", "m4"],
     ["5+1", "m5"],
-    ["0+2", "m0-1"],
     ["2+2", "m2-3"],
     ["0+4", "m0-3"],
   ]);
   const store = fakeViewStore({ leaves, nodes });
 
-  assert.equal(spanText(store, { start: 0, size: 2 }), "m0-1");
-  assert.equal(spanText(store, { start: 4, size: 2 }), undefined);
+  assert.equal(spanText(store, { start: 0, size: 2 }), "m0 m1");
+  assert.equal(spanText(store, { start: 4, size: 2 }), "m4 m5");
+  assert.equal(spanText(store, { start: 6, size: 2 }), undefined);
   assert.equal(leafPreview(leaves[6] as Leaf), "user: message-6 content");
   assert.equal(spanText(store, leafSpan(6)), `${PENDING_LINE} user: message-6 content`);
-  assert.equal(lineOf(store, { start: 0, size: 2 }), "0+2|m0-1");
+  assert.equal(lineOf(store, { start: 0, size: 2 }), "0+2|m0 m1");
 
   const previousSpans: Span[] = [{ start: 0, size: 2 }, leafSpan(2), leafSpan(3)];
   const keptPrefixView = composeView(store, 70, previousSpans, { min: 100, max: 200 });

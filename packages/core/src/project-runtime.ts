@@ -220,6 +220,7 @@ export class ProjectRuntime {
   #scheduler: RunScheduler | undefined;
   #routerFeed: RouterFeed | undefined;
   #dreamer: Dreamer | undefined;
+  #memoryStore: MemoryStore | undefined;
   #memoryPulse: MemoryPulseFeed | undefined;
   #mcpSyncPass: SerialPass | undefined;
   #closePromise: Promise<void> | undefined;
@@ -316,7 +317,13 @@ export class ProjectRuntime {
       });
       this.#root = root;
 
-      const memoryStore = await MemoryStore.open(harness, root.id, this.#livingContext);
+      const memoryStore = await MemoryStore.open(
+        harness,
+        root.id,
+        this.#livingContext,
+        this.#deps.memoryLeafStorage,
+      );
+      this.#memoryStore = memoryStore;
       const dreamer = new Dreamer({
         store: memoryStore,
         pager: (minEntryId, cursor, context) =>
@@ -366,6 +373,7 @@ export class ProjectRuntime {
               : { memoryBudget: this.#deps.memoryBudget }),
           });
         },
+        readable: () => dreamer.readable(),
         sync: (context) => dreamer.sync(context),
         opening: routerOpening,
       };
@@ -404,7 +412,6 @@ export class ProjectRuntime {
         reconfigureWorkerCompactions(harness, this.#launcher, this.#livingContext),
         dreamer.sync(this.#livingContext),
       ]);
-      dreamer.wake();
       this.#scheduler.request();
       this.#routerFeed.request();
       harness.resume();
@@ -869,6 +876,7 @@ export class ProjectRuntime {
     this.#routerFeed?.close();
     await this.#routerFeed?.idle();
     await this.#dreamer?.close();
+    await this.#memoryStore?.close();
     this.#memoryPulse?.close();
     await this.#compactionUsage.flushAndClose();
     try {

@@ -10,6 +10,7 @@ const MODELS_STORE_FILE = "models-store.json";
 
 export const ENGINE_DB_FILE = "engine.sqlite";
 export const PROJECT_DB_FILE = "session.sqlite";
+export const MEMORY_DB_FILE = "memory.sqlite";
 export const ENGINE_STATE_FILE = "engine.json";
 
 export type DataDirLayout = {
@@ -29,6 +30,7 @@ export type DataDirLayout = {
 export type ProjectPaths = {
   readonly dir: string;
   readonly sessionDb: string;
+  readonly memoryDb: string;
   readonly logsDir: string;
 };
 
@@ -63,6 +65,7 @@ export function projectPaths(layout: DataDirLayout, storageId: string): ProjectP
   return {
     dir,
     sessionDb: join(dir, PROJECT_DB_FILE),
+    memoryDb: join(dir, MEMORY_DB_FILE),
     logsDir: join(dir, "logs"),
   };
 }
