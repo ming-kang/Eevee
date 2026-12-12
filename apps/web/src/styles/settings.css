@@ -14,7 +14,7 @@
   }
   .settings-tabs .row { @apply min-h-9 whitespace-nowrap rounded-xl; }
   .settings-content { @apply px-(--ev-gutter) pt-6 pb-7; }
-  .appearance-theme { @apply mb-4 grid gap-2.5; }
+  .appearance-theme { @apply grid gap-3 pt-1 pb-5; }
   .appearance .segments { @apply flex-none; }
   .appearance-modes { @apply w-fit; }
   .appearance .segments .tab { @apply min-w-18; }
@@ -39,6 +39,8 @@
   .settings-inline-row h4 { @apply text-sm font-medium text-ink; }
   .settings-inline-row h4 + p { @apply text-xs; }
   .settings-profile-actions { @apply flex items-center gap-1.5; }
+  .settings-row-actions { @apply ml-auto flex flex-wrap items-center gap-3; }
+  .settings-switch { @apply flex items-center gap-2 text-sm text-muted; }
   .appearance-presets { @apply grid grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] gap-3; }
   .appearance-preset {
     @apply grid min-w-0 gap-2.5 border-0 p-3 text-left text-sm font-medium;

@@ -52,7 +52,8 @@ export function Appearance() {
   return (
     <div className="appearance">
       <section className="appearance-theme">
-        <fieldset className="appearance-presets" aria-label={t("Theme preset")}>
+        <h3 id="appearance-theme">{t("Theme")}</h3>
+        <fieldset className="appearance-presets" aria-labelledby="appearance-theme">
           {THEME_PRESETS.map(({ id, swatches }) => (
             <button
               key={id}

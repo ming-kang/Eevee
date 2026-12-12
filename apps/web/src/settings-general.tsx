@@ -162,36 +162,56 @@ function ConfigBackup() {
   const fileInput = useRef<HTMLInputElement>(null);
   const action = useAction();
   return (
-    <section className="settings-block">
-      <div className="flex flex-wrap items-center gap-2">
+    <>
+      <div className="settings-inline-row">
+        <h3>{t("Export config")}</h3>
+        <span className="settings-row-actions">
+          <label className="settings-switch">
+            {t("Include secrets")}
+            <input
+              type="checkbox"
+              role="switch"
+              aria-checked={includeSecrets}
+              className="switch"
+              name="includeSecrets"
+              checked={includeSecrets}
+              onChange={(event) => setIncludeSecrets(event.target.checked)}
+            />
+          </label>
+          <button
+            className="button"
+            type="button"
+            disabled={action.busy || Boolean(pending)}
+            onClick={() =>
+              void action.run(async () => {
+                setFeedback(undefined);
+                const data = await api.exportConfig({ includeSecrets });
+                const file = new Blob([JSON.stringify(data, null, 2)], {
+                  type: "application/json",
+                });
+                const url = URL.createObjectURL(file);
+                const link = document.createElement("a");
+                link.download = "eevee-config.json";
+                link.href = url;
+                link.click();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+                setFeedback("Config exported");
+              })
+            }
+          >
+            <Download /> {t("Export")}
+          </button>
+        </span>
+      </div>
+      <div className="settings-inline-row">
+        <h3>{t("Import config")}</h3>
         <button
-          className="button"
-          type="button"
-          disabled={action.busy || Boolean(pending)}
-          onClick={() =>
-            void action.run(async () => {
-              setFeedback(undefined);
-              const data = await api.exportConfig({ includeSecrets });
-              const file = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
-              const url = URL.createObjectURL(file);
-              const link = document.createElement("a");
-              link.download = "eevee-config.json";
-              link.href = url;
-              link.click();
-              setTimeout(() => URL.revokeObjectURL(url), 1000);
-              setFeedback("Config exported");
-            })
-          }
-        >
-          <Download /> {t("Export config")}
-        </button>
-        <button
-          className="button"
+          className="button ml-auto"
           type="button"
           disabled={action.busy || Boolean(pending)}
           onClick={() => fileInput.current?.click()}
         >
-          <Upload /> {t("Import config")}
+          <Upload /> {t("Import")}
         </button>
         <input
           ref={fileInput}
@@ -215,14 +235,6 @@ function ConfigBackup() {
             });
           }}
         />
-        <label className="flex flex-row items-center gap-2 text-sm text-muted">
-          <input
-            type="checkbox"
-            checked={includeSecrets}
-            onChange={(event) => setIncludeSecrets(event.target.checked)}
-          />
-          {t("Include secrets")}
-        </label>
       </div>
       {pending && (
         <div className="grid gap-2 rounded-lg border border-line bg-surface p-3">
@@ -269,7 +281,7 @@ function ConfigBackup() {
           {t(feedback)}
         </p>
       )}
-    </section>
+    </>
   );
 }
 
