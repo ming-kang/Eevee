@@ -101,19 +101,27 @@
   .settings-profile-model { @apply min-w-0; }
   .settings-profile-model > .picker-trigger { @apply min-h-9 w-full justify-between; }
   .settings-form + .settings-form { @apply border-t border-line pt-3; }
-  .settings-card, .skill-row {
-    @apply border border-line bg-surface p-3.5;
-    border-radius: var(--ev-radius-card);
-  }
-  .settings-cards {
-    @apply grid max-h-48 grid-cols-[repeat(auto-fit,minmax(min(12rem,100%),1fr))] gap-2 p-0.5;
-  }
   .settings-choice {
     @apply min-h-10 flex-wrap border border-line bg-surface;
     border-radius: var(--ev-radius-card);
   }
   .settings-choice[aria-current="true"] { border-color: var(--ev-fg); background: var(--ev-selected); }
-  .skill-row { @apply flex min-h-13 items-center justify-between gap-3 py-2; }
+  .skill-row {
+    @apply flex min-h-14 items-center justify-between gap-3 py-2.5;
+    box-shadow: inset 0 var(--ev-hairline) 0 var(--ev-border);
+  }
+  .skill-row:first-of-type { box-shadow: none; }
+  .usage-totals { @apply grid grid-cols-2 gap-4 tabular-nums; }
+  .usage-totals dt { @apply text-xs text-muted; }
+  .usage-totals dd { @apply mt-1 text-2xl font-semibold tracking-tight; }
+  .usage-roles { @apply grid text-sm tabular-nums; }
+  .usage-roles > div { @apply grid grid-cols-[1fr_auto_minmax(4.5rem,auto)] gap-x-3 py-1.5; }
+  .usage-roles dt { @apply text-muted; }
+  .usage-roles dd:last-child { @apply text-right; }
+  .usage-days { @apply grid h-28 grid-cols-14 items-end gap-1.5 border-b border-line; }
+  .usage-day { @apply relative flex h-full items-end; }
+  .usage-bar { @apply w-full rounded-t-sm; background: color-mix(in oklab, var(--ev-accent) 70%, transparent); }
+  .usage-bar[data-empty] { height: 0; }
   .skill-row > .skill-modes { @apply w-fit flex-none shrink-0; }
   .skill-modes .tab { @apply px-2.5; }
   .skill-name { @apply grid min-w-0 gap-0.5; }

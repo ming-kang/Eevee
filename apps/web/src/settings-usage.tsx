@@ -4,7 +4,7 @@ import { api, useQuery } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
 import { Select } from "./select.tsx";
 import { lastUsageDays, summarizeUsage } from "./settings-usage-core.ts";
-import { formatUsageCost } from "./ticket-usage-core.ts";
+import { formatTokens, formatUsageCost } from "./ticket-usage-core.ts";
 import { Empty, ErrorLine } from "./ui.tsx";
 
 const roles = [
@@ -34,12 +34,9 @@ function DailyUsageChart({ daily }: { daily: DailyUsageBucket[] }) {
   const max = Math.max(1, ...days.map(({ tokens }) => tokens));
   const dateLabel = (date: string) => dateFormat.format(new Date(date));
   return (
-    <section className="settings-card grid gap-3">
+    <section className="settings-section">
       <h4 title={t("Last 14 days · UTC")}>{t("Daily usage")}</h4>
-      <ol
-        className="grid grid-cols-14 gap-1.5 border-b border-line pb-1"
-        aria-label={t("Daily usage")}
-      >
+      <ol className="usage-days" aria-label={t("Daily usage")}>
         {days.map(({ date, tokens, cost }) => {
           const label = t("{date} · {tokens} tokens · {cost}", {
             date: dateLabel(date),
@@ -47,14 +44,11 @@ function DailyUsageChart({ daily }: { daily: DailyUsageBucket[] }) {
             cost: formatUsageCost(cost),
           });
           return (
-            <li
-              className="group relative flex h-28 items-end justify-center rounded-sm bg-fill/50"
-              key={date}
-              aria-label={label}
-            >
+            <li className="group usage-day" key={date} aria-label={label}>
               <span
-                className="w-full rounded-t bg-accent/70"
-                style={{ height: `${(100 * tokens) / max}%`, minHeight: tokens > 0 ? 2 : 0 }}
+                className="usage-bar"
+                data-empty={tokens === 0 || undefined}
+                style={{ height: `${(100 * tokens) / max}%` }}
                 aria-hidden="true"
               />
               <span
@@ -100,32 +94,29 @@ function ProjectUsage({ projectId }: { projectId: string }) {
       {!totals && !summary.error && <Empty>{t("Loading…")}</Empty>}
       {totals && (
         <>
-          <dl className="grid grid-cols-2 gap-2 tabular-nums">
-            <div className="settings-card">
-              <dt className="text-sm text-muted">{t("Total tokens")}</dt>
-              <dd className="mt-1 text-xl font-semibold">{number.format(totals.tokens)}</dd>
+          <dl className="usage-totals">
+            <div>
+              <dt>{t("Total tokens")}</dt>
+              <dd title={number.format(totals.tokens)}>{formatTokens(totals.tokens)}</dd>
             </div>
-            <div className="settings-card">
-              <dt className="text-sm text-muted">{t("Estimated cost")}</dt>
-              <dd className="mt-1 text-xl font-semibold">{formatUsageCost(totals.cost)}</dd>
+            <div>
+              <dt>{t("Estimated cost")}</dt>
+              <dd>{formatUsageCost(totals.cost)}</dd>
             </div>
           </dl>
           {summary.data?.byRole && (
-            <section className="settings-card">
-              <h4 className="mb-2">{t("By role")}</h4>
-              <dl className="grid gap-1.5 text-sm tabular-nums">
+            <section className="settings-section">
+              <h4>{t("By role")}</h4>
+              <dl className="usage-roles">
                 {roles.map(([role, label]) => {
-                  const stats = summary.data?.byRole?.[role];
+                  const tokens = summary.data?.byRole?.[role]?.totalTokens ?? 0;
                   return (
-                    <div
-                      key={role}
-                      className="grid grid-cols-[1fr_auto_minmax(4.5rem,auto)] gap-x-3"
-                    >
-                      <dt className="text-muted">{t(label)}</dt>
-                      <dd>
-                        {t("{count} tokens", { count: number.format(stats?.totalTokens ?? 0) })}
+                    <div key={role}>
+                      <dt>{t(label)}</dt>
+                      <dd title={number.format(tokens)}>
+                        {t("{count} tokens", { count: formatTokens(tokens) })}
                       </dd>
-                      <dd className="text-right">{formatUsageCost(stats?.cost ?? 0)}</dd>
+                      <dd>{formatUsageCost(summary.data?.byRole?.[role]?.cost ?? 0)}</dd>
                     </div>
                   );
                 })}
@@ -152,7 +143,7 @@ export function UsageTab({
   const projectId = projects.some(({ id }) => id === selected) ? selected : "";
   if (!projects.length) return <Empty>{t("No projects yet.")}</Empty>;
   return (
-    <div className="grid gap-3">
+    <div className="grid gap-4">
       <div className="flex">
         <Select
           ariaLabel={t("Select project")}

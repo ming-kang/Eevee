@@ -423,7 +423,7 @@ function SkillsTab() {
   const action = useAction();
   const { data, error } = useQuery(globalSkills.list, revision);
   return (
-    <div className="stack">
+    <div className="grid">
       <ErrorLine message={action.error || error} />
       {data && !data.skills.length && <Empty>{t("No skills found.")}</Empty>}
       {data?.skills.map((skill) => (
