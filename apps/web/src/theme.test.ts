@@ -18,9 +18,7 @@ test("default and invalid preferences follow the OS with Paper", () => {
 });
 
 test("all presets persist independently of the preferred scheme", () => {
-  for (const { id, swatches } of THEME_PRESETS) {
-    assert.equal(swatches.light.length, 5);
-    assert.equal(swatches.dark.length, 5);
+  for (const id of THEME_PRESETS) {
     for (const scheme of ["light", "dark"] as const) {
       const theme = resolveTheme(
         { getItem: (key) => (key === "eevee-theme" ? scheme : id) },

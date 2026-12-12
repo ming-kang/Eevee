@@ -1,4 +1,4 @@
-import { Check, Minus, Monitor, Moon, Plus, Sun } from "lucide-react";
+import { Minus, Monitor, Moon, Plus, Sun } from "lucide-react";
 import { useState } from "react";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
@@ -54,24 +54,35 @@ export function Appearance() {
       <section className="appearance-theme">
         <h3 id="appearance-theme">{t("Theme")}</h3>
         <fieldset className="appearance-presets" aria-labelledby="appearance-theme">
-          {THEME_PRESETS.map(({ id, swatches }) => (
+          {THEME_PRESETS.map((id) => (
             <button
               key={id}
               type="button"
               className="appearance-preset"
               aria-pressed={preset === id}
               onClick={() => setPreset(id)}
-              style={{ background: swatches[scheme][0], color: swatches[scheme][3] }}
             >
-              <span className="flex justify-between gap-2">
-                {t(THEME_PRESET_LABELS[id])}
-                {preset === id && <Check className="size-4" />}
+              <span
+                className="theme-preview"
+                data-theme-preset={id}
+                data-color-scheme={scheme}
+                aria-hidden="true"
+              >
+                <span className="theme-preview-sidebar">
+                  <span />
+                  <span />
+                  <span />
+                </span>
+                <span className="theme-preview-main">
+                  <span className="theme-preview-bubble" />
+                  <span className="theme-preview-line" />
+                  <span className="theme-preview-line" />
+                  <span className="theme-preview-composer">
+                    <span />
+                  </span>
+                </span>
               </span>
-              <span className="appearance-swatches" aria-hidden="true">
-                {swatches[scheme].map((color) => (
-                  <span key={color} style={{ background: color }} />
-                ))}
-              </span>
+              {t(THEME_PRESET_LABELS[id])}
             </button>
           ))}
         </fieldset>

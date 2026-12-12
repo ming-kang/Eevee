@@ -1142,7 +1142,7 @@ export function App() {
     if (overlay !== "palette") return [];
     const nextLocale = locale === "en" ? "zh-CN" : "en";
     return [
-      ...THEME_PRESETS.map(({ id }) => ({
+      ...THEME_PRESETS.map((id) => ({
         id,
         group: t("Appearance"),
         label: t("Switch theme: {theme}", { theme: t(THEME_PRESET_LABELS[id]) }),

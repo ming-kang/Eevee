@@ -32,7 +32,7 @@ import {
   Workflow,
   X,
 } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import { api, invalidateQueryCache, useAction, useQuery } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
@@ -971,6 +971,8 @@ export function Settings({
 }) {
   const { t } = useI18n();
   const [tab, setTab] = useState(initialTab);
+  const titleId = useId();
+  const label = settingsTabs.find(([id]) => id === tab)?.[1] ?? "General";
   return (
     <Dialog wide title={t("Settings")} onClose={close}>
       <nav className="settings-tabs" aria-label={t("Settings sections")}>
@@ -992,8 +994,11 @@ export function Settings({
           tab === "providers" ? "settings-content provider-content" : "settings-content scroll"
         }
         key={tab}
-        aria-label={t(settingsTabs.find(([id]) => id === tab)?.[1] ?? "General")}
+        aria-labelledby={titleId}
       >
+        <h3 id={titleId} className="settings-page-title">
+          {t(label)}
+        </h3>
         <PanelBoundary resetKeys={[activeProjectId, tab]}>
           {tab === "general" && <GeneralTab />}
           {tab === "providers" && <ProvidersTab />}

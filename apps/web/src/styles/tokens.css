@@ -1,18 +1,7 @@
 @variant can-hover-or-open (&:is(:hover, [data-popup-open], [aria-expanded="true"]));
 
 :root {
-  --ev-canvas: oklch(97.4% 0.005 88);
   --ev-bg: var(--ev-canvas);
-  --ev-sidebar: oklch(96.2% 0.006 84);
-  --ev-surface: oklch(99.4% 0.002 90);
-  --ev-fill: oklch(93.2% 0.007 82);
-  --ev-fg: oklch(21.5% 0.008 72);
-  --ev-muted: oklch(44% 0.009 74);
-  --ev-subtle: oklch(54% 0.008 76);
-  --ev-border: oklch(24% 0.008 72 / 0.095);
-  --ev-border-strong: oklch(24% 0.008 72 / 0.17);
-  --ev-accent: oklch(53.5% 0.115 44);
-  --ev-accent-fg: oklch(99% 0.003 88);
 
   --ev-raised: var(--ev-surface);
   --ev-code-bg: color-mix(in oklab, var(--ev-sidebar) 65%, var(--ev-surface));
@@ -121,18 +110,6 @@
 
 :root[data-theme="dark"],
 :root[data-color-scheme="dark"] {
-  --ev-canvas: oklch(30.0% 0.007 72);
-  --ev-sidebar: oklch(28.2% 0.006 70);
-  --ev-surface: oklch(34.2% 0.008 74);
-  --ev-fill: oklch(38.4% 0.009 74);
-  --ev-fg: oklch(91.5% 0.007 84);
-  --ev-muted: oklch(79% 0.007 78);
-  --ev-subtle: oklch(69% 0.006 76);
-  --ev-border: oklch(95% 0.006 84 / 0.1);
-  --ev-border-strong: oklch(95% 0.006 84 / 0.18);
-  --ev-accent: oklch(74.5% 0.105 52);
-  --ev-accent-fg: oklch(21% 0.01 58);
-
   --ev-raised: color-mix(in oklab, var(--ev-surface) 70%, var(--ev-fill));
   --ev-code-bg: color-mix(in oklab, var(--ev-canvas) 52%, var(--ev-surface));
   --ev-inline-code-bg: color-mix(in oklab, var(--ev-canvas) 40%, var(--ev-surface));
@@ -164,7 +141,37 @@
   color-scheme: dark;
 }
 
-:root[data-theme-preset="slate"] {
+:root,
+[data-theme-preset="paper"] {
+  --ev-canvas: oklch(97.4% 0.005 88);
+  --ev-sidebar: oklch(96.2% 0.006 84);
+  --ev-surface: oklch(99.4% 0.002 90);
+  --ev-fill: oklch(93.2% 0.007 82);
+  --ev-fg: oklch(21.5% 0.008 72);
+  --ev-muted: oklch(44% 0.009 74);
+  --ev-subtle: oklch(54% 0.008 76);
+  --ev-border: oklch(24% 0.008 72 / 0.095);
+  --ev-border-strong: oklch(24% 0.008 72 / 0.17);
+  --ev-accent: oklch(53.5% 0.115 44);
+  --ev-accent-fg: oklch(99% 0.003 88);
+}
+
+:root:is([data-theme="dark"], [data-color-scheme="dark"]),
+[data-theme-preset="paper"]:is([data-theme="dark"], [data-color-scheme="dark"]) {
+  --ev-canvas: oklch(30.0% 0.007 72);
+  --ev-sidebar: oklch(28.2% 0.006 70);
+  --ev-surface: oklch(34.2% 0.008 74);
+  --ev-fill: oklch(38.4% 0.009 74);
+  --ev-fg: oklch(91.5% 0.007 84);
+  --ev-muted: oklch(79% 0.007 78);
+  --ev-subtle: oklch(69% 0.006 76);
+  --ev-border: oklch(95% 0.006 84 / 0.1);
+  --ev-border-strong: oklch(95% 0.006 84 / 0.18);
+  --ev-accent: oklch(74.5% 0.105 52);
+  --ev-accent-fg: oklch(21% 0.01 58);
+}
+
+[data-theme-preset="slate"] {
   --ev-canvas: oklch(95.6% 0.012 245);
   --ev-sidebar: oklch(94.2% 0.016 245);
   --ev-surface: oklch(98.6% 0.005 245);
@@ -178,7 +185,7 @@
   --ev-accent-fg: oklch(98.5% 0.004 245);
 }
 
-:root[data-theme-preset="slate"]:is([data-theme="dark"], [data-color-scheme="dark"]) {
+[data-theme-preset="slate"]:is([data-theme="dark"], [data-color-scheme="dark"]) {
   --ev-canvas: oklch(30.0% 0.02 250);
   --ev-sidebar: oklch(28.2% 0.018 250);
   --ev-surface: oklch(34.2% 0.022 250);
@@ -192,7 +199,7 @@
   --ev-accent-fg: oklch(20.5% 0.02 250);
 }
 
-:root[data-theme-preset="graphite"] {
+[data-theme-preset="graphite"] {
   --ev-canvas: oklch(97.2% 0 0);
   --ev-sidebar: oklch(95.8% 0 0);
   --ev-surface: oklch(100% 0 0);
@@ -207,7 +214,7 @@
   --ev-shadow-strength: 0.6;
 }
 
-:root[data-theme-preset="graphite"]:is([data-theme="dark"], [data-color-scheme="dark"]) {
+[data-theme-preset="graphite"]:is([data-theme="dark"], [data-color-scheme="dark"]) {
   --ev-canvas: oklch(29.8% 0 0);
   --ev-sidebar: oklch(28.0% 0 0);
   --ev-surface: oklch(34.0% 0 0);
@@ -222,7 +229,7 @@
   --ev-shadow-strength: 1.2;
 }
 
-:root[data-theme-preset="lagoon"] {
+[data-theme-preset="lagoon"] {
   --ev-canvas: oklch(95.6% 0.013 155);
   --ev-sidebar: oklch(94.2% 0.018 155);
   --ev-surface: oklch(98.5% 0.006 155);
@@ -236,7 +243,7 @@
   --ev-accent-fg: oklch(98.5% 0.005 155);
 }
 
-:root[data-theme-preset="lagoon"]:is([data-theme="dark"], [data-color-scheme="dark"]) {
+[data-theme-preset="lagoon"]:is([data-theme="dark"], [data-color-scheme="dark"]) {
   --ev-canvas: oklch(30.0% 0.02 166);
   --ev-sidebar: oklch(28.2% 0.018 166);
   --ev-surface: oklch(34.2% 0.022 166);

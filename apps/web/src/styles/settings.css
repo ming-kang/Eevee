@@ -13,7 +13,11 @@
     background: var(--ev-sidebar);
   }
   .settings-tabs .row { @apply min-h-9 whitespace-nowrap rounded-xl; }
-  .settings-content { @apply px-(--ev-gutter) pt-6 pb-7; }
+  .settings-content { @apply px-(--ev-gutter) pb-7; }
+  .settings-content > .settings-page-title {
+    @apply sticky top-0 z-[5] flex h-14 shrink-0 items-center pr-10 text-base font-medium;
+    background: var(--ev-raised);
+  }
   .appearance-theme { @apply grid gap-3 pt-1 pb-5; }
   .appearance .segments { @apply flex-none; }
   .appearance-modes { @apply w-fit; }
@@ -41,14 +45,38 @@
   .settings-profile-actions { @apply flex items-center gap-1.5; }
   .settings-row-actions { @apply ml-auto flex flex-wrap items-center gap-3; }
   .settings-switch { @apply flex items-center gap-2 text-sm text-muted; }
-  .appearance-presets { @apply grid grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] gap-3; }
-  .appearance-preset {
-    @apply grid min-w-0 gap-2.5 border-0 p-3 text-left text-sm font-medium;
-    border-radius: var(--ev-radius-md);
-    box-shadow: inset 0 0 0 var(--ev-hairline) var(--ev-border-strong);
+  .appearance-presets { @apply grid grid-cols-4 gap-4 max-[480px]:grid-cols-2; }
+  .appearance-preset { @apply grid min-w-0 gap-2 border-0 bg-transparent p-0 text-left text-sm text-muted; }
+  .appearance-preset[aria-pressed="true"] { @apply text-ink; }
+  .theme-preview {
+    @apply grid aspect-[8/5] grid-cols-[30%_1fr] overflow-hidden;
+    border-radius: var(--ev-radius-lg);
+    background: var(--ev-canvas);
+    box-shadow: 0 0 0 var(--ev-hairline) var(--ev-border-strong);
+    transition: box-shadow 150ms var(--ev-ease-out);
   }
-  .appearance-preset[aria-pressed="true"] { box-shadow: inset 0 0 0 1.5px currentColor; }
-  .appearance-swatches { @apply grid h-7 grid-cols-5 overflow-hidden rounded-lg; box-shadow: var(--ev-shadow-stroke); }
+  .appearance-preset:hover .theme-preview { box-shadow: 0 0 0 1px var(--ev-border-strong); }
+  .appearance-preset[aria-pressed="true"] .theme-preview {
+    box-shadow: 0 0 0 2px var(--ev-raised), 0 0 0 3.5px var(--ev-accent);
+  }
+  .theme-preview-sidebar {
+    @apply grid content-start gap-1.5 px-2 py-2.5;
+    background: var(--ev-sidebar);
+    box-shadow: inset calc(-1 * var(--ev-hairline)) 0 0 var(--ev-border);
+  }
+  .theme-preview-sidebar > span { @apply h-1.5 rounded-full; background: color-mix(in oklab, var(--ev-fg) 14%, transparent); }
+  .theme-preview-sidebar > span:first-child { background: color-mix(in oklab, var(--ev-fg) 30%, transparent); }
+  .theme-preview-sidebar > span:nth-child(2) { @apply w-3/4; }
+  .theme-preview-main { @apply flex min-w-0 flex-col gap-1.5 px-3 py-2.5; }
+  .theme-preview-bubble { @apply mb-0.5 h-3 w-2/5 self-end rounded-md; background: var(--ev-fill); }
+  .theme-preview-line { @apply h-1.5 w-11/12 rounded-full; background: color-mix(in oklab, var(--ev-fg) 26%, transparent); }
+  .theme-preview-line + .theme-preview-line { @apply w-3/5; }
+  .theme-preview-composer {
+    @apply mt-auto flex h-4.5 items-center justify-end rounded-md px-1;
+    background: var(--ev-surface);
+    box-shadow: 0 0 0 var(--ev-hairline) var(--ev-border-strong);
+  }
+  .theme-preview-composer > span { @apply size-2.5 rounded-full; background: var(--ev-accent); }
   .settings-content h3 { @apply text-sm; }
   .settings-block {
     @apply grid gap-3 py-4;
@@ -235,11 +263,17 @@
   .provider-add-row .button { @apply h-7 gap-1 px-2 text-xs; }
   .provider-add-row .button svg { @apply size-3.5; }
 
+  @media (min-width: 671px) {
+    .settings-modal > .bar { @apply pointer-events-none absolute inset-x-0 top-0 z-10 bg-transparent; }
+    .settings-modal > .bar > * { @apply pointer-events-auto; }
+    .settings-tabs { @apply pt-14; }
+  }
   @media (max-width: 670px) {
+    .settings-content > .settings-page-title { @apply sr-only; }
     .settings-modal > .dialog-body { @apply flex flex-col; }
     .settings-tabs { @apply shrink-0 flex-row border-r-0 border-b p-2; }
     .settings-tabs .row { @apply w-auto shrink-0; }
-    .settings-content { @apply grow; }
+    .settings-content { @apply grow pt-4; }
     .provider-content { @apply overflow-auto px-3 pt-3; }
     .provider-workspace { @apply block overflow-visible; }
     .provider-sidebar { @apply border-r-0 border-b; }

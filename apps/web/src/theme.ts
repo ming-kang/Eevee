@@ -3,97 +3,12 @@ import { readStorage, writeStorage } from "./storage.ts";
 
 export type ThemePreference = "system" | "light" | "dark";
 export type ThemeScheme = "light" | "dark";
-export type ThemePreset = "paper" | "slate" | "graphite" | "lagoon";
 export type ProseFont = "wenkai" | "sans" | "mono";
 export type FontSize = number;
 export type ChatWidth = "standard" | "wide";
 
-export type ThemePresetMeta = {
-  readonly id: ThemePreset;
-  readonly swatches: {
-    readonly light: readonly [string, string, string, string, string];
-    readonly dark: readonly [string, string, string, string, string];
-  };
-};
-
-export const THEME_PRESETS: readonly ThemePresetMeta[] = [
-  {
-    id: "paper",
-    swatches: {
-      light: [
-        "oklch(97.4% 0.005 88)",
-        "oklch(94.9% 0.006 84)",
-        "oklch(99.4% 0.002 90)",
-        "oklch(21.5% 0.008 72)",
-        "oklch(53.5% 0.115 44)",
-      ],
-      dark: [
-        "oklch(26.8% 0.007 72)",
-        "oklch(23.5% 0.006 70)",
-        "oklch(30.8% 0.008 74)",
-        "oklch(91% 0.007 84)",
-        "oklch(74.5% 0.105 52)",
-      ],
-    },
-  },
-  {
-    id: "slate",
-    swatches: {
-      light: [
-        "oklch(95.6% 0.012 245)",
-        "oklch(92.4% 0.016 245)",
-        "oklch(98.6% 0.005 245)",
-        "oklch(22% 0.016 250)",
-        "oklch(49% 0.125 248)",
-      ],
-      dark: [
-        "oklch(26.8% 0.022 250)",
-        "oklch(23.2% 0.02 250)",
-        "oklch(31.2% 0.024 250)",
-        "oklch(91.5% 0.01 245)",
-        "oklch(74.5% 0.115 242)",
-      ],
-    },
-  },
-  {
-    id: "graphite",
-    swatches: {
-      light: [
-        "oklch(97.2% 0 0)",
-        "oklch(94.2% 0 0)",
-        "oklch(100% 0 0)",
-        "oklch(18% 0 0)",
-        "oklch(22% 0 0)",
-      ],
-      dark: [
-        "oklch(26.5% 0 0)",
-        "oklch(23% 0 0)",
-        "oklch(30.8% 0 0)",
-        "oklch(92% 0 0)",
-        "oklch(87% 0 0)",
-      ],
-    },
-  },
-  {
-    id: "lagoon",
-    swatches: {
-      light: [
-        "oklch(95.6% 0.013 155)",
-        "oklch(92.4% 0.018 155)",
-        "oklch(98.5% 0.006 155)",
-        "oklch(22% 0.016 162)",
-        "oklch(48% 0.105 160)",
-      ],
-      dark: [
-        "oklch(26.8% 0.022 166)",
-        "oklch(23.2% 0.02 166)",
-        "oklch(31.2% 0.024 166)",
-        "oklch(91.2% 0.012 162)",
-        "oklch(75.5% 0.115 160)",
-      ],
-    },
-  },
-];
+export const THEME_PRESETS = ["paper", "slate", "graphite", "lagoon"] as const;
+export type ThemePreset = (typeof THEME_PRESETS)[number];
 
 export const THEME_STORAGE_KEY = "eevee-theme";
 export const THEME_PRESET_STORAGE_KEY = "eevee-theme-preset";
@@ -120,7 +35,7 @@ export function resolveTheme(storage: Pick<Storage, "getItem"> | undefined, pref
   const storedPreset = storage?.getItem(THEME_PRESET_STORAGE_KEY);
   const preference: ThemePreference =
     storedPreference === "light" || storedPreference === "dark" ? storedPreference : "system";
-  const preset = THEME_PRESETS.find(({ id }) => id === storedPreset)?.id ?? DEFAULT_THEME_PRESET;
+  const preset = THEME_PRESETS.find((id) => id === storedPreset) ?? DEFAULT_THEME_PRESET;
   const scheme: ThemeScheme =
     preference === "system" ? (prefersDark ? "dark" : "light") : preference;
   return { preference, preset, scheme };
