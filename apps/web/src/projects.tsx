@@ -1,6 +1,6 @@
 import { deepEqualJson, type ProjectEnv, type ProjectSummary } from "@eevee/protocol";
 import { FolderOpen, Plus, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { api, deleteProject, useAction } from "./api.ts";
 import { characters } from "./characters.ts";
 import { DirectoryBrowser } from "./directory-browser.tsx";
@@ -25,6 +25,9 @@ export function ProjectEditor({
   const [title, setTitle] = useState(project?.title ?? "");
   const [memory, setMemory] = useState(project?.memory ?? "");
   const [selected, setSelected] = useState(icon ?? "eevee");
+  const [picking, setPicking] = useState(false);
+  const character = characters.find(({ id }) => id === selected) ?? characters[0];
+  const nameId = useId();
   const [paths, setPaths] = useState(
     (project?.workspaces ?? [""]).map((value, id) => ({ id, value })),
   );
@@ -69,7 +72,7 @@ export function ProjectEditor({
     <>
       <Dialog
         className="project-dialog"
-        title={project ? t("Edit project") : t("New project")}
+        title={project ? t("Project settings") : t("New project")}
         onClose={close}
       >
         <form
@@ -95,30 +98,47 @@ export function ProjectEditor({
           }}
         >
           <div className="stack project-form-body">
-            <fieldset className="grid grid-cols-9 gap-1" aria-label={t("Character")}>
-              {characters.map((item) => (
+            <div className="field">
+              <label htmlFor={nameId}>{t("Project name")}</label>
+              <div className="project-name-row">
                 <button
-                  key={item.id}
                   type="button"
-                  className="character"
-                  aria-label={item.id}
-                  aria-pressed={selected === item.id}
-                  onClick={() => setSelected(item.id)}
+                  className="project-character"
+                  aria-label={t("Character")}
+                  aria-expanded={picking}
+                  onClick={() => setPicking(!picking)}
                 >
-                  <img src={item.avatar} alt="" />
-                  <img className="character-logo" src={item.logo} alt="" />
+                  {character && <img src={character.avatar} alt="" />}
                 </button>
-              ))}
-            </fieldset>
-            <label>
-              {t("Project name")}
-              <input
-                name="projectTitle"
-                value={title}
-                onChange={(event) => setTitle(event.target.value)}
-                required
-              />
-            </label>
+                <input
+                  id={nameId}
+                  name="projectTitle"
+                  value={title}
+                  onChange={(event) => setTitle(event.target.value)}
+                  required
+                />
+              </div>
+              {picking && (
+                <fieldset className="project-characters" aria-label={t("Character")}>
+                  {characters.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className="character"
+                      aria-label={item.id}
+                      aria-pressed={selected === item.id}
+                      onClick={() => {
+                        setSelected(item.id);
+                        setPicking(false);
+                      }}
+                    >
+                      <img src={item.avatar} alt="" />
+                      <img className="character-logo" src={item.logo} alt="" />
+                    </button>
+                  ))}
+                </fieldset>
+              )}
+            </div>
             <fieldset className="stack">
               <legend>{t("Workspace directories")}</legend>
               {paths.map(({ id, value }, index) => (

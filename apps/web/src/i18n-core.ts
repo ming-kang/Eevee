@@ -403,7 +403,6 @@ const zhCN = {
   Dismiss: "忽略",
   Answer: "回答",
   Response: "回复",
-  "Edit project": "编辑项目",
   "Project name": "项目名称",
   "Workspace directories": "工作区目录",
   "Absolute path": "绝对路径",

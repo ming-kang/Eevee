@@ -1430,6 +1430,12 @@
   .character[aria-pressed="true"] { @apply border-accent; background: var(--ev-accent-soft); }
   .character img { @apply aspect-square w-full object-contain; }
   .character .character-logo { @apply size-3.5; }
+  .project-name-row { @apply flex items-center gap-2; }
+  .project-character {
+    @apply grid size-[38px] flex-none place-items-center rounded-lg border border-line bg-surface p-1 transition-colors can-hover-or-open:bg-fill;
+  }
+  .project-character img { @apply size-full object-contain; }
+  .project-characters { @apply grid grid-cols-9 gap-1 pt-1; }
 
   .markdown {
     @apply min-w-0 break-words text-ink;
