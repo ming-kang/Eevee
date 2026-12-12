@@ -6,8 +6,9 @@ import {
   type McpServerEntry,
   McpView,
 } from "../src/index.ts";
+import { TEST_CLIENT_INFO } from "./fake-server.ts";
 
-export type CreateMcpViewOptions = McpConnectionPoolOptions & {
+export type CreateMcpViewOptions = Omit<McpConnectionPoolOptions, "clientInfo"> & {
   readonly servers?: readonly McpServerEntry[];
   readonly scope?: string;
   readonly cwd?: string;
@@ -34,6 +35,7 @@ class TestMcpView extends McpView {
 export function createMcpView(options: CreateMcpViewOptions = {}): McpView {
   const pool = new McpConnectionPool({
     ...options,
+    clientInfo: TEST_CLIENT_INFO,
     ...(options.logPath === undefined ? {} : { sharedLogPath: options.logPath }),
   });
   const view = new TestMcpView(pool, options.saveOutput);

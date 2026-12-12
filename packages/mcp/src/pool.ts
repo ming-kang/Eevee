@@ -2,7 +2,6 @@ import { McpServerConnection } from "./connection.ts";
 import { McpServerLog } from "./log.ts";
 import type { McpOAuth } from "./oauth.ts";
 import {
-  DEFAULT_CLIENT_INFO,
   DEFAULT_READY_TIMEOUT_MS,
   DEFAULT_TIMEOUT_MS,
   DEFAULT_TRANSIENT_RETRY_DELAY_MS,
@@ -11,7 +10,7 @@ import {
 import type { ConnectionKey, TransportSpec } from "./transport-spec.ts";
 
 export type McpConnectionPoolOptions = {
-  readonly clientInfo?: { readonly name: string; readonly version: string };
+  readonly clientInfo: { readonly name: string; readonly version: string };
   readonly defaultTimeoutMs?: number;
   readonly readyTimeoutMs?: number;
   readonly transientRetryDelayMs?: number;
@@ -41,7 +40,7 @@ export class McpConnectionPool {
   readonly #closing = new Set<Promise<void>>();
   #closePromise: Promise<void> | undefined;
 
-  constructor(options: McpConnectionPoolOptions = {}) {
+  constructor(options: McpConnectionPoolOptions) {
     this.#options = options;
     this.defaultTimeoutMs = options.defaultTimeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.readyTimeoutMs = options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
@@ -59,7 +58,7 @@ export class McpConnectionPool {
       const holders = new Set<() => void>();
       const connection = new McpServerConnection({
         spec,
-        clientInfo: this.#options.clientInfo ?? DEFAULT_CLIENT_INFO,
+        clientInfo: this.#options.clientInfo,
         defaultTimeoutMs: this.defaultTimeoutMs,
         readyTimeoutMs: this.readyTimeoutMs,
         transientRetryDelayMs:

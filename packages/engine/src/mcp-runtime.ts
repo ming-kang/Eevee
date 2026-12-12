@@ -9,6 +9,7 @@ import {
   type McpTransportFactory,
   McpView,
 } from "@eevee/mcp";
+import { ENGINE_VERSION } from "./constants.ts";
 import { type DataDirLayout, prepareProjectDirectory } from "./data-dir.ts";
 import { EngineError } from "./engine-error.ts";
 import { globalMcpEntries } from "./mcp-config.ts";
@@ -50,6 +51,7 @@ export class EngineMcpRuntime {
     this.globalLogPath = join(options.layout.root, "logs", "mcp.log");
     this.oauth = new McpOAuth(options.layout.root);
     this.#pool = new McpConnectionPool({
+      clientInfo: { name: "eevee", version: ENGINE_VERSION },
       sharedLogPath: this.globalLogPath,
       oauth: this.oauth,
       ...(options.createTransport === undefined

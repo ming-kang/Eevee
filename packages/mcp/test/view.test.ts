@@ -7,13 +7,16 @@ import {
   McpView,
   mcpServerExtensionName,
 } from "../src/index.ts";
-import { FakeMcpServer, fakeTransports, scope, waitFor } from "./fake-server.ts";
+import { FakeMcpServer, fakeTransports, scope, TEST_CLIENT_INFO, waitFor } from "./fake-server.ts";
 
 const SERVER_EXTENSION = mcpServerExtensionName("srv");
 
 function setup() {
   const server = new FakeMcpServer();
-  const pool = new McpConnectionPool({ createTransport: fakeTransports({ srv: server }) });
+  const pool = new McpConnectionPool({
+    clientInfo: TEST_CLIENT_INFO,
+    createTransport: fakeTransports({ srv: server }),
+  });
   return {
     server,
     pool,
@@ -140,7 +143,10 @@ test("re-applying an unchanged configuration does not notify subscribers", async
 test("applied() waits for connections bound by apply but not for later reconnects", async () => {
   const fast = new FakeMcpServer();
   const held = new FakeMcpServer();
-  const pool = new McpConnectionPool({ createTransport: fakeTransports({ fast, held }) });
+  const pool = new McpConnectionPool({
+    clientInfo: TEST_CLIENT_INFO,
+    createTransport: fakeTransports({ fast, held }),
+  });
   const view = new McpView({ pool });
   const entry = (name: string) => ({ name, config: { command: name } as McpServerConfig });
   try {

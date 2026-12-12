@@ -41,7 +41,13 @@ import {
   readGlobalSkillsPolicy,
   readModelProfiles,
 } from "../src/engine-config.ts";
-import { Engine, EngineError, EngineStore, startForegroundEngine } from "../src/index.ts";
+import {
+  ENGINE_VERSION,
+  Engine,
+  EngineError,
+  EngineStore,
+  startForegroundEngine,
+} from "../src/index.ts";
 import { getMcpServersRecord, KV_MCP_SERVERS } from "../src/mcp-config.ts";
 
 const MODEL_ID = "faux-1";
@@ -86,6 +92,7 @@ class FakeMcpServer {
   openCount = 0;
   closeCount = 0;
   rootsChangedCount = 0;
+  clientInfo: unknown;
   readonly calls: { name: string; args: Record<string, unknown> }[] = [];
   private readonly encoder = new TextEncoder();
   private readonly decoder = new TextDecoder();
@@ -207,6 +214,7 @@ class FakeMcpServer {
     const id = msg.id;
     const method = msg.method;
     if (method === "initialize") {
+      this.clientInfo = (msg.params as { clientInfo?: unknown } | undefined)?.clientInfo;
       if (this.hangInitialize) return;
       this.send(link, {
         jsonrpc: "2.0",
@@ -756,6 +764,27 @@ test("Engine.open starts background connections without blocking on slow server 
     try {
       assert.ok(Date.now() - start < 1000, "Engine.open must not await slow MCP initialize");
       assert.equal(engine.mcp().getState().status[0]?.status, "connecting");
+    } finally {
+      await engine.close();
+    }
+  });
+});
+
+test("Engine MCP clients introduce themselves with the Engine version", async () => {
+  await withTempDir(async (dir) => {
+    const store = EngineStore.open(join(dir, "engine.sqlite"));
+    store.setKv(KV_MCP_SERVERS, { docs: { command: "docs-cmd" } });
+    store.close();
+
+    const server = new FakeMcpServer();
+    const engine = await Engine.open({
+      dataDir: dir,
+      userHomeDir: null,
+      createMcpTransport: () => server.createTransport(),
+    });
+    try {
+      await waitFor(() => server.clientInfo !== undefined, "MCP initialize");
+      assert.deepEqual(server.clientInfo, { name: "eevee", version: ENGINE_VERSION });
     } finally {
       await engine.close();
     }

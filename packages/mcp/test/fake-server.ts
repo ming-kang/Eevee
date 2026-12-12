@@ -15,6 +15,8 @@ type Link = {
   closed: boolean;
 };
 
+export const TEST_CLIENT_INFO = { name: "test", version: "0.0.0" } as const;
+
 export class FakeMcpServer {
   tools: McpTool[];
   rootsChangedCount = 0;

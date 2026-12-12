@@ -88,7 +88,7 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
   const tasks = createTasksExtension();
   const codemode = createCodemodeExtension();
   const memory = createMemoryExtension({ resolve: () => undefined });
-  const pool = new McpConnectionPool({});
+  const pool = new McpConnectionPool({ clientInfo: { name: "test", version: "0.0.0" } });
   const mcpView = new McpView({ pool });
   const mcpResources = createMcpResourceTools({
     host: {

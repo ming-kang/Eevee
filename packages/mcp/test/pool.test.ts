@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { McpConnectionPool, type McpServerEntry, resolveTransportSpec } from "../src/index.ts";
-import { FakeMcpServer, fakeTransports, scope, waitFor } from "./fake-server.ts";
+import { FakeMcpServer, fakeTransports, scope, TEST_CLIENT_INFO, waitFor } from "./fake-server.ts";
 
 const stdio = (config: Partial<{ args: string[]; description: string }> = {}): McpServerEntry => ({
   name: "srv",
@@ -58,7 +58,10 @@ test("HTTP connection identity is shared across scopes and tracks only reference
 
 test("pool shares a connection between leases and closes it once the last lease is released", async () => {
   const server = new FakeMcpServer();
-  const pool = new McpConnectionPool({ createTransport: fakeTransports({ srv: server }) });
+  const pool = new McpConnectionPool({
+    clientInfo: TEST_CLIENT_INFO,
+    createTransport: fakeTransports({ srv: server }),
+  });
   try {
     const spec = resolveTransportSpec(stdio(), scope("project:a"));
     const first = pool.acquire(spec, () => {});
@@ -84,7 +87,10 @@ test("pool shares a connection between leases and closes it once the last lease 
 
 test("reconnectWhere reconnects only matching held connections", async () => {
   const server = new FakeMcpServer();
-  const pool = new McpConnectionPool({ createTransport: fakeTransports({ srv: server }) });
+  const pool = new McpConnectionPool({
+    clientInfo: TEST_CLIENT_INFO,
+    createTransport: fakeTransports({ srv: server }),
+  });
   try {
     const a = pool.acquire(resolveTransportSpec(stdio(), scope("project:a")), () => {});
     const b = pool.acquire(resolveTransportSpec(stdio(), scope("project:b")), () => {});
