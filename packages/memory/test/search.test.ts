@@ -97,7 +97,10 @@ test("ranking prefers coverage, then exact phrase or terms, then BM25, then rece
 
   const bm25 = await storeOf([`rare ${"filler ".repeat(200)}`, "rare token"]);
   assert.deepEqual(ids(bm25.search({ query: "rare", limit: 10 })), [1, 0]);
-  assert.deepEqual(ids(bm25.search({ query: "rare", limit: 10, before: 2 })), [1, 0]);
+  assert.deepEqual(
+    ids(bm25.search({ query: "rare", limit: 10, before: 2, order: "relevance" })),
+    [1, 0],
+  );
 
   const exact = await storeOf(["err_code raised", "errcode raised"]);
   assert.deepEqual(ids(exact.search({ query: "errcode", limit: 10 })), [1, 0]);
@@ -154,24 +157,106 @@ test("kind, since and until filter hits inclusively", async () => {
   );
 });
 
-test("before pages newest-first without skipping or repeating", async () => {
+test("recent order pages newest-first without skipping or repeating", async () => {
   const store = await storeOf(
     Array.from({ length: 7 }, (_, index) => `marker ${"pad ".repeat(index * 3)}`),
   );
   const seen: number[] = [];
   let before: number | undefined = store.leafCount();
   while (before !== undefined) {
-    const page = store.searchPage({ query: "marker", limit: 3, before });
+    const page = store.searchPage({ query: "marker", limit: 3, before, order: "recent" });
     seen.push(...ids(page.hits));
+    assert.equal(page.order, "recent");
     assert.equal(page.ranked, false);
+    assert.equal(page.nextOffset, undefined);
     before = page.nextBefore;
   }
   assert.deepEqual(seen, [6, 5, 4, 3, 2, 1, 0]);
 
+  const legacy = store.searchPage({ query: "marker", limit: 3, before: store.leafCount() });
+  assert.equal(legacy.order, "recent");
+  assert.deepEqual(ids(legacy.hits), [6, 5, 4]);
+
   const ranked = store.searchPage({ query: "marker", limit: 3 });
+  assert.equal(ranked.order, "relevance");
   assert.equal(ranked.ranked, true);
   assert.equal(ranked.more, true);
   assert.equal(ranked.nextBefore, undefined);
+  assert.equal(ranked.snapshot, store.leafCount());
+  assert.equal(ranked.nextOffset, 3);
+});
+
+test("relevance paging stays stable within its snapshot when new leaves arrive", async () => {
+  const store = await storeOf([
+    "marker alpha",
+    `marker marker marker beta ${"filler ".repeat(20)}`,
+    "marker gamma",
+    "marker delta",
+    "marker epsilon",
+    "unrelated",
+  ]);
+  const expected = ids(store.search({ query: "marker", limit: 10, order: "relevance" }));
+  assert.equal(expected.length, 5);
+  const page1 = store.searchPage({ query: "marker", limit: 2, order: "relevance" });
+  assert.deepEqual(ids(page1.hits), expected.slice(0, 2));
+  assert.equal(page1.snapshot, 6);
+  assert.equal(page1.nextOffset, 2);
+
+  store.append(
+    [{ entry: 100, kind: "user", text: "marker marker marker marker marker", at: T0 + 99_000 }],
+    100,
+  );
+  const page2 = store.searchPage({
+    query: "marker",
+    limit: 2,
+    order: "relevance",
+    snapshot: page1.snapshot,
+    offset: page1.nextOffset,
+  });
+  assert.deepEqual(ids(page2.hits), expected.slice(2, 4));
+  assert.equal(page2.snapshot, 6);
+  assert.equal(page2.nextOffset, 4);
+
+  const page3 = store.searchPage({
+    query: "marker",
+    limit: 2,
+    order: "relevance",
+    snapshot: page2.snapshot,
+    offset: page2.nextOffset,
+  });
+  assert.deepEqual(ids(page3.hits), expected.slice(4));
+  assert.equal(page3.more, false);
+  assert.equal("nextOffset" in page3, false);
+  assert.deepEqual([...ids(page1.hits), ...ids(page2.hits), ...ids(page3.hits)], expected);
+});
+
+test("hits carry match offsets into the full leaf text including tool calls", async () => {
+  const store = await storeOf([
+    "alpha beta alpha",
+    "beta only",
+    { text: 'dump {"path":"needle.txt"}: output needle', kind: "tool" },
+  ]);
+  const hits = store.search({ query: "alpha beta", limit: 10, match: "any" });
+  const alpha = hits.find((hit) => hit.index === 0);
+  assert.deepEqual(alpha?.matches, [
+    { term: "alpha", offset: 0, length: 5 },
+    { term: "beta", offset: 6, length: 4 },
+  ]);
+  const beta = hits.find((hit) => hit.index === 1);
+  assert.deepEqual(beta?.matches, [{ term: "beta", offset: 0, length: 4 }]);
+
+  const toolHits = store.search({ query: "needle", limit: 10 });
+  assert.equal(toolHits.length, 1);
+  assert.equal(toolHits[0]?.kind, "tool");
+  assert.equal(toolHits[0]?.snapshot, 3);
+  assert.deepEqual(toolHits[0]?.matches, [
+    {
+      term: "needle",
+      offset: (toolHits[0]?.text ?? "").indexOf("needle"),
+      length: 6,
+    },
+  ]);
+  assert.ok((toolHits[0]?.matches[0]?.offset ?? -1) < 20);
 });
 
 test("snippets center on the rarest matched term or the exact phrase", async () => {
@@ -254,6 +339,20 @@ test("memory search forwards kind, since, until and match and rejects bad dates"
     [2],
   );
   assert.ok(textOf(anyTool).startsWith("2+1|tool · 2026-12-08 01:00|"));
+  assert.equal(anyTool.structuredOutput.order, "relevance");
+  assert.deepEqual(anyTool.structuredOutput.hits, [
+    {
+      id: 2,
+      kind: "tool",
+      at: Date.UTC(2026, 11, 8, 1),
+      snippet: "rollback prod",
+      matches: [{ term: "rollback", offset: 0, length: 8 }],
+    },
+  ]);
+  assert.deepEqual(
+    (anyTool.details.hits as { matches: unknown }[]).map((hit) => hit.matches),
+    [[{ term: "rollback", offset: 0, length: 8 }]],
+  );
   const none = await memory({
     action: "search",
     query: "deploy rollback",
@@ -274,11 +373,48 @@ test("memory search forwards kind, since, until and match and rejects bad dates"
   assert.equal(inverted.isError, true);
 
   const paged = await memory({ action: "search", query: "prod", before: 3, limit: 1 });
+  assert.equal(paged.structuredOutput.order, "recent");
   assert.equal(paged.structuredOutput.nextBefore, 2);
   assert.ok(textOf(paged).endsWith("Older hits may remain: search again with before=2."));
   const last = await memory({ action: "search", query: "prod", before: 2, limit: 1 });
   assert.equal("nextBefore" in last.structuredOutput, false);
   assert.equal("more" in last.structuredOutput, false);
+
+  const expectedRanked = ids(store.search({ query: "prod", limit: 10 })).sort((a, b) => a - b);
+  assert.deepEqual(expectedRanked, [1, 2]);
+  const firstRanked = store.search({ query: "prod", limit: 10 });
+  const rankedPage = await memory({ action: "search", query: "prod", limit: 1 });
+  assert.equal(rankedPage.structuredOutput.order, "relevance");
+  assert.equal(rankedPage.structuredOutput.more, true);
+  assert.equal(rankedPage.structuredOutput.snapshot, 3);
+  assert.equal(rankedPage.structuredOutput.nextOffset, 1);
+  assert.equal(rankedPage.details.snapshot, 3);
+  assert.equal(rankedPage.details.nextOffset, 1);
+  assert.ok(
+    textOf(rankedPage).endsWith(
+      'More hits may remain: narrow the query, raise limit, or search again with order="relevance", snapshot=3, offset=1.',
+    ),
+  );
+  const secondRanked = await memory({
+    action: "search",
+    query: "prod",
+    limit: 1,
+    order: "relevance",
+    snapshot: 3,
+    offset: 1,
+  });
+  assert.deepEqual(
+    (secondRanked.structuredOutput.hits as { id: number }[]).map((hit) => hit.id),
+    [firstRanked[1]?.index],
+  );
+  assert.equal("nextOffset" in secondRanked.structuredOutput, false);
+
+  const recent = await memory({ action: "search", query: "prod", order: "recent", limit: 1 });
+  assert.deepEqual(
+    (recent.structuredOutput.hits as { id: number }[]).map((hit) => hit.id),
+    [2],
+  );
+  assert.equal(recent.structuredOutput.nextBefore, 2);
 });
 
 test("memory zoom depth expands spans down to leaves without splitting them", async () => {
@@ -330,6 +466,12 @@ test("memory zoom context shows neighboring messages around a full leaf", async 
   assert.deepEqual(plain, zeroContext);
   assert.equal(textOf(plain), "2+1|user · 2026-12-07 10:02\nmessage 2\nsecond line 2");
   assert.equal("before" in plain.structuredOutput, false);
+  assert.equal(plain.structuredOutput.offset, 0);
+  assert.equal(plain.structuredOutput.length, (plain.structuredOutput.text as string).length);
+  assert.equal(plain.structuredOutput.total, plain.structuredOutput.length);
+  assert.equal("nextOffset" in plain.structuredOutput, false);
+  assert.equal(plain.details.offset, 0);
+  assert.equal(plain.details.total, plain.details.length);
 
   const one = await memory({ action: "zoom", id: 2, context: 1 });
   assert.equal(
@@ -361,6 +503,54 @@ test("memory zoom context shows neighboring messages around a full leaf", async 
   assert.equal("after" in tail.structuredOutput, false);
 });
 
+test("memory zoom bounds leaf text and pages long leaves by offset and length", async () => {
+  const full = `${"a".repeat(9_000)}NEEDLE${"b".repeat(9_000)}`;
+  const store = await storeOf([full]);
+  const memory = await toolFor(store);
+
+  const first = await memory({ action: "zoom", id: 0 });
+  assert.equal(first.isError, undefined);
+  assert.equal(first.structuredOutput.offset, 0);
+  assert.equal(first.structuredOutput.length, 8_000);
+  assert.equal(first.structuredOutput.total, full.length);
+  assert.equal(first.structuredOutput.nextOffset, 8_000);
+  assert.equal(first.structuredOutput.text, full.slice(0, 8_000));
+  assert.equal(first.details.offset, 0);
+  assert.equal(first.details.length, 8_000);
+  assert.equal(first.details.total, full.length);
+  assert.equal(first.details.nextOffset, 8_000);
+  assert.equal(first.details.text, full.slice(0, 8_000));
+  assert.ok(
+    textOf(first).startsWith(
+      `0+1|user · 2026-12-01 00:00 (chars 0..8000 of ${full.length}; zoom again with offset=8000 for more)\n`,
+    ),
+    textOf(first).slice(0, 120),
+  );
+  assert.equal(textOf(first).includes("NEEDLE"), false);
+
+  const middle = await memory({ action: "zoom", id: 0, offset: 8_000, length: 2_000 });
+  assert.equal(middle.structuredOutput.text, full.slice(8_000, 10_000));
+  assert.ok((middle.structuredOutput.text as string).includes("NEEDLE"));
+  assert.equal(middle.structuredOutput.nextOffset, 10_000);
+
+  const tail = await memory({ action: "zoom", id: 0, offset: full.length - 10 });
+  assert.equal(tail.structuredOutput.text, full.slice(-10));
+  assert.equal(tail.structuredOutput.length, 10);
+  assert.equal("nextOffset" in tail.structuredOutput, false);
+
+  const beyond = await memory({ action: "zoom", id: 0, offset: full.length });
+  assert.equal(beyond.isError, true);
+  assert.match(textOf(beyond), /is beyond message 0, which is \d+ characters long/);
+  const tooLong = await memory({ action: "zoom", id: 0, length: 8_001 });
+  assert.equal(tooLong.isError, true);
+  assert.match(textOf(tooLong), /length between 1 and 8000/);
+  const negative = await memory({ action: "zoom", id: 0, offset: -1 });
+  assert.equal(negative.isError, true);
+  const branch = await memory({ action: "zoom", id: 0, n: 2, offset: 1 });
+  assert.equal(branch.isError, true);
+  assert.match(textOf(branch), /offset and length only apply to a leaf zoom/);
+});
+
 test("memory guide documents ranked search, filters, depth and context", () => {
   assert.equal(
     MEMORY_GUIDE,
@@ -368,9 +558,9 @@ test("memory guide documents ranked search, filters, depth and context", () => {
 
   id+n|text   the n messages from message id on, summarized
 
-- memory(action="search", query, kind?, since?, until?, match?, before?, limit?) searches past messages and ranks best hits first (or pass before to page newest-first). Defaults to match="all"; use match="any" only to widen a narrow query.
-- memory(action="zoom", id, n?, depth?, context?) opens line id+n down depth levels (default 1, max 3); omit n (or pass n=1) to read message id whole, optionally with context neighboring messages (default 0, max 3).
+- memory(action="search", query, order?, kind?, since?, until?, match?, before?, snapshot?, offset?, limit?) searches past messages. order="relevance" (default) ranks best hits first; page it by passing back the result's snapshot with offset=nextOffset. order="recent" pages newest-first with before. Defaults to match="all"; use match="any" only to widen a narrow query. Hits carry match offsets into the raw message text.
+- memory(action="zoom", id, n?, depth?, context?, offset?, length?) opens line id+n down depth levels (default 1, max 3); omit n (or pass n=1) to read message id, optionally with context neighboring messages (default 0, max 3). A leaf is bounded to length chars from offset (default 8000); page long messages with offset/nextOffset.
 
-Treat summaries and search snippets as leads, not proof. Before you act on, guess at, or ask about something from the past, search for exact names, paths, numbers, or errors, then zoom only the strongest hits to verify the raw message. The newest mention of a thing is the truth. Summaries keep little of tool output, so state in your replies what you learned that will matter later.`,
+Treat summaries and search snippets as leads, not proof. Before you act on, guess at, or ask about something from the past, search for exact names, paths, numbers, or errors, then zoom only the strongest hits to verify the raw message. A newer mention is not automatically the truth: it may be a question, a quote, or your own search wording echoed back, so weigh kind, time and context, and prefer an explicit later correction over earlier statements. Summaries keep little of tool output, so state in your replies what you learned that will matter later.`,
   );
 });

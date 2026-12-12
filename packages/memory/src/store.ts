@@ -12,12 +12,13 @@ import {
   type SubmissionId,
   type TaskId,
 } from "@earendil-works/pi-durable";
-import type { Leaf, LeafDraft } from "./leaf.ts";
+import { type Leaf, type LeafDraft, LeafProjector } from "./leaf.ts";
 import {
   type MemorySearchOptions,
   type MemorySearchPage,
   pageSearch,
   type SearchHit,
+  SearchIndex,
   searchLeaves,
 } from "./search.ts";
 import {
@@ -32,7 +33,7 @@ import {
 } from "./span.ts";
 import { type Budget, parseMemorySpans } from "./view.ts";
 
-export const CURRENT_EXTRACTOR_VERSION = 1;
+export const CURRENT_EXTRACTOR_VERSION = 2;
 
 export type SourceAnchors = {
   fromEntryId?: string;
@@ -74,7 +75,7 @@ export type MemoryBucketState = {
 const BUCKET_SIZE = 64;
 
 export const MemoryMetaDoc = defineDoc<MemoryMetaState>({
-  kind: "eevee.memory-meta",
+  kind: `eevee.memory-meta.v${CURRENT_EXTRACTOR_VERSION}`,
   version: 1,
   scope: "conversation",
   history: "latest",
@@ -84,7 +85,7 @@ export const MemoryMetaDoc = defineDoc<MemoryMetaState>({
 });
 
 export const MemoryBucketDoc = defineDocFamily<MemoryBucketState, null>({
-  kind: "eevee.memory-bucket",
+  kind: `eevee.memory-bucket.v${CURRENT_EXTRACTOR_VERSION}`,
   version: 1,
   scope: "conversation",
   history: "latest",
@@ -160,6 +161,7 @@ export class MemoryStore {
   readonly #preparedTasks = new Set<string>();
   readonly #usage: Record<string, JsonRepresentation<Usage>> = {};
   readonly #leaves: Leaf[] = [];
+  readonly #searchIndex = new SearchIndex();
   #scanned: number | undefined;
   #head: EntryRecord | undefined;
   #activeView: ActiveView | undefined;
@@ -198,6 +200,20 @@ export class MemoryStore {
       }
     }
     return store;
+  }
+
+  readonly #projector = new LeafProjector();
+
+  ingest(entries: readonly EntryRecord[]): void {
+    const newest = entries.at(-1)?.id;
+    if (newest === undefined) return;
+    const drafts: LeafDraft[] = [];
+    for (const entry of entries) {
+      if (this.#scanned !== undefined && entry.id <= this.#scanned) continue;
+      this.observeHead(entry);
+      drafts.push(...this.#projector.extract(entry));
+    }
+    this.append(drafts, newest);
   }
 
   scannedThrough(): number | undefined {
@@ -302,6 +318,7 @@ export class MemoryStore {
     for (const draft of drafts) {
       if (draft.entry <= scanned) continue;
       const leaf = { ...draft, index: index++ };
+      this.#searchIndex.append(leaf);
       this.#leaves.push(leaf);
       added.push(leaf);
     }
@@ -415,7 +432,7 @@ export class MemoryStore {
   }
 
   search(options: MemorySearchOptions): SearchHit[] {
-    return searchLeaves(this.#leaves, options);
+    return searchLeaves(this.#leaves, options, this.#searchIndex);
   }
 
   searchPage(options: MemorySearchOptions): MemorySearchPage {

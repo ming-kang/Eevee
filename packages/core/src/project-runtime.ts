@@ -366,6 +366,7 @@ export class ProjectRuntime {
               : { memoryBudget: this.#deps.memoryBudget }),
           });
         },
+        readable: () => dreamer.readable(),
         sync: (context) => dreamer.sync(context),
         opening: routerOpening,
       };
@@ -404,7 +405,6 @@ export class ProjectRuntime {
         reconfigureWorkerCompactions(harness, this.#launcher, this.#livingContext),
         dreamer.sync(this.#livingContext),
       ]);
-      dreamer.wake();
       this.#scheduler.request();
       this.#routerFeed.request();
       harness.resume();

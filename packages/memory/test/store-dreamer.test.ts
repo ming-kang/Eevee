@@ -1104,3 +1104,334 @@ test("Dreamer.status() prunes nodes already present in store", async () => {
     await harness.close(BACKGROUND_CONTEXT);
   }
 });
+
+test("Dreamer coalesces wake bursts into one trailing ingest that a concurrent sync awaits", async () => {
+  const storage = new MemoryStorage();
+  const { harness } = await openHarness(storage);
+  const firstGate = deferred();
+  const secondGate = deferred();
+  let pagerCalls = 0;
+  let secondEntered = false;
+  try {
+    const conv = await harness.createConversation(
+      { ownership: { kind: "ownerless" } },
+      BACKGROUND_CONTEXT,
+    );
+    await writeUserEntry(conv, "first burst entry");
+    const store = await MemoryStore.open(harness, conv.id, BACKGROUND_CONTEXT);
+    const basePager = pagerFor(conv);
+    const pager: EntryPager = async (minEntryId, cursor, context) => {
+      pagerCalls++;
+      if (pagerCalls === 1) await firstGate.promise;
+      if (pagerCalls === 2) {
+        secondEntered = true;
+        await secondGate.promise;
+      }
+      return basePager(minEntryId, cursor, context);
+    };
+    const dreamer = new Dreamer({
+      store,
+      pager,
+      summarizer: () => undefined,
+      harness,
+      context: BACKGROUND_CONTEXT,
+    });
+    try {
+      dreamer.wake();
+      await waitUntil(() => pagerCalls === 1);
+      await writeUserEntry(conv, "second burst entry");
+      dreamer.wake();
+      dreamer.wake();
+      dreamer.wake();
+      let syncSettled = false;
+      const syncPromise = dreamer.sync();
+      syncPromise.then(
+        () => {
+          syncSettled = true;
+        },
+        () => {
+          syncSettled = true;
+        },
+      );
+      firstGate.resolve();
+      await waitUntil(() => secondEntered);
+      assert.equal(syncSettled, false);
+      assert.equal(pagerCalls, 2);
+      secondGate.resolve();
+      await syncPromise;
+      await dreamer.idle();
+      assert.equal(pagerCalls, 2);
+      assert.equal(store.leafCount(), 2);
+      assert.ok(store.node(leafSpan(0)));
+      assert.ok(store.node(leafSpan(1)));
+      assert.ok(store.node({ start: 0, size: 2 }));
+    } finally {
+      firstGate.resolve();
+      secondGate.resolve();
+      await dreamer.close();
+    }
+  } finally {
+    firstGate.resolve();
+    secondGate.resolve();
+    await harness.close(BACKGROUND_CONTEXT);
+  }
+});
+
+test("Dreamer coalesces a synchronous wake burst from idle into one ingest", async () => {
+  const storage = new MemoryStorage();
+  const { harness } = await openHarness(storage);
+  try {
+    const conv = await harness.createConversation(
+      { ownership: { kind: "ownerless" } },
+      BACKGROUND_CONTEXT,
+    );
+    await writeUserEntry(conv, "burst entry");
+    const store = await MemoryStore.open(harness, conv.id, BACKGROUND_CONTEXT);
+    const basePager = pagerFor(conv);
+    let pagerCalls = 0;
+    const dreamer = new Dreamer({
+      store,
+      pager: (minEntryId, cursor, context) => {
+        pagerCalls++;
+        return basePager(minEntryId, cursor, context);
+      },
+      summarizer: () => undefined,
+      context: BACKGROUND_CONTEXT,
+    });
+    try {
+      dreamer.wake();
+      dreamer.wake();
+      dreamer.wake();
+      dreamer.wake();
+      dreamer.wake();
+      await dreamer.idle();
+      assert.equal(pagerCalls, 1);
+      assert.equal(store.leafCount(), 1);
+      assert.ok(store.node(leafSpan(0)));
+    } finally {
+      await dreamer.close();
+    }
+  } finally {
+    await harness.close(BACKGROUND_CONTEXT);
+  }
+});
+
+test("Dreamer.sync() pumps pending work without a separate wake or idle", async () => {
+  const storage = new MemoryStorage();
+  const { harness } = await openHarness(storage);
+  try {
+    const conv = await harness.createConversation(
+      { ownership: { kind: "ownerless" } },
+      BACKGROUND_CONTEXT,
+    );
+    await writeUserEntry(conv, `Long entry pumped by sync ${"token ".repeat(220)}`);
+    const store = await MemoryStore.open(harness, conv.id, BACKGROUND_CONTEXT);
+    let summarizeCalls = 0;
+    const dreamer = new Dreamer({
+      store,
+      pager: pagerFor(conv),
+      summarizer: () => async () => {
+        summarizeCalls++;
+        return { text: "pumped by sync" };
+      },
+      context: BACKGROUND_CONTEXT,
+    });
+    try {
+      await dreamer.sync();
+      assert.equal(summarizeCalls, 1);
+      await waitUntil(() => store.node(leafSpan(0)) === "pumped by sync");
+    } finally {
+      await dreamer.close();
+    }
+  } finally {
+    await harness.close(BACKGROUND_CONTEXT);
+  }
+});
+
+test("Dreamer free leaves do not consume model concurrency", async () => {
+  const storage = new MemoryStorage();
+  const { harness } = await openHarness(storage);
+  const gate = deferred();
+  try {
+    const conv = await harness.createConversation(
+      { ownership: { kind: "ownerless" } },
+      BACKGROUND_CONTEXT,
+    );
+    await writeUserEntry(conv, `Long model leaf ${"token ".repeat(220)}`);
+    await writeUserEntry(conv, "short free leaf");
+    const store = await MemoryStore.open(harness, conv.id, BACKGROUND_CONTEXT);
+    let summarizeCalls = 0;
+    const dreamer = new Dreamer({
+      store,
+      pager: pagerFor(conv),
+      concurrency: 1,
+      summarizer: () => async () => {
+        summarizeCalls++;
+        await gate.promise;
+        return { text: "model leaf" };
+      },
+      context: BACKGROUND_CONTEXT,
+    });
+    try {
+      await dreamer.sync();
+      assert.equal(summarizeCalls, 1);
+      await waitUntil(() => store.node(leafSpan(1)) !== undefined);
+      assert.equal(store.node(leafSpan(0)), undefined);
+      assert.equal(dreamer.status().inFlight, 1);
+      gate.resolve();
+      await dreamer.idle();
+      assert.equal(store.node(leafSpan(0)), "model leaf");
+      assert.ok(store.node({ start: 0, size: 2 }));
+    } finally {
+      gate.resolve();
+      await dreamer.close();
+    }
+  } finally {
+    gate.resolve();
+    await harness.close(BACKGROUND_CONTEXT);
+  }
+});
+
+test("Dreamer blocked free leaf does not consume model concurrency", async () => {
+  const storage = new MemoryStorage();
+  const { harness } = await openHarness(storage);
+  const gate = deferred();
+  try {
+    const conv = await harness.createConversation(
+      { ownership: { kind: "ownerless" } },
+      BACKGROUND_CONTEXT,
+    );
+    await writeUserEntry(conv, "short free leaf");
+    await writeUserEntry(conv, `Long model leaf ${"token ".repeat(220)}`);
+    const store = await MemoryStore.open(harness, conv.id, BACKGROUND_CONTEXT);
+    const originalPutNode = store.putNode.bind(store);
+    store.putNode = async (span, text, context, usage, provenance) => {
+      if (labelOf(span) === "0+1") await gate.promise;
+      return originalPutNode(span, text, context, usage, provenance);
+    };
+    let summarizeCalls = 0;
+    const dreamer = new Dreamer({
+      store,
+      pager: pagerFor(conv),
+      concurrency: 1,
+      summarizer: () => async () => {
+        summarizeCalls++;
+        return { text: "model leaf" };
+      },
+      context: BACKGROUND_CONTEXT,
+    });
+    try {
+      await dreamer.sync();
+      await waitUntil(() => store.node(leafSpan(1)) === "model leaf");
+      assert.equal(summarizeCalls, 1);
+      assert.equal(store.node(leafSpan(0)), undefined);
+      gate.resolve();
+      await dreamer.idle();
+      assert.ok(store.node(leafSpan(0)));
+      assert.ok(store.node({ start: 0, size: 2 }));
+    } finally {
+      gate.resolve();
+      await dreamer.close();
+    }
+  } finally {
+    gate.resolve();
+    await harness.close(BACKGROUND_CONTEXT);
+  }
+});
+
+test("Dreamer retries failed ingests with backoff without blocking pending summaries", async () => {
+  const storage = new MemoryStorage();
+  const { harness } = await openHarness(storage);
+  try {
+    const conv = await harness.createConversation(
+      { ownership: { kind: "ownerless" } },
+      BACKGROUND_CONTEXT,
+    );
+    await writeUserEntry(conv, `Long pending leaf ${"token ".repeat(220)}`);
+    const store = await MemoryStore.open(harness, conv.id, BACKGROUND_CONTEXT);
+    const basePager = pagerFor(conv);
+    let failIngest = false;
+    const pager: EntryPager = (minEntryId, cursor, context) => {
+      if (failIngest) return Promise.reject(new Error("storage offline"));
+      return basePager(minEntryId, cursor, context);
+    };
+    let summarize: Summarize | undefined;
+    const reported: DreamerErrorInfo[] = [];
+    const dreamer = new Dreamer({
+      store,
+      pager,
+      summarizer: () => summarize,
+      context: BACKGROUND_CONTEXT,
+      retryBaseMs: 15,
+      retryMaxMs: 30,
+      onError: (_error, info) => reported.push(info),
+    });
+    try {
+      await dreamer.sync();
+      await dreamer.idle();
+      assert.equal(dreamer.status().queuedLeaves, 1);
+      summarize = async () => ({ text: "built while ingest fails" });
+      failIngest = true;
+      dreamer.wake();
+      await waitUntil(() => store.node(leafSpan(0)) === "built while ingest fails");
+      assert.equal(reported.filter((info) => info.phase === "ingest").length, 1);
+      assert.equal(dreamer.status().failing, true);
+      assert.equal(dreamer.status().lastError, "storage offline");
+      failIngest = false;
+      await waitUntil(() => !dreamer.status().failing);
+      failIngest = true;
+      dreamer.wake();
+      await waitUntil(() => reported.filter((info) => info.phase === "ingest").length === 2);
+      failIngest = false;
+      await waitUntil(() => !dreamer.status().failing);
+      assert.equal(dreamer.status().lastError, undefined);
+    } finally {
+      failIngest = false;
+      await dreamer.close();
+    }
+  } finally {
+    await harness.close(BACKGROUND_CONTEXT);
+  }
+});
+
+test("Dreamer status and idle do not rescan pending leaves when nothing was stored", async () => {
+  const storage = new MemoryStorage();
+  const { harness } = await openHarness(storage);
+  try {
+    const conv = await harness.createConversation(
+      { ownership: { kind: "ownerless" } },
+      BACKGROUND_CONTEXT,
+    );
+    for (let i = 0; i < 12; i++) {
+      await writeUserEntry(conv, `Long pending leaf ${i} ${"token ".repeat(220)}`);
+    }
+    const store = await MemoryStore.open(harness, conv.id, BACKGROUND_CONTEXT);
+    const dreamer = new Dreamer({
+      store,
+      pager: pagerFor(conv),
+      summarizer: () => undefined,
+      context: BACKGROUND_CONTEXT,
+    });
+    try {
+      await dreamer.sync();
+      await dreamer.idle();
+      assert.equal(dreamer.status().queuedLeaves, 12);
+      const originalNode = store.node.bind(store);
+      let nodeReads = 0;
+      store.node = (span) => {
+        nodeReads++;
+        return originalNode(span);
+      };
+      assert.equal(dreamer.status().queuedLeaves, 12);
+      assert.equal(dreamer.status().queuedLeaves, 12);
+      dreamer.wake();
+      await dreamer.idle();
+      assert.equal(dreamer.status().queuedLeaves, 12);
+      assert.equal(nodeReads, 0);
+    } finally {
+      await dreamer.close();
+    }
+  } finally {
+    await harness.close(BACKGROUND_CONTEXT);
+  }
+});

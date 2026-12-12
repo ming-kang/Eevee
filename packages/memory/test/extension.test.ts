@@ -334,10 +334,11 @@ test("compaction replaces old turns with a <memory> forest view and supports zoo
     assert.equal(resultTexts[5]?.isError, false);
     assert.ok(
       resultTexts[5]?.text.includes(
-        "More hits may remain: narrow the query, raise limit, or page newest-first with before=",
+        'More hits may remain: narrow the query, raise limit, or search again with order="relevance", snapshot=',
       ),
-      `Expected ranked overflow hint in:\n${resultTexts[5]?.text}`,
+      `Expected ranked paging hint in:\n${resultTexts[5]?.text}`,
     );
+    assert.ok(resultTexts[5]?.text.includes("offset=2"), resultTexts[5]?.text);
 
     assert.equal(nestedResults.length, 3);
     const [branchProbe, leafProbe, searchProbe] = nestedResults;
@@ -359,23 +360,36 @@ test("compaction replaces old turns with a <memory> forest view and supports zoo
       id: number;
       n: number;
       text: string;
+      offset: number;
+      length: number;
+      total: number;
     };
     assert.equal(leafStructured.kind, "leaf");
     assert.equal(leafStructured.id, 0);
     assert.equal(leafStructured.n, 1);
     assert.equal(leafStructured.text, "Turn 0: establish ORION-42 for alpha pipeline.");
+    assert.equal(leafStructured.offset, 0);
+    assert.equal(leafStructured.length, leafStructured.text.length);
+    assert.equal(leafStructured.total, leafStructured.text.length);
 
     assert.equal(searchProbe.isError, false);
     const searchStructured = searchProbe.structuredOutput as {
       query: string;
-      hits: { id: number }[];
+      order: string;
+      hits: { id: number; matches: { term: string; offset: number; length: number }[] }[];
       more?: true;
+      snapshot?: number;
+      nextOffset?: number;
       nextBefore?: number;
     };
     assert.equal(searchStructured.query, "ORION-42");
+    assert.equal(searchStructured.order, "relevance");
     assert.equal(searchStructured.hits.length, 1);
     assert.equal(searchStructured.more, true);
+    assert.equal(searchStructured.nextOffset, 1);
+    assert.equal(typeof searchStructured.snapshot, "number");
     assert.equal(searchStructured.nextBefore, undefined);
+    assert.ok((searchStructured.hits[0]?.matches.length ?? 0) > 0);
 
     const addedLeaves = [];
     for (let i = leafCountBeforeLookups; i < store.leafCount(); i++) {
@@ -620,7 +634,7 @@ test("unattached conversations hide memory prompt, fail memory tools, and fall b
   }
 });
 
-test("memory compaction falls back to native compaction when forest view exceeds twice view.max", async () => {
+test("memory compaction keeps an oversized forest view as pending spans instead of falling back to native compaction", async () => {
   const bindings = new Map<ConversationId, MemoryBinding>();
   const calls: CapturedCall[] = [];
   const capture =
@@ -661,31 +675,100 @@ test("memory compaction falls back to native compaction when forest view exceeds
     faux.setResponses([
       capture(fauxAssistantMessage("Long response overflowing tiny view budget ".repeat(15))),
       capture(fauxAssistantMessage("Second turn response kept verbatim.")),
-      capture(fauxAssistantMessage("## Goal\nNative fallback on oversized view.")),
     ]);
 
     await submitAndWait(conv, "First long prompt ".repeat(15));
+    await submitAndWait(conv, "Second prompt kept verbatim.");
+    assert.equal(store.leafCount(), 0, "no sync bound: beforeCompact must ingestEntries");
+
+    const taskId = await conv.compact(undefined, BACKGROUND_CONTEXT);
+    await harness.waitForTask(taskId, BACKGROUND_CONTEXT);
+    await conv.waitForIdle(BACKGROUND_CONTEXT);
+
+    assert.equal(calls.length, 2, "oversized view must not trigger a native compaction call");
+    assert.equal(isNativeCompaction(calls.at(-1)?.messages ?? []), false);
+    const summaries = await compactionEntries(conv);
+    assert.equal(summaries.length, 1);
+    const summaryText = entryText(summaries[0] as EntryRecord);
+    assert.ok(summaryText.includes("<memory>"), summaryText);
+    assert.ok(summaryText.includes(PENDING_LINE), summaryText);
+    assert.ok(store.leafCount() > 0, "beforeCompact ingested entries when no sync was bound");
+  } finally {
+    await harness.close(BACKGROUND_CONTEXT);
+  }
+});
+
+test("memory compaction uses binding.sync instead of ingestEntries when sync is present", async () => {
+  const bindings = new Map<ConversationId, MemoryBinding>();
+  const calls: CapturedCall[] = [];
+  const capture =
+    (response: AssistantMessage) => (context: TranscriptContext, options?: SimpleStreamOptions) => {
+      calls.push({ messages: [...context.messages], options });
+      return response;
+    };
+
+  const { harness, faux, memoryExt } = await createMemoryHarness({
+    bindings,
+    settings: {
+      compaction: {
+        enabled: true,
+        keepRecentTokens: 15,
+        reserveTokens: 1000,
+        backgroundTokens: 0,
+      },
+      retry: { enabled: false },
+    },
+  });
+  try {
+    const conv = await harness.createConversation(
+      {
+        ownership: { kind: "ownerless" },
+        agent: {
+          model: { provider: faux.provider.id, modelId: "faux-1" },
+          extensions: [memoryExt],
+        },
+      },
+      BACKGROUND_CONTEXT,
+    );
+    const store = await MemoryStore.open(harness, conv.id, BACKGROUND_CONTEXT);
+    let syncCalls = 0;
+    bindings.set(conv.id, {
+      store,
+      budget: () => ({ compaction: null, view: { min: 100, max: 200 } }),
+      sync: async () => {
+        syncCalls++;
+      },
+    });
+
+    faux.setResponses([
+      capture(fauxAssistantMessage("First response kept for native fallback test.")),
+      capture(fauxAssistantMessage("Second turn response kept verbatim.")),
+      capture(fauxAssistantMessage("## Goal\nNative fallback when sync ingests nothing.")),
+    ]);
+
+    await submitAndWait(conv, "First prompt for sync fallback test.");
     await submitAndWait(conv, "Second prompt kept verbatim.");
 
     const taskId = await conv.compact(undefined, BACKGROUND_CONTEXT);
     await harness.waitForTask(taskId, BACKGROUND_CONTEXT);
     await conv.waitForIdle(BACKGROUND_CONTEXT);
 
+    assert.ok(syncCalls >= 1, "beforeCompact must call binding.sync");
+    assert.equal(store.leafCount(), 0, "beforeCompact must not also call ingestEntries");
     const nativeCall = calls.at(-1);
     assert.ok(nativeCall);
     assert.equal(isNativeCompaction(nativeCall.messages), true);
-
     const summaries = await compactionEntries(conv);
     assert.equal(summaries.length, 1);
     assert.ok(
-      entryText(summaries[0] as EntryRecord).includes("Native fallback on oversized view."),
+      entryText(summaries[0] as EntryRecord).includes("Native fallback when sync ingests nothing."),
     );
   } finally {
     await harness.close(BACKGROUND_CONTEXT);
   }
 });
 
-test("large toolResult preserves middle content for leafOf, search, and zoom(id, 1) while Dreamer clips summarizer input to SOURCE_CHARS", async () => {
+test("large toolResult preserves middle content for leafOf and search; leaf zoom is bounded and pages to the middle while Dreamer clips summarizer input to SOURCE_CHARS", async () => {
   const bindings = new Map<ConversationId, MemoryBinding>();
   const toolMiddleToken = "UNIQUE_MIDDLE_TOOL_TOKEN_7741";
   const userMiddleToken = "UNIQUE_MIDDLE_USER_TOKEN_9912";
@@ -695,7 +778,10 @@ test("large toolResult preserves middle content for leafOf, search, and zoom(id,
   assert.ok(largeUserPrompt.length > 60_000);
 
   let zoomToolResult: NestedToolExecutionResult | undefined;
+  let zoomToolPage2Result: NestedToolExecutionResult | undefined;
+  let zoomToolMiddleResult: NestedToolExecutionResult | undefined;
   let zoomUserResult: NestedToolExecutionResult | undefined;
+  let zoomUserMiddleResult: NestedToolExecutionResult | undefined;
   let toolLeafIndex = -1;
   let userLeafIndex = -1;
 
@@ -720,9 +806,47 @@ test("large toolResult preserves middle content for leafOf, search, and zoom(id,
             { action: "zoom", id: toolLeafIndex, n: 1 },
             context,
           );
+          const firstTool = zoomToolResult.structuredOutput as {
+            nextOffset?: number;
+            total: number;
+          };
+          zoomToolPage2Result = await api.executeTool(
+            "memory",
+            {
+              action: "zoom",
+              id: toolLeafIndex,
+              n: 1,
+              offset: firstTool.nextOffset ?? 8_000,
+              length: 8_000,
+            },
+            context,
+          );
+          const prefixLength = firstTool.total - largeToolOutput.length;
+          zoomToolMiddleResult = await api.executeTool(
+            "memory",
+            {
+              action: "zoom",
+              id: toolLeafIndex,
+              n: 1,
+              offset: prefixLength + largeToolOutput.indexOf(toolMiddleToken) - 100,
+              length: 1_000,
+            },
+            context,
+          );
           zoomUserResult = await api.executeTool(
             "memory",
             { action: "zoom", id: userLeafIndex, n: 1 },
+            context,
+          );
+          zoomUserMiddleResult = await api.executeTool(
+            "memory",
+            {
+              action: "zoom",
+              id: userLeafIndex,
+              n: 1,
+              offset: largeUserPrompt.indexOf(userMiddleToken) - 50,
+              length: 500,
+            },
             context,
           );
           return { output: [{ type: "text", text: "probed" }] };
@@ -800,6 +924,20 @@ test("large toolResult preserves middle content for leafOf, search, and zoom(id,
     assert.ok(toolHits[0]?.snippet.includes(toolMiddleToken));
     toolLeafIndex = toolHits[0]?.index ?? -1;
     assert.ok(toolLeafIndex >= 0);
+    const storedToolLeaf = store.leaf(toolLeafIndex);
+    assert.ok(storedToolLeaf);
+    assert.equal(storedToolLeaf.kind, "tool");
+    assert.equal(storedToolLeaf.text, `dump_large_output {}: ${largeToolOutput}`);
+    assert.ok(storedToolLeaf.source?.includes("dump_large_output"));
+    assert.equal(storedToolLeaf.source?.includes(toolMiddleToken), false);
+    assert.ok((storedToolLeaf.source?.length ?? 0) < storedToolLeaf.text.length / 4);
+    assert.deepEqual(toolHits[0]?.matches, [
+      {
+        term: toolMiddleToken.toLowerCase(),
+        offset: storedToolLeaf.text.indexOf(toolMiddleToken),
+        length: toolMiddleToken.length,
+      },
+    ]);
 
     const userHits = store.search({ query: userMiddleToken, limit: 10 });
     assert.equal(userHits.length, 1);
@@ -815,6 +953,15 @@ test("large toolResult preserves middle content for leafOf, search, and zoom(id,
     assert.ok(userTask.input[0]?.includes("characters omitted"));
     assert.equal(userTask.input[0]?.includes(userMiddleToken), false);
     assert.ok(store.node(leafSpan(toolLeafIndex)));
+    const toolTask = capturedTasks.find((task) =>
+      task.input[0]?.startsWith("tool: dump_large_output"),
+    );
+    assert.ok(
+      toolTask,
+      "expected Dreamer summarizer to receive the bounded tool source projection",
+    );
+    assert.equal(toolTask.input[0], clipMiddle(sourceOf(storedToolLeaf), 60_000));
+    assert.equal(toolTask.input[0]?.includes(toolMiddleToken), false);
 
     const calls: CapturedCall[] = [];
     const capture =
@@ -834,7 +981,7 @@ test("large toolResult preserves middle content for leafOf, search, and zoom(id,
       ),
       capture(fauxAssistantMessage("Zoom verification complete.")),
     ]);
-    await submitAndWait(conv, "Verify zoom(id, 1) returns full entries.");
+    await submitAndWait(conv, "Verify bounded zoom paging returns the entry in slices.");
 
     const zoomToolMsg = calls[0]?.messages.find(
       (message): message is ToolResultMessage =>
@@ -843,10 +990,17 @@ test("large toolResult preserves middle content for leafOf, search, and zoom(id,
     assert.ok(zoomToolMsg, "expected direct zoom(id, 1) toolResult message");
     assert.equal(zoomToolMsg.isError, false);
     const zoomToolText = contentText(zoomToolMsg.content);
-    assert.ok(zoomToolText.includes(`dump_large_output: ${largeToolOutput}`));
-    assert.ok(zoomToolText.includes(toolMiddleToken));
+    assert.ok(zoomToolText.includes(storedToolLeaf.text.slice(0, 8_000)));
+    assert.ok(
+      zoomToolText.includes(
+        `(chars 0..8000 of ${storedToolLeaf.text.length}; zoom again with offset=8000 for more)`,
+      ),
+      zoomToolText.slice(0, 160),
+    );
+    assert.equal(zoomToolText.includes(toolMiddleToken), false);
+    assert.ok(zoomToolText.length < 9_000);
 
-    assert.ok(zoomToolResult);
+    assert.ok(zoomToolResult && zoomToolPage2Result && zoomToolMiddleResult);
     assert.equal(zoomToolResult.isError, false);
     const zoomedTool = zoomToolResult.structuredOutput as {
       kind: string;
@@ -854,24 +1008,66 @@ test("large toolResult preserves middle content for leafOf, search, and zoom(id,
       n: number;
       leafKind: string;
       text: string;
+      offset: number;
+      length: number;
+      total: number;
+      nextOffset?: number;
     };
     assert.equal(zoomedTool.kind, "leaf");
     assert.equal(zoomedTool.id, toolLeafIndex);
     assert.equal(zoomedTool.n, 1);
     assert.equal(zoomedTool.leafKind, "tool");
-    assert.equal(zoomedTool.text, `dump_large_output: ${largeToolOutput}`);
-    assert.ok(zoomedTool.text.includes(toolMiddleToken));
+    assert.equal(zoomedTool.text, storedToolLeaf.text.slice(0, 8_000));
+    assert.equal(zoomedTool.offset, 0);
+    assert.equal(zoomedTool.length, 8_000);
+    assert.equal(zoomedTool.total, storedToolLeaf.text.length);
+    assert.equal(zoomedTool.nextOffset, 8_000);
+    assert.equal((zoomToolResult.details as { kind?: string }).kind, "memory_zoom");
+    const toolDetails = zoomToolResult.details as {
+      offset: number;
+      length: number;
+      total: number;
+      nextOffset?: number;
+      text: string;
+    };
+    assert.equal(toolDetails.text, zoomedTool.text);
+    assert.equal(toolDetails.nextOffset, 8_000);
 
-    assert.ok(zoomUserResult);
+    const zoomedToolPage2 = zoomToolPage2Result.structuredOutput as typeof zoomedTool;
+    assert.equal(zoomToolPage2Result.isError, false);
+    assert.equal(zoomedToolPage2.offset, 8_000);
+    assert.equal(zoomedToolPage2.text, storedToolLeaf.text.slice(8_000, 16_000));
+
+    const zoomedToolMiddle = zoomToolMiddleResult.structuredOutput as typeof zoomedTool;
+    assert.equal(zoomToolMiddleResult.isError, false);
+    assert.equal(zoomedToolMiddle.offset, storedToolLeaf.text.indexOf(toolMiddleToken) - 100);
+    assert.equal(zoomedToolMiddle.length, 1_000);
+    assert.ok(zoomedToolMiddle.text.includes(toolMiddleToken));
+    assert.equal(
+      zoomedToolMiddle.text,
+      storedToolLeaf.text.slice(zoomedToolMiddle.offset, zoomedToolMiddle.offset + 1_000),
+    );
+
+    assert.ok(zoomUserResult && zoomUserMiddleResult);
     assert.equal(zoomUserResult.isError, false);
     const zoomedUser = zoomUserResult.structuredOutput as {
       kind: string;
       id: number;
       n: number;
       text: string;
+      offset: number;
+      length: number;
+      total: number;
+      nextOffset?: number;
     };
-    assert.equal(zoomedUser.text, largeUserPrompt);
-    assert.ok(zoomedUser.text.includes(userMiddleToken));
+    assert.equal(zoomedUser.text, largeUserPrompt.slice(0, 8_000));
+    assert.equal(zoomedUser.total, largeUserPrompt.length);
+    assert.equal(zoomedUser.nextOffset, 8_000);
+    assert.equal(zoomedUser.text.includes(userMiddleToken), false);
+    const zoomedUserMiddle = zoomUserMiddleResult.structuredOutput as typeof zoomedUser;
+    assert.equal(zoomUserMiddleResult.isError, false);
+    assert.equal(zoomedUserMiddle.offset, largeUserPrompt.indexOf(userMiddleToken) - 50);
+    assert.ok(zoomedUserMiddle.text.includes(userMiddleToken));
   } finally {
     await dreamer?.close();
     await harness.close(BACKGROUND_CONTEXT);
@@ -1005,6 +1201,9 @@ test("zoom and search populate structured UI details for leaves, branches with p
       leafKind: leaf0.kind,
       at: leaf0.at,
       text: leaf0.text,
+      offset: 0,
+      length: leaf0.text.length,
+      total: leaf0.text.length,
     };
     assert.deepEqual(zoomLeaf.details, leafDetails);
 
@@ -1078,6 +1277,7 @@ test("zoom and search populate structured UI details for leaves, branches with p
     const emptySearchDetails: MemorySearchToolDetails = {
       kind: "memory_search",
       query: "ABSENT_QUERY_999",
+      order: "relevance",
       hits: [],
     };
     assert.deepEqual(searchEmpty.details, emptySearchDetails);
@@ -1089,6 +1289,7 @@ test("zoom and search populate structured UI details for leaves, branches with p
     const paginatedDetails: MemorySearchToolDetails = {
       kind: "memory_search",
       query: "ALPHA_KEY",
+      order: "relevance",
       hits: [
         {
           start: bestHit.index,
@@ -1097,9 +1298,12 @@ test("zoom and search populate structured UI details for leaves, branches with p
           kind: bestHit.kind,
           at: bestHit.at,
           text: bestHit.snippet,
+          matches: bestHit.matches,
         },
       ],
       more: true,
+      snapshot: bestHit.snapshot,
+      nextOffset: 1,
     };
     assert.deepEqual(searchPaginated.details, paginatedDetails);
 
@@ -1107,6 +1311,7 @@ test("zoom and search populate structured UI details for leaves, branches with p
     const allSearchDetails: MemorySearchToolDetails = {
       kind: "memory_search",
       query: "ALPHA_KEY",
+      order: "relevance",
       hits: expectedHits.map((hit) => ({
         start: hit.index,
         size: 1,
@@ -1114,10 +1319,13 @@ test("zoom and search populate structured UI details for leaves, branches with p
         kind: hit.kind,
         at: hit.at,
         text: hit.snippet,
+        matches: hit.matches,
       })),
     };
     assert.deepEqual(searchAll.details, allSearchDetails);
     assert.equal("nextBefore" in (searchAll.details as Record<string, unknown>), false);
+    assert.equal("snapshot" in (searchAll.details as Record<string, unknown>), false);
+    assert.equal("nextOffset" in (searchAll.details as Record<string, unknown>), false);
   } finally {
     await harness.close(BACKGROUND_CONTEXT);
   }

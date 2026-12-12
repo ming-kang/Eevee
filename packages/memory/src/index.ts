@@ -14,7 +14,12 @@ import {
 import { arr, int, lit, num, obj, opt, str, union } from "@earendil-works/pi-schema";
 import { ENTRY_PAGE, ingestEntries } from "./dreamer.ts";
 import { type Leaf, type LeafKind, MEMORY_TOOL } from "./leaf.ts";
-import { type MemorySearchOptions, parseTimeBound } from "./search.ts";
+import {
+  type MemorySearchMatchOffset,
+  type MemorySearchOptions,
+  type MemorySearchOrder,
+  parseTimeBound,
+} from "./search.ts";
 import { endOf, labelOf, type Span, spanAt, splitSpan } from "./span.ts";
 import type { MemoryStore } from "./store.ts";
 import { fitTokens, oneLine } from "./text.ts";
@@ -47,7 +52,9 @@ export {
 } from "./leaf.ts";
 export {
   type MemorySearchMatch,
+  type MemorySearchMatchOffset,
   type MemorySearchOptions,
+  type MemorySearchOrder,
   type MemorySearchPage,
   parseTimeBound,
   queryTerms,
@@ -120,6 +127,7 @@ export const MEMORY_EXTENSION = "eevee.memory";
 export type MemoryBinding = {
   readonly store: MemoryStore;
   budget(): RecallBudget;
+  readable?(): Promise<void>;
   sync?(context: Context): Promise<void>;
   opening?(reader: DocumentReader, context: Context): Promise<string | undefined>;
 };
@@ -148,6 +156,10 @@ export type MemoryZoomToolDetails =
       readonly leafKind: LeafKind;
       readonly at: number;
       readonly text: string;
+      readonly offset: number;
+      readonly length: number;
+      readonly total: number;
+      readonly nextOffset?: number;
       readonly before?: MemoryRowDetail[];
       readonly after?: MemoryRowDetail[];
     }
@@ -161,11 +173,18 @@ export type MemoryZoomToolDetails =
       readonly rows: MemoryRowDetail[];
     };
 
+export type MemorySearchHitDetail = MemoryRowDetail & {
+  readonly matches: MemorySearchMatchOffset[];
+};
+
 export type MemorySearchToolDetails = {
   readonly kind: "memory_search";
   readonly query: string;
-  readonly hits: MemoryRowDetail[];
+  readonly order: MemorySearchOrder;
+  readonly hits: MemorySearchHitDetail[];
   readonly more?: true;
+  readonly snapshot?: number;
+  readonly nextOffset?: number;
   readonly nextBefore?: number;
 };
 
@@ -173,16 +192,16 @@ const SEARCH_LIMIT = 10;
 const MAX_SEARCH_LIMIT = 50;
 const MAX_ZOOM_DEPTH = 3;
 const MAX_ZOOM_CONTEXT = 3;
-const OVERFLOW = 2;
+export const MAX_ZOOM_TEXT_CHARS = 8_000;
 
 export const MEMORY_GUIDE = `Your memory of this conversation is a binary tree of one-line summaries. Once the context grows long, its older part is replaced by <memory>: lines covering every message before the ones you still see, oldest first. Recent lines cover one message each; older lines cover more.
 
   id+n|text   the n messages from message id on, summarized
 
-- memory(action="search", query, kind?, since?, until?, match?, before?, limit?) searches past messages and ranks best hits first (or pass before to page newest-first). Defaults to match="all"; use match="any" only to widen a narrow query.
-- memory(action="zoom", id, n?, depth?, context?) opens line id+n down depth levels (default 1, max 3); omit n (or pass n=1) to read message id whole, optionally with context neighboring messages (default 0, max 3).
+- memory(action="search", query, order?, kind?, since?, until?, match?, before?, snapshot?, offset?, limit?) searches past messages. order="relevance" (default) ranks best hits first; page it by passing back the result's snapshot with offset=nextOffset. order="recent" pages newest-first with before. Defaults to match="all"; use match="any" only to widen a narrow query. Hits carry match offsets into the raw message text.
+- memory(action="zoom", id, n?, depth?, context?, offset?, length?) opens line id+n down depth levels (default 1, max 3); omit n (or pass n=1) to read message id, optionally with context neighboring messages (default 0, max 3). A leaf is bounded to length chars from offset (default 8000); page long messages with offset/nextOffset.
 
-Treat summaries and search snippets as leads, not proof. Before you act on, guess at, or ask about something from the past, search for exact names, paths, numbers, or errors, then zoom only the strongest hits to verify the raw message. The newest mention of a thing is the truth. Summaries keep little of tool output, so state in your replies what you learned that will matter later.`;
+Treat summaries and search snippets as leads, not proof. Before you act on, guess at, or ask about something from the past, search for exact names, paths, numbers, or errors, then zoom only the strongest hits to verify the raw message. A newer mention is not automatically the truth: it may be a question, a quote, or your own search wording echoed back, so weigh kind, time and context, and prefer an explicit later correction over earlier statements. Summaries keep little of tool output, so state in your replies what you learned that will matter later.`;
 
 const LEAF_KIND_SCHEMA = union([lit("user"), lit("assistant"), lit("tool")]);
 
@@ -195,6 +214,12 @@ const NEIGHBOR_SCHEMA = arr(
   }),
 );
 
+const MATCH_OFFSET_SCHEMA = obj({
+  term: str(),
+  offset: int({ minimum: 0 }),
+  length: int({ minimum: 1 }),
+});
+
 const ZOOM_OUTPUT_SCHEMA = union([
   obj({
     kind: lit("leaf"),
@@ -203,6 +228,10 @@ const ZOOM_OUTPUT_SCHEMA = union([
     leafKind: LEAF_KIND_SCHEMA,
     at: num(),
     text: str(),
+    offset: int({ minimum: 0 }),
+    length: int({ minimum: 0, maximum: MAX_ZOOM_TEXT_CHARS }),
+    total: int({ minimum: 0 }),
+    nextOffset: opt(int({ minimum: 1 })),
     before: opt(NEIGHBOR_SCHEMA),
     after: opt(NEIGHBOR_SCHEMA),
   }),
@@ -224,15 +253,19 @@ const ZOOM_OUTPUT_SCHEMA = union([
 
 const SEARCH_OUTPUT_SCHEMA = obj({
   query: str(),
+  order: union([lit("relevance"), lit("recent")]),
   hits: arr(
     obj({
       id: int({ minimum: 0 }),
       kind: LEAF_KIND_SCHEMA,
       at: num(),
       snippet: str(),
+      matches: arr(MATCH_OFFSET_SCHEMA),
     }),
   ),
   more: opt(lit(true)),
+  snapshot: opt(int({ minimum: 0 })),
+  nextOffset: opt(int({ minimum: 1 })),
   nextBefore: opt(int({ minimum: 1 })),
 });
 
@@ -245,11 +278,29 @@ export function createMemoryExtension(options: MemoryExtensionOptions): Extensio
     size: number,
     depth: number,
     context: number,
+    offset: number | undefined,
+    length: number | undefined,
   ): ToolExecutionResult<MemoryZoomToolDetails> {
     const span = spanAt(id, size);
     if (span === undefined) {
       return errorResult(
         `${id}+${size} is not a line: n is a power of two and id a multiple of n.`,
+      );
+    }
+    if (span.size !== 1 && (offset !== undefined || length !== undefined)) {
+      return errorResult("offset and length only apply to a leaf zoom (n=1).");
+    }
+    const from = offset ?? 0;
+    const sizeLimit = length ?? MAX_ZOOM_TEXT_CHARS;
+    if (
+      !Number.isInteger(from) ||
+      from < 0 ||
+      !Number.isInteger(sizeLimit) ||
+      sizeLimit < 1 ||
+      sizeLimit > MAX_ZOOM_TEXT_CHARS
+    ) {
+      return errorResult(
+        `offset must be a non-negative integer and length between 1 and ${MAX_ZOOM_TEXT_CHARS}.`,
       );
     }
     const count = binding.store.leafCount();
@@ -274,7 +325,20 @@ export function createMemoryExtension(options: MemoryExtensionOptions): Extensio
       };
       const before = context > 0 ? neighbors(span.start - context, span.start - 1) : [];
       const after = context > 0 ? neighbors(span.start + 1, span.start + context) : [];
-      const target = `${span.start}+1|${leaf.kind} · ${formatTime(leaf.at)}\n${leaf.text}`;
+      const total = leaf.text.length;
+      if (from > 0 && from >= total) {
+        return errorResult(
+          `offset ${from} is beyond message ${span.start}, which is ${total} characters long.`,
+        );
+      }
+      const slice = leaf.text.slice(from, from + sizeLimit);
+      const end = from + slice.length;
+      const nextOffset = end < total ? end : undefined;
+      const range =
+        from > 0 || nextOffset !== undefined
+          ? ` (chars ${from}..${end} of ${total}${nextOffset === undefined ? "" : `; zoom again with offset=${nextOffset} for more`})`
+          : "";
+      const target = `${span.start}+1|${leaf.kind} · ${formatTime(leaf.at)}${range}\n${slice}`;
       const neighborLine = (neighbor: Leaf) =>
         `${neighbor.index}+1|${neighbor.kind} · ${formatTime(neighbor.at)}|${previewOf(neighbor)}`;
       const blocks = [
@@ -304,7 +368,11 @@ export function createMemoryExtension(options: MemoryExtensionOptions): Extensio
           n: 1,
           leafKind: leaf.kind,
           at: leaf.at,
-          text: leaf.text,
+          text: slice,
+          offset: from,
+          length: slice.length,
+          total,
+          ...(nextOffset === undefined ? {} : { nextOffset }),
           ...(before.length === 0 ? {} : { before: before.map(neighborOutput) }),
           ...(after.length === 0 ? {} : { after: after.map(neighborOutput) }),
         },
@@ -316,7 +384,11 @@ export function createMemoryExtension(options: MemoryExtensionOptions): Extensio
           size: 1,
           leafKind: leaf.kind,
           at: leaf.at,
-          text: leaf.text,
+          text: slice,
+          offset: from,
+          length: slice.length,
+          total,
+          ...(nextOffset === undefined ? {} : { nextOffset }),
           ...(before.length === 0 ? {} : { before: before.map(neighborRow) }),
           ...(after.length === 0 ? {} : { after: after.map(neighborRow) }),
         },
@@ -380,38 +452,45 @@ export function createMemoryExtension(options: MemoryExtensionOptions): Extensio
       const scope = request.match === "any" ? "any word" : "every word";
       return {
         output: [{ type: "text", text: `No message holds ${scope} of “${query}”.` }],
-        structuredOutput: { query, hits: [] },
-        details: { kind: "memory_search", query, hits: [] },
+        structuredOutput: { query, order: page.order, hits: [] },
+        details: { kind: "memory_search", query, order: page.order, hits: [] },
       };
     }
     const lines = hits.map(
       (hit) => `${hit.index}+1|${hit.kind} · ${formatTime(hit.at)}|${hit.snippet}`,
     );
     const { nextBefore } = page;
+    const more = page.ranked && page.more;
+    const snapshot = page.snapshot ?? hits[0]?.snapshot;
+    const nextOffset = page.nextOffset ?? (request.offset ?? 0) + hits.length;
     if (nextBefore !== undefined) {
       lines.push(`Older hits may remain: search again with before=${nextBefore}.`);
-    } else if (page.ranked && page.more) {
+    } else if (more) {
       lines.push(
-        `More hits may remain: narrow the query, raise limit, or page newest-first with before=${binding.store.leafCount()}.`,
+        `More hits may remain: narrow the query, raise limit, or search again with order="relevance", snapshot=${snapshot}, offset=${nextOffset}.`,
       );
     }
-    const more = page.ranked && page.more;
     return {
       output: [{ type: "text", text: lines.join("\n") }],
       structuredOutput: {
         query,
+        order: page.order,
         hits: hits.map((hit) => ({
           id: hit.index,
           kind: hit.kind,
           at: hit.at,
           snippet: hit.snippet,
+          matches: hit.matches,
         })),
         ...(more ? { more: true as const } : {}),
+        ...(more && snapshot !== undefined ? { snapshot } : {}),
+        ...(more ? { nextOffset } : {}),
         ...(nextBefore === undefined ? {} : { nextBefore }),
       },
       details: {
         kind: "memory_search",
         query,
+        order: page.order,
         hits: hits.map((hit) => ({
           start: hit.index,
           size: 1,
@@ -419,8 +498,11 @@ export function createMemoryExtension(options: MemoryExtensionOptions): Extensio
           kind: hit.kind,
           at: hit.at,
           text: hit.snippet,
+          matches: hit.matches,
         })),
         ...(more ? { more: true as const } : {}),
+        ...(more && snapshot !== undefined ? { snapshot } : {}),
+        ...(more ? { nextOffset } : {}),
         ...(nextBefore === undefined ? {} : { nextBefore }),
       },
     };
@@ -439,6 +521,12 @@ export function createMemoryExtension(options: MemoryExtensionOptions): Extensio
           minLength: 1,
           description:
             "Search: words, names, paths or Chinese fragments separated by spaces; each is matched as a substring",
+        }),
+      ),
+      order: opt(
+        StringEnum(["relevance", "recent"] as const, {
+          description:
+            "Search: relevance (default) ranks best hits first; recent pages newest-first",
         }),
       ),
       kind: opt(
@@ -460,7 +548,29 @@ export function createMemoryExtension(options: MemoryExtensionOptions): Extensio
       before: opt(
         int({
           minimum: 1,
-          description: "Search: page newest-first through messages before this message id",
+          description:
+            "Search recent: page newest-first through messages before this message id; with order=relevance, only messages before this id are considered",
+        }),
+      ),
+      snapshot: opt(
+        int({
+          minimum: 0,
+          description:
+            "Search relevance paging: corpus size captured on the first page; pass back with offset",
+        }),
+      ),
+      offset: opt(
+        int({
+          minimum: 0,
+          description:
+            "Search relevance paging: skip this many ranked hits within snapshot (default 0); Zoom leaf: character offset into the message text (default 0)",
+        }),
+      ),
+      length: opt(
+        int({
+          minimum: 1,
+          maximum: MAX_ZOOM_TEXT_CHARS,
+          description: `Zoom leaf (n=1): maximum characters to return from offset (default ${MAX_ZOOM_TEXT_CHARS})`,
         }),
       ),
       limit: opt(
@@ -497,7 +607,6 @@ export function createMemoryExtension(options: MemoryExtensionOptions): Extensio
     async execute(
       args,
       api,
-      context,
     ): Promise<ToolExecutionResult<MemorySearchToolDetails | MemoryZoomToolDetails>> {
       const binding = options.resolve(api.conversationId);
       if (binding === undefined) return errorResult("Memory is not attached to this conversation.");
@@ -512,11 +621,14 @@ export function createMemoryExtension(options: MemoryExtensionOptions): Extensio
           return errorResult(`until “${args.until}” is not an ISO date, datetime or epoch ms.`);
         if (since !== undefined && until !== undefined && since > until)
           return errorResult("since must not be later than until.");
-        await binding.sync?.(context);
+        await binding.readable?.();
         return search(binding, {
           query: args.query,
           limit: args.limit ?? SEARCH_LIMIT,
+          ...(args.order === undefined ? {} : { order: args.order }),
           ...(args.before === undefined ? {} : { before: args.before }),
+          ...(args.snapshot === undefined ? {} : { snapshot: args.snapshot }),
+          ...(args.offset === undefined ? {} : { offset: args.offset }),
           ...(args.kind === undefined ? {} : { kind: args.kind }),
           ...(since === undefined ? {} : { since }),
           ...(until === undefined ? {} : { until }),
@@ -524,8 +636,16 @@ export function createMemoryExtension(options: MemoryExtensionOptions): Extensio
         });
       }
       if (args.id === undefined) return errorResult("id is required when action='zoom'.");
-      await binding.sync?.(context);
-      return zoom(binding, args.id, args.n ?? 1, args.depth ?? 1, args.context ?? 0);
+      await binding.readable?.();
+      return zoom(
+        binding,
+        args.id,
+        args.n ?? 1,
+        args.depth ?? 1,
+        args.context ?? 0,
+        args.offset,
+        args.length,
+      );
     },
   });
 
@@ -544,27 +664,25 @@ export function createMemoryExtension(options: MemoryExtensionOptions): Extensio
         async beforeCompact(compaction, api, context) {
           const binding = options.resolve(api.conversationId);
           if (binding === undefined) return undefined;
-          await binding.sync?.(context);
-          await ingestEntries(
-            binding.store,
-            (minEntryId, cursor, ctx) =>
-              api.entries(
-                { ...(minEntryId === undefined ? {} : { minEntryId }), order: "ascending" },
-                ENTRY_PAGE,
-                cursor,
-                ctx,
-              ),
-            context,
-          );
+          if (binding.sync !== undefined) {
+            await binding.sync(context);
+          } else {
+            await ingestEntries(
+              binding.store,
+              (minEntryId, cursor, ctx) =>
+                api.entries(
+                  { ...(minEntryId === undefined ? {} : { minEntryId }), order: "ascending" },
+                  ENTRY_PAGE,
+                  cursor,
+                  ctx,
+                ),
+              context,
+            );
+          }
           const previous = binding.store.activeSpans(compaction.entries[0]);
           const budget = binding.budget().view;
           const view = composeView(binding.store, compaction.firstKept, previous, budget);
-          const fallbackReason =
-            view.spans.length === 0
-              ? "empty"
-              : view.tokens > budget.max * OVERFLOW
-                ? "overflow"
-                : undefined;
+          const fallbackReason = view.spans.length === 0 ? "empty" : undefined;
           await binding.store.prepareView(
             api.taskId,
             compaction.firstKept,

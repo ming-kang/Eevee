@@ -8,7 +8,7 @@ import type {
   Harness,
   Page,
 } from "@earendil-works/pi-durable";
-import { leafOf, sourceOf } from "./leaf.ts";
+import { sourceOf } from "./leaf.ts";
 import { labelOf, leafSpan, mergeDue, parentOf, partnerOf, type Span, splitSpan } from "./span.ts";
 import { CURRENT_EXTRACTOR_VERSION, type MemoryStore, type NodeUsage } from "./store.ts";
 import { type Summarize, SummaryResponseError, type SummaryTask } from "./summarizer.ts";
@@ -70,14 +70,7 @@ export async function ingestEntries(
   let cursor: Cursor | undefined;
   do {
     const page = await pager(from, cursor, context);
-    const newest = page.items.at(-1)?.id;
-    if (newest !== undefined) {
-      for (const entry of page.items) store.observeHead(entry);
-      store.append(
-        page.items.flatMap((entry) => leafOf(entry) ?? []),
-        newest,
-      );
-    }
+    store.ingest(page.items);
     cursor = page.next;
   } while (cursor !== undefined);
   await store.syncActiveView(context);
@@ -86,6 +79,7 @@ export async function ingestEntries(
 type PendingNode = {
   readonly span: Span;
   readonly kind: "merge" | "leaf";
+  readonly seq: number;
   state: "queued" | "in_flight" | "retrying";
   needsModel: boolean;
   cachedPlan?: NodePlan;
@@ -104,6 +98,8 @@ type WorkItem =
   | { readonly kind: "free"; readonly span: Span; readonly text: string }
   | { readonly kind: "model"; readonly span: Span };
 
+type IngestBatch = { context: Context; explicit: boolean; result: PromiseWithResolvers<void> };
+
 function isHigherPriorityMerge(a: Span, aDue: number, b: Span, bDue: number): boolean {
   if (aDue !== bDue) return aDue > bDue;
   if (a.start !== b.start) return a.start < b.start;
@@ -118,12 +114,29 @@ export class Dreamer {
   readonly #deps: DreamerDeps;
   readonly #pending = new Map<string, PendingNode>();
   readonly #running = new Set<Promise<void>>();
+  readonly #freeLeaves = new Set<PendingNode>();
+  readonly #modelLeaves = new Set<PendingNode>();
+  readonly #freeMerges = new Set<PendingNode>();
+  readonly #modelMerges = new Set<PendingNode>();
+  readonly #inFlightNodes = new Set<PendingNode>();
+  readonly #failingNodes = new Set<PendingNode>();
+  readonly #retryNodes = new Set<PendingNode>();
   readonly #observation: CommitObservation | undefined;
   #nextLeaf: number;
-  #ingesting: Promise<void> = Promise.resolve();
+  #nextSeq = 0;
+  #modelRunning = 0;
+  #freeRunning = 0;
+  #ingestLoop: Promise<void> | undefined;
+  #queuedIngest: IngestBatch | undefined;
+  #ingestRetryCount = 0;
+  #ingestRetryAt = 0;
   #ingestError: { readonly message: string; readonly seq: number } | undefined;
   #errorSeq = 0;
-  #timer: ReturnType<typeof setTimeout> | undefined;
+  #retryTimer: ReturnType<typeof setTimeout> | undefined;
+  #ingestTimer: ReturnType<typeof setTimeout> | undefined;
+  #nextRetryAt = Number.POSITIVE_INFINITY;
+  #retryScheduleDirty = false;
+  #pruneNodeCount = 0;
   #closed = false;
 
   constructor(deps: DreamerDeps) {
@@ -134,6 +147,7 @@ export class Dreamer {
     for (const index of deps.store.pendingLeaves()) {
       this.#enqueue(leafSpan(index));
     }
+    this.#pruneNodeCount = deps.store.nodeCount();
     this.#nextLeaf = deps.store.leafCount();
     this.#observation = deps.harness?.observeCommits({
       advance: (publication) => {
@@ -151,76 +165,121 @@ export class Dreamer {
   }
 
   sync(context: Context = this.#deps.context): Promise<void> {
-    const next = this.#ingesting.then(async () => {
-      await ingestEntries(this.#deps.store, this.#deps.pager, context);
-      this.#ingestError = undefined;
-    });
-    this.#ingesting = next.catch(() => {});
-    return next;
+    if (this.#closed) return Promise.reject(new Error("Dreamer is closed"));
+    return this.#request(context);
   }
 
   wake(): void {
-    if (this.#closed) return;
-    this.sync().then(
-      () => {
-        this.#pump();
-      },
-      (error) => {
-        if (this.#closed) return;
-        this.#ingestError = { message: errorMessage(error), seq: ++this.#errorSeq };
-        this.#report(error, { phase: "ingest" });
-        this.#changed();
-      },
-    );
+    if (this.#closed || this.#now() < this.#ingestRetryAt) return;
+    void this.#request().catch(() => {});
+  }
+
+  async readable(): Promise<void> {
+    await this.#ingestLoop;
   }
 
   async close(): Promise<void> {
     this.#closed = true;
     this.#observation?.detach();
-    if (this.#timer !== undefined) clearTimeout(this.#timer);
-    await Promise.allSettled([this.#ingesting, ...this.#running]);
+    if (this.#retryTimer !== undefined) clearTimeout(this.#retryTimer);
+    if (this.#ingestTimer !== undefined) clearTimeout(this.#ingestTimer);
+    const pending = [...this.#running];
+    if (this.#ingestLoop !== undefined) pending.push(this.#ingestLoop);
+    await Promise.allSettled(pending);
   }
 
   async idle(): Promise<void> {
-    await this.#ingesting;
-    this.#pump();
-    while (this.#running.size > 0) {
+    while (true) {
+      if (this.#ingestLoop !== undefined) await this.#ingestLoop;
+      this.#pump();
+      if (this.#running.size === 0) {
+        if (this.#ingestLoop === undefined) return;
+        continue;
+      }
       await Promise.allSettled([...this.#running]);
     }
   }
 
+  #request(context?: Context): Promise<void> {
+    this.#queuedIngest ??= {
+      context: context ?? this.#deps.context,
+      explicit: false,
+      result: Promise.withResolvers<void>(),
+    };
+    const batch = this.#queuedIngest;
+    if (context) batch.explicit = true;
+    this.#ingestLoop ??= Promise.resolve().then(() => this.#drain());
+    return batch.result.promise;
+  }
+
+  async #drain(): Promise<void> {
+    try {
+      while (this.#queuedIngest) {
+        const batch = this.#queuedIngest;
+        this.#queuedIngest = undefined;
+        if (this.#ingestTimer) clearTimeout(this.#ingestTimer);
+        this.#ingestTimer = undefined;
+        this.#ingestRetryAt = 0;
+        try {
+          await ingestEntries(this.#deps.store, this.#deps.pager, batch.context);
+          this.#ingestError = undefined;
+          this.#ingestRetryCount = 0;
+          batch.result.resolve();
+        } catch (error) {
+          const report = !this.#ingestError;
+          this.#ingestError = { message: errorMessage(error), seq: ++this.#errorSeq };
+          this.#ingestRetryCount++;
+          batch.result.reject(error);
+          if (report) this.#report(error, { phase: "ingest" });
+          this.#retryBackgroundIngest();
+        }
+        this.#pump();
+      }
+    } finally {
+      this.#ingestLoop = undefined;
+    }
+  }
+
+  #retryBackgroundIngest(): void {
+    if (this.#queuedIngest?.explicit) return;
+    this.#queuedIngest?.result.resolve();
+    this.#queuedIngest = undefined;
+    if (this.#ingestTimer !== undefined) clearTimeout(this.#ingestTimer);
+    this.#ingestTimer = undefined;
+    if (this.#closed || this.#ingestRetryCount === 0) return;
+    const delay = this.#backoffMs(this.#ingestRetryCount);
+    this.#ingestRetryAt = this.#now() + delay;
+    this.#ingestTimer = setTimeout(() => {
+      this.#ingestTimer = undefined;
+      this.#ingestRetryAt = 0;
+      this.wake();
+    }, delay);
+    this.#ingestTimer.unref();
+  }
+
+  #backoffMs(retryCount: number): number {
+    const baseMs = this.#deps.retryBaseMs ?? RETRY_MS;
+    const maxMs = this.#deps.retryMaxMs ?? MAX_RETRY_MS;
+    return Math.min(baseMs * 2 ** (retryCount - 1), maxMs);
+  }
+
   status(): DreamerStatus {
     this.#pruneStored();
-    let inFlight = 0;
-    let queuedLeaves = 0;
-    let queuedMerges = 0;
-    let retrying = 0;
     let lastError = this.#ingestError?.message;
     let lastErrorSeq = this.#ingestError?.seq ?? -1;
-
-    for (const node of this.#pending.values()) {
-      if (node.state === "in_flight") {
-        inFlight++;
-      } else if (node.state === "queued") {
-        if (node.kind === "leaf") queuedLeaves++;
-        else queuedMerges++;
-      }
-      if (node.state === "retrying" || node.retryCount > 0) {
-        retrying++;
-        if (node.lastError !== undefined && (node.lastErrorSeq ?? 0) > lastErrorSeq) {
-          lastError = node.lastError;
-          lastErrorSeq = node.lastErrorSeq ?? 0;
-        }
+    for (const node of this.#failingNodes) {
+      if (node.lastError !== undefined && (node.lastErrorSeq ?? 0) > lastErrorSeq) {
+        lastError = node.lastError;
+        lastErrorSeq = node.lastErrorSeq ?? 0;
       }
     }
-
-    const failing = this.#ingestError !== undefined || retrying > 0;
+    const failing = this.#ingestError !== undefined || this.#failingNodes.size > 0;
     return {
       active: !this.#closed && this.#deps.summarizer() !== undefined,
-      inFlight,
-      queuedLeaves,
-      queuedMerges,
-      retrying,
+      inFlight: this.#inFlightNodes.size,
+      queuedLeaves: this.#freeLeaves.size + this.#modelLeaves.size,
+      queuedMerges: this.#freeMerges.size + this.#modelMerges.size,
+      retrying: this.#failingNodes.size,
       failing,
       ...(failing && lastError !== undefined ? { lastError } : {}),
     };
@@ -231,33 +290,81 @@ export class Dreamer {
   }
 
   #hasFailure(): boolean {
-    if (this.#ingestError !== undefined) return true;
-    for (const node of this.#pending.values()) {
-      if (node.state === "retrying" || node.retryCount > 0) return true;
-    }
-    return false;
+    return this.#ingestError !== undefined || this.#failingNodes.size > 0;
   }
 
   #pruneStored(): void {
-    const { store } = this.#deps;
-    for (const [label, node] of this.#pending) {
-      if (node.state !== "in_flight" && store.node(node.span) !== undefined) {
-        this.#pending.delete(label);
+    const count = this.#deps.store.nodeCount();
+    if (count === this.#pruneNodeCount) return;
+    this.#pruneNodeCount = count;
+    const ready = [
+      this.#freeLeaves,
+      this.#modelLeaves,
+      this.#freeMerges,
+      this.#modelMerges,
+      this.#retryNodes,
+    ];
+    for (const set of ready) {
+      for (const node of [...set]) {
+        if (this.#pending.get(labelOf(node.span)) !== node) continue;
+        if (node.state === "in_flight") continue;
+        if (this.#deps.store.node(node.span) !== undefined) this.#removePending(node);
       }
     }
+  }
+
+  #readySetFor(node: PendingNode, free: boolean): Set<PendingNode> {
+    if (node.kind === "leaf") return free ? this.#freeLeaves : this.#modelLeaves;
+    return free ? this.#freeMerges : this.#modelMerges;
+  }
+
+  #removeReady(node: PendingNode): void {
+    this.#freeLeaves.delete(node);
+    this.#modelLeaves.delete(node);
+    this.#freeMerges.delete(node);
+    this.#modelMerges.delete(node);
+  }
+
+  #removePending(node: PendingNode): void {
+    const label = labelOf(node.span);
+    if (this.#pending.get(label) === node) this.#pending.delete(label);
+    this.#removeReady(node);
+    this.#inFlightNodes.delete(node);
+    this.#failingNodes.delete(node);
+    if (this.#retryNodes.delete(node) && node.retryAt === this.#nextRetryAt) {
+      this.#retryScheduleDirty = true;
+    }
+  }
+
+  #addReady(node: PendingNode): boolean {
+    let plan = node.needsModel ? ({ kind: "model" } as const) : node.cachedPlan;
+    if (plan === undefined) {
+      plan = this.#plan(node.span);
+      if (plan.kind === "drop") {
+        this.#removePending(node);
+        return false;
+      }
+      node.cachedPlan = plan;
+    }
+    if (plan.kind === "model") node.needsModel = true;
+    this.#readySetFor(node, plan.kind === "free").add(node);
+    return true;
   }
 
   #enqueue(span: Span): void {
     const label = labelOf(span);
     if (this.#pending.has(label) || this.#deps.store.node(span) !== undefined) return;
-    this.#pending.set(label, {
+    const node: PendingNode = {
       span,
       kind: span.size === 1 ? "leaf" : "merge",
+      seq: this.#nextSeq++,
       state: "queued",
       needsModel: false,
       retryCount: 0,
       retryAt: 0,
-    });
+    };
+    this.#pending.set(label, node);
+    this.#addReady(node);
   }
 
   #pump(): void {
@@ -266,25 +373,35 @@ export class Dreamer {
     while (this.#nextLeaf < count) {
       this.#enqueue(leafSpan(this.#nextLeaf++));
     }
+    this.#promoteDueRetries();
     const summarize = this.#deps.summarizer();
     const limit = this.#deps.concurrency ?? CONCURRENCY;
-    while (this.#running.size < limit) {
-      const next = this.#selectNext(this.#now(), summarize !== undefined);
+    while (true) {
+      const modelAvailable = summarize !== undefined && this.#modelRunning < limit;
+      const freeAvailable = this.#freeRunning < limit;
+      if (!modelAvailable && !freeAvailable) break;
+      const next = this.#selectNext(modelAvailable, freeAvailable);
       if (next === undefined) break;
       const { node, item } = next;
-      const label = labelOf(item.span);
+      this.#readySetFor(node, item.kind === "free").delete(node);
       node.state = "in_flight";
+      this.#inFlightNodes.add(node);
       if (item.kind === "free") {
+        this.#freeRunning++;
         this.#track(
-          label,
+          node,
+          true,
           this.#settle(item.span, item.text).catch((error) =>
             this.#defer(item.span, error, "store"),
           ),
         );
       } else if (summarize !== undefined) {
-        this.#track(label, this.#build(item.span, summarize));
+        this.#modelRunning++;
+        this.#track(node, false, this.#build(item.span, summarize));
       } else {
-        node.state = node.retryCount > 0 ? "retrying" : "queued";
+        node.state = "queued";
+        this.#inFlightNodes.delete(node);
+        this.#readySetFor(node, false).add(node);
         break;
       }
     }
@@ -292,18 +409,53 @@ export class Dreamer {
     this.#changed();
   }
 
+  #promoteDueRetries(): void {
+    if (this.#retryNodes.size === 0) return;
+    if (this.#retryScheduleDirty) this.#refreshNextRetryAt();
+    const now = this.#now();
+    if (this.#nextRetryAt > now) return;
+    const due: PendingNode[] = [];
+    let soonest = Number.POSITIVE_INFINITY;
+    for (const node of this.#retryNodes) {
+      if (node.retryAt <= now) due.push(node);
+      else soonest = Math.min(soonest, node.retryAt);
+    }
+    this.#nextRetryAt = soonest;
+    this.#retryScheduleDirty = false;
+    for (const node of due) {
+      if (this.#pending.get(labelOf(node.span)) !== node) continue;
+      this.#retryNodes.delete(node);
+      node.state = "queued";
+      this.#addReady(node);
+    }
+  }
+
+  #refreshNextRetryAt(): void {
+    let soonest = Number.POSITIVE_INFINITY;
+    for (const node of this.#retryNodes) soonest = Math.min(soonest, node.retryAt);
+    this.#nextRetryAt = soonest;
+    this.#retryScheduleDirty = false;
+  }
+
   #changed(): void {
     if (!this.#closed) this.#deps.onChange?.();
   }
 
-  #track(label: string, work: Promise<void>): void {
+  #track(node: PendingNode, free: boolean, work: Promise<void>): void {
     const run = work.finally(() => {
-      const node = this.#pending.get(label);
-      if (node?.state === "in_flight") {
+      if (free) this.#freeRunning--;
+      else this.#modelRunning--;
+      this.#inFlightNodes.delete(node);
+      if (this.#pending.get(labelOf(node.span)) === node && node.state === "in_flight") {
         if (this.#deps.store.node(node.span) !== undefined || !this.#closed) {
-          this.#pending.delete(label);
+          this.#removePending(node);
+        } else if (node.retryCount > 0) {
+          node.state = "retrying";
+          this.#retryNodes.add(node);
+          if (node.retryAt < this.#nextRetryAt) this.#nextRetryAt = node.retryAt;
         } else {
-          node.state = node.retryCount > 0 ? "retrying" : "queued";
+          node.state = "queued";
+          this.#addReady(node);
         }
       }
       this.#running.delete(run);
@@ -312,53 +464,87 @@ export class Dreamer {
     this.#running.add(run);
   }
 
-  #selectNext(now: number, hasModel: boolean): { node: PendingNode; item: WorkItem } | undefined {
-    const { store } = this.#deps;
-    const totalLeaves = store.leafCount();
-    let bestMerge: { node: PendingNode; due: number; item: WorkItem } | undefined;
-    let bestLeaf: { node: PendingNode; item: WorkItem } | undefined;
+  #isStored(node: PendingNode): boolean {
+    return this.#deps.store.node(node.span) !== undefined;
+  }
 
-    for (const [label, node] of this.#pending) {
-      if (node.state === "in_flight") continue;
-      if (store.node(node.span) !== undefined) {
-        this.#pending.delete(label);
+  #bestMerge(
+    set: Set<PendingNode>,
+    totalLeaves: number,
+  ): { node: PendingNode; due: number } | undefined {
+    let best: { node: PendingNode; due: number } | undefined;
+    for (const node of set) {
+      if (this.#pending.get(labelOf(node.span)) !== node || node.state !== "queued") {
+        set.delete(node);
         continue;
       }
-      if (node.state === "retrying" && node.retryAt > now) continue;
-
-      let plan = node.cachedPlan;
-      if (plan === undefined) {
-        plan = node.needsModel ? ({ kind: "model" } as const) : this.#plan(node.span);
-        if (plan.kind !== "drop") node.cachedPlan = plan;
-      }
-      if (plan.kind === "drop") {
-        this.#pending.delete(label);
+      if (this.#isStored(node)) {
+        this.#removePending(node);
         continue;
       }
-      if (plan.kind === "model") {
-        node.needsModel = true;
-        if (!hasModel) continue;
-      }
-
-      const item: WorkItem =
-        plan.kind === "free"
-          ? { kind: "free", span: node.span, text: plan.text }
-          : { kind: "model", span: node.span };
-
-      if (node.kind === "merge") {
-        const due = mergeDue(node.span, totalLeaves);
-        if (
-          bestMerge === undefined ||
-          isHigherPriorityMerge(node.span, due, bestMerge.item.span, bestMerge.due)
-        ) {
-          bestMerge = { node, due, item };
-        }
-      } else if (bestLeaf === undefined) {
-        bestLeaf = { node, item };
+      const due = mergeDue(node.span, totalLeaves);
+      if (best === undefined || isHigherPriorityMerge(node.span, due, best.node.span, best.due)) {
+        best = { node, due };
       }
     }
+    return best;
+  }
 
-    return bestMerge ?? bestLeaf;
+  #leafHead(set: Set<PendingNode>): PendingNode | undefined {
+    for (const node of set) {
+      if (this.#pending.get(labelOf(node.span)) !== node || node.state !== "queued") {
+        set.delete(node);
+        continue;
+      }
+      if (this.#isStored(node)) {
+        this.#removePending(node);
+        continue;
+      }
+      return node;
+    }
+    return undefined;
+  }
+
+  #freeItem(node: PendingNode): WorkItem {
+    const plan = node.cachedPlan;
+    return { kind: "free", span: node.span, text: plan?.kind === "free" ? plan.text : "" };
+  }
+
+  #selectNext(
+    modelAvailable: boolean,
+    freeAvailable: boolean,
+  ): { node: PendingNode; item: WorkItem } | undefined {
+    const totalLeaves = this.#deps.store.leafCount();
+    const freeMerge = freeAvailable ? this.#bestMerge(this.#freeMerges, totalLeaves) : undefined;
+    const modelMerge = modelAvailable ? this.#bestMerge(this.#modelMerges, totalLeaves) : undefined;
+    let merge: { node: PendingNode; item: WorkItem } | undefined;
+    if (freeMerge !== undefined && modelMerge !== undefined) {
+      merge = isHigherPriorityMerge(
+        freeMerge.node.span,
+        freeMerge.due,
+        modelMerge.node.span,
+        modelMerge.due,
+      )
+        ? { node: freeMerge.node, item: this.#freeItem(freeMerge.node) }
+        : { node: modelMerge.node, item: { kind: "model", span: modelMerge.node.span } };
+    } else if (freeMerge !== undefined) {
+      merge = { node: freeMerge.node, item: this.#freeItem(freeMerge.node) };
+    } else if (modelMerge !== undefined) {
+      merge = { node: modelMerge.node, item: { kind: "model", span: modelMerge.node.span } };
+    }
+    if (merge !== undefined) return merge;
+    const freeLeaf = freeAvailable ? this.#leafHead(this.#freeLeaves) : undefined;
+    const modelLeaf = modelAvailable ? this.#leafHead(this.#modelLeaves) : undefined;
+    if (freeLeaf !== undefined && modelLeaf !== undefined) {
+      return freeLeaf.seq < modelLeaf.seq
+        ? { node: freeLeaf, item: this.#freeItem(freeLeaf) }
+        : { node: modelLeaf, item: { kind: "model", span: modelLeaf.span } };
+    }
+    if (freeLeaf !== undefined) return { node: freeLeaf, item: this.#freeItem(freeLeaf) };
+    if (modelLeaf !== undefined) {
+      return { node: modelLeaf, item: { kind: "model", span: modelLeaf.span } };
+    }
+    return undefined;
   }
 
   #plan(span: Span): NodePlan {
@@ -439,7 +625,9 @@ export class Dreamer {
       ...store.sourceAnchors(span),
       extractorVersion: CURRENT_EXTRACTOR_VERSION,
     });
-    this.#pending.delete(labelOf(span));
+    const pending = this.#pending.get(labelOf(span));
+    if (pending !== undefined) this.#removePending(pending);
+    this.#pruneNodeCount = store.nodeCount();
     const parent = parentOf(span);
     if (store.node(partnerOf(span)) !== undefined && store.node(parent) === undefined) {
       this.#enqueue(parent);
@@ -452,31 +640,35 @@ export class Dreamer {
     const label = labelOf(span);
     const existing = this.#pending.get(label);
     const retryCount = (existing?.retryCount ?? 0) + 1;
-    const baseMs = this.#deps.retryBaseMs ?? RETRY_MS;
     const maxMs = this.#deps.retryMaxMs ?? MAX_RETRY_MS;
     const permanent =
       error instanceof SummaryResponseError && !isRetryableAssistantError(error.response);
-    const delay = permanent ? maxMs : Math.min(baseMs * 2 ** (retryCount - 1), maxMs);
+    const delay = permanent ? maxMs : this.#backoffMs(retryCount);
     const message = errorMessage(error);
     const seq = ++this.#errorSeq;
-    if (existing !== undefined) {
-      existing.state = "retrying";
-      existing.retryCount = retryCount;
-      existing.retryAt = this.#now() + delay;
-      existing.lastError = message;
-      existing.lastErrorSeq = seq;
-    } else {
-      this.#pending.set(label, {
-        span,
-        kind: span.size === 1 ? "leaf" : "merge",
-        state: "retrying",
-        needsModel: phase === "summarize",
-        retryCount,
-        retryAt: this.#now() + delay,
-        lastError: message,
-        lastErrorSeq: seq,
-      });
-    }
+    const retryAt = this.#now() + delay;
+    const node: PendingNode = existing ?? {
+      span,
+      kind: span.size === 1 ? "leaf" : "merge",
+      seq: this.#nextSeq++,
+      state: "retrying",
+      needsModel: phase === "summarize",
+      retryCount,
+      retryAt,
+      lastError: message,
+      lastErrorSeq: seq,
+    };
+    if (existing === undefined) this.#pending.set(label, node);
+    this.#removeReady(node);
+    this.#inFlightNodes.delete(node);
+    node.state = "retrying";
+    node.retryCount = retryCount;
+    node.retryAt = retryAt;
+    node.lastError = message;
+    node.lastErrorSeq = seq;
+    this.#failingNodes.add(node);
+    this.#retryNodes.add(node);
+    if (retryAt < this.#nextRetryAt) this.#nextRetryAt = retryAt;
     if (!wasFailing) {
       this.#report(error, { phase, span });
     }
@@ -496,26 +688,21 @@ export class Dreamer {
   }
 
   #scheduleRetry(): void {
-    if (this.#timer !== undefined) {
-      clearTimeout(this.#timer);
-      this.#timer = undefined;
+    if (this.#retryTimer !== undefined) {
+      clearTimeout(this.#retryTimer);
+      this.#retryTimer = undefined;
     }
-    if (this.#closed) return;
+    if (this.#closed || this.#retryNodes.size === 0) return;
+    if (this.#retryScheduleDirty) this.#refreshNextRetryAt();
+    if (!Number.isFinite(this.#nextRetryAt)) return;
     const now = this.#now();
-    let soonest = Number.POSITIVE_INFINITY;
-    for (const node of this.#pending.values()) {
-      if (node.state === "retrying" && node.retryAt > now && node.retryAt < soonest) {
-        soonest = node.retryAt;
-      }
-    }
-    if (!Number.isFinite(soonest)) return;
-    this.#timer = setTimeout(
+    this.#retryTimer = setTimeout(
       () => {
-        this.#timer = undefined;
+        this.#retryTimer = undefined;
         this.#pump();
       },
-      Math.max(0, soonest - now),
+      Math.max(0, this.#nextRetryAt - now),
     );
-    this.#timer.unref();
+    this.#retryTimer.unref();
   }
 }

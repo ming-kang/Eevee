@@ -5,7 +5,7 @@ import {
   DEFAULT_COMPACTION_POLICY,
   type EntryRecord,
 } from "@earendil-works/pi-durable";
-import { type Leaf, proseOf, sourceOf } from "./leaf.ts";
+import { type Leaf, sourceOf } from "./leaf.ts";
 import {
   canMerge,
   covers,
@@ -62,10 +62,7 @@ export const leafPreview = (leaf: Pick<Leaf, "kind" | "text">): string =>
 /** The leaf's own words as its node line, or undefined when only a model summary fits. */
 export function freeLeafLine(leaf: Pick<Leaf, "kind" | "text">): string | undefined {
   const line = oneLine(sourceOf(leaf));
-  if (estimateTokens(line) <= LINE_TOKENS) return line;
-  return estimateTokens(oneLine(proseOf(leaf))) <= LINE_TOKENS
-    ? fitTokens(line, LINE_TOKENS)
-    : undefined;
+  return estimateTokens(line) <= LINE_TOKENS ? line : undefined;
 }
 
 export function spanText(store: MemoryNodeReader, span: Span): string | undefined {
@@ -316,13 +313,14 @@ export function composeView(
     }
     return tokens;
   };
-  const spans = fold(
+  const built = fold(
     grown,
     store.leafCount(),
     budget,
     sizeOf,
     (span) => store.node(span) !== undefined,
   );
+  const spans = fold(built, store.leafCount(), budget, sizeOf, () => true);
   const rendered: string[] = [];
   let tokens = 0;
   for (let i = 0; i < spans.length; i++) {

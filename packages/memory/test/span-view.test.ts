@@ -44,6 +44,9 @@ import {
   splitSpan,
 } from "../src/index.ts";
 
+import { LeafProjector } from "../src/leaf.ts";
+import { searchLeaves } from "../src/search.ts";
+
 function makeEntry(
   id: number,
   kind: string,
@@ -273,6 +276,64 @@ test("text helpers estimate CJK/ASCII tokens, normalize whitespace, and fit or c
   assert.ok(clipped.endsWith("fghij"));
 });
 
+test("search offsets address original characters after case folding and separator removal", () => {
+  for (const [text, query, expected] of [
+    ["abc foo_bar", "foobar", "foo_bar"],
+    ["İ Hello", "hello", "Hello"],
+  ] as const) {
+    const [hit] = searchLeaves([{ index: 0, entry: 1, kind: "user", at: 1, text }], {
+      query,
+      limit: 1,
+    });
+    const match = hit?.matches[0];
+    assert.ok(match);
+    assert.equal(text.slice(match.offset, match.offset + match.length), expected);
+  }
+});
+
+test("observations pair parallel results across pages in completion order and retain raw evidence", () => {
+  const projector = new LeafProjector();
+  const calls = makeEntry(1, "pi.assistant", [
+    assistantMsg([
+      { type: "toolCall", id: "a", name: "read", arguments: { path: "a.ts" } },
+      { type: "toolCall", id: "b", name: "read", arguments: { path: "b.ts" } },
+    ]),
+  ]);
+  assert.deepEqual(projector.extract(calls), []);
+  const results = projector.extract(
+    makeEntry(
+      2,
+      "pi.tool-result",
+      ["b", "a"].map((toolCallId) => ({
+        ...toolResultMsg("read", [{ type: "text", text: "raw evidence" }]),
+        toolCallId,
+      })),
+    ),
+  );
+  assert.deepEqual(results.map(sourceOf), ["tool: read b.ts", "tool: read a.ts"]);
+  assert.equal(results[0]?.callEntry, 1);
+  assert.match(results[0]?.text ?? "", /raw evidence/);
+});
+
+test("codemode records only final findings and call counts, excluding pure memory lookups", () => {
+  const result = (names: string[]) =>
+    leafOf(
+      makeEntry(3, "pi.tool-result", [
+        {
+          ...toolResultMsg("codemode", [{ type: "text", text: "finding" }]),
+          details: {
+            calls: names.map((name) => ({ name, status: name === "grep" ? "error" : "success" })),
+          },
+        },
+      ]),
+    );
+  assert.equal(result(["memory"]), undefined);
+  assert.equal(
+    result(["read", "read", "grep"])?.source,
+    "codemode [read×2, grep×1, 1 failed]: finding",
+  );
+});
+
 test("leafOf skips head markers, system, failed assistants, thinking, and memory lookup tools", () => {
   const compactionHead = makeEntry(1, CompactionEntry.kind, [userMsg("<memory>...</memory>")], 1);
   assert.equal(leafOf(compactionHead), undefined);
@@ -324,9 +385,9 @@ test("leafOf skips head markers, system, failed assistants, thinking, and memory
   const assistantLeaf = leafOf(richAssistant);
   assert.ok(assistantLeaf);
   assert.equal(assistantLeaf.kind, "assistant");
-  assert.equal(assistantLeaf.text, "Checking file\n→ read: src/app.ts");
+  assert.equal(assistantLeaf.text, "Checking file");
   assert.equal(proseOf(assistantLeaf), "Checking file");
-  assert.equal(sourceOf(assistantLeaf), "assistant: Checking file\n→ read: src/app.ts");
+  assert.equal(sourceOf(assistantLeaf), "assistant: Checking file");
 
   const nestedCall = leafOf(
     makeEntry(11, "pi.assistant", [
@@ -351,12 +412,7 @@ test("leafOf skips head markers, system, failed assistants, thinking, and memory
       ]),
     ]),
   );
-  assert.equal(
-    nestedCall?.text.split("\n")[0],
-    "→ ask_user: question · Which layout? · Sections · multiSelect=true · One per topic · Table",
-  );
-  assert.equal(nestedCall?.text.includes("{"), false);
-  assert.ok((nestedCall?.text.split("\n")[1]?.length ?? 0) < 260);
+  assert.equal(nestedCall, undefined);
 
   const toolErr = makeEntry(8, "pi.tool-result", [
     toolResultMsg("read", [{ type: "text", text: "ENOENT" }], true),

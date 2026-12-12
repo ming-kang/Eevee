@@ -1,4 +1,3 @@
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
 import {
   type DreamerStatus,
@@ -207,7 +206,7 @@ export async function getProjectMemoryForest(
   projectId: string,
 ): Promise<MemoryForestResponse> {
   return inProject(deps, projectId, async (handle) => {
-    await handle.memory.dreamer.sync(BACKGROUND_CONTEXT);
+    await handle.memory.dreamer.readable();
     const { store, dreamer } = handle.memory;
     const leafCount = store.leafCount();
 
@@ -289,7 +288,7 @@ export async function getProjectMemorySpan(
   return inProject(deps, projectId, async (handle) => {
     const { store, dreamer } = handle.memory;
     if (endOf(parsed) > store.leafCount()) {
-      await dreamer.sync(BACKGROUND_CONTEXT);
+      await dreamer.readable();
     }
     const leafCount = store.leafCount();
     if (endOf(parsed) > leafCount) {
@@ -332,7 +331,7 @@ export async function searchProjectMemory(
   }
   const limit = Math.min(50, Math.max(1, options?.limit ?? 20));
   return inProject(deps, projectId, async (handle) => {
-    await handle.memory.dreamer.sync(BACKGROUND_CONTEXT);
+    await handle.memory.dreamer.readable();
     const { hits, ranked, more, nextBefore } = handle.memory.store.searchPage({
       ...options,
       query: trimmed,
