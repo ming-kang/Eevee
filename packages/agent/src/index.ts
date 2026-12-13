@@ -70,9 +70,7 @@ export {
 } from "./extensions/index.ts";
 export {
   createShellPathsExtension,
-  rewriteToolArguments,
   SHELL_PATHS_EXTENSION,
-  type ShellPathsOptions,
 } from "./extensions/shell-paths/index.ts";
 export {
   type ActiveTaskEntry,
@@ -228,7 +226,6 @@ export {
   escapeXmlAttr,
 } from "./shared/xml.ts";
 export {
-  type BashShellConfig,
   createManagedExecutionEnv,
   createMountLoader,
   isLegacyWslBashPath,
@@ -241,12 +238,10 @@ export {
   POWERSHELL_UTF8_PREAMBLE,
   type PowerShellKind,
   parseMounts,
-  type ResolveBashShellOptions,
   type ResolvedPowerShell,
   type ResolvePowerShellOptions,
   type ResolveWindowsBashOptions,
   readMounts,
-  resolveBashShell,
   resolvePowerShell,
   resolveWindowsBash,
   rewriteDrivePath,

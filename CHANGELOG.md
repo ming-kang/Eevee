@@ -61,6 +61,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Chinese UI copy is shorter and more consistent: "Changes" and "Diff" replace 已变更 and 差异, token counts read "2.7万 token", Compact stays in English, and Today shows "12月12日周六" instead of an ISO date.
 
 ### Fixed
+- On Windows, long and multiline Git Bash commands now run in full, and file tools recognize WSL and Cygwin drive paths alongside Git Bash paths.
 - On Windows, stdio MCP servers started through a wrapper (`cmd /c x.bat`, a `.cmd` shim) no longer keep running after the Engine exits, and stopping a stdio MCP server whose launcher leaves the server running no longer hangs.
 - MCP servers see Eevee's actual version when it connects, instead of a stale `0.0.2`.
 - On Windows, opening the diff of a very large change no longer leaves a `git` process running that keeps the file locked, which could make the next write to it fail with "unknown error". Git calls that hit the output cap or time out now end the whole process tree before returning.

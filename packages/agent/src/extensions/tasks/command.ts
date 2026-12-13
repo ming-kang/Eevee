@@ -10,7 +10,7 @@ import type {
 import type { TaskCancelReason, TaskShell } from "@eevee/protocol";
 import { errorMessage } from "../../shared/guards.ts";
 import { type ResolvedPowerShell, resolvePowerShell } from "../../shell/discovery.ts";
-import { normalizeCommandForEnv } from "../../shell/env.ts";
+import { ManagedExecutionEnv, normalizeCommandForEnv } from "../../shell/env.ts";
 
 const EMPTY_BUFFER = Buffer.alloc(0);
 
@@ -249,7 +249,10 @@ export function startCommand(env: ExecutionEnv, options: StartCommandOptions): R
   const runExec = (target: string | readonly string[]): Promise<CommandOutcome> => {
     let execPromise: Promise<Result<ShellExecResult, ExecutionError>>;
     try {
-      execPromise = env.exec(target, execOptions, context);
+      execPromise =
+        env instanceof ManagedExecutionEnv
+          ? env.execPrepared(target, execOptions, context)
+          : env.exec(target, execOptions, context);
     } catch (error) {
       settled = true;
       resolveReady();

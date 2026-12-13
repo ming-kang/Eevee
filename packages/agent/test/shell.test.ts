@@ -5,19 +5,15 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { ok } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import {
-  createShellPathsExtension,
-  rewriteToolArguments,
-} from "../src/extensions/shell-paths/index.ts";
 import { startCommand } from "../src/extensions/tasks/runner.ts";
 import { normalizeCommandForEnv } from "../src/shell/env.ts";
 import {
   createManagedExecutionEnv,
+  createMountLoader,
   isLegacyWslBashPath,
   normalizePosixBashCommand,
   POWERSHELL_UTF8_PREAMBLE,
   parseMounts,
-  resolveBashShell,
   resolvePowerShell,
   resolveWindowsBash,
   rewriteDrivePath,
@@ -241,47 +237,6 @@ test("isLegacyWslBashPath matches launchers and System32 bash with SystemRoot ru
   }
 });
 
-test("resolveBashShell handles Windows WSL vs Git Bash and POSIX discovery order", async () => {
-  const wsl = await resolveBashShell({
-    platform: "win32",
-    env: { SystemRoot: "C:\\Windows", PATH: "C:\\Windows\\System32" },
-    pathExists: async (p) => p === "C:\\Windows\\System32\\bash.exe",
-  });
-  assert.deepEqual(wsl, {
-    shell: "C:\\Windows\\System32\\bash.exe",
-    args: ["-s"],
-    commandTransport: "stdin",
-    isLegacyWsl: true,
-  });
-  const gitBash = await resolveBashShell({
-    platform: "win32",
-    env: { ProgramFiles: "C:\\Program Files" },
-    pathExists: async (p) => p === "C:\\Program Files\\Git\\bin\\bash.exe",
-  });
-  assert.deepEqual(gitBash, {
-    shell: "C:\\Program Files\\Git\\bin\\bash.exe",
-    args: ["-c"],
-    commandTransport: "argv",
-    isLegacyWsl: false,
-  });
-  assert.deepEqual(
-    await resolveBashShell({
-      platform: "linux",
-      env: { PATH: "/opt/bin:/usr/bin" },
-      pathExists: async (p) => p === "/opt/bin/bash",
-    }),
-    { shell: "/opt/bin/bash", args: ["-c"], commandTransport: "argv", isLegacyWsl: false },
-  );
-  assert.deepEqual(
-    await resolveBashShell({
-      platform: "darwin",
-      env: {},
-      pathExists: async (p) => p === "/bin/sh",
-    }),
-    { shell: "/bin/sh", args: ["-c"], commandTransport: "argv", isLegacyWsl: false },
-  );
-});
-
 test("resolvePowerShell prefers pwsh over Windows PowerShell and builds args properly", async () => {
   const both = new Set([
     "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
@@ -363,90 +318,53 @@ test("parseMounts and MSYS rewrites prefer mount table and drive letters", () =>
   assert.equal(rewriteMsysPath("/tmp/a.txt", mounts), "C:\\Users\\x\\AppData\\Local\\Temp\\a.txt");
   const rootOnly = parseMounts("C:\\Program Files\\Git on / type ntfs (binary)\n");
   assert.equal(rewriteMsysPath("/tmp/a.txt", rootOnly), "C:\\Program Files\\Git\\tmp\\a.txt");
-
-  assert.deepEqual(rewriteToolArguments("read", { path: "/tmp/a.txt", offset: 1 }, tempMounts), {
-    path: "C:\\Temp\\a.txt",
-    offset: 1,
-  });
-  assert.equal(rewriteToolArguments("bash", { command: "/tmp/x" }, tempMounts), undefined);
-  assert.equal(rewriteToolArguments("read", { path: "relative.txt" }, tempMounts), undefined);
-  assert.equal(rewriteToolArguments("read", { path: "//unc/share" }, tempMounts), undefined);
-  assert.equal(rewriteToolArguments("read", { offset: 1 }, tempMounts), undefined);
-  assert.equal(
-    rewriteToolArguments("grep", { path: "/e/work", pattern: "x" }, [])?.path,
-    "E:\\work",
-  );
-  assert.equal(rewriteToolArguments("read", { path: "/e/work" }, mounts)?.path, "E:\\work");
-
-  const extension = createShellPathsExtension();
-  assert.equal(extension.name, "eevee.shell-paths");
-  assert.equal((extension.hooks ?? []).length, 1);
+  for (const path of [
+    "/c/work/My File.ts",
+    "/cygdrive/c/work/My File.ts",
+    "/mnt/C/work/My File.ts",
+  ]) {
+    assert.equal(rewriteMsysPath(path, rootOnly), "C:\\work\\My File.ts");
+  }
+  assert.equal(rewriteMsysPath("/mnt/d", []), "D:\\");
+  assert.equal(rewriteMsysPath("//host/share/file", rootOnly), "//host/share/file");
 });
 
-type BeforeTool = (call: {
-  name: string;
-  arguments: Record<string, unknown>;
-}) => Promise<{ arguments?: Record<string, unknown> } | undefined>;
-
-function beforeToolOf(extension: ReturnType<typeof createShellPathsExtension>): BeforeTool {
-  const registration = extension.hooks?.[0];
-  assert.ok(registration !== undefined);
-  const handlers = registration.handlers as {
-    beforeTool: (
-      call: unknown,
-      api: unknown,
-      context: unknown,
-    ) => Promise<{ arguments?: Record<string, unknown> } | undefined>;
-  };
-  return (call) => handlers.beforeTool(call, undefined, undefined);
-}
-
-test("beforeTool rewrites through mount table, skips WSL probe, and falls back to drive letters", async () => {
+test("mount loader reads the mount table, skips WSL probe, and falls back to drive letters", async () => {
   await withTempDir(async (dir) => {
     const scriptPath = join(dir, "fake-bash.cjs");
     await writeFile(
       scriptPath,
       `process.stdout.write(${JSON.stringify("D:\\fakebash on / type ntfs (binary,noacl,auto)\n")});\n`,
     );
-    const mounted = beforeToolOf(
-      createShellPathsExtension({
-        platform: "win32",
-        shellPath: process.execPath,
-        shellArgs: [scriptPath],
-        env: {},
-      }),
-    );
-    const rewritten = await mounted({ name: "read", arguments: { path: "/usr/bin/x.txt" } });
-    assert.equal(rewritten?.arguments?.path, "D:\\fakebash\\usr\\bin\\x.txt");
+    const mounts = await createMountLoader({
+      shellPath: process.execPath,
+      shellArgs: [scriptPath],
+      env: {},
+    })();
+    assert.equal(rewriteMsysPath("/usr/bin/x.txt", mounts), "D:\\fakebash\\usr\\bin\\x.txt");
   });
 
-  const wsl = beforeToolOf(
-    createShellPathsExtension({
-      platform: "win32",
-      env: { SystemRoot: "C:\\Windows" },
-      pathExists: async () => true,
-      findOnPath: async () => "C:\\Windows\\System32\\bash.exe",
-    }),
-  );
-  assert.equal(await wsl({ name: "read", arguments: { path: "/usr/bin/x.txt" } }), undefined);
-  assert.equal(
-    (await wsl({ name: "read", arguments: { path: "/c/Users/x" } }))?.arguments?.path,
-    "C:\\Users\\x",
-  );
+  const wslMounts = await createMountLoader({
+    env: { SystemRoot: "C:\\Windows" },
+    pathExists: async () => true,
+    findOnPath: async () => "C:\\Windows\\System32\\bash.exe",
+  })();
+  assert.deepEqual(wslMounts, []);
+  assert.equal(rewriteMsysPath("/usr/bin/x.txt", wslMounts), "/usr/bin/x.txt");
+  assert.equal(rewriteMsysPath("/c/Users/x", wslMounts), "C:\\Users\\x");
 
-  const noBash = beforeToolOf(
-    createShellPathsExtension({
-      platform: "win32",
-      env: {},
-      pathExists: async () => false,
-      findOnPath: async () => undefined,
-    }),
-  );
-  assert.equal(await noBash({ name: "read", arguments: { path: "/usr/bin/x.txt" } }), undefined);
-  assert.equal(
-    (await noBash({ name: "read", arguments: { path: "/e/work" } }))?.arguments?.path,
-    "E:\\work",
-  );
+  const noBashMounts = await createMountLoader({
+    env: {},
+    pathExists: async () => false,
+    findOnPath: async () => undefined,
+  })();
+  assert.deepEqual(noBashMounts, []);
+  assert.equal(rewriteMsysPath("/e/work", noBashMounts), "E:\\work");
+
+  const resolved = await createMountLoader({
+    resolveShell: async () => undefined,
+  })();
+  assert.deepEqual(resolved, []);
 });
 
 test("createManagedExecutionEnv executes commands with unified shell discovery without creating nul", async () => {
@@ -465,6 +383,24 @@ test("createManagedExecutionEnv executes commands with unified shell discovery w
     await env.cleanup(BACKGROUND_CONTEXT);
   });
 });
+
+for (const [name, command, code, output] of [
+  ["newline-only separator", "true\nfalse", 1, ""],
+  ["long quoted script", `echo START; # ${"x".repeat(12000)}\necho DONE`, 0, "START\nDONE\n"],
+] as const) {
+  test(`managed Bash runs the entire script: ${name}`, async () => {
+    await withTempDir(async (dir) => {
+      const env = createManagedExecutionEnv({ cwd: dir });
+      try {
+        const task = startCommand(env, { command, timeoutSeconds: 10 });
+        assert.deepEqual(await task.done, { kind: "exit", exitCode: code });
+        assert.equal(task.output().text.replaceAll("\r\n", "\n"), output);
+      } finally {
+        await env.cleanup(BACKGROUND_CONTEXT);
+      }
+    });
+  });
+}
 
 test("ManagedExecutionEnv and startCommand normalize win32 strings once and leave argv and POSIX untouched", async () => {
   await withTempDir(async (dir) => {

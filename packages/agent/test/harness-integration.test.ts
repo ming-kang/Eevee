@@ -10,7 +10,7 @@ import {
   createCodingToolsExtension,
   createReadonlyToolsExtension,
 } from "../src/extensions/coding-tools/index.ts";
-import { createShellPathsExtension } from "../src/extensions/shell-paths/index.ts";
+import { createManagedExecutionEnv } from "../src/shell/index.ts";
 import {
   createTestHarness,
   resultText,
@@ -281,38 +281,43 @@ test("ls/find/grep run through the readonly-tools extension over the harness", a
   }
 });
 
-test("shell-paths beforeTool rewrites MSYS mount paths in harness tool calls", {
+test("file tools share shell mounts and drive aliases with the write guard", {
   skip: process.platform !== "win32",
 }, async () => {
-  let th: Awaited<ReturnType<typeof createTestHarness>> | undefined;
-  try {
-    const probe = await createTestHarness();
-    const targetRoot = probe.dir;
-    await probe.cleanup();
-    th = await createTestHarness({
-      extensions: [
-        createCodingToolsExtension(),
-        createShellPathsExtension({
-          readMounts: async () => [
-            { point: "/tmp", target: targetRoot },
-            { point: "/", target: "C:\\" },
-          ],
-        }),
-      ],
+  await withTempDir(async (dir) => {
+    const env = createManagedExecutionEnv({
+      cwd: dir,
+      readMounts: async () => [{ point: "/tmp", target: dir }],
     });
-    const conversation = await th.createConversation();
-    const results = await runTurn(th, conversation, [
-      toolMessage("write", { path: "/tmp/via-mount/x.txt", content: "mount write" }),
-      textMessage("done"),
-    ]);
-    assert.equal(
-      await readFile(join(targetRoot, "via-mount", "x.txt"), "utf8").catch(() => undefined),
-      "mount write",
-    );
-    assert.equal(results.find((entry) => entry.toolName === "write")?.isError, false);
-  } finally {
-    await th?.cleanup();
-  }
+    const th = await createTestHarness({
+      env,
+      extensions: [createCodingToolsExtension({ searchTools: true })],
+    });
+    try {
+      const path = join(dir, "example file.txt");
+      await writeFile(path, "mount input");
+      const posixPath = path.replaceAll("\\", "/");
+      const alias = `${posixPath[0]?.toLowerCase()}${posixPath.slice(2)}`;
+      const results = await runTurn(th, await th.createConversation(), [
+        toolMessage("read", { path: "/tmp/example file.txt" }),
+        toolMessage("write", { path: `/mnt/${alias}`, content: "mount output" }),
+        toolMessage("read", { path: `/cygdrive/${alias}` }),
+        toolMessage("ls", { path: "/tmp" }),
+        textMessage("done"),
+      ]);
+      assert.equal(results.length, 4);
+      assert.ok(results.every((item) => !item.isError));
+      const [listed, aliased, , input] = results;
+      assert.ok(listed && aliased && input);
+      assert.match(resultText(input), /mount input/);
+      assert.match(resultText(aliased), /mount output/);
+      assert.match(resultText(listed), /example file/);
+      assert.equal(await readFile(path, "utf8"), "mount output");
+    } finally {
+      await th.cleanup();
+      await env.cleanup(BACKGROUND_CONTEXT);
+    }
+  });
 });
 
 function bmpBytes(width: number, height: number): Buffer {

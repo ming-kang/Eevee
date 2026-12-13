@@ -22,22 +22,11 @@ const WINDOWS_ROOT = /^[a-z]:[\\/]/i;
 const LEGACY_WSL_BASH = /^[a-z]:\\windows\\(?:system32|sysnative)\\bash\.exe$/i;
 const GIT_NESTED_DIRS = new Set(["usr", "mingw64", "mingw32", "ucrt64", "clang64", "clangarm64"]);
 
-export type BashShellConfig = {
-  readonly shell: string;
-  readonly args: readonly string[];
-  readonly commandTransport: "argv" | "stdin";
-  readonly isLegacyWsl: boolean;
-};
-
 export type ResolveWindowsBashOptions = {
   readonly shellPath?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly pathExists?: (path: string) => Promise<boolean>;
   readonly findOnPath?: () => Promise<string | undefined>;
-};
-
-export type ResolveBashShellOptions = ResolveWindowsBashOptions & {
-  readonly platform?: NodeJS.Platform;
 };
 
 export type PowerShellKind = "pwsh" | "windows-powershell";
@@ -218,56 +207,6 @@ export async function resolveWindowsBash(
     legacyWslFallback ??= candidate;
   }
   return legacyWslFallback;
-}
-
-export async function resolveBashShell(
-  options: ResolveBashShellOptions = {},
-): Promise<BashShellConfig | undefined> {
-  const platform = options.platform ?? process.platform;
-  const env = options.env ?? process.env;
-  const pathExists = options.pathExists ?? defaultPathExists;
-
-  if (platform === "win32") {
-    const shell = await resolveWindowsBash(options);
-    if (shell === undefined) return undefined;
-    const isLegacyWsl = isLegacyWslBashPath(shell, env.SystemRoot);
-    return {
-      shell,
-      args: isLegacyWsl ? ["-s"] : ["-c"],
-      commandTransport: isLegacyWsl ? "stdin" : "argv",
-      isLegacyWsl,
-    };
-  }
-
-  if (options.shellPath !== undefined) {
-    return (await pathExists(options.shellPath))
-      ? { shell: options.shellPath, args: ["-c"], commandTransport: "argv", isLegacyWsl: false }
-      : undefined;
-  }
-
-  if (await pathExists("/bin/bash")) {
-    return { shell: "/bin/bash", args: ["-c"], commandTransport: "argv", isLegacyWsl: false };
-  }
-
-  const pathDirs = splitPosixPath(env);
-  const bashOnPath =
-    options.findOnPath !== undefined
-      ? await options.findOnPath()
-      : await findExecutableInDirs(pathDirs, "bash", platform, pathExists);
-  if (bashOnPath !== undefined) {
-    return { shell: bashOnPath, args: ["-c"], commandTransport: "argv", isLegacyWsl: false };
-  }
-
-  if (await pathExists("/bin/sh")) {
-    return { shell: "/bin/sh", args: ["-c"], commandTransport: "argv", isLegacyWsl: false };
-  }
-
-  const shOnPath = await findExecutableInDirs(pathDirs, "sh", platform, pathExists);
-  if (shOnPath !== undefined) {
-    return { shell: shOnPath, args: ["-c"], commandTransport: "argv", isLegacyWsl: false };
-  }
-
-  return undefined;
 }
 
 function classifyPowerShell(executable: string, platform: NodeJS.Platform): PowerShellKind {

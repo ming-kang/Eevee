@@ -1,14 +1,15 @@
 import type { Context } from "@earendil-works/chord/context";
-import {
-  type ExecutionEnv,
+import type {
+  ExecutionEnv,
   ExecutionError,
-  err,
-  type Result,
-  type ShellExecOptions,
-  type ShellExecResult,
+  FileError,
+  Result,
+  ShellExecOptions,
+  ShellExecResult,
 } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv, type NodeWatchOptions } from "@earendil-works/pi-durable/env/node";
-import { type BashShellConfig, resolveBashShell } from "./discovery.ts";
+import { resolveWindowsBash } from "./discovery.ts";
+import { createMountLoader, type Mount, rewriteMsysPath } from "./mounts.ts";
 import { type NormalizeCommandResult, normalizePosixBashCommand } from "./normalize.ts";
 
 export type ManagedExecutionEnvOptions = {
@@ -18,6 +19,7 @@ export type ManagedExecutionEnvOptions = {
   readonly platform?: NodeJS.Platform;
   readonly watch?: NodeWatchOptions;
   readonly execEnv?: ExecutionEnv;
+  readonly readMounts?: () => Promise<readonly Mount[]>;
 };
 
 function isPlatformEnv(
@@ -35,14 +37,12 @@ export function normalizeCommandForEnv(
   return normalizePosixBashCommand(command, effectivePlatform);
 }
 
-class ManagedExecutionEnv extends NodeExecutionEnv {
+export class ManagedExecutionEnv extends NodeExecutionEnv {
   readonly platform: NodeJS.Platform;
-  readonly #explicitShellPath: string | undefined;
-  readonly #shellEnv: NodeJS.ProcessEnv | undefined;
-  readonly #watch: NodeWatchOptions | undefined;
-  readonly #execEnv: ExecutionEnv | undefined;
-  #resolvedBash: Promise<BashShellConfig | undefined> | undefined;
-  #wslDelegate: NodeExecutionEnv | undefined;
+  readonly #options: ManagedExecutionEnvOptions;
+  readonly #loadMounts: () => Promise<readonly Mount[]>;
+  #shell: Promise<string | undefined> | undefined;
+  #bash: NodeExecutionEnv | undefined;
 
   constructor(options: ManagedExecutionEnvOptions) {
     super({
@@ -52,83 +52,76 @@ class ManagedExecutionEnv extends NodeExecutionEnv {
       ...(options.watch === undefined ? {} : { watch: options.watch }),
     });
     this.platform = options.platform ?? process.platform;
-    this.#explicitShellPath = options.shellPath;
-    this.#shellEnv = options.shellEnv;
-    this.#watch = options.watch;
-    this.#execEnv = options.execEnv;
-  }
-
-  #resolveBash(): Promise<BashShellConfig | undefined> {
-    this.#resolvedBash ??= resolveBashShell({
-      platform: this.platform,
-      ...(this.#shellEnv === undefined ? {} : { env: this.#shellEnv }),
+    this.#options = options;
+    this.#loadMounts = createMountLoader({
+      resolveShell: () => this.#resolveShell(),
+      ...(options.shellEnv === undefined ? {} : { env: options.shellEnv }),
+      ...(options.readMounts === undefined ? {} : { readMounts: options.readMounts }),
     });
-    return this.#resolvedBash;
   }
 
-  override async exec(
+  #resolveShell(): Promise<string | undefined> {
+    this.#shell ??= resolveWindowsBash({
+      ...(this.#options.shellPath === undefined ? {} : { shellPath: this.#options.shellPath }),
+      ...(this.#options.shellEnv === undefined ? {} : { env: this.#options.shellEnv }),
+    });
+    return this.#shell;
+  }
+
+  override async absolutePath(path: string, context: Context): Promise<Result<string, FileError>> {
+    const posixStyle = this.platform === "win32" && path.startsWith("/") && !path.startsWith("//");
+    return super.absolutePath(
+      posixStyle ? rewriteMsysPath(path, await this.#loadMounts()) : path,
+      context,
+    );
+  }
+
+  override exec(
     command: string | readonly string[],
     options: ShellExecOptions | undefined,
     context: Context,
   ): Promise<Result<ShellExecResult, ExecutionError>> {
-    if (typeof command !== "string") {
-      if (this.#execEnv !== undefined) {
-        return this.#execEnv.exec(command, options, context);
+    return this.execPrepared(
+      typeof command === "string"
+        ? normalizePosixBashCommand(command, this.platform).command
+        : command,
+      options,
+      context,
+    );
+  }
+
+  async execPrepared(
+    command: string | readonly string[],
+    options: ShellExecOptions | undefined,
+    context: Context,
+  ): Promise<Result<ShellExecResult, ExecutionError>> {
+    const { execEnv, shellPath, shellEnv, watch } = this.#options;
+    if (execEnv !== undefined) return execEnv.exec(command, options, context);
+    if (typeof command === "string" && this.platform === "win32" && shellPath === undefined) {
+      const shell = await this.#resolveShell();
+      if (shell !== undefined) {
+        this.#bash ??= new NodeExecutionEnv({
+          cwd: this.cwd,
+          shellPath: shell,
+          ...(shellEnv === undefined ? {} : { shellEnv }),
+          ...(watch === undefined ? {} : { watch }),
+        });
+        this.#bash.cwd = this.cwd;
+        return this.#bash.exec(command, options, context);
       }
-      return super.exec(command, options, context);
     }
-
-    const effectiveCommand = normalizePosixBashCommand(command, this.platform).command;
-
-    if (this.#execEnv !== undefined) {
-      return this.#execEnv.exec(effectiveCommand, options, context);
-    }
-
-    if (this.#explicitShellPath !== undefined) {
-      return super.exec(effectiveCommand, options, context);
-    }
-
-    const resolved = await this.#resolveBash();
-    if (resolved === undefined) {
-      if (this.platform === "win32") {
-        return err(
-          new ExecutionError(
-            "shell_unavailable",
-            "No bash shell found. Install Git for Windows or configure an explicit shellPath.",
-          ),
-        );
-      }
-      return super.exec(effectiveCommand, options, context);
-    }
-
-    if (resolved.commandTransport === "argv") {
-      return super.exec([resolved.shell, ...resolved.args, effectiveCommand], options, context);
-    }
-
-    // Legacy WSL reads commands via stdin (-s), which argv execution cannot express.
-    if (this.#wslDelegate === undefined) {
-      this.#wslDelegate = new NodeExecutionEnv({
-        cwd: this.cwd,
-        shellPath: resolved.shell,
-        ...(this.#shellEnv === undefined ? {} : { shellEnv: this.#shellEnv }),
-        ...(this.#watch === undefined ? {} : { watch: this.#watch }),
-      });
-    } else {
-      this.#wslDelegate.cwd = this.cwd;
-    }
-
-    return this.#wslDelegate.exec(effectiveCommand, options, context);
+    return super.exec(command, options, context);
   }
 
   override async cleanup(context: Context): Promise<void> {
     await super.cleanup(context);
-    await this.#wslDelegate?.cleanup(context);
-    await this.#execEnv?.cleanup(context);
+    await this.#bash?.cleanup(context);
+    await this.#options.execEnv?.cleanup(context);
   }
 }
 
 export function createManagedExecutionEnv(
   options: ManagedExecutionEnvOptions,
-): NodeExecutionEnv & { readonly platform: NodeJS.Platform } {
+): ManagedExecutionEnv {
   return new ManagedExecutionEnv(options);
 }

@@ -8,7 +8,7 @@ import {
 
 const MOUNT_LINE = /^(.+?) on (\/.*) type \S+ \([^)]*\)$/;
 const MOUNT_TIMEOUT_MS = 5000;
-const DRIVE_MOUNT = /^\/([a-zA-Z])(?=\/|$)/;
+const DRIVE_MOUNT = /^\/(?:mnt\/|cygdrive\/)?([a-z])(?=\/|$)/i;
 
 export type Mount = {
   readonly point: string;
@@ -18,6 +18,7 @@ export type Mount = {
 export type MountLoaderOptions = ResolveWindowsBashOptions & {
   readonly shellArgs?: readonly string[];
   readonly readMounts?: () => Promise<readonly Mount[]>;
+  readonly resolveShell?: () => Promise<string | undefined>;
 };
 
 export function parseMounts(output: string): Mount[] {
@@ -34,9 +35,10 @@ export function parseMounts(output: string): Mount[] {
 }
 
 export function rewriteDrivePath(path: string): string | undefined {
-  const drive = DRIVE_MOUNT.exec(path)?.[1];
-  if (drive === undefined) return undefined;
-  const rest = path.slice(2).replace(/^\/+/, "");
+  const match = DRIVE_MOUNT.exec(path);
+  const drive = match?.[1];
+  if (!match || !drive) return undefined;
+  const rest = path.slice(match[0].length).replace(/^\/+/, "");
   return rest === ""
     ? `${drive.toUpperCase()}:\\`
     : `${drive.toUpperCase()}:\\${rest.replace(/\//g, "\\")}`;
@@ -78,12 +80,14 @@ export function createMountLoader(
   let cached: Promise<readonly Mount[]> | undefined;
   const resolveAndReadMounts = async (): Promise<Mount[]> => {
     const env = options.env ?? process.env;
-    const shell = await resolveWindowsBash({
-      shellPath: options.shellPath,
-      env,
-      pathExists: options.pathExists,
-      findOnPath: options.findOnPath,
-    });
+    const shell = options.resolveShell
+      ? await options.resolveShell()
+      : await resolveWindowsBash({
+          shellPath: options.shellPath,
+          env,
+          pathExists: options.pathExists,
+          findOnPath: options.findOnPath,
+        });
     if (shell === undefined) return [];
     // Legacy WSL mounts live in drvfs inside Linux rather than an MSYS mount table.
     if (isLegacyWslBashPath(shell, env.SystemRoot)) return [];

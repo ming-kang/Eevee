@@ -17,7 +17,6 @@ export const WORKER_EXTENSION = "eevee.worker";
 export const ROUTER_EXTENSIONS = [
   AGENT_EXTENSIONS.codingTools,
   AGENT_EXTENSIONS.codemode,
-  AGENT_EXTENSIONS.shellPaths,
   AGENT_EXTENSIONS.tasks,
   MEMORY_EXTENSION,
   AGENT_EXTENSIONS.cachedCompaction,
@@ -27,7 +26,6 @@ export const ROUTER_EXTENSIONS = [
 export const WORKER_EXTENSIONS = [
   AGENT_EXTENSIONS.codingTools,
   AGENT_EXTENSIONS.codemode,
-  AGENT_EXTENSIONS.shellPaths,
   AGENT_EXTENSIONS.tasks,
   AGENT_EXTENSIONS.cachedCompaction,
   WORKER_EXTENSION,
