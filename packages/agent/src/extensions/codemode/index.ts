@@ -32,10 +32,9 @@ export function createCodemodeExtension(options: { readonly timeoutMs?: number }
   const upstream = createDurableCodemodeExtension({ sandbox, models: false });
   const tools = (upstream.tools ?? []).map((tool) =>
     withToolPromptMeta(tool, {
-      promptSnippet: "Run JavaScript in a sandbox with access to nested tools",
+      promptSnippet: "Run JavaScript that calls tools",
       promptGuidelines: [
-        "Before using a nested tool in codemode, return await api(...) to check its signature; call tools with await tools.<name>(args) and batch independent calls with Promise.allSettled.",
-        "Use codemode for nested ls, find, and grep operations, returning only what you need.",
+        "Use codemode when it helps to batch independent calls (Promise.allSettled), chain tools, or filter large results.",
       ],
     }),
   );

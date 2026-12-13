@@ -77,7 +77,8 @@ test("Role extension candidates preserve prompt-cache order before tool policy",
 
 test("role preambles define identity concisely and default instructions omit redundant identity", () => {
   assert.ok(ROUTER_PREAMBLE.startsWith("You are Router,"));
-  assert.ok(WORKER_PREAMBLE.startsWith("You are the Worker for one Ticket."));
+  assert.match(WORKER_PREAMBLE, /coding agent.*Worker.*one Ticket/);
+  assert.match(WORKER_PREAMBLE, /Direct user instructions take priority/);
   assert.equal(DEFAULT_ROUTER_INSTRUCTIONS.includes("You are"), false);
   assert.equal(DEFAULT_WORKER_INSTRUCTIONS.includes("You are"), false);
   assert.doesNotMatch(DEFAULT_ROUTER_INSTRUCTIONS, /\b(?:note|ticket|worker)\(/);

@@ -195,7 +195,6 @@ function buildCompletionNotice(
   if (tail !== "") {
     lines.push("", "Output (tail):", tail);
   }
-  lines.push("", `Read output with tasks({ action: "read", taskId: "${record.id}" }).`);
   return lines.join("\n");
 }
 

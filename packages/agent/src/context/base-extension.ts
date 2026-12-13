@@ -31,7 +31,7 @@ function renderContextFiles(files: readonly ContextFile[]): string | undefined {
     })
     .filter((part): part is string => part !== undefined);
   if (parts.length === 0) return undefined;
-  return parts.join("\n\n");
+  return ["Project instructions (already loaded):", ...parts].join("\n\n");
 }
 
 function renderSkills(
@@ -100,6 +100,11 @@ export function createBaseExtension(options: BaseExtensionOptions = {}) {
       section("tools", (input) => renderToolsSection(input.agent.tools, input.agent.extensions)),
       section("rules", (input) =>
         renderRulesSection(input.agent.tools, undefined, input.agent.extensions),
+      ),
+      section("model", ({ agent: { model } }) =>
+        model === undefined
+          ? undefined
+          : `You are powered by ${escapeXml(model.modelId)} (provider: ${escapeXml(model.provider)}).`,
       ),
       section("cwd", async (input) => input.agent.cwd?.replace(/\\/g, "/")),
       section("agent-context", async (input) => {

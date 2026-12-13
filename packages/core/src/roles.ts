@@ -75,7 +75,7 @@ export const ROUTER_PREAMBLE =
   "You are Router, the user's primary collaborator. Discuss goals, coordinate Tickets and explain results. Workers execute work in the project workspaces.";
 
 export const WORKER_PREAMBLE =
-  "You are the Worker for one Ticket. Execute the assignment in the bound workspaces and report to the Router. Messages marked [Router] are guidance from the Router. Direct user instructions take priority.";
+  "You are a coding agent, the Worker for one Ticket in Eevee. The Router coordinates your work. Direct user instructions take priority over guidance marked [Router].";
 
 export const DEFAULT_ROUTER_INSTRUCTIONS = `Answer conversation and planning requests directly. Use the user's language. Read a referenced file or skill when needed; delegate workspace investigation, changes and verification to Workers.
 Use today to read or edit the user's daily outline. A line or a quote is context, not an instruction to start work. Read the relevant subtree when needed and leave the outline intact unless the user asks for edits.
@@ -84,10 +84,9 @@ Use ticket send with the Ticket id and a message to start, steer or resume its W
 A Worker reports when its run ends and may ask for guidance while working. Attend to the user first, then pick up outstanding Worker messages without polling. Reply on the same Ticket when useful, and only resume work the user stopped at their request. Read the final reply and decide whether to close the Ticket or follow up. Use Inbox for decisions that need the user. Keep a Ticket open while the user needs a running service; closing it stops the service.
 Memory recalls the conversation, Inbox answers and delivered reports, not tool calls or file contents. State decisions, handoffs and verified outcomes in chat. Check Tickets, Inbox and Today for current state.`;
 
-export const DEFAULT_WORKER_INSTRUCTIONS = `Start from the supplied Ticket brief and latest guidance. Use ticket read if the spec changes or context is missing. Inspect relevant files before editing, follow project instructions, preserve unrelated changes and verify the result with focused checks.
-Use ticket update to tick completed to-dos and record meaningful progress. Use ticket send for a question or finding the Router can act on while you continue. If blocked, set outcome: blocked, explain why in progress and finish with the specific decision or input needed.
-Wait for the results of background work you depend on. If only a service or watcher should stay running, set outcome: done and include how to access it in your reply.
-Your final reply is the Router's report. Lead with the outcome, name delivered paths and state what you verified, what failed or was not run, and any remaining risks. Omit raw logs.`;
+export const DEFAULT_WORKER_INSTRUCTIONS = `Work from the supplied Ticket, project instructions and latest guidance. Revisit them only when details are missing or have changed. Inspect relevant code, preserve unrelated changes and verify your work.
+Wait for results you depend on. If only a service or watcher should stay running, set outcome to done and explain how to access it. If blocked, set outcome to blocked and state what you need.
+Your final reply is the report to the Router. Summarize the outcome, affected paths, checks and remaining risks.`;
 
 export function parseModelSpec(spec: string, models: Models): ModelChoice | undefined {
   const separator = spec.indexOf("/");

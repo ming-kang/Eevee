@@ -93,16 +93,7 @@ export function resolveToolPromptMeta(
   tool: ToolRegistration,
   extensions?: readonly Extension[],
 ): ToolPromptMeta | undefined {
-  const own = getToolPromptMeta(tool);
-  if (extensions === undefined) return own;
-  let original: ToolRegistration | undefined;
-  for (const extension of extensions) {
-    for (const candidate of extension.tools ?? []) {
-      if (candidate.name === tool.name) original = candidate;
-    }
-  }
-  if (original === undefined || original === tool) return own;
-  return mergePromptMeta(getToolPromptMeta(original), own);
+  return resolveWithIndex(tool, indexExtensionTools(extensions));
 }
 
 export function renderToolsSection(
@@ -136,24 +127,9 @@ export function renderRulesSection(
   };
 
   const offered = new Set(tools.map((tool) => tool.name));
-  const hasBash = offered.has("bash");
-  const hasPowerShell = offered.has("powershell");
-  if (
-    (hasBash || hasPowerShell) &&
-    !offered.has("codemode") &&
-    !offered.has("grep") &&
-    !offered.has("find") &&
-    !offered.has("ls")
-  ) {
-    if (hasBash && hasPowerShell) {
-      addRule(
-        "Use bash or PowerShell for file operations like listing, searching, and finding files",
-      );
-    } else if (hasPowerShell) {
-      addRule("Use PowerShell for file operations like listing, searching, and finding files");
-    } else {
-      addRule("Use bash for file operations like ls, rg, find");
-    }
+  if (!offered.has("grep") && !offered.has("find") && !offered.has("ls")) {
+    if (offered.has("bash")) addRule("bash can list and search files (ls, rg, find).");
+    else if (offered.has("powershell")) addRule("powershell can list and search files.");
   }
 
   const byName = indexExtensionTools(extensions);

@@ -356,6 +356,8 @@ test("bash background:true returns a taskId, then wakes the conversation on comp
     assert.ok(
       (await manager.readOutput(conversation.id, "task-1", record, {})).text.includes("bg-output"),
     );
+    assert.doesNotMatch(resultText(bash), /tasks\(/);
+    assert.doesNotMatch(modelText, /tasks\(/);
     assert.equal(th.faux.state.callCount, 3);
   } finally {
     manager.killAll();

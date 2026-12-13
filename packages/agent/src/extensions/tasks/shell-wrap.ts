@@ -393,7 +393,7 @@ async function runBackground(
     adopted.taskId,
     "",
     false,
-    `Started background task ${adopted.taskId}. You will be notified when it finishes; inspect its output meanwhile with tasks({ action: "read", taskId: "${adopted.taskId}" }).`,
+    `Started background task ${adopted.taskId}. You will be notified when it finishes.`,
   );
 }
 
@@ -472,9 +472,7 @@ async function runForeground(
       return finishedResult(await running.done, timeoutSeconds, api, meta);
     }
     const retained = api.retainedOutput();
-    const notice =
-      `Still running after ${afterMs}ms; moved to background task ${adopted.taskId}. ` +
-      `You will be notified when it finishes; inspect output with tasks({ action: "read", taskId: "${adopted.taskId}" }).`;
+    const notice = `Still running after ${afterMs}ms; moved to background task ${adopted.taskId}. You will be notified when it finishes.`;
     return backgroundStartedResult(
       meta,
       adopted.taskId,
@@ -542,9 +540,7 @@ async function executeShell(
         adopted.taskId,
         "",
         false,
-        `Queued background task ${adopted.taskId} (background slots are currently full). ` +
-          `It will start automatically when a slot frees up and you will be notified when it finishes; ` +
-          `inspect or cancel it meanwhile with tasks({ action: "read", taskId: "${adopted.taskId}" }) or tasks({ action: "kill", taskId: "${adopted.taskId}" }).`,
+        `Queued background task ${adopted.taskId} (background slots are currently full). It will start automatically when a slot frees up and you will be notified when it finishes.`,
         "queued",
       );
     }
@@ -631,8 +627,8 @@ export function makeShellWrap(shell: TaskShell, deps: ShellWrapDependencies): Wr
           promptSnippet: `Execute ${shell === "bash" ? "bash" : "PowerShell"} commands, foreground or background`,
           promptGuidelines: [
             ...(inherited === undefined ? [fallbackRule] : []),
-            "Choose foreground (default) when your next step needs the output; use background: true for long-running work (builds, servers, watchers, large test suites) or when you have independent work to continue.",
-            "Foreground commands exceeding the handoff timeout move to a background task automatically; do not poll, wait for the completion notice or inspect with tasks.",
+            "Use background: true for long-running commands when you can continue other work.",
+            "Long foreground commands may move to the background. Completion is reported automatically.",
           ],
         },
         base,

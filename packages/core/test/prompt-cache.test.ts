@@ -6,6 +6,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
   type FauxResponseFactory,
   fauxAssistantMessage,
+  fauxProvider,
   fauxToolCall,
   type SystemMessage,
   type TranscriptContext,
@@ -122,6 +123,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
       "preamble",
       "tools",
       "rules",
+      "model",
       "cwd",
       "agent-context",
       "skills",
@@ -157,6 +159,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
       "preamble",
       "tools",
       "rules",
+      "model",
       "cwd",
       "agent-context",
       "skills",
@@ -174,6 +177,13 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     assert.equal(workerBaseline.sections?.codemode?.includes("models."), false);
     assert.equal(workerBaseline.sections?.instructions, undefined);
     assert.ok(workerBaseline.sections?.rules?.includes("Never poll tasks"));
+    assert.ok(workerBaseline.sections?.model?.includes(faux.provider.id));
+    assert.ok(workerBaseline.sections?.model?.includes("faux-1"));
+    assert.match(workerBaseline.sections?.preamble ?? "", /coding agent/);
+    assert.equal(
+      (workerBaseline.sections?.["agent-context"]?.match(/Project context rules\./g) ?? []).length,
+      1,
+    );
 
     const routerSysCountBefore = (await systemEntries(project.root)).length;
     const workerSysCountBefore = (await systemEntries(workerConv)).length;
@@ -240,5 +250,36 @@ test("custom routerInstructions and workerInstructions render inside router-role
     assert.equal(workerSys.sections?.instructions, undefined);
   } finally {
     await fixture.close();
+  }
+});
+
+test("switching models updates only the model identity on the next request", async () => {
+  const faux = fauxProvider({ models: [{ id: "faux-1" }, { id: "faux-2" }] });
+  const f = await openTestProject({
+    faux,
+    responses: fauxResponses(() => fauxAssistantMessage("ok")),
+  });
+  try {
+    const { project, config } = f;
+    await project.router.send("before");
+    await project.root.waitForIdle(BACKGROUND_CONTEXT);
+    config.update((current) => ({
+      ...current,
+      modelSlots: {
+        ...current.modelSlots,
+        router: { provider: faux.provider.id, modelId: "faux-2" },
+      },
+    }));
+    await project.configApplied();
+    await project.router.send("after");
+    await project.root.waitForIdle(BACKGROUND_CONTEXT);
+    const entries = await systemEntries(project.root);
+    const delta = entries.at(-1)?.model?.[0];
+    assert.ok(delta?.role === "system");
+    assert.deepEqual(Object.keys(delta.sections ?? {}), ["model"]);
+    assert.match(delta.sections?.model ?? "", /faux-2/);
+    assert.doesNotMatch(delta.sections?.model ?? "", /faux-1/);
+  } finally {
+    await f.close();
   }
 });

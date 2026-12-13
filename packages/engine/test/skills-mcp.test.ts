@@ -223,7 +223,7 @@ test("non-blocking Engine.open with slow MCP server, role filtering, and MCP log
     let workerTools: string[] = [];
     const brain: FauxResponseFactory = (context) => {
       const tools = getCurrentTools(context.messages).map((t) => t.name);
-      if (getCurrentSystemPrompt(context.messages).includes("You are the Worker for one Ticket.")) {
+      if (getCurrentSystemPrompt(context.messages).includes("<worker-role>")) {
         workerTools = tools;
         return fauxAssistantMessage("worker-done");
       }

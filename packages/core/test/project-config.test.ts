@@ -131,7 +131,7 @@ test("changing workspaces in project config updates router cwd, rediscovery, and
 async function renderAgentSections(project: ProjectHandle, conversation: Conversation) {
   const agent = await conversation.agent(BACKGROUND_CONTEXT);
   const sections: Record<string, string | undefined> = {};
-  for (const key of ["tools", "rules", "skills"]) {
+  for (const key of ["tools", "rules", "skills", "codemode"]) {
     const entry = agent.sections.find((section) => section.key === key);
     sections[key] = await entry?.render(
       { conversationId: conversation.id, agent, env: undefined, shown: {}, read: project.harness },
@@ -165,9 +165,11 @@ test("live tool policy reconfigures existing Workers, prompts, and newly dispatc
     assert.ok(firstConversation);
     await firstConversation.waitForIdle(BACKGROUND_CONTEXT);
     const initial = await renderAgentSections(project, firstConversation);
-    for (const name of ["read", "write", "edit", "bash"]) {
+    for (const name of ["read", "write", "edit", "bash", "tasks", "ticket", "codemode"]) {
       assert.ok(toolNames(initial.agent).includes(name), `initial Worker offers ${name}`);
     }
+    assert.match(initial.sections.rules ?? "", /bash.*ls, rg, find/i);
+    assert.doesNotMatch(initial.sections.rules ?? "", /api\(|nested ls|powershell/i);
     for (const name of ["powershell", "ls", "find", "grep"]) {
       assert.equal(toolNames(initial.agent).includes(name), false, `default disables ${name}`);
       assert.equal(
@@ -267,6 +269,27 @@ test("live tool policy reconfigures existing Workers, prompts, and newly dispatc
     assert.ok(toolNames(inherited.agent).includes("grep"));
     assert.equal(toolNames(inherited.agent).includes("ls"), false);
 
+    config.update((current) => ({
+      ...current,
+      toolPolicy: { worker: { grep: false, tasks: false } },
+    }));
+    await project.configApplied();
+    const limited = await renderAgentSections(project, firstConversation);
+    assert.ok(toolNames(limited.agent).includes("codemode"));
+    assert.equal(
+      limited.agent.callable.some((tool) => tool.name === "grep" || tool.name === "tasks"),
+      false,
+    );
+    assert.match(limited.sections.codemode ?? "", /\bfind\b/);
+    assert.doesNotMatch(limited.sections.codemode ?? "", /\bgrep\b|\btasks\b/);
+    assert.doesNotMatch(limited.sections.rules ?? "", /\bgrep\b|\btasks\b/);
+    config.update((current) => ({ ...current, toolPolicy: { worker: { codemode: false } } }));
+    await project.configApplied();
+    const direct = await renderAgentSections(project, firstConversation);
+    assert.equal(direct.sections.codemode, undefined);
+    assert.doesNotMatch(direct.sections.rules ?? "", /codemode|api\(/i);
+    assert.match(direct.sections.rules ?? "", /bash.*ls, rg, find/i);
+    assert.ok(toolNames(direct.agent).includes("bash"));
     config.update((current) => ({ ...current, toolPolicy: undefined }));
     await project.configApplied();
     const reset = await renderAgentSections(project, project.root);

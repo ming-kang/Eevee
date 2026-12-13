@@ -41,10 +41,7 @@ function readTool(images: ImageProcessor | undefined, guard?: ReturnType<typeof 
   const read = createReadTool({ images: images ?? lazyPhotonImages() });
   return withToolPromptMeta(guard?.read(read) ?? read, {
     promptSnippet: "Read file contents",
-    promptGuidelines: [
-      "Use read to inspect files directly.",
-      "Use offset and limit for large files instead of loading them whole.",
-    ],
+    promptGuidelines: ["Use read for file contents, with offset and limit for large files."],
   });
 }
 
@@ -59,16 +56,13 @@ export function createCodingToolsExtension(options: CodingToolsOptions = {}) {
   const guard = createWriteGuard();
   const writeTool = withToolPromptMeta(guard.write(createWriteTool()), {
     promptSnippet: "Create or overwrite files",
-    promptGuidelines: [
-      "Use write only for new files or complete rewrites; prefer edit for changes to existing files.",
-    ],
+    promptGuidelines: ["Use write for new files or complete rewrites of files you have read."],
   });
   const editTool = withToolPromptMeta(createEditTool(), {
     promptSnippet:
       "Make precise file edits with exact text replacement, including multiple disjoint edits in one call",
     promptGuidelines: [
-      "Use edit for targeted changes and batch edits to one file in a single call.",
-      "Each edits[].oldText must exactly and uniquely match the original file. Keep matches short and non-overlapping; merge nearby changes without including large unchanged regions.",
+      "Batch targeted edits to one file in one call. Keep each oldText match short, unique and non-overlapping.",
     ],
   });
   const bashTool = withToolPromptMeta(createBashTool(options.bash), {

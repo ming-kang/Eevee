@@ -312,7 +312,7 @@ export function createTasksTool(manager: TaskManager) {
   return withToolPromptMeta(
     defineTool({
       name: TASKS_TOOL_NAME,
-      description: `Inspect and control background tasks started by bash or powershell. list shows active and recent finished background tasks; read returns a task's output (${TASK_READ_MIN_BYTES}..${TASK_READ_MAX_BYTES} bytes, default ${TASK_READ_DEFAULT_BYTES}, tail mode, with sinceBytes/endByte cursors and filter/contextLines search); kill stops an active task.`,
+      description: `Inspect and control background tasks. list shows active and recent finished background tasks; read returns a task's output (${TASK_READ_MIN_BYTES}..${TASK_READ_MAX_BYTES} bytes, default ${TASK_READ_DEFAULT_BYTES}, tail mode, with sinceBytes/endByte cursors and filter/contextLines search); kill stops an active task.`,
       parameters: obj(
         {
           action: StringEnum(["list", "read", "kill"] as const, {
@@ -404,9 +404,8 @@ export function createTasksTool(manager: TaskManager) {
     {
       promptSnippet: "List, read, or stop background tasks",
       promptGuidelines: [
-        "tasks cannot start work: start background work with bash or powershell (background: true), then continue independent work while it runs.",
-        "Never poll tasks with repeated list or read calls. End your turn or continue independent work while background tasks run; you are notified automatically when a task finishes.",
-        "Use tasks to read output with mode (head or tail), bytes, sinceBytes, endByte, or filter/contextLines instead of reloading whole logs.",
+        "Never poll tasks. Continue independent work or end the turn while waiting for completion notices.",
+        "Read only the output you need with sinceBytes, endByte, or filter and contextLines.",
       ],
     },
   );

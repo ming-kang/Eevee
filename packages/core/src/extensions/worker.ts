@@ -34,7 +34,7 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
     defineTool({
       name: "ticket",
       description:
-        "Read your Ticket, update progress, to-dos or outcome, or send the Router a question or finding while you keep working.",
+        "The opening message supplies your Ticket. Read it for changed or missing details, update to-dos and meaningful progress, or send the Router a question or finding while you keep working.",
       parameters: obj({
         action: StringEnum(["read", "update", "send"] as const, {
           description: "read or update your Ticket, or send a message to the Router",
@@ -105,7 +105,7 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
         }
       },
     }),
-    { promptSnippet: "Read or update your Ticket, or message the Router" },
+    { promptSnippet: "Manage this Ticket or message the Router" },
   );
 
   const reportTask = defineTask<{ answer: EntryId; first?: EntryId }, { phase: "deliver" }, null>({

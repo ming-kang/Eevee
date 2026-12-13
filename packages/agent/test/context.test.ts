@@ -162,9 +162,13 @@ test("createBaseExtension exposes sections in order and renders preamble, cwd, a
     assert.equal(extension.name, "eevee.base");
     assert.deepEqual(
       (extension.sections ?? []).map((entry) => entry.key),
-      ["preamble", "tools", "rules", "cwd", "agent-context", "skills"],
+      ["preamble", "tools", "rules", "model", "cwd", "agent-context", "skills"],
     );
     const input = promptInput(dir, ["read", "bash"]);
+    assert.equal(
+      await sectionByKey(extension, "model").render(input, BACKGROUND_CONTEXT),
+      undefined,
+    );
     const preamble = await sectionByKey(extension, "preamble").render(input, {} as never);
     assert.ok(preamble?.includes("Eevee"));
     assert.equal(
@@ -292,9 +296,9 @@ test("Router readonly and codemode tools produce structural tools/rules without 
   const tools = [dummyTool("bash"), codemode];
   assert.match(renderToolsSection(tools) ?? "", /^- codemode: /m);
   const rules = renderRulesSection(tools) ?? "";
-  assert.ok(rules.includes("await tools.<name>(args)"));
-  assert.equal(rules.includes("Use bash for file operations"), false);
-  assert.equal(rules.includes("inspect"), false);
+  assert.match(rules, /codemode.*batch.*chain.*filter/i);
+  assert.match(rules, /bash.*ls, rg, find/i);
+  assert.doesNotMatch(rules, /api\(|nested ls|tools\.<name>/);
 });
 
 test("Worker coding tools + tasks + PowerShell produce structural wrapped tool metadata", async () => {
