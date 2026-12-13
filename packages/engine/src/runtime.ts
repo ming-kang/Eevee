@@ -1,4 +1,4 @@
-export const ENGINE_VERSION = "0.0.3";
+export const ENGINE_VERSION = "0.0.4";
 export {
   type DataDirLayout,
   dataDirLayout,

@@ -1,6 +1,6 @@
 {
   "name": "@eevee/engine",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "private": true,
   "description": "Local Eevee daemon: multi-project hosting, MCP connections, auth/models store, and HTTP/SSE API.",
   "type": "module",
@@ -26,10 +26,10 @@
     "@earendil-works/pi-durable": "1.10.0",
     "@earendil-works/pi-mcp": "1.10.0",
     "@earendil-works/pi-schema": "1.10.0",
-    "@eevee/agent": "0.0.3",
-    "@eevee/core": "0.0.3",
-    "@eevee/mcp": "0.0.3",
-    "@eevee/memory": "0.0.3",
-    "@eevee/protocol": "0.0.3"
+    "@eevee/agent": "0.0.4",
+    "@eevee/core": "0.0.4",
+    "@eevee/mcp": "0.0.4",
+    "@eevee/memory": "0.0.4",
+    "@eevee/protocol": "0.0.4"
   }
 }

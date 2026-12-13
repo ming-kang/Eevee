@@ -4,15 +4,17 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 
 ## [Unreleased]
 
+## [0.0.4] - 2026-12-13
+
 ### Added
 - Send screenshots, reference workspace files with `@`, and use Skills, prompt templates and `/compact` in a Worker's conversation. While an agent is busy, choose the clock or press `Alt+Enter` to send after the current turn.
 - Workers can report a running service or a blocker without waiting for background processes to exit. The task stays available in the Ticket.
 - Workers can ask the Router a question or share a finding while they keep working. Worker messages link back to their Ticket and wait for a break in the current chat.
-- Ordered send gates in the Router composer: blocked, image-incapable-model, too-long-with-full-attachments, and attaching reasons now surface as a specific tip anchored to the send button (flashing for 2s when the disabled button is pressed, without shifting the composer) instead of a silently disabled button, while an empty draft stays silently disabled; very long messages are sent as a file attachment.
-- Send shortcut preference in Settings → General (`Enter` or `Mod+Enter`; touch devices always use `Mod+Enter`), plus a global `Mod+Shift+Backspace` shortcut to stop the Router.
+- The send button explains what needs attention, such as an attachment still uploading or a model that cannot read images. Long pastes appear as attachments.
+- Choose `Enter` or `Mod+Enter` to send in Settings → General. `Mod+Shift+Backspace` stops the active Router or Worker conversation.
 - Tool rows now name their operand (file basename, search pattern, MCP server/tool), show per-step duration for slower calls, and groups containing waiting or failed steps reopen automatically.
-- Live phase labels are debounced so Thinking/Running/Generating no longer flicker, the live Worked steps pane only auto-scrolls while pinned to the bottom, and off-screen shine animations pause via IntersectionObserver.
-- Hover states for buttons, rows, and pickers now also apply while their popup is open (`can-hover-or-open`), fixing sticky hover on touch devices.
+- Live phase labels flicker less, and the Worked pane keeps your place when you scroll up to inspect earlier steps.
+- Buttons and pickers stay highlighted while their popup is open, including on touch screens.
 - Attention badge in the tab title counts pending Inbox items across projects, with opt-in browser notifications (Settings → General) when Inbox needs attention or a Ticket finishes or fails while the tab is hidden.
 - Known provider hosts in the Custom provider form now auto-fill display name, provider ID, and API type from presets (OpenAI, Anthropic, Google AI, DeepSeek, Moonshot, and more), with manual edits respected.
 - Queued Router messages now live in a foldable tray above the composer: edit one in place (your draft is stashed and restored on send), remove it, or cancel an edit back to a detached row you can re-send. Message meta rows also show total tokens.
@@ -22,7 +24,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Thinking level chips in the model editor: all seven levels stay on one row, disabled levels are struck through, and clicking a level enables it and opens inline effort mapping.
 - Board tickets can be reordered from the keyboard with `Alt`+`↑`/`↓` on the drag grip (persisted like dragging; pinned tickets stay on top), the right pane collapses by dragging its sash past the threshold and `Esc` during a sash drag restores the starting widths, and the composer footer compresses in tiers as the conversation pane narrows.
 - Diff views show `+n −n` counts with a copy-whole-patch button, and the read-only code view gains copy and line-wrap controls. Image previews clamp panning at the edges and toggle zoom on double-click.
-- Ticket timeline: a Ticket's detail view lists each run's events (status changes, queue position, messages, checked to-dos, background tasks, reports and Today mentions), and Board cards show the latest event with its relative time. Opening a Ticket clears its failed-task marker.
+- Open a Ticket's timeline to see messages, to-do updates, background tasks and reports grouped by run. A service that ends later stays with the run that started it.
 - Today lines can be quoted into the Router's composer with their date and id, without sending or changing anything. Ctrl/⌘+Enter on a line cycles plain → to-do → done → plain, the row's checkbox icon adds or removes the to-do state, and the add field's plus icon toggles add-as-to-do. A single resolved `@tk-…` line shows as its Ticket chip, with a pencil to edit the text. If the Router edits a line you are typing in, you can keep yours or take the Router's.
 - Worker reports shown to the Router now name the remaining unchecked to-dos (and the blocker for blocked runs) instead of only the final reply.
 - The Router's background tasks appear in a strip above the composer, and task notices in the transcript link to their task.
@@ -42,7 +44,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - **Breaking:** a failed Worker run no longer creates an Inbox failure item; the Router gets a one-line failure notice and decides whether to retry, rewrite the Ticket or ask the user.
 - **Breaking:** titled Markdown Notes are replaced by Today, one outline page per day with nested lines and to-dos that the Router reads and edits with `today`. Existing Notes are not migrated.
 - **Breaking:** project updates arrive as an event stream. `GET /projects/:projectId/events` (resumable with `Last-Event-ID` or `?after=`) replaces `/state/stream` and `/tasks/stream`; `ProjectState` carries `seq` instead of `version`, lists Ticket summaries, and drops `quiescent`. New routes: `GET /tickets/:ticketId/events` and `POST /tickets/:ticketId/seen`.
-- The Board is labelled 黑板 in the Chinese UI, and Ticket cards show their running and failed background task counts. When the project-wide background task limit is hit, the error names each task's Ticket or the Router.
+- The Board is labelled 黑板 in Chinese. When the project reaches its background task limit, the error identifies which Tickets or Router tasks are using the slots.
 - A pending Router question now appears as a card directly above the composer, so single questions can be answered without leaving the conversation; the full Inbox pane stays one click away for everything else.
 - Replaced the raw JSON textarea in MCP settings with a structured server form (transport, command/args/env/cwd or URL/headers, exposure, description, enabled); unrecognized advanced fields are preserved on save.
 - Polished Tickets creation with an always-ready quick-add input, expandable description and Worker profile selector, `Enter` continuous entry, `Mod+Enter` create-and-open, and `Esc` cancel.
@@ -51,12 +53,11 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Worked groups summarize what happened ("Ran 2 commands, read 3 files · 2s") instead of a step count, show the running step while live, and flag failed steps. Steps are one-line rows that expand on click, so file reads and command output no longer fill the transcript.
 - Worker reports in the Router conversation read as cards: the Ticket title and status lead, the raw report heading is gone, and edited files appear as chips that open the file.
 - Long code blocks collapse after 20 lines with a "Show N more lines" control.
-- Ticket cards keep only the title and status on the first line; to-do progress, usage and the latest event share one meta row, and the drag grip and pin no longer reserve space. The Ticket detail shows status, to-dos, usage and model under the title, fixes the to-do checklist layout, labels the progress note, and swaps the Quote link for copy and reply actions.
+- Ticket details show status, to-do progress, usage and model together under the title, with copy and reply actions on reports.
 - Settings → General separates section labels from rows and uses a switch for system notifications; role rows in Settings → Models put the role name first.
-- Long chats get a turn rail on the right edge: one tick per question marks where you are, and hovering a tick previews the question and answer before jumping to it.
 - On touch devices, message actions (copy, reply, retry) stay visible below each message instead of waiting for hover.
 - Inbox questions show options as selectable cards with the Router's recommendation marked, and the free-text field reads "Other…". Your answers appear in the conversation as a question-and-answer card instead of the raw notice text, and the Inbox pane matches the chat width.
-- Settings → Providers keeps a single primary action per view, with lighter header actions; Settings → Skills shows each skill's description and explains the Model / User / Disable modes on hover; Settings → MCP shows the server form only when adding or editing a server.
+- Settings → Providers keeps a single primary action per view, with lighter header actions; Settings → Skills shows each skill's description and explains the Auto / Manual / Off modes on hover; Settings → MCP shows the server form only when adding or editing a server.
 - The composer is one row: attach, message, send. The model picker moved out of it (pick the Router model in Settings → Models) and the hint line below it is gone. The Ticket composer uses the same style.
 - The context ring in the composer opens a small read-out: tokens used against the auto-compact threshold over a thin bar. The model window line and the Memory shortcut are gone.
 - What the model reads is plainer: Inbox notices and the `ask_user` result no longer carry internal Inbox ids, compaction inputs show tool calls as readable text instead of JSON, and `ask_user`'s code mode result drops the full Inbox item.
