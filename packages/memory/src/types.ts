@@ -1,16 +1,14 @@
-export const MEMORY_SOURCES = ["user", "assistant", "inbox", "report"] as const;
-export type MemorySource = (typeof MEMORY_SOURCES)[number];
+import type { MemoryOrder, MemoryReportRef, MemorySource } from "@eevee/protocol";
 
-export type MemoryReportStatus = "review" | "blocked" | "failed" | "stopped";
-
-export type MemoryReportRef = {
-  readonly status: MemoryReportStatus;
-  readonly conversationId: number;
-  readonly answerEntryId?: number;
-};
+export {
+  MEMORY_SOURCES,
+  type MemoryOrder,
+  type MemoryReportRef,
+  type MemoryReportStatus,
+  type MemorySource,
+} from "@eevee/protocol";
 
 export type MemoryLeafDraft = {
-  readonly sourceKey: string;
   readonly entryId: number;
   readonly source: MemorySource;
   readonly at: number;
@@ -22,7 +20,6 @@ export type MemoryLeafDraft = {
 
 export type MemoryLeaf = MemoryLeafDraft & {
   readonly id: number;
-  readonly tokens: number;
 };
 
 export type MemoryLeafStatus = {
@@ -31,8 +28,6 @@ export type MemoryLeafStatus = {
   readonly cursorEntryId: number;
   readonly projectionVersion: number;
 };
-
-export type MemoryOrder = "newest" | "oldest";
 
 export type MemoryLeafScan = {
   readonly sources?: readonly MemorySource[];

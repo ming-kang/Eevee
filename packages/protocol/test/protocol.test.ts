@@ -88,6 +88,16 @@ import {
   type McpStateResponse,
   McpStateResponseSchema,
   McpStdioServerConfigSchema,
+  MEMORY_SEARCH_DEFAULT_LIMIT,
+  MEMORY_SEARCH_MAX_LIMIT,
+  MEMORY_SOURCES,
+  MEMORY_ZOOM_MAX_AROUND,
+  MemoryNodeFormSchema,
+  MemoryNodeStateSchema,
+  MemoryReportStatusSchema,
+  MemorySearchQuerySchema,
+  MemoryZoomNodeSchema,
+  MemoryZoomQuerySchema,
   ModelDetailSchema,
   ModelEntryConfigSchema,
   ModelInfoSchema,
@@ -2543,4 +2553,62 @@ test("MCP and skills PATCH schemas enforce REST request contracts", () => {
   assert.equal(checkPatchSkills.check({ entries: {} }), true);
   assert.equal(checkPatchSkills.check({ entries: { commit: "invalid" } }), false);
   assert.equal(checkPatchSkills.check({}), false);
+});
+
+test("memory schemas export shared constants and validate MemoryZoomNode head/text shape", () => {
+  assert.deepEqual(MEMORY_SOURCES, ["user", "assistant", "inbox", "report"]);
+  assert.equal(MEMORY_SEARCH_DEFAULT_LIMIT, 20);
+  assert.equal(MEMORY_SEARCH_MAX_LIMIT, 50);
+  assert.equal(MEMORY_ZOOM_MAX_AROUND, 10);
+
+  for (const status of ["review", "blocked", "failed", "stopped"]) {
+    assert.equal(compile(MemoryReportStatusSchema).check(status), true);
+  }
+  assert.equal(compile(MemoryReportStatusSchema).check("done"), false);
+
+  for (const state of ["ready", "pending", "blocked"]) {
+    assert.equal(compile(MemoryNodeStateSchema).check(state), true);
+  }
+  for (const form of ["raw", "concat", "summary"]) {
+    assert.equal(compile(MemoryNodeFormSchema).check(form), true);
+  }
+
+  const checkNode = compile(MemoryZoomNodeSchema);
+  assert.equal(
+    checkNode.check({
+      span: "0+2",
+      head: "0+2 12-01 09:00–09:01",
+      text: "summary text",
+      state: "ready",
+      form: "summary",
+    }),
+    true,
+  );
+  assert.equal(
+    checkNode.check({
+      span: "4+1",
+      head: "4+1 12-01 09:04 user",
+      text: "[pending summary] preview",
+      state: "pending",
+    }),
+    true,
+  );
+  assert.equal(
+    checkNode.check({
+      span: "0+2",
+      from: 0,
+      to: 1,
+      state: "ready",
+      line: "0+2 | old",
+    }),
+    false,
+  );
+
+  const checkSearch = compile(MemorySearchQuerySchema);
+  assert.equal(checkSearch.check({ limit: MEMORY_SEARCH_MAX_LIMIT }), true);
+  assert.equal(checkSearch.check({ limit: MEMORY_SEARCH_MAX_LIMIT + 1 }), false);
+
+  const checkZoom = compile(MemoryZoomQuerySchema);
+  assert.equal(checkZoom.check({ span: "0+1", around: MEMORY_ZOOM_MAX_AROUND }), true);
+  assert.equal(checkZoom.check({ span: "0+1", around: MEMORY_ZOOM_MAX_AROUND + 1 }), false);
 });

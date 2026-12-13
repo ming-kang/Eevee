@@ -142,7 +142,7 @@ export const CompactionUsageDoc = defineDoc<CompactionUsageState>({
 
 export type MemorySummariesState = {
   projectionVersion: number;
-  summaries: Record<string, { text: string; tokens: number; at: number }>;
+  summaries: Record<string, string>;
   failures: Record<string, { count: number; nextRetryAt: number; lastError: string }>;
   usage: Record<string, JsonRepresentation<Usage>>;
 };

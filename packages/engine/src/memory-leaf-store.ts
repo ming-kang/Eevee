@@ -1,5 +1,5 @@
 import { rmSync } from "node:fs";
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
 import {
   assertBatchContinues,
   type MemoryLeaf,
@@ -11,16 +11,14 @@ import {
   type MemorySource,
 } from "@eevee/memory";
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 type LeafRow = {
   id: number;
-  source_key: string;
   entry_id: number;
   source: string;
   at: number;
   text: string;
-  tokens: number;
   ticket_ids_json: string;
   inbox_id: string | null;
   report_status: string | null;
@@ -29,17 +27,15 @@ type LeafRow = {
 };
 
 const COLUMNS =
-  "leaves.id, source_key, entry_id, source, at, text, tokens, ticket_ids_json, inbox_id, report_status, report_conversation_id, report_answer_entry_id";
+  "leaves.id, entry_id, source, at, text, ticket_ids_json, inbox_id, report_status, report_conversation_id, report_answer_entry_id";
 
 function leafFromRow(row: LeafRow): MemoryLeaf {
   return {
     id: row.id,
-    sourceKey: row.source_key,
     entryId: row.entry_id,
     source: row.source as MemorySource,
     at: row.at,
     text: row.text,
-    tokens: row.tokens,
     ticketIds: JSON.parse(row.ticket_ids_json) as string[],
     ...(row.inbox_id === null ? {} : { inboxId: row.inbox_id }),
     ...(row.report_status === null || row.report_conversation_id === null
@@ -60,12 +56,10 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS leaves (
     id INTEGER PRIMARY KEY,
-    source_key TEXT UNIQUE NOT NULL,
     entry_id INTEGER NOT NULL,
     source TEXT NOT NULL,
     at INTEGER NOT NULL,
     text TEXT NOT NULL,
-    tokens INTEGER NOT NULL,
     ticket_ids_json TEXT NOT NULL,
     inbox_id TEXT,
     report_status TEXT,
@@ -109,6 +103,14 @@ function removeDatabase(path: string): void {
 export class SqliteMemoryLeafStore implements MemoryLeafStore {
   readonly path: string;
   readonly #db: DatabaseSync;
+  readonly #stmtGetMeta: StatementSync;
+  readonly #stmtSetMeta: StatementSync;
+  readonly #stmtCountLeaves: StatementSync;
+  readonly #stmtGetLeaf: StatementSync;
+  readonly #stmtGetLeaves: StatementSync;
+  readonly #stmtCountBefore: StatementSync;
+  readonly #stmtInsertLeaf: StatementSync;
+  readonly #stmtInsertTicket: StatementSync;
   #status: MemoryLeafStatus;
   #closed = false;
 
@@ -122,26 +124,38 @@ export class SqliteMemoryLeafStore implements MemoryLeafStore {
       db = openDatabase(path);
     }
     this.#db = db;
+    this.#stmtGetMeta = db.prepare("SELECT value FROM meta WHERE key = ?");
+    this.#stmtSetMeta = db.prepare(
+      "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    );
+    this.#stmtCountLeaves = db.prepare("SELECT COUNT(*) AS n FROM leaves");
+    this.#stmtGetLeaf = db.prepare(`SELECT ${COLUMNS} FROM leaves WHERE id = ?`);
+    this.#stmtGetLeaves = db.prepare(
+      `SELECT ${COLUMNS} FROM leaves WHERE id >= ? AND id < ? ORDER BY id`,
+    );
+    this.#stmtCountBefore = db.prepare("SELECT COUNT(*) AS n FROM leaves WHERE entry_id < ?");
+    this.#stmtInsertLeaf = db.prepare(`
+      INSERT INTO leaves (id, entry_id, source, at, text, ticket_ids_json,
+        inbox_id, report_status, report_conversation_id, report_answer_entry_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    this.#stmtInsertTicket = db.prepare(
+      "INSERT OR IGNORE INTO leaf_tickets (ticket_id, leaf_id) VALUES (?, ?)",
+    );
     this.#status = this.#readStatus();
   }
 
   #meta(key: string): number | undefined {
-    const row = this.#db.prepare("SELECT value FROM meta WHERE key = ?").get(key) as
-      | { value: number }
-      | undefined;
+    const row = this.#stmtGetMeta.get(key) as { value: number } | undefined;
     return row?.value;
   }
 
   #setMeta(key: string, value: number): void {
-    this.#db
-      .prepare(
-        "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-      )
-      .run(key, value);
+    this.#stmtSetMeta.run(key, value);
   }
 
   #readStatus(): MemoryLeafStatus {
-    const count = this.#db.prepare("SELECT COUNT(*) AS n FROM leaves").get() as { n: number };
+    const count = this.#stmtCountLeaves.get() as { n: number };
     return {
       ready: this.#meta("rebuild_done") === 1,
       leafCount: Number(count.n),
@@ -156,17 +170,16 @@ export class SqliteMemoryLeafStore implements MemoryLeafStore {
 
   getLeaf(id: number): MemoryLeaf | undefined {
     if (this.#closed) return undefined;
-    const row = this.#db.prepare(`SELECT ${COLUMNS} FROM leaves WHERE id = ?`).get(id) as
-      | LeafRow
-      | undefined;
+    const row = this.#stmtGetLeaf.get(id) as LeafRow | undefined;
     return row === undefined ? undefined : leafFromRow(row);
   }
 
   getLeaves(startId: number, count: number): MemoryLeaf[] {
     if (this.#closed || count <= 0) return [];
-    const rows = this.#db
-      .prepare(`SELECT ${COLUMNS} FROM leaves WHERE id >= ? AND id < ? ORDER BY id`)
-      .all(Math.max(0, startId), startId + count) as unknown as LeafRow[];
+    const rows = this.#stmtGetLeaves.all(
+      Math.max(0, startId),
+      startId + count,
+    ) as unknown as LeafRow[];
     return rows.map(leafFromRow);
   }
 
@@ -203,41 +216,29 @@ export class SqliteMemoryLeafStore implements MemoryLeafStore {
 
   countBeforeEntry(entryId: number): number {
     if (this.#closed) return 0;
-    const row = this.#db
-      .prepare("SELECT COUNT(*) AS n FROM leaves WHERE entry_id < ?")
-      .get(entryId) as { n: number };
+    const row = this.#stmtCountBefore.get(entryId) as { n: number };
     return Number(row.n);
   }
 
   appendBatch(batch: MemoryLeafBatch): void {
     if (this.#closed) return;
     assertBatchContinues(this.#status, batch);
-    const insertLeaf = this.#db.prepare(`
-      INSERT INTO leaves (id, source_key, entry_id, source, at, text, tokens, ticket_ids_json,
-        inbox_id, report_status, report_conversation_id, report_answer_entry_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    const insertTicket = this.#db.prepare(
-      "INSERT OR IGNORE INTO leaf_tickets (ticket_id, leaf_id) VALUES (?, ?)",
-    );
     this.#db.exec("BEGIN IMMEDIATE");
     try {
       for (const leaf of batch.leaves) {
-        insertLeaf.run(
+        this.#stmtInsertLeaf.run(
           leaf.id,
-          leaf.sourceKey,
           leaf.entryId,
           leaf.source,
           leaf.at,
           leaf.text,
-          leaf.tokens,
           JSON.stringify(leaf.ticketIds),
           leaf.inboxId ?? null,
           leaf.report?.status ?? null,
           leaf.report?.conversationId ?? null,
           leaf.report?.answerEntryId ?? null,
         );
-        for (const ticketId of leaf.ticketIds) insertTicket.run(ticketId, leaf.id);
+        for (const ticketId of leaf.ticketIds) this.#stmtInsertTicket.run(ticketId, leaf.id);
       }
       this.#setMeta("cursor_entry_id", batch.cursorEntryId);
       this.#setMeta("rebuild_done", batch.ready ? 1 : 0);

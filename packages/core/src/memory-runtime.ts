@@ -1,19 +1,17 @@
 import type { Context } from "@earendil-works/chord/context";
-import { type AssistantMessage, contentText } from "@earendil-works/pi-ai";
-import {
-  type CommitObservation,
-  CompactionEntry,
-  type Conversation,
-  type ConversationId,
-  type Cursor,
-  type EntryId,
-  type EntryRecord,
-  type Harness,
+import { contentText } from "@earendil-works/pi-ai";
+import type {
+  CommitObservation,
+  Conversation,
+  ConversationId,
+  EntryId,
+  Harness,
 } from "@earendil-works/pi-durable";
 import {
   Dreamer,
-  type DreamerStatus,
+  findLatestMemoryView,
   type MemoryAccess,
+  type MemoryEntryView,
   MemoryForest,
   type MemoryLeaf,
   type MemoryLeafStore,
@@ -21,61 +19,42 @@ import {
   type MemorySearchInput,
   type MemorySearchResult,
   type MemoryZoomInput,
-  type MemoryZoomNode,
   type MemoryZoomResult,
-  memoryViewBlocks,
+  memoryViewOfEntry,
   type Summarize,
   searchMemory,
   storeLeafReader,
   topNodes,
   zoomMemory,
 } from "@eevee/memory";
+import type {
+  MemoryCompactionView,
+  MemoryOverviewResponse,
+  MemoryReportReply,
+  RouterMemoryStatus,
+} from "@eevee/protocol";
 import { MEMORY_INGEST_PAGE, MemoryIngest } from "./memory-ingest.ts";
 import type { RouterMemorySummaries } from "./memory-summaries.ts";
 import { usageTotals } from "./usage.ts";
 
+export type {
+  MemoryCompactionView,
+  MemoryReportReply,
+  RouterMemoryStatus,
+} from "@eevee/protocol";
+
 export const MEMORY_SYNC_DEBOUNCE_MS = 250;
 
-export type RouterMemoryStatus = DreamerStatus & {
-  readonly ready: boolean;
-  readonly leafCount: number;
-};
+export type RouterMemoryOverview = MemoryOverviewResponse;
 
-export type MemoryCompactionView = {
-  readonly entryId: number;
-  readonly at: number;
-  readonly lines: string[];
-  readonly opening?: string;
-};
-
-export type RouterMemoryOverview = {
-  readonly status: RouterMemoryStatus;
-  readonly usage: { readonly totalTokens: number; readonly cost: number };
-  readonly nodes: MemoryZoomNode[];
-  readonly lastView?: MemoryCompactionView;
-};
-
-function compactionView(entry: EntryRecord): MemoryCompactionView | undefined {
-  if (!CompactionEntry.is(entry)) return undefined;
-  const message = entry.model?.find((item) => item.role === "user");
-  if (message?.role !== "user") return undefined;
-  const blocks = memoryViewBlocks(contentText(message.content));
-  return blocks === undefined ? undefined : { entryId: entry.id, at: message.timestamp, ...blocks };
+function toCompactionView(view: MemoryEntryView): MemoryCompactionView {
+  return {
+    entryId: view.entryId,
+    at: view.at,
+    lines: view.lines,
+    ...(view.opening === undefined ? {} : { opening: view.opening }),
+  };
 }
-
-export type MemoryReportReply = {
-  readonly leafId: number;
-  readonly conversationId: number;
-  readonly entryId: number;
-  readonly at: number;
-  readonly text: string;
-};
-
-const replyText = (message: AssistantMessage): string =>
-  message.content
-    .flatMap((block) => (block.type === "text" ? [block.text] : []))
-    .join("\n\n")
-    .trim();
 
 export type RouterMemoryOptions = {
   readonly harness: Harness;
@@ -100,8 +79,10 @@ export class RouterMemory implements MemoryAccess {
   readonly #root: Conversation;
   readonly #harness: Harness;
   readonly #listeners = new Set<() => void>();
+  #dirty = true;
+  #syncing: Promise<void> | undefined;
   #lastView: MemoryCompactionView | undefined;
-  #viewScannedTo = 0;
+  #viewLoaded = false;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #closed = false;
 
@@ -131,12 +112,20 @@ export class RouterMemory implements MemoryAccess {
     });
     this.#observation = harness.observeCommits({
       advance: (publication) => {
-        if (
-          publication.changes.some(
-            (change) => change.type === "entry" && change.value.conversationId === root.id,
-          )
-        )
+        let sawRootEntry = false;
+        for (const change of publication.changes) {
+          if (change.type !== "entry" || change.value.conversationId !== root.id) continue;
+          sawRootEntry = true;
+          const view = memoryViewOfEntry(change.value);
+          if (view !== undefined) {
+            this.#lastView = toCompactionView(view);
+            this.#viewLoaded = true;
+          }
+        }
+        if (sawRootEntry) {
+          this.#dirty = true;
           this.request();
+        }
       },
       end: () => undefined,
     });
@@ -151,7 +140,7 @@ export class RouterMemory implements MemoryAccess {
     if (this.#closed || this.#timer !== undefined) return;
     this.#timer = setTimeout(() => {
       this.#timer = undefined;
-      this.sync(this.#context).catch((error: unknown) => {
+      this.#syncIfDirty(this.#context).catch((error: unknown) => {
         if (!this.#closed) this.#options.onError?.(error);
       });
     }, MEMORY_SYNC_DEBOUNCE_MS);
@@ -159,10 +148,36 @@ export class RouterMemory implements MemoryAccess {
 
   async sync(context: Context): Promise<void> {
     if (this.#closed) return;
-    const added = await this.ingest.sync(context);
-    if (added > 0 && !this.#closed) {
-      this.dreamer.wake();
-      this.#changed();
+    this.#dirty = false;
+    const run = this.ingest.sync(context).then(
+      (added) => {
+        if (added > 0 && !this.#closed) {
+          this.dreamer.wake();
+          this.#changed();
+        }
+      },
+      (error) => {
+        this.#dirty = true;
+        throw error;
+      },
+    );
+    this.#syncing = run;
+    try {
+      await run;
+    } finally {
+      if (this.#syncing === run) this.#syncing = undefined;
+    }
+  }
+
+  async #syncIfDirty(context: Context): Promise<void> {
+    while (!this.#closed) {
+      if (this.#dirty || !this.store.status().ready) {
+        await this.sync(context);
+        return;
+      }
+      const syncing = this.#syncing;
+      if (syncing === undefined) return;
+      await syncing.catch(() => undefined);
     }
   }
 
@@ -201,17 +216,17 @@ export class RouterMemory implements MemoryAccess {
   }
 
   async search(input: MemorySearchInput, context: Context): Promise<MemorySearchResult> {
-    await this.sync(context);
+    await this.#syncIfDirty(context);
     return searchMemory(this.store, input);
   }
 
   async zoom(input: MemoryZoomInput, context: Context): Promise<MemoryZoomResult> {
-    await this.sync(context);
+    await this.#syncIfDirty(context);
     return zoomMemory(this.store, this.forest, input);
   }
 
   async overview(context: Context): Promise<RouterMemoryOverview> {
-    await this.sync(context);
+    await this.#syncIfDirty(context);
     const status = this.status();
     const lastView = await this.latestView(context);
     return {
@@ -223,7 +238,7 @@ export class RouterMemory implements MemoryAccess {
   }
 
   async reportReply(leafId: number, context: Context): Promise<MemoryReportReply> {
-    await this.sync(context);
+    await this.#syncIfDirty(context);
     const report = this.store.getLeaf(leafId)?.report;
     const entryId = report?.answerEntryId;
     if (report === undefined || entryId === undefined)
@@ -249,29 +264,19 @@ export class RouterMemory implements MemoryAccess {
       conversationId: report.conversationId,
       entryId,
       at: message.timestamp,
-      text: replyText(message),
+      text: contentText(message.content).trim(),
     };
   }
 
   async latestView(context: Context): Promise<MemoryCompactionView | undefined> {
-    const after = this.#viewScannedTo;
-    let cursor: Cursor | undefined;
-    do {
-      const page = await this.#root.entries(
-        { minEntryId: (after + 1) as EntryId, order: "descending" },
-        MEMORY_INGEST_PAGE,
-        cursor,
-        context,
-      );
-      for (const entry of page.items) {
-        this.#viewScannedTo = Math.max(this.#viewScannedTo, entry.id);
-        const view = compactionView(entry);
-        if (view === undefined) continue;
-        this.#lastView = view;
-        return view;
-      }
-      cursor = page.next;
-    } while (cursor !== undefined);
+    if (this.#viewLoaded) return this.#lastView;
+    const found = await findLatestMemoryView((cursor) =>
+      this.#root.entries({ order: "descending" }, MEMORY_INGEST_PAGE, cursor, context),
+    );
+    if (!this.#viewLoaded) {
+      this.#lastView = found === undefined ? undefined : toCompactionView(found);
+      this.#viewLoaded = true;
+    }
     return this.#lastView;
   }
 

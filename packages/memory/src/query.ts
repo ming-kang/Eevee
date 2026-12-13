@@ -1,4 +1,17 @@
-import { type ForestNode, type MemoryForest, nodeLine } from "./forest.ts";
+import {
+  MEMORY_SEARCH_DEFAULT_LIMIT,
+  MEMORY_SEARCH_MAX_LIMIT,
+  MEMORY_ZOOM_MAX_AROUND,
+  type MemoryLeafPreview,
+  type MemoryLeafRefs,
+  type MemorySearchHit,
+  type MemorySearchQuery,
+  type MemorySearchResponse,
+  type MemoryZoomNode,
+  type MemoryZoomQuery,
+  type MemoryZoomResponse,
+} from "@eevee/protocol";
+import { type ForestNode, type MemoryForest, nodeBody, nodeHead, nodeLine } from "./forest.ts";
 import { formatTime, parseTimeBound } from "./format.ts";
 import { alignedCover, childrenOf, endOf, labelOf, parseLabel, type Span } from "./span.ts";
 import { estimateTokens, fitTokens, oneLine, prefixWithinTokens } from "./text.ts";
@@ -6,15 +19,21 @@ import {
   MEMORY_SOURCES,
   type MemoryLeaf,
   type MemoryLeafStore,
-  type MemoryOrder,
-  type MemoryReportRef,
   type MemorySource,
 } from "./types.ts";
 
-export const SEARCH_DEFAULT_LIMIT = 20;
-export const SEARCH_MAX_LIMIT = 50;
+export type {
+  MemoryLeafPage,
+  MemoryLeafPreview,
+  MemoryLeafRefs,
+  MemorySearchHit,
+  MemoryZoomNode,
+} from "@eevee/protocol";
+
+export const SEARCH_DEFAULT_LIMIT = MEMORY_SEARCH_DEFAULT_LIMIT;
+export const SEARCH_MAX_LIMIT = MEMORY_SEARCH_MAX_LIMIT;
 export const ZOOM_BUDGET_TOKENS = 2000;
-export const ZOOM_MAX_AROUND = 10;
+export const ZOOM_MAX_AROUND = MEMORY_ZOOM_MAX_AROUND;
 const SNIPPET_LEAD = 40;
 const SNIPPET_LENGTH = 200;
 const MAX_MATCHES_PER_HIT = 20;
@@ -35,81 +54,14 @@ export class MemoryQueryError extends Error {
 export const MEMORY_NOT_READY =
   "Memory is still being rebuilt from the Router history; try again shortly.";
 
-export type MemoryLeafRefs = {
-  readonly ticketIds: string[];
-  readonly inboxId?: string;
-  readonly report?: MemoryReportRef;
-};
-
-export type MemorySearchInput = {
-  readonly query?: string;
+export type MemorySearchInput = Omit<MemorySearchQuery, "sources"> & {
   readonly sources?: readonly MemorySource[];
-  readonly ticketId?: string;
-  readonly since?: string;
-  readonly until?: string;
-  readonly order?: MemoryOrder;
-  readonly limit?: number;
-  readonly cursor?: number;
 };
 
 export type MemoryMatch = [start: number, end: number];
-
-export type MemorySearchHit = MemoryLeafRefs & {
-  readonly leafId: number;
-  readonly at: number;
-  readonly source: MemorySource;
-  readonly length: number;
-  readonly snippet: string;
-  readonly snippetStart: number;
-  readonly matches: MemoryMatch[];
-};
-
-export type MemorySearchResult = {
-  readonly hits: MemorySearchHit[];
-  readonly nextCursor?: number;
-};
-
-export type MemoryZoomInput = {
-  readonly span: string;
-  readonly around?: number;
-  readonly offset?: number;
-};
-
-export type MemoryLeafPreview = {
-  readonly leafId: number;
-  readonly at: number;
-  readonly source: MemorySource;
-  readonly preview: string;
-};
-
-export type MemoryLeafPage = MemoryLeafRefs & {
-  readonly leafId: number;
-  readonly at: number;
-  readonly source: MemorySource;
-  readonly text: string;
-  readonly offset: number;
-  readonly length: number;
-  readonly nextOffset?: number;
-};
-
-export type MemoryZoomNode = {
-  readonly span: string;
-  readonly from: number;
-  readonly to: number;
-  readonly source?: MemorySource;
-  readonly state: ForestNode["state"];
-  readonly form?: "raw" | "concat" | "summary";
-  readonly line: string;
-};
-
-export type MemoryZoomResult =
-  | {
-      readonly kind: "leaf";
-      readonly leaf: MemoryLeafPage;
-      readonly before: MemoryLeafPreview[];
-      readonly after: MemoryLeafPreview[];
-    }
-  | { readonly kind: "branch"; readonly span: string; readonly nodes: MemoryZoomNode[] };
+export type MemorySearchResult = MemorySearchResponse;
+export type MemoryZoomInput = MemoryZoomQuery;
+export type MemoryZoomResult = MemoryZoomResponse;
 
 type Folded = { readonly text: string; readonly starts: number[]; readonly ends: number[] };
 
@@ -160,6 +112,24 @@ function mergeMatches(matches: MemoryMatch[]): MemoryMatch[] {
   return merged;
 }
 
+function collectMatches(text: string, lower: string, terms: readonly string[]): MemoryMatch[] {
+  if (terms.length === 0) return [];
+  const found: MemoryMatch[] = [];
+  if (lower.length === text.length) {
+    for (const term of terms) {
+      let index = lower.indexOf(term);
+      while (index !== -1) {
+        found.push([index, index + term.length]);
+        index = lower.indexOf(term, index + term.length);
+      }
+    }
+  } else {
+    const folded = fold(text);
+    for (const term of terms) found.push(...findMatches(folded, term));
+  }
+  return mergeMatches(found).slice(0, MAX_MATCHES_PER_HIT);
+}
+
 const isLowSurrogate = (text: string, index: number): boolean => {
   const code = text.charCodeAt(index);
   return code >= 0xdc00 && code <= 0xdfff;
@@ -180,6 +150,7 @@ export const refsOf = (leaf: MemoryLeaf): MemoryLeafRefs => ({
 });
 
 function refsText(leaf: MemoryLeaf): string {
+  if (leaf.ticketIds.length === 0 && leaf.inboxId === undefined) return "";
   return [...leaf.ticketIds, ...(leaf.inboxId === undefined ? [] : [leaf.inboxId])]
     .join(" ")
     .toLowerCase();
@@ -222,24 +193,17 @@ export function searchMemory(store: MemoryLeafStore, input: MemorySearchInput): 
     ...(until === undefined ? {} : { until }),
     ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
   })) {
-    const folded = terms.length === 0 ? undefined : fold(leaf.text);
-    const refs = terms.length === 0 ? "" : refsText(leaf);
-    const found: MemoryMatch[] = [];
-    let matched = true;
-    for (const term of terms) {
-      const inText = folded === undefined ? [] : findMatches(folded, term);
-      if (inText.length === 0 && !refs.includes(term)) {
-        matched = false;
-        break;
-      }
-      found.push(...inText);
+    let lower = "";
+    if (terms.length > 0) {
+      lower = leaf.text.toLowerCase();
+      const refs = refsText(leaf);
+      if (!terms.every((term) => lower.includes(term) || refs.includes(term))) continue;
     }
-    if (!matched) continue;
     if (hits.length === limit) {
       nextCursor = hits.at(-1)?.leafId;
       break;
     }
-    const matches = mergeMatches(found).slice(0, MAX_MATCHES_PER_HIT);
+    const matches = collectMatches(leaf.text, lower, terms);
     const snippet = snippetOf(leaf.text, matches[0]);
     hits.push({
       leafId: leaf.id,
@@ -284,12 +248,10 @@ export function parseSpan(label: string, leafCount: number): Span {
 export function zoomNode(node: ForestNode): MemoryZoomNode {
   return {
     span: labelOf(node.span),
-    from: node.from,
-    to: node.to,
-    ...(node.source === undefined ? {} : { source: node.source }),
+    head: nodeHead(node),
+    text: nodeBody(node),
     state: node.state,
     ...(node.state === "ready" ? { form: node.form } : {}),
-    line: nodeLine(node),
   };
 }
 
@@ -393,7 +355,9 @@ export function formatSearchResult(result: MemorySearchResult): string {
 }
 
 export function formatZoomResult(result: MemoryZoomResult): string {
-  if (result.kind === "branch") return result.nodes.map((node) => node.line).join("\n");
+  if (result.kind === "branch") {
+    return result.nodes.map((node) => `${node.head} | ${node.text}`).join("\n");
+  }
   const { leaf } = result;
   const lines: string[] = [];
   if (result.before.length > 0) lines.push("Before:", ...result.before.map(previewLine), "");

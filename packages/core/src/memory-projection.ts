@@ -91,7 +91,6 @@ function noticeLeaves(entry: EntryRecord, notice: NoticeData): MemoryLeafDraft[]
     const text = userContentText(message.content);
     return [
       {
-        sourceKey: `${entry.id}`,
         entryId: entry.id,
         source: "inbox",
         at,
@@ -106,7 +105,6 @@ function noticeLeaves(entry: EntryRecord, notice: NoticeData): MemoryLeafDraft[]
   return reports.map((report, index) => {
     const text = parts[index] ?? unavailableReport(report);
     return {
-      sourceKey: reports.length === 1 ? `${entry.id}` : `${entry.id}:${index}`,
       entryId: entry.id,
       source: "report",
       at,
@@ -175,7 +173,6 @@ export class MemoryProjection {
       const text = userContentText(message.content);
       if (text.trim() === "") return;
       this.#published.push({
-        sourceKey: `${entry.id}`,
         entryId: entry.id,
         source: "user",
         at: message.timestamp,
@@ -224,7 +221,6 @@ export class MemoryProjection {
     if (first === undefined) return undefined;
     const text = staged.map((item) => item.text).join("\n\n");
     return {
-      sourceKey: `${first.entryId}`,
       entryId: first.entryId,
       source: "assistant",
       at: first.at,

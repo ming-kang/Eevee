@@ -205,7 +205,7 @@ test("Router memory overview, frames, diagnostics and usage follow the Dreamer",
           ["2+1", "pending", undefined],
         ],
       );
-      assert.match(overview.nodes[0]?.line ?? "", /The assistant chose SQLite WAL\./);
+      assert.match(overview.nodes[0]?.text ?? "", /The assistant chose SQLite WAL\./);
       assert.equal(overview.status.leafCount, 3);
       assert.equal(overview.status.pending, 1);
       assert.match(overview.status.lastError ?? "", /^2\+1: /);

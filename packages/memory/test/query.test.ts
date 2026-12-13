@@ -24,7 +24,6 @@ function storeOf(drafts: readonly Partial<MemoryLeafDraft>[]): InMemoryLeafStore
   const leaves: MemoryLeaf[] = drafts.map((draft, id) => {
     const text = draft.text ?? `leaf ${id}`;
     return {
-      sourceKey: `${id + 1}`,
       entryId: id + 1,
       source: "user",
       at: day(1, 9, id),
@@ -32,7 +31,6 @@ function storeOf(drafts: readonly Partial<MemoryLeafDraft>[]): InMemoryLeafStore
       ...draft,
       text,
       id,
-      tokens: estimateTokens(text),
     };
   });
   store.appendBatch({ leaves, cursorEntryId: leaves.length, ready: true });
@@ -164,8 +162,59 @@ test("zooming a branch expands the widest nodes within the budget and covers the
     next = start + size;
   }
   assert.equal(next, 64);
-  const cost = result.nodes.reduce((total, node) => total + estimateTokens(node.line) + 1, 0);
+  const cost = result.nodes.reduce(
+    (total, node) => total + estimateTokens(`${node.head} | ${node.text}`) + 1,
+    0,
+  );
   assert.ok(cost <= ZOOM_BUDGET_TOKENS);
   assert.ok(result.nodes.length > 2);
   assert.ok(result.nodes.some((node) => node.state === "pending" && node.span.endsWith("+1")));
+  for (const node of result.nodes) {
+    assert.ok(node.head.startsWith(`${node.span} `));
+    assert.equal(typeof node.text, "string");
+    assert.equal("line" in node, false);
+    assert.equal("from" in node, false);
+    assert.equal("to" in node, false);
+  }
+  assert.equal(
+    formatZoomResult(result),
+    result.nodes.map((node) => `${node.head} | ${node.text}`).join("\n"),
+  );
+});
+
+test("search highlight fast path and variable-length Unicode fallback produce exact offsets", () => {
+  const texts = [
+    "Alpha beta ALPHA 𝄞 中文alpha",
+    "prefix \u0130stanbul BETA \u0130nfo beta",
+    "no match here",
+    "only ref match",
+  ];
+  const store = storeOf([
+    { text: texts[0] },
+    { text: texts[1] },
+    { text: texts[2] },
+    { text: texts[3], ticketIds: ["tk-beef1234"] },
+  ]);
+
+  const asciiHit = searchMemory(store, { query: "alpha 𝄞 中文" }).hits[0];
+  assert.equal(asciiHit?.leafId, 0);
+  assert.deepEqual(matched(texts[0] ?? "", asciiHit?.matches ?? []), [
+    "Alpha",
+    "ALPHA",
+    "𝄞",
+    "中文alpha",
+  ]);
+
+  const fallbackHit = searchMemory(store, { query: "i\u0307stanbul beta i\u0307nfo" }).hits[0];
+  assert.equal(fallbackHit?.leafId, 1);
+  assert.deepEqual(matched(texts[1] ?? "", fallbackHit?.matches ?? []), [
+    "\u0130stanbul",
+    "BETA",
+    "\u0130nfo",
+    "beta",
+  ]);
+
+  const refHit = searchMemory(store, { query: "tk-beef1234" }).hits[0];
+  assert.equal(refHit?.leafId, 3);
+  assert.deepEqual(refHit?.matches, []);
 });

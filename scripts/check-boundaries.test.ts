@@ -15,6 +15,13 @@ test("workspace manifest DAG enforces unidirectional boundaries", () => {
   );
   assert.deepEqual(
     checkWorkspaceManifest({
+      workspaceName: "@eevee/memory",
+      dependencies: { "@eevee/protocol": "0.0.1" },
+    }),
+    [],
+  );
+  assert.deepEqual(
+    checkWorkspaceManifest({
       workspaceName: "@eevee/core",
       dependencies: {
         "@eevee/protocol": "0.0.1",
@@ -114,6 +121,38 @@ test("source boundary checker catches layer, runtime, extension, and relative im
       declaredDeps: new Set(["@eevee/protocol"]),
     })[0] ?? "",
     /must not import HTTP client transport/,
+  );
+
+  const memoryDir = ws("memory");
+  assert.deepEqual(
+    checkSource({
+      workspaceName: "@eevee/memory",
+      workspaceDir: memoryDir,
+      file: join(memoryDir, "src/index.ts"),
+      sourceText: 'import { MEMORY_SOURCES } from "@eevee/protocol";',
+      declaredDeps: new Set(["@eevee/protocol"]),
+    }),
+    [],
+  );
+  assert.match(
+    checkSource({
+      workspaceName: "@eevee/memory",
+      workspaceDir: memoryDir,
+      file: join(memoryDir, "src/index.ts"),
+      sourceText: 'import { EeveeClient } from "@eevee/protocol/client";',
+      declaredDeps: new Set(["@eevee/protocol"]),
+    })[0] ?? "",
+    /must not import HTTP client transport/,
+  );
+  assert.match(
+    checkSource({
+      workspaceName: "@eevee/memory",
+      workspaceDir: memoryDir,
+      file: join(memoryDir, "src/index.ts"),
+      sourceText: 'import { DatabaseSync } from "node:sqlite";',
+      declaredDeps: new Set(["@eevee/protocol"]),
+    })[0] ?? "",
+    /storage\/transport-agnostic/,
   );
   assert.match(
     checkSource({

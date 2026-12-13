@@ -2,19 +2,20 @@ import type { Context } from "@earendil-works/chord/context";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { defineTool, type ToolExecutionResult } from "@earendil-works/pi-durable";
 import { arr, int, obj, opt, str } from "@earendil-works/pi-schema";
+import type { MemoryToolDetails } from "@eevee/protocol";
 import type { MemoryForest } from "./forest.ts";
 import {
   formatSearchResult,
   formatZoomResult,
   MemoryQueryError,
-  type MemorySearchResult,
-  type MemoryZoomResult,
   SEARCH_MAX_LIMIT,
   searchMemory,
   ZOOM_MAX_AROUND,
   zoomMemory,
 } from "./query.ts";
 import { MEMORY_SOURCES, type MemoryLeaf, type MemoryLeafStore } from "./types.ts";
+
+export type { MemoryToolDetails } from "@eevee/protocol";
 
 export const MEMORY_TOOL = "memory";
 
@@ -26,10 +27,6 @@ export interface MemoryAccess {
   opening?(context: Context): Promise<string | undefined>;
   onError?(error: unknown): void;
 }
-
-export type MemoryToolDetails =
-  | { readonly kind: "memory"; readonly action: "search"; readonly result: MemorySearchResult }
-  | { readonly kind: "memory"; readonly action: "zoom"; readonly result: MemoryZoomResult };
 
 const MemoryParameters = obj({
   action: StringEnum(["search", "zoom"] as const, {

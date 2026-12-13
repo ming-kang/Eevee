@@ -1,13 +1,13 @@
-import type {
-  MemoryOrder,
-  MemorySearchQuery,
-  MemorySource,
-  MemoryZoomNode,
-  RouterMemoryStatus,
+import {
+  MEMORY_SOURCES,
+  type MemoryOrder,
+  type MemorySearchQuery,
+  type MemorySource,
+  type MemoryZoomNode,
+  type RouterMemoryStatus,
 } from "@eevee/protocol";
 
-export const MEMORY_SOURCES: readonly MemorySource[] = ["user", "assistant", "inbox", "report"];
-export const MEMORY_REFRESH_MS = 1_000;
+export { MEMORY_SOURCES };
 
 export type HighlightPart = { readonly text: string; readonly hit: boolean };
 
@@ -53,6 +53,17 @@ export type NodeKind = "raw" | "concat" | "summary" | "pending" | "blocked";
 
 export const nodeKind = (node: Pick<MemoryZoomNode, "state" | "form">): NodeKind =>
   node.state === "ready" ? (node.form ?? "raw") : node.state;
+
+export const isReadyKind = (kind: NodeKind | undefined): boolean =>
+  kind === "raw" || kind === "concat" || kind === "summary";
+
+export function needsRefresh(
+  kind: NodeKind | undefined,
+  children: readonly Pick<MemoryZoomNode, "state">[] | undefined,
+): boolean {
+  if (children === undefined || !isReadyKind(kind)) return true;
+  return children.some((child) => child.state !== "ready");
+}
 
 const LABEL = /^(\d+)(?:\+(\d+))?$/;
 

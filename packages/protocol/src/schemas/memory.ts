@@ -13,18 +13,32 @@ import {
   union,
 } from "@earendil-works/pi-schema";
 
-export const MemorySourceSchema = oneOf(["user", "assistant", "inbox", "report"]);
+export const MEMORY_SOURCES = ["user", "assistant", "inbox", "report"] as const;
+export const MEMORY_SEARCH_DEFAULT_LIMIT = 20;
+export const MEMORY_SEARCH_MAX_LIMIT = 50;
+export const MEMORY_ZOOM_MAX_AROUND = 10;
+
+export const MemorySourceSchema = oneOf(MEMORY_SOURCES);
 export type MemorySource = Static<typeof MemorySourceSchema>;
 
 export const MemoryOrderSchema = oneOf(["newest", "oldest"]);
 export type MemoryOrder = Static<typeof MemoryOrderSchema>;
 
+export const MemoryReportStatusSchema = oneOf(["review", "blocked", "failed", "stopped"]);
+export type MemoryReportStatus = Static<typeof MemoryReportStatusSchema>;
+
 export const MemoryReportRefSchema = obj({
-  status: oneOf(["review", "blocked", "failed", "stopped"]),
+  status: MemoryReportStatusSchema,
   conversationId: int({ minimum: 1 }),
   answerEntryId: opt(int({ minimum: 1 })),
 });
 export type MemoryReportRef = Static<typeof MemoryReportRefSchema>;
+
+export type MemoryLeafRefs = {
+  readonly ticketIds: string[];
+  readonly inboxId?: string;
+  readonly report?: MemoryReportRef;
+};
 
 const leafRefs = {
   ticketIds: arr(str()),
@@ -82,16 +96,17 @@ export const MemoryLeafPageSchema = obj({
 export type MemoryLeafPage = Static<typeof MemoryLeafPageSchema>;
 
 export const MemoryNodeStateSchema = oneOf(["ready", "pending", "blocked"]);
+export type MemoryNodeState = Static<typeof MemoryNodeStateSchema>;
+
 export const MemoryNodeFormSchema = oneOf(["raw", "concat", "summary"]);
+export type MemoryNodeForm = Static<typeof MemoryNodeFormSchema>;
 
 export const MemoryZoomNodeSchema = obj({
   span: str({ minLength: 1 }),
-  from: int(),
-  to: int(),
-  source: opt(MemorySourceSchema),
+  head: str(),
+  text: str(),
   state: MemoryNodeStateSchema,
   form: opt(MemoryNodeFormSchema),
-  line: str(),
 });
 export type MemoryZoomNode = Static<typeof MemoryZoomNodeSchema>;
 
@@ -145,14 +160,14 @@ export const MemorySearchQuerySchema = obj({
   since: opt(str({ minLength: 1 })),
   until: opt(str({ minLength: 1 })),
   order: opt(MemoryOrderSchema),
-  limit: opt(int({ minimum: 1, maximum: 50 })),
+  limit: opt(int({ minimum: 1, maximum: MEMORY_SEARCH_MAX_LIMIT })),
   cursor: opt(int({ minimum: 0 })),
 });
 export type MemorySearchQuery = Static<typeof MemorySearchQuerySchema>;
 
 export const MemoryZoomQuerySchema = obj({
   span: str({ minLength: 1 }),
-  around: opt(int({ minimum: 0, maximum: 10 })),
+  around: opt(int({ minimum: 0, maximum: MEMORY_ZOOM_MAX_AROUND })),
   offset: opt(int({ minimum: 0 })),
 });
 export type MemoryZoomQuery = Static<typeof MemoryZoomQuerySchema>;

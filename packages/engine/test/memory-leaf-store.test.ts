@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { estimateTokens, type MemoryLeaf, MemoryQueryError } from "@eevee/memory";
+import { type MemoryLeaf, MemoryQueryError } from "@eevee/memory";
 import { toEngineError } from "../src/engine-error.ts";
 import { SqliteMemoryLeafStore } from "../src/memory-leaf-store.ts";
 
@@ -17,20 +17,15 @@ async function withDir(run: (dir: string) => Promise<void>): Promise<void> {
   }
 }
 
-const leaf = (id: number, extra: Partial<MemoryLeaf> = {}): MemoryLeaf => {
-  const text = extra.text ?? `leaf ${id}`;
-  return {
-    id,
-    sourceKey: `${id * 2 + 1}`,
-    entryId: id * 2 + 1,
-    source: "user",
-    at: 1_000 + id,
-    ticketIds: [],
-    ...extra,
-    text,
-    tokens: estimateTokens(text),
-  };
-};
+const leaf = (id: number, extra: Partial<MemoryLeaf> = {}): MemoryLeaf => ({
+  id,
+  entryId: id * 2 + 1,
+  source: "user",
+  at: 1_000 + id,
+  text: `leaf ${id}`,
+  ticketIds: [],
+  ...extra,
+});
 
 test("the SQLite leaf store appends atomically, filters, and survives a reopen", async () => {
   await withDir(async (dir) => {
@@ -86,6 +81,17 @@ test("the SQLite leaf store appends atomically, filters, and survives a reopen",
     reopened.reset(4);
     assert.equal(reopened.getLeaf(0), undefined);
     assert.equal(reopened.status().ready, false);
+    const afterReset = leaf(0, { ticketIds: ["tk-cccc3333"] });
+    reopened.appendBatch({ leaves: [afterReset], cursorEntryId: 2, ready: true });
+    assert.deepEqual(reopened.getLeaf(0), afterReset);
+    assert.deepEqual(reopened.getLeaves(0, 10), [afterReset]);
+    assert.equal(reopened.countBeforeEntry(2), 1);
+    assert.deepEqual(reopened.status(), {
+      ready: true,
+      leafCount: 1,
+      cursorEntryId: 2,
+      projectionVersion: 4,
+    });
     reopened.close();
   });
 });
@@ -111,6 +117,58 @@ test("a corrupt or outdated memory database is replaced", async () => {
       projectionVersion: 0,
     });
     upgraded.close();
+
+    const v1 = join(dir, "v1.sqlite");
+    const oldV1 = new DatabaseSync(v1);
+    oldV1.exec(`
+      PRAGMA user_version = 1;
+      CREATE TABLE meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
+      CREATE TABLE leaves (
+        id INTEGER PRIMARY KEY,
+        source_key TEXT UNIQUE NOT NULL,
+        entry_id INTEGER NOT NULL,
+        source TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        tokens INTEGER NOT NULL,
+        ticket_ids_json TEXT NOT NULL,
+        inbox_id TEXT,
+        report_status TEXT,
+        report_conversation_id INTEGER,
+        report_answer_entry_id INTEGER
+      );
+      CREATE TABLE leaf_tickets (
+        ticket_id TEXT NOT NULL,
+        leaf_id INTEGER NOT NULL,
+        PRIMARY KEY (ticket_id, leaf_id)
+      );
+      INSERT INTO meta VALUES ('rebuild_done', 1), ('cursor_entry_id', 5), ('projection_version', 1);
+      INSERT INTO leaves VALUES (0, '1', 1, 'user', 1000, 'old leaf', 2, '[]', NULL, NULL, NULL, NULL);
+    `);
+    oldV1.close();
+    const upgradedV1 = new SqliteMemoryLeafStore(v1);
+    assert.deepEqual(upgradedV1.status(), {
+      ready: false,
+      leafCount: 0,
+      cursorEntryId: 0,
+      projectionVersion: 0,
+    });
+    upgradedV1.appendBatch({ leaves: [leaf(0)], cursorEntryId: 1, ready: true });
+    assert.deepEqual(upgradedV1.getLeaf(0), leaf(0));
+    upgradedV1.close();
+
+    const inspected = new DatabaseSync(v1);
+    try {
+      const version = inspected.prepare("PRAGMA user_version").get() as { user_version: number };
+      const columns = (
+        inspected.prepare("PRAGMA table_info(leaves)").all() as { name: string }[]
+      ).map((column) => column.name);
+      assert.equal(version.user_version, 2);
+      assert.equal(columns.includes("source_key"), false);
+      assert.equal(columns.includes("tokens"), false);
+    } finally {
+      inspected.close();
+    }
   });
 });
 

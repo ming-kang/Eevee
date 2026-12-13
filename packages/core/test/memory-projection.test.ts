@@ -144,21 +144,21 @@ test("batched reports split by block even when bodies contain separators", () =>
   ]);
   const { leaves } = project(log.entries);
   assert.deepEqual(
-    leaves.map(({ sourceKey, text, ticketIds, report }) => ({
-      sourceKey,
+    leaves.map(({ entryId, text, ticketIds, report }) => ({
+      entryId,
       text,
       ticketIds,
       report,
     })),
     [
       {
-        sourceKey: "1:0",
+        entryId: 1,
         text: `${ticketReportHeading({ ticketId: T1, status: "review" })}\n\n${bodyA}`,
         ticketIds: [T1],
         report: { status: "review", conversationId: 3, answerEntryId: 9 },
       },
       {
-        sourceKey: "1:1",
+        entryId: 1,
         text: `${ticketReportHeading({ ticketId: T2, status: "blocked" })}\n\n${bodyB}`,
         ticketIds: [T2, T4],
         report: { status: "blocked", conversationId: 4 },

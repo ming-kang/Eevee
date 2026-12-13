@@ -1,15 +1,26 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  CompactionEntry,
+  type ConversationId,
+  type EntryId,
+  type EntryRecord,
+} from "@earendil-works/pi-durable";
+import {
+  canMerge,
   composeView,
   covers,
   estimateTokens,
+  findLatestMemoryView,
   labelOf,
   MAX_NODE_TOKENS,
   MEMORY_VIEW_GUIDE,
   MemoryForest,
   type MemoryView,
+  memoryViewOfEntry,
+  parentOf,
   parseMemoryView,
+  parseMemoryViewBlocks,
   renderMemoryView,
   type Span,
   spanLabels,
@@ -123,4 +134,103 @@ test("views over random forests cover every leaf exactly once with aligned spans
       previous = view.spans;
     }
   }
+});
+
+test("parseMemoryViewBlocks, memoryViewOfEntry, and findLatestMemoryView parse views in one pass", async () => {
+  const summaries = new SummaryMap();
+  summarize(summaries, "0+2");
+  const forest = forestOf([300, 300, 20], summaries);
+  const view = composeView(forest, spans("0+2"), 3, { high: 10_000, low: 5_000 });
+
+  const withOpening = renderMemoryView(view, "Open Tickets: tk-1");
+  assert.deepEqual(parseMemoryViewBlocks(withOpening), {
+    spans: view.spans,
+    lines: [...view.lines],
+    opening: "Open Tickets: tk-1",
+  });
+
+  const withoutOpening = renderMemoryView(view, undefined);
+  assert.deepEqual(parseMemoryViewBlocks(withoutOpening), {
+    spans: view.spans,
+    lines: [...view.lines],
+  });
+
+  assert.equal(parseMemoryViewBlocks("<memory>\n0+1 a\n2+1 b\n</memory>"), undefined);
+  assert.equal(parseMemoryViewBlocks("plain text"), undefined);
+
+  const compactionEntry: EntryRecord = {
+    id: 10 as EntryId,
+    conversationId: 1 as ConversationId,
+    kind: CompactionEntry.kind,
+    model: [{ role: "user", content: withOpening, timestamp: 1234 }],
+  };
+  const plainEntry: EntryRecord = {
+    id: 11 as EntryId,
+    conversationId: 1 as ConversationId,
+    kind: "pi.user",
+    model: [{ role: "user", content: withOpening, timestamp: 1235 }],
+  };
+
+  assert.equal(memoryViewOfEntry(plainEntry), undefined);
+  assert.deepEqual(memoryViewOfEntry(compactionEntry), {
+    entryId: 10,
+    at: 1234,
+    spans: view.spans,
+    lines: [...view.lines],
+    opening: "Open Tickets: tk-1",
+  });
+
+  const pages = [{ items: [plainEntry], next: { page: 2 } }, { items: [compactionEntry] }];
+  let pageIndex = 0;
+  const latest = await findLatestMemoryView(async () => pages[pageIndex++] ?? { items: [] });
+  assert.deepEqual(latest, {
+    entryId: 10,
+    at: 1234,
+    spans: view.spans,
+    lines: [...view.lines],
+    opening: "Open Tickets: tk-1",
+  });
+});
+
+function referenceFold(forest: MemoryForest, initial: readonly Span[], low: number): Span[] {
+  const result = [...initial];
+  const cost = () => result.reduce((sum, span) => sum + estimateTokens(forest.line(span)) + 1, 0);
+  let merged = true;
+  while (merged && cost() > low) {
+    merged = false;
+    for (let i = 0; i + 1 < result.length; i++) {
+      const left = result[i] as Span;
+      const right = result[i + 1] as Span;
+      if (!canMerge(left, right)) continue;
+      const parent = parentOf(left);
+      if (forest.node(parent).state !== "ready") continue;
+      result.splice(i, 2, parent);
+      merged = true;
+      break;
+    }
+  }
+  return result;
+}
+
+test("incremental fold preserves exact oldest-first merge order on cascading merges", () => {
+  const summaries = new SummaryMap();
+  summaries.set("0+2", "要".repeat(80));
+  summaries.set("2+2", "要".repeat(80));
+  summarize(summaries, "0+4", "4+2", "6+2", "4+4", "0+8");
+  const forest = forestOf(
+    Array.from({ length: 8 }, () => 300),
+    summaries,
+  );
+  const initial = spans("0+2", "2+1", "3+1", "4+1", "5+1", "6+1", "7+1");
+  const totalInitial = initial.reduce(
+    (sum, span) => sum + estimateTokens(forest.line(span)) + 1,
+    0,
+  );
+  for (const low of [totalInitial - 10, 1450, 1300, 900, 120, 40]) {
+    const expected = referenceFold(forest, initial, low);
+    const actual = composeView(forest, spans("0+2"), 8, { high: totalInitial - 1, low });
+    assert.deepEqual(spanLabels(actual.spans), spanLabels(expected), `low=${low}`);
+  }
+  const cascaded = composeView(forest, spans("0+2"), 8, { high: 1500, low: 1300 });
+  assert.deepEqual(spanLabels(cascaded.spans), ["0+4", "4+1", "5+1", "6+1", "7+1"]);
 });

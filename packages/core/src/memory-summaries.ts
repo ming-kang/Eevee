@@ -2,12 +2,7 @@ import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context"
 import type { JsonRepresentation } from "@earendil-works/chord/json";
 import type { Usage } from "@earendil-works/pi-ai";
 import type { Harness, Tx } from "@earendil-works/pi-durable";
-import type {
-  MemorySummaryStore,
-  StoredSummary,
-  SummaryFailure,
-  SummaryUsage,
-} from "@eevee/memory";
+import type { MemorySummaryStore, SummaryFailure, SummaryUsage } from "@eevee/memory";
 import { MemorySummariesDoc, type MemorySummariesState } from "./docs.ts";
 import { MEMORY_PROJECTION_VERSION } from "./memory-projection.ts";
 import { accumulateUsage } from "./usage.ts";
@@ -18,6 +13,7 @@ export class RouterMemorySummaries implements MemorySummaryStore {
   readonly #harness: Harness;
   #state: MemorySummariesState;
   #version = 0;
+  #write: Promise<void> = Promise.resolve();
 
   private constructor(harness: Harness, state: MemorySummariesState) {
     this.#harness = harness;
@@ -28,9 +24,7 @@ export class RouterMemorySummaries implements MemorySummaryStore {
     const snapshot = await harness.snapshot(MemorySummariesDoc, context);
     const summaries = new RouterMemorySummaries(
       harness,
-      JSON.parse(
-        JSON.stringify(snapshot ?? MemorySummariesDoc.definition.initial()),
-      ) as MemorySummariesState,
+      structuredClone(snapshot ?? MemorySummariesDoc.definition.initial()),
     );
     if (summaries.#state.projectionVersion !== MEMORY_PROJECTION_VERSION) {
       await summaries.#commit((doc) => {
@@ -46,7 +40,7 @@ export class RouterMemorySummaries implements MemorySummaryStore {
     return this.#version;
   }
 
-  summary(key: string): StoredSummary | undefined {
+  summary(key: string): string | undefined {
     return has(this.#state.summaries, key) ? this.#state.summaries[key] : undefined;
   }
 
@@ -62,13 +56,9 @@ export class RouterMemorySummaries implements MemorySummaryStore {
     return this.#state.usage;
   }
 
-  commitSummary(
-    key: string,
-    summary: StoredSummary,
-    usage: readonly SummaryUsage[],
-  ): Promise<void> {
+  commitSummary(key: string, summary: string, usage: readonly SummaryUsage[]): Promise<void> {
     return this.#commit((doc) => {
-      doc.summaries[key] = { ...summary };
+      doc.summaries[key] = summary;
       delete doc.failures[key];
       for (const item of usage) accumulateUsage(doc.usage, item.modelKey, item.usage);
     });
@@ -91,14 +81,20 @@ export class RouterMemorySummaries implements MemorySummaryStore {
     });
   }
 
-  async #commit(
+  #commit(
     change: (doc: MemorySummariesState) => void,
     context: Context = BACKGROUND_CONTEXT,
   ): Promise<void> {
-    await this.#harness.commit(async (tx: Tx) => {
-      change(await tx.doc(MemorySummariesDoc));
-    }, context);
-    change(this.#state);
-    this.#version++;
+    const next = this.#write
+      .catch(() => undefined)
+      .then(async () => {
+        await this.#harness.commit(async (tx: Tx) => {
+          change(await tx.doc(MemorySummariesDoc));
+        }, context);
+        change(this.#state);
+        this.#version++;
+      });
+    this.#write = next;
+    return next;
   }
 }

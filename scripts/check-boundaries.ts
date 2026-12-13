@@ -6,7 +6,7 @@ import ts from "typescript";
 export const ALLOWED_WORKSPACE_DEPS: Readonly<Record<string, readonly string[]>> = {
   "@eevee/protocol": [],
   "@eevee/agent": ["@eevee/protocol"],
-  "@eevee/memory": [],
+  "@eevee/memory": ["@eevee/protocol"],
   "@eevee/mcp": ["@eevee/protocol", "@eevee/agent"],
   "@eevee/core": ["@eevee/protocol", "@eevee/agent", "@eevee/memory"],
   "@eevee/engine": [
@@ -220,7 +220,9 @@ export function checkSource(input: SourceCheckInput): string[] {
 
     if (isSrc) {
       if (
-        (workspaceName === "@eevee/agent" || workspaceName === "@eevee/core") &&
+        (workspaceName === "@eevee/agent" ||
+          workspaceName === "@eevee/core" ||
+          workspaceName === "@eevee/memory") &&
         (specifier === "@eevee/protocol/client" || specifier.startsWith("@eevee/protocol/client/"))
       ) {
         violations.push(

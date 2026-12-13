@@ -1,6 +1,6 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { Cursor, EntryRecord, Page } from "@earendil-works/pi-durable";
-import { estimateTokens, type MemoryLeaf, type MemoryLeafStore } from "@eevee/memory";
+import type { MemoryLeaf, MemoryLeafStore } from "@eevee/memory";
 import { MEMORY_PROJECTION_VERSION, MemoryProjection } from "./memory-projection.ts";
 
 export const MEMORY_INGEST_PAGE = 256;
@@ -43,7 +43,7 @@ export class MemoryIngest {
   pendingBefore(firstKept: number): MemoryLeaf | undefined {
     const draft = this.#projection.pendingBefore(firstKept);
     if (draft === undefined) return undefined;
-    return { ...draft, id: this.store.status().leafCount, tokens: estimateTokens(draft.text) };
+    return { ...draft, id: this.store.status().leafCount };
   }
 
   #start(context: Context): Promise<number> {
@@ -67,7 +67,6 @@ export class MemoryIngest {
         const leaves = this.#projection.take().map((draft, index) => ({
           ...draft,
           id: status.leafCount + index,
-          tokens: estimateTokens(draft.text),
         }));
         const ready = status.ready || cursor === undefined;
         const cursorEntryId = this.#projection.cursorEntryId;

@@ -1,10 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
-import { contentText } from "@earendil-works/pi-ai";
 import {
   AgentDoc,
-  CompactionEntry,
   CompactionTask,
-  type Cursor,
   DEFAULT_COMPACTION_POLICY,
   defineExtension,
   type EntryId,
@@ -15,7 +12,13 @@ import {
 } from "@earendil-works/pi-durable";
 import type { Span } from "./span.ts";
 import { createMemoryTool, type MemoryAccess } from "./tool.ts";
-import { composeView, parseMemoryView, renderMemoryView, viewBudget } from "./view.ts";
+import {
+  composeView,
+  findLatestMemoryView,
+  memoryViewOfEntry,
+  renderMemoryView,
+  viewBudget,
+} from "./view.ts";
 
 export const MEMORY_EXTENSION = "eevee.memory";
 const HISTORY_PAGE = 256;
@@ -25,36 +28,24 @@ export type MemoryExtensionOptions = {
   readonly decorateTool?: <T extends object>(tool: T) => T;
 };
 
-function viewOf(entry: EntryRecord): Span[] | undefined {
-  if (!CompactionEntry.is(entry)) return undefined;
-  const message = entry.model?.find((item) => item.role === "user");
-  return message?.role === "user" ? parseMemoryView(contentText(message.content)) : undefined;
-}
-
 export async function previousMemoryView(
   api: Pick<HookApi, "entries">,
   head: EntryRecord | undefined,
   context: Context,
 ): Promise<Span[] | undefined> {
   if (head === undefined) return undefined;
-  const direct = viewOf(head);
-  if (direct !== undefined) return direct;
+  const direct = memoryViewOfEntry(head);
+  if (direct !== undefined) return direct.spans;
   if (head.id <= 1) return undefined;
-  let cursor: Cursor | undefined;
-  do {
-    const page = await api.entries(
+  const found = await findLatestMemoryView((cursor) =>
+    api.entries(
       { maxEntryId: (head.id - 1) as EntryId, order: "descending" },
       HISTORY_PAGE,
       cursor,
       context,
-    );
-    for (const entry of page.items) {
-      const view = viewOf(entry);
-      if (view !== undefined) return view;
-    }
-    cursor = page.next;
-  } while (cursor !== undefined);
-  return undefined;
+    ),
+  );
+  return found?.spans;
 }
 
 async function usableContextTokens(api: HookApi, context: Context): Promise<number | undefined> {

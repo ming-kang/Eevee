@@ -1,3 +1,10 @@
+import { contentText } from "@earendil-works/pi-ai";
+import {
+  CompactionEntry,
+  type Cursor,
+  type EntryRecord,
+  type Page,
+} from "@earendil-works/pi-durable";
 import type { MemoryForest } from "./forest.ts";
 import {
   alignedCover,
@@ -31,32 +38,64 @@ const CLOSE_TAG = "\n</memory>";
 
 const OPENING_PATTERN = /<opening>\n([\s\S]*?)\n<\/opening>/;
 
-export type MemoryViewBlocks = { readonly lines: string[]; readonly opening?: string };
+export type ParsedMemoryView = {
+  readonly spans: Span[];
+  readonly lines: string[];
+  readonly opening?: string;
+};
 
-export function memoryViewBlocks(text: string): MemoryViewBlocks | undefined {
-  if (parseMemoryView(text) === undefined) return undefined;
-  const start = text.indexOf(OPEN_TAG) + OPEN_TAG.length;
+export type MemoryEntryView = {
+  readonly entryId: number;
+  readonly at: number;
+  readonly spans: Span[];
+  readonly lines: string[];
+  readonly opening?: string;
+};
+
+export function parseMemoryViewBlocks(text: string): ParsedMemoryView | undefined {
+  const open = text.indexOf(OPEN_TAG);
+  if (open === -1) return undefined;
+  const start = open + OPEN_TAG.length;
   const end = text.indexOf(CLOSE_TAG, start);
-  const lines = text.slice(start, end).split("\n");
-  const opening = OPENING_PATTERN.exec(text.slice(end))?.[1];
-  return opening === undefined ? { lines } : { lines, opening };
-}
-
-export function parseMemoryView(text: string): Span[] | undefined {
-  const start = text.indexOf(OPEN_TAG);
-  if (start === -1) return undefined;
-  const end = text.indexOf(CLOSE_TAG, start + OPEN_TAG.length);
   if (end === -1) return undefined;
+  const lines = text.slice(start, end).split("\n");
   const spans: Span[] = [];
-  for (const line of text.slice(start + OPEN_TAG.length, end).split("\n")) {
-    const span = parseLabel(
-      line.slice(0, line.indexOf(" ") === -1 ? undefined : line.indexOf(" ")),
-    );
+  for (const line of lines) {
+    const space = line.indexOf(" ");
+    const span = parseLabel(space === -1 ? line : line.slice(0, space));
     if (span === undefined) return undefined;
     spans.push(span);
   }
   const last = spans.at(-1);
-  return last !== undefined && covers(spans, endOf(last)) ? spans : undefined;
+  if (last === undefined || !covers(spans, endOf(last))) return undefined;
+  const opening = OPENING_PATTERN.exec(text.slice(end + CLOSE_TAG.length))?.[1];
+  return opening === undefined ? { spans, lines } : { spans, lines, opening };
+}
+
+export const parseMemoryView = (text: string): Span[] | undefined =>
+  parseMemoryViewBlocks(text)?.spans;
+
+export function memoryViewOfEntry(entry: EntryRecord): MemoryEntryView | undefined {
+  if (!CompactionEntry.is(entry)) return undefined;
+  const message = entry.model?.find((item) => item.role === "user");
+  if (message?.role !== "user") return undefined;
+  const parsed = parseMemoryViewBlocks(contentText(message.content));
+  return parsed === undefined ? undefined : { entryId: entry.id, at: message.timestamp, ...parsed };
+}
+
+export async function findLatestMemoryView(
+  scan: (cursor: Cursor | undefined) => Promise<Page<EntryRecord, Cursor>>,
+): Promise<MemoryEntryView | undefined> {
+  let cursor: Cursor | undefined;
+  do {
+    const page = await scan(cursor);
+    for (const entry of page.items) {
+      const view = memoryViewOfEntry(entry);
+      if (view !== undefined) return view;
+    }
+    cursor = page.next;
+  } while (cursor !== undefined);
+  return undefined;
 }
 
 const lineCost = (line: string): number => estimateTokens(line) + 1;
@@ -71,25 +110,47 @@ function startingSpans(previous: readonly Span[] | undefined, count: number): Sp
   return kept;
 }
 
-function fold(forest: MemoryForest, spans: Span[], low: number, cost: () => number): void {
-  let merged = true;
-  while (merged && cost() > low) {
-    merged = false;
-    for (let i = 0; i + 1 < spans.length; i++) {
-      const left = spans[i] as Span;
-      const right = spans[i + 1] as Span;
-      if (!canMerge(left, right)) continue;
+function fold(
+  forest: MemoryForest,
+  spans: readonly Span[],
+  costs: readonly number[],
+  initialTotal: number,
+  low: number,
+): { readonly spans: Span[]; readonly costs: number[]; readonly total: number } {
+  const kept: Span[] = [];
+  const keptCosts: number[] = [];
+  let total = initialTotal;
+  let index = 0;
+  while (total > low && index < spans.length) {
+    kept.push(spans[index] as Span);
+    keptCosts.push(costs[index] as number);
+    index++;
+    while (total > low && kept.length >= 2) {
+      const left = kept.at(-2) as Span;
+      const right = kept.at(-1) as Span;
+      if (!canMerge(left, right)) break;
       const parent = parentOf(left);
-      if (forest.node(parent).state !== "ready") continue;
-      spans.splice(i, 2, parent);
-      merged = true;
-      break;
+      if (forest.node(parent).state !== "ready") break;
+      const parentCost = lineCost(forest.line(parent));
+      total += parentCost - (keptCosts.pop() as number) - (keptCosts.pop() as number);
+      kept.length -= 2;
+      kept.push(parent);
+      keptCosts.push(parentCost);
     }
   }
+  for (; index < spans.length; index++) {
+    kept.push(spans[index] as Span);
+    keptCosts.push(costs[index] as number);
+  }
+  return { spans: kept, costs: keptCosts, total };
 }
 
-function placeholderTail(forest: MemoryForest, spans: readonly Span[], high: number): Span[] {
-  const costs = spans.map((span) => lineCost(forest.line(span)));
+function placeholderTail(
+  forest: MemoryForest,
+  spans: readonly Span[],
+  costs: readonly number[],
+  high: number,
+): Span[] {
   let tail = 0;
   let best: Span[] | undefined;
   for (let index = spans.length; index >= 0; index--) {
@@ -111,10 +172,14 @@ export function composeView(
 ): MemoryView {
   if (count <= 0) return { spans: [], lines: [] };
   let spans = startingSpans(previous, count);
-  const cost = () => spans.reduce((sum, span) => sum + lineCost(forest.line(span)), 0);
-  if (cost() > budget.high) {
-    fold(forest, spans, budget.low, cost);
-    if (cost() > budget.high) spans = placeholderTail(forest, spans, budget.high);
+  let costs = spans.map((span) => lineCost(forest.line(span)));
+  let total = costs.reduce((sum, cost) => sum + cost, 0);
+  if (total > budget.high) {
+    const folded = fold(forest, spans, costs, total, budget.low);
+    spans = folded.spans;
+    costs = folded.costs;
+    total = folded.total;
+    if (total > budget.high) spans = placeholderTail(forest, spans, costs, budget.high);
   }
   return { spans, lines: spans.map((span) => forest.line(span)) };
 }

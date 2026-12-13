@@ -1,10 +1,8 @@
 import {
-  estimateTokens,
   InMemoryLeafStore,
   type MemoryLeaf,
   type MemorySummaryReader,
   type MemorySummaryStore,
-  type StoredSummary,
   type SummaryFailure,
   type SummaryUsage,
 } from "../src/index.ts";
@@ -15,12 +13,10 @@ export function leafStore(lengths: readonly number[]): InMemoryLeafStore {
     const text = `${id}:${"词".repeat(length)}`;
     return {
       id,
-      sourceKey: `${id}`,
       entryId: id + 1,
       source: id % 2 === 0 ? "user" : "assistant",
       at: new Date(2026, 11, 1 + Math.floor(id / 10), 9, id % 60).getTime(),
       text,
-      tokens: estimateTokens(text),
       ticketIds: [],
     };
   });
@@ -29,15 +25,15 @@ export function leafStore(lengths: readonly number[]): InMemoryLeafStore {
 }
 
 export class SummaryMap implements MemorySummaryReader {
-  readonly map = new Map<string, StoredSummary>();
+  readonly map = new Map<string, string>();
   version = 0;
 
-  summary(key: string): StoredSummary | undefined {
+  summary(key: string): string | undefined {
     return this.map.get(key);
   }
 
   set(key: string, text: string): void {
-    this.map.set(key, { text, tokens: estimateTokens(text), at: 0 });
+    this.map.set(key, text);
     this.version++;
   }
 }
@@ -54,11 +50,7 @@ export class FakeSummaryStore extends SummaryMap implements MemorySummaryStore {
     return Object.fromEntries(this.failureMap);
   }
 
-  async commitSummary(
-    key: string,
-    summary: StoredSummary,
-    usage: readonly SummaryUsage[],
-  ): Promise<void> {
+  async commitSummary(key: string, summary: string, usage: readonly SummaryUsage[]): Promise<void> {
     this.map.set(key, summary);
     this.failureMap.delete(key);
     this.usage.push(...usage);

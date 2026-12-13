@@ -5,7 +5,6 @@ import {
   type MemoryForest,
   type MemorySummaryReader,
   nodeLines,
-  type StoredSummary,
   summaryKey,
 } from "./forest.ts";
 import { childrenOf, labelOf, type Span } from "./span.ts";
@@ -49,7 +48,7 @@ export type Summarize = (task: SummaryTask, signal: AbortSignal) => Promise<Summ
 export interface MemorySummaryStore extends MemorySummaryReader {
   failure(key: string): SummaryFailure | undefined;
   failures(): Readonly<Record<string, SummaryFailure>>;
-  commitSummary(key: string, summary: StoredSummary, usage: readonly SummaryUsage[]): Promise<void>;
+  commitSummary(key: string, summary: string, usage: readonly SummaryUsage[]): Promise<void>;
   commitFailure(
     key: string,
     failure: SummaryFailure,
@@ -157,7 +156,7 @@ export class Dreamer {
     return {
       active: !this.#closed && this.#options.summarizer() !== undefined,
       inFlight: this.#inFlight.size,
-      pending: this.#options.forest.pendingSpans().length,
+      pending: this.#options.forest.pendingCount(),
       failed: failures.filter((failure) => failure.count >= DREAMER_MAX_ATTEMPTS).length,
       ...(this.#lastError === undefined
         ? {}
@@ -171,14 +170,25 @@ export class Dreamer {
 
   async close(): Promise<void> {
     this.#closed = true;
-    if (this.#scanTimer !== undefined) clearTimeout(this.#scanTimer);
-    if (this.#retryTimer !== undefined) clearTimeout(this.#retryTimer);
+    this.#clearTimers();
     this.#abortAll();
     await this.idle();
   }
 
+  #clearTimers(): void {
+    if (this.#scanTimer !== undefined) {
+      clearTimeout(this.#scanTimer);
+      this.#scanTimer = undefined;
+    }
+    if (this.#retryTimer !== undefined) {
+      clearTimeout(this.#retryTimer);
+      this.#retryTimer = undefined;
+    }
+  }
+
   #abortAll(): void {
     this.#generation++;
+    this.#clearTimers();
     for (const controller of this.#inFlight.values()) controller.abort();
     this.#inFlight.clear();
   }
@@ -232,7 +242,7 @@ export class Dreamer {
     const run = this.#run(key, task, summarize, controller, generation).finally(() => {
       this.#running.delete(run);
       if (this.#inFlight.get(key) === controller) this.#inFlight.delete(key);
-      if (!this.#closed) this.wake();
+      if (!this.#closed && generation === this.#generation) this.wake();
     });
     this.#running.add(run);
   }
@@ -256,11 +266,7 @@ export class Dreamer {
       } catch (error) {
         throw new SummaryRejected(errorText(error), usage);
       }
-      await this.#options.summaries.commitSummary(
-        key,
-        { text, tokens: estimateTokens(text), at: this.#now() },
-        usage,
-      );
+      await this.#options.summaries.commitSummary(key, text, usage);
       if (this.#lastError?.key === key) this.#lastError = undefined;
       this.#options.onChange?.();
     } catch (error) {

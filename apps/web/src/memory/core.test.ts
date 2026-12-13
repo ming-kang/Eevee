@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { MEMORY_SOURCES as PROTOCOL_MEMORY_SOURCES } from "@eevee/protocol";
 import {
   EMPTY_SEARCH,
   highlightParts,
+  isReadyKind,
+  MEMORY_SOURCES,
   memoryNotice,
+  needsRefresh,
   nodeKind,
   searchQuery,
   spanLabel,
@@ -102,4 +106,37 @@ test("search forms become queries without empty filters", () => {
     searchQuery({ ...EMPTY_SEARCH, sources: ["user", "assistant", "inbox", "report"] }),
     {},
   );
+});
+
+test("MEMORY_SOURCES re-exports the protocol source list", () => {
+  assert.equal(MEMORY_SOURCES, PROTOCOL_MEMORY_SOURCES);
+  assert.deepEqual(MEMORY_SOURCES, ["user", "assistant", "inbox", "report"]);
+});
+
+test("needsRefresh freezes ready branches only after all loaded children are ready", () => {
+  assert.equal(isReadyKind("raw"), true);
+  assert.equal(isReadyKind("concat"), true);
+  assert.equal(isReadyKind("summary"), true);
+  assert.equal(isReadyKind("pending"), false);
+  assert.equal(isReadyKind("blocked"), false);
+  assert.equal(isReadyKind(undefined), false);
+
+  const readyChildren = [{ state: "ready" as const }, { state: "ready" as const }];
+  const mixedChildren = [{ state: "ready" as const }, { state: "pending" as const }];
+  const blockedChildren = [{ state: "blocked" as const }, { state: "ready" as const }];
+
+  assert.equal(needsRefresh("summary", undefined), true);
+  assert.equal(needsRefresh("concat", undefined), true);
+  assert.equal(needsRefresh("pending", undefined), true);
+  assert.equal(needsRefresh(undefined, undefined), true);
+
+  assert.equal(needsRefresh("raw", readyChildren), false);
+  assert.equal(needsRefresh("concat", readyChildren), false);
+  assert.equal(needsRefresh("summary", readyChildren), false);
+
+  assert.equal(needsRefresh("summary", mixedChildren), true);
+  assert.equal(needsRefresh("concat", blockedChildren), true);
+  assert.equal(needsRefresh("pending", readyChildren), true);
+  assert.equal(needsRefresh("blocked", readyChildren), true);
+  assert.equal(needsRefresh(undefined, readyChildren), true);
 });

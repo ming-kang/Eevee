@@ -253,3 +253,57 @@ test("a Dreamer failure stays reported while other spans succeed", async () => {
     await dreamer.close();
   }
 });
+
+test("restart clears pending scan and retry timers before awaiting idle", async () => {
+  const over = MAX_NODE_TOKENS + 100;
+  const store = leafStore([over, over]);
+  const summaries = new FakeSummaryStore();
+  let now = 1_000_000;
+  summaries.failureMap.set("1+1", {
+    count: 1,
+    nextRetryAt: now + 30,
+    lastError: "transient",
+  });
+  const forest = new MemoryForest(storeLeafReader(store), summaries);
+
+  let releaseFirst: (() => void) | undefined;
+  const calls: { span: string; signal: AbortSignal }[] = [];
+  const summarize: Summarize = (task, signal) =>
+    new Promise((resolve, reject) => {
+      calls.push({ span: task.span, signal });
+      if (calls.length === 1) {
+        releaseFirst = () => reject(new Error("aborted late"));
+        return;
+      }
+      signal.addEventListener("abort", () => reject(new Error("aborted")));
+      resolve({ text: "ok", usage: [{ modelKey: "faux/dream", usage }] });
+    });
+
+  const dreamer = new Dreamer({
+    forest,
+    summaries,
+    summarizer: () => summarize,
+    concurrency: 1,
+    now: () => now,
+  });
+
+  try {
+    dreamer.wake();
+    await until(() => calls.length === 1, "first call started");
+    now += 40;
+    dreamer.wake();
+
+    const restarting = dreamer.restart();
+    assert.equal(calls[0]?.signal.aborted, true);
+
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    assert.equal(calls.length, 1, "no pending timer should launch work during restart idle wait");
+
+    releaseFirst?.();
+    await restarting;
+    await until(() => calls.length >= 2, "fresh work starts after restart completes");
+  } finally {
+    releaseFirst?.();
+    await dreamer.close();
+  }
+});

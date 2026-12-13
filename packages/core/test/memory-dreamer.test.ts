@@ -62,7 +62,7 @@ test("Dreamer summaries commit with their usage and survive a leaf table rebuild
         return doc?.summaries["1+1"] !== undefined;
       }, "leaf summary");
       const doc = await first.harness.snapshot(MemorySummariesDoc, BACKGROUND_CONTEXT);
-      assert.equal(doc?.summaries["1+1"]?.text, "助手决定用 SQLite WAL。");
+      assert.equal(doc?.summaries["1+1"], "助手决定用 SQLite WAL。");
       assert.ok((doc?.usage[`${dreamer.provider.id}/dreamer`]?.totalTokens ?? 0) > 0);
       const report = await first.usageReport(BACKGROUND_CONTEXT);
       assert.ok(report.byRole.dreamer.totalTokens > 0);
@@ -97,7 +97,10 @@ test("Dreamer summaries commit with their usage and survive a leaf table rebuild
       const status = second.memory.status();
       assert.equal(status.pending, 0);
       assert.equal(status.failed, 0);
-      const line = zoomed.kind === "branch" ? zoomed.nodes.map((node) => node.line).join("\n") : "";
+      const line =
+        zoomed.kind === "branch"
+          ? zoomed.nodes.map((node) => `${node.head} | ${node.text}`).join("\n")
+          : "";
       assert.match(line, /1\+1 \S+ \S+ assistant \| 助手决定用 SQLite WAL。/);
     } finally {
       await second.close();
