@@ -292,8 +292,12 @@ export const InboxDismissedNoticeDataSchema = obj(
 );
 export type InboxDismissedNoticeData = Static<typeof InboxDismissedNoticeDataSchema>;
 
+export const ROUTER_MESSAGE_PREFIX = "[Router]\n";
+export const workerMessagePrefix = (ticketId: string) => `Worker on Ticket ${ticketId}:\n\n`;
+
 export const NoticeDataSchema = union([
   TicketReportNoticeDataSchema,
+  obj({ type: lit("ticket_message"), ticketId: TicketIdSchema }),
   obj({ type: lit("ticket_reports"), reports: arr(TicketReportNoticeDataSchema) }),
   InboxAnsweredNoticeDataSchema,
   InboxDismissedNoticeDataSchema,

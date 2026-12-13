@@ -1,7 +1,12 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonRepresentation } from "@earendil-works/chord/json";
 import type { Usage } from "@earendil-works/pi-ai";
-import { type DocumentReader, defineDoc, defineDocFamily } from "@earendil-works/pi-durable";
+import {
+  type DocumentReader,
+  defineDoc,
+  defineDocFamily,
+  type UserInput,
+} from "@earendil-works/pi-durable";
 import type {
   InboxId,
   InboxItem,
@@ -74,8 +79,10 @@ export const TicketsDoc = defineDoc<{ tickets: StoredTicket[] }>({
 
 export type TicketCloser = "router" | "user";
 
+export type WorkerInput = { from: TicketCloser; content: JsonRepresentation<UserInput> };
+
 export type TicketRunState = {
-  pendingPrompt?: string;
+  pendingPrompt?: WorkerInput[] | string;
   pendingPromptFrom?: "router";
   queueSeq?: number;
   today?: string;

@@ -211,6 +211,9 @@ export function toolAction(
   step?: Pick<ToolStep, "args" | "details"> & { status?: ToolStep["status"] },
 ) {
   if (name === "note") name = "today";
+  if (name === "ticket" && step?.args?.action === "send" && step.args.ticketId === undefined) {
+    return toolInProgress(step.status) ? "Sending to Router" : "Sent to Router";
+  }
   const inProgress = toolInProgress(step?.status);
   const manage = manageActions[name as keyof typeof manageActions];
   if (manage) {

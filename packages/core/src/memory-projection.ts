@@ -84,6 +84,7 @@ function unavailableReport(report: TicketReportNoticeData): string {
 }
 
 function noticeLeaves(entry: EntryRecord, notice: NoticeData): MemoryLeafDraft[] {
+  if (notice.type === "ticket_message") return [];
   const message = entry.model?.find((item): item is UserMessage => item.role === "user");
   if (message === undefined) return [];
   const at = message.timestamp;

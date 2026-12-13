@@ -8,18 +8,14 @@ import {
 } from "@earendil-works/pi-durable";
 import type { TicketId } from "@eevee/protocol";
 import { localCalendarDate } from "./date-anchor.ts";
-import {
-  DATE_ANCHOR_ENTRY_KIND,
-  ROUTER_MESSAGE_ENTRY_KIND,
-  type StoredTicket,
-  TicketRunDoc,
-  TicketsDoc,
-} from "./docs.ts";
+import { DATE_ANCHOR_ENTRY_KIND, type StoredTicket, TicketRunDoc, TicketsDoc } from "./docs.ts";
 import { appendEvents, type TicketEventDraft, ticketEvent } from "./events.ts";
 import { DEFAULT_PROJECT_LIMITS } from "./project-config.ts";
 import { bumpRevision } from "./revision.ts";
 import { SerialPass } from "./serial-pass.ts";
+import { formatTicketBrief } from "./ticket-ops.ts";
 import { DELIBERATE_FAILURE_REASONS } from "./views.ts";
+import { admitWorkerInputs, SPEC_CHANGED_NOTE } from "./worker-input.ts";
 
 const WATCHED_KINDS = new Set([
   TicketsDoc.definition.kind,
@@ -213,17 +209,14 @@ export class RunScheduler {
       if (live.run !== undefined) return false;
       if (state.pendingPrompt !== undefined) {
         if (!admit) return false;
-        await conversation.admit(tx, {
-          type: "input",
-          content: state.pendingPrompt,
-          ...(state.pendingPromptFrom === "router"
-            ? { entry: { kind: ROUTER_MESSAGE_ENTRY_KIND, data: { from: "router" } } }
-            : {}),
-        });
-        delete state.pendingPrompt;
-        delete state.pendingPromptFrom;
-        delete state.queueSeq;
-        delete state.queuedNoticed;
+        const initial = state.specVersionRead === undefined;
+        const promptContext = initial
+          ? formatTicketBrief(current)
+          : state.specVersionRead !== current.specVersion
+            ? SPEC_CHANGED_NOTE
+            : undefined;
+        await admitWorkerInputs(tx, conversation, state, promptContext);
+        if (initial) state.specVersionRead = current.specVersion;
         const firstStart = state.runStartedAt === undefined;
         state.runStartedAt ??= Date.now();
         if (firstStart) {

@@ -5,6 +5,8 @@ import {
   extractContentToolCalls,
   type ParsedConversationLive,
   parseFilePart,
+  ROUTER_MESSAGE_PREFIX,
+  workerMessagePrefix,
 } from "@eevee/protocol";
 import { type InboxNotice, inboxNoticeOf } from "./inbox-notice.ts";
 import { isConversationBlobUrl } from "./preview.ts";
@@ -78,7 +80,7 @@ export type Prose = {
   reports?: TicketReportMeta[];
   inbox?: InboxNotice;
   taskId?: string;
-  from?: "router";
+  from?: "router" | "worker";
   thinking?: string;
   thinkingActive?: boolean;
   interim?: boolean;
@@ -404,14 +406,28 @@ function reduceMessagesSlice(
         items.push({
           kind: "notice",
           key,
-          text,
+          text: text.startsWith(ROUTER_MESSAGE_PREFIX)
+            ? text.slice(ROUTER_MESSAGE_PREFIX.length)
+            : text,
           from: "router",
           ...(at !== undefined ? { at } : {}),
         });
       }
     } else if (notice) {
       if (text.trim()) {
-        const { type, taskId } = asRecord(data);
+        const { type, taskId, ticketId } = asRecord(data);
+        if (type === "ticket_message" && typeof ticketId === "string") {
+          const prefix = workerMessagePrefix(ticketId);
+          items.push({
+            kind: "notice",
+            key,
+            from: "worker",
+            ticketId,
+            text: text.startsWith(prefix) ? text.slice(prefix.length) : text,
+            ...(at !== undefined ? { at } : {}),
+          });
+          continue;
+        }
         const reports = ticketReportsOf(data);
         const single = type === "ticket_report" ? reports[0] : undefined;
         const inbox = inboxNoticeOf(data);

@@ -57,6 +57,7 @@ import { readLatestSeq } from "./events.ts";
 import { routerOpening } from "./memory-opening.ts";
 import { RouterMemory } from "./memory-runtime.ts";
 import { RouterMemorySummaries } from "./memory-summaries.ts";
+import { yieldRouterNotice } from "./notice.ts";
 import { logOperation, observeProjectOperations } from "./operational-log.ts";
 import type { OpenProjectDeps } from "./project.ts";
 import { defaultWorkerModel, type ProjectConfig } from "./project-config.ts";
@@ -408,6 +409,7 @@ export class ProjectRuntime {
     }
     await this.#deps.assertReady?.("router");
     const root = this.#requireRoot();
+    if (mode === "steer") await yieldRouterNotice(harness, context);
     const { date, weekday, timeZone } = localCalendarDate();
     const indexSnapshot = await harness.snapshot(ProjectIndexDoc, context);
     if (indexSnapshot?.routerInputDate !== date) {
@@ -582,7 +584,7 @@ export class ProjectRuntime {
 
   async sendTicket(
     id: string,
-    content: string,
+    content: UserInput,
     context: Context,
     options: TicketUpdateOptions,
   ): Promise<Ticket> {

@@ -48,6 +48,8 @@ function stepActivity(step: Pick<ToolStep, "key" | "name" | "args">): Activity {
         : { category: "today-read", done: "Checked Today" };
     case "ticket": {
       const ticketId = text(args, "ticketId");
+      if (action === "send" && !ticketId)
+        return { category: "router-message", done: "Messaged Router" };
       if (action === "update" && !ticketId && text(args, "title"))
         return {
           category: "ticket-create",

@@ -192,7 +192,7 @@ export type ProjectTicketsHandle = {
   get(ticketId: string, context?: Context): Promise<Ticket>;
   create(input: CreateTicketRequest, context?: Context): Promise<Ticket>;
   update(ticketId: string, input: UpdateTicketRequest, context?: Context): Promise<Ticket>;
-  send(ticketId: string, content: string, context?: Context): Promise<Ticket>;
+  send(ticketId: string, content: UserInput, context?: Context): Promise<Ticket>;
   delete(ticketId: string, context?: Context, input?: DeleteRequest): Promise<string>;
   markSeen(ticketId: string, context?: Context): Promise<Ticket>;
   events(

@@ -85,6 +85,7 @@ test("semantic tool summaries and progressive labels, representative per verb", 
     ["today", { action: "search", query: "deploy" }, "Searched Today", "deploy"],
     ["note", { action: "search", query: "deploy" }, "Searched Today", "deploy"],
     ["ticket", { action: "send", ticketId: "tk-1", message: "Go" }, "Sent to ticket", "tk-1 · Go"],
+    ["ticket", { action: "send", message: "Question" }, "Sent to Router", "Question"],
     ["memory", { action: "search", query: "deploy" }, "Searched memory", "deploy"],
     ["memory", { action: "zoom", span: "8+2" }, "Read memory", "8+2"],
     ["tasks", { action: "kill", taskId: "job" }, "Killed task", "job"],
@@ -153,6 +154,27 @@ test("file/ticket chips extracted, only the matching legacy file mention removed
     { kind: "file", label: "README.md", detail: "docs/README.md" },
     { kind: "ticket", label: 'Fix "setup"', detail: "tk-1" },
   ]);
+});
+
+test("collaboration messages retain their sender and link, not model-only headers", () => {
+  const items = reduce([
+    e(1, [u("[Router]\nKeep it.")], "eevee.router-message"),
+    {
+      ...e(2, [u("Worker on Ticket tk-12345678:\n\nWhich version?")], "eevee.notice"),
+      data: { type: "ticket_message", ticketId: "tk-12345678" },
+    },
+    e(3, [u("[Router]\nUser text")], "pi.user"),
+  ]);
+  assert.deepEqual(
+    items.flatMap((i) =>
+      i.kind === "notice" || i.kind === "user" ? [[i.kind, i.from, i.text, i.ticketId]] : [],
+    ),
+    [
+      ["notice", "router", "Keep it.", undefined],
+      ["notice", "worker", "Which version?", "tk-12345678"],
+      ["user", undefined, "[Router]\nUser text", undefined],
+    ],
+  );
 });
 
 test("a Worker brief without a Ticket id becomes a chip and keeps only the guidance", () => {

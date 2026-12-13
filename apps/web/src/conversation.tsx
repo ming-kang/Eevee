@@ -166,10 +166,15 @@ const Message = memo(function Message({
   const [preview, setPreview] = useState<AttachmentPreviewContent>();
   const chat = mode === "chat";
   const time = chat ? formatMessageTime(item.at) : "";
+  const sender = item.from && (
+    <span className="notice-from">{item.from === "router" ? "Router" : "Worker"}</span>
+  );
   const className =
     item.kind === "user" ? "message user-message" : item.kind === "notice" ? "notice" : "message";
   const inboxNotice =
-    item.kind === "notice" ? (item.inbox ?? parseInboxNotice(item.text)) : undefined;
+    item.kind === "notice"
+      ? (item.inbox ?? (item.from ? undefined : parseInboxNotice(item.text)))
+      : undefined;
   const workerNotice =
     chat && item.kind === "notice" && Boolean(item.reports?.length) && !inboxNotice;
   const stripTime =
@@ -315,14 +320,11 @@ const Message = memo(function Message({
             />
           ) : (
             <>
-              {item.from === "router" &&
-                (item.kind === "notice" && chat ? (
-                  <header className="notice-header">
-                    <span className="notice-from">Router</span>
-                  </header>
-                ) : (
-                  <span className="notice-from">Router</span>
-                ))}
+              {sender && item.kind === "notice" && chat ? (
+                <header className="notice-header">{sender}</header>
+              ) : (
+                sender
+              )}
               {item.thinking && <Thoughts text={item.thinking} active={item.thinkingActive} />}
               {item.text && <Markdown source={item.text} streaming={item.streaming} />}
             </>

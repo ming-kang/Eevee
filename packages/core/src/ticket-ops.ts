@@ -7,12 +7,16 @@ import {
   type DocumentReader,
   type Harness,
   LiveDoc,
+  ROOT_CONVERSATION_ID,
+  type ToolExecutionApi,
   type Tx,
+  type UserInput,
 } from "@earendil-works/pi-durable";
 import {
   type CreateTicketRequest,
   clipText,
   type DeleteRequest,
+  parseFilePart,
   progressSummary,
   STEER_PREVIEW_CHARS,
   type Ticket,
@@ -24,14 +28,15 @@ import {
   type TicketTodoInput,
   ticketPreview,
   type UpdateTicketRequest,
+  workerMessagePrefix,
 } from "@eevee/protocol";
 import {
   ProjectIndexDoc,
-  ROUTER_MESSAGE_ENTRY_KIND,
   type StoredTicket,
   type TicketCloser,
   TicketRunDoc,
   TicketsDoc,
+  type WorkerInput,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import {
@@ -41,8 +46,9 @@ import {
   ticketEvent,
 } from "./events.ts";
 import { invalidateTicketInboxInTx } from "./inbox-ops.ts";
-import { invalidateTicketReportsInTx } from "./notice.ts";
+import { admitNotice, invalidateTicketReportsInTx } from "./notice.ts";
 import { assertExpectedRevision, bumpRevision } from "./revision.ts";
+import { queueWorkerInput, SPEC_CHANGED_NOTE, workerInput } from "./worker-input.ts";
 import type { WorkerLauncher } from "./worker-launcher.ts";
 
 type TicketHost = DocumentReader & {
@@ -51,8 +57,7 @@ type TicketHost = DocumentReader & {
 
 export const ACTIVE_TICKET_STATUSES: ReadonlySet<TicketStatus> = new Set(["running", "stopping"]);
 
-export const SPEC_CHANGED_NOTE =
-  "The Ticket's spec or to-dos changed since you last read it. Run ticket read before continuing.";
+export { SPEC_CHANGED_NOTE };
 
 const escapeAttribute = (text: string) =>
   text
@@ -281,10 +286,11 @@ export async function withdrawTicketMessagesInTx(
   tx: Tx,
   ticketId: TicketId,
   now: number,
-  options: { readonly detached?: boolean } = {},
+  options: { readonly detached?: boolean; readonly keepMessages?: boolean } = {},
 ): Promise<void> {
-  await invalidateTicketInboxInTx(tx, ticketId, now, options);
-  for (const submission of await invalidateTicketReportsInTx(tx, ticketId)) {
+  const { keepMessages, ...inboxOptions } = options;
+  await invalidateTicketInboxInTx(tx, ticketId, now, inboxOptions);
+  for (const submission of await invalidateTicketReportsInTx(tx, ticketId, { keepMessages })) {
     tx.settleSubmission(submission, { status: "unanswered", reason: "invalidated" });
   }
 }
@@ -410,19 +416,11 @@ async function notifySpecChangeInTx(
   conversation: Conversation | undefined,
 ): Promise<void> {
   const run = await tx.doc(TicketRunDoc, ticket.id, null);
-  if (run.pendingPrompt !== undefined) {
-    run.pendingPrompt = `${run.pendingPrompt}\n\n${SPEC_CHANGED_NOTE}`;
-    return;
-  }
+  if (run.pendingPrompt !== undefined) return;
   if (ticket.run === undefined || conversation?.id !== ticket.run.conversationId) return;
   const live = await tx.doc(LiveDoc, conversation.id);
   if (live.run === undefined) return;
-  await conversation.admit(tx, {
-    type: "input",
-    content: SPEC_CHANGED_NOTE,
-    whenBusy: "steer",
-    entry: { kind: ROUTER_MESSAGE_ENTRY_KIND, data: { from: "router" } },
-  });
+  await conversation.admit(tx, workerInput({ from: "router", content: SPEC_CHANGED_NOTE }));
 }
 
 async function closeTicketInTx(
@@ -472,11 +470,15 @@ export async function sendTicket(
   harness: Harness,
   launcher: WorkerLauncher,
   ticketId: string,
-  content: string,
+  content: UserInput,
   context: Context,
   options: { readonly by: TicketCloser },
 ): Promise<Ticket> {
-  if (content.trim() === "") {
+  const empty =
+    typeof content === "string"
+      ? content.trim() === ""
+      : !content.some((part) => part.type === "image" || part.text.trim() !== "");
+  if (empty) {
     throw new ProjectError("invalid_message", "Ticket message must not be empty.");
   }
   const before = await readStoredTicket(harness, ticketId, context);
@@ -494,7 +496,7 @@ export async function sendTicket(
     before.run === undefined
       ? undefined
       : await harness.conversation(before.run.conversationId as ConversationId, context);
-  const fromRouter = options.by === "router";
+  const input: WorkerInput = { from: options.by, content };
   return harness.commit(async (tx) => {
     const ticket = await requireTicketInTx(tx, ticketId);
     if (ticket.status === "stopping") {
@@ -504,7 +506,7 @@ export async function sendTicket(
       );
     }
     const now = Date.now();
-    await withdrawTicketMessagesInTx(tx, ticket.id, now);
+    const running = ticket.status === "running";
     const run = await tx.doc(TicketRunDoc, ticket.id, null);
     delete run.outcome;
     delete run.stopBy;
@@ -526,56 +528,53 @@ export async function sendTicket(
         startedAt: now,
         updatedAt: now,
       };
-      events.push({ type: "ticket.status", data: { from: ticket.status, to: "running" } });
-      ticket.status = "running";
-      run.pendingPrompt = `${formatTicketBrief(ticket)}\n\n${content}`;
-      if (fromRouter) run.pendingPromptFrom = "router";
-      else delete run.pendingPromptFrom;
-      run.queueSeq = await nextQueueSeq(tx);
-      delete run.queuedNoticed;
-      run.specVersionRead = ticket.specVersion;
     } else {
-      const message =
-        run.specVersionRead === ticket.specVersion ? content : `${SPEC_CHANGED_NOTE}\n\n${content}`;
       ticket.run.updatedAt = now;
-      if (ticket.status === "running") {
-        const live = await tx.doc(LiveDoc, ticket.run.conversationId as ConversationId);
-        if (live.run !== undefined && handle?.id === ticket.run.conversationId) {
-          await handle.admit(tx, {
-            type: "input",
-            content: message,
-            whenBusy: "steer",
-            ...(fromRouter
-              ? { entry: { kind: ROUTER_MESSAGE_ENTRY_KIND, data: { from: "router" } } }
-              : {}),
-          });
-        } else if (run.pendingPrompt !== undefined) {
-          run.pendingPrompt = `${run.pendingPrompt}\n\n${message}`;
-          if (!fromRouter) delete run.pendingPromptFrom;
-        } else {
-          run.pendingPrompt = message;
-          if (fromRouter) run.pendingPromptFrom = "router";
-          else delete run.pendingPromptFrom;
-          run.queueSeq = await nextQueueSeq(tx);
-          delete run.queuedNoticed;
-        }
-        events.push({
-          type: "run.steered",
-          data: { preview: clipText(content.trim(), STEER_PREVIEW_CHARS), by: options.by },
-        });
-      } else {
-        events.push({ type: "ticket.status", data: { from: ticket.status, to: "running" } });
-        ticket.status = "running";
+      if (!running) {
         ticket.run.n += 1;
         delete ticket.run.failure;
-        run.pendingPrompt = message;
-        if (fromRouter) run.pendingPromptFrom = "router";
-        else delete run.pendingPromptFrom;
-        run.queueSeq = await nextQueueSeq(tx);
-        delete run.queuedNoticed;
-        delete run.runStartedAt;
       }
     }
+    if (!running) {
+      events.push({ type: "ticket.status", data: { from: ticket.status, to: "running" } });
+      ticket.status = "running";
+      delete run.runStartedAt;
+    } else {
+      const preview =
+        typeof content === "string"
+          ? content
+          : content
+              .flatMap((part) =>
+                part.type === "text" && !parseFilePart(part.text) ? [part.text] : [],
+              )
+              .join(" ") || "Attachment";
+      events.push({
+        type: "run.steered",
+        data: { preview: clipText(preview.trim(), STEER_PREVIEW_CHARS), by: options.by },
+      });
+    }
+    const live = running
+      ? await tx.doc(LiveDoc, ticket.run.conversationId as ConversationId)
+      : undefined;
+    if (live?.run !== undefined) {
+      if (handle?.id !== ticket.run.conversationId) {
+        throw new ProjectError("ticket_busy", "Worker just started. Please send again.");
+      }
+      await handle.admit(
+        tx,
+        workerInput(
+          input,
+          run.specVersionRead === ticket.specVersion ? undefined : SPEC_CHANGED_NOTE,
+        ),
+      );
+    } else {
+      if (run.pendingPrompt === undefined) {
+        run.queueSeq = await nextQueueSeq(tx);
+        delete run.queuedNoticed;
+      }
+      queueWorkerInput(run, input);
+    }
+    await withdrawTicketMessagesInTx(tx, ticket.id, now, { keepMessages: running });
     bumpRevision(ticket, now);
     await appendEvents(
       tx,
@@ -699,6 +698,27 @@ export function workerUpdateTicket(
         events.map((draft) => ticketEvent(ticket, draft, { revised: true })),
       );
     }
+    return ticketContent(ticket);
+  }, context);
+}
+
+export async function workerSendMessage(
+  api: ToolExecutionApi,
+  message: string,
+  context: Context,
+): Promise<TicketContent> {
+  const root = await api.conversation(ROOT_CONVERSATION_ID, context);
+  if (!root) throw new ProjectError("not_ready", "Router is not available.");
+  return api.commit(async (tx) => {
+    const ticket = await requireWorkerTicketInTx(tx, api.conversationId);
+    if (ticket.status !== "running") {
+      throw new ProjectError("ticket_busy", "This Worker is no longer running.");
+    }
+    await admitNotice(tx, root, {
+      data: { type: "ticket_message", ticketId: ticket.id },
+      content: workerMessagePrefix(ticket.id) + message,
+      requestId: `eevee.ticket.message:${api.taskId}`,
+    });
     return ticketContent(ticket);
   }, context);
 }
