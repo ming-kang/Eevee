@@ -235,7 +235,6 @@ export class ProjectRuntime {
         extensions: this.#deps.extensions,
         taskManager: this.tasks,
         onCompact: this.#compactionUsage.record,
-        getHarness: () => this.#requireHarness(),
         getMemory: () => this.#memory,
       });
       this.#unbindMcp = this.#deps.mcp?.bindRegistry(this.#registry);

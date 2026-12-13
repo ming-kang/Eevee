@@ -142,7 +142,7 @@ for (const variant of ["missing", "present", "oversized"] as const) {
         title: "Compatibility",
         body:
           variant === "oversized"
-            ? `oversized-private-marker${"x".repeat(8000)}`
+            ? `oversized-private-marker${"x".repeat(20_000)}`
             : "Preserve the public API.",
         todos: [{ text: "Verify the CLI" }],
       });
@@ -154,19 +154,15 @@ for (const variant of ["missing", "present", "oversized"] as const) {
       await waitFor(() => isProjectQuiet(project), "resume after compact");
       assert.equal(resumed.at(-1), "Resume here");
       const summary = resumed.find((s) => s.includes("Earlier work finished."));
+      assert.equal(summary?.split('<ticket title="Compatibility">').length, 2);
       if (variant === "oversized") {
         assert.ok(!summary?.includes("oversized-private-marker"));
-        assert.ok(!summary?.includes("<ticket "));
         assert.match(summary ?? "", /ticket read/);
       } else {
-        assert.equal(summary?.split('<ticket title="Compatibility">').length, 2);
         assert.ok(summary?.includes("Preserve the public API."));
         assert.ok(summary?.includes("[ ] t1 Verify the CLI"));
       }
-      assert.equal(
-        resumed.filter((m) => m.includes("<ticket ")).length,
-        variant === "oversized" ? 0 : 1,
-      );
+      assert.equal(resumed.filter((m) => m.includes("<ticket ")).length, 1);
       const { items } = await project.tickets.entries(t.id, { order: "ascending" }, 50);
       assert.equal(items.filter((e) => e.kind === "pi.user").length, 2);
     } finally {
@@ -176,7 +172,7 @@ for (const variant of ["missing", "present", "oversized"] as const) {
 }
 
 for (const native of [false, true]) {
-  test(`Worker restores the current Ticket and attributed guidance across ${native ? "native overflow" : "manual compaction"}`, async () => {
+  test(`a Worker checkpoint carries its Ticket and attributed directions across ${native ? "overflow" : "manual compaction"}`, async () => {
     let ticketId = "";
     let overflow = native;
     const requests: string[][] = [];
@@ -190,7 +186,7 @@ for (const native of [false, true]) {
       responses: fauxResponses((ctx) => {
         const last = lastNonSystem(ctx);
         const text = last ? messageText(last) : "";
-        if (text.includes("<kept-start>") || text.includes("<conversation>")) {
+        if (text.startsWith("Stop working on the current task.")) {
           return reply("Summary without details.");
         }
         if (text === "Delegate it") {
@@ -243,12 +239,14 @@ for (const native of [false, true]) {
       for (const users of requests) {
         const checkpoint = users.find((s) => s.includes("Summary without details."));
         assert.ok(checkpoint);
-        assert.match(checkpoint, /Current API requirement\./);
-        assert.match(checkpoint, /\[ \] t1 Check compatibility/);
-        assert.match(checkpoint, /\[Router\]\s+Check Windows paths\./);
-        assert.match(checkpoint, /\[User\]\s+Preserve legacy flags\./);
-        assert.doesNotMatch(checkpoint, /Old direction|Old draft|PAYLOAD|Continue now/);
-        assert.ok(users.at(-1)?.endsWith("Continue now"));
+        assert.match(checkpoint, native ? /Current API requirement\./ : /Old draft text\./);
+        assert.ok(
+          checkpoint.includes(
+            "<directions>\n[Router]\nCheck Windows paths.\n\n[User]\nOld direction.\n\n[User]\nPreserve legacy flags.\n</directions>",
+          ),
+        );
+        assert.doesNotMatch(checkpoint, /PAYLOAD|Continue now/);
+        assert.match(users.at(-1) ?? "", /spec or to-dos changed[\s\S]*Continue now$/);
         assert.equal(users.join("\n").split("Preserve legacy flags.").length, 2);
       }
     } finally {

@@ -1,5 +1,6 @@
 import type { Context } from "@earendil-works/chord/context";
-import type { DocumentReader } from "@earendil-works/pi-durable";
+import { type DocumentReader, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
+import { runningTasksNote } from "@eevee/agent";
 import type { TicketStatus } from "@eevee/protocol";
 import { type InboxItem, readInboxItems } from "./docs.ts";
 import { listStoredTickets } from "./ticket-ops.ts";
@@ -25,9 +26,10 @@ function inboxSubject(item: InboxItem): string {
 }
 
 export async function routerOpening(reader: DocumentReader, context: Context): Promise<string> {
-  const [tickets, inbox] = await Promise.all([
+  const [tickets, inbox, tasks] = await Promise.all([
     listStoredTickets(reader, context),
     readInboxItems(reader, context),
+    runningTasksNote(reader, ROOT_CONVERSATION_ID, context),
   ]);
   const open = tickets.filter((ticket) => OPEN_TICKET_STATUSES.has(ticket.status));
   const pending = inbox.filter((item) => item.status === "pending");
@@ -46,5 +48,6 @@ export async function routerOpening(reader: DocumentReader, context: Context): P
       lines.push(`- ${item.id} ${item.kind}${about}: ${clip(inboxSubject(item))}`);
     }
   }
+  if (tasks !== undefined) lines.push(tasks);
   return lines.join("\n");
 }

@@ -1,7 +1,9 @@
+import type { Context as ChordContext } from "@earendil-works/chord/context";
 import {
   type Context,
   contentText,
   getCurrentSystemMessage,
+  type Message,
   retryAssistantCall,
   type Usage,
 } from "@earendil-works/pi-ai";
@@ -12,18 +14,17 @@ import {
   type ConversationId,
   type ConversationStreamOptions,
   type Cursor,
-  DEFAULT_COMPACTION_POLICY,
   defineExtension,
   type EntryId,
   type EntryRecord,
   type Extension,
-  type GenerationHooks,
-  GenerationTask,
+  type HookApi,
   hook,
   type ModelRef,
   ProviderDoc,
 } from "@earendil-works/pi-durable";
 import {
+  blockTag,
   checkpointSummary,
   extractFileOps,
   keptStart,
@@ -44,24 +45,60 @@ export type CachedCompactionEvent = {
   readonly modifiedFiles: readonly string[];
 };
 
+export type CheckpointBlocks = (
+  compaction: { readonly firstKept: EntryId },
+  api: HookApi,
+  context: ChordContext,
+) => Promise<readonly string[]>;
+
 export type CachedCompactionOptions = {
-  readonly maxTokens?: number;
   readonly streamOptions?: ConversationStreamOptions;
   readonly onCompact?: (event: CachedCompactionEvent) => void;
-  readonly restoreContext?: GenerationHooks["beforeRequest"];
+  readonly checkpoint?: CheckpointBlocks;
 };
 
 const SCAN_PAGE_SIZE = 256;
+const SUMMARY_MAX_TOKENS = 16_384;
+const OVERFLOW_RESULT_CHARS = 2_000;
+
+async function entriesFrom(
+  api: HookApi,
+  firstKept: EntryId,
+  context: ChordContext,
+): Promise<EntryRecord[]> {
+  const entries: EntryRecord[] = [];
+  let cursor: Cursor | undefined;
+  do {
+    const page = await api.entries(
+      { minEntryId: firstKept, order: "ascending" },
+      SCAN_PAGE_SIZE,
+      cursor,
+      context,
+    );
+    entries.push(...page.items);
+    cursor = page.next;
+  } while (cursor !== undefined);
+  return entries;
+}
+
+function clipToolResult(message: Message): Message {
+  if (message.role !== "toolResult") return message;
+  const text = contentText(message.content);
+  if (text.length <= OVERFLOW_RESULT_CHARS && message.content.every((part) => part.type === "text"))
+    return message;
+  const clipped =
+    text.length <= OVERFLOW_RESULT_CHARS
+      ? text
+      : `${text.slice(0, OVERFLOW_RESULT_CHARS)}\n[… ${text.length - OVERFLOW_RESULT_CHARS} more characters]`;
+  return { ...message, content: [{ type: "text", text: clipped }] };
+}
 
 export function createCachedCompactionExtension(options?: CachedCompactionOptions): Extension {
-  const restore = options?.restoreContext;
   return defineExtension({
     name: CACHED_COMPACTION_EXTENSION,
     hooks: [
-      ...(restore === undefined ? [] : [hook(GenerationTask, { beforeRequest: restore })]),
       hook(CompactionTask, {
         beforeCompact: async (compaction, api, context) => {
-          if (compaction.reason === "overflow") return undefined;
           const startedAt = api.now();
           try {
             const [agentState, providerState] = await Promise.all([
@@ -75,49 +112,36 @@ export function createCachedCompactionExtension(options?: CachedCompactionOption
             const thinkingLevel = agentState?.thinkingLevel ?? "off";
             const sessionId = providerState?.sessionId;
 
-            const keptEntries: EntryRecord[] = [];
-            let cursor: Cursor | undefined;
-            do {
-              const page = await api.entries(
-                { minEntryId: compaction.firstKept, order: "ascending" },
-                SCAN_PAGE_SIZE,
-                cursor,
-                context,
-              );
-              keptEntries.push(...page.items);
-              cursor = page.next;
-            } while (cursor !== undefined);
-
+            // An overflowing context cannot be replayed for a cache hit, so it summarizes only the older range.
+            const overflow = compaction.reason === "overflow";
             const { messages, keptMessages } = reconstructConversationMessages(
               compaction.entries,
-              keptEntries,
+              overflow ? [] : await entriesFrom(api, compaction.firstKept, context),
             );
             // Without a replayed system message there is no generation prefix whose cache a request
             // over the same leading messages could hit.
             if (getCurrentSystemMessage(messages) === undefined) return undefined;
-            const kept = keptStart(messages, keptMessages);
-            if (kept === undefined) return undefined;
+            const kept = overflow ? undefined : keptStart(messages, keptMessages);
+            if (!overflow && kept === undefined) return undefined;
 
-            const restored = await restore?.({ messages }, api, context);
-
-            const modelKey = `${ref.provider}/${ref.modelId}`;
-            const reserve =
-              agentState?.compaction?.modelOverrides?.[modelKey]?.reserveTokens ??
-              agentState?.compaction?.reserveTokens ??
-              DEFAULT_COMPACTION_POLICY.reserveTokens;
-            const fallbackMax = Math.floor(0.8 * reserve);
-            const requestedMax = options?.maxTokens ?? fallbackMax;
+            const blocks = (await options?.checkpoint?.(compaction, api, context)) ?? [];
+            const carried = blocks.flatMap((block) => blockTag(block) ?? []);
             const maxTokens =
-              model.maxTokens > 0 ? Math.min(requestedMax, model.maxTokens) : requestedMax;
+              model.maxTokens > 0
+                ? Math.min(SUMMARY_MAX_TOKENS, model.maxTokens)
+                : SUMMARY_MAX_TOKENS;
 
             const { deferred: _deferred, ...forwarded } = options?.streamOptions ?? {};
             const summaryContext: Context = {
               messages: [
-                ...(restored?.messages ?? messages),
+                ...(overflow ? messages.map(clipToolResult) : messages),
                 {
                   role: "user",
                   content: [
-                    { type: "text", text: summaryInstruction(kept, compaction.instructions) },
+                    {
+                      type: "text",
+                      text: summaryInstruction(kept, compaction.instructions, carried),
+                    },
                   ],
                   timestamp: api.now(),
                 },
@@ -150,7 +174,7 @@ export function createCachedCompactionExtension(options?: CachedCompactionOption
             if (text.length === 0) return undefined;
 
             const fileOps = extractFileOps(compaction.entries);
-            const checkpoint = checkpointSummary(text, fileOps);
+            const checkpoint = checkpointSummary(text, fileOps, blocks);
             try {
               options?.onCompact?.({
                 conversationId: api.conversationId,

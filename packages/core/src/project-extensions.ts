@@ -19,6 +19,7 @@ import {
 } from "@eevee/agent";
 import { createMemoryExtension, MEMORY_TOOL_GUIDELINES, type MemoryAccess } from "@eevee/memory";
 import type { CreateTicketRequest, Ticket, UpdateTicketRequest } from "@eevee/protocol";
+import { compactionCheckpoint } from "./compaction-checkpoint.ts";
 import { CompactionUsageDoc } from "./docs.ts";
 import { createRouterExtension } from "./extensions/router.ts";
 import { createWorkerExtension } from "./extensions/worker.ts";
@@ -26,7 +27,6 @@ import type { OpenProjectDeps } from "./project.ts";
 import type { ProjectConfig } from "./project-config.ts";
 import { SerialPass } from "./serial-pass.ts";
 import { accumulateUsage } from "./usage.ts";
-import { createWorkerCheckpoint } from "./worker-checkpoint.ts";
 
 export type CompactionUsageTracker = {
   record(event: CachedCompactionEvent): void;
@@ -91,7 +91,6 @@ export type ProjectExtensionsOptions = {
   readonly extensions: OpenProjectDeps["extensions"];
   readonly taskManager: TaskManager;
   readonly onCompact: (event: CachedCompactionEvent) => void;
-  readonly getHarness: () => Harness;
   readonly getMemory: () => MemoryAccess | undefined;
 };
 
@@ -123,7 +122,7 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
     }),
     createCachedCompactionExtension({
       onCompact: options.onCompact,
-      restoreContext: createWorkerCheckpoint(options.getHarness),
+      checkpoint: compactionCheckpoint,
     }),
     createRouterExtension({
       config,

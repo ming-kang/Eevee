@@ -205,7 +205,10 @@ export function keptStart(
   };
 }
 
-export function summaryInstruction(kept: KeptStart, customInstructions?: string): string {
+function summaryScope(kept: KeptStart | undefined): string {
+  if (kept === undefined) {
+    return "Write a structured context checkpoint summary of the conversation above. Another LLM will continue the task from your summary, followed by the most recent messages, which will remain in context verbatim.";
+  }
   const repeated =
     kept.fromEnd > 1
       ? ` Several retained messages begin with this text. The boundary is occurrence ${kept.fromEnd}, counting backward from the end of the conversation.`
@@ -213,12 +216,7 @@ export function summaryInstruction(kept: KeptStart, customInstructions?: string)
   const toolCalls = kept.text.includes("[tool call: ")
     ? " Tool calls are written as [tool call: name arguments]."
     : "";
-  const focus = customInstructions?.trim()
-    ? `\n\nAdditional focus from the user:\n${customInstructions.trim()}`
-    : "";
-  return `Stop working on the current task. Do not call any tools.
-
-Write a structured context checkpoint summary of the earlier part of this conversation. Another LLM will continue the task from your summary, followed by the last ${kept.count} messages, which will remain in context verbatim.
+  return `Write a structured context checkpoint summary of the earlier part of this conversation. Another LLM will continue the task from your summary, followed by the last ${kept.count} messages, which will remain in context verbatim.
 
 The retained messages begin with the message that starts with this text.${repeated}${toolCalls}
 
@@ -226,9 +224,28 @@ The retained messages begin with the message that starts with this text.${repeat
 ${kept.text}
 </kept-start>
 
-Summarize only the messages before that boundary, as if the conversation had ended immediately before it. Work occurring at or after the boundary has not happened as far as this summary is concerned: do not list it as completed. If it was already planned, include it under Next Steps instead.
+Summarize only the messages before that boundary, as if the conversation had ended immediately before it. Work occurring at or after the boundary has not happened as far as this summary is concerned: do not list it as completed. If it was already planned, include it under Next Steps instead.`;
+}
+
+export function summaryInstruction(
+  kept: KeptStart | undefined,
+  customInstructions?: string,
+  carried: readonly string[] = [],
+): string {
+  const focus = customInstructions?.trim()
+    ? `\n\nAdditional focus from the user:\n${customInstructions.trim()}`
+    : "";
+  const blocks =
+    carried.length > 0
+      ? ` The ${carried.map((tag) => `<${tag}>`).join(", ")} blocks are added before your summary verbatim; do not restate them.`
+      : "";
+  return `Stop working on the current task. Do not call any tools.
+
+${summaryScope(kept)}
 
 If the conversation contains an earlier checkpoint summary, fold its still-relevant facts into this summary and update its progress and next steps.
+
+Your summary is all that will remain of this part of the conversation. Spend it on what cannot be recovered with tools: decisions and their reasons, approaches that failed and why, open questions, unverified assumptions, and where the work stands. Do not copy file contents, code, or command output that can be read again; name the paths, symbols, and commands instead.${blocks} File lists are added automatically.
 
 Use exactly this structure:
 
@@ -236,15 +253,15 @@ Use exactly this structure:
 [What the user is trying to accomplish. Include multiple goals if applicable.]
 
 ## Constraints & Preferences
-- [Preserve the user's current requirements, corrections and constraints. Distinguish direct instructions from delegated guidance and note what has been superseded.]
+- [Requirements and preferences in effect, and which earlier ones were superseded]
 - [Use "(none)" when appropriate]
 
 ## Progress
 ### Done
-- [x] [Work completed before the boundary]
+- [x] [Work completed]
 
 ### In Progress
-- [ ] [Work underway at the boundary]
+- [ ] [Work underway]
 
 ### Blocked
 - [Issues preventing progress, or "(none)"]
@@ -256,9 +273,9 @@ Use exactly this structure:
 1. [Ordered steps needed to continue]
 
 ## Critical Context
-- [Exact information needed to continue: file paths, symbols, commands, important tool results, error messages, and relevant technical details]
+- [Details needed to continue that are hard to recover: identifiers, commands, error messages, key results]
 
-Be concise but preserve information required to continue without rereading the original conversation. Keep exact file paths, function names, commands, and error messages. Do not include file-operation lists; they will be added automatically. Return only the summary.${focus}`;
+Be concise; even a long session rarely needs more than about 1,500 words. Keep exact file paths, symbols, commands, and error messages. Return only the summary.${focus}`;
 }
 
 function parseFileBlock(text: string, tag: string): string[] {
@@ -343,13 +360,30 @@ export function formatFileOperations(
   return `\n\n${sections.join("\n\n")}`;
 }
 
+export function blockTag(block: string): string | undefined {
+  return /^<([a-z][\w-]*)/.exec(block)?.[1];
+}
+
+function withoutBlocks(text: string, tags: readonly string[]): string {
+  return tags.reduce(
+    (rest, tag) => rest.replace(new RegExp(`<${tag}(?:\\s[^>]*)?>[\\s\\S]*?</${tag}>`, "g"), ""),
+    text,
+  );
+}
+
 export function checkpointSummary(
   text: string,
   fileOps: FileOperations,
+  blocks: readonly string[] = [],
 ): { summary: string; readFiles: string[]; modifiedFiles: string[] } {
   const { readFiles, modifiedFiles } = computeFileLists(fileOps);
-  const body = text.replace(/<(read-files|modified-files)>[\s\S]*?<\/\1>/g, "").trim();
-  const operations = formatFileOperations(readFiles, modifiedFiles);
-  const summary = body ? body + operations : operations.slice(2);
+  const tags = [
+    "read-files",
+    "modified-files",
+    ...blocks.flatMap((block) => blockTag(block) ?? []),
+  ];
+  const body = withoutBlocks(text, tags).trim();
+  const operations = formatFileOperations(readFiles, modifiedFiles).trim();
+  const summary = [...blocks, body, operations].filter(Boolean).join("\n\n");
   return { summary, readFiles, modifiedFiles };
 }

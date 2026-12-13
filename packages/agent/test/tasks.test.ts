@@ -8,10 +8,7 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import type {
   Conversation,
   ConversationId,
-  EntryId,
   EntryRecord,
-  GenerationHooks,
-  HookApi,
   TaskId,
   ToolExecutionApi,
   ToolRegistration,
@@ -30,10 +27,6 @@ import { parseShellToolDetails } from "@eevee/protocol";
 import { createCachedCompactionExtension } from "../src/extensions/cached-compaction/index.ts";
 import { createCodingToolsExtension } from "../src/extensions/coding-tools/index.ts";
 import {
-  createCompactionReminderHook,
-  MAX_REMINDED_CONVERSATIONS,
-} from "../src/extensions/tasks/compaction-reminder.ts";
-import {
   type BackgroundTaskRecord,
   clampReadBytes,
   createBackgroundShellTask,
@@ -42,6 +35,7 @@ import {
   killConversationTask,
   listConversationTasks,
   RETAINED_OUTPUT_BYTES,
+  runningTasksNote,
   sliceOutputText,
   sliceRetainedOutput,
   startCommand,
@@ -1211,7 +1205,7 @@ test("log cap enforces fail policy and surfaces log errors", async () => {
   });
 });
 
-test("post-compaction active-task reminder is injected once per compaction and not persisted", async () => {
+test("a compaction checkpoint lists background tasks still running", async () => {
   await withTempDir(async (dir) => {
     const { env } = fakeEnv(dir);
     const manager = new TaskManager();
@@ -1221,7 +1215,12 @@ test("post-compaction active-task reminder is injected once per compaction and n
       extensions: [
         createCodingToolsExtension(),
         createTasksExtension({ manager }),
-        createCachedCompactionExtension(),
+        createCachedCompactionExtension({
+          checkpoint: async (_compaction, api, context) => {
+            const note = await runningTasksNote(api, api.conversationId, context);
+            return note === undefined ? [] : [`<background-tasks>\n${note}\n</background-tasks>`];
+          },
+        }),
       ],
       settings: {
         compaction: {
@@ -1233,19 +1232,15 @@ test("post-compaction active-task reminder is injected once per compaction and n
       },
     });
     try {
-      const capture =
-        (make: () => ReturnType<typeof textMessage> | ReturnType<typeof toolMessage>) =>
+      th.faux.setResponses([
+        () => textMessage("First turn response with plenty of tokens to compact later."),
+        () => toolMessage("bash", { command: "sleep 60", background: true }),
+        () => textMessage("Background task started and running."),
+        () => textMessage("## Goal\nCompacted summary."),
         (ctx: { messages: readonly unknown[] }) => {
           captured.push(ctx);
-          return make();
-        };
-      th.faux.setResponses([
-        capture(() => textMessage("First turn response with plenty of tokens to compact later.")),
-        capture(() => toolMessage("bash", { command: "sleep 60", background: true })),
-        capture(() => textMessage("Background task started and running.")),
-        () => textMessage("## Goal\nCompacted summary before reminder."),
-        capture(() => textMessage("Turn after compaction acknowledging reminder.")),
-        capture(() => textMessage("Second turn after compaction.")),
+          return textMessage("Turn after compaction.");
+        },
       ]);
       const conv = await th.createConversation();
       await runTurn(th, conv, undefined, "turn one");
@@ -1255,34 +1250,19 @@ test("post-compaction active-task reminder is injected once per compaction and n
       await th.harness.waitForTask(compactTaskId, BACKGROUND_CONTEXT);
       await conv.waitForIdle(BACKGROUND_CONTEXT);
       await runTurn(th, conv, undefined, "continue after compact");
-      await runTurn(th, conv, undefined, "second turn after compact");
-      assert.equal(captured.length, 5);
-      const hasReminder = (ctx: { messages: readonly unknown[] }) =>
-        ctx.messages.some(
-          (m) =>
-            typeof m === "object" &&
-            m !== null &&
-            (m as { role?: string }).role === "user" &&
-            JSON.stringify(m).includes("Active background tasks from before compaction"),
-        );
-      const firstPostCompact = captured[3];
-      const secondPostCompact = captured[4];
-      assert.ok(firstPostCompact && secondPostCompact);
-      assert.equal(hasReminder(firstPostCompact), true);
-      assert.equal(hasReminder(secondPostCompact), false);
-      assert.equal(
-        (await conversationEntries(conv)).some((e) =>
-          JSON.stringify(e.model ?? []).includes("Active background tasks from before compaction"),
-        ),
-        false,
-      );
+      const checkpoint = (await conversationEntries(conv)).find((e) => e.kind === "pi.compaction");
+      const text = JSON.stringify(checkpoint?.model ?? []);
+      assert.match(text, /<background-tasks>/);
+      assert.match(text, /task-1 \[running\]: sleep 60/);
+      assert.ok(text.indexOf("<background-tasks>") < text.indexOf("## Goal"));
+      assert.equal(captured.length, 1);
+      assert.ok(JSON.stringify(captured[0]?.messages).includes("task-1 [running]: sleep 60"));
     } finally {
       await manager.close();
       await th.cleanup();
     }
   });
 });
-
 test("startCommand separates kill(reason) from detachCancel() and settles ready on immediate errors", async () => {
   await withTempDir(async (dir) => {
     const env = new NodeExecutionEnv({ cwd: dir });
@@ -1507,79 +1487,6 @@ test("foreground command settling during handoff checkAdmission or commit return
       }
     });
   }
-});
-
-test("compaction reminder hook clears conversation state on ResetEntry and bounds tracked conversations", async () => {
-  const hookReg = createCompactionReminderHook();
-  const handlers = hookReg.handlers as Partial<GenerationHooks>;
-  assert.ok(handlers.beforeRequest);
-  assert.ok(handlers.afterResponse);
-  const beforeRequest = handlers.beforeRequest;
-  const afterResponse = handlers.afterResponse;
-  const entriesByConv = new Map<ConversationId, EntryRecord[]>();
-  const tasksByConv = new Map<ConversationId, BackgroundTaskRecord[]>();
-  const makeApi = (conversationId: ConversationId): HookApi =>
-    ({
-      taskId: 1 as TaskId,
-      conversationId,
-      now: () => 500,
-      snapshot: async (token: unknown, cid: ConversationId, key?: string) => {
-        const list = tasksByConv.get(cid) ?? [];
-        if (token === TasksBoardDoc) {
-          return { nextSeq: list.length + 1, order: list.map((t) => t.id) };
-        }
-        if (token === TaskRecordDoc) return list.find((t) => t.id === key);
-        return undefined;
-      },
-      entries: async () => ({ items: [...(entriesByConv.get(conversationId) ?? [])].reverse() }),
-    }) as unknown as HookApi;
-  const compactionEntry = (id: number, cid: ConversationId): EntryRecord =>
-    ({
-      id: id as EntryId,
-      conversationId: cid,
-      kind: "pi.compaction",
-      model: [{ role: "user", content: [], timestamp: 20 }],
-    }) as EntryRecord;
-
-  const c1 = 1 as ConversationId;
-  tasksByConv.set(c1, [{ id: "task-1", command: "sleep 60", status: "running", startedAt: 10 }]);
-  entriesByConv.set(c1, [compactionEntry(10, c1)]);
-  assert.ok(await beforeRequest({ messages: [] }, makeApi(c1), BACKGROUND_CONTEXT));
-  await afterResponse(
-    fauxAssistantMessage("", { stopReason: "error", errorMessage: "429 Too Many Requests" }),
-    makeApi(c1),
-    BACKGROUND_CONTEXT,
-  );
-  assert.ok(await beforeRequest({ messages: [] }, makeApi(c1), BACKGROUND_CONTEXT));
-  await afterResponse(fauxAssistantMessage("done"), makeApi(c1), BACKGROUND_CONTEXT);
-  assert.equal(
-    await beforeRequest({ messages: [] }, makeApi(c1), BACKGROUND_CONTEXT),
-    undefined,
-    "same compaction should not remind twice",
-  );
-  entriesByConv.set(c1, [
-    ...(entriesByConv.get(c1) ?? []),
-    { id: 11 as EntryId, conversationId: c1, kind: "pi.reset" },
-  ]);
-  assert.equal(
-    await beforeRequest({ messages: [] }, makeApi(c1), BACKGROUND_CONTEXT),
-    undefined,
-    "reset hides older compaction",
-  );
-  entriesByConv.set(c1, [...(entriesByConv.get(c1) ?? []), compactionEntry(10, c1)]);
-  assert.ok(await beforeRequest({ messages: [] }, makeApi(c1), BACKGROUND_CONTEXT));
-  await afterResponse(fauxAssistantMessage("done"), makeApi(c1), BACKGROUND_CONTEXT);
-  for (let i = 2; i <= MAX_REMINDED_CONVERSATIONS + 5; i += 1) {
-    const cid = i as ConversationId;
-    tasksByConv.set(cid, [{ id: "task-1", command: "sleep 60", status: "running", startedAt: 10 }]);
-    entriesByConv.set(cid, [compactionEntry(100 + i, cid)]);
-    await beforeRequest({ messages: [] }, makeApi(cid), BACKGROUND_CONTEXT);
-    await afterResponse(fauxAssistantMessage("done"), makeApi(cid), BACKGROUND_CONTEXT);
-  }
-  assert.ok(
-    await beforeRequest({ messages: [] }, makeApi(c1), BACKGROUND_CONTEXT),
-    "oldest conversation entry should be evicted once map exceeds MAX_REMINDED_CONVERSATIONS",
-  );
 });
 
 test("startCommand retains UTF-8 bytes capped at RETAINED_OUTPUT_BYTES aligned to codepoint boundaries", async () => {

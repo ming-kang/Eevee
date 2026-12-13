@@ -3,6 +3,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import {
   type ConversationDocFamilyToken,
   type ConversationId,
+  type DocumentReader,
   defineTool,
   type TaskId,
   type ToolExecutionApi,
@@ -82,6 +83,21 @@ export function textResult(text: string, isError = false): ToolExecutionResult {
 
 export function formatTaskSummaryLine(record: BackgroundTaskRecord): string {
   return `- ${record.id} [${describeTaskOutcome(record)}]: ${record.command}`;
+}
+
+export async function runningTasksNote(
+  reader: DocumentReader,
+  conversationId: ConversationId,
+  context: Context,
+): Promise<string | undefined> {
+  const running = (await listConversationTasks(reader, conversationId, context)).filter((record) =>
+    isTaskActiveStatus(record.status),
+  );
+  if (running.length === 0) return undefined;
+  return [
+    "Background tasks still running; do not restart them:",
+    ...running.map(formatTaskSummaryLine),
+  ].join("\n");
 }
 
 function clampFinishedLimit(limit: number | undefined): number {

@@ -528,7 +528,7 @@ test("cached compaction retries a transient provider response before falling bac
   }
 });
 
-test("overflow compaction bypasses cached compaction and uses native compaction immediately", async () => {
+test("overflow compaction summarizes only the older range with the same instruction", async () => {
   const events: CachedCompactionEvent[] = [];
   const calls: CapturedCall[] = [];
   const capture = captureFactory(calls);
@@ -551,23 +551,29 @@ test("overflow compaction bypasses cached compaction and uses native compaction 
           errorMessage: "prompt is too long: maximum context length exceeded",
         }),
       ),
-      capture(fauxAssistantMessage("## Goal\nNative overflow summary.")),
+      capture(fauxAssistantMessage("## Goal\nOverflow summary.")),
       capture(fauxAssistantMessage("Recovered after overflow.")),
     ]);
     const conversation = await th.createConversation();
     await runTurn(th, conversation, undefined, "First turn prompt");
     await runTurn(th, conversation, undefined, "Second turn prompt that overflows");
-    assert.equal(events.length, 0);
+    assert.deepEqual(
+      events.map((event) => event.reason),
+      ["overflow"],
+    );
     assert.equal(calls.length, 4);
     const compactionCall = calls[2];
     assert.ok(compactionCall);
-    assert.equal(compactionCall.options?.cacheRetention, "none");
-    assert.equal(isNativeCompactionMessages(compactionCall.messages), true);
+    assert.equal(isNativeCompactionMessages(compactionCall.messages), false);
+    const request = JSON.stringify(compactionCall.messages);
+    assert.ok(request.includes("summary of the conversation above"));
+    assert.ok(!request.includes("<kept-start>"));
+    assert.ok(!request.includes("Second turn prompt that overflows"));
     const summaries = await compactionEntries(conversation);
     assert.equal(summaries.length, 1);
     const overflowSummary = summaries[0];
     assert.ok(overflowSummary);
-    assert.ok(entryText(overflowSummary).includes("Native overflow summary."));
+    assert.ok(entryText(overflowSummary).includes("Overflow summary."));
   } finally {
     await th.cleanup();
   }

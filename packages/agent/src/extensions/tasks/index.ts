@@ -1,6 +1,5 @@
 import { defineExtension, type ToolRegistration } from "@earendil-works/pi-durable";
 import type { ResolvedPowerShell } from "../../shell/index.ts";
-import { createCompactionReminderHook } from "./compaction-reminder.ts";
 import { TASKS_EXTENSION } from "./docs.ts";
 import { TaskManager } from "./runner.ts";
 import { DEFAULT_BACKGROUND_AFTER_MS, makeShellWrap } from "./shell-wrap.ts";
@@ -40,7 +39,6 @@ export function createTasksExtension(options: TasksExtensionOptions = {}) {
     tools: [createTasksTool(manager)],
     wraps: [makeShellWrap("bash", shellDeps), makeShellWrap("powershell", shellDeps)],
     tasks: [backgroundShellTask],
-    hooks: [createCompactionReminderHook()],
   });
 }
 
@@ -128,4 +126,5 @@ export {
   type KillConversationTaskOperations,
   type KillConversationTaskResult,
   killConversationTask,
+  runningTasksNote,
 } from "./tasks-tool.ts";
