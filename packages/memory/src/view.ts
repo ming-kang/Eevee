@@ -22,7 +22,7 @@ import { estimateTokens } from "./text.ts";
 export const VIEW_HIGH_RATIO = 0.1;
 
 export const MEMORY_VIEW_GUIDE =
-  "Use the memory tool to retrieve verbatim past discussions or reports. Check Tickets, Inbox, Notes, and workspace files for current state.";
+  "Use the memory tool to retrieve verbatim past discussions or reports. Check Tickets, Inbox, Today, and workspace files for current state.";
 
 export type ViewBudget = { readonly high: number; readonly low: number };
 

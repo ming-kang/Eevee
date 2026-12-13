@@ -134,5 +134,5 @@ export function createMemoryTool(resolve: (conversationId: number) => MemoryAcce
 
 export const MEMORY_TOOL_GUIDELINES = [
   "Use memory to recover past discussion verbatim: decisions, reasons, rejections, constraints, corrections, and Worker reports as they arrived. After a search hit on an old decision, zoom it with around to check the surrounding context and any later correction before relying on it.",
-  "Memory holds history, not current state: check Tickets, the Inbox, Notes, and workspace files for what is true now.",
+  "Memory holds history, not current state: check Tickets, the Inbox, Today, and workspace files for what is true now.",
 ];

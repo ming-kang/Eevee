@@ -294,7 +294,7 @@ async function applyTodayEdit(
   if (input.expectedRevision !== undefined && input.expectedRevision !== page.revision) {
     throw new ProjectError(
       "revision_conflict",
-      `Notes for ${resolved} changed since revision ${input.expectedRevision}; current revision is ${page.revision}.`,
+      `Today ${resolved} changed since revision ${input.expectedRevision}; current revision is ${page.revision}.`,
       { currentRevision: page.revision, current: toPage(resolved, page) },
     );
   }
