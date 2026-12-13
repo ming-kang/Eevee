@@ -1,203 +1,34 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import {
-  type Conversation,
-  type Extension,
-  hook,
-  type ToolExecutionResult,
-  ToolTask,
-} from "@earendil-works/pi-durable";
-import {
-  LATEST_PROTOCOL_VERSION,
-  type ListResourcesResult,
-  type ListResourceTemplatesResult,
-  type McpTransport,
-  PipeTransport,
-  type ReadResourceResult,
-} from "@earendil-works/pi-mcp";
+import type { ToolExecutionResult } from "@earendil-works/pi-durable";
+import { LATEST_PROTOCOL_VERSION } from "@earendil-works/pi-mcp";
 import {
   LIST_MCP_RESOURCE_TEMPLATES_TOOL_NAME,
   LIST_MCP_RESOURCES_TOOL_NAME,
   MCP_EXTENSION,
   type McpRole,
-  type McpServerEntry,
-  type McpView,
   READ_MCP_RESOURCE_TOOL_NAME,
 } from "../src/index.ts";
-import { createTestHarness, extractText } from "./harness.ts";
-import { createMcpView } from "./view-fixture.ts";
+import { createFakeView, createMcpView, FakeMcpServer } from "./fake-server.ts";
+import {
+  captureExtension,
+  createTestHarness,
+  extractText,
+  startTransientHttpServer,
+  toolResults,
+} from "./harness.ts";
 
-class FakeResourceMcpServer {
-  resourcesPages: Record<string, ListResourcesResult> = {
-    "": { resources: [] },
-  };
-  templatesPages: Record<string, ListResourceTemplatesResult> = {
-    "": { resourceTemplates: [] },
-  };
-  readHandlers = new Map<string, () => ReadResourceResult>();
-  advertiseResources = true;
-  private readonly encoder = new TextEncoder();
-  private readonly decoder = new TextDecoder();
-
-  createTransport(): McpTransport {
-    return new PipeTransport({
-      closeTimeoutMs: 20,
-      open: async (handlers) => {
-        let buffer = "";
-        let closed = false;
-        let finish = () => {};
-        const exited = new Promise<void>((resolve) => {
-          finish = resolve;
-        });
-        const send = (msg: Record<string, unknown>) => {
-          if (!closed) handlers.onStdout(this.encoder.encode(`${JSON.stringify(msg)}\n`));
-        };
-        const close = () => {
-          if (closed) return;
-          closed = true;
-          queueMicrotask(finish);
-        };
-        const handle = (msg: Record<string, unknown>) => {
-          if (!("id" in msg)) return;
-          const id = msg.id;
-          const method = msg.method;
-          const params = (
-            typeof msg.params === "object" && msg.params !== null ? msg.params : {}
-          ) as Record<string, unknown>;
-          if (method === "initialize") {
-            send({
-              jsonrpc: "2.0",
-              id,
-              result: {
-                protocolVersion: LATEST_PROTOCOL_VERSION,
-                capabilities: {
-                  tools: {},
-                  ...(this.advertiseResources ? { resources: {} } : {}),
-                },
-                serverInfo: { name: "fake-resource-mcp", version: "1.0.0" },
-              },
-            });
-            return;
-          }
-          if (method === "tools/list") {
-            send({ jsonrpc: "2.0", id, result: { tools: [] } });
-            return;
-          }
-          if (method === "resources/list") {
-            const cursor = typeof params.cursor === "string" ? params.cursor : "";
-            const page = this.resourcesPages[cursor] ?? { resources: [] };
-            send({ jsonrpc: "2.0", id, result: page });
-            return;
-          }
-          if (method === "resources/templates/list") {
-            const cursor = typeof params.cursor === "string" ? params.cursor : "";
-            const page = this.templatesPages[cursor] ?? { resourceTemplates: [] };
-            send({ jsonrpc: "2.0", id, result: page });
-            return;
-          }
-          if (method === "resources/read") {
-            const uri = typeof params.uri === "string" ? params.uri : "";
-            const handler = this.readHandlers.get(uri);
-            if (!handler) {
-              send({ jsonrpc: "2.0", id, error: { code: -32002, message: `Not found: ${uri}` } });
-              return;
-            }
-            send({ jsonrpc: "2.0", id, result: handler() });
-            return;
-          }
-          send({
-            jsonrpc: "2.0",
-            id,
-            error: { code: -32601, message: `Method not found: ${String(method)}` },
-          });
-        };
-
-        return {
-          write: (data) => {
-            if (closed) return;
-            buffer += typeof data === "string" ? data : this.decoder.decode(data, { stream: true });
-            for (;;) {
-              const nl = buffer.indexOf("\n");
-              if (nl < 0) return;
-              const line = buffer.slice(0, nl).trim();
-              buffer = buffer.slice(nl + 1);
-              if (line) handle(JSON.parse(line) as Record<string, unknown>);
-            }
-          },
-          closeStdin: close,
-          close,
-          exited,
-        };
-      },
-    });
-  }
-}
-
-async function toolResults(conversation: Conversation) {
-  const entries = await conversation.entries({}, 300, undefined, BACKGROUND_CONTEXT);
-  const results: { toolName?: string; isError?: boolean; content?: unknown; details?: unknown }[] =
-    [];
-  for (const entry of [...entries.items].reverse()) {
-    if (entry.kind !== "pi.tool-result") continue;
-    const model = (entry as { model?: unknown[] }).model;
-    if (Array.isArray(model) && model[0]) {
-      results.push(
-        model[0] as { toolName?: string; isError?: boolean; content?: unknown; details?: unknown },
-      );
-    }
-  }
-  return results;
-}
-
-function captureExtension(captured: Map<string, ToolExecutionResult[]>): Extension {
-  return {
-    name: "test.capture",
-    hooks: [
-      hook(ToolTask, {
-        afterTool: (call, result) => {
-          const list = captured.get(call.name) ?? [];
-          list.push(structuredClone(result) as ToolExecutionResult);
-          captured.set(call.name, list);
-        },
-      }),
-    ],
-  };
-}
-
-function createResourceView(
-  servers: Readonly<Record<string, FakeResourceMcpServer>>,
-  entries: readonly McpServerEntry[],
-  saveDir?: string,
-): McpView {
-  return createMcpView({
-    servers: entries,
-    createTransport: ({ entry }) => {
-      const server = servers[entry.name];
-      if (!server) throw new Error(`Missing fake server ${entry.name}`);
-      return server.createTransport();
-    },
-    ...(saveDir === undefined
-      ? {}
-      : {
-          saveOutput: async (data, ext) => {
-            const { writeFile } = await import("node:fs/promises");
-            const filePath = join(saveDir, `blob${ext}`);
-            await writeFile(filePath, data);
-            return filePath;
-          },
-        }),
-  });
-}
+const toolCall = (name: string, args: Parameters<typeof fauxToolCall>[1] = {}) =>
+  fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: "toolUse" });
 
 test("resource tools paginate, filter ui:// and profile=mcp-app, save binary blobs, and return structuredOutput", async () => {
   const saveDir = await mkdtemp(join(tmpdir(), "eevee-mcp-res-"));
-  const docs = new FakeResourceMcpServer();
+  const docs = new FakeMcpServer([], { advertiseResources: true });
   docs.resourcesPages = {
     "": {
       resources: [
@@ -226,13 +57,8 @@ test("resource tools paginate, filter ui:// and profile=mcp-app, save binary blo
       ],
       nextCursor: "tpl-2",
     },
-    "tpl-2": {
-      resourceTemplates: [{ uriTemplate: "docs://extra/{slug}", name: "extra" }],
-    },
+    "tpl-2": { resourceTemplates: [{ uriTemplate: "docs://extra/{slug}", name: "extra" }] },
   };
-  docs.readHandlers.set("docs://guide", () => ({
-    contents: [{ uri: "docs://guide", mimeType: "text/markdown", text: "# Welcome Guide" }],
-  }));
   docs.readHandlers.set("docs://archive.bin", () => ({
     contents: [
       {
@@ -248,16 +74,19 @@ test("resource tools paginate, filter ui:// and profile=mcp-app, save binary blo
     ],
   }));
 
-  const view = createResourceView({ docs }, [], saveDir);
-  const captured = new Map<string, ToolExecutionResult[]>();
-  const th = await createTestHarness({
-    extensions: [captureExtension(captured)],
+  const view = createFakeView({ docs }, [], {
+    saveOutput: async (data, ext) => {
+      const filePath = join(saveDir, `blob${ext}`);
+      await writeFile(filePath, data);
+      return filePath;
+    },
   });
+  const captured = new Map<string, ToolExecutionResult[]>();
+  const th = await createTestHarness({ extensions: [captureExtension(captured)] });
   const unbind = view.bindRegistry(th.registry);
 
   try {
     assert.equal(th.registry.snapshot().extension(MCP_EXTENSION)?.tools, undefined);
-
     await view.apply([{ name: "docs", config: { command: "fake" } }], {
       scope: "local",
       cwd: process.cwd(),
@@ -272,23 +101,19 @@ test("resource tools paginate, filter ui:// and profile=mcp-app, save binary blo
     ]);
 
     th.faux.setResponses([
+      toolCall(LIST_MCP_RESOURCES_TOOL_NAME),
+      toolCall(LIST_MCP_RESOURCE_TEMPLATES_TOOL_NAME),
       fauxAssistantMessage(
         [fauxToolCall(READ_MCP_RESOURCE_TOOL_NAME, { server: "docs", uri: "docs://archive.bin" })],
-        {
-          stopReason: "toolUse",
-        },
+        { stopReason: "toolUse" },
       ),
       fauxAssistantMessage(
         [fauxToolCall(READ_MCP_RESOURCE_TOOL_NAME, { server: "docs", uri: "ui://widget/panel" })],
-        {
-          stopReason: "toolUse",
-        },
+        { stopReason: "toolUse" },
       ),
       fauxAssistantMessage(
         [fauxToolCall(READ_MCP_RESOURCE_TOOL_NAME, { server: "docs", uri: "docs://app" })],
-        {
-          stopReason: "toolUse",
-        },
+        { stopReason: "toolUse" },
       ),
       fauxAssistantMessage("done"),
     ]);
@@ -297,15 +122,29 @@ test("resource tools paginate, filter ui:// and profile=mcp-app, save binary blo
     const sub = await conversation.submit({ type: "input", content: "go" }, BACKGROUND_CONTEXT);
     await sub.wait(BACKGROUND_CONTEXT);
 
-    const results = await toolResults(conversation);
-    const readCalls = results.filter((r) => r.toolName === READ_MCP_RESOURCE_TOOL_NAME);
-    assert.equal(readCalls.length, 3);
+    const listed = captured.get(LIST_MCP_RESOURCES_TOOL_NAME)?.[0]?.structuredOutput as {
+      resources: { uri: string }[];
+    };
+    assert.deepEqual(
+      listed.resources.map((r) => r.uri),
+      ["docs://guide", "docs://archive.bin"],
+    );
+    const templates = captured.get(LIST_MCP_RESOURCE_TEMPLATES_TOOL_NAME)?.[0]
+      ?.structuredOutput as {
+      resourceTemplates: { uriTemplate: string }[];
+    };
+    assert.deepEqual(
+      templates.resourceTemplates.map((t) => t.uriTemplate),
+      ["docs://item/{id}", "docs://extra/{slug}"],
+    );
 
+    const readCalls = (await toolResults(conversation)).filter(
+      (r) => r.toolName === READ_MCP_RESOURCE_TOOL_NAME,
+    );
+    assert.equal(readCalls.length, 3);
     const binaryText = extractText(readCalls[0]?.content);
     assert.ok(binaryText.includes("saved to"), `unexpected binaryText: ${binaryText}`);
-    const savedPath = join(saveDir, "blob.bin");
-    assert.equal(await readFile(savedPath, "utf8"), "RAW-BYTES-123");
-
+    assert.equal(await readFile(join(saveDir, "blob.bin"), "utf8"), "RAW-BYTES-123");
     assert.equal(readCalls[1]?.isError, true);
     assert.equal(readCalls[2]?.isError, true);
   } finally {
@@ -317,30 +156,27 @@ test("resource tools paginate, filter ui:// and profile=mcp-app, save binary blo
 });
 
 test("resource tools enforce conversation-scoped server visibility (Router cannot read Worker-only resources)", async () => {
-  const pub = new FakeResourceMcpServer();
+  const pub = new FakeMcpServer([], { advertiseResources: true });
   pub.resourcesPages = { "": { resources: [{ uri: "pub://readme", name: "readme" }] } };
   pub.readHandlers.set("pub://readme", () => ({
     contents: [{ uri: "pub://readme", text: "public text" }],
   }));
-
-  const priv = new FakeResourceMcpServer();
+  const priv = new FakeMcpServer([], { advertiseResources: true });
   priv.resourcesPages = { "": { resources: [{ uri: "priv://secret", name: "secret" }] } };
   priv.readHandlers.set("priv://secret", () => ({
     contents: [{ uri: "priv://secret", text: "worker secret" }],
   }));
 
-  const view = createResourceView({ pub, priv }, [
+  const view = createFakeView({ pub, priv }, [
     { name: "pub", config: { command: "fake" } },
     { name: "priv", config: { command: "fake", roles: { router: false, worker: true } } },
   ]);
-
   const captured = new Map<string, ToolExecutionResult[]>();
   const th = await createTestHarness({ extensions: [captureExtension(captured)] });
   const unbind = view.bindRegistry(th.registry);
 
   try {
     await view.ready();
-
     const extensionsFor = (role: McpRole) => {
       const mcpNames = new Set(view.extensionNamesFor(role));
       return th.registry
@@ -348,24 +184,19 @@ test("resource tools enforce conversation-scoped server visibility (Router canno
         .installed()
         .filter((ext) => !ext.name.startsWith(MCP_EXTENSION) || mcpNames.has(ext.name));
     };
-    const routerExts = extensionsFor("router");
-    const workerExts = extensionsFor("worker");
 
     th.faux.setResponses([
-      fauxAssistantMessage([fauxToolCall(LIST_MCP_RESOURCES_TOOL_NAME, {})], {
-        stopReason: "toolUse",
-      }),
+      toolCall(LIST_MCP_RESOURCES_TOOL_NAME),
       fauxAssistantMessage(
         [fauxToolCall(READ_MCP_RESOURCE_TOOL_NAME, { server: "priv", uri: "priv://secret" })],
         { stopReason: "toolUse" },
       ),
       fauxAssistantMessage("router-done"),
     ]);
-    const routerConv = await th.createConversation({ extensions: routerExts });
+    const routerConv = await th.createConversation({ extensions: extensionsFor("router") });
     await (await routerConv.submit({ type: "input", content: "go" }, BACKGROUND_CONTEXT)).wait(
       BACKGROUND_CONTEXT,
     );
-
     const routerList = captured.get(LIST_MCP_RESOURCES_TOOL_NAME)?.[0]?.structuredOutput as {
       resources: { server: string; uri: string }[];
     };
@@ -373,24 +204,20 @@ test("resource tools enforce conversation-scoped server visibility (Router canno
       routerList.resources.map((r) => r.server),
       ["pub"],
     );
-    const routerPrivRead = captured.get(READ_MCP_RESOURCE_TOOL_NAME)?.[0];
-    assert.equal(routerPrivRead?.isError, true);
+    assert.equal(captured.get(READ_MCP_RESOURCE_TOOL_NAME)?.[0]?.isError, true);
 
     th.faux.setResponses([
-      fauxAssistantMessage([fauxToolCall(LIST_MCP_RESOURCES_TOOL_NAME, {})], {
-        stopReason: "toolUse",
-      }),
+      toolCall(LIST_MCP_RESOURCES_TOOL_NAME),
       fauxAssistantMessage(
         [fauxToolCall(READ_MCP_RESOURCE_TOOL_NAME, { server: "priv", uri: "priv://secret" })],
         { stopReason: "toolUse" },
       ),
       fauxAssistantMessage("worker-done"),
     ]);
-    const workerConv = await th.createConversation({ extensions: workerExts });
+    const workerConv = await th.createConversation({ extensions: extensionsFor("worker") });
     await (await workerConv.submit({ type: "input", content: "go" }, BACKGROUND_CONTEXT)).wait(
       BACKGROUND_CONTEXT,
     );
-
     const workerList = captured.get(LIST_MCP_RESOURCES_TOOL_NAME)?.[1]?.structuredOutput as {
       resources: { server: string; uri: string }[];
     };
@@ -406,78 +233,33 @@ test("resource tools enforce conversation-scoped server visibility (Router canno
 });
 
 test("read-only resource calls retry once on transient HTTP 5xx error", async () => {
-  let readAttempts = 0;
-  let baseUrl = "";
-  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
-    if (req.method === "DELETE") {
-      res.writeHead(204);
-      res.end();
-      return;
-    }
-    if (req.method === "GET") {
-      res.writeHead(405);
-      res.end();
-      return;
-    }
-    const chunks: Buffer[] = [];
-    req.on("data", (chunk: Buffer) => chunks.push(chunk));
-    req.on("end", () => {
-      const msg = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
-      if (!("id" in msg)) {
-        res.writeHead(202);
-        res.end();
-        return;
-      }
-      if (msg.method === "resources/read") {
-        readAttempts += 1;
-        if (readAttempts === 1) {
-          res.writeHead(503, { "content-type": "text/plain" });
-          res.end("temporarily unavailable");
-          return;
-        }
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(
-          JSON.stringify({
-            jsonrpc: "2.0",
-            id: msg.id,
-            result: { contents: [{ uri: "http://doc", text: "recovered after 503" }] },
-          }),
-        );
-        return;
-      }
-      const result =
-        msg.method === "initialize"
-          ? {
-              protocolVersion: LATEST_PROTOCOL_VERSION,
-              capabilities: { resources: {} },
-              serverInfo: { name: "http-res", version: "1.0.0" },
-            }
-          : {};
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }));
-    });
+  const http = await startTransientHttpServer({
+    fail: (method, attempt) => method === "resources/read" && attempt === 1,
+    result: (method) =>
+      method === "initialize"
+        ? {
+            protocolVersion: LATEST_PROTOCOL_VERSION,
+            capabilities: { resources: {} },
+            serverInfo: { name: "http-res", version: "1.0.0" },
+          }
+        : method === "resources/read"
+          ? { contents: [{ uri: "http://doc", text: "recovered after 503" }] }
+          : {},
   });
-
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
-  const addr = server.address();
-  if (addr === null || typeof addr === "string") throw new Error("Expected TCP address");
-  baseUrl = `http://127.0.0.1:${addr.port}/mcp`;
-
   const view = createMcpView({
-    servers: [{ name: "httpres", config: { type: "http", url: baseUrl } }],
+    servers: [{ name: "httpres", config: { type: "http", url: http.url } }],
     transientRetryDelayMs: 10,
   });
-
   try {
     await view.ready();
     const res = await view.readResource("httpres", "http://doc");
-    assert.equal(readAttempts, 2);
+    assert.equal(http.count("resources/read"), 2);
     assert.equal(
       "text" in (res.contents[0] ?? {}) ? (res.contents[0] as { text: string }).text : "",
       "recovered after 503",
     );
   } finally {
     await view.close();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await http.close();
   }
 });

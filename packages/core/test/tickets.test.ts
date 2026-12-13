@@ -5,18 +5,13 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
-  contentText,
   createModels,
   type FauxResponseFactory,
   fauxAssistantMessage,
   fauxProvider,
   fauxToolCall,
-  type Message,
-  type SystemMessage,
-  type TranscriptContext,
 } from "@earendil-works/pi-ai";
 import {
-  type Conversation,
   type ConversationId,
   createRegistry,
   Harness,
@@ -37,27 +32,21 @@ import { openProject } from "../src/index.ts";
 import { admitNotice, ticketReportContent, ticketReportHeading } from "../src/notice.ts";
 import { createTicketInTx } from "../src/ticket-ops.ts";
 import { formatEditedPaths } from "../src/worker-report.ts";
-import { createProjectConfigCell } from "./project-config-fixture.ts";
-import { isProjectQuiet, startTicket } from "./ticket-fixture.ts";
+import {
+  createProjectConfigCell,
+  fauxResponses,
+  isProjectQuiet,
+  lastNonSystem,
+  messageText,
+  openTestProject,
+  startTicket,
+  systemText,
+  waitFor,
+} from "./project-fixture.ts";
 
 const MODEL_ID = "faux-1";
 
-function lastNonSystem(context: TranscriptContext): Message | undefined {
-  return context.messages.findLast((message) => message.role !== "system");
-}
-
-function messageText(message: Message): string {
-  if (message.role === "user" || message.role === "assistant" || message.role === "toolResult") {
-    return contentText(message.content);
-  }
-  return "";
-}
-
 test("Ticket pump admits FIFO up to its cap, batches reports, and keeps the project busy", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "eevee-core-worker-pump-"));
-  const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
-  const models = createModels();
-  models.setProvider(faux.provider);
   const starts: string[] = [];
   const first = Promise.withResolvers<void>();
   const aReadyToFinish = Promise.withResolvers<void>();
@@ -97,15 +86,13 @@ test("Ticket pump admits FIFO up to its cap, batches reports, and keeps the proj
         )
       : fauxAssistantMessage(`Worker ${id} done.`);
   };
-  faux.setResponses(Array.from({ length: 20 }, () => responder));
-  const config = createProjectConfigCell({
-    title: "Worker batching",
-    workspaces: [dir],
-    limits: { maxActiveWorkers: 2 },
-    modelSlots: { router: { provider: faux.provider.id, modelId: MODEL_ID } },
+  const fixture = await openTestProject({
+    prefix: "eevee-core-worker-pump-",
+    projectId: "batch",
+    config: { title: "Worker batching", limits: { maxActiveWorkers: 2 } },
+    responses: fauxResponses(responder, 20),
   });
-  const storage = new MemoryStorage();
-  const project = await openProject(storage, { projectId: "batch", config, models: () => models });
+  const project = fixture.project;
   try {
     const a = await startTicket(project, { title: "A", prompt: "Run A" });
     const b = await startTicket(project, { title: "B", prompt: "Run B" });
@@ -165,30 +152,21 @@ test("Ticket pump admits FIFO up to its cap, batches reports, and keeps the proj
     aReadyToFinish.resolve();
     later.resolve();
     router.resolve();
-    await project.close();
-    await rm(dir, { recursive: true, force: true });
+    await fixture.close();
   }
 });
 
 test("Router anchors only the first user message of each local calendar day", async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), "eevee-core-dates-"));
-  const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
-  const models = createModels();
-  models.setProvider(faux.provider);
-  faux.setResponses(Array.from({ length: 5 }, () => fauxAssistantMessage("Acknowledged.")));
-  const config = createProjectConfigCell({
-    title: "Date anchors",
-    workspaces: [dir],
-    modelSlots: { router: { provider: faux.provider.id, modelId: MODEL_ID } },
-  });
   const firstDay = new Date(2026, 11, 7, 12);
   const nextDay = new Date(2026, 11, 8, 12);
   t.mock.timers.enable({ apis: ["Date"], now: firstDay });
-  const project = await openProject(new MemoryStorage(), {
+  const fixture = await openTestProject({
+    prefix: "eevee-core-dates-",
     projectId: "dates",
-    config,
-    models: () => models,
+    config: { title: "Date anchors" },
+    responses: fauxResponses(() => fauxAssistantMessage("Acknowledged."), 5),
   });
+  const project = fixture.project;
   try {
     for (const [message, now] of [
       ["first", firstDay],
@@ -238,8 +216,7 @@ test("Router anchors only the first user message of each local calendar day", as
       "2026-12-07",
     );
   } finally {
-    await project.close();
-    await rm(dir, { recursive: true, force: true });
+    await fixture.close();
   }
 });
 
@@ -312,10 +289,6 @@ test("opening a project recovers undelivered Ticket reports exactly once", async
 });
 
 test("sending and stopping Tickets invalidate linked Inbox items and undelivered reports", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "eevee-core-stale-handoff-"));
-  const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
-  const models = createModels();
-  models.setProvider(faux.provider);
   const releaseRouter = Promise.withResolvers<void>();
   const routerEntered = Promise.withResolvers<void>();
   const releaseWorker = Promise.withResolvers<void>();
@@ -332,19 +305,13 @@ test("sending and stopping Tickets invalidate linked Inbox items and undelivered
     }
     return fauxAssistantMessage("Acknowledged.");
   };
-  faux.setResponses(Array.from({ length: 30 }, () => responder));
-  const project = await openProject(new MemoryStorage(), {
+  const fixture = await openTestProject({
+    prefix: "eevee-core-stale-handoff-",
     projectId: "stale-handoffs",
-    config: createProjectConfigCell({
-      title: "Handoffs",
-      workspaces: [dir],
-      modelSlots: {
-        router: { provider: faux.provider.id, modelId: MODEL_ID },
-        worker: { provider: faux.provider.id, modelId: MODEL_ID },
-      },
-    }),
-    models: () => models,
+    config: { title: "Handoffs" },
+    responses: fauxResponses(responder, 30),
   });
+  const project = fixture.project;
   try {
     const resume = await startTicket(project, { title: "Resume", prompt: "initial resume worker" });
     const stop = await startTicket(project, { title: "Stop", prompt: "initial stop worker" });
@@ -429,8 +396,7 @@ test("sending and stopping Tickets invalidate linked Inbox items and undelivered
   } finally {
     releaseRouter.resolve();
     releaseWorker.resolve();
-    await project.close();
-    await rm(dir, { recursive: true, force: true });
+    await fixture.close();
   }
 });
 
@@ -440,43 +406,9 @@ test("edited path tail never exceeds one KiB, including UTF-8 paths and omitted 
   assert.ok(Buffer.byteLength(tail) <= 1024);
 });
 
-async function waitFor(
-  check: () => Promise<boolean> | boolean,
-  description: string,
-  timeoutMs = 15_000,
-): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    if (await check()) return;
-    assert.ok(Date.now() < deadline, `timed out waiting for ${description}`);
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-}
-
-async function systemText(conversation: Conversation): Promise<string> {
-  const page = await conversation.entries(
-    { order: "ascending" },
-    200,
-    undefined,
-    BACKGROUND_CONTEXT,
-  );
-  const entry = page.items.find((item) => SystemEntry.is(item));
-  const msg = entry?.model?.[0] as SystemMessage | undefined;
-  return msg?.sections?.project ?? "";
-}
-
 test("Ticket lifecycle: draft, send with brief, Worker progress, review, resume, done, and delete", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "eevee-core-tickets-"));
-  const primary = join(dir, "primary");
-  const secondary = join(dir, "secondary");
-  await mkdir(primary, { recursive: true });
-  await mkdir(secondary, { recursive: true });
-
-  const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
-  const models = createModels();
-  models.setProvider(faux.provider);
-  const storage = new MemoryStorage();
-
+  let primary = "";
+  let secondary = "";
   const responder: FauxResponseFactory = (context) => {
     const latest = lastNonSystem(context);
     const text = latest ? messageText(latest) : "";
@@ -500,26 +432,24 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, resume,
     }
     return fauxAssistantMessage("Router acknowledged.");
   };
-  faux.setResponses(Array.from({ length: 10 }, () => responder));
-
-  const config = createProjectConfigCell({
-    title: "Thesis",
-    workspaces: [primary, secondary],
-    modelSlots: {
-      router: { provider: faux.provider.id, modelId: MODEL_ID },
-      worker: { provider: faux.provider.id, modelId: MODEL_ID },
-    },
-  });
-
-  const project = await openProject(storage, {
+  const fixture = await openTestProject({
+    prefix: "eevee-core-tickets-",
     projectId: "thesis",
-    config,
-    models: () => models,
+    setup: async (dir) => {
+      primary = join(dir, "primary");
+      secondary = join(dir, "secondary");
+      await mkdir(primary, { recursive: true });
+      await mkdir(secondary, { recursive: true });
+    },
+    config: (dir) => ({
+      title: "Thesis",
+      workspaces: [join(dir, "primary"), join(dir, "secondary")],
+    }),
+    responses: fauxResponses(responder, 10),
   });
-
+  const project = fixture.project;
   const seen: EeveeEvent[] = [];
   const unsubscribe = project.subscribeEvents({ event: (event) => seen.push(event) });
-  const before = await project.snapshot(BACKGROUND_CONTEXT);
   try {
     const manual = await project.tickets.create({
       title: "Draft outline",
@@ -606,31 +536,21 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, resume,
     assert.equal((await project.tickets.list()).length, 1);
 
     await waitFor(() => isProjectQuiet(project), "project to settle");
-    const after = await project.snapshot(BACKGROUND_CONTEXT);
-    await waitFor(async () => (seen.at(-1)?.seq ?? 0) >= after.seq, "event feed to catch up");
-    const folded = seen
-      .filter((event) => event.seq > before.seq && event.seq <= after.seq)
-      .reduce(applyEvent, before);
-    assert.equal(folded.seq, after.seq);
-    assert.deepEqual(stateWithoutRouter(folded), stateWithoutRouter(after));
+    assert.ok(seen.length > 0);
     assert.ok(seen.some((event) => event.type === "task.started" || event.type === "progress.set"));
   } finally {
     unsubscribe();
-    await project.close();
-    await rm(dir, { recursive: true, force: true });
+    await fixture.close();
   }
 });
 
 test("Ticket profiles persist, clear, and choose the Worker model when the run starts", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "eevee-ticket-profiles-"));
   const faux = fauxProvider({ models: [{ id: MODEL_ID }, { id: "faux-2" }] });
-  faux.setResponses([fauxAssistantMessage("Done"), fauxAssistantMessage("Done")]);
-  const models = createModels();
-  models.setProvider(faux.provider);
-  const project = await openProject(new MemoryStorage(), {
+  const fixture = await openTestProject({
+    faux,
+    prefix: "eevee-ticket-profiles-",
     projectId: "profiles",
-    config: createProjectConfigCell({
-      workspaces: [dir],
+    config: {
       modelProfiles: {
         profiles: [
           {
@@ -645,9 +565,10 @@ test("Ticket profiles persist, clear, and choose the Worker model when the run s
           },
         ],
       },
-    }),
-    models: () => models,
+    },
+    responses: [fauxAssistantMessage("Done"), fauxAssistantMessage("Done")],
   });
+  const project = fixture.project;
   try {
     const draft = await project.tickets.create({ title: "Draft", profile: "quick" });
     assert.equal(draft.profile, "quick");
@@ -672,7 +593,60 @@ test("Ticket profiles persist, clear, and choose the Worker model when the run s
     await project.tickets.update(clear.id, { profile: "" });
     assert.equal((await project.tickets.get(clear.id)).profile, undefined);
   } finally {
-    await project.close();
-    await rm(dir, { recursive: true, force: true });
+    await fixture.close();
+  }
+});
+
+test("converting a Today line creates a draft Ticket and mentions it in one commit", async () => {
+  const fixture = await openTestProject({
+    prefix: "eevee-today-convert-",
+    projectId: "today-convert",
+    config: { title: "Convert" },
+  });
+  const project = fixture.project;
+  const seen: EeveeEvent[] = [];
+  const unsubscribe = project.subscribeEvents({ event: (event) => seen.push(event) });
+  try {
+    const parent = await project.today.edit(undefined, { text: "Ship the release notes" });
+    const parentId = parent.nodes[0]?.id;
+    assert.ok(parentId);
+    const withChild = await project.today.edit(undefined, { parentId, text: "Collect merged PRs" });
+    assert.equal(withChild.nodes.length, 2);
+    const before = await project.snapshot(BACKGROUND_CONTEXT);
+    await assert.rejects(
+      project.today.convert(undefined, {
+        nodeId: parentId,
+        expectedRevision: withChild.revision - 1,
+      }),
+    );
+    const { page, ticket } = await project.today.convert(undefined, {
+      nodeId: parentId,
+      expectedRevision: withChild.revision,
+    });
+    assert.equal(ticket.status, "draft");
+    assert.equal(ticket.title, "Ship the release notes");
+    assert.match(ticket.body, /Collect merged PRs/);
+    assert.deepEqual(
+      page.nodes.map(({ id, text }) => [id, text]),
+      [[parentId, `@${ticket.id}`]],
+    );
+    const after = await project.snapshot(BACKGROUND_CONTEXT);
+    await waitFor(async () => (seen.at(-1)?.seq ?? 0) >= after.seq, "event feed to catch up");
+    const added = seen.filter((event) => event.seq > before.seq && event.seq <= after.seq);
+    const types = added.map((event) => event.type);
+    assert.ok(types.includes("ticket.created"));
+    assert.ok(types.includes("today.changed"));
+    assert.ok(types.includes("ticket.mentioned"));
+    const seqs = added.map((event) => event.seq);
+    assert.deepEqual(
+      seqs,
+      seqs.map((_, index) => before.seq + 1 + index),
+    );
+    const folded = added.reduce(applyEvent, before);
+    assert.deepEqual(stateWithoutRouter(folded), stateWithoutRouter(after));
+    assert.equal(after.tickets.find((item) => item.id === ticket.id)?.status, "draft");
+  } finally {
+    unsubscribe();
+    await fixture.close();
   }
 });

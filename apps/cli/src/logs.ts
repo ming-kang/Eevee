@@ -147,7 +147,6 @@ export async function showLogs(env: NodeJS.ProcessEnv, options: LogsOptions = {}
         }
       } while (queued);
     } catch {
-      // Ignore transient file read errors while following
     } finally {
       reading = false;
     }

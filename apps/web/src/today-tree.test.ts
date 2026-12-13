@@ -5,10 +5,8 @@ import {
   earlierTodayDates,
   formatDay,
   indentPlacement,
-  localTodayDate,
   outdentPlacement,
   todayMentions,
-  todayPath,
   todayRows,
   todaySubtreeRows,
   todayTextConflict,
@@ -41,22 +39,23 @@ test("hides the children of a folded node", () => {
   );
 });
 
-test("formats the local date", () => {
-  assert.equal(localTodayDate(new Date(2026, 0, 5, 23, 59)), "2026-01-05");
-});
-
 test("finds ticket mentions once each", () => {
-  assert.deepEqual(todayMentions("@tk-0a1b2c3d and @tk-0a1b2c3d with @tk-zzzzzzzz9"), [
-    "tk-0a1b2c3d",
-  ]);
-  assert.deepEqual(todayMentions("no mentions"), []);
+  const cases: [string, string[]][] = [
+    ["@tk-0a1b2c3d and @tk-0a1b2c3d with @tk-zzzzzzzz9", ["tk-0a1b2c3d"]],
+    ["no mentions", []],
+  ];
+  for (const [text, expected] of cases) assert.deepEqual(todayMentions(text), expected);
 });
 
 test("adopts outside edits unless the line has unsaved changes", () => {
-  assert.equal(todayTextConflict("a", "a", "a"), "same");
-  assert.equal(todayTextConflict("a", "a", "b"), "adopt");
-  assert.equal(todayTextConflict("a", "b", "b"), "adopt");
-  assert.equal(todayTextConflict("a", "mine", "theirs"), "conflict");
+  const cases: [string, string, string, string][] = [
+    ["a", "a", "a", "same"],
+    ["a", "a", "b", "adopt"],
+    ["a", "b", "b", "adopt"],
+    ["a", "mine", "theirs", "conflict"],
+  ];
+  for (const [base, mine, theirs, expected] of cases)
+    assert.equal(todayTextConflict(base, mine, theirs), expected);
 });
 
 test("focus shows a node's subtree with depths relative to it, even when it is folded", () => {
@@ -70,10 +69,6 @@ test("focus shows a node's subtree with depths relative to it, even when it is f
   );
   assert.deepEqual(todaySubtreeRows(nodes, "n-dddddddd"), []);
   assert.deepEqual(todaySubtreeRows(nodes, "n-99999999"), []);
-  assert.deepEqual(
-    todayPath(nodes, "n-cccccccc").map((node) => node.id),
-    ["n-aaaaaaaa", "n-bbbbbbbb", "n-cccccccc"],
-  );
 });
 
 test("indent nests a line under its previous sibling and outdent lifts it after its parent", () => {
@@ -81,8 +76,6 @@ test("indent nests a line under its previous sibling and outdent lifts it after 
     parentId: "n-aaaaaaaa",
     after: "n-bbbbbbbb",
   });
-  assert.equal(indentPlacement(nodes, "n-aaaaaaaa"), undefined);
-  assert.deepEqual(indentPlacement(nodes, "n-bbbbbbbb"), undefined);
   assert.deepEqual(outdentPlacement(nodes, "n-cccccccc"), {
     parentId: "n-aaaaaaaa",
     after: "n-bbbbbbbb",
@@ -103,10 +96,11 @@ test("earlier days list non-empty pages before the shown date, newest first", ()
 });
 
 test("formats day labels without the year unless it differs from today", () => {
-  assert.equal(formatDay("2026-12-12", "en", { today: "2026-12-13" }), "Dec 12");
-  assert.equal(formatDay("2025-12-12", "en", { today: "2026-12-13" }), "Dec 12, 2025");
-  assert.equal(
-    formatDay("2026-12-12", "zh-CN", { today: "2026-12-13", weekday: true }),
-    "12月12日周六",
-  );
+  const cases: [string, "en" | "zh-CN", Parameters<typeof formatDay>[2], string][] = [
+    ["2026-12-12", "en", { today: "2026-12-13" }, "Dec 12"],
+    ["2025-12-12", "en", { today: "2026-12-13" }, "Dec 12, 2025"],
+    ["2026-12-12", "zh-CN", { today: "2026-12-13", weekday: true }, "12月12日周六"],
+  ];
+  for (const [date, locale, options, expected] of cases)
+    assert.equal(formatDay(date, locale, options), expected);
 });

@@ -126,7 +126,18 @@ test("rejected summaries back off and stop after three attempts", async () => {
   }
 });
 
-test("closing aborts in-flight summaries without recording failures", async () => {
+test("closing aborts in-flight summaries, and without a model nothing is summarized", async () => {
+  const idleStore = leafStore([MAX_NODE_TOKENS + 100, 5, 5, 5]);
+  const idleSummaries = new FakeSummaryStore();
+  const idleDreamer = new Dreamer({
+    forest: new MemoryForest(storeLeafReader(idleStore), idleSummaries),
+    summaries: idleSummaries,
+    summarizer: () => undefined,
+  });
+  idleDreamer.wake();
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.deepEqual(idleDreamer.status(), { active: false, inFlight: 0, pending: 1, failed: 0 });
+  await idleDreamer.close();
   const over = MAX_NODE_TOKENS + 100;
   const store = leafStore([over, over]);
   const summaries = new FakeSummaryStore();
@@ -145,20 +156,6 @@ test("closing aborts in-flight summaries without recording failures", async () =
   );
   assert.equal(summaries.failureMap.size, 0);
   assert.equal(summaries.map.size, 0);
-});
-
-test("without a Dreamer model nothing is summarized and pending work stays visible", async () => {
-  const store = leafStore([MAX_NODE_TOKENS + 100, 5, 5, 5]);
-  const summaries = new FakeSummaryStore();
-  const dreamer = new Dreamer({
-    forest: new MemoryForest(storeLeafReader(store), summaries),
-    summaries,
-    summarizer: () => undefined,
-  });
-  dreamer.wake();
-  await new Promise((resolve) => setTimeout(resolve, 80));
-  assert.deepEqual(dreamer.status(), { active: false, inFlight: 0, pending: 1, failed: 0 });
-  await dreamer.close();
 });
 
 test("a leaf larger than the model window is condensed in parts into one summary", async () => {

@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { createModels, type Usage } from "@earendil-works/pi-ai";
+import {
+  createModels,
+  fauxAssistantMessage,
+  fauxProvider,
+  type Usage,
+} from "@earendil-works/pi-ai";
 import {
   CompactionEntry,
   type Conversation,
@@ -11,10 +16,11 @@ import {
   UserEntry,
 } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
-import { InMemoryLeafStore, renderMemoryView } from "@eevee/memory";
+import { InMemoryLeafStore, MemoryQueryError, renderMemoryView } from "@eevee/memory";
 import { MemorySummariesDoc } from "../src/docs.ts";
 import { RouterMemory } from "../src/memory-runtime.ts";
 import { RouterMemorySummaries } from "../src/memory-summaries.ts";
+import { isProjectQuiet, openTestProject, startTicket, waitFor } from "./project-fixture.ts";
 
 const makeUsage = (tokens: number, cost: number): Usage => ({
   input: tokens,
@@ -281,5 +287,126 @@ test("RouterMemory skips redundant paging when clean and updates latestView from
   } finally {
     await memory.close();
     await harness.close(BACKGROUND_CONTEXT);
+  }
+});
+
+test("Dreamer summaries commit with their usage and survive a leaf table rebuild", async () => {
+  const router = fauxProvider({ provider: "router-faux", models: [{ id: "router" }] });
+  const dreamer = fauxProvider({ provider: "dreamer-faux", models: [{ id: "dreamer" }] });
+  router.setResponses([
+    fauxAssistantMessage("我们决定使用 SQLite WAL\uff0c理由如下。".repeat(40)),
+    fauxAssistantMessage("好的。"),
+  ]);
+  dreamer.setResponses([fauxAssistantMessage("助手决定用 SQLite WAL。")]);
+  const backing = new MemoryStorage();
+  const storage = new Proxy(backing, {
+    get(target, property) {
+      if (property === "close") return async () => {};
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  const fixture = await openTestProject({
+    faux: router,
+    fauxProviders: [router, dreamer],
+    storage,
+    prefix: "eevee-memory-dreamer-",
+    projectId: "dreamer",
+    config: {
+      title: "Dreamer",
+      modelSlots: {
+        router: { provider: router.provider.id, modelId: "router" },
+        worker: { provider: router.provider.id, modelId: "router" },
+        dreamer: { provider: dreamer.provider.id, modelId: "dreamer" },
+      },
+    },
+    project: { memoryLeafStore: () => new InMemoryLeafStore() },
+  });
+  try {
+    const first = fixture.project;
+    await first.router.send("用什么存储？");
+    await first.root.waitForIdle(BACKGROUND_CONTEXT);
+    await first.router.send("就这么定了。");
+    await first.root.waitForIdle(BACKGROUND_CONTEXT);
+    await waitFor(async () => {
+      const doc = await first.harness.snapshot(MemorySummariesDoc, BACKGROUND_CONTEXT);
+      return doc?.summaries["1+1"] !== undefined;
+    }, "leaf summary");
+    const doc = await first.harness.snapshot(MemorySummariesDoc, BACKGROUND_CONTEXT);
+    assert.equal(doc?.summaries["1+1"], "助手决定用 SQLite WAL。");
+    assert.ok((doc?.usage[`${dreamer.provider.id}/dreamer`]?.totalTokens ?? 0) > 0);
+    assert.ok((await first.usageReport(BACKGROUND_CONTEXT)).byRole.dreamer.totalTokens > 0);
+    assert.deepEqual(
+      { ...first.memory.status(), lastError: undefined },
+      {
+        ready: true,
+        leafCount: 3,
+        active: true,
+        inFlight: 0,
+        pending: 0,
+        failed: 0,
+        lastError: undefined,
+      },
+    );
+    await first.close();
+
+    const reopened = await openTestProject({
+      dir: fixture.dir,
+      storage,
+      configCell: fixture.config,
+      faux: router,
+      fauxProviders: [router, dreamer],
+      models: fixture.models,
+      projectId: "dreamer",
+      project: { memoryLeafStore: () => new InMemoryLeafStore() },
+    });
+    try {
+      const zoomed = await reopened.project.memory.zoom({ span: "0+2" });
+      assert.equal(reopened.project.memory.status().leafCount, 3);
+      assert.equal(zoomed.kind, "branch");
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      assert.equal(dreamer.state.callCount, 1);
+      const status = reopened.project.memory.status();
+      assert.equal(status.pending, 0);
+      assert.equal(status.failed, 0);
+      const line =
+        zoomed.kind === "branch"
+          ? zoomed.nodes.map((node) => `${node.head} | ${node.text}`).join("\n")
+          : "";
+      assert.match(line, /1\+1 \S+ \S+ assistant \| 助手决定用 SQLite WAL。/);
+    } finally {
+      await reopened.close();
+    }
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("a report entry leads back to the Worker's original reply", async () => {
+  const workerReply = "Implemented MaxWeight in `algorithms/max_weight.py`; unit tests pass.";
+  const fixture = await openTestProject({
+    prefix: "eevee-memory-report-",
+    projectId: "memory-report",
+    config: { title: "Report" },
+    responses: [fauxAssistantMessage(workerReply), fauxAssistantMessage("Noted.")],
+    project: { memoryLeafStore: () => new InMemoryLeafStore() },
+  });
+  const project = fixture.project;
+  try {
+    const started = await startTicket(project, { title: "Baseline", prompt: "Add MaxWeight" });
+    await waitFor(() => isProjectQuiet(project), "the report reaching the Router");
+    const [hit] = (await project.memory.search({ sources: ["report"] })).hits;
+    assert.ok(hit?.report?.answerEntryId !== undefined);
+    assert.deepEqual(hit.ticketIds, [started.id]);
+    const reply = await project.memory.reportReply(hit.leafId);
+    assert.equal(reply.conversationId, started.conversationId);
+    assert.equal(reply.entryId, hit.report.answerEntryId);
+    assert.equal(reply.text, workerReply);
+    await assert.rejects(
+      project.memory.reportReply(hit.leafId + 5),
+      (error: unknown) => error instanceof MemoryQueryError && error.code === "not_found",
+    );
+  } finally {
+    await fixture.close();
   }
 });

@@ -653,7 +653,6 @@ export function Documents({
     return map;
   }, [documents.tabs, project.workspaces]);
 
-  // Keep an LRU list of recently visited open file tabs so switching tabs is instant.
   useEffect(() => {
     setRecentFileTabs((current) => {
       const valid = current.filter((id) => tabFileMap.has(id));

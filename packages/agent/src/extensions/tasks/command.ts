@@ -92,14 +92,12 @@ export type RunningCommand = {
   readonly rewrittenNul: boolean;
   readonly settled: boolean;
   readonly ready: Promise<void>;
-  /** Set only by an explicit kill request, never by a shutdown cancellation. */
   readonly killed: boolean;
   readonly killReason?: TaskKillReason;
   readonly lastOutputAt?: number;
   readonly done: Promise<CommandOutcome>;
   output(): CommandOutput;
   outputBytes(): CommandOutputBytes;
-  /** Live chunks only; earlier output is not replayed. */
   onOutput(listener: (chunk: string) => void): () => void;
   kill(reason: TaskKillReason): void;
   detachCancel(): void;

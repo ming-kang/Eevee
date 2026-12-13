@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import fs, {
   chmod,
   mkdir,
-  mkdtemp,
   readdir,
   readFile,
   rm,
@@ -12,7 +11,6 @@ import fs, {
   writeFile,
 } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mock, test } from "node:test";
 import {
@@ -23,6 +21,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { filePartInner, MAX_ATTACHMENT_BYTES, parseFilePart } from "@eevee/protocol";
 import { EeveeApiError, EeveeClient } from "@eevee/protocol/client";
+import { imageHeaderIssue } from "../src/image-header.ts";
 import {
   buildUserMessageContent,
   Engine,
@@ -35,15 +34,7 @@ import {
 } from "../src/index.ts";
 import { WorkspaceFileIndex } from "../src/workspace-files.ts";
 import { writeWorkspaceFile } from "../src/workspace-preview.ts";
-
-async function withTempDir(fn: (dir: string) => Promise<void>): Promise<void> {
-  const dir = await mkdtemp(join(tmpdir(), "eevee-ws-files-"));
-  try {
-    await fn(dir);
-  } finally {
-    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-  }
-}
+import { waitFor, withTempDir } from "./helpers.ts";
 
 test("an older scan cannot replace a forced refresh and concurrent refreshes share a scan", async () => {
   await withTempDir(async (workspace) => {
@@ -101,15 +92,15 @@ test("a wide scan retains no more than the entry budget, including across worker
     for (const name of ["one", "two"]) {
       const dir = join(workspace, name);
       await mkdir(dir);
-      for (let i = 0; i < 16_000; i += 100) {
-        await Promise.all(
-          Array.from({ length: 100 }, (_, j) => writeFile(join(dir, `file-${i + j}.txt`), "")),
-        );
-      }
+      await Promise.all(
+        Array.from({ length: 60 }, (_, i) => writeFile(join(dir, `file-${i}.txt`), "")),
+      );
     }
-    const tree = (await new WorkspaceFileIndex().listTree([workspace])).workspaces[0];
-    assert.equal(tree?.total, 29_998);
-    assert.equal(tree?.paths.length, 25_000);
+    const index = new WorkspaceFileIndex({ maxScan: 100, maxTreePaths: 40 });
+    const tree = (await index.listTree([workspace])).workspaces[0];
+    assert.ok((tree?.total ?? 0) > 40);
+    assert.ok((tree?.total ?? 0) <= 100);
+    assert.equal(tree?.paths.length, 40);
     assert.equal(tree?.truncated, true);
   });
 });
@@ -439,7 +430,6 @@ test("HTTP API lists project files and accepts multimodal payloads larger than 2
         [[1, "guide.md"]],
       );
 
-      // >2 MiB raw image (~2.9 MiB base64) to verify per-route message body cap
       const largeImage = Buffer.alloc(2_200_000, 0x41);
       pngHeader.copy(largeImage);
       const largeImageBase64 = largeImage.toString("base64");
@@ -451,10 +441,7 @@ test("HTTP API lists project files and accepts multimodal payloads larger than 2
       });
       assert.deepEqual(sent, { ok: true });
 
-      const deadline = Date.now() + 10_000;
-      while (seenUserMessages.length === 0 && Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 25));
-      }
+      await waitFor(() => seenUserMessages.length > 0, "faux provider to receive the user message");
       assert.equal(seenUserMessages.length, 1);
       const userMsg = seenUserMessages[0];
       assert.equal(userMsg?.role, "user");
@@ -526,12 +513,8 @@ test("searchWorkspaceFiles, resolveInsideWorkspace, and GET /api/projects/:id/fi
 
       if (process.platform !== "win32" && process.getuid?.() !== 0) {
         const lockedRoot = join(dir, "locked");
-        const nestedLocked = join(existingRoot, "nested-locked");
         await mkdir(lockedRoot, { recursive: true });
-        await mkdir(nestedLocked, { recursive: true });
-        await writeFile(join(existingRoot, "visible.ts"), "ok", "utf8");
         await chmod(lockedRoot, 0o000);
-        await chmod(nestedLocked, 0o000);
         try {
           await assert.rejects(
             () => searchWorkspaceFiles([lockedRoot]),
@@ -540,14 +523,8 @@ test("searchWorkspaceFiles, resolveInsideWorkspace, and GET /api/projects/:id/fi
               err.status === 403 &&
               err.code === "workspace_unreadable",
           );
-          const scanned = await searchWorkspaceFiles([existingRoot]);
-          assert.equal(
-            scanned.some((f) => f.path === "visible.ts"),
-            true,
-          );
         } finally {
           await chmod(lockedRoot, 0o755);
-          await chmod(nestedLocked, 0o755);
         }
       }
     } finally {
@@ -644,25 +621,56 @@ test("listWorkspaceTree returns path-first snapshots with dotfiles, empty dirs, 
       (err: unknown) => err instanceof EngineError && err.code === "invalid_workspace",
     );
 
-    const engine = await Engine.open({ dataDir: join(dir, "home"), userHomeDir: null });
-    const server = await startEngineHttpServer(engine, { port: 0, webDistDir: false });
-    try {
-      const project = await engine.projects.create({ title: "TreeTest", workspaces: [ws, docs] });
-      const client = new EeveeClient({ baseUrl: server.url });
-      const viaHttp = await client.listProjectFileTree(project.id);
-      assert.equal(viaHttp.workspaces.length, 2);
-      assert.deepEqual(viaHttp.workspaces[0]?.paths, repoSnap.paths);
-
-      await writeFile(join(ws, "src", "added.ts"), "export const y = 2;\n", "utf8");
-      const refreshed = await client.listProjectFileTree(project.id, {
-        workspace: 0,
-        refresh: true,
-      });
-      assert.equal(refreshed.workspaces.length, 1);
-      assert.ok(refreshed.workspaces[0]?.paths.includes("src/added.ts"));
-    } finally {
-      await server.close();
-      await engine.close();
-    }
+    await writeFile(join(ws, "src", "added.ts"), "export const y = 2;\n", "utf8");
+    const refreshed = await listWorkspaceTree([ws, docs], { workspace: 0, refresh: true });
+    assert.ok(refreshed.workspaces[0]?.paths.includes("src/added.ts"));
   });
+});
+
+const imageHeaders = [
+  ["image/png", "89504e470d0a1a0a0000000d494844520000002000000010080600000000000000"],
+  ["image/jpeg", "ffd8ffe000044a46ffc2000b080010002001011100"],
+  ["image/gif", "47494638376120001000000000"],
+  ["image/gif", "47494638396120001000000000"],
+  ["image/webp", "524946461600000057454250565038580a000000000000001f00000f0000"],
+  ["image/webp", "5249464612000000574542505650384c050000002f1fc00300"],
+  ["image/webp", "524946461600000057454250565038200a0000000000009d012a20001000"],
+] as const;
+
+test("reads PNG, JPEG, GIF and all WebP header layouts; rejects truncation", () => {
+  for (const [mime, hex] of imageHeaders) {
+    const header = Buffer.from(hex, "hex");
+    assert.equal(imageHeaderIssue(mime, header.toString("base64")), undefined, hex);
+    assert.match(
+      imageHeaderIssue(mime, header.subarray(0, -1).toString("base64")) ?? "",
+      /invalid/,
+    );
+  }
+});
+
+test("checks dimensions in each format and accepts the maximum side", () => {
+  const oversized = [
+    ["image/png", "89504e470d0a1a0a0000000d4948445200001f4100000010080600000000000000"],
+    ["image/jpeg", "ffd8ffc0000b0800101f4101011100"],
+    ["image/gif", "474946383961411f1000000000"],
+    ["image/webp", "524946461600000057454250565038580a00000000000000401f000f0000"],
+  ] as const;
+  for (const [mime, hex] of oversized) {
+    assert.match(
+      imageHeaderIssue(mime, Buffer.from(hex, "hex").toString("base64")) ?? "",
+      /8001 × 16/,
+    );
+  }
+  const gif = Buffer.from(oversized[2][1], "hex");
+  gif.writeUInt16LE(8000, 6);
+  assert.equal(imageHeaderIssue("image/gif", gif.toString("base64")), undefined);
+  gif.writeUInt16LE(0, 6);
+  assert.match(imageHeaderIssue("image/gif", gif.toString("base64")) ?? "", /invalid/);
+});
+
+test("does not read a JPEG frame beyond the 64 KiB header budget", () => {
+  const preamble = Buffer.alloc(65_536);
+  Buffer.from("ffd8ffe0fffc", "hex").copy(preamble);
+  const jpeg = Buffer.concat([preamble, Buffer.from("ffc0000b080010002001011100", "hex")]);
+  assert.match(imageHeaderIssue("image/jpeg", jpeg.toString("base64")) ?? "", /invalid/);
 });

@@ -48,6 +48,7 @@ export type OutputReadOptions = {
   readonly endByte?: number;
   readonly filter?: string;
   readonly contextLines?: number;
+  readonly maxFilterScanBytes?: number;
 };
 
 type OutputWindow = {
@@ -254,8 +255,14 @@ function filterBounds(
   readonly scanTruncated: boolean;
 } {
   const { mode, floor, ceiling } = outputBounds(size, options);
+  const cap =
+    options.maxFilterScanBytes !== undefined &&
+    Number.isFinite(options.maxFilterScanBytes) &&
+    options.maxFilterScanBytes >= 0
+      ? Math.floor(options.maxFilterScanBytes)
+      : MAX_FILTER_SCAN_BYTES;
   const span = Math.max(0, ceiling - floor);
-  if (span <= MAX_FILTER_SCAN_BYTES) {
+  if (span <= cap) {
     return {
       mode,
       floor,
@@ -271,7 +278,7 @@ function filterBounds(
       floor,
       ceiling,
       scanStart: floor,
-      scanEnd: floor + MAX_FILTER_SCAN_BYTES,
+      scanEnd: floor + cap,
       scanTruncated: true,
     };
   }
@@ -279,7 +286,7 @@ function filterBounds(
     mode,
     floor,
     ceiling,
-    scanStart: ceiling - MAX_FILTER_SCAN_BYTES,
+    scanStart: ceiling - cap,
     scanEnd: ceiling,
     scanTruncated: true,
   };

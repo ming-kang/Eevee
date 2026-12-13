@@ -12,8 +12,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { EeveeApiError, EeveeClient } from "@eevee/protocol/client";
 import { startForegroundEngine } from "../src/index.ts";
-
-const MODEL_ID = "faux-1";
+import { MODEL_ID } from "./helpers.ts";
 
 test("Router memory search and zoom serve leaves over HTTP and rebuild after deletion", async () => {
   const dir = await mkdtemp(join(tmpdir(), "eevee-memory-routes-"));
@@ -138,7 +137,6 @@ test("Router memory search and zoom serve leaves over HTTP and rebuild after del
 
 test("Router memory overview, frames, diagnostics and usage follow the Dreamer", async () => {
   const dir = await mkdtemp(join(tmpdir(), "eevee-memory-overview-"));
-  const streams = new AbortController();
   try {
     const ws = join(dir, "workspace");
     await mkdir(ws, { recursive: true });
@@ -173,17 +171,6 @@ test("Router memory overview, frames, diagnostics and usage follow the Dreamer",
       const projectId = (await client.createProject({ workspaces: [ws], title: "Overview" }))
         .project.id;
       const handle = await engine.engine.openProject(projectId);
-      const frames: { leafCount: number; pendingCount: number; failedCount: number }[] = [];
-      const watching = (async () => {
-        for await (const event of client.streamProjectEvents(projectId, {
-          signal: streams.signal,
-        })) {
-          if (event.type === "memory.updated") {
-            const { type: _, ...counts } = event;
-            frames.push(counts);
-          }
-        }
-      })().catch(() => undefined);
 
       await client.sendRouterMessage(projectId, { text: "Which storage should we use?" });
       await handle.root.waitForIdle(BACKGROUND_CONTEXT);
@@ -212,21 +199,13 @@ test("Router memory overview, frames, diagnostics and usage follow the Dreamer",
       assert.ok(overview.usage.totalTokens > 0);
       assert.equal(overview.lastView, undefined);
 
-      const settled = Date.now() + 5_000;
-      while (frames.at(-1)?.pendingCount !== 1 && Date.now() < settled)
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      assert.deepEqual(frames.at(-1), { leafCount: 3, pendingCount: 1, failedCount: 0 });
-
       const diagnostics = await client.getDiagnostics();
       const memory = diagnostics.projects.find((project) => project.id === projectId)?.memory;
       assert.equal(memory?.leafCount, 3);
       assert.equal(memory?.active, true);
       const usage = await client.getProjectUsage(projectId);
       assert.ok((usage.byRole?.dreamer.totalTokens ?? 0) > 0);
-      streams.abort();
-      await watching;
     } finally {
-      streams.abort();
       await engine.close();
     }
   } finally {

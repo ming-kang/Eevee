@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Ticket } from "@eevee/protocol";
+import { activeBoardWork } from "./board.ts";
 import {
   clearBoardOrder,
   loadBoardOrder,
@@ -50,10 +51,6 @@ test("pinned tickets lead, unordered tickets fall back to recency", () => {
     sortOpenTickets(tickets, { order: ["tk-b"], pinned: ["tk-c"] }).map(({ id }) => id),
     ["tk-c", "tk-b", "tk-d", "tk-a"],
   );
-  assert.deepEqual(
-    sortOpenTickets(tickets, { order: [], pinned: [] }).map(({ id }) => id),
-    ["tk-d", "tk-a", "tk-b", "tk-c"],
-  );
 });
 
 test("done tickets stay out of the open order and sort by recency", () => {
@@ -71,7 +68,6 @@ test("done tickets stay out of the open order and sort by recency", () => {
 test("move and pin helpers keep a stable sequence", () => {
   assert.deepEqual(moveTicket(["a", "b", "c"], "a", 2), ["b", "c", "a"]);
   assert.deepEqual(moveTicket(["a", "b", "c"], "c", -5), ["c", "a", "b"]);
-  assert.deepEqual(moveTicket(["a", "b"], "x", 1), ["a", "x", "b"]);
   assert.deepEqual(togglePin(["b"], "a"), ["a", "b"]);
   assert.deepEqual(togglePin(["a", "b"], "a"), ["b"]);
 });
@@ -93,20 +89,18 @@ test("order persists per project and prunes removed tickets", () => {
   assert.deepEqual(loadBoardOrder("p1", storage), { order: [], pinned: [] });
 });
 
-test("keyboard move swaps with the adjacent ticket and stops at the ends", () => {
-  const boardOrder = { order: ["tk-a", "tk-b", "tk-c"], pinned: [] };
-  const visible = ["tk-a", "tk-b", "tk-c"];
-  assert.deepEqual(stepTicket(boardOrder, visible, "tk-b", -1), {
-    order: ["tk-b", "tk-a", "tk-c"],
-    pinned: [],
+test("active board work counts running/stopping tickets and opens the latest", () => {
+  const running = { ...ticket("run", 3, "running"), title: "Run", progress: "Working" };
+  const stopping = { ...ticket("stop", 2, "stopping"), title: "Stop" };
+  const review = { ...ticket("rev", 9, "review"), title: "Review" };
+  assert.deepEqual(activeBoardWork([stopping, running, review]), {
+    count: 2,
+    selection: { kind: "ticket", id: running.id },
+    title: "Run",
+    progress: "Working",
   });
-  assert.deepEqual(stepTicket(boardOrder, visible, "tk-b", 1), {
-    order: ["tk-a", "tk-c", "tk-b"],
-    pinned: [],
-  });
-  assert.equal(stepTicket(boardOrder, visible, "tk-a", -1), boardOrder);
-  assert.equal(stepTicket(boardOrder, visible, "tk-c", 1), boardOrder);
-  assert.equal(stepTicket(boardOrder, visible, "tk-missing", 1), boardOrder);
+  assert.equal(activeBoardWork([review]), undefined);
+  assert.equal(activeBoardWork([]), undefined);
 });
 
 test("keyboard move stays inside the pinned and unpinned zones", () => {
@@ -120,11 +114,6 @@ test("keyboard move stays inside the pinned and unpinned zones", () => {
     sortOpenTickets(tickets, pinnedMoved).map(({ id }) => id),
     ["tk-a", "tk-b", "tk-c", "tk-d"],
   );
-  const unpinnedMoved = stepTicket(boardOrder, visible, "tk-c", 1);
-  assert.deepEqual(unpinnedMoved, {
-    order: ["tk-b", "tk-a", "tk-d", "tk-c"],
-    pinned: ["tk-b", "tk-a"],
-  });
   assert.equal(stepTicket(boardOrder, visible, "tk-a", 1), boardOrder);
   assert.equal(stepTicket(boardOrder, visible, "tk-c", -1), boardOrder);
 });

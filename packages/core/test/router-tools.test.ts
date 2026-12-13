@@ -1,51 +1,27 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
-  contentText,
-  createModels,
   type FauxResponseFactory,
   fauxAssistantMessage,
-  fauxProvider,
   fauxToolCall,
-  type Message,
-  type TranscriptContext,
 } from "@earendil-works/pi-ai";
-import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
-import { openProject } from "../src/index.ts";
-import { createProjectConfigCell } from "./project-config-fixture.ts";
-
-const MODEL_ID = "faux-1";
-
-function lastNonSystem(context: TranscriptContext): Message | undefined {
-  return context.messages.findLast((message) => message.role !== "system");
-}
-
-function messageText(message: Message): string {
-  if (message.role === "user" || message.role === "assistant" || message.role === "toolResult") {
-    return contentText(message.content);
-  }
-  return "";
-}
-
-async function waitFor(check: () => Promise<boolean>, description: string): Promise<void> {
-  const deadline = Date.now() + 15_000;
-  for (;;) {
-    if (await check()) return;
-    assert.ok(Date.now() < deadline, `timed out waiting for ${description}`);
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-}
+import { type InboxItem, validateWithSchema } from "@eevee/protocol";
+import { createAskUserTool, normalizeAskUserArgs } from "../src/extensions/ask-user.ts";
+import {
+  formatInboxAnsweredNotice,
+  formatInboxCreated,
+  formatInboxDismissedNotice,
+} from "../src/inbox-ops.ts";
+import {
+  fauxResponses,
+  lastNonSystem,
+  messageText,
+  openTestProject,
+  waitFor,
+} from "./project-fixture.ts";
 
 test("Router note and ticket tools validate parameters and execute end-to-end", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "eevee-core-router-tools-"));
-  const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
-  const models = createModels();
-  models.setProvider(faux.provider);
-
   let step = 0;
   let createdTicketId = "";
   let noteId = "";
@@ -123,22 +99,12 @@ test("Router note and ticket tools validate parameters and execute end-to-end", 
         return fauxAssistantMessage("all-done");
     }
   };
-  faux.setResponses(Array.from({ length: 20 }, () => responder));
-
-  const project = await openProject(new MemoryStorage(), {
-    projectId: "router-tools",
-    config: createProjectConfigCell({
-      title: "Tools",
-      workspaces: [dir],
-      modelSlots: {
-        router: { provider: faux.provider.id, modelId: MODEL_ID },
-        worker: { provider: faux.provider.id, modelId: MODEL_ID },
-      },
-    }),
-    models: () => models,
-    contextDirs: { globalDir: join(dir, "no-global"), userHomeDir: null },
+  const fixture = await openTestProject({
+    prefix: "eevee-core-router-tools-",
+    config: { title: "Tools" },
+    responses: fauxResponses(responder, 20),
   });
-
+  const project = fixture.project;
   try {
     await project.router.send("exercise router tools");
     await waitFor(
@@ -177,41 +143,21 @@ test("Router note and ticket tools validate parameters and execute end-to-end", 
     assert.equal(tickets[0]?.status, "review");
     assert.equal(tickets[0]?.report?.text, "worker-complete");
 
-    assert.ok(
-      toolResults.some(
-        (entry) => entry.name === "note" && !entry.isError && entry.text.startsWith("Notes for "),
-      ),
-    );
-    assert.ok(
-      toolResults.some(
-        (entry) =>
-          entry.name === "ticket" &&
-          entry.isError &&
-          entry.text.includes("title is required to create a Ticket."),
-      ),
-    );
-    assert.ok(
-      toolResults.some(
-        (entry) =>
-          entry.name === "ticket" &&
-          entry.isError &&
-          entry.text.includes("message is required when action='send'."),
-      ),
-    );
-    assert.ok(
-      toolResults.some(
-        (entry) =>
-          entry.name === "note" &&
-          entry.isError &&
-          entry.text.includes("todo can be 'todo' or 'done' when searching."),
-      ),
-    );
-    assert.ok(
-      toolResults.some(
-        (entry) =>
-          entry.name === "note" && !entry.isError && entry.text.includes(`[x] Plan v2 {${noteId}}`),
-      ),
-    );
+    const hasResult = (name: string, isError: boolean, text: string) =>
+      assert.ok(
+        toolResults.some(
+          (entry) =>
+            entry.name === name &&
+            (isError ? entry.isError : !entry.isError) &&
+            entry.text.includes(text),
+        ),
+        text,
+      );
+    hasResult("note", false, "Notes for ");
+    hasResult("ticket", true, "title is required to create a Ticket.");
+    hasResult("ticket", true, "message is required when action='send'.");
+    hasResult("note", true, "todo can be 'todo' or 'done' when searching.");
+    hasResult("note", false, `[x] Plan v2 {${noteId}}`);
     assert.ok(
       toolResults.some(
         (entry) =>
@@ -222,20 +168,8 @@ test("Router note and ticket tools validate parameters and execute end-to-end", 
           !entry.text.includes("Private ticket body"),
       ),
     );
-    assert.ok(
-      toolResults.some(
-        (entry) =>
-          entry.name === "ticket" &&
-          entry.isError &&
-          entry.text.includes(`Recent tickets: ${createdTicketId}`),
-      ),
-    );
-    assert.ok(
-      toolResults.some(
-        (entry) =>
-          entry.name === "ticket" && !entry.isError && entry.text.includes("Private ticket body"),
-      ),
-    );
+    hasResult("ticket", true, `Recent tickets: ${createdTicketId}`);
+    hasResult("ticket", false, "Private ticket body");
 
     await project.tickets.send(createdTicketId, "ping");
     await waitFor(
@@ -245,7 +179,115 @@ test("Router note and ticket tools validate parameters and execute end-to-end", 
     const stopped = await project.tickets.update(createdTicketId, { status: "stopped" });
     assert.equal(stopped.status, "stopped");
   } finally {
-    await project.close();
-    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await fixture.close();
   }
+});
+
+test("normalizes flattened, stringified, and string-option question arguments before validation", () => {
+  const input = {
+    question: "Which checks?",
+    questions: '[{"options":"[\\"Lint\\",\\"Tests\\"]","multiSelect":"true"}]',
+  };
+  const normalized = normalizeAskUserArgs(input);
+  assert.deepEqual(normalized, {
+    questions: [
+      {
+        question: "Which checks?",
+        options: [{ label: "Lint" }, { label: "Tests" }],
+        multiSelect: true,
+      },
+    ],
+  });
+  assert.equal(validateWithSchema(createAskUserTool().parameters, normalized).ok, true);
+  assert.deepEqual(normalizeAskUserArgs({ question: "Which host?" }), {
+    questions: [{ question: "Which host?" }],
+  });
+  assert.deepEqual(
+    normalizeAskUserArgs({
+      questions: [
+        { question: "Pick one", options: ["Fast", { label: "Accurate", description: "Best" }] },
+      ],
+    }),
+    {
+      questions: [
+        {
+          question: "Pick one",
+          options: [{ label: "Fast" }, { label: "Accurate", description: "Best" }],
+        },
+      ],
+    },
+  );
+  assert.equal(
+    validateWithSchema(createAskUserTool().parameters, normalizeAskUserArgs({ questions: "[" })).ok,
+    false,
+  );
+});
+
+test("infers review and failure without overriding an explicit kind", () => {
+  assert.deepEqual(normalizeAskUserArgs({ summary: "Review this" }), {
+    kind: "review",
+    summary: "Review this",
+  });
+  assert.deepEqual(normalizeAskUserArgs({ message: "Something failed" }), {
+    kind: "failure",
+    message: "Something failed",
+  });
+  assert.deepEqual(
+    normalizeAskUserArgs({ kind: "failure", summary: "Not a review", message: "Failed" }),
+    {
+      kind: "failure",
+      summary: "Not a review",
+      message: "Failed",
+    },
+  );
+});
+
+test("Inbox notices read as sentences and leave out internal Inbox ids", () => {
+  const base = { id: "inb-7", status: "answered", createdAt: 1, updatedAt: 2 } as const;
+  const question: InboxItem = {
+    ...base,
+    kind: "question",
+    ticketId: "tk-1",
+    payload: {
+      kind: "question",
+      items: [{ question: "Which layout?" }, { question: "Add an example?" }],
+      answers: ["Sections", "Yes"],
+    },
+  };
+  assert.equal(
+    formatInboxAnsweredNotice(question),
+    "The user answered your questions about Ticket tk-1:\n1. Which layout?\n   Answer: Sections\n2. Add an example?\n   Answer: Yes",
+  );
+  const review: InboxItem = {
+    ...base,
+    kind: "review",
+    payload: { kind: "review", summary: "Merged.", response: "Ship it" },
+  };
+  assert.equal(
+    formatInboxAnsweredNotice(review),
+    "The user replied to your review request:\nSummary: Merged.\nResponse: Ship it",
+  );
+  assert.equal(
+    formatInboxDismissedNotice({ ...review, status: "dismissed" }),
+    "The user dismissed your review request without answering:\nSummary: Merged.",
+  );
+  assert.equal(
+    formatInboxDismissedNotice({ ...question, status: "dismissed" }),
+    "The user dismissed your questions about Ticket tk-1 without answering:\n1. Which layout?\n2. Add an example?",
+  );
+  assert.equal(
+    formatInboxDismissedNotice({
+      ...base,
+      status: "dismissed",
+      kind: "failure",
+      payload: { kind: "failure", message: "Build broke" },
+    }),
+    "The user dismissed your failure report without answering:\nFailure: Build broke",
+  );
+  assert.equal(
+    formatInboxCreated({ ...question, status: "pending" }),
+    "Added your question about Ticket tk-1 to the Inbox. You do not need to wait; the user's response will arrive automatically.",
+  );
+  for (const text of [formatInboxAnsweredNotice(question), formatInboxCreated(question)])
+    assert.equal(text.includes("inb-7"), false);
 });

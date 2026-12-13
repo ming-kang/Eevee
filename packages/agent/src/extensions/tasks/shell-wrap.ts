@@ -561,9 +561,7 @@ async function executeShell(
   const detach = running.onOutput((chunk) => {
     try {
       api.output(chunk);
-    } catch {
-      // The invocation may have ended while detached output still arrives.
-    }
+    } catch {}
   });
   try {
     await running.ready;

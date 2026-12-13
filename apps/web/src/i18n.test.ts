@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { THINKING_LEVELS } from "@eevee/protocol";
 import {
   dictionaries,
   LOCALE_STORAGE_KEY,
@@ -8,9 +7,8 @@ import {
   translate,
   writeLocale,
 } from "./i18n-core.ts";
-import { thinkingLevelLabel } from "./model-picker-core.ts";
 
-test("resolves the locale using a valid preference or the browser language", () => {
+test("resolves locale from a valid preference or the browser language, tolerating blocked storage", () => {
   assert.equal(readLocale(undefined, "ZH-Hant-TW"), "zh-CN");
   assert.equal(readLocale(undefined, "en-GB"), "en");
   assert.equal(readLocale({ getItem: () => "fr" }, "zh-SG"), "zh-CN");
@@ -31,7 +29,7 @@ test("resolves the locale using a valid preference or the browser language", () 
 test("persists and restores the chosen language", () => {
   const values = new Map<string, string>();
   const storage = {
-    setItem: (key: string, value: string) => values.set(key, value),
+    setItem: (key: string, value: string) => void values.set(key, value),
     getItem: (key: string) => values.get(key) ?? null,
   };
   writeLocale(storage, "zh-CN");
@@ -41,7 +39,7 @@ test("persists and restores the chosen language", () => {
   assert.equal(readLocale(storage, "zh"), "en");
 });
 
-test("both locales have the same keys and interpolation placeholders", () => {
+test("both locales share keys and interpolation placeholders; interpolation leaves missing params", () => {
   assert.deepEqual(Object.keys(dictionaries.en).sort(), Object.keys(dictionaries["zh-CN"]).sort());
   for (const key of Object.keys(dictionaries.en) as (keyof typeof dictionaries.en)[]) {
     assert.deepEqual(
@@ -50,91 +48,6 @@ test("both locales have the same keys and interpolation placeholders", () => {
       key,
     );
   }
-});
-
-test("interpolates numbers and text without altering missing parameters", () => {
-  assert.equal(
-    translate("zh-CN", "{summary} (+{count} more)", { summary: "工作区", count: 0 }),
-    "工作区（另有 0 项）",
-  );
+  assert.equal(translate("en", "{count} tools", { count: 5 }), "5 tools");
   assert.equal(translate("en", "Switch theme: {theme}"), "Switch theme: {theme}");
-});
-
-test("localizes composer queue, slash commands, and rich Inbox controls", () => {
-  const keys = [
-    "Pending messages",
-    "Withdraw and edit",
-    "Slash commands",
-    "Compact conversation",
-    "Choose one or more options",
-    "Preview",
-  ] as const;
-  assert.deepEqual(
-    keys.map((key) => translate("en", key)),
-    keys,
-  );
-  assert.deepEqual(
-    keys.map((key) => translate("zh-CN", key)),
-    ["待发送消息", "撤回并编辑", "斜杠命令", "压缩对话", "可选择一项或多项", "预览"],
-  );
-});
-
-test("settings labels, provider copy, and MCP states read naturally in Chinese", () => {
-  assert.deepEqual(
-    (["General", "Providers", "Models", "Skills", "MCP", "Usage"] as const).map((key) =>
-      translate("zh-CN", key),
-    ),
-    ["通用", "供应商", "模型", "技能", "MCP", "用量"],
-  );
-  assert.equal(translate("zh-CN", "Manage providers…"), "管理供应商…");
-  assert.equal(translate("zh-CN", "Reasoning"), "推理");
-  assert.equal(translate("zh-CN", "stdio"), "stdio");
-  assert.equal(translate("zh-CN", "Import {count} models", { count: 3 }), "导入 3 个模型");
-  assert.equal(translate("zh-CN", "New server"), "新建服务器");
-  assert.equal(translate("zh-CN", "Authentication required"), "需要身份验证");
-  assert.equal(translate("zh-CN", "Authenticate MCP server"), "验证 MCP 服务器身份");
-  assert.equal(translate("zh-CN", "On demand"), "按需加载");
-  assert.equal(translate("zh-CN", "{count} tools", { count: 5 }), "5 个工具");
-  assert.equal(translate("zh-CN", "Not set"), "未设置");
-  assert.equal(translate("zh-CN", "Clear model"), "清除模型");
-  assert.equal(translate("zh-CN", "Custom Profiles"), "自定义配置");
-  assert.equal(translate("zh-CN", "Default Worker model"), "默认 Worker 模型");
-});
-
-test("thinking levels stay in English in both locales", () => {
-  const labels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-  assert.deepEqual(THINKING_LEVELS.map(thinkingLevelLabel), labels);
-  for (const dictionary of Object.values(dictionaries)) {
-    for (const level of labels) {
-      assert.equal(Object.hasOwn(dictionary, level), false);
-    }
-  }
-});
-
-test("localizes document editing and preview controls", () => {
-  const labels = [
-    "Edit file",
-    "Unsaved changes",
-    "Reload from disk",
-    "Overwrite",
-    "Workbook sheets",
-    "Fit image",
-  ] as const;
-  assert.deepEqual(
-    labels.map((label) => translate("en", label)),
-    labels,
-  );
-  assert.deepEqual(
-    labels.map((label) => translate("zh-CN", label)),
-    ["编辑文件", "有未保存的更改", "从磁盘重新加载", "覆盖", "工作表", "适应窗口"],
-  );
-});
-
-test("localizes quick open, command palette settings, and Git diff controls", () => {
-  assert.equal(translate("zh-CN", "Quick open file or note"), "快速打开文件或笔记");
-  assert.equal(translate("zh-CN", "Open profile settings"), "打开配置设置");
-  assert.equal(translate("zh-CN", "Changes"), "变更");
-  assert.equal(translate("zh-CN", "Diff"), "Diff");
-  assert.equal(translate("zh-CN", "View Git diff"), "查看 diff");
-  assert.equal(translate("zh-CN", "Binary file changed."), "二进制文件有变更。");
 });

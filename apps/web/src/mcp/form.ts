@@ -32,7 +32,6 @@ const knownKeys = new Set([
   "description",
 ]);
 
-/** Quotes group words, and backslashes stay literal so Windows paths survive. */
 export function splitCommandLine(line: string): string[] {
   const parts: string[] = [];
   let current: string | undefined;
@@ -208,7 +207,6 @@ function importedEntry(value: Record<string, unknown>): Record<string, unknown> 
   return entry;
 }
 
-/** Reads `mcpServers` (Claude, Cursor), `servers` (VS Code) or a bare name → server map. */
 export function parseMcpServersJson(text: string, t: Translate): Record<string, unknown> {
   let root: unknown;
   try {

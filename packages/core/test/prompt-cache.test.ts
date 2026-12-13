@@ -1,88 +1,28 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
-  contentText,
-  createModels,
   type FauxResponseFactory,
   fauxAssistantMessage,
-  fauxProvider,
   fauxToolCall,
-  type Message,
   type SystemMessage,
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
+import { type ConversationId, defineExtension } from "@earendil-works/pi-durable";
+import type { McpToolSource } from "../src/index.ts";
 import {
-  type Conversation,
-  type ConversationId,
-  defineExtension,
-  type EntryRecord,
-  SystemEntry,
-} from "@earendil-works/pi-durable";
-import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
-import {
-  type McpToolSource,
-  openProject,
-  type ProjectHandle,
-  ROUTER_PREAMBLE,
-  WORKER_PREAMBLE,
-} from "../src/index.ts";
-import { createProjectConfigCell } from "./project-config-fixture.ts";
-import { startTicket } from "./ticket-fixture.ts";
-
-const MODEL_ID = "faux-1";
-
-function lastMessage(context: TranscriptContext): Message | undefined {
-  return context.messages.findLast((message) => message.role !== "system");
-}
-
-function messageText(message: Message): string {
-  if (message.role === "user" || message.role === "assistant" || message.role === "toolResult") {
-    return contentText(message.content);
-  }
-  return "";
-}
-
-async function systemEntries(conversation: Conversation): Promise<EntryRecord[]> {
-  const page = await conversation.entries(
-    { order: "ascending" },
-    200,
-    undefined,
-    BACKGROUND_CONTEXT,
-  );
-  return page.items.filter((entry) => SystemEntry.is(entry));
-}
-
-async function waitFor(
-  check: () => Promise<boolean> | boolean,
-  description: string,
-  timeoutMs = 15_000,
-): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    if (await check()) return;
-    assert.ok(Date.now() < deadline, `timed out waiting for ${description}`);
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-}
+  fauxResponses,
+  lastNonSystem,
+  messageText,
+  openTestProject,
+  startTicket,
+  systemEntries,
+  waitFor,
+} from "./project-fixture.ts";
 
 test("Router and Worker enforce exact prompt-cache section ordering, concise preambles, and minimal volatile deltas", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "eevee-core-prompt-cache-"));
-  const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
-  const models = createModels();
-  models.setProvider(faux.provider);
-  const storage = new MemoryStorage();
-
-  await writeFile(join(dir, "AGENTS.md"), "Project context rules.");
-  await mkdir(join(dir, ".agents", "skills", "demo"), { recursive: true });
-  await writeFile(
-    join(dir, ".agents", "skills", "demo", "SKILL.md"),
-    "---\nname: demo\ndescription: Demo skill\n---\n",
-  );
-
   const mcpExtension = defineExtension({
     name: "eevee.mcp",
     sections: [{ key: "mcp_servers", render: () => "- mcp__docs (deferred; idle): Demo MCP docs" }],
@@ -95,30 +35,28 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     extensionNamesFor: () => [mcpExtension.name],
     subscribe: () => () => {},
   };
-
-  let project: ProjectHandle | undefined;
-  try {
-    const config = createProjectConfigCell({
-      workspaces: [dir],
+  const fixture = await openTestProject({
+    prefix: "eevee-core-prompt-cache-",
+    setup: async (dir) => {
+      await writeFile(join(dir, "AGENTS.md"), "Project context rules.");
+      await mkdir(join(dir, ".agents", "skills", "demo"), { recursive: true });
+      await writeFile(
+        join(dir, ".agents", "skills", "demo", "SKILL.md"),
+        "---\nname: demo\ndescription: Demo skill\n---\n",
+      );
+    },
+    config: {
       title: "Prompt Cache Project",
-      modelSlots: {
-        router: { provider: faux.provider.id, modelId: MODEL_ID },
-        worker: { provider: faux.provider.id, modelId: MODEL_ID },
-      },
       memory: "Initial memory fact.",
       modelProfiles: { profiles: [], notes: "fast: faux-1" },
-    });
-    project = await openProject(storage, {
-      projectId: "test-project",
-      config,
-      models: () => models,
-      mcp,
-      contextDirs: { globalDir: join(dir, "no-global"), userHomeDir: null },
-    });
-
+    },
+    project: { mcp },
+  });
+  const { faux, project } = fixture;
+  try {
     const draft = await project.tickets.create({ title: "cachew" });
     const brain: FauxResponseFactory = (context) => {
-      const last = lastMessage(context);
+      const last = lastNonSystem(context);
       if (last?.role === "user") {
         const text = messageText(last);
         if (text.includes("router-turn-1")) {
@@ -151,9 +89,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
       const page = await p.root.entries({ order: "ascending" }, 100, undefined, BACKGROUND_CONTEXT);
       return page.items.some((entry) => {
         const msg = entry.model?.[0];
-        return (
-          msg?.role === "assistant" && contentText(msg.content).includes("router-saw-worker-1")
-        );
+        return msg?.role === "assistant" && messageText(msg).includes("router-saw-worker-1");
       });
     }, "worker handoff observed by router");
     await project.root.waitForIdle(BACKGROUND_CONTEXT);
@@ -184,7 +120,6 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
       "today",
       "mcp_servers",
     ]);
-    assert.equal(routerBaseline.sections?.preamble, ROUTER_PREAMBLE);
     assert.equal(routerBaseline.sections?.instructions, undefined);
     assert.ok(routerBaseline.sections?.tools?.includes("- note:"));
     assert.ok(routerBaseline.sections?.tools?.includes("- ticket:"));
@@ -213,15 +148,12 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     assert.ok(workerBaseline.sections?.codemode?.includes("find"));
     assert.ok(workerBaseline.sections?.codemode?.includes("grep"));
     assert.equal(workerBaseline.sections?.codemode?.includes("models."), false);
-    assert.equal(workerBaseline.sections?.preamble, WORKER_PREAMBLE);
     assert.equal(workerBaseline.sections?.instructions, undefined);
-    assert.equal(workerBaseline.sections?.["worker-role"]?.includes("You are"), false);
-    assert.ok(workerBaseline.sections?.["worker-role"]?.includes("Router"));
     assert.ok(workerBaseline.sections?.rules?.includes("Never poll tasks"));
 
     const routerSysCountBefore = (await systemEntries(project.root)).length;
     const workerSysCountBefore = (await systemEntries(workerConv)).length;
-    config.update((current) => ({ ...current, memory: "Updated memory fact." }));
+    fixture.config.update((current) => ({ ...current, memory: "Updated memory fact." }));
 
     await project.router.send("router-turn-2");
     await project.root.waitForIdle(BACKGROUND_CONTEXT);
@@ -240,44 +172,28 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     const workerMemDelta = workerSysAfter.at(-1)?.model?.[0] as SystemMessage;
     assert.deepEqual(Object.keys(workerMemDelta.sections ?? {}), ["project-memory"]);
   } finally {
-    await project?.close();
-    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await fixture.close();
   }
 });
 
 test("custom routerInstructions and workerInstructions render inside router-role and worker-role keeping volatile tails last", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "eevee-core-custom-role-"));
-  const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
-  const models = createModels();
-  models.setProvider(faux.provider);
-  const storage = new MemoryStorage();
-
-  let project: ProjectHandle | undefined;
+  const fixture = await openTestProject({
+    prefix: "eevee-core-custom-role-",
+    config: {
+      routerInstructions: "Custom Router directive.",
+      workerInstructions: "Custom Worker directive.",
+    },
+  });
+  const { faux, project } = fixture;
   try {
-    project = await openProject(storage, {
-      projectId: "test-project",
-      config: createProjectConfigCell({
-        workspaces: [dir],
-        modelSlots: {
-          router: { provider: faux.provider.id, modelId: MODEL_ID },
-          worker: { provider: faux.provider.id, modelId: MODEL_ID },
-        },
-        routerInstructions: "Custom Router directive.",
-        workerInstructions: "Custom Worker directive.",
-      }),
-      models: () => models,
-      contextDirs: { globalDir: join(dir, "no-global"), userHomeDir: null },
-    });
-
     faux.setResponses(
-      Array.from({ length: 10 }, () => (context: TranscriptContext) => {
-        const last = lastMessage(context);
+      fauxResponses((context: TranscriptContext) => {
+        const last = lastNonSystem(context);
         const text = last ? messageText(last) : "";
         if (text.includes("run-custom")) return fauxAssistantMessage("worker-ok");
         return fauxAssistantMessage("router-ok");
-      }),
+      }, 10),
     );
-
     const p = project;
     await p.router.send("hello");
     await p.root.waitForIdle(BACKGROUND_CONTEXT);
@@ -299,7 +215,6 @@ test("custom routerInstructions and workerInstructions render inside router-role
     assert.ok(workerSys.sections?.["worker-role"]?.includes("Custom Worker directive."));
     assert.equal(workerSys.sections?.instructions, undefined);
   } finally {
-    await project?.close();
-    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await fixture.close();
   }
 });

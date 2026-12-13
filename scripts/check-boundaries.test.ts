@@ -3,218 +3,137 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { checkSource, checkWorkspaceManifest, extractGitInvocations } from "./check-boundaries.ts";
 
-const ws = (name: string) => join("/repo/packages", name);
+const dir = (group: string, name: string) => join("/repo", group, name);
+const dirs = {
+  core: dir("packages", "core"),
+  protocol: dir("packages", "protocol"),
+  agent: dir("packages", "agent"),
+  memory: dir("packages", "memory"),
+  engine: dir("packages", "engine"),
+  web: dir("apps", "web"),
+};
+const wsOf = (key: string) =>
+  ({
+    core: "@eevee/core",
+    protocol: "@eevee/protocol",
+    agent: "@eevee/agent",
+    memory: "@eevee/memory",
+    engine: "@eevee/engine",
+    web: "@eevee/web",
+  })[key] ?? "";
+
+type SourceCase = readonly [
+  relFile: string,
+  deps: readonly string[],
+  source: string,
+  expect: RegExp | null,
+];
+
+const gitSource = 'import { execFile } from "node:child_process"; execFile("git", ["status"]);';
+const clientImport = 'import { EeveeClient } from "@eevee/protocol/client";';
+const sqliteImport = 'import { DatabaseSync } from "node:sqlite";';
+const transport = /must not import HTTP client transport/;
+const storage = /storage\/transport-agnostic/;
+
+const sourceCases: Record<string, SourceCase[]> = {
+  core: [
+    [
+      "src/index.ts",
+      ["@eevee/protocol", "@eevee/agent", "@eevee/memory"],
+      'import { AGENT_EXTENSIONS } from "@eevee/agent";\nimport { TicketRecordSchema } from "@eevee/protocol";',
+      null,
+    ],
+    ["src/index.ts", ["@eevee/protocol"], clientImport, transport],
+    ["src/index.ts", ["@eevee/agent", "@eevee/memory"], sqliteImport, storage],
+  ],
+  protocol: [["src/index.ts", [], 'import { readFileSync } from "node:fs";', /runtime-neutral/]],
+  agent: [
+    [
+      "src/index.ts",
+      ["@eevee/protocol"],
+      'import { THINKING_LEVELS } from "@eevee/protocol";',
+      null,
+    ],
+    ["src/index.ts", ["@eevee/protocol"], clientImport, transport],
+    [
+      "src/extensions/tasks/index.ts",
+      [],
+      'import { x } from "../mcp/index.ts";',
+      /must not import sibling extension/,
+    ],
+    ["src/index.ts", [], 'import { x } from "./models/index.js";', /relative \.js import/],
+  ],
+  memory: [
+    [
+      "src/index.ts",
+      ["@eevee/protocol"],
+      'import { MEMORY_SOURCES } from "@eevee/protocol";',
+      null,
+    ],
+    ["src/index.ts", ["@eevee/protocol"], clientImport, transport],
+    ["src/index.ts", ["@eevee/protocol"], sqliteImport, storage],
+  ],
+  engine: [
+    [
+      "src/index.ts",
+      [],
+      'import { Host } from "@earendil-works/chord";',
+      /root host runtime is forbidden/,
+    ],
+    ["src/workspace-git.ts", [], gitSource, null],
+    ["src/workspace-files.ts", [], gitSource, /production source must not invoke git/],
+  ],
+  web: [
+    ["src/App.tsx", ["@eevee/protocol"], clientImport, null],
+    [
+      "src/App.tsx",
+      ["@eevee/protocol"],
+      'import { readFile } from "node:fs/promises";',
+      /browser-only/,
+    ],
+  ],
+};
 
 test("workspace manifest DAG enforces unidirectional boundaries", () => {
-  assert.deepEqual(
-    checkWorkspaceManifest({
-      workspaceName: "@eevee/agent",
-      dependencies: { "@eevee/protocol": "0.0.1" },
-    }),
-    [],
-  );
-  assert.deepEqual(
-    checkWorkspaceManifest({
-      workspaceName: "@eevee/memory",
-      dependencies: { "@eevee/protocol": "0.0.1" },
-    }),
-    [],
-  );
-  assert.deepEqual(
-    checkWorkspaceManifest({
-      workspaceName: "@eevee/core",
-      dependencies: {
-        "@eevee/protocol": "0.0.1",
-        "@eevee/agent": "0.0.1",
-        "@eevee/memory": "0.0.1",
-      },
-    }),
-    [],
-  );
-  assert.match(
-    checkWorkspaceManifest({
-      workspaceName: "@eevee/core",
-      dependencies: { "@eevee/engine": "0.0.1" },
-    })[0] ?? "",
-    /forbidden workspace dependency -> @eevee\/engine/,
-  );
-  assert.match(
-    checkWorkspaceManifest({
-      workspaceName: "@eevee/agent",
-      dependencies: { "@eevee/memory": "0.0.1" },
-    })[0] ?? "",
-    /forbidden workspace dependency -> @eevee\/memory/,
-  );
-  assert.match(
-    checkWorkspaceManifest({
-      workspaceName: "@eevee/protocol",
-      dependencies: { "@eevee/agent": "0.0.1" },
-    })[0] ?? "",
-    /forbidden workspace dependency -> @eevee\/agent/,
-  );
+  const allowed: readonly (readonly [string, readonly string[]])[] = [
+    ["@eevee/agent", ["@eevee/protocol"]],
+    ["@eevee/memory", ["@eevee/protocol"]],
+    ["@eevee/core", ["@eevee/protocol", "@eevee/agent", "@eevee/memory"]],
+  ];
+  for (const [workspaceName, deps] of allowed) {
+    const dependencies = Object.fromEntries(deps.map((dep) => [dep, "0.0.1"]));
+    assert.deepEqual(checkWorkspaceManifest({ workspaceName, dependencies }), [], workspaceName);
+  }
+  const forbidden: readonly (readonly [string, string])[] = [
+    ["@eevee/core", "@eevee/engine"],
+    ["@eevee/agent", "@eevee/memory"],
+    ["@eevee/protocol", "@eevee/agent"],
+    ["@eevee/web", "@eevee/engine"],
+  ];
+  for (const [workspaceName, dep] of forbidden) {
+    const violations = checkWorkspaceManifest({
+      workspaceName,
+      dependencies: { [dep]: "0.0.1" },
+    });
+    assert.match(violations[0] ?? "", new RegExp(`forbidden workspace dependency -> ${dep}`));
+  }
 });
 
 test("source boundary checker catches layer, runtime, extension, and relative import violations", () => {
-  const coreDir = ws("core");
-  assert.deepEqual(
-    checkSource({
-      workspaceName: "@eevee/core",
-      workspaceDir: coreDir,
-      file: join(coreDir, "src/index.ts"),
-      sourceText:
-        'import { AGENT_EXTENSIONS } from "@eevee/agent";\nimport { TicketRecordSchema } from "@eevee/protocol";',
-      declaredDeps: new Set(["@eevee/protocol", "@eevee/agent", "@eevee/memory"]),
-    }),
-    [],
-  );
-  assert.match(
-    checkSource({
-      workspaceName: "@eevee/core",
-      workspaceDir: coreDir,
-      file: join(coreDir, "src/index.ts"),
-      sourceText: 'import { EeveeClient } from "@eevee/protocol/client";',
-      declaredDeps: new Set(["@eevee/protocol", "@eevee/agent", "@eevee/memory"]),
-    })[0] ?? "",
-    /must not import HTTP client transport/,
-  );
-
-  assert.match(
-    checkSource({
-      workspaceName: "@eevee/core",
-      workspaceDir: coreDir,
-      file: join(coreDir, "src/index.ts"),
-      sourceText: 'import { DatabaseSync } from "node:sqlite";',
-      declaredDeps: new Set(["@eevee/agent", "@eevee/memory"]),
-    })[0] ?? "",
-    /storage\/transport-agnostic/,
-  );
-
-  const protocolDir = ws("protocol");
-  assert.match(
-    checkSource({
-      workspaceName: "@eevee/protocol",
-      workspaceDir: protocolDir,
-      file: join(protocolDir, "src/index.ts"),
-      sourceText: 'import { readFileSync } from "node:fs";',
-      declaredDeps: new Set(),
-    })[0] ?? "",
-    /runtime-neutral/,
-  );
-
-  const agentDir = ws("agent");
-  assert.deepEqual(
-    checkSource({
-      workspaceName: "@eevee/agent",
-      workspaceDir: agentDir,
-      file: join(agentDir, "src/index.ts"),
-      sourceText: 'import { THINKING_LEVELS } from "@eevee/protocol";',
-      declaredDeps: new Set(["@eevee/protocol"]),
-    }),
-    [],
-  );
-  assert.match(
-    checkSource({
-      workspaceName: "@eevee/agent",
-      workspaceDir: agentDir,
-      file: join(agentDir, "src/index.ts"),
-      sourceText: 'import { EeveeClient } from "@eevee/protocol/client";',
-      declaredDeps: new Set(["@eevee/protocol"]),
-    })[0] ?? "",
-    /must not import HTTP client transport/,
-  );
-
-  const memoryDir = ws("memory");
-  assert.deepEqual(
-    checkSource({
-      workspaceName: "@eevee/memory",
-      workspaceDir: memoryDir,
-      file: join(memoryDir, "src/index.ts"),
-      sourceText: 'import { MEMORY_SOURCES } from "@eevee/protocol";',
-      declaredDeps: new Set(["@eevee/protocol"]),
-    }),
-    [],
-  );
-  assert.match(
-    checkSource({
-      workspaceName: "@eevee/memory",
-      workspaceDir: memoryDir,
-      file: join(memoryDir, "src/index.ts"),
-      sourceText: 'import { EeveeClient } from "@eevee/protocol/client";',
-      declaredDeps: new Set(["@eevee/protocol"]),
-    })[0] ?? "",
-    /must not import HTTP client transport/,
-  );
-  assert.match(
-    checkSource({
-      workspaceName: "@eevee/memory",
-      workspaceDir: memoryDir,
-      file: join(memoryDir, "src/index.ts"),
-      sourceText: 'import { DatabaseSync } from "node:sqlite";',
-      declaredDeps: new Set(["@eevee/protocol"]),
-    })[0] ?? "",
-    /storage\/transport-agnostic/,
-  );
-  assert.match(
-    checkSource({
-      workspaceName: "@eevee/agent",
-      workspaceDir: agentDir,
-      file: join(agentDir, "src/extensions/tasks/index.ts"),
-      sourceText: 'import { x } from "../mcp/index.ts";',
-      declaredDeps: new Set(),
-    })[0] ?? "",
-    /must not import sibling extension/,
-  );
-
-  assert.match(
-    checkSource({
-      workspaceName: "@eevee/agent",
-      workspaceDir: agentDir,
-      file: join(agentDir, "src/index.ts"),
-      sourceText: 'import { x } from "./models/index.js";',
-      declaredDeps: new Set(),
-    })[0] ?? "",
-    /relative \.js import/,
-  );
-
-  assert.match(
-    checkSource({
-      workspaceName: "@eevee/engine",
-      workspaceDir: ws("engine"),
-      file: join(ws("engine"), "src/index.ts"),
-      sourceText: 'import { Host } from "@earendil-works/chord";',
-      declaredDeps: new Set(),
-    })[0] ?? "",
-    /root host runtime is forbidden/,
-  );
-
-  const webDir = join("/repo/apps", "web");
-  assert.deepEqual(
-    checkSource({
-      workspaceName: "@eevee/web",
-      workspaceDir: webDir,
-      file: join(webDir, "src/App.tsx"),
-      sourceText: 'import { EeveeClient } from "@eevee/protocol/client";',
-      declaredDeps: new Set(["@eevee/protocol"]),
-    }),
-    [],
-  );
-  assert.match(
-    checkSource({
-      workspaceName: "@eevee/web",
-      workspaceDir: webDir,
-      file: join(webDir, "src/App.tsx"),
-      sourceText: 'import { readFile } from "node:fs/promises";',
-      declaredDeps: new Set(["@eevee/protocol"]),
-    })[0] ?? "",
-    /browser-only/,
-  );
-  assert.match(
-    checkWorkspaceManifest({
-      workspaceName: "@eevee/web",
-      dependencies: { "@eevee/engine": "0.0.1" },
-    })[0] ?? "",
-    /forbidden workspace dependency -> @eevee\/engine/,
-  );
+  for (const [key, cases] of Object.entries(sourceCases)) {
+    const workspaceDir = dirs[key as keyof typeof dirs];
+    for (const [relFile, deps, sourceText, expect] of cases) {
+      const violations = checkSource({
+        workspaceName: wsOf(key),
+        workspaceDir,
+        file: join(workspaceDir, relFile),
+        sourceText,
+        declaredDeps: new Set(deps),
+      });
+      if (expect === null) assert.deepEqual(violations, [], `${key}/${relFile}`);
+      else assert.match(violations[0] ?? "", expect, `${key}/${relFile}`);
+    }
+  }
 });
 
 test("git invocation detection covers direct, aliased, and namespace child_process calls", () => {
@@ -228,30 +147,5 @@ test("git invocation detection covers direct, aliased, and namespace child_proce
   assert.deepEqual(
     extractGitInvocations('import { spawn } from "node:child_process"; spawn("node", []);'),
     [],
-  );
-});
-
-test("git invocation boundary allows only @eevee/engine:src/workspace-git.ts", () => {
-  const engineDir = ws("engine");
-  const gitSource = 'import { execFile } from "node:child_process"; execFile("git", ["status"]);';
-  assert.deepEqual(
-    checkSource({
-      workspaceName: "@eevee/engine",
-      workspaceDir: engineDir,
-      file: join(engineDir, "src/workspace-git.ts"),
-      sourceText: gitSource,
-      declaredDeps: new Set(),
-    }),
-    [],
-  );
-  assert.match(
-    checkSource({
-      workspaceName: "@eevee/engine",
-      workspaceDir: engineDir,
-      file: join(engineDir, "src/workspace-files.ts"),
-      sourceText: gitSource,
-      declaredDeps: new Set(),
-    })[0] ?? "",
-    /production source must not invoke git/,
   );
 });

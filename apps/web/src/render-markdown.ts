@@ -282,7 +282,6 @@ export function renderMarkdownIncremental(
       };
     }
 
-    // Lock completed prefix blocks separated by a blank line, keeping the last two blocks live.
     let lockEnd = 0;
     if (tokens.length >= 4) {
       for (let i = tokens.length - 3; i >= 1; i--) {

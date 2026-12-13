@@ -257,6 +257,7 @@ function compareTreePath(a: string, b: string): number {
 async function buildWorkspaceSnapshot(
   resolvedRoot: string,
   rootStat: Stats,
+  limits: { readonly maxScan: number; readonly maxTreePaths: number },
 ): Promise<CachedWorkspace> {
   const rootName = basename(resolvedRoot);
   let realRoot: string;
@@ -285,7 +286,7 @@ async function buildWorkspaceSnapshot(
   let scanned = 0;
   let scanCapped = false;
 
-  while (frontier.length > 0 && scanned < MAX_SCAN) {
+  while (frontier.length > 0 && scanned < limits.maxScan) {
     const batch = frontier;
     frontier = [];
     const nextLevels: PendingDir[][] = new Array(batch.length);
@@ -297,7 +298,7 @@ async function buildWorkspaceSnapshot(
         const index = cursor;
         cursor += 1;
         if (index >= batch.length) break;
-        if (scanned >= MAX_SCAN) {
+        if (scanned >= limits.maxScan) {
           scanCapped = true;
           break;
         }
@@ -312,7 +313,7 @@ async function buildWorkspaceSnapshot(
           while (true) {
             const entry = await dir.read();
             if (entry === null) break;
-            if (scanned >= MAX_SCAN) {
+            if (scanned >= limits.maxScan) {
               directoryCapped = true;
               break;
             }
@@ -446,8 +447,8 @@ async function buildWorkspaceSnapshot(
   allPaths.sort(compareTreePath);
 
   const total = allPaths.length;
-  const truncated = scanCapped || total > MAX_TREE_PATHS;
-  const treePaths = total > MAX_TREE_PATHS ? allPaths.slice(0, MAX_TREE_PATHS) : allPaths;
+  const truncated = scanCapped || total > limits.maxTreePaths;
+  const treePaths = total > limits.maxTreePaths ? allPaths.slice(0, limits.maxTreePaths) : allPaths;
 
   return {
     root: resolvedRoot,
@@ -462,10 +463,22 @@ async function buildWorkspaceSnapshot(
   };
 }
 
+export type WorkspaceFileIndexOptions = {
+  readonly maxScan?: number;
+  readonly maxTreePaths?: number;
+};
+
 export class WorkspaceFileIndex {
+  readonly #maxScan: number;
+  readonly #maxTreePaths: number;
   readonly #cache = new Map<string, CachedWorkspace>();
   readonly #inflight = new Map<string, Promise<CachedWorkspace>>();
   readonly #refreshing = new Set<string>();
+
+  constructor(options: WorkspaceFileIndexOptions = {}) {
+    this.#maxScan = options.maxScan ?? MAX_SCAN;
+    this.#maxTreePaths = options.maxTreePaths ?? MAX_TREE_PATHS;
+  }
 
   get size(): number {
     return this.#cache.size;
@@ -625,7 +638,10 @@ export class WorkspaceFileIndex {
     const inflight = this.#inflight.get(resolvedRoot);
     if (inflight !== undefined) return inflight;
 
-    const task = buildWorkspaceSnapshot(resolvedRoot, rootStat)
+    const task = buildWorkspaceSnapshot(resolvedRoot, rootStat, {
+      maxScan: this.#maxScan,
+      maxTreePaths: this.#maxTreePaths,
+    })
       .then((snapshot) => {
         if (this.#inflight.get(resolvedRoot) === task) {
           this.#put(resolvedRoot, snapshot);

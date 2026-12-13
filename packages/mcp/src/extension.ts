@@ -207,9 +207,7 @@ export class McpRegistryBindings {
     for (const binding of [...this.bindings]) {
       try {
         this.publishTo(binding, extensions);
-      } catch {
-        // A registry may reject an update while tearing down; later state changes republish.
-      }
+      } catch {}
     }
   }
 

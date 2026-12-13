@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { createModels, fauxProvider } from "@earendil-works/pi-ai";
-import { dataDirLayout, projectPaths } from "../src/data-dir.ts";
+import { dataDirLayout, ENGINE_STATE_FILE, projectPaths, resolveDataDir } from "../src/data-dir.ts";
 import { Engine, EngineError } from "../src/index.ts";
 
 async function withEngine(
@@ -138,4 +138,22 @@ test("unreadable project documents are isolated from listing, recovery and readi
   } finally {
     await engine.close();
   }
+});
+
+test("resolveDataDir honors EEVEE_HOME and builds Pi-aligned layout paths", () => {
+  const root = resolveDataDir({ EEVEE_HOME: "/tmp/eevee-test-home" });
+  assert.equal(root, resolve("/tmp/eevee-test-home"));
+
+  const layout = dataDirLayout(root);
+  assert.equal(layout.authFile, join(root, "auth.json"));
+  assert.equal(layout.modelsFile, join(root, "models.json"));
+  assert.equal(layout.modelsStoreFile, join(root, "models-store.json"));
+  assert.equal(layout.engineDb, join(root, "engine.sqlite"));
+  assert.equal(layout.pidFile, join(root, "engine.pid"));
+  assert.equal(layout.stateFile, join(root, ENGINE_STATE_FILE));
+  assert.equal(layout.engineStopFile, join(root, "engine.stop"));
+
+  const project = projectPaths(layout, "demo");
+  assert.equal(project.sessionDb, join(root, "projects", "demo", "session.sqlite"));
+  assert.equal(project.logsDir, join(root, "projects", "demo", "logs"));
 });

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { syncVersions } from "./sync-versions.ts";
 
 const script = fileURLToPath(new URL("sync-versions.ts", import.meta.url));
 
@@ -21,11 +22,6 @@ function fixture(spec: FixtureSpec): string {
     );
   }
   return root;
-}
-
-function run(root: string): { status: number; stdout: string; stderr: string } {
-  const result = spawnSync(process.execPath, [script, root], { encoding: "utf8" });
-  return { status: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
 }
 
 function manifestAt(
@@ -56,43 +52,50 @@ const baseFixture: FixtureSpec = {
   },
 };
 
-test("rewrites internal dependency pins to the lockstep version and exits 0", () => {
+test("syncVersions rewrites stale internal pins and leaves synced and external deps untouched", () => {
   withFixture(baseFixture, (root) => {
-    const result = run(root);
-    assert.equal(result.status, 0, result.stderr);
+    const result = syncVersions(root);
+    assert.equal(result.version, "0.1.0");
+    assert.equal(result.updates.length, 2);
+    assert.deepEqual(
+      result.updates.map((update) => [update.dependency, update.from, update.section]),
+      [
+        ["packages/alpha", "0.0.9", "dependencies"],
+        ["packages/alpha", "0.0.9", "dependencies"],
+      ],
+    );
     assert.equal(manifestAt(root, "packages/beta").dependencies?.["packages/alpha"], "0.1.0");
     assert.equal(manifestAt(root, "apps/web").dependencies?.["packages/alpha"], "0.1.0");
-    assert.match(result.stdout, /Synced 2 internal dependency pin\(s\) to 0\.1\.0/);
-  });
-});
-
-test("leaves already-synced pins and external dependencies untouched", () => {
-  withFixture(baseFixture, (root) => {
-    assert.equal(run(root).status, 0);
     assert.equal(manifestAt(root, "apps/web").dependencies?.["packages/beta"], "0.1.0");
     assert.equal(manifestAt(root, "apps/web").dependencies?.react, "19.3.1");
   });
 });
 
-test("is idempotent: a second run reports no updates", () => {
+test("syncVersions is idempotent: a second run reports no updates", () => {
   withFixture(baseFixture, (root) => {
-    assert.equal(run(root).status, 0);
-    const second = run(root);
-    assert.equal(second.status, 0);
-    assert.match(second.stdout, /already in sync/);
+    assert.equal(syncVersions(root).updates.length, 2);
+    const second = syncVersions(root);
+    assert.equal(second.version, "0.1.0");
+    assert.deepEqual(second.updates, []);
   });
 });
 
-test("fails without modifying files when versions are not in lockstep", () => {
+test("syncVersions fails without modifying files when versions are not in lockstep", () => {
   const skewed: FixtureSpec = {
     "packages/alpha": { version: "0.1.0" },
     "packages/beta": { version: "0.2.0", dependencies: { "packages/alpha": "0.0.9" } },
   };
   withFixture(skewed, (root) => {
-    const result = run(root);
-    assert.equal(result.status, 1);
-    assert.match(result.stderr, /not in lockstep/);
-    assert.match(result.stderr, /packages\/alpha/);
+    assert.throws(() => syncVersions(root), /not in lockstep[\s\S]*packages\/alpha/);
     assert.equal(manifestAt(root, "packages/beta").dependencies?.["packages/alpha"], "0.0.9");
+  });
+});
+
+test("CLI subprocess smoke test syncs versions and exits 0", () => {
+  withFixture(baseFixture, (root) => {
+    const result = spawnSync(process.execPath, [script, root], { encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Synced 2 internal dependency pin\(s\) to 0\.1\.0/);
+    assert.equal(manifestAt(root, "apps/web").dependencies?.["packages/alpha"], "0.1.0");
   });
 });

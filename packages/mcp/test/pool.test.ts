@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { McpConnectionPool, type McpServerEntry, resolveTransportSpec } from "../src/index.ts";
-import { FakeMcpServer, fakeTransports, scope, TEST_CLIENT_INFO, waitFor } from "./fake-server.ts";
+import { FakeMcpServer, fakeTransports, scope, TEST_CLIENT_INFO } from "./fake-server.ts";
+import { waitFor } from "./harness.ts";
 
 const stdio = (config: Partial<{ args: string[]; description: string }> = {}): McpServerEntry => ({
   name: "srv",

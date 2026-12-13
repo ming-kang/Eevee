@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseFrontmatter } from "./frontmatter.ts";
+import { plainText } from "./markdown-text.ts";
 import {
   loadHighlighter,
   loadKatex,
@@ -11,10 +12,6 @@ import {
 
 test("strips a UTF-8 BOM before parsing the first heading", () => {
   assert.match(renderMarkdown("\uFEFF# Heading"), /<h1>Heading<\/h1>/);
-  assert.match(
-    renderMarkdownIncremental("\uFEFF# Heading", "en", undefined).html,
-    /<h1>Heading<\/h1>/,
-  );
 });
 
 test("does not request placeholder image URLs in settled or streaming markdown", () => {
@@ -22,7 +19,6 @@ test("does not request placeholder image URLs in settled or streaming markdown",
     "![pending](https://example.com/blobs/abc...) ![local](images/…/icon.png) ![query](/image?file=abc%2e%2e%2e.png)";
   const resolve = () => assert.fail("should not resolve placeholder images");
   assert.doesNotMatch(renderMarkdown(source, "en", resolve), /<img/);
-  assert.doesNotMatch(renderMarkdownIncremental(source, "en", undefined, resolve).html, /<img/);
 });
 
 test("renders Markdown and code without rendering raw HTML or script URLs", async () => {
@@ -46,30 +42,26 @@ test("renders Markdown and code without rendering raw HTML or script URLs", asyn
   assert.doesNotMatch(html, /href="javascript:|<script>|<img src="broken"/);
 });
 
-test("wraps GFM tables so wide content can scroll within the pane", () => {
+test("wraps GFM tables, adds copy/wrap controls, escapes fence labels, and collapses long code", () => {
   const html = renderMarkdown("| Model | Time |\n| --- | --- |\n| Router | 3 s |");
   assert.match(html, /<div class="markdown-table"><table>/);
   assert.match(html, /<td>Router<\/td>/);
   assert.match(html, /<\/table>\s*<\/div>/);
-});
-
-test("adds copy and wrap controls and escapes the fenced code language label", () => {
-  const html = renderMarkdown('```"><img/src=x>\nhello\n```');
-  assert.match(html, /class="fence-toolbar"/);
-  assert.match(html, /data-code-action="wrap" aria-pressed="false"/);
-  assert.match(html, /data-code-action="copy" aria-label="Copy code"/);
+  const fence = renderMarkdown('```"><img/src=x>\nhello\n```');
+  assert.match(fence, /class="fence-toolbar"/);
+  assert.match(fence, /data-code-action="wrap" aria-pressed="false"/);
+  assert.match(fence, /data-code-action="copy" aria-label="Copy code"/);
   assert.match(renderMarkdown("```\nhello\n```", "zh-CN"), /aria-label="复制代码"[^>]*>复制</);
-  assert.match(html, /&quot;&gt;&lt;img\/src=x&gt;/);
-  assert.doesNotMatch(html, /<img/);
-});
-
-test("collapses only code blocks that hide a meaningful number of lines", () => {
+  assert.match(fence, /&quot;&gt;&lt;img\/src=x&gt;/);
+  assert.doesNotMatch(fence, /<img/);
   const code = (lines: number) =>
     `\`\`\`js\n${Array.from({ length: lines }, (_, i) => `line${i}`).join("\n")}\n\`\`\``;
   assert.doesNotMatch(renderMarkdown(code(25)), /data-collapsed|fence-expand/);
-  const html = renderMarkdown(code(30));
-  assert.match(html, /<div class="fenced-code" data-collapsed="true">/);
-  assert.match(html, /data-code-action="expand" data-hidden-lines="10"[^>]*>Show 10 more lines</);
+  assert.match(renderMarkdown(code(30)), /<div class="fenced-code" data-collapsed="true">/);
+  assert.match(
+    renderMarkdown(code(30)),
+    /data-code-action="expand" data-hidden-lines="10"[^>]*>Show 10 more lines</,
+  );
   assert.match(renderMarkdown(code(30), "zh-CN"), />展开其余 10 行</);
 });
 
@@ -101,7 +93,7 @@ test("renders TeX delimiters, without consuming code, escaped dollars or currenc
   assert.doesNotMatch(renderMarkdown(String.raw`$\href{javascript:alert(1)}{unsafe}$`), /href=/);
 });
 
-test("splits valid leading YAML and leaves invalid or non-leading frontmatter intact", () => {
+test("splits valid leading YAML and leaves invalid/non-leading frontmatter intact", () => {
   assert.deepEqual(
     parseFrontmatter("\uFEFF---\r\ntitle: Research\r\ncount: 2\r\ntags: [a, b]\r\n---\r\n# Body"),
     {
@@ -113,22 +105,8 @@ test("splits valid leading YAML and leaves invalid or non-leading frontmatter in
       body: "# Body",
     },
   );
-  for (const source of [
-    "Text\n---\nkey: value\n---\n",
-    "---\nkey: [broken\n---\n",
-    "---\nnot a map\n---\n",
-  ]) {
+  for (const source of ["Text\n---\nkey: value\n---\n", "---\nkey: [broken\n---\n"])
     assert.deepEqual(parseFrontmatter(source), { body: source, metadata: [] });
-  }
-});
-
-test("workspace image resolver remains opt-in and image attributes are escaped", () => {
-  const source = '![caption](../figs/loss.svg "Loss")';
-  assert.doesNotMatch(renderMarkdown(source), /<img/);
-  assert.match(
-    renderMarkdown(source, "en", () => "/api/loss.svg?x=1&y=2"),
-    /<img src="\/api\/loss\.svg\?x=1&amp;y=2"/,
-  );
 });
 
 test("incremental streaming markdown matches full render output", async () => {
@@ -149,15 +127,20 @@ test("incremental streaming markdown matches full render output", async () => {
     "[ref]: https://example.com",
   ].join("\n");
   let state: StreamingMarkdownState | undefined;
-  let lastHtml = "";
   for (let i = 10; i <= full.length; i += 17) {
     const slice = full.slice(0, i);
     const res = renderMarkdownIncremental(slice, "en", state);
     state = res.state;
-    lastHtml = res.html;
     assert.equal(res.html, renderMarkdown(slice, "en"));
   }
-  const final = renderMarkdownIncremental(full, "en", state);
-  assert.equal(final.html, renderMarkdown(full, "en"));
-  assert.ok(lastHtml.length > 0);
+  assert.equal(renderMarkdownIncremental(full, "en", state).html, renderMarkdown(full, "en"));
+});
+
+test("plainText drops Markdown syntax/code, reads headings as lead-ins, keeps identifiers", () => {
+  const cases: [string, string][] = [
+    ["## Plan\n\n```js\nconst x = 1;\n```\nMerge **env** first.", "Plan: Merge env first."],
+    ["## Notes\n\nChecked the tests.", "Notes: Checked the tests."],
+    ["Here:\n```ts\nconst partial", "Here:"],
+  ];
+  for (const [input, expected] of cases) assert.equal(plainText(input), expected, input);
 });

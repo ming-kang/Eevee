@@ -1,19 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import {
-  contentText,
-  createModels,
-  type FauxResponseFactory,
-  fauxAssistantMessage,
-  fauxProvider,
-  fauxToolCall,
-  type Message,
-  type TranscriptContext,
-} from "@earendil-works/pi-ai";
 import type { CommitObserver, ConversationId, DocumentId, Seq } from "@earendil-works/pi-durable";
 import {
   type BackgroundTaskRecord,
@@ -28,43 +20,11 @@ import type { OutputReadOptions, ProjectHandle } from "@eevee/core";
 import { EeveeClient, type TaskOwner, type TaskStreamEvent } from "@eevee/protocol/client";
 import { subscribeTaskStream } from "../src/engine-task-stream.ts";
 import { startEngineHttpServer } from "../src/http.ts";
-import { type Engine, startForegroundEngine } from "../src/index.ts";
+import type { Engine } from "../src/index.ts";
+import { terminateProcessTree } from "../src/process-tree.ts";
+import { waitFor, withTempDir } from "./helpers.ts";
 
-const MODEL_ID = "faux-1";
 const TICKET_OWNER: TaskOwner = { kind: "ticket", ticketId: "tk-0a1b2c3d" };
-
-function messageText(message: Message): string {
-  if (message.role === "user" || message.role === "assistant" || message.role === "toolResult") {
-    return contentText(message.content);
-  }
-  return "";
-}
-
-function lastMessage(context: TranscriptContext): Message | undefined {
-  return context.messages.findLast((message) => message.role !== "system");
-}
-
-async function waitFor(
-  check: () => Promise<boolean> | boolean,
-  description: string,
-  timeoutMs = 15_000,
-): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    if (await check()) return;
-    assert.ok(Date.now() < deadline, `timed out waiting for ${description}`);
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-}
-
-async function withTempDir(fn: (dir: string) => Promise<void>): Promise<void> {
-  const dir = await mkdtemp(join(tmpdir(), "eevee-task-stream-"));
-  try {
-    await fn(dir);
-  } finally {
-    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-  }
-}
 
 function createStubHandle(options: {
   readonly task: BackgroundTaskRecord;
@@ -500,94 +460,51 @@ test("subscribeTaskStream with head mode catches up pre-retained disk bytes when
   });
 });
 
-test("EeveeClient.streamTask with head bytes=256 streams zero-gap catch-up end-to-end", async () => {
-  await withTempDir(async (dir) => {
-    const home = join(dir, "home");
-    const ws = join(dir, "ws");
-    await mkdir(ws, { recursive: true });
-    const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
-    const models = createModels();
-    models.setProvider(faux.provider);
+const launcherScript = `
+const { spawn } = require("node:child_process");
+const worker = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+  stdio: "inherit",
+  detached: process.platform === "win32",
+  windowsHide: true,
+});
+console.log(worker.pid);
+setInterval(() => {}, 1000);
+`;
 
-    const nodeBin = JSON.stringify(process.execPath.replace(/\\/g, "/"));
-    const cmd = `${nodeBin} -e 'process.stdout.write("A".repeat(400) + "\\n"); setTimeout(() => { process.stdout.write("LATE_PART\\n"); process.exit(0); }, 200);'`;
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
-    const brain: FauxResponseFactory = (context) => {
-      const last = lastMessage(context);
-      if (last?.role === "user") {
-        const text = messageText(last);
-        if (text.includes("launch-head-task")) {
-          return fauxAssistantMessage([fauxToolCall("bash", { command: cmd, background: true })], {
-            stopReason: "toolUse",
-          });
-        }
-        if (text.includes("Background task")) {
-          return fauxAssistantMessage("worker noted completion");
-        }
-      }
-      if (last?.role === "toolResult" && last.toolName === "bash") {
-        return fauxAssistantMessage("started");
-      }
-      return fauxAssistantMessage("ack");
-    };
-    faux.setResponses(Array.from({ length: 15 }, () => brain));
-
-    const foreground = await startForegroundEngine({
-      dataDir: home,
-      port: 0,
-      models,
-      defaultModelSlots: {
-        router: { provider: faux.provider.id, modelId: MODEL_ID },
-        worker: { provider: faux.provider.id, modelId: MODEL_ID },
-      },
-    });
-
-    try {
-      const client = new EeveeClient({ baseUrl: foreground.url });
-      const projectId = (await client.createProject({ workspaces: [ws], title: "HeadStream" }))
-        .project.id;
-
-      const { ticket } = await client.createTicket(projectId, { title: "Head Runner" });
-      await client.sendTicket(projectId, ticket.id, { content: "launch-head-task" });
-      const owner: TaskOwner = { kind: "ticket", ticketId: ticket.id };
-
-      await waitFor(async () => {
-        const view = await client.listTasks(projectId, owner);
-        if (!view.tasks.some((t) => t.id === "task-1" && t.status === "running")) return false;
-        const read = await client.readTask(projectId, owner, "task-1", {
-          mode: "head",
-          bytes: 512,
-        });
-        return read.output.totalBytes >= 401;
-      }, "task-1 running with > 400 bytes");
-
-      const events: TaskStreamEvent[] = [];
-      for await (const evt of client.streamTask(projectId, owner, "task-1", {
-        mode: "head",
-        bytes: 256,
-      })) {
-        events.push(evt);
-      }
-
-      const snapshot = events[0];
-      assert.equal(snapshot?.type, "snapshot");
-      if (snapshot?.type === "snapshot") {
-        assert.equal(snapshot.output.endByte, 256);
-      }
-
-      let expectedByte = snapshot?.type === "snapshot" ? snapshot.output.endByte : 0;
-      let combined = snapshot?.type === "snapshot" ? snapshot.output.text : "";
-      for (const evt of events) {
-        if (evt.type !== "chunk") continue;
-        assert.equal(evt.fromByte, expectedByte);
-        assert.equal(evt.endByte, evt.fromByte + Buffer.byteLength(evt.text, "utf8"));
-        expectedByte = evt.endByte;
-        combined += evt.text;
-      }
-      assert.ok(combined.startsWith(`${"A".repeat(400)}\n`), combined);
-      assert.ok(combined.includes("LATE_PART\n"), combined);
-    } finally {
-      await foreground.close();
-    }
+test("terminateProcessTree stops a launcher together with the worker it started", async () => {
+  const launcher = spawn(process.execPath, ["-e", launcherScript], {
+    detached: process.platform !== "win32",
+    stdio: ["ignore", "pipe", "ignore"],
+    windowsHide: true,
   });
+  const [firstLine] = await once(launcher.stdout.setEncoding("utf8"), "data");
+  const workerPid = Number(String(firstLine).trim());
+  try {
+    assert.ok(isAlive(workerPid));
+    const closed = once(launcher, "close").then(() => "closed");
+    await terminateProcessTree(launcher);
+    assert.equal(
+      await Promise.race([closed, delay(5_000, "worker still holds the pipe", { ref: false })]),
+      "closed",
+    );
+    assert.equal(isAlive(workerPid), false);
+  } finally {
+    if (isAlive(workerPid)) process.kill(workerPid);
+    launcher.stdout.destroy();
+  }
+});
+
+test("terminateProcessTree resolves for a process that already exited", async () => {
+  const child = spawn(process.execPath, ["-e", ""], { stdio: "ignore", windowsHide: true });
+  await once(child, "close");
+  await terminateProcessTree(child);
 });

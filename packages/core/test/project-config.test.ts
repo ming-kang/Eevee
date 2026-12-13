@@ -1,65 +1,222 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { createModels, fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
-import { AgentDoc } from "@earendil-works/pi-durable";
-import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
-import { openProject, type ProjectHandle } from "../src/index.ts";
-import { createProjectConfigCell } from "./project-config-fixture.ts";
-import { startTicket } from "./ticket-fixture.ts";
+import {
+  type FauxResponseFactory,
+  fauxAssistantMessage,
+  fauxProvider,
+  type TranscriptContext,
+} from "@earendil-works/pi-ai";
+import {
+  type Agent,
+  AgentDoc,
+  type Conversation,
+  type ConversationId,
+} from "@earendil-works/pi-durable";
+import { ProjectError } from "../src/errors.ts";
+import type { ProjectHandle } from "../src/index.ts";
+import { assertExpectedRevision, bumpRevision, withRevision } from "../src/revision.ts";
+import {
+  fauxResponses,
+  lastNonSystem,
+  messageText,
+  openTestProject,
+  startTicket,
+  waitFor,
+} from "./project-fixture.ts";
 
-async function waitFor(check: () => Promise<boolean>, description: string): Promise<void> {
-  const deadline = Date.now() + 10_000;
-  for (;;) {
-    if (await check()) return;
-    assert.ok(Date.now() < deadline, `timed out waiting for ${description}`);
-    await new Promise((resolveDelay) => setTimeout(resolveDelay, 20));
-  }
-}
+test("legacy records default to revision 1, mutations bump, and stale expected revisions conflict", () => {
+  const legacy: { id: string; updatedAt: number; revision?: number } = { id: "n", updatedAt: 1 };
+  assert.equal(withRevision(legacy).revision, 1);
+  bumpRevision(legacy, 5);
+  assert.deepEqual(legacy, { id: "n", updatedAt: 5, revision: 2 });
+  const note = { id: "n", revision: 3 };
+  assertExpectedRevision("Note", note, undefined);
+  assertExpectedRevision("Note", note, 3);
+  assert.throws(
+    () => assertExpectedRevision("Note", note, 2),
+    (error: unknown) =>
+      error instanceof ProjectError &&
+      error.code === "revision_conflict" &&
+      error.currentRevision === 3 &&
+      (error.current as { revision: number }).revision === 3,
+  );
+});
 
 test("project config changes reconfigure the Router and dispatch Workers immediately", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "eevee-core-project-config-"));
   const faux = fauxProvider({ models: [{ id: "faux-1" }, { id: "faux-2" }] });
-  const models = createModels();
-  models.setProvider(faux.provider);
-  faux.setResponses(Array.from({ length: 10 }, () => () => fauxAssistantMessage("ack")));
-  const router = { provider: faux.provider.id, modelId: "faux-1" };
-  const config = createProjectConfigCell({
-    workspaces: [dir],
-    modelSlots: { router, worker: router },
+  const fixture = await openTestProject({
+    faux,
+    prefix: "eevee-core-project-config-",
+    responses: fauxResponses(() => fauxAssistantMessage("ack"), 10),
   });
-
-  let project: ProjectHandle | undefined;
+  const { config, project } = fixture;
   try {
-    project = await openProject(new MemoryStorage(), {
-      projectId: "test-project",
-      config,
-      models: () => models,
-      contextDirs: { globalDir: join(dir, "no-global"), userHomeDir: null },
-    });
-    const opened = project;
     const routerModel = async () =>
-      (await opened.harness.snapshot(AgentDoc, opened.root.id, BACKGROUND_CONTEXT))?.model;
-
-    const started = await startTicket(opened, { title: "Queued", prompt: "queued-work" });
+      (await project.harness.snapshot(AgentDoc, project.root.id, BACKGROUND_CONTEXT))?.model;
+    const started = await startTicket(project, { title: "Queued", prompt: "queued-work" });
     assert.equal(started.status, "running");
-    assert.deepEqual(await routerModel(), router);
-
+    assert.deepEqual(await routerModel(), { provider: faux.provider.id, modelId: "faux-1" });
     config.update((current) => ({
       ...current,
-      modelSlots: { ...current.modelSlots, router: { ...router, modelId: "faux-2" } },
+      modelSlots: {
+        ...current.modelSlots,
+        router: { provider: faux.provider.id, modelId: "faux-2" },
+      },
     }));
-    await opened.configApplied();
-    assert.deepEqual(await routerModel(), { ...router, modelId: "faux-2" });
+    await project.configApplied();
+    assert.deepEqual(await routerModel(), { provider: faux.provider.id, modelId: "faux-2" });
     await waitFor(
-      async () => (await opened.tickets.get(started.id)).status === "review",
+      async () => (await project.tickets.get(started.id)).status === "review",
       "Ticket reached review without a start action",
     );
   } finally {
-    await project?.close();
-    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await fixture.close();
+  }
+});
+
+test("changing workspaces in project config updates router cwd, rediscovery, and Worker dispatch default cwd", async () => {
+  const fixture = await openTestProject({ prefix: "eevee-core-workspace-first-" });
+  const dir2 = await mkdtemp(join(tmpdir(), "eevee-core-workspace-"));
+  try {
+    await writeFile(join(dir2, "AGENTS.md"), "dir2-workspace-instructions-marker");
+    let firstSystem = "";
+    let secondSystem = "";
+    const brain: FauxResponseFactory = (context: TranscriptContext) => {
+      const last = lastNonSystem(context);
+      const serialized = JSON.stringify(context.messages);
+      if (last?.role === "user") {
+        const text = messageText(last);
+        if (text.includes("second-prompt")) {
+          secondSystem = serialized;
+          return fauxAssistantMessage("second answer");
+        }
+        if (text.includes("first-prompt")) {
+          firstSystem = serialized;
+          return fauxAssistantMessage("first answer");
+        }
+        if (text.includes("mover-task")) return fauxAssistantMessage("mover final report");
+        if (text.includes("mover final report"))
+          return fauxAssistantMessage("router saw mover handoff");
+      }
+      throw new Error(`unexpected model context: ${serialized}`);
+    };
+    fixture.faux.setResponses(fauxResponses(brain));
+    await fixture.project.router.send("first-prompt");
+    await fixture.project.root.waitForIdle(BACKGROUND_CONTEXT);
+    assert.ok(firstSystem.length > 0);
+    assert.equal(firstSystem.includes("dir2-workspace-instructions-marker"), false);
+    fixture.config.update((current) => ({ ...current, workspaces: [dir2] }));
+    await fixture.project.configApplied();
+    const agent = await fixture.project.root.agent(BACKGROUND_CONTEXT);
+    assert.equal(agent.cwd, resolve(dir2));
+    await fixture.project.router.send("second-prompt");
+    await fixture.project.root.waitForIdle(BACKGROUND_CONTEXT);
+    assert.ok(secondSystem.includes("dir2-workspace-instructions-marker"));
+    const started = await startTicket(fixture.project, { title: "mover", prompt: "mover-task" });
+    assert.equal(started.run.cwd, resolve(dir2));
+    await waitFor(
+      async () => (await fixture.project.tickets.get(started.id)).status === "review",
+      "Worker report",
+    );
+  } finally {
+    await fixture.close();
+    await rm(dir2, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+async function renderAgentSections(project: ProjectHandle, conversation: Conversation) {
+  const agent = await conversation.agent(BACKGROUND_CONTEXT);
+  const sections: Record<string, string | undefined> = {};
+  for (const key of ["tools", "rules", "skills"]) {
+    const entry = agent.sections.find((section) => section.key === key);
+    sections[key] = await entry?.render(
+      { conversationId: conversation.id, agent, env: undefined, shown: {}, read: project.harness },
+      BACKGROUND_CONTEXT,
+    );
+  }
+  return { agent, sections };
+}
+
+const toolNames = (agent: Agent): string[] => agent.tools.map((tool) => tool.name);
+
+test("live tool policy reconfigures existing Workers, prompts, and newly dispatched Workers", async () => {
+  const fixture = await openTestProject({
+    prefix: "eevee-core-tool-policy-",
+    setup: async (dir) => {
+      await mkdir(join(dir, ".agents", "skills", "demo"), { recursive: true });
+      await writeFile(
+        join(dir, ".agents", "skills", "demo", "SKILL.md"),
+        "---\nname: demo\ndescription: Demo skill\n---\n",
+      );
+    },
+    responses: fauxResponses(() => fauxAssistantMessage("ack"), 40),
+  });
+  const { config, project } = fixture;
+  try {
+    const started1 = await startTicket(project, { title: "first", prompt: "first-worker" });
+    const firstConversation = await project.harness.conversation(
+      started1.conversationId as ConversationId,
+      BACKGROUND_CONTEXT,
+    );
+    assert.ok(firstConversation);
+    await firstConversation.waitForIdle(BACKGROUND_CONTEXT);
+    const initial = await renderAgentSections(project, firstConversation);
+    for (const name of ["read", "write", "edit", "bash"]) {
+      assert.ok(toolNames(initial.agent).includes(name), `initial Worker offers ${name}`);
+    }
+    for (const name of ["powershell", "ls", "find", "grep"]) {
+      assert.equal(toolNames(initial.agent).includes(name), false, `default disables ${name}`);
+      assert.equal(
+        initial.agent.callable.some((tool) => tool.name === name),
+        name !== "powershell",
+        `only codemode's structured search tools stay callable by default: ${name}`,
+      );
+    }
+    assert.ok(initial.sections.tools?.includes("- bash:"));
+    assert.equal(initial.sections.tools?.includes("- powershell:"), false);
+    assert.ok(initial.sections.skills?.includes("Use read to load"));
+
+    config.update((current) => ({
+      ...current,
+      toolPolicy: { router: { ls: false }, worker: { bash: false, powershell: true, grep: true } },
+    }));
+    await project.configApplied();
+    const toggled = await renderAgentSections(project, firstConversation);
+    assert.equal(toolNames(toggled.agent).includes("bash"), false);
+    assert.ok(toolNames(toggled.agent).includes("powershell"));
+    assert.ok(toolNames(toggled.agent).includes("grep"));
+    assert.equal(
+      toggled.agent.callable.some((tool) => tool.name === "bash"),
+      false,
+    );
+    assert.ok(toggled.sections.tools?.includes("- powershell:"));
+    assert.ok(toggled.sections.tools?.includes("- grep:"));
+    assert.equal(toggled.sections.tools?.includes("- bash:"), false);
+    assert.ok(toggled.sections.rules?.includes("$null"));
+    assert.equal(
+      toggled.sections.rules?.includes("Use bash for builds, tests, and system commands."),
+      false,
+    );
+    const router = await renderAgentSections(project, project.root);
+    assert.equal(toolNames(router.agent).includes("ls"), false);
+    assert.equal(router.sections.tools?.includes("- ls:"), false);
+
+    const started2 = await startTicket(project, { title: "second", prompt: "second-worker" });
+    const secondConversation = await project.harness.conversation(
+      started2.conversationId as ConversationId,
+      BACKGROUND_CONTEXT,
+    );
+    assert.ok(secondConversation);
+    const inherited = await renderAgentSections(project, secondConversation);
+    assert.equal(toolNames(inherited.agent).includes("bash"), false);
+    assert.ok(toolNames(inherited.agent).includes("powershell"));
+    assert.ok(toolNames(inherited.agent).includes("grep"));
+    assert.equal(toolNames(inherited.agent).includes("ls"), false);
+  } finally {
+    await fixture.close();
   }
 });

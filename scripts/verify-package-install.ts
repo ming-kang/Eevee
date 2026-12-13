@@ -305,9 +305,7 @@ async function verifyInstallation(): Promise<void> {
     if (started && existsSync(installedBinPath)) {
       try {
         runBin(installedBinPath, ["stop"]);
-      } catch {
-        // Best-effort cleanup of smoke daemon before deleting temp dir.
-      }
+      } catch {}
     }
     rmSync(installDirectory, { force: true, recursive: true, maxRetries: 10, retryDelay: 100 });
   }

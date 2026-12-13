@@ -115,9 +115,10 @@ function hasAssetHash(pathname: string): boolean {
 async function fingerprint(
   file: FileHandle,
   size: number,
+  maxCachedFileBytes: number,
 ): Promise<{ digest: string; size: number; raw?: Buffer }> {
   const hash = createHash("sha256");
-  if (size <= MAX_CACHED_FILE_BYTES) {
+  if (size <= maxCachedFileBytes) {
     const buffer = Buffer.allocUnsafe(size + 1);
     let offset = 0;
     while (offset < buffer.length) {
@@ -137,7 +138,19 @@ async function fingerprint(
   return { digest: hash.digest("hex"), size: bytes };
 }
 
-export function createStaticAssetHandler(distDir: string): StaticAssetHandler {
+export type StaticAssetHandlerOptions = {
+  readonly maxCacheTotalBytes?: number;
+  readonly maxCacheEntries?: number;
+  readonly maxCachedFileBytes?: number;
+};
+
+export function createStaticAssetHandler(
+  distDir: string,
+  options: StaticAssetHandlerOptions = {},
+): StaticAssetHandler {
+  const maxCacheTotalBytes = options.maxCacheTotalBytes ?? MAX_CACHE_TOTAL_BYTES;
+  const maxCacheEntries = options.maxCacheEntries ?? MAX_CACHE_ENTRIES;
+  const maxCachedFileBytes = options.maxCachedFileBytes ?? MAX_CACHED_FILE_BYTES;
   const root = resolve(distDir);
   const indexPath = join(root, "index.html");
   const cache = new Map<string, Buffer>();
@@ -156,8 +169,8 @@ export function createStaticAssetHandler(distDir: string): StaticAssetHandler {
     const task = gzipAsync(raw, { level: 4 })
       .then((body) => {
         const bytes = body.buffer.byteLength;
-        if (bytes <= MAX_CACHED_FILE_BYTES) {
-          while (cacheBytes + bytes > MAX_CACHE_TOTAL_BYTES || cache.size >= MAX_CACHE_ENTRIES) {
+        if (bytes <= maxCachedFileBytes) {
+          while (cacheBytes + bytes > maxCacheTotalBytes || cache.size >= maxCacheEntries) {
             const oldest = cache.entries().next().value;
             if (!oldest) break;
             cache.delete(oldest[0]);
@@ -191,7 +204,7 @@ export function createStaticAssetHandler(distDir: string): StaticAssetHandler {
       const ext = extname(filePath).toLowerCase();
       const contentType = MIME_TYPES[ext] ?? "application/octet-stream";
       const compressible = COMPRESSIBLE_EXTS.has(ext);
-      const { digest, size, raw } = await fingerprint(file, info.size);
+      const { digest, size, raw } = await fingerprint(file, info.size, maxCachedFileBytes);
       const etag = `W/"${digest}"`;
       const encoding = negotiateEncoding(req.headers["accept-encoding"], compressible, size);
       if (encoding === undefined) {

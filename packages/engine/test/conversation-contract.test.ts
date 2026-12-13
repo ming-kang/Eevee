@@ -10,8 +10,6 @@ import {
   fauxAssistantMessage,
   fauxProvider,
   fauxToolCall,
-  type Message,
-  type TranscriptContext,
 } from "@earendil-works/pi-ai";
 import type { ConversationWatch } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
@@ -27,8 +25,7 @@ import {
   parseUsageDocPayload,
   validateWithSchema,
 } from "@eevee/protocol";
-
-const MODEL_ID = "faux-1";
+import { lastMessage, MODEL_ID, waitFor } from "./helpers.ts";
 
 const DOC_PARSERS: Readonly<Record<string, (raw: unknown) => unknown>> = {
   "pi.live": parseLiveDocPayload,
@@ -37,22 +34,9 @@ const DOC_PARSERS: Readonly<Record<string, (raw: unknown) => unknown>> = {
   "pi.usage": parseUsageDocPayload,
 };
 
-function lastMessage(context: TranscriptContext): Message | undefined {
-  return context.messages.findLast((message) => message.role !== "system");
-}
-
-function lastUserText(context: TranscriptContext): string {
+function lastUserText(context: Parameters<typeof lastMessage>[0]): string {
   const message = context.messages.findLast((item) => item.role === "user");
   return message?.role === "user" ? contentText(message.content) : "";
-}
-
-async function waitFor(check: () => Promise<boolean> | boolean, description: string) {
-  const deadline = Date.now() + 15_000;
-  for (;;) {
-    if (await check()) return;
-    assert.ok(Date.now() < deadline, `timed out waiting for ${description}`);
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
 }
 
 async function wireView(project: ProjectHandle): Promise<ConversationViewPayload> {

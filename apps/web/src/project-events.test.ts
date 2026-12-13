@@ -1,0 +1,169 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { EeveeEvent, ProjectState } from "@eevee/protocol";
+import { type Translate, translate } from "./i18n-core.ts";
+import {
+  buildTimeline,
+  describeEvent,
+  foldProjectFrame,
+  pruneStripTasks,
+  RECENT_TASK_MS,
+  routerStripTasks,
+  shortAge,
+  stripSummary,
+  taskLabel,
+  ticketDetailKey,
+  ticketEventsTouchTasks,
+} from "./project-events-core.ts";
+import {
+  appendTaskOutput,
+  isActiveTask,
+  isFailedTask,
+  lastOutputLine,
+  mergeTaskList,
+  orderTasks,
+  TASK_TAIL_LIMIT,
+  taskElapsed,
+} from "./worker-tasks-core.ts";
+
+const TICKET = "tk-0a1b2c3d";
+const base: ProjectState = {
+  projectId: "demo",
+  seq: 4,
+  router: { activity: "idle" },
+  today: [],
+  tickets: [
+    {
+      id: TICKET,
+      title: "Fix login",
+      todos: [],
+      status: "running",
+      run: { n: 1 },
+      activeTasks: 0,
+      failedTasks: 0,
+      createdAt: 1,
+      updatedAt: 1,
+      revision: 1,
+    },
+  ],
+  inbox: [],
+};
+const event = (seq: number, partial: Record<string, unknown>): EeveeEvent =>
+  ({ v: 1, seq, at: seq * 1000, ...partial }) as EeveeEvent;
+const tev = (seq: number, type: string, data: unknown, run = 1) =>
+  event(seq, { type, ticketId: TICKET, run, data });
+const en: Translate = (key, params) => translate("en", key, params);
+
+test("folds events in order, skips duplicates, and reports gaps", () => {
+  const progress = tev(5, "progress.set", { text: "Halfway" });
+  const step = foldProjectFrame(base, { type: "event", event: progress });
+  assert.equal(step.state?.tickets[0]?.progress, "Halfway");
+  assert.deepEqual(step.signal, { type: "event", event: progress });
+  const duplicate = foldProjectFrame(step.state, { type: "event", event: progress });
+  assert.equal(duplicate.state, step.state);
+  assert.equal(duplicate.signal, undefined);
+  const gap = foldProjectFrame(step.state, {
+    type: "event",
+    event: tev(9, "progress.set", { text: "Later" }),
+  });
+  assert.equal(gap.gap, true);
+  assert.equal(foldProjectFrame(undefined, { type: "snapshot", seq: 4, state: base }).state, base);
+});
+
+test("timeline groups by run newest-first, merges progress/tasks, and dedupes by sequence", () => {
+  const events = [
+    event(1, { type: "ticket.created", ticketId: TICKET, data: { title: "Fix login", todos: [] } }),
+    tev(2, "run.started", {}),
+    tev(3, "progress.set", { text: "a" }),
+    tev(4, "progress.set", { text: "b" }),
+    tev(5, "task.started", { taskId: "job-1", owner: "ticket", command: "npm test" }),
+    tev(6, "task.ended", {
+      taskId: "job-1",
+      owner: "ticket",
+      status: "failed",
+      exitCode: 1,
+      durationMs: 900,
+    }),
+    tev(7, "run.ended", { outcome: "failed", reason: "boom" }),
+    tev(8, "run.started", {}, 2),
+  ];
+  const runs = buildTimeline(events);
+  assert.deepEqual(
+    runs.map(({ run, failed }) => [run, failed]),
+    [
+      [2, false],
+      [1, true],
+      [undefined, false],
+    ],
+  );
+  const first = runs[1]?.items ?? [];
+  assert.deepEqual(
+    first.map((i) => i.kind),
+    ["event", "progress", "task", "event"],
+  );
+  assert.equal(first[1]?.kind === "progress" && first[1].count, 2);
+  const task = first[2];
+  assert.ok(task?.kind === "task" && taskLabel(task, en) === "npm test · failed, exit code 1");
+  const ended = first[3];
+  assert.ok(ended?.kind === "event" && describeEvent(ended.event, en) === "Run failed: boom");
+});
+
+test("router strip tracks only router tasks, drops ended after a while, and summarizes", () => {
+  const started = event(1, {
+    type: "task.started",
+    data: { taskId: "r1", owner: "router", command: "git fetch" },
+  });
+  const ticketTask = tev(2, "task.started", { taskId: "t1", owner: "ticket", command: "npm test" });
+  let tasks = routerStripTasks(routerStripTasks([], started, 1000), ticketTask, 1000);
+  assert.deepEqual(
+    tasks.map(({ taskId }) => taskId),
+    ["r1"],
+  );
+  const ended = event(3, {
+    type: "task.ended",
+    data: { taskId: "r1", owner: "router", status: "completed", exitCode: 0, durationMs: 2000 },
+  });
+  tasks = routerStripTasks(tasks, ended, 3000);
+  assert.deepEqual(tasks[0]?.ended, { at: 3000, status: "completed", exitCode: 0 });
+  assert.deepEqual(pruneStripTasks(tasks, 3000 + RECENT_TASK_MS), []);
+  assert.equal(ticketEventsTouchTasks(ticketTask, TICKET), true);
+  const running = { taskId: "a", command: "sleep 9", startedAt: 1 };
+  const failed = { ...running, taskId: "c", ended: { at: 3, status: "failed", exitCode: 2 } };
+  assert.deepEqual(stripSummary([running, failed]), { label: "{count} failed", count: 1 });
+});
+
+test("ticket detail key and short ages", () => {
+  assert.equal(ticketDetailKey({ revision: 3, status: "running", run: { n: 2 } }), "3:running:2");
+  const now = new Date(2026, 11, 12, 12).getTime();
+  assert.equal(shortAge(now - 5 * 3_600_000, now, "en"), "5h");
+  assert.equal(shortAge(new Date(2026, 10, 2).getTime(), now, "en"), "Nov 2");
+});
+
+test("worker tasks: timers, bounded tail, failed-first ordering, and refresh never un-ends", () => {
+  const task = { id: "task-1", command: "echo ok", startedAt: 1000, status: "running" } as const;
+  assert.equal(isActiveTask(task), true);
+  assert.equal(isActiveTask({ ...task, status: "cancelled" }), false);
+  assert.equal(taskElapsed(task, 65_000), "01:04");
+  assert.equal(taskElapsed({ ...task, status: "completed", endedAt: 1_300 }, 65_000), "00:00");
+  assert.equal(appendTaskOutput("x".repeat(TASK_TAIL_LIMIT), "last").length, TASK_TAIL_LIMIT);
+  const make = (id: string, status: string, startedAt: number) =>
+    ({ id, command: id, status, startedAt }) as Parameters<typeof orderTasks>[0][number];
+  assert.deepEqual(
+    orderTasks([
+      make("done", "completed", 1),
+      make("running", "running", 2),
+      make("timeout", "timed_out", 0),
+    ]).map(({ id }) => id),
+    ["timeout", "running", "done"],
+  );
+  assert.equal(isFailedTask({ status: "interrupted" }), true);
+  const ended = { id: "a", command: "x", status: "completed", startedAt: 1, endedAt: 2 } as const;
+  const stale = { id: "a", command: "x", status: "running", startedAt: 1 } as const;
+  assert.deepEqual(mergeTaskList([ended], [stale]), [ended]);
+});
+
+test("running task rows show the last non-empty output line", () => {
+  assert.equal(lastOutputLine("line-one\nlast-line\n\n"), "last-line");
+  assert.equal(lastOutputLine("building\r 40%\r 80%  "), "80%");
+  assert.equal(lastOutputLine("x".repeat(300)).startsWith("…"), true);
+});

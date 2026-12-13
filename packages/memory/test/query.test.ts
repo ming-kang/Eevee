@@ -40,29 +40,54 @@ function storeOf(drafts: readonly Partial<MemoryLeafDraft>[]): InMemoryLeafStore
 const matched = (text: string, matches: readonly (readonly [number, number])[]) =>
   matches.map(([start, end]) => text.slice(start, end));
 
-test("search requires every word, ignores case, and maps offsets back to the original text", () => {
+test("search requires every word, ignores case, and maps Unicode offsets to the original text", () => {
   const texts = [
     "İstanbul trip: use Times New Roman 𝄞 fonts",
-    "times only",
-    "Roman numerals",
+    "prefix \u0130stanbul BETA \u0130nfo beta",
     "字体统一用 Times New Roman，坐标轴用毫秒",
+    "Alpha beta ALPHA 𝄞 中文alpha",
+    "only ref match",
   ];
-  const store = storeOf(texts.map((text) => ({ text })));
+  const store = storeOf([
+    { text: texts[0] },
+    { text: texts[1] },
+    { text: texts[2] },
+    { text: texts[3] },
+    { text: texts[4], ticketIds: ["tk-beef1234"] },
+  ]);
   const result = searchMemory(store, { query: "times ROMAN" });
   assert.deepEqual(
     result.hits.map((hit) => hit.leafId),
-    [3, 0],
+    [2, 0],
   );
   const [chinese, turkish] = result.hits;
-  assert.deepEqual(matched(texts[3] ?? "", chinese?.matches ?? []), ["Times", "Roman"]);
+  assert.deepEqual(matched(texts[2] ?? "", chinese?.matches ?? []), ["Times", "Roman"]);
   assert.deepEqual(matched(texts[0] ?? "", turkish?.matches ?? []), ["Times", "Roman"]);
-
   const dotted = searchMemory(store, { query: "i̇stanbul 𝄞" }).hits[0];
   assert.deepEqual(matched(texts[0] ?? "", dotted?.matches ?? []), ["İstanbul", "𝄞"]);
   assert.deepEqual(
-    matched(texts[3] ?? "", searchMemory(store, { query: "毫秒" }).hits[0]?.matches ?? []),
+    matched(texts[2] ?? "", searchMemory(store, { query: "毫秒" }).hits[0]?.matches ?? []),
     ["毫秒"],
   );
+  const asciiHit = searchMemory(store, { query: "alpha 𝄞 中文" }).hits[0];
+  assert.equal(asciiHit?.leafId, 3);
+  assert.deepEqual(matched(texts[3] ?? "", asciiHit?.matches ?? []), [
+    "Alpha",
+    "ALPHA",
+    "𝄞",
+    "中文alpha",
+  ]);
+  const fallbackHit = searchMemory(store, { query: "i\u0307stanbul beta i\u0307nfo" }).hits[0];
+  assert.equal(fallbackHit?.leafId, 1);
+  assert.deepEqual(matched(texts[1] ?? "", fallbackHit?.matches ?? []), [
+    "\u0130stanbul",
+    "BETA",
+    "\u0130nfo",
+    "beta",
+  ]);
+  const refHit = searchMemory(store, { query: "tk-beef1234" }).hits[0];
+  assert.equal(refHit?.leafId, 4);
+  assert.deepEqual(refHit?.matches, []);
 });
 
 test("search filters by source, Ticket, and local calendar days, and pages with a stable cursor", () => {
@@ -180,41 +205,4 @@ test("zooming a branch expands the widest nodes within the budget and covers the
     formatZoomResult(result),
     result.nodes.map((node) => `${node.head} | ${node.text}`).join("\n"),
   );
-});
-
-test("search highlight fast path and variable-length Unicode fallback produce exact offsets", () => {
-  const texts = [
-    "Alpha beta ALPHA 𝄞 中文alpha",
-    "prefix \u0130stanbul BETA \u0130nfo beta",
-    "no match here",
-    "only ref match",
-  ];
-  const store = storeOf([
-    { text: texts[0] },
-    { text: texts[1] },
-    { text: texts[2] },
-    { text: texts[3], ticketIds: ["tk-beef1234"] },
-  ]);
-
-  const asciiHit = searchMemory(store, { query: "alpha 𝄞 中文" }).hits[0];
-  assert.equal(asciiHit?.leafId, 0);
-  assert.deepEqual(matched(texts[0] ?? "", asciiHit?.matches ?? []), [
-    "Alpha",
-    "ALPHA",
-    "𝄞",
-    "中文alpha",
-  ]);
-
-  const fallbackHit = searchMemory(store, { query: "i\u0307stanbul beta i\u0307nfo" }).hits[0];
-  assert.equal(fallbackHit?.leafId, 1);
-  assert.deepEqual(matched(texts[1] ?? "", fallbackHit?.matches ?? []), [
-    "\u0130stanbul",
-    "BETA",
-    "\u0130nfo",
-    "beta",
-  ]);
-
-  const refHit = searchMemory(store, { query: "tk-beef1234" }).hits[0];
-  assert.equal(refHit?.leafId, 3);
-  assert.deepEqual(refHit?.matches, []);
 });

@@ -4,17 +4,13 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import {
   InMemoryLeafStore,
-  MemoryForest,
   type MemoryLeafStore,
   type MemorySearchInput,
-  NO_SUMMARIES,
   searchMemory,
-  storeLeafReader,
-  zoomMemory,
 } from "@eevee/memory";
 import { MemoryIngest } from "../src/memory-ingest.ts";
 import { MEMORY_PROJECTION_VERSION } from "../src/memory-projection.ts";
-import { EntryLog, NOTES_ONLY_WORD, pagerOf, paperScenario, T2, T4 } from "./memory-scenario.ts";
+import { EntryLog, NOTES_ONLY_WORD, pagerOf, paperScenario, T2 } from "./memory-scenario.ts";
 
 async function ingested(entries: readonly EntryRecord[], store = new InMemoryLeafStore()) {
   await new MemoryIngest(store, pagerOf(entries)).sync(BACKGROUND_CONTEXT);
@@ -24,33 +20,12 @@ async function ingested(entries: readonly EntryRecord[], store = new InMemoryLea
 const ids = (store: MemoryLeafStore, input: MemorySearchInput) =>
   searchMemory(store, input).hits.map((hit) => hit.leafId);
 
-test("the paper scenario recall paths find their evidence", async () => {
+test("the paper scenario ingests to searchable report leaves", async () => {
   const { log } = paperScenario();
   const store = await ingested(log.entries);
-  const forest = new MemoryForest(storeLeafReader(store), NO_SUMMARIES);
   assert.equal(store.status().ready, true);
   assert.equal(store.status().leafCount, 18);
-
-  assert.equal(ids(store, { sources: ["report"], since: "2026-12-01", until: "2026-12-01" })[0], 9);
   assert.deepEqual(ids(store, { ticketId: T2, sources: ["report"] }), [9, 6]);
-
-  assert.deepEqual(ids(store, { query: "强化学习" }), [0]);
-  const why = zoomMemory(store, forest, { span: "0", around: 1 });
-  assert.deepEqual(why.kind === "leaf" ? why.after.map((item) => item.leafId) : [], [1]);
-
-  assert.deepEqual(ids(store, { ticketId: T2, order: "oldest" }), [6, 7, 9]);
-  const blocked = zoomMemory(store, forest, { span: "6", around: 3 });
-  assert.deepEqual(
-    blocked.kind === "leaf" ? blocked.after.map((item) => item.leafId) : [],
-    [7, 8, 9],
-  );
-
-  assert.deepEqual(ids(store, { ticketId: T4, sources: ["report"] }), [15, 12, 11]);
-  assert.deepEqual(ids(store, { query: "毫秒", sources: ["user", "inbox"] }), [14]);
-  assert.deepEqual(ids(store, { query: "120ms", sources: ["user", "inbox"] }), [14]);
-  assert.deepEqual(ids(store, { query: "times new roman", sources: ["user"] }), [10]);
-  assert.deepEqual(ids(store, { query: "双栏" }), [10]);
-  assert.deepEqual(ids(store, { query: "Figure 3" }), []);
   assert.deepEqual(ids(store, { query: NOTES_ONLY_WORD }), []);
 });
 

@@ -37,7 +37,6 @@ export type { ModelsConfigDiagnostic };
 
 export type ModelRuntimeOptions = {
   readonly dir: string;
-  /** Fully replaces `process.env` for auth and `models.json` value resolution when present. */
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly identity?: ClientIdentity;
   readonly strict?: boolean;

@@ -7,25 +7,38 @@ import {
   removeStoragePrefix,
   writeStorage,
 } from "./storage.ts";
+import {
+  clearProjectWorkedFolds,
+  rememberFold,
+  storeWorkedFold,
+  workedFold,
+} from "./worked-folds.ts";
 
-test("storage helpers tolerate a denied localStorage getter", (t) => {
+function withWindow(value: unknown, run: () => void) {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "window");
-  Object.defineProperty(globalThis, "window", {
-    configurable: true,
-    value: {
+  Object.defineProperty(globalThis, "window", { configurable: true, value });
+  try {
+    run();
+  } finally {
+    if (descriptor) Object.defineProperty(globalThis, "window", descriptor);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
+}
+
+test("storage helpers tolerate a denied localStorage getter", () => {
+  withWindow(
+    {
       get localStorage() {
         throw new DOMException("Access denied", "SecurityError");
       },
     },
-  });
-  t.after(() => {
-    if (descriptor) Object.defineProperty(globalThis, "window", descriptor);
-    else Reflect.deleteProperty(globalThis, "window");
-  });
-  assert.equal(readStorage("draft"), null);
-  assert.equal(readStorageJson("draft"), undefined);
-  assert.equal(writeStorage("draft", "hello"), false);
-  assert.equal(removeStorage("draft"), false);
+    () => {
+      assert.equal(readStorage("draft"), null);
+      assert.equal(readStorageJson("draft"), undefined);
+      assert.equal(writeStorage("draft", "hello"), false);
+      assert.equal(removeStorage("draft"), false);
+    },
+  );
 });
 
 test("storage helpers preserve existing data through quota errors and malformed JSON", () => {
@@ -60,4 +73,42 @@ test("removeStoragePrefix clears only keys matching the prefix", () => {
   };
   assert.equal(removeStoragePrefix("eevee:draft:worker:harbor:", storage), true);
   assert.deepEqual([...entries.keys()], ["eevee:draft:worker:other:w1"]);
+});
+
+test("rememberFold bounds folds by recency, including closed choices", () => {
+  const folds = new Map([
+    ["a", true],
+    ["b", true],
+  ]);
+  rememberFold(folds, "a", false, 2);
+  rememberFold(folds, "c", true, 2);
+  assert.deepEqual(
+    [...folds],
+    [
+      ["a", false],
+      ["c", true],
+    ],
+  );
+});
+
+test("clearProjectWorkedFolds clears only the deleted project's folds from cache and storage", () => {
+  const values = new Map<string, string>();
+  withWindow(
+    {
+      localStorage: {
+        getItem: (key: string) => values.get(key) ?? null,
+        setItem: (key: string, value: string) => values.set(key, value),
+      },
+    },
+    () => {
+      const deleted = JSON.stringify(["alpha", "router", "w1"]);
+      const sibling = JSON.stringify(["alpha-2", "router", "w1"]);
+      storeWorkedFold(deleted, true);
+      storeWorkedFold(sibling, false);
+      clearProjectWorkedFolds("alpha");
+      assert.equal(workedFold(deleted), undefined);
+      assert.equal(workedFold(sibling), false);
+      assert.deepEqual(JSON.parse(values.get("eevee:worked-folds") ?? "[]"), [[sibling, false]]);
+    },
+  );
 });

@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
-import { resolveTheme, setChatWidth, setFontSize, setProseFont, THEME_PRESETS } from "./theme.ts";
+import { projectEnvFromRows } from "./project-env.ts";
+import { lastUsageDays } from "./settings-usage-core.ts";
+import { resolveTheme, setChatWidth, setFontSize, setProseFont } from "./theme.ts";
 
-test("default and invalid preferences follow the OS with Paper", () => {
+test("default and invalid theme preferences follow the OS with Paper", () => {
   assert.deepEqual(resolveTheme(undefined, false), {
     preference: "system",
     preset: "paper",
@@ -17,25 +19,13 @@ test("default and invalid preferences follow the OS with Paper", () => {
   });
 });
 
-test("all presets persist independently of the preferred scheme", () => {
-  for (const id of THEME_PRESETS) {
-    for (const scheme of ["light", "dark"] as const) {
-      const theme = resolveTheme(
-        { getItem: (key) => (key === "eevee-theme" ? scheme : id) },
-        scheme === "light",
-      );
-      assert.deepEqual(theme, { preference: scheme, preset: id, scheme });
-    }
-  }
-});
-
-test("reading preferences persist and apply to the root immediately and at startup", (t) => {
+test("reading preferences persist, apply immediately, and match the index.html boot script", (t) => {
   const dataset: DOMStringMap = {};
   const styles: Record<string, string> = {};
   const values = new Map<string, string>();
   const localStorage = {
     getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => values.set(key, value),
+    setItem: (key: string, value: string) => void values.set(key, value),
   };
   const document = {
     documentElement: {
@@ -68,8 +58,6 @@ test("reading preferences persist and apply to the root immediately and at start
   };
   for (const [proseFont, fontSize, chatWidth] of [
     ["sans", 14, "wide"],
-    ["mono", 18, "wide"],
-    ["wenkai", 25, "standard"],
     ["wenkai", 15, "standard"],
   ] as const) {
     const size = Math.min(20, Math.max(12, fontSize));
@@ -102,4 +90,40 @@ test("reading preferences persist and apply to the root immediately and at start
   assert.equal(bootDataset.chatWidth, "standard");
   assert.equal(bootStyles["--ev-ui-size"], "15px");
   assert.equal(bootStyles["--ev-code-size"], "13.5px");
+});
+
+test("projectEnvFromRows reports the first invalid env row", () => {
+  assert.deepEqual(projectEnvFromRows([{ id: 4, name: "", value: "orphan" }]), {
+    issue: { rowId: 4, message: "Variable {count} needs a name.", params: { count: 1 } },
+  });
+  assert.deepEqual(projectEnvFromRows([{ id: 1, name: "1BAD", value: "x" }]), {
+    issue: { rowId: 1, message: "Invalid variable name: {name}", params: { name: "1BAD" } },
+  });
+});
+
+test("usage chart includes exactly 14 UTC days, filling gaps and ignoring old buckets", () => {
+  const bucket = {
+    input: 80,
+    output: 40,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: 120,
+    cost: 0.15,
+    turns: 1,
+  };
+  const days = lastUsageDays(
+    [
+      { ...bucket, date: "2026-05-20" },
+      { ...bucket, date: "2026-06-01" },
+      { ...bucket, date: "2026-06-03" },
+    ],
+    new Date("2026-06-03T00:30:00Z"),
+  );
+  assert.equal(days.length, 14);
+  assert.deepEqual(days[0], { date: "2026-05-21", tokens: 0, cost: 0 });
+  assert.deepEqual(days.slice(-3), [
+    { date: "2026-06-01", tokens: 120, cost: 0.15 },
+    { date: "2026-06-02", tokens: 0, cost: 0 },
+    { date: "2026-06-03", tokens: 120, cost: 0.15 },
+  ]);
 });

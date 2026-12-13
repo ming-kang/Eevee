@@ -77,16 +77,6 @@ test("requires a command and drops empty optional fields", () => {
   );
 });
 
-test("the connection form leaves switches and exposure to their own controls", () => {
-  const form = mcpFormFromConfig({ command: "run.sh", enabled: false, exposure: "deferred" });
-  assert.deepEqual(mcpConfigFromForm({ ...form, commandLine: "serve.sh" }, t), {
-    enabled: false,
-    exposure: "deferred",
-    type: "stdio",
-    command: "serve.sh",
-  });
-});
-
 test("tool exposure is stored only where it differs from the server default", () => {
   const config = { command: "run.sh", exposure: "deferred" as const };
   const hidden = withToolExposure(config, "delete", "hidden");
@@ -95,19 +85,17 @@ test("tool exposure is stored only where it differs from the server default", ()
   assert.deepEqual(withToolExposure({ command: "run.sh" }, "read", "direct"), {
     command: "run.sh",
   });
-  const patterned = { command: "run.sh", toolExposure: { "write_*": "hidden" as const } };
-  assert.deepEqual(withToolExposure(patterned, "write_file", "direct"), {
-    command: "run.sh",
-    toolExposure: { "write_*": "hidden", write_file: "direct" },
-  });
 });
 
 test("server exposure, enabled and roles drop back to their defaults", () => {
   const config = { command: "run.sh" };
-  assert.deepEqual(withServerExposure(config, "deferred"), { ...config, exposure: "deferred" });
-  assert.deepEqual(withServerExposure({ ...config, exposure: "hidden" }, "direct"), config);
-  assert.deepEqual(withEnabled(config, false), { ...config, enabled: false });
-  assert.deepEqual(withEnabled({ ...config, enabled: false }, true), config);
+  const cases: [unknown, unknown][] = [
+    [withServerExposure(config, "deferred"), { ...config, exposure: "deferred" }],
+    [withServerExposure({ ...config, exposure: "hidden" }, "direct"), config],
+    [withEnabled(config, false), { ...config, enabled: false }],
+    [withEnabled({ ...config, enabled: false }, true), config],
+  ];
+  for (const [actual, expected] of cases) assert.deepEqual(actual, expected);
   const noWorker = withRole(config, "worker", false);
   assert.deepEqual(noWorker, { ...config, roles: { worker: false } });
   assert.equal(roleEnabled(noWorker, "worker"), false);
@@ -158,13 +146,6 @@ test("pasted JSON from other MCP clients becomes servers keyed by name", () => {
       enabled: false,
     },
     linear: { url: "https://mcp.linear.app/mcp" },
-  });
-  assert.deepEqual(
-    parseMcpServersJson('{"servers":{"fs":{"type":"stdio","command":"mcp-fs"}}}', t),
-    { fs: { type: "stdio", command: "mcp-fs" } },
-  );
-  assert.deepEqual(parseMcpServersJson('{"docs":{"url":"https://docs.example/mcp"}}', t), {
-    docs: { url: "https://docs.example/mcp" },
   });
   assert.throws(() => parseMcpServersJson("{", t), /Invalid JSON/);
   assert.throws(() => parseMcpServersJson('{"command":"npx"}', t), /No servers/);

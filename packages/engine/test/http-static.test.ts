@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
-import { createStaticAssetHandler } from "../src/http-static.ts";
+import { createStaticAssetHandler, type StaticAssetHandlerOptions } from "../src/http-static.ts";
 
 async function withStaticServer(
   run: (
@@ -24,9 +24,10 @@ async function withStaticServer(
       method?: string,
     ) => Promise<{ headers: IncomingHttpHeaders; status: number | undefined; body: Buffer }>,
   ) => Promise<void>,
+  options?: StaticAssetHandlerOptions,
 ): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), "eevee-static-test-"));
-  const handler = createStaticAssetHandler(dir);
+  const handler = createStaticAssetHandler(dir, options);
   const server = createServer((req, res) => {
     void handler.serve(req, res, req.url ?? "/").then(
       (served) => {
@@ -95,70 +96,83 @@ test("static validators compare weakly and detect same-size, same-mtime rewrites
 });
 
 test("cold gzip is coalesced and retained gzip is evicted by byte and entry limits", async () => {
-  await withStaticServer(async (dir, send) => {
-    let operations = 0;
-    const hook = createHook({
-      init(_id, type) {
-        if (type === "ZLIB") operations += 1;
+  const headers = { "Accept-Encoding": "gzip" };
+  let operations = 0;
+  const hook = createHook({
+    init(_id, type) {
+      if (type === "ZLIB") operations += 1;
+    },
+  }).enable();
+  try {
+    await withStaticServer(
+      async (dir, send) => {
+        for (let i = 0; i < 3; i += 1) {
+          await writeFile(join(dir, `data-${i}.txt`), randomBytes(2048));
+          const [first, second] = await Promise.all([
+            send(`/data-${i}.txt`, headers),
+            send(`/data-${i}.txt`, headers),
+          ]);
+          assert.deepEqual(first.body, second.body);
+        }
+        assert.equal(operations, 3);
+        await send("/data-2.txt", headers);
+        assert.equal(operations, 3);
+        await send("/data-0.txt", headers);
+        assert.equal(operations, 4);
       },
-    }).enable();
-    const headers = { "Accept-Encoding": "gzip" };
-    try {
-      for (let i = 0; i < 7; i += 1) {
-        await writeFile(join(dir, `large-${i}.txt`), randomBytes(4 * 1024 * 1024 - 64 * 1024));
-        const path = `/large-${i}.txt`;
-        const [first, second] = await Promise.all([send(path, headers), send(path, headers)]);
-        assert.deepEqual(first.body, second.body);
-      }
-      assert.equal(operations, 7);
-      await send("/large-6.txt", headers);
-      assert.equal(operations, 7);
-      await send("/large-0.txt", headers);
-      assert.equal(operations, 8);
-
-      const tiny = join(dir, "tiny.txt");
-      for (let i = 0; i <= 256; i += 1) {
-        await writeFile(tiny, String(i).padEnd(1024, " "));
-        await send("/tiny.txt", headers);
-      }
-      assert.equal(operations, 265);
-      await writeFile(tiny, "0".padEnd(1024, " "));
-      await send("/tiny.txt", headers);
-      assert.equal(operations, 266);
-    } finally {
-      hook.disable();
-    }
-  });
+      { maxCacheTotalBytes: 3072, maxCacheEntries: 100 },
+    );
+    operations = 0;
+    await withStaticServer(
+      async (dir, send) => {
+        for (let i = 0; i < 3; i += 1) {
+          await writeFile(join(dir, `tiny-${i}.txt`), randomBytes(1500));
+          await send(`/tiny-${i}.txt`, headers);
+        }
+        assert.equal(operations, 3);
+        await send("/tiny-2.txt", headers);
+        assert.equal(operations, 3);
+        await send("/tiny-0.txt", headers);
+        assert.equal(operations, 4);
+      },
+      { maxCacheTotalBytes: 1024 * 1024, maxCacheEntries: 2 },
+    );
+  } finally {
+    hook.disable();
+  }
 });
 
 test("static gzip negotiation handles vetoes, wildcard and HEAD for buffered and streamed bodies", async () => {
-  await withStaticServer(async (dir, send) => {
-    for (const size of [2048, 4 * 1024 * 1024 + 1]) {
-      const source = Buffer.alloc(size, 65);
-      await writeFile(join(dir, "app.js"), source);
-      const vetoed = await send("/app.js", { "Accept-Encoding": "GZip;q=0, *;q=1" });
-      assert.equal(vetoed.headers["content-encoding"], undefined);
-      assert.deepEqual(vetoed.body, source);
-      const headers = { "Accept-Encoding": "*;q=1, identity;q=0.5" };
-      const [get, head] = await Promise.all([
-        send("/app.js", headers),
-        send("/app.js", headers, "HEAD"),
-      ]);
-      assert.equal(get.headers["content-encoding"], "gzip");
-      assert.deepEqual(gunzipSync(get.body), source);
-      for (const name of [
-        "content-type",
-        "content-encoding",
-        "content-length",
-        "cache-control",
-        "etag",
-        "vary",
-      ]) {
-        assert.equal(head.headers[name], get.headers[name], name);
+  await withStaticServer(
+    async (dir, send) => {
+      for (const size of [2048, 8193]) {
+        const source = Buffer.alloc(size, 65);
+        await writeFile(join(dir, "app.js"), source);
+        const vetoed = await send("/app.js", { "Accept-Encoding": "GZip;q=0, *;q=1" });
+        assert.equal(vetoed.headers["content-encoding"], undefined);
+        assert.deepEqual(vetoed.body, source);
+        const headers = { "Accept-Encoding": "*;q=1, identity;q=0.5" };
+        const [get, head] = await Promise.all([
+          send("/app.js", headers),
+          send("/app.js", headers, "HEAD"),
+        ]);
+        assert.equal(get.headers["content-encoding"], "gzip");
+        assert.deepEqual(gunzipSync(get.body), source);
+        for (const name of [
+          "content-type",
+          "content-encoding",
+          "content-length",
+          "cache-control",
+          "etag",
+          "vary",
+        ]) {
+          assert.equal(head.headers[name], get.headers[name], name);
+        }
+        assert.equal(head.body.length, 0);
       }
-      assert.equal(head.body.length, 0);
-    }
-  });
+    },
+    { maxCachedFileBytes: 4096 },
+  );
 });
 
 test("only hashed static asset names are immutable", async () => {

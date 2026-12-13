@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
@@ -16,14 +15,15 @@ import {
   upsertProviderConfig,
   writeModelsJsonFile,
 } from "../src/models/index.ts";
+import { withTempDir } from "./harness.ts";
 
-async function withTempDir(fn: (dir: string) => Promise<void>): Promise<void> {
-  const dir = await mkdtemp(join(tmpdir(), "eevee-models-json-test-"));
-  try {
-    await fn(dir);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
+const localProvider = {
+  baseUrl: "http://localhost:1/v1",
+  api: "openai-completions",
+} as const;
+
+async function assertMode600(path: string): Promise<void> {
+  if (process.platform !== "win32") assert.equal((await stat(path)).mode & 0o777, 0o600, path);
 }
 
 test("models.json mutations preserve JSONC comments, BOM, CRLF, and trailing commas", async () => {
@@ -46,7 +46,6 @@ test("models.json mutations preserve JSONC comments, BOM, CRLF, and trailing com
       "",
     ].join("\r\n");
     await writeFile(file, original);
-
     await upsertProviderConfig(file, "local", { name: "Local gateway", apiKey: null });
     const updated = await readFile(file, "utf8");
     assert.ok(updated.startsWith("\ufeff{"));
@@ -57,7 +56,6 @@ test("models.json mutations preserve JSONC comments, BOM, CRLF, and trailing com
     assert.ok(updated.includes('"name": "Local gateway"'));
     assert.ok(!updated.includes("OLD_KEY"));
     assert.equal(await readFile(`${file}.bak`, "utf8"), original);
-
     await upsertProviderConfig(file, "local", { name: "Renamed again" });
     assert.equal(await readFile(`${file}.bak`, "utf8"), original);
   });
@@ -66,18 +64,13 @@ test("models.json mutations preserve JSONC comments, BOM, CRLF, and trailing com
 test("models.json concurrent mutations retain every update", async () => {
   await withTempDir(async (dir) => {
     const file = join(dir, "models.json");
-    await upsertProviderConfig(file, "local", {
-      baseUrl: "http://localhost:1/v1",
-      api: "openai-completions",
-      models: [{ id: "one" }],
-    });
+    await upsertProviderConfig(file, "local", { ...localProvider, models: [{ id: "one" }] });
     await Promise.all([
       upsertProviderConfig(file, "local", { name: "Local" }),
       upsertProviderConfig(file, "local", { headers: { "X-Test": "yes" } }),
       upsertCustomModel(file, "local", { id: "two", contextWindow: 2000 }),
     ]);
-    const document = await readModelsJsonDocument(file);
-    const local = document.config.providers.local;
+    const local = (await readModelsJsonDocument(file)).config.providers.local;
     assert.ok(local);
     assert.equal(local.name, "Local");
     assert.deepEqual(local.headers, { "X-Test": "yes" });
@@ -98,7 +91,6 @@ test("models.json schema and compose failures roll back without touching disk", 
     );
     assert.equal(await readFile(file, "utf8"), original);
     await assert.rejects(stat(`${file}.bak`));
-
     await assert.rejects(
       mutateModelsJson(file, (draft) => {
         draft.providers.broken = { models: [{ id: "x" }] };
@@ -109,47 +101,36 @@ test("models.json schema and compose failures roll back without touching disk", 
   });
 });
 
-test("models.json CRUD helpers merge, prune, and delete configuration", async () => {
+test("models.json CRUD helpers merge, prune, delete, and report missing files", async () => {
   await withTempDir(async (dir) => {
     const file = join(dir, "models.json");
-    await upsertProviderConfig(file, "local", {
-      baseUrl: "http://localhost:1/v1",
-      api: "openai-completions",
-      apiKey: "one",
-    });
+    await upsertProviderConfig(file, "local", { ...localProvider, apiKey: "one" });
     await upsertProviderConfig(file, "local", { apiKey: null, name: "Local" });
     await upsertCustomModel(file, "local", { id: "model", name: "First" });
     await upsertCustomModel(file, "local", { id: "model", name: "Second", reasoning: true });
     await upsertModelOverride(file, "local", "model", { contextWindow: 4000 });
     await upsertModelOverride(file, "local", "model", { maxTokens: 100 });
-
     let config = (await readModelsJsonDocument(file)).config;
     assert.equal(config.providers.local?.apiKey, undefined);
     assert.equal(config.providers.local?.models?.[0]?.name, "Second");
     assert.equal(config.providers.local?.modelOverrides?.model?.contextWindow, 4000);
     assert.equal(config.providers.local?.modelOverrides?.model?.maxTokens, 100);
-
     await deleteModelOverride(file, "local", "model");
     await deleteCustomModel(file, "local", "model");
     config = (await readModelsJsonDocument(file)).config;
     assert.equal(config.providers.local?.modelOverrides, undefined);
     assert.equal(config.providers.local?.models, undefined);
     assert.equal(config.providers.local?.name, "Local");
-
     await deleteProviderConfig(file, "local");
     assert.deepEqual((await readModelsJsonDocument(file)).config, { providers: {} });
-  });
-});
 
-test("readModelsJsonDocument reports a missing file without creating it", async () => {
-  await withTempDir(async (dir) => {
-    const file = join(dir, "missing.json");
-    assert.deepEqual(await readModelsJsonDocument(file), {
+    const missing = join(dir, "missing.json");
+    assert.deepEqual(await readModelsJsonDocument(missing), {
       exists: false,
       config: { providers: {} },
       rawText: "",
     });
-    await assert.rejects(stat(file));
+    await assert.rejects(stat(missing));
   });
 });
 
@@ -157,50 +138,36 @@ test("models.json and .bak enforce 0o600 permissions on POSIX and writeModelsJso
   await withTempDir(async (dir) => {
     const file = join(dir, "models.json");
     await upsertProviderConfig(file, "local", {
-      baseUrl: "http://localhost:1/v1",
-      api: "openai-completions",
+      ...localProvider,
       apiKey: "secret-1",
       models: [{ id: "m1" }],
     });
-    if (process.platform !== "win32") {
-      assert.equal((await stat(file)).mode & 0o777, 0o600);
-    }
-
+    await assertMode600(file);
     await upsertProviderConfig(file, "local", { name: "Updated" });
-    if (process.platform !== "win32") {
-      assert.equal((await stat(file)).mode & 0o777, 0o600);
-      assert.equal((await stat(`${file}.bak`)).mode & 0o777, 0o600);
-    }
+    await assertMode600(file);
+    await assertMode600(`${file}.bak`);
 
     const file2 = join(dir, "imported-models.json");
     await writeFile(file2, '{"providers":{}}', { mode: 0o644 });
     await writeModelsJsonFile(file2, {
       providers: {
-        imported: {
-          baseUrl: "http://localhost:2/v1",
-          api: "openai-completions",
-          apiKey: "imported-secret",
-          models: [{ id: "m2" }],
-        },
+        imported: { ...localProvider, apiKey: "imported-secret", models: [{ id: "m2" }] },
       },
     });
     assert.equal(await readFile(`${file2}.bak`, "utf8"), '{"providers":{}}');
-    const doc2 = await readModelsJsonDocument(file2);
-    assert.equal(doc2.config.providers.imported?.apiKey, "imported-secret");
-    if (process.platform !== "win32") {
-      assert.equal((await stat(file2)).mode & 0o777, 0o600);
-      assert.equal((await stat(`${file2}.bak`)).mode & 0o777, 0o600);
-    }
+    assert.equal(
+      (await readModelsJsonDocument(file2)).config.providers.imported?.apiKey,
+      "imported-secret",
+    );
+    await assertMode600(file2);
+    await assertMode600(`${file2}.bak`);
   });
 });
 
 test("upsertCustomModel replaces cleanly without resurrecting cleared fields, and patchCustomModel clears with null", async () => {
   await withTempDir(async (dir) => {
     const file = join(dir, "models.json");
-    await upsertProviderConfig(file, "local", {
-      baseUrl: "http://localhost:1/v1",
-      api: "openai-completions",
-    });
+    await upsertProviderConfig(file, "local", localProvider);
     await upsertCustomModel(file, "local", {
       id: "m1",
       name: "Model One",
@@ -208,14 +175,11 @@ test("upsertCustomModel replaces cleanly without resurrecting cleared fields, an
       contextWindow: 64_000,
       headers: { "X-Custom": "1" },
     });
-
-    await upsertCustomModel(file, "local", {
+    await upsertCustomModel(file, "local", { id: "m1", name: "Model One Replaced" });
+    assert.deepEqual((await readModelsJsonDocument(file)).config.providers.local?.models?.[0], {
       id: "m1",
       name: "Model One Replaced",
     });
-    let model = (await readModelsJsonDocument(file)).config.providers.local?.models?.[0];
-    assert.deepEqual(model, { id: "m1", name: "Model One Replaced" });
-
     await patchCustomModel(file, "local", "m1", {
       reasoning: true,
       contextWindow: 32_000,
@@ -226,8 +190,7 @@ test("upsertCustomModel replaces cleanly without resurrecting cleared fields, an
       headers: null,
       maxTokens: 4096,
     });
-    model = (await readModelsJsonDocument(file)).config.providers.local?.models?.[0];
-    assert.deepEqual(model, {
+    assert.deepEqual((await readModelsJsonDocument(file)).config.providers.local?.models?.[0], {
       id: "m1",
       name: "Model One Replaced",
       contextWindow: 32_000,
@@ -240,11 +203,9 @@ test("importCustomModels appends only non-existing models atomically and reports
   await withTempDir(async (dir) => {
     const file = join(dir, "models.json");
     await upsertProviderConfig(file, "local", {
-      baseUrl: "http://localhost:1/v1",
-      api: "openai-completions",
+      ...localProvider,
       models: [{ id: "existing", name: "Keep Existing" }],
     });
-
     const first = await importCustomModels(file, "local", [
       { id: "existing", name: "Should Not Overwrite" },
       { id: "added-1", name: "Added One", contextWindow: 16_000 },
@@ -257,8 +218,9 @@ test("importCustomModels appends only non-existing models atomically and reports
       { id: "added-1", name: "Added One", contextWindow: 16_000 },
       { id: "added-2", name: "Added Two" },
     ]);
-
-    const second = await importCustomModels(file, "local", [{ id: "existing" }, { id: "added-1" }]);
-    assert.equal(second.imported, 0);
+    assert.equal(
+      (await importCustomModels(file, "local", [{ id: "existing" }, { id: "added-1" }])).imported,
+      0,
+    );
   });
 });

@@ -246,7 +246,6 @@ function serversForCrossServerList(accessible: readonly McpResourceServerInfo[])
   readonly pending: readonly McpResourceServerInfo[];
 } {
   const connected = accessible.filter((s) => s.status === "connected" || s.status === "degraded");
-  // If any server is already connected, query only ready resource servers so slow siblings never block listing.
   if (connected.length > 0) {
     return {
       ready: connected.filter((s) => s.hasResources),

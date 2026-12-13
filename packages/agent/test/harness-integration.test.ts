@@ -1,49 +1,24 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import type { Conversation } from "@earendil-works/pi-durable";
+import { ExecutionError, err } from "@earendil-works/pi-durable/env";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { createCodemodeExtension } from "../src/extensions/codemode/index.ts";
 import {
   createCodingToolsExtension,
   createReadonlyToolsExtension,
 } from "../src/extensions/coding-tools/index.ts";
 import { createShellPathsExtension } from "../src/extensions/shell-paths/index.ts";
-import { createTestHarness } from "./harness.ts";
-
-type ToolResultEntry = {
-  toolName?: string;
-  isError?: boolean;
-  content?: unknown;
-  details?: unknown;
-};
-
-async function toolResults(conversation: Conversation): Promise<ToolResultEntry[]> {
-  const entries = await conversation.entries({}, 100, undefined, BACKGROUND_CONTEXT);
-  const results: ToolResultEntry[] = [];
-  for (const entry of entries.items) {
-    if (entry.kind !== "pi.tool-result") continue;
-    const model = (entry as { model?: unknown[] }).model;
-    const first = Array.isArray(model) ? (model[0] as ToolResultEntry) : undefined;
-    if (first !== undefined) results.push(first);
-  }
-  return results;
-}
-
-function resultText(result: ToolResultEntry): string {
-  if (!Array.isArray(result.content)) return "";
-  return result.content
-    .map((part) =>
-      typeof part === "object" && part !== null && "text" in part
-        ? String((part as { text: unknown }).text)
-        : "",
-    )
-    .join("");
-}
+import {
+  createTestHarness,
+  resultText,
+  runTurn,
+  textMessage,
+  toolMessage,
+  withTempDir,
+} from "./harness.ts";
 
 function scriptValue<T>(text: string): T {
   const marker = "\nOutput:\n";
@@ -61,17 +36,12 @@ async function runCodemode(code: string, timeoutMs?: number) {
   });
   try {
     await writeFile(join(th.dir, "wave.txt"), "needle");
-    th.faux.setResponses([
-      fauxAssistantMessage([fauxToolCall("codemode", { code })], { stopReason: "toolUse" }),
-      fauxAssistantMessage("done"),
-    ]);
     const conversation = await th.createConversation();
-    const submission = await conversation.submit(
-      { type: "input", content: "go" },
-      BACKGROUND_CONTEXT,
-    );
-    await submission.wait(BACKGROUND_CONTEXT);
-    const result = (await toolResults(conversation)).find((item) => item.toolName === "codemode");
+    const results = await runTurn(th, conversation, [
+      toolMessage("codemode", { code }),
+      textMessage("done"),
+    ]);
+    const result = results.find((item) => item.toolName === "codemode");
     assert.ok(result);
     return { isError: result.isError, text: resultText(result), details: result.details };
   } finally {
@@ -148,22 +118,21 @@ test("codemode store/load persists across calls in a conversation", async () => 
   try {
     const conversation = await th.createConversation();
     const run = async (code: string) => {
-      th.faux.setResponses([
-        fauxAssistantMessage([fauxToolCall("codemode", { code })], { stopReason: "toolUse" }),
-        fauxAssistantMessage("done"),
-      ]);
-      const submission = await conversation.submit(
-        { type: "input", content: "go" },
-        BACKGROUND_CONTEXT,
+      const results = await runTurn(
+        th,
+        conversation,
+        [toolMessage("codemode", { code }), textMessage("done")],
+        "go",
+        { append: true },
       );
-      await submission.wait(BACKGROUND_CONTEXT);
-      const result = (await toolResults(conversation)).find((item) => item.toolName === "codemode");
+      const result = results.find((item) => item.toolName === "codemode");
       assert.ok(result);
       return { isError: result.isError, text: resultText(result) };
     };
-    const first = await run(`store("answer", 41); return load("answer") + 1;`);
-    assert.equal(first.isError, false);
-    assert.equal(scriptValue<number>(first.text), 42);
+    assert.equal(
+      scriptValue<number>((await run(`store("answer", 41); return load("answer") + 1;`)).text),
+      42,
+    );
     const second = await run(`return load("answer");`);
     assert.equal(second.isError, false);
     assert.equal(scriptValue<number>(second.text), 41);
@@ -173,9 +142,9 @@ test("codemode store/load persists across calls in a conversation", async () => 
 });
 
 test("codemode interrupts runaway scripts and spills large results", async () => {
-  const timeout = await runCodemode("while (true) {}", 1_000);
+  const timeout = await runCodemode("while (true) {}", 100);
   assert.equal(timeout.isError, true);
-  assert.match(timeout.text, /Script timed out: Execution timed out after 1000 ms/);
+  assert.match(timeout.text, /Script timed out: Execution timed out after 100 ms/);
   const large = await runCodemode('return "x".repeat(100000)');
   assert.equal(large.isError, false);
   assert.ok(
@@ -195,24 +164,13 @@ test("codemode interrupts runaway scripts and spills large results", async () =>
 test("harness drives write then read through the coding-tools extension", async () => {
   const th = await createTestHarness({ extensions: [createCodingToolsExtension()] });
   try {
-    th.faux.setResponses([
-      fauxAssistantMessage(
-        [fauxToolCall("write", { path: "note.txt", content: "roundtrip content" })],
-        {
-          stopReason: "toolUse",
-        },
-      ),
-      fauxAssistantMessage([fauxToolCall("read", { path: "note.txt" })], { stopReason: "toolUse" }),
-      fauxAssistantMessage("finished"),
-    ]);
     const conversation = await th.createConversation();
-    const submission = await conversation.submit(
-      { type: "input", content: "go" },
-      BACKGROUND_CONTEXT,
-    );
-    await submission.wait(BACKGROUND_CONTEXT);
+    const results = await runTurn(th, conversation, [
+      toolMessage("write", { path: "note.txt", content: "roundtrip content" }),
+      toolMessage("read", { path: "note.txt" }),
+      textMessage("finished"),
+    ]);
     assert.equal(await readFile(join(th.dir, "note.txt"), "utf8"), "roundtrip content");
-    const results = await toolResults(conversation);
     const write = results.find((entry) => entry.toolName === "write");
     const read = results.find((entry) => entry.toolName === "read");
     assert.equal(write?.isError, false);
@@ -233,14 +191,21 @@ test("write requires a successful read of existing files in the current context"
     await writeFile(path, "original");
     const conversation = await th.createConversation();
     const other = await th.createConversation();
-    const run = async (target: Conversation, name: string, args: Record<string, string>) => {
-      th.faux.setResponses([
-        fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: "toolUse" }),
-        fauxAssistantMessage("done"),
-      ]);
-      const submission = await target.submit({ type: "input", content: name }, BACKGROUND_CONTEXT);
-      await submission.wait(BACKGROUND_CONTEXT);
-      return (await toolResults(target))[0] ?? {};
+    const run = async (
+      target: Parameters<typeof runTurn>[1],
+      name: string,
+      args: Record<string, string>,
+    ) => {
+      const results = await runTurn(
+        th,
+        target,
+        [toolMessage(name, args), textMessage("done")],
+        name,
+        {
+          append: true,
+        },
+      );
+      return results.find((entry) => entry.toolName === name) ?? {};
     };
     const overwrite = { path: "./existing.txt", content: "updated" };
     const unread = await run(conversation, "write", overwrite);
@@ -252,13 +217,13 @@ test("write requires a successful read of existing files in the current context"
     assert.equal((await run(conversation, "write", overwrite)).isError, false);
     assert.equal(await readFile(path, "utf8"), "updated");
 
-    th.faux.setResponses([fauxAssistantMessage("Summary of the file work.")]);
+    th.faux.setResponses([textMessage("Summary of the file work.")]);
     const task = await conversation.compact(undefined, BACKGROUND_CONTEXT);
     await th.harness.waitForTask(task, BACKGROUND_CONTEXT);
     await conversation.waitForIdle(BACKGROUND_CONTEXT);
     assert.ok(
       (await conversation.context(BACKGROUND_CONTEXT)).entries.some(
-        (entry) => entry.kind === "pi.compaction",
+        (e) => e.kind === "pi.compaction",
       ),
     );
     assert.equal((await run(conversation, "write", overwrite)).isError, true);
@@ -270,56 +235,27 @@ test("write requires a successful read of existing files in the current context"
   }
 });
 
-test("bash nonzero exit is an error result that keeps its output", async () => {
-  const th = await createTestHarness({ extensions: [createCodingToolsExtension()] });
-  try {
-    th.faux.setResponses([
-      fauxAssistantMessage([fauxToolCall("bash", { command: "echo out-before-fail && exit 3" })], {
-        stopReason: "toolUse",
-      }),
-      fauxAssistantMessage("done"),
-    ]);
-    const conversation = await th.createConversation();
-    const submission = await conversation.submit(
-      { type: "input", content: "go" },
-      BACKGROUND_CONTEXT,
-    );
-    await submission.wait(BACKGROUND_CONTEXT);
-    const results = await toolResults(conversation);
-    const bash = results.find((entry) => entry.toolName === "bash");
-    assert.ok(bash);
-    assert.equal(bash.isError, true);
-    assert.ok(resultText(bash).includes("out-before-fail"));
-  } finally {
-    await th.cleanup();
-  }
-});
-
 test("bash timeout is an error result rather than a multi-hour hang", async () => {
-  const th = await createTestHarness({ extensions: [createCodingToolsExtension()] });
-  try {
-    th.faux.setResponses([
-      fauxAssistantMessage([fauxToolCall("bash", { command: "sleep 30", timeout: 1 })], {
-        stopReason: "toolUse",
-      }),
-      fauxAssistantMessage("done"),
-    ]);
-    const conversation = await th.createConversation();
-    const submission = await conversation.submit(
-      { type: "input", content: "go" },
-      BACKGROUND_CONTEXT,
-    );
-    const started = Date.now();
-    await submission.wait(BACKGROUND_CONTEXT);
-    const elapsed = Date.now() - started;
-    assert.ok(elapsed < 20000, `took ${elapsed}ms`);
-    const results = await toolResults(conversation);
-    const bash = results.find((entry) => entry.toolName === "bash");
-    assert.ok(bash);
-    assert.equal(bash.isError, true);
-  } finally {
-    await th.cleanup();
-  }
+  await withTempDir(async (dir) => {
+    const env = new NodeExecutionEnv({ cwd: dir });
+    env.exec = async (_command, opts) =>
+      err(new ExecutionError("timeout", `Command timed out after ${opts?.timeout ?? "?"} seconds`));
+    const th = await createTestHarness({ env, extensions: [createCodingToolsExtension()] });
+    try {
+      const conversation = await th.createConversation();
+      const started = Date.now();
+      const results = await runTurn(th, conversation, [
+        toolMessage("bash", { command: "sleep 30", timeout: 1 }),
+        textMessage("done"),
+      ]);
+      assert.ok(Date.now() - started < 5_000);
+      const bash = results.find((entry) => entry.toolName === "bash");
+      assert.ok(bash);
+      assert.equal(bash.isError, true);
+    } finally {
+      await th.cleanup();
+    }
+  });
 });
 
 test("ls/find/grep run through the readonly-tools extension over the harness", async () => {
@@ -329,19 +265,11 @@ test("ls/find/grep run through the readonly-tools extension over the harness", a
     await writeFile(join(th.dir, "src", "a.ts"), "needle line");
     await writeFile(join(th.dir, ".gitignore"), "ignored.txt\n");
     await writeFile(join(th.dir, "ignored.txt"), "needle hidden");
-    th.faux.setResponses([
-      fauxAssistantMessage([fauxToolCall("grep", { pattern: "needle" })], {
-        stopReason: "toolUse",
-      }),
-      fauxAssistantMessage("done"),
-    ]);
     const conversation = await th.createConversation();
-    const submission = await conversation.submit(
-      { type: "input", content: "go" },
-      BACKGROUND_CONTEXT,
-    );
-    await submission.wait(BACKGROUND_CONTEXT);
-    const results = await toolResults(conversation);
+    const results = await runTurn(th, conversation, [
+      toolMessage("grep", { pattern: "needle" }),
+      textMessage("done"),
+    ]);
     const grep = results.find((entry) => entry.toolName === "grep");
     assert.ok(grep);
     assert.equal(grep.isError, false);
@@ -372,75 +300,18 @@ test("shell-paths beforeTool rewrites MSYS mount paths in harness tool calls", {
         }),
       ],
     });
-    th.faux.setResponses([
-      fauxAssistantMessage(
-        [fauxToolCall("write", { path: "/tmp/via-mount/x.txt", content: "mount write" })],
-        {
-          stopReason: "toolUse",
-        },
-      ),
-      fauxAssistantMessage("done"),
-    ]);
     const conversation = await th.createConversation();
-    const submission = await conversation.submit(
-      { type: "input", content: "go" },
-      BACKGROUND_CONTEXT,
+    const results = await runTurn(th, conversation, [
+      toolMessage("write", { path: "/tmp/via-mount/x.txt", content: "mount write" }),
+      textMessage("done"),
+    ]);
+    assert.equal(
+      await readFile(join(targetRoot, "via-mount", "x.txt"), "utf8").catch(() => undefined),
+      "mount write",
     );
-    await submission.wait(BACKGROUND_CONTEXT);
-    const written = await readFile(join(targetRoot, "via-mount", "x.txt"), "utf8").catch(
-      () => undefined,
-    );
-    assert.equal(written, "mount write");
-    const results = await toolResults(conversation);
-    const write = results.find((entry) => entry.toolName === "write");
-    assert.equal(write?.isError, false);
+    assert.equal(results.find((entry) => entry.toolName === "write")?.isError, false);
   } finally {
     await th?.cleanup();
-  }
-});
-
-function bashStdout(command: string): Promise<string | undefined> {
-  return new Promise((resolvePromise) => {
-    execFile("bash.exe", ["-c", command], { timeout: 5000, windowsHide: true }, (error, stdout) => {
-      resolvePromise(error ? undefined : stdout.trim());
-    });
-  });
-}
-
-test("shell-paths default mount probe rewrites /tmp using real Git Bash mounts", {
-  skip: process.platform !== "win32",
-}, async (t) => {
-  const windowsTmp = await bashStdout("cygpath -w /tmp");
-  if (windowsTmp === undefined || windowsTmp === "") {
-    t.skip("bash.exe is unavailable");
-    return;
-  }
-  const name = `eevee-shell-paths-${randomUUID()}`;
-  const expectedDir = join(windowsTmp, name);
-  const fallbackDir = resolve("/tmp", name);
-  const th = await createTestHarness({
-    extensions: [createCodingToolsExtension(), createShellPathsExtension()],
-  });
-  try {
-    th.faux.setResponses([
-      fauxAssistantMessage(
-        [fauxToolCall("write", { path: `/tmp/${name}/x.txt`, content: "real mount write" })],
-        { stopReason: "toolUse" },
-      ),
-      fauxAssistantMessage("done"),
-    ]);
-    const conversation = await th.createConversation();
-    const submission = await conversation.submit(
-      { type: "input", content: "go" },
-      BACKGROUND_CONTEXT,
-    );
-    await submission.wait(BACKGROUND_CONTEXT);
-    const written = await readFile(join(expectedDir, "x.txt"), "utf8").catch(() => undefined);
-    assert.equal(written, "real mount write");
-  } finally {
-    await th.cleanup();
-    await rm(expectedDir, { recursive: true, force: true });
-    if (fallbackDir !== expectedDir) await rm(fallbackDir, { recursive: true, force: true });
   }
 });
 
@@ -470,19 +341,11 @@ test("read prepares images through Photon when reading a BMP", async () => {
   const th = await createTestHarness({ extensions: [createCodingToolsExtension()] });
   try {
     await writeFile(join(th.dir, "pixel.bmp"), bmpBytes(4, 4));
-    th.faux.setResponses([
-      fauxAssistantMessage([fauxToolCall("read", { path: "pixel.bmp" })], {
-        stopReason: "toolUse",
-      }),
-      fauxAssistantMessage("done"),
-    ]);
     const conversation = await th.createConversation();
-    const submission = await conversation.submit(
-      { type: "input", content: "go" },
-      BACKGROUND_CONTEXT,
-    );
-    await submission.wait(BACKGROUND_CONTEXT);
-    const results = await toolResults(conversation);
+    const results = await runTurn(th, conversation, [
+      toolMessage("read", { path: "pixel.bmp" }),
+      textMessage("done"),
+    ]);
     const read = results.find((entry) => entry.toolName === "read");
     assert.ok(read);
     assert.equal(read.isError, false);

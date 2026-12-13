@@ -43,6 +43,14 @@ function model(id: string, provider = "local", api = "openai-completions"): Mode
   };
 }
 
+function modelsWith(all: readonly Model<Api>[], providers: readonly { id: string }[]): Models {
+  return {
+    getProviders: () => providers,
+    getModels: (provider?: string) =>
+      provider ? all.filter((entry) => entry.provider === provider) : [...all],
+  } as unknown as Models;
+}
+
 test("modelCatalogUrl and connection previews handle Anthropic and doubled /v1", () => {
   assert.equal(
     modelCatalogUrl(new URL("https://api.anthropic.com"), "anthropic-messages").toString(),
@@ -60,9 +68,9 @@ test("modelCatalogUrl and connection previews handle Anthropic and doubled /v1",
   assert.equal(baseUrlPlaceholder("anthropic-messages"), "https://api.anthropic.com");
 });
 
-test("probeProviderModels parses OpenAI models and applies bearer auth", async () => {
+test("probeProviderModels parses OpenAI models, paginates Anthropic, retries as OpenAI, and caps catalogs", async () => {
   let authorization: string | null = null;
-  const result = await probeProviderModels({
+  const parsed = await probeProviderModels({
     baseUrl: "https://gateway.test/v1",
     api: "openai-completions",
     auth: { apiKey: "secret" },
@@ -83,7 +91,7 @@ test("probeProviderModels parses OpenAI models and applies bearer auth", async (
     },
   });
   assert.equal(authorization, "Bearer secret");
-  assert.deepEqual(result.models, [
+  assert.deepEqual(parsed.models, [
     {
       id: "model-a",
       name: "Model A",
@@ -93,11 +101,9 @@ test("probeProviderModels parses OpenAI models and applies bearer auth", async (
       reasoning: true,
     },
   ]);
-});
 
-test("probeProviderModels follows bounded Anthropic pagination", async () => {
   const urls: string[] = [];
-  const result = await probeProviderModels({
+  const paged = await probeProviderModels({
     baseUrl: "https://api.anthropic.com",
     api: "anthropic-messages",
     auth: { apiKey: "anthropic-secret" },
@@ -108,17 +114,15 @@ test("probeProviderModels follows bounded Anthropic pagination", async () => {
         : response({ data: [{ id: "two" }], has_more: false, last_id: "two" });
     },
   });
-  assert.equal(result.pageCount, 2);
+  assert.equal(paged.pageCount, 2);
   assert.deepEqual(
-    result.models.map((entry) => entry.id),
+    paged.models.map((entry) => entry.id),
     ["one", "two"],
   );
   assert.equal(new URL(urls[1] ?? "").searchParams.get("after_id"), "one");
-});
 
-test("probeProviderModels retries an Anthropic gateway once as OpenAI", async () => {
-  const requests: { url: string; headers: Headers }[] = [];
-  const result = await probeProviderModels({
+  const requests: Array<{ url: string; headers: Headers }> = [];
+  const retried = await probeProviderModels({
     baseUrl: "https://gateway.test/v1/anthropic",
     api: "anthropic-messages",
     auth: { apiKey: "retry-secret" },
@@ -135,23 +139,21 @@ test("probeProviderModels retries an Anthropic gateway once as OpenAI", async ()
   assert.equal(requests[1]?.headers.get("authorization"), "Bearer retry-secret");
   assert.equal(requests[1]?.headers.get("x-api-key"), null);
   assert.deepEqual(
-    result.models.map((entry) => entry.id),
+    retried.models.map((entry) => entry.id),
     ["ok"],
   );
-});
 
-test("probeProviderModels caps catalogs at 2000 models", async () => {
-  const result = await probeProviderModels({
+  const capped = await probeProviderModels({
     baseUrl: "https://gateway.test/v1",
     fetch: async () =>
-      response({ data: Array.from({ length: 2005 }, (_, index) => ({ id: `m-${index}` })) }),
+      response({ data: Array.from({ length: 2005 }, (_, i) => ({ id: `m-${i}` })) }),
   });
-  assert.equal(result.models.length, 2000);
-  assert.equal(result.truncated, true);
-  assert.equal(result.models.at(-1)?.id, "m-1999");
+  assert.equal(capped.models.length, 2000);
+  assert.equal(capped.truncated, true);
+  assert.equal(capped.models.at(-1)?.id, "m-1999");
 });
 
-test("probeProviderModels honors timeout and external cancellation", async () => {
+test("probeProviderModels honors timeout and cancellation and redacts secrets including Google keys", async () => {
   const pendingFetch: typeof fetch = async (_input, init) =>
     new Promise<Response>((_resolve, reject) => {
       init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
@@ -170,9 +172,14 @@ test("probeProviderModels honors timeout and external cancellation", async () =>
     }),
     /aborted/,
   );
-});
 
-test("probeProviderModels redacts keys, headers, and ANSI from errors", async () => {
+  const assertRedacted = (secret: string) => (error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    assert.ok(!message.includes(secret), message);
+    assert.ok(!message.includes("\u001b"), message);
+    assert.ok(message.includes("[redacted]"), message);
+    return true;
+  };
   await assert.rejects(
     probeProviderModels({
       baseUrl: "https://x.test/v1",
@@ -182,13 +189,25 @@ test("probeProviderModels redacts keys, headers, and ANSI from errors", async ()
     }),
     (error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
-      assert.ok(!message.includes("sk-super-secret"));
-      assert.ok(!message.includes("header-secret"));
-      assert.ok(!message.includes("\u001b"));
-      assert.ok(message.includes("[redacted]"));
-      return true;
+      assert.ok(!message.includes("header-secret"), message);
+      return assertRedacted("sk-super-secret")(error);
     },
   );
+
+  let seenKey: string | null = null;
+  await assert.rejects(
+    probeProviderModels({
+      baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+      api: "google-generative-ai",
+      auth: { apiKey: "AIza-secret-token" },
+      fetch: async (_input, init) => {
+        seenKey = new Headers(init?.headers).get("x-goog-api-key");
+        return new Response("bad key AIza-secret-token", { status: 403 });
+      },
+    }),
+    assertRedacted("AIza-secret-token"),
+  );
+  assert.equal(seenKey, "AIza-secret-token");
 });
 
 test("builtin matcher and compat metadata provide completion data", () => {
@@ -230,8 +249,12 @@ test("builtin diffs omit cost tiers and block cross-API protocol fields", () => 
   assert.equal(thinking?.applicable, false);
   assert.ok(cost && !cost.referenceText.includes("tiers"));
   assert.ok(cost && !Object.hasOwn(cost.value as object, "tiers"));
-  const sameApi = computeBuiltinFieldDiffs({}, reference, "anthropic-messages");
-  assert.equal(sameApi.find((diff) => diff.field === "thinkingLevelMap")?.applicable, true);
+  assert.equal(
+    computeBuiltinFieldDiffs({}, reference, "anthropic-messages").find(
+      (diff) => diff.field === "thinkingLevelMap",
+    )?.applicable,
+    true,
+  );
 });
 
 function smokeModels(secret = "smoke-secret"): {
@@ -279,6 +302,15 @@ function smokeModels(secret = "smoke-secret"): {
   return { models, options: current };
 }
 
+function errorSmokeModels(secret: string, streamSimple: Models["streamSimple"]): Models {
+  const selected = model("smoke");
+  return {
+    getModel: () => selected,
+    getAuth: () => ({ auth: { apiKey: secret } }),
+    streamSimple,
+  } as unknown as Models;
+}
+
 test("runModelSmokeTest measures streamed output, reasoning, tools, and usage", async () => {
   const fake = smokeModels();
   const result = await runModelSmokeTest({
@@ -298,119 +330,21 @@ test("runModelSmokeTest measures streamed output, reasoning, tools, and usage", 
   assert.equal(fake.options.current?.maxTokens, 32);
 });
 
-test("runModelSmokeTest sanitizes resolved credentials in errors", async () => {
-  const selected = model("smoke");
-  const models = {
-    getModel: () => selected,
-    getAuth: () => ({ auth: { apiKey: "never-print-this" } }),
-    streamSimple: () => {
-      throw new Error("request failed with never-print-this");
-    },
-  } as unknown as Models;
-  const result = await runModelSmokeTest({ models, providerId: "local", modelId: "smoke" });
-  assert.equal(result.ok, false);
-  assert.ok(!result.error?.includes("never-print-this"));
-  assert.ok(result.error?.includes("[redacted]"));
-});
-
-test("resolveModelSpec handles slash providers, thinking suffixes, and fuzzy matches", () => {
-  const slashProvider = { id: "team/gateway" };
-  const otherProvider = { id: "other" };
-  const slashModel = model("vendor/reasoner", slashProvider.id);
-  const colonModel = model("plain:high", slashProvider.id);
-  const otherModel = model("vendor/reasoner-two", otherProvider.id);
-  const all = [slashModel, colonModel, otherModel];
-  const models = {
-    getProviders: () => [slashProvider, otherProvider],
-    getModels: (provider?: string) =>
-      provider ? all.filter((entry) => entry.provider === provider) : all,
-  } as unknown as Models;
-
-  const resolved = resolveModelSpec(models, "team/gateway/vendor/reasoner:high");
-  assert.equal(resolved.kind, "resolved");
-  assert.equal(resolved.kind === "resolved" ? resolved.thinkingLevel : undefined, "high");
-  const literal = resolveModelSpec(models, "team/gateway/plain:high");
-  assert.equal(literal.kind, "resolved");
-  assert.equal(literal.kind === "resolved" ? literal.thinkingLevel : undefined, undefined);
-  assert.equal(resolveModelSpec(models, "VENDOR/REASONER-TWO").kind, "resolved");
-  assert.equal(resolveModelSpec(models, "vendor/reason").kind, "ambiguous");
-});
-
-test("resolveModelSpec reports exact-ID ambiguity across providers", () => {
-  const providers = [{ id: "one" }, { id: "two" }];
-  const all = [model("shared", "one"), model("shared", "two")];
-  const models = {
-    getProviders: () => providers,
-    getModels: (provider?: string) =>
-      provider ? all.filter((entry) => entry.provider === provider) : all,
-  } as unknown as Models;
-  const result = resolveModelSpec(models, "shared");
-  assert.equal(result.kind, "ambiguous");
-  assert.equal(result.kind === "ambiguous" ? result.matches.length : 0, 2);
-  assert.deepEqual(resolveModelSpec(models, "missing"), { kind: "not_found" });
-});
-
-test("probeProviderModels uses x-goog-api-key for Google APIs and redacts it on errors", async () => {
-  let seenKey: string | null = null;
-  await assert.rejects(
-    probeProviderModels({
-      baseUrl: "https://generativelanguage.googleapis.com/v1beta",
-      api: "google-generative-ai",
-      auth: { apiKey: "AIza-secret-token" },
-      fetch: async (_input, init) => {
-        seenKey = new Headers(init?.headers).get("x-goog-api-key");
-        return new Response("bad key AIza-secret-token", { status: 403 });
-      },
-    }),
-    (error: unknown) => {
-      const message = error instanceof Error ? error.message : String(error);
-      assert.ok(!message.includes("AIza-secret-token"));
-      assert.ok(message.includes("[redacted]"));
-      return true;
-    },
-  );
-  assert.equal(seenKey, "AIza-secret-token");
-});
-
-test("runModelSmokeTest reports timeout and abort cleanly while redacting secrets", async () => {
-  const selected = model("smoke");
-  const models = {
-    getModel: () => selected,
-    getAuth: () => ({ auth: { apiKey: "smoke-timeout-secret" } }),
-    streamSimple: (_model: Model<Api>, _context: unknown, options?: ModelsSimpleStreamOptions) => {
-      const stream = createAssistantMessageEventStream();
-      const emitAborted = () => {
-        stream.push({
-          type: "error",
-          reason: "aborted",
-          error: {
-            role: "assistant",
-            content: [],
-            api: selected.api,
-            provider: selected.provider,
-            model: selected.id,
-            usage: {
-              input: 0,
-              output: 0,
-              cacheRead: 0,
-              cacheWrite: 0,
-              totalTokens: 0,
-              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-            },
-            stopReason: "aborted",
-            errorMessage: "aborted with smoke-timeout-secret",
-            timestamp: Date.now(),
-          },
-        });
-      };
-      if (options?.signal?.aborted) emitAborted();
-      else options?.signal?.addEventListener("abort", emitAborted, { once: true });
-      return stream;
-    },
-  } as unknown as Models;
+test("runModelSmokeTest sanitizes credentials in errors and reports timeout and abort cleanly", async () => {
+  const throwing = errorSmokeModels("never-print-this", () => {
+    throw new Error("request failed with never-print-this");
+  });
+  const failed = await runModelSmokeTest({
+    models: throwing,
+    providerId: "local",
+    modelId: "smoke",
+  });
+  assert.equal(failed.ok, false);
+  assert.ok(!failed.error?.includes("never-print-this"));
+  assert.ok(failed.error?.includes("[redacted]"));
 
   const timedOut = await runModelSmokeTest({
-    models,
+    models: abortModels("smoke-timeout-secret"),
     providerId: "local",
     modelId: "smoke",
     timeoutMs: 10,
@@ -421,11 +355,72 @@ test("runModelSmokeTest reports timeout and abort cleanly while redacting secret
   const controller = new AbortController();
   controller.abort();
   const aborted = await runModelSmokeTest({
-    models,
+    models: abortModels("smoke-timeout-secret"),
     providerId: "local",
     modelId: "smoke",
     signal: controller.signal,
   });
   assert.equal(aborted.ok, false);
   assert.match(aborted.error ?? "", /aborted/);
+  assert.ok(!(aborted.error ?? "").includes("smoke-timeout-secret"));
+});
+
+function abortModels(secret: string): Models {
+  const selected = model("smoke");
+  return errorSmokeModels(secret, (_model, _context, options) => {
+    const stream = createAssistantMessageEventStream();
+    const emitAborted = () => {
+      stream.push({
+        type: "error",
+        reason: "aborted",
+        error: {
+          role: "assistant",
+          content: [],
+          api: selected.api,
+          provider: selected.provider,
+          model: selected.id,
+          usage: {
+            input: 0,
+            output: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 0,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+          },
+          stopReason: "aborted",
+          errorMessage: `aborted with ${secret}`,
+          timestamp: Date.now(),
+        },
+      });
+    };
+    if (options?.signal?.aborted) emitAborted();
+    else options?.signal?.addEventListener("abort", emitAborted, { once: true });
+    return stream;
+  });
+}
+
+test("resolveModelSpec handles slash providers, thinking suffixes, fuzzy matches, and ambiguity", () => {
+  const all = [
+    model("vendor/reasoner", "team/gateway"),
+    model("plain:high", "team/gateway"),
+    model("vendor/reasoner-two", "other"),
+  ];
+  const models = modelsWith(all, [{ id: "team/gateway" }, { id: "other" }]);
+  const resolved = resolveModelSpec(models, "team/gateway/vendor/reasoner:high");
+  assert.equal(resolved.kind, "resolved");
+  assert.equal(resolved.kind === "resolved" ? resolved.thinkingLevel : undefined, "high");
+  const literal = resolveModelSpec(models, "team/gateway/plain:high");
+  assert.equal(literal.kind, "resolved");
+  assert.equal(literal.kind === "resolved" ? literal.thinkingLevel : undefined, undefined);
+  assert.equal(resolveModelSpec(models, "VENDOR/REASONER-TWO").kind, "resolved");
+  assert.equal(resolveModelSpec(models, "vendor/reason").kind, "ambiguous");
+  assert.deepEqual(resolveModelSpec(models, "missing"), { kind: "not_found" });
+
+  const shared = modelsWith(
+    [model("shared", "one"), model("shared", "two")],
+    [{ id: "one" }, { id: "two" }],
+  );
+  const ambiguous = resolveModelSpec(shared, "shared");
+  assert.equal(ambiguous.kind, "ambiguous");
+  assert.equal(ambiguous.kind === "ambiguous" ? ambiguous.matches.length : 0, 2);
 });

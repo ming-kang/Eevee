@@ -342,7 +342,6 @@ export function checkpointSummary(
   const { readFiles, modifiedFiles } = computeFileLists(fileOps);
   const body = text.replace(/<(read-files|modified-files)>[\s\S]*?<\/\1>/g, "").trim();
   const operations = formatFileOperations(readFiles, modifiedFiles);
-  // formatFileOperations prefixes "\n\n"; strip it when the summary body is empty.
   const summary = body ? body + operations : operations.slice(2);
   return { summary, readFiles, modifiedFiles };
 }

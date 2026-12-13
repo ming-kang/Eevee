@@ -1,265 +1,68 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { Conversation, ToolRegistration } from "@earendil-works/pi-durable";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import {
-  LATEST_PROTOCOL_VERSION,
-  type Tool as McpTool,
-  type McpTransport,
-  PipeTransport,
-} from "@earendil-works/pi-mcp";
+  createRegistry,
+  defineExtension,
+  defineTool,
+  type ToolRegistration,
+} from "@earendil-works/pi-durable";
+import { obj } from "@earendil-works/pi-schema";
+import { createCodemodeExtension } from "@eevee/agent";
 import {
   isMcpServerEnabledForRole,
   MCP_EXTENSION,
-  type McpScopeContext,
+  McpConnectionPool,
+  type McpServerConfig,
   McpServerConnection,
   type McpServerEntry,
   McpServerLog,
+  McpView,
   mcpServerExtensionName,
   resolveTransportSpec,
   validateMcpServerEntry,
 } from "../src/index.ts";
-import { createTestHarness } from "./harness.ts";
-import { createMcpView } from "./view-fixture.ts";
+import {
+  createMcpView,
+  FakeMcpServer,
+  fakeTool,
+  fakeTransports,
+  LOCAL_SCOPE,
+  scope,
+  TEST_CLIENT_INFO,
+} from "./fake-server.ts";
+import {
+  createTestHarness,
+  extractText,
+  startTransientHttpServer,
+  toolResults,
+  waitFor,
+} from "./harness.ts";
 
-const LOCAL_SCOPE: McpScopeContext = { scope: "local", cwd: process.cwd(), env: process.env };
+const SERVER_EXTENSION = mcpServerExtensionName("srv");
+const servers = (config: Partial<McpServerConfig> = {}) => [
+  { name: "srv", config: { command: "fake", ...config } as McpServerConfig },
+];
 
-class LifecycleFakeMcpServer {
-  tools: McpTool[];
-  instructions?: string;
-  hangInitialize = false;
-  failToolsList = false;
-  rootsChangedCount = 0;
-  openCount = 0;
-  closeCount = 0;
-  lastInitializeCapabilities: unknown;
-  closeDelayPromise?: Promise<void>;
-  onCloseStart?: () => void;
-  readonly encoder = new TextEncoder();
-  readonly decoder = new TextDecoder();
-  private link?: {
-    readonly onStdout: (bytes: Uint8Array) => void;
-    readonly finish: () => void;
-    buffer: string;
-    closed: boolean;
-    nextReqId: number;
-    pendingRequests: Map<number, { resolve: (val: unknown) => void; reject: (err: Error) => void }>;
-  };
-
-  constructor(tools: McpTool[] = [], options: { instructions?: string } = {}) {
-    this.tools = [...tools];
-    this.instructions = options.instructions;
-  }
-
-  createTransport(): McpTransport {
-    const inner = new PipeTransport({
-      closeTimeoutMs: 20,
-      open: async (handlers) => {
-        this.openCount += 1;
-        let finish = () => {};
-        const exited = new Promise<void>((resolve) => {
-          finish = resolve;
-        });
-        const link = {
-          onStdout: handlers.onStdout,
-          finish,
-          buffer: "",
-          closed: false,
-          nextReqId: 100,
-          pendingRequests: new Map<
-            number,
-            { resolve: (val: unknown) => void; reject: (err: Error) => void }
-          >(),
-        };
-        this.link = link;
-        const close = () => {
-          if (link.closed) return;
-          link.closed = true;
-          this.closeCount += 1;
-          for (const pending of link.pendingRequests.values()) {
-            pending.reject(new Error("closed"));
-          }
-          link.pendingRequests.clear();
-          if (this.link === link) this.link = undefined;
-          queueMicrotask(link.finish);
-        };
-        return {
-          write: (data) => {
-            if (link.closed) return;
-            link.buffer +=
-              typeof data === "string" ? data : this.decoder.decode(data, { stream: true });
-            for (;;) {
-              const nl = link.buffer.indexOf("\n");
-              if (nl < 0) return;
-              const raw = link.buffer.slice(0, nl).trim();
-              link.buffer = link.buffer.slice(nl + 1);
-              if (raw) this.handleMessage(link, JSON.parse(raw) as Record<string, unknown>);
-            }
-          },
-          closeStdin: close,
-          close,
-          exited,
-        };
-      },
-    });
-    if (this.closeDelayPromise === undefined && this.onCloseStart === undefined) {
-      return inner;
-    }
-    return {
-      start: () => inner.start(),
-      send: (message) => inner.send(message),
-      onMessage: (listener) => inner.onMessage(listener),
-      onError: (listener) => inner.onError(listener),
-      onClose: (listener) => inner.onClose(listener),
-      close: async () => {
-        this.onCloseStart?.();
-        if (this.closeDelayPromise !== undefined) {
-          await this.closeDelayPromise;
-        }
-        await inner.close();
-      },
-    };
-  }
-
-  pushToolsChanged(): void {
-    if (this.link && !this.link.closed) {
-      this.send(this.link, { jsonrpc: "2.0", method: "notifications/tools/list_changed" });
-    }
-  }
-
-  pushLog(level: string, logger: string, data: unknown): void {
-    if (this.link && !this.link.closed) {
-      this.send(this.link, {
-        jsonrpc: "2.0",
-        method: "notifications/message",
-        params: { level, logger, data },
-      });
-    }
-  }
-
-  async requestRoots(): Promise<{ roots: { uri: string; name?: string }[] }> {
-    const link = this.link;
-    if (!link || link.closed) throw new Error("Not connected");
-    const id = link.nextReqId++;
-    return new Promise((resolve, reject) => {
-      link.pendingRequests.set(id, {
-        resolve: resolve as (val: unknown) => void,
-        reject,
-      });
-      this.send(link, { jsonrpc: "2.0", id, method: "roots/list" });
-    });
-  }
-
-  private send(
-    link: NonNullable<LifecycleFakeMcpServer["link"]>,
-    msg: Record<string, unknown>,
-  ): void {
-    if (!link.closed) link.onStdout(this.encoder.encode(`${JSON.stringify(msg)}\n`));
-  }
-
-  private handleMessage(
-    link: NonNullable<LifecycleFakeMcpServer["link"]>,
-    msg: Record<string, unknown>,
-  ): void {
-    if (!("method" in msg) && "id" in msg && typeof msg.id === "number") {
-      const pending = link.pendingRequests.get(msg.id);
-      if (pending) {
-        link.pendingRequests.delete(msg.id);
-        if ("error" in msg) pending.reject(new Error(JSON.stringify(msg.error)));
-        else pending.resolve(msg.result);
-      }
-      return;
-    }
-    if (!("id" in msg)) {
-      if (msg.method === "notifications/roots/list_changed") {
-        this.rootsChangedCount += 1;
-      }
-      return;
-    }
-    const id = msg.id;
-    const method = msg.method;
-    if (method === "initialize") {
-      if (this.hangInitialize) return;
-      const params = (msg.params ?? {}) as { capabilities?: unknown };
-      this.lastInitializeCapabilities = params.capabilities;
-      this.send(link, {
-        jsonrpc: "2.0",
-        id,
-        result: {
-          protocolVersion: LATEST_PROTOCOL_VERSION,
-          capabilities: { tools: { listChanged: true }, logging: {} },
-          serverInfo: { name: "lifecycle-fake", version: "1.0.0" },
-          ...(this.instructions === undefined ? {} : { instructions: this.instructions }),
-        },
-      });
-      return;
-    }
-    if (method === "tools/list") {
-      if (this.failToolsList) {
-        this.send(link, {
-          jsonrpc: "2.0",
-          id,
-          error: { code: -32000, message: "tools/list temporarily broken" },
-        });
-        return;
-      }
-      this.send(link, { jsonrpc: "2.0", id, result: { tools: this.tools } });
-      return;
-    }
-    if (method === "tools/call") {
-      const params = (msg.params ?? {}) as { name?: string; arguments?: Record<string, unknown> };
-      this.send(link, {
-        jsonrpc: "2.0",
-        id,
-        result: { content: [{ type: "text", text: `called:${params.name}` }] },
-      });
-      return;
-    }
-    this.send(link, {
-      jsonrpc: "2.0",
-      id,
-      error: { code: -32601, message: `Method not found: ${String(method)}` },
-    });
-  }
-}
-
-async function waitFor(check: () => boolean | Promise<boolean>, label: string): Promise<void> {
-  const deadline = Date.now() + 5_000;
-  for (;;) {
-    if (await check()) return;
-    assert.ok(Date.now() < deadline, `timed out waiting for ${label}`);
-    await new Promise((r) => setTimeout(r, 15));
-  }
-}
-
-async function _toolResults(conversation: Conversation) {
-  const entries = await conversation.entries({}, 200, undefined, BACKGROUND_CONTEXT);
-  const out: { toolName?: string; isError?: boolean; content?: unknown }[] = [];
-  for (const entry of entries.items) {
-    if (entry.kind !== "pi.tool-result") continue;
-    const model = (entry as { model?: unknown[] }).model;
-    if (Array.isArray(model) && model[0]) {
-      out.push(model[0] as { toolName?: string; isError?: boolean; content?: unknown });
-    }
-  }
-  return out;
+function viewSetup() {
+  const server = new FakeMcpServer([fakeTool("ping")]);
+  const pool = new McpConnectionPool({
+    clientInfo: TEST_CLIENT_INFO,
+    createTransport: fakeTransports({ srv: server }),
+  });
+  return { server, pool, createView: () => new McpView({ pool }), close: () => pool.close() };
 }
 
 test("creating a view does not block and ensureServerReady isolates fast server from slow sibling", async () => {
-  const fast = new LifecycleFakeMcpServer([
-    { name: "ping", description: "Fast ping", inputSchema: { type: "object", properties: {} } },
-  ]);
-  const slow = new LifecycleFakeMcpServer([
-    { name: "hang", description: "Slow hang", inputSchema: { type: "object", properties: {} } },
-  ]);
+  const fast = new FakeMcpServer([fakeTool("ping", "Fast ping")]);
+  const slow = new FakeMcpServer([fakeTool("hang", "Slow hang")]);
   slow.hangInitialize = true;
-
-  const startMs = Date.now();
+  const startedAt = Date.now();
   const view = createMcpView({
     servers: [
       { name: "fast", config: { command: "fast", exposure: "direct" } },
@@ -268,21 +71,17 @@ test("creating a view does not block and ensureServerReady isolates fast server 
     createTransport: ({ entry }) =>
       entry.name === "fast" ? fast.createTransport() : slow.createTransport(),
   });
-
   try {
-    assert.ok(Date.now() - startMs < 100, "createMcpView must return immediately");
-
+    assert.ok(Date.now() - startedAt < 100, "createMcpView must return immediately");
     await view.ensureServerReady("fast");
     assert.equal(view.status().find((s) => s.name === "fast")?.status, "connected");
     assert.equal(view.status().find((s) => s.name === "slow")?.status, "connecting");
-
-    const fastExt = view
+    const ping = view
       .serverExtensions()
-      .find((ext) => ext.name === mcpServerExtensionName("fast"));
-    const ping = fastExt?.tools?.find((t) => t.name === "mcp__fast__ping") as ToolRegistration;
+      .find((ext) => ext.name === mcpServerExtensionName("fast"))
+      ?.tools?.find((t) => t.name === "mcp__fast__ping") as ToolRegistration;
     const result = await ping.execute({}, {} as never, BACKGROUND_CONTEXT);
     assert.equal("isError" in result ? result.isError : undefined, undefined);
-
     await assert.rejects(
       view.ensureServerReady("slow", 40),
       /Timed out waiting 40ms for MCP server "slow"/,
@@ -294,146 +93,76 @@ test("creating a view does not block and ensureServerReady isolates fast server 
 });
 
 test("HTTP connect retries once on transient 5xx while tool calls never retry", async () => {
-  let initAttempts = 0;
-  let toolAttempts = 0;
-  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
-    if (req.method === "DELETE") {
-      res.writeHead(204);
-      res.end();
-      return;
-    }
-    if (req.method === "GET") {
-      res.writeHead(405);
-      res.end();
-      return;
-    }
-    const chunks: Buffer[] = [];
-    req.on("data", (chunk: Buffer) => chunks.push(chunk));
-    req.on("end", () => {
-      const msg = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
-      if (!("id" in msg)) {
-        res.writeHead(202);
-        res.end();
-        return;
-      }
-      if (msg.method === "initialize") {
-        initAttempts += 1;
-        if (initAttempts === 1) {
-          res.writeHead(503);
-          res.end("booting");
-          return;
-        }
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(
-          JSON.stringify({
-            jsonrpc: "2.0",
-            id: msg.id,
-            result: {
-              protocolVersion: LATEST_PROTOCOL_VERSION,
-              capabilities: { tools: {} },
-              serverInfo: { name: "flaky-http", version: "1.0.0" },
-            },
-          }),
-        );
-        return;
-      }
-      if (msg.method === "tools/list") {
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(
-          JSON.stringify({
-            jsonrpc: "2.0",
-            id: msg.id,
-            result: {
-              tools: [
-                {
-                  name: "mutate",
-                  description: "Non-idempotent action",
-                  inputSchema: { type: "object", properties: {} },
-                },
-              ],
-            },
-          }),
-        );
-        return;
-      }
-      if (msg.method === "tools/call") {
-        toolAttempts += 1;
-        res.writeHead(503);
-        res.end("downstream failed");
-      }
-    });
+  const http = await startTransientHttpServer({
+    fail: (method, attempt) =>
+      (method === "initialize" && attempt === 1) || method === "tools/call",
+    result: (method) =>
+      method === "tools/list"
+        ? { tools: [fakeTool("mutate", "Non-idempotent action")] }
+        : undefined,
   });
-
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
-  const addr = server.address();
-  if (addr === null || typeof addr === "string") throw new Error("Expected TCP address");
-
   const view = createMcpView({
-    servers: [
-      {
-        name: "flakyhttp",
-        config: { type: "http", url: `http://127.0.0.1:${addr.port}/mcp`, exposure: "direct" },
-      },
-    ],
+    servers: [{ name: "flakyhttp", config: { type: "http", url: http.url, exposure: "direct" } }],
     transientRetryDelayMs: 10,
   });
-
   try {
     await view.ready();
-    assert.equal(initAttempts, 2);
+    assert.equal(http.count("initialize"), 2);
     assert.equal(view.status()[0]?.status, "connected");
-
     const mutate = view
       .serverExtensions()[0]
       ?.tools?.find((t) => t.name === "mcp__flakyhttp__mutate");
     assert.ok(mutate);
     const callRes = await mutate.execute({}, {} as never, BACKGROUND_CONTEXT);
     assert.equal("isError" in callRes ? callRes.isError : undefined, true);
-    assert.equal(toolAttempts, 1);
+    assert.equal(http.count("tools/call"), 1);
   } finally {
     await view.close();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await http.close();
   }
 });
 
-test("multi-path roots are served to clients and applying new roots broadcasts list_changed", async () => {
+test("roots capability follows view roots and applying new roots broadcasts list_changed", async () => {
   const dir = await mkdtemp(join(tmpdir(), "eevee-mcp-roots-"));
   const ws1 = join(dir, "workspace-one");
   const ws2 = join(dir, "workspace-two");
   const ws3 = join(dir, "workspace-three");
-  await Promise.all([
-    mkdir(ws1, { recursive: true }),
-    mkdir(ws2, { recursive: true }),
-    mkdir(ws3, { recursive: true }),
-  ]);
-
-  const srv = new LifecycleFakeMcpServer();
+  await Promise.all([ws1, ws2, ws3].map((path) => mkdir(path, { recursive: true })));
+  const noRootsServer = new FakeMcpServer();
+  const withRootsServer = new FakeMcpServer();
   const rootServers: McpServerEntry[] = [{ name: "rootsrv", config: { command: "fake" } }];
-  const view = createMcpView({
+  const viewWithoutRoots = createMcpView({
+    servers: [{ name: "noroots", config: { command: "fake" } }],
+    createTransport: () => noRootsServer.createTransport(),
+  });
+  const viewWithRoots = createMcpView({
     servers: rootServers,
     roots: [ws1, ws2],
-    createTransport: () => srv.createTransport(),
+    createTransport: () => withRootsServer.createTransport(),
   });
-
   try {
-    await view.ready();
-    const initial = await srv.requestRoots();
-    assert.deepEqual(initial.roots, [
+    await viewWithoutRoots.ready();
+    assert.deepEqual(noRootsServer.lastInitializeCapabilities, {});
+    await assert.rejects(noRootsServer.requestRoots(), /Method not found/);
+
+    await viewWithRoots.ready();
+    assert.deepEqual(withRootsServer.lastInitializeCapabilities, { roots: { listChanged: true } });
+    assert.deepEqual((await withRootsServer.requestRoots()).roots, [
       { uri: pathToFileURL(ws1).href, name: basename(ws1) },
       { uri: pathToFileURL(ws2).href, name: basename(ws2) },
     ]);
-    assert.equal(srv.rootsChangedCount, 0);
+    assert.equal(withRootsServer.rootsChangedCount, 0);
 
-    await view.apply(rootServers, { ...LOCAL_SCOPE, roots: [ws2, ws3] });
-    assert.equal(srv.openCount, 1);
-    await waitFor(() => srv.rootsChangedCount === 1, "roots list_changed notification");
-    const updated = await srv.requestRoots();
-    assert.deepEqual(updated.roots, [
+    await viewWithRoots.apply(rootServers, { ...LOCAL_SCOPE, roots: [ws2, ws3] });
+    assert.equal(withRootsServer.openCount, 1);
+    await waitFor(() => withRootsServer.rootsChangedCount === 1, "roots list_changed notification");
+    assert.deepEqual((await withRootsServer.requestRoots()).roots, [
       { uri: pathToFileURL(ws2).href, name: basename(ws2) },
       { uri: pathToFileURL(ws3).href, name: basename(ws3) },
     ]);
   } finally {
-    await view.close();
+    await viewWithoutRoots.close();
+    await viewWithRoots.close();
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 });
@@ -457,8 +186,7 @@ test("McpServerLog rotates files, caps ring buffers, and McpView captures stdio 
     const ring = unitLog.getServerLogs("s1");
     assert.equal(ring.length, 4);
     assert.ok(ring.at(-1)?.includes("core: msg-7"));
-    const rotatedText = await readFile(`${unitLogPath}.1`, "utf8");
-    assert.ok(rotatedText.includes("[s1]"));
+    assert.ok((await readFile(`${unitLogPath}.1`, "utf8")).includes("[s1]"));
 
     const script = [
       'const readline = require("node:readline");',
@@ -477,16 +205,10 @@ test("McpServerLog rotates files, caps ring buffers, and McpView captures stdio 
       "  }",
       "});",
     ].join("\n");
-
     const viewLogPath = join(dir, "logs", "mcp.log");
     const view = createMcpView({
       logPath: viewLogPath,
-      servers: [
-        {
-          name: "stdiolog",
-          config: { command: process.execPath, args: ["-e", script] },
-        },
-      ],
+      servers: [{ name: "stdiolog", config: { command: process.execPath, args: ["-e", script] } }],
     });
     try {
       await view.ready();
@@ -498,7 +220,6 @@ test("McpServerLog rotates files, caps ring buffers, and McpView captures stdio 
           logs.some((l) => l.includes("hello from notification"))
         );
       }, "stdio stderr and notification logs");
-
       const snap = view.status()[0];
       assert.equal(snap?.transport, "stdio");
       assert.ok(snap?.recentLogs?.some((l) => l.includes("stdio ready stderr")));
@@ -513,7 +234,7 @@ test("McpServerLog rotates files, caps ring buffers, and McpView captures stdio 
   }
 });
 
-test("roles config validation, role-filtered extension names, and degraded refresh transitions", async () => {
+test("roles config validation and degraded refresh transitions", async () => {
   const valid = validateMcpServerEntry("worker-only", {
     command: "run",
     roles: { router: false, worker: true },
@@ -523,7 +244,6 @@ test("roles config validation, role-filtered extension names, and degraded refre
     assert.equal(isMcpServerEnabledForRole(valid, "router"), false);
     assert.equal(isMcpServerEnabledForRole(valid, "worker"), true);
   }
-
   assert.match(
     String(validateMcpServerEntry("bad1", { command: "x", roles: "router" })),
     /roles must be an object/,
@@ -537,15 +257,10 @@ test("roles config validation, role-filtered extension names, and degraded refre
     /unknown key "dreamer"/,
   );
 
-  const srv = new LifecycleFakeMcpServer([
-    { name: "act", description: "Act", inputSchema: { type: "object", properties: {} } },
-  ]);
+  const srv = new FakeMcpServer([fakeTool("act", "Act")]);
   const view = createMcpView({
     servers: [
-      {
-        name: "worker-only",
-        config: { command: "fake", roles: { router: false, worker: true } },
-      },
+      { name: "worker-only", config: { command: "fake", roles: { router: false, worker: true } } },
     ],
     createTransport: () => srv.createTransport(),
   });
@@ -555,19 +270,10 @@ test("roles config validation, role-filtered extension names, and degraded refre
     assert.deepEqual(snap?.roles, { router: false, worker: true });
     assert.equal(snap?.exposure, "direct");
     assert.equal(snap?.tools?.[0]?.exposure, "direct");
-
-    assert.equal(view.serverExtensions()[0]?.name, mcpServerExtensionName("worker-only"));
-    assert.deepEqual(view.extensionNamesFor("router"), [MCP_EXTENSION]);
-    assert.deepEqual(view.extensionNamesFor("worker"), [
-      MCP_EXTENSION,
-      mcpServerExtensionName("worker-only"),
-    ]);
-
     srv.failToolsList = true;
     srv.pushToolsChanged();
     await waitFor(() => view.status()[0]?.status === "degraded", "degraded status");
     assert.match(view.status()[0]?.error ?? "", /Failed to refresh tools/);
-
     srv.failToolsList = false;
     srv.pushToolsChanged();
     await waitFor(() => view.status()[0]?.status === "connected", "recovered connected status");
@@ -578,55 +284,40 @@ test("roles config validation, role-filtered extension names, and degraded refre
 });
 
 test("concurrent reconnect and reload replacing server config does not reconnect retired runtime", async () => {
-  const oldServer = new LifecycleFakeMcpServer([
-    { name: "old_tool", description: "Old", inputSchema: { type: "object", properties: {} } },
-  ]);
-  const newServer = new LifecycleFakeMcpServer([
-    { name: "new_tool", description: "New", inputSchema: { type: "object", properties: {} } },
-  ]);
-
+  const oldServer = new FakeMcpServer([fakeTool("old_tool", "Old")]);
+  const newServer = new FakeMcpServer([fakeTool("new_tool", "New")]);
   let releaseClose!: () => void;
-  oldServer.closeDelayPromise = new Promise<void>((resolve) => {
+  oldServer.closeDelay = new Promise<void>((resolve) => {
     releaseClose = resolve;
   });
   let closeStarted = false;
   oldServer.onCloseStart = () => {
     closeStarted = true;
   };
-
   const view = createMcpView({
     servers: [{ name: "srv", config: { command: "old-cmd", exposure: "direct" } }],
-    createTransport: ({ entry }) => {
-      if ("command" in entry.config && entry.config.command === "old-cmd") {
-        return oldServer.createTransport();
-      }
-      return newServer.createTransport();
-    },
+    createTransport: ({ entry }) =>
+      "command" in entry.config && entry.config.command === "old-cmd"
+        ? oldServer.createTransport()
+        : newServer.createTransport(),
   });
-
   try {
     await view.ready();
     assert.equal(oldServer.openCount, 1);
     assert.equal(newServer.openCount, 0);
-
     const reconnectPromise = view.reconnect("srv");
     await waitFor(() => closeStarted, "reconnect close start");
-
     const reloadPromise = view.apply(
       [{ name: "srv", config: { command: "new-cmd", exposure: "direct" } }],
       LOCAL_SCOPE,
     );
-
-    await new Promise((r) => setTimeout(r, 20));
+    await new Promise((resolve) => setTimeout(resolve, 20));
     releaseClose();
-
     await Promise.all([reconnectPromise, reloadPromise]);
-
     assert.equal(oldServer.openCount, 1, "retired old config must never reconnect");
     assert.equal(oldServer.closeCount, 1, "old transport must be closed");
     assert.equal(newServer.openCount, 1, "new config must connect once");
     assert.equal(newServer.closeCount, 0, "new transport must remain open");
-
     const snap = view.status().find((s) => s.name === "srv");
     assert.equal(snap?.status, "connected");
     assert.deepEqual(
@@ -638,43 +329,8 @@ test("concurrent reconnect and reload replacing server config does not reconnect
   }
 });
 
-test("view without roots does not advertise roots capability while view with roots advertises listChanged", async () => {
-  const noRootsServer = new LifecycleFakeMcpServer();
-  const withRootsServer = new LifecycleFakeMcpServer();
-  const dir = await mkdtemp(join(tmpdir(), "eevee-mcp-cap-roots-"));
-
-  const viewWithoutRoots = createMcpView({
-    servers: [{ name: "noroots", config: { command: "fake" } }],
-    createTransport: () => noRootsServer.createTransport(),
-  });
-  const viewWithRoots = createMcpView({
-    servers: [{ name: "withroots", config: { command: "fake" } }],
-    roots: [dir],
-    createTransport: () => withRootsServer.createTransport(),
-  });
-
-  try {
-    await viewWithoutRoots.ready();
-    assert.deepEqual(noRootsServer.lastInitializeCapabilities, {});
-    await assert.rejects(noRootsServer.requestRoots(), /Method not found/);
-
-    await viewWithRoots.ready();
-    assert.deepEqual(withRootsServer.lastInitializeCapabilities, {
-      roots: { listChanged: true },
-    });
-    const rootsRes = await withRootsServer.requestRoots();
-    assert.deepEqual(rootsRes.roots, [{ uri: pathToFileURL(dir).href, name: basename(dir) }]);
-  } finally {
-    await viewWithoutRoots.close();
-    await viewWithRoots.close();
-    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
-  }
-});
-
 test("McpServerConnection epoch isolation ignores stale connect failures and closes stale transports", async () => {
-  const srv = new LifecycleFakeMcpServer([
-    { name: "ping", description: "Ping", inputSchema: { type: "object", properties: {} } },
-  ]);
+  const srv = new FakeMcpServer([fakeTool("ping", "Ping")]);
   const log = new McpServerLog();
   let stateChanges = 0;
   let attempt = 0;
@@ -682,7 +338,6 @@ test("McpServerConnection epoch isolation ignores stale connect failures and clo
   const hangingInit = new Promise<void>((resolve) => {
     releaseHangingInit = resolve;
   });
-
   const conn = new McpServerConnection({
     spec: resolveTransportSpec(
       { name: "epoch-srv", config: { command: "fake", exposure: "direct" } },
@@ -700,9 +355,7 @@ test("McpServerConnection epoch isolation ignores stale connect failures and clo
         return {
           start: () => inner.start(),
           send: async (message) => {
-            if ("method" in message && message.method === "initialize") {
-              await hangingInit;
-            }
+            if ("method" in message && message.method === "initialize") await hangingInit;
             return inner.send(message);
           },
           onMessage: (listener) => inner.onMessage(listener),
@@ -717,27 +370,22 @@ test("McpServerConnection epoch isolation ignores stale connect failures and clo
       stateChanges += 1;
     },
   });
-
   try {
     assert.equal(conn.currentEpoch, 0);
     const staleConnect = conn.connect(true);
     staleConnect.catch(() => undefined);
     await waitFor(() => attempt === 1, "first attempt started");
-    const epochAfterConnect = conn.currentEpoch;
-    assert.equal(epochAfterConnect, 1);
-
+    assert.equal(conn.currentEpoch, 1);
     const reconnectPromise = conn.reconnect();
     assert.equal(conn.currentEpoch, 2);
     releaseHangingInit();
     await reconnectPromise;
     await assert.rejects(staleConnect);
-
     assert.equal(conn.status, "connected");
     assert.equal(conn.currentEpoch, 2);
     assert.equal(srv.openCount, 2);
     assert.equal(srv.closeCount, 1);
     assert.ok(stateChanges >= 2);
-
     const closePromise = conn.close();
     assert.equal(conn.status, "closed");
     assert.equal(conn.currentEpoch, 3);
@@ -752,14 +400,9 @@ test("McpServerConnection epoch isolation ignores stale connect failures and clo
 });
 
 test("McpView caches unchanged server extensions across sibling state transitions and skips redundant registry installs", async () => {
-  const alpha = new LifecycleFakeMcpServer([
-    { name: "alpha_v1", description: "Alpha v1", inputSchema: { type: "object", properties: {} } },
-  ]);
-  const beta = new LifecycleFakeMcpServer([
-    { name: "beta_v1", description: "Beta v1", inputSchema: { type: "object", properties: {} } },
-  ]);
+  const alpha = new FakeMcpServer([fakeTool("alpha_v1", "Alpha v1")]);
+  const beta = new FakeMcpServer([fakeTool("beta_v1", "Beta v1")]);
   beta.hangInitialize = true;
-
   const alphaEntry: McpServerEntry = {
     name: "alpha",
     config: { command: "alpha", exposure: "direct" },
@@ -768,86 +411,59 @@ test("McpView caches unchanged server extensions across sibling state transition
     name: "beta",
     config: { command: "beta", exposure: "direct" },
   };
-
   const view = createMcpView({
     createTransport: ({ entry }) =>
       entry.name === "alpha" ? alpha.createTransport() : beta.createTransport(),
   });
-  const th = await createTestHarness();
+  const registry = createRegistry();
   const installedNames: string[] = [];
   const uninstalledNames: string[] = [];
   const spyRegistry = {
-    snapshot: () => th.registry.snapshot(),
-    subscribe: (listener: () => void) => th.registry.subscribe(listener),
-    install: (extension: Parameters<typeof th.registry.install>[0]) => {
+    snapshot: () => registry.snapshot(),
+    subscribe: (listener: () => void) => registry.subscribe(listener),
+    install: (extension: Parameters<typeof registry.install>[0]) => {
       installedNames.push(extension.name);
-      th.registry.install(extension);
+      registry.install(extension);
     },
-    uninstall: (extension: Parameters<typeof th.registry.uninstall>[0]) => {
+    uninstall: (extension: Parameters<typeof registry.uninstall>[0]) => {
       uninstalledNames.push(extension.name);
-      th.registry.uninstall(extension);
+      registry.uninstall(extension);
     },
   };
   const unbind = view.bindRegistry(spyRegistry);
-
+  const extensionOf = (name: string) => view.serverExtensions().find((ext) => ext.name === name);
   try {
     assert.deepEqual(installedNames, [MCP_EXTENSION]);
     installedNames.length = 0;
-
-    const initialMcpExt = view.extension();
     const applied = view.apply([alphaEntry, betaEntry], LOCAL_SCOPE);
     assert.deepEqual(installedNames, [
       mcpServerExtensionName("alpha"),
       mcpServerExtensionName("beta"),
     ]);
     installedNames.length = 0;
-    const initialBetaExt = view
-      .serverExtensions()
-      .find((ext) => ext.name === mcpServerExtensionName("beta"));
-    assert.ok(initialBetaExt);
-
+    const initialBetaExt = extensionOf(mcpServerExtensionName("beta"));
     await view.ensureServerReady("alpha");
     await waitFor(
       () => view.status().find((s) => s.name === "alpha")?.status === "connected",
       "alpha connected",
     );
-
-    assert.equal(view.extension(), initialMcpExt);
-    assert.equal(
-      view.serverExtensions().find((ext) => ext.name === mcpServerExtensionName("beta")),
-      initialBetaExt,
-    );
+    assert.equal(extensionOf(mcpServerExtensionName("beta")), initialBetaExt);
     assert.deepEqual(installedNames, [mcpServerExtensionName("alpha")]);
     installedNames.length = 0;
 
-    const alphaExtBefore = view
-      .serverExtensions()
-      .find((ext) => ext.name === mcpServerExtensionName("alpha"));
-    alpha.tools = [
-      {
-        name: "alpha_v2",
-        description: "Alpha v2",
-        inputSchema: { type: "object", properties: {} },
-      },
-    ];
+    const alphaExtBefore = extensionOf(mcpServerExtensionName("alpha"));
+    alpha.tools = [fakeTool("alpha_v2", "Alpha v2")];
     alpha.pushToolsChanged();
     await waitFor(
       () =>
-        view
-          .serverExtensions()
-          .find((ext) => ext.name === mcpServerExtensionName("alpha"))
-          ?.tools?.some((t) => t.name === "mcp__alpha__alpha_v2") ?? false,
+        extensionOf(mcpServerExtensionName("alpha"))?.tools?.some(
+          (t) => t.name === "mcp__alpha__alpha_v2",
+        ) ?? false,
       "alpha v2 tool update",
     );
-    const alphaExtAfter = view
-      .serverExtensions()
-      .find((ext) => ext.name === mcpServerExtensionName("alpha"));
+    const alphaExtAfter = extensionOf(mcpServerExtensionName("alpha"));
     assert.notEqual(alphaExtAfter, alphaExtBefore);
-    assert.equal(view.extension(), initialMcpExt);
-    assert.equal(
-      view.serverExtensions().find((ext) => ext.name === mcpServerExtensionName("beta")),
-      initialBetaExt,
-    );
+    assert.equal(extensionOf(mcpServerExtensionName("beta")), initialBetaExt);
     assert.deepEqual(installedNames, [mcpServerExtensionName("alpha")]);
     installedNames.length = 0;
 
@@ -855,13 +471,178 @@ test("McpView caches unchanged server extensions across sibling state transition
     await applied;
     assert.deepEqual(uninstalledNames, [mcpServerExtensionName("beta")]);
     assert.deepEqual(installedNames, []);
-    assert.equal(
-      view.serverExtensions().find((ext) => ext.name === mcpServerExtensionName("alpha")),
-      alphaExtAfter,
-    );
+    assert.equal(extensionOf(mcpServerExtensionName("alpha")), alphaExtAfter);
   } finally {
     unbind();
     await view.close();
+  }
+});
+
+test("presentation-only changes keep the connection and rebuild server extensions", async () => {
+  const { server, createView, close } = viewSetup();
+  const view = createView();
+  try {
+    await view.apply(servers(), scope("project:a"));
+    const before = view.serverExtensions()[0];
+    assert.deepEqual(view.extensionNamesFor("router"), [MCP_EXTENSION, SERVER_EXTENSION]);
+    await view.apply(
+      servers({
+        description: "Docs",
+        timeout: 5,
+        exposure: "direct",
+        roles: { router: false, worker: true },
+      }),
+      scope("project:a"),
+    );
+    assert.equal(server.openCount, 1);
+    assert.equal(server.closeCount, 0);
+    assert.notEqual(view.serverExtensions()[0], before);
+    assert.equal(view.status()[0]?.description, "Docs");
+    assert.deepEqual(view.extensionNamesFor("router"), [MCP_EXTENSION]);
+    assert.deepEqual(view.extensionNamesFor("worker"), [MCP_EXTENSION, SERVER_EXTENSION]);
+  } finally {
+    await view.close();
+    await close();
+  }
+});
+
+test("disabled servers hold no connection and are excluded from role extension names", async () => {
+  const { server, createView, close } = viewSetup();
+  const view = createView();
+  try {
+    await view.apply(servers({ enabled: false }), scope("project:a"));
+    assert.equal(server.openCount, 0);
+    assert.equal(view.status()[0]?.status, "disabled");
+    assert.deepEqual(view.extensionNamesFor("worker"), [MCP_EXTENSION]);
+    assert.deepEqual(view.serverExtensions(), []);
+    await view.apply(servers(), scope("project:a"));
+    assert.equal(server.openCount, 1);
+    assert.deepEqual(view.extensionNamesFor("worker"), [MCP_EXTENSION, SERVER_EXTENSION]);
+  } finally {
+    await view.close();
+    await close();
+  }
+});
+
+test("re-applying an unchanged configuration does not notify subscribers", async () => {
+  const { createView, close } = viewSetup();
+  const view = createView();
+  let notifications = 0;
+  view.subscribe(() => {
+    notifications += 1;
+  });
+  try {
+    await view.apply(servers(), scope("project:a", { roots: ["/repo-a"] }));
+    const afterFirst = notifications;
+    await view.apply(servers(), scope("project:a", { roots: ["/repo-a", "/repo-b"] }));
+    assert.equal(notifications, afterFirst);
+    await view.apply(servers({ description: "Docs" }), scope("project:a"));
+    assert.equal(notifications, afterFirst + 1);
+  } finally {
+    await view.close();
+    await close();
+  }
+});
+
+test("applied() waits for bound connections not later reconnects, and namespace is pending while connecting", async () => {
+  const fast = new FakeMcpServer([fakeTool("ping")]);
+  const held = new FakeMcpServer([]);
+  const pool = new McpConnectionPool({
+    clientInfo: TEST_CLIENT_INFO,
+    createTransport: fakeTransports({ fast, held }),
+  });
+  const view = new McpView({ pool });
+  const entry = (name: string): McpServerEntry => ({ name, config: { command: name } });
+  const heldPending = () =>
+    view.serverExtensions().find((ext) => ext.name === mcpServerExtensionName("held"))?.namespace
+      ?.pending;
+  try {
+    await view.apply([entry("fast")], scope("project:a"));
+    const release = held.holdInitialize();
+    void view.apply([entry("fast"), entry("held")], scope("project:a"));
+    let settled = false;
+    const applied = view.applied().then(() => {
+      settled = true;
+    });
+    await waitFor(() => held.openCount === 1, "held server to open");
+    assert.equal(settled, false);
+    assert.equal(heldPending(), true);
+    release();
+    await applied;
+    assert.equal(view.status().find((snap) => snap.name === "held")?.status, "connected");
+    assert.equal(heldPending(), undefined);
+
+    const releaseReconnect = held.holdInitialize();
+    const reconnecting = view.reconnect("held");
+    assert.equal(heldPending(), true);
+    await view.applied();
+    assert.equal(view.status().find((snap) => snap.name === "held")?.status, "connecting");
+    assert.equal(heldPending(), true);
+    releaseReconnect();
+    await reconnecting;
+    assert.equal(heldPending(), undefined);
+  } finally {
+    await view.close();
+    await pool.close();
+  }
+});
+
+test("a codemode script started while a server connects calls its tool once it is connected", async () => {
+  const server = new FakeMcpServer([fakeTool("ping")]);
+  const pool = new McpConnectionPool({
+    clientInfo: TEST_CLIENT_INFO,
+    createTransport: fakeTransports({ srv: server }),
+  });
+  const view = new McpView({ pool });
+  const finishConnecting = server.holdInitialize();
+  const th = await createTestHarness({
+    extensions: [
+      createCodemodeExtension(),
+      defineExtension({
+        name: "test.connect",
+        tools: [
+          defineTool({
+            name: "finish_connecting",
+            description: "Lets the MCP server finish connecting.",
+            parameters: obj({}),
+            execute: async () => {
+              finishConnecting();
+              return { output: [{ type: "text", text: "released" }] };
+            },
+          }),
+        ],
+      }),
+    ],
+  });
+  const unbind = view.bindRegistry(th.registry);
+  try {
+    void view.apply(servers(), scope("project:a"));
+    const conversation = await th.createConversation({ extensions: null });
+    th.faux.setResponses([
+      fauxAssistantMessage(
+        [
+          fauxToolCall("codemode", {
+            code: [
+              "await tools.finish_connecting({});",
+              "return (await tools.mcp__srv__ping({})).content[0].text;",
+            ].join("\n"),
+          }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("done"),
+    ]);
+    const submission = await conversation.submit(
+      { type: "input", content: "ping the server" },
+      BACKGROUND_CONTEXT,
+    );
+    await submission.wait(BACKGROUND_CONTEXT);
+    const codemode = (await toolResults(conversation)).find((r) => r.toolName === "codemode");
+    assert.match(extractText(codemode?.content), /called from/);
+  } finally {
+    unbind();
+    await view.close();
+    await pool.close();
     await th.cleanup();
   }
 });

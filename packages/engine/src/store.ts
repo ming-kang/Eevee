@@ -480,9 +480,7 @@ export class EngineStore {
             ? "ROLLBACK;"
             : `ROLLBACK TO SAVEPOINT ${savepoint}; RELEASE SAVEPOINT ${savepoint};`,
         );
-      } catch {
-        // Preserve the original failure if SQLite already rolled back the transaction.
-      }
+      } catch {}
       throw error;
     } finally {
       this.#transactionDepth = depth;

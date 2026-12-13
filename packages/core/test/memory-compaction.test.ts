@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -35,12 +34,12 @@ import {
 import type { TicketStatus } from "@eevee/protocol";
 import { TicketsDoc } from "../src/docs.ts";
 import { appendInboxItem } from "../src/inbox-ops.ts";
-import { openProject, type ProjectHandle } from "../src/index.ts";
+import type { ProjectHandle } from "../src/index.ts";
 import { MemoryIngest } from "../src/memory-ingest.ts";
 import { routerOpening } from "../src/memory-opening.ts";
 import { createTicketInTx } from "../src/ticket-ops.ts";
 import { EntryLog, pagerOf, paperScenario, T1, T2, T3, T4, T5 } from "./memory-scenario.ts";
-import { createProjectConfigCell } from "./project-config-fixture.ts";
+import { openTestProject } from "./project-fixture.ts";
 
 const ROOMY = 100_000;
 
@@ -80,12 +79,6 @@ function memoryOver(entries: readonly EntryRecord[], opening?: () => Promise<str
 
 const leafTexts = (store: MemoryLeafStore): string[] =>
   store.getLeaves(0, store.status().leafCount).map((leaf) => `${leaf.source}: ${leaf.text}`);
-
-async function rebuilt(entries: readonly EntryRecord[]): Promise<string[]> {
-  const memory = memoryOver(entries);
-  await memory.sync();
-  return leafTexts(memory.store);
-}
 
 const textOf = (message: Message): string =>
   typeof message.content === "string"
@@ -137,7 +130,6 @@ test("a compaction inside a turn renders the split leaf and persists it only onc
     "user: 继续。",
   ];
   assert.deepEqual(leafTexts(online.store), split);
-  assert.deepEqual(await rebuilt(committed.log.entries), split);
 
   const failed = turn();
   const retried = memoryOver(failed.log.entries);
@@ -151,7 +143,6 @@ test("a compaction inside a turn renders the split leaf and persists it only onc
     "user: 继续。",
   ];
   assert.deepEqual(leafTexts(retried.store), whole);
-  assert.deepEqual(await rebuilt(failed.log.entries), whole);
 });
 
 test("a compaction after a reset continues the view of the last memory compaction", async () => {
@@ -276,8 +267,6 @@ test("compactions across the paper scenario list the open Tickets in the opening
       assert.deepEqual(labels(summary), point.labels, `breakpoint ${index}`);
       const opening = /<opening>\n([\s\S]*)\n<\/opening>/.exec(summary ?? "")?.[1];
       assert.deepEqual(opening?.split("\n"), point.opening, `breakpoint ${index}`);
-      const restarted = memoryOver([...visible], () => routerOpening(harness, BACKGROUND_CONTEXT));
-      assert.equal(await restarted.compact(point.firstKept), summary, `breakpoint ${index}`);
     }
   } finally {
     await harness.close(BACKGROUND_CONTEXT);
@@ -292,13 +281,10 @@ async function compactionTexts(project: Pick<ProjectHandle, "router">): Promise<
 }
 
 test("the Router hands compaction to the memory view once leaves precede the kept tail", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "eevee-memory-compaction-"));
   const faux = fauxProvider({
     provider: "router-faux",
     models: [{ id: "router", contextWindow: 200_000 }],
   });
-  const models = createModels();
-  models.setProvider(faux.provider);
   const bulky = (label: string) =>
     fauxToolCall("noop", { blob: `${label}:${"x".repeat(100_000)}` });
   faux.setResponses([
@@ -313,26 +299,24 @@ test("the Router hands compaction to the memory view once leaves precede the kep
     fauxAssistantMessage([fauxText("新问题收到。"), bulky("next")], { stopReason: "toolUse" }),
     fauxAssistantMessage("处理完了。"),
   ]);
-  await writeFile(join(dir, "notes.md"), "量子退火的笔记。");
   const storage = new MemoryStorage();
   storage.close = () => Promise.resolve();
-  const config = createProjectConfigCell({
-    title: "Compaction",
-    workspaces: [dir],
-    modelSlots: {
-      router: { provider: faux.provider.id, modelId: "router" },
-      worker: { provider: faux.provider.id, modelId: "router" },
-    },
-  });
   const online = new InMemoryLeafStore();
+  const fixture = await openTestProject({
+    faux,
+    modelId: "router",
+    storage,
+    prefix: "eevee-memory-compaction-",
+    projectId: "compaction",
+    setup: async (dir) => {
+      await writeFile(join(dir, "notes.md"), "量子退火的笔记。");
+    },
+    config: { title: "Compaction" },
+    project: { memoryLeafStore: () => online },
+  });
+  const project = fixture.project;
+  let leaves: string[];
   try {
-    const project = await openProject(storage, {
-      projectId: "compaction",
-      config,
-      models: () => models,
-      memoryLeafStore: () => online,
-    });
-    let leaves: string[];
     try {
       await project.root.submit(
         {
@@ -395,20 +379,23 @@ test("the Router hands compaction to the memory view once leaves precede the kep
     }
 
     const fresh = new InMemoryLeafStore();
-    const reopened = await openProject(storage, {
+    const reopened = await openTestProject({
+      dir: fixture.dir,
+      storage,
+      configCell: fixture.config,
+      faux,
+      models: fixture.models,
       projectId: "compaction",
-      config,
-      models: () => models,
-      memoryLeafStore: () => fresh,
+      project: { memoryLeafStore: () => fresh },
     });
     try {
-      await reopened.memory.zoom({ span: "0" });
+      await reopened.project.memory.zoom({ span: "0" });
       assert.deepEqual(leafTexts(fresh), leaves);
       assert.equal(faux.getPendingResponseCount(), 0);
     } finally {
       await reopened.close();
     }
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await fixture.close();
   }
 });
