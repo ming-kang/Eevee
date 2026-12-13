@@ -292,6 +292,7 @@ function addFileOp(fileOps: FileOperations, toolName: string, path: unknown): vo
 
 export function extractFileOps(entries: readonly EntryRecord[]): FileOperations {
   const fileOps: FileOperations = { read: new Set(), written: new Set(), edited: new Set() };
+  const pending = new Map<string, { name: string; path: unknown }>();
   for (const entry of entries) {
     if (CompactionEntry.is(entry)) {
       const text = (entry.model ?? [])
@@ -302,10 +303,17 @@ export function extractFileOps(entries: readonly EntryRecord[]): FileOperations 
       for (const file of parseFileBlock(text, "modified-files")) fileOps.edited.add(file);
     }
     for (const message of entry.model ?? []) {
-      if (message.role === "assistant" && !EXCLUDED_STOP_REASONS.has(message.stopReason)) {
+      if (message.role === "assistant" && message.stopReason === "toolUse") {
         for (const block of message.content) {
-          if (block.type !== "toolCall") continue;
-          if (isRecord(block.arguments)) addFileOp(fileOps, block.name, block.arguments.path);
+          if (block.type === "toolCall" && isRecord(block.arguments)) {
+            pending.set(block.id, { name: block.name, path: block.arguments.path });
+          }
+        }
+      } else if (message.role === "toolResult") {
+        const call = pending.get(message.toolCallId);
+        pending.delete(message.toolCallId);
+        if (!message.isError && call?.name === message.toolName) {
+          addFileOp(fileOps, call.name, call.path);
         }
       }
     }

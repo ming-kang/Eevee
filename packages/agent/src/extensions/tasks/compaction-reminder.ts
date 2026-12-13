@@ -85,7 +85,7 @@ export function createCompactionReminderHook(): HookRegistration {
 
       const reminder =
         "Active background tasks from before compaction are still running in this conversation. " +
-        "Do not restart or duplicate them; wait for their automatic completion notice or inspect them with tasks:\n" +
+        "Do not restart or duplicate them; inspect them with tasks when needed:\n" +
         preCompactionActive.map(formatTaskSummaryLine).join("\n");
       return {
         messages: [

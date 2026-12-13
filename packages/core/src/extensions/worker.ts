@@ -1,5 +1,6 @@
 import { contentText, StringEnum } from "@earendil-works/pi-ai";
 import {
+  CompactionEntry,
   type Cursor,
   defineExtension,
   defineTask,
@@ -14,17 +15,10 @@ import {
   wrapSection,
 } from "@earendil-works/pi-durable";
 import { arr, obj, opt, str } from "@earendil-works/pi-schema";
-import {
-  computeFileLists,
-  countActiveTasksInTx,
-  extractFileOps,
-  withToolPromptMeta,
-} from "@eevee/agent";
-import { clipText, REPORT_PREVIEW_CHARS, TicketContentSchema } from "@eevee/protocol";
+import { computeFileLists, extractFileOps, withToolPromptMeta } from "@eevee/agent";
+import { TicketContentSchema } from "@eevee/protocol";
 import { TicketRunDoc, TicketsDoc } from "../docs.ts";
-import { appendEvents, ticketEvent } from "../events.ts";
 import type { ProjectConfig } from "../project-config.ts";
-import { bumpRevision } from "../revision.ts";
 import { DEFAULT_WORKER_INSTRUCTIONS, WORKER_EXTENSION, WORKER_PREAMBLE } from "../roles.ts";
 import {
   formatTicketBrief,
@@ -32,6 +26,7 @@ import {
   workerSendMessage,
   workerUpdateTicket,
 } from "../ticket-ops.ts";
+import { finishWorkerRunInTx } from "../worker-report.ts";
 import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
 
 export function createWorkerExtension(deps: { readonly config: () => ProjectConfig }) {
@@ -55,7 +50,7 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
         outcome: opt(
           StringEnum(["done", "blocked"] as const, {
             description:
-              "Outcome of this run: done when the work is complete, blocked when you cannot continue",
+              "Set done to report even with services still running, or blocked when you need input to continue.",
           }),
         ),
       }),
@@ -135,65 +130,38 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
             cursor,
             context,
           );
-          entries.push(...page.items);
+          entries.push(...page.items.filter((entry) => !CompactionEntry.is(entry)));
           cursor = page.next;
         } while (cursor !== undefined);
         const editedPaths = computeFileLists(extractFileOps(entries)).modifiedFiles;
         await runtime.commit(async (tx) => {
+          const completed = {
+            status: "terminal",
+            outcome: { status: "completed", result: null },
+          } as const;
           const { tickets } = await tx.doc(TicketsDoc);
           const ticket = tickets.find(
             (item) => item.run?.conversationId === runtime.conversationId,
           );
+          if (!ticket?.run || ticket.status !== "running") return completed;
+          const state = await tx.doc(TicketRunDoc, ticket.id, null);
+          if (editedPaths.length) {
+            state.editedPaths = [...new Set([...(state.editedPaths ?? []), ...editedPaths])].sort();
+          }
           const inbox = await tx.doc(InboxDoc, runtime.conversationId);
           if (
-            ticket?.run !== undefined &&
-            ticket.status === "running" &&
-            !inbox.items.some((item) => item.mode === "steer") &&
-            (await countActiveTasksInTx(tx, runtime.conversationId)) === 0
+            state.pendingPrompt !== undefined ||
+            inbox.items.some((item) => item.mode !== "write")
           ) {
-            const state = await tx.doc(TicketRunDoc, ticket.id, null);
-            if (state.pendingPrompt === undefined) {
-              const now = Date.now();
-              const status = state.outcome === "blocked" ? "blocked" : "review";
-              delete state.outcome;
-              ticket.status = status;
-              ticket.run.updatedAt = now;
-              ticket.report = {
-                text: report,
-                editedPaths: [...editedPaths],
-                entryRef: { conversationId: ticket.run.conversationId, entryId: task.input.answer },
-                at: now,
-              };
-              bumpRevision(ticket, now);
-              const durationMs = Math.max(0, now - (state.runStartedAt ?? now));
-              delete state.runStartedAt;
-              await appendEvents(tx, [
-                ticketEvent(
-                  ticket,
-                  { type: "ticket.status", data: { from: "running", to: status } },
-                  { revised: true },
-                ),
-                ticketEvent(
-                  ticket,
-                  {
-                    type: "run.ended",
-                    data: {
-                      outcome: status,
-                      ...(report === "" ? {} : { preview: clipText(report, REPORT_PREVIEW_CHARS) }),
-                      reportRef: {
-                        conversationId: ticket.run.conversationId,
-                        entryId: task.input.answer,
-                      },
-                      editedCount: editedPaths.length,
-                      durationMs,
-                    },
-                  },
-                  { revised: true },
-                ),
-              ]);
-            }
+            return completed;
           }
-          return { status: "terminal", outcome: { status: "completed", result: null } } as const;
+          await finishWorkerRunInTx(tx, ticket, state, {
+            outcome: "reply",
+            text: report,
+            entryId: task.input.answer,
+            truncated: message?.stopReason === "length",
+          });
+          return completed;
         }, context);
       },
     },

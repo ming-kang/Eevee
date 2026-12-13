@@ -90,7 +90,7 @@ export type TicketRunState = {
   outcome?: "done" | "blocked";
   stopBy?: TicketCloser;
   closeAs?: "stopped" | "done";
-  sentAt?: number;
+  editedPaths?: string[];
   runStartedAt?: number;
   queuedNoticed?: boolean;
 };

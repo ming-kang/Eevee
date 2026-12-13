@@ -177,6 +177,20 @@ test("collaboration messages retain their sender and link, not model-only header
   );
 });
 
+test("recovery prompts never appear as messages from the user", () => {
+  const items = reduce([
+    e(1, [u("Question")], "pi.user"),
+    e(2, [a("short", { stopReason: "length" })]),
+    e(3, [u("internal request")], "eevee.reply-recovery"),
+    e(4, [a("Answer")]),
+  ]);
+  assert.deepEqual(
+    items.flatMap((item) => (item.kind === "user" ? [item.text] : [])),
+    ["Question"],
+  );
+  assert.ok(items.some((item) => item.kind === "assistant" && item.text === "Answer"));
+});
+
 test("a Worker brief without a Ticket id becomes a chip and keeps only the guidance", () => {
   const brief = parseRefs(
     '<ticket title="Fix &quot;setup&quot;">\nBody\n\nTo-dos:\n- [ ] t1 Run\n</ticket>\n\nGo ahead',

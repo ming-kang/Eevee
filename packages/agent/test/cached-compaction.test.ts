@@ -216,11 +216,18 @@ test("extractFileOps and checkpointSummary track direct and prior compaction fil
           { type: "toolCall", id: "c1", name: "read", arguments: { path: "new-read.ts" } },
           { type: "toolCall", id: "c2", name: "edit", arguments: { path: "shared.ts" } },
           { type: "toolCall", id: "c3", name: "write", arguments: { path: "written.ts" } },
+          { type: "toolCall", id: "c5", name: "edit", arguments: { path: "failed.ts" } },
         ],
         "toolUse",
       ),
     ]),
-    makeEntry(3, "pi.assistant", [
+    makeEntry(3, "pi.tool_result", [
+      toolResultMsg("c1", "read", "ok"),
+      toolResultMsg("c2", "edit", "ok"),
+      toolResultMsg("c3", "write", "ok"),
+      { ...toolResultMsg("c5", "edit", "failed"), isError: true },
+    ]),
+    makeEntry(4, "pi.assistant", [
       assistantMsg(
         [{ type: "toolCall", id: "c4", name: "write", arguments: { path: "ignored-error.ts" } }],
         "error",

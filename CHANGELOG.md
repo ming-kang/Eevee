@@ -5,6 +5,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 ## [Unreleased]
 
 ### Added
+- Workers can report a running service or a blocker without waiting for background processes to exit. The task stays available in the Ticket.
 - Workers can ask the Router a question or share a finding while they keep working. Worker messages link back to their Ticket and wait for a break in the current chat.
 - Ordered send gates in the Router composer: blocked, image-incapable-model, too-long-with-full-attachments, and attaching reasons now surface as a specific tip anchored to the send button (flashing for 2s when the disabled button is pressed, without shifting the composer) instead of a silently disabled button, while an empty draft stays silently disabled; very long messages are sent as a file attachment.
 - Send shortcut preference in Settings → General (`Enter` or `Mod+Enter`; touch devices always use `Mod+Enter`), plus a global `Mod+Shift+Backspace` shortcut to stop the Router.
@@ -62,6 +63,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Chinese UI copy is shorter and more consistent: "Changes" and "Diff" replace 已变更 and 差异, token counts read "2.7万 token", Compact stays in English, and Today shows "12月12日周六" instead of an ISO date.
 
 ### Fixed
+- Eevee retries an empty or prematurely cut-off answer once. Incomplete replies no longer reach the Router as finished work.
 - Queued Workers now receive the latest Ticket brief on first start, even after a stop and resume, and can distinguish your messages from the Router's guidance.
 - On Windows, long and multiline Git Bash commands now run in full, and file tools recognize WSL and Cygwin drive paths alongside Git Bash paths.
 - On Windows, stdio MCP servers started through a wrapper (`cmd /c x.bat`, a `.cmd` shim) no longer keep running after the Engine exits, and stopping a stdio MCP server whose launcher leaves the server running no longer hangs.

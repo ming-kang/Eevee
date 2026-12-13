@@ -5,6 +5,7 @@ import {
   extractContentToolCalls,
   type ParsedConversationLive,
   parseFilePart,
+  REPLY_RECOVERY_ENTRY_KIND,
   ROUTER_MESSAGE_PREFIX,
   workerMessagePrefix,
 } from "@eevee/protocol";
@@ -678,6 +679,7 @@ export function reduceSettledTranscript(entries: readonly EntryRecordPayload[]):
   const reportHeading = /^Worker [^\n]+ finished:\r?\n\s*/;
 
   for (const entry of entries) {
+    if (entry.kind === REPLY_RECOVERY_ENTRY_KIND) continue;
     const notice = entry.kind === "eevee.notice" || entry.kind === "eevee.task-notification";
     const compaction = entry.kind === "pi.compaction";
     const reportType = notice ? asRecord(entry.data).type : undefined;

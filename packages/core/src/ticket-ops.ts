@@ -539,6 +539,8 @@ export async function sendTicket(
       events.push({ type: "ticket.status", data: { from: ticket.status, to: "running" } });
       ticket.status = "running";
       delete run.runStartedAt;
+      delete run.editedPaths;
+      delete ticket.report;
     } else {
       const preview =
         typeof content === "string"
@@ -599,6 +601,9 @@ export function deleteTicket(
     assertExpectedRevision(`Ticket ${id}`, ticket, input.expectedRevision);
     if (ACTIVE_TICKET_STATUSES.has(ticket.status)) {
       throw new ProjectError("ticket_busy", `Ticket ${id} is ${ticket.status}; stop it first.`);
+    }
+    if (ticket.activeTasks > 0) {
+      throw new ProjectError("ticket_busy", `Stop background tasks before deleting Ticket ${id}.`);
     }
     await withdrawTicketMessagesInTx(tx, ticket.id, Date.now(), { detached: true });
     tickets.splice(index, 1);

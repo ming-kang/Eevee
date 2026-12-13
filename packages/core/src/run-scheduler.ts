@@ -16,6 +16,7 @@ import { SerialPass } from "./serial-pass.ts";
 import { formatTicketBrief } from "./ticket-ops.ts";
 import { DELIBERATE_FAILURE_REASONS } from "./views.ts";
 import { admitWorkerInputs, SPEC_CHANGED_NOTE } from "./worker-input.ts";
+import { finishWorkerRunInTx } from "./worker-report.ts";
 
 const WATCHED_KINDS = new Set([
   TicketsDoc.definition.kind,
@@ -234,41 +235,19 @@ export class RunScheduler {
       }
       const failure = live.runFailure;
       if (failure === undefined) return false;
-      const now = Date.now();
-      current.run.updatedAt = now;
-      delete state.outcome;
-      const durationMs = Math.max(0, now - (state.runStartedAt ?? now));
-      delete state.runStartedAt;
-      const events: TicketEventDraft[] = [];
-      if (DELIBERATE_FAILURE_REASONS.has(failure.reason)) {
-        current.status = "stopped";
-        events.push(
-          { type: "ticket.status", data: { from: "running", to: "stopped" } },
-          { type: "run.ended", data: { outcome: "stopped", durationMs } },
-        );
-      } else {
-        current.status = "failed";
-        current.run.failure = {
-          reason: failure.reason,
-          ...(failure.detail === undefined ? {} : { detail: failure.detail }),
-        };
-        events.push(
-          { type: "ticket.status", data: { from: "running", to: "failed" } },
-          {
-            type: "run.ended",
-            data: {
-              outcome: "failed",
-              reason: failure.reason,
-              ...(failure.detail === undefined ? {} : { detail: failure.detail }),
-              durationMs,
-            },
-          },
-        );
-      }
-      bumpRevision(current, now);
-      await appendEvents(
+      await finishWorkerRunInTx(
         tx,
-        events.map((draft) => ticketEvent(current, draft, { revised: true })),
+        current,
+        state,
+        DELIBERATE_FAILURE_REASONS.has(failure.reason)
+          ? { outcome: "stopped" }
+          : {
+              outcome: "failed",
+              failure: {
+                reason: failure.reason,
+                ...(failure.detail === undefined ? {} : { detail: failure.detail }),
+              },
+            },
       );
       return false;
     }, context);

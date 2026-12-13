@@ -64,17 +64,12 @@ export const TASK_DOCUMENT_KINDS: ReadonlySet<string> = new Set([
   TASK_RECORD_DOC_KIND,
 ]);
 
-export async function countActiveTasksInTx(
-  tx: Tx,
-  conversationId: ConversationId,
-): Promise<number> {
-  const board = await tx.doc(TasksBoardDoc, conversationId);
-  let active = 0;
-  for (const taskId of board.order) {
-    const record = await tx.doc(TaskRecordDoc, conversationId, taskId, null);
-    if (isTaskActiveStatus(record.status)) active += 1;
-  }
-  return active;
+export async function pendingTasksInTx(tx: Tx, conversationId: ConversationId) {
+  const { order } = await tx.doc(TasksBoardDoc, conversationId);
+  const tasks = await Promise.all(
+    order.map((id) => tx.doc(TaskRecordDoc, conversationId, id, null)),
+  );
+  return tasks.filter((task) => !task.detached && isTaskActiveStatus(task.status));
 }
 
 export async function listConversationTasks(

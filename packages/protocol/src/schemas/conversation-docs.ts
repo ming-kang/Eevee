@@ -292,6 +292,7 @@ export const InboxDismissedNoticeDataSchema = obj(
 );
 export type InboxDismissedNoticeData = Static<typeof InboxDismissedNoticeDataSchema>;
 
+export const REPLY_RECOVERY_ENTRY_KIND = "eevee.reply-recovery";
 export const ROUTER_MESSAGE_PREFIX = "[Router]\n";
 export const workerMessagePrefix = (ticketId: string) => `Worker on Ticket ${ticketId}:\n\n`;
 

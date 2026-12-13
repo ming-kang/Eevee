@@ -3,6 +3,7 @@ import { escapeXml, escapeXmlAttr } from "../shared/xml.ts";
 import type { ContextFile } from "./context-files.ts";
 import { type ContextDiscovery, discoverContext } from "./discovery.ts";
 import type { PromptContextOptions } from "./git-worktree.ts";
+import { replyRecoveryHook, replyRecoveryTask } from "./reply-recovery.ts";
 import {
   resolveSkillTriggerMode,
   type SkillInfo,
@@ -87,6 +88,8 @@ export function createBaseExtension(options: BaseExtensionOptions = {}) {
 
   return defineExtension({
     name: BASE_EXTENSION,
+    tasks: [replyRecoveryTask],
+    hooks: [replyRecoveryHook],
     sections: [
       section(
         "preamble",

@@ -34,6 +34,7 @@ import {
   extractContentText,
   type ProjectId,
   type ProjectState,
+  REPLY_RECOVERY_ENTRY_KIND,
   type RestoreRouterInputsResponse,
   type RouterSummary,
   type Ticket,
@@ -108,7 +109,13 @@ async function compactedRouterPrompt(tx: Tx, conversationId: ConversationId, fir
     for (const entry of page.items) {
       if (entry.id === firstKept) continue;
       if (ResetEntry.is(entry)) return undefined;
-      if (entry.head !== undefined || entry.kind === DATE_ANCHOR_ENTRY_KIND) continue;
+      if (
+        entry.head !== undefined ||
+        entry.kind === DATE_ANCHOR_ENTRY_KIND ||
+        entry.kind === REPLY_RECOVERY_ENTRY_KIND
+      ) {
+        continue;
+      }
       const messages = entry.model?.filter((message) => message.role === "user") ?? [];
       if (messages.length > 0) return UserEntry.is(entry) ? messages : undefined;
     }
@@ -518,8 +525,10 @@ export class ProjectRuntime {
         live.runFailure.reason === "nothing_to_answer" ||
         live.runFailure.reason === "reset"
       ) {
-        const promptIndex = view.contributions.findLastIndex((messages) =>
-          messages.some((message) => message.role === "user"),
+        const promptIndex = view.contributions.findLastIndex(
+          (messages, index) =>
+            view.entries[index]?.kind !== REPLY_RECOVERY_ENTRY_KIND &&
+            messages.some((message) => message.role === "user"),
         );
         const prompt = view.entries[promptIndex];
         const last = view.messages.findLast(
@@ -540,9 +549,10 @@ export class ProjectRuntime {
           const entry = view.entries[i];
           if (
             entry !== undefined &&
-            view.contributions[i]?.some(
-              (message) => message.role === "assistant" || message.role === "toolResult",
-            )
+            (entry.kind === REPLY_RECOVERY_ENTRY_KIND ||
+              view.contributions[i]?.some(
+                (message) => message.role === "assistant" || message.role === "toolResult",
+              ))
           ) {
             edits.push(
               restoredPrompt !== undefined && edits.length === 0

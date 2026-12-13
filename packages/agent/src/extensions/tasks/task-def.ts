@@ -5,6 +5,7 @@ import {
   type ConversationId,
   defineTask,
   type JsonObject,
+  ROOT_CONVERSATION_ID,
   type Task,
   type TaskRuntime,
   type Tx,
@@ -260,11 +261,11 @@ async function commitTerminalState(
     if (isTaskActiveStatus(doc.status)) {
       const notice = updateDoc(doc);
       await manager.notifyEnded(tx, conversationId, doc);
-      if (notice !== undefined && conv !== undefined) {
+      if (!doc.detached && notice !== undefined && conv !== undefined) {
         await conv.admit(tx, {
           type: "input",
           content: buildCompletionNotice({ ...doc }, notice.tail, options.logBytes),
-          whenBusy: "steer",
+          whenBusy: conversationId === ROOT_CONVERSATION_ID ? "followUp" : "steer",
           onAbort: "keep",
           requestId: `eevee.task.done:${taskId}`,
           entry: {

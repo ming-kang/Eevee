@@ -1,0 +1,277 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import {
+  fauxToolCall as call,
+  fauxProvider,
+  fauxAssistantMessage as reply,
+} from "@earendil-works/pi-ai";
+import {
+  fauxResponses,
+  isProjectQuiet,
+  lastNonSystem,
+  messageText,
+  openTestProject,
+  startTicket,
+  waitFor,
+} from "./project-fixture.ts";
+
+for (const [kind, text, stopReason] of [
+  ["empty", "   ", "stop"],
+  ["truncated", "Partial answer", "length"],
+] as const) {
+  test(`a ${kind} Worker reply gets one chance to produce a complete report`, async () => {
+    let attempts = 0;
+    const notices: string[] = [];
+    const f = await openTestProject({
+      responses: fauxResponses((ctx) => {
+        const last = lastNonSystem(ctx);
+        const input = last ? messageText(last) : "";
+        if (input.startsWith("Ticket tk-")) {
+          notices.push(input);
+          return reply("Noted.");
+        }
+        return ++attempts === 1 ? reply(text, { stopReason }) : reply("Complete report.");
+      }),
+    });
+    try {
+      const p = f.project;
+      const t = await startTicket(p, { title: "Recover", prompt: "Go" });
+      await waitFor(() => isProjectQuiet(p), "final answer");
+      const result = await p.tickets.get(t.id);
+      assert.equal(result.report?.text, "Complete report.");
+      assert.equal(result.status, "review");
+      assert.equal(result.run?.n, 1);
+      assert.equal(attempts, 2);
+      assert.equal(notices.length, 1);
+      assert.match(notices[0] ?? "", /Complete report/);
+      assert.doesNotMatch(notices[0] ?? "", /Partial answer|empty final/);
+      const { items } = await p.tickets.entries(t.id, { order: "ascending" }, 50);
+      assert.equal(items.filter((e) => e.kind === "pi.user").length, 1);
+      assert.equal(items.filter((e) => e.kind === "eevee.reply-recovery").length, 1);
+    } finally {
+      await f.close();
+    }
+  });
+
+  test(`repeated ${kind} replies fail visibly without publishing a partial report and the same Worker is resumable`, async () => {
+    let attempts = 0;
+    const notices: string[] = [];
+    const f = await openTestProject({
+      responses: fauxResponses((ctx) => {
+        const last = lastNonSystem(ctx);
+        const input = last ? messageText(last) : "";
+        if (input.startsWith("Ticket tk-")) {
+          notices.push(input);
+          return reply("Noted.");
+        }
+        if (input === "Resume.") return reply("Back.");
+        attempts++;
+        return reply(text, { stopReason });
+      }),
+    });
+    try {
+      const p = f.project;
+      const t = await startTicket(p, { title: "Incomplete", prompt: "Go" });
+      await waitFor(() => isProjectQuiet(p), "bounded failure");
+      const bad = await p.tickets.get(t.id);
+      assert.equal(bad.status, "failed");
+      assert.equal(bad.run?.failure?.reason, `${kind}_reply`);
+      assert.equal(bad.report, undefined);
+      assert.equal(attempts, 2);
+      assert.equal(notices.length, 1);
+      assert.match(notices[0] ?? "", /\[failed\]/);
+      assert.doesNotMatch(notices[0] ?? "", /Partial answer|empty final/);
+      const resumed = await p.tickets.send(t.id, "Resume.");
+      assert.equal(resumed.run?.conversationId, t.conversationId);
+      await waitFor(() => isProjectQuiet(p), "resume");
+      assert.equal((await p.tickets.get(t.id)).report?.text, "Back.");
+    } finally {
+      await f.close();
+    }
+  });
+}
+
+test("a true model output limit does not trigger an identical expensive retry", async () => {
+  let attempts = 0;
+  const f = await openTestProject({
+    faux: fauxProvider({ models: [{ id: "faux-1", maxTokens: 1 }] }),
+    responses: fauxResponses((ctx) => {
+      const last = lastNonSystem(ctx);
+      if (last && messageText(last).startsWith("Ticket tk-")) return reply("Noted.");
+      attempts++;
+      return reply("more than the entire tiny output budget", { stopReason: "length" });
+    }),
+  });
+  try {
+    const t = await startTicket(f.project, { title: "Cap", prompt: "Go" });
+    await waitFor(() => isProjectQuiet(f.project), "cap");
+    assert.equal((await f.project.tickets.get(t.id)).run?.failure?.reason, "truncated_reply");
+    assert.equal(attempts, 1);
+  } finally {
+    await f.close();
+  }
+});
+
+test("automatic Router recovery preserves manual retry of the real prompt", async () => {
+  const inputs: string[] = [];
+  const f = await openTestProject({
+    responses: fauxResponses((ctx) => {
+      const last = lastNonSystem(ctx);
+      inputs.push(last ? messageText(last) : "");
+      return inputs.length === 1
+        ? reply("Short.", { stopReason: "length" })
+        : reply("Long enough.");
+    }),
+  });
+  try {
+    const p = f.project;
+    await p.router.send("Tell me.");
+    await waitFor(() => isProjectQuiet(p), "Router recovery");
+    assert.equal(inputs.length, 2);
+    await p.router.retry();
+    await waitFor(() => isProjectQuiet(p), "Router manual retry");
+    assert.equal(inputs.length, 3);
+    assert.equal(inputs[2], "Tell me.");
+  } finally {
+    await f.close();
+  }
+});
+
+test("real steering takes precedence over automatic reply recovery", async () => {
+  let started = false;
+  const held = Promise.withResolvers<void>();
+  const f = await openTestProject({
+    responses: fauxResponses(async (ctx) => {
+      const last = lastNonSystem(ctx);
+      const input = last ? messageText(last) : "";
+      if (input.endsWith("Initial request")) {
+        started = true;
+        await held.promise;
+        return reply("Partial.", { stopReason: "length" });
+      }
+      return reply(input === "Change of plan" ? "Corrected." : "Noted.");
+    }),
+  });
+  try {
+    const p = f.project;
+    const t = await startTicket(p, { title: "Read", prompt: "Initial request" });
+    await waitFor(() => started, "hold");
+    await p.tickets.send(t.id, "Change of plan");
+    held.resolve();
+    await waitFor(() => isProjectQuiet(p), "steer");
+    assert.equal((await p.tickets.get(t.id)).report?.text, "Corrected.");
+    assert.ok(
+      !(await p.tickets.entries(t.id, {}, 30)).items.some((e) => e.kind === "eevee.reply-recovery"),
+    );
+  } finally {
+    held.resolve();
+    await f.close();
+  }
+});
+
+const longCommand = `${JSON.stringify(process.execPath.replaceAll("\\", "/"))} -e 'setTimeout(()=>{},30000)'`;
+
+for (const outcome of ["done", "blocked"] as const) {
+  test(`an explicit ${outcome} report releases its Worker slot while a service stays manageable`, async () => {
+    let late = false;
+    const f = await openTestProject({
+      config: { limits: { maxActiveWorkers: 1 } },
+      responses: fauxResponses((ctx) => {
+        const m = lastNonSystem(ctx);
+        const text = m ? messageText(m) : "";
+        if (text.endsWith("Run a service.")) {
+          return reply([call("bash", { command: longCommand, background: true })], {
+            stopReason: "toolUse",
+          });
+        }
+        if (m?.role === "toolResult" && m.toolName === "bash") {
+          return reply([call("ticket", { action: "update", outcome })], { stopReason: "toolUse" });
+        }
+        if (m?.role === "toolResult" && m.toolName === "ticket") return reply("Service ready.");
+        if (text.startsWith("Background task ")) late = true;
+        return reply(text === "Still there?" ? "Still here." : "Ack.");
+      }),
+    });
+    try {
+      const p = f.project;
+      const a = await startTicket(p, { title: "Service", prompt: "Run a service." });
+      const owner = { kind: "ticket" as const, ticketId: a.id };
+      await waitFor(
+        async () =>
+          (await p.tickets.entries(a.id, {}, 50)).items.some((e) =>
+            e.model?.some((m) => m.role === "assistant" && messageText(m) === "Service ready."),
+          ),
+        "service reply",
+      );
+      await p.harness.waitForIdle(BACKGROUND_CONTEXT);
+      const ready = await p.tickets.get(a.id);
+      assert.equal(ready.status, outcome === "done" ? "review" : "blocked");
+      assert.equal(ready.report?.text, "Service ready.");
+      assert.equal(ready.activeTasks, 1);
+      const b = await startTicket(p, { title: "Other", prompt: "Other work" });
+      await waitFor(async () => (await p.tickets.get(b.id)).status === "review", "slot released");
+      await p.tickets.send(a.id, "Still there?");
+      await waitFor(
+        async () => (await p.tickets.get(a.id)).report?.text === "Still here.",
+        "old task does not block new turn",
+      );
+      await assert.rejects(p.tickets.delete(a.id), { code: "ticket_busy" });
+      const killed = await p.backgroundTasks.kill(owner, "task-1");
+      assert.equal(killed.status, "cancelled");
+      await p.harness.waitForIdle(BACKGROUND_CONTEXT);
+      await waitFor(() => isProjectQuiet(p), "quiet after user kill");
+      assert.equal(late, false);
+      assert.equal((await p.tickets.get(a.id)).activeTasks, 0);
+      assert.equal((await p.tickets.get(a.id)).report?.text, "Still here.");
+    } finally {
+      await f.close();
+    }
+  });
+}
+
+test("ordinary background work still wakes the Worker; Edited includes earlier successful writes but not failed edits", async () => {
+  const f = await openTestProject({
+    responses: fauxResponses((ctx) => {
+      const m = lastNonSystem(ctx);
+      const text = m ? messageText(m) : "";
+      if (text.endsWith("Run checks.")) {
+        return reply(
+          [
+            call("write", { path: "done.md", content: "ok" }),
+            call("edit", {
+              path: "missing.md",
+              edits: [{ oldText: "absent", newText: "new" }],
+            }),
+            call("bash", { command: longCommand, background: true }),
+          ],
+          { stopReason: "toolUse" },
+        );
+      }
+      if (m?.role === "toolResult") return reply("Waiting for task.");
+      return reply(text.startsWith("Background task ") ? "Observed cancellation." : "Ack.");
+    }),
+  });
+  try {
+    const p = f.project;
+    const a = await startTicket(p, { title: "Checks", prompt: "Run checks." });
+    await waitFor(
+      async () =>
+        (await p.tickets.entries(a.id, {}, 50)).items.some((e) =>
+          e.model?.some((m) => m.role === "assistant" && messageText(m) === "Waiting for task."),
+        ),
+      "waiting",
+    );
+    await p.harness.waitForIdle(BACKGROUND_CONTEXT);
+    const waiting = await p.tickets.get(a.id);
+    assert.equal(waiting.status, "running");
+    assert.equal(waiting.report, undefined);
+    await p.backgroundTasks.kill({ kind: "ticket", ticketId: a.id }, "task-1");
+    await waitFor(() => isProjectQuiet(p), "normal task wake");
+    const final = await p.tickets.get(a.id);
+    assert.equal(final.report?.text, "Observed cancellation.");
+    assert.deepEqual(final.report?.editedPaths, ["done.md"]);
+  } finally {
+    await f.close();
+  }
+});
