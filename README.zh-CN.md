@@ -2,18 +2,18 @@
 
 [English](README.md) | **简体中文**
 
-一个主动型智能体：把长耗时工作交给后台 Worker 执行，你可以随时观察和引导它们，Eevee 只在必要时打扰你。
+Eevee 是一个主动型智能体。你和 Router 讨论目标，Worker 在后台处理耗时的任务。Eevee 只在需要你做决定时打扰你。
 
-你只需与一个 Router 对话，它负责将工作规划为包含 Markdown 正文与结构化 TODO 清单的 Ticket，并发给在后台并发运行的专属 Worker 执行。Worker 会把进展、勾选的 TODO 和结果写回 Ticket。你可以随时打开任意 Ticket，查看运行记录与任务日志、发送引导或中止它。Eevee 基于 [Pi Durable](https://github.com/earendil-works/pi) 构建。
+Eevee 基于 [Pi Durable](https://github.com/earendil-works/pi) 构建。
 
 ## 特性
 
-- **Router、Ticket 与 Worker**：Router 可以自己调研和修改代码，负责共创 Ticket 与统筹调度；每个 Ticket 由一个专属 Worker 在后台并发执行，运行结束后进入 `review`，由 Router 或你关闭。
-- **可观测、可介入**：起草或编辑 Ticket，实时查看、引导或中止任意 Ticket 的运行与后台任务。
-- **今日**：每天一页大纲，随手记录想法和待办，与 Router 共享。
-- **项目**：每个项目可绑定多个工作目录，拥有独立的项目记忆与持久会话库。
-- **模型与 MCP**：通过 Web UI 管理命名模型 Profile（`Quick`、`Balanced`、`Precise`）、供应商、模型、MCP 服务器与技能。
-- **本地 Engine**：由单一后台进程在 `127.0.0.1` 提供同源 Web UI，无需登录。
+- **协作**：Router 把工作拆成工单（Ticket），安排多个 Worker 并行处理，再汇总结果。
+- **观测**：打开任意 Ticket 查看进展和日志，随时补充要求、调整方向或叫停任务。
+- **今日**：每天一页大纲，随手记下想法和待办，挑一条和 Router 展开讨论。
+- **项目**：把相关的工作目录放在同一个项目里。每个项目都有自己的对话、记忆和今日大纲。
+- **模型**：为 Router 和 Worker 分别选择模型，也可以为单个 Ticket 指定模型配置。
+- **扩展**：通过 MCP 连接常用工具和服务，用技能（Skills）复用日常工作流程。
 
 ## 快速开始
 
@@ -21,22 +21,25 @@
 
 ```bash
 npm install -g @astralyn/eevee --ignore-scripts
+ev
 ```
 
-然后启动 Engine 并打开 Web UI：
+在浏览器中创建项目，选择工作目录，然后在设置中配置模型。试着问 Router：
 
-```bash
-ev                      # 启动本地 Engine 并打开 Web UI（也可用 ev start）
-ev open                 # 在浏览器中打开 Web UI
-ev status               # 显示本地 Engine 地址、PID 与版本（支持 --json）
-ev logs -f              # 查看或实时跟踪 Engine 守护进程日志
-ev restart              # 重启 Engine（默认不重新打开浏览器，可加 --open）
-ev doctor               # 检查 Node、数据目录、崩溃记录与 Engine 就绪状态
-ev update               # 从 npm 更新 @astralyn/eevee（可加 --check 仅检查）
-ev stop                 # 优雅停止 Engine
-```
+> 我想了解这个项目是怎么启动的，应该从哪些文件读起？
 
-开发与调试时使用 `ev start --foreground`，在前台运行 Engine。Engine 数据默认位于 `~/.eevee`，可通过 `EEVEE_HOME` 覆盖。项目与设置在 Web UI 中管理。
+### 常用命令
+
+| 命令 | 用途 |
+| --- | --- |
+| `ev` 或 `ev start` | 启动 Eevee 并打开浏览器 |
+| `ev open` | 打开 Web 界面 |
+| `ev status` | 查看运行状态，支持 `--json` |
+| `ev logs -f` | 实时查看日志 |
+| `ev restart` | 重启 Eevee，加 `--open` 可同时打开浏览器 |
+| `ev doctor` | 诊断本地环境问题 |
+| `ev update` | 更新 Eevee，用 `ev update --check` 检查可用更新 |
+| `ev stop` | 停止 Eevee |
 
 ## 开发
 
@@ -44,16 +47,18 @@ ev stop                 # 优雅停止 Engine
 git clone https://github.com/ming-kang/Eevee.git
 cd Eevee
 npm install --ignore-scripts
-npm run build          # TypeScript Project References、Web UI 与 npm 单包全量构建
-npm run check          # 依赖检查、架构边界检查、typecheck、lint 与测试
-npm run dev -- status  # 直接从源码运行 CLI
-npm run dev:web        # 启动 Web UI Vite 开发服务器（代理至本机 Engine）
+npm run build          # 构建 Eevee
+npm run check          # 运行检查和测试
+npm run dev -- status  # 从源码运行 CLI
+npm run dev:web        # 启动 Web 开发服务器
 ```
+
+调试时可用 `ev start --foreground` 在前台运行 Engine。数据默认保存在 `~/.eevee`，可通过 `EEVEE_HOME` 指定其他目录。
 
 ## 文档
 
-- [设计文档](DESIGN.md)：愿景、原则与核心概念
-- [架构文档](docs/architecture.md)：包划分、依赖边界、角色扩展装配与构建方式
+- [设计](DESIGN.md)：愿景、原则与核心概念
+- [架构](docs/architecture.md)：项目结构、依赖边界与构建方式
 
 ## License
 

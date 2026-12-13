@@ -52,7 +52,7 @@ function removedToolNames(filter: ReturnType<typeof resolveRoleToolFilters>["too
   return (filter?.remove ?? []).map((tool) => tool.name);
 }
 
-test("Router and Worker use coding tools, tasks, and cached compaction in prompt-cache extension order", () => {
+test("Role extension candidates preserve prompt-cache order before tool policy", () => {
   assert.deepEqual(ROUTER_EXTENSIONS, [
     AGENT_EXTENSIONS.codingTools,
     AGENT_EXTENSIONS.codemode,
@@ -73,7 +73,7 @@ test("Router and Worker use coding tools, tasks, and cached compaction in prompt
   ]);
   assert.equal(new Set<string>(WORKER_EXTENSIONS).has(MEMORY_EXTENSION), false);
   assert.equal(new Set<string>(WORKER_EXTENSIONS).has(AGENT_EXTENSIONS.readonlyTools), false);
-  assert.deepEqual(ROUTER_COLLAB_TOOLS, ["ticket", "note", "ask_user"]);
+  assert.deepEqual(ROUTER_COLLAB_TOOLS, ["ticket", "today", "ask_user"]);
   assert.deepEqual(WORKER_COLLAB_TOOLS, ["ticket"]);
 });
 
@@ -108,17 +108,17 @@ test("resolveRoleExtensions appends installed MCP extensions named by the MCP so
     registry.install(defineExtension({ name }));
   }
   const mcp = { extensionNamesFor: () => ["eevee.mcp", "eevee.mcp.alpha", "eevee.mcp.missing"] };
+  const allRouterTools = {
+    snapshot: registry.snapshot(),
+    toolPolicy: { router: { codemode: true } },
+  };
 
   assert.deepEqual(
-    resolveRoleExtensions("router", { snapshot: registry.snapshot(), mcp }).map(
-      (extension) => extension.name,
-    ),
+    resolveRoleExtensions("router", { ...allRouterTools, mcp }).map((extension) => extension.name),
     [BASE_EXTENSION, ...ROUTER_EXTENSIONS, "eevee.mcp", "eevee.mcp.alpha"],
   );
   assert.deepEqual(
-    resolveRoleExtensions("router", { snapshot: registry.snapshot() }).map(
-      (extension) => extension.name,
-    ),
+    resolveRoleExtensions("router", allRouterTools).map((extension) => extension.name),
     [BASE_EXTENSION, ...ROUTER_EXTENSIONS],
   );
   const perRoleRegistry = createRegistry();
@@ -166,10 +166,30 @@ test("codemode serves Router and Worker and searches can be called without adver
   const registry = policyRegistry();
   registry.install(createCodemodeExtension());
   const selection = { snapshot: registry.snapshot() };
-  const router = resolveRoleExtensions("router", selection);
+  const routerDefault = resolveRoleExtensions("router", selection);
+  assert.equal(
+    routerDefault.some((extension) => extension.tools?.some((tool) => tool.name === "codemode")),
+    false,
+  );
+  const defaultFilters = resolveRoleToolFilters("router", routerDefault);
+  assert.deepEqual(removedToolNames(defaultFilters.tools), [
+    "write",
+    "edit",
+    "bash",
+    "powershell",
+    "ls",
+    "find",
+    "grep",
+  ]);
+  assert.equal(defaultFilters.modelTools, null);
+  const routerPolicy = { router: { codemode: true } };
+  const router = resolveRoleExtensions("router", { ...selection, toolPolicy: routerPolicy });
   const worker = resolveRoleExtensions("worker", selection);
   assert.ok(router.some((extension) => extension.tools?.some((tool) => tool.name === "codemode")));
   assert.ok(worker.some((extension) => extension.tools?.some((tool) => tool.name === "codemode")));
+  const routerFilters = resolveRoleToolFilters("router", router, routerPolicy);
+  assert.deepEqual(removedToolNames(routerFilters.tools), ["write", "edit", "bash", "powershell"]);
+  assert.deepEqual(removedToolNames(routerFilters.modelTools), ["ls", "find", "grep"]);
   const filters = resolveRoleToolFilters("worker", worker);
   assert.deepEqual(removedToolNames(filters.tools), ["powershell"]);
   assert.deepEqual(removedToolNames(filters.modelTools), ["ls", "find", "grep"]);

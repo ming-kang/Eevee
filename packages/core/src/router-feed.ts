@@ -5,12 +5,12 @@ import {
   ROOT_CONVERSATION_ID,
   type Tx,
 } from "@earendil-works/pi-durable";
-import type { EeveeEventOf, TicketReportNoticeData } from "@eevee/protocol";
+import { type EeveeEventOf, progressSummary, type TicketReportNoticeData } from "@eevee/protocol";
 import { type StoredTicket, TicketsDoc } from "./docs.ts";
 import { appendEvents, EventsDoc, RouterOutboxDoc, type RouterOutboxEntry } from "./events.ts";
 import { admitNotice, ticketReportContent, ticketReportHeading } from "./notice.ts";
 import { SerialPass } from "./serial-pass.ts";
-import { formatEditedPaths, MAX_REPORT_CHARS } from "./worker-report.ts";
+import { formatEditedPaths, formatOpenTodos, MAX_REPORT_CHARS } from "./worker-report.ts";
 
 export const REPORT_WINDOW_MS = 350;
 export const MAX_REPORTS_PER_NOTICE = 8;
@@ -45,8 +45,17 @@ function reportBody(ticket: StoredTicket | undefined, event: RunEnded): string {
   const text = report.slice(0, MAX_REPORT_CHARS) || "(empty final reply)";
   const suffix =
     report.length > MAX_REPORT_CHARS ? "\n\n[Truncated; read the Ticket for the full report.]" : "";
-  const edited = formatEditedPaths(ticket?.report?.editedPaths ?? []);
-  return `\n\n${text}${suffix}${edited === "" ? "" : `\n\n${edited}`}`;
+  const open = formatOpenTodos(ticket?.todos ?? []);
+  const progress =
+    outcome === "blocked"
+      ? progressSummary(ticket?.progress?.replace(/\s+/g, " ").trim())
+      : undefined;
+  const parts = [text + suffix, open];
+  if (progress !== undefined && !text.replace(/\s+/g, " ").includes(progress)) {
+    parts.push(`Progress: ${progress}`);
+  }
+  parts.push(formatEditedPaths(ticket?.report?.editedPaths ?? []));
+  return `\n\n${parts.filter(Boolean).join("\n\n")}`;
 }
 
 export class RouterFeed {

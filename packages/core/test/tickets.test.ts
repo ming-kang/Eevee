@@ -31,8 +31,9 @@ import { appendEvents, RouterOutboxDoc } from "../src/events.ts";
 import { openProject } from "../src/index.ts";
 import { admitNotice, ticketReportContent, ticketReportHeading } from "../src/notice.ts";
 import { createTicketInTx } from "../src/ticket-ops.ts";
-import { formatEditedPaths } from "../src/worker-report.ts";
+import { formatEditedPaths, formatOpenTodos } from "../src/worker-report.ts";
 import {
+  conversationEntries,
   createProjectConfigCell,
   fauxResponses,
   isProjectQuiet,
@@ -409,6 +410,7 @@ test("edited path tail never exceeds one KiB, including UTF-8 paths and omitted 
 test("Ticket lifecycle: draft, send with brief, Worker progress, review, resume, done, and delete", async () => {
   let primary = "";
   let secondary = "";
+  const ticketToolResults: string[] = [];
   const responder: FauxResponseFactory = (context) => {
     const latest = lastNonSystem(context);
     const text = latest ? messageText(latest) : "";
@@ -425,6 +427,12 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, resume,
       );
     }
     if (latest?.role === "toolResult" && latest.toolName === "ticket") {
+      ticketToolResults.push(JSON.stringify(latest));
+      if (ticketToolResults.length === 1) {
+        return fauxAssistantMessage([fauxToolCall("ticket", { action: "read" })], {
+          stopReason: "toolUse",
+        });
+      }
       return fauxAssistantMessage("Initial ticket work done.");
     }
     if (latest?.role === "user" && text.includes("Check one more thing")) {
@@ -485,7 +493,7 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, resume,
           (message) =>
             message.role === "user" &&
             messageText(message) ===
-              `<ticket id="${manual.id}" title="Draft outline">\nCollect citations from both directories\n</ticket>\n\nCheck one more thing`,
+              '<ticket title="Draft outline">\nCollect citations from both directories\n</ticket>\n\nCheck one more thing',
         ),
       ),
     );
@@ -508,6 +516,11 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, resume,
     assert.equal(finished.todos[0]?.done, true);
     assert.equal(finished.report?.text, "Initial ticket work done.");
     assert.ok(finished.run);
+    assert.equal(ticketToolResults.length, 2);
+    for (const result of ticketToolResults) assert.ok(!result.includes(verify.id));
+    assert.ok(ticketToolResults[0]?.includes("Updated. Open to-dos: none."));
+    assert.ok(ticketToolResults[1]?.includes("Progress: Checked primary and secondary folders."));
+    assert.ok(ticketToolResults[1]?.includes("- [x] t1 Compare baseline.csv"));
 
     const workerConv = await project.harness.conversation(
       finished.run.conversationId as ConversationId,
@@ -597,56 +610,167 @@ test("Ticket profiles persist, clear, and choose the Worker model when the run s
   }
 });
 
-test("converting a Today line creates a draft Ticket and mentions it in one commit", async () => {
+test("Today lines mention existing Tickets without creating or starting them", async () => {
   const fixture = await openTestProject({
-    prefix: "eevee-today-convert-",
-    projectId: "today-convert",
-    config: { title: "Convert" },
+    prefix: "eevee-today-mention-",
+    projectId: "today-mention",
+    config: { title: "Mention" },
   });
   const project = fixture.project;
   const seen: EeveeEvent[] = [];
   const unsubscribe = project.subscribeEvents({ event: (event) => seen.push(event) });
   try {
-    const parent = await project.today.edit(undefined, { text: "Ship the release notes" });
-    const parentId = parent.nodes[0]?.id;
-    assert.ok(parentId);
-    const withChild = await project.today.edit(undefined, { parentId, text: "Collect merged PRs" });
-    assert.equal(withChild.nodes.length, 2);
-    const before = await project.snapshot(BACKGROUND_CONTEXT);
-    await assert.rejects(
-      project.today.convert(undefined, {
-        nodeId: parentId,
-        expectedRevision: withChild.revision - 1,
-      }),
-    );
-    const { page, ticket } = await project.today.convert(undefined, {
-      nodeId: parentId,
-      expectedRevision: withChild.revision,
+    const ticket = await project.tickets.create({
+      title: "Ship the release notes",
+      todos: [{ text: "Collect merged PRs" }],
     });
-    assert.equal(ticket.status, "draft");
-    assert.equal(ticket.title, "Ship the release notes");
-    assert.match(ticket.body, /Collect merged PRs/);
+    const before = await project.snapshot(BACKGROUND_CONTEXT);
+    const added = await project.today.edit(undefined, { text: `Release @${ticket.id}` });
+    const lineId = added.nodes[0]?.id;
+    assert.ok(lineId);
+    const withChild = await project.today.edit(undefined, {
+      parentId: lineId,
+      text: "Collect merged PRs",
+      todo: "done",
+    });
     assert.deepEqual(
-      page.nodes.map(({ id, text }) => [id, text]),
-      [[parentId, `@${ticket.id}`]],
+      withChild.nodes.map((node) => [node.text, node.todo, node.parentId]),
+      [
+        [`Release @${ticket.id}`, undefined, undefined],
+        ["Collect merged PRs", "done", lineId],
+      ],
     );
     const after = await project.snapshot(BACKGROUND_CONTEXT);
     await waitFor(async () => (seen.at(-1)?.seq ?? 0) >= after.seq, "event feed to catch up");
-    const added = seen.filter((event) => event.seq > before.seq && event.seq <= after.seq);
-    const types = added.map((event) => event.type);
-    assert.ok(types.includes("ticket.created"));
+    const types = seen.filter((event) => event.seq > before.seq).map((event) => event.type);
     assert.ok(types.includes("today.changed"));
     assert.ok(types.includes("ticket.mentioned"));
-    const seqs = added.map((event) => event.seq);
-    assert.deepEqual(
-      seqs,
-      seqs.map((_, index) => before.seq + 1 + index),
-    );
-    const folded = added.reduce(applyEvent, before);
+    for (const type of ["ticket.created", "ticket.status", "run.started"] as const) {
+      assert.ok(!types.includes(type), type);
+    }
+    const folded = seen.filter((event) => event.seq > before.seq).reduce(applyEvent, before);
     assert.deepEqual(stateWithoutRouter(folded), stateWithoutRouter(after));
-    assert.equal(after.tickets.find((item) => item.id === ticket.id)?.status, "draft");
+    const unchanged = await project.tickets.get(ticket.id);
+    assert.equal(unchanged.status, "draft");
+    assert.equal(unchanged.run, undefined);
+    assert.deepEqual(
+      unchanged.todos.map((todo) => todo.done),
+      [false],
+    );
+    assert.equal((await project.tickets.list()).length, 1);
   } finally {
     unsubscribe();
+    await fixture.close();
+  }
+});
+
+test("blocked reports name open to-dos and the progress blocker exactly once", async () => {
+  let workerReplies = 0;
+  const fixture = await openTestProject({
+    prefix: "eevee-ticket-blocked-",
+    projectId: "ticket-blocked",
+    responses: fauxResponses((context) => {
+      const last = lastNonSystem(context);
+      const text = last ? messageText(last) : "";
+      if (text.includes("<ticket ")) {
+        return fauxAssistantMessage(
+          [
+            fauxToolCall("ticket", {
+              action: "update",
+              progress: text.includes("second") ? "Needing credentials" : "Waiting for API key",
+              outcome: "blocked",
+            }),
+          ],
+          { stopReason: "toolUse" },
+        );
+      }
+      if (last?.role === "toolResult" && last.toolName === "ticket") {
+        workerReplies += 1;
+        return fauxAssistantMessage(
+          workerReplies === 1
+            ? "I need the API key to continue."
+            : "Needing credentials, so I cannot continue.",
+        );
+      }
+      return fauxAssistantMessage("ack");
+    }, 16),
+  });
+  const project = fixture.project;
+  try {
+    const first = await project.tickets.create({
+      title: "Need key",
+      todos: [{ text: "Get the key" }],
+    });
+    await project.tickets.send(first.id, "go");
+    await waitFor(
+      async () => (await project.tickets.get(first.id)).status === "blocked",
+      "first blocked",
+    );
+    const second = await project.tickets.create({
+      title: "Need key, second",
+      todos: [{ text: "Get credentials" }],
+    });
+    await project.tickets.send(second.id, "go");
+    await waitFor(
+      async () => (await project.tickets.get(second.id)).status === "blocked",
+      "second blocked",
+    );
+    await waitFor(() => isProjectQuiet(project), "project quiet");
+    const notices = (await conversationEntries(project.root))
+      .flatMap((entry) => (entry.kind === NOTICE_ENTRY_KIND ? (entry.model ?? []) : []))
+      .map(messageText);
+    const firstNotice = notices.find((text) => text.includes(`Ticket ${first.id}`));
+    assert.ok(firstNotice);
+    assert.ok(firstNotice.includes("Open to-dos (1/1)"));
+    assert.equal(firstNotice.split("Waiting for API key").length - 1, 1);
+    assert.ok(firstNotice.includes("Progress: Waiting for API key"));
+    const secondNotice = notices.find((text) => text.includes(`Ticket ${second.id}`));
+    assert.ok(secondNotice);
+    assert.equal(secondNotice.split("Needing credentials").length - 1, 1);
+    assert.ok(!secondNotice.includes("Progress:"));
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("formatOpenTodos counts open work and caps the named to-dos", () => {
+  const todo = (n: number) => ({ id: `t${n}`, text: `task ${n}`, done: false });
+  assert.equal(formatOpenTodos([]), "");
+  assert.equal(formatOpenTodos([{ id: "t1", text: "done thing", done: true }]), "");
+  assert.equal(
+    formatOpenTodos([todo(1), { id: "t9", text: "done", done: true }, todo(3)]),
+    "Open to-dos (2/3): t1 task 1; t3 task 3",
+  );
+  assert.equal(
+    formatOpenTodos([todo(1), todo(2), todo(3), todo(4), todo(5)]),
+    "Open to-dos (5/5): t1 task 1; t2 task 2; t3 task 3; +2 more",
+  );
+});
+
+test("today edit applies the supplied to-do state to top-level added lines only", async () => {
+  const fixture = await openTestProject({
+    prefix: "eevee-today-todo-",
+    projectId: "today-todo",
+    config: { title: "To-do edit" },
+  });
+  const project = fixture.project;
+  try {
+    const page = await project.today.edit(undefined, {
+      text: "  one\r\n    nested\r\n  - [x] kept\r\n  - plain bullet\r\n  - [ ] explicit",
+      todo: "todo",
+    });
+    assert.deepEqual(
+      page.nodes.map((node) => [node.text, node.todo]),
+      [
+        ["one", "todo"],
+        ["nested", undefined],
+        ["kept", "done"],
+        ["plain bullet", "todo"],
+        ["explicit", "todo"],
+      ],
+    );
+    assert.equal(page.nodes[1]?.parentId, page.nodes[0]?.id);
+  } finally {
     await fixture.close();
   }
 });

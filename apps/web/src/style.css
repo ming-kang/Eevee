@@ -1198,6 +1198,7 @@
   .today-jump input[type="date"] { @apply h-7 w-8 cursor-pointer px-1.5 py-1 text-xs; color: transparent; }
   .today-jump input[type="date"]::-webkit-datetime-edit { display: none; }
   .today-jump input[type="date"]::-webkit-calendar-picker-indicator { @apply m-0 cursor-pointer; }
+  .today-day { container-type: inline-size; }
   .today-day:not([data-primary="true"]) { @apply mt-5 border-t border-line pt-3; }
   .today-day-header { @apply mb-1.5 flex items-baseline gap-3; }
   .today-day-header h3 { @apply text-sm text-muted tabular-nums; }
@@ -1209,7 +1210,16 @@
   .today-fold[aria-expanded="true"]:not(:hover) { background: transparent; }
   .today-row input[type="checkbox"] { @apply mt-2; }
   .today-row > input[type="checkbox"]:first-child { @apply mx-2; }
-  input.today-text { @apply rounded-md border-0 px-1.5 py-1.5 text-sm; background: transparent; }
+  .today-text-line { @apply flex min-w-0 items-center; }
+  input.today-text { @apply min-w-0 flex-1 rounded-md border-0 px-1.5 py-1.5 text-sm; background: transparent; }
+  .today-text-line .today-mention { @apply min-w-0 flex-1 max-w-none justify-start px-1.5 py-1.5 text-sm; }
+  .today-line-action { @apply size-7 shrink-0 text-subtle opacity-0 transition-opacity; }
+  .today-row:hover .today-line-action, .today-row:focus-within .today-line-action { @apply opacity-100; }
+  @media (hover: none) { .today-line-action { @apply opacity-100; } }
+  @container (max-width: 28rem) { .today-row { flex-wrap: wrap; } }
+  @media (hover: none) {
+    @container (max-width: 28rem) { .today-actions { flex-basis: 100%; justify-content: flex-end; } }
+  }
   input.today-text:focus { background: var(--ev-control-bg); }
   input.today-text[data-done="true"] { @apply text-subtle line-through; }
   .today-actions { @apply flex shrink-0 items-center opacity-0 transition-opacity; }
@@ -1221,7 +1231,8 @@
     background: var(--ev-input);
   }
   .today-add:focus-within { border-color: var(--ev-border-strong); }
-  .today-add-icon { @apply mt-1.5 ml-1 size-4 shrink-0 text-subtle; }
+  .today-add .today-add-icon { @apply mt-0.5 ml-0.5 size-7 shrink-0 self-start rounded-full text-subtle; }
+  .today-add .today-add-icon[aria-pressed="true"] { @apply text-accent; }
   .today-add textarea { @apply max-h-48 min-w-0 grow resize-none border-0 bg-transparent px-1 py-1 text-sm shadow-none focus-visible:outline-none; field-sizing: content; }
   .today-add .icon { @apply size-7 shrink-0 self-end rounded-full; corner-shape: round; }
   .today-focus { @apply mb-2 flex flex-wrap items-center gap-1 text-xs text-muted; }

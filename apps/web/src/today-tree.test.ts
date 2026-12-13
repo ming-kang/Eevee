@@ -5,6 +5,8 @@ import {
   earlierTodayDates,
   formatDay,
   indentPlacement,
+  linkedTodayTicket,
+  nextTodayTodo,
   outdentPlacement,
   todayMentions,
   todayRows,
@@ -103,4 +105,20 @@ test("formats day labels without the year unless it differs from today", () => {
   ];
   for (const [date, locale, options, expected] of cases)
     assert.equal(formatDay(date, locale, options), expected);
+});
+
+test("nextTodayTodo cycles plain, to-do and done", () => {
+  assert.equal(nextTodayTodo(undefined), "todo");
+  assert.equal(nextTodayTodo("todo"), "done");
+  assert.equal(nextTodayTodo("done"), null);
+});
+
+test("linkedTodayTicket resolves only a whole-line @mention, not stale or mixed text", () => {
+  const tickets = [{ id: "tk-0a1b2c3d" }, { id: "tk-4e5f6a7b" }];
+  assert.equal(linkedTodayTicket("@tk-0a1b2c3d", tickets), tickets[0]);
+  assert.equal(linkedTodayTicket("@tk-ffffffff", tickets), undefined);
+  assert.equal(linkedTodayTicket("@tk-0a1b2c3d later", tickets), undefined);
+  assert.equal(linkedTodayTicket("see @tk-0a1b2c3d", tickets), undefined);
+  assert.equal(linkedTodayTicket("plain", tickets), undefined);
+  assert.equal(linkedTodayTicket("@tk-0a1b2c3d @tk-4e5f6a7b", tickets), undefined);
 });

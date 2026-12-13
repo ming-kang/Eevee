@@ -2,18 +2,18 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-A proactive agent that delegates long-running work to background Workers you can watch and steer, and only interrupts you when it matters.
+Eevee is a proactive agent. Talk through your goals with the Router while Workers handle time-consuming tasks in the background. Eevee checks in when it needs a decision from you.
 
-You talk to a single Router, which shapes work into Tickets (with Markdown specifications and structured TODO checklists) and sends each Ticket to a dedicated Worker running in parallel in the background. The Worker writes progress, checked TODOs and its outcome back onto the Ticket. You can open any Ticket at any time to read its run transcript and task logs, send it guidance, or stop it. Eevee is built on [Pi Durable](https://github.com/earendil-works/pi).
+Eevee is built on [Pi Durable](https://github.com/earendil-works/pi).
 
 ## Features
 
-- **Router, Tickets, and Workers**: the Router researches and changes code itself, co-creates Tickets and coordinates work while dedicated Workers run in parallel in the background, one per Ticket. Finished runs land in `review` until the Router or you close them.
-- **Observable and steerable**: draft or edit Tickets, and inspect, guide, or stop any Ticket's run or background task in real time.
-- **Today**: one outline page per day for quick thoughts and to-dos, shared with the Router.
-- **Projects**: each project can bind multiple working directories and has its own memory and durable session store.
-- **Models and MCP**: configure named model profiles (`Quick`, `Balanced`, `Precise`), providers, models, MCP servers, and skills from the Web UI.
-- **Local Engine**: one background process serving the same-origin Web UI on `127.0.0.1`, with no sign-in required.
+- **Collaboration**: The Router breaks work into Tickets, assigns them to Workers in parallel, and brings the results together.
+- **Progress**: Open any Ticket to follow progress, read logs, give new instructions, or stop the work.
+- **Today**: Jot down ideas and to-dos in a daily outline. Pick any line to discuss with the Router.
+- **Projects**: Group related directories into a project. Each project has its own conversations, memory, and daily outlines.
+- **Models**: Choose separate models for the Router and Workers, or pick a model profile for a specific Ticket.
+- **Extensions**: Connect your tools and services through MCP and turn recurring workflows into reusable Skills.
 
 ## Getting Started
 
@@ -21,22 +21,25 @@ Requires Node.js 26 or later.
 
 ```bash
 npm install -g @astralyn/eevee --ignore-scripts
+ev
 ```
 
-Then start the Engine and open the Web UI:
+In your browser, create a project, select a working directory, and configure your models in Settings. Try asking the Router:
 
-```bash
-ev                      # start the local Engine and open the Web UI (also: ev start)
-ev open                 # open the Web UI in your browser
-ev status               # show the local Engine address, PID, and version (supports --json)
-ev logs -f              # view or follow the Engine daemon log
-ev restart              # restart the Engine without reopening the browser (use --open to open)
-ev doctor               # check Node, data directory, crashes, and Engine readiness
-ev update               # update @astralyn/eevee from npm (use --check to inspect only)
-ev stop                 # stop the Engine gracefully
-```
+> I want to understand how this project starts up. Which files should I read first?
 
-Use `ev start --foreground` while developing or debugging to run the Engine in the foreground. Engine data lives in `~/.eevee` by default; override it with `EEVEE_HOME`. Create projects and manage settings in the Web UI.
+### Common Commands
+
+| Command | Purpose |
+| --- | --- |
+| `ev` or `ev start` | Start Eevee and open it in your browser |
+| `ev open` | Open the web interface |
+| `ev status` | Show the current status; add `--json` for JSON output |
+| `ev logs -f` | Follow the logs |
+| `ev restart` | Restart Eevee; add `--open` to open it in your browser |
+| `ev doctor` | Diagnose local setup issues |
+| `ev update` | Update Eevee, or use `ev update --check` to check for updates |
+| `ev stop` | Stop Eevee |
 
 ## Development
 
@@ -44,16 +47,18 @@ Use `ev start --foreground` while developing or debugging to run the Engine in t
 git clone https://github.com/ming-kang/Eevee.git
 cd Eevee
 npm install --ignore-scripts
-npm run build          # full build of TypeScript project references, Web UI, and npm bundle
-npm run check          # dependency and boundary checks, typecheck, lint, and tests
-npm run dev -- status  # run the CLI directly from source
-npm run dev:web        # start the Web UI Vite dev server (proxies to the local Engine)
+npm run build          # Build Eevee
+npm run check          # Run checks and tests
+npm run dev -- status  # Run the CLI from source
+npm run dev:web        # Start the web development server
 ```
+
+For debugging, run the Engine in the foreground with `ev start --foreground`. Eevee stores data in `~/.eevee` by default. Set `EEVEE_HOME` to use another directory.
 
 ## Documentation
 
-- [Design](DESIGN.md): vision, principles, and core concepts
-- [Architecture](docs/architecture.md): packages, dependency boundaries, role extension assembly, and builds
+- [Design](DESIGN.md): Vision, principles, and core concepts
+- [Architecture](docs/architecture.md): Project structure, dependency boundaries, and builds
 
 ## License
 

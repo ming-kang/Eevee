@@ -20,41 +20,14 @@ import {
   extractFileOps,
   withToolPromptMeta,
 } from "@eevee/agent";
-import { clipText, REPORT_PREVIEW_CHARS, type Ticket, TicketResponseSchema } from "@eevee/protocol";
+import { clipText, REPORT_PREVIEW_CHARS, TicketContentSchema } from "@eevee/protocol";
 import { TicketRunDoc, TicketsDoc } from "../docs.ts";
 import { appendEvents, ticketEvent } from "../events.ts";
 import type { ProjectConfig } from "../project-config.ts";
 import { bumpRevision } from "../revision.ts";
 import { DEFAULT_WORKER_INSTRUCTIONS, WORKER_EXTENSION, WORKER_PREAMBLE } from "../roles.ts";
-import { workerReadTicket, workerUpdateTicket } from "../ticket-ops.ts";
-import { formatEditedPaths } from "../worker-report.ts";
-import { projectToolError, singleLine, toolErrorResult, toolResult } from "./tool-result.ts";
-
-export function formatTicketText(ticket: Ticket): string {
-  const lines = [
-    `${ticket.id} | [${ticket.status}] ${singleLine(ticket.title)} | profile=${ticket.profile ?? "default"}`,
-  ];
-  if (ticket.body.trim() !== "") lines.push("", ticket.body);
-  if (ticket.todos.length > 0) {
-    lines.push("", "To-dos:");
-    for (const todo of ticket.todos)
-      lines.push(`- [${todo.done ? "x" : " "}] ${todo.id} ${todo.text}`);
-  }
-  if (ticket.progress) lines.push("", `Progress: ${ticket.progress}`);
-  if (ticket.run?.failure !== undefined) {
-    lines.push("", `Failure: ${ticket.run.failure.reason}`);
-    if (ticket.run.failure.detail) lines.push(ticket.run.failure.detail);
-  }
-  if (ticket.activeTasks > 0 || ticket.failedTasks > 0) {
-    lines.push("", `Background tasks: ${ticket.activeTasks} running, ${ticket.failedTasks} failed`);
-  }
-  if (ticket.report !== undefined) {
-    lines.push("", "Report:", ticket.report.text || "(empty final reply)");
-    const edited = formatEditedPaths(ticket.report.editedPaths);
-    if (edited !== "") lines.push("", edited);
-  }
-  return lines.join("\n");
-}
+import { formatTicketBrief, workerReadTicket, workerUpdateTicket } from "../ticket-ops.ts";
+import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
 
 export function createWorkerExtension(deps: { readonly config: () => ProjectConfig }) {
   const ticketTool = withToolPromptMeta(
@@ -80,12 +53,12 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
           }),
         ),
       }),
-      structuredOutputSchema: TicketResponseSchema,
+      structuredOutputSchema: obj({ ticket: TicketContentSchema }),
       execute: async (args, api, context) => {
         try {
           if (args.action === "read") {
             const ticket = await workerReadTicket(api, api.conversationId, context);
-            return toolResult(formatTicketText(ticket), { ticket });
+            return toolResult(formatTicketBrief(ticket), { ticket });
           }
           if (
             args.progress === undefined &&
@@ -110,7 +83,7 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
           );
           const open = ticket.todos.filter((todo) => !todo.done).map((todo) => todo.id);
           return toolResult(
-            `Updated ${ticket.id}. Open to-dos: ${open.join(", ") || "none"}.` +
+            `Updated. Open to-dos: ${open.join(", ") || "none"}.` +
               (args.outcome === undefined ? "" : ` Outcome: ${args.outcome}.`),
             { ticket },
           );

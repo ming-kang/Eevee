@@ -23,8 +23,6 @@ import {
   type AnswerInboxRequest,
   type CompactConversationRequest,
   type CompactConversationResponse,
-  type ConvertTodayNodeRequest,
-  type ConvertTodayNodeResponse,
   type CreateProjectRequest,
   type CreateTicketRequest,
   type DeleteProjectResponse,
@@ -170,11 +168,6 @@ export type ProjectsHandle = {
   listToday(projectId: string): Promise<ListTodayResponse>;
   getToday(projectId: string, date: string): Promise<TodayPageResponse>;
   editToday(projectId: string, date: string, input: EditTodayRequest): Promise<TodayPageResponse>;
-  convertToday(
-    projectId: string,
-    date: string,
-    input: ConvertTodayNodeRequest,
-  ): Promise<ConvertTodayNodeResponse>;
   searchToday(
     projectId: string,
     params: { readonly query?: string; readonly todo?: string },
@@ -601,8 +594,6 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       inProject(deps, projectId, async (handle) => ({
         page: await handle.today.edit(date, input),
       })),
-    convertToday: (projectId, date, input) =>
-      inProject(deps, projectId, (handle) => handle.today.convert(date, input)),
     searchToday: guardAsync(assertOpen, async (projectId, params) => {
       const validated = parseQueryParams(SearchTodayQuerySchema, params);
       return inProject(deps, projectId, async (handle) => ({

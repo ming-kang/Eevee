@@ -37,7 +37,6 @@ import type {
 import type {
   AnswerInboxRequest,
   CompactConversationResponse,
-  ConvertTodayNodeRequest,
   CreateTicketRequest,
   DeleteRequest,
   EditTodayRequest,
@@ -95,14 +94,7 @@ import {
   type TaskOwner,
 } from "./task-ops.ts";
 import { deleteTicket, listTickets, markTicketSeen, readTicket } from "./ticket-ops.ts";
-import {
-  convertTodayNode,
-  editToday,
-  listTodaySummaries,
-  readTodayPage,
-  searchToday,
-  type TodayConvertResult,
-} from "./today-ops.ts";
+import { editToday, listTodaySummaries, readTodayPage, searchToday } from "./today-ops.ts";
 import type { DailyUsageBucket, TicketUsageTotals } from "./usage.ts";
 import type { AssertReadyFn } from "./worker-launcher.ts";
 
@@ -189,11 +181,6 @@ export type ProjectTodayHandle = {
   list(context?: Context): Promise<TodaySummary[]>;
   get(date?: string, context?: Context): Promise<TodayPage>;
   edit(date: string | undefined, input: EditTodayRequest, context?: Context): Promise<TodayPage>;
-  convert(
-    date: string | undefined,
-    input: ConvertTodayNodeRequest,
-    context?: Context,
-  ): Promise<TodayConvertResult>;
   search(
     input: { readonly query?: string; readonly todo?: TodayTodoState },
     context?: Context,
@@ -285,8 +272,6 @@ export type ProjectHandle = {
   close(): Promise<void>;
 };
 
-export const CONVERTED_TICKET_PROMPT = "Start on this Ticket.";
-
 export async function openProject(storage: Storage, deps: OpenProjectDeps): Promise<ProjectHandle> {
   const runtime = new ProjectRuntime(deps);
   const { harness, root } = await runtime.start(storage);
@@ -328,14 +313,6 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     get: (date, context = BACKGROUND_CONTEXT) => readTodayPage(harness, date, context),
     edit: async (date, input, context = BACKGROUND_CONTEXT) =>
       (await editToday(harness, date, input, context)).page,
-    convert: async (date, input, context = BACKGROUND_CONTEXT) => {
-      const result = await convertTodayNode(harness, date, input, context);
-      if (input.send !== true) return result;
-      const ticket = await runtime.sendTicket(result.ticket.id, CONVERTED_TICKET_PROMPT, context, {
-        by: "user",
-      });
-      return { page: result.page, ticket };
-    },
     search: (input, context = BACKGROUND_CONTEXT) => searchToday(harness, input, context),
   };
 

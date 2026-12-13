@@ -1,6 +1,4 @@
 import {
-  type ConvertTodayNodeRequest,
-  ConvertTodayNodeResponseSchema,
   type EditTodayRequest,
   ListTodayResponseSchema,
   SearchTodayResponseSchema,
@@ -35,18 +33,6 @@ export function createTodayClient(transport: HttpTransport) {
       transport.patch(
         `${base(projectId)}/${encodeURIComponent(date)}`,
         TodayPageResponseSchema,
-        input,
-        signal,
-      ),
-    convertTodayNode: (
-      projectId: string,
-      date: string,
-      input: ConvertTodayNodeRequest,
-      signal?: AbortSignal,
-    ) =>
-      transport.post(
-        `${base(projectId)}/${encodeURIComponent(date)}/convert`,
-        ConvertTodayNodeResponseSchema,
         input,
         signal,
       ),

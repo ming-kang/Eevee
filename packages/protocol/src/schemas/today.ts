@@ -10,7 +10,6 @@ import {
   type Static,
   str,
 } from "@earendil-works/pi-schema";
-import { TicketSchema } from "./ticket.ts";
 
 export const TodayDateSchema = str({ pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" });
 export type TodayDate = Static<typeof TodayDateSchema>;
@@ -74,13 +73,3 @@ export type TodaySearchMatch = Static<typeof TodaySearchMatchSchema>;
 
 export const SearchTodayResponseSchema = obj({ matches: arr(TodaySearchMatchSchema) });
 export type SearchTodayResponse = Static<typeof SearchTodayResponseSchema>;
-
-export const ConvertTodayNodeRequestSchema = obj({
-  nodeId: TodayNodeIdSchema,
-  send: opt(bool()),
-  expectedRevision: opt(TodayRevisionSchema),
-});
-export type ConvertTodayNodeRequest = Static<typeof ConvertTodayNodeRequestSchema>;
-
-export const ConvertTodayNodeResponseSchema = obj({ page: TodayPageSchema, ticket: TicketSchema });
-export type ConvertTodayNodeResponse = Static<typeof ConvertTodayNodeResponseSchema>;

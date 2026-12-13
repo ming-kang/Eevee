@@ -1,4 +1,4 @@
-import type { TodayNode } from "@eevee/protocol";
+import type { TodayNode, TodayTodoState } from "@eevee/protocol";
 
 type TodayRow = {
   readonly node: TodayNode;
@@ -105,6 +105,21 @@ export function outdentPlacement(
     node?.parentId === undefined ? undefined : nodes.find((item) => item.id === node.parentId);
   if (!parent) return undefined;
   return { parentId: parent.parentId ?? null, after: parent.id };
+}
+
+export function nextTodayTodo(todo: TodayNode["todo"]): TodayTodoState | null {
+  return todo === undefined ? "todo" : todo === "todo" ? "done" : null;
+}
+
+export function linkedTodayTicket<T extends { readonly id: string }>(
+  text: string,
+  tickets: readonly T[],
+): T | undefined {
+  if (!text.startsWith("@")) return undefined;
+  const [id] = todayMentions(text);
+  return id !== undefined && text === `@${id}`
+    ? tickets.find((ticket) => ticket.id === id)
+    : undefined;
 }
 
 export function earlierTodayDates(

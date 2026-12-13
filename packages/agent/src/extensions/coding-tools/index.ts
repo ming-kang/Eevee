@@ -42,7 +42,7 @@ function readTool(images: ImageProcessor | undefined, guard?: ReturnType<typeof 
   return withToolPromptMeta(guard?.read(read) ?? read, {
     promptSnippet: "Read file contents",
     promptGuidelines: [
-      "Use read to inspect files before changing them, and instead of cat or sed.",
+      "Use read to inspect files directly.",
       "Use offset and limit for large files instead of loading them whole.",
     ],
   });

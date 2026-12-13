@@ -113,7 +113,7 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
     assert.ok(allTools.length >= 21, `expected at least 21 built-in tools, got ${allTools.length}`);
     for (const tool of allTools) {
       assertProviderCompatibleTool(tool);
-      if (["ticket", "note"].includes(tool.name)) {
+      if (["ticket", "today"].includes(tool.name)) {
         const parameters = tool.parameters;
         assert.ok(isRecord(parameters) && isRecord(parameters.properties));
         for (const [field, schema] of Object.entries(parameters.properties)) {
@@ -124,6 +124,28 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
         }
       }
     }
+    const properties = (name: string, tools: readonly ToolRegistration[]) => {
+      const tool = tools.find((item) => item.name === name);
+      assert.ok(tool && isRecord(tool.parameters) && isRecord(tool.parameters.properties));
+      return tool.parameters.properties;
+    };
+    const actions = (schema: unknown) => (isRecord(schema) ? schema.enum : undefined);
+    assert.deepEqual(actions(properties("ticket", router.tools ?? []).action), [
+      "list",
+      "read",
+      "update",
+      "send",
+    ]);
+    assert.deepEqual(actions(properties("today", router.tools ?? []).action), [
+      "read",
+      "search",
+      "edit",
+    ]);
+    assert.equal(
+      (router.tools ?? []).some((tool) => tool.name === "note"),
+      false,
+    );
+    assert.equal("ticketId" in properties("ticket", worker.tools ?? []), false);
   } finally {
     await mcpView.close();
     await pool.close();

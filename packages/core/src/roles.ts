@@ -8,7 +8,7 @@ import type {
 } from "@earendil-works/pi-durable";
 import { AGENT_EXTENSIONS, BASE_EXTENSION, type ModelChoice } from "@eevee/agent";
 import { MEMORY_EXTENSION } from "@eevee/memory";
-import { DEFAULT_DISABLED_TOOLS, type ModelProfile } from "@eevee/protocol";
+import { DEFAULT_DISABLED_TOOLS, type ModelProfile, TOGGLEABLE_TOOLS } from "@eevee/protocol";
 import type { McpToolSource } from "./mcp-source.ts";
 
 export const ROUTER_EXTENSION = "eevee.router";
@@ -33,7 +33,7 @@ export const WORKER_EXTENSIONS = [
   WORKER_EXTENSION,
 ] as const;
 
-export const ROUTER_COLLAB_TOOLS = ["ticket", "note", "ask_user"] as const;
+export const ROUTER_COLLAB_TOOLS = ["ticket", "today", "ask_user"] as const;
 
 export const WORKER_COLLAB_TOOLS = ["ticket"] as const;
 
@@ -47,6 +47,18 @@ export type ToolPolicy = {
 };
 
 export { DEFAULT_DISABLED_TOOLS };
+
+const ROUTER_DISABLED_TOOLS: ReadonlySet<string> = new Set(
+  TOGGLEABLE_TOOLS.filter((name) => name !== "read"),
+);
+const WORKER_DISABLED_TOOLS: ReadonlySet<string> = new Set(DEFAULT_DISABLED_TOOLS);
+
+function toolEnabled(role: WorkerRole, name: string, policy?: ToolPolicy): boolean {
+  return (
+    policy?.[role]?.[name] ??
+    !(role === "router" ? ROUTER_DISABLED_TOOLS : WORKER_DISABLED_TOOLS).has(name)
+  );
+}
 
 export type RoleSelection = {
   readonly snapshot: RegistrySnapshot;
@@ -62,22 +74,21 @@ export type RoleAgentOptions = RoleSelection & {
 };
 
 export const ROUTER_PREAMBLE =
-  "You are Router, the user's primary collaborator. Research and change code directly, keep today's notes with the user, shape larger work into Tickets and send each Ticket to its Worker, and use Inbox for decisions that need the user.";
+  "You are Router, the user's primary collaborator. Discuss goals, coordinate Tickets and explain results. Workers execute work in the project workspaces.";
 
 export const WORKER_PREAMBLE =
-  "You are the Worker for one Ticket. Complete it in the bound workspaces and report concisely.";
+  "You are the Worker for one Ticket. Execute the assignment in the bound workspaces and report to the Router.";
 
-export const DEFAULT_ROUTER_INSTRUCTIONS = `Keep synthesis and communication in your own hands. Notes are shared only with the user.
-Research and small changes are yours to do directly; open a Ticket when the work should run in parallel, will take a long time, or deserves its own tracking.
-While a Ticket is running, avoid changing the files it is working on.
-A Ticket's Worker reports when its run ends; check review Tickets and close them with update status: done, and answer blocked ones with send.
-Check Today with note read at the start of a session, when the today line says it changed, and before suggesting what to do next.
-Your replies, the user's messages, Inbox answers, and Worker reports are remembered; tool calls and file contents are not. State conclusions, decisions, and the results of your own direct changes in your reply.
-When delegating work that depends on another Ticket, write the dependency and the condition to resume into the Ticket body or to-dos, and ask the Worker to name delivered paths and the Ticket it serves.
-After a compaction or restart, read <opening> or ticket list and check a Ticket with ticket read before sending it again; never resend work that is running or done.
-Use memory for past discussion and delivered reports; Tickets, the Inbox, Notes, and the workspace hold the current state.`;
+export const DEFAULT_ROUTER_INSTRUCTIONS = `Answer conversation and planning requests directly. Use the user's language. Read a referenced file or skill when needed; delegate workspace investigation, changes and verification to Workers.
+Use today to read or edit the user's daily outline. A line or a quote is context, not an instruction to start work. Read the relevant subtree when needed and leave the outline intact unless the user asks for edits.
+Use ticket update without an id to draft new work. Write the goal, relevant context, constraints and acceptance checks in your own words. Workers have independent sessions and do not see this chat or Today. Split independent work and avoid overlapping edits.
+Use ticket send with the Ticket id and a message to start, steer or resume its Worker. After compaction or restart, check <opening> or ticket list and read the relevant Ticket before acting. Do not duplicate running or completed work.
+A Worker reports when its run ends. Do not poll. Check the result against the request, including any open to-dos, before closing a review Ticket as done. Resolve blockers or send corrections on the same Ticket; use Inbox only for decisions that need the user.
+Memory recalls the conversation, Inbox answers and delivered reports, not tool calls or file contents. State decisions, handoffs and verified outcomes in chat. Check Tickets, Inbox and Today for current state.`;
 
-export const DEFAULT_WORKER_INSTRUCTIONS = `Read your Ticket with ticket read, tick its to-dos and keep progress current with ticket update. If you cannot continue, set outcome: blocked, put the reason in progress, and finish your reply. Your final reply goes to the Router; name the files you delivered and any Ticket you worked for.`;
+export const DEFAULT_WORKER_INSTRUCTIONS = `Start from the supplied Ticket brief and latest guidance. Use ticket read if the spec changes or context is missing. Inspect relevant files before editing, follow project instructions, preserve unrelated changes and verify the result with focused checks.
+Use ticket update to tick completed to-dos and record meaningful progress. If blocked, set outcome: blocked, explain why in progress and finish with the specific decision or input needed.
+Your final reply is the Router's report. Lead with the outcome, name delivered paths and state what you verified, what failed or was not run, and any remaining risks. Omit raw logs.`;
 
 export function parseModelSpec(spec: string, models: Models): ModelChoice | undefined {
   const separator = spec.indexOf("/");
@@ -102,6 +113,12 @@ export function resolveRoleExtensions(role: WorkerRole, selection: RoleSelection
 
   add(BASE_EXTENSION);
   for (const name of role === "router" ? ROUTER_EXTENSIONS : WORKER_EXTENSIONS) {
+    if (
+      name === AGENT_EXTENSIONS.codemode &&
+      !toolEnabled(role, "codemode", selection.toolPolicy)
+    ) {
+      continue;
+    }
     add(name);
   }
   for (const name of selection.mcp?.extensionNamesFor(role) ?? []) add(name);
@@ -121,20 +138,15 @@ export function resolveRoleToolFilters(
     for (const tool of extension.tools ?? []) registered.set(tool.name, tool);
   }
 
-  const disabled = new Set<string>(DEFAULT_DISABLED_TOOLS);
-  const overrides = role === "router" ? policy?.router : policy?.worker;
+  const overrides = policy?.[role];
+  const disabled = new Set(
+    [...registered.keys()].filter((name) => !toolEnabled(role, name, policy)),
+  );
   const nestedOnly = new Set<string>();
-  if (
-    overrides?.codemode !== false &&
-    extensions.some((extension) => extension.name === AGENT_EXTENSIONS.codemode)
-  ) {
+  if (!disabled.has("codemode") && registered.has("codemode")) {
     for (const name of ["ls", "find", "grep"]) {
       if (overrides?.[name] === undefined && disabled.delete(name)) nestedOnly.add(name);
     }
-  }
-  for (const [name, enabled] of Object.entries(overrides ?? {})) {
-    if (enabled) disabled.delete(name);
-    else disabled.add(name);
   }
 
   const remove = [...registered.values()].filter((tool) => disabled.has(tool.name));

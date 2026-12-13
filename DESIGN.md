@@ -19,9 +19,9 @@ Eevee 是一个面向长期工作的 Personal Agent：主对话保持清醒，�
 | 概念 | 代码名 | 定义 |
 |:-:|:-:|---|
 | 项目 | `Project` | 独立工作单元，可绑定多个本地目录，拥有独立的项目记忆、会话、今日页、黑板便笺 |
-| 调度者 | `Router` | 项目的主对话入口，挂载森林记忆，可以自己调研和改代码，负责讨论协作、维护黑板、把 Ticket 发给 Worker 与提问 |
-| 今日 | `Today` | 每天一页的大纲，随手记录想法与待办，Router 通过 `note` 读写 |
+| 调度者 | `Router` | 项目的主对话入口，挂载森林记忆，负责与用户讨论和决策、派发 Ticket、验收 Worker 交付并向用户反馈 |
+| 今日 | `Today` | 每天一页的大纲，随手记录想法与待办，Router 通过 `today` 读写 |
 | 便笺 | `Ticket` | 贴在黑板上的任务便笺，承载规格、待办、进展与结果，状态为 draft、running、review、blocked、stopped、failed、done 等 |
-| 执行者 | `Worker` | 一个 Ticket 的执行会话，途中把进展写回 Ticket，运行结束时向 Router 提交报告 |
+| 执行者 | `Worker` | 一个 Ticket 的执行会话，在项目工作区内完成调研、改动与验证，途中把进展写回 Ticket，运行结束时向 Router 提交报告 |
 | 收件箱 | `Inbox` | 统一承载需要用户拍板或关注的高影响事项 |
 | 忆者 | `Dreamer` | 在后台将 Router 会话整理为森林记忆 |

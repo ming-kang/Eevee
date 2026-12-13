@@ -73,12 +73,18 @@ export const TicketRunSchema = obj({
 });
 export type TicketRun = Static<typeof TicketRunSchema>;
 
-export const TicketSchema = obj({
-  id: TicketIdSchema,
+const ticketContentFields = {
   title: str({ minLength: 1 }),
   body: str(),
   todos: arr(TicketTodoSchema),
   progress: opt(str()),
+};
+export const TicketContentSchema = obj(ticketContentFields);
+export type TicketContent = Static<typeof TicketContentSchema>;
+
+export const TicketSchema = obj({
+  id: TicketIdSchema,
+  ...ticketContentFields,
   profile: opt(str({ minLength: 1 })),
   status: TicketStatusSchema,
   report: opt(TicketReportSchema),

@@ -4,6 +4,7 @@ import type {
   TodayNode,
   TodayPage,
   TodaySummary,
+  TodayTodoState,
 } from "@eevee/protocol";
 import { EeveeApiError } from "@eevee/protocol/client";
 import {
@@ -12,21 +13,25 @@ import {
   CalendarArrowUp,
   ChevronRight,
   Focus,
-  KanbanSquare,
+  List,
+  ListTodo,
+  Pencil,
   Plus,
-  Send,
+  Quote,
   Trash2,
 } from "lucide-react";
 import { memo, useCallback, useEffect, useState } from "react";
 import { api, useAction, useQuery } from "./api.ts";
 import { TicketStatus } from "./board-shared.tsx";
+import { createCompositionGuard } from "./composition-guard.ts";
 import { useI18n } from "./i18n.tsx";
-import { showToast } from "./toast.tsx";
 import {
   earlierTodayDates,
   formatDay,
   indentPlacement,
+  linkedTodayTicket,
   localTodayDate,
+  nextTodayTodo,
   outdentPlacement,
   todayMentions,
   todayPath,
@@ -38,16 +43,43 @@ import { Empty, ErrorLine } from "./ui.tsx";
 
 const EARLIER_DAYS_STEP = 7;
 
+function TodayTicketLink({
+  ticket,
+  openTicket,
+}: {
+  ticket: TicketSummary;
+  openTicket?: (ticketId: string) => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="today-mention"
+      title={ticket.title}
+      disabled={!openTicket}
+      onClick={() => openTicket?.(ticket.id)}
+    >
+      <span className="truncate">{ticket.title}</span>
+      <TicketStatus status={ticket.status} />
+    </button>
+  );
+}
+
 function TodayText({
   node,
   disabled,
   save,
+  linkedTicket,
+  openTicket,
+  quote,
   indent,
   outdent,
 }: {
   node: TodayNode;
   disabled: boolean;
-  save: (text: string) => void;
+  save: (text: string, todo?: TodayTodoState | null) => void;
+  linkedTicket?: TicketSummary;
+  openTicket?: (ticketId: string) => void;
+  quote?: (text: string) => void;
   indent: () => void;
   outdent: () => void;
 }) {
@@ -55,6 +87,8 @@ function TodayText({
   const [text, setText] = useState(node.text);
   const [base, setBase] = useState(node.text);
   const [conflict, setConflict] = useState<string>();
+  const [editingLink, setEditingLink] = useState(false);
+  const [compositionGuard] = useState(() => createCompositionGuard());
   if (node.text !== base) {
     const outcome = todayTextConflict(base, text, node.text);
     setBase(node.text);
@@ -65,40 +99,111 @@ function TodayText({
       setConflict(node.text);
     }
   }
+  const showLink =
+    linkedTicket !== undefined && !editingLink && text === node.text && conflict === undefined;
+  const linkInput = useCallback(
+    (input: HTMLInputElement | null) => {
+      if (input !== null && editingLink) {
+        input.focus();
+        input.select();
+      }
+    },
+    [editingLink],
+  );
   const commit = () => {
-    if (conflict !== undefined) return;
+    setEditingLink(false);
+    if (conflict !== undefined || disabled) return;
     const next = text.trim();
     if (!next) setText(node.text);
     else if (next !== node.text) save(next);
   };
   return (
     <span className="today-text-wrap">
-      <input
-        className="today-text"
-        name={`today-${node.id}`}
-        aria-label={t("Note text")}
-        value={text}
-        disabled={disabled}
-        data-done={node.todo === "done" || undefined}
-        data-conflict={conflict !== undefined || undefined}
-        onChange={(event) => setText(event.target.value)}
-        onBlur={commit}
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return;
-          if (event.key === "Enter") {
-            event.preventDefault();
-            event.currentTarget.blur();
-          } else if (event.key === "Escape") {
-            event.preventDefault();
-            setText(node.text);
-            setConflict(undefined);
-          } else if (event.key === "Tab" && conflict === undefined && text.trim() === node.text) {
-            event.preventDefault();
-            if (event.shiftKey) outdent();
-            else indent();
-          }
-        }}
-      />
+      <span className="today-text-line">
+        {showLink && linkedTicket !== undefined ? (
+          <TodayTicketLink ticket={linkedTicket} openTicket={openTicket} />
+        ) : (
+          <input
+            ref={linkInput}
+            className="today-text"
+            name={`today-${node.id}`}
+            aria-label={t("Note text")}
+            value={text}
+            readOnly={disabled}
+            data-done={node.todo === "done" || undefined}
+            data-conflict={conflict !== undefined || undefined}
+            onChange={(event) => setText(event.target.value)}
+            onBlur={commit}
+            onCompositionEnd={() => compositionGuard.markCompositionEnd()}
+            onKeyDown={(event) => {
+              if (compositionGuard.swallowKeyDown(event.key)) {
+                event.preventDefault();
+                return;
+              }
+              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+              if (disabled) return;
+              if (event.key === "Enter") {
+                event.preventDefault();
+                if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey) {
+                  const next = text.trim();
+                  if (next && conflict === undefined) save(next, nextTodayTodo(node.todo));
+                } else {
+                  event.currentTarget.blur();
+                }
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                setText(node.text);
+                setConflict(undefined);
+                setEditingLink(false);
+              } else if (
+                event.key === "Tab" &&
+                conflict === undefined &&
+                text.trim() === node.text
+              ) {
+                event.preventDefault();
+                if (event.shiftKey) outdent();
+                else indent();
+              }
+            }}
+          />
+        )}
+        {showLink && (
+          <button
+            type="button"
+            className="icon today-line-action"
+            aria-label={t("Edit note link")}
+            title={t("Edit note link")}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => setEditingLink(true)}
+          >
+            <Pencil />
+          </button>
+        )}
+        <button
+          type="button"
+          className="icon today-line-action"
+          aria-label={t(node.todo === undefined ? "Make to-do" : "Remove checkbox")}
+          title={t(node.todo === undefined ? "Make to-do" : "Remove checkbox")}
+          disabled={disabled || conflict !== undefined || text.trim() === ""}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => save(text.trim(), node.todo === undefined ? "todo" : null)}
+        >
+          {node.todo === undefined ? <ListTodo /> : <List />}
+        </button>
+        {quote && (
+          <button
+            type="button"
+            className="icon today-line-action"
+            title={t("Quote in chat")}
+            aria-label={t("Quote in chat")}
+            disabled={disabled || conflict !== undefined || text.trim() === ""}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => quote(text.trim())}
+          >
+            <Quote />
+          </button>
+        )}
+      </span>
       {conflict !== undefined && (
         <span className="today-conflict" role="status">
           <span>{t("This line just changed elsewhere")}</span>
@@ -145,19 +250,7 @@ function TodayMentions({
       {ids.map((id) => {
         const ticket = tickets.find((item) => item.id === id);
         if (!ticket) return null;
-        return (
-          <button
-            key={id}
-            type="button"
-            className="today-mention"
-            title={ticket.title}
-            disabled={!openTicket}
-            onClick={() => openTicket?.(id)}
-          >
-            <span className="truncate">{ticket.title}</span>
-            <TicketStatus status={ticket.status} />
-          </button>
-        );
+        return <TodayTicketLink key={id} ticket={ticket} openTicket={openTicket} />;
       })}
     </span>
   );
@@ -178,6 +271,7 @@ function TodayDay({
   setFocus,
   tickets,
   openTicket,
+  quote,
 }: {
   projectId: string;
   date: string;
@@ -188,6 +282,7 @@ function TodayDay({
   setFocus: (focus: TodayFocus | undefined) => void;
   tickets: readonly TicketSummary[];
   openTicket?: (ticketId: string) => void;
+  quote?: (text: string) => void;
 }) {
   const { t } = useI18n();
   const [reload, setReload] = useState(0);
@@ -198,6 +293,8 @@ function TodayDay({
   const query = useQuery(load, revision + reload, true);
   const [page, setPage] = useState<TodayPage>();
   const [draft, setDraft] = useState("");
+  const [asTodo, setAsTodo] = useState(false);
+  const [draftGuard] = useState(() => createCompositionGuard());
   const action = useAction();
 
   useEffect(() => {
@@ -226,27 +323,6 @@ function TodayDay({
           if (result.page.date === date) setPage(result.page);
           else setReload((value) => value + 1);
           after?.();
-        } catch (error) {
-          if (error instanceof EeveeApiError && error.status === 409)
-            setReload((value) => value + 1);
-          throw error;
-        }
-      });
-    },
-    [action, projectId, date, page],
-  );
-
-  const convert = useCallback(
-    (nodeId: string, send: boolean) => {
-      void action.run(async () => {
-        try {
-          const result = await api.convertTodayNode(projectId, date, {
-            nodeId,
-            ...(send ? { send: true } : {}),
-            ...(page ? { expectedRevision: page.revision } : {}),
-          });
-          setPage(result.page);
-          showToast("Converted to ticket");
         } catch (error) {
           if (error instanceof EeveeApiError && error.status === 409)
             setReload((value) => value + 1);
@@ -341,14 +417,21 @@ function TodayDay({
                 <TodayText
                   node={node}
                   disabled={action.busy}
-                  save={(text) => edit({ nodeId: node.id, text })}
+                  save={(text, todo) =>
+                    edit({ nodeId: node.id, text, ...(todo === undefined ? {} : { todo }) })
+                  }
+                  linkedTicket={linkedTodayTicket(node.text, tickets)}
+                  openTicket={openTicket}
+                  quote={quote && ((text) => quote(`${text}\nToday ${date} {${node.id}}`))}
                   indent={() => placeAndEdit(node.id, indentPlacement(shown?.nodes ?? [], node.id))}
                   outdent={() =>
                     node.parentId !== focused?.id &&
                     placeAndEdit(node.id, outdentPlacement(shown?.nodes ?? [], node.id))
                   }
                 />
-                <TodayMentions text={node.text} tickets={tickets} openTicket={openTicket} />
+                {linkedTodayTicket(node.text, tickets) === undefined && (
+                  <TodayMentions text={node.text} tickets={tickets} openTicket={openTicket} />
+                )}
                 <span className="today-actions">
                   <button
                     type="button"
@@ -371,30 +454,6 @@ function TodayDay({
                       <CalendarArrowUp />
                     </button>
                   )}
-                  {!todayMentions(node.text).length && (
-                    <>
-                      <button
-                        type="button"
-                        className="icon today-action today-convert"
-                        aria-label={t("Convert to ticket")}
-                        title={t("Convert to ticket")}
-                        disabled={action.busy}
-                        onClick={() => convert(node.id, false)}
-                      >
-                        <KanbanSquare />
-                      </button>
-                      <button
-                        type="button"
-                        className="icon today-action today-convert"
-                        aria-label={t("Convert and send")}
-                        title={t("Convert and send")}
-                        disabled={action.busy}
-                        onClick={() => convert(node.id, true)}
-                      >
-                        <Send />
-                      </button>
-                    </>
-                  )}
                   <button
                     type="button"
                     className="icon today-action today-remove"
@@ -416,21 +475,42 @@ function TodayDay({
           className="today-add"
           onSubmit={(event) => {
             event.preventDefault();
-            if (!draft.trim() || action.busy) return;
-            edit({ text: draft, ...(focused ? { parentId: focused.id } : {}) }, () => setDraft(""));
+            if (!draft.trim() || action.busy || !shown) return;
+            edit(
+              {
+                text: draft,
+                ...(asTodo ? { todo: "todo" as const } : {}),
+                ...(focused ? { parentId: focused.id } : {}),
+              },
+              () => setDraft(""),
+            );
           }}
         >
-          <Plus className="today-add-icon" aria-hidden="true" />
+          <button
+            type="button"
+            className="icon today-add-icon"
+            aria-label={t("Add as to-do")}
+            title={t("Add as to-do")}
+            aria-pressed={asTodo}
+            onClick={() => setAsTodo((value) => !value)}
+          >
+            {asTodo ? <ListTodo /> : <Plus />}
+          </button>
           <textarea
             name="todayDraft"
             aria-label={t("Add to Today")}
             placeholder={t("Add a line…")}
             rows={1}
             value={draft}
-            disabled={action.busy || !shown}
+            readOnly={action.busy || !shown}
             onChange={(event) => setDraft(event.target.value)}
+            onCompositionEnd={() => draftGuard.markCompositionEnd()}
             onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing) return;
+              if (draftGuard.swallowKeyDown(event.key)) {
+                event.preventDefault();
+                return;
+              }
+              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
               if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
                 event.preventDefault();
                 event.currentTarget.form?.requestSubmit();
@@ -461,6 +541,7 @@ export const TodayView = memo(function TodayView({
   tickets = NO_TICKETS,
   openTicket,
   openDate,
+  quote,
 }: {
   projectId: string;
   date: string;
@@ -468,6 +549,7 @@ export const TodayView = memo(function TodayView({
   tickets?: readonly TicketSummary[];
   openTicket?: (ticketId: string) => void;
   openDate?: (date: string) => void;
+  quote?: (text: string) => void;
 }) {
   const { t, locale } = useI18n();
   const [focus, setFocus] = useState<TodayFocus>();
@@ -476,7 +558,7 @@ export const TodayView = memo(function TodayView({
   const heading = formatDay(date, locale, { today, weekday: true });
   const revisionOf = (day: string) => pages.find((page) => page.date === day)?.revision;
   const earlier = focus ? [] : earlierTodayDates(pages, date);
-  const dayProps = { projectId, today, setFocus, tickets, openTicket };
+  const dayProps = { projectId, today, setFocus, tickets, openTicket, quote };
 
   return (
     <section className="today-view scroll" aria-label={t("Today {date}", { date })}>

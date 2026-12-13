@@ -813,6 +813,7 @@ export function Documents({
                   pages={today}
                   tickets={tickets}
                   openTicket={openTicket}
+                  quote={quote}
                   openDate={(next) =>
                     setDocuments((current) =>
                       replaceDocumentTab(current, id, { kind: "today", date: next }),

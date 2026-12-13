@@ -21,10 +21,11 @@ import {
   waitFor,
 } from "./project-fixture.ts";
 
-test("Router note and ticket tools validate parameters and execute end-to-end", async () => {
+test("Router today and ticket tools validate parameters and execute end-to-end", async () => {
   let step = 0;
   let createdTicketId = "";
   let noteId = "";
+  let revision = -1;
 
   const responder: FauxResponseFactory = (context) => {
     const last = lastNonSystem(context);
@@ -40,8 +41,10 @@ test("Router note and ticket tools validate parameters and execute end-to-end", 
       if (message.toolName === "ticket") {
         createdTicketId = /^Created draft (tk-\w+) \|/.exec(text)?.[1] ?? createdTicketId;
       }
-      if (message.toolName === "note") {
+      if (message.toolName === "today") {
         noteId = /^Added (n-\w+)/.exec(text)?.[1] ?? noteId;
+        const added = /^Added n-\w+ on \S+ \(revision (\d+)\)/.exec(text)?.[1];
+        if (added !== undefined) revision = Number(added);
       }
     }
     if (last?.role === "user" && messageText(last).includes("worker-complete")) {
@@ -52,8 +55,8 @@ test("Router note and ticket tools validate parameters and execute end-to-end", 
       case 0:
         return fauxAssistantMessage(
           [
-            fauxToolCall("note", { action: "read" }),
-            fauxToolCall("note", { action: "edit", text: "- [ ] Plan v1" }),
+            fauxToolCall("today", { action: "read" }),
+            fauxToolCall("today", { action: "edit", text: "- [ ] Plan v1" }),
             fauxToolCall("ticket", { action: "update" }),
             fauxToolCall("ticket", {
               action: "update",
@@ -67,7 +70,14 @@ test("Router note and ticket tools validate parameters and execute end-to-end", 
       case 1:
         return fauxAssistantMessage(
           [
-            fauxToolCall("note", { action: "edit", nodeId: noteId, text: "Plan v2", todo: "done" }),
+            fauxToolCall("today", { action: "edit", text: "Overwrite", expectedRevision: 0 }),
+            fauxToolCall("today", {
+              action: "edit",
+              nodeId: noteId,
+              text: "Plan v2",
+              todo: "done",
+              expectedRevision: revision,
+            }),
             fauxToolCall("ticket", { action: "update", ticketId: createdTicketId, profile: "" }),
             fauxToolCall("ticket", { action: "send", ticketId: createdTicketId }),
           ],
@@ -87,8 +97,8 @@ test("Router note and ticket tools validate parameters and execute end-to-end", 
       case 3:
         return fauxAssistantMessage(
           [
-            fauxToolCall("note", { action: "search", query: "plan" }),
-            fauxToolCall("note", { action: "search", todo: "none" }),
+            fauxToolCall("today", { action: "search", query: "plan" }),
+            fauxToolCall("today", { action: "search", todo: "none" }),
             fauxToolCall("ticket", { action: "list" }),
             fauxToolCall("ticket", { action: "read", ticketId: "bad-id" }),
             fauxToolCall("ticket", { action: "read", ticketId: createdTicketId }),
@@ -153,11 +163,12 @@ test("Router note and ticket tools validate parameters and execute end-to-end", 
         ),
         text,
       );
-    hasResult("note", false, "Notes for ");
+    hasResult("today", false, "Today ");
     hasResult("ticket", true, "title is required to create a Ticket.");
     hasResult("ticket", true, "message is required when action='send'.");
-    hasResult("note", true, "todo can be 'todo' or 'done' when searching.");
-    hasResult("note", false, `[x] Plan v2 {${noteId}}`);
+    hasResult("today", true, "todo can be 'todo' or 'done' when searching.");
+    hasResult("today", true, "changed since revision 0");
+    hasResult("today", false, `[x] Plan v2 {${noteId}}`);
     assert.ok(
       toolResults.some(
         (entry) =>

@@ -14,7 +14,7 @@ import {
 } from "@eevee/protocol";
 import { formatModelProfiles, type ProjectConfig } from "../project-config.ts";
 import { DEFAULT_ROUTER_INSTRUCTIONS, ROUTER_EXTENSION, ROUTER_PREAMBLE } from "../roles.ts";
-import { listTickets, readTicket } from "../ticket-ops.ts";
+import { formatTicketBody, listTickets, readTicket } from "../ticket-ops.ts";
 import {
   editToday,
   formatTodayOutline,
@@ -23,9 +23,9 @@ import {
   routerTodayLine,
   searchToday,
 } from "../today-ops.ts";
+import { formatEditedPaths } from "../worker-report.ts";
 import { createAskUserTool } from "./ask-user.ts";
 import { projectToolError, singleLine, toolErrorResult, toolResult } from "./tool-result.ts";
-import { formatTicketText } from "./worker.ts";
 
 const ticketLabel = (ticket: Ticket) => {
   const open = ticket.todos.filter((todo) => !todo.done).length;
@@ -39,6 +39,27 @@ const ticketLabel = (ticket: Ticket) => {
       : "";
   return `${ticket.id} | [${ticket.status}] ${singleLine(ticket.title)}${todos}${tasks}`;
 };
+
+export function formatTicketText(ticket: Ticket): string {
+  const lines = [
+    `${ticket.id} | [${ticket.status}] ${singleLine(ticket.title)} | profile=${ticket.profile ?? "default"}`,
+  ];
+  const body = formatTicketBody(ticket);
+  if (body) lines.push("", body);
+  if (ticket.run?.failure !== undefined) {
+    lines.push("", `Failure: ${ticket.run.failure.reason}`);
+    if (ticket.run.failure.detail) lines.push(ticket.run.failure.detail);
+  }
+  if (ticket.activeTasks > 0 || ticket.failedTasks > 0) {
+    lines.push("", `Background tasks: ${ticket.activeTasks} running, ${ticket.failedTasks} failed`);
+  }
+  if (ticket.report !== undefined) {
+    lines.push("", "Report:", ticket.report.text || "(empty final reply)");
+    const edited = formatEditedPaths(ticket.report.editedPaths);
+    if (edited !== "") lines.push("", edited);
+  }
+  return lines.join("\n");
+}
 
 const SEND_HINT = "Send it with action='send' to start its Worker.";
 
@@ -186,27 +207,31 @@ export function createRouterExtension(deps: RouterTicketDeps) {
     { promptSnippet: "List, read, create, update or send Tickets" },
   );
 
-  const noteTool = withToolPromptMeta(
+  const todayTool = withToolPromptMeta(
     defineTool({
-      name: "note",
+      name: "today",
       description:
-        "Read, search or edit the day's outline notes shared with the user. Each node has an id like n-1a2b3c4d.",
+        "Read, search or edit Today, the daily outline shared with the user. Each line has a node id like n-1a2b3c4d.",
       parameters: obj({
         action: StringEnum(["read", "search", "edit"] as const, {
-          description: "read a day's notes, search all days, or edit one day's notes",
+          description: "read one day or subtree, search all days, or edit one day",
         }),
         date: opt(str({ description: "Day as YYYY-MM-DD (default: today)" })),
         nodeId: opt(
-          str({
-            description:
-              "read: show only this node's subtree; edit: the node to change (omit to add)",
+          str({ description: "read: show this subtree; edit: line to change (omit to add)" }),
+        ),
+        expectedRevision: opt(
+          int({
+            minimum: 0,
+            description: "edit: guard against changes since the page revision returned by read",
           }),
         ),
         depth: opt(int({ minimum: 0, description: "read: how many levels below the top to show" })),
         query: opt(str({ description: "search: text to find" })),
         todo: opt(
           StringEnum(["todo", "done", "none"] as const, {
-            description: "search: filter by to-do state; edit: set to-do state (none removes it)",
+            description:
+              "search: filter by to-do state; edit: set to-do state (none removes it; applies to top-level added lines)",
           }),
         ),
         parentId: opt(str({ description: 'edit: parent node id, or "" for the top level' })),
@@ -230,13 +255,13 @@ export function createRouterExtension(deps: RouterTicketDeps) {
           switch (args.action) {
             case "read": {
               const page = await readTodayPage(api, args.date, context);
-              await markRouterTodayRead(api, page, context);
               const outline = formatTodayOutline(page, {
                 ...(args.nodeId === undefined ? {} : { nodeId: args.nodeId }),
                 ...(args.depth === undefined ? {} : { depth: args.depth }),
               });
+              await markRouterTodayRead(api, page, context);
               return toolResult(
-                `Notes for ${page.date} (revision ${page.revision}):\n${outline || "(empty)"}`,
+                `Today ${page.date} (revision ${page.revision}):\n${outline || "(empty)"}`,
                 { page },
               );
             }
@@ -268,6 +293,9 @@ export function createRouterExtension(deps: RouterTicketDeps) {
                 args.date,
                 {
                   ...(args.nodeId === undefined ? {} : { nodeId: args.nodeId }),
+                  ...(args.expectedRevision === undefined
+                    ? {}
+                    : { expectedRevision: args.expectedRevision }),
                   ...(args.parentId === undefined ? {} : { parentId: args.parentId || null }),
                   ...(args.after === undefined ? {} : { after: args.after || null }),
                   ...(args.text === undefined ? {} : { text: args.text }),
@@ -292,12 +320,12 @@ export function createRouterExtension(deps: RouterTicketDeps) {
         }
       },
     }),
-    { promptSnippet: "Read, search or edit the day's notes shared with the user" },
+    { promptSnippet: "Read, search or edit the shared Today outline" },
   );
 
   return defineExtension({
     name: ROUTER_EXTENSION,
-    tools: [ticketTool, noteTool, createAskUserTool()],
+    tools: [ticketTool, todayTool, createAskUserTool()],
     sections: [
       section("project", () => {
         const { title, workspaces } = config();

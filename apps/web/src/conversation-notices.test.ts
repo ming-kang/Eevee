@@ -41,6 +41,15 @@ test("summarizeWork groups by activity counting distinct files, and distinguishe
     "Created 1 ticket, updated 1 ticket, messaged 1 ticket",
   );
   assert.equal(
+    summarizeWork([
+      step("m", "memory", { action: "search", query: "deploy" }),
+      step("t1", "today", { action: "read" }),
+      step("t2", "note", { action: "search", query: "plan" }),
+      step("t3", "today", { action: "edit", text: "Plan" }),
+    ]),
+    "Checked memory, checked Today, updated Today",
+  );
+  assert.equal(
     failedSteps([step("a", "bash", {}, "failed"), { kind: "thought", key: "t", text: "Retry" }]),
     1,
   );

@@ -42,9 +42,10 @@ function stepActivity(step: Pick<ToolStep, "key" | "name" | "args">): Activity {
     case "tool_search":
       return { category: "search", done: "Searched files" };
     case "note":
+    case "today":
       return action === "edit"
-        ? { category: "note-edit", done: "Updated notes" }
-        : { category: "note-read", done: "Checked notes" };
+        ? { category: "today-edit", done: "Updated Today" }
+        : { category: "today-read", done: "Checked Today" };
     case "ticket": {
       const ticketId = text(args, "ticketId");
       if (action === "update" && !ticketId && text(args, "title"))
@@ -79,6 +80,8 @@ function stepActivity(step: Pick<ToolStep, "key" | "name" | "args">): Activity {
             subject: text(args, "taskId") ?? step.key,
           }
         : { category: "task-read", done: "Checked tasks" };
+    case "memory":
+      return { category: "memory", done: "Checked memory" };
     case "ask_user":
       return { category: "ask", done: "Asked you" };
     case "codemode":

@@ -5,7 +5,6 @@ import {
   BuiltinModelMatchRequestSchema,
   CompactConversationRequestSchema,
   ConfigBundleSchema,
-  ConvertTodayNodeRequestSchema,
   CreateDirectoryRequestSchema,
   CreateProjectRequestSchema,
   CreateTicketRequestSchema,
@@ -704,15 +703,6 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     }),
     route("GET", "/projects/:projectId/today/:date", async ({ res, params }) => {
       const result = await projects.getToday(params.projectId, params.date);
-      sendJson(res, 200, result, revisionHeaders(result.page.revision));
-    }),
-    route("POST", "/projects/:projectId/today/:date/convert", async ({ req, res, params }) => {
-      const input = await readBody(req, ConvertTodayNodeRequestSchema, "ConvertTodayNodeRequest");
-      const expectedRevision = expectedRevisionFrom(req, input.expectedRevision);
-      const result = await projects.convertToday(params.projectId, params.date, {
-        ...input,
-        ...(expectedRevision === undefined ? {} : { expectedRevision }),
-      });
       sendJson(res, 200, result, revisionHeaders(result.page.revision));
     }),
     route("PATCH", "/projects/:projectId/today/:date", async ({ req, res, params }) => {

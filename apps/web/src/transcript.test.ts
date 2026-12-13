@@ -82,8 +82,11 @@ test("semantic tool summaries and progressive labels, representative per verb", 
     ],
     ["find", { pattern: "*.ts", path: "src" }, "Found files", "*.ts · src"],
     ["ls", {}, "Listed directory", "."],
-    ["note", { action: "search", query: "deploy" }, "Searched notes", "deploy"],
+    ["today", { action: "search", query: "deploy" }, "Searched Today", "deploy"],
+    ["note", { action: "search", query: "deploy" }, "Searched Today", "deploy"],
     ["ticket", { action: "send", ticketId: "tk-1", message: "Go" }, "Sent to ticket", "tk-1 · Go"],
+    ["memory", { action: "search", query: "deploy" }, "Searched memory", "deploy"],
+    ["memory", { action: "zoom", span: "8+2" }, "Read memory", "8+2"],
     ["tasks", { action: "kill", taskId: "job" }, "Killed task", "job"],
     [
       "mcp__docs__read_page",
@@ -109,14 +112,16 @@ test("semantic tool summaries and progressive labels, representative per verb", 
     assert.equal(toolAction(name, { status: "done" }), done);
   }
   assert.equal(
-    toolAction("note", { args: { action: "edit" }, status: "running" }),
-    "Editing notes",
+    toolAction("today", { args: { action: "edit" }, status: "running" }),
+    "Editing Today",
   );
-  assert.equal(toolAction("note", { status: "running" }), "Manage notes");
+  assert.equal(toolAction("note", { args: { action: "read" }, status: "done" }), "Read Today");
+  assert.equal(toolAction("today", { status: "running" }), "Manage Today");
   assert.equal(
     toolAction("read", { args: { path: "src/deep/file.ts" }, status: "running" }),
     "Reading file.ts",
   );
+  assert.equal(toolAction("memory", { status: "running" }), "Recall memory");
   assert.equal(
     toolAction("edit", { args: { path: "src\\deep\\file.ts" }, status: "done" }),
     "Edited file.ts",
@@ -148,6 +153,16 @@ test("file/ticket chips extracted, only the matching legacy file mention removed
     { kind: "file", label: "README.md", detail: "docs/README.md" },
     { kind: "ticket", label: 'Fix "setup"', detail: "tk-1" },
   ]);
+});
+
+test("a Worker brief without a Ticket id becomes a chip and keeps only the guidance", () => {
+  const brief = parseRefs(
+    '<ticket title="Fix &quot;setup&quot;">\nBody\n\nTo-dos:\n- [ ] t1 Run\n</ticket>\n\nGo ahead',
+  );
+  assert.equal(brief.text, "Go ahead");
+  assert.deepEqual(brief.references, [{ kind: "ticket", label: 'Fix "setup"' }]);
+  const malformed = "<ticket>\nBody\n</ticket>\n\nGo";
+  assert.deepEqual(parseRefs(malformed), { text: malformed, references: [] });
 });
 
 test("worker report cards suppress only adjacent echoes", () => {

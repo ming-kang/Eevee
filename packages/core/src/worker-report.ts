@@ -1,7 +1,19 @@
+import { clipText, type TicketTodo } from "@eevee/protocol";
+
 export const MAX_REPORT_CHARS = 4000;
 const MAX_EDITED_BYTES = 1024;
 const EDITED_PREFIX = "Edited (edit/write): ";
 const EDITED_PREFIX_BYTES = Buffer.byteLength(EDITED_PREFIX);
+
+export function formatOpenTodos(todos: readonly TicketTodo[]): string {
+  const open = todos.filter((todo) => !todo.done);
+  if (open.length === 0) return "";
+  const items = open
+    .slice(0, 3)
+    .map((todo) => `${todo.id} ${clipText(todo.text.replace(/\s+/g, " ").trim(), 100)}`);
+  if (open.length > items.length) items.push(`+${open.length - items.length} more`);
+  return `Open to-dos (${open.length}/${todos.length}): ${items.join("; ")}`;
+}
 
 export function formatEditedPaths(paths: readonly string[]): string {
   if (paths.length === 0) return "";

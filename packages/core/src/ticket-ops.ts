@@ -16,6 +16,7 @@ import {
   progressSummary,
   STEER_PREVIEW_CHARS,
   type Ticket,
+  type TicketContent,
   type TicketEditedField,
   type TicketId,
   type TicketStatus,
@@ -60,13 +61,19 @@ const escapeAttribute = (text: string) =>
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
 
-export function toTicket(stored: Readonly<StoredTicket>): Ticket {
+function ticketContent(stored: Readonly<StoredTicket>): TicketContent {
   return {
-    id: stored.id,
     title: stored.title,
     body: stored.body,
     todos: stored.todos.map((todo) => ({ ...todo })),
     ...(stored.progress === undefined ? {} : { progress: stored.progress }),
+  };
+}
+
+export function toTicket(stored: Readonly<StoredTicket>): Ticket {
+  return {
+    id: stored.id,
+    ...ticketContent(stored),
     ...(stored.profile === undefined ? {} : { profile: stored.profile }),
     status: stored.status,
     ...(stored.report === undefined
@@ -246,19 +253,28 @@ export function createTicket(
   return host.commit((tx) => createTicketInTx(tx, input), context);
 }
 
-export function formatTicketBrief(ticket: Readonly<StoredTicket>): string {
-  const lines = [`<ticket id="${ticket.id}" title="${escapeAttribute(ticket.title)}">`];
-  const body = ticket.body.trim();
-  if (body !== "") lines.push(body);
-  if (ticket.todos.length > 0) {
-    if (body !== "") lines.push("");
-    lines.push("To-dos:");
-    for (const todo of ticket.todos) {
-      lines.push(`- [${todo.done ? "x" : " "}] ${todo.id} ${todo.text}`);
-    }
+export function formatTicketBody({ body, todos, progress }: TicketContent): string {
+  const parts = [body.trim()];
+  if (todos.length > 0) {
+    parts.push(
+      [
+        "To-dos:",
+        ...todos.map((todo) => `- [${todo.done ? "x" : " "}] ${todo.id} ${todo.text}`),
+      ].join("\n"),
+    );
   }
-  lines.push("</ticket>");
-  return lines.join("\n");
+  if (progress) parts.push(`Progress: ${progress}`);
+  return parts.filter(Boolean).join("\n\n");
+}
+
+export function formatTicketBrief(ticket: TicketContent): string {
+  return [
+    `<ticket title="${escapeAttribute(ticket.title)}">`,
+    formatTicketBody(ticket),
+    "</ticket>",
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 export async function withdrawTicketMessagesInTx(
@@ -479,7 +495,7 @@ export async function sendTicket(
       ? undefined
       : await harness.conversation(before.run.conversationId as ConversationId, context);
   const fromRouter = options.by === "router";
-  const stored = await harness.commit(async (tx) => {
+  return harness.commit(async (tx) => {
     const ticket = await requireTicketInTx(tx, ticketId);
     if (ticket.status === "stopping") {
       throw new ProjectError(
@@ -565,9 +581,8 @@ export async function sendTicket(
       tx,
       events.map((draft) => ticketEvent(ticket, draft, { revised: true })),
     );
-    return detachTicket(ticket);
+    return toTicket(ticket);
   }, context);
-  return toTicket(stored);
 }
 
 export function deleteTicket(
@@ -619,18 +634,17 @@ async function requireWorkerTicketInTx(tx: Tx, conversationId: number): Promise<
   return ticket;
 }
 
-export async function workerReadTicket(
+export function workerReadTicket(
   host: TicketHost,
   conversationId: number,
   context: Context,
-): Promise<Ticket> {
-  const stored = await host.commit(async (tx) => {
+): Promise<TicketContent> {
+  return host.commit(async (tx) => {
     const ticket = await requireWorkerTicketInTx(tx, conversationId);
     const run = await tx.doc(TicketRunDoc, ticket.id, null);
     run.specVersionRead = ticket.specVersion;
-    return detachTicket(ticket);
+    return ticketContent(ticket);
   }, context);
-  return toTicket(stored);
 }
 
 export type WorkerTicketUpdate = {
@@ -640,13 +654,13 @@ export type WorkerTicketUpdate = {
   readonly outcome?: "done" | "blocked";
 };
 
-export async function workerUpdateTicket(
+export function workerUpdateTicket(
   host: TicketHost,
   conversationId: number,
   input: WorkerTicketUpdate,
   context: Context,
-): Promise<Ticket> {
-  const stored = await host.commit(async (tx) => {
+): Promise<TicketContent> {
+  return host.commit(async (tx) => {
     const ticket = await requireWorkerTicketInTx(tx, conversationId);
     const events: TicketEventDraft[] = [];
     const setDone = (ids: readonly string[] | undefined, done: boolean) => {
@@ -685,7 +699,6 @@ export async function workerUpdateTicket(
         events.map((draft) => ticketEvent(ticket, draft, { revised: true })),
       );
     }
-    return detachTicket(ticket);
+    return ticketContent(ticket);
   }, context);
-  return toTicket(stored);
 }

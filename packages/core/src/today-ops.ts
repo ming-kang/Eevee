@@ -3,9 +3,7 @@ import type { Context } from "@earendil-works/chord/context";
 import type { DocumentReader, Tx } from "@earendil-works/pi-durable";
 import {
   type Actor,
-  type ConvertTodayNodeRequest,
   type EditTodayRequest,
-  type Ticket,
   TODAY_NODE_IDS_LIMIT,
   type TodayNode,
   type TodayPage,
@@ -23,7 +21,6 @@ import {
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { appendEvents, type EventDraft } from "./events.ts";
-import { createTicketInTx } from "./ticket-ops.ts";
 
 type TodayHost = DocumentReader & {
   commit<T>(change: (tx: Tx) => T | Promise<T>, context: Context): Promise<T>;
@@ -324,7 +321,7 @@ async function applyTodayEdit(
       const parent = line.depth === 0 ? parentId : stack[line.depth - 1];
       const todo =
         line.todo ??
-        (parsed.length === 1 && input.todo !== undefined && input.todo !== null
+        (line.depth === 0 && input.todo !== undefined && input.todo !== null
           ? input.todo
           : undefined);
       added.push({
@@ -443,61 +440,6 @@ export function formatTodayOutline(
     for (const node of children.get(undefined) ?? []) visit(node, 0);
   }
   return lines.join("\n");
-}
-
-function outlineBody(nodes: readonly TodayNode[], rootId: string): string {
-  const lines: string[] = [];
-  const visit = (parentId: string, depth: number) => {
-    for (const node of nodes) {
-      if (node.parentId !== parentId) continue;
-      const box = node.todo === undefined ? "" : node.todo === "done" ? "[x] " : "[ ] ";
-      lines.push(`${"  ".repeat(depth)}- ${box}${node.text}`);
-      visit(node.id, depth + 1);
-    }
-  };
-  visit(rootId, 0);
-  return lines.join("\n");
-}
-
-export type TodayConvertResult = { readonly page: TodayPage; readonly ticket: Ticket };
-
-export async function convertTodayNode(
-  host: TodayHost,
-  date: string | undefined,
-  input: ConvertTodayNodeRequest,
-  context: Context,
-  actor: Actor = "user",
-): Promise<TodayConvertResult> {
-  const resolved = resolveTodayDate(date);
-  return host.commit(async (tx) => {
-    const page = await tx.doc(TodayDoc, resolved, null);
-    if (input.expectedRevision !== undefined && input.expectedRevision !== page.revision) {
-      throw new ProjectError(
-        "revision_conflict",
-        `Notes for ${resolved} changed since revision ${input.expectedRevision}; current revision is ${page.revision}.`,
-        { currentRevision: page.revision, current: toPage(resolved, page) },
-      );
-    }
-    const node = requireNode(page.nodes, input.nodeId, resolved);
-    const title = node.text.replace(MENTION_PATTERN, "").trim();
-    if (title === "") {
-      throw new ProjectError("invalid_message", "Write the note first, then convert it.");
-    }
-    const before = mentionsByNode(page.nodes);
-    const ticket = await createTicketInTx(tx, {
-      title,
-      body: outlineBody(page.nodes, node.id),
-    });
-    const ids = subtreeIds(page.nodes, node.id);
-    const mention = `@${ticket.id}`;
-    page.nodes = page.nodes
-      .filter((item) => item.id === node.id || !ids.has(item.id))
-      .map((item) => (item.id === node.id ? { ...item, text: mention } : item));
-    touch(page, Date.now());
-    ensureDateListed(await tx.doc(ProjectIndexDoc), resolved);
-    await todayEventsInTx(tx, [{ date: resolved, page, before, nodeIds: [node.id] }], actor);
-    return { page: toPage(resolved, page), ticket };
-  }, context);
 }
 
 export async function markRouterTodayRead(

@@ -96,6 +96,7 @@ test("Harness conversation views and patches satisfy the protocol schemas client
       workspaces: [dir] as const,
       modelSlots: { router: { provider: faux.provider.id, modelId: MODEL_ID } },
       limits: DEFAULT_PROJECT_LIMITS,
+      toolPolicy: { router: { ls: true } },
     };
     project = await openProject(new MemoryStorage(), {
       projectId: "contract",
@@ -132,9 +133,16 @@ test("Harness conversation views and patches satisfy the protocol schemas client
 
     const settled = await wireView(opened);
     assertViewContract(settled, "settled");
-    assert.ok(
-      settled.entries.some((entry) => entry.model?.[0]?.role === "toolResult"),
-      "settled view carries the tool result entry",
+    const toolResultEntry = settled.entries.find(
+      (entry) => entry.model?.[0]?.role === "toolResult",
+    );
+    assert.ok(toolResultEntry, "settled view carries the tool result entry");
+    const toolResultMessage = toolResultEntry.model?.[0];
+    assert.ok(toolResultMessage?.role === "toolResult");
+    assert.equal(
+      toolResultMessage.isError,
+      false,
+      "router ls tool call should succeed with tools.router.ls enabled",
     );
     assert.equal(parseConversationView(settled).live.busy, false);
     assert.notEqual(settled.docs["pi.usage"], undefined);

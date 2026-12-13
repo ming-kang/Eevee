@@ -13,6 +13,7 @@ import {
 import { type ConversationId, defineExtension } from "@earendil-works/pi-durable";
 import type { McpToolSource } from "../src/index.ts";
 import {
+  conversationEntries,
   fauxResponses,
   lastNonSystem,
   messageText,
@@ -54,7 +55,11 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
   });
   const { faux, project } = fixture;
   try {
-    const draft = await project.tickets.create({ title: "cachew" });
+    const draft = await project.tickets.create({
+      title: "cachew",
+      body: "Check cache",
+      todos: [{ text: "Measure" }],
+    });
     const brain: FauxResponseFactory = (context) => {
       const last = lastNonSystem(context);
       if (last?.role === "user") {
@@ -101,6 +106,14 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
       BACKGROUND_CONTEXT,
     );
     assert.ok(workerConv);
+    const workerOpen = (await conversationEntries(workerConv))
+      .flatMap((entry) => entry.model ?? [])
+      .find((message) => message.role === "user" && messageText(message).includes("<ticket "));
+    assert.ok(workerOpen);
+    assert.equal(
+      messageText(workerOpen),
+      '<ticket title="cachew">\nCheck cache\n\nTo-dos:\n- [ ] t1 Measure\n</ticket>\n\nworker-turn-1',
+    );
 
     const routerSysEntries1 = await systemEntries(project.root);
     const routerBaseline = routerSysEntries1[0]?.model?.[0] as SystemMessage;
@@ -112,7 +125,6 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
       "cwd",
       "agent-context",
       "skills",
-      "codemode",
       "project",
       "router-role",
       "model-profiles",
@@ -121,9 +133,21 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
       "mcp_servers",
     ]);
     assert.equal(routerBaseline.sections?.instructions, undefined);
-    assert.ok(routerBaseline.sections?.tools?.includes("- note:"));
+    assert.ok(routerBaseline.sections?.tools?.includes("- today:"));
+    assert.equal(routerBaseline.sections?.tools?.includes("- note:"), false);
     assert.ok(routerBaseline.sections?.tools?.includes("- ticket:"));
     assert.ok(routerBaseline.sections?.tools?.includes("- ask_user:"));
+    for (const name of ["write", "edit", "bash", "powershell", "tasks", "codemode"]) {
+      assert.equal(
+        routerBaseline.sections?.tools?.includes(`- ${name}:`),
+        false,
+        `Router hides ${name}`,
+      );
+    }
+    const routerRules = routerBaseline.sections?.rules ?? "";
+    assert.equal(routerRules.includes("bash"), false);
+    assert.equal(routerRules.includes("powershell"), false);
+    assert.equal(routerRules.includes("Never poll tasks"), false);
     assert.ok(routerBaseline.sections?.rules?.includes("final decisions"));
 
     const workerSysEntries1 = await systemEntries(workerConv);

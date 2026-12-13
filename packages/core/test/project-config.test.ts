@@ -180,9 +180,44 @@ test("live tool policy reconfigures existing Workers, prompts, and newly dispatc
     assert.equal(initial.sections.tools?.includes("- powershell:"), false);
     assert.ok(initial.sections.skills?.includes("Use read to load"));
 
+    const initialRouter = await renderAgentSections(project, project.root);
+    for (const name of ["read", "memory", "ticket", "today", "ask_user"]) {
+      assert.ok(toolNames(initialRouter.agent).includes(name), `Router offers ${name}`);
+      assert.ok(
+        initialRouter.agent.callable.some((tool) => tool.name === name),
+        `Router can call ${name}`,
+      );
+    }
+    for (const name of [
+      "write",
+      "edit",
+      "bash",
+      "powershell",
+      "tasks",
+      "codemode",
+      "ls",
+      "find",
+      "grep",
+    ]) {
+      assert.equal(
+        toolNames(initialRouter.agent).includes(name),
+        false,
+        `default Router hides ${name}`,
+      );
+      assert.equal(
+        initialRouter.agent.callable.some((tool) => tool.name === name),
+        false,
+        `default Router cannot call ${name}`,
+      );
+    }
+    assert.ok(initialRouter.sections.skills?.includes("Use read to load"));
+
     config.update((current) => ({
       ...current,
-      toolPolicy: { router: { ls: false }, worker: { bash: false, powershell: true, grep: true } },
+      toolPolicy: {
+        router: { ls: false, codemode: true, edit: true },
+        worker: { bash: false, powershell: true, grep: true },
+      },
     }));
     await project.configApplied();
     const toggled = await renderAgentSections(project, firstConversation);
@@ -202,8 +237,23 @@ test("live tool policy reconfigures existing Workers, prompts, and newly dispatc
       false,
     );
     const router = await renderAgentSections(project, project.root);
-    assert.equal(toolNames(router.agent).includes("ls"), false);
+    assert.ok(toolNames(router.agent).includes("edit"));
+    assert.ok(toolNames(router.agent).includes("codemode"));
+    for (const name of ["find", "grep"]) {
+      assert.equal(toolNames(router.agent).includes(name), false, `${name} stays nested-only`);
+      assert.ok(
+        router.agent.callable.some((tool) => tool.name === name),
+        `${name} stays nested-callable`,
+      );
+    }
+    assert.equal(
+      router.agent.callable.some((tool) => tool.name === "ls"),
+      false,
+      "ls is truly absent",
+    );
     assert.equal(router.sections.tools?.includes("- ls:"), false);
+    assert.ok(router.sections.tools?.includes("- edit:"));
+    assert.ok(router.sections.tools?.includes("- codemode:"));
 
     const started2 = await startTicket(project, { title: "second", prompt: "second-worker" });
     const secondConversation = await project.harness.conversation(
@@ -216,6 +266,19 @@ test("live tool policy reconfigures existing Workers, prompts, and newly dispatc
     assert.ok(toolNames(inherited.agent).includes("powershell"));
     assert.ok(toolNames(inherited.agent).includes("grep"));
     assert.equal(toolNames(inherited.agent).includes("ls"), false);
+
+    config.update((current) => ({ ...current, toolPolicy: undefined }));
+    await project.configApplied();
+    const reset = await renderAgentSections(project, project.root);
+    assert.deepEqual(
+      toolNames(reset.agent),
+      toolNames(initialRouter.agent),
+      "no modelTools leak after toggling back",
+    );
+    assert.deepEqual(
+      reset.agent.callable.map((tool) => tool.name),
+      initialRouter.agent.callable.map((tool) => tool.name),
+    );
   } finally {
     await fixture.close();
   }
