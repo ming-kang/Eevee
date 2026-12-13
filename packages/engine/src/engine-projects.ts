@@ -185,6 +185,11 @@ export type ProjectsHandle = {
     ticketId: string,
     input: SendTicketRequest,
   ): Promise<TicketResponse>;
+  compactTicket(
+    projectId: string,
+    ticketId: string,
+    input?: CompactConversationRequest,
+  ): Promise<CompactConversationResponse>;
   deleteTicket(
     projectId: string,
     ticketId: string,
@@ -314,6 +319,12 @@ export function submissionFingerprint(input: SendMessageRequest): string {
   return createHash("sha256").update(canonicalJson(payload)).digest("hex");
 }
 
+function messageRequest(input: SendMessageRequest) {
+  return input.requestId === undefined
+    ? undefined
+    : { requestId: input.requestId, fingerprint: submissionFingerprint(input) };
+}
+
 function submissionResponse(result: RouterSubmissionResult): SendRouterMessageResponse {
   return {
     ok: true,
@@ -370,7 +381,7 @@ export async function sweepDeletedProjects(
 
 export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
   const { assertOpen } = deps;
-  const routerInputQueue = new KeyedSerialQueue();
+  const inputQueue = new KeyedSerialQueue();
   const blobStores = new Map<string, { storageId: string; blobs: ProjectBlobStore }>();
   const blobsFor = (projectId: string): ProjectBlobStore => {
     deps.requireProject(projectId);
@@ -512,10 +523,7 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
 
     sendRouterMessage: guardAsync(assertOpen, async (projectId, input) => {
       const mode = input.mode ?? "steer";
-      const request =
-        input.requestId === undefined
-          ? undefined
-          : { requestId: input.requestId, fingerprint: submissionFingerprint(input) };
+      const request = messageRequest(input);
       if (request !== undefined) {
         const receipt = await inProject(deps, projectId, (handle) =>
           handle.router.submission(request.requestId, BACKGROUND_CONTEXT),
@@ -525,7 +533,7 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
         }
       }
       const content = await prepareMessageContent(deps, projectId, input);
-      const result = await routerInputQueue.enqueue(projectId, () =>
+      const result = await inputQueue.enqueue(projectId, () =>
         inProject(deps, projectId, (handle) =>
           handle.router.send(content, BACKGROUND_CONTEXT, {
             mode,
@@ -549,19 +557,19 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
     }),
 
     pauseRouter: async (projectId) => {
-      await routerInputQueue.enqueue(projectId, () =>
+      await inputQueue.enqueue(projectId, () =>
         inProject(deps, projectId, (handle) => handle.router.pause(BACKGROUND_CONTEXT)),
       );
       return { ok: true };
     },
 
     restoreRouterInputs: (projectId, id) =>
-      routerInputQueue.enqueue(projectId, () =>
+      inputQueue.enqueue(projectId, () =>
         inProject(deps, projectId, (handle) => handle.router.restoreInputs(id, BACKGROUND_CONTEXT)),
       ),
 
     retryRouter: async (projectId) => {
-      await routerInputQueue.enqueue(projectId, () =>
+      await inputQueue.enqueue(projectId, () =>
         inProject(deps, projectId, (handle) => handle.router.retry(BACKGROUND_CONTEXT)),
       );
       return { ok: true };
@@ -615,10 +623,27 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       inProject(deps, projectId, async (handle) => ({
         ticket: await handle.tickets.update(id, input),
       })),
-    sendTicket: (projectId, id, input) =>
-      inProject(deps, projectId, async (handle) => ({
-        ticket: await handle.tickets.send(id, input.content),
-      })),
+    sendTicket: (projectId, id, { content = "", ...options }) =>
+      inputQueue.enqueue(`${projectId}:${id}`, () =>
+        inProject(deps, projectId, async (handle) => {
+          const message = { text: content, ...options };
+          const request = messageRequest(message);
+          if (request && (await handle.tickets.submitted(id, request))) {
+            return { ticket: await handle.tickets.get(id) };
+          }
+          const prepared = await prepareMessageContent(deps, projectId, message);
+          return {
+            ticket: await handle.tickets.send(id, prepared, BACKGROUND_CONTEXT, {
+              mode: message.mode ?? "steer",
+              ...(request ? { request } : {}),
+            }),
+          };
+        }),
+      ),
+    compactTicket: (projectId, id, input) =>
+      inProject(deps, projectId, (handle) =>
+        handle.tickets.compact(id, input?.instructions?.trim() || undefined, BACKGROUND_CONTEXT),
+      ),
     deleteTicket: (projectId, id, input) =>
       inProject(deps, projectId, async (handle) => ({
         ok: true,

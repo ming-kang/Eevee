@@ -8,17 +8,18 @@ import {
   writeSendShortcut,
 } from "./composer-gates.ts";
 import { insertMention, mentionGroups } from "./composer-mentions.ts";
+import { queuedRowText } from "./composer-queue.ts";
 import { compactInvocation, filterSlashCommands, slashQuery } from "./composer-slash.ts";
 import { createCompositionGuard } from "./composition-guard.ts";
 import {
   type Draft,
+  draftMessage,
   emptyDraft,
   hasDraft,
   isLongPaste,
   readDraft,
   reviseDraft,
   routerDraftKey,
-  routerDraftMessage,
   submitDraft,
   ticketDraftKey,
   withRequestId,
@@ -80,7 +81,7 @@ test("a rejected send keeps the draft, a successful send clears it, and requestI
   const withId = withRequestId({ text: "hello", attachments: [] }, () => `req-${++ids}`);
   writeDraft(s, key, withId);
   const restored = readDraft(s, key);
-  assert.deepEqual(routerDraftMessage(restored), {
+  assert.deepEqual(draftMessage(restored), {
     text: "hello",
     attachments: [],
     requestId: "req-1",
@@ -98,7 +99,7 @@ test("long paste thresholds, sendable drafts, and paste-to-router message", () =
   }
   assert.equal(hasDraft({ text: " \n ", attachments: [] }), false);
   assert.equal(hasDraft({ text: "", attachments: [photo] }), true);
-  assert.deepEqual(routerDraftMessage({ text: "Prompt", attachments: [paste, photo] }), {
+  assert.deepEqual(draftMessage({ text: "Prompt", attachments: [paste, photo] }), {
     text: `Prompt\n\n${paste.text}`,
     attachments: [photo],
   });
@@ -150,7 +151,6 @@ const moment = (patch: Partial<SendMoment> = {}): SendMoment => ({
   hasImageAttachment: false,
   submitting: false,
   attaching: false,
-  blocksRouter: false,
   compactWithAttachments: false,
   textTooLong: false,
   attachmentsFull: false,
@@ -162,7 +162,6 @@ test("send gates: empty/submitting/too-long are silent, first active rule tips, 
   const blocked = sendGate(
     moment({
       hasDraft: false,
-      blocksRouter: true,
       blockReason: "Choose a default Router model.",
       compactWithAttachments: true,
     }),
@@ -236,4 +235,44 @@ test("WebKit composition guard swallows only the Enter right after compositionen
   const plain = guard(false);
   plain.markCompositionEnd();
   assert.equal(plain.swallowKeyDown("Enter"), false);
+});
+
+test("an image-only queued send preserves timing and identity on retry until the user edits it", () => {
+  const s = storage();
+  const key = ticketDraftKey("app", "tk-12345678");
+  const first = withRequestId({ text: "", attachments: [photo] }, () => "req-follow", "followUp");
+  writeDraft(s, key, first);
+  const saved = readDraft(s, key);
+  assert.deepEqual(draftMessage(withRequestId(saved, () => "other")), {
+    text: "",
+    attachments: [photo],
+    mode: "followUp",
+    requestId: "req-follow",
+  });
+  const changed = reviseDraft(saved, { ...saved, text: "New direction" });
+  assert.deepEqual(draftMessage(changed), { text: "New direction", attachments: [photo] });
+});
+
+test("Alt+Enter queues only during a live turn, respecting line breaks and touch preference otherwise", () => {
+  const keys = {
+    pref: "enter" as const,
+    shift: false,
+    mod: false,
+    coarsePointer: false,
+    alt: true,
+  };
+  assert.equal(resolveEnterAction({ ...keys, canFollowUp: true }), "followUp");
+  assert.equal(resolveEnterAction({ ...keys, canFollowUp: false }), "send");
+  assert.equal(resolveEnterAction({ ...keys, shift: true, canFollowUp: true }), "newline");
+  assert.equal(
+    resolveEnterAction({ ...keys, coarsePointer: true, alt: false, canFollowUp: true }),
+    "newline",
+  );
+});
+
+test("queued rows show a file's name, not its embedded contents", () => {
+  const text = '<file name="notes.md" type="text/markdown" size="9">\nsecret body\n</file>';
+  const row = queuedRowText({ text }, "Attachment");
+  assert.match(row, /notes\.md/);
+  assert.doesNotMatch(row, /secret body/);
 });

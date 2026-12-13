@@ -1,5 +1,4 @@
-import { type CompactConversationRequest, JsonValueSchema } from "@eevee/protocol";
-import { EeveeApiError, EeveeClient, HttpTransport } from "@eevee/protocol/client";
+import { EeveeApiError, EeveeClient } from "@eevee/protocol/client";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { formatRunError } from "./run-feedback.ts";
 
@@ -33,28 +32,6 @@ export const workspaceFetch: typeof fetch = async (input, init) => {
 };
 
 export const api = new EeveeClient({ baseUrl: "", fetch: workspaceFetch });
-const transport = new HttpTransport({ baseUrl: "" });
-
-export async function compactRouter(projectId: string, input?: CompactConversationRequest) {
-  const payload = await transport.post(
-    `/projects/${encodeURIComponent(projectId)}/router/compact`,
-    JsonValueSchema,
-    input,
-  );
-  if (!payload || typeof payload !== "object" || !("ok" in payload) || payload.ok !== true)
-    throw new Error("Invalid compaction response.");
-  return {
-    ok: payload.ok,
-    compacted:
-      "compacted" in payload && typeof payload.compacted === "boolean"
-        ? payload.compacted
-        : undefined,
-    reason:
-      "reason" in payload && typeof payload.reason === "string"
-        ? payload.reason.trim() || undefined
-        : undefined,
-  };
-}
 
 function abortWorkspaceRequests(projectId: string) {
   for (const request of workspaceRequests.get(projectId) ?? []) request.abort();

@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
   type FauxResponseFactory,
   fauxAssistantMessage,
+  fauxProvider,
   fauxToolCall,
+  type Message,
 } from "@earendil-works/pi-ai";
-import { parseConversationView } from "@eevee/protocol";
+import { parseConversationView, parseFilePart, type SendTicketRequest } from "@eevee/protocol";
 import { EeveeApiError, type TaskOwner, type TaskStreamEvent } from "@eevee/protocol/client";
 import {
   lastMessage,
@@ -657,4 +659,212 @@ test("HTTP returns 410 log_unavailable when a finished worker task disk log is d
       { dir, dataDir: home, responseFactory: brain },
     );
   });
+});
+
+const image = {
+  kind: "inline",
+  name: "view.png",
+  mimeType: "image/png",
+  data: Buffer.from(
+    "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489",
+    "hex",
+  ).toString("base64"),
+} as const;
+
+test("Worker messages share Router attachments, workspace mentions, templates and skills; retries are scoped to the Ticket", async () => {
+  await withTempDir(async (dir) => {
+    const ws = join(dir, "app");
+    const skills = join(ws, ".agents", "skills", "inspect");
+    const prompts = join(ws, ".agents", "prompts");
+    await mkdir(skills, { recursive: true });
+    await mkdir(prompts, { recursive: true });
+    await writeFile(
+      join(skills, "SKILL.md"),
+      "---\nname: inspect\ndescription: Inspect files\n---\nUse the project conventions.",
+    );
+    await writeFile(join(prompts, "inspect.md"), "/skill:inspect Inspect $1 and @notes.md");
+    await writeFile(join(ws, "notes.md"), "Workspace note.");
+    const seen: Message[] = [];
+    const responseFactory: FauxResponseFactory = (ctx) => {
+      const m = lastMessage(ctx);
+      if (m?.role === "user" && !messageText(m).startsWith("Ticket tk-")) seen.push(m);
+      return fauxAssistantMessage("Inspected.");
+    };
+    await withTestEngine(
+      async ({ client }) => {
+        const {
+          project: { id },
+        } = await client.createProject({ workspaces: [ws] });
+        const { ticket: t } = await client.createTicket(id, {
+          title: "Layout",
+          body: "Check small screens.",
+        });
+        const input: SendTicketRequest = {
+          content: "/inspect layout",
+          attachments: [image, { kind: "workspace", workspace: 0, path: "notes.md" }],
+          requestId: "message-1",
+        };
+        const first = await client.sendTicket(id, t.id, input);
+        await waitFor(
+          async () => (await client.getTicket(id, t.id)).ticket.status === "review",
+          "Worker image answer",
+        );
+        assert.equal(seen.length, 1);
+        const m = seen[0];
+        assert.ok(m?.role === "user" && Array.isArray(m.content));
+        const text = messageText(m);
+        assert.match(text, /Check small screens/);
+        assert.match(text, /Use the project conventions/);
+        assert.match(text, /Inspect layout/);
+        assert.match(text, /Workspace note/);
+        assert.equal(
+          m.content.filter((p) => p.type === "text" && parseFilePart(p.text)?.path === "notes.md")
+            .length,
+          1,
+        );
+        assert.ok(m.content.some((p) => p.type === "image" && p.data === image.data));
+        const page = await client.listTicketRunEntries(id, t.id);
+        const opening = page.entries.find((entry) => entry.kind === "pi.user");
+        assert.match(JSON.stringify(opening), /blobUrl/);
+        assert.ok(!JSON.stringify(opening).includes(image.data));
+        await rename(join(ws, "notes.md"), join(ws, "moved.md"));
+        const replay = await client.sendTicket(id, t.id, input);
+        assert.equal(replay.ticket.run?.n, 1);
+        assert.equal(replay.ticket.status, "review");
+        await assert.rejects(
+          client.sendTicket(id, t.id, { content: "Different", requestId: "message-1" }),
+          (e: unknown) =>
+            e instanceof EeveeApiError &&
+            e.status === 422 &&
+            e.error.code === "idempotency_mismatch",
+        );
+        const second = await client.sendTicket(id, t.id, {
+          attachments: [image],
+          requestId: "message-2",
+        });
+        assert.equal(second.ticket.run?.conversationId, first.ticket.run?.conversationId);
+        await waitFor(
+          async () => (await client.getTicket(id, t.id)).ticket.status === "review",
+          "image-only answer",
+        );
+        assert.equal(seen.length, 2);
+        const img = seen[1];
+        assert.ok(
+          img?.role === "user" && Array.isArray(img.content) && img.content[0]?.type === "image",
+        );
+        const compact = await client.compactTicket(id, t.id, {
+          instructions: "Keep layout details",
+        });
+        assert.equal(compact.ok, true);
+        assert.equal(compact.compacted, false);
+        assert.equal((await client.getTicket(id, t.id)).ticket.run?.n, 2);
+        const { ticket: other } = await client.createTicket(id, { title: "Second" });
+        await assert.rejects(
+          client.compactTicket(id, other.id),
+          (e: unknown) => e instanceof EeveeApiError && e.status === 404,
+        );
+        await assert.rejects(
+          client.sendTicket(id, other.id, {
+            attachments: [{ kind: "workspace", workspace: 5, path: "notes.md" }],
+          }),
+          (e: unknown) => e instanceof EeveeApiError && e.status === 400,
+        );
+        assert.equal((await client.getTicket(id, other.id)).ticket.run, undefined);
+        await client.sendTicket(id, other.id, {
+          content: "Another assignment",
+          requestId: "message-1",
+        });
+        await waitFor(() => seen.length === 3, "other Ticket accepts same requestId");
+      },
+      { dir, userHomeDir: null, responseFactory },
+    );
+  });
+});
+
+test("Worker follow-up waits past the tool round, deduplicates and produces only the final report", async () => {
+  const gate = Promise.withResolvers<void>();
+  let started = false;
+  let postTools: string[] = [];
+  const reports: string[] = [];
+  const responseFactory: FauxResponseFactory = async (ctx) => {
+    const m = lastMessage(ctx);
+    const text = m ? messageText(m) : "";
+    if (text.startsWith("Ticket tk-")) {
+      reports.push(text);
+      return fauxAssistantMessage("Ack.");
+    }
+    if (text.endsWith("Hold me")) {
+      started = true;
+      await gate.promise;
+      return fauxAssistantMessage([fauxToolCall("ticket", { action: "read" })], {
+        stopReason: "toolUse",
+      });
+    }
+    if (m?.role === "toolResult") {
+      postTools = ctx.messages.filter((x) => x.role === "user").map(messageText);
+      return fauxAssistantMessage("First answer.");
+    }
+    return fauxAssistantMessage(text === "After that" ? "Final answer." : "Unexpected.");
+  };
+  await withTestEngine(
+    async ({ client, dir, engine }) => {
+      const {
+        project: { id },
+      } = await client.createProject({ workspaces: [dir] });
+      const tid = await startTicket(client, id, "Guide", "Hold me");
+      try {
+        await waitFor(() => started, "held Worker");
+        const sent = { content: "After that", mode: "followUp", requestId: "follow-1" } as const;
+        await Promise.all([client.sendTicket(id, tid, sent), client.sendTicket(id, tid, sent)]);
+        const handle = await engine.openProject(id);
+        const watch = await handle.tickets.watch(tid);
+        try {
+          const queued = parseConversationView(
+            JSON.parse(JSON.stringify(watch.value)),
+          ).queuedInputs;
+          assert.deepEqual(
+            queued.map((q) => [q.mode, q.text]),
+            [["followUp", "After that"]],
+          );
+        } finally {
+          await watch.stop();
+        }
+        await assert.rejects(
+          client.sendTicket(id, tid, { ...sent, mode: "steer" }),
+          (e: unknown) => e instanceof EeveeApiError && e.status === 422,
+        );
+      } finally {
+        gate.resolve();
+      }
+      await waitFor(() => reports.length > 0, "final handoff");
+      const { ticket } = await client.getTicket(id, tid);
+      assert.equal(ticket.run?.n, 1);
+      assert.equal(ticket.report?.text, "Final answer.");
+      assert.ok(postTools.some((s) => s.includes("Hold me")) && !postTools.includes("After that"));
+      assert.equal(reports.length, 1);
+      assert.match(reports[0] ?? "", /Final answer/);
+      assert.doesNotMatch(reports[0] ?? "", /First answer/);
+    },
+    { responseFactory },
+  );
+});
+
+test("Worker rejects images before starting a text-only model", async () => {
+  await withTestEngine(
+    async ({ client, dir }) => {
+      const {
+        project: { id },
+      } = await client.createProject({ workspaces: [dir] });
+      const { ticket } = await client.createTicket(id, { title: "Text only" });
+      await assert.rejects(
+        client.sendTicket(id, ticket.id, { attachments: [image] }),
+        (e: unknown) =>
+          e instanceof EeveeApiError &&
+          e.status === 400 &&
+          e.message.includes("cannot read images"),
+      );
+      assert.equal((await client.getTicket(id, ticket.id)).ticket.status, "draft");
+    },
+    { faux: fauxProvider({ models: [{ id: "faux-1", input: ["text"] }] }) },
+  );
 });

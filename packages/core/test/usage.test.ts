@@ -105,9 +105,8 @@ test("worker cached-compaction usage persists in CompactionUsageDoc and project.
       ticketTotals.totalTokens,
     );
 
-    const compactTask = await workerConversation.compact(undefined, BACKGROUND_CONTEXT);
-    const settled = await fixture.project.harness.waitForTask(compactTask, BACKGROUND_CONTEXT);
-    assert.equal(settled.state.outcome.status, "completed");
+    const compacted = await fixture.project.tickets.compact(started.id);
+    assert.equal(compacted.compacted, true);
     await workerConversation.waitForIdle(BACKGROUND_CONTEXT);
 
     const usageAfter = await fixture.project.usage();

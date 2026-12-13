@@ -263,16 +263,6 @@ const Message = memo(function Message({
                       </blockquote>
                     ))}
                   {split.body && <p className="whitespace-pre-wrap">{split.body}</p>}
-                  {!!references.length && (
-                    <ul className="message-references">
-                      {references.map((reference) => (
-                        <li key={userReferenceKey(reference)} title={reference.detail}>
-                          <span>{t(reference.kind === "file" ? "File" : "Ticket")}</span>{" "}
-                          {reference.label}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
                 </>
               )}
               {preview && (
@@ -330,6 +320,15 @@ const Message = memo(function Message({
             </>
           )}
         </>
+      )}
+      {!!item.references?.length && (
+        <ul className="message-references">
+          {item.references.map((reference) => (
+            <li key={userReferenceKey(reference)} title={reference.detail}>
+              <span>{t(reference.kind === "file" ? "File" : "Ticket")}</span> {reference.label}
+            </li>
+          ))}
+        </ul>
       )}
       {item.completion && (
         <p className="message-completion" data-completion={item.completion}>

@@ -754,6 +754,18 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       );
       sendJson(res, 202, await projects.sendTicket(params.projectId, params.ticketId, input));
     }),
+    route(
+      "POST",
+      "/projects/:projectId/tickets/:ticketId/run/compact",
+      async ({ req, res, params }) => {
+        const input = await readOptionalBody(
+          req,
+          CompactConversationRequestSchema,
+          "CompactConversationRequest",
+        );
+        sendJson(res, 202, await projects.compactTicket(params.projectId, params.ticketId, input));
+      },
+    ),
     route("DELETE", "/projects/:projectId/tickets/:ticketId", async ({ req, res, params }) => {
       const input = await readOptionalBody(req, DeleteRequestSchema, "DeleteRequest");
       const expectedRevision = expectedRevisionFrom(req, input.expectedRevision);

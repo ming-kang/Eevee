@@ -1,3 +1,4 @@
+import type { InputMode } from "@eevee/protocol";
 import { useSyncExternalStore } from "react";
 import { errorMessage } from "./api.ts";
 import { clearOverflowPrefix, loadOverflow, storeOverflow } from "./draft-overflow.ts";
@@ -10,6 +11,7 @@ import {
   reviseDraft,
   routerDraftKey,
   submitDraft,
+  ticketDraftKey,
   withRequestId,
   writeDraft,
   writeDraftOverflow,
@@ -110,9 +112,9 @@ function openDraft(key: string) {
     change(next: (draft: Draft) => Draft) {
       if (!state.busy) schedulePersist(reviseDraft(state.draft, next(state.draft)));
     },
-    async send(send: (draft: Draft) => Promise<unknown>) {
+    async send(send: (draft: Draft) => Promise<unknown>, mode: InputMode = "steer") {
       if (state.busy || !hasDraft(state.draft)) return;
-      const submitted = withRequestId(state.draft, () => crypto.randomUUID());
+      const submitted = withRequestId(state.draft, () => crypto.randomUUID(), mode);
       if (submitted !== state.draft) persistNow(submitted);
       update({ draft: submitted, busy: true, error: "" });
       try {
@@ -146,19 +148,24 @@ type DraftStore = ReturnType<typeof openDraft>;
 
 const drafts = new Map<string, DraftStore>();
 
-export function clearProjectDrafts(projectId: string) {
-  const routerKey = routerDraftKey(projectId);
-  const workerPrefix = `eevee:draft:worker:${projectId}:`;
-  for (const [key, store] of [...drafts]) {
-    if (key === routerKey || key.startsWith(workerPrefix)) {
-      store.discard();
-      drafts.delete(key);
-    }
+export function discardDraft(key: string) {
+  const store = drafts.get(key);
+  if (store) {
+    store.discard();
+    drafts.delete(key);
+    return;
   }
-  removeStorage(routerKey);
-  removeStoragePrefix(workerPrefix);
-  void storeOverflow(routerKey).catch(() => undefined);
-  void clearOverflowPrefix(workerPrefix).catch(() => undefined);
+  removeStorage(key);
+  void storeOverflow(key).catch(() => undefined);
+}
+
+export function clearProjectDrafts(projectId: string) {
+  discardDraft(routerDraftKey(projectId));
+  for (const prefix of [ticketDraftKey(projectId, ""), `eevee:draft:worker:${projectId}:`]) {
+    for (const key of [...drafts.keys()]) if (key.startsWith(prefix)) discardDraft(key);
+    removeStoragePrefix(prefix);
+    void clearOverflowPrefix(prefix).catch(() => undefined);
+  }
 }
 
 export function getDraftStore(key: string): DraftStore {

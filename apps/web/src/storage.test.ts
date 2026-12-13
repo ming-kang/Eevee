@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { routerDraftKey, ticketDraftKey } from "./drafts.ts";
 import {
   readStorage,
   readStorageJson,
@@ -7,6 +8,7 @@ import {
   removeStoragePrefix,
   writeStorage,
 } from "./storage.ts";
+import { clearProjectDrafts, getDraftStore } from "./use-draft.ts";
 import {
   clearProjectWorkedFolds,
   rememberFold,
@@ -109,6 +111,40 @@ test("clearProjectWorkedFolds clears only the deleted project's folds from cache
       assert.equal(workedFold(deleted), undefined);
       assert.equal(workedFold(sibling), false);
       assert.deepEqual(JSON.parse(values.get("eevee:worked-folds") ?? "[]"), [[sibling, false]]);
+    },
+  );
+});
+
+test("project cleanup discards Ticket attachments from storage and open drafts without touching a sibling", () => {
+  const key = ticketDraftKey("drafts", "tk-12345678");
+  const sibling = ticketDraftKey("drafts-2", "tk-12345678");
+  const saved = JSON.stringify({
+    text: "unsent",
+    attachments: [{ kind: "inline", mimeType: "image/png", data: "AQID" }],
+  });
+  const entries = new Map([
+    [key, saved],
+    [sibling, saved],
+    [routerDraftKey("drafts"), saved],
+    ["eevee:draft:worker:drafts:legacy", saved],
+  ]);
+  withWindow(
+    {
+      localStorage: {
+        get length() {
+          return entries.size;
+        },
+        getItem: (k: string) => entries.get(k) ?? null,
+        key: (i: number) => [...entries.keys()][i] ?? null,
+        removeItem: (k: string) => entries.delete(k),
+      },
+    },
+    () => {
+      const draft = getDraftStore(key);
+      assert.equal(draft.snapshot().draft.attachments.length, 1);
+      clearProjectDrafts("drafts");
+      assert.deepEqual([...entries.keys()], [sibling]);
+      assert.equal(draft.snapshot().draft.attachments.length, 0);
     },
   );
 });

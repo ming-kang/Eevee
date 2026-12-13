@@ -4,12 +4,13 @@ import {
   extractContentThinking,
   extractContentToolCalls,
   type ParsedConversationLive,
-  parseFilePart,
   REPLY_RECOVERY_ENTRY_KIND,
   ROUTER_MESSAGE_PREFIX,
   workerMessagePrefix,
 } from "@eevee/protocol";
 import { type InboxNotice, inboxNoticeOf } from "./inbox-notice.ts";
+import { parseUserReferences, type UserReference } from "./message-references.ts";
+
 import { isConversationBlobUrl } from "./preview.ts";
 import { settledTps } from "./tps.ts";
 import {
@@ -21,6 +22,7 @@ import {
   toolSummary,
 } from "./transcript-tools.ts";
 
+export { parseUserReferences, userReferenceKey } from "./message-references.ts";
 export { diffStats } from "./transcript-tools.ts";
 export { asRecord, toolAction, toolDiff, toolInProgress, toolSummary };
 
@@ -119,50 +121,6 @@ function ticketReportsOf(data: unknown): TicketReportMeta[] {
         ? record.reports
         : [];
   return list.flatMap((report) => reportMeta(report) ?? []);
-}
-
-type UserReference = { kind: "file" | "ticket"; label: string; detail?: string };
-
-export function parseUserReferences(source: string) {
-  const references = new Map<string, UserReference>();
-  function add(reference: UserReference) {
-    references.set(userReferenceKey(reference), reference);
-  }
-  const fileLabels = new Set<string>();
-  let text = source.replace(
-    /^(?:<file [^\n>]*>[\s\S]*?<\/file>|<ticket [^\n>]*>[\s\S]*?<\/ticket>)[ \t]*(?=\r?$)/gm,
-    (envelope) => {
-      const file = parseFilePart(envelope);
-      if (file) {
-        add({ kind: "file", label: file.name, detail: file.path });
-        fileLabels.add(file.name);
-        if (file.path) fileLabels.add(file.path);
-        return "";
-      }
-      const attributes = /^<ticket ([^\n>]+)>/.exec(envelope)?.[1];
-      if (!attributes) return envelope;
-      const id = /(?:^|\s)id="([^"]+)"/.exec(attributes)?.[1];
-      const label = /(?:^|\s)title="([^"]*)"/
-        .exec(attributes)?.[1]
-        ?.replace(
-          /&(amp|quot|lt|gt);/g,
-          (entity) => ({ "&amp;": "&", "&quot;": '"', "&lt;": "<", "&gt;": ">" })[entity] ?? entity,
-        );
-      const name = label || id;
-      if (!name) return envelope;
-      add({ kind: "ticket", label: name, ...(id ? { detail: id } : {}) });
-      return "";
-    },
-  );
-  if (!references.size) return { text: source, references: [] };
-  text = text.replace(/(^|[ \t])@"([^"\r\n]+)"[ \t]*/gm, (mention, space, label) =>
-    fileLabels.has(label) ? space : mention,
-  );
-  return { text: text.trim(), references: [...references.values()] };
-}
-
-export function userReferenceKey({ kind, label, detail }: UserReference) {
-  return JSON.stringify([kind, label, detail]);
 }
 
 type Compaction = { kind: "compaction"; key: string; text: string; delta?: number };
@@ -403,14 +361,17 @@ function reduceMessagesSlice(
       finishGroup(false);
       turnStartedAt = at;
       lastActivityAt = at;
-      if (text.trim()) {
+      const guidance = text.startsWith(ROUTER_MESSAGE_PREFIX)
+        ? text.slice(ROUTER_MESSAGE_PREFIX.length)
+        : text;
+      const parsed = parseUserReferences(guidance);
+      if (parsed.text.trim() || parsed.references.length) {
         items.push({
           kind: "notice",
           key,
-          text: text.startsWith(ROUTER_MESSAGE_PREFIX)
-            ? text.slice(ROUTER_MESSAGE_PREFIX.length)
-            : text,
+          text: parsed.text,
           from: "router",
+          ...(parsed.references.length ? { references: parsed.references } : {}),
           ...(at !== undefined ? { at } : {}),
         });
       }

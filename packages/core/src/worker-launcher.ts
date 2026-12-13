@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import type { Models } from "@earendil-works/pi-ai";
 import type { AgentChange, CompactionSettings, Registry } from "@earendil-works/pi-durable";
 import type { ModelChoice } from "@eevee/agent";
+import { ProjectError } from "./errors.ts";
 import type { McpToolSource } from "./mcp-source.ts";
 import { defaultWorkerModel, type ProjectConfig } from "./project-config.ts";
 import { resolveWorkerCompactionSettings } from "./role-config.ts";
@@ -60,6 +61,15 @@ export class WorkerLauncher {
         ? {}
         : { settingsCompaction: this.#deps.settingsCompaction }),
     });
+  }
+
+  assertImageSupport(model: ModelChoice | undefined): void {
+    if (
+      model &&
+      this.#deps.models().getModel(model.provider, model.modelId)?.input.includes("image") === false
+    ) {
+      throw new ProjectError("invalid_message", "This model cannot read images.");
+    }
   }
 
   async planStart(

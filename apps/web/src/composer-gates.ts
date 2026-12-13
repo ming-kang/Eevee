@@ -19,7 +19,10 @@ export function resolveEnterAction(input: {
   mod: boolean;
   pref: SendShortcut;
   coarsePointer: boolean;
-}): "send" | "newline" {
+  alt?: boolean;
+  canFollowUp?: boolean;
+}): "send" | "newline" | "followUp" {
+  if (input.alt && !input.shift && !input.mod && input.canFollowUp) return "followUp";
   const effective = input.coarsePointer ? "mod_enter" : input.pref;
   if (effective === "mod_enter") return input.mod ? "send" : "newline";
   return input.shift ? "newline" : "send";
@@ -30,7 +33,6 @@ export type SendMoment = {
   readonly hasImageAttachment: boolean;
   readonly submitting: boolean;
   readonly attaching: boolean;
-  readonly blocksRouter: boolean;
   readonly blockReason?: LocaleKey;
   readonly compactWithAttachments: boolean;
   readonly textTooLong: boolean;
@@ -51,8 +53,7 @@ type SendGateResult = {
 
 export function sendGate(moment: SendMoment): SendGateResult {
   const active: SendGate[] = [];
-  if (moment.blocksRouter && moment.blockReason)
-    active.push({ code: "blocked", tip: moment.blockReason });
+  if (moment.blockReason) active.push({ code: "blocked", tip: moment.blockReason });
   if (moment.compactWithAttachments)
     active.push({
       code: "compact_with_attachments",
@@ -72,4 +73,16 @@ export function sendGate(moment: SendMoment): SendGateResult {
     sendDisabled: !moment.hasDraft || first !== undefined,
     editable: !moment.submitting,
   };
+}
+
+export function isStopShortcut(event: KeyboardEvent) {
+  return (
+    !event.defaultPrevented &&
+    !event.repeat &&
+    !event.isComposing &&
+    event.keyCode !== 229 &&
+    (event.metaKey || event.ctrlKey) &&
+    event.shiftKey &&
+    event.key === "Backspace"
+  );
 }

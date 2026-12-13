@@ -224,6 +224,19 @@ for (const outcome of ["done", "blocked"] as const) {
       assert.equal(late, false);
       assert.equal((await p.tickets.get(a.id)).activeTasks, 0);
       assert.equal((await p.tickets.get(a.id)).report?.text, "Still here.");
+      const { events } = await p.tickets.events(a.id);
+      assert.equal((await p.tickets.get(a.id)).run?.n, 2);
+      assert.deepEqual(
+        events.flatMap((event) =>
+          event.type === "task.started" || event.type === "task.ended"
+            ? [[event.type, event.data.taskId, event.run]]
+            : [],
+        ),
+        [
+          ["task.started", "task-1", 1],
+          ["task.ended", "task-1", 1],
+        ],
+      );
     } finally {
       await f.close();
     }

@@ -1,11 +1,15 @@
 import type { DeleteRequest } from "../schemas/common.ts";
-import type { ListEntriesResponse } from "../schemas/conversation.ts";
+import {
+  type CompactConversationRequest,
+  CompactConversationResponseSchema,
+  type ListEntriesResponse,
+  type SendTicketRequest,
+} from "../schemas/conversation.ts";
 import { TicketEventsResponseSchema } from "../schemas/events.ts";
 import {
   type CreateTicketRequest,
   DeleteTicketResponseSchema,
   ListTicketsResponseSchema,
-  type SendTicketRequest,
   TicketResponseSchema,
   type UpdateTicketRequest,
 } from "../schemas/ticket.ts";
@@ -41,6 +45,18 @@ export function createTicketsClient(transport: HttpTransport) {
       input: SendTicketRequest,
       signal?: AbortSignal,
     ) => transport.post(`${path(projectId, ticketId)}/send`, TicketResponseSchema, input, signal),
+    compactTicket: (
+      projectId: string,
+      ticketId: string,
+      input?: CompactConversationRequest,
+      signal?: AbortSignal,
+    ) =>
+      transport.post(
+        `${path(projectId, ticketId)}/run/compact`,
+        CompactConversationResponseSchema,
+        input,
+        signal,
+      ),
     deleteTicket: (
       projectId: string,
       ticketId: string,

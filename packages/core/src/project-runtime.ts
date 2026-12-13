@@ -46,8 +46,6 @@ import {
   DATE_ANCHOR_ENTRY_KIND,
   ProjectIndexDoc,
   ROUTER_RETRY_ENTRY_KIND,
-  ROUTER_SUBMISSION_RECEIPT_LIMIT,
-  ROUTER_SUBMISSION_RECEIPT_TTL_MS,
   type RouterSubmissionMode,
   type RouterSubmissionReceipt,
   RouterSubmissionsDoc,
@@ -76,12 +74,14 @@ import {
 import { RouterFeed } from "./router-feed.ts";
 import { RunScheduler } from "./run-scheduler.ts";
 import { SerialPass } from "./serial-pass.ts";
+import { assertFingerprint, type MessageSendOptions, retainReceipts } from "./submissions.ts";
 import { recordTaskTransition } from "./task-events.ts";
 import { killConversationTasks } from "./task-ops.ts";
 import {
   createTicket,
   readStoredTicket,
   sendTicket,
+  type TicketSendOptions,
   type TicketUpdateOptions,
   ticketForConversation,
   updateTicket,
@@ -139,10 +139,7 @@ function workerCompactionChanged(previous: ProjectConfig, next: ProjectConfig): 
   );
 }
 
-export type RouterSendOptions = {
-  readonly mode?: RouterSubmissionMode;
-  readonly request?: { readonly requestId: string; readonly fingerprint: string };
-};
+export type RouterSendOptions = MessageSendOptions;
 
 export type RouterSubmissionResult = {
   readonly submissionId: number;
@@ -157,12 +154,7 @@ export function deduplicatedReceipt(
   receipt: RouterSubmissionReceipt,
   fingerprint: string,
 ): RouterSubmissionResult {
-  if (receipt.fingerprint !== fingerprint) {
-    throw new ProjectError(
-      "idempotency_mismatch",
-      `Request ID ${receipt.requestId} was already used for a different message.`,
-    );
-  }
+  assertFingerprint(receipt, fingerprint);
   return {
     requestId: receipt.requestId,
     submissionId: receipt.submissionId,
@@ -450,11 +442,12 @@ export class ProjectRuntime {
         whenBusy: mode,
         requestId: request.requestId,
       });
-      const createdAt = Date.now();
-      const cutoff = createdAt - ROUTER_SUBMISSION_RECEIPT_TTL_MS;
-      const kept = submissions.receipts.filter((item) => item.createdAt >= cutoff);
-      kept.push({ ...request, submissionId, mode, createdAt });
-      submissions.receipts = kept.slice(-ROUTER_SUBMISSION_RECEIPT_LIMIT);
+      submissions.receipts = retainReceipts(submissions.receipts, {
+        ...request,
+        submissionId,
+        mode,
+        createdAt: Date.now(),
+      });
       return { requestId: request.requestId, submissionId, mode, deduplicated: false };
     }, context);
     return { ...result, summary: await readRouterSummary(harness, context) };
@@ -596,7 +589,7 @@ export class ProjectRuntime {
     id: string,
     content: UserInput,
     context: Context,
-    options: TicketUpdateOptions,
+    options: TicketSendOptions,
   ): Promise<Ticket> {
     const ticket = await sendTicket(
       this.#requireHarness(),

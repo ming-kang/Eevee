@@ -5,7 +5,7 @@ import {
   type Tx,
   UserEntry,
 } from "@earendil-works/pi-durable";
-import { ROUTER_MESSAGE_PREFIX } from "@eevee/protocol";
+import { type InputMode, ROUTER_MESSAGE_PREFIX } from "@eevee/protocol";
 import { ROUTER_MESSAGE_ENTRY_KIND, type TicketRunState, type WorkerInput } from "./docs.ts";
 
 export const SPEC_CHANGED_NOTE =
@@ -28,12 +28,13 @@ export function queueWorkerInput(state: TicketRunState, input: WorkerInput): voi
 export function workerInput(
   { from, content }: WorkerInput,
   context?: string,
+  mode: InputMode = "steer",
 ): InputSubmissionDraft {
   const prefix =
     (from === "router" ? ROUTER_MESSAGE_PREFIX : "") + (context ? `${context}\n\n` : "");
   return {
     type: "input",
-    whenBusy: "steer",
+    whenBusy: mode,
     content: !prefix
       ? content
       : typeof content === "string"

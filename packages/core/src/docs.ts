@@ -11,10 +11,12 @@ import type {
   InboxId,
   InboxItem,
   InboxPayload,
+  InputMode,
   QuestionItem,
   Ticket,
   TodayNode,
 } from "@eevee/protocol";
+import type { MessageReceipt } from "./submissions.ts";
 
 export type { InboxId, InboxItem, InboxPayload, QuestionItem } from "@eevee/protocol";
 
@@ -36,22 +38,17 @@ export type ProjectIndexState = {
 export type InboxItemDocState = InboxItem;
 
 export type StoredTicket = Ticket & {
+  activeTaskRuns?: Record<string, number>;
   specVersion: number;
   nextTodoSeq: number;
 };
 
-export type RouterSubmissionMode = "steer" | "followUp";
+export type RouterSubmissionMode = InputMode;
 
-export type RouterSubmissionReceipt = {
-  requestId: string;
-  fingerprint: string;
+export type RouterSubmissionReceipt = MessageReceipt & {
   submissionId: number;
-  mode: RouterSubmissionMode;
-  createdAt: number;
+  mode: InputMode;
 };
-
-export const ROUTER_SUBMISSION_RECEIPT_LIMIT = 200;
-export const ROUTER_SUBMISSION_RECEIPT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 export const RouterSubmissionsDoc = defineDoc<{ receipts: RouterSubmissionReceipt[] }>({
   kind: "eevee.router-submissions",
@@ -82,6 +79,7 @@ export type TicketCloser = "router" | "user";
 export type WorkerInput = { from: TicketCloser; content: JsonRepresentation<UserInput> };
 
 export type TicketRunState = {
+  receipts?: MessageReceipt[];
   pendingPrompt?: WorkerInput[] | string;
   pendingPromptFrom?: "router";
   queueSeq?: number;

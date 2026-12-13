@@ -115,10 +115,7 @@ export const UpdateTicketRequestSchema = obj({
 });
 export type UpdateTicketRequest = Static<typeof UpdateTicketRequestSchema>;
 
-export const SendTicketRequestSchema = obj({
-  content: str({ minLength: 1 }),
-});
-export type SendTicketRequest = Static<typeof SendTicketRequestSchema>;
+export { type SendTicketRequest, SendTicketRequestSchema } from "./conversation.ts";
 
 export const TicketResponseSchema = obj({ ticket: TicketSchema });
 export type TicketResponse = Static<typeof TicketResponseSchema>;

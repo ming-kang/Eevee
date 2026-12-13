@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import {
-  compactRouter,
+  api,
   deleteProject,
   fetchQuery,
   invalidateQueryCache,
@@ -102,8 +102,11 @@ test("deleting a project aborts in-flight workspace requests and prevents queued
 test("manual compaction accepts both the current response and optional outcome fields", async (t) => {
   const payloads = [{ ok: true }, { ok: true, compacted: false, reason: "No context yet" }];
   t.mock.method(globalThis, "fetch", () => Promise.resolve(Response.json(payloads.shift())));
-  assert.deepEqual(await compactRouter("x"), { ok: true, compacted: undefined, reason: undefined });
-  assert.deepEqual(await compactRouter("x", { instructions: "focus" }), {
+  const legacy = await api.compactRouter("x");
+  assert.equal(legacy.ok, true);
+  assert.equal(legacy.compacted, undefined);
+  assert.equal(legacy.reason, undefined);
+  assert.deepEqual(await api.compactTicket("x", "tk-12345678", { instructions: "focus" }), {
     ok: true,
     compacted: false,
     reason: "No context yet",

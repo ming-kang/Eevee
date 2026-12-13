@@ -1,4 +1,5 @@
 import type { QueuedConversationInput } from "@eevee/protocol";
+import { parseUserReferences } from "./message-references.ts";
 
 export function pendingUserInputs(inputs: readonly QueuedConversationInput[]) {
   return inputs.filter((input) => input.entryKind === undefined || input.entryKind === "pi.user");
@@ -16,5 +17,8 @@ export function joinedRestoredText(restored: readonly { text: string }[]): strin
 }
 
 export function queuedRowText(input: { readonly text: string }, attachmentLabel: string): string {
-  return input.text.trim() ? input.text : attachmentLabel;
+  const { text, references } = parseUserReferences(input.text);
+  return (
+    text.trim() || references.map((reference) => reference.label).join(", ") || attachmentLabel
+  );
 }

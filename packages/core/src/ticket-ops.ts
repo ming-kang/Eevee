@@ -48,6 +48,7 @@ import {
 import { invalidateTicketInboxInTx } from "./inbox-ops.ts";
 import { admitNotice, invalidateTicketReportsInTx } from "./notice.ts";
 import { assertExpectedRevision, bumpRevision } from "./revision.ts";
+import { type MessageSendOptions, retainReceipts, wasSubmitted } from "./submissions.ts";
 import { queueWorkerInput, SPEC_CHANGED_NOTE, workerInput } from "./worker-input.ts";
 import type { WorkerLauncher } from "./worker-launcher.ts";
 
@@ -301,6 +302,8 @@ async function nextQueueSeq(tx: Tx): Promise<number> {
   return index.nextTicketQueueSeq;
 }
 
+export type TicketSendOptions = MessageSendOptions & { readonly by: TicketCloser };
+
 export type TicketUpdateOptions = {
   readonly by: TicketCloser;
   readonly expectedRevision?: number;
@@ -472,7 +475,7 @@ export async function sendTicket(
   ticketId: string,
   content: UserInput,
   context: Context,
-  options: { readonly by: TicketCloser },
+  options: TicketSendOptions,
 ): Promise<Ticket> {
   const empty =
     typeof content === "string"
@@ -492,6 +495,9 @@ export async function sendTicket(
     before.run === undefined
       ? await launcher.planStart(before.profile === undefined ? {} : { profile: before.profile })
       : undefined;
+  if (typeof content !== "string" && content.some((part) => part.type === "image")) {
+    launcher.assertImageSupport(before.run?.model ?? plan?.model);
+  }
   const handle =
     before.run === undefined
       ? undefined
@@ -505,9 +511,13 @@ export async function sendTicket(
         `Ticket ${ticket.id} is stopping; send again once it stops.`,
       );
     }
-    const now = Date.now();
-    const running = ticket.status === "running";
     const run = await tx.doc(TicketRunDoc, ticket.id, null);
+    if (options.request && wasSubmitted(run.receipts, options.request)) return toTicket(ticket);
+    const now = Date.now();
+    if (options.request) {
+      run.receipts = retainReceipts(run.receipts, { ...options.request, createdAt: now });
+    }
+    const running = ticket.status === "running";
     delete run.outcome;
     delete run.stopBy;
     delete run.closeAs;
@@ -567,6 +577,7 @@ export async function sendTicket(
         workerInput(
           input,
           run.specVersionRead === ticket.specVersion ? undefined : SPEC_CHANGED_NOTE,
+          options.mode,
         ),
       );
     } else {

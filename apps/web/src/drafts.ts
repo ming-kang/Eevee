@@ -1,4 +1,4 @@
-import type { MessageAttachment } from "@eevee/protocol";
+import type { InputMode, MessageAttachment } from "@eevee/protocol";
 import { markdownQuote } from "./quote.ts";
 import { readStorage, readStorageJson, removeStorage, writeStorage } from "./storage.ts";
 
@@ -9,6 +9,7 @@ export type Draft = {
   attachments: DraftAttachment[];
   quote?: DraftQuote;
   requestId?: string;
+  mode?: InputMode;
 };
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem" | "removeItem">;
 
@@ -79,6 +80,9 @@ export function readDraft(storage: Storage | undefined, key: string): Draft {
       attachments,
       ...(quote ? { quote } : {}),
       ...(requestId ? { requestId } : {}),
+      ...(requestId && "mode" in draft && draft.mode === "followUp"
+        ? { mode: "followUp" as const }
+        : {}),
     };
   }
   return emptyDraft();
@@ -110,7 +114,7 @@ export function isLongPaste(text: string): boolean {
   return text.length >= 2_000 || text.split(/\r\n?|\n/).length >= 40;
 }
 
-export function routerDraftMessage(draft: Draft) {
+export function draftMessage(draft: Draft) {
   const quote = draft.quote ? markdownQuote(draft.quote.text) : "";
   const text = [
     quote,
@@ -120,11 +124,22 @@ export function routerDraftMessage(draft: Draft) {
     .filter(Boolean)
     .join("\n\n");
   const attachments = draft.attachments.filter((item) => item.kind !== "paste");
-  return { text, attachments, ...(draft.requestId ? { requestId: draft.requestId } : {}) };
+  return {
+    text,
+    attachments,
+    ...(draft.requestId ? { requestId: draft.requestId } : {}),
+    ...(draft.mode ? { mode: draft.mode } : {}),
+  };
 }
 
-export function withRequestId(draft: Draft, createId: () => string): Draft {
-  return draft.requestId ? draft : { ...draft, requestId: createId() };
+export function withRequestId(
+  draft: Draft,
+  createId: () => string,
+  mode: InputMode = "steer",
+): Draft {
+  return draft.requestId
+    ? draft
+    : { ...draft, requestId: createId(), ...(mode === "followUp" ? { mode } : {}) };
 }
 
 export function reviseDraft(previous: Draft, next: Draft): Draft {
@@ -136,7 +151,7 @@ export function reviseDraft(previous: Draft, next: Draft): Draft {
   ) {
     return next;
   }
-  const { requestId: _requestId, ...rest } = next;
+  const { requestId: _requestId, mode: _mode, ...rest } = next;
   return rest;
 }
 

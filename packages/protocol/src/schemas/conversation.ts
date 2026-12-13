@@ -191,32 +191,34 @@ export const ListPromptTemplatesResponseSchema = obj({
 });
 export type ListPromptTemplatesResponse = Static<typeof ListPromptTemplatesResponseSchema>;
 
-export const RouterInputModeSchema = oneOf(["steer", "followUp"]);
-export type RouterInputMode = Static<typeof RouterInputModeSchema>;
+export const InputModeSchema = oneOf(["steer", "followUp"]);
+export type InputMode = Static<typeof InputModeSchema>;
+export const RouterInputModeSchema = InputModeSchema;
+export type RouterInputMode = InputMode;
 
 export const RequestIdSchema = str({ pattern: "^[A-Za-z0-9._:-]{1,128}$" });
 
-const SubmissionOptions = {
-  requestId: opt(RequestIdSchema),
-  mode: opt(RouterInputModeSchema),
-} as const;
+const submission = { requestId: opt(RequestIdSchema), mode: opt(InputModeSchema) } as const;
+const withText = {
+  ...submission,
+  attachments: opt(arr(MessageAttachmentSchema, { maxItems: MAX_MESSAGE_ATTACHMENTS })),
+};
+const withAttachments = {
+  ...submission,
+  attachments: arr(MessageAttachmentSchema, { minItems: 1, maxItems: MAX_MESSAGE_ATTACHMENTS }),
+};
 
 export const SendMessageRequestSchema = union([
-  obj({
-    text: str({ minLength: 1 }),
-    attachments: opt(arr(MessageAttachmentSchema, { maxItems: MAX_MESSAGE_ATTACHMENTS })),
-    ...SubmissionOptions,
-  }),
-  obj({
-    text: opt(str()),
-    attachments: arr(MessageAttachmentSchema, {
-      minItems: 1,
-      maxItems: MAX_MESSAGE_ATTACHMENTS,
-    }),
-    ...SubmissionOptions,
-  }),
+  obj({ text: str({ minLength: 1 }), ...withText }),
+  obj({ text: opt(str()), ...withAttachments }),
 ]);
 export type SendMessageRequest = Static<typeof SendMessageRequestSchema>;
+
+export const SendTicketRequestSchema = union([
+  obj({ content: str({ minLength: 1 }), ...withText }),
+  obj({ content: opt(str()), ...withAttachments }),
+]);
+export type SendTicketRequest = Static<typeof SendTicketRequestSchema>;
 
 export const SendRouterMessageResponseSchema = obj({
   ok: lit(true),

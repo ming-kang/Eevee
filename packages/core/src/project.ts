@@ -55,7 +55,7 @@ import type {
   TodayTodoState,
   UpdateTicketRequest,
 } from "@eevee/protocol";
-import { type RouterSubmissionReceipt, readInboxItems } from "./docs.ts";
+import { type RouterSubmissionReceipt, readInboxItems, TicketRunDoc } from "./docs.ts";
 import type { ProjectEventListener } from "./event-feed.ts";
 import {
   answerInboxItem,
@@ -84,6 +84,7 @@ export {
 } from "./project-runtime.ts";
 
 import { readTicketEvents } from "./events.ts";
+import { type MessageSendOptions, type SubmissionRequest, wasSubmitted } from "./submissions.ts";
 import {
   killTask,
   type ListTasksOptions,
@@ -192,7 +193,18 @@ export type ProjectTicketsHandle = {
   get(ticketId: string, context?: Context): Promise<Ticket>;
   create(input: CreateTicketRequest, context?: Context): Promise<Ticket>;
   update(ticketId: string, input: UpdateTicketRequest, context?: Context): Promise<Ticket>;
-  send(ticketId: string, content: UserInput, context?: Context): Promise<Ticket>;
+  send(
+    ticketId: string,
+    content: UserInput,
+    context?: Context,
+    options?: MessageSendOptions,
+  ): Promise<Ticket>;
+  submitted(ticketId: string, request: SubmissionRequest, context?: Context): Promise<boolean>;
+  compact(
+    ticketId: string,
+    instructions?: string,
+    context?: Context,
+  ): Promise<CompactConversationResponse>;
   delete(ticketId: string, context?: Context, input?: DeleteRequest): Promise<string>;
   markSeen(ticketId: string, context?: Context): Promise<Ticket>;
   events(
@@ -276,6 +288,24 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
   const runtime = new ProjectRuntime(deps);
   const { harness, root } = await runtime.start(storage);
 
+  async function compact(
+    conversation: Conversation,
+    instructions: string | undefined,
+    context: Context,
+  ): Promise<CompactConversationResponse> {
+    const task = await conversation.compact(instructions, context);
+    const {
+      state: { outcome },
+    } = await harness.waitForTask(task, context);
+    if (outcome.status !== "completed") {
+      return { ok: true, compacted: false, reason: `Compaction ${outcome.status}.` };
+    }
+    if (outcome.result.entryId === undefined && outcome.result.submissionId === undefined) {
+      return { ok: true, compacted: false, reason: "Not enough conversation history to compact." };
+    }
+    return { ok: true, compacted: true };
+  }
+
   const router: ProjectRouterHandle = {
     send: (content, context = BACKGROUND_CONTEXT, options) =>
       runtime.sendRouterMessage(content, context, options),
@@ -284,23 +314,7 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     pause: (context = BACKGROUND_CONTEXT) => runtime.pauseRouter(context),
     restoreInputs: (id, context = BACKGROUND_CONTEXT) => runtime.restoreRouterInputs(id, context),
     retry: (context = BACKGROUND_CONTEXT) => runtime.retryRouter(context),
-    compact: async (instructions, context = BACKGROUND_CONTEXT) => {
-      const task = await root.compact(instructions, context);
-      const {
-        state: { outcome },
-      } = await harness.waitForTask(task, context);
-      if (outcome.status !== "completed") {
-        return { ok: true, compacted: false, reason: `Compaction ${outcome.status}.` };
-      }
-      if (outcome.result.entryId === undefined && outcome.result.submissionId === undefined) {
-        return {
-          ok: true,
-          compacted: false,
-          reason: "Not enough conversation history to compact.",
-        };
-      }
-      return { ok: true, compacted: true };
-    },
+    compact: (instructions, context = BACKGROUND_CONTEXT) => compact(root, instructions, context),
     entries: (query, limit, cursor, context = BACKGROUND_CONTEXT) =>
       root.entries(query, limit, cursor, context),
     watch: (context = BACKGROUND_CONTEXT, window) => root.watch(context, window),
@@ -322,8 +336,12 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     create: (input, context = BACKGROUND_CONTEXT) => runtime.createTicket(input, context),
     update: (ticketId, input, context = BACKGROUND_CONTEXT) =>
       runtime.updateTicket(ticketId, input, context, { by: "user" }),
-    send: (ticketId, content, context = BACKGROUND_CONTEXT) =>
-      runtime.sendTicket(ticketId, content, context, { by: "user" }),
+    send: (ticketId, content, context = BACKGROUND_CONTEXT, options) =>
+      runtime.sendTicket(ticketId, content, context, { ...options, by: "user" }),
+    submitted: async (ticketId, request, context = BACKGROUND_CONTEXT) =>
+      wasSubmitted((await harness.snapshot(TicketRunDoc, ticketId, context))?.receipts, request),
+    compact: async (ticketId, instructions, context = BACKGROUND_CONTEXT) =>
+      compact(await runtime.resolveTicketConversation(ticketId, context), instructions, context),
     delete: (ticketId, context = BACKGROUND_CONTEXT, input) =>
       deleteTicket(harness, ticketId, context, input),
     markSeen: (ticketId, context = BACKGROUND_CONTEXT) =>

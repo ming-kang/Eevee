@@ -5,6 +5,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 ## [Unreleased]
 
 ### Added
+- Send screenshots, reference workspace files with `@`, and use Skills, prompt templates and `/compact` in a Worker's conversation. While an agent is busy, choose the clock or press `Alt+Enter` to send after the current turn.
 - Workers can report a running service or a blocker without waiting for background processes to exit. The task stays available in the Ticket.
 - Workers can ask the Router a question or share a finding while they keep working. Worker messages link back to their Ticket and wait for a break in the current chat.
 - Ordered send gates in the Router composer: blocked, image-incapable-model, too-long-with-full-attachments, and attaching reasons now surface as a specific tip anchored to the send button (flashing for 2s when the disabled button is pressed, without shifting the composer) instead of a silently disabled button, while an empty draft stays silently disabled; very long messages are sent as a file attachment.

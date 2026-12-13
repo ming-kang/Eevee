@@ -490,3 +490,17 @@ test("live frames preserve settled prefix identities and share the prefix array"
   }
   assert.deepEqual(f2, reduce(entries, live({ partialText: "Drafting reply…" })));
 });
+
+test("the Router opening displays the Ticket reference and only its actual instruction", () => {
+  const [item] = reduce([
+    e(
+      1,
+      [u('[Router]\n<ticket title="Design">\nInternal brief\n</ticket>\n\nCheck buttons.')],
+      "eevee.router-message",
+    ),
+  ]);
+  assert.ok(item?.kind === "notice");
+  assert.equal(item.from, "router");
+  assert.equal(item.text, "Check buttons.");
+  assert.deepEqual(item.references, [{ kind: "ticket", label: "Design" }]);
+});
