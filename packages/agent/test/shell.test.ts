@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { ok } from "@earendil-works/pi-durable/env";
+import { ExecutionError, err, ok } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { startCommand } from "../src/extensions/tasks/runner.ts";
+import { errorCode } from "../src/shared/guards.ts";
 import { normalizeCommandForEnv } from "../src/shell/env.ts";
 import {
   createManagedExecutionEnv,
@@ -20,7 +23,8 @@ import {
   rewriteMsysPath,
   WINDOWS_POWERSHELL_EXIT_SUFFIX,
 } from "../src/shell/index.ts";
-import { withTempDir } from "./harness.ts";
+import { withWindowsJob } from "../src/shell/windows-job.ts";
+import { waitFor, withTempDir } from "./harness.ts";
 
 test("normalizePosixBashCommand rewrites unquoted nul redirections on win32", () => {
   const cases: ReadonlyArray<readonly [string, string]> = [
@@ -401,6 +405,89 @@ for (const [name, command, code, output] of [
     });
   });
 }
+
+test("cancelling a Windows shell stops a leaf whose launcher exited, not the other command", {
+  skip: process.platform !== "win32",
+}, async () => {
+  await withTempDir(async (dir) => {
+    const env = createManagedExecutionEnv({ cwd: dir });
+    await writeFile(
+      join(dir, "launcher.cjs"),
+      `const { spawn } = require("node:child_process");
+const leaf = spawn(process.execPath, ["-e", "setTimeout(() => {}, 7000)"], {
+  cwd: require("node:os").tmpdir(),
+  stdio: "ignore",
+  detached: true,
+  windowsHide: true,
+});
+console.log("leaf:" + leaf.pid);
+leaf.unref();
+`,
+    );
+    const node = JSON.stringify(process.execPath.replaceAll("\\", "/"));
+    const command = `${node} launcher.cjs && ${node} -e 'console.log("holding");setTimeout(()=>{},7000)'`;
+    const start = () => startCommand(env, { command, timeoutSeconds: 10 });
+    const first = start();
+    const other = start();
+    function leafPid(task: ReturnType<typeof start>) {
+      const pid = Number(/leaf:(\d+)/.exec(task.output().text)?.[1]);
+      assert.ok(Number.isSafeInteger(pid) && pid > 0, task.output().text);
+      return pid;
+    }
+    function alive(pid: number) {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch (error) {
+        if (errorCode(error) === "ESRCH") return false;
+        throw error;
+      }
+    }
+    try {
+      await waitFor(
+        () => [first, other].every((task) => task.output().text.includes("holding")),
+        "both intermediate launchers to exit",
+        5000,
+      );
+      const stopped = leafPid(first);
+      const sibling = leafPid(other);
+      assert.ok(alive(stopped) && alive(sibling));
+      first.kill("user");
+      assert.deepEqual(await first.done, { kind: "error", code: "aborted", message: "aborted" });
+      await waitFor(() => !alive(stopped), "cancelled command to release its orphaned leaf", 1000);
+      assert.equal(other.settled, false);
+      assert.equal(alive(sibling), true);
+      other.kill("user");
+      await other.done;
+      await waitFor(() => !alive(sibling), "second leaf to exit", 1000);
+    } finally {
+      for (const task of [first, other]) if (!task.settled) task.kill("user");
+      await Promise.all([first.done, other.done]);
+      await env.cleanup(BACKGROUND_CONTEXT);
+    }
+  });
+});
+
+test("Windows job cleanup lets the executor finish stopping its own shell", {
+  skip: process.platform !== "win32",
+}, async () => {
+  const stop = new AbortController();
+  const result = await withWindowsJob(process.execPath, stop.signal, async () => {
+    const child = spawn(
+      process.execPath,
+      ["-e", 'process.stdin.on("end",()=>{process.exitCode=23}); process.stdin.resume()'],
+      { stdio: ["pipe", "ignore", "ignore"], windowsHide: true, timeout: 5000 },
+    );
+    const closed = once(child, "close");
+    await once(child, "spawn");
+    stop.abort();
+    child.stdin.end();
+    const [exitCode] = await closed;
+    assert.equal(exitCode, 23, "the shell handles shutdown before the job reaps descendants");
+    return err(new ExecutionError("aborted", "aborted"));
+  });
+  assert.ok(!result.ok && result.error.code === "aborted");
+});
 
 test("ManagedExecutionEnv and startCommand normalize win32 strings once and leave argv and POSIX untouched", async () => {
   await withTempDir(async (dir) => {

@@ -11,6 +11,7 @@ import { NodeExecutionEnv, type NodeWatchOptions } from "@earendil-works/pi-dura
 import { resolveWindowsBash } from "./discovery.ts";
 import { createMountLoader, type Mount, rewriteMsysPath } from "./mounts.ts";
 import { type NormalizeCommandResult, normalizePosixBashCommand } from "./normalize.ts";
+import { withWindowsJob } from "./windows-job.ts";
 
 export type ManagedExecutionEnvOptions = {
   readonly cwd: string;
@@ -97,20 +98,23 @@ export class ManagedExecutionEnv extends NodeExecutionEnv {
   ): Promise<Result<ShellExecResult, ExecutionError>> {
     const { execEnv, shellPath, shellEnv, watch } = this.#options;
     if (execEnv !== undefined) return execEnv.exec(command, options, context);
-    if (typeof command === "string" && this.platform === "win32" && shellPath === undefined) {
-      const shell = await this.#resolveShell();
-      if (shell !== undefined) {
-        this.#bash ??= new NodeExecutionEnv({
-          cwd: this.cwd,
-          shellPath: shell,
-          ...(shellEnv === undefined ? {} : { shellEnv }),
-          ...(watch === undefined ? {} : { watch }),
-        });
-        this.#bash.cwd = this.cwd;
-        return this.#bash.exec(command, options, context);
-      }
+    const execute = () => super.exec(command, options, context);
+    if (this.platform !== "win32" || process.platform !== "win32") return execute();
+    const program =
+      typeof command === "string" ? (shellPath ?? (await this.#resolveShell())) : command[0];
+    if (!program) return execute();
+    if (typeof command !== "string" || shellPath !== undefined) {
+      return withWindowsJob(program, context.abortSignal, execute);
     }
-    return super.exec(command, options, context);
+    this.#bash ??= new NodeExecutionEnv({
+      cwd: this.cwd,
+      shellPath: program,
+      ...(shellEnv === undefined ? {} : { shellEnv }),
+      ...(watch === undefined ? {} : { watch }),
+    });
+    const bash = this.#bash;
+    bash.cwd = this.cwd;
+    return withWindowsJob(program, context.abortSignal, () => bash.exec(command, options, context));
   }
 
   override async cleanup(context: Context): Promise<void> {
