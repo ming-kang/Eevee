@@ -4,6 +4,15 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 
 ## [Unreleased]
 
+### Changed
+- Workers can choose direct tools or Code Mode without a mandatory discovery step. Tool guidance follows the enabled tools.
+- With the default 400K context budget on a 1M model, background compaction starts at 380K. The Router and Workers still keep about 40K of recent messages verbatim.
+
+### Fixed
+- Small context windows no longer start background compaction after nearly every file read.
+- After compaction, a Worker can recover its Ticket and recent user and Router directions even when the summary omits them.
+- Whole-file writes now reject stale reads instead of silently replacing another Worker's changes. Targeted edits can still merge independent changes.
+
 ## [0.0.4] - 2026-12-13
 
 ### Added
