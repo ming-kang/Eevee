@@ -472,8 +472,7 @@ export class WorkspaceFileIndex {
   readonly #maxScan: number;
   readonly #maxTreePaths: number;
   readonly #cache = new Map<string, CachedWorkspace>();
-  readonly #inflight = new Map<string, Promise<CachedWorkspace>>();
-  readonly #refreshing = new Set<string>();
+  readonly #inflight = new Map<string, { refresh: boolean; task: Promise<CachedWorkspace> }>();
 
   constructor(options: WorkspaceFileIndexOptions = {}) {
     this.#maxScan = options.maxScan ?? MAX_SCAN;
@@ -487,7 +486,6 @@ export class WorkspaceFileIndex {
   clear(): void {
     this.#cache.clear();
     this.#inflight.clear();
-    this.#refreshing.clear();
   }
 
   async search(
@@ -548,7 +546,6 @@ export class WorkspaceFileIndex {
       const resolvedRoot = resolve(root);
       this.#cache.delete(resolvedRoot);
       this.#inflight.delete(resolvedRoot);
-      this.#refreshing.delete(resolvedRoot);
     }
   }
 
@@ -597,35 +594,39 @@ export class WorkspaceFileIndex {
     }
   }
 
-  async #verifyReadableRoot(resolvedRoot: string): Promise<Stats> {
+  async #getSnapshot(root: string, refresh = false): Promise<CachedWorkspace> {
+    const key = resolve(root);
+    const active = this.#inflight.get(key);
+    if (active && (!refresh || active.refresh)) return active.task;
+    if (refresh) this.#cache.delete(key);
+    const cached = this.#cache.get(key);
+    const scan = { refresh, task: this.#readSnapshot(key, cached) };
+    this.#inflight.set(key, scan);
+    let snapshot: CachedWorkspace | undefined;
+    try {
+      snapshot = await scan.task;
+      return snapshot;
+    } finally {
+      if (this.#inflight.get(key) === scan) {
+        this.#inflight.delete(key);
+        if (snapshot === undefined) this.#cache.delete(key);
+        else if (snapshot !== cached) this.#put(key, snapshot);
+      }
+    }
+  }
+
+  async #readSnapshot(
+    resolvedRoot: string,
+    cached: CachedWorkspace | undefined,
+  ): Promise<CachedWorkspace> {
     let rootStat: Stats;
     try {
       rootStat = await stat(resolvedRoot);
-    } catch (error) {
-      this.#cache.delete(resolvedRoot);
-      throw workspaceUnreadableError(resolvedRoot, error);
-    }
-    if (!rootStat.isDirectory()) {
-      this.#cache.delete(resolvedRoot);
-      throw workspaceUnreadableError(resolvedRoot, new Error("ENOTDIR: not a directory"));
-    }
-    try {
+      if (!rootStat.isDirectory()) throw new Error("ENOTDIR: not a directory");
       await access(resolvedRoot, constants.R_OK);
     } catch (error) {
-      this.#cache.delete(resolvedRoot);
       throw workspaceUnreadableError(resolvedRoot, error);
     }
-    return rootStat;
-  }
-
-  async #getSnapshot(root: string, refresh = false): Promise<CachedWorkspace> {
-    const resolvedRoot = resolve(root);
-    const rootStat = await this.#verifyReadableRoot(resolvedRoot);
-    if (refresh && !this.#refreshing.has(resolvedRoot)) {
-      this.invalidate([resolvedRoot]);
-      this.#refreshing.add(resolvedRoot);
-    }
-    const cached = this.#cache.get(resolvedRoot);
     if (
       cached !== undefined &&
       Date.now() - cached.builtAt < WORKSPACE_INDEX_TTL_MS &&
@@ -634,28 +635,10 @@ export class WorkspaceFileIndex {
     ) {
       return cached;
     }
-
-    const inflight = this.#inflight.get(resolvedRoot);
-    if (inflight !== undefined) return inflight;
-
-    const task = buildWorkspaceSnapshot(resolvedRoot, rootStat, {
+    return buildWorkspaceSnapshot(resolvedRoot, rootStat, {
       maxScan: this.#maxScan,
       maxTreePaths: this.#maxTreePaths,
-    })
-      .then((snapshot) => {
-        if (this.#inflight.get(resolvedRoot) === task) {
-          this.#put(resolvedRoot, snapshot);
-        }
-        return snapshot;
-      })
-      .finally(() => {
-        if (this.#inflight.get(resolvedRoot) === task) {
-          this.#inflight.delete(resolvedRoot);
-          this.#refreshing.delete(resolvedRoot);
-        }
-      });
-    this.#inflight.set(resolvedRoot, task);
-    return task;
+    });
   }
 }
 

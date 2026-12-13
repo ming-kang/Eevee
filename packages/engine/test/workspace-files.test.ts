@@ -45,6 +45,12 @@ test("an older scan cannot replace a forced refresh and concurrent refreshes sha
     const listingCaptured = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     const original = fs.opendir;
+    const originalStat = fs.stat;
+    let firstRefresh: Promise<unknown> | undefined;
+    const slowStat = mock.method(fs, "stat", async (path: Parameters<typeof originalStat>[0]) => {
+      if (path === workspace && firstRefresh) await firstRefresh;
+      return originalStat(path);
+    });
     let nestedReads = 0;
     const patch = mock.method(fs, "opendir", async (path: Parameters<typeof original>[0]) => {
       const dir = await original(path);
@@ -66,10 +72,10 @@ test("an older scan cannot replace a forced refresh and concurrent refreshes sha
       const initial = index.listTree([workspace]);
       await listingCaptured.promise;
       await writeFile(join(nested, "new.txt"), "");
-      const refreshes = await Promise.all([
-        index.listTree([workspace], { refresh: true }),
-        index.listTree([workspace], { refresh: true }),
-      ]);
+      const first = index.listTree([workspace], { refresh: true });
+      firstRefresh = first;
+      const refreshes = await Promise.all([first, index.listTree([workspace], { refresh: true })]);
+      firstRefresh = undefined;
       assert.deepEqual(refreshes[0], refreshes[1]);
       assert.deepEqual(refreshes[0].workspaces[0]?.paths, ["nested/new.txt", "nested/old.txt"]);
       release.resolve();
@@ -82,6 +88,7 @@ test("an older scan cannot replace a forced refresh and concurrent refreshes sha
     } finally {
       release.resolve();
       patch.mock.restore();
+      slowStat.mock.restore();
       syncBuiltinESMExports();
     }
   });
