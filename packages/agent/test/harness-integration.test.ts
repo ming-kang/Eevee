@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, unlink, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -15,10 +15,32 @@ import {
   createTestHarness,
   resultText,
   runTurn,
+  type TestHarness,
   textMessage,
   toolMessage,
   withTempDir,
 } from "./harness.ts";
+
+function fileTools(th: TestHarness) {
+  return async (
+    target: Parameters<typeof runTurn>[1],
+    name: string,
+    args: Record<string, unknown>,
+  ) => {
+    const results = await runTurn(
+      th,
+      target,
+      [toolMessage(name, args), textMessage("done")],
+      name,
+      {
+        append: true,
+      },
+    );
+    const result = results.find((entry) => entry.toolName === name);
+    assert.ok(result);
+    return result;
+  };
+}
 
 function scriptValue<T>(text: string): T {
   const marker = "\nOutput:\n";
@@ -191,22 +213,7 @@ test("write requires a successful read of existing files in the current context"
     await writeFile(path, "original");
     const conversation = await th.createConversation();
     const other = await th.createConversation();
-    const run = async (
-      target: Parameters<typeof runTurn>[1],
-      name: string,
-      args: Record<string, string>,
-    ) => {
-      const results = await runTurn(
-        th,
-        target,
-        [toolMessage(name, args), textMessage("done")],
-        name,
-        {
-          append: true,
-        },
-      );
-      return results.find((entry) => entry.toolName === name) ?? {};
-    };
+    const run = fileTools(th);
     const overwrite = { path: "./existing.txt", content: "updated" };
     const unread = await run(conversation, "write", overwrite);
     assert.equal(unread.isError, true);
@@ -362,4 +369,89 @@ test("read prepares images through Photon when reading a BMP", async () => {
   } finally {
     await th.cleanup();
   }
+});
+
+test("a stale whole-file write conflicts even when size and mtime match; targeted edits still merge", async () => {
+  const th = await createTestHarness({
+    extensions: [createCodingToolsExtension(), createCodemodeExtension()],
+  });
+  try {
+    const a = await th.createConversation();
+    const b = await th.createConversation();
+    const run = fileTools(th);
+    const path = join(th.dir, "shared.ini");
+    const stamp = new Date("2024-01-01T00:00:00Z");
+    await writeFile(path, "layout=wide\ncolor=blue\n");
+    await utimes(path, stamp, stamp);
+    assert.equal(
+      (await run(a, "read", { path: "./shared.ini", offset: 2, limit: 1 })).isError,
+      false,
+    );
+    assert.equal(
+      (await run(b, "edit", { path, edits: [{ oldText: "layout=wide", newText: "layout=slim" }] }))
+        .isError,
+      false,
+    );
+    await utimes(path, stamp, stamp);
+    const stale = await run(a, "write", { path, content: "layout=wide\ncolor=green\n" });
+    assert.equal(stale.isError, true);
+    assert.match(resultText(stale), /changed.*read.*merge/i);
+    assert.equal(await readFile(path, "utf8"), "layout=slim\ncolor=blue\n");
+    assert.equal(
+      (await run(a, "edit", { path, edits: [{ oldText: "color=blue", newText: "color=green" }] }))
+        .isError,
+      false,
+    );
+    assert.equal(await readFile(path, "utf8"), "layout=slim\ncolor=green\n");
+    assert.equal(
+      (await run(a, "codemode", { code: 'return await tools.read({ path: "shared.ini" });' }))
+        .isError,
+      false,
+    );
+    const merged = "layout=slim\ncolor=red\n";
+    assert.equal((await run(a, "write", { path, content: merged })).isError, false);
+    assert.equal((await run(a, "write", { path, content: `${merged}saved=yes\n` })).isError, false);
+    await unlink(path);
+    const missing = await run(a, "write", { path, content: merged });
+    assert.equal(missing.isError, true);
+    await assert.rejects(readFile(path), { code: "ENOENT" });
+  } finally {
+    await th.cleanup();
+  }
+});
+
+test("concurrent whole-file writes based on one revision have one winner", async () => {
+  await withTempDir(async (dir) => {
+    const path = join(dir, "target.txt");
+    await writeFile(path, "initial");
+    const workers = await Promise.all(
+      ["one", "two"].map(async (content) => {
+        const th = await createTestHarness({
+          cwd: dir,
+          extensions: [createCodingToolsExtension()],
+        });
+        const conversation = await th.createConversation();
+        const run = fileTools(th);
+        return {
+          th,
+          content,
+          read: () => run(conversation, "read", { path }),
+          write: () => run(conversation, "write", { path, content }),
+        };
+      }),
+    );
+    try {
+      const reads = await Promise.all(workers.map((w) => w.read()));
+      assert.ok(reads.every((r) => r.isError === false));
+      const writes = await Promise.all(workers.map((w) => w.write()));
+      assert.equal(writes.filter((w) => w.isError === false).length, 1);
+      const winner = writes.findIndex((w) => w.isError === false);
+      assert.equal(await readFile(path, "utf8"), workers[winner]?.content);
+      const loser = writes.find((w) => w.isError);
+      assert.ok(loser);
+      assert.match(resultText(loser), /changed.*read.*merge/i);
+    } finally {
+      await Promise.all(workers.map((w) => w.th.cleanup()));
+    }
+  });
 });
