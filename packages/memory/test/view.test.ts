@@ -5,6 +5,7 @@ import {
   covers,
   estimateTokens,
   labelOf,
+  MAX_NODE_TOKENS,
   MEMORY_VIEW_GUIDE,
   MemoryForest,
   type MemoryView,
@@ -103,7 +104,7 @@ test("views over random forests cover every leaf exactly once with aligned spans
   for (const seed of [3, 11, 29, 64, 101]) {
     const next = random(seed);
     const lengths = Array.from({ length: 20 + Math.floor(next() * 60) }, () =>
-      next() < 0.1 ? 400 + Math.floor(next() * 400) : Math.floor(next() * 200),
+      next() < 0.1 ? MAX_NODE_TOKENS + 50 + Math.floor(next() * 400) : Math.floor(next() * 200),
     );
     const summaries = new SummaryMap();
     const forest = forestOf(lengths, summaries);

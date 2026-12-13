@@ -150,7 +150,7 @@ test("zooming one leaf pages long text and previews neighbors", () => {
 test("zooming a branch expands the widest nodes within the budget and covers the span", () => {
   const store = storeOf(
     Array.from({ length: 64 }, (_, id) => ({
-      text: `${id} ${"word ".repeat(id % 7 === 0 ? 400 : 20)}`,
+      text: `${id} ${"word ".repeat(id % 7 === 0 ? 500 : 20)}`,
     })),
   );
   const forest = new MemoryForest(storeLeafReader(store), NO_SUMMARIES);

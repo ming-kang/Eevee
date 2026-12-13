@@ -4,6 +4,7 @@ import {
   childrenOf,
   labelOf,
   MAX_NODE_TOKENS,
+  MAX_SUMMARY_TOKENS,
   MemoryForest,
   NO_SUMMARIES,
   nodeLines,
@@ -15,7 +16,10 @@ function checkInvariants(forest: MemoryForest, count: number): void {
   for (let size = 1; size <= count; size *= 2) {
     for (let start = 0; start + size <= count; start += size) {
       const node = forest.node({ start, size });
-      if (node.state === "ready") assert.ok(node.tokens <= MAX_NODE_TOKENS, labelOf(node.span));
+      if (node.state === "ready") {
+        const limit = node.form === "summary" ? MAX_SUMMARY_TOKENS : MAX_NODE_TOKENS;
+        assert.ok(node.tokens <= limit, labelOf(node.span));
+      }
       if (size === 1) continue;
       const [left, right] = childrenOf(node.span).map((child) => forest.node(child));
       if (left?.state !== "ready" || right?.state !== "ready") {
@@ -28,11 +32,11 @@ function checkInvariants(forest: MemoryForest, count: number): void {
   }
 }
 
-test("forest nodes stay within the node limit as summaries arrive out of order", () => {
+test("forest nodes stay within their limits as summaries arrive out of order", () => {
   for (const seed of [1, 7, 42, 99]) {
     const next = random(seed);
     const lengths = Array.from({ length: 37 + Math.floor(next() * 40) }, () =>
-      next() < 0.15 ? 400 + Math.floor(next() * 800) : Math.floor(next() * 120),
+      next() < 0.15 ? MAX_NODE_TOKENS + 50 + Math.floor(next() * 800) : Math.floor(next() * 140),
     );
     const store = leafStore(lengths);
     const summaries = new SummaryMap();
@@ -43,7 +47,7 @@ test("forest nodes stay within the node limit as summaries arrive out of order",
       if (pending.length === 0) break;
       const pick = pending[Math.floor(next() * pending.length)];
       if (pick === undefined) break;
-      summaries.set(labelOf(pick), `summary of ${labelOf(pick)} ${"要".repeat(next() * 100)}`);
+      summaries.set(labelOf(pick), `summary of ${labelOf(pick)} ${"要".repeat(next() * 160)}`);
       checkInvariants(forest, lengths.length);
     }
     assert.deepEqual(forest.pendingSpans(), []);
@@ -53,7 +57,7 @@ test("forest nodes stay within the node limit as summaries arrive out of order",
 });
 
 test("short leaves concatenate without summaries and long ones wait for the Dreamer", () => {
-  const store = leafStore([5, 5, 5, 5, 500, 5, 5, 5]);
+  const store = leafStore([5, 5, 5, 5, MAX_NODE_TOKENS + 100, 5, 5, 5]);
   const forest = new MemoryForest(storeLeafReader(store), NO_SUMMARIES);
   const first = forest.node({ start: 0, size: 4 });
   assert.equal(first.state === "ready" ? first.form : first.state, "concat");

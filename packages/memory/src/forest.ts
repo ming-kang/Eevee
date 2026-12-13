@@ -3,7 +3,8 @@ import { childrenOf, endOf, labelOf, type Span } from "./span.ts";
 import { estimateTokens, fitTokens, oneLine } from "./text.ts";
 import type { MemoryLeaf, MemorySource } from "./types.ts";
 
-export const MAX_NODE_TOKENS = 384;
+export const MAX_NODE_TOKENS = 512;
+export const MAX_SUMMARY_TOKENS = 768;
 export const PENDING_PREVIEW_TOKENS = 64;
 
 export type StoredSummary = {

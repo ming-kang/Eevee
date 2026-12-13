@@ -1,7 +1,7 @@
 import type { Usage } from "@earendil-works/pi-ai";
 import {
   type ForestNode,
-  MAX_NODE_TOKENS,
+  MAX_SUMMARY_TOKENS,
   type MemoryForest,
   type MemorySummaryReader,
   nodeLines,
@@ -111,8 +111,8 @@ export function acceptSummary(text: string): string {
   const trimmed = text.trim();
   if (trimmed === "") throw new Error("The summary was empty");
   const tokens = estimateTokens(trimmed);
-  if (tokens > MAX_NODE_TOKENS) {
-    throw new Error(`The summary ran to ${tokens} tokens, over the ${MAX_NODE_TOKENS} limit`);
+  if (tokens > MAX_SUMMARY_TOKENS) {
+    throw new Error(`The summary ran to ${tokens} tokens, over the ${MAX_SUMMARY_TOKENS} limit`);
   }
   return trimmed;
 }

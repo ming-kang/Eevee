@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createModels, fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
 import {
+  acceptSummary,
   createSummarizer,
   DREAMER_RETRY_DELAYS_MS,
   Dreamer,
+  MAX_NODE_TOKENS,
+  MAX_SUMMARY_TOKENS,
   MemoryForest,
-  SUMMARY_SYSTEM_PROMPT,
   type Summarize,
   type SummaryTask,
   storeLeafReader,
@@ -41,7 +43,8 @@ function scripted(): { summarize: Summarize; calls: Call[] } {
 }
 
 test("the Dreamer works bottom-up, oldest first, two at a time, and commits usage", async () => {
-  const store = leafStore([500, 500, 500, 500, 5, 5]);
+  const over = MAX_NODE_TOKENS + 100;
+  const store = leafStore([over, over, over, over, 5, 5]);
   const summaries = new FakeSummaryStore();
   const forest = new MemoryForest(storeLeafReader(store), summaries);
   const { summarize, calls } = scripted();
@@ -54,7 +57,7 @@ test("the Dreamer works bottom-up, oldest first, two at a time, and commits usag
       ["0+1", "1+1"],
     );
     assert.equal(dreamer.status().inFlight, 2);
-    const long = "要".repeat(300);
+    const long = "要".repeat(Math.floor(MAX_NODE_TOKENS * 0.6));
     calls[1]?.resolve(long);
     await until(() => calls.length === 3, "third call");
     assert.equal(calls[2]?.task.span, "2+1");
@@ -82,11 +85,11 @@ test("the Dreamer works bottom-up, oldest first, two at a time, and commits usag
 });
 
 test("rejected summaries back off and stop after three attempts", async () => {
-  const store = leafStore([500]);
+  const store = leafStore([MAX_NODE_TOKENS + 100]);
   const summaries = new FakeSummaryStore();
   const forest = new MemoryForest(storeLeafReader(store), summaries);
   let now = 1_000_000;
-  const outputs = ["", "要".repeat(400), "  "];
+  const outputs = ["", "要".repeat(MAX_SUMMARY_TOKENS + 50), "  "];
   let attempts = 0;
   const dreamer = new Dreamer({
     forest,
@@ -124,7 +127,8 @@ test("rejected summaries back off and stop after three attempts", async () => {
 });
 
 test("closing aborts in-flight summaries without recording failures", async () => {
-  const store = leafStore([500, 500]);
+  const over = MAX_NODE_TOKENS + 100;
+  const store = leafStore([over, over]);
   const summaries = new FakeSummaryStore();
   const { summarize, calls } = scripted();
   const dreamer = new Dreamer({
@@ -144,7 +148,7 @@ test("closing aborts in-flight summaries without recording failures", async () =
 });
 
 test("without a Dreamer model nothing is summarized and pending work stays visible", async () => {
-  const store = leafStore([500, 5, 5, 5]);
+  const store = leafStore([MAX_NODE_TOKENS + 100, 5, 5, 5]);
   const summaries = new FakeSummaryStore();
   const dreamer = new Dreamer({
     forest: new MemoryForest(storeLeafReader(store), summaries),
@@ -169,7 +173,7 @@ test("a leaf larger than the model window is condensed in parts into one summary
   faux.setResponses([reply("part one"), reply("part two"), reply("part three"), reply("final")]);
   const summarize = createSummarizer(models, { provider: faux.provider.id, modelId: "small" });
   assert.ok(summarize);
-  const paragraph = "这是一段很长的报告正文。".repeat(200);
+  const paragraph = "这是一段很长的报告正文。".repeat(180);
   const text = [paragraph, paragraph, paragraph].join("\n\n");
   const output = await summarize(
     { kind: "leaf", span: "0+1", source: "report", at: 0, text },
@@ -184,13 +188,55 @@ test("a leaf larger than the model window is condensed in parts into one summary
   );
 });
 
-test("the summary prompt shapes length by style instead of a count models cannot keep", () => {
-  assert.doesNotMatch(SUMMARY_SYSTEM_PROMPT, /\d+\s*(tokens?|characters?|words?|字)/i);
-  assert.match(SUMMARY_SYSTEM_PROMPT, /index/);
+test("summaries between the node trigger and summary guardrail are accepted and trigger parent summarization", async () => {
+  const mid = "要".repeat(MAX_NODE_TOKENS + 50);
+  assert.equal(acceptSummary(mid), mid);
+  assert.throws(() => acceptSummary("要".repeat(MAX_SUMMARY_TOKENS + 1)), /limit/);
+  const store = leafStore([MAX_NODE_TOKENS + 100, 10]);
+  const summaries = new FakeSummaryStore();
+  const forest = new MemoryForest(storeLeafReader(store), summaries);
+  const { summarize, calls } = scripted();
+  const dreamer = new Dreamer({ forest, summaries, summarizer: () => summarize });
+  try {
+    dreamer.wake();
+    await until(() => calls.length === 1, "leaf call");
+    calls[0]?.resolve(mid);
+    await until(() => calls.length === 2, "parent call");
+    assert.equal(calls[1]?.task.span, "0+2");
+    calls[1]?.resolve("condensed pair");
+    await until(() => summaries.map.size === 2, "both summaries committed");
+    assert.equal(forest.node({ start: 0, size: 2 }).state, "ready");
+  } finally {
+    await dreamer.close();
+  }
+});
+
+test("branch summarization scales its prompt guidance with span size", async () => {
+  const faux = fauxProvider({ models: [{ id: "small", contextWindow: 16_000, maxTokens: 512 }] });
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const prompts: string[] = [];
+  const capture = (context: { messages: { content: unknown }[] }) => {
+    prompts.push(String(context.messages.at(-1)?.content ?? ""));
+    return fauxAssistantMessage("ok");
+  };
+  faux.setResponses([capture, capture, capture]);
+  const summarize = createSummarizer(models, { provider: faux.provider.id, modelId: "small" });
+  assert.ok(summarize);
+  for (const span of ["0+4", "0+16", "0+32"]) {
+    await summarize(
+      { kind: "branch", span, from: 0, to: 1_000, first: "a", second: "b" },
+      new AbortController().signal,
+    );
+  }
+  assert.match(prompts[0] ?? "", /covers 4 records/);
+  assert.match(prompts[1] ?? "", /covers 16 records.*milestone/);
+  assert.match(prompts[2] ?? "", /high-level summary covering 32 records/);
 });
 
 test("a Dreamer failure stays reported while other spans succeed", async () => {
-  const store = leafStore([500, 500]);
+  const over = MAX_NODE_TOKENS + 100;
+  const store = leafStore([over, over]);
   const summaries = new FakeSummaryStore();
   const forest = new MemoryForest(storeLeafReader(store), summaries);
   const { summarize, calls } = scripted();
