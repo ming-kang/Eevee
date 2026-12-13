@@ -458,6 +458,10 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
           stream.send("live", { router: frame.router });
           return;
         }
+        if (frame.type === "memory.updated") {
+          stream.send("memory.updated", frame.memory);
+          return;
+        }
         if (frame.event.seq <= lastSeq) return;
         lastSeq = frame.event.seq;
         stream.send("event", frame.event, frame.event.seq);

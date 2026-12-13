@@ -7,6 +7,7 @@ import type {
   ToolRegistration,
 } from "@earendil-works/pi-durable";
 import { AGENT_EXTENSIONS, BASE_EXTENSION, type ModelChoice } from "@eevee/agent";
+import { MEMORY_EXTENSION } from "@eevee/memory";
 import { DEFAULT_DISABLED_TOOLS, type ModelProfile } from "@eevee/protocol";
 import type { McpToolSource } from "./mcp-source.ts";
 
@@ -18,6 +19,7 @@ export const ROUTER_EXTENSIONS = [
   AGENT_EXTENSIONS.codemode,
   AGENT_EXTENSIONS.shellPaths,
   AGENT_EXTENSIONS.tasks,
+  MEMORY_EXTENSION,
   AGENT_EXTENSIONS.cachedCompaction,
   ROUTER_EXTENSION,
 ] as const;
@@ -69,9 +71,13 @@ export const DEFAULT_ROUTER_INSTRUCTIONS = `Keep synthesis and communication in 
 Research and small changes are yours to do directly; open a Ticket when the work should run in parallel, will take a long time, or deserves its own tracking.
 While a Ticket is running, avoid changing the files it is working on.
 A Ticket's Worker reports when its run ends; check review Tickets and close them with update status: done, and answer blocked ones with send.
-Check Today with note read at the start of a session, when the today line says it changed, and before suggesting what to do next.`;
+Check Today with note read at the start of a session, when the today line says it changed, and before suggesting what to do next.
+Your replies, the user's messages, Inbox answers, and Worker reports are remembered; tool calls and file contents are not. State conclusions, decisions, and the results of your own direct changes in your reply.
+When delegating work that depends on another Ticket, write the dependency and the condition to resume into the Ticket body or to-dos, and ask the Worker to name delivered paths and the Ticket it serves.
+After a compaction or restart, read <opening> or ticket list and check a Ticket with ticket read before sending it again; never resend work that is running or done.
+Use memory for past discussion and delivered reports; Tickets, the Inbox, Notes, and the workspace hold the current state.`;
 
-export const DEFAULT_WORKER_INSTRUCTIONS = `Read your Ticket with ticket read, tick its to-dos and keep progress current with ticket update. If you cannot continue, set outcome: blocked, put the reason in progress, and finish your reply. Your final reply goes to the Router.`;
+export const DEFAULT_WORKER_INSTRUCTIONS = `Read your Ticket with ticket read, tick its to-dos and keep progress current with ticket update. If you cannot continue, set outcome: blocked, put the reason in progress, and finish your reply. Your final reply goes to the Router; name the files you delivered and any Ticket you worked for.`;
 
 export function parseModelSpec(spec: string, models: Models): ModelChoice | undefined {
   const separator = spec.indexOf("/");

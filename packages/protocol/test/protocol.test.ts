@@ -1737,6 +1737,7 @@ test("conversation doc and Worker notice parsers, task helpers, and tightened MC
     type: "inbox_dismissed",
     inboxId: "inb-2",
     kind: "failure",
+    subject: "Build broke",
   };
 
   assert.equal(compile(TicketReportNoticeDataSchema).check(workerReport), true);

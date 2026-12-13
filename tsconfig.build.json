@@ -8,6 +8,9 @@
       "path": "./packages/agent/tsconfig.build.json"
     },
     {
+      "path": "./packages/memory/tsconfig.build.json"
+    },
+    {
       "path": "./packages/mcp/tsconfig.build.json"
     },
     {

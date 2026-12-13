@@ -94,7 +94,20 @@ test("Inbox notices read as sentences and leave out internal Inbox ids", () => {
   );
   assert.equal(
     formatInboxDismissedNotice({ ...review, status: "dismissed" }),
-    "The user dismissed your review request.",
+    "The user dismissed your review request without answering:\nSummary: Merged.",
+  );
+  assert.equal(
+    formatInboxDismissedNotice({ ...question, status: "dismissed" }),
+    "The user dismissed your questions about Ticket tk-1 without answering:\n1. Which layout?\n2. Add an example?",
+  );
+  assert.equal(
+    formatInboxDismissedNotice({
+      ...base,
+      status: "dismissed",
+      kind: "failure",
+      payload: { kind: "failure", message: "Build broke" },
+    }),
+    "The user dismissed your failure report without answering:\nFailure: Build broke",
   );
   assert.equal(
     formatInboxCreated({ ...question, status: "pending" }),

@@ -1171,7 +1171,6 @@ test("Router retries failed and stopped turns and regenerates completed turns wi
           let retryMessages: Message[] = [];
           faux.setResponses([
             original,
-            ...(mode === "compacted" ? [fauxAssistantMessage("## Goal\nRetry this turn.")] : []),
             (context) => {
               retryMessages = [...context.messages];
               return fauxAssistantMessage("new reply");

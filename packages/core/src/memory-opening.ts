@@ -1,0 +1,50 @@
+import type { Context } from "@earendil-works/chord/context";
+import type { DocumentReader } from "@earendil-works/pi-durable";
+import type { TicketStatus } from "@eevee/protocol";
+import { type InboxItem, readInboxItems } from "./docs.ts";
+import { listStoredTickets } from "./ticket-ops.ts";
+
+const OPEN_TICKET_STATUSES: ReadonlySet<TicketStatus> = new Set([
+  "running",
+  "stopping",
+  "review",
+  "blocked",
+]);
+const MAX_SUBJECT_CHARS = 120;
+
+const clip = (text: string): string => {
+  const line = text.replace(/\s+/g, " ").trim();
+  return line.length > MAX_SUBJECT_CHARS ? `${line.slice(0, MAX_SUBJECT_CHARS - 1)}…` : line;
+};
+
+function inboxSubject(item: InboxItem): string {
+  const { payload } = item;
+  if (payload.kind === "question")
+    return payload.items.map((question) => question.question).join(" / ");
+  return payload.kind === "review" ? payload.summary : payload.message;
+}
+
+export async function routerOpening(reader: DocumentReader, context: Context): Promise<string> {
+  const [tickets, inbox] = await Promise.all([
+    listStoredTickets(reader, context),
+    readInboxItems(reader, context),
+  ]);
+  const open = tickets.filter((ticket) => OPEN_TICKET_STATUSES.has(ticket.status));
+  const pending = inbox.filter((item) => item.status === "pending");
+  const lines: string[] = [];
+  if (open.length === 0) lines.push("Open Tickets: none");
+  else {
+    lines.push("Open Tickets:");
+    for (const ticket of open)
+      lines.push(`- ${ticket.id} (${ticket.status}) ${clip(ticket.title)}`);
+  }
+  if (pending.length === 0) lines.push("Pending Inbox: none");
+  else {
+    lines.push("Pending Inbox:");
+    for (const item of pending) {
+      const about = item.ticketId === undefined ? "" : ` about ${item.ticketId}`;
+      lines.push(`- ${item.id} ${item.kind}${about}: ${clip(inboxSubject(item))}`);
+    }
+  }
+  return lines.join("\n");
+}

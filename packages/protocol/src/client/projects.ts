@@ -6,6 +6,20 @@ import {
   EventsResetFrameSchema,
 } from "../schemas/events.ts";
 import {
+  type MemoryOverviewResponse,
+  MemoryOverviewResponseSchema,
+  type MemoryReportReply,
+  MemoryReportReplySchema,
+  type MemorySearchQuery,
+  type MemorySearchResponse,
+  MemorySearchResponseSchema,
+  type MemoryUpdatedFrame,
+  MemoryUpdatedFrameSchema,
+  type MemoryZoomQuery,
+  type MemoryZoomResponse,
+  MemoryZoomResponseSchema,
+} from "../schemas/memory.ts";
+import {
   type CreateProjectRequest,
   type CreateProjectResponse,
   CreateProjectResponseSchema,
@@ -53,6 +67,7 @@ export type ProjectEventsStreamEvent =
   | { readonly type: "snapshot"; readonly seq: number; readonly state: ProjectState }
   | { readonly type: "event"; readonly event: EeveeEvent }
   | { readonly type: "live"; readonly router: RouterSummary }
+  | ({ readonly type: "memory.updated" } & MemoryUpdatedFrame)
   | { readonly type: "reset"; readonly reason: EventsResetFrame["reason"] }
   | { readonly type: "removed"; readonly projectId: ProjectId }
   | {
@@ -177,6 +192,14 @@ export function createProjectsClient(transport: HttpTransport) {
             );
             return { type: "live", router: frame.router };
           }
+          if (sse.event === "memory.updated") {
+            const frame = transport.decodeSseEvent(
+              sse,
+              MemoryUpdatedFrameSchema,
+              "project memory SSE payload",
+            );
+            return { type: "memory.updated", ...frame };
+          }
           if (sse.event === "reset") {
             const frame = transport.decodeSseEvent(
               sse,
@@ -276,6 +299,63 @@ export function createProjectsClient(transport: HttpTransport) {
         `/projects/${encodeURIComponent(id)}/memory`,
         ProjectMemoryResponseSchema,
         input,
+        signal,
+      );
+    },
+
+    searchProjectMemory(
+      id: string,
+      query: MemorySearchQuery,
+      signal?: AbortSignal,
+    ): Promise<MemorySearchResponse> {
+      return transport.get(
+        `/projects/${encodeURIComponent(id)}/memory/search${buildQuery({
+          query: query.query,
+          sources: query.sources === undefined ? undefined : query.sources.join(","),
+          ticketId: query.ticketId,
+          since: query.since,
+          until: query.until,
+          order: query.order,
+          limit: query.limit,
+          cursor: query.cursor,
+        })}`,
+        MemorySearchResponseSchema,
+        signal,
+      );
+    },
+
+    zoomProjectMemory(
+      id: string,
+      query: MemoryZoomQuery,
+      signal?: AbortSignal,
+    ): Promise<MemoryZoomResponse> {
+      return transport.get(
+        `/projects/${encodeURIComponent(id)}/memory/zoom${buildQuery({
+          span: query.span,
+          around: query.around,
+          offset: query.offset,
+        })}`,
+        MemoryZoomResponseSchema,
+        signal,
+      );
+    },
+
+    getProjectMemoryReply(
+      id: string,
+      leafId: number,
+      signal?: AbortSignal,
+    ): Promise<MemoryReportReply> {
+      return transport.get(
+        `/projects/${encodeURIComponent(id)}/memory/leaves/${leafId}/reply`,
+        MemoryReportReplySchema,
+        signal,
+      );
+    },
+
+    getProjectMemoryOverview(id: string, signal?: AbortSignal): Promise<MemoryOverviewResponse> {
+      return transport.get(
+        `/projects/${encodeURIComponent(id)}/memory/overview`,
+        MemoryOverviewResponseSchema,
         signal,
       );
     },

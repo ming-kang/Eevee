@@ -2,6 +2,7 @@ import type { ProjectHandle } from "@eevee/core";
 import {
   applyEvent,
   type EeveeEvent,
+  type MemoryUpdatedFrame,
   type ProjectId,
   type ProjectState,
   type RouterSummary,
@@ -10,6 +11,7 @@ import {
 
 export const HUB_BUFFER_EVENTS = 2_000;
 export const HUB_BUFFER_MS = 10 * 60 * 1000;
+export const HUB_MEMORY_INTERVAL_MS = 1_000;
 
 export type PoolStateEvent =
   | { readonly type: "state"; readonly projectId: string; readonly state: ProjectState }
@@ -18,18 +20,21 @@ export type PoolStateEvent =
 export type ProjectFrame =
   | { readonly type: "event"; readonly event: EeveeEvent }
   | { readonly type: "live"; readonly router: RouterSummary }
+  | { readonly type: "memory.updated"; readonly memory: MemoryUpdatedFrame }
   | { readonly type: "removed" };
 
 type StateListener = (event: PoolStateEvent) => void;
 type FrameListener = (frame: ProjectFrame) => void;
 type EventSource = Pick<ProjectHandle, "snapshot" | "subscribeEvents"> & {
   readonly eventSeq: number;
+  readonly memory?: Pick<ProjectHandle["memory"], "status" | "subscribe">;
 };
 
 export type EventHubOptions = {
   readonly verifyEvery?: number;
   readonly onMismatch?: (projectId: string, seq: number) => void;
   readonly now?: () => number;
+  readonly memoryIntervalMs?: number;
 };
 
 type Buffered = { readonly event: EeveeEvent; readonly receivedAt: number };
@@ -41,6 +46,9 @@ class ProjectChannel {
   pending: EeveeEvent[] | undefined = [];
   router: RouterSummary | undefined;
   stop: () => void = () => {};
+  stopMemory: () => void = () => {};
+  memorySentAt = Number.NEGATIVE_INFINITY;
+  memoryTimer: ReturnType<typeof setTimeout> | undefined;
   sinceVerify = 0;
 
   constructor(source: EventSource) {
@@ -100,6 +108,10 @@ export class EventHub {
       event: (event) => this.#onEvent(projectId, channel, event),
       live: (router) => this.#onLive(projectId, channel, router),
     });
+    const memory = source.memory;
+    if (memory !== undefined) {
+      channel.stopMemory = memory.subscribe(() => this.#onMemory(projectId, channel));
+    }
     void source
       .snapshot()
       .then((state) => this.#prime(projectId, channel, state))
@@ -112,6 +124,9 @@ export class EventHub {
     const channel = this.#channels.get(projectId);
     if (channel === undefined) return;
     channel.stop();
+    channel.stopMemory();
+    if (channel.memoryTimer !== undefined) clearTimeout(channel.memoryTimer);
+    channel.memoryTimer = undefined;
     this.#channels.delete(projectId);
   }
 
@@ -207,6 +222,37 @@ export class EventHub {
     for (const listener of [...channel.listeners]) {
       try {
         listener({ type: "live", router });
+      } catch {}
+    }
+  }
+
+  #onMemory(projectId: string, channel: ProjectChannel): void {
+    if (this.#channels.get(projectId) !== channel || channel.memoryTimer !== undefined) return;
+    const interval = this.#options.memoryIntervalMs ?? HUB_MEMORY_INTERVAL_MS;
+    const wait = channel.memorySentAt + interval - this.#now();
+    if (wait <= 0) {
+      this.#sendMemory(channel);
+      return;
+    }
+    channel.memoryTimer = setTimeout(() => {
+      channel.memoryTimer = undefined;
+      if (this.#channels.get(projectId) === channel) this.#sendMemory(channel);
+    }, wait);
+    channel.memoryTimer.unref?.();
+  }
+
+  #sendMemory(channel: ProjectChannel): void {
+    const status = channel.source.memory?.status();
+    if (status === undefined) return;
+    channel.memorySentAt = this.#now();
+    const memory = {
+      leafCount: status.leafCount,
+      pendingCount: status.pending,
+      failedCount: status.failed,
+    };
+    for (const listener of [...channel.listeners]) {
+      try {
+        listener({ type: "memory.updated", memory });
       } catch {}
     }
   }

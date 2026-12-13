@@ -12,13 +12,14 @@ import { NOTICE_ENTRY_KIND } from "./docs.ts";
 import { RouterOutboxDoc } from "./events.ts";
 
 const REPORT_SEPARATOR = "\n\n---\n\n";
+export const REPORT_BLOCK_SEPARATOR = REPORT_SEPARATOR.slice(0, -1);
 
 export function ticketReportContent(parts: readonly string[]): UserMessage["content"] {
   return parts.length === 1
     ? (parts[0] ?? "")
     : parts.map((text, index) => ({
         type: "text",
-        text: index === parts.length - 1 ? text : text + REPORT_SEPARATOR.slice(0, -1),
+        text: index === parts.length - 1 ? text : text + REPORT_BLOCK_SEPARATOR,
       }));
 }
 
@@ -61,7 +62,7 @@ export async function invalidateTicketReportsInTx(
             block.type === "text"
               ? index === item.content.length - 1
                 ? block.text
-                : block.text.slice(0, -REPORT_SEPARATOR.length + 1)
+                : block.text.slice(0, -REPORT_BLOCK_SEPARATOR.length)
               : undefined,
           );
     const content = reports.flatMap((report, index) => {

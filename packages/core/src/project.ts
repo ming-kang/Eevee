@@ -28,6 +28,13 @@ import type {
   TaskStream,
 } from "@eevee/agent";
 import type {
+  MemoryLeafStore,
+  MemorySearchInput,
+  MemorySearchResult,
+  MemoryZoomInput,
+  MemoryZoomResult,
+} from "@eevee/memory";
+import type {
   AnswerInboxRequest,
   CompactConversationResponse,
   ConvertTodayNodeRequest,
@@ -58,6 +65,11 @@ import {
   dismissInboxItem,
 } from "./inbox-ops.ts";
 import type { McpToolSource } from "./mcp-source.ts";
+import type {
+  MemoryReportReply,
+  RouterMemoryOverview,
+  RouterMemoryStatus,
+} from "./memory-runtime.ts";
 import type { ProjectConfigSource } from "./project-config.ts";
 import {
   ProjectRuntime,
@@ -134,6 +146,7 @@ export type OpenProjectDeps = {
   readonly contextDirs?: ProjectContextDirs;
   readonly settings?: HarnessSettings;
   readonly extensions?: readonly Extension[];
+  readonly memoryLeafStore?: () => MemoryLeafStore;
   readonly onReport?: (report: Report) => void;
   readonly onError?: (error: unknown) => void;
 };
@@ -161,6 +174,15 @@ export type ProjectRouterHandle = {
     context?: Context,
     window?: ConversationWindow,
   ): Promise<Observation<ConversationView>>;
+};
+
+export type ProjectMemoryHandle = {
+  status(): RouterMemoryStatus;
+  search(input: MemorySearchInput, context?: Context): Promise<MemorySearchResult>;
+  zoom(input: MemoryZoomInput, context?: Context): Promise<MemoryZoomResult>;
+  overview(context?: Context): Promise<RouterMemoryOverview>;
+  reportReply(leafId: number, context?: Context): Promise<MemoryReportReply>;
+  subscribe(listener: () => void): () => void;
 };
 
 export type ProjectTodayHandle = {
@@ -249,6 +271,7 @@ export type ProjectHandle = {
   readonly tickets: ProjectTicketsHandle;
   readonly backgroundTasks: ProjectTasksHandle;
   readonly inbox: ProjectInboxHandle;
+  readonly memory: ProjectMemoryHandle;
   snapshot(context?: Context): Promise<ProjectState>;
   subscribeEvents(listener: ProjectEventListener): () => void;
   readonly eventSeq: number;
@@ -366,6 +389,16 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     dismiss: (inboxId, context = BACKGROUND_CONTEXT) => dismissInboxItem(harness, inboxId, context),
   };
 
+  const memory: ProjectMemoryHandle = {
+    status: () => runtime.memory.status(),
+    search: (input, context = BACKGROUND_CONTEXT) => runtime.memory.search(input, context),
+    zoom: (input, context = BACKGROUND_CONTEXT) => runtime.memory.zoom(input, context),
+    overview: (context = BACKGROUND_CONTEXT) => runtime.memory.overview(context),
+    reportReply: (leafId, context = BACKGROUND_CONTEXT) =>
+      runtime.memory.reportReply(leafId, context),
+    subscribe: (listener) => runtime.memory.subscribe(listener),
+  };
+
   return {
     harness,
     root,
@@ -375,6 +408,7 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     tickets,
     backgroundTasks,
     inbox,
+    memory,
     snapshot: (context = BACKGROUND_CONTEXT) => runtime.snapshot(context),
     subscribeEvents: (listener) => runtime.subscribeEvents(listener),
     get eventSeq() {

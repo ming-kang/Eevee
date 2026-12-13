@@ -85,17 +85,32 @@ export function formatInboxAnsweredNotice(item: InboxItem): string {
 }
 
 export function formatInboxDismissedNotice(item: InboxItem): string {
-  return `The user dismissed your ${INBOX_KIND_LABELS[item.kind]}${aboutTicket(item)}.`;
+  const { payload } = item;
+  const label =
+    payload.kind === "question" && payload.items.length !== 1
+      ? "questions"
+      : INBOX_KIND_LABELS[item.kind];
+  const lines = [`The user dismissed your ${label}${aboutTicket(item)} without answering:`];
+  if (payload.kind === "question")
+    payload.items.forEach((question, index) => {
+      lines.push(`${index + 1}. ${question.question}`);
+    });
+  else lines.push(`${payload.kind === "review" ? "Summary" : "Failure"}: ${inboxSubject(payload)}`);
+  return lines.join("\n");
 }
 
 export function formatInboxCreated(item: InboxItem): string {
   return `Added your ${INBOX_KIND_LABELS[item.kind]}${aboutTicket(item)} to the Inbox. You do not need to wait; the user's response will arrive automatically.`;
 }
 
-function answeredNoticeContext(payload: InboxPayload) {
+function inboxSubject(payload: Exclude<InboxPayload, { kind: "question" }>): string {
+  return payload.kind === "review" ? payload.summary : payload.message;
+}
+
+function inboxNoticeContext(payload: InboxPayload) {
   if (payload.kind === "question")
     return { questions: payload.items.map((question) => question.question) };
-  return { subject: payload.kind === "review" ? payload.summary : payload.message };
+  return { subject: inboxSubject(payload) };
 }
 
 export async function createInboxItem(
@@ -366,7 +381,7 @@ export async function answerInboxItem(
         ...(result.ticketId === undefined ? {} : { ticketId: result.ticketId }),
         ...(answers === undefined ? {} : { answers: [...answers] }),
         ...(response === undefined ? {} : { response }),
-        ...answeredNoticeContext(result.payload),
+        ...inboxNoticeContext(result.payload),
       },
       requestId: `eevee.inbox.answered:${result.id}`,
       onAbort: "keep",
@@ -414,6 +429,7 @@ export async function dismissInboxItem(
         inboxId: result.id,
         kind: result.kind,
         ...(result.ticketId === undefined ? {} : { ticketId: result.ticketId }),
+        ...inboxNoticeContext(result.payload),
       },
       requestId: `eevee.inbox.dismissed:${result.id}`,
       onAbort: "keep",

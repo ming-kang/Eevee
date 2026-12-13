@@ -1,7 +1,8 @@
-import { arr, bool, int, lit, obj, opt, type Static, str } from "@earendil-works/pi-schema";
+import { arr, bool, int, lit, obj, opt, type Static, str, union } from "@earendil-works/pi-schema";
 import { TaskShellSchema } from "./common.ts";
 import { parseOptionalWithSchema } from "./conversation-docs.ts";
 import { InboxItemSchema } from "./inbox.ts";
+import { MemorySearchResponseSchema, MemoryZoomResponseSchema } from "./memory.ts";
 
 export const GrepMatchDetailSchema = obj({
   file: str(),
@@ -50,6 +51,12 @@ export const AskUserToolDetailsSchema = obj(
 );
 export type AskUserToolDetails = Static<typeof AskUserToolDetailsSchema>;
 
+export const MemoryToolDetailsSchema = union([
+  obj({ kind: lit("memory"), action: lit("search"), result: MemorySearchResponseSchema }),
+  obj({ kind: lit("memory"), action: lit("zoom"), result: MemoryZoomResponseSchema }),
+]);
+export type MemoryToolDetails = Static<typeof MemoryToolDetailsSchema>;
+
 export function parseGrepToolDetails(raw: unknown): GrepToolDetails | undefined {
   return parseOptionalWithSchema(GrepToolDetailsSchema, raw);
 }
@@ -60,4 +67,8 @@ export function parseShellToolDetails(raw: unknown): ShellToolDetails | undefine
 
 export function parseAskUserToolDetails(raw: unknown): AskUserToolDetails | undefined {
   return parseOptionalWithSchema(AskUserToolDetailsSchema, raw);
+}
+
+export function parseMemoryToolDetails(raw: unknown): MemoryToolDetails | undefined {
+  return parseOptionalWithSchema(MemoryToolDetailsSchema, raw);
 }

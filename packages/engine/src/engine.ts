@@ -200,6 +200,7 @@ export class Engine {
           ...(state === undefined
             ? { runningTickets: 0, totalTickets: 0, pendingInbox: 0 }
             : summarizeDiagnosticCounts(state)),
+          memory: handle.memory.status(),
         };
       }),
     );

@@ -15,6 +15,7 @@ import {
 import { MAX_CONTEXT_RATIO, MIN_CONTEXT_RATIO } from "../context-budget.ts";
 import { ModelSlotsOverrideSchema, ModelSlotsPatchSchema, ToolsSettingsSchema } from "./common.ts";
 import { McpServerConfigSchema } from "./mcp.ts";
+import { RouterMemoryStatusSchema } from "./memory.ts";
 import { ModelsConfigInputSchema } from "./models.ts";
 import { ModelProfilesDocumentSchema } from "./providers.ts";
 import { SkillPolicyMapSchema } from "./skills.ts";
@@ -107,6 +108,7 @@ export const ProjectDiagnosticSchema = obj({
   runningTickets: opt(int({ minimum: 0 })),
   totalTickets: opt(int({ minimum: 0 })),
   pendingInbox: opt(int({ minimum: 0 })),
+  memory: opt(RouterMemoryStatusSchema),
 });
 export type ProjectDiagnostic = Static<typeof ProjectDiagnosticSchema>;
 

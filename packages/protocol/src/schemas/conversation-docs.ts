@@ -285,6 +285,8 @@ export const InboxDismissedNoticeDataSchema = obj(
     inboxId: InboxIdSchema,
     ticketId: opt(TicketIdSchema),
     kind: InboxKindSchema,
+    questions: opt(arr(str())),
+    subject: opt(str()),
   },
   { open: true },
 );

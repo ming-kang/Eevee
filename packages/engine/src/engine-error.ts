@@ -2,6 +2,7 @@ import { ConversationBusy, StorageRequestError } from "@earendil-works/pi-durabl
 import type { Schema, Static } from "@earendil-works/pi-schema";
 import { ModelsConfigError } from "@eevee/agent/models";
 import { ProjectError, type ProjectErrorCode } from "@eevee/core";
+import { MemoryQueryError } from "@eevee/memory";
 import {
   type ApiError,
   formatValidationErrors,
@@ -100,6 +101,13 @@ export function toEngineError(error: unknown): unknown {
       ...(error.currentRevision === undefined ? {} : { currentRevision: error.currentRevision }),
       ...(error.current === undefined ? {} : { current: error.current }),
     });
+  }
+  if (error instanceof MemoryQueryError) {
+    if (error.code === "not_ready")
+      return new EngineError(503, "memory_not_ready", error.message, { retryable: true });
+    return error.code === "not_found"
+      ? new EngineError(404, "memory_not_found", error.message)
+      : new EngineError(400, "invalid_request", error.message);
   }
   if (error instanceof ConversationBusy) {
     return new EngineError(409, "conversation_busy", error.message);

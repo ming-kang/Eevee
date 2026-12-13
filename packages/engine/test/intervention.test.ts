@@ -579,6 +579,16 @@ test("answerInbox and dismissInbox handle valid answers, 404, 400 count mismatch
           JSON.stringify(entry).includes("noted dismissed review"),
         );
       }, "router to receive dismiss notice");
+      const page = await client.listRouterEntries(projectId, { order: "descending" });
+      const notice = page.entries.find(
+        (entry) => (entry.data as { type?: string } | undefined)?.type === "inbox_dismissed",
+      );
+      assert.deepEqual(notice?.data, {
+        type: "inbox_dismissed",
+        inboxId: reviewItem.id,
+        kind: "review",
+        subject: "Check generated output",
+      });
     } finally {
       await foreground.close();
     }

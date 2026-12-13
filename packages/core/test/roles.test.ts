@@ -4,6 +4,7 @@ import { createModels, fauxProvider } from "@earendil-works/pi-ai";
 import { createRegistry, defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { obj } from "@earendil-works/pi-schema";
 import { AGENT_EXTENSIONS, BASE_EXTENSION, createCodemodeExtension } from "@eevee/agent";
+import { MEMORY_EXTENSION } from "@eevee/memory";
 import {
   DEFAULT_ROUTER_INSTRUCTIONS,
   DEFAULT_WORKER_INSTRUCTIONS,
@@ -51,17 +52,19 @@ function removedToolNames(filter: ReturnType<typeof resolveRoleToolFilters>["too
   return (filter?.remove ?? []).map((tool) => tool.name);
 }
 
-test("Router uses coding tools, tasks, and cached compaction in prompt-cache extension order", () => {
+test("Router uses coding tools, tasks, memory before cached compaction in prompt-cache extension order", () => {
   assert.deepEqual(ROUTER_EXTENSIONS, [
     AGENT_EXTENSIONS.codingTools,
     AGENT_EXTENSIONS.codemode,
     AGENT_EXTENSIONS.shellPaths,
     AGENT_EXTENSIONS.tasks,
+    MEMORY_EXTENSION,
     AGENT_EXTENSIONS.cachedCompaction,
     ROUTER_EXTENSION,
   ]);
   const router = new Set<string>(ROUTER_EXTENSIONS);
   assert.equal(router.has(AGENT_EXTENSIONS.readonlyTools), false);
+  assert.equal(new Set<string>(WORKER_EXTENSIONS).has(MEMORY_EXTENSION), false);
   assert.deepEqual(ROUTER_COLLAB_TOOLS, ["ticket", "note", "ask_user"]);
 });
 

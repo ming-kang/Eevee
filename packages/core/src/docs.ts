@@ -16,6 +16,7 @@ export type { InboxId, InboxItem, InboxPayload, QuestionItem } from "@eevee/prot
 export const NOTICE_ENTRY_KIND = "eevee.notice";
 export const DATE_ANCHOR_ENTRY_KIND = "eevee.date-anchor";
 export const ROUTER_MESSAGE_ENTRY_KIND = "eevee.router-message";
+export const ROUTER_RETRY_ENTRY_KIND = "eevee.router-retry";
 
 export type ProjectIndexState = {
   inboxOrder: InboxId[];
@@ -137,6 +138,21 @@ export const CompactionUsageDoc = defineDoc<CompactionUsageState>({
   scope: "session",
   initial: () => ({ models: {} }),
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 20,
+});
+
+export type MemorySummariesState = {
+  projectionVersion: number;
+  summaries: Record<string, { text: string; tokens: number; at: number }>;
+  failures: Record<string, { count: number; nextRetryAt: number; lastError: string }>;
+  usage: Record<string, JsonRepresentation<Usage>>;
+};
+
+export const MemorySummariesDoc = defineDoc<MemorySummariesState>({
+  kind: "eevee.memory-summaries",
+  version: 1,
+  scope: "session",
+  initial: () => ({ projectionVersion: 0, summaries: {}, failures: {}, usage: {} }),
+  checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 50,
 });
 
 export type DailyUsageBucketStats = {

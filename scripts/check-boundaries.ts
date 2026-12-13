@@ -6,9 +6,16 @@ import ts from "typescript";
 export const ALLOWED_WORKSPACE_DEPS: Readonly<Record<string, readonly string[]>> = {
   "@eevee/protocol": [],
   "@eevee/agent": ["@eevee/protocol"],
+  "@eevee/memory": [],
   "@eevee/mcp": ["@eevee/protocol", "@eevee/agent"],
-  "@eevee/core": ["@eevee/protocol", "@eevee/agent"],
-  "@eevee/engine": ["@eevee/agent", "@eevee/mcp", "@eevee/core", "@eevee/protocol"],
+  "@eevee/core": ["@eevee/protocol", "@eevee/agent", "@eevee/memory"],
+  "@eevee/engine": [
+    "@eevee/agent",
+    "@eevee/memory",
+    "@eevee/mcp",
+    "@eevee/core",
+    "@eevee/protocol",
+  ],
   "@eevee/cli": ["@eevee/protocol", "@eevee/engine"],
   "@eevee/web": ["@eevee/protocol"],
 };
@@ -220,7 +227,10 @@ export function checkSource(input: SourceCheckInput): string[] {
           `${label}: ${workspaceName} must not import HTTP client transport ("${specifier}")`,
         );
       }
-      if (workspaceName === "@eevee/core" && CORE_FORBIDDEN_IMPORTS.has(specifier)) {
+      if (
+        (workspaceName === "@eevee/core" || workspaceName === "@eevee/memory") &&
+        CORE_FORBIDDEN_IMPORTS.has(specifier)
+      ) {
         violations.push(
           `${label}: ${workspaceName} must stay storage/transport-agnostic (forbids "${specifier}")`,
         );
