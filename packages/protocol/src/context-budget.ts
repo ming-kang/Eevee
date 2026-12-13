@@ -1,9 +1,9 @@
 export const DEFAULT_ROUTER_CONTEXT_TOKENS = 400_000;
 export const DEFAULT_WORKER_CONTEXT_TOKENS = 400_000;
-export const DEFAULT_WORKER_KEEP_RECENT_RATIO = 0.1;
+export const DEFAULT_KEEP_RECENT_RATIO = 0.1;
 export const MIN_CONTEXT_RATIO = 0.01;
 export const MAX_CONTEXT_RATIO = 0.85;
-export const DEFAULT_COMPACTION_RESERVE_TOKENS = 16_384;
+const MODEL_CONTEXT_FRACTION = 0.85;
 
 export const ENV_VAR_NAME_PATTERN = "^[A-Za-z_][A-Za-z0-9_]*$";
 const ENV_VAR_NAME_RE = new RegExp(ENV_VAR_NAME_PATTERN);
@@ -19,8 +19,11 @@ export function effectiveContextTokens(
   if (contextWindow === undefined || contextWindow <= 0) {
     return targetTokens;
   }
-  const reserve = Math.max(DEFAULT_COMPACTION_RESERVE_TOKENS, contextWindow - targetTokens);
-  return contextWindow > reserve ? contextWindow - reserve : targetTokens;
+  const modelLimit = Math.min(
+    contextWindow - 1,
+    Math.round(contextWindow * MODEL_CONTEXT_FRACTION),
+  );
+  return Math.max(1, Math.min(targetTokens, modelLimit));
 }
 
 function isWideCode(code: number): boolean {

@@ -236,7 +236,7 @@ Use exactly this structure:
 [What the user is trying to accomplish. Include multiple goals if applicable.]
 
 ## Constraints & Preferences
-- [Requirements, preferences, and explicit constraints from the user]
+- [Preserve the user's current requirements, corrections and constraints. Distinguish direct instructions from delegated guidance and note what has been superseded.]
 - [Use "(none)" when appropriate]
 
 ## Progress

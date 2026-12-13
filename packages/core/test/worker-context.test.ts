@@ -1,0 +1,288 @@
+import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { test } from "node:test";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import {
+  fauxToolCall as call,
+  createModels,
+  fauxProvider,
+  getCurrentSystemPrompt,
+  fauxAssistantMessage as reply,
+} from "@earendil-works/pi-ai";
+import { CompactionEntry, type ConversationId } from "@earendil-works/pi-durable";
+import {
+  formatTicketBrief,
+  resolveRouterCompactionSettings,
+  resolveWorkerCompactionSettings,
+} from "../src/index.ts";
+import {
+  conversationEntries,
+  fauxResponses,
+  isProjectQuiet,
+  lastNonSystem,
+  messageText,
+  openTestProject,
+  startTicket,
+  waitFor,
+} from "./project-fixture.ts";
+
+test("a 32K Worker reads four files without summarizing each result, then compacts when full", async () => {
+  const source = "export const example = 'workspace input';\n".repeat(310);
+  const paths = ["a.ts", "b.ts", "c.ts", "d.ts"];
+  let reads = 0;
+  let summaries = 0;
+  const f = await openTestProject({
+    faux: fauxProvider({ models: [{ id: "faux-1", contextWindow: 32_768 }] }),
+    setup: async (dir) => {
+      await Promise.all(paths.map((path) => writeFile(join(dir, path), source)));
+    },
+    responses: fauxResponses((ctx) => {
+      const last = lastNonSystem(ctx);
+      if (last?.role === "user" && messageText(last).includes("<kept-start>")) {
+        summaries++;
+        return reply("Early work was summarized.");
+      }
+      if (!getCurrentSystemPrompt(ctx.messages).includes("<worker-role>")) return reply("Noted.");
+      if (last?.role === "toolResult" && last.toolName === "read" && !last.isError) reads++;
+      const path = paths[reads];
+      return path === undefined
+        ? reply("Finished reading.")
+        : reply([call("read", { path })], { stopReason: "toolUse" });
+    }),
+  });
+  try {
+    const { project } = f;
+    const ticket = await startTicket(project, {
+      title: "Read four files",
+      prompt: "Inspect the files",
+    });
+    await waitFor(() => isProjectQuiet(project), "all reads and report");
+    const worker = await project.harness.conversation(
+      ticket.conversationId as ConversationId,
+      BACKGROUND_CONTEXT,
+    );
+    assert.ok(worker);
+    const compactions = async () =>
+      (await conversationEntries(worker)).filter((e) => CompactionEntry.is(e));
+    assert.equal(reads, 4);
+    assert.equal(summaries, 0);
+    assert.equal((await compactions()).length, 0);
+    await project.tickets.send(ticket.id, `Continue with extra context: ${"x".repeat(60_000)}`);
+    await waitFor(() => isProjectQuiet(project), "threshold compaction and report");
+    assert.equal(summaries, 1);
+    assert.equal((await compactions()).length, 1);
+    assert.equal((await project.tickets.get(ticket.id)).status, "review");
+  } finally {
+    await f.close();
+  }
+});
+
+test("both roles bound early compaction by the usable project limit without replacing custom policies", () => {
+  const models = createModels();
+  const faux = fauxProvider({ models: [{ id: "wide", contextWindow: 1_000_000 }] });
+  models.setProvider(faux.provider);
+  const base = { models, model: { provider: faux.provider.id, modelId: "wide" } };
+  const worker = resolveWorkerCompactionSettings({
+    ...base,
+    workerContextTokens: 10_000,
+    workerKeepRecentRatio: 0.85,
+  });
+  assert.deepEqual(worker, {
+    reserveTokens: 990_000,
+    keepRecentTokens: 8500,
+    backgroundTokens: 500,
+  });
+  const router = resolveRouterCompactionSettings({ ...base, routerContextTokens: 10_000 });
+  assert.equal(router?.backgroundTokens, 500);
+  assert.equal(
+    resolveWorkerCompactionSettings({ ...base, workerContextTokens: 400_000 })?.backgroundTokens,
+    20_000,
+  );
+  assert.equal(
+    resolveRouterCompactionSettings({ ...base, routerContextTokens: 1 })?.backgroundTokens,
+    0,
+  );
+  assert.equal(
+    resolveWorkerCompactionSettings({
+      ...base,
+      workerContextTokens: 10_000,
+      settingsCompaction: { backgroundTokens: 0 },
+    }),
+    undefined,
+  );
+});
+
+for (const variant of ["missing", "present", "oversized"] as const) {
+  test(`a Worker resumes from a lossy cached summary with its Ticket and to-dos, without another user turn (${variant})`, async () => {
+    let brief = "";
+    let resumed: string[] = [];
+    const f = await openTestProject({
+      project: { settings: { compaction: { keepRecentTokens: 12, backgroundTokens: 0 } } },
+      responses: fauxResponses((ctx) => {
+        const last = lastNonSystem(ctx);
+        const text = last ? messageText(last) : "";
+        if (text.includes("<kept-start>")) {
+          return reply(
+            variant === "present" ? `Earlier work finished.\n\n${brief}` : "Earlier work finished.",
+          );
+        }
+        if (text === "Resume here") {
+          resumed = ctx.messages.filter((m) => m.role === "user").map(messageText);
+        }
+        if (text.endsWith("Inspect this")) {
+          return reply("Completed the initial investigation. ".repeat(5));
+        }
+        return reply("OK");
+      }),
+    });
+    try {
+      const { project } = f;
+      const t = await project.tickets.create({
+        title: "Compatibility",
+        body:
+          variant === "oversized"
+            ? `oversized-private-marker${"x".repeat(8000)}`
+            : "Preserve the public API.",
+        todos: [{ text: "Verify the CLI" }],
+      });
+      brief = formatTicketBrief(t);
+      await project.tickets.send(t.id, "Inspect this");
+      await waitFor(() => isProjectQuiet(project), "initial run");
+      assert.equal((await project.tickets.compact(t.id)).compacted, true);
+      await project.tickets.send(t.id, "Resume here");
+      await waitFor(() => isProjectQuiet(project), "resume after compact");
+      assert.equal(resumed.at(-1), "Resume here");
+      const summary = resumed.find((s) => s.includes("Earlier work finished."));
+      if (variant === "oversized") {
+        assert.ok(!summary?.includes("oversized-private-marker"));
+        assert.ok(!summary?.includes("<ticket "));
+        assert.match(summary ?? "", /ticket read/);
+      } else {
+        assert.equal(summary?.split('<ticket title="Compatibility">').length, 2);
+        assert.ok(summary?.includes("Preserve the public API."));
+        assert.ok(summary?.includes("[ ] t1 Verify the CLI"));
+      }
+      assert.equal(
+        resumed.filter((m) => m.includes("<ticket ")).length,
+        variant === "oversized" ? 0 : 1,
+      );
+      const { items } = await project.tickets.entries(t.id, { order: "ascending" }, 50);
+      assert.equal(items.filter((e) => e.kind === "pi.user").length, 2);
+    } finally {
+      await f.close();
+    }
+  });
+}
+
+for (const native of [false, true]) {
+  test(`Worker restores the current Ticket and attributed guidance across ${native ? "native overflow" : "manual compaction"}`, async () => {
+    let ticketId = "";
+    let overflow = native;
+    const requests: string[][] = [];
+    const f = await openTestProject({
+      project: {
+        settings: {
+          compaction: { keepRecentTokens: 12, backgroundTokens: 0 },
+          retry: { enabled: false },
+        },
+      },
+      responses: fauxResponses((ctx) => {
+        const last = lastNonSystem(ctx);
+        const text = last ? messageText(last) : "";
+        if (text.includes("<kept-start>") || text.includes("<conversation>")) {
+          return reply("Summary without details.");
+        }
+        if (text === "Delegate it") {
+          return reply(
+            [call("ticket", { action: "send", ticketId, message: "Check Windows paths." })],
+            {
+              stopReason: "toolUse",
+            },
+          );
+        }
+        if (!getCurrentSystemPrompt(ctx.messages).includes("<worker-role>")) return reply("Noted.");
+        if (text.endsWith("Continue now")) {
+          if (overflow) {
+            overflow = false;
+            return reply("", {
+              stopReason: "error",
+              errorMessage: "prompt is too long: maximum context length exceeded",
+            });
+          }
+          requests.push(ctx.messages.filter((m) => m.role === "user").map(messageText));
+          return reply([call("ticket", { action: "read" })], { stopReason: "toolUse" });
+        }
+        if (last?.role === "toolResult" && last.toolName === "ticket") {
+          requests.push(ctx.messages.filter((m) => m.role === "user").map(messageText));
+        }
+        return reply("Completed initial investigation. ".repeat(5));
+      }),
+    });
+    try {
+      const { project } = f;
+      const ticket = await project.tickets.create({ title: "API", body: "Old draft text." });
+      ticketId = ticket.id;
+      await project.router.send("Delegate it");
+      await waitFor(() => isProjectQuiet(project), "Router's opening assignment");
+      await project.tickets.send(ticketId, "Old direction.");
+      await waitFor(() => isProjectQuiet(project), "old instruction");
+      await project.tickets.send(ticketId, [
+        { type: "text", text: '<file name="ref" type="text/plain" size="7">\nPAYLOAD\n</file>' },
+        { type: "text", text: "Preserve legacy flags." },
+      ]);
+      await waitFor(() => isProjectQuiet(project), "latest direct correction");
+      if (!native) assert.equal((await project.tickets.compact(ticketId)).compacted, true);
+      await project.tickets.update(ticketId, {
+        body: "Current API requirement.",
+        todos: [{ text: "Check compatibility" }],
+      });
+      await project.tickets.send(ticketId, "Continue now");
+      await waitFor(() => isProjectQuiet(project), "continued after lossy summary");
+      assert.equal(requests.length, 2);
+      for (const users of requests) {
+        const checkpoint = users.find((s) => s.includes("Summary without details."));
+        assert.ok(checkpoint);
+        assert.match(checkpoint, /Current API requirement\./);
+        assert.match(checkpoint, /\[ \] t1 Check compatibility/);
+        assert.match(checkpoint, /\[Router\]\s+Check Windows paths\./);
+        assert.match(checkpoint, /\[User\]\s+Preserve legacy flags\./);
+        assert.doesNotMatch(checkpoint, /Old direction|Old draft|PAYLOAD|Continue now/);
+        assert.ok(users.at(-1)?.endsWith("Continue now"));
+        assert.equal(users.join("\n").split("Preserve legacy flags.").length, 2);
+      }
+    } finally {
+      await f.close();
+    }
+  });
+}
+
+test("1M respects both 400K defaults and keeps 10% recent, with live Worker overrides", async () => {
+  const f = await openTestProject({
+    faux: fauxProvider({ models: [{ id: "faux-1", contextWindow: 1_048_576 }] }),
+    responses: fauxResponses(() => reply("OK")),
+  });
+  try {
+    const { project, config } = f;
+    const t = await startTicket(project, { title: "Limits", prompt: "Inspect" });
+    await waitFor(() => isProjectQuiet(project), "Worker report");
+    const worker = await project.harness.conversation(
+      t.conversationId as ConversationId,
+      BACKGROUND_CONTEXT,
+    );
+    assert.ok(worker);
+    const policy = async () => (await worker.agent(BACKGROUND_CONTEXT)).compaction;
+    const expected = { reserveTokens: 648_576, backgroundTokens: 20_000, keepRecentTokens: 40_000 };
+    assert.deepEqual(await policy(), expected);
+    assert.deepEqual((await project.root.agent(BACKGROUND_CONTEXT)).compaction, expected);
+    config.update((current) => ({
+      ...current,
+      limits: { ...current.limits, workerKeepRecentRatio: 0.2 },
+    }));
+    await project.configApplied();
+    assert.deepEqual(await policy(), { ...expected, keepRecentTokens: 80_000 });
+    assert.deepEqual((await project.root.agent(BACKGROUND_CONTEXT)).compaction, expected);
+  } finally {
+    await f.close();
+  }
+});

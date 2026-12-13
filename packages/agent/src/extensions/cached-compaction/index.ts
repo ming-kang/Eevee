@@ -17,6 +17,8 @@ import {
   type EntryId,
   type EntryRecord,
   type Extension,
+  type GenerationHooks,
+  GenerationTask,
   hook,
   type ModelRef,
   ProviderDoc,
@@ -46,21 +48,26 @@ export type CachedCompactionOptions = {
   readonly maxTokens?: number;
   readonly streamOptions?: ConversationStreamOptions;
   readonly onCompact?: (event: CachedCompactionEvent) => void;
+  readonly restoreContext?: GenerationHooks["beforeRequest"];
 };
 
 const SCAN_PAGE_SIZE = 256;
 
 export function createCachedCompactionExtension(options?: CachedCompactionOptions): Extension {
+  const restore = options?.restoreContext;
   return defineExtension({
     name: CACHED_COMPACTION_EXTENSION,
     hooks: [
+      ...(restore === undefined ? [] : [hook(GenerationTask, { beforeRequest: restore })]),
       hook(CompactionTask, {
         beforeCompact: async (compaction, api, context) => {
           if (compaction.reason === "overflow") return undefined;
           const startedAt = api.now();
           try {
-            const agentState = await api.snapshot(AgentDoc, api.conversationId, context);
-            const providerState = await api.snapshot(ProviderDoc, api.conversationId, context);
+            const [agentState, providerState] = await Promise.all([
+              api.snapshot(AgentDoc, api.conversationId, context),
+              api.snapshot(ProviderDoc, api.conversationId, context),
+            ]);
             const ref = agentState?.model;
             if (ref === undefined) return undefined;
             const model = api.models.getModel(ref.provider, ref.modelId);
@@ -91,6 +98,8 @@ export function createCachedCompactionExtension(options?: CachedCompactionOption
             const kept = keptStart(messages, keptMessages);
             if (kept === undefined) return undefined;
 
+            const restored = await restore?.({ messages }, api, context);
+
             const modelKey = `${ref.provider}/${ref.modelId}`;
             const reserve =
               agentState?.compaction?.modelOverrides?.[modelKey]?.reserveTokens ??
@@ -104,7 +113,7 @@ export function createCachedCompactionExtension(options?: CachedCompactionOption
             const { deferred: _deferred, ...forwarded } = options?.streamOptions ?? {};
             const summaryContext: Context = {
               messages: [
-                ...messages,
+                ...(restored?.messages ?? messages),
                 {
                   role: "user",
                   content: [

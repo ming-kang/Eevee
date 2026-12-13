@@ -1,7 +1,7 @@
 import {
+  DEFAULT_KEEP_RECENT_RATIO,
   DEFAULT_ROUTER_CONTEXT_TOKENS,
   DEFAULT_WORKER_CONTEXT_TOKENS,
-  DEFAULT_WORKER_KEEP_RECENT_RATIO,
   type EngineSettings,
   MAX_CONTEXT_RATIO,
   MIN_CONTEXT_RATIO,
@@ -266,7 +266,7 @@ const contextBudgetFields = [
     field: "workerKeepRecentRatio",
     label: "Worker keep recent ratio",
     kind: "ratio",
-    placeholder: formatPercent(DEFAULT_WORKER_KEEP_RECENT_RATIO),
+    placeholder: formatPercent(DEFAULT_KEEP_RECENT_RATIO),
   },
 ] as const satisfies readonly {
   field: keyof EngineSettings;

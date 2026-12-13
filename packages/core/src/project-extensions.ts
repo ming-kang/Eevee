@@ -26,6 +26,7 @@ import type { OpenProjectDeps } from "./project.ts";
 import type { ProjectConfig } from "./project-config.ts";
 import { SerialPass } from "./serial-pass.ts";
 import { accumulateUsage } from "./usage.ts";
+import { createWorkerCheckpoint } from "./worker-checkpoint.ts";
 
 export type CompactionUsageTracker = {
   record(event: CachedCompactionEvent): void;
@@ -120,7 +121,10 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
           promptGuidelines: MEMORY_TOOL_GUIDELINES,
         }),
     }),
-    createCachedCompactionExtension({ onCompact: options.onCompact }),
+    createCachedCompactionExtension({
+      onCompact: options.onCompact,
+      restoreContext: createWorkerCheckpoint(options.getHarness),
+    }),
     createRouterExtension({
       config,
       create: options.createTicket,

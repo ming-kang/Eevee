@@ -7,14 +7,13 @@ import {
   type CompactionSettings,
   type Conversation,
   type ConversationId,
-  DEFAULT_COMPACTION_POLICY,
   type Extension,
   type Harness,
   type Registry,
   ROOT_CONVERSATION_ID,
 } from "@earendil-works/pi-durable";
 import type { ModelChoice } from "@eevee/agent";
-import { DEFAULT_WORKER_KEEP_RECENT_RATIO } from "@eevee/protocol";
+import { DEFAULT_KEEP_RECENT_RATIO, effectiveContextTokens } from "@eevee/protocol";
 import type { McpToolSource } from "./mcp-source.ts";
 import {
   buildRouterAgent,
@@ -189,15 +188,11 @@ function compactionBudget(
   keepRecentRatio: number,
 ): CompactionSettings | null {
   if (window === undefined || window <= 1) return null;
-  const minimumReserve = Math.min(
-    DEFAULT_COMPACTION_POLICY.reserveTokens,
-    Math.max(256, Math.floor(window * 0.25)),
-  );
-  const reserve = Math.min(window - 1, Math.max(minimumReserve, window - threshold));
-  const usable = window - reserve;
+  const usable = effectiveContextTokens(window, threshold);
   return {
-    reserveTokens: reserve,
+    reserveTokens: window - usable,
     keepRecentTokens: Math.max(0, Math.min(usable, Math.round(usable * keepRecentRatio))),
+    backgroundTokens: Math.floor(usable * 0.05),
   };
 }
 
@@ -225,7 +220,7 @@ export function resolveRouterCompactionSettings(options: {
   return resolveCompactionSettings({
     ...options,
     contextTokens: options.routerContextTokens,
-    keepRecentRatio: DEFAULT_WORKER_KEEP_RECENT_RATIO,
+    keepRecentRatio: DEFAULT_KEEP_RECENT_RATIO,
   });
 }
 
@@ -239,7 +234,7 @@ export function resolveWorkerCompactionSettings(options: {
   return resolveCompactionSettings({
     ...options,
     contextTokens: options.workerContextTokens,
-    keepRecentRatio: options.workerKeepRecentRatio ?? DEFAULT_WORKER_KEEP_RECENT_RATIO,
+    keepRecentRatio: options.workerKeepRecentRatio ?? DEFAULT_KEEP_RECENT_RATIO,
   });
 }
 

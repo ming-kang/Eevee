@@ -1,8 +1,8 @@
 import { DEFAULT_BACKGROUND_AFTER_MS, type ModelChoice } from "@eevee/agent";
 import {
+  DEFAULT_KEEP_RECENT_RATIO,
   DEFAULT_ROUTER_CONTEXT_TOKENS,
   DEFAULT_WORKER_CONTEXT_TOKENS,
-  DEFAULT_WORKER_KEEP_RECENT_RATIO,
   type ModelProfilesDocument,
   type SkillPolicyMap,
 } from "@eevee/protocol";
@@ -29,7 +29,7 @@ export const DEFAULT_PROJECT_LIMITS: ProjectLimits = {
   backgroundAfterMs: DEFAULT_BACKGROUND_AFTER_MS,
   routerContextTokens: DEFAULT_ROUTER_CONTEXT_TOKENS,
   workerContextTokens: DEFAULT_WORKER_CONTEXT_TOKENS,
-  workerKeepRecentRatio: DEFAULT_WORKER_KEEP_RECENT_RATIO,
+  workerKeepRecentRatio: DEFAULT_KEEP_RECENT_RATIO,
 };
 
 export type ProjectLimitsLayer = {

@@ -789,8 +789,11 @@ test("redaction classification, redacting, and non-destructive merge", () => {
 
 test("context-budget, deepEqualJson, validateProviderBaseUrlCode", () => {
   assert.equal(effectiveContextTokens(1_000_000, 400_000), 400_000);
-  assert.equal(effectiveContextTokens(200_000, 400_000), 200_000 - 16_384);
+  assert.equal(effectiveContextTokens(200_000, 400_000), 170_000);
   assert.equal(effectiveContextTokens(undefined, 400_000), 400_000);
+  assert.equal(effectiveContextTokens(32_768, 400_000), 27_853);
+  assert.equal(effectiveContextTokens(8_192, 400_000), 6_963);
+  assert.equal(effectiveContextTokens(32_768, 10_000), 10_000);
   assert.equal(estimateTokens("中文测试"), 4);
   for (const [a, b, expected] of [
     [1, 1, true],
