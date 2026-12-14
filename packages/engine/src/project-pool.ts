@@ -24,7 +24,6 @@ import type { EngineKnobs } from "./engine-config.ts";
 import { EngineError } from "./engine-error.ts";
 import { EventHub, type PoolStateEvent, type ProjectFrame } from "./event-hub.ts";
 import type { EngineMcpRuntime, ProjectMcpBinding } from "./mcp-runtime.ts";
-import { SqliteMemoryLeafStore } from "./memory-leaf-store.ts";
 import {
   createProjectConfigSource,
   type EngineProjectConfigSource,
@@ -380,7 +379,6 @@ export class ProjectPool {
         },
         taskLogPath: (conversationId, taskId) =>
           join(paths.logsDir, `${conversationId}-${taskId}.log`),
-        memoryLeafStore: () => new SqliteMemoryLeafStore(paths.memoryDb),
         ...(this.#deps.onReport === undefined
           ? {}
           : { onReport: (report) => this.#deps.onReport?.(project.id, report) }),

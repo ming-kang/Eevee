@@ -8,7 +8,6 @@ const dirs = {
   core: dir("packages", "core"),
   protocol: dir("packages", "protocol"),
   agent: dir("packages", "agent"),
-  memory: dir("packages", "memory"),
   engine: dir("packages", "engine"),
   web: dir("apps", "web"),
 };
@@ -17,7 +16,6 @@ const wsOf = (key: string) =>
     core: "@eevee/core",
     protocol: "@eevee/protocol",
     agent: "@eevee/agent",
-    memory: "@eevee/memory",
     engine: "@eevee/engine",
     web: "@eevee/web",
   })[key] ?? "";
@@ -39,12 +37,12 @@ const sourceCases: Record<string, SourceCase[]> = {
   core: [
     [
       "src/index.ts",
-      ["@eevee/protocol", "@eevee/agent", "@eevee/memory"],
+      ["@eevee/protocol", "@eevee/agent"],
       'import { AGENT_EXTENSIONS } from "@eevee/agent";\nimport { TicketRecordSchema } from "@eevee/protocol";',
       null,
     ],
     ["src/index.ts", ["@eevee/protocol"], clientImport, transport],
-    ["src/index.ts", ["@eevee/agent", "@eevee/memory"], sqliteImport, storage],
+    ["src/index.ts", ["@eevee/agent"], sqliteImport, storage],
   ],
   protocol: [["src/index.ts", [], 'import { readFileSync } from "node:fs";', /runtime-neutral/]],
   agent: [
@@ -62,16 +60,6 @@ const sourceCases: Record<string, SourceCase[]> = {
       /must not import sibling extension/,
     ],
     ["src/index.ts", [], 'import { x } from "./models/index.js";', /relative \.js import/],
-  ],
-  memory: [
-    [
-      "src/index.ts",
-      ["@eevee/protocol"],
-      'import { MEMORY_SOURCES } from "@eevee/protocol";',
-      null,
-    ],
-    ["src/index.ts", ["@eevee/protocol"], clientImport, transport],
-    ["src/index.ts", ["@eevee/protocol"], sqliteImport, storage],
   ],
   engine: [
     [
@@ -97,8 +85,7 @@ const sourceCases: Record<string, SourceCase[]> = {
 test("workspace manifest DAG enforces unidirectional boundaries", () => {
   const allowed: readonly (readonly [string, readonly string[]])[] = [
     ["@eevee/agent", ["@eevee/protocol"]],
-    ["@eevee/memory", ["@eevee/protocol"]],
-    ["@eevee/core", ["@eevee/protocol", "@eevee/agent", "@eevee/memory"]],
+    ["@eevee/core", ["@eevee/protocol", "@eevee/agent"]],
   ];
   for (const [workspaceName, deps] of allowed) {
     const dependencies = Object.fromEntries(deps.map((dep) => [dep, "0.0.1"]));
@@ -106,7 +93,7 @@ test("workspace manifest DAG enforces unidirectional boundaries", () => {
   }
   const forbidden: readonly (readonly [string, string])[] = [
     ["@eevee/core", "@eevee/engine"],
-    ["@eevee/agent", "@eevee/memory"],
+    ["@eevee/agent", "@eevee/core"],
     ["@eevee/protocol", "@eevee/agent"],
     ["@eevee/web", "@eevee/engine"],
   ];

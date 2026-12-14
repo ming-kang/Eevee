@@ -31,6 +31,7 @@ import {
   StartLoginResponseSchema,
 } from "@eevee/protocol";
 import { EeveeApiError, type LoginStreamEvent } from "@eevee/protocol/client";
+import { KV_SETTINGS } from "../src/engine-config.ts";
 import { Engine } from "../src/index.ts";
 import { bindProcessNetworkProxy } from "../src/network-proxy.ts";
 import {
@@ -419,6 +420,21 @@ test("project deletion closes open handle, removes its storage directory, and le
         (err: unknown) => err instanceof EeveeApiError && err.status === 404,
       );
     }
+  });
+});
+
+test("saved settings and backups keep active models when a retired slot was configured", async () => {
+  await withTestEngine(async ({ client, engine }) => {
+    const router = { provider: "faux", modelId: MODEL_ID };
+    const worker = { provider: "faux", modelId: "other" };
+    const settings = { models: { router, worker }, maxActiveWorkers: 3 };
+    const legacy = { ...settings, models: { router, worker, dreamer: router } };
+    engine.store.setKv(KV_SETTINGS, legacy);
+    assert.deepEqual(await client.getSettings(), settings);
+    const backup = await client.exportConfig();
+    assert.deepEqual(backup.settings, settings);
+    const restored = await client.importConfig({ ...backup, settings: legacy });
+    assert.deepEqual(restored.settings, settings);
   });
 });
 

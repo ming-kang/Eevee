@@ -86,8 +86,6 @@ test("semantic tool summaries and progressive labels, representative per verb", 
     ["note", { action: "search", query: "deploy" }, "Searched Today", "deploy"],
     ["ticket", { action: "send", ticketId: "tk-1", message: "Go" }, "Sent to ticket", "tk-1 · Go"],
     ["ticket", { action: "send", message: "Question" }, "Sent to Router", "Question"],
-    ["memory", { action: "search", query: "deploy" }, "Searched memory", "deploy"],
-    ["memory", { action: "zoom", span: "8+2" }, "Read memory", "8+2"],
     ["tasks", { action: "kill", taskId: "job" }, "Killed task", "job"],
     [
       "mcp__docs__read_page",
@@ -122,7 +120,6 @@ test("semantic tool summaries and progressive labels, representative per verb", 
     toolAction("read", { args: { path: "src/deep/file.ts" }, status: "running" }),
     "Reading file.ts",
   );
-  assert.equal(toolAction("memory", { status: "running" }), "Recall memory");
   assert.equal(
     toolAction("edit", { args: { path: "src\\deep\\file.ts" }, status: "done" }),
     "Edited file.ts",

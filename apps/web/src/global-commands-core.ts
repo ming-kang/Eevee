@@ -34,7 +34,7 @@ export function settingsCommands(t: Translate, open: (tab: SettingsSection) => v
     [
       ["general", "settings-general", "Open settings", "general settings"],
       ["providers", "settings-providers", "Open provider settings", "providers api key oauth"],
-      ["models", "settings-models", "Open model settings", "models router worker dreamer"],
+      ["models", "settings-models", "Open model settings", "models router worker"],
       ["models", "settings-profiles", "Open profile settings", "profiles worker custom profile"],
       ["mcp", "settings-mcp", "Open MCP settings", "mcp servers tools"],
       ["skills", "settings-skills", "Open skills settings", "skills"],

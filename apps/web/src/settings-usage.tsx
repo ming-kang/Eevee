@@ -11,7 +11,6 @@ const roles = [
   ["router", "Router"],
   ["worker", "Worker"],
   ["compaction", "Compaction"],
-  ["dreamer", "Dreamer"],
 ] as const;
 
 function DailyUsageChart({ daily }: { daily: DailyUsageBucket[] }) {

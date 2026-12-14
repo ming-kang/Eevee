@@ -18,9 +18,6 @@
       "@eevee/agent/shell": [
         "./packages/agent/src/shell/index.ts"
       ],
-      "@eevee/memory": [
-        "./packages/memory/src/index.ts"
-      ],
       "@eevee/mcp": [
         "./packages/mcp/src/index.ts"
       ],

@@ -1,4 +1,4 @@
-import type { MemoryUpdatedFrame, ProjectState } from "@eevee/protocol";
+import type { ProjectState } from "@eevee/protocol";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "./api.ts";
 import {
@@ -10,15 +10,12 @@ import {
 
 type SignalListener = (signal: ProjectFeedSignal) => void;
 type Subscribe = (listener: SignalListener) => () => void;
-type MemoryListener = (frame: MemoryUpdatedFrame) => void;
-export type SubscribeMemory = (listener: MemoryListener) => () => void;
 
 type ProjectFeed = {
   readonly state: ProjectState | undefined;
   readonly error: string;
   readonly removed: boolean;
   readonly subscribe: Subscribe;
-  readonly subscribeMemory: SubscribeMemory;
 };
 
 const RECONNECT_MS = 2000;
@@ -44,13 +41,6 @@ export function useProjectFeed(projectId: string, onRemoved: () => void): Projec
     listeners.current.add(listener);
     return () => {
       listeners.current.delete(listener);
-    };
-  });
-  const memoryListeners = useRef(new Set<MemoryListener>());
-  const [subscribeMemory] = useState<SubscribeMemory>(() => (listener: MemoryListener) => {
-    memoryListeners.current.add(listener);
-    return () => {
-      memoryListeners.current.delete(listener);
     };
   });
 
@@ -113,11 +103,6 @@ export function useProjectFeed(projectId: string, onRemoved: () => void): Projec
             break;
           }
           if (frame.type === "end") break;
-          if (frame.type === "memory.updated") {
-            const { type: _, ...counts } = frame;
-            for (const listener of [...memoryListeners.current]) listener(counts);
-            continue;
-          }
           const step = foldProjectFrame(current, frame);
           if (step.gap) {
             resume = false;
@@ -150,7 +135,7 @@ export function useProjectFeed(projectId: string, onRemoved: () => void): Projec
     };
   }, [projectId]);
 
-  return { state, error, removed, subscribe, subscribeMemory };
+  return { state, error, removed, subscribe };
 }
 
 export function useNow(intervalMs: number) {

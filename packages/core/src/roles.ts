@@ -7,38 +7,30 @@ import type {
   ToolRegistration,
 } from "@earendil-works/pi-durable";
 import { AGENT_EXTENSIONS, BASE_EXTENSION, type ModelChoice } from "@eevee/agent";
-import { MEMORY_EXTENSION } from "@eevee/memory";
 import { DEFAULT_DISABLED_TOOLS, type ModelProfile, TOGGLEABLE_TOOLS } from "@eevee/protocol";
 import type { McpToolSource } from "./mcp-source.ts";
 
 export const ROUTER_EXTENSION = "eevee.router";
 export const WORKER_EXTENSION = "eevee.worker";
 
-export const ROUTER_EXTENSIONS = [
+const SHARED_EXTENSIONS = [
   AGENT_EXTENSIONS.codingTools,
   AGENT_EXTENSIONS.codemode,
   AGENT_EXTENSIONS.tasks,
-  MEMORY_EXTENSION,
   AGENT_EXTENSIONS.cachedCompaction,
-  ROUTER_EXTENSION,
 ] as const;
 
-export const WORKER_EXTENSIONS = [
-  AGENT_EXTENSIONS.codingTools,
-  AGENT_EXTENSIONS.codemode,
-  AGENT_EXTENSIONS.tasks,
-  AGENT_EXTENSIONS.cachedCompaction,
-  WORKER_EXTENSION,
-] as const;
+export const ROUTER_EXTENSIONS = [...SHARED_EXTENSIONS, ROUTER_EXTENSION] as const;
+export const WORKER_EXTENSIONS = [...SHARED_EXTENSIONS, WORKER_EXTENSION] as const;
 
 export const ROUTER_COLLAB_TOOLS = ["ticket", "today", "ask_user"] as const;
 
 export const WORKER_COLLAB_TOOLS = ["ticket"] as const;
 
-export type ModelSlot = "router" | "worker" | "dreamer";
+export type ModelSlot = "router" | "worker";
 export type ModelSlots = Partial<Record<ModelSlot, ModelChoice>>;
 export type ModelProfileEntry = Readonly<ModelProfile>;
-export type WorkerRole = "router" | "worker";
+export type WorkerRole = ModelSlot;
 export type ToolPolicy = {
   readonly router?: Readonly<Record<string, boolean>>;
   readonly worker?: Readonly<Record<string, boolean>>;
@@ -82,7 +74,7 @@ Use today to read or edit the user's daily outline. A line or a quote is context
 Use ticket update without an id to draft new work. Give the Worker the goal and context it needs. Workers have independent sessions and do not see this chat or Today. Split independent work and avoid overlapping edits.
 Use ticket send with the Ticket id and a message to start, steer or resume its Worker. After compaction or restart, check <opening> or ticket list and read the relevant Ticket before acting. Do not duplicate running or completed work.
 A Worker reports when its run ends and may ask for guidance while working. Attend to the user first, then pick up outstanding Worker messages without polling. Reply on the same Ticket when useful, and only resume work the user stopped at their request. Read the final reply and decide whether to close the Ticket or follow up. Use Inbox for decisions that need the user. Keep a Ticket open while the user needs a running service; closing it stops the service.
-Memory recalls the conversation, Inbox answers and delivered reports, not tool calls or file contents. State decisions, handoffs and verified outcomes in chat. Check Tickets, Inbox and Today for current state.`;
+State decisions, handoffs and verified outcomes in chat. Check Tickets, Inbox and Today for current state.`;
 
 export const DEFAULT_WORKER_INSTRUCTIONS = `Work from the supplied Ticket, project instructions and latest guidance. Revisit them only when details are missing or have changed. Inspect relevant code, preserve unrelated changes and verify your work.
 Wait for results you depend on. If only a service or watcher should stay running, set outcome to done and explain how to access it. If blocked, set outcome to blocked and state what you need.

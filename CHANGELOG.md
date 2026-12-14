@@ -8,6 +8,10 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Workers can choose direct tools or Code Mode without a mandatory discovery step. Tool guidance follows the enabled tools.
 - With the default 400K context budget on a 1M model, background compaction starts at 380K. The Router and Workers still keep about 40K of recent messages verbatim.
 - A Worker's compaction summary starts with its Ticket, your and the Router's messages word for word, and any background tasks still running. The rest covers decisions, failed attempts and where the work stands, instead of code and output that can be read again.
+- The Router now summarizes older messages when it compacts. The summary includes open Tickets, pending Inbox items, running tasks and your recent instructions.
+
+### Removed
+- **Breaking:** Removed the Memory page, the Router's `memory` tool, Dreamer and its model setting, the `/memory/*` recall endpoints and the `memory.updated` event. Saved conversations and the project memory you edit in project settings are unchanged.
 
 ### Fixed
 - Small context windows no longer start background compaction after nearly every file read.

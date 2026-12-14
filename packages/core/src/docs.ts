@@ -145,21 +145,6 @@ export const CompactionUsageDoc = defineDoc<CompactionUsageState>({
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 20,
 });
 
-export type MemorySummariesState = {
-  projectionVersion: number;
-  summaries: Record<string, string>;
-  failures: Record<string, { count: number; nextRetryAt: number; lastError: string }>;
-  usage: Record<string, JsonRepresentation<Usage>>;
-};
-
-export const MemorySummariesDoc = defineDoc<MemorySummariesState>({
-  kind: "eevee.memory-summaries",
-  version: 1,
-  scope: "session",
-  initial: () => ({ projectionVersion: 0, summaries: {}, failures: {}, usage: {} }),
-  checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 50,
-});
-
 export type DailyUsageBucketStats = {
   input: number;
   output: number;

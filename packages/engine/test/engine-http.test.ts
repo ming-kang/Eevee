@@ -842,12 +842,10 @@ test("HTTP controls: settings patch, project merge and context settings, env val
         assert.equal(patchedSlice.models?.worker, undefined);
         assert.equal(patchedSlice.routerInstructions, "Prefer concise bullet answers.");
         const patchedContext = await client.patchSettings({
-          models: { dreamer: null },
           routerContextTokens: 360_000,
           workerContextTokens: 320_000,
           workerKeepRecentRatio: 0.1,
         });
-        assert.equal(patchedContext.models?.dreamer, undefined);
         assert.equal(patchedContext.workerContextTokens, 320_000);
         assert.equal(
           (await client.patchSettings({ routerContextTokens: null })).workerContextTokens,
@@ -934,7 +932,7 @@ test("HTTP controls: settings patch, project merge and context settings, env val
         assert.equal(diagAfter.projects.find((p) => p.id === projectId)?.pendingInbox, 0);
         assert.equal((await fetch(`${url}/api/config/export?includeSecrets=maybe`)).status, 400);
       },
-      { dir, slots: ["router", "worker", "dreamer"], responseFactory: ack },
+      { dir, responseFactory: ack },
     );
   });
 });

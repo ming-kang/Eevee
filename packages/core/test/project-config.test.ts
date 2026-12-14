@@ -183,7 +183,7 @@ test("live tool policy reconfigures existing Workers, prompts, and newly dispatc
     assert.ok(initial.sections.skills?.includes("Use read to load"));
 
     const initialRouter = await renderAgentSections(project, project.root);
-    for (const name of ["read", "memory", "ticket", "today", "ask_user"]) {
+    for (const name of ["read", "ticket", "today", "ask_user"]) {
       assert.ok(toolNames(initialRouter.agent).includes(name), `Router offers ${name}`);
       assert.ok(
         initialRouter.agent.callable.some((tool) => tool.name === name),

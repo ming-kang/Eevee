@@ -12,10 +12,6 @@ import {
   type ListDirectoriesQuery,
   ListDirectoriesQuerySchema,
   ListTasksQuerySchema,
-  type MemorySearchQuery,
-  MemorySearchQuerySchema,
-  type MemoryZoomQuery,
-  MemoryZoomQuerySchema,
   ModelsQuerySchema,
   ProjectEventsQuerySchema,
   type ProjectFilesQuery,
@@ -126,7 +122,7 @@ export async function readUtf8Body(req: IncomingMessage, maxBytes: number): Prom
   }
   return body;
 }
-async function readJsonBody(req: IncomingMessage, maxBytes?: number): Promise<unknown> {
+export async function readJsonBody(req: IncomingMessage, maxBytes?: number): Promise<unknown> {
   const text = await readRawBodyText(req, maxBytes);
   if (text.length === 0) {
     throw new EngineError(400, "invalid_json", "Request body must not be empty");
@@ -296,33 +292,6 @@ export function parseProjectFilesQuery(url: URL): ProjectFilesQuery {
   });
 }
 
-const queryList: QueryCoercer = (raw) =>
-  raw
-    .split(",")
-    .map((item) => item.trim())
-    .filter((item) => item !== "");
-
-export function parseMemorySearchQuery(url: URL): MemorySearchQuery {
-  return parseQueryWithSchema(url, MemorySearchQuerySchema, {
-    query: queryString,
-    sources: queryList,
-    ticketId: queryOptionalNonEmptyString,
-    since: queryOptionalNonEmptyString,
-    until: queryOptionalNonEmptyString,
-    order: queryString,
-    limit: queryInt,
-    cursor: queryInt,
-  });
-}
-
-export function parseMemoryZoomQuery(url: URL): MemoryZoomQuery {
-  return parseQueryWithSchema(url, MemoryZoomQuerySchema, {
-    span: queryString,
-    around: queryInt,
-    offset: queryInt,
-  });
-}
-
 export function parseProjectFileTreeQuery(url: URL): ProjectFileTreeQuery {
   return parseQueryWithSchema(url, ProjectFileTreeQuerySchema, {
     workspace: queryInt,
@@ -401,7 +370,6 @@ type PathParams = {
   readonly serverName: string;
   readonly taskId: string;
   readonly blobId: string;
-  readonly leafId: number;
 };
 
 const PATH_PARAM_PARSERS: { readonly [K in keyof PathParams]: (raw: string) => PathParams[K] } = {
@@ -419,11 +387,6 @@ const PATH_PARAM_PARSERS: { readonly [K in keyof PathParams]: (raw: string) => P
   blobId: (raw) => {
     if (!isBlobId(raw)) throw new EngineError(400, "invalid_request", "Invalid blob ID");
     return raw;
-  },
-  leafId: (raw) => {
-    if (!/^(0|[1-9]\d*)$/.test(raw) || !Number.isSafeInteger(Number(raw)))
-      throw new EngineError(400, "invalid_request", "Memory entry id must be a whole number");
-    return Number(raw);
   },
 };
 

@@ -33,7 +33,7 @@ export async function routerOpening(reader: DocumentReader, context: Context): P
   ]);
   const open = tickets.filter((ticket) => OPEN_TICKET_STATUSES.has(ticket.status));
   const pending = inbox.filter((item) => item.status === "pending");
-  const lines: string[] = [];
+  const lines = ["<opening>"];
   if (open.length === 0) lines.push("Open Tickets: none");
   else {
     lines.push("Open Tickets:");
@@ -49,5 +49,6 @@ export async function routerOpening(reader: DocumentReader, context: Context): P
     }
   }
   if (tasks !== undefined) lines.push(tasks);
+  lines.push("</opening>");
   return lines.join("\n");
 }

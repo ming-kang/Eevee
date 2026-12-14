@@ -12,7 +12,6 @@ import { type ModelSlots, type ProjectLimits, resolveProjectLimits } from "@eeve
 import { normalizeMcpServerMap, parseMcpConfig } from "@eevee/mcp";
 import {
   type ConfigBundle,
-  ConfigBundleSchema,
   DEFAULT_MODEL_PROFILE_PRESETS,
   DEFAULT_ROUTER_CONTEXT_TOKENS,
   DEFAULT_WORKER_CONTEXT_TOKENS,
@@ -25,6 +24,7 @@ import {
   ModelProfilesDocumentSchema,
   type ModelsConfig,
   type ModelsConfigInput,
+  parseConfigBackup,
   parseWithSchema,
   type SkillPolicyMap,
   SkillPolicyMapSchema,
@@ -200,11 +200,9 @@ function resolveModelSlots(
 ): ModelSlots {
   const router = settingsModels?.router ?? defaults?.router;
   const worker = settingsModels?.worker ?? defaults?.worker;
-  const dreamer = settingsModels?.dreamer ?? defaults?.dreamer;
   return {
     ...(router === undefined ? {} : { router }),
     ...(worker === undefined ? {} : { worker }),
-    ...(dreamer === undefined ? {} : { dreamer }),
   };
 }
 
@@ -316,7 +314,7 @@ export async function importEngineConfig(
   deps: ImportConfigDeps,
   input: ConfigBundle,
 ): Promise<ConfigBundle> {
-  const bundle = parseWithSchema(ConfigBundleSchema, input, "ConfigBundle");
+  const bundle = parseConfigBackup(input);
 
   return deps.mutationQueue.enqueue("global", async () => {
     deps.assertOpen();

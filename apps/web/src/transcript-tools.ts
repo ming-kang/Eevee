@@ -66,10 +66,6 @@ const manageActions = {
     read: { doing: "Reading task output", done: "Read task output" },
     kill: { doing: "Killing task", done: "Killed task" },
   },
-  memory: {
-    search: { doing: "Searching memory", done: "Searched memory" },
-    zoom: { doing: "Reading memory", done: "Read memory" },
-  },
 } satisfies Record<string, Record<string, ToolActionLabel>>;
 
 export function toolSummary(step: ToolStep): string {
@@ -116,8 +112,6 @@ export function toolSummary(step: ToolStep): string {
       );
     case "ticket":
       return join(actionOperand("ticket"), text("ticketId"), text("title") ?? text("message"));
-    case "memory":
-      return join(actionOperand("memory"), text("query") ?? text("span"), text("ticketId"));
     case "tasks":
       return join(actionOperand("tasks"), text("taskId") ?? text("status"), text("filter"));
     case "tool_search":
@@ -153,7 +147,6 @@ const toolActions = {
   today: "Manage Today",
   ticket: "Manage tickets",
   tasks: "Manage background tasks",
-  memory: "Recall memory",
   tool_search: { doing: "Searching tools", done: "Searched tools" },
   codemode: { doing: "Inspecting tools", done: "Inspected tools" },
 } satisfies Record<string, ToolActionLabel>;

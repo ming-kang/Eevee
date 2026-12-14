@@ -1,9 +1,8 @@
 import {
   type ConfigBundle,
-  ConfigBundleSchema,
   isValidProxyUrl,
   type NetworkProxy,
-  parseWithSchema,
+  parseConfigBackup,
 } from "@eevee/protocol";
 import { ChevronRight, Download, RefreshCw, Upload } from "lucide-react";
 import { useRef, useState } from "react";
@@ -227,7 +226,7 @@ function ConfigBackup() {
               setFeedback(undefined);
               try {
                 const data: unknown = JSON.parse(await file.text());
-                const bundle = parseWithSchema(ConfigBundleSchema, data, "configuration backup");
+                const bundle = parseConfigBackup(data);
                 setPending({ fileName: file.name, bundle });
               } catch (cause) {
                 throw new Error(t("Invalid config backup."), { cause });

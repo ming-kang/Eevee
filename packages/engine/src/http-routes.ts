@@ -4,7 +4,6 @@ import {
   AnswerInboxRequestSchema,
   BuiltinModelMatchRequestSchema,
   CompactConversationRequestSchema,
-  ConfigBundleSchema,
   CreateDirectoryRequestSchema,
   CreateProjectRequestSchema,
   CreateTicketRequestSchema,
@@ -26,6 +25,7 @@ import {
   PutMcpConfigRequestSchema,
   PutProjectMemoryRequestSchema,
   PutSkillsPolicyRequestSchema,
+  parseConfigBackup,
   ReconnectMcpRequestSchema,
   RefreshModelsRequestSchema,
   SendMessageRequestSchema,
@@ -53,8 +53,6 @@ import {
   parseExportConfigQuery,
   parseListDirectoriesQuery,
   parseListTasksQuery,
-  parseMemorySearchQuery,
-  parseMemoryZoomQuery,
   parseModelsQuery,
   parseProjectEventsAfter,
   parseProjectFilesQuery,
@@ -66,6 +64,7 @@ import {
   prefixedRoute,
   type Route,
   readBody,
+  readJsonBody,
   readOptionalBody,
   readOptionalJsonBody,
   readUtf8Body,
@@ -439,7 +438,7 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       sendJson(res, 200, await settings.exportConfig(parseExportConfigQuery(url)));
     }),
     route("POST", "/config/import", async ({ req, res }) => {
-      const input = await readBody(req, ConfigBundleSchema, "ConfigBundle");
+      const input = parseConfigBackup(await readJsonBody(req));
       sendJson(res, 200, await settings.importConfig(input));
     }),
     route("GET", "/system/diagnostics", async ({ res }) => {
@@ -482,26 +481,6 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     route("PUT", "/projects/:projectId/memory", async ({ req, res, params }) => {
       const input = await readBody(req, PutProjectMemoryRequestSchema, "PutProjectMemoryRequest");
       sendJson(res, 200, projects.putMemory(params.projectId, input));
-    }),
-    route("GET", "/projects/:projectId/memory/search", async ({ res, url, params }) => {
-      sendJson(
-        res,
-        200,
-        await projects.searchRouterMemory(params.projectId, parseMemorySearchQuery(url)),
-      );
-    }),
-    route("GET", "/projects/:projectId/memory/zoom", async ({ res, url, params }) => {
-      sendJson(
-        res,
-        200,
-        await projects.zoomRouterMemory(params.projectId, parseMemoryZoomQuery(url)),
-      );
-    }),
-    route("GET", "/projects/:projectId/memory/overview", async ({ res, params }) => {
-      sendJson(res, 200, await projects.routerMemoryOverview(params.projectId));
-    }),
-    route("GET", "/projects/:projectId/memory/leaves/:leafId/reply", async ({ res, params }) => {
-      sendJson(res, 200, await projects.routerMemoryReply(params.projectId, params.leafId));
     }),
     route("GET", "/projects/:projectId/usage", async ({ res, params }) => {
       sendJson(res, 200, await projects.getUsage(params.projectId));

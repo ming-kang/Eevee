@@ -260,7 +260,6 @@ export type TestEngineOptions = Omit<
   readonly faux?: ReturnType<typeof fauxProvider> | boolean;
   readonly modelIds?: readonly string[];
   readonly responseFactory?: FauxResponseFactory;
-  readonly slots?: readonly ("router" | "worker" | "dreamer")[];
   readonly defaultModelSlots?: StartForegroundEngineOptions["defaultModelSlots"];
 };
 
@@ -302,15 +301,8 @@ export async function startTestEngine(options: TestEngineOptions = {}): Promise<
     }
   }
 
-  const slotProvider = faux?.provider.id;
-  const slots = options.slots ?? (faux !== undefined ? ["router", "worker"] : undefined);
-  const defaultModelSlots =
-    options.defaultModelSlots ??
-    (slots !== undefined && slotProvider !== undefined
-      ? Object.fromEntries(
-          slots.map((role) => [role, { provider: slotProvider, modelId: MODEL_ID }]),
-        )
-      : undefined);
+  const slot = faux && { provider: faux.provider.id, modelId: MODEL_ID };
+  const defaultModelSlots = options.defaultModelSlots ?? (slot && { router: slot, worker: slot });
 
   const {
     dir: _dir,
@@ -318,7 +310,6 @@ export async function startTestEngine(options: TestEngineOptions = {}): Promise<
     faux: _faux,
     modelIds: _modelIds,
     responseFactory: _rf,
-    slots: _slots,
     defaultModelSlots: _dms,
     models: _models,
     ...engineOptions

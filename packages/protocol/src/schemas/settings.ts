@@ -13,9 +13,13 @@ import {
   str,
 } from "@earendil-works/pi-schema";
 import { MAX_CONTEXT_RATIO, MIN_CONTEXT_RATIO } from "../context-budget.ts";
-import { ModelSlotsOverrideSchema, ModelSlotsPatchSchema, ToolsSettingsSchema } from "./common.ts";
+import {
+  ModelSlotsOverrideSchema,
+  ModelSlotsPatchSchema,
+  parseWithSchema,
+  ToolsSettingsSchema,
+} from "./common.ts";
 import { McpServerConfigSchema } from "./mcp.ts";
-import { RouterMemoryStatusSchema } from "./memory.ts";
 import { ModelsConfigInputSchema } from "./models.ts";
 import { ModelProfilesDocumentSchema } from "./providers.ts";
 import { SkillPolicyMapSchema } from "./skills.ts";
@@ -65,6 +69,22 @@ export const ConfigBundleSchema = obj({
 });
 export type ConfigBundle = Static<typeof ConfigBundleSchema>;
 
+export function migrateSavedSettings(value: unknown): unknown {
+  if (!value || typeof value !== "object" || !("models" in value)) return value;
+  const { models, ...settings } = value;
+  if (!models || typeof models !== "object" || !("dreamer" in models)) return value;
+  const { dreamer: _retired, ...active } = models;
+  return Object.keys(active).length === 0 ? settings : { ...settings, models: active };
+}
+
+export function parseConfigBackup(value: unknown): ConfigBundle {
+  const bundle =
+    value && typeof value === "object" && "settings" in value
+      ? { ...value, settings: migrateSavedSettings(value.settings) }
+      : value;
+  return parseWithSchema(ConfigBundleSchema, bundle, "ConfigBundle");
+}
+
 export const PickDirectoryRequestSchema = obj({
   initialPath: opt(str({ minLength: 1 })),
   title: opt(str({ minLength: 1 })),
@@ -108,7 +128,6 @@ export const ProjectDiagnosticSchema = obj({
   runningTickets: opt(int({ minimum: 0 })),
   totalTickets: opt(int({ minimum: 0 })),
   pendingInbox: opt(int({ minimum: 0 })),
-  memory: opt(RouterMemoryStatusSchema),
 });
 export type ProjectDiagnostic = Static<typeof ProjectDiagnosticSchema>;
 

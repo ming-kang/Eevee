@@ -12,7 +12,6 @@ import {
   Plus,
   Settings as SettingsIcon,
   SlidersHorizontal,
-  Trees,
 } from "lucide-react";
 import {
   type CSSProperties,
@@ -58,6 +57,7 @@ import {
   settingsCommands,
 } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
+import { Inbox } from "./inbox.tsx";
 import { Inspector } from "./inspector.tsx";
 import { INSPECTOR_MIN } from "./layout.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
@@ -94,10 +94,6 @@ const QuickOpen = lazy(() =>
 );
 const ShortcutsDialog = lazy(() =>
   import("./global-commands.tsx").then((m) => ({ default: m.ShortcutsDialog })),
-);
-const Inbox = lazy(() => import("./inbox.tsx").then((m) => ({ default: m.Inbox })));
-const MemoryPanel = lazy(() =>
-  import("./memory/panel.tsx").then((m) => ({ default: m.MemoryPanel })),
 );
 const ProjectEditor = lazy(() =>
   import("./projects.tsx").then((m) => ({ default: m.ProjectEditor })),
@@ -168,7 +164,7 @@ function Workbench({
   appearance: Command[];
 }) {
   const { t } = useI18n();
-  const [center, setCenter] = useState<"router" | "inbox" | "memory">("router");
+  const [center, setCenter] = useState<"router" | "inbox">("router");
   const [menuOpen, setMenuOpen] = useState(false);
   const [quoteRequest, setQuoteRequest] = useState<{ text: string }>();
   const [surface, setSurface] = useState<"sidebar" | "center" | "inspector">("center");
@@ -295,7 +291,7 @@ function Workbench({
     [layout],
   );
 
-  const navigate = useCallback((next: "router" | "inbox" | "memory") => {
+  const navigate = useCallback((next: typeof center) => {
     setExpanded((wasExpanded) => {
       if (wasExpanded) setSelection(undefined);
       return false;
@@ -354,10 +350,6 @@ function Workbench({
     (next: BoardSelection) => openBoardItem(next, expanded),
     [openBoardItem, expanded],
   );
-  const openMemoryTicket = useCallback(
-    (id: string) => openBoardItem({ kind: "ticket", id }, expanded),
-    [openBoardItem, expanded],
-  );
   const inspectorOpenBoardItem = useCallback(
     (next: BoardSelection) => openBoardItem(next, detailExpanded),
     [openBoardItem, detailExpanded],
@@ -414,9 +406,6 @@ function Workbench({
         } else if (event.code === "Digit2") {
           event.preventDefault();
           navigate("inbox");
-        } else if (event.code === "Digit3") {
-          event.preventDefault();
-          navigate("memory");
         }
       }
     }
@@ -493,7 +482,6 @@ function Workbench({
       [
         ["Router", "Alt+1", () => navigate("router")],
         ["Inbox", "Alt+2", () => navigate("inbox")],
-        ["Memory", "Alt+3", () => navigate("memory")],
         ["Documents", "Mod+Shift+E", () => showInspector("document")],
         ["Board", "Mod+Shift+B", () => showInspector("board")],
       ] as const
@@ -781,14 +769,6 @@ function Workbench({
                 <InboxIcon /> {t("Inbox")}
                 {pending > 0 && <span className="badge">{pending}</span>}
               </button>
-              <button
-                className="row"
-                type="button"
-                aria-current={!detailExpanded && center === "memory"}
-                onClick={() => navigate("memory")}
-              >
-                <Trees /> {t("Memory")}
-              </button>
             </nav>
             <div className="notes-heading">
               <h2>
@@ -884,28 +864,13 @@ function Workbench({
           </PanelBoundary>
           {center === "inbox" && !detailExpanded && (
             <PanelBoundary resetKeys={[project.id]}>
-              <Suspense fallback={null}>
-                <Inbox
-                  projectId={project.id}
-                  items={items}
-                  connectionError={error}
-                  start={openNav}
-                  end={openInspector}
-                />
-              </Suspense>
-            </PanelBoundary>
-          )}
-          {center === "memory" && !detailExpanded && (
-            <PanelBoundary resetKeys={[project.id]}>
-              <Suspense fallback={null}>
-                <MemoryPanel
-                  projectId={project.id}
-                  subscribeMemory={feed.subscribeMemory}
-                  openTicket={openMemoryTicket}
-                  start={openNav}
-                  end={openInspector}
-                />
-              </Suspense>
+              <Inbox
+                projectId={project.id}
+                items={items}
+                connectionError={error}
+                start={openNav}
+                end={openInspector}
+              />
             </PanelBoundary>
           )}
         </div>

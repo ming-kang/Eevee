@@ -5,11 +5,13 @@ import {
   type EntryRecord,
   type HookApi,
   ResetEntry,
+  ROOT_CONVERSATION_ID,
   UserEntry,
 } from "@earendil-works/pi-durable";
 import { type CheckpointBlocks, runningTasksNote } from "@eevee/agent";
 import { estimateTokens, parseFilePart, ROUTER_MESSAGE_PREFIX } from "@eevee/protocol";
 import { ROUTER_MESSAGE_ENTRY_KIND } from "./docs.ts";
+import { routerOpening } from "./router-opening.ts";
 import { formatTicketBrief, ticketForConversation } from "./ticket-ops.ts";
 import { SPEC_CHANGED_NOTE } from "./worker-input.ts";
 
@@ -97,10 +99,10 @@ async function backgroundTasks(api: HookApi, context: Context): Promise<string |
 }
 
 export const compactionCheckpoint: CheckpointBlocks = async ({ firstKept }, api, context) => {
-  const blocks = await Promise.all([
-    ticket(api, context),
-    directions(api, firstKept, context),
-    backgroundTasks(api, context),
-  ]);
+  const recent = directions(api, firstKept, context);
+  const blocks =
+    api.conversationId === ROOT_CONVERSATION_ID
+      ? await Promise.all([routerOpening(api, context), recent])
+      : await Promise.all([ticket(api, context), recent, backgroundTasks(api, context)]);
   return blocks.filter((block) => block !== undefined);
 };

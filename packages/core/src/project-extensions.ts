@@ -1,11 +1,6 @@
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { Usage } from "@earendil-works/pi-ai";
-import {
-  type Extension,
-  type Harness,
-  type Registry,
-  ROOT_CONVERSATION_ID,
-} from "@earendil-works/pi-durable";
+import type { Extension, Harness, Registry } from "@earendil-works/pi-durable";
 import {
   type CachedCompactionEvent,
   createBaseExtension,
@@ -15,9 +10,7 @@ import {
   createShellPathsExtension,
   createTasksExtension,
   type TaskManager,
-  withToolPromptMeta,
 } from "@eevee/agent";
-import { createMemoryExtension, MEMORY_TOOL_GUIDELINES, type MemoryAccess } from "@eevee/memory";
 import type { CreateTicketRequest, Ticket, UpdateTicketRequest } from "@eevee/protocol";
 import { compactionCheckpoint } from "./compaction-checkpoint.ts";
 import { CompactionUsageDoc } from "./docs.ts";
@@ -91,7 +84,6 @@ export type ProjectExtensionsOptions = {
   readonly extensions: OpenProjectDeps["extensions"];
   readonly taskManager: TaskManager;
   readonly onCompact: (event: CachedCompactionEvent) => void;
-  readonly getMemory: () => MemoryAccess | undefined;
 };
 
 export function installProjectExtensions(options: ProjectExtensionsOptions): void {
@@ -109,16 +101,6 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
       manager: options.taskManager,
       backgroundAfterMs: () => config().limits.backgroundAfterMs,
       env: () => config().env,
-    }),
-    createMemoryExtension({
-      resolve: (conversationId) =>
-        conversationId === ROOT_CONVERSATION_ID ? options.getMemory() : undefined,
-      decorateTool: (tool) =>
-        withToolPromptMeta(tool, {
-          promptSnippet:
-            "Search or zoom the Router's long-term memory of past discussion and Worker reports",
-          promptGuidelines: MEMORY_TOOL_GUIDELINES,
-        }),
     }),
     createCachedCompactionExtension({
       onCompact: options.onCompact,

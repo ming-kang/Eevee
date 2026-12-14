@@ -4,7 +4,6 @@ import { createModels, fauxProvider } from "@earendil-works/pi-ai";
 import { createRegistry, defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { obj } from "@earendil-works/pi-schema";
 import { AGENT_EXTENSIONS, BASE_EXTENSION, createCodemodeExtension } from "@eevee/agent";
-import { MEMORY_EXTENSION } from "@eevee/memory";
 import {
   DEFAULT_ROUTER_INSTRUCTIONS,
   DEFAULT_WORKER_INSTRUCTIONS,
@@ -57,7 +56,6 @@ test("Role extension candidates preserve prompt-cache order before tool policy",
     AGENT_EXTENSIONS.codingTools,
     AGENT_EXTENSIONS.codemode,
     AGENT_EXTENSIONS.tasks,
-    MEMORY_EXTENSION,
     AGENT_EXTENSIONS.cachedCompaction,
     ROUTER_EXTENSION,
   ]);
@@ -69,7 +67,6 @@ test("Role extension candidates preserve prompt-cache order before tool policy",
     AGENT_EXTENSIONS.cachedCompaction,
     WORKER_EXTENSION,
   ]);
-  assert.equal(new Set<string>(WORKER_EXTENSIONS).has(MEMORY_EXTENSION), false);
   assert.equal(new Set<string>(WORKER_EXTENSIONS).has(AGENT_EXTENSIONS.readonlyTools), false);
   assert.deepEqual(ROUTER_COLLAB_TOOLS, ["ticket", "today", "ask_user"]);
   assert.deepEqual(WORKER_COLLAB_TOOLS, ["ticket"]);

@@ -16,11 +16,13 @@ import {
 } from "@earendil-works/pi-schema";
 import {
   type CreateProjectRequest,
+  EngineSettingsSchema,
   isValidEnvVarName,
   type McpServerEntryInput,
   McpServerEntryInputSchema,
   type ModelSlotsOverride,
   type ModelSlotsPatch,
+  migrateSavedSettings,
   type ProjectDetail,
   ProjectEnvSchema,
   type ProjectSummary,
@@ -242,14 +244,10 @@ export function mergeModelSlots(
   if (patch === undefined) return base;
   const router = patch.router === null ? undefined : (patch.router ?? base?.router);
   const worker = patch.worker === null ? undefined : (patch.worker ?? base?.worker);
-  const dreamer = patch.dreamer === null ? undefined : (patch.dreamer ?? base?.dreamer);
-  if (router === undefined && worker === undefined && dreamer === undefined) {
-    return undefined;
-  }
+  if (router === undefined && worker === undefined) return undefined;
   return {
     ...(router === undefined ? {} : { router }),
     ...(worker === undefined ? {} : { worker }),
-    ...(dreamer === undefined ? {} : { dreamer }),
   };
 }
 
@@ -345,7 +343,12 @@ function parseJsonText(raw: string, label: string): unknown {
 }
 
 function readDoc<S extends Schema>(raw: string, schema: S, label: string): Static<S> {
-  return parseWithSchema(schema, parseJsonText(raw, label), label);
+  const value = parseJsonText(raw, label);
+  return parseWithSchema(
+    schema,
+    schema === EngineSettingsSchema ? migrateSavedSettings(value) : value,
+    label,
+  );
 }
 
 function baseSlug(source: string): string {

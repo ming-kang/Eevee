@@ -45,12 +45,6 @@ import {
   McpServerRolesPatchSchema,
   McpServerStatusSchema,
   McpStdioServerConfigSchema,
-  MEMORY_SEARCH_MAX_LIMIT,
-  MEMORY_SOURCES,
-  MEMORY_ZOOM_MAX_AROUND,
-  MemorySearchQuerySchema,
-  MemoryZoomNodeSchema,
-  MemoryZoomQuerySchema,
   mcpConnectionFieldsMatch,
   mergeRedactedHeaders,
   mergeRedactedRecord,
@@ -170,7 +164,7 @@ test("schemas reject invalid ids, enums, and removed fields", () => {
     "read write edit bash powershell codemode tasks ls find grep",
   );
   assert.deepEqual(DEFAULT_DISABLED_TOOLS, ["powershell", "ls", "find", "grep"]);
-  for (const s of "router worker dreamer profile".split(" ")) ok(AffectedModelRoleSchema, s);
+  for (const s of "router worker profile".split(" ")) ok(AffectedModelRoleSchema, s);
   bad(AffectedModelRoleSchema, "unknown");
   const affected = { role: "worker", target: "t", provider: "p", modelId: "m", message: "x" };
   ok(AffectedModelReferenceSchema, affected);
@@ -822,7 +816,7 @@ test("context-budget, deepEqualJson, validateProviderBaseUrlCode", () => {
   }
 });
 
-test("ConfigBundle, PATCH, and memory schema contracts", () => {
+test("ConfigBundle and PATCH schema contracts", () => {
   const bundle = {
     version: 1 as const,
     settings: {},
@@ -842,14 +836,6 @@ test("ConfigBundle, PATCH, and memory schema contracts", () => {
   for (const v of [{ enabled: null }, { timeout: 0 }, { command: "" }, { type: "sse" }])
     bad(PatchMcpServerRequestSchema, v);
   bad(PatchSkillsPolicyRequestSchema, { entries: { commit: "invalid" } });
-  assert.deepEqual(MEMORY_SOURCES, ["user", "assistant", "inbox", "report"]);
-  assert.equal(MEMORY_SEARCH_MAX_LIMIT, 50);
-  assert.equal(MEMORY_ZOOM_MAX_AROUND, 10);
-  bad(MemoryZoomNodeSchema, { span: "0+2", from: 0, to: 1, state: "ready", line: "old" });
-  ok(MemorySearchQuerySchema, { limit: MEMORY_SEARCH_MAX_LIMIT });
-  bad(MemorySearchQuerySchema, { limit: MEMORY_SEARCH_MAX_LIMIT + 1 });
-  ok(MemoryZoomQuerySchema, { span: "0+1", around: MEMORY_ZOOM_MAX_AROUND });
-  bad(MemoryZoomQuerySchema, { span: "0+1", around: MEMORY_ZOOM_MAX_AROUND + 1 });
 });
 
 test("exportConfig includeSecrets/AbortSignal and deleteProvider affectedRoles", async () => {

@@ -314,7 +314,7 @@ const shortcutGroups: ReadonlyArray<{
     rows: [
       ["Mod+Shift+P / Mod+K", "Open command palette"],
       ["Mod+P", "Quick open file or Today page"],
-      ["Alt+1 / 2 / 3", "Switch center view"],
+      ["Alt+1 / 2", "Switch center view"],
       ["Mod+,", "Open settings"],
       ["Mod+Shift+,", "Open project settings"],
       ["?", "Keyboard shortcuts"],

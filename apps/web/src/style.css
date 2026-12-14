@@ -406,55 +406,6 @@
   .modal > .bar { @apply h-14 border-b-0 px-5; }
   .modal > .bar h2 { @apply text-base font-medium; }
   .modal::backdrop { background: var(--ev-backdrop); }
-  .memory-status { @apply flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-line px-4 py-2 text-xs text-muted tabular-nums; }
-  .memory-status > p { @apply m-0 basis-full wrap-anywhere; }
-  .memory-status[data-notice="failing"] > p { color: var(--ev-danger); }
-  .memory-status[data-notice="no-dreamer"] > p, .memory-status[data-notice="rebuilding"] > p { color: var(--ev-warning-fg); }
-  .memory-columns { @apply grid min-h-0 flex-1 grid-cols-[minmax(0,2fr)_minmax(0,3fr)]; container-type: inline-size; }
-  .memory-list { @apply min-h-0 min-w-0 border-r border-line px-3 py-3; }
-  .memory-pane { @apply min-h-0 min-w-0 px-5 py-4; }
-  .memory-nodes { @apply grid list-none gap-1; }
-  .memory-nodes .memory-nodes { @apply mt-1 border-l border-line pl-3; }
-  .memory-node-main, .memory-hit { @apply grid w-full min-w-0 gap-0.5 rounded-lg px-2.5 py-1.5 text-left; }
-  .memory-node-main:hover, .memory-hit:hover { background: var(--ev-hover); }
-  .memory-node-main[aria-current="true"], .memory-hit[aria-current="true"] { background: var(--ev-accent-soft); }
-  .memory-node-head { @apply flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-subtle tabular-nums; }
-  .memory-node-head > svg { @apply size-3.5 transition-transform; }
-  .memory-node-head > svg[data-open] { transform: rotate(90deg); }
-  .memory-node-label { @apply truncate; }
-  .memory-node-text, .memory-snippet { @apply line-clamp-3 text-[13px] leading-relaxed text-ink wrap-anywhere; }
-  .memory-node[data-kind="pending"] .memory-node-text, .memory-node[data-kind="blocked"] .memory-node-text { @apply text-muted; }
-  .memory-snippet mark { @apply rounded-sm bg-accent/15 text-ink; }
-  .memory-chip { @apply inline-flex items-center rounded-full px-1.5 py-0.5 text-[11px] leading-none font-medium whitespace-nowrap; color: var(--ev-accent); background: var(--ev-accent-soft); }
-  .memory-node[data-kind="pending"] .memory-chip { color: var(--ev-warning-fg); background: var(--ev-warning-soft); }
-  .memory-ref { @apply rounded px-1 text-[11px]; font-family: var(--ev-font-mono); background: var(--ev-fill); }
-  button.memory-ref:hover { background: var(--ev-hover); }
-  .memory-loading, .memory-caption { @apply px-2.5 py-1 text-xs text-subtle; }
-  .memory-search-form { @apply flex flex-wrap items-center gap-2; }
-  .memory-search-form > input, .memory-search-form > select { @apply h-8 min-w-0 text-[13px]; }
-  .memory-search-form > input[name="memoryTicket"] { @apply w-36; }
-  .memory-search-box { @apply relative flex min-w-0 flex-1 basis-48 items-center; }
-  .memory-search-box > svg { @apply pointer-events-none absolute left-2.5 size-3.5 text-subtle; }
-  .memory-search-box > input { @apply h-8 w-full min-w-0 py-0 pl-8 text-[13px]; }
-  .memory-hits { @apply grid list-none gap-1; }
-  .memory-more { @apply self-center; }
-  .memory-opening > h3 { @apply px-2.5 text-xs font-medium text-subtle; }
-  .memory-opening > pre { @apply m-0 rounded-lg px-3 py-2 text-xs whitespace-pre-wrap wrap-anywhere; background: var(--ev-fill); }
-  .memory-detail-head { @apply flex flex-wrap items-center gap-1.5 text-xs text-subtle tabular-nums; }
-  .memory-actions { @apply flex flex-wrap gap-2; }
-  .memory-text { @apply text-[15px] leading-relaxed whitespace-pre-wrap wrap-anywhere; }
-  .memory-report { @apply rounded-xl px-4 py-3; background: var(--ev-raised); box-shadow: var(--ev-shadow-panel); }
-  .memory-reply { @apply border-t border-line pt-3; }
-  .memory-around .memory-hit { @apply opacity-75; }
-  .memory-back { @apply hidden items-center gap-1.5 self-start rounded-lg px-2 py-1 text-xs text-muted; }
-  .memory-back svg { @apply size-3.5; }
-  @container (max-width: 640px) {
-    .memory-columns { grid-template-columns: minmax(0, 1fr); }
-    .memory-list { @apply border-r-0; }
-    .memory-columns[data-focus="detail"] > .memory-list,
-    .memory-columns[data-focus="list"] > .memory-pane { display: none; }
-    .memory-back { display: inline-flex; }
-  }
   .directory-browser { @apply w-[min(46rem,calc(100vw-2rem))]; }
   .directory-browser[open] { animation: none; }
   .directory-panel { @apply grid gap-3; }

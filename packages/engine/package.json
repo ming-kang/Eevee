@@ -29,7 +29,6 @@
     "@eevee/agent": "0.0.4",
     "@eevee/core": "0.0.4",
     "@eevee/mcp": "0.0.4",
-    "@eevee/memory": "0.0.4",
     "@eevee/protocol": "0.0.4"
   }
 }

@@ -45,12 +45,6 @@ import {
   type ListTasksResponse,
   type ListTicketsResponse,
   type ListTodayResponse,
-  type MemoryOverviewResponse,
-  type MemoryReportReply,
-  type MemorySearchQuery,
-  type MemorySearchResponse,
-  type MemoryZoomQuery,
-  type MemoryZoomResponse,
   type OkResponse,
   type ProjectDailyUsageResponse,
   type ProjectDetail,
@@ -97,14 +91,7 @@ import {
   parseQueryParams,
   toEngineError,
 } from "./engine-error.ts";
-import {
-  getProjectMemory,
-  putProjectMemory,
-  routerMemoryOverview,
-  routerMemoryReply,
-  searchRouterMemory,
-  zoomRouterMemory,
-} from "./engine-memory.ts";
+import { getProjectMemory, putProjectMemory } from "./engine-memory.ts";
 import { expandMessageSkills } from "./engine-skills.ts";
 import { type OwnedTaskStream, subscribeTaskStream } from "./engine-task-stream.ts";
 import { inProject, type ProjectOpsDeps } from "./project-ops-deps.ts";
@@ -136,10 +123,6 @@ export type ProjectsHandle = {
   ): Promise<TicketEventsResponse>;
   getMemory(projectId: string): ProjectMemoryResponse;
   putMemory(projectId: string, input: PutProjectMemoryRequest): ProjectMemoryResponse;
-  searchRouterMemory(projectId: string, query: MemorySearchQuery): Promise<MemorySearchResponse>;
-  zoomRouterMemory(projectId: string, query: MemoryZoomQuery): Promise<MemoryZoomResponse>;
-  routerMemoryOverview(projectId: string): Promise<MemoryOverviewResponse>;
-  routerMemoryReply(projectId: string, leafId: number): Promise<MemoryReportReply>;
   getUsage(projectId: string): Promise<ProjectUsageResponse>;
   getDailyUsage(projectId: string): Promise<ProjectDailyUsageResponse>;
   getTicketUsage(projectId: string): Promise<ProjectTicketUsageResponse>;
@@ -467,10 +450,6 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
     putMemory: guardSync(assertOpen, (projectId, input) =>
       putProjectMemory(deps, projectId, input),
     ),
-    searchRouterMemory: (projectId, query) => searchRouterMemory(deps, projectId, query),
-    zoomRouterMemory: (projectId, query) => zoomRouterMemory(deps, projectId, query),
-    routerMemoryOverview: (projectId) => routerMemoryOverview(deps, projectId),
-    routerMemoryReply: (projectId, leafId) => routerMemoryReply(deps, projectId, leafId),
 
     getUsage: (projectId) =>
       inProject(deps, projectId, async (handle) => {

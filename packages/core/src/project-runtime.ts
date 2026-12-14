@@ -27,7 +27,6 @@ import {
 } from "@earendil-works/pi-durable";
 import type { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { createManagedExecutionEnv, TaskManager } from "@eevee/agent";
-import { createSummarizer, InMemoryLeafStore } from "@eevee/memory";
 import {
   type CreateTicketRequest,
   deepEqualJson,
@@ -53,9 +52,6 @@ import {
 import { ProjectError } from "./errors.ts";
 import { ProjectEventFeed, type ProjectEventListener } from "./event-feed.ts";
 import { readLatestSeq } from "./events.ts";
-import { routerOpening } from "./memory-opening.ts";
-import { RouterMemory } from "./memory-runtime.ts";
-import { RouterMemorySummaries } from "./memory-summaries.ts";
 import { yieldRouterNotice } from "./notice.ts";
 import { logOperation, observeProjectOperations } from "./operational-log.ts";
 import type { OpenProjectDeps } from "./project.ts";
@@ -188,7 +184,6 @@ export class ProjectRuntime {
   #scheduler: RunScheduler | undefined;
   #routerFeed: RouterFeed | undefined;
   #mcpSyncPass: SerialPass | undefined;
-  #memory: RouterMemory | undefined;
   #closePromise: Promise<void> | undefined;
 
   constructor(deps: OpenProjectDeps) {
@@ -235,7 +230,6 @@ export class ProjectRuntime {
         extensions: this.#deps.extensions,
         taskManager: this.tasks,
         onCompact: this.#compactionUsage.record,
-        getMemory: () => this.#memory,
       });
       this.#unbindMcp = this.#deps.mcp?.bindRegistry(this.#registry);
 
@@ -282,19 +276,6 @@ export class ProjectRuntime {
       this.#root = root;
 
       const onError = this.#reportUnlessClosed();
-      this.#memory = new RouterMemory({
-        harness,
-        root,
-        store: this.#deps.memoryLeafStore?.() ?? new InMemoryLeafStore(),
-        summaries: await RouterMemorySummaries.open(harness, BACKGROUND_CONTEXT),
-        summarizer: () => {
-          const choice = this.#config().modelSlots?.dreamer;
-          return choice === undefined ? undefined : createSummarizer(this.#deps.models(), choice);
-        },
-        context: this.#livingContext,
-        opening: (context) => routerOpening(harness, context),
-        ...onError,
-      });
       const reportError = this.#deps.onError === undefined ? {} : { onError: this.#deps.onError };
       this.#events = await ProjectEventFeed.open(harness, {
         context: this.#livingContext,
@@ -329,7 +310,6 @@ export class ProjectRuntime {
       ]);
       this.#scheduler.request();
       this.#routerFeed.request();
-      this.#memory.start();
       harness.resume();
       this.#configPass.request();
       return { harness, root };
@@ -337,11 +317,6 @@ export class ProjectRuntime {
       await this.close().catch(() => undefined);
       throw error;
     }
-  }
-
-  get memory(): RouterMemory {
-    if (this.#memory === undefined) throw new Error("Router memory is not open yet");
-    return this.#memory;
   }
 
   snapshot(context: Context): Promise<ProjectState> {
@@ -703,9 +678,6 @@ export class ProjectRuntime {
     if (!deepEqualJson(previous.toolPolicy, next.toolPolicy)) {
       await this.#reconfigureTools(context);
     }
-    if (!deepEqualJson(previous.modelSlots?.dreamer, next.modelSlots?.dreamer)) {
-      await this.#memory?.dreamer.restart({ retryFailed: true });
-    }
     if (workerCompactionChanged(previous, next)) {
       await reconfigureWorkerCompactions(this.#requireHarness(), this.#launcher, context);
     }
@@ -791,7 +763,6 @@ export class ProjectRuntime {
     await this.#scheduler?.idle();
     this.#routerFeed?.close();
     await this.#routerFeed?.idle();
-    await this.#memory?.close();
     await this.#compactionUsage.flushAndClose();
     try {
       await this.#harness?.close(BACKGROUND_CONTEXT);
