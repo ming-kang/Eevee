@@ -8,7 +8,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 - Workers can choose direct tools or Code Mode without a mandatory discovery step. Tool guidance follows the enabled tools.
 - With a 400K working context, Workers start background compaction at about 380K. They keep the latest message boundary and everything added while summarizing, without a separate retention setting.
 - Workers resume with their Ticket, recent instructions from you and the Router, and running tasks, even after a fallback summary. The handoff distinguishes completed work from pending checks.
-- The Router remembers exchanges with you and Workers, including dispatches, questions, Inbox responses and reports. Use the optional Dreamer model to organize them by topic. Less important episodes fade from context but the Router can still search and read the original exchanges.
+- The Router remembers exchanges with you and Workers, including dispatches, questions, Inbox responses and reports. The optional Dreamer organizes them by topic. Key decisions take priority over routine updates as details fade. Search shows the matching passage, and the Router can still read the original exchanges.
 - The Router refreshes history at the context limit or after a long pause with heavy tool output. At the default 400K limit, it targets 40K of history including recent messages, open Tickets, pending Inbox items and running tasks.
 
 ### Removed

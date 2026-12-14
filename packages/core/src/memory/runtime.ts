@@ -12,9 +12,9 @@ import { DreamerUsageDoc } from "../docs.ts";
 import type { OpenProjectDeps } from "../project.ts";
 import { SerialPass } from "../serial-pass.ts";
 import { accumulateUsage } from "../usage.ts";
-import { dream, nextDream } from "./dreamer.ts";
+import { DreamCapacityError, type DreamResult, dream } from "./dreamer.ts";
 import { assistantText, syncEvents } from "./projection.ts";
-import { type Episode, EpisodesDoc, type MemoryIndex } from "./records.ts";
+import { EpisodesDoc, type MemoryIndex } from "./records.ts";
 
 const RETRY = [15_000, 60_000, 240_000, 900_000];
 const IDLE_MS = 60 * 60_000;
@@ -40,9 +40,7 @@ type Options = {
 type Publication = {
   model: string;
   usage: Usage[];
-  episodes?: Episode[];
-  inspected: number;
-  through: number;
+  result?: DreamResult;
 };
 
 export class RouterMemory {
@@ -68,6 +66,7 @@ export class RouterMemory {
     this.#dream = new SerialPass(() => this.#organize(), {
       onError: (error) => {
         if (context.abortSignal?.aborted) return;
+        if (error instanceof DreamCapacityError) return onError(error);
         const delay = RETRY[Math.min(this.#failures++, RETRY.length - 1)] ?? 900_000;
         this.#retryAt = Date.now() + delay;
         this.#schedule(delay);
@@ -199,11 +198,11 @@ export class RouterMemory {
     await harness.commit(async (tx) => {
       const totals = await tx.doc(DreamerUsageDoc);
       for (const usage of batch.usage) accumulateUsage(totals.models, batch.model, usage);
-      if (!batch.episodes || signal.aborted) return;
+      if (!batch.result || signal.aborted) return;
       const doc = await tx.doc(EpisodesDoc);
-      doc.episodes.push(...batch.episodes);
-      doc.inspected = batch.inspected;
-      doc.inspectedThrough = batch.through;
+      doc.episodes.push(...batch.result.episodes);
+      doc.inspected = batch.result.last.id + 1;
+      doc.inspectedThrough = batch.result.last.entryId;
     }, context);
     if (batch === this.#pending) this.#pending = undefined;
   }
@@ -218,33 +217,26 @@ export class RouterMemory {
     if (this.#pending) await this.#publish(this.#pending, signal);
     const state = await harness.snapshot(EpisodesDoc, context);
     if (signal.aborted || !this.#ready) return;
-    const batch = nextDream(index, state?.episodes.at(-1), state?.inspected ?? 0, Date.now());
-    if (!batch) return;
-    if ("wait" in batch) {
-      this.#schedule(batch.wait);
-      return;
-    }
-    const last = batch.events.at(-1);
-    if (!last) return;
-    const publication: Publication = {
-      model: `${choice.provider}/${choice.modelId}`,
-      usage: [],
-      inspected: last.id + 1,
-      through: last.entryId,
-    };
-    try {
-      publication.episodes = await dream(deps.models(), choice, batch, signal, (usage) =>
-        publication.usage.push(usage),
-      );
-    } catch (error) {
+    const model = `${choice.provider}/${choice.modelId}`;
+    const usage: Usage[] = [];
+    const result = await dream({
+      models: deps.models(),
+      choice,
+      index,
+      previous: state?.episodes.at(-1),
+      inspected: state?.inspected ?? 0,
+      signal,
+      record: (entry) => usage.push(entry),
+    }).catch(async (error: unknown) => {
       if (signal.aborted) return;
-      if (publication.usage.length) await this.#publish(publication, signal);
+      if (usage.length) await this.#publish({ model, usage }, signal);
       throw error;
-    }
-    if (signal.aborted) return;
-    this.#pending = publication;
-    await this.#publish(publication, signal);
+    });
+    if (signal.aborted || !result) return;
+    if ("wait" in result) return this.#schedule(result.wait);
+    this.#pending = { model, usage, result };
+    await this.#publish(this.#pending, signal);
     this.#failures = this.#retryAt = 0;
-    if (index.position().count > publication.inspected) this.#dream.request();
+    if (index.position().count > result.last.id + 1) this.#dream.request();
   }
 }

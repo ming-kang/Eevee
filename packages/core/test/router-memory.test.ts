@@ -17,11 +17,10 @@ import {
 } from "@earendil-works/pi-durable";
 import { estimateTokens, workerMessagePrefix } from "@eevee/protocol";
 import { NOTICE_ENTRY_KIND } from "../src/docs.ts";
-import { nextDream, parseEpisodes } from "../src/memory/dreamer.ts";
 import { ExchangeStream } from "../src/memory/projection.ts";
 import { type Episode, type MemoryEvent, memoryDay } from "../src/memory/records.ts";
 import { needsIdleRefresh } from "../src/memory/runtime.ts";
-import { historyBudget, renderMemory } from "../src/memory/view.ts";
+import { historyBudget, renderMemory, searchPreview } from "../src/memory/view.ts";
 import { ticketReportContent } from "../src/notice.ts";
 
 const now = Date.parse("2026-12-14T12:00:00Z");
@@ -120,7 +119,6 @@ function event(id: number, text: string, at = now): MemoryEvent {
 
 function records(events: MemoryEvent[], activeDays = [memoryDay(now)]) {
   return {
-    position: () => ({ count: events.length, through: events.length }),
     read: (start: number, end: number) => events.slice(start, end),
     activeDays: () => activeDays,
   };
@@ -139,45 +137,52 @@ function episode(start: number, importance: Episode["importance"], at = now): Ep
   };
 }
 
-test("Dreamer wakes on volume or quiet, never just to reconsider an unchanged unfinished discussion", () => {
-  const short = records([event(0, "Thanks")]);
-  const ongoing = records([event(0, "讨论".repeat(340))]);
-  assert.equal(nextDream(short, undefined, 0, now + 90 * 60_000), undefined);
-  assert.deepEqual(nextDream(ongoing, undefined, 0, now), { wait: 15 * 60_000 });
-  const idle = nextDream(ongoing, undefined, 0, now + 15 * 60_000);
-  assert.ok(idle && "events" in idle);
-  assert.deepEqual(parseEpisodes('{"episodes":[],"unprocessedFrom":0}', idle), []);
-  assert.equal(nextDream(ongoing, undefined, 1, now + 90 * 60_000), undefined);
-  const large = nextDream(records([event(0, "讨论".repeat(1600))]), undefined, 0, now);
-  assert.ok(large && "events" in large && !large.advance);
+test("an early decision and ordinary work survive a day of newer confirmations", () => {
+  const events = Array.from({ length: 30 }, (_, id) => event(id, "原文".repeat(500)));
+  const episodes = events.map(({ id }) => episode(id, "low"));
+  episodes[0] = { ...episode(0, "high"), detailed: "Keep the protocol to avoid breaking clients." };
+  episodes[1] = episode(1, "normal");
+  const view = renderMemory(records(events), episodes, events.length, 250);
+  assert.match(view, /avoid breaking clients[\s\S]*Details 1[\s\S]*Reason 29/);
+  assert.doesNotMatch(view, /Topic 2\b/);
+  assert.ok(estimateTokens(view) <= 250);
 });
 
-test("Dreamer may only publish an uninterrupted prefix with bounded summaries, preserving original times", () => {
-  const events = [event(4, "why", now - 500), event(5, "because"), event(6, "new topic")];
-  const batch = { events, advance: true };
-  const one = {
-    start: 4,
-    end: 6,
-    title: "Plan",
-    brief: "Keep it",
-    detailed: "Keep it for the rollout",
-    importance: "high",
+test("within one priority, newer detail wins while presentation stays chronological", () => {
+  const events = [event(0, "旧".repeat(200)), event(1, "新".repeat(200))];
+  const episodes = events.map(({ id }) => ({
+    ...episode(id, "normal"),
+    detailed: `Details ${id} ${"内容".repeat(30)}`,
+  }));
+  const view = renderMemory(records(events), episodes, 2, 100);
+  assert.match(view, /Reason 0[\s\S]*Details 1/);
+  assert.doesNotMatch(view, /Details 0/);
+});
+
+test("search shows the matching passage without losing the speaker, Ticket or original spelling", () => {
+  const text = `开头${"İ".repeat(500)}前因🌟 CAFÉ 后果${"🚀".repeat(1100)}结尾`;
+  const hit = {
+    ...event(42, text),
+    source: "report" as const,
+    ticketId,
+    report: { status: "review" as const, conversationId: 2 },
   };
-  const payload = (episodes: unknown[], unprocessedFrom = 6) =>
-    JSON.stringify({ episodes, unprocessedFrom });
-  assert.deepEqual(parseEpisodes(payload([one]), batch), [
-    { ...one, fromAt: now - 500, toAt: now },
-  ]);
-  for (const invalid of [
-    payload([], 4),
-    payload([one, one]),
-    payload([{ ...one, start: 5 }]),
-    payload([one], 7),
-    payload([{ ...one, end: 8 }], 8),
-    payload([{ ...one, brief: "错".repeat(121) }]),
-  ]) {
-    assert.throws(() => parseEpisodes(invalid, batch));
-  }
+  const preview = searchPreview(hit, "café");
+  assert.match(preview, /^\[42 .* report tk-abcd1234 review\]\n….*前因🌟 CAFÉ 后果.*…$/);
+  assert.ok(preview.isWellFormed());
+  assert.ok(estimateTokens(preview) <= 200);
+});
+
+test("search shows the brief unless the match is only in the detailed account", () => {
+  const hit = {
+    ...episode(10, "high"),
+    end: 15,
+    detailed: `${"甲".repeat(220)}仍需确认：软键盘未测。${"乙".repeat(220)}`,
+  };
+  assert.match(searchPreview(hit, "topic"), /Topic 10\nReason 10/);
+  const preview = searchPreview(hit, "软键盘");
+  assert.match(preview, /^\[10\.\.14 .*\] Topic 10\n….*仍需确认：软键盘未测。.*…$/);
+  assert.ok(estimateTokens(preview) <= 200);
 });
 
 test("only active days age episodes; irrelevant history stays hidden even with abundant space", () => {

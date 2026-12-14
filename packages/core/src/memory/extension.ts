@@ -13,9 +13,9 @@ import { effectiveContextTokens, estimateTokens } from "@eevee/protocol";
 import { toolErrorResult } from "../extensions/tool-result.ts";
 import { ROUTER_MEMORY_EXTENSION } from "../roles.ts";
 import { routerOpening } from "../router-opening.ts";
-import { episodeRange, eventText, MEMORY_SOURCES, type MemoryIndex, memoryDay } from "./records.ts";
+import { eventText, MEMORY_SOURCES, type MemoryIndex, memoryDay } from "./records.ts";
 import type { RouterMemory } from "./runtime.ts";
-import { excerpt, historyBudget, renderMemory } from "./view.ts";
+import { historyBudget, renderMemory, searchPreview } from "./view.ts";
 
 const PAGE_CHARS = 16_000;
 
@@ -100,10 +100,11 @@ function memoryTool(resolve: () => RouterMemory | undefined) {
             const text = readRange(index, args.range ?? "", args.around ?? 0, args.offset ?? 0);
             return { output: [{ type: "text", text }] };
           }
-          if (!args.query?.trim()) return toolErrorResult("A search query is required.");
+          const query = args.query?.trim();
+          if (!query) return toolErrorResult("A search query is required.");
           const matches = index.search(
             {
-              query: args.query.trim(),
+              query,
               source: args.source,
               ticketId: args.ticketId,
               from: args.from ? dateBoundary(args.from) : undefined,
@@ -112,13 +113,7 @@ function memoryTool(resolve: () => RouterMemory | undefined) {
             },
             episodes,
           );
-          const text = matches
-            .map((hit) =>
-              "source" in hit
-                ? excerpt(eventText(hit), 200)
-                : `[${episodeRange(hit)} ${memoryDay(hit.toAt)}] ${hit.title}\n${hit.brief}`,
-            )
-            .join("\n\n");
+          const text = matches.map((hit) => searchPreview(hit, query)).join("\n\n");
           return { output: [{ type: "text", text: text || "No matching history." }] };
         } catch (error) {
           context.abortSignal?.throwIfAborted();

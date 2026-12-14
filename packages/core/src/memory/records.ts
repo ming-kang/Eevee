@@ -73,11 +73,15 @@ export function episodeRange(episode: Episode): string {
   return `${episode.start}..${episode.end - 1}`;
 }
 
-export function eventText(event: MemoryEvent): string {
-  const { id, source, at, ticketId, text } = event;
+export function eventHeader(event: MemoryEvent): string {
+  const { id, source, at, ticketId } = event;
   const time = new Date(at).toTimeString().slice(0, 5);
   const label = [id, memoryDay(at), time, source, ticketId, event.report?.status].filter(
     (part) => part !== undefined,
   );
-  return `[${label.join(" ")}]\n${text}`;
+  return `[${label.join(" ")}]\n`;
+}
+
+export function eventText(event: MemoryEvent): string {
+  return eventHeader(event) + event.text;
 }

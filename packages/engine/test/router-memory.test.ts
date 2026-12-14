@@ -7,9 +7,11 @@ import {
   fauxProvider,
   fauxText,
   fauxToolCall,
+  getSystemMessageText,
   fauxAssistantMessage as reply,
 } from "@earendil-works/pi-ai";
 import { EpisodesDoc, type ProjectHandle } from "@eevee/core";
+import { estimateTokens } from "@eevee/protocol";
 import { projectPaths } from "../src/data-dir.ts";
 import {
   lastMessage,
@@ -43,7 +45,7 @@ test("Router recall works without Dreamer and excludes a regenerated answer, inc
       }
       if (last && messageText(last) === "Recall") return ask({ action: "read", range: "0..1" });
       if (last && messageText(last) === "Search")
-        return ask({ action: "search", query: "项目伙伴", source: "user" });
+        return ask({ action: "search", query: "  项目伙伴  ", source: "user" });
       return reply(++attempt === 1 ? "Obsolete answer" : "Current answer");
     };
     const options = { dir, faux, responseFactory };
@@ -53,14 +55,14 @@ test("Router recall works without Dreamer and excludes a regenerated answer, inc
       const storageId = engine.store.getProjectStorageId(projectId);
       assert.ok(storageId);
       path = projectPaths(engine.layout, storageId).memoryIndex;
-      await talk(project, "项目伙伴\nKeep this exact line.");
+      await talk(project, `${"甲".repeat(500)}项目伙伴\nKeep this exact line.${"乙".repeat(500)}`);
       await project.router.retry();
       await project.root.waitForIdle(context);
       await talk(project, "Recall");
       await talk(project, "Search");
       assert.match(recalls[0] ?? "", /项目伙伴\nKeep this exact line.[\s\S]*Current answer/);
       assert.doesNotMatch(recalls[0] ?? "", /Obsolete answer/);
-      assert.match(recalls[1] ?? "", /项目伙伴/);
+      assert.match(recalls[1] ?? "", /\[0 .* user\]\n…甲+项目伙伴\nKeep this exact line\.乙+…/);
       assert.equal(await project.harness.snapshot(EpisodesDoc, context), undefined);
     }, options);
     await rm(path);
@@ -227,6 +229,63 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
   });
 });
 
+test("an 8K Dreamer processes two long exchanges intact, carrying over only the previous brief", async () => {
+  const faux = fauxProvider({ models: [{ id: MODEL_ID }, { id: "dream", contextWindow: 8000 }] });
+  const question = "问".repeat(5900);
+  const answer = "答".repeat(5900);
+  const calls: { source: string; tokens: number }[] = [];
+  const responseFactory: FauxResponseFactory = (ctx, options, _, model) => {
+    if (model.id !== "dream") return reply(answer);
+    const last = lastMessage(ctx);
+    const source = last ? messageText(last) : "";
+    const system = ctx.messages.find((m) => m.role === "system");
+    const input = estimateTokens((system ? getSystemMessageText(system) : "") + source);
+    const lastEvent = calls.length;
+    calls.push({ source, tokens: input + (options?.maxTokens ?? Infinity) });
+    return reply(
+      JSON.stringify({
+        episodes: [
+          {
+            lastEvent,
+            importance: "normal",
+            title: "布局",
+            brief: "建议保留侧栏",
+            detailed: "还未决定。",
+          },
+        ],
+      }),
+    );
+  };
+  await withTestEngine(
+    async ({ engine, client, dir }) => {
+      const id = (await client.createProject({ title: "Batches", workspaces: [dir] })).project.id;
+      const project = await engine.openProject(id);
+      await talk(project, question);
+      await client.patchSettings({
+        models: { dreamer: { provider: faux.provider.id, modelId: "dream" } },
+      });
+      const snapshot = () => project.harness.snapshot(EpisodesDoc, context);
+      await waitFor(async () => (await snapshot())?.inspected === 2, "both exchanges inspected");
+      assert.deepEqual(
+        (await snapshot())?.episodes.map(({ start, end }) => [start, end]),
+        [
+          [0, 1],
+          [1, 2],
+        ],
+      );
+      assert.equal(calls.length, 2);
+      assert.ok(calls.every(({ tokens }) => tokens <= 8000));
+      assert.ok(calls[0]?.source.includes(question));
+      assert.ok(!calls[0]?.source.includes("答"));
+      assert.ok(calls[1]?.source.includes(answer));
+      assert.ok(!calls[1]?.source.includes("问"));
+      assert.match(calls[1]?.source ?? "", /建议保留侧栏/);
+      assert.doesNotMatch(calls[1]?.source ?? "", /还未决定/);
+    },
+    { faux, responseFactory },
+  );
+});
+
 test("optional Dreamer publishes from original exchanges, compaction uses the view locally, and rebuilding reuses episodes", async () => {
   await withTempDir(async (dir) => {
     const faux = fauxProvider({
@@ -249,8 +308,7 @@ test("optional Dreamer publishes from original exchanges, compaction uses the vi
           JSON.stringify({
             episodes: [
               {
-                start: 0,
-                end: 2,
+                lastEvent: 1,
                 importance: "high",
                 title: "Sidebar review",
                 brief: "Pending user approval",
@@ -258,7 +316,6 @@ test("optional Dreamer publishes from original exchanges, compaction uses the vi
                   "The user requested a proposal. Moving the sidebar to the left has not been approved.",
               },
             ],
-            unprocessedFrom: 2,
           }),
         );
       }
@@ -266,7 +323,7 @@ test("optional Dreamer publishes from original exchanges, compaction uses the vi
         search = text;
         return reply("I found the proposal.");
       }
-      if (text === "Recall") return ask({ action: "search", query: "approval" });
+      if (text === "Recall") return ask({ action: "search", query: "not been approved" });
       return reply("The left side is an option.");
     };
     const options = { dir, faux, responseFactory };
@@ -307,7 +364,7 @@ test("optional Dreamer publishes from original exchanges, compaction uses the vi
     await withTestEngine(async ({ engine }) => {
       const project = await engine.openProject(id);
       await talk(project, "Recall");
-      assert.match(search, /0\.\.1[\s\S]*Pending user approval/);
+      assert.match(search, /0\.\.1[\s\S]*Sidebar review[\s\S]*not been approved/);
       assert.equal(calls.length, 1);
     }, options);
   });

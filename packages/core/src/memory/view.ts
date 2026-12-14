@@ -1,5 +1,14 @@
 import { estimateTokens } from "@eevee/protocol";
-import { type Episode, episodeRange, eventText, type MemoryIndex, memoryDay } from "./records.ts";
+import { excerpt, matchExcerpt } from "./excerpt.ts";
+import {
+  type Episode,
+  episodeRange,
+  eventHeader,
+  eventText,
+  type MemoryEvent,
+  type MemoryIndex,
+  memoryDay,
+} from "./records.ts";
 
 const START = "<memory>\n";
 const END = "\n</memory>";
@@ -10,19 +19,18 @@ export function historyBudget(usable: number): number {
   return Math.min(40_000, Math.floor(usable / 10));
 }
 
-export function excerpt(text: string, budget: number): string {
-  if (estimateTokens(text) <= budget) return text;
-  const marker = "\n[… use memory read for original …]\n";
-  let low = 0;
-  let high = Math.min(text.length, budget * 4);
-  const slice = (n: number) =>
-    text.slice(0, Math.ceil(n * 0.7)) + marker + text.slice(text.length - Math.floor(n * 0.3));
-  while (low < high) {
-    const mid = Math.ceil((low + high) / 2);
-    if (estimateTokens(slice(mid)) <= budget) low = mid;
-    else high = mid - 1;
+export function searchPreview(hit: MemoryEvent | Episode, query: string): string {
+  const needle = query.toLowerCase();
+  const raw = "source" in hit;
+  const header = raw
+    ? eventHeader(hit)
+    : `[${episodeRange(hit)} ${memoryDay(hit.toAt)}] ${hit.title}\n`;
+  const budget = 200 - estimateTokens(header);
+  if (raw) return header + matchExcerpt(hit.text, needle, budget);
+  if (hit.title.toLowerCase().includes(needle) || hit.brief.toLowerCase().includes(needle)) {
+    return header + hit.brief;
   }
-  return low ? slice(low) : "";
+  return header + matchExcerpt(hit.detailed, needle, budget);
 }
 
 type Tier = "detailed" | "brief" | "title";
@@ -78,23 +86,27 @@ export function renderMemory(
 
   const days = index.activeDays(MAX_AGE + 1);
   const recent: Episode[] = [];
-  for (let i = last; i >= 0 && remaining > 8; i--) {
-    const episode = episodes[i];
-    if (!episode) continue;
-    const day = memoryDay(episode.toAt);
-    const age = days.indexOf(day);
-    const tier = clarity(episode.importance, age);
-    if (!tier) continue;
-    const header = `[${episodeRange(episode)} ${day}] ${historyText(episode.title)}`;
-    if (age === 0 && tier === "detailed") recent.push(episode);
-    if (tier === "detailed" && put(episode.start, `${header}\n${historyText(episode.detailed)}`))
-      continue;
-    if (tier !== "title" && put(episode.start, `${header}\n${historyText(episode.brief)}`))
-      continue;
-    put(episode.start, header);
+  for (const importance of ["high", "normal", "low"] as const) {
+    for (let i = last; i >= 0 && remaining > 8; i--) {
+      const episode = episodes[i];
+      if (episode?.importance !== importance) continue;
+      const day = memoryDay(episode.toAt);
+      const age = days.indexOf(day);
+      const tier = clarity(importance, age);
+      if (!tier) continue;
+      const header = `[${episodeRange(episode)} ${day}] ${historyText(episode.title)}`;
+      if (age === 0 && tier === "detailed") recent.push(episode);
+      if (tier === "detailed" && put(episode.start, `${header}\n${historyText(episode.detailed)}`))
+        continue;
+      if (tier !== "title" && put(episode.start, `${header}\n${historyText(episode.brief)}`))
+        continue;
+      put(episode.start, header);
+    }
   }
 
   for (const episode of recent) {
+    if (remaining <= 0) break;
+    if (!blocks.has(episode.start)) continue;
     const raw = index.read(episode.start, episode.end).map(eventText).join(GAP);
     if (raw && !put(episode.start, historyText(raw))) break;
   }
