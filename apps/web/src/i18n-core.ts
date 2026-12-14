@@ -431,6 +431,7 @@ const zhCN = {
   "{date} · {tokens} tokens · {cost}": "{date} · {tokens} token · {cost}",
   "Default models": "默认模型",
   Worker: "Worker",
+  Dreamer: "Dreamer",
   "Worker profiles": "Worker 配置",
   "Custom Profiles": "自定义配置",
   "Add profile": "添加配置",

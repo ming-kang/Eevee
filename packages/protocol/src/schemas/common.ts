@@ -93,12 +93,14 @@ export type ModelChoice = Static<typeof ModelChoiceSchema>;
 export const ModelSlotsOverrideSchema = obj({
   router: opt(ModelChoiceSchema),
   worker: opt(ModelChoiceSchema),
+  dreamer: opt(ModelChoiceSchema),
 });
 export type ModelSlotsOverride = Static<typeof ModelSlotsOverrideSchema>;
 
 export const ModelSlotsPatchSchema = obj({
   router: opt(nullable(ModelChoiceSchema)),
   worker: opt(nullable(ModelChoiceSchema)),
+  dreamer: opt(nullable(ModelChoiceSchema)),
 });
 export type ModelSlotsPatch = Static<typeof ModelSlotsPatchSchema>;
 

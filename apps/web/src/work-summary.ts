@@ -82,6 +82,8 @@ function stepActivity(step: Pick<ToolStep, "key" | "name" | "args">): Activity {
             subject: text(args, "taskId") ?? step.key,
           }
         : { category: "task-read", done: "Checked tasks" };
+    case "memory":
+      return { category: "memory", done: "Checked memory" };
     case "ask_user":
       return { category: "ask", done: "Asked you" };
     case "codemode":

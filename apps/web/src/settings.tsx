@@ -38,6 +38,7 @@ import { Dialog, Empty, ErrorLine } from "./ui.tsx";
 const roles = [
   ["router", "Router"],
   ["worker", "Worker"],
+  ["dreamer", "Dreamer"],
 ] as const;
 
 function Roles({
@@ -54,6 +55,7 @@ function Roles({
   const [choices, setChoices] = useState({
     router: settings.models?.router ?? null,
     worker: settings.models?.worker ?? null,
+    dreamer: settings.models?.dreamer ?? null,
   });
 
   function updateRole(role: (typeof roles)[number][0], model: ModelChoice | null) {
@@ -65,6 +67,7 @@ function Roles({
         setChoices({
           router: saved.models?.router ?? null,
           worker: saved.models?.worker ?? null,
+          dreamer: saved.models?.dreamer ?? null,
         });
         invalidateQueryCache("settings");
         refreshReadiness();
@@ -84,6 +87,7 @@ function Roles({
             <h4>{t(label)}</h4>
             <ModelCascader
               value={choices[role]}
+              emptyLabel={role === "dreamer" ? "Off" : undefined}
               models={models}
               placement="down"
               allowDefault

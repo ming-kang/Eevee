@@ -32,6 +32,7 @@ import {
 } from "./project-config-source.ts";
 
 import { createProjectAssertReady } from "./readiness.ts";
+import { openRouterIndex } from "./router-index.ts";
 import type { EngineStore, ProjectDeletion } from "./store.ts";
 
 const POOL_CONCURRENCY = 4;
@@ -371,6 +372,7 @@ export class ProjectPool {
         projectId: project.id,
         config,
         models: this.#deps.models,
+        openMemoryIndex: () => openRouterIndex(paths.memoryIndex),
         assertReady: this.#assertReady,
         mcp: mcpBinding.view,
         contextDirs: {

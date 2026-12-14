@@ -52,6 +52,7 @@ import {
 import { ProjectError } from "./errors.ts";
 import { ProjectEventFeed, type ProjectEventListener } from "./event-feed.ts";
 import { readLatestSeq } from "./events.ts";
+import { RouterMemory } from "./memory/runtime.ts";
 import { yieldRouterNotice } from "./notice.ts";
 import { logOperation, observeProjectOperations } from "./operational-log.ts";
 import type { OpenProjectDeps } from "./project.ts";
@@ -183,6 +184,7 @@ export class ProjectRuntime {
   #events: ProjectEventFeed | undefined;
   #scheduler: RunScheduler | undefined;
   #routerFeed: RouterFeed | undefined;
+  #memory: RouterMemory | undefined;
   #mcpSyncPass: SerialPass | undefined;
   #closePromise: Promise<void> | undefined;
 
@@ -230,6 +232,8 @@ export class ProjectRuntime {
         extensions: this.#deps.extensions,
         taskManager: this.tasks,
         onCompact: this.#compactionUsage.record,
+        memory: this.#deps.openMemoryIndex ? () => this.#memory : undefined,
+        onError: this.#deps.onError,
       });
       this.#unbindMcp = this.#deps.mcp?.bindRegistry(this.#registry);
 
@@ -274,6 +278,19 @@ export class ProjectRuntime {
         context: BACKGROUND_CONTEXT,
       });
       this.#root = root;
+      if (this.#deps.openMemoryIndex) {
+        try {
+          this.#memory = new RouterMemory({
+            root,
+            harness,
+            index: this.#deps.openMemoryIndex(),
+            context: this.#livingContext,
+            deps: this.#deps,
+          });
+        } catch (error) {
+          this.#deps.onError?.(error);
+        }
+      }
 
       const onError = this.#reportUnlessClosed();
       const reportError = this.#deps.onError === undefined ? {} : { onError: this.#deps.onError };
@@ -382,6 +399,7 @@ export class ProjectRuntime {
     }
     await this.#deps.assertReady?.("router");
     const root = this.#requireRoot();
+    await this.#memory?.refreshIfIdle(context);
     if (mode === "steer") await yieldRouterNotice(harness, context);
     const { date, weekday, timeZone } = localCalendarDate();
     const indexSnapshot = await harness.snapshot(ProjectIndexDoc, context);
@@ -675,6 +693,9 @@ export class ProjectRuntime {
         context,
       );
     }
+    if (!deepEqualJson(previous.modelSlots?.dreamer, next.modelSlots?.dreamer)) {
+      this.#memory?.reconfigure();
+    }
     if (!deepEqualJson(previous.toolPolicy, next.toolPolicy)) {
       await this.#reconfigureTools(context);
     }
@@ -763,6 +784,7 @@ export class ProjectRuntime {
     await this.#scheduler?.idle();
     this.#routerFeed?.close();
     await this.#routerFeed?.idle();
+    await this.#memory?.close();
     await this.#compactionUsage.flushAndClose();
     try {
       await this.#harness?.close(BACKGROUND_CONTEXT);

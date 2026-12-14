@@ -20,6 +20,7 @@ import {
   type DailyUsageBucketStats,
   DailyUsageDoc,
   type DailyUsageState,
+  DreamerUsageDoc,
 } from "./docs.ts";
 import { listStoredTickets } from "./ticket-ops.ts";
 
@@ -388,7 +389,7 @@ export async function projectUsage(
   routerConversationId: ConversationId,
   context: Context,
 ): Promise<{ usage: UsageState; byRole: ProjectUsageRoles }> {
-  const [total, router, workers, compactionUsage] = await Promise.all([
+  const [total, router, workers, compactionUsage, dreamerUsage] = await Promise.all([
     harness.usage(context),
     harness.snapshot(UsageDoc, routerConversationId, context),
     listStoredTickets(harness, context).then((tickets) =>
@@ -401,12 +402,14 @@ export async function projectUsage(
       ),
     ),
     harness.snapshot(CompactionUsageDoc, context),
+    harness.snapshot(DreamerUsageDoc, context),
   ]);
   const combined: UsageState = {
     models: cloneUsageRecord(total.models),
     tools: cloneUsageRecord(total.tools),
   };
   mergeModelUsage(combined.models, compactionUsage?.models ?? {});
+  mergeModelUsage(combined.models, dreamerUsage?.models ?? {});
   return {
     usage: combined,
     byRole: {
@@ -415,6 +418,7 @@ export async function projectUsage(
         workers.flatMap((worker) => (worker ? [worker.models, worker.tools] : [])),
       ),
       compaction: usageRoleTotals([compactionUsage?.models ?? {}]),
+      dreamer: usageRoleTotals([dreamerUsage?.models ?? {}]),
     },
   };
 }

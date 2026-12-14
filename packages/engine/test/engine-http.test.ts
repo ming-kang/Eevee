@@ -834,18 +834,22 @@ test("HTTP controls: settings patch, project merge and context settings, env val
           models: {
             router: { provider: "faux", modelId: MODEL_ID },
             worker: null,
+            dreamer: { provider: "faux", modelId: MODEL_ID },
           },
           tools: { worker: { powershell: true } },
           merge: false,
         });
         assert.equal(patchedSlice.backgroundAfterMs, 5);
         assert.equal(patchedSlice.models?.worker, undefined);
+        assert.deepEqual(patchedSlice.models?.dreamer, { provider: "faux", modelId: MODEL_ID });
         assert.equal(patchedSlice.routerInstructions, "Prefer concise bullet answers.");
         const patchedContext = await client.patchSettings({
+          models: { dreamer: null },
           routerContextTokens: 360_000,
           workerContextTokens: 320_000,
           workerKeepRecentRatio: 0.1,
         });
+        assert.equal(patchedContext.models?.dreamer, undefined);
         assert.equal(patchedContext.workerContextTokens, 320_000);
         assert.equal(
           (await client.patchSettings({ routerContextTokens: null })).workerContextTokens,

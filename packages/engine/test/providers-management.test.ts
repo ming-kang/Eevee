@@ -268,6 +268,7 @@ test("provider and model update/delete report affectedRoles across settings slot
     models: {
       router: { provider: "role-provider", modelId: "m-main" },
       worker: { provider: "role-provider", modelId: "m-main" },
+      dreamer: { provider: "role-provider", modelId: "m-side" },
     },
   });
   await client.putModelProfiles({
@@ -303,13 +304,17 @@ test("provider and model update/delete report affectedRoles across settings slot
     [
       { role: "router", target: "settings.models.router" },
       { role: "worker", target: "settings.models.worker" },
+      { role: "dreamer", target: "settings.models.dreamer" },
       { role: "profile", target: "profile:fast" },
     ],
   );
   const sideDeleted = await client.deleteProviderModel("role-provider", "m-side");
   assert.deepEqual(
     sideDeleted.affectedRoles?.map((r) => ({ role: r.role, target: r.target, modelId: r.modelId })),
-    [{ role: "profile", target: "profile:fast", modelId: "m-side" }],
+    [
+      { role: "dreamer", target: "settings.models.dreamer", modelId: "m-side" },
+      { role: "profile", target: "profile:fast", modelId: "m-side" },
+    ],
   );
   assert.ok(sideDeleted.affectedRoles?.every((r) => r.message.includes("no longer available")));
 
@@ -319,10 +324,11 @@ test("provider and model update/delete report affectedRoles across settings slot
     [
       { role: "router", target: "settings.models.router" },
       { role: "worker", target: "settings.models.worker" },
+      { role: "dreamer", target: "settings.models.dreamer" },
       { role: "profile", target: "profile:fast" },
     ],
   );
-  await client.patchSettings({ models: { router: null, worker: null } });
+  await client.patchSettings({ models: { router: null, worker: null, dreamer: null } });
   await client.putModelProfiles({ profiles: [] });
 });
 

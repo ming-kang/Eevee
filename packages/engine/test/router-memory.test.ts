@@ -1,0 +1,198 @@
+import assert from "node:assert/strict";
+import { rm } from "node:fs/promises";
+import { test } from "node:test";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
+import {
+  type FauxResponseFactory,
+  fauxProvider,
+  fauxText,
+  fauxToolCall,
+  fauxAssistantMessage as reply,
+} from "@earendil-works/pi-ai";
+import { EpisodesDoc, type ProjectHandle } from "@eevee/core";
+import { projectPaths } from "../src/data-dir.ts";
+import {
+  lastMessage,
+  MODEL_ID,
+  messageText,
+  waitFor,
+  withTempDir,
+  withTestEngine,
+} from "./helpers.ts";
+
+async function talk(project: ProjectHandle, text: string) {
+  await project.router.send(text);
+  await project.root.waitForIdle(context);
+}
+
+const ask = (args: Record<string, string>) =>
+  reply([fauxToolCall("memory", args)], { stopReason: "toolUse" });
+
+test("Router recall works without Dreamer and excludes a regenerated answer, including after rebuilding the index", async () => {
+  await withTempDir(async (dir) => {
+    let projectId = "";
+    let path = "";
+    const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
+    const recalls: string[] = [];
+    let attempt = 0;
+    const responseFactory: FauxResponseFactory = (ctx) => {
+      const last = lastMessage(ctx);
+      if (last?.role === "toolResult") {
+        recalls.push(messageText(last));
+        return reply("Found.");
+      }
+      if (last && messageText(last) === "Recall") return ask({ action: "read", range: "0..1" });
+      if (last && messageText(last) === "Search")
+        return ask({ action: "search", query: "项目伙伴", source: "user" });
+      return reply(++attempt === 1 ? "Obsolete answer" : "Current answer");
+    };
+    const options = { dir, faux, responseFactory };
+    await withTestEngine(async ({ engine, client }) => {
+      projectId = (await client.createProject({ title: "History", workspaces: [dir] })).project.id;
+      const project = await engine.openProject(projectId);
+      const storageId = engine.store.getProjectStorageId(projectId);
+      assert.ok(storageId);
+      path = projectPaths(engine.layout, storageId).memoryIndex;
+      await talk(project, "项目伙伴\nKeep this exact line.");
+      await project.router.retry();
+      await project.root.waitForIdle(context);
+      await talk(project, "Recall");
+      await talk(project, "Search");
+      assert.match(recalls[0] ?? "", /项目伙伴\nKeep this exact line.[\s\S]*Current answer/);
+      assert.doesNotMatch(recalls[0] ?? "", /Obsolete answer/);
+      assert.match(recalls[1] ?? "", /项目伙伴/);
+      assert.equal(await project.harness.snapshot(EpisodesDoc, context), undefined);
+    }, options);
+    await rm(path);
+    await withTestEngine(async ({ engine }) => {
+      await talk(await engine.openProject(projectId), "Recall");
+      assert.equal(recalls.length, 3);
+      assert.equal(recalls[2], recalls[0]);
+    }, options);
+  });
+});
+
+test("recall sees settled events during a tool turn and refresh preserves text on both sides of the cut", async () => {
+  await withTempDir(async (dir) => {
+    const faux = fauxProvider({ models: [{ id: MODEL_ID, contextWindow: 32_000 }] });
+    let recalled = "";
+    const responseFactory: FauxResponseFactory = (ctx) => {
+      const last = lastMessage(ctx);
+      if (last?.role === "toolResult") {
+        recalled = messageText(last);
+        return reply(`Current reply ${"z".repeat(2800)}`);
+      }
+      return reply(
+        [fauxText("Before recall"), fauxToolCall("memory", { action: "read", range: "0" })],
+        { stopReason: "toolUse" },
+      );
+    };
+    await withTestEngine(
+      async ({ engine, client }) => {
+        const id = (await client.createProject({ title: "Cut", workspaces: [dir] })).project.id;
+        const project = await engine.openProject(id);
+        await talk(project, "My original request");
+        assert.match(recalled, /My original request/);
+        assert.equal((await project.router.compact()).compacted, true);
+        const view = await project.root.context(context);
+        const head = view.head?.model?.[0];
+        assert.ok(head);
+        assert.match(messageText(head), /My original request[\s\S]*Before recall/);
+        assert.doesNotMatch(messageText(head), /Current reply/);
+        assert.ok(
+          view.messages.some(
+            (message) =>
+              message.role === "assistant" && messageText(message).includes("Current reply"),
+          ),
+        );
+      },
+      { dir, faux, responseFactory },
+    );
+  });
+});
+
+test("optional Dreamer publishes from original exchanges, compaction uses the view locally, and rebuilding reuses episodes", async () => {
+  await withTempDir(async (dir) => {
+    const faux = fauxProvider({
+      models: [
+        { id: MODEL_ID, contextWindow: 32_000 },
+        { id: "dream", reasoning: true },
+      ],
+    });
+    const exchange = `Keep this as a proposal.\n${"a".repeat(12_400)}`;
+    const calls: string[] = [];
+    let search = "";
+    let path = "";
+    let id = "";
+    const responseFactory: FauxResponseFactory = (ctx, _, _state, model) => {
+      const last = lastMessage(ctx);
+      const text = last ? messageText(last) : "";
+      if (model.id === "dream") {
+        calls.push(text);
+        return reply(
+          JSON.stringify({
+            episodes: [
+              {
+                start: 0,
+                end: 2,
+                importance: "high",
+                title: "Sidebar review",
+                brief: "Pending user approval",
+                detailed:
+                  "The user requested a proposal. Moving the sidebar to the left has not been approved.",
+              },
+            ],
+            unprocessedFrom: 2,
+          }),
+        );
+      }
+      if (last?.role === "toolResult") {
+        search = text;
+        return reply("I found the proposal.");
+      }
+      if (text === "Recall") return ask({ action: "search", query: "approval" });
+      return reply("The left side is an option.");
+    };
+    const options = { dir, faux, responseFactory };
+    await withTestEngine(async ({ engine, client }) => {
+      id = (await client.createProject({ title: "Dream", workspaces: [dir] })).project.id;
+      const project = await engine.openProject(id);
+      const storageId = engine.store.getProjectStorageId(id);
+      assert.ok(storageId);
+      path = projectPaths(engine.layout, storageId).memoryIndex;
+      await talk(project, exchange);
+      assert.equal(calls.length, 0);
+      await client.patchSettings({
+        models: { dreamer: { provider: faux.provider.id, modelId: "dream" } },
+      });
+      await waitFor(
+        async () => (await project.harness.snapshot(EpisodesDoc, context))?.episodes.length === 1,
+        "episode published",
+      );
+      assert.equal(calls.length, 1);
+      assert.ok(calls[0]?.includes(exchange));
+      assert.match(calls[0] ?? "", /The left side is an option/);
+      const before = await project.root.context(context);
+      assert.ok(!before.head);
+      await talk(project, `New objective. ${"b".repeat(2500)}`);
+      const callCount = faux.state.callCount;
+      assert.equal((await project.router.compact()).compacted, true);
+      assert.equal(faux.state.callCount, callCount, "the foreground model never rewrites memory");
+      const head = (await project.root.context(context)).head?.model?.[0];
+      assert.ok(head);
+      assert.match(
+        messageText(head),
+        /<memory>[\s\S]*Sidebar review[\s\S]*not been approved[\s\S]*<\/memory>\n<opening>/,
+      );
+      assert.doesNotMatch(messageText(head), /New objective|a{100}/);
+      assert.ok((await project.usageReport()).byRole.dreamer.totalTokens > 0);
+    }, options);
+    await rm(path);
+    await withTestEngine(async ({ engine }) => {
+      const project = await engine.openProject(id);
+      await talk(project, "Recall");
+      assert.match(search, /0\.\.1[\s\S]*Pending user approval/);
+      assert.equal(calls.length, 1);
+    }, options);
+  });
+});

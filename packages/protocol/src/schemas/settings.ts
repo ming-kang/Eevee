@@ -69,20 +69,8 @@ export const ConfigBundleSchema = obj({
 });
 export type ConfigBundle = Static<typeof ConfigBundleSchema>;
 
-export function migrateSavedSettings(value: unknown): unknown {
-  if (!value || typeof value !== "object" || !("models" in value)) return value;
-  const { models, ...settings } = value;
-  if (!models || typeof models !== "object" || !("dreamer" in models)) return value;
-  const { dreamer: _retired, ...active } = models;
-  return Object.keys(active).length === 0 ? settings : { ...settings, models: active };
-}
-
 export function parseConfigBackup(value: unknown): ConfigBundle {
-  const bundle =
-    value && typeof value === "object" && "settings" in value
-      ? { ...value, settings: migrateSavedSettings(value.settings) }
-      : value;
-  return parseWithSchema(ConfigBundleSchema, bundle, "ConfigBundle");
+  return parseWithSchema(ConfigBundleSchema, value, "ConfigBundle");
 }
 
 export const PickDirectoryRequestSchema = obj({

@@ -168,6 +168,7 @@ export const ProjectUsageRolesSchema = obj({
   router: UsageRoleTotalsSchema,
   worker: UsageRoleTotalsSchema,
   compaction: UsageRoleTotalsSchema,
+  dreamer: UsageRoleTotalsSchema,
 });
 export type ProjectUsageRoles = Static<typeof ProjectUsageRolesSchema>;
 

@@ -72,6 +72,7 @@ export {
 } from "./project-runtime.ts";
 
 import { readTicketEvents } from "./events.ts";
+import type { MemoryIndex } from "./memory/records.ts";
 import { type MessageSendOptions, type SubmissionRequest, wasSubmitted } from "./submissions.ts";
 import {
   killTask,
@@ -125,6 +126,7 @@ export type OpenProjectDeps = {
   readonly taskLogPath?: (conversationId: ConversationId, taskId: string) => string;
   readonly assertReady?: AssertReadyFn;
   readonly contextDirs?: ProjectContextDirs;
+  readonly openMemoryIndex?: () => MemoryIndex;
   readonly settings?: HarnessSettings;
   readonly extensions?: readonly Extension[];
   readonly onReport?: (report: Report) => void;

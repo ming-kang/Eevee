@@ -283,7 +283,7 @@ export function ModelCascader({
             onClick={() => choose(row)}
           >
             <span className="picker-check">{isCurrent(model) && <Check />}</span>
-            <span className="truncate">{model?.name ?? t("Default")}</span>
+            <span className="truncate">{model?.name ?? t(emptyLabel ?? "Default")}</span>
           </button>
           {hasSubmenu && (
             <button

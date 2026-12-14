@@ -50,4 +50,5 @@ test("both locales share keys and interpolation placeholders; interpolation leav
   }
   assert.equal(translate("en", "{count} tools", { count: 5 }), "5 tools");
   assert.equal(translate("en", "Switch theme: {theme}"), "Switch theme: {theme}");
+  assert.equal(translate("zh-CN", "Dreamer"), "Dreamer");
 });

@@ -78,7 +78,7 @@ test("a 32K Worker reads four files without summarizing each result, then compac
   }
 });
 
-test("both roles bound early compaction by the usable project limit without replacing custom policies", () => {
+test("only Workers compact early; Router keeps one fifth of its history budget", () => {
   const models = createModels();
   const faux = fauxProvider({ models: [{ id: "wide", contextWindow: 1_000_000 }] });
   models.setProvider(faux.provider);
@@ -94,7 +94,7 @@ test("both roles bound early compaction by the usable project limit without repl
     backgroundTokens: 500,
   });
   const router = resolveRouterCompactionSettings({ ...base, routerContextTokens: 10_000 });
-  assert.equal(router?.backgroundTokens, 500);
+  assert.deepEqual(router, { reserveTokens: 990_000, keepRecentTokens: 200, backgroundTokens: 0 });
   assert.equal(
     resolveWorkerCompactionSettings({ ...base, workerContextTokens: 400_000 })?.backgroundTokens,
     20_000,
@@ -255,7 +255,7 @@ for (const native of [false, true]) {
   });
 }
 
-test("1M respects both 400K defaults and keeps 10% recent, with live Worker overrides", async () => {
+test("1M respects both 400K defaults with separate Router and Worker retention", async () => {
   const f = await openTestProject({
     faux: fauxProvider({ models: [{ id: "faux-1", contextWindow: 1_048_576 }] }),
     responses: fauxResponses(() => reply("OK")),
@@ -271,15 +271,16 @@ test("1M respects both 400K defaults and keeps 10% recent, with live Worker over
     assert.ok(worker);
     const policy = async () => (await worker.agent(BACKGROUND_CONTEXT)).compaction;
     const expected = { reserveTokens: 648_576, backgroundTokens: 20_000, keepRecentTokens: 40_000 };
+    const routerBudget = { ...expected, keepRecentTokens: 8_000, backgroundTokens: 0 };
     assert.deepEqual(await policy(), expected);
-    assert.deepEqual((await project.root.agent(BACKGROUND_CONTEXT)).compaction, expected);
+    assert.deepEqual((await project.root.agent(BACKGROUND_CONTEXT)).compaction, routerBudget);
     config.update((current) => ({
       ...current,
       limits: { ...current.limits, workerKeepRecentRatio: 0.2 },
     }));
     await project.configApplied();
     assert.deepEqual(await policy(), { ...expected, keepRecentTokens: 80_000 });
-    assert.deepEqual((await project.root.agent(BACKGROUND_CONTEXT)).compaction, expected);
+    assert.deepEqual((await project.root.agent(BACKGROUND_CONTEXT)).compaction, routerBudget);
   } finally {
     await f.close();
   }

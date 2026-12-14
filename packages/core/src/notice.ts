@@ -15,7 +15,7 @@ import { NOTICE_ENTRY_KIND } from "./docs.ts";
 import { RouterOutboxDoc } from "./events.ts";
 
 const REPORT_SEPARATOR = "\n\n---\n\n";
-const REPORT_BLOCK_SEPARATOR = REPORT_SEPARATOR.slice(0, -1);
+export const REPORT_BLOCK_SEPARATOR = REPORT_SEPARATOR.slice(0, -1);
 
 export function ticketReportContent(parts: readonly string[]): UserMessage["content"] {
   return parts.length === 1

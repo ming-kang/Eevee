@@ -57,9 +57,11 @@ import {
   PROVIDER_BASE_URL_ERRORS,
   ProjectDiagnosticSchema,
   ProjectIdSchema,
+  ProjectUsageResponseSchema,
   PutGlobalMcpConfigRequestSchema,
   parseAgentDocPayload,
   parseAskUserToolDetails,
+  parseConfigBackup,
   parseConversationView,
   parseGrepToolDetails,
   parseLiveDocPayload,
@@ -157,6 +159,9 @@ test("schemas reject invalid ids, enums, and removed fields", () => {
   bad(ToolsSettingsSchema, { worker: { bash: "yes" } });
   bad(EngineSettingsSchema, { promptTemplates: [{ name: "a", content: "b" }] });
   bad(EngineSettingsPatchSchema, { promptTemplates: null });
+  const dreamer = { provider: "custom", modelId: "dream" };
+  ok(EngineSettingsSchema, { models: { dreamer } });
+  ok(EngineSettingsPatchSchema, { models: { dreamer: null } });
   const diag = { id: "demo", title: "Demo", state: "active", pendingInbox: 1 };
   bad(ProjectDiagnosticSchema, { ...diag, activeWorkers: 1 });
   assert.equal(
@@ -164,7 +169,7 @@ test("schemas reject invalid ids, enums, and removed fields", () => {
     "read write edit bash powershell codemode tasks ls find grep",
   );
   assert.deepEqual(DEFAULT_DISABLED_TOOLS, ["powershell", "ls", "find", "grep"]);
-  for (const s of "router worker profile".split(" ")) ok(AffectedModelRoleSchema, s);
+  for (const s of "router worker dreamer profile".split(" ")) ok(AffectedModelRoleSchema, s);
   bad(AffectedModelRoleSchema, "unknown");
   const affected = { role: "worker", target: "t", provider: "p", modelId: "m", message: "x" };
   ok(AffectedModelReferenceSchema, affected);
@@ -824,6 +829,22 @@ test("ConfigBundle and PATCH schema contracts", () => {
     mcpServers: {},
   };
   ok(ConfigBundleSchema, bundle);
+  const dreamerBackup = {
+    ...bundle,
+    settings: { models: { dreamer: { provider: "custom", modelId: "dream" } } },
+  };
+  assert.deepEqual(parseConfigBackup(dreamerBackup), dreamerBackup);
+  const emptyRoleUsage = { totalTokens: 0, cost: 0 };
+  ok(ProjectUsageResponseSchema, {
+    projectId: "demo",
+    usage: { models: {}, tools: {} },
+    byRole: {
+      router: emptyRoleUsage,
+      worker: emptyRoleUsage,
+      compaction: emptyRoleUsage,
+      dreamer: emptyRoleUsage,
+    },
+  });
   bad(ConfigBundleSchema, { ...bundle, modelsConfig: { providers: "no" } });
   bad(ConfigBundleSchema, { ...bundle, modelsConfig: { providers: { bad: { oauth: "x" } } } });
   bad(ConfigBundleSchema, {

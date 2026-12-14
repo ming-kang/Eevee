@@ -15,6 +15,7 @@ import {
 import type { ModelChoice } from "@eevee/agent";
 import { DEFAULT_KEEP_RECENT_RATIO, effectiveContextTokens } from "@eevee/protocol";
 import type { McpToolSource } from "./mcp-source.ts";
+import { historyBudget } from "./memory/view.ts";
 import {
   buildRouterAgent,
   type RoleSelection,
@@ -217,11 +218,16 @@ export function resolveRouterCompactionSettings(options: {
   readonly routerContextTokens: number;
   readonly settingsCompaction?: CompactionSettings;
 }): CompactionSettings | null | undefined {
-  return resolveCompactionSettings({
-    ...options,
-    contextTokens: options.routerContextTokens,
-    keepRecentRatio: DEFAULT_KEEP_RECENT_RATIO,
-  });
+  if (options.settingsCompaction !== undefined) return undefined;
+  const ref = options.model;
+  const window = ref && options.models.getModel(ref.provider, ref.modelId)?.contextWindow;
+  if (window === undefined || window <= 1) return null;
+  const usable = effectiveContextTokens(window, options.routerContextTokens);
+  return {
+    reserveTokens: window - usable,
+    keepRecentTokens: Math.floor(historyBudget(usable) / 5),
+    backgroundTokens: 0,
+  };
 }
 
 export function resolveWorkerCompactionSettings(options: {

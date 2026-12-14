@@ -16,6 +16,8 @@ import { compactionCheckpoint } from "./compaction-checkpoint.ts";
 import { CompactionUsageDoc } from "./docs.ts";
 import { createRouterExtension } from "./extensions/router.ts";
 import { createWorkerExtension } from "./extensions/worker.ts";
+import { createMemoryExtension } from "./memory/extension.ts";
+import type { RouterMemory } from "./memory/runtime.ts";
 import type { OpenProjectDeps } from "./project.ts";
 import type { ProjectConfig } from "./project-config.ts";
 import { SerialPass } from "./serial-pass.ts";
@@ -72,6 +74,8 @@ export function createCompactionUsageTracker(
 
 export type ProjectExtensionsOptions = {
   readonly registry: Registry;
+  readonly memory?: () => RouterMemory | undefined;
+  readonly onError?: (error: unknown) => void;
   readonly config: () => ProjectConfig;
   readonly createTicket: (input: CreateTicketRequest, context: Context) => Promise<Ticket>;
   readonly updateTicket: (
@@ -102,6 +106,15 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
       backgroundAfterMs: () => config().limits.backgroundAfterMs,
       env: () => config().env,
     }),
+    ...(options.memory
+      ? [
+          createMemoryExtension(
+            options.memory,
+            () => config().limits.routerContextTokens,
+            options.onError,
+          ),
+        ]
+      : []),
     createCachedCompactionExtension({
       onCompact: options.onCompact,
       checkpoint: compactionCheckpoint,

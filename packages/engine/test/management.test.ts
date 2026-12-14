@@ -17,6 +17,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { AuthStorage } from "@eevee/agent/models";
+import { DreamerUsageDoc } from "@eevee/core";
 import {
   ConfigBundleSchema,
   DeleteProjectResponseSchema,
@@ -31,9 +32,10 @@ import {
   StartLoginResponseSchema,
 } from "@eevee/protocol";
 import { EeveeApiError, type LoginStreamEvent } from "@eevee/protocol/client";
-import { KV_SETTINGS } from "../src/engine-config.ts";
+import { engineKnobs, KV_SETTINGS } from "../src/engine-config.ts";
 import { Engine } from "../src/index.ts";
 import { bindProcessNetworkProxy } from "../src/network-proxy.ts";
+import { EngineStore } from "../src/store.ts";
 import {
   FakeMcpServer,
   MODEL_ID,
@@ -423,18 +425,68 @@ test("project deletion closes open handle, removes its storage directory, and le
   });
 });
 
-test("saved settings and backups keep active models when a retired slot was configured", async () => {
+test("saved settings and backups preserve an optional Dreamer model until it is removed", async () => {
   await withTestEngine(async ({ client, engine }) => {
     const router = { provider: "faux", modelId: MODEL_ID };
     const worker = { provider: "faux", modelId: "other" };
-    const settings = { models: { router, worker }, maxActiveWorkers: 3 };
-    const legacy = { ...settings, models: { router, worker, dreamer: router } };
-    engine.store.setKv(KV_SETTINGS, legacy);
+    const dreamer = { provider: "faux", modelId: "dream" };
+    const settings = { models: { router, worker, dreamer }, maxActiveWorkers: 3 };
+    engine.store.setKv(KV_SETTINGS, settings);
     assert.deepEqual(await client.getSettings(), settings);
     const backup = await client.exportConfig();
     assert.deepEqual(backup.settings, settings);
-    const restored = await client.importConfig({ ...backup, settings: legacy });
+    const restored = await client.importConfig({ ...backup, settings });
     assert.deepEqual(restored.settings, settings);
+    assert.deepEqual((await client.patchSettings({ models: { dreamer: null } })).models, {
+      router,
+      worker,
+    });
+  });
+});
+
+test("Dreamer model resolution requires a setting instead of inheriting main model defaults", async () => {
+  await withTempDir(async (dir) => {
+    const store = EngineStore.open(join(dir, "engine.db"));
+    try {
+      const router = { provider: "faux", modelId: MODEL_ID };
+      const worker = { provider: "faux", modelId: "worker" };
+      const models = createModels();
+      const knobs = engineKnobs(store, { defaultModelSlots: { router, worker } }, () => models);
+      assert.deepEqual(knobs.current().modelSlots, { router, worker });
+      const dreamer = { provider: "faux", modelId: "dream" };
+      store.setKv(KV_SETTINGS, { models: { dreamer } });
+      assert.deepEqual(knobs.current().modelSlots, { router, worker, dreamer });
+    } finally {
+      store.close();
+    }
+  });
+});
+
+test("Dreamer usage is merged into project totals and attributed to its own role", async () => {
+  await withTestEngine(async ({ client, engine, dir }) => {
+    const projectId = (await client.createProject({ title: "Dreamer usage", workspaces: [dir] }))
+      .project.id;
+    const handle = await engine.openProject(projectId);
+    const usage = {
+      ...fauxAssistantMessage("dream").usage,
+      input: 7,
+      output: 5,
+      cacheRead: 3,
+      cacheWrite: 2,
+      totalTokens: 17,
+      cost: { input: 0.05, output: 0.04, cacheRead: 0.02, cacheWrite: 0.01, total: 0.12 },
+    };
+    await handle.harness.commit(async (tx) => {
+      const doc = await tx.doc(DreamerUsageDoc);
+      doc.models["faux/dream"] = usage;
+    }, BACKGROUND_CONTEXT);
+    const report = await client.getProjectUsage(projectId);
+    assert.equal(report.usage.models["faux/dream"]?.totalTokens, 17);
+    assert.equal(report.usage.models["faux/dream"]?.cost.total, 0.12);
+    assert.deepEqual(report.byRole?.dreamer, { totalTokens: 17, cost: 0.12 });
+    assert.deepEqual(report.byRole?.router, { totalTokens: 0, cost: 0 });
+    assert.deepEqual(report.byRole?.worker, { totalTokens: 0, cost: 0 });
+    assert.deepEqual(report.byRole?.compaction, { totalTokens: 0, cost: 0 });
   });
 });
 

@@ -11,6 +11,7 @@ import {
   ROUTER_COLLAB_TOOLS,
   ROUTER_EXTENSION,
   ROUTER_EXTENSIONS,
+  ROUTER_MEMORY_EXTENSION,
   ROUTER_PREAMBLE,
   resolveRoleExtensions,
   resolveRoleToolFilters,
@@ -56,6 +57,7 @@ test("Role extension candidates preserve prompt-cache order before tool policy",
     AGENT_EXTENSIONS.codingTools,
     AGENT_EXTENSIONS.codemode,
     AGENT_EXTENSIONS.tasks,
+    ROUTER_MEMORY_EXTENSION,
     AGENT_EXTENSIONS.cachedCompaction,
     ROUTER_EXTENSION,
   ]);
@@ -68,7 +70,7 @@ test("Role extension candidates preserve prompt-cache order before tool policy",
     WORKER_EXTENSION,
   ]);
   assert.equal(new Set<string>(WORKER_EXTENSIONS).has(AGENT_EXTENSIONS.readonlyTools), false);
-  assert.deepEqual(ROUTER_COLLAB_TOOLS, ["ticket", "today", "ask_user"]);
+  assert.deepEqual(ROUTER_COLLAB_TOOLS, ["ticket", "today", "ask_user", "memory"]);
   assert.deepEqual(WORKER_COLLAB_TOOLS, ["ticket"]);
 });
 
