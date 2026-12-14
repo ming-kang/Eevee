@@ -5,6 +5,7 @@ import {
   type DocumentReader,
   defineDoc,
   defineDocFamily,
+  defineEntry,
   type UserInput,
 } from "@earendil-works/pi-durable";
 import type {
@@ -24,6 +25,12 @@ export const NOTICE_ENTRY_KIND = "eevee.notice";
 export const DATE_ANCHOR_ENTRY_KIND = "eevee.date-anchor";
 export const ROUTER_MESSAGE_ENTRY_KIND = "eevee.router-message";
 export const ROUTER_RETRY_ENTRY_KIND = "eevee.router-retry";
+export const RouterDispatchEntry = defineEntry<{
+  callId: string;
+  ticketId: string;
+  text: string;
+  at: number;
+}>("eevee.router-dispatch");
 
 export type ProjectIndexState = {
   inboxOrder: InboxId[];

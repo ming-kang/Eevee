@@ -685,8 +685,13 @@ test("Worker messages share Router attachments, workspace mentions, templates an
     await writeFile(join(prompts, "inspect.md"), "/skill:inspect Inspect $1 and @notes.md");
     await writeFile(join(ws, "notes.md"), "Workspace note.");
     const seen: Message[] = [];
+    const summaries: string[] = [];
     const responseFactory: FauxResponseFactory = (ctx) => {
       const m = lastMessage(ctx);
+      if (m?.role === "user" && messageText(m).startsWith("Stop working on the current task.")) {
+        summaries.push(messageText(m));
+        return fauxAssistantMessage("Layout inspected.");
+      }
       if (m?.role === "user" && !messageText(m).startsWith("Ticket tk-")) seen.push(m);
       return fauxAssistantMessage("Inspected.");
     };
@@ -756,7 +761,10 @@ test("Worker messages share Router attachments, workspace mentions, templates an
           instructions: "Keep layout details",
         });
         assert.equal(compact.ok, true);
-        assert.equal(compact.compacted, false);
+        assert.equal(compact.compacted, true);
+        assert.equal((await client.compactTicket(id, t.id)).compacted, false);
+        assert.equal(summaries.length, 1);
+        assert.match(summaries[0] ?? "", /Keep layout details/);
         assert.equal((await client.getTicket(id, t.id)).ticket.run?.n, 2);
         const { ticket: other } = await client.createTicket(id, { title: "Second" });
         await assert.rejects(

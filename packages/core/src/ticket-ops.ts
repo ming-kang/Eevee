@@ -32,6 +32,7 @@ import {
 } from "@eevee/protocol";
 import {
   ProjectIndexDoc,
+  RouterDispatchEntry,
   type StoredTicket,
   type TicketCloser,
   TicketRunDoc,
@@ -302,7 +303,8 @@ async function nextQueueSeq(tx: Tx): Promise<number> {
   return index.nextTicketQueueSeq;
 }
 
-export type TicketSendOptions = MessageSendOptions & { readonly by: TicketCloser };
+export type TicketSendOptions = MessageSendOptions &
+  ({ readonly by: "user" } | { readonly by: "router"; readonly callId: string });
 
 export type TicketUpdateOptions = {
   readonly by: TicketCloser;
@@ -593,6 +595,11 @@ export async function sendTicket(
       tx,
       events.map((draft) => ticketEvent(ticket, draft, { revised: true })),
     );
+    if (options.by === "router" && typeof content === "string") {
+      await tx.appendEntry(RouterDispatchEntry, ROOT_CONVERSATION_ID, {
+        data: { callId: options.callId, ticketId: ticket.id, text: content, at: now },
+      });
+    }
     return toTicket(ticket);
   }, context);
 }

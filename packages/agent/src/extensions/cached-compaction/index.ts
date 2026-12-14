@@ -1,22 +1,24 @@
-import type { Context as ChordContext } from "@earendil-works/chord/context";
+import type { Context } from "@earendil-works/chord/context";
 import {
-  type Context,
+  type Api,
   contentText,
   getCurrentSystemMessage,
   type Message,
+  type Model,
   retryAssistantCall,
   type Usage,
 } from "@earendil-works/pi-ai";
+import { estimateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 import {
   AgentDoc,
+  type CompactionHooks,
   type CompactionReason,
   CompactionTask,
+  type ContextView,
   type ConversationId,
   type ConversationStreamOptions,
-  type Cursor,
   defineExtension,
   type EntryId,
-  type EntryRecord,
   type Extension,
   type HookApi,
   hook,
@@ -27,8 +29,9 @@ import {
   blockTag,
   checkpointSummary,
   extractFileOps,
+  type FileOperations,
+  type KeptStart,
   keptStart,
-  reconstructConversationMessages,
   summaryInstruction,
 } from "./summary.ts";
 
@@ -45,157 +48,175 @@ export type CachedCompactionEvent = {
   readonly modifiedFiles: readonly string[];
 };
 
-export type CheckpointBlocks = (
-  compaction: { readonly firstKept: EntryId },
+export type CheckpointProvider = (
+  compaction: Pick<Compaction, "firstKept" | "entries">,
   api: HookApi,
-  context: ChordContext,
-) => Promise<readonly string[]>;
+  context: Context,
+) => Promise<{ readonly blocks: readonly string[]; readonly fileOps?: FileOperations }>;
+
+export type ContextSnapshot = (
+  id: ConversationId,
+  context: Context,
+  at?: EntryId,
+) => Promise<ContextView | undefined>;
 
 export type CachedCompactionOptions = {
+  readonly snapshot?: ContextSnapshot;
   readonly streamOptions?: ConversationStreamOptions;
   readonly onCompact?: (event: CachedCompactionEvent) => void;
-  readonly checkpoint?: CheckpointBlocks;
+  readonly onUsage?: (model: ModelRef, usage: Usage) => void;
+  readonly checkpoint?: CheckpointProvider;
 };
 
-const SCAN_PAGE_SIZE = 256;
+type Compaction = Parameters<CompactionHooks["beforeCompact"]>[0];
 const SUMMARY_MAX_TOKENS = 16_384;
-const OVERFLOW_RESULT_CHARS = 2_000;
+const TOOL_RESULT_CHARS = 2_000;
 
-async function entriesFrom(
+async function cachedPrefix(
+  snapshot: ContextSnapshot | undefined,
+  compaction: Compaction,
   api: HookApi,
-  firstKept: EntryId,
-  context: ChordContext,
-): Promise<EntryRecord[]> {
-  const entries: EntryRecord[] = [];
-  let cursor: Cursor | undefined;
-  do {
-    const page = await api.entries(
-      { minEntryId: firstKept, order: "ascending" },
-      SCAN_PAGE_SIZE,
-      cursor,
-      context,
-    );
-    entries.push(...page.items);
-    cursor = page.next;
-  } while (cursor !== undefined);
-  return entries;
+  context: Context,
+) {
+  if (!snapshot || compaction.reason === "overflow") return;
+  const view = await snapshot(api.conversationId, context).catch(() => undefined);
+  const cut = compaction.entries.length;
+  if (
+    !view ||
+    view.entries[cut]?.id !== compaction.firstKept ||
+    !compaction.entries.every((entry, i) => entry.id === view.entries[i]?.id) ||
+    view.entries.slice(cut).some((entry) => entry.edits?.length) ||
+    !getCurrentSystemMessage(view.messages)
+  )
+    return;
+  const kept = keptStart(view.messages, view.contributions[cut] ?? []);
+  if (kept) return { messages: view.messages, kept };
 }
 
 function clipToolResult(message: Message): Message {
   if (message.role !== "toolResult") return message;
   const text = contentText(message.content);
-  if (text.length <= OVERFLOW_RESULT_CHARS && message.content.every((part) => part.type === "text"))
-    return message;
   const clipped =
-    text.length <= OVERFLOW_RESULT_CHARS
+    text.length <= TOOL_RESULT_CHARS
       ? text
-      : `${text.slice(0, OVERFLOW_RESULT_CHARS)}\n[… ${text.length - OVERFLOW_RESULT_CHARS} more characters]`;
+      : `${text.slice(0, TOOL_RESULT_CHARS)}\n[… ${text.length - TOOL_RESULT_CHARS} more characters]`;
   return { ...message, content: [{ type: "text", text: clipped }] };
 }
 
-export function createCachedCompactionExtension(options?: CachedCompactionOptions): Extension {
+function notify(listener: () => void) {
+  try {
+    listener();
+  } catch {
+    // A listener failure must not discard a valid handoff or trigger another model call.
+  }
+}
+
+function outputBudget(model: Model<Api>, messages: readonly Message[], cached: boolean) {
+  const max = Math.min(SUMMARY_MAX_TOKENS, model.maxTokens || SUMMARY_MAX_TOKENS);
+  if (model.contextWindow <= 0) return max;
+  // Recorded usage only describes the unmodified prefix, not a clipped transcript.
+  const input = cached
+    ? estimateContextTokens(messages).tokens
+    : messages.reduce((n, message) => n + estimateMessageTokens(message), 0);
+  return Math.min(max, model.contextWindow - input);
+}
+
+export function createCachedCompactionExtension(options: CachedCompactionOptions = {}): Extension {
+  const beforeCompact: CompactionHooks["beforeCompact"] = async (compaction, api, context) => {
+    const startedAt = api.now();
+    const [agent, provider, prefix, facts] = await Promise.all([
+      api.snapshot(AgentDoc, api.conversationId, context),
+      api.snapshot(ProviderDoc, api.conversationId, context),
+      cachedPrefix(options.snapshot, compaction, api, context),
+      options.checkpoint?.(compaction, api, context),
+    ]);
+    const ref = agent?.model;
+    if (!ref) return;
+    const model = api.models.getModel(ref.provider, ref.modelId);
+    if (!model) return;
+    const blocks = facts?.blocks ?? [];
+    const carried = blocks.flatMap((block) => blockTag(block) ?? []);
+    const { deferred: _deferred, ...forwarded } = options.streamOptions ?? {};
+    const signal = context.abortSignal;
+    const thinking = agent.thinkingLevel ?? "off";
+
+    const summarize = async (source: readonly Message[], kept?: KeptStart) => {
+      if (signal?.aborted) return "aborted" as const;
+      const messages: Message[] = [
+        ...source,
+        {
+          role: "user",
+          content: summaryInstruction(kept, compaction.instructions, carried),
+          timestamp: api.now(),
+        },
+      ];
+      const maxTokens = outputBudget(model, messages, kept !== undefined);
+      if (maxTokens <= 0) return;
+      const attempt = async () => {
+        const response = await api.models.completeSimple(
+          model,
+          { messages },
+          {
+            ...forwarded,
+            maxTokens,
+            signal,
+            telemetry: context.telemetry,
+            disableContinuation: true,
+            ...(kept && provider?.sessionId
+              ? { sessionId: provider.sessionId }
+              : { cacheRetention: "none" }),
+            ...(thinking === "off" ? {} : { reasoning: thinking }),
+          },
+        );
+        notify(() => options.onUsage?.(ref, response.usage));
+        return response;
+      };
+      const response = await retryAssistantCall(
+        attempt,
+        { enabled: true, maxRetries: 2, baseDelayMs: 200 },
+        signal,
+      ).catch(() => undefined);
+      if (signal?.aborted || response?.stopReason === "aborted") return "aborted" as const;
+      if (
+        response?.stopReason !== "stop" ||
+        response.content.some((block) => block.type === "toolCall")
+      )
+        return;
+      const text = contentText(response.content).trim();
+      if (text) return { text, usage: response.usage };
+    };
+
+    let result = prefix && (await summarize(prefix.messages, prefix.kept));
+    if (!result && (!prefix || options.checkpoint)) {
+      const older = compaction.messages
+        .filter((message) => message.role !== "system")
+        .map(clipToolResult);
+      result = await summarize(older);
+    }
+    if (!result) return;
+    if (result === "aborted") return { kind: "decline" };
+
+    const { text, usage } = result;
+    const files = facts?.fileOps ?? extractFileOps(compaction.entries);
+    const { summary, readFiles, modifiedFiles } = checkpointSummary(text, files, blocks);
+    notify(() =>
+      options.onCompact?.({
+        conversationId: api.conversationId,
+        reason: compaction.reason,
+        firstKept: compaction.firstKept,
+        model: ref,
+        usage,
+        durationMs: Math.max(0, api.now() - startedAt),
+        readFiles,
+        modifiedFiles,
+      }),
+    );
+    return { kind: "summary", summary };
+  };
+
   return defineExtension({
     name: CACHED_COMPACTION_EXTENSION,
-    hooks: [
-      hook(CompactionTask, {
-        beforeCompact: async (compaction, api, context) => {
-          const startedAt = api.now();
-          try {
-            const [agentState, providerState] = await Promise.all([
-              api.snapshot(AgentDoc, api.conversationId, context),
-              api.snapshot(ProviderDoc, api.conversationId, context),
-            ]);
-            const ref = agentState?.model;
-            if (ref === undefined) return undefined;
-            const model = api.models.getModel(ref.provider, ref.modelId);
-            if (model === undefined) return undefined;
-            const thinkingLevel = agentState?.thinkingLevel ?? "off";
-            const sessionId = providerState?.sessionId;
-
-            // An overflowing context cannot be replayed for a cache hit, so it summarizes only the older range.
-            const overflow = compaction.reason === "overflow";
-            const { messages, keptMessages } = reconstructConversationMessages(
-              compaction.entries,
-              overflow ? [] : await entriesFrom(api, compaction.firstKept, context),
-            );
-            // Without a replayed system message there is no generation prefix whose cache a request
-            // over the same leading messages could hit.
-            if (getCurrentSystemMessage(messages) === undefined) return undefined;
-            const kept = overflow ? undefined : keptStart(messages, keptMessages);
-            if (!overflow && kept === undefined) return undefined;
-
-            const blocks = (await options?.checkpoint?.(compaction, api, context)) ?? [];
-            const carried = blocks.flatMap((block) => blockTag(block) ?? []);
-            const maxTokens =
-              model.maxTokens > 0
-                ? Math.min(SUMMARY_MAX_TOKENS, model.maxTokens)
-                : SUMMARY_MAX_TOKENS;
-
-            const { deferred: _deferred, ...forwarded } = options?.streamOptions ?? {};
-            const summaryContext: Context = {
-              messages: [
-                ...(overflow ? messages.map(clipToolResult) : messages),
-                {
-                  role: "user",
-                  content: [
-                    {
-                      type: "text",
-                      text: summaryInstruction(kept, compaction.instructions, carried),
-                    },
-                  ],
-                  timestamp: api.now(),
-                },
-              ],
-            };
-            const response = await retryAssistantCall(
-              () =>
-                api.models.completeSimple(model, summaryContext, {
-                  ...forwarded,
-                  maxTokens,
-                  signal: context.abortSignal,
-                  telemetry: context.telemetry,
-                  disableContinuation: true,
-                  ...(sessionId === undefined ? {} : { sessionId }),
-                  ...(thinkingLevel === "off" ? {} : { reasoning: thinkingLevel }),
-                }),
-              { enabled: true, maxRetries: 2, baseDelayMs: 200 },
-              context.abortSignal,
-            );
-            if (context.abortSignal?.aborted === true || response.stopReason === "aborted") {
-              return undefined;
-            }
-            if (
-              response.stopReason !== "stop" ||
-              response.content.some((block) => block.type === "toolCall")
-            ) {
-              return undefined;
-            }
-            const text = contentText(response.content).trim();
-            if (text.length === 0) return undefined;
-
-            const fileOps = extractFileOps(compaction.entries);
-            const checkpoint = checkpointSummary(text, fileOps, blocks);
-            try {
-              options?.onCompact?.({
-                conversationId: api.conversationId,
-                reason: compaction.reason,
-                firstKept: compaction.firstKept,
-                model: { provider: ref.provider, modelId: ref.modelId },
-                usage: response.usage,
-                durationMs: Math.max(0, api.now() - startedAt),
-                readFiles: checkpoint.readFiles,
-                modifiedFiles: checkpoint.modifiedFiles,
-              });
-            } catch {
-              // A throwing listener must not turn a valid summary into a native re-summarization.
-            }
-            return { kind: "summary", summary: checkpoint.summary };
-          } catch {
-            return undefined;
-          }
-        },
-      }),
-    ],
+    hooks: [hook(CompactionTask, { beforeCompact })],
   });
 }
 
@@ -208,7 +229,5 @@ export {
   formatFileOperations,
   type KeptStart,
   keptStart,
-  type ReconstructedContext,
-  reconstructConversationMessages,
   summaryInstruction,
 } from "./summary.ts";

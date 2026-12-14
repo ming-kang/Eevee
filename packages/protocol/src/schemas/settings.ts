@@ -12,7 +12,6 @@ import {
   type Static,
   str,
 } from "@earendil-works/pi-schema";
-import { MAX_CONTEXT_RATIO, MIN_CONTEXT_RATIO } from "../context-budget.ts";
 import {
   ModelSlotsOverrideSchema,
   ModelSlotsPatchSchema,
@@ -24,24 +23,26 @@ import { ModelsConfigInputSchema } from "./models.ts";
 import { ModelProfilesDocumentSchema } from "./providers.ts";
 import { SkillPolicyMapSchema } from "./skills.ts";
 
-const CONTEXT_RATIO_SCHEMA = num({ minimum: MIN_CONTEXT_RATIO, maximum: MAX_CONTEXT_RATIO });
-
 export const NetworkProxySchema = obj({
   url: str({ minLength: 1 }),
   noProxy: opt(str()),
 });
 export type NetworkProxy = Static<typeof NetworkProxySchema>;
 
-export const EngineSettingsSchema = obj({
+const settingsFields = {
   maxActiveWorkers: opt(int({ minimum: 1 })),
   backgroundAfterMs: opt(int({ minimum: 0 })),
   routerContextTokens: opt(int({ minimum: 1 })),
   workerContextTokens: opt(int({ minimum: 1 })),
-  workerKeepRecentRatio: opt(CONTEXT_RATIO_SCHEMA),
   models: opt(ModelSlotsOverrideSchema),
   tools: opt(ToolsSettingsSchema),
   routerInstructions: opt(str()),
   proxy: opt(NetworkProxySchema),
+};
+export const EngineSettingsSchema = obj(settingsFields);
+export const StoredEngineSettingsSchema = obj({
+  ...settingsFields,
+  workerKeepRecentRatio: opt(num()),
 });
 export type EngineSettings = Static<typeof EngineSettingsSchema>;
 
@@ -50,7 +51,6 @@ export const EngineSettingsPatchSchema = obj({
   backgroundAfterMs: opt(int({ minimum: 0 })),
   routerContextTokens: opt(nullable(int({ minimum: 1 }))),
   workerContextTokens: opt(nullable(int({ minimum: 1 }))),
-  workerKeepRecentRatio: opt(nullable(CONTEXT_RATIO_SCHEMA)),
   models: opt(nullable(ModelSlotsPatchSchema)),
   tools: opt(nullable(ToolsSettingsSchema)),
   merge: opt(bool()),
@@ -59,18 +59,21 @@ export const EngineSettingsPatchSchema = obj({
 });
 export type EngineSettingsPatch = Static<typeof EngineSettingsPatchSchema>;
 
-export const ConfigBundleSchema = obj({
+const bundleFields = {
   version: lit(1),
-  settings: EngineSettingsSchema,
   modelProfiles: ModelProfilesDocumentSchema,
   mcpServers: map(McpServerConfigSchema),
   skillsPolicy: opt(SkillPolicyMapSchema),
   modelsConfig: opt(ModelsConfigInputSchema),
-});
+};
+export const ConfigBundleSchema = obj({ ...bundleFields, settings: EngineSettingsSchema });
+const BackupSchema = obj({ ...bundleFields, settings: StoredEngineSettingsSchema });
 export type ConfigBundle = Static<typeof ConfigBundleSchema>;
 
 export function parseConfigBackup(value: unknown): ConfigBundle {
-  return parseWithSchema(ConfigBundleSchema, value, "ConfigBundle");
+  const bundle = parseWithSchema(BackupSchema, value, "ConfigBundle");
+  const { workerKeepRecentRatio: _retired, ...settings } = bundle.settings;
+  return { ...bundle, settings };
 }
 
 export const PickDirectoryRequestSchema = obj({

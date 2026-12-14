@@ -67,7 +67,7 @@ export type RouterTicketDeps = {
   readonly config: () => ProjectConfig;
   readonly create: (input: CreateTicketRequest, context: Context) => Promise<Ticket>;
   readonly update: (id: string, input: UpdateTicketRequest, context: Context) => Promise<Ticket>;
-  readonly send: (id: string, content: string, context: Context) => Promise<Ticket>;
+  readonly send: (id: string, content: string, callId: string, context: Context) => Promise<Ticket>;
 };
 
 export function createRouterExtension(deps: RouterTicketDeps) {
@@ -195,7 +195,7 @@ export function createRouterExtension(deps: RouterTicketDeps) {
               if (args.message === undefined) {
                 return toolErrorResult("message is required when action='send'.");
               }
-              const ticket = await deps.send(args.ticketId, args.message, context);
+              const ticket = await deps.send(args.ticketId, args.message, api.callId, context);
               return toolResult(`Sent to ${ticketLabel(ticket)}`, { ticket });
             }
           }

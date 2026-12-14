@@ -28,6 +28,7 @@ import {
   parseWithSchema,
   type SkillPolicyMap,
   SkillPolicyMapSchema,
+  StoredEngineSettingsSchema,
   type ToolsSettings,
 } from "@eevee/protocol";
 import {
@@ -64,11 +65,12 @@ export type EngineDefaults = {
   readonly backgroundAfterMs?: number;
   readonly routerContextTokens?: number;
   readonly workerContextTokens?: number;
-  readonly workerKeepRecentRatio?: number;
 };
 
 export function readEngineSettings(store: EngineStore): EngineSettings {
-  return store.getKvParsed(KV_SETTINGS, EngineSettingsSchema) ?? {};
+  const settings = store.getKvParsed(KV_SETTINGS, StoredEngineSettingsSchema) ?? {};
+  delete settings.workerKeepRecentRatio;
+  return settings;
 }
 
 export function readModelProfiles(store: EngineStore): ModelProfilesDocument {
@@ -122,10 +124,6 @@ export function mergeEngineSettings(
     validated.workerContextTokens === null
       ? undefined
       : (validated.workerContextTokens ?? current.workerContextTokens);
-  const workerKeepRecentRatio =
-    validated.workerKeepRecentRatio === null
-      ? undefined
-      : (validated.workerKeepRecentRatio ?? current.workerKeepRecentRatio);
   return {
     ...(maxActiveWorkers === undefined ? {} : { maxActiveWorkers }),
     ...(validated.backgroundAfterMs !== undefined
@@ -135,7 +133,6 @@ export function mergeEngineSettings(
         : {}),
     ...(routerContextTokens === undefined ? {} : { routerContextTokens }),
     ...(workerContextTokens === undefined ? {} : { workerContextTokens }),
-    ...(workerKeepRecentRatio === undefined ? {} : { workerKeepRecentRatio }),
     ...(mergedModels !== undefined ? { models: mergedModels } : {}),
     ...(mergedTools !== undefined ? { tools: mergedTools } : {}),
     ...(nextInstructions !== undefined ? { routerInstructions: nextInstructions } : {}),
@@ -218,7 +215,7 @@ export function engineKnobs(
   const current = () => {
     const rev = store.revision;
     if (cachedSnapshot !== undefined && cachedRev === rev) return cachedSnapshot;
-    const settings = store.getKvReadonly(KV_SETTINGS, EngineSettingsSchema) ?? {};
+    const settings = store.getKvReadonly(KV_SETTINGS, StoredEngineSettingsSchema) ?? {};
     cachedSnapshot = {
       modelSlots: resolveModelSlots(settings.models, defaults.defaultModelSlots),
       limits: resolveProjectLimits(defaults, settings),
@@ -253,7 +250,7 @@ export function engineKnobs(
       };
     },
     toolPolicy: (projectId) => {
-      const settings = store.getKvReadonly(KV_SETTINGS, EngineSettingsSchema) ?? {};
+      const settings = store.getKvReadonly(KV_SETTINGS, StoredEngineSettingsSchema) ?? {};
       return mergeToolsSettings(settings.tools, store.getProject(projectId)?.tools);
     },
   };
@@ -394,7 +391,7 @@ export async function importEngineConfig(
           {
             key: KV_SETTINGS,
             present: deps.store.hasKv(KV_SETTINGS),
-            value: deps.store.getKvParsed(KV_SETTINGS, EngineSettingsSchema),
+            value: deps.store.getKvParsed(KV_SETTINGS, StoredEngineSettingsSchema),
           },
           {
             key: KV_MODEL_PROFILES,

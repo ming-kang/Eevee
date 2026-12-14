@@ -1,14 +1,23 @@
 import type { Context } from "@earendil-works/chord/context";
+import { contentText } from "@earendil-works/pi-ai";
 import {
+  CompactionEntry,
   type Cursor,
   type EntryId,
   type EntryRecord,
+  type GenerationHooks,
   type HookApi,
   ResetEntry,
   ROOT_CONVERSATION_ID,
   UserEntry,
 } from "@earendil-works/pi-durable";
-import { type CheckpointBlocks, runningTasksNote } from "@eevee/agent";
+import {
+  type CheckpointProvider,
+  type ContextSnapshot,
+  checkpointSummary,
+  extractFileOps,
+  runningTasksNote,
+} from "@eevee/agent";
 import { estimateTokens, parseFilePart, ROUTER_MESSAGE_PREFIX } from "@eevee/protocol";
 import { ROUTER_MESSAGE_ENTRY_KIND } from "./docs.ts";
 import { routerOpening } from "./router-opening.ts";
@@ -98,11 +107,80 @@ async function backgroundTasks(api: HookApi, context: Context): Promise<string |
   return note === undefined ? undefined : `<background-tasks>\n${note}\n</background-tasks>`;
 }
 
-export const compactionCheckpoint: CheckpointBlocks = async ({ firstKept }, api, context) => {
-  const recent = directions(api, firstKept, context);
-  const blocks =
-    api.conversationId === ROOT_CONVERSATION_ID
-      ? await Promise.all([routerOpening(api, context), recent])
-      : await Promise.all([ticket(api, context), recent, backgroundTasks(api, context)]);
-  return blocks.filter((block) => block !== undefined);
-};
+function missingTicket(text: string): boolean {
+  return text.includes("<summary>") && !/<summary>\s*<ticket title=/.test(text);
+}
+
+async function workerFiles(
+  entries: readonly EntryRecord[],
+  snapshot: ContextSnapshot,
+  api: HookApi,
+  context: Context,
+) {
+  let range = entries;
+  while (CompactionEntry.is(range[0])) {
+    const head = range[0];
+    const summary = head.model?.[0];
+    if (!head.head || summary?.role !== "user" || !missingTicket(contentText(summary.content)))
+      break;
+    // A native summary has no reliable file list. Read the pre-cut view, excluding the first retained entry.
+    const previous = await snapshot(api.conversationId, context, head.head);
+    if (previous?.entries.at(-1)?.id !== head.head) break;
+    range = [...previous.entries.slice(0, -1), ...range.slice(1)];
+  }
+  return extractFileOps(range);
+}
+
+export function createCompactionCheckpoints(snapshot: ContextSnapshot) {
+  const checkpoint: CheckpointProvider = async ({ firstKept, entries }, api, context) => {
+    const recent = directions(api, firstKept, context);
+    if (api.conversationId === ROOT_CONVERSATION_ID) {
+      const blocks = await Promise.all([routerOpening(api, context), recent]);
+      return { blocks: blocks.filter((block) => block !== undefined) };
+    }
+    const [brief, messages, tasks, fileOps] = await Promise.all([
+      ticket(api, context),
+      recent,
+      backgroundTasks(api, context),
+      workerFiles(entries, snapshot, api, context),
+    ]);
+    return { blocks: [brief, messages, tasks].filter((block) => block !== undefined), fileOps };
+  };
+
+  const restoreWorker: GenerationHooks["beforeRequest"] = async ({ messages }, api, context) => {
+    const index = messages.findIndex((message) => message.role !== "system");
+    const first = messages[index];
+    if (first?.role !== "user") return;
+    const text = contentText(first.content);
+    if (!missingTicket(text)) return;
+
+    // Native compaction has no after-hook. Only repair a real compaction head, never a user message.
+    const head = (await snapshot(api.conversationId, context))?.head;
+    const summary = head?.model?.[0];
+    if (
+      !head?.head ||
+      !CompactionEntry.is(head) ||
+      summary?.role !== "user" ||
+      contentText(summary.content) !== text
+    )
+      return;
+    const key = `eevee.handoff:${head.id}`;
+    let content = await api.memo<string>(key, context);
+    if (content === undefined) {
+      const { blocks, fileOps } = await checkpoint(
+        { firstKept: head.head, entries: [head] },
+        api,
+        context,
+      );
+      if (!fileOps) return;
+      const restored = text.replace(
+        /<summary>([\s\S]*)<\/summary>/,
+        (_, body: string) =>
+          `<summary>\n${checkpointSummary(body, fileOps, blocks).summary}\n</summary>`,
+      );
+      content = await api.memo(key, restored, context);
+    }
+    return { messages: messages.with(index, { ...first, content }) };
+  };
+  return { checkpoint, restoreWorker };
+}

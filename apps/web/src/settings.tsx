@@ -1,10 +1,7 @@
 import {
-  DEFAULT_KEEP_RECENT_RATIO,
   DEFAULT_ROUTER_CONTEXT_TOKENS,
   DEFAULT_WORKER_CONTEXT_TOKENS,
   type EngineSettings,
-  MAX_CONTEXT_RATIO,
-  MIN_CONTEXT_RATIO,
   type ModelChoice,
   type ModelInfo,
   type ModelProfilesDocument,
@@ -254,52 +251,26 @@ const contextBudgetFields = [
   {
     field: "routerContextTokens",
     label: "Router context tokens",
-    kind: "tokens",
     placeholder: DEFAULT_ROUTER_CONTEXT_TOKENS.toLocaleString(),
   },
   {
     field: "workerContextTokens",
     label: "Worker context tokens",
-    kind: "tokens",
     placeholder: DEFAULT_WORKER_CONTEXT_TOKENS.toLocaleString(),
-  },
-  {
-    field: "workerKeepRecentRatio",
-    label: "Worker keep recent ratio",
-    kind: "ratio",
-    placeholder: formatPercent(DEFAULT_KEEP_RECENT_RATIO),
   },
 ] as const satisfies readonly {
   field: keyof EngineSettings;
   label: LocaleKey;
-  kind: "tokens" | "ratio";
   placeholder: string;
 }[];
 
 type ContextBudgetField = (typeof contextBudgetFields)[number]["field"];
-
-function formatPercent(ratio: number) {
-  return String(Number((ratio * 100).toFixed(2)));
-}
-
-function validPercent(text: string) {
-  const percent = Number(text);
-  return (
-    /^\d+(\.\d{1,2})?$/.test(text) &&
-    percent >= MIN_CONTEXT_RATIO * 100 &&
-    percent <= MAX_CONTEXT_RATIO * 100
-  );
-}
 
 function ContextBudget({ settings }: { settings: EngineSettings }) {
   const { t } = useI18n();
   const initial: Record<ContextBudgetField, string> = {
     routerContextTokens: settings.routerContextTokens?.toString() ?? "",
     workerContextTokens: settings.workerContextTokens?.toString() ?? "",
-    workerKeepRecentRatio:
-      settings.workerKeepRecentRatio === undefined
-        ? ""
-        : formatPercent(settings.workerKeepRecentRatio),
   };
   const [saved, setSaved] = useState(initial);
   const [values, setValues] = useState(initial);
@@ -315,13 +286,6 @@ function ContextBudget({ settings }: { settings: EngineSettings }) {
     return count;
   }
 
-  function parseRatio(value: string) {
-    const text = value.trim().replace(/%$/, "").trim();
-    if (!text) return null;
-    if (!validPercent(text)) throw new Error(t("Enter a percentage from 1 to 85."));
-    return Number((Number(text) / 100).toFixed(4));
-  }
-
   return (
     <section>
       <h3>{t("Context budget")}</h3>
@@ -332,10 +296,7 @@ function ContextBudget({ settings }: { settings: EngineSettings }) {
           const patch = Object.fromEntries(
             contextBudgetFields
               .filter(({ field }) => values[field] !== saved[field])
-              .map(({ field, kind }) => [
-                field,
-                kind === "ratio" ? parseRatio(values[field]) : parseTokens(values[field]),
-              ]),
+              .map(({ field }) => [field, parseTokens(values[field])]),
           );
           await api.patchSettings(patch);
           invalidateQueryCache("settings");
@@ -343,21 +304,17 @@ function ContextBudget({ settings }: { settings: EngineSettings }) {
         }}
       >
         <div className="grid gap-3 sm:grid-cols-2">
-          {contextBudgetFields.map(({ field, label, kind, placeholder }) => {
-            const text = values[field].trim().replace(/%$/, "").trim();
-            const invalid = kind === "ratio" && text !== "" && !validPercent(text);
+          {contextBudgetFields.map(({ field, label, placeholder }) => {
             return (
-              <label key={field} className={kind === "ratio" ? "settings-percent" : undefined}>
+              <label key={field}>
                 {t(label)}
                 <input
                   name={field}
-                  inputMode={kind === "ratio" ? "decimal" : "numeric"}
+                  inputMode="numeric"
                   placeholder={placeholder}
-                  aria-invalid={invalid || undefined}
                   value={values[field]}
                   onChange={(event) => setValues({ ...values, [field]: event.target.value })}
                 />
-                {kind === "ratio" && <span aria-hidden="true">%</span>}
               </label>
             );
           })}

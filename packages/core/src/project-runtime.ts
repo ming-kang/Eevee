@@ -131,8 +131,7 @@ function routerModelChanged(previous: ProjectConfig, next: ProjectConfig): boole
 function workerCompactionChanged(previous: ProjectConfig, next: ProjectConfig): boolean {
   return (
     !deepEqualJson(defaultWorkerModel(previous), defaultWorkerModel(next)) ||
-    previous.limits.workerContextTokens !== next.limits.workerContextTokens ||
-    previous.limits.workerKeepRecentRatio !== next.limits.workerKeepRecentRatio
+    previous.limits.workerContextTokens !== next.limits.workerContextTokens
   );
 }
 
@@ -226,12 +225,14 @@ export class ProjectRuntime {
         createTicket: (input, context) => this.createTicket(input, context),
         updateTicket: (id, input, context) =>
           this.updateTicket(id, input, context, { by: "router" }),
-        sendTicket: (id, content, context) =>
-          this.sendTicket(id, content, context, { by: "router" }),
+        sendTicket: (id, content, callId, context) =>
+          this.sendTicket(id, content, context, { by: "router", callId }),
         contextDirs: this.#deps.contextDirs,
         extensions: this.#deps.extensions,
         taskManager: this.tasks,
-        onCompact: this.#compactionUsage.record,
+        snapshot: async (id, context, at) =>
+          (await this.#harness?.conversation(id, context))?.context(context, { at }),
+        onCompactionUsage: this.#compactionUsage.record,
         memory: this.#deps.openMemoryIndex ? () => this.#memory : undefined,
         onError: this.#deps.onError,
       });

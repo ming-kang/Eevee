@@ -159,6 +159,9 @@ test("schemas reject invalid ids, enums, and removed fields", () => {
   bad(ToolsSettingsSchema, { worker: { bash: "yes" } });
   bad(EngineSettingsSchema, { promptTemplates: [{ name: "a", content: "b" }] });
   bad(EngineSettingsPatchSchema, { promptTemplates: null });
+  bad(EngineSettingsSchema, { workerKeepRecentRatio: 0.1 });
+  bad(EngineSettingsPatchSchema, { workerKeepRecentRatio: 0.1 });
+  bad(EngineSettingsPatchSchema, { workerKeepRecentRatio: null });
   const dreamer = { provider: "custom", modelId: "dream" };
   ok(EngineSettingsSchema, { models: { dreamer } });
   ok(EngineSettingsPatchSchema, { models: { dreamer: null } });
@@ -834,6 +837,9 @@ test("ConfigBundle and PATCH schema contracts", () => {
     settings: { models: { dreamer: { provider: "custom", modelId: "dream" } } },
   };
   assert.deepEqual(parseConfigBackup(dreamerBackup), dreamerBackup);
+  const legacy = { ...bundle, settings: { ...dreamerBackup.settings, workerKeepRecentRatio: 0.2 } };
+  assert.deepEqual(parseConfigBackup(legacy), dreamerBackup);
+  assert.equal(legacy.settings.workerKeepRecentRatio, 0.2);
   const emptyRoleUsage = { totalTokens: 0, cost: 0 };
   ok(ProjectUsageResponseSchema, {
     projectId: "demo",

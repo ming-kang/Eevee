@@ -1,8 +1,5 @@
 export const DEFAULT_ROUTER_CONTEXT_TOKENS = 400_000;
 export const DEFAULT_WORKER_CONTEXT_TOKENS = 400_000;
-export const DEFAULT_KEEP_RECENT_RATIO = 0.1;
-export const MIN_CONTEXT_RATIO = 0.01;
-export const MAX_CONTEXT_RATIO = 0.85;
 const MODEL_CONTEXT_FRACTION = 0.85;
 
 export const ENV_VAR_NAME_PATTERN = "^[A-Za-z_][A-Za-z0-9_]*$";

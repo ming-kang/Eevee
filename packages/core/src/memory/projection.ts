@@ -1,5 +1,5 @@
 import type { Context } from "@earendil-works/chord/context";
-import type { Message, ToolCall, UserMessage } from "@earendil-works/pi-ai";
+import type { Message, UserMessage } from "@earendil-works/pi-ai";
 import {
   AssistantEntry,
   CompactionEntry,
@@ -12,7 +12,7 @@ import {
   UserEntry,
 } from "@earendil-works/pi-durable";
 import { parseFilePart, parseNoticeData, workerMessagePrefix } from "@eevee/protocol";
-import { NOTICE_ENTRY_KIND, ROUTER_RETRY_ENTRY_KIND } from "../docs.ts";
+import { NOTICE_ENTRY_KIND, ROUTER_RETRY_ENTRY_KIND, RouterDispatchEntry } from "../docs.ts";
 import { REPORT_BLOCK_SEPARATOR, ticketReportHeading } from "../notice.ts";
 import type { MemoryEvent, MemoryIndex } from "./records.ts";
 
@@ -84,20 +84,6 @@ function incoming(entry: EntryRecord, message: UserMessage): Exchange[] {
   });
 }
 
-function dispatch(
-  args: ToolCall["arguments"] | undefined,
-  entryId: number,
-  at: number,
-): Exchange | undefined {
-  if (
-    args?.action !== "send" ||
-    typeof args.ticketId !== "string" ||
-    typeof args.message !== "string"
-  )
-    return;
-  return { entryId, at, source: "dispatch", ticketId: args.ticketId, text: args.message };
-}
-
 export function assistantText(message: Message): string {
   if (
     message.role !== "assistant" ||
@@ -112,7 +98,7 @@ export function assistantText(message: Message): string {
 
 export class ExchangeStream {
   readonly #parts: Exchange[] = [];
-  readonly #sends = new Map<string, ToolCall["arguments"]>();
+  readonly #sends = new Map<string, { ticketId: string; text: string }>();
   readonly #events: Exchange[] = [];
 
   get pending(): boolean {
@@ -131,7 +117,12 @@ export class ExchangeStream {
 
   push(entry: EntryRecord): void {
     const message = entry.model?.[0];
-    if (CompactionEntry.is(entry)) {
+    if (RouterDispatchEntry.is(entry)) {
+      const { callId, ticketId, text, at } = entry.data;
+      this.#sends.delete(callId);
+      this.#flush();
+      this.#events.push({ entryId: entry.id, source: "dispatch", ticketId, text, at });
+    } else if (CompactionEntry.is(entry)) {
       this.#flush(entry.head);
     } else if (AssistantEntry.is(entry) && message?.role === "assistant") {
       const text = assistantText(message);
@@ -142,24 +133,29 @@ export class ExchangeStream {
         if (
           part.type === "toolCall" &&
           part.name === "ticket" &&
-          part.arguments.action === "send"
+          part.arguments.action === "send" &&
+          typeof part.arguments.ticketId === "string" &&
+          typeof part.arguments.message === "string"
         ) {
-          this.#sends.set(part.id, part.arguments);
+          this.#sends.set(part.id, {
+            ticketId: part.arguments.ticketId,
+            text: part.arguments.message,
+          });
         }
       }
       if (message.stopReason !== "toolUse") this.#flush();
     } else if (ToolResultEntry.is(entry) && message?.role === "toolResult") {
-      const args = this.#sends.get(message.toolCallId);
+      // Direct sends in older histories have no dispatch entry.
+      const send = this.#sends.get(message.toolCallId);
       this.#sends.delete(message.toolCallId);
-      const sends = (message.nestedCalls?.calls ?? []).flatMap((call) =>
-        call.status === "ok" && call.name === "ticket" && call.arguments ? [call.arguments] : [],
-      );
-      if (args && !message.isError && message.toolName === "ticket") sends.push(args);
-      for (const send of sends) {
-        const event = dispatch(send, entry.id, message.timestamp);
-        if (!event) continue;
+      if (send && !message.isError && message.toolName === "ticket") {
         this.#flush();
-        this.#events.push(event);
+        this.#events.push({
+          entryId: entry.id,
+          source: "dispatch",
+          at: message.timestamp,
+          ...send,
+        });
       }
     } else if (message?.role === "user") {
       this.#flush();

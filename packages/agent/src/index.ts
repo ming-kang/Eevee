@@ -36,8 +36,9 @@ export {
   CACHED_COMPACTION_EXTENSION,
   type CachedCompactionEvent,
   type CachedCompactionOptions,
-  type CheckpointBlocks,
+  type CheckpointProvider,
   type CompactionFileLists,
+  type ContextSnapshot,
   checkpointSummary,
   computeFileLists,
   createCachedCompactionExtension,
@@ -46,8 +47,6 @@ export {
   formatFileOperations,
   type KeptStart,
   keptStart,
-  type ReconstructedContext,
-  reconstructConversationMessages,
   summaryInstruction,
 } from "./extensions/cached-compaction/index.ts";
 export { createCodemodeExtension } from "./extensions/codemode/index.ts";

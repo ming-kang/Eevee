@@ -13,7 +13,7 @@ import {
   ROOT_CONVERSATION_ID,
 } from "@earendil-works/pi-durable";
 import type { ModelChoice } from "@eevee/agent";
-import { DEFAULT_KEEP_RECENT_RATIO, effectiveContextTokens } from "@eevee/protocol";
+import { effectiveContextTokens } from "@eevee/protocol";
 import type { McpToolSource } from "./mcp-source.ts";
 import { historyBudget } from "./memory/view.ts";
 import {
@@ -183,35 +183,6 @@ export async function reconfigureRoles(
   ]);
 }
 
-function compactionBudget(
-  window: number | undefined,
-  threshold: number,
-  keepRecentRatio: number,
-): CompactionSettings | null {
-  if (window === undefined || window <= 1) return null;
-  const usable = effectiveContextTokens(window, threshold);
-  return {
-    reserveTokens: window - usable,
-    keepRecentTokens: Math.max(0, Math.min(usable, Math.round(usable * keepRecentRatio))),
-    backgroundTokens: Math.floor(usable * 0.05),
-  };
-}
-
-function resolveCompactionSettings(options: {
-  readonly models: Models;
-  readonly model: ModelChoice | undefined;
-  readonly contextTokens: number;
-  readonly keepRecentRatio: number;
-  readonly settingsCompaction?: CompactionSettings;
-}): CompactionSettings | null | undefined {
-  if (options.settingsCompaction !== undefined) return undefined;
-  const contextWindow =
-    options.model === undefined
-      ? undefined
-      : options.models.getModel(options.model.provider, options.model.modelId)?.contextWindow;
-  return compactionBudget(contextWindow, options.contextTokens, options.keepRecentRatio);
-}
-
 export function resolveRouterCompactionSettings(options: {
   readonly models: Models;
   readonly model: ModelChoice | undefined;
@@ -234,14 +205,20 @@ export function resolveWorkerCompactionSettings(options: {
   readonly models: Models;
   readonly model: ModelChoice | undefined;
   readonly workerContextTokens: number;
-  readonly workerKeepRecentRatio?: number;
   readonly settingsCompaction?: CompactionSettings;
 }): CompactionSettings | null | undefined {
-  return resolveCompactionSettings({
-    ...options,
-    contextTokens: options.workerContextTokens,
-    keepRecentRatio: options.workerKeepRecentRatio ?? DEFAULT_KEEP_RECENT_RATIO,
-  });
+  if (options.settingsCompaction !== undefined) return undefined;
+  const contextWindow =
+    options.model === undefined
+      ? undefined
+      : options.models.getModel(options.model.provider, options.model.modelId)?.contextWindow;
+  if (contextWindow === undefined || contextWindow <= 1) return null;
+  const usable = effectiveContextTokens(contextWindow, options.workerContextTokens);
+  return {
+    reserveTokens: contextWindow - usable,
+    keepRecentTokens: 0,
+    backgroundTokens: Math.floor(usable * 0.05),
+  };
 }
 
 function sameCompactionSettings(

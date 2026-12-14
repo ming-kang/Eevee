@@ -56,7 +56,6 @@ export class WorkerLauncher {
       models: this.#deps.models(),
       model,
       workerContextTokens: limits.workerContextTokens,
-      workerKeepRecentRatio: limits.workerKeepRecentRatio,
       ...(this.#deps.settingsCompaction === undefined
         ? {}
         : { settingsCompaction: this.#deps.settingsCompaction }),

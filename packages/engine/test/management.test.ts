@@ -444,6 +444,25 @@ test("saved settings and backups preserve an optional Dreamer model until it is 
   });
 });
 
+test("stored Worker retention ratios are discarded without blocking projects or dropping settings", async () => {
+  await withTestEngine(async ({ client, engine, dir }) => {
+    const settings = {
+      maxActiveWorkers: 2,
+      workerContextTokens: 12_000,
+      routerInstructions: "Keep this setting",
+    };
+    engine.store.setKv(KV_SETTINGS, { ...settings, workerKeepRecentRatio: 0.2 });
+    assert.deepEqual(await client.getSettings(), settings);
+    const projectId = (await client.createProject({ title: "Legacy", workspaces: [dir] })).project
+      .id;
+    await engine.openProject(projectId);
+    assert.deepEqual(await client.patchSettings({ backgroundAfterMs: 25 }), {
+      ...settings,
+      backgroundAfterMs: 25,
+    });
+  });
+});
+
 test("Dreamer model resolution requires a setting instead of inheriting main model defaults", async () => {
   await withTempDir(async (dir) => {
     const store = EngineStore.open(join(dir, "engine.db"));

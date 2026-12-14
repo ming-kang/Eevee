@@ -1,5 +1,6 @@
-import { contentText, type Message, type ToolResultMessage } from "@earendil-works/pi-ai";
-import { CompactionEntry, type EntryRecord, SystemEntry } from "@earendil-works/pi-durable";
+import { contentText, type Message } from "@earendil-works/pi-ai";
+import { CompactionEntry, type EntryRecord } from "@earendil-works/pi-durable";
+import { recordedFileOps } from "../../shared/file-ops.ts";
 import { isRecord } from "../../shared/guards.ts";
 
 export type FileOperations = {
@@ -18,133 +19,6 @@ export type KeptStart = {
   readonly fromEnd: number;
   readonly count: number;
 };
-
-export type ReconstructedContext = {
-  readonly messages: Message[];
-  readonly keptMessages: Message[];
-};
-
-const EXCLUDED_STOP_REASONS = new Set(["aborted", "error", "deferred"]);
-const MISSING_RESULT_TEXT = "Tool result unavailable: history ends before this call completed.";
-
-type Edit = NonNullable<EntryRecord["edits"]>[number];
-
-function contributeEntry(entry: EntryRecord, edit: Edit | undefined): readonly Message[] {
-  if (edit?.action === "omit") return [];
-  const contributed = edit?.action === "replace" ? edit.messages : (entry.model ?? []);
-  return contributed.filter(
-    (message) => message.role !== "assistant" || !EXCLUDED_STOP_REASONS.has(message.stopReason),
-  );
-}
-
-function missingResult(call: { id: string; name: string }, timestamp: number): ToolResultMessage {
-  return {
-    role: "toolResult",
-    toolCallId: call.id,
-    toolName: call.name,
-    content: [{ type: "text", text: MISSING_RESULT_TEXT }],
-    isError: true,
-    details: { reason: "missing_result" },
-    timestamp,
-  };
-}
-
-function orderToolResults(messages: readonly Message[]): Message[] {
-  const ordered: Message[] = [];
-  for (let index = 0; index < messages.length; index++) {
-    const message = messages[index] as Message;
-    if (message.role === "toolResult") continue;
-    ordered.push(message);
-    if (message.role !== "assistant") continue;
-    const calls = message.content.filter((content) => content.type === "toolCall");
-    if (calls.length === 0) continue;
-    const results = new Map<string, number>();
-    for (
-      let next = index + 1;
-      next < messages.length && (messages[next] as Message).role !== "assistant";
-      next++
-    ) {
-      const candidate = messages[next] as Message;
-      if (candidate.role === "toolResult" && !results.has(candidate.toolCallId)) {
-        results.set(candidate.toolCallId, next);
-      }
-    }
-    for (const call of calls) {
-      const resultIndex = results.get(call.id);
-      ordered.push(
-        resultIndex === undefined
-          ? missingResult(call, message.timestamp)
-          : (messages[resultIndex] as Message),
-      );
-    }
-  }
-  return ordered;
-}
-
-function carriesSystemMessage(entry: EntryRecord): boolean {
-  const isSystem = (message: Message) => message.role === "system";
-  return (
-    (entry.model?.some(isSystem) ?? false) ||
-    (entry.edits?.some((edit) => edit.action === "replace" && edit.messages.some(isSystem)) ??
-      false)
-  );
-}
-
-function findBaseline(
-  head: EntryRecord | undefined,
-  entries: readonly EntryRecord[],
-): Message | null | undefined {
-  for (const entry of entries) {
-    if (head !== undefined && entry.id <= head.id) continue;
-    if (SystemEntry.is(entry))
-      return entry.model?.find((message) => message.role === "system") ?? null;
-    if (head === undefined && carriesSystemMessage(entry)) return null;
-  }
-  return undefined;
-}
-
-function leadWithSystem(messages: Message[], baseline: Message | null | undefined): Message[] {
-  const index = messages.findIndex((message) => message.role === "system");
-  if (index <= 0) return messages;
-  const system = messages[index] as Message;
-  if (system !== baseline && messages.slice(0, index).some((message) => message.role !== "user")) {
-    return messages;
-  }
-  return [system, ...messages.slice(0, index), ...messages.slice(index + 1)];
-}
-
-// Mirrors pi-durable's deriveRange so the prefix matches the last request byte-for-byte for cache hits.
-export function reconstructConversationMessages(
-  summarizedEntries: readonly EntryRecord[],
-  keptEntries: readonly EntryRecord[],
-): ReconstructedContext {
-  const first = summarizedEntries[0];
-  const head = first?.head !== undefined ? first : undefined;
-  const byId = new Map<number, EntryRecord>();
-  for (const entry of [...summarizedEntries, ...keptEntries]) byId.set(entry.id, entry);
-  const edits = new Map<number, Edit>();
-  for (const entry of [...byId.values()].sort((a, b) => a.id - b.id)) {
-    for (const edit of entry.edits ?? []) edits.set(edit.target, edit);
-  }
-  const summarizedIds = new Set(summarizedEntries.map((entry) => entry.id));
-  const activeSummarized = summarizedEntries;
-  const activeKept = keptEntries
-    .filter((entry) => entry.head === undefined && !summarizedIds.has(entry.id))
-    .sort((a, b) => a.id - b.id);
-  const active = [...activeSummarized, ...activeKept];
-  const contributions = active.map((entry) => contributeEntry(entry, edits.get(entry.id)));
-  const ordered = orderToolResults(contributions.flat());
-  const baseline = findBaseline(head, active);
-  const messages = leadWithSystem(ordered, baseline);
-  const keptMessages = activeKept.flatMap((entry) => [
-    ...contributeEntry(entry, edits.get(entry.id)),
-  ]);
-  return { messages, keptMessages };
-}
-
-function sameMessage(candidate: Message, message: Message): boolean {
-  return candidate === message || JSON.stringify(candidate) === JSON.stringify(message);
-}
 
 function argumentText(value: unknown, key?: string): string[] {
   if (typeof value === "string") {
@@ -179,22 +53,14 @@ function messagePreview(message: Message): string | undefined {
   return text.length > 400 ? `${text.slice(0, 400)}…` : text;
 }
 
-// Falls back to the last structurally equal message so repeated earlier content cannot shift the boundary backward.
 export function keptStart(
   conversation: readonly Message[],
   keptMessages: readonly Message[],
 ): KeptStart | undefined {
-  let at = -1;
-  for (const message of keptMessages) {
-    if (messagePreview(message) === undefined) continue;
-    const byRef = conversation.indexOf(message);
-    at =
-      byRef !== -1
-        ? byRef
-        : conversation.findLastIndex((candidate) => sameMessage(candidate, message));
-    if (at !== -1) break;
-  }
-  if (at === -1) return undefined;
+  const first = keptMessages.find((message) => message.role !== "system");
+  if (!first) return undefined;
+  const at = conversation.indexOf(first);
+  if (at < 0) return undefined;
   const previews = conversation.slice(at).map(messagePreview);
   const text = previews[0];
   if (text === undefined) return undefined;
@@ -207,7 +73,7 @@ export function keptStart(
 
 function summaryScope(kept: KeptStart | undefined): string {
   if (kept === undefined) {
-    return "Write a structured context checkpoint summary of the conversation above. Another LLM will continue the task from your summary, followed by the most recent messages, which will remain in context verbatim.";
+    return "Write a handoff summary of the conversation above. More recent messages are retained separately.";
   }
   const repeated =
     kept.fromEnd > 1
@@ -216,7 +82,7 @@ function summaryScope(kept: KeptStart | undefined): string {
   const toolCalls = kept.text.includes("[tool call: ")
     ? " Tool calls are written as [tool call: name arguments]."
     : "";
-  return `Write a structured context checkpoint summary of the earlier part of this conversation. Another LLM will continue the task from your summary, followed by the last ${kept.count} messages, which will remain in context verbatim.
+  return `Write a handoff for the earlier history. The last ${kept.count} messages will remain in context verbatim.
 
 The retained messages begin with the message that starts with this text.${repeated}${toolCalls}
 
@@ -224,7 +90,7 @@ The retained messages begin with the message that starts with this text.${repeat
 ${kept.text}
 </kept-start>
 
-Summarize only the messages before that boundary, as if the conversation had ended immediately before it. Work occurring at or after the boundary has not happened as far as this summary is concerned: do not list it as completed. If it was already planned, include it under Next Steps instead.`;
+Summarize only what happened BEFORE that boundary. Do not infer later results or mark planned work as completed.`;
 }
 
 export function summaryInstruction(
@@ -239,43 +105,28 @@ export function summaryInstruction(
     carried.length > 0
       ? ` The ${carried.map((tag) => `<${tag}>`).join(", ")} blocks are added before your summary verbatim; do not restate them.`
       : "";
+  const goal = carried.includes("ticket")
+    ? "The next Worker will resume this Ticket."
+    : "Preserve the current goal and outstanding requests.";
   return `Stop working on the current task. Do not call any tools.
 
 ${summaryScope(kept)}
 
-If the conversation contains an earlier checkpoint summary, fold its still-relevant facts into this summary and update its progress and next steps.
+${goal}${blocks} File lists are supplied separately. Carry forward still-relevant constraints and corrections from earlier handoffs. Do not copy source code, file contents or routine output.
 
-Your summary is all that will remain of this part of the conversation. Spend it on what cannot be recovered with tools: decisions and their reasons, approaches that failed and why, open questions, unverified assumptions, and where the work stands. Do not copy file contents, code, or command output that can be read again; name the paths, symbols, and commands instead.${blocks} File lists are added automatically.
+## Current State
+What actually changed, where work stopped, and essential paths or identifiers.
 
-Use exactly this structure:
+## Decisions & Failed Approaches
+Why this approach was chosen. What failed and why.
 
-## Goal
-[What the user is trying to accomplish. Include multiple goals if applicable.]
+## Verification
+Checks run and actual results. Distinguish implemented from verified, started from finished.
 
-## Constraints & Preferences
-- [Requirements and preferences in effect, and which earlier ones were superseded]
-- [Use "(none)" when appropriate]
+## Continuation
+Immediate next action, blockers and open questions. If interrupted mid-task, say exactly where to resume.
 
-## Progress
-### Done
-- [x] [Work completed]
-
-### In Progress
-- [ ] [Work underway]
-
-### Blocked
-- [Issues preventing progress, or "(none)"]
-
-## Key Decisions
-- **[Decision]**: [Rationale]
-
-## Next Steps
-1. [Ordered steps needed to continue]
-
-## Critical Context
-- [Details needed to continue that are hard to recover: identifiers, commands, error messages, key results]
-
-Be concise; even a long session rarely needs more than about 1,500 words. Keep exact file paths, symbols, commands, and error messages. Return only the summary.${focus}`;
+Return only the handoff. Keep it concise and omit empty sections.${focus}`;
 }
 
 function parseFileBlock(text: string, tag: string): string[] {
@@ -329,6 +180,9 @@ export function extractFileOps(entries: readonly EntryRecord[]): FileOperations 
       } else if (message.role === "toolResult") {
         const call = pending.get(message.toolCallId);
         pending.delete(message.toolCallId);
+        if (message.toolName === "codemode") {
+          for (const op of recordedFileOps(message.details)) addFileOp(fileOps, op.name, op.path);
+        }
         if (!message.isError && call?.name === message.toolName) {
           addFileOp(fileOps, call.name, call.path);
         }

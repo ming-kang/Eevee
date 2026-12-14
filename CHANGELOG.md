@@ -6,8 +6,8 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 
 ### Changed
 - Workers can choose direct tools or Code Mode without a mandatory discovery step. Tool guidance follows the enabled tools.
-- With the default 400K context budget on a 1M model, Workers start background compaction at 380K and keep about 40K of recent messages.
-- A Worker's compaction summary starts with its Ticket, your and the Router's messages word for word, and any background tasks still running. The rest covers decisions, failed attempts and where the work stands, instead of code and output that can be read again.
+- With a 400K working context, Workers start background compaction at about 380K. They keep the latest message boundary and everything added while summarizing, without a separate retention setting.
+- Workers resume with their Ticket, recent instructions from you and the Router, and running tasks, even after a fallback summary. The handoff distinguishes completed work from pending checks.
 - The Router remembers exchanges with you and Workers, including dispatches, questions, Inbox responses and reports. Use the optional Dreamer model to organize them by topic. Less important episodes fade from context but the Router can still search and read the original exchanges.
 - The Router refreshes history at the context limit or after a long pause with heavy tool output. At the default 400K limit, it targets 40K of history including recent messages, open Tickets, pending Inbox items and running tasks.
 
@@ -17,6 +17,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 ### Fixed
 - Small context windows no longer start background compaction after nearly every file read.
 - Whole-file writes now reject stale reads instead of silently replacing another Worker's changes. Targeted edits can still merge independent changes.
+- Code Mode file changes now appear in Worker reports and handoffs. The Router also remembers messages dispatched through Code Mode.
 
 ## [0.0.4] - 2026-12-13
 

@@ -1,6 +1,5 @@
 import { DEFAULT_BACKGROUND_AFTER_MS, type ModelChoice } from "@eevee/agent";
 import {
-  DEFAULT_KEEP_RECENT_RATIO,
   DEFAULT_ROUTER_CONTEXT_TOKENS,
   DEFAULT_WORKER_CONTEXT_TOKENS,
   type ModelProfilesDocument,
@@ -13,7 +12,6 @@ export type ProjectLimits = {
   readonly backgroundAfterMs: number;
   readonly routerContextTokens: number;
   readonly workerContextTokens: number;
-  readonly workerKeepRecentRatio: number;
 };
 
 export const PROJECT_LIMIT_KEYS = [
@@ -21,7 +19,6 @@ export const PROJECT_LIMIT_KEYS = [
   "backgroundAfterMs",
   "routerContextTokens",
   "workerContextTokens",
-  "workerKeepRecentRatio",
 ] as const satisfies readonly (keyof ProjectLimits)[];
 
 export const DEFAULT_PROJECT_LIMITS: ProjectLimits = {
@@ -29,7 +26,6 @@ export const DEFAULT_PROJECT_LIMITS: ProjectLimits = {
   backgroundAfterMs: DEFAULT_BACKGROUND_AFTER_MS,
   routerContextTokens: DEFAULT_ROUTER_CONTEXT_TOKENS,
   workerContextTokens: DEFAULT_WORKER_CONTEXT_TOKENS,
-  workerKeepRecentRatio: DEFAULT_KEEP_RECENT_RATIO,
 };
 
 export type ProjectLimitsLayer = {

@@ -847,7 +847,6 @@ test("HTTP controls: settings patch, project merge and context settings, env val
           models: { dreamer: null },
           routerContextTokens: 360_000,
           workerContextTokens: 320_000,
-          workerKeepRecentRatio: 0.1,
         });
         assert.equal(patchedContext.models?.dreamer, undefined);
         assert.equal(patchedContext.workerContextTokens, 320_000);
@@ -857,15 +856,9 @@ test("HTTP controls: settings patch, project merge and context settings, env val
         );
         const resetWorker = await client.patchSettings({ workerContextTokens: null });
         assert.equal(resetWorker.workerContextTokens, undefined);
-        assert.equal(resetWorker.workerKeepRecentRatio, 0.1);
         assert.equal(
-          (await client.patchSettings({ workerKeepRecentRatio: null })).workerKeepRecentRatio,
-          undefined,
-        );
-        await client.patchSettings({ workerKeepRecentRatio: 0.2 });
-        assert.equal(
-          (await client.patchSettings({ workerContextTokens: 1000 })).workerKeepRecentRatio,
-          0.2,
+          (await client.patchSettings({ workerContextTokens: 1000 })).workerContextTokens,
+          1000,
         );
         assert.equal(
           (await client.patchSettings({ routerInstructions: null })).routerInstructions,

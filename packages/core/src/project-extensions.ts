@@ -2,7 +2,8 @@ import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context"
 import type { Usage } from "@earendil-works/pi-ai";
 import type { Extension, Harness, Registry } from "@earendil-works/pi-durable";
 import {
-  type CachedCompactionEvent,
+  type CachedCompactionOptions,
+  type ContextSnapshot,
   createBaseExtension,
   createCachedCompactionExtension,
   createCodemodeExtension,
@@ -12,9 +13,9 @@ import {
   type TaskManager,
 } from "@eevee/agent";
 import type { CreateTicketRequest, Ticket, UpdateTicketRequest } from "@eevee/protocol";
-import { compactionCheckpoint } from "./compaction-checkpoint.ts";
+import { createCompactionCheckpoints } from "./compaction-checkpoint.ts";
 import { CompactionUsageDoc } from "./docs.ts";
-import { createRouterExtension } from "./extensions/router.ts";
+import { createRouterExtension, type RouterTicketDeps } from "./extensions/router.ts";
 import { createWorkerExtension } from "./extensions/worker.ts";
 import { createMemoryExtension } from "./memory/extension.ts";
 import type { RouterMemory } from "./memory/runtime.ts";
@@ -24,7 +25,7 @@ import { SerialPass } from "./serial-pass.ts";
 import { accumulateUsage } from "./usage.ts";
 
 export type CompactionUsageTracker = {
-  record(event: CachedCompactionEvent): void;
+  record: NonNullable<CachedCompactionOptions["onUsage"]>;
   idle(): Promise<void>;
   flushAndClose(): Promise<void>;
 };
@@ -56,11 +57,8 @@ export function createCompactionUsageTracker(
         },
   );
   return {
-    record: (event) => {
-      pending.push({
-        modelKey: `${event.model.provider}/${event.model.modelId}`,
-        usage: event.usage,
-      });
+    record: (model, usage) => {
+      pending.push({ modelKey: `${model.provider}/${model.modelId}`, usage });
       pass.request();
     },
     idle: () => pass.idle(),
@@ -83,15 +81,17 @@ export type ProjectExtensionsOptions = {
     input: UpdateTicketRequest,
     context: Context,
   ) => Promise<Ticket>;
-  readonly sendTicket: (id: string, content: string, context: Context) => Promise<Ticket>;
+  readonly sendTicket: RouterTicketDeps["send"];
   readonly contextDirs: OpenProjectDeps["contextDirs"];
   readonly extensions: OpenProjectDeps["extensions"];
   readonly taskManager: TaskManager;
-  readonly onCompact: (event: CachedCompactionEvent) => void;
+  readonly snapshot: ContextSnapshot;
+  readonly onCompactionUsage: CompactionUsageTracker["record"];
 };
 
 export function installProjectExtensions(options: ProjectExtensionsOptions): void {
   const { config } = options;
+  const { checkpoint, restoreWorker } = createCompactionCheckpoints(options.snapshot);
   const extensions: Extension[] = [
     createBaseExtension({
       ...options.contextDirs,
@@ -116,8 +116,9 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
         ]
       : []),
     createCachedCompactionExtension({
-      onCompact: options.onCompact,
-      checkpoint: compactionCheckpoint,
+      onUsage: options.onCompactionUsage,
+      checkpoint,
+      snapshot: options.snapshot,
     }),
     createRouterExtension({
       config,
@@ -125,7 +126,7 @@ export function installProjectExtensions(options: ProjectExtensionsOptions): voi
       update: options.updateTicket,
       send: options.sendTicket,
     }),
-    createWorkerExtension({ config }),
+    createWorkerExtension({ config, restoreCheckpoint: restoreWorker }),
     ...(options.extensions ?? []),
   ];
   for (const extension of extensions) options.registry.install(extension);

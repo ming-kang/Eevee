@@ -7,6 +7,7 @@ import {
   defineTool,
   type EntryId,
   type EntryRecord,
+  type GenerationHooks,
   GenerationTask,
   hook,
   hookTask,
@@ -29,7 +30,10 @@ import {
 import { finishWorkerRunInTx } from "../worker-report.ts";
 import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
 
-export function createWorkerExtension(deps: { readonly config: () => ProjectConfig }) {
+export function createWorkerExtension(deps: {
+  readonly config: () => ProjectConfig;
+  readonly restoreCheckpoint: GenerationHooks["beforeRequest"];
+}) {
   const ticketTool = withToolPromptMeta(
     defineTool({
       name: "ticket",
@@ -193,6 +197,7 @@ export function createWorkerExtension(deps: { readonly config: () => ProjectConf
     tasks: [reportTask],
     hooks: [
       hook(GenerationTask, {
+        beforeRequest: deps.restoreCheckpoint,
         afterRun: (run) => ({
           tasks: [hookTask(reportTask, { answer: run.answer, first: run.first })],
         }),

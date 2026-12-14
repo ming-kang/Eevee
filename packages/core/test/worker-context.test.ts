@@ -39,7 +39,14 @@ test("a 32K Worker reads four files without summarizing each result, then compac
     },
     responses: fauxResponses((ctx) => {
       const last = lastNonSystem(ctx);
-      if (last?.role === "user" && messageText(last).includes("<kept-start>")) {
+      if (
+        last?.role === "user" &&
+        messageText(last).startsWith("Stop working on the current task.")
+      ) {
+        assert.doesNotMatch(
+          ctx.messages.map(messageText).join("\n"),
+          /Continue with extra context/,
+        );
         summaries++;
         return reply("Early work was summarized.");
       }
@@ -71,14 +78,18 @@ test("a 32K Worker reads four files without summarizing each result, then compac
     await project.tickets.send(ticket.id, `Continue with extra context: ${"x".repeat(60_000)}`);
     await waitFor(() => isProjectQuiet(project), "threshold compaction and report");
     assert.equal(summaries, 1);
-    assert.equal((await compactions()).length, 1);
+    const checkpoints = await compactions();
+    assert.equal(checkpoints.length, 1);
+    const handoff = checkpoints[0]?.model?.map(messageText).join("") ?? "";
+    assert.match(handoff, /Early work was summarized\./);
+    assert.match(handoff, /<read-files>\na\.ts\nb\.ts\nc\.ts\nd\.ts\n<\/read-files>/);
     assert.equal((await project.tickets.get(ticket.id)).status, "review");
   } finally {
     await f.close();
   }
 });
 
-test("only Workers compact early; Router keeps one fifth of its history budget", () => {
+test("Workers keep no fixed recent history; Router keeps one fifth of its history budget", () => {
   const models = createModels();
   const faux = fauxProvider({ models: [{ id: "wide", contextWindow: 1_000_000 }] });
   models.setProvider(faux.provider);
@@ -86,11 +97,10 @@ test("only Workers compact early; Router keeps one fifth of its history budget",
   const worker = resolveWorkerCompactionSettings({
     ...base,
     workerContextTokens: 10_000,
-    workerKeepRecentRatio: 0.85,
   });
   assert.deepEqual(worker, {
     reserveTokens: 990_000,
-    keepRecentTokens: 8500,
+    keepRecentTokens: 0,
     backgroundTokens: 500,
   });
   const router = resolveRouterCompactionSettings({ ...base, routerContextTokens: 10_000 });
@@ -255,7 +265,7 @@ for (const native of [false, true]) {
   });
 }
 
-test("1M respects both 400K defaults with separate Router and Worker retention", async () => {
+test("1M respects both 400K defaults and propagates Worker budget updates", async () => {
   const f = await openTestProject({
     faux: fauxProvider({ models: [{ id: "faux-1", contextWindow: 1_048_576 }] }),
     responses: fauxResponses(() => reply("OK")),
@@ -270,16 +280,20 @@ test("1M respects both 400K defaults with separate Router and Worker retention",
     );
     assert.ok(worker);
     const policy = async () => (await worker.agent(BACKGROUND_CONTEXT)).compaction;
-    const expected = { reserveTokens: 648_576, backgroundTokens: 20_000, keepRecentTokens: 40_000 };
+    const expected = { reserveTokens: 648_576, backgroundTokens: 20_000, keepRecentTokens: 0 };
     const routerBudget = { ...expected, keepRecentTokens: 8_000, backgroundTokens: 0 };
     assert.deepEqual(await policy(), expected);
     assert.deepEqual((await project.root.agent(BACKGROUND_CONTEXT)).compaction, routerBudget);
     config.update((current) => ({
       ...current,
-      limits: { ...current.limits, workerKeepRecentRatio: 0.2 },
+      limits: { ...current.limits, workerContextTokens: 200_000 },
     }));
     await project.configApplied();
-    assert.deepEqual(await policy(), { ...expected, keepRecentTokens: 80_000 });
+    assert.deepEqual(await policy(), {
+      reserveTokens: 848_576,
+      backgroundTokens: 10_000,
+      keepRecentTokens: 0,
+    });
     assert.deepEqual((await project.root.agent(BACKGROUND_CONTEXT)).compaction, routerBudget);
   } finally {
     await f.close();

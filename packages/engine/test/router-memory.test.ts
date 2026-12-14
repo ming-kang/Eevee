@@ -111,6 +111,122 @@ test("recall sees settled events during a tool turn and refresh preserves text o
   });
 });
 
+test("Router records exact direct and Code Mode dispatches once and rebuilds their original order", async () => {
+  await withTempDir(async (dir) => {
+    let projectId = "";
+    let ticketId = "";
+    let path = "";
+    const direct = `Direct dispatch original\n${"d".repeat(240)}\nDirect tail`;
+    const nested = `Nested dispatch original\n${"n".repeat(240)}\nNested tail`;
+    const userOnly = "A user-sent Worker message is not a Router dispatch.";
+    const failed = "A failed send must not become a dispatch.";
+    const recalls: string[] = [];
+    const faux = fauxProvider({ models: [{ id: MODEL_ID }] });
+    const readAll = () => ask({ action: "read", range: "0", around: "20" });
+    const responseFactory: FauxResponseFactory = (ctx) => {
+      const last = lastMessage(ctx);
+      const text = last ? messageText(last) : "";
+      if (last?.role === "toolResult") {
+        if (last.toolName === "memory") {
+          recalls.push(text);
+          return reply("Recalled.");
+        }
+        if (last.toolName === "codemode" || (last.toolName === "ticket" && !last.isError)) {
+          return readAll();
+        }
+        return reply("Failed as expected.");
+      }
+      if (text === "Fail a send") {
+        return reply(
+          [fauxToolCall("ticket", { action: "send", ticketId: "tk-missing", message: failed })],
+          { stopReason: "toolUse" },
+        );
+      }
+      if (text === "Dispatch directly") {
+        return reply([fauxToolCall("ticket", { action: "send", ticketId, message: direct })], {
+          stopReason: "toolUse",
+        });
+      }
+      if (text === "Dispatch through Code Mode") {
+        return reply(
+          [
+            fauxToolCall("codemode", {
+              code: `await tools.ticket(${JSON.stringify({ action: "send", ticketId, message: nested })}); throw new Error("later failure");`,
+            }),
+          ],
+          { stopReason: "toolUse" },
+        );
+      }
+      if (text === "Recall") return readAll();
+      if (text === direct || text === nested || text === userOnly) return reply("Worker finished.");
+      return reply("Okay.");
+    };
+    const options = { dir, faux, responseFactory };
+    const occurrences = (text: string, value: string) => text.split(value).length - 1;
+    await withTestEngine(async ({ engine, client }) => {
+      projectId = (
+        await client.createProject({
+          title: "Dispatches",
+          workspaces: [dir],
+          tools: { router: { codemode: true } },
+        })
+      ).project.id;
+      const project = await engine.openProject(projectId);
+      ticketId = (await client.createTicket(projectId, { title: "Long messages" })).ticket.id;
+      const storageId = engine.store.getProjectStorageId(projectId);
+      assert.ok(storageId);
+      path = projectPaths(engine.layout, storageId).memoryIndex;
+
+      await talk(project, "Fail a send");
+      await talk(project, "Dispatch directly");
+      assert.match(recalls.at(-1) ?? "", new RegExp(direct));
+      await talk(project, "Dispatch through Code Mode");
+      const beforeRebuild = recalls.at(-1) ?? "";
+      assert.ok(beforeRebuild.includes(nested), beforeRebuild);
+      assert.equal(occurrences(beforeRebuild, direct), 1);
+      assert.equal(occurrences(beforeRebuild, nested), 1);
+      assert.ok(beforeRebuild.indexOf(direct) < beforeRebuild.indexOf(nested));
+      assert.doesNotMatch(beforeRebuild, new RegExp(failed));
+
+      await project.tickets.send(ticketId, userOnly);
+      await talk(project, "Recall");
+      assert.doesNotMatch(recalls.at(-1) ?? "", new RegExp(userOnly));
+      const entries = await project.root.entries({ order: "ascending" }, 200, undefined, context);
+      const facts = entries.items.filter((entry) => entry.kind === "eevee.router-dispatch");
+      assert.equal(facts.length, 2);
+      const data = facts.map(
+        (entry) => entry.data as { ticketId: string; text: string; at: number },
+      );
+      assert.deepEqual(
+        data.map((fact) => ({ ticketId: fact.ticketId, text: fact.text })),
+        [
+          { ticketId, text: direct },
+          { ticketId, text: nested },
+        ],
+      );
+      assert.ok(facts.every((entry) => entry.model === undefined));
+      assert.ok(data.every((fact) => typeof fact.at === "number"));
+      const codeResult = entries.items
+        .flatMap((entry) => entry.model ?? [])
+        .find((message) => message.role === "toolResult" && message.toolName === "codemode");
+      assert.ok(codeResult?.role === "toolResult");
+      assert.equal(codeResult.isError, true);
+    }, options);
+
+    await rm(path);
+    await withTestEngine(async ({ engine }) => {
+      const project = await engine.openProject(projectId);
+      await talk(project, "Recall");
+      const rebuilt = recalls.at(-1) ?? "";
+      assert.ok(rebuilt.includes(direct));
+      assert.ok(rebuilt.includes(nested));
+      assert.equal(occurrences(rebuilt, direct), 1);
+      assert.equal(occurrences(rebuilt, nested), 1);
+      assert.ok(rebuilt.indexOf(direct) < rebuilt.indexOf(nested));
+    }, options);
+  });
+});
+
 test("optional Dreamer publishes from original exchanges, compaction uses the view locally, and rebuilding reuses episodes", async () => {
   await withTempDir(async (dir) => {
     const faux = fauxProvider({

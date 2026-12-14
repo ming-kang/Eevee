@@ -34,7 +34,6 @@ export type StartForegroundEngineOptions = {
   readonly backgroundAfterMs?: number;
   readonly routerContextTokens?: number;
   readonly workerContextTokens?: number;
-  readonly workerKeepRecentRatio?: number;
   readonly recoverProjects?: boolean;
   readonly onRecoveryError?: (error: unknown) => void;
   readonly onShutdown?: () => void;
@@ -138,7 +137,6 @@ async function startEngine(
     backgroundAfterMs: options.backgroundAfterMs,
     routerContextTokens: options.routerContextTokens,
     workerContextTokens: options.workerContextTokens,
-    workerKeepRecentRatio: options.workerKeepRecentRatio,
     onReport: options.onReport,
     onPumpError: options.onPumpError,
   });

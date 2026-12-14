@@ -81,7 +81,7 @@ test("all built-in Eevee tools expose cross-provider strict-compatible object pa
       throw new Error("unused");
     },
   });
-  const worker = createWorkerExtension({ config });
+  const worker = createWorkerExtension({ config, restoreCheckpoint: () => undefined });
   const coding = createCodingToolsExtension({ powerShell: true, searchTools: true });
   const readonlyTools = createReadonlyToolsExtension();
   const tasks = createTasksExtension();

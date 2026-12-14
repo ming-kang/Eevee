@@ -16,24 +16,25 @@ import {
   type TranscriptContext,
   type UserMessage,
 } from "@earendil-works/pi-ai";
-import {
-  CompactionEntry,
-  type EntryId,
-  type EntryRecord,
-  SystemEntry,
-} from "@earendil-works/pi-durable";
+import { CompactionEntry, type EntryId, type EntryRecord } from "@earendil-works/pi-durable";
 import {
   CACHED_COMPACTION_EXTENSION,
   type CachedCompactionEvent,
+  type CachedCompactionOptions,
   checkpointSummary,
   createCachedCompactionExtension,
   createCodingToolsExtension,
   extractFileOps,
   keptStart,
-  reconstructConversationMessages,
   summaryInstruction,
 } from "../src/index.ts";
-import { createTestHarness, runTurn } from "./harness.ts";
+import {
+  createTestHarness,
+  runTurn,
+  type TestHarness,
+  type TestHarnessOptions,
+  waitFor,
+} from "./harness.ts";
 
 function userMsg(text: string, timestamp = 1): UserMessage {
   return { role: "user", content: [{ type: "text", text }], timestamp };
@@ -196,6 +197,10 @@ test("summaryInstruction embeds the kept-start block, kept count, and user focus
   assert.equal(block, "[tool call: read a.ts]");
   assert.match(prompt, /\b4\b/);
   assert.ok(prompt.includes("keep error traces"));
+  assert.match(
+    prompt,
+    /## Current State[\s\S]*## Decisions & Failed Approaches[\s\S]*## Verification[\s\S]*## Continuation/,
+  );
 });
 
 test("extractFileOps and checkpointSummary track direct and prior compaction files", () => {
@@ -249,79 +254,30 @@ test("extractFileOps and checkpointSummary track direct and prior compaction fil
   );
 });
 
-test("reconstructConversationMessages mirrors leadWithSystem, edits, tool ordering, and head dedupe", () => {
-  const baseSys = systemMsg("base prompt", 2);
-  const u1 = userMsg("turn 1", 1);
-  const a1 = assistantMsg(
-    [
-      { type: "toolCall", id: "c1", name: "read", arguments: { path: "x.ts" } },
-      { type: "toolCall", id: "c2", name: "read", arguments: { path: "y.ts" } },
-    ],
-    "toolUse",
-    3,
-  );
-  const tr2 = toolResultMsg("c2", "read", "y", undefined, 4);
-  const droppedErr = assistantMsg([{ type: "text", text: "boom" }], "error", 5);
-  const u2 = userMsg("turn 2", 6);
-  const u3 = userMsg("turn 3", 7);
-  const head = makeEntry(8, CompactionEntry.kind, [userMsg("<summary>prev</summary>", 8)], {
-    head: 1 as EntryId,
+async function compactionHarness(
+  events: CachedCompactionEvent[],
+  options: Pick<TestHarnessOptions, "settings" | "model"> = {},
+  overrides: CachedCompactionOptions = {},
+) {
+  const cached = createCachedCompactionExtension({
+    snapshot: async (id, context) => (await th.harness.conversation(id, context))?.context(context),
+    onCompact: (event) => events.push(event),
+    ...overrides,
   });
-  const summarized: EntryRecord[] = [
-    head,
-    makeEntry(1, "pi.user", [u1]),
-    makeEntry(2, SystemEntry.kind, [baseSys]),
-    makeEntry(3, "pi.assistant", [a1]),
-    makeEntry(4, "pi.tool-result", [tr2]),
-    makeEntry(5, "pi.assistant", [droppedErr]),
-  ];
-  const kept: EntryRecord[] = [
-    makeEntry(6, "pi.user", [u2]),
-    makeEntry(7, "pi.user", [u3], { edits: [{ target: 1 as EntryId, action: "omit" }] }),
-    head,
-    makeEntry(9, SystemEntry.kind, [systemMsg("post-head baseline", 9)], {
-      edits: [{ target: 2 as EntryId, action: "omit" }],
-    }),
-  ];
-  const reconstructed = reconstructConversationMessages(summarized, kept);
-  assert.equal(reconstructed.messages[0]?.role, "system");
-  assert.deepEqual((reconstructed.messages[0] as SystemMessage).sections, {
-    base: "post-head baseline",
+  assert.equal(cached.name, CACHED_COMPACTION_EXTENSION);
+  const th: TestHarness = await createTestHarness({
+    extensions: [createCodingToolsExtension(), cached],
+    settings: compactionSettings,
+    ...options,
   });
-  assert.equal(
-    reconstructed.messages.some((m) => m.role === "user" && contentText(m.content) === "turn 1"),
-    false,
-  );
-  assert.equal(
-    reconstructed.messages.some((m) => m.role === "assistant" && m.stopReason === "error"),
-    false,
-  );
-  const assistantIndex = reconstructed.messages.indexOf(a1);
-  assert.ok(assistantIndex > 0);
-  const firstResult = reconstructed.messages[assistantIndex + 1] as ToolResultMessage;
-  const secondResult = reconstructed.messages[assistantIndex + 2] as ToolResultMessage;
-  assert.equal(firstResult.toolCallId, "c1");
-  assert.equal(firstResult.isError, true);
-  assert.equal(secondResult.toolCallId, "c2");
-  assert.equal(
-    reconstructed.messages.filter(
-      (m) => m.role === "user" && contentText(m.content).includes("<summary>prev</summary>"),
-    ).length,
-    1,
-  );
-  assert.ok(reconstructed.keptMessages.includes(u2) && reconstructed.keptMessages.includes(u3));
-});
+  return th;
+}
 
 test("manual compaction hits cached prefix with same sessionId, tracks file ops, and fires onCompact", async () => {
   const events: CachedCompactionEvent[] = [];
   const calls: CapturedCall[] = [];
   const capture = captureFactory(calls);
-  const cachedExt = createCachedCompactionExtension({ onCompact: (event) => events.push(event) });
-  assert.equal(cachedExt.name, CACHED_COMPACTION_EXTENSION);
-  const th = await createTestHarness({
-    extensions: [createCodingToolsExtension(), cachedExt],
-    settings: compactionSettings,
-  });
+  const th = await compactionHarness(events);
   try {
     await writeFile(join(th.dir, "alpha.txt"), "hello alpha");
     th.faux.setResponses([
@@ -390,18 +346,117 @@ test("manual compaction hits cached prefix with same sessionId, tracks file ops,
   }
 });
 
+test("zero retention keeps the last legal boundary and work added while summarizing", async (t) => {
+  const th = await compactionHarness([], { settings: { compaction: { keepRecentTokens: 0 } } });
+  const release = Promise.withResolvers<void>();
+  t.after(async () => {
+    release.resolve();
+    await th.cleanup();
+  });
+  const conversation = await th.createConversation();
+  let summarizing = false;
+  let answered = false;
+  th.faux.setResponses([
+    fauxAssistantMessage("Last reply before cut."),
+    async () => {
+      summarizing = true;
+      await release.promise;
+      return fauxAssistantMessage("Earlier handoff.");
+    },
+    () => {
+      answered = true;
+      return fauxAssistantMessage("Work done during compaction.");
+    },
+  ]);
+  await runTurn(th, conversation, undefined, "Old input");
+  const task = await conversation.compact(undefined, BACKGROUND_CONTEXT);
+  await waitFor(() => summarizing, "compaction request");
+  const turn = runTurn(th, conversation, undefined, "New input");
+  await waitFor(() => answered, "continuing during compaction");
+  release.resolve();
+  await turn;
+  await th.harness.waitForTask(task, BACKGROUND_CONTEXT);
+  await conversation.waitForIdle(BACKGROUND_CONTEXT);
+  const { messages } = await conversation.context(BACKGROUND_CONTEXT);
+  const active = messages
+    .filter((message) => message.role !== "system")
+    .map((message) => contentText(message.content));
+  assert.match(active[0] ?? "", /Earlier handoff\./);
+  assert.deepEqual(active.slice(1), [
+    "Last reply before cut.",
+    "New input",
+    "Work done during compaction.",
+  ]);
+});
+
+test("a failed listener cannot turn a valid handoff into a second model request", async (t) => {
+  const observer = () => {
+    throw new Error("listener failed");
+  };
+  const th = await compactionHarness([], {}, { onUsage: observer, onCompact: observer });
+  t.after(() => th.cleanup());
+  const conversation = await th.createConversation();
+  await runTurn(th, conversation, [fauxAssistantMessage("First turn. ".repeat(20))], "Task");
+  th.faux.setResponses([fauxAssistantMessage("Handoff complete.")]);
+  const id = await conversation.compact(undefined, BACKGROUND_CONTEXT);
+  await th.harness.waitForTask(id, BACKGROUND_CONTEXT);
+  await conversation.waitForIdle(BACKGROUND_CONTEXT);
+  const [summary] = await compactionEntries(conversation);
+  assert.ok(summary);
+  assert.match(entryText(summary), /Handoff complete\./);
+});
+
+test("a mismatched snapshot uses just the selected history and keeps the same checkpoint", async (t) => {
+  const calls: CapturedCall[] = [];
+  const capture = captureFactory(calls);
+  const th = await compactionHarness(
+    [],
+    {},
+    {
+      snapshot: async () => ({
+        head: undefined,
+        entries: [],
+        contributions: [],
+        messages: [systemMsg("other"), userMsg("unrelated work")],
+      }),
+      checkpoint: async () => ({ blocks: ["<ticket>Keep the scope</ticket>"] }),
+    },
+  );
+  t.after(() => th.cleanup());
+  const conversation = await th.createConversation();
+  await runTurn(
+    th,
+    conversation,
+    [fauxAssistantMessage("Investigated the old state.")],
+    "Original intent",
+  );
+  await runTurn(
+    th,
+    conversation,
+    [fauxAssistantMessage("Retained work. ".repeat(20))],
+    "Second turn",
+  );
+  th.faux.setResponses([capture(fauxAssistantMessage("Recorded earlier work."))]);
+  const task = await conversation.compact("Keep the rationale", BACKGROUND_CONTEXT);
+  await th.harness.waitForTask(task, BACKGROUND_CONTEXT);
+  await conversation.waitForIdle(BACKGROUND_CONTEXT);
+  const input = JSON.stringify(calls[0]?.messages);
+  assert.match(input, /Original intent/);
+  assert.match(input, /Keep the rationale/);
+  assert.doesNotMatch(input, /unrelated work|Retained work|<kept-start>/);
+  const [summary] = await compactionEntries(conversation);
+  assert.ok(summary);
+  assert.match(entryText(summary), /<ticket>Keep the scope<\/ticket>\s+Recorded earlier work\./);
+});
+
 test("automatic threshold compaction uses cached compaction hook", async () => {
   const events: CachedCompactionEvent[] = [];
   const calls: CapturedCall[] = [];
   const capture = captureFactory(calls);
-  const th = await createTestHarness({
-    extensions: [
-      createCodingToolsExtension(),
-      createCachedCompactionExtension({ onCompact: (event) => events.push(event) }),
-    ],
-    model: { contextWindow: 600, maxTokens: 256 },
+  const th = await compactionHarness(events, {
+    model: { contextWindow: 4096, maxTokens: 2048 },
     settings: {
-      compaction: { enabled: true, reserveTokens: 350, keepRecentTokens: 20, backgroundTokens: 0 },
+      compaction: { enabled: true, reserveTokens: 3846, keepRecentTokens: 20, backgroundTokens: 0 },
     },
   });
   try {
@@ -447,11 +502,7 @@ test("toolCall or error responses during cached compaction fall back cleanly to 
     const events: CachedCompactionEvent[] = [];
     const calls: CapturedCall[] = [];
     const capture = captureFactory(calls);
-    const th = await createTestHarness({
-      extensions: [
-        createCodingToolsExtension(),
-        createCachedCompactionExtension({ onCompact: (event) => events.push(event) }),
-      ],
+    const th = await compactionHarness(events, {
       settings: {
         compaction: {
           enabled: true,
@@ -495,11 +546,7 @@ test("toolCall or error responses during cached compaction fall back cleanly to 
 
 test("cached compaction retries a transient provider response before falling back", async () => {
   const events: CachedCompactionEvent[] = [];
-  const th = await createTestHarness({
-    extensions: [
-      createCodingToolsExtension(),
-      createCachedCompactionExtension({ onCompact: (event) => events.push(event) }),
-    ],
+  const th = await compactionHarness(events, {
     settings: {
       compaction: { enabled: true, keepRecentTokens: 15, reserveTokens: 1000, backgroundTokens: 0 },
     },
@@ -532,11 +579,7 @@ test("overflow compaction summarizes only the older range with the same instruct
   const events: CachedCompactionEvent[] = [];
   const calls: CapturedCall[] = [];
   const capture = captureFactory(calls);
-  const th = await createTestHarness({
-    extensions: [
-      createCodingToolsExtension(),
-      createCachedCompactionExtension({ onCompact: (event) => events.push(event) }),
-    ],
+  const th = await compactionHarness(events, {
     settings: {
       compaction: { enabled: true, keepRecentTokens: 15, reserveTokens: 1000, backgroundTokens: 0 },
       retry: { enabled: false },
@@ -583,13 +626,7 @@ test("sequential compactions keep leading system prefix and accumulate file oper
   const events: CachedCompactionEvent[] = [];
   const calls: CapturedCall[] = [];
   const capture = captureFactory(calls);
-  const th = await createTestHarness({
-    extensions: [
-      createCodingToolsExtension(),
-      createCachedCompactionExtension({ onCompact: (event) => events.push(event) }),
-    ],
-    settings: compactionSettings,
-  });
+  const th = await compactionHarness(events);
   try {
     await writeFile(join(th.dir, "a.txt"), "file a");
     await writeFile(join(th.dir, "c.txt"), "file c");

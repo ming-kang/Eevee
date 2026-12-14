@@ -46,7 +46,6 @@ export type EngineOptions = {
   readonly backgroundAfterMs?: number;
   readonly routerContextTokens?: number;
   readonly workerContextTokens?: number;
-  readonly workerKeepRecentRatio?: number;
   readonly fetch?: typeof globalThis.fetch;
   readonly onReport?: (projectId: string, report: Report) => void;
   readonly onPumpError?: (projectId: string, error: unknown) => void;
@@ -132,7 +131,6 @@ export async function openEngineContext(
         backgroundAfterMs: options.backgroundAfterMs,
         routerContextTokens: options.routerContextTokens,
         workerContextTokens: options.workerContextTokens,
-        workerKeepRecentRatio: options.workerKeepRecentRatio,
       },
       models,
     );
