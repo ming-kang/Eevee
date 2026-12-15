@@ -708,6 +708,21 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
       const query = parseTicketEventsQuery(url);
       sendJson(res, 200, await projects.listTicketEvents(params.projectId, params.ticketId, query));
     }),
+    route(
+      "GET",
+      "/projects/:projectId/tickets/:ticketId/acceptances",
+      async ({ res, url, params }) => {
+        sendJson(
+          res,
+          200,
+          await projects.listTicketAcceptances(
+            params.projectId,
+            params.ticketId,
+            parseTicketResultsQuery(url),
+          ),
+        );
+      },
+    ),
     route("GET", "/projects/:projectId/tickets/:ticketId/results", async ({ res, url, params }) => {
       const query = parseTicketResultsQuery(url);
       sendJson(

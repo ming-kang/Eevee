@@ -342,6 +342,11 @@
   .ticket-result-files p { @apply mt-1 text-subtle; }
   .ticket-result-files ul { @apply mt-1 grid grid-cols-1 gap-1; }
   .ticket-result-files code { @apply wrap-anywhere text-xs; }
+  .ticket-acceptance > p { @apply mb-2 text-sm whitespace-pre-wrap wrap-anywhere; }
+  .acceptance-history .ticket-acceptance { @apply border-b border-line p-2; }
+  .acceptance-history .ticket-result-meta { @apply mb-1; }
+  .acceptance-evidence { @apply flex flex-wrap items-center gap-1; }
+  .acceptance-evidence .ticket-disclosure { @apply w-fit; }
   .ticket-result-history { @apply mt-2 border-t border-line pt-2; }
   .ticket-result-history > h3 { @apply px-2 pb-1 text-xs font-medium text-muted; }
   .ticket-result-history > .button { @apply mx-2 my-1; }
@@ -387,6 +392,25 @@
   .project-form-footer { @apply flex shrink-0 flex-wrap items-center gap-2 border-t border-line bg-canvas px-4 py-3 sm:px-5; }
   .confirm-dialog { @apply w-[min(24rem,calc(100vw-2rem))]; }
   .confirm-dialog p { @apply text-sm text-muted; }
+  .ticket-completion-dialog { @apply w-[min(30rem,calc(100vw-2rem))]; }
+  .ticket-completion-dialog > .dialog-body { @apply pt-1; }
+  .ticket-completion-context { @apply mb-3 grid gap-1 text-sm wrap-anywhere; }
+  .ticket-completion-context summary { @apply cursor-pointer font-medium; }
+  .ticket-completion-context details[open] summary { @apply mb-2; }
+  .ticket-completion-context details > p { @apply mt-1 text-muted; }
+  .ticket-completion-status { @apply text-sm text-muted; }
+  .ticket-completion-dialog .error { @apply mx-0 mt-3 mb-0; }
+  .ticket-completion-evidence { @apply mt-3 grid min-w-0 grid-cols-1 gap-1; }
+  .ticket-completion-evidence > li { @apply min-w-0 wrap-anywhere; }
+  .ticket-completion-evidence .ticket-disclosure { @apply w-fit min-h-6 pl-7; }
+  .ticket-completion-choice { @apply flex min-w-0 cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1.5 font-normal text-ink transition-colors can-hover-or-open:bg-fill; }
+  .ticket-completion-choice:has(input:checked) { background: var(--ev-selected); }
+  .ticket-completion-choice > input { @apply mt-1; }
+  .ticket-completion-evidence-body { @apply min-w-0 flex-1; }
+  .ticket-completion-evidence-meta { @apply flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted; }
+  .ticket-completion-preview { @apply mt-0.5 line-clamp-2 text-sm leading-5 wrap-anywhere; }
+  .ticket-completion-recheck { @apply mt-3 flex items-start gap-2.5 text-sm font-normal text-muted; }
+  .ticket-completion-recheck > input { @apply mt-0.5; }
   .dialog-actions { @apply mt-5 flex justify-end gap-2; }
   .button.danger { color: var(--ev-danger); }
   .button.danger:is(:hover, [data-popup-open], [aria-expanded="true"]) { background: var(--ev-danger-soft); }

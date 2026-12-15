@@ -2,6 +2,7 @@ import type { Context } from "@earendil-works/chord/context";
 import { contentText } from "@earendil-works/pi-ai";
 import {
   type ConversationId,
+  type DocumentReader,
   defineDocFamily,
   type EntryId,
   type Harness,
@@ -11,6 +12,8 @@ import {
   clipText,
   REPORT_PREVIEW_CHARS,
   type RunOutcome,
+  type TicketAcceptance,
+  type TicketAcceptancesResponse,
   type TicketReport,
   type TicketResult,
   type TicketResultsQuery,
@@ -24,12 +27,15 @@ import { readWorkerEdits } from "./worker-edits.ts";
 
 type StoredResult = Omit<TicketResult, "text" | "editedCount">;
 
-export const TicketResultsDoc = defineDocFamily<{ results: StoredResult[] }, null>({
+export const TicketResultsDoc = defineDocFamily<
+  { results: StoredResult[]; acceptances: TicketAcceptance[] },
+  null
+>({
   kind: "eevee.ticket-results",
   version: 1,
   scope: "session",
   family: true,
-  initial: () => ({ results: [] }),
+  initial: () => ({ results: [], acceptances: [] }),
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 32,
 });
 
@@ -94,6 +100,27 @@ export async function settleTicketRunInTx(
       ...(report && { preview, reportRef: { ...report.entryRef } }),
       ...run.failure,
     },
+  };
+}
+
+export async function listTicketAcceptances(
+  reader: DocumentReader,
+  ticketId: string,
+  { before = Infinity, limit = 20 }: TicketResultsQuery,
+  context: Context,
+): Promise<TicketAcceptancesResponse> {
+  const board = await reader.snapshot(TicketsDoc, context);
+  if (!board?.tickets.some((ticket) => ticket.id === ticketId))
+    throw new ProjectError("ticket_not_found", `Unknown Ticket ${ticketId}.`);
+  const rows = (await reader.snapshot(TicketResultsDoc, ticketId, context))?.acceptances ?? [];
+  const end = rows.findLastIndex((record) => record.revision < before) + 1;
+  const start = Math.max(0, end - Math.min(100, Math.max(1, limit)));
+  return {
+    acceptances: rows
+      .slice(start, end)
+      .reverse()
+      .map((row) => ({ ...row, runs: [...row.runs] })),
+    more: start > 0,
   };
 }
 

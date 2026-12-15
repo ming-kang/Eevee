@@ -12,6 +12,7 @@ import {
   str,
 } from "@earendil-works/pi-schema";
 import {
+  ActorSchema,
   EntryRefSchema,
   ModelChoiceSchema,
   RunFailureSummarySchema,
@@ -53,6 +54,45 @@ export const TicketTodoInputSchema = obj({
   done: opt(bool()),
 });
 export type TicketTodoInput = Static<typeof TicketTodoInputSchema>;
+
+export const MAX_ACCEPTANCE_RUNS = 100;
+const evidence = {
+  runs: arr(int({ minimum: 1 }), {
+    minItems: 1,
+    maxItems: MAX_ACCEPTANCE_RUNS,
+    description: "The review reports used to verify this entire Ticket, by run number.",
+  }),
+  conclusion: opt(str({ maxLength: 500, description: "Optional brief outcome for the user." })),
+};
+export const TicketAcceptanceInputSchema = obj(
+  {
+    ...evidence,
+    rechecked: opt(
+      bool({
+        description:
+          "Set true only after verifying older reports against the current requirements.",
+      }),
+    ),
+  },
+  {
+    description:
+      "With status=done: select the reports you verified, not just the most recent dispatch.",
+  },
+);
+export type TicketAcceptanceInput = Static<typeof TicketAcceptanceInputSchema>;
+export const TicketAcceptanceSchema = obj({
+  ...evidence,
+  revision: int({ minimum: 1 }),
+  specVersion: int({ minimum: 1 }),
+  by: ActorSchema,
+  at: num(),
+});
+export type TicketAcceptance = Static<typeof TicketAcceptanceSchema>;
+export const TicketAcceptancesResponseSchema = obj({
+  acceptances: arr(TicketAcceptanceSchema),
+  more: bool(),
+});
+export type TicketAcceptancesResponse = Static<typeof TicketAcceptancesResponseSchema>;
 
 export const TicketReportSchema = obj({
   specVersion: int({ minimum: 1 }),
@@ -131,6 +171,8 @@ export const TicketSchema = obj({
   profile: opt(str({ minLength: 1 })),
   status: TicketStatusSchema,
   report: opt(TicketReportSchema),
+  acceptance: opt(TicketAcceptanceSchema),
+  closedThrough: opt(int({ minimum: 1 })),
   run: opt(TicketRunSchema),
   workers: arr(TicketWorkerSchema),
   activeTasks: int({ minimum: 0 }),
@@ -158,6 +200,7 @@ export const UpdateTicketRequestSchema = obj({
   progress: opt(str()),
   profile: opt(nullable(str())),
   status: opt(TicketCloseStatusSchema),
+  acceptance: opt(TicketAcceptanceInputSchema),
   conversationId: opt(int({ minimum: 1 })),
   run: opt(int({ minimum: 1 })),
   allWorkers: opt(lit(true)),

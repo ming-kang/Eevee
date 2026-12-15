@@ -1,4 +1,4 @@
-import type { EeveeEvent } from "@eevee/protocol";
+import type { EeveeEvent, Ticket } from "@eevee/protocol";
 import { ChevronRight } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, errorMessage } from "./api.ts";
@@ -16,6 +16,7 @@ import {
   timelineItemTarget,
   timelineItemTone,
 } from "./project-events-core.ts";
+import { AcceptanceHistory } from "./ticket-acceptance.tsx";
 import { TicketResultDisclosure, TicketResultHistory } from "./ticket-results.tsx";
 import { ticketResultRun } from "./ticket-results-core.ts";
 import { Empty, ErrorLine } from "./ui.tsx";
@@ -122,15 +123,14 @@ function TimelineGroup({
 
 export function TicketTimeline({
   projectId,
-  ticketId,
+  ticket,
   open,
-  currentSpecVersion,
 }: {
   projectId: string;
-  ticketId: string;
+  ticket: Ticket;
   open: (target: TimelineTarget) => void;
-  currentSpecVersion: number;
 }) {
+  const { id: ticketId, specVersion: currentSpecVersion } = ticket;
   const { t } = useI18n();
   const now = useNow(RELATIVE_TIME_TICK_MS);
   const [events, setEvents] = useState<EeveeEvent[]>([]);
@@ -183,6 +183,13 @@ export function TicketTimeline({
   return (
     <div className="ticket-timeline scroll">
       <ErrorLine message={error} />
+      {(ticket.closedThrough || ticket.acceptance) && (
+        <AcceptanceHistory
+          key={ticket.acceptance?.revision ?? ticket.closedThrough}
+          projectId={projectId}
+          ticket={ticket}
+        />
+      )}
       {loaded && !runs.length && !trimmed && <Empty>{t("No events yet.")}</Empty>}
       {runs.map((group, index) => (
         <TimelineGroup

@@ -209,6 +209,7 @@ export async function sendTicket(
       ticket.status = "running";
       delete ticket.wholeStopRequested;
       delete ticket.report;
+      delete ticket.acceptance;
     } else {
       events.push({
         type: "run.steered",

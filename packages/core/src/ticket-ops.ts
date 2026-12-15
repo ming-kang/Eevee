@@ -39,6 +39,7 @@ import {
   type TicketNoticeScope,
 } from "./notice.ts";
 import { assertExpectedRevision, bumpRevision } from "./revision.ts";
+import { checkCompletionRequest } from "./ticket-acceptance.ts";
 import { applyTodoList, checkTodos, editTicket, setProgress, ticketTitle } from "./ticket-edits.ts";
 import { TicketResultsDoc } from "./ticket-results.ts";
 import { closeTicketInTx } from "./ticket-stop.ts";
@@ -78,6 +79,10 @@ export function toTicket(stored: Readonly<StoredTicket>): Ticket {
   return {
     id: stored.id,
     specVersion: stored.specVersion,
+    ...(stored.closedThrough !== undefined && { closedThrough: stored.closedThrough }),
+    ...(stored.acceptance && {
+      acceptance: { ...stored.acceptance, runs: [...stored.acceptance.runs] },
+    }),
     ...ticketContent(stored),
     ...(stored.profile === undefined ? {} : { profile: stored.profile }),
     status: stored.status,
@@ -284,10 +289,16 @@ export async function updateTicket(
 ): Promise<Ticket> {
   const stored = await harness.commit(async (tx) => {
     const ticket = await requireTicketInTx(tx, ticketId);
+    if (checkCompletionRequest(ticket, input, options.by)) return detachTicket(ticket);
     assertExpectedRevision(`Ticket ${ticket.id}`, ticket, input.expectedRevision);
     const now = Date.now();
     const priorSpec = ticket.specVersion;
     const edits = editTicket(ticket, input, options.by);
+    if (ticket.status === "done" && ticket.specVersion !== priorSpec)
+      throw new ProjectError(
+        "invalid_message",
+        "Continue the Ticket before changing its accepted requirements.",
+      );
     const statusEvents = await closeTicketInTx(tx, ticket, input, options.by, now);
     if (!edits.length && !statusEvents.length) return detachTicket(ticket);
     if (statusEvents.length)
@@ -304,8 +315,11 @@ export async function updateTicket(
       await refreshQueuedReportSpecs(tx, ticket.id, ticket.specVersion);
     }
     bumpRevision(ticket, now);
-    if (statusEvents.length && input.conversationId === undefined)
+    if (statusEvents.length && input.conversationId === undefined) {
       ticket.lastCloseRevision = ticket.revision;
+      const last = latestDispatch(ticket);
+      if (last) ticket.closedThrough = last.n;
+    }
     await appendEvents(
       tx,
       [...edits, ...statusEvents].map((draft) => ticketEvent(ticket, draft, { revised: true })),

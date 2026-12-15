@@ -38,6 +38,7 @@ export function summarizeTicket(ticket: Ticket, last?: EeveeEvent): TicketSummar
     specVersion: ticket.specVersion,
     title: ticket.title,
     status: ticket.status,
+    ...(ticket.acceptance && { acceptance: ticket.acceptance }),
     ...(ticket.profile === undefined ? {} : { profile: ticket.profile }),
     ...(progress === undefined ? {} : { progress }),
     ...(preview === undefined ? {} : { preview }),
@@ -93,7 +94,11 @@ function applyTicketEvent(ticket: TicketSummary, event: EeveeEvent): TicketSumma
       break;
     }
     case "ticket.status": {
-      next = { ...next, status: event.data.to };
+      next = {
+        ...withoutKey(next, "acceptance"),
+        status: event.data.to,
+        ...(event.data.acceptance && { acceptance: event.data.acceptance }),
+      };
       if (
         event.data.to === "running" &&
         event.run !== undefined &&

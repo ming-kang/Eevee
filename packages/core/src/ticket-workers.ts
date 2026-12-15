@@ -28,9 +28,10 @@ function workStatus(ticket: Readonly<StoredTicket>): StoredTicket["status"] {
     return ticket.activeTasks || ticket.workers.some(hasActiveRun) ? "stopping" : "stopped";
   if (ticket.workers.some((w) => w.status === "running")) return "running";
   if (ticket.workers.some((w) => w.status === "stopping")) return "stopping";
-  const first = ticket.workers[0];
+  const current = ticket.workers.filter((worker) => worker.n > (ticket.closedThrough ?? 0));
+  const first = current[0];
   if (!first) return ticket.status;
-  return ticket.workers.every((w) => w.status === first.status) ? first.status : "review";
+  return current.every((worker) => worker.status === first.status) ? first.status : "review";
 }
 
 export function syncTicketActivity(

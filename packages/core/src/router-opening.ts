@@ -5,6 +5,7 @@ import type { TicketStatus } from "@eevee/protocol";
 import { type InboxItem, readInboxItems } from "./docs.ts";
 import { workerReportSpec } from "./router-tickets.ts";
 import { listStoredTickets } from "./ticket-ops.ts";
+import { formatOpenTodos } from "./worker-report.ts";
 
 const OPEN_TICKET_STATUSES: ReadonlySet<TicketStatus> = new Set([
   "running",
@@ -44,10 +45,15 @@ export async function routerOpening(reader: DocumentReader, context: Context): P
         `- ${ticket.id} (${ticket.status}) ${clip(ticket.title)} · spec v${ticket.specVersion}`,
       );
       if (ticket.progress) lines.push(`  Progress: ${clip(ticket.progress)}`);
-      for (const worker of ticket.workers)
+      const openTodos = formatOpenTodos(ticket.todos);
+      if (openTodos) lines.push(`  ${openTodos}`);
+      if (ticket.activeTasks) lines.push(`  Background tasks running: ${ticket.activeTasks}`);
+      for (const worker of ticket.workers) {
+        const history = worker.n <= (ticket.closedThrough ?? 0) ? ", history" : "";
         lines.push(
-          `  Worker ${worker.conversationId} (run ${worker.n}, ${worker.status}): ${clip(worker.assignment)}${workerReportSpec(worker, ticket.specVersion)}`,
+          `  Worker ${worker.conversationId} (run ${worker.n}, ${worker.status}${history}): ${clip(worker.assignment)}${workerReportSpec(worker, ticket.specVersion)}`,
         );
+      }
     }
   }
   if (pending.length === 0) lines.push("Pending Inbox: none");

@@ -3,6 +3,7 @@ import type { UpdateTicketRequest } from "@eevee/protocol";
 import { type StoredTicket, type StoredWorker, type TicketCloser, WorkerRunDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import type { TicketEventDraft } from "./events.ts";
+import { completeTicketInTx } from "./ticket-acceptance.ts";
 import { settleTicketRunInTx } from "./ticket-results.ts";
 import { hasActiveRun, requireWorker, syncTicketActivity } from "./ticket-workers.ts";
 
@@ -35,16 +36,10 @@ export async function closeTicketInTx(
       input.allWorkers !== undefined
     )
       throw new ProjectError("invalid_message", "A stop target is only valid with status=stopped.");
-    if (input.status !== "done" || from === "done") return [];
-    if (ticket.activeTasks || ticket.status === "stopping" || ticket.workers.some(hasActiveRun))
-      throw new ProjectError(
-        "ticket_busy",
-        "Wait for Workers and background tasks to finish or explicitly stop them before accepting this Ticket.",
-      );
-    delete ticket.wholeStopRequested;
-    ticket.status = "done";
-    return [{ type: "ticket.status", data: { from, to: "done" } }];
+    return input.status === "done" ? completeTicketInTx(tx, ticket, input, by, now) : [];
   }
+  if (from === "done")
+    throw new ProjectError("invalid_message", "A completed Ticket cannot be stopped.");
   const target = stopTarget(ticket, input);
   if (ticket.wholeStopRequested || (target && target.status !== "running")) return [];
   if (!target) ticket.wholeStopRequested = true;

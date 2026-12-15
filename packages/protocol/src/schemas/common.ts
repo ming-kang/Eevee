@@ -22,6 +22,9 @@ import {
 export const PROTOCOL_VERSION = 1;
 export const API_PREFIX = "/api" as const;
 
+export const ActorSchema = oneOf(["user", "router"]);
+export type Actor = Static<typeof ActorSchema>;
+
 export const ProjectIdSchema = str({ pattern: "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$" });
 export type ProjectId = Static<typeof ProjectIdSchema>;
 

@@ -556,7 +556,11 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, resume,
       ),
     );
 
-    const updated = await project.tickets.update(manual.id, { status: "done" });
+    const updated = await project.tickets.update(manual.id, {
+      status: "done",
+      expectedRevision: reviewed.revision,
+      acceptance: { runs: [1] },
+    });
     assert.equal(updated.status, "done");
 
     const verify = await project.tickets.create({

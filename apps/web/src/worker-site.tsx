@@ -8,6 +8,7 @@ import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import type { TimelineTarget } from "./project-events-core.ts";
+import { AcceptedWork } from "./ticket-acceptance.tsx";
 import { TicketComposer } from "./ticket-composer.tsx";
 import { TicketResultDetails } from "./ticket-results.tsx";
 import { earlierSpecVersion } from "./ticket-results-core.ts";
@@ -29,7 +30,9 @@ type PendingChange = (busy: boolean) => void;
 
 const RUN_VIEW_LABELS = { report: "Report", run: "Run", timeline: "Timeline" } as const;
 
-function useRunView(report: string | undefined, allowRun: boolean, focus?: RunFocus) {
+type OverviewResult = Ticket["report"] | Ticket["acceptance"];
+
+function useRunView(report: OverviewResult, allowRun: boolean, focus?: RunFocus) {
   const [choice, setChoice] = useState<{ view: RunView; focus?: RunFocus }>();
   const navigation = choice?.focus === focus ? undefined : focus;
   const linkedResult = navigation && "run" in navigation ? navigation.run : undefined;
@@ -52,7 +55,7 @@ function RunViewTabs({
   setRunView,
   label,
 }: {
-  report?: string;
+  report?: OverviewResult;
   allowRun: boolean;
   runView: RunView;
   setRunView: (view: RunView) => void;
@@ -74,7 +77,11 @@ function RunViewTabs({
           aria-pressed={runView === option}
           onClick={() => setRunView(option)}
         >
-          {t(RUN_VIEW_LABELS[option])}
+          {t(
+            option === "report" && report && "runs" in report
+              ? "Delivery"
+              : RUN_VIEW_LABELS[option],
+          )}
         </button>
       ))}
     </nav>
@@ -222,7 +229,7 @@ function WorkerSite({
   const { t } = useI18n();
   const report = ticketWorkerReport(ticket, worker.conversationId);
   const { linkedResult, runView, setRunView } = useRunView(
-    report?.text,
+    report,
     true,
     resultFocus ?? timelineFocus,
   );
@@ -269,7 +276,7 @@ function WorkerSite({
             enabled={enabled}
           />
           <RunViewTabs
-            report={report?.text}
+            report={report}
             allowRun
             runView={runView}
             setRunView={setRunView}
@@ -289,9 +296,8 @@ function WorkerSite({
             <TicketTimeline
               key={`${projectId}:${ticket.id}`}
               projectId={projectId}
-              ticketId={ticket.id}
+              ticket={ticket}
               open={openTimeline}
-              currentSpecVersion={ticket.specVersion}
             />
           ) : (
             <Transcript
@@ -337,20 +343,32 @@ function TicketOverview({
   onOpenWorker: (conversationId: number, target: TimelineTarget) => void;
 }) {
   const { t } = useI18n();
-  const report = ticket.report;
-  const { linkedResult, runView, setRunView } = useRunView(report?.text, false, resultFocus);
+  const report = ticket.status === "done" ? ticket.acceptance : ticket.report;
+  const { linkedResult, runView, setRunView } = useRunView(report, false, resultFocus);
   if (!ticket.workers.length && !report && linkedResult === undefined) return null;
   return (
     <div className="pane worker-execution">
       <RunViewTabs
-        report={report?.text}
+        report={report}
         allowRun={false}
         runView={runView}
         setRunView={setRunView}
         label={t("Run views")}
       />
       {runView === "report" && report ? (
-        <CurrentReport ticket={ticket} report={report} quote={quote} />
+        "runs" in report ? (
+          <div className="worker-report scroll">
+            <AcceptedWork
+              key={report.revision}
+              projectId={projectId}
+              ticket={ticket}
+              record={report}
+              overview
+            />
+          </div>
+        ) : (
+          <CurrentReport ticket={ticket} report={report} quote={quote} />
+        )
       ) : linkedResult !== undefined ? (
         <LinkedResult
           projectId={projectId}
@@ -363,9 +381,8 @@ function TicketOverview({
         <TicketTimeline
           key={`${projectId}:${ticket.id}`}
           projectId={projectId}
-          ticketId={ticket.id}
+          ticket={ticket}
           open={(target) => onOpenWorker(target.conversationId, target)}
-          currentSpecVersion={ticket.specVersion}
         />
       )}
     </div>

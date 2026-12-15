@@ -13,6 +13,7 @@ import {
   union,
 } from "@earendil-works/pi-schema";
 import {
+  ActorSchema,
   BackgroundTaskStatusSchema,
   EntryRefSchema,
   InboxIdSchema,
@@ -23,7 +24,7 @@ import {
   TicketIdSchema,
 } from "./common.ts";
 import { InboxItemSchema } from "./inbox.ts";
-import { TicketStatusSchema, TicketTodoSchema } from "./ticket.ts";
+import { TicketAcceptanceSchema, TicketStatusSchema, TicketTodoSchema } from "./ticket.ts";
 import { TodayDateSchema } from "./today.ts";
 
 export const EVENT_PAYLOAD_LIMIT_BYTES = 4096;
@@ -33,9 +34,6 @@ export const REPORT_PREVIEW_CHARS = 280;
 export const TASK_COMMAND_CHARS = 200;
 export const TICKET_PREVIEW_CHARS = 200;
 export const TODAY_NODE_IDS_LIMIT = 20;
-
-export const ActorSchema = oneOf(["user", "router"]);
-export type Actor = Static<typeof ActorSchema>;
 
 export const TicketEditedFieldSchema = oneOf(["title", "body", "todos", "profile"]);
 export type TicketEditedField = Static<typeof TicketEditedFieldSchema>;
@@ -78,6 +76,7 @@ export const TicketEditedEventSchema = event("ticket.edited", {
 export const TicketStatusEventSchema = event("ticket.status", {
   from: TicketStatusSchema,
   to: TicketStatusSchema,
+  acceptance: opt(TicketAcceptanceSchema),
 });
 export const TicketSeenEventSchema = event("ticket.seen", {});
 export const TicketDeletedEventSchema = event("ticket.deleted", { ticketId: TicketIdSchema });
@@ -213,6 +212,7 @@ export const TicketSummarySchema = obj({
   preview: opt(str()),
   todos: arr(TicketTodoSchema),
   run: opt(TicketRunSummarySchema),
+  acceptance: opt(TicketAcceptanceSchema),
   activeTasks: int({ minimum: 0 }),
   failedTasks: int({ minimum: 0 }),
   createdAt: num(),

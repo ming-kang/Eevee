@@ -10,6 +10,7 @@ import {
   type SendTicketResponse,
   SendTicketResponseSchema,
   type Ticket,
+  TicketAcceptanceInputSchema,
   TicketResponseSchema,
   TicketResultResponseSchema,
   TodayPageResponseSchema,
@@ -22,7 +23,7 @@ import { formatModelProfiles, type ProjectConfig } from "../project-config.ts";
 import { DEFAULT_ROUTER_INSTRUCTIONS, ROUTER_EXTENSION, ROUTER_PREAMBLE } from "../roles.ts";
 import { formatHistoricalResult, formatTicketText, ticketLabel } from "../router-tickets.ts";
 import { listTickets, readTicket } from "../ticket-ops.ts";
-import { readTicketEvidence } from "../ticket-results.ts";
+import { listTicketAcceptances, readTicketEvidence } from "../ticket-results.ts";
 import {
   editToday,
   formatTodayOutline,
@@ -114,7 +115,7 @@ export function createRouterExtension(deps: RouterTicketDeps) {
       int({
         minimum: 1,
         description:
-          "Update only: guard against changes since read. Required to replace existing to-dos.",
+          "Update only: guard against changes since read. Required for done or replacing existing to-dos.",
       }),
     ),
     todos: opt(
@@ -133,10 +134,11 @@ export function createRouterExtension(deps: RouterTicketDeps) {
     profile: opt(
       str({ description: 'Model profile name for the Worker; pass "" on update to clear' }),
     ),
+    acceptance: opt(TicketAcceptanceInputSchema),
     status: opt(
       StringEnum(["stopped", "done"] as const, {
         description:
-          "stopped requires conversationId and run, or allWorkers=true. done accepts idle work only",
+          "stopped requires conversationId and run, or allWorkers=true. done requires expectedRevision and acceptance.runs after verifying idle work",
       }),
     ),
     message: opt(
@@ -180,6 +182,11 @@ export function createRouterExtension(deps: RouterTicketDeps) {
             return toolErrorResult(
               "conversationId is only valid for stopping. Use target to send.",
             );
+          if (
+            args.acceptance !== undefined &&
+            (args.action !== "update" || args.status !== "done" || args.ticketId === undefined)
+          )
+            return toolErrorResult("acceptance requires update with ticketId and status=done.");
           const stopping = args.action === "update" && args.status === "stopped";
           if (args.allWorkers !== undefined && (!stopping || !args.allWorkers))
             return toolErrorResult("allWorkers must be true and is only valid for stopping.");
@@ -220,7 +227,18 @@ export function createRouterExtension(deps: RouterTicketDeps) {
                 );
               }
               const ticket = await readTicket(api, args.ticketId, context);
-              return toolResult(formatTicketText(ticket), { ticket });
+              const previous =
+                ticket.closedThrough === undefined
+                  ? undefined
+                  : (
+                      await listTicketAcceptances(
+                        api,
+                        ticket.id,
+                        { before: ticket.acceptance?.revision ?? ticket.revision + 1, limit: 1 },
+                        context,
+                      )
+                    ).acceptances[0];
+              return toolResult(formatTicketText(ticket, previous), { ticket });
             }
             case "update": {
               const todos = args.todos?.map((todo) => ({
@@ -263,6 +281,7 @@ export function createRouterExtension(deps: RouterTicketDeps) {
                     expectedRevision: args.expectedRevision,
                   }),
                   ...(args.status === undefined ? {} : { status: args.status }),
+                  ...(args.acceptance && { acceptance: args.acceptance }),
                   ...(args.conversationId !== undefined && { conversationId: args.conversationId }),
                   ...(args.run !== undefined && { run: args.run }),
                   ...(args.allWorkers && { allWorkers: true }),

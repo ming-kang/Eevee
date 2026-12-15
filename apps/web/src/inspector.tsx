@@ -130,7 +130,9 @@ function Board({
   const showDone = doneOpen ?? !openTickets.length;
 
   function ticketCard(ticket: Ticket, reorderable = false) {
-    const preview = plainText(ticket.progress?.trim() || ticket.preview || "");
+    const preview = plainText(
+      ticket.acceptance?.conclusion || ticket.progress?.trim() || ticket.preview || "",
+    );
     const loud = !QUIET_TICKET_STATUSES.has(ticket.status);
     const pinned = boardOrder.pinned.includes(ticket.id);
     return (

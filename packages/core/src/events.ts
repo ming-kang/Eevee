@@ -69,6 +69,7 @@ const TRIM_LAST: ReadonlySet<EeveeEventType> = new Set([
   "ticket.status",
 ]);
 const STATE_CARRYING: ReadonlySet<EeveeEventType> = new Set([
+  "ticket.status",
   "ticket.created",
   "ticket.edited",
   "inbox.created",

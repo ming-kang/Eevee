@@ -232,7 +232,14 @@ test("HTTP whole-Ticket stop cancels active, queued and service work while done 
     async () => (await p.ticket()).status === "review" && (await task()).status === "running",
     "A delivered a persistent service",
   );
-  await assert.rejects(p.update({ status: "done" }), apiError(409, "ticket_busy"));
+  await assert.rejects(
+    p.update({
+      status: "done",
+      expectedRevision: (await p.ticket()).revision,
+      acceptance: { runs: [a.run], conclusion: "pass" },
+    }),
+    apiError(409, "ticket_busy"),
+  );
   const b = await p.dispatch("B");
   await waitFor(() => p.entered.has("B"), "B active");
   const c = await p.dispatch("C");
@@ -291,4 +298,75 @@ test("HTTP whole-Ticket stop cancels active, queued and service work while done 
     ended.map((e) => [e.run, e.conversationId, e.data.outcome]),
     expected,
   );
+});
+
+test("HTTP acceptance adopts chosen runs, projects through SSE and keeps history across reopen", async (t) => {
+  const p = await parallelTicket(t, 2);
+  const a = await p.dispatch("A");
+  const b = await p.dispatch("B");
+  await waitFor(() => p.entered.size === 2, "both Workers active");
+  assert.deepEqual([a.run, b.run], [1, 2]);
+  const active = await p.ticket();
+  const chosen = { runs: [a.run], conclusion: "pass" };
+  await assert.rejects(
+    p.update({ status: "done", expectedRevision: active.revision - 1, acceptance: chosen }),
+    apiError(409, "conflict"),
+  );
+  await assert.rejects(
+    p.update({ status: "done", expectedRevision: active.revision, acceptance: chosen }),
+    apiError(409, "ticket_busy"),
+  );
+  assert.equal((await p.ticket()).acceptance, undefined);
+  p.release("A");
+  p.release("B");
+  await waitFor(async () => (await p.ticket()).status === "review", "both reports");
+  const ready = await p.ticket();
+  const first = await p.update({
+    status: "done",
+    expectedRevision: ready.revision,
+    acceptance: chosen,
+  });
+  const firstAcceptance = first.acceptance;
+  assert.ok(firstAcceptance);
+  assert.equal(firstAcceptance.by, "user");
+  assert.equal(firstAcceptance.specVersion, first.specVersion);
+  assert.deepEqual(firstAcceptance.runs, [a.run]);
+  assert.equal(firstAcceptance.conclusion, "pass");
+  const summary = async () => (await p.client.getProjectState(p.projectId)).tickets[0];
+  assert.deepEqual((await summary())?.acceptance, firstAcceptance);
+  await p.checkProjection();
+  const c = await p.dispatch("C");
+  await waitFor(() => p.entered.has("C"), "reopened Worker active");
+  assert.equal((await summary())?.acceptance, undefined);
+  assert.equal((await p.ticket()).acceptance, undefined);
+  await p.checkProjection();
+  p.release("C");
+  await waitFor(async () => (await p.ticket()).status === "review", "reopened report");
+  const reopened = await p.ticket();
+  const secondChoice = { runs: [c.run], conclusion: "pass" };
+  await assert.rejects(
+    p.update({ status: "done", expectedRevision: first.revision, acceptance: secondChoice }),
+    apiError(409, "conflict"),
+  );
+  assert.deepEqual(await p.ticket(), reopened);
+  const second = await p.update({
+    status: "done",
+    expectedRevision: reopened.revision,
+    acceptance: secondChoice,
+  });
+  const secondAcceptance = second.acceptance;
+  assert.ok(secondAcceptance);
+  assert.deepEqual([first.status, second.status], ["done", "done"]);
+  assert.ok(secondAcceptance.revision > firstAcceptance.revision);
+  assert.deepEqual(secondAcceptance.runs, [c.run]);
+  assert.deepEqual((await summary())?.acceptance, secondAcceptance);
+  await p.checkProjection();
+  const list = (before?: number) =>
+    p.client.listTicketAcceptances(p.projectId, p.ticketId, { before, limit: 1 });
+  assert.deepEqual(await list(), { acceptances: [secondAcceptance], more: true });
+  assert.deepEqual(await list(secondAcceptance.revision), {
+    acceptances: [firstAcceptance],
+    more: false,
+  });
+  assert.deepEqual(await list(firstAcceptance.revision), { acceptances: [], more: false });
 });

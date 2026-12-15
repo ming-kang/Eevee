@@ -1,6 +1,7 @@
 import {
   reportSpecLabel,
   type Ticket,
+  type TicketAcceptance,
   type TicketResult,
   type TicketWorker,
 } from "@eevee/protocol";
@@ -32,21 +33,34 @@ export const ticketLabel = (ticket: Ticket) => {
         : "";
   const unresolved = ticket.workers.filter(
     (w) =>
-      w.status === "failed" ||
-      w.status === "blocked" ||
-      (w.reportSpecVersion !== undefined && w.reportSpecVersion !== ticket.specVersion),
+      w.n > (ticket.closedThrough ?? 0) &&
+      (w.status === "failed" ||
+        w.status === "blocked" ||
+        (w.reportSpecVersion !== undefined && w.reportSpecVersion !== ticket.specVersion)),
   );
   const attention =
     unresolved.length && ticket.status !== "done" && ticket.status !== "stopped"
       ? ` | check runs ${unresolved.map((w) => w.n).join(", ")}`
       : "";
-  return `${ticket.id} | [${ticket.status}] ${singleLine(ticket.title)}${run}${todos}${tasks}${attention} | revision ${ticket.revision}`;
+  const accepted = ticket.acceptance ? ` | accepted runs ${ticket.acceptance.runs.join(", ")}` : "";
+  return `${ticket.id} | [${ticket.status}] ${singleLine(ticket.title)}${run}${todos}${tasks}${attention}${accepted} | revision ${ticket.revision}`;
 };
 
-export function formatTicketText(ticket: Ticket): string {
+function acceptanceText(label: string, record: TicketAcceptance) {
+  return `${label} by ${record.by} at ${new Date(record.at).toISOString()} · spec v${record.specVersion} · runs ${record.runs.join(", ")}${record.conclusion ? `: ${record.conclusion}` : ""}`;
+}
+
+export function formatTicketText(ticket: Ticket, previous?: TicketAcceptance): string {
   const lines = [
     `${ticket.id} | [${ticket.status}] ${singleLine(ticket.title)} | spec v${ticket.specVersion} | revision ${ticket.revision} | profile=${ticket.profile ?? "default"}`,
   ];
+  if (ticket.acceptance) lines.push(acceptanceText("Accepted", ticket.acceptance));
+  else if (ticket.status === "done") lines.push("Closed manually without accepting a delivery.");
+  if (previous) lines.push(acceptanceText("Previous acceptance (history only)", previous));
+  if (ticket.closedThrough && !ticket.acceptance)
+    lines.push(
+      `Runs through ${ticket.closedThrough} belong to earlier work, not a new authorization.`,
+    );
   const body = formatTicketBody(ticket);
   if (body) lines.push("", body);
   for (const worker of ticket.workers) {
@@ -62,7 +76,7 @@ export function formatTicketText(ticket: Ticket): string {
   if (ticket.activeTasks > 0 || ticket.failedTasks > 0) {
     lines.push("", `Background tasks: ${ticket.activeTasks} running, ${ticket.failedTasks} failed`);
   }
-  if (ticket.report && ticket.run) {
+  if (ticket.status !== "done" && ticket.report && ticket.run) {
     lines.push(
       "",
       `Report from Worker ${ticket.run.conversationId} · run ${ticket.run.n} (${reportSpecLabel(ticket.report.specVersion, ticket.specVersion)}):`,

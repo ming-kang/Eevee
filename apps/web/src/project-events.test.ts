@@ -189,6 +189,7 @@ test("ticket detail merges current status and revision without reassigning Worke
     activeTasks: 0,
     failedTasks: 1,
     progress: "A summary",
+    acceptance: { by: "router", at: 2, specVersion: 1, revision: 3, runs: [1] },
     workers: [a, b],
     run: { n: 1, conversationId: 11 },
     specVersion: 2,
@@ -217,6 +218,12 @@ test("ticket detail merges current status and revision without reassigning Worke
   assert.equal(merged.progress, undefined);
   assert.equal(merged.specVersion, 3);
   assert.equal(merged.report?.specVersion, 1);
+  assert.equal(merged.acceptance, undefined);
+  assert.equal(
+    mergeTicketDetail({ ...summary, status: "done", acceptance: detail.acceptance }, merged)
+      .acceptance,
+    detail.acceptance,
+  );
   assert.equal(merged.workers, detail.workers);
   assert.equal(merged.report, detail.report);
   assert.equal(merged.run, detail.run);
