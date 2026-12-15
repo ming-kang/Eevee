@@ -35,6 +35,7 @@ export function summarizeTicket(ticket: Ticket, last?: EeveeEvent): TicketSummar
   const preview = ticketPreview(ticket.body);
   return {
     id: ticket.id,
+    specVersion: ticket.specVersion,
     title: ticket.title,
     status: ticket.status,
     ...(ticket.profile === undefined ? {} : { profile: ticket.profile }),
@@ -78,6 +79,7 @@ function applyTicketEvent(ticket: TicketSummary, event: EeveeEvent): TicketSumma
   switch (event.type) {
     case "ticket.edited": {
       const { data } = event;
+      next = { ...next, specVersion: data.specVersion };
       if (data.title !== undefined) next = { ...next, title: data.title };
       if (data.todos !== undefined) next = { ...next, todos: data.todos.map((t) => ({ ...t })) };
       if (data.profile !== undefined) {
@@ -97,11 +99,7 @@ function applyTicketEvent(ticket: TicketSummary, event: EeveeEvent): TicketSumma
         event.run !== undefined &&
         event.run > (next.run?.n ?? 0)
       ) {
-        next = {
-          ...withoutKey(next, "progress"),
-          ...(event.data.progress && { progress: event.data.progress }),
-          run: { n: event.run },
-        };
+        next = { ...next, run: { n: event.run } };
       }
       break;
     }
@@ -109,7 +107,7 @@ function applyTicketEvent(ticket: TicketSummary, event: EeveeEvent): TicketSumma
       next = { ...next, failedTasks: 0 };
       break;
     case "progress.set": {
-      if (event.data.workerOnly) break;
+      if (event.conversationId !== undefined) break;
       const progress = progressSummary(event.data.text);
       next = progress === undefined ? withoutKey(next, "progress") : { ...next, progress };
       break;
@@ -164,6 +162,7 @@ export function applyEvent(state: ProjectState, event: EeveeEvent): ProjectState
       const ticket: TicketSummary = {
         id,
         title: event.data.title,
+        specVersion: event.data.specVersion,
         status: "draft",
         ...(event.data.profile === undefined ? {} : { profile: event.data.profile }),
         ...(event.data.preview === undefined ? {} : { preview: event.data.preview }),

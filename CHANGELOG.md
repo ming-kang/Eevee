@@ -6,8 +6,10 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 
 ### Changed
 - Several Workers can work on the same Ticket in parallel. Message the Router about the whole Ticket or continue one Worker's conversation. Drafts, attachments, queues and task logs stay with their recipient.
+- The Board shows overall progress separately from each Worker’s updates. Reports based on earlier requirements are flagged for review. Continuing one Worker withdraws only pending reviews of its previous run, not questions about the whole Ticket or another Worker’s report.
 - Stop one Worker without interrupting the others, or explicitly stop the entire Ticket and its background services. Marking a Ticket done no longer terminates active work.
 - **Breaking:** Ticket sends now require an explicit new or existing Worker and return its conversation ID and run number. Worker history, streams, compaction and task routes use `/tickets/:ticketId/workers/:conversationId`. Each Worker exposes `status` instead of `outcome`. Stopping requires both `conversationId` and `run`, or `allWorkers: true`. This development storage format is not compatible with earlier projects.
+- **Breaking:** Use `check` and `uncheck` with to-do IDs to update individual items. Replacing an existing to-do list now requires `expectedRevision`.
 - Open a past run in a Ticket’s timeline to see its report and the files it edited, even after another run, compaction, or a restart. Router reports and Inbox reviews link back to the original result.
 - Answer questions in the Router conversation, one at a time. Open Inbox with `Alt+2` to resume a draft or revisit an answer without replacing the conversation. Search and quoted replies take you to the matching question.
 - Today opens as a notebook over the workbench without replacing your document or Board. Press `Alt+3` to write, `Enter` for the next item, `Shift+Enter` for a line break, and `@` to link a Ticket. Edits save automatically.

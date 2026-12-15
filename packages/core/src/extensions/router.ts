@@ -20,8 +20,9 @@ import {
 } from "@eevee/protocol";
 import { formatModelProfiles, type ProjectConfig } from "../project-config.ts";
 import { DEFAULT_ROUTER_INSTRUCTIONS, ROUTER_EXTENSION, ROUTER_PREAMBLE } from "../roles.ts";
-import { formatTicketBody, listTickets, readTicket } from "../ticket-ops.ts";
-import { readTicketResult } from "../ticket-results.ts";
+import { formatHistoricalResult, formatTicketText, ticketLabel } from "../router-tickets.ts";
+import { listTickets, readTicket } from "../ticket-ops.ts";
+import { readTicketEvidence } from "../ticket-results.ts";
 import {
   editToday,
   formatTodayOutline,
@@ -30,59 +31,8 @@ import {
   routerTodayLine,
   searchToday,
 } from "../today-ops.ts";
-import { formatEditedPaths } from "../worker-report.ts";
 import { createAskUserTool } from "./ask-user.ts";
 import { projectToolError, singleLine, toolErrorResult, toolResult } from "./tool-result.ts";
-
-const ticketLabel = (ticket: Ticket) => {
-  const open = ticket.todos.filter((todo) => !todo.done).length;
-  const todos =
-    ticket.todos.length === 0
-      ? ""
-      : ` | to-dos ${ticket.todos.length - open}/${ticket.todos.length}`;
-  const tasks =
-    ticket.activeTasks > 0
-      ? ` | ${ticket.activeTasks} task${ticket.activeTasks === 1 ? "" : "s"} running`
-      : "";
-  const run =
-    ticket.workers.length > 1
-      ? ` | ${ticket.workers.length} Workers`
-      : ticket.run
-        ? ` | Worker ${ticket.run.conversationId} · run ${ticket.run.n}`
-        : "";
-  return `${ticket.id} | [${ticket.status}] ${singleLine(ticket.title)}${run}${todos}${tasks}`;
-};
-
-export function formatTicketText(ticket: Ticket): string {
-  const lines = [
-    `${ticket.id} | [${ticket.status}] ${singleLine(ticket.title)} | profile=${ticket.profile ?? "default"}`,
-  ];
-  for (const worker of ticket.workers) {
-    lines.push(
-      `Worker ${worker.conversationId} · run ${worker.n} [${worker.status}] ${singleLine(worker.assignment)}${worker.profile ? ` · ${worker.profile}` : ""}`,
-    );
-    if (ticket.workers.length > 1 && worker.progress) lines.push(`Progress: ${worker.progress}`);
-    if (worker.failure) {
-      lines.push(`Failure: ${worker.failure.reason}`);
-      if (worker.failure.detail) lines.push(worker.failure.detail);
-    }
-  }
-  const body = formatTicketBody(ticket);
-  if (body) lines.push("", body);
-  if (ticket.activeTasks > 0 || ticket.failedTasks > 0) {
-    lines.push("", `Background tasks: ${ticket.activeTasks} running, ${ticket.failedTasks} failed`);
-  }
-  if (ticket.report && ticket.run) {
-    lines.push(
-      "",
-      `Report from Worker ${ticket.run.conversationId} · run ${ticket.run.n}:`,
-      ticket.report.text || "(empty final reply)",
-    );
-    const edited = formatEditedPaths(ticket.report.editedPaths);
-    if (edited !== "") lines.push("", edited);
-  }
-  return lines.join("\n");
-}
 
 const SEND_HINT = 'Use action="send" with target={kind:"new",assignment:"..."} and a message.';
 
@@ -148,6 +98,25 @@ export function createRouterExtension(deps: RouterTicketDeps) {
     ),
     title: opt(str({ minLength: 1, description: "Ticket title (required when creating)" })),
     body: opt(str({ description: "Markdown specification" })),
+    progress: opt(
+      str({
+        description:
+          "Update only: short overall progress for the user. Pass an empty string to clear.",
+      }),
+    ),
+    check: opt(
+      arr(str({ minLength: 1 }), {
+        description: "Tick these to-do ids without replacing the list.",
+      }),
+    ),
+    uncheck: opt(arr(str({ minLength: 1 }), { description: "Untick these to-do ids." })),
+    expectedRevision: opt(
+      int({
+        minimum: 1,
+        description:
+          "Update only: guard against changes since read. Required to replace existing to-dos.",
+      }),
+    ),
     todos: opt(
       arr(
         obj({
@@ -216,6 +185,16 @@ export function createRouterExtension(deps: RouterTicketDeps) {
             return toolErrorResult("allWorkers must be true and is only valid for stopping.");
           if (args.run !== undefined && args.action !== "read" && !stopping)
             return toolErrorResult("run is only valid for reading or stopping a specific run.");
+          if (
+            (args.progress !== undefined ||
+              args.check !== undefined ||
+              args.uncheck !== undefined ||
+              args.expectedRevision !== undefined) &&
+            (args.action !== "update" || args.ticketId === undefined)
+          )
+            return toolErrorResult(
+              "progress, check, uncheck and expectedRevision require update with a ticketId.",
+            );
           switch (args.action) {
             case "list": {
               const tickets = await listTickets(api, context);
@@ -229,20 +208,14 @@ export function createRouterExtension(deps: RouterTicketDeps) {
                 return toolErrorResult("ticketId is required when action='read'.");
               }
               if (args.run !== undefined) {
-                const result = await readTicketResult(api, args.ticketId, args.run, context);
-                const description =
-                  result.text ??
-                  result.failure?.detail ??
-                  result.failure?.reason ??
-                  "No report available.";
+                const { result, currentSpecVersion } = await readTicketEvidence(
+                  api,
+                  args.ticketId,
+                  args.run,
+                  context,
+                );
                 return toolResult(
-                  [
-                    `Historical run ${result.run} (${result.outcome}) · Worker ${result.conversationId}`,
-                    description,
-                    formatEditedPaths(result.editedPaths),
-                  ]
-                    .filter(Boolean)
-                    .join("\n\n"),
+                  formatHistoricalResult(args.ticketId, result, currentSpecVersion),
                   { result },
                 );
               }
@@ -283,6 +256,12 @@ export function createRouterExtension(deps: RouterTicketDeps) {
                   ...(args.body === undefined ? {} : { body: args.body }),
                   ...(todos === undefined ? {} : { todos }),
                   ...(args.profile === undefined ? {} : { profile: args.profile || null }),
+                  ...(args.progress !== undefined && { progress: args.progress }),
+                  ...(args.check !== undefined && { check: args.check }),
+                  ...(args.uncheck !== undefined && { uncheck: args.uncheck }),
+                  ...(args.expectedRevision !== undefined && {
+                    expectedRevision: args.expectedRevision,
+                  }),
                   ...(args.status === undefined ? {} : { status: args.status }),
                   ...(args.conversationId !== undefined && { conversationId: args.conversationId }),
                   ...(args.run !== undefined && { run: args.run }),

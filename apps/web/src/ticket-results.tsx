@@ -13,6 +13,7 @@ import type { LocaleKey, Translate } from "./i18n-core.ts";
 import { Markdown } from "./markdown.tsx";
 import { relativeTime } from "./project-events-core.ts";
 import {
+  earlierSpecVersion,
   mergeTicketResultPage,
   ticketResultsOutsideTimeline,
   ticketResultUnavailable,
@@ -47,6 +48,7 @@ export function TicketResultDisclosure({
   label,
   at,
   now,
+  currentSpecVersion,
 }: {
   projectId: string;
   ticketId: string;
@@ -54,6 +56,7 @@ export function TicketResultDisclosure({
   label: string;
   at: number;
   now: number;
+  currentSpecVersion: number;
 }) {
   const { locale } = useI18n();
   const [open, setOpen] = useState(false);
@@ -73,7 +76,15 @@ export function TicketResultDisclosure({
         </span>
         <ResultTime at={at} now={now} locale={locale} />
       </button>
-      {open && <TicketResultDetails id={id} projectId={projectId} ticketId={ticketId} run={run} />}
+      {open && (
+        <TicketResultDetails
+          id={id}
+          projectId={projectId}
+          ticketId={ticketId}
+          run={run}
+          currentSpecVersion={currentSpecVersion}
+        />
+      )}
     </>
   );
 }
@@ -96,11 +107,13 @@ export function TicketResultDetails({
   projectId,
   ticketId,
   run,
+  currentSpecVersion,
 }: {
   id?: string;
   projectId: string;
   ticketId: string;
   run: number;
+  currentSpecVersion: number;
 }) {
   const { t, locale } = useI18n();
   const [attempt, setAttempt] = useState(0);
@@ -118,6 +131,9 @@ export function TicketResultDetails({
   const { data: result, error } = useQuery(load, attempt);
   const busy = result === undefined && !error;
   const unavailable = result ? resultUnavailableLabel(result) : undefined;
+  const earlierVersion = result
+    ? earlierSpecVersion(result.specVersion, currentSpecVersion)
+    : undefined;
   const label = `${t("Historical result")} · ${t("Run {run}", { run })}`;
   return (
     <section id={id} className="ticket-result-detail" aria-label={label} aria-busy={busy}>
@@ -144,8 +160,10 @@ export function TicketResultDetails({
             <time dateTime={new Date(result.at).toISOString()}>
               {absoluteTime(result.at, locale)}
             </time>
-            {result.specVersion !== undefined && result.specVersion > 1 && (
-              <span>{t("Spec version {version}", { version: result.specVersion })}</span>
+            {earlierVersion !== undefined && (
+              <span className="requirements-note">
+                {t("Based on earlier requirements (v{version})", { version: earlierVersion })}
+              </span>
             )}
           </div>
           {result.failure && (
@@ -197,11 +215,13 @@ export function TicketResultHistory({
   ticketId,
   events,
   now,
+  currentSpecVersion,
 }: {
   projectId: string;
   ticketId: string;
   events: readonly EeveeEvent[];
   now: number;
+  currentSpecVersion: number;
 }) {
   const { t } = useI18n();
   const [page, setPage] = useState<TicketResultsResponse>({ results: [], more: false });
@@ -256,6 +276,7 @@ export function TicketResultHistory({
                 label={historyLabel(result, t)}
                 at={result.at}
                 now={now}
+                currentSpecVersion={currentSpecVersion}
               />
             </li>
           ))}

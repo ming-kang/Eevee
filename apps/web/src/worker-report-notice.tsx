@@ -5,6 +5,7 @@ import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import type { QuoteAnchor } from "./quote.ts";
 import type { TicketReport } from "./ticket-report.ts";
+import { earlierSpecVersion } from "./ticket-results-core.ts";
 
 const COLLAPSED_MAX_PX = 144;
 const EDITED_PREVIEW = 4;
@@ -95,6 +96,7 @@ function ReportCard({
     return () => observer.disconnect();
   }, [report.body]);
   const toggle = long ? () => setOpen(!open) : undefined;
+  const earlierVersion = earlierSpecVersion(report.specVersion, report.currentSpecVersion);
   return (
     <article className="report-card" data-status={report.status}>
       <header className="notice-header">
@@ -132,6 +134,13 @@ function ReportCard({
           )}
         </span>
       </header>
+      {earlierVersion !== undefined && (
+        <p className="requirements-note">
+          {t("Based on earlier requirements at delivery (v{version})", {
+            version: earlierVersion,
+          })}
+        </p>
+      )}
       {(report.body || report.edited.length > 0) && (
         <div className="notice-content">
           <div

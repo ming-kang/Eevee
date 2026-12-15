@@ -3,6 +3,7 @@ import { type DocumentReader, ROOT_CONVERSATION_ID } from "@earendil-works/pi-du
 import { runningTasksNote } from "@eevee/agent";
 import type { TicketStatus } from "@eevee/protocol";
 import { type InboxItem, readInboxItems } from "./docs.ts";
+import { workerReportSpec } from "./router-tickets.ts";
 import { listStoredTickets } from "./ticket-ops.ts";
 
 const OPEN_TICKET_STATUSES: ReadonlySet<TicketStatus> = new Set([
@@ -10,6 +11,7 @@ const OPEN_TICKET_STATUSES: ReadonlySet<TicketStatus> = new Set([
   "stopping",
   "review",
   "blocked",
+  "failed",
 ]);
 const MAX_SUBJECT_CHARS = 120;
 
@@ -38,10 +40,13 @@ export async function routerOpening(reader: DocumentReader, context: Context): P
   else {
     lines.push("Open Tickets:");
     for (const ticket of open) {
-      lines.push(`- ${ticket.id} (${ticket.status}) ${clip(ticket.title)}`);
+      lines.push(
+        `- ${ticket.id} (${ticket.status}) ${clip(ticket.title)} · spec v${ticket.specVersion}`,
+      );
+      if (ticket.progress) lines.push(`  Progress: ${clip(ticket.progress)}`);
       for (const worker of ticket.workers)
         lines.push(
-          `  Worker ${worker.conversationId} (run ${worker.n}, ${worker.status}): ${clip(worker.assignment)}`,
+          `  Worker ${worker.conversationId} (run ${worker.n}, ${worker.status}): ${clip(worker.assignment)}${workerReportSpec(worker, ticket.specVersion)}`,
         );
     }
   }
@@ -50,7 +55,11 @@ export async function routerOpening(reader: DocumentReader, context: Context): P
     lines.push("Pending Inbox:");
     for (const item of pending) {
       const about = item.ticketId === undefined ? "" : ` about ${item.ticketId}`;
-      lines.push(`- ${item.id} ${item.kind}${about}: ${clip(inboxSubject(item))}`);
+      const run =
+        item.payload.kind === "review" && item.payload.reportRun
+          ? ` (run ${item.payload.reportRun})`
+          : "";
+      lines.push(`- ${item.id} ${item.kind}${about}${run}: ${clip(inboxSubject(item))}`);
     }
   }
   if (tasks !== undefined) lines.push(tasks);

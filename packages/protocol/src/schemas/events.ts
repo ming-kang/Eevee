@@ -61,12 +61,14 @@ const event = <T extends string, D extends Parameters<typeof obj>[0]>(type: T, d
   obj({ ...ENVELOPE, type: lit(type), data: obj(data) });
 
 export const TicketCreatedEventSchema = event("ticket.created", {
+  specVersion: int({ minimum: 1 }),
   title: str(),
   todos: arr(TicketTodoSchema),
   profile: opt(str()),
   preview: opt(str()),
 });
 export const TicketEditedEventSchema = event("ticket.edited", {
+  specVersion: int({ minimum: 1 }),
   fields: arr(TicketEditedFieldSchema),
   title: opt(str()),
   todos: opt(arr(TicketTodoSchema)),
@@ -76,7 +78,6 @@ export const TicketEditedEventSchema = event("ticket.edited", {
 export const TicketStatusEventSchema = event("ticket.status", {
   from: TicketStatusSchema,
   to: TicketStatusSchema,
-  progress: opt(str()),
 });
 export const TicketSeenEventSchema = event("ticket.seen", {});
 export const TicketDeletedEventSchema = event("ticket.deleted", { ticketId: TicketIdSchema });
@@ -86,10 +87,7 @@ export const RunStartedEventSchema = event("run.started", {
   profile: opt(str()),
 });
 export const RunSteeredEventSchema = event("run.steered", { preview: str(), by: ActorSchema });
-export const ProgressSetEventSchema = event("progress.set", {
-  text: str(),
-  workerOnly: opt(lit(true)),
-});
+export const ProgressSetEventSchema = event("progress.set", { text: str() });
 export const TodoCheckedEventSchema = event("todo.checked", {
   todoId: str(),
   text: str(),
@@ -206,6 +204,7 @@ export const TicketRunSummarySchema = obj({
 export type TicketRunSummary = Static<typeof TicketRunSummarySchema>;
 
 export const TicketSummarySchema = obj({
+  specVersion: int({ minimum: 1 }),
   id: TicketIdSchema,
   title: str({ minLength: 1 }),
   status: TicketStatusSchema,

@@ -32,6 +32,7 @@ function ticket(id: string, title: string): TicketSummary {
   return {
     id,
     title,
+    specVersion: 1,
     status: "draft",
     todos: [],
     activeTasks: 0,

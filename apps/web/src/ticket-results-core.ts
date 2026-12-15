@@ -10,6 +10,15 @@ export function ticketResultRun(item: TimelineItem): number | undefined {
   return item.kind === "event" && item.event.type === "run.ended" ? item.event.run : undefined;
 }
 
+export function earlierSpecVersion(
+  recorded: number | undefined,
+  current: number | undefined,
+): number | undefined {
+  return recorded !== undefined && current !== undefined && recorded !== current
+    ? recorded
+    : undefined;
+}
+
 export function mergeTicketResultPage(
   current: Pick<TicketResultsResponse, "results">,
   page: TicketResultsResponse,

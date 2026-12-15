@@ -119,6 +119,7 @@ export function buildTimeline(events: readonly EeveeEvent[]): TimelineRun[] {
   const tasks = new Map<string, number>();
   for (const event of sorted) {
     if (event.type === "ticket.status" && event.data.from === event.data.to) continue;
+    if (event.type === "progress.set" && !event.data.text) continue;
     const key = String(event.run ?? 0);
     let group = runs.get(key);
     if (group === undefined) {
@@ -413,6 +414,7 @@ export function mergeTicketDetail(summary: TicketSummary, detail: Ticket): Ticke
   return {
     ...detail,
     title: summary.title,
+    specVersion: Math.max(summary.specVersion, detail.specVersion),
     status: summary.status,
     profile: summary.profile,
     progress: summary.progress,

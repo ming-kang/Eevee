@@ -45,7 +45,7 @@ export function createWorkerExtension(deps: {
         message: opt(str({ minLength: 1, description: "Message to the Router (send only)." })),
         progress: opt(
           str({
-            description: "Short progress note for the board: milestone, next step, or blocker.",
+            description: "Your own progress only: milestone, next step, or blocker for the Router.",
           }),
         ),
         check: opt(arr(str({ minLength: 1 }), { description: "To-do ids to tick, such as t1" })),

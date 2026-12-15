@@ -217,12 +217,11 @@ function TicketTodos({
               onChange={(event) => {
                 const done = event.target.checked;
                 void action.run(async () => {
-                  await api.updateTicket(projectId, ticket.id, {
-                    todos: ticket.todos.map((item) =>
-                      item.id === todo.id ? { ...item, done } : item,
-                    ),
-                    expectedRevision: ticket.revision,
-                  });
+                  await api.updateTicket(
+                    projectId,
+                    ticket.id,
+                    done ? { check: [todo.id] } : { uncheck: [todo.id] },
+                  );
                 });
               }}
             />

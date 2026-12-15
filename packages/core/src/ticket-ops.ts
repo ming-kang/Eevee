@@ -13,14 +13,10 @@ import {
 import {
   type CreateTicketRequest,
   type DeleteRequest,
-  progressSummary,
   type Ticket,
   type TicketContent,
-  type TicketEditedField,
   type TicketId,
   type TicketStatus,
-  type TicketTodo,
-  type TicketTodoInput,
   ticketPreview,
   type UpdateTicketRequest,
   workerMessagePrefix,
@@ -34,15 +30,16 @@ import {
   WorkerRunDoc,
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
-import {
-  appendEvents,
-  retireTicketStreamInTx,
-  type TicketEventDraft,
-  ticketEvent,
-} from "./events.ts";
+import { appendEvents, retireTicketStreamInTx, ticketEvent } from "./events.ts";
 import { invalidateTicketInboxInTx } from "./inbox-ops.ts";
-import { admitNotice, invalidateTicketReportsInTx } from "./notice.ts";
+import {
+  admitNotice,
+  invalidateTicketReportsInTx,
+  refreshQueuedReportSpecs,
+  type TicketNoticeScope,
+} from "./notice.ts";
 import { assertExpectedRevision, bumpRevision } from "./revision.ts";
+import { applyTodoList, checkTodos, editTicket, setProgress, ticketTitle } from "./ticket-edits.ts";
 import { TicketResultsDoc } from "./ticket-results.ts";
 import { closeTicketInTx } from "./ticket-stop.ts";
 import { findWorker, latestDispatch, toWorker, workerRun } from "./ticket-workers.ts";
@@ -80,6 +77,7 @@ export function toTicket(stored: Readonly<StoredTicket>): Ticket {
   const worker = latestDispatch(stored);
   return {
     id: stored.id,
+    specVersion: stored.specVersion,
     ...ticketContent(stored),
     ...(stored.profile === undefined ? {} : { profile: stored.profile }),
     status: stored.status,
@@ -87,6 +85,7 @@ export function toTicket(stored: Readonly<StoredTicket>): Ticket {
       ? {}
       : {
           report: {
+            specVersion: stored.report.specVersion,
             text: stored.report.text,
             editedPaths: [...stored.report.editedPaths],
             entryRef: { ...stored.report.entryRef },
@@ -95,19 +94,13 @@ export function toTicket(stored: Readonly<StoredTicket>): Ticket {
         }),
     workers: stored.workers.map(toWorker),
     ...(worker && { run: workerRun(worker) }),
-    ...(stored.workers.length === 1 && worker?.progress && { progress: worker.progress }),
+    ...(stored.progress && { progress: stored.progress }),
     activeTasks: stored.activeTasks,
     failedTasks: stored.failedTasks,
     createdAt: stored.createdAt,
     updatedAt: stored.updatedAt,
     revision: stored.revision,
   };
-}
-
-function ticketTitle(title: string): string {
-  const trimmed = title.trim();
-  if (trimmed === "") throw new ProjectError("invalid_message", "Ticket title must not be empty.");
-  return trimmed;
 }
 
 function detachTicket(ticket: Readonly<StoredTicket>): StoredTicket {
@@ -165,34 +158,6 @@ export async function requireTicketInTx(tx: Tx, ticketId: string): Promise<Store
   return ticket;
 }
 
-export function applyTodoList(
-  current: readonly TicketTodo[],
-  input: readonly TicketTodoInput[],
-  nextSeq: number,
-): { readonly todos: TicketTodo[]; readonly nextSeq: number } {
-  const existing = new Map(current.map((todo) => [todo.id, todo]));
-  const seen = new Set<string>();
-  let seq = nextSeq;
-  const todos = input.map((item): TicketTodo => {
-    const text = item.text.trim();
-    if (text === "") throw new ProjectError("invalid_message", "To-do text must not be empty.");
-    if (item.id !== undefined) {
-      const previous = existing.get(item.id);
-      if (previous === undefined) {
-        throw new ProjectError("invalid_message", `Unknown to-do ${item.id}.`);
-      }
-      if (seen.has(item.id)) {
-        throw new ProjectError("invalid_message", `To-do ${item.id} is listed twice.`);
-      }
-      seen.add(item.id);
-      return { id: item.id, text, done: item.done ?? previous.done };
-    }
-    const id = `t${seq++}`;
-    return { id, text, done: item.done ?? false };
-  });
-  return { todos, nextSeq: seq };
-}
-
 export async function createTicketInTx(
   tx: Tx,
   input: CreateTicketRequest,
@@ -234,6 +199,7 @@ export async function createTicketInTx(
         type: "ticket.created",
         data: {
           title,
+          specVersion: ticket.specVersion,
           todos: todos.map((todo) => ({ ...todo })),
           ...(ticket.profile === undefined ? {} : { profile: ticket.profile }),
           ...(preview === undefined ? {} : { preview }),
@@ -299,33 +265,15 @@ export async function withdrawTicketMessagesInTx(
   tx: Tx,
   ticketId: TicketId,
   now: number,
-  options: {
-    readonly detached?: boolean;
-    readonly keepMessages?: boolean;
-    readonly conversationId?: number;
-  } = {},
+  scope: TicketNoticeScope,
 ): Promise<void> {
-  const { keepMessages, ...inboxOptions } = options;
-  await invalidateTicketInboxInTx(tx, ticketId, now, inboxOptions);
-  for (const submission of await invalidateTicketReportsInTx(tx, ticketId, {
-    keepMessages,
-    conversationId: options.conversationId,
-  })) {
+  await invalidateTicketInboxInTx(tx, ticketId, now, scope);
+  for (const submission of await invalidateTicketReportsInTx(tx, ticketId, scope)) {
     tx.settleSubmission(submission, { status: "unanswered", reason: "invalidated" });
   }
 }
 
-export type TicketUpdateOptions = {
-  readonly by: TicketCloser;
-  readonly expectedRevision?: number;
-};
-
-function onlyChecksChanged(before: readonly TicketTodo[], after: readonly TicketTodo[]): boolean {
-  return (
-    before.length === after.length &&
-    after.every((todo, index) => todo.id === before[index]?.id && todo.text === before[index]?.text)
-  );
-}
+export type TicketUpdateOptions = { readonly by: TicketCloser };
 
 export async function updateTicket(
   harness: Harness,
@@ -338,87 +286,29 @@ export async function updateTicket(
     const ticket = await requireTicketInTx(tx, ticketId);
     assertExpectedRevision(`Ticket ${ticket.id}`, ticket, input.expectedRevision);
     const now = Date.now();
-    const fields: TicketEditedField[] = [];
-    const checks: TicketTodo[] = [];
-    if (input.title !== undefined) {
-      const title = ticketTitle(input.title);
-      if (title !== ticket.title) {
-        ticket.title = title;
-        fields.push("title");
-      }
-    }
-    if (input.body !== undefined && input.body !== ticket.body) {
-      ticket.body = input.body;
-      fields.push("body");
-    }
-    if (input.todos !== undefined) {
-      const { todos, nextSeq } = applyTodoList(ticket.todos, input.todos, ticket.nextTodoSeq);
-      if (JSON.stringify(todos) !== JSON.stringify(ticket.todos)) {
-        if (onlyChecksChanged(ticket.todos, todos)) {
-          checks.push(...todos.filter((todo, index) => todo.done !== ticket.todos[index]?.done));
-        } else {
-          fields.push("todos");
-        }
-        ticket.todos = todos;
-      }
-      ticket.nextTodoSeq = nextSeq;
-    }
-    if (input.profile !== undefined) {
-      const profile = input.profile?.trim() || undefined;
-      if (profile !== ticket.profile) {
-        if (profile === undefined) delete ticket.profile;
-        else ticket.profile = profile;
-        fields.push("profile");
-      }
-    }
-    const specChanged = checks.length > 0 || fields.some((field) => field !== "profile");
-    if (specChanged) ticket.specVersion += 1;
+    const priorSpec = ticket.specVersion;
+    const edits = editTicket(ticket, input, options.by);
     const statusEvents = await closeTicketInTx(tx, ticket, input, options.by, now);
-    if (specChanged && ticket.status === "running") {
-      await queueSpecChangesInTx(tx, ticket);
-    }
+    if (!edits.length && !statusEvents.length) return detachTicket(ticket);
     if (statusEvents.length)
       await withdrawTicketMessagesInTx(
         tx,
         ticket.id,
         now,
-        input.conversationId === undefined ? {} : { conversationId: input.conversationId },
+        input.conversationId !== undefined && input.run !== undefined
+          ? { conversationId: input.conversationId, run: input.run }
+          : "all",
       );
-    if (fields.length === 0 && checks.length === 0 && statusEvents.length === 0) {
-      return detachTicket(ticket);
+    if (ticket.specVersion !== priorSpec) {
+      if (ticket.status === "running") await queueSpecChangesInTx(tx, ticket);
+      await refreshQueuedReportSpecs(tx, ticket.id, ticket.specVersion);
     }
     bumpRevision(ticket, now);
     if (statusEvents.length && input.conversationId === undefined)
       ticket.lastCloseRevision = ticket.revision;
-    const edited: TicketEventDraft[] =
-      fields.length === 0
-        ? []
-        : [
-            {
-              type: "ticket.edited",
-              data: {
-                fields,
-                ...(fields.includes("title") ? { title: ticket.title } : {}),
-                ...(fields.includes("todos")
-                  ? { todos: ticket.todos.map((todo) => ({ ...todo })) }
-                  : {}),
-                ...(fields.includes("profile") ? { profile: ticket.profile ?? null } : {}),
-                ...(fields.includes("body") ? { preview: ticketPreview(ticket.body) ?? null } : {}),
-              },
-            },
-          ];
     await appendEvents(
       tx,
-      [
-        ...edited,
-        ...checks.map(
-          (todo): TicketEventDraft => ({
-            type: "todo.checked",
-            data: { todoId: todo.id, text: todo.text, done: todo.done, by: options.by },
-          }),
-        ),
-        ...statusEvents,
-      ].map((draft) => ticketEvent(ticket, draft, { revised: true })),
+      [...edits, ...statusEvents].map((draft) => ticketEvent(ticket, draft, { revised: true })),
     );
     return detachTicket(ticket);
   }, context);
@@ -430,7 +320,9 @@ async function queueSpecChangesInTx(tx: Tx, ticket: StoredTicket): Promise<void>
     if (worker.status !== "running") continue;
     const id = worker.conversationId as ConversationId;
     const run = await tx.doc(WorkerRunDoc, id);
-    if (!run.pendingPrompt && (await tx.doc(LiveDoc, id)).run) run.pendingSpecChange = true;
+    if (run.pendingPrompt) continue;
+    if ((await tx.doc(LiveDoc, id)).run || Object.keys(worker.activeTaskRuns ?? {}).length)
+      run.pendingSpecChange = true;
   }
 }
 
@@ -453,7 +345,7 @@ export function deleteTicket(
     if (ticket.activeTasks > 0) {
       throw new ProjectError("ticket_busy", `Stop background tasks before deleting Ticket ${id}.`);
     }
-    await withdrawTicketMessagesInTx(tx, ticket.id, Date.now(), { detached: true });
+    await withdrawTicketMessagesInTx(tx, ticket.id, Date.now(), "deleted");
     tickets.splice(index, 1);
     await tx.retireDoc(TicketResultsDoc, id);
     await tx.retireDoc(TicketSubmissionsDoc, id);
@@ -518,42 +410,15 @@ export function workerUpdateTicket(
 ): Promise<TicketContent> {
   return host.commit(async (tx) => {
     const { ticket, worker } = await requireWorkerTicketInTx(tx, conversationId);
-    const events: TicketEventDraft[] = [];
-    const setDone = (ids: readonly string[] | undefined, done: boolean) => {
-      for (const id of ids ?? []) {
-        const todo = ticket.todos.find((item) => item.id === id.trim());
-        if (todo === undefined) {
-          throw new ProjectError(
-            "invalid_message",
-            `Unknown to-do ${id}. Known to-dos: ${ticket.todos.map((item) => item.id).join(", ") || "none"}.`,
-          );
-        }
-        if (todo.done === done) continue;
-        todo.done = done;
-        events.push({
-          type: "todo.checked",
-          data: { todoId: todo.id, text: todo.text, done, by: "worker" },
-        });
-      }
-    };
-    setDone(input.check, true);
-    setDone(input.uncheck, false);
-    if (input.progress !== undefined) {
-      const progress = input.progress.trim();
-      if (progress === "") delete worker.progress;
-      else worker.progress = progress;
-      events.push({
-        type: "progress.set",
-        data: {
-          text: progressSummary(progress) ?? "",
-          ...(ticket.workers.length > 1 && { workerOnly: true }),
-        },
-      });
-    }
-    if (input.outcome !== undefined) {
-      const run = await tx.doc(WorkerRunDoc, conversationId as ConversationId);
-      run.outcome = input.outcome;
-    }
+    const run = await tx.doc(WorkerRunDoc, conversationId as ConversationId);
+    if (
+      (input.check?.length || input.uncheck?.length) &&
+      run.specVersionRead !== ticket.specVersion
+    )
+      throw new ProjectError("revision_conflict", SPEC_CHANGED_NOTE);
+    const events = checkTodos(ticket, input, "worker");
+    if (input.progress !== undefined) events.push(...setProgress(worker, input.progress));
+    if (input.outcome !== undefined) run.outcome = input.outcome;
     if (events.length > 0) {
       bumpRevision(ticket);
       await appendEvents(

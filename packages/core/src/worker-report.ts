@@ -79,6 +79,12 @@ function classifyReply(input: ReplyEnd, outcome: WorkerRunState["outcome"]): Wor
   };
 }
 
+function requireReadSpec(state: WorkerRunState): number {
+  if (state.specVersionRead === undefined)
+    throw new Error("A Worker cannot report before receiving a Ticket brief.");
+  return state.specVersionRead;
+}
+
 export async function finishWorkerRunInTx(
   tx: Tx,
   ticket: StoredTicket,
@@ -98,6 +104,7 @@ export async function finishWorkerRunInTx(
   const report =
     "text" in result
       ? {
+          specVersion: requireReadSpec(state),
           text: result.text,
           editedPaths: [...(state.editedPaths ?? [])],
           entryRef: { conversationId: run.conversationId, entryId: result.entryId },

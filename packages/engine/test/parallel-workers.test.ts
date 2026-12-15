@@ -185,6 +185,44 @@ test("HTTP stops only the targeted concurrent Worker; SSE attributes both runs a
   );
 });
 
+test("the SDK merges concurrent to-do checks, and SSE preserves the overall progress until requirements change", async (t) => {
+  const p = await parallelTicket(t, 2);
+  const brief = await p.update({
+    todos: [{ text: "Review" }, { text: "Verify" }],
+    progress: "Checking.",
+  });
+  const [a, b] = await Promise.all([p.dispatch("A"), p.dispatch("B")]);
+  await waitFor(() => p.entered.size === 2, "both reviewing the brief");
+  await Promise.all([p.update({ check: ["t1"] }), p.update({ check: ["t2"] })]);
+  const checked = await p.ticket();
+  assert.equal(checked.specVersion, brief.specVersion);
+  assert.equal(checked.progress, "Checking.");
+  assert.deepEqual(
+    checked.todos.map((todo) => todo.done),
+    [true, true],
+  );
+  await assert.rejects(
+    p.update({ todos: brief.todos, expectedRevision: brief.revision }),
+    apiError(409, "conflict"),
+  );
+  await assert.rejects(p.update({ todos: brief.todos }), apiError(400, "invalid_request"));
+  const correction = await p.update({ uncheck: ["t1"], progress: "Recheck first." });
+  assert.deepEqual(
+    correction.todos.map((todo) => todo.done),
+    [false, true],
+  );
+  await p.checkProjection();
+  p.release("A");
+  p.release("B");
+  await waitFor(async () => (await p.ticket()).status === "review", "both reports");
+  const revised = await p.update({ body: "Use the new sample." });
+  assert.equal(revised.specVersion, brief.specVersion + 1);
+  assert.equal(revised.progress, undefined);
+  assert.equal(revised.report?.specVersion, brief.specVersion);
+  for (const { run } of [a, b]) assert.equal((await p.result(run)).specVersion, brief.specVersion);
+  await p.checkProjection();
+});
+
 test("HTTP whole-Ticket stop cancels active, queued and service work while done reports ticket_busy", async (t) => {
   const p = await parallelTicket(t, 1);
   const a = await p.dispatch("launch service");

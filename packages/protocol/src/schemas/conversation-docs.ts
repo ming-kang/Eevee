@@ -259,6 +259,8 @@ export const TicketReportNoticeDataSchema = obj({
   ticketId: TicketIdSchema,
   run: int({ minimum: 1 }),
   status: RunOutcomeSchema,
+  specVersion: opt(int({ minimum: 1 })),
+  currentSpecVersion: opt(int({ minimum: 1 })),
   conversationId: int({ minimum: 1 }),
   answerEntryId: opt(int({ minimum: 1 })),
   title: opt(str()),

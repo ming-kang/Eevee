@@ -311,6 +311,8 @@
   .worker-views { @apply flex shrink-0 gap-1 px-4 pt-2; }
   .worker-views .tab[aria-pressed="true"] { @apply bg-fill shadow-none; }
   .worker-report { @apply flex-1 px-4 py-4; }
+  .requirements-note { @apply text-xs font-medium; color: var(--ev-warning-fg); }
+  .worker-report > .requirements-note { @apply mb-2; }
   .ticket-timeline { @apply flex min-h-0 flex-1 flex-col gap-1 overflow-auto px-4 py-3; }
   .timeline-run-head .timeline-time { @apply ml-auto; }
   .timeline-run[data-failed="true"] .timeline-run-head { color: var(--ev-danger); }

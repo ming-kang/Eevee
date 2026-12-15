@@ -112,10 +112,30 @@ export function extractContentText(content: unknown): string {
 
 export const REPORT_BLOCK_SEPARATOR = "\n\n---\n";
 
+export function reportSpecLabel(specVersion: number, currentSpecVersion?: number): string {
+  const version = `spec v${specVersion}`;
+  return currentSpecVersion === undefined || specVersion === currentSpecVersion
+    ? version
+    : `${version}, current v${currentSpecVersion} — recheck against the current requirements`;
+}
+
 export function ticketReportHeading(
-  report: Pick<TicketReportNoticeData, "ticketId" | "status" | "title" | "run" | "conversationId">,
+  report: Pick<
+    TicketReportNoticeData,
+    | "ticketId"
+    | "status"
+    | "title"
+    | "run"
+    | "conversationId"
+    | "specVersion"
+    | "currentSpecVersion"
+  >,
 ): string {
-  return `Ticket ${report.ticketId} [${report.status}]${report.title === undefined ? "" : ` ${report.title}`} (Worker ${report.conversationId}, run ${report.run}):`;
+  const spec =
+    report.specVersion === undefined
+      ? ""
+      : `; ${reportSpecLabel(report.specVersion, report.currentSpecVersion)}`;
+  return `Ticket ${report.ticketId} [${report.status}]${report.title === undefined ? "" : ` ${report.title}`} (Worker ${report.conversationId}, run ${report.run}${spec}):`;
 }
 
 export function ticketReportParts(reports: readonly TicketReportNoticeData[], content: unknown) {

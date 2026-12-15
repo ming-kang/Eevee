@@ -49,11 +49,10 @@ export type InboxItemDocState = InboxItem;
 
 export type StoredWorker = TicketWorker & { activeTaskRuns?: Record<string, number> };
 
-export type StoredTicket = Omit<Ticket, "run" | "workers" | "progress"> & {
+export type StoredTicket = Omit<Ticket, "run" | "workers"> & {
   workers: StoredWorker[];
   wholeStopRequested?: true;
   lastCloseRevision?: number;
-  specVersion: number;
   nextTodoSeq: number;
 };
 

@@ -36,6 +36,7 @@ const ticket = (workers: TicketWorker[], status: Ticket["status"], recent = 22) 
   ({
     workers,
     status,
+    specVersion: 1,
     run: {
       n: workers.find((item) => item.conversationId === recent)?.n ?? 2,
       conversationId: recent,
@@ -150,17 +151,19 @@ test("a stale dispatch summary cannot retarget stops or serially gate idle Worke
   assert.equal(workerSendBlock(stale, { kind: "new" }), undefined);
 });
 
-test("progress and the latest report stay with their authoring Worker while others run", () => {
+test("overall views show Ticket progress while Workers show only their own", () => {
   const a = { ...worker(11, "A", "review", 1), progress: "A progress" };
   const b = { ...worker(22, "B", "running", 2), progress: "B progress" };
   const current = {
     ...ticket([a, b], "running", 22),
-    progress: "B summary",
+    specVersion: 2,
+    progress: "Overall progress",
     report: {
       text: "A report",
       editedPaths: [],
       entryRef: { conversationId: 11, entryId: 9 },
       at: 10,
+      specVersion: 1,
     },
   } as Ticket;
   assert.equal(
@@ -172,8 +175,10 @@ test("progress and the latest report stay with their authoring Worker while othe
     "B progress",
   );
   assert.equal(selectedTicketProgress(current, { kind: "worker", conversationId: 33 }), undefined);
-  assert.equal(selectedTicketProgress(current, { kind: "router" }), undefined);
+  assert.equal(selectedTicketProgress(current, { kind: "router" }), "Overall progress");
+  assert.equal(selectedTicketProgress(current, { kind: "new" }), "Overall progress");
   assert.equal(ticketWorkerReport(current, 11)?.text, "A report");
+  assert.equal(ticketWorkerReport(current, 11)?.specVersion, 1);
   assert.equal(ticketWorkerReport(current, 22), undefined);
 });
 

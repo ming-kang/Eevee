@@ -84,6 +84,7 @@ export function toWorker(worker: StoredWorker): TicketWorker {
     ...workerRun(worker),
     assignment: worker.assignment,
     ...(worker.progress && { progress: worker.progress }),
+    ...(worker.reportSpecVersion !== undefined && { reportSpecVersion: worker.reportSpecVersion }),
     status: worker.status,
   };
 }

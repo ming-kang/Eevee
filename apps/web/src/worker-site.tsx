@@ -10,6 +10,7 @@ import { PanelBoundary } from "./panel-boundary.tsx";
 import type { TimelineTarget } from "./project-events-core.ts";
 import { TicketComposer } from "./ticket-composer.tsx";
 import { TicketResultDetails } from "./ticket-results.tsx";
+import { earlierSpecVersion } from "./ticket-results-core.ts";
 import { TicketTimeline } from "./ticket-timeline.tsx";
 import { AssistantFooter } from "./transcript-work.tsx";
 import { ErrorLine } from "./ui.tsx";
@@ -80,16 +81,51 @@ function RunViewTabs({
   );
 }
 
+function CurrentReport({
+  ticket,
+  report,
+  quote,
+}: {
+  ticket: Ticket;
+  report: NonNullable<Ticket["report"]>;
+  quote: (text: string) => void;
+}) {
+  const { t } = useI18n();
+  const earlier = earlierSpecVersion(report.specVersion, ticket.specVersion);
+  const author =
+    ticket.workers.length > 1
+      ? ticket.workers.find((w) => w.conversationId === report.entryRef.conversationId)
+      : undefined;
+  return (
+    <div className="worker-report scroll">
+      {author && (
+        <p className="mb-2 truncate text-xs text-subtle">
+          {t("Run {run}", { run: author.n })} · {author.assignment}
+        </p>
+      )}
+      {earlier !== undefined && (
+        <p className="requirements-note">
+          {t("Based on earlier requirements (v{version})", { version: earlier })}
+        </p>
+      )}
+      <Markdown source={report.text} />
+      <AssistantFooter text={report.text} quote={quote} />
+    </div>
+  );
+}
+
 function LinkedResult({
   projectId,
   ticketId,
   run,
   back,
+  currentSpecVersion,
 }: {
   projectId: string;
   ticketId: string;
   run: number;
   back: () => void;
+  currentSpecVersion: number;
 }) {
   const { t } = useI18n();
   return (
@@ -97,7 +133,12 @@ function LinkedResult({
       <button type="button" className="transcript-action timeline-earlier" onClick={back}>
         <ArrowLeft /> {t("Back to timeline")}
       </button>
-      <TicketResultDetails projectId={projectId} ticketId={ticketId} run={run} />
+      <TicketResultDetails
+        projectId={projectId}
+        ticketId={ticketId}
+        run={run}
+        currentSpecVersion={currentSpecVersion}
+      />
     </div>
   );
 }
@@ -179,9 +220,9 @@ function WorkerSite({
   onOpenWorker: (conversationId: number, target: TimelineTarget) => void;
 }) {
   const { t } = useI18n();
-  const report = ticketWorkerReport(ticket, worker.conversationId)?.text;
+  const report = ticketWorkerReport(ticket, worker.conversationId);
   const { linkedResult, runView, setRunView } = useRunView(
-    report,
+    report?.text,
     true,
     resultFocus ?? timelineFocus,
   );
@@ -228,23 +269,21 @@ function WorkerSite({
             enabled={enabled}
           />
           <RunViewTabs
-            report={report}
+            report={report?.text}
             allowRun
             runView={runView}
             setRunView={setRunView}
             label={`${t("Run views")}: ${worker.assignment}`}
           />
           {runView === "report" && report ? (
-            <div className="worker-report scroll">
-              <Markdown source={report} />
-              <AssistantFooter text={report} quote={quote} />
-            </div>
+            <CurrentReport ticket={ticket} report={report} quote={quote} />
           ) : linkedResult !== undefined ? (
             <LinkedResult
               projectId={projectId}
               ticketId={ticket.id}
               run={linkedResult}
               back={() => setRunView("timeline")}
+              currentSpecVersion={ticket.specVersion}
             />
           ) : runView === "timeline" ? (
             <TicketTimeline
@@ -252,6 +291,7 @@ function WorkerSite({
               projectId={projectId}
               ticketId={ticket.id}
               open={openTimeline}
+              currentSpecVersion={ticket.specVersion}
             />
           ) : (
             <Transcript
@@ -297,29 +337,27 @@ function TicketOverview({
   onOpenWorker: (conversationId: number, target: TimelineTarget) => void;
 }) {
   const { t } = useI18n();
-  const report = ticket.report?.text;
-  const { linkedResult, runView, setRunView } = useRunView(report, false, resultFocus);
+  const report = ticket.report;
+  const { linkedResult, runView, setRunView } = useRunView(report?.text, false, resultFocus);
   if (!ticket.workers.length && !report && linkedResult === undefined) return null;
   return (
     <div className="pane worker-execution">
       <RunViewTabs
-        report={report}
+        report={report?.text}
         allowRun={false}
         runView={runView}
         setRunView={setRunView}
         label={t("Run views")}
       />
       {runView === "report" && report ? (
-        <div className="worker-report scroll">
-          <Markdown source={report} />
-          <AssistantFooter text={report} quote={quote} />
-        </div>
+        <CurrentReport ticket={ticket} report={report} quote={quote} />
       ) : linkedResult !== undefined ? (
         <LinkedResult
           projectId={projectId}
           ticketId={ticket.id}
           run={linkedResult}
           back={() => setRunView("timeline")}
+          currentSpecVersion={ticket.specVersion}
         />
       ) : (
         <TicketTimeline
@@ -327,6 +365,7 @@ function TicketOverview({
           projectId={projectId}
           ticketId={ticket.id}
           open={(target) => onOpenWorker(target.conversationId, target)}
+          currentSpecVersion={ticket.specVersion}
         />
       )}
     </div>

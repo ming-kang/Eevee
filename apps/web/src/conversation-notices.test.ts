@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { ticketReportHeading } from "@eevee/protocol";
 import { contextMeterState } from "./context-meter.ts";
 import { translate } from "./i18n-core.ts";
 import { inboxNoticeOf, parseInboxNotice } from "./inbox-notice.ts";
@@ -110,6 +111,11 @@ test("ticket reports use structured identity, titles and paths rather than parsi
   )[0];
   assert.equal(stopped?.body, "");
   assert.deepEqual(stopped?.edited, report.editedPaths);
+  const old = { ...report, status: "review" as const, specVersion: 1, currentSpecVersion: 2 };
+  const delivered = ticketReports(old, `${ticketReportHeading(old)}\n\nDone.`)[0];
+  assert.equal(delivered?.body, "Done.");
+  assert.equal(delivered?.specVersion, 1);
+  assert.equal(delivered?.currentSpecVersion, 2);
   assert.deepEqual(ticketReports(undefined, content), []);
 });
 

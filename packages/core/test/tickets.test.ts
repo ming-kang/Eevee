@@ -422,7 +422,7 @@ test("sending and stopping Tickets invalidate linked Inbox items and undelivered
     const inbox = await project.inbox.list();
     assert.deepEqual(
       reviews.map((review) => inbox.find((item) => item.id === review.id)?.status),
-      ["dismissed", "dismissed", "pending"],
+      ["pending", "dismissed", "pending"],
     );
     const remaining = await project.harness.snapshot(InboxDoc, project.root.id, BACKGROUND_CONTEXT);
     assert.ok(remaining);
@@ -439,8 +439,9 @@ test("sending and stopping Tickets invalidate linked Inbox items and undelivered
       .join("\n");
     assert.match(reportTranscript, /keep this report/);
     const oldReview = inbox.find((item) => item.ticketId === resume.id);
-    assert.ok(oldReview?.payload.kind === "review" && oldReview.payload.reportRun);
-    const historical = await project.tickets.result(resume.id, oldReview.payload.reportRun);
+    assert.ok(oldReview?.payload.kind === "review");
+    assert.equal(oldReview.payload.reportRun, undefined);
+    const historical = await project.tickets.result(resume.id, 1);
     assert.equal(historical.run, 1);
     assert.equal(historical.text, "Acknowledged.");
     const stopped = await project.tickets.result(stop.id, 2);
@@ -573,7 +574,8 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, resume,
       "Worker progress and report",
     );
     const finished = await project.tickets.get(verify.id);
-    assert.equal(finished.progress, "Checked primary and secondary folders.");
+    assert.equal(finished.progress, undefined);
+    assert.equal(finished.workers[0]?.progress, "Checked primary and secondary folders.");
     assert.equal(finished.todos[0]?.done, true);
     assert.equal(finished.report?.text, "Initial ticket work done.");
     assert.ok(finished.run);

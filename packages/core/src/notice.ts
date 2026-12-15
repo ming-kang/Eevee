@@ -29,22 +29,30 @@ export function ticketReportContent(parts: readonly string[]): UserMessage["cont
       }));
 }
 
-export async function invalidateTicketReportsInTx(
+type ReportPart = ReturnType<typeof ticketReportParts>[number];
+type WorkerSource = { ticketId: string; conversationId: number; run: number };
+export type TicketNoticeScope = "all" | "deleted" | Pick<WorkerSource, "conversationId" | "run">;
+
+export function ticketReportNotice(parts: readonly ReportPart[]) {
+  const first = parts[0];
+  if (!first) throw new Error("A report notice needs at least one result.");
+  const data =
+    parts.length === 1
+      ? first.report
+      : { type: "ticket_reports" as const, reports: parts.map((part) => part.report) };
+  const content = ticketReportContent(
+    parts.map(
+      ({ report, text }) => text || `${ticketReportHeading(report)} See the Ticket for its report.`,
+    ),
+  );
+  return { data, content };
+}
+
+async function editQueuedNotices(
   tx: Tx,
-  ticketId: string,
-  options: {
-    readonly keepMessages?: boolean | undefined;
-    readonly conversationId?: number | undefined;
-  } = {},
+  edit: (part: ReportPart) => ReportPart | undefined,
+  withdrawMessage?: (source: WorkerSource) => boolean,
 ): Promise<SubmissionId[]> {
-  const matches = (source: { ticketId: string; conversationId: number }) =>
-    source.ticketId === ticketId &&
-    (options.conversationId === undefined || source.conversationId === options.conversationId);
-  const buffered = await tx.doc(RouterOutboxDoc);
-  for (let i = buffered.pending.length - 1; i >= 0; i--) {
-    const item = buffered.pending[i];
-    if (item && matches(item)) buffered.pending.splice(i, 1);
-  }
   const queued = await tx.doc(InboxDoc, ROOT_CONVERSATION_ID);
   const withdrawn: SubmissionId[] = [];
   for (let i = queued.items.length - 1; i >= 0; i--) {
@@ -53,33 +61,63 @@ export async function invalidateTicketReportsInTx(
       continue;
     const notice = parseNoticeData(item.entry.data);
     if (notice?.type === "ticket_message") {
-      if (matches(notice) && !options.keepMessages) {
-        withdrawn.push(item.id);
-        queued.items.splice(i, 1);
+      if (!withdrawMessage?.(notice)) continue;
+    } else if (notice?.type === "ticket_report" || notice?.type === "ticket_reports") {
+      const reports = notice.type === "ticket_report" ? [notice] : notice.reports;
+      const parts = ticketReportParts(reports, item.content);
+      const updated = parts.map(edit);
+      if (updated.every((part, index) => part === parts[index])) continue;
+      const kept = updated.filter((part) => part !== undefined);
+      if (kept.length) {
+        const { data, content } = ticketReportNotice(kept);
+        item.entry.data = data;
+        item.content = content;
+        continue;
       }
-      continue;
-    }
-    if (notice?.type !== "ticket_report" && notice?.type !== "ticket_reports") continue;
-    const reports = notice.type === "ticket_report" ? [notice] : notice.reports;
-    const keptParts = ticketReportParts(reports, item.content).filter(
-      ({ report }) => !matches(report),
-    );
-    if (keptParts.length === reports.length) continue;
-    if (!keptParts.length) {
-      withdrawn.push(item.id);
-      queued.items.splice(i, 1);
-      continue;
-    }
-    const kept = keptParts.map(({ report }) => report);
-    const content = keptParts.map(
-      ({ report, text }) => text || `${ticketReportHeading(report)} see the Ticket for its report.`,
-    );
-    const [first] = kept;
-    item.entry.data =
-      kept.length === 1 && first !== undefined ? first : { type: "ticket_reports", reports: kept };
-    item.content = ticketReportContent(content);
+    } else continue;
+    withdrawn.push(item.id);
+    queued.items.splice(i, 1);
   }
   return withdrawn;
+}
+
+export async function invalidateTicketReportsInTx(
+  tx: Tx,
+  ticketId: string,
+  scope: TicketNoticeScope,
+): Promise<SubmissionId[]> {
+  const matches = (source: WorkerSource) =>
+    source.ticketId === ticketId &&
+    (typeof scope === "string" ||
+      (source.conversationId === scope.conversationId && source.run === scope.run));
+  const buffered = await tx.doc(RouterOutboxDoc);
+  for (let i = buffered.pending.length - 1; i >= 0; i--) {
+    const item = buffered.pending[i];
+    if (item && matches(item)) buffered.pending.splice(i, 1);
+  }
+  return editQueuedNotices(tx, (part) => (matches(part.report) ? undefined : part), matches);
+}
+
+export async function refreshQueuedReportSpecs(
+  tx: Tx,
+  ticketId: string,
+  currentSpecVersion: number,
+): Promise<void> {
+  await editQueuedNotices(tx, (part) => {
+    const { report, text } = part;
+    if (
+      report.ticketId !== ticketId ||
+      report.specVersion === undefined ||
+      report.currentSpecVersion === currentSpecVersion
+    )
+      return part;
+    const next = { ...report, currentSpecVersion };
+    const header = ticketReportHeading(report);
+    const body = text.startsWith(header)
+      ? text.slice(header.length)
+      : " See the Ticket for its report.";
+    return { report: next, text: ticketReportHeading(next) + body };
+  });
 }
 
 function backgroundNotice(data: NoticeData | undefined): boolean {

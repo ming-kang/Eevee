@@ -7,6 +7,7 @@ import {
   fauxAssistantMessage as reply,
 } from "@earendil-works/pi-ai";
 import type { Ticket } from "@eevee/protocol";
+import { SPEC_CHANGED_NOTE } from "../src/worker-input.ts";
 import {
   fauxResponses,
   isProjectQuiet,
@@ -272,10 +273,14 @@ for (const outcome of ["done", "blocked"] as const) {
 }
 
 test("ordinary background work still wakes the Worker; Edited includes earlier successful writes but not failed edits", async () => {
+  let reread = "";
   const f = await openTestProject({
     responses: fauxResponses((ctx) => {
       const m = lastNonSystem(ctx);
       const text = m ? messageText(m) : "";
+      if (text.includes(SPEC_CHANGED_NOTE))
+        return reply([call("ticket", { action: "read" })], { stopReason: "toolUse" });
+      if (m?.role === "toolResult" && m.toolName === "ticket") reread = text;
       if (text.endsWith("Run checks.")) {
         return reply(
           [
@@ -307,6 +312,9 @@ test("ordinary background work still wakes the Worker; Edited includes earlier s
     const waiting = await p.tickets.get(a.id);
     assert.equal(waiting.status, "running");
     assert.equal(waiting.report, undefined);
+    await p.tickets.update(a.id, { body: "Also check the output." });
+    await waitFor(() => reread.includes("Also check the output."), "requirements while waiting");
+    await p.harness.waitForIdle(BACKGROUND_CONTEXT);
     await p.backgroundTasks.kill(
       { kind: "ticket", ticketId: a.id, conversationId: a.conversationId },
       "task-1",
@@ -314,6 +322,7 @@ test("ordinary background work still wakes the Worker; Edited includes earlier s
     await waitFor(() => isProjectQuiet(p), "normal task wake");
     const final = await p.tickets.get(a.id);
     assert.equal(final.report?.text, "Observed cancellation.");
+    assert.equal(final.report?.specVersion, 2);
     assert.deepEqual(final.report?.editedPaths, ["done.md"]);
   } finally {
     await f.close();

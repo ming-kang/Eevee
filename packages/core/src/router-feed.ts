@@ -12,7 +12,7 @@ import {
 } from "@eevee/protocol";
 import { type StoredTicket, TicketsDoc } from "./docs.ts";
 import { appendEvents, RouterOutboxDoc } from "./events.ts";
-import { admitNotice, ticketReportContent } from "./notice.ts";
+import { admitNotice, ticketReportNotice } from "./notice.ts";
 import { SerialPass } from "./serial-pass.ts";
 import { ticketResultInTx } from "./ticket-results.ts";
 import { formatEditedPaths, formatOpenTodos, MAX_REPORT_CHARS } from "./worker-report.ts";
@@ -38,7 +38,7 @@ function reportBody(ticket: StoredTicket, result: TicketResult): string {
       ? "\n\n[Truncated; use ticket read with this run number for the full report.]"
       : "";
   const worker = ticket.workers.find((w) => w.conversationId === result.conversationId);
-  const current = worker?.n === result.run;
+  const current = worker?.n === result.run && result.specVersion === ticket.specVersion;
   const open = current ? formatOpenTodos(ticket.todos) : "";
   const progress =
     current && outcome === "blocked"
@@ -146,21 +146,19 @@ export class RouterFeed {
           conversationId: result.conversationId,
           ...(result.entryRef && { answerEntryId: result.entryRef.entryId }),
           title: ticket.title,
+          ...(result.entryRef &&
+            result.specVersion !== undefined && {
+              specVersion: result.specVersion,
+              currentSpecVersion: ticket.specVersion,
+            }),
           ...(result.editedPaths.length && { editedPaths: result.editedPaths }),
         };
         const text = ticketReportHeading(report) + reportBody(ticket, result);
         parts.push({ report, text, seq });
       }
       if (parts.length === 0) return;
-      const reports = parts.map((part) => part.report);
-      const content = ticketReportContent(parts.map((part) => part.text));
-      const [report] = reports;
       await admitNotice(tx, root, {
-        content,
-        data:
-          reports.length === 1 && report !== undefined
-            ? report
-            : { type: "ticket_reports", reports },
+        ...ticketReportNotice(parts),
         requestId: `eevee.ticket.ended:${head.seq}`,
       });
       await appendEvents(tx, [

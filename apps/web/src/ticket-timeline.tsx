@@ -40,6 +40,7 @@ function TimelineGroup({
   ticketId,
   open,
   now,
+  currentSpecVersion,
 }: {
   group: TimelineRun;
   initiallyOpen: boolean;
@@ -47,6 +48,7 @@ function TimelineGroup({
   projectId: string;
   ticketId: string;
   open: (target: TimelineTarget) => void;
+  currentSpecVersion: number;
 }) {
   const { t, locale } = useI18n();
   const [isOpen, setOpen] = useState(initiallyOpen);
@@ -100,6 +102,7 @@ function TimelineGroup({
                     label={label}
                     at={at}
                     now={now}
+                    currentSpecVersion={currentSpecVersion}
                   />
                 ) : target ? (
                   <button type="button" className="timeline-item" onClick={() => open(target)}>
@@ -121,10 +124,12 @@ export function TicketTimeline({
   projectId,
   ticketId,
   open,
+  currentSpecVersion,
 }: {
   projectId: string;
   ticketId: string;
   open: (target: TimelineTarget) => void;
+  currentSpecVersion: number;
 }) {
   const { t } = useI18n();
   const now = useNow(RELATIVE_TIME_TICK_MS);
@@ -188,6 +193,7 @@ export function TicketTimeline({
           projectId={projectId}
           ticketId={ticketId}
           open={open}
+          currentSpecVersion={currentSpecVersion}
         />
       ))}
       {more ? (
@@ -208,6 +214,7 @@ export function TicketTimeline({
         ticketId={ticketId}
         events={events}
         now={now}
+        currentSpecVersion={currentSpecVersion}
       />
     </div>
   );

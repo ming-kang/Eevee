@@ -63,7 +63,7 @@ export function selectedTicketProgress(
   recipient: TicketRecipient,
 ): string | undefined {
   if (recipient.kind === "worker") return selectedTicketWorker(ticket.workers, recipient)?.progress;
-  return ticket.workers.length > 1 ? undefined : ticket.progress;
+  return ticket.progress;
 }
 
 export function ticketWorkerReport(ticket: Ticket, conversationId: number): Ticket["report"] {

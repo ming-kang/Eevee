@@ -21,8 +21,8 @@ import {
 } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import { appendEvents, type EventDraft } from "./events.ts";
-import { admitNotice } from "./notice.ts";
-import { TicketResultsDoc } from "./ticket-results.ts";
+import { admitNotice, type TicketNoticeScope } from "./notice.ts";
+import { ticketResultInTx } from "./ticket-results.ts";
 
 export type InboxMutationHost = DocumentReader & {
   commit<T>(change: (tx: Tx) => T | Promise<T>, context: Context): Promise<T>;
@@ -39,6 +39,7 @@ export type CreateInboxItemInput =
   | {
       readonly kind: "review";
       readonly ticketId?: string;
+      readonly reportRun?: number;
       readonly summary: string;
     }
   | {
@@ -48,8 +49,11 @@ export type CreateInboxItemInput =
       readonly detail?: string;
     };
 
-const aboutTicket = (item: InboxItem) =>
-  item.ticketId === undefined ? "" : ` about Ticket ${item.ticketId}`;
+function aboutTicket({ ticketId, payload }: InboxItem): string {
+  if (!ticketId) return "";
+  const run = payload.kind === "review" ? payload.reportRun : undefined;
+  return ` about Ticket ${ticketId}${run === undefined ? "" : ` (run ${run})`}`;
+}
 
 const INBOX_KIND_LABELS = {
   question: "question",
@@ -119,6 +123,16 @@ export async function createInboxItem(
   context: Context = BACKGROUND_CONTEXT,
 ): Promise<InboxItem> {
   const ticketId = input.ticketId?.trim();
+  if (input.kind !== "review" && "reportRun" in input && input.reportRun !== undefined) {
+    throw new ProjectError("invalid_message", "reportRun is only valid for review inbox items.");
+  }
+  const reportRun = input.kind === "review" ? input.reportRun : undefined;
+  if (reportRun !== undefined && (!Number.isSafeInteger(reportRun) || reportRun < 1)) {
+    throw new ProjectError("invalid_message", "reportRun must be a positive integer.");
+  }
+  if (reportRun !== undefined && !ticketId) {
+    throw new ProjectError("invalid_message", "reportRun requires ticketId.");
+  }
 
   let payload: InboxPayload;
   if (input.kind === "question") {
@@ -152,6 +166,7 @@ export async function createInboxItem(
     payload = {
       kind: "review",
       summary,
+      ...(reportRun === undefined ? {} : { reportRun }),
     };
   } else {
     const message = input.message.trim();
@@ -171,9 +186,27 @@ export async function createInboxItem(
       const ticket = tickets.find((item) => item.id === ticketId);
       if (ticket === undefined)
         throw new ProjectError("ticket_not_found", `Unknown Ticket ${ticketId}.`);
-      const worker = ticket.workers.length === 1 ? ticket.workers[0] : undefined;
-      if (payload.kind === "review" && ticket.report && worker)
-        payload = { ...payload, reportRun: worker.n };
+      if (payload.kind === "review" && payload.reportRun !== undefined) {
+        const result = await ticketResultInTx(tx, ticketId, payload.reportRun);
+        if (result === undefined) {
+          throw new ProjectError(
+            "ticket_not_found",
+            `Unknown run ${payload.reportRun} for Ticket ${ticketId}.`,
+          );
+        }
+        if (result.outcome !== "review" && result.outcome !== "blocked") {
+          throw new ProjectError(
+            "invalid_message",
+            `Run ${payload.reportRun} on Ticket ${ticketId} ended ${result.outcome}; only review or blocked reports can be reviewed.`,
+          );
+        }
+        if (!result.text) {
+          throw new ProjectError(
+            "invalid_message",
+            `The report for run ${payload.reportRun} on Ticket ${ticketId} is unavailable.`,
+          );
+        }
+      }
     }
     return appendInboxItem(tx, payload, ticketId, host.now?.() ?? Date.now());
   }, context);
@@ -202,7 +235,7 @@ export async function invalidateTicketInboxInTx(
   tx: Tx,
   ticketId: string,
   now: number,
-  options: { readonly detached?: boolean; readonly conversationId?: number } = {},
+  scope: TicketNoticeScope,
 ): Promise<void> {
   const index = await tx.doc(ProjectIndexDoc);
   const candidates = index.pendingInboxIds ?? index.inboxOrder;
@@ -216,26 +249,15 @@ export async function invalidateTicketInboxInTx(
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     if (item === undefined || item.status !== "pending") continue;
-    if (item.ticketId === ticketId) {
-      if (options.conversationId !== undefined) {
-        const run = item.payload.kind === "review" ? item.payload.reportRun : undefined;
-        const result =
-          run === undefined
-            ? undefined
-            : (await tx.doc(TicketResultsDoc, ticketId, null)).results.find((r) => r.run === run);
-        if (result?.conversationId !== options.conversationId) {
-          remaining.push(item.id);
-          continue;
-        }
-      }
-      item.status = "dismissed";
-      item.updatedAt = now;
-      events.push(
-        inboxResolvedEvent(cloneInboxItemDoc(item), "withdrawn", options.detached === true),
-      );
-    } else {
+    const run = item.payload.kind === "review" ? item.payload.reportRun : undefined;
+    const inScope = typeof scope === "string" || run === scope.run;
+    if (item.ticketId !== ticketId || !inScope) {
       remaining.push(item.id);
+      continue;
     }
+    item.status = "dismissed";
+    item.updatedAt = now;
+    events.push(inboxResolvedEvent(cloneInboxItemDoc(item), "withdrawn", scope === "deleted"));
   }
   index.pendingInboxIds = remaining;
   await appendEvents(tx, events);

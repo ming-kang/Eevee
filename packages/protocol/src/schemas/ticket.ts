@@ -55,6 +55,7 @@ export const TicketTodoInputSchema = obj({
 export type TicketTodoInput = Static<typeof TicketTodoInputSchema>;
 
 export const TicketReportSchema = obj({
+  specVersion: int({ minimum: 1 }),
   text: str(),
   editedPaths: arr(str()),
   entryRef: EntryRefSchema,
@@ -109,6 +110,7 @@ export const TicketWorkerSchema = obj({
   ...ticketRunFields,
   assignment: str({ minLength: 1 }),
   progress: opt(str()),
+  reportSpecVersion: opt(int({ minimum: 1 })),
   status: oneOf(["running", "stopping", "review", "blocked", "failed", "stopped"]),
 });
 export type TicketWorker = Static<typeof TicketWorkerSchema>;
@@ -125,6 +127,7 @@ export type TicketContent = Static<typeof TicketContentSchema>;
 export const TicketSchema = obj({
   id: TicketIdSchema,
   ...ticketContentFields,
+  specVersion: int({ minimum: 1 }),
   profile: opt(str({ minLength: 1 })),
   status: TicketStatusSchema,
   report: opt(TicketReportSchema),
@@ -150,6 +153,9 @@ export const UpdateTicketRequestSchema = obj({
   title: opt(str({ minLength: 1 })),
   body: opt(str()),
   todos: opt(arr(TicketTodoInputSchema)),
+  check: opt(arr(TicketTodoIdSchema)),
+  uncheck: opt(arr(TicketTodoIdSchema)),
+  progress: opt(str()),
   profile: opt(nullable(str())),
   status: opt(TicketCloseStatusSchema),
   conversationId: opt(int({ minimum: 1 })),

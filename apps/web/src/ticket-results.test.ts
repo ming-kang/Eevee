@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { EeveeEvent, TicketResultSummary } from "@eevee/protocol";
 import { buildTimeline } from "./project-events-core.ts";
 import {
+  earlierSpecVersion,
   mergeTicketResultPage,
   ticketResultRun,
   ticketResultsOutsideTimeline,
@@ -75,6 +76,14 @@ test("retained result pagination remains available when timeline events were tri
     deduplicated.results.map((item) => item.run),
     [4, 3, 2, 1],
   );
+});
+
+test("reports recorded against different requirements are flagged including version 1", () => {
+  assert.equal(earlierSpecVersion(1, 2), 1);
+  assert.equal(earlierSpecVersion(2, 2), undefined);
+  assert.equal(earlierSpecVersion(3, 2), 3);
+  assert.equal(earlierSpecVersion(undefined, 2), undefined);
+  assert.equal(earlierSpecVersion(2, undefined), undefined);
 });
 
 test("missing historical text has an explicit reason without treating empty text as unknown", () => {

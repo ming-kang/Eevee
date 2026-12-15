@@ -1,0 +1,259 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
+import { InboxDoc } from "@earendil-works/pi-durable";
+import { applyEvent, parseNoticeData, ticketReportHeading } from "@eevee/protocol";
+import { routerOpening } from "../src/router-opening.ts";
+import { SPEC_CHANGED_NOTE } from "../src/worker-input.ts";
+import {
+  fauxResponses,
+  isProjectQuiet,
+  lastNonSystem,
+  messageText,
+  openTestProject,
+  waitFor,
+} from "./project-fixture.ts";
+
+test("Router and Worker progress and stable to-do checks never impersonate a change of requirements", async (t) => {
+  let ticketId = "";
+  const gate = Promise.withResolvers<void>();
+  const changes: string[] = [];
+  const f = await openTestProject({
+    responses: fauxResponses(async (ctx) => {
+      const last = lastNonSystem(ctx);
+      const text = last ? messageText(last) : "";
+      if (text.endsWith("Update the Board."))
+        return reply(
+          [
+            call("ticket", {
+              action: "update",
+              ticketId,
+              progress: "Waiting for the audit.",
+              check: ["t2"],
+            }),
+          ],
+          { stopReason: "toolUse" },
+        );
+      if (text.endsWith("Audit this."))
+        return reply(
+          [call("ticket", { action: "update", progress: "Checked files.", check: ["t1"] })],
+          { stopReason: "toolUse" },
+        );
+      if (
+        last?.role === "toolResult" &&
+        ctx.messages.some((m) => messageText(m).endsWith("Audit this."))
+      )
+        await gate.promise;
+      if (text.includes(SPEC_CHANGED_NOTE)) changes.push(text);
+      return reply("Noted.");
+    }),
+  });
+  t.after(async () => {
+    gate.resolve();
+    await f.close();
+  });
+  const { project: p } = f;
+  const ticket = await p.tickets.create({
+    title: "Audit",
+    todos: [{ text: "Read files" }, { text: "Check status" }],
+  });
+  ticketId = ticket.id;
+  const before = await p.snapshot();
+  await p.tickets.send(ticketId, { kind: "new", assignment: "Audit" }, "Audit this.");
+  await waitFor(
+    async () => (await p.tickets.get(ticketId)).todos[0]?.done === true,
+    "first Worker checked t1",
+  );
+  const partial = await p.tickets.get(ticketId);
+  assert.equal(partial.progress, undefined);
+  assert.equal(partial.workers[0]?.progress, "Checked files.");
+  await p.router.send("Update the Board.");
+  await p.root.waitForIdle(BACKGROUND_CONTEXT);
+  const updated = await p.tickets.get(ticketId);
+  assert.equal(updated.progress, "Waiting for the audit.");
+  assert.equal(updated.specVersion, 1);
+  assert.deepEqual(
+    updated.todos.map((todo) => todo.done),
+    [true, true],
+  );
+  await assert.rejects(
+    p.tickets.update(ticketId, { todos: partial.todos, expectedRevision: partial.revision }),
+    { code: "revision_conflict" },
+  );
+  await assert.rejects(p.tickets.update(ticketId, { todos: partial.todos }), {
+    code: "invalid_message",
+  });
+  await assert.rejects(p.tickets.update(ticketId, { check: ["t2"], uncheck: ["t2"] }), {
+    code: "invalid_message",
+  });
+  await assert.rejects(p.tickets.update(ticketId, { uncheck: ["t1", "t9"] }), {
+    code: "invalid_message",
+  });
+  const unticked = await p.tickets.update(ticketId, { uncheck: ["t2"] });
+  assert.deepEqual(
+    unticked.todos.map((todo) => todo.done),
+    [true, false],
+  );
+  const checked = await p.tickets.update(ticketId, {
+    todos: updated.todos,
+    expectedRevision: unticked.revision,
+  });
+  assert.equal(checked.specVersion, 1);
+  const second = await p.tickets.send(ticketId, { kind: "new", assignment: "Other" }, "Other.");
+  assert.equal(second.ticket.progress, updated.progress);
+  gate.resolve();
+  await waitFor(() => isProjectQuiet(p), "both reports");
+  assert.deepEqual(changes, []);
+  const snapshot = await p.snapshot();
+  assert.equal(snapshot.tickets[0]?.progress, updated.progress);
+  const { events } = await p.tickets.events(ticketId);
+  assert.deepEqual(
+    events.filter((e) => e.seq > before.seq).reduce(applyEvent, before).tickets,
+    snapshot.tickets,
+  );
+  const changed = await p.tickets.update(ticketId, { body: "Include secondary sources." });
+  assert.equal(changed.specVersion, 2);
+  assert.equal(changed.progress, undefined);
+  assert.equal((await p.snapshot()).tickets[0]?.progress, undefined);
+});
+
+test("a Worker that did not re-read the changed brief reports against its old spec, alongside a verified peer", async (t) => {
+  const gate = Promise.withResolvers<void>();
+  let ticketId = "";
+  const active = new Set<string>();
+  let staleCheck = "";
+  const reads: string[] = [];
+  const notices: string[] = [];
+  const f = await openTestProject({
+    config: { limits: { maxActiveWorkers: 2 } },
+    responses: fauxResponses(async (ctx) => {
+      const last = lastNonSystem(ctx);
+      const text = last ? messageText(last) : "";
+      if (text.startsWith("Ticket tk-")) {
+        notices.push(text);
+        return reply("Received.");
+      }
+      if (text === "Check evidence." || text === "Read the old report.")
+        return reply(
+          [
+            call("ticket", {
+              action: "read",
+              ticketId,
+              ...(text === "Read the old report." && { run: 1 }),
+            }),
+          ],
+          { stopReason: "toolUse" },
+        );
+      if (last?.role === "toolResult" && text.includes(ticketId)) {
+        reads.push(text);
+        return reply("Checked.");
+      }
+      const name = ctx.messages.some((m) => messageText(m).endsWith("Work A.")) ? "A" : "B";
+      if (last?.role === "user" && text.endsWith(`Work ${name}.`)) {
+        active.add(name);
+        await gate.promise;
+        return reply("Initial.");
+      }
+      if (last?.role === "user" && text.includes(SPEC_CHANGED_NOTE))
+        return reply(
+          [call("ticket", name === "A" ? { action: "update", check: ["t1"] } : { action: "read" })],
+          { stopReason: "toolUse" },
+        );
+      if (name === "A" && last?.role === "toolResult" && !staleCheck) {
+        staleCheck = text;
+        return reply([call("ticket", { action: "update", outcome: "blocked" })], {
+          stopReason: "toolUse",
+        });
+      }
+      return reply(name === "A" ? "Missing sample." : "Verified with sample.");
+    }),
+  });
+  t.after(async () => {
+    gate.resolve();
+    await f.close();
+  });
+  const { project: p } = f;
+  ticketId = (
+    await p.tickets.create({ title: "Verify the sample", todos: [{ text: "Check sample." }] })
+  ).id;
+  const a = await p.tickets.send(ticketId, { kind: "new", assignment: "First" }, "Work A.");
+  await p.tickets.send(ticketId, { kind: "new", assignment: "Second" }, "Work B.");
+  await waitFor(() => active.size === 2, "both working on v1");
+  await p.tickets.update(ticketId, { body: "Use sample V2." });
+  gate.resolve();
+  await waitFor(() => isProjectQuiet(p), "reports");
+  const current = await p.tickets.get(ticketId);
+  assert.equal(current.todos[0]?.done, false);
+  assert.match(staleCheck, /ticket read/i);
+  assert.equal(current.status, "review");
+  assert.equal(current.specVersion, 2);
+  assert.equal(current.report?.specVersion, 2);
+  assert.equal((await p.tickets.result(ticketId, 1)).specVersion, 1);
+  assert.equal((await p.tickets.result(ticketId, 2)).specVersion, 2);
+  assert.deepEqual(await p.inbox.list(), []);
+  const old = notices.find((n) => n.includes("Missing sample.")) ?? "";
+  assert.match(old, /spec v1.*current v2.*recheck/i);
+  assert.doesNotMatch(
+    old.split("\n\n---\n").find((part) => part.includes("Missing sample.")) ?? "",
+    /Open to-dos/,
+  );
+  const opening = await routerOpening(p.harness, BACKGROUND_CONTEXT);
+  assert.match(opening, new RegExp(`Worker ${a.conversationId} .*blocked.*spec v1.*current v2`));
+  await p.router.send("Check evidence.");
+  await p.root.waitForIdle(BACKGROUND_CONTEXT);
+  await p.router.send("Read the old report.");
+  await p.root.waitForIdle(BACKGROUND_CONTEXT);
+  assert.match(reads[0] ?? "", /spec v1.*current v2.*recheck/i);
+  assert.match(reads[0] ?? "", /Verified with sample\./);
+  assert.match(reads[1] ?? "", /spec v1.*current v2.*recheck/i);
+  assert.match(reads[1] ?? "", /Missing sample\./);
+});
+
+test("queued notices keep the original report and warn the Router when the spec changes before delivery", async (t) => {
+  const gate = Promise.withResolvers<void>();
+  let held = false;
+  const f = await openTestProject({
+    responses: fauxResponses(async (ctx) => {
+      const last = lastNonSystem(ctx);
+      if (last?.role === "user" && messageText(last) === "Busy.") {
+        held = true;
+        await gate.promise;
+      }
+      return reply("Original evidence.");
+    }),
+  });
+  t.after(async () => {
+    gate.resolve();
+    await f.close();
+  });
+  const p = f.project;
+  await p.router.send("Busy.");
+  await waitFor(() => held, "busy Router");
+  const { id } = await p.tickets.create({ title: "Original" });
+  await p.tickets.send(id, { kind: "new", assignment: "Inspect" }, "Check.");
+  const queued = async () =>
+    (await p.harness.snapshot(InboxDoc, p.root.id, BACKGROUND_CONTEXT))?.items[0];
+  await waitFor(async () => !!(await queued()), "report admitted");
+  const original = await queued();
+  await p.tickets.update(id, { body: "Different scope." });
+  await p.tickets.update(id, { body: "Final scope." });
+  const pending = await queued();
+  assert.equal(pending?.id, original?.id);
+  gate.resolve();
+  await waitFor(() => isProjectQuiet(p), "delivery");
+  const entries = (await p.router.entries({ order: "ascending" }, 100)).items.filter(
+    (e) => e.kind === "eevee.notice",
+  );
+  assert.equal(entries.length, 1);
+  const report = parseNoticeData(entries[0]?.data);
+  assert.ok(report?.type === "ticket_report");
+  assert.equal(report.specVersion, 1);
+  assert.equal(report.currentSpecVersion, 3);
+  const content = entries[0]?.model?.map(messageText).join("\n") ?? "";
+  assert.ok(content.startsWith(ticketReportHeading(report)));
+  assert.match(content, /spec v1.*current v3.*recheck/i);
+  assert.doesNotMatch(content, /current v2/);
+  assert.match(content, /Original evidence\./);
+  assert.equal((await p.tickets.get(id)).report?.specVersion, 1);
+});

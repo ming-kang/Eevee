@@ -43,6 +43,7 @@ const base: ProjectState = {
   tickets: [
     {
       id: TICKET,
+      specVersion: 1,
       title: "Fix login",
       todos: [],
       status: "running",
@@ -80,7 +81,11 @@ test("folds events in order, skips duplicates, and reports gaps", () => {
 
 test("timeline groups by run newest-first, merges progress/tasks, and dedupes by sequence", () => {
   const events = [
-    event(1, { type: "ticket.created", ticketId: TICKET, data: { title: "Fix login", todos: [] } }),
+    event(1, {
+      type: "ticket.created",
+      ticketId: TICKET,
+      data: { title: "Fix login", specVersion: 1, todos: [] },
+    }),
     tev(2, "run.started", {}),
     tev(3, "progress.set", { text: "a" }),
     tev(4, "progress.set", { text: "b" }),
@@ -130,6 +135,18 @@ test("starting or stopping a peer updates the snapshot without a fake Ticket tra
   );
 });
 
+test("SSE marks older reports before the Ticket detail reloads, without blank progress rows", () => {
+  const change = event(5, {
+    type: "ticket.edited",
+    ticketId: TICKET,
+    data: { fields: ["body"], specVersion: 2 },
+  });
+  const clear = event(6, { type: "progress.set", ticketId: TICKET, data: { text: "" } });
+  const { state } = foldProjectFrame(base, { type: "event", event: change });
+  assert.equal(state?.tickets[0]?.specVersion, 2);
+  assert.deepEqual(buildTimeline([change, clear])[0]?.items, [{ kind: "event", event: change }]);
+});
+
 test("router strip tracks only router tasks, drops ended after a while, and summarizes", () => {
   const started = event(1, {
     type: "task.started",
@@ -174,11 +191,17 @@ test("ticket detail merges current status and revision without reassigning Worke
     progress: "A summary",
     workers: [a, b],
     run: { n: 1, conversationId: 11 },
-    report: { text: "A report", entryRef: { conversationId: 11, entryId: 4 } },
+    specVersion: 2,
+    report: {
+      text: "A report",
+      entryRef: { conversationId: 11, entryId: 4 },
+      specVersion: 1,
+    },
   } as Ticket;
   const summary = {
     ...base.tickets[0],
     title: "Current title",
+    specVersion: 3,
     status: "running",
     revision: 4,
     activeTasks: 2,
@@ -192,6 +215,8 @@ test("ticket detail merges current status and revision without reassigning Worke
   assert.equal(merged.activeTasks, 2);
   assert.equal(merged.failedTasks, 0);
   assert.equal(merged.progress, undefined);
+  assert.equal(merged.specVersion, 3);
+  assert.equal(merged.report?.specVersion, 1);
   assert.equal(merged.workers, detail.workers);
   assert.equal(merged.report, detail.report);
   assert.equal(merged.run, detail.run);

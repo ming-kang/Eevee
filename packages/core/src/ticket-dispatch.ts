@@ -13,7 +13,6 @@ import {
 import {
   clipText,
   parseFilePart,
-  progressSummary,
   type SendTicketResponse,
   STEER_PREVIEW_CHARS,
   type WorkerTarget,
@@ -36,6 +35,7 @@ import {
   retainReceipts,
   type SubmissionRequest,
 } from "./submissions.ts";
+import { setProgress } from "./ticket-edits.ts";
 import {
   readStoredTicket,
   readTicket,
@@ -183,6 +183,7 @@ export async function sendTicket(
         "Work stopped while this message was being prepared. Confirm the target and send again.",
       );
     const running = worker?.status === "running";
+    const replacedRun = running ? undefined : worker?.n;
     const next = (latestDispatch(ticket)?.n ?? 0) + 1;
     if (!worker) {
       if (!plan || target.kind !== "new" || (!target.profile && ticket.profile !== before.profile))
@@ -201,16 +202,19 @@ export async function sendTicket(
       worker.startedAt = now;
       delete worker.failure;
       worker.status = "running";
-      const progress = ticket.workers.length === 1 ? progressSummary(worker.progress) : undefined;
-      events.push({
-        type: "ticket.status",
-        data: { from: ticket.status, to: "running", ...(progress && { progress }) },
-      });
+      delete worker.reportSpecVersion;
+      if (ticket.status === "done" || ticket.status === "stopped")
+        events.push(...setProgress(ticket, ""));
+      events.push({ type: "ticket.status", worker, data: { from: ticket.status, to: "running" } });
       ticket.status = "running";
       delete ticket.wholeStopRequested;
       delete ticket.report;
     } else {
-      events.push({ type: "run.steered", data: { preview: preview(content), by: options.by } });
+      events.push({
+        type: "run.steered",
+        worker,
+        data: { preview: preview(content), by: options.by },
+      });
     }
     const input = { from: options.by, content };
     if (running && handle && (await tx.doc(LiveDoc, conversationId)).run !== undefined) {
@@ -238,11 +242,12 @@ export async function sendTicket(
         ...binding,
         createdAt: now,
       });
-    await withdrawTicketMessagesInTx(tx, ticket.id, now, { keepMessages: running, conversationId });
+    if (replacedRun !== undefined)
+      await withdrawTicketMessagesInTx(tx, ticket.id, now, { conversationId, run: replacedRun });
     bumpRevision(ticket, now);
     await appendEvents(
       tx,
-      events.map((draft) => ticketEvent(ticket, { ...draft, worker }, { revised: true })),
+      events.map((draft) => ticketEvent(ticket, draft, { revised: true })),
     );
     if (options.by === "router" && typeof content === "string")
       await tx.appendEntry(RouterDispatchEntry, ROOT_CONVERSATION_ID, {

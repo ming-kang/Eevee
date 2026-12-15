@@ -63,12 +63,15 @@ export async function settleTicketRunInTx(
     at,
     outcome,
     editedPaths: [...editedPaths],
-    ...(state.runStartedAt !== undefined &&
+    ...((report || state.runStartedAt !== undefined) &&
       state.specVersionRead !== undefined && { specVersion: state.specVersionRead }),
     ...(report && { entryRef: { ...report.entryRef }, preview }),
     ...(run.failure && { failure: { ...run.failure } }),
   });
-  if (report && latestDispatch(ticket)?.n === run.n) ticket.report = report;
+  if (report) {
+    run.reportSpecVersion = report.specVersion;
+    if (latestDispatch(ticket)?.n === run.n) ticket.report = report;
+  }
   run.updatedAt = at;
   run.status = outcome;
   delete state.pendingPrompt;
@@ -142,19 +145,27 @@ export async function ticketResultInTx(
   return result;
 }
 
+export async function readTicketEvidence(
+  host: Pick<Harness, "commit">,
+  ticketId: string,
+  run: number,
+  context: Context,
+): Promise<{ result: TicketResult; currentSpecVersion: number }> {
+  return host.commit(async (tx) => {
+    const { tickets } = await tx.doc(TicketsDoc);
+    const ticket = tickets.find((t) => t.id === ticketId);
+    const result = ticket && (await ticketResultInTx(tx, ticketId, run));
+    if (!ticket || !result)
+      throw new ProjectError("ticket_not_found", `Unknown run ${run} for Ticket ${ticketId}.`);
+    return { result, currentSpecVersion: ticket.specVersion };
+  }, context);
+}
+
 export async function readTicketResult(
   host: Pick<Harness, "commit">,
   ticketId: string,
   run: number,
   context: Context,
 ): Promise<TicketResult> {
-  return host.commit(async (tx) => {
-    const { tickets } = await tx.doc(TicketsDoc);
-    const result =
-      tickets.some((ticket) => ticket.id === ticketId) &&
-      (await ticketResultInTx(tx, ticketId, run));
-    if (!result)
-      throw new ProjectError("ticket_not_found", `Unknown run ${run} for Ticket ${ticketId}.`);
-    return result;
-  }, context);
+  return (await readTicketEvidence(host, ticketId, run, context)).result;
 }

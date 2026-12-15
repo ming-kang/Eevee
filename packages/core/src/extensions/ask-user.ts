@@ -1,6 +1,6 @@
 import { StringEnum } from "@earendil-works/pi-ai";
 import { defineTool, type ToolExecutionResult } from "@earendil-works/pi-durable";
-import { arr, bool, obj, opt, type Static, str } from "@earendil-works/pi-schema";
+import { arr, bool, int, obj, opt, type Static, str } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
 import { type AskUserToolDetails, InboxKindSchema, InboxStatusSchema } from "@eevee/protocol";
 import { type CreateInboxItemInput, createInboxItem, formatInboxCreated } from "../inbox-ops.ts";
@@ -29,7 +29,13 @@ const AskUserParameters = obj({
   ticketId: opt(
     str({
       minLength: 1,
-      description: "Optional Ticket id tied to this Inbox item",
+      description: "Ticket id tied to this Inbox item (required with reportRun)",
+    }),
+  ),
+  reportRun: opt(
+    int({
+      minimum: 1,
+      description: "Review only: saved report run on ticketId to bind this review to",
     }),
   ),
   questions: opt(
@@ -112,7 +118,7 @@ export function createAskUserTool() {
     defineTool({
       name: "ask_user",
       description:
-        "Create a non-blocking Inbox item for the user: ask structured questions, request a review, or escalate an execution failure. Returns immediately; the user's answer or dismissal arrives as a notice.",
+        "Create a non-blocking Inbox item for the user: ask structured questions, request a review (optionally bound to a saved report with ticketId and reportRun), or escalate an execution failure. Returns immediately; the user's answer or dismissal arrives as a notice.",
       parameters: AskUserParameters,
       prepareArguments: normalizeAskUserArgs,
       structuredOutputSchema: obj(
@@ -121,11 +127,15 @@ export function createAskUserTool() {
           kind: InboxKindSchema,
           status: InboxStatusSchema,
           ticketId: opt(str()),
+          reportRun: opt(int({ minimum: 1 })),
         },
         { open: true },
       ),
       execute: async (args, api, context): Promise<ToolExecutionResult<AskUserToolDetails>> => {
         const kind = args.kind ?? "question";
+        const { reportRun } = args;
+        if (reportRun !== undefined && kind !== "review")
+          return toolErrorResult("reportRun is only valid when kind='review'.");
         let input: CreateInboxItemInput;
         if (kind === "question") {
           if (args.questions === undefined || args.questions.length === 0) {
@@ -144,6 +154,7 @@ export function createAskUserTool() {
             kind: "review",
             ...(args.ticketId === undefined ? {} : { ticketId: args.ticketId }),
             summary: args.summary,
+            ...(reportRun === undefined ? {} : { reportRun }),
           };
         } else {
           if (args.message === undefined || args.message.trim() === "") {
@@ -167,6 +178,7 @@ export function createAskUserTool() {
               kind: item.kind,
               status: item.status,
               ...(item.ticketId === undefined ? {} : { ticketId: item.ticketId }),
+              ...(reportRun !== undefined && { reportRun }),
             },
             details,
           };
@@ -180,6 +192,7 @@ export function createAskUserTool() {
         "Create a non-blocking Inbox item (question, review, or failure escalation) for the user",
       promptGuidelines: [
         "Ask only when a decision, review, or failure cannot be resolved with a sensible default. Batch related questions and link the Ticket when relevant.",
+        "To review a specific saved report, pass ticketId and reportRun; omit reportRun to review the whole Ticket.",
         "The user sees the request in context. Do not repeat the options or tell them to check Inbox. Set recommended to the exact option label without adding a recommendation tag to the label.",
         "Keep coordinating while you wait. Treat answers as final decisions unless circumstances change.",
       ],
