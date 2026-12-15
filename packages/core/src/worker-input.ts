@@ -11,18 +11,10 @@ import { ROUTER_MESSAGE_ENTRY_KIND, type TicketRunState, type WorkerInput } from
 export const SPEC_CHANGED_NOTE =
   "The Ticket's spec or to-dos changed since you last read it. Run ticket read before continuing.";
 
-function pendingInputs(state: TicketRunState): WorkerInput[] {
-  const pending = state.pendingPrompt;
-  return typeof pending === "string"
-    ? [{ from: state.pendingPromptFrom ?? "user", content: pending }]
-    : (pending ?? []);
-}
-
 export function queueWorkerInput(state: TicketRunState, input: WorkerInput): void {
   if (state.pendingPrompt === undefined && state.today === undefined) delete state.specVersionRead;
-  if (!Array.isArray(state.pendingPrompt)) state.pendingPrompt = pendingInputs(state);
+  state.pendingPrompt ??= [];
   state.pendingPrompt.push(input);
-  delete state.pendingPromptFrom;
 }
 
 export function workerInput(
@@ -52,7 +44,7 @@ export async function admitWorkerInputs(
   state: TicketRunState,
   context?: string,
 ): Promise<void> {
-  const [first, ...rest] = pendingInputs(state);
+  const [first, ...rest] = state.pendingPrompt ?? [];
   if (!first) throw new Error("Cannot admit an empty Ticket queue.");
   await conversation.admit(tx, workerInput(first, context));
   // Durable admits once per commit; append the rest to the same opening turn.
@@ -63,7 +55,6 @@ export async function admitWorkerInputs(
     else await tx.appendEntry(UserEntry, conversation.id, { model });
   }
   delete state.pendingPrompt;
-  delete state.pendingPromptFrom;
   delete state.queueSeq;
   delete state.queuedNoticed;
 }

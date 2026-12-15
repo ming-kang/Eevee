@@ -75,33 +75,36 @@ test("stepHeading keeps the operand in the verb and adds only what it leaves out
   });
 });
 
-test("ticketReports parses reports and prefers structured title/edited list", () => {
-  const text =
-    "Ticket tk-1 [review] Merge env:\n\nDone.\n\n---\n\nStill part.\n\nEdited (edit/write): src/env.js (+3 more)";
-  assert.deepEqual(ticketReports(text), [
+test("ticket reports use structured identity, titles and paths rather than parsing model text", () => {
+  const report = {
+    type: "ticket_report",
+    ticketId: "tk-12345678",
+    status: "review",
+    title: "Merge: env",
+    conversationId: 4,
+    run: 2,
+    editedPaths: ["src/env, dev.js", "src/env.js"],
+  };
+  const content =
+    "Ticket tk-12345678 [review] Merge: env (run 2):\n\nDone.\n\n---\n\nStill part.\n\nEdited (edit/write): src/env, dev.js (+1 more)";
+  assert.deepEqual(ticketReports(report, content), [
     {
-      ticketId: "tk-1",
+      ticketId: report.ticketId,
+      run: 2,
       status: "review",
-      title: "Merge env",
+      title: "Merge: env",
       body: "Done.\n\n---\n\nStill part.",
-      edited: ["src/env.js"],
-      moreEdited: 3,
+      edited: report.editedPaths,
     },
   ]);
-  const structured = ticketReports("Ticket tk-2 [failed] Fix: model_error (rate limited)", [
-    { ticketId: "tk-2", status: "failed", title: "Fix", editedPaths: ["a.md", "b.md"] },
-  ]);
-  assert.deepEqual(structured, [
-    {
-      ticketId: "tk-2",
-      status: "failed",
-      title: "Fix",
-      body: "model_error (rate limited)",
-      edited: ["a.md", "b.md"],
-      moreEdited: 0,
-    },
-  ]);
-  assert.deepEqual(ticketReports("Worker a finished:\n\nFirst."), []);
+  assert.equal(
+    ticketReports(
+      { ...report, status: "failed" },
+      "Ticket tk-12345678 [failed] Merge: env (run 2): model_error (rate limited)",
+    )[0]?.body,
+    "model_error (rate limited)",
+  );
+  assert.deepEqual(ticketReports(undefined, content), []);
 });
 
 test("parseInboxNotice reads answers/responses/dismissals; inboxNoticeOf builds from structured data", () => {

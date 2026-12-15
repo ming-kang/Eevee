@@ -1,7 +1,11 @@
 import type { TicketSummary as Ticket } from "@eevee/protocol";
 import type { LocaleKey } from "./i18n-core.ts";
 
-export type BoardSelection = { kind: "ticket"; id: string };
+export type BoardSelection = {
+  kind: "ticket";
+  id: string;
+  resultFocus?: { run: number };
+};
 
 const ACTIVE_TICKET_STATUSES: ReadonlySet<Ticket["status"]> = new Set(["running", "stopping"]);
 const CLOSED_TICKET_STATUSES: ReadonlySet<Ticket["status"]> = new Set(["stopped", "done"]);
@@ -29,15 +33,22 @@ export function isClosedTicket(ticket: Pick<Ticket, "status">) {
 
 export function ticketNoticeSelection(
   ticketId: string,
-  tickets: Ticket[],
+  tickets: readonly Ticket[],
+  run?: number,
 ): BoardSelection | undefined {
   const ticket = tickets.find((item) => item.id === ticketId);
-  return ticket && { kind: "ticket", id: ticket.id };
+  return (
+    ticket && {
+      kind: "ticket",
+      id: ticket.id,
+      ...(run !== undefined && { resultFocus: { run } }),
+    }
+  );
 }
 
 export function resolveBoardSelection(selection: BoardSelection, tickets: Ticket[]) {
   const ticket = tickets.find((item) => item.id === selection.id);
-  return ticket && { ticket };
+  return ticket && { ticket, resultFocus: selection.resultFocus };
 }
 
 export function activeBoardWork(tickets: Ticket[]) {

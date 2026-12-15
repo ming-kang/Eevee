@@ -38,6 +38,10 @@ export function inboxSubject(item: InboxItem): string {
         .trimEnd()}…`;
 }
 
+export function inboxReviewRun(item: InboxItem) {
+  return item.payload.kind === "review" ? item.payload.reportRun : undefined;
+}
+
 export function inboxTicket(
   item: InboxItem,
   tickets: readonly TicketSummary[],

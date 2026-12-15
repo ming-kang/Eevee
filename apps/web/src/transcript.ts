@@ -13,6 +13,7 @@ import { type InboxNotice, inboxNoticeOf } from "./inbox-notice.ts";
 import { parseUserReferences, type UserReference } from "./message-references.ts";
 
 import { isConversationBlobUrl } from "./preview.ts";
+import { type TicketReport, ticketReports } from "./ticket-report.ts";
 import { settledTps } from "./tps.ts";
 import { asRecord, toolAction, toolDiff, toolInProgress, toolSummary } from "./transcript-tools.ts";
 
@@ -74,7 +75,7 @@ export type Prose = {
   model?: string;
   durationMs?: number;
   ticketId?: string;
-  reports?: TicketReportMeta[];
+  reports?: TicketReport[];
   inbox?: InboxNotice;
   inboxId?: string;
   taskId?: string;
@@ -86,37 +87,6 @@ export type Prose = {
   tokens?: number;
   completion?: "length" | "aborted" | "empty";
 };
-
-export type TicketReportMeta = {
-  ticketId: string;
-  status?: string;
-  title?: string;
-  editedPaths?: string[];
-};
-
-function reportMeta(value: unknown): TicketReportMeta | undefined {
-  const { ticketId, status, title, editedPaths } = asRecord(value);
-  if (typeof ticketId !== "string" || !ticketId) return undefined;
-  return {
-    ticketId,
-    ...(typeof status === "string" ? { status } : {}),
-    ...(typeof title === "string" && title ? { title } : {}),
-    ...(Array.isArray(editedPaths)
-      ? { editedPaths: editedPaths.filter((path): path is string => typeof path === "string") }
-      : {}),
-  };
-}
-
-function ticketReportsOf(data: unknown): TicketReportMeta[] {
-  const record = asRecord(data);
-  const list =
-    record.type === "ticket_report"
-      ? [record]
-      : record.type === "ticket_reports" && Array.isArray(record.reports)
-        ? record.reports
-        : [];
-  return list.flatMap((report) => reportMeta(report) ?? []);
-}
 
 type Compaction = { kind: "compaction"; key: string; text: string; delta?: number };
 type DateAnchor = { kind: "date"; key: string; date: string; weekday?: string };
@@ -397,7 +367,7 @@ function reduceMessagesSlice(
           });
           continue;
         }
-        const reports = ticketReportsOf(data);
+        const reports = ticketReports(data, message.content);
         const single = type === "ticket_report" ? reports[0] : undefined;
         const inbox = inboxNoticeOf(data);
         items.push({
@@ -642,43 +612,15 @@ export function reduceSettledTranscript(entries: readonly EntryRecordPayload[]):
   const messages: FlatMessage[] = [];
   const results = new Map<string, FlatMessage["message"]>();
   const pairedResults = new Set<string>();
-  let reportEchoes: Set<string> | undefined;
-  const reportHeading = /^Worker [^\n]+ finished:\r?\n\s*/;
 
   for (const entry of entries) {
     if (entry.kind === REPLY_RECOVERY_ENTRY_KIND) continue;
     const notice = entry.kind === "eevee.notice" || entry.kind === "eevee.task-notification";
     const compaction = entry.kind === "pi.compaction";
-    const reportType = notice ? asRecord(entry.data).type : undefined;
     const list = entry.model?.length ? entry.model : [{ role: "" }];
     for (let index = 0; index < list.length; index++) {
       const message = list[index];
       if (!message) continue;
-      if (reportType === "worker_report" || reportType === "worker_reports") {
-        const text = extractContentText(message.content).trim();
-        if (reportHeading.test(text)) {
-          if (reportEchoes?.has(text)) continue;
-          const parts =
-            reportType === "worker_reports"
-              ? text.split(/\r?\n\r?\n---\r?\n\r?\n(?=Worker [^\n]+ finished:)/)
-              : [text];
-          const reports = parts.map((part) => part.replace(reportHeading, ""));
-          reportEchoes = new Set([text, ...parts, ...reports, reports.join("\n\n---\n\n")]);
-        }
-      } else if (reportEchoes) {
-        const canEcho =
-          notice ||
-          entry.kind === "eevee.router-message" ||
-          (message.role === "assistant" &&
-            !message.errorMessage &&
-            message.stopReason !== "aborted" &&
-            message.stopReason !== "length" &&
-            !extractContentToolCalls(message.content).length);
-        const text = extractContentText(message.content).trim();
-        if (text && canEcho && reportEchoes.has(text)) continue;
-        if (text || message.role === "user" || message.role === "assistant")
-          reportEchoes = undefined;
-      }
       messages.push({
         message,
         key: `${entry.id}:${index}`,

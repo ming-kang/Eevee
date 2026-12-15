@@ -9,7 +9,7 @@ Eevee is built on [Pi Durable](https://github.com/earendil-works/pi).
 ## Features
 
 - **Collaboration**: The Router breaks work into Tickets, assigns them to Workers in parallel, and brings the results together.
-- **Progress**: Open a Ticket to follow the work and read logs. Send screenshots or files directly to the Worker, change direction, or stop at any time.
+- **Progress**: Open a Ticket to follow the work, read logs, or revisit a past report and the list of files edited in that run. Send screenshots or files directly to the Worker, change direction, or stop at any time.
 - **Today**: Jot down ideas and to-dos in a daily outline. Pick any line to discuss with the Router.
 - **Projects**: Group related directories, conversations, and daily outlines. Write project memory in project settings to share guidance with the Router and Workers.
 - **Recall**: The Router can search past exchanges and read original messages. Choose a Dreamer model in Settings to organize history into topics and let less important details fade from context.

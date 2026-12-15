@@ -17,6 +17,7 @@ import {
   BackgroundTaskStatusSchema,
   InboxIdSchema,
   InboxKindSchema,
+  RunOutcomeSchema,
   TaskCancelReasonSchema,
   ThinkingLevelSchema,
   TicketIdSchema,
@@ -256,7 +257,8 @@ export type AgentDocPayload = Static<typeof AgentDocPayloadSchema>;
 export const TicketReportNoticeDataSchema = obj({
   type: lit("ticket_report"),
   ticketId: TicketIdSchema,
-  status: oneOf(["review", "blocked", "failed", "stopped"]),
+  run: int({ minimum: 1 }),
+  status: RunOutcomeSchema,
   conversationId: int({ minimum: 1 }),
   answerEntryId: opt(int({ minimum: 1 })),
   title: opt(str()),

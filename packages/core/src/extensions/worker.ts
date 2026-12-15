@@ -1,12 +1,9 @@
 import { contentText, StringEnum } from "@earendil-works/pi-ai";
 import {
-  CompactionEntry,
-  type Cursor,
   defineExtension,
   defineTask,
   defineTool,
   type EntryId,
-  type EntryRecord,
   type GenerationHooks,
   GenerationTask,
   hook,
@@ -16,7 +13,7 @@ import {
   wrapSection,
 } from "@earendil-works/pi-durable";
 import { arr, obj, opt, str } from "@earendil-works/pi-schema";
-import { computeFileLists, extractFileOps, withToolPromptMeta } from "@eevee/agent";
+import { withToolPromptMeta } from "@eevee/agent";
 import { TicketContentSchema } from "@eevee/protocol";
 import { TicketRunDoc, TicketsDoc } from "../docs.ts";
 import type { ProjectConfig } from "../project-config.ts";
@@ -27,6 +24,7 @@ import {
   workerSendMessage,
   workerUpdateTicket,
 } from "../ticket-ops.ts";
+import { readWorkerEdits } from "../worker-edits.ts";
 import { finishWorkerRunInTx } from "../worker-report.ts";
 import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
 
@@ -112,7 +110,7 @@ export function createWorkerExtension(deps: {
     { promptSnippet: "Manage this Ticket or message the Router" },
   );
 
-  const reportTask = defineTask<{ answer: EntryId; first?: EntryId }, { phase: "deliver" }, null>({
+  const reportTask = defineTask<{ answer: EntryId; first: EntryId }, { phase: "deliver" }, null>({
     name: "eevee.ticket-report",
     version: 1,
     initial: () => ({ phase: "deliver" }),
@@ -121,23 +119,18 @@ export function createWorkerExtension(deps: {
         const answer = await runtime.entry(task.input.answer, context);
         const message = answer?.model?.find((entry) => entry.role === "assistant");
         const report = message?.role === "assistant" ? contentText(message.content).trim() : "";
-        const entries: EntryRecord[] = [];
-        let cursor: Cursor | undefined;
-        do {
-          const page = await runtime.entries(
+        const editedPaths = await readWorkerEdits((cursor) =>
+          runtime.entries(
             {
-              ...(task.input.first === undefined ? {} : { minEntryId: task.input.first }),
+              minEntryId: task.input.first,
               maxEntryId: task.input.answer,
               order: "ascending",
             },
             64,
             cursor,
             context,
-          );
-          entries.push(...page.items.filter((entry) => !CompactionEntry.is(entry)));
-          cursor = page.next;
-        } while (cursor !== undefined);
-        const editedPaths = computeFileLists(extractFileOps(entries)).modifiedFiles;
+          ),
+        );
         await runtime.commit(async (tx) => {
           const completed = {
             status: "terminal",
@@ -149,6 +142,8 @@ export function createWorkerExtension(deps: {
           );
           if (!ticket?.run || ticket.status !== "running") return completed;
           const state = await tx.doc(TicketRunDoc, ticket.id, null);
+          if (state.minEntryId !== undefined && task.input.answer < state.minEntryId)
+            return completed;
           if (editedPaths.length) {
             state.editedPaths = [...new Set([...(state.editedPaths ?? []), ...editedPaths])].sort();
           }

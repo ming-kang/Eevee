@@ -19,6 +19,7 @@ import {
   InboxKindSchema,
   ModelChoiceSchema,
   RunFailureSummarySchema,
+  RunOutcomeSchema,
   TicketIdSchema,
 } from "./common.ts";
 import { InboxItemSchema } from "./inbox.ts";
@@ -38,9 +39,6 @@ export type Actor = Static<typeof ActorSchema>;
 
 export const TicketEditedFieldSchema = oneOf(["title", "body", "todos", "profile"]);
 export type TicketEditedField = Static<typeof TicketEditedFieldSchema>;
-
-export const RunOutcomeSchema = oneOf(["review", "blocked", "failed", "stopped"]);
-export type RunOutcome = Static<typeof RunOutcomeSchema>;
 
 export const TaskOwnerKindSchema = oneOf(["ticket", "router"]);
 export type TaskOwnerKind = Static<typeof TaskOwnerKindSchema>;

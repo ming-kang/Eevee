@@ -30,6 +30,7 @@ import {
   useState,
 } from "react";
 import { api, errorMessage, useAction, useQuery } from "./api.ts";
+import type { BoardSelection } from "./board.ts";
 import { TicketStatus, TicketToggle } from "./board-shared.tsx";
 import { isStopShortcut } from "./composer-gates.ts";
 import { pendingUserInputs, queuedRowText } from "./composer-queue.ts";
@@ -43,6 +44,7 @@ import { thinkingLevelLabel } from "./model-picker-core.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import { usePickerPopover } from "./picker-popover.ts";
 import { ticketDetailKey } from "./project-events-core.ts";
+import { TicketResultDetails } from "./ticket-results.tsx";
 import { TicketTimeline } from "./ticket-timeline.tsx";
 import { TicketUsageBadge, useTicketUsage } from "./ticket-usage.tsx";
 import { showToast } from "./toast.tsx";
@@ -308,18 +310,23 @@ const RUN_VIEW_LABELS = { report: "Report", run: "Run", timeline: "Timeline" } a
 function TicketSession({
   projectId,
   ticket,
+  resultFocus,
   quote,
   inactive,
   fallbackModel,
 }: {
   projectId: string;
   ticket: Ticket;
+  resultFocus?: BoardSelection["resultFocus"];
   quote: (text: string) => void;
   inactive: boolean;
   fallbackModel?: ModelChoice;
 }) {
   const { t } = useI18n();
-  const [chosenView, setChosenView] = useState<RunView>();
+  const [choice, setChoice] = useState<{ view: RunView; focus?: BoardSelection["resultFocus"] }>();
+  const linkedResult = choice?.focus === resultFocus ? undefined : resultFocus?.run;
+  const chosenView = linkedResult !== undefined ? "timeline" : choice?.view;
+  const setChosenView = (view: RunView) => setChoice({ view, focus: resultFocus });
   const active = ticket.status === "running" || ticket.status === "stopping";
   const report = active ? undefined : ticket.report?.text;
   const runView: RunView =
@@ -378,13 +385,29 @@ function TicketSession({
                 <Markdown source={report} />
                 <AssistantFooter text={report} quote={quote} />
               </div>
+            ) : linkedResult !== undefined ? (
+              <div className="ticket-timeline scroll" key={linkedResult}>
+                <button
+                  type="button"
+                  className="transcript-action timeline-earlier"
+                  onClick={() => setChosenView("timeline")}
+                >
+                  <ArrowLeft /> {t("Back to timeline")}
+                </button>
+                <TicketResultDetails
+                  projectId={projectId}
+                  ticketId={ticket.id}
+                  run={linkedResult}
+                />
+              </div>
             ) : runView === "timeline" ? (
               <TicketTimeline
+                key={`${projectId}:${ticket.id}`}
                 projectId={projectId}
                 ticketId={ticket.id}
                 open={(target) => {
                   if (target.kind === "task") openTask(target.taskId);
-                  else setChosenView(target.kind === "report" && !report ? "run" : target.kind);
+                  else setChosenView("run");
                 }}
               />
             ) : (
@@ -417,6 +440,7 @@ function TicketSession({
 
 type BoardDetailProps = {
   projectId: string;
+  resultFocus?: BoardSelection["resultFocus"];
   expanded: boolean;
   inactive: boolean;
   start?: ReactNode;
@@ -502,6 +526,7 @@ export function BoardDetail({
 function BoardDetailView({
   projectId,
   ticket,
+  resultFocus,
   expanded,
   inactive,
   start,
@@ -693,6 +718,7 @@ function BoardDetailView({
       </div>
       <TicketSession
         key={ticket.id}
+        resultFocus={resultFocus}
         projectId={projectId}
         ticket={ticket}
         quote={quote}

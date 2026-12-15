@@ -11,6 +11,8 @@ import {
   DeleteTicketResponseSchema,
   ListTicketsResponseSchema,
   TicketResponseSchema,
+  TicketResultResponseSchema,
+  TicketResultsResponseSchema,
   type UpdateTicketRequest,
 } from "../schemas/ticket.ts";
 import {
@@ -72,6 +74,22 @@ export function createTicketsClient(transport: HttpTransport) {
       ),
     markTicketSeen: (projectId: string, ticketId: string, signal?: AbortSignal) =>
       transport.post(`${path(projectId, ticketId)}/seen`, TicketResponseSchema, undefined, signal),
+    listTicketResults: (
+      projectId: string,
+      ticketId: string,
+      opts?: { readonly before?: number; readonly limit?: number; readonly signal?: AbortSignal },
+    ) =>
+      transport.get(
+        `${path(projectId, ticketId)}/results${buildQuery({ before: opts?.before, limit: opts?.limit })}`,
+        TicketResultsResponseSchema,
+        opts?.signal,
+      ),
+    getTicketResult: (projectId: string, ticketId: string, run: number, signal?: AbortSignal) =>
+      transport.get(
+        `${path(projectId, ticketId)}/results/${run}`,
+        TicketResultResponseSchema,
+        signal,
+      ),
     listTicketEvents: (
       projectId: string,
       ticketId: string,

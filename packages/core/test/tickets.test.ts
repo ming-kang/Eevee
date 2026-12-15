@@ -19,7 +19,13 @@ import {
   SystemEntry,
 } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
-import { applyEvent, type EeveeEvent, parseNoticeData, stateWithoutRouter } from "@eevee/protocol";
+import {
+  applyEvent,
+  type EeveeEvent,
+  parseNoticeData,
+  stateWithoutRouter,
+  ticketReportHeading,
+} from "@eevee/protocol";
 import { localCalendarDate } from "../src/date-anchor.ts";
 import {
   DATE_ANCHOR_ENTRY_KIND,
@@ -27,11 +33,11 @@ import {
   type StoredTicket,
   TicketsDoc,
 } from "../src/docs.ts";
-import { appendEvents, RouterOutboxDoc } from "../src/events.ts";
+import { RouterOutboxDoc } from "../src/events.ts";
 import { openProject } from "../src/index.ts";
-import { admitNotice, ticketReportContent, ticketReportHeading } from "../src/notice.ts";
+import { admitNotice, ticketReportContent } from "../src/notice.ts";
 import { createTicketInTx } from "../src/ticket-ops.ts";
-import { formatEditedPaths, formatOpenTodos } from "../src/worker-report.ts";
+import { finishWorkerRunInTx, formatEditedPaths, formatOpenTodos } from "../src/worker-report.ts";
 import {
   conversationEntries,
   createProjectConfigCell,
@@ -245,22 +251,20 @@ test("opening a project recovers undelivered Ticket reports exactly once", async
         const created = await createTicketInTx(tx, { title: "Recovered" });
         const doc = await tx.doc(TicketsDoc);
         const ticket = doc.tickets.find((item) => item.id === created.id) as StoredTicket;
-        ticket.status = "review";
-        ticket.run = { n: 1, conversationId: 2, cwd: dir, startedAt: 1, updatedAt: 1 };
-        ticket.report = { text: "Recovered report.", editedPaths: ["src/a.ts"], at: Date.now() };
-        await appendEvents(tx, [
-          {
-            type: "run.ended",
-            ticketId: created.id,
-            run: 1,
-            data: {
-              outcome: "review",
-              preview: "Recovered report.",
-              editedCount: 1,
-              durationMs: 5,
-            },
-          },
-        ]);
+        const worker = await tx.createConversation({ ownership: { kind: "ownerless" } });
+        const text = "Recovered report.";
+        const entry = await tx.appendEntry(worker.id, {
+          kind: "test.reply",
+          model: [fauxAssistantMessage(text)],
+        });
+        ticket.status = "running";
+        ticket.run = { n: 1, conversationId: worker.id, cwd: dir, startedAt: 1, updatedAt: 1 };
+        await finishWorkerRunInTx(
+          tx,
+          ticket,
+          { editedPaths: ["src/a.ts"], specVersionRead: 1 },
+          { outcome: "reply", entryId: entry.id, text, truncated: false },
+        );
       }, BACKGROUND_CONTEXT);
     } finally {
       await previous.close(BACKGROUND_CONTEXT);
@@ -279,6 +283,8 @@ test("opening a project recovers undelivered Ticket reports exactly once", async
         const data = parseNoticeData(recovered[0]?.data);
         assert.equal(data?.type, "ticket_report");
         assert.equal(data?.type === "ticket_report" && data.title, "Recovered");
+        assert.equal(data?.type === "ticket_report" && data.run, 1);
+        assert.match(JSON.stringify(recovered[0]?.model), /Recovered report\./);
         assert.deepEqual(data?.type === "ticket_report" && data.editedPaths, ["src/a.ts"]);
       } finally {
         await project.close();
@@ -333,12 +339,14 @@ test("sending and stopping Tickets invalidate linked Inbox items and undelivered
     );
     const reportData = (ticketId: string, conversationId: number, answerEntryId: number) => ({
       type: "ticket_report" as const,
+      run: 1,
       ticketId,
       status: "review" as const,
       conversationId,
       answerEntryId,
     });
-    const heading = (ticketId: string) => ticketReportHeading({ ticketId, status: "review" });
+    const heading = (ticketId: string) =>
+      ticketReportHeading({ ticketId, run: 1, status: "review" });
     const resumedData = reportData(resume.id, resume.conversationId, 9001);
     const stoppedData = reportData(stop.id, stop.conversationId, 9002);
     const keptData = reportData(keep.id, keep.conversationId, 9003);
@@ -393,6 +401,14 @@ test("sending and stopping Tickets invalidate linked Inbox items and undelivered
       .map(messageText)
       .join("\n");
     assert.match(reportTranscript, /keep this report/);
+    const oldReview = inbox.find((item) => item.ticketId === resume.id);
+    assert.ok(oldReview?.payload.kind === "review" && oldReview.payload.reportRun);
+    const historical = await project.tickets.result(resume.id, oldReview.payload.reportRun);
+    assert.equal(historical.run, 1);
+    assert.equal(historical.text, "Acknowledged.");
+    const stopped = await project.tickets.result(stop.id, 2);
+    assert.equal(stopped.outcome, "stopped");
+    assert.equal(stopped.text, undefined);
     assert.doesNotMatch(reportTranscript, /stale (resume|stop) report/);
   } finally {
     releaseRouter.resolve();
@@ -721,6 +737,9 @@ test("blocked reports name open to-dos and the progress blocker exactly once", a
       .map(messageText);
     const firstNotice = notices.find((text) => text.includes(`Ticket ${first.id}`));
     assert.ok(firstNotice);
+    const blocked = await project.tickets.result(first.id, 1);
+    assert.equal(blocked.outcome, "blocked");
+    assert.equal(blocked.text, "I need the API key to continue.");
     assert.ok(firstNotice.includes("Open to-dos (1/1)"));
     assert.equal(firstNotice.split("Waiting for API key").length - 1, 1);
     assert.ok(firstNotice.includes("Progress: Waiting for API key"));

@@ -125,7 +125,7 @@ export function useConversation(connect: Connection, enabled = true) {
 
 export type TicketNoticeResolver = {
   labelFor: (ticketId: string) => string | undefined;
-  open: (ticketId: string) => void;
+  open: (ticketId: string, run?: number) => void;
 };
 
 const Message = memo(function Message({
@@ -156,7 +156,7 @@ const Message = memo(function Message({
   onJumpQuote?: (target: TranscriptTarget) => void;
   noticeLabel?: string;
   noticeLabelFor?: (ticketId: string) => string | undefined;
-  onOpenNotice?: (ticketId: string) => void;
+  onOpenNotice?: TicketNoticeResolver["open"];
   onOpenTask?: (taskId: string) => void;
   quote?: (text: string) => void;
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
@@ -281,33 +281,13 @@ const Message = memo(function Message({
           )}
           {inboxNotice ? (
             <InboxReplyNotice notice={inboxNotice} reveal={match} />
-          ) : workerNotice ? (
+          ) : workerNotice && item.reports ? (
             <WorkerReportNotice
-              text={item.text}
-              meta={item.reports}
+              reports={item.reports}
               time={time}
               labelFor={noticeLabelFor}
               onOpen={onOpenNotice}
               openFile={openQuoteAnchor}
-              fallback={
-                <>
-                  <header className="notice-header">
-                    <span className="report-heading">
-                      <span className="report-title">{t("Worker update")}</span>
-                    </span>
-                    <span className="notice-header-end">
-                      {openNotice && noticeLabel && (
-                        <button type="button" className="notice-header-action" onClick={openNotice}>
-                          {noticeLabel} <ArrowRight />
-                        </button>
-                      )}
-                    </span>
-                  </header>
-                  <div className="notice-body">
-                    {item.text && <Markdown source={item.text} streaming={item.streaming} />}
-                  </div>
-                </>
-              }
             />
           ) : (
             <>

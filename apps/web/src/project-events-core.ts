@@ -66,7 +66,7 @@ export type TimelineItem =
       readonly ended?: TaskEnded;
     };
 
-type TimelineRun = {
+export type TimelineRun = {
   readonly run: number | undefined;
   readonly items: readonly TimelineItem[];
   readonly failed: boolean;

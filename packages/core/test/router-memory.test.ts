@@ -90,8 +90,21 @@ test("the six exchange types preserve attribution without tool noise, failed dis
     {
       type: "ticket_reports",
       reports: [
-        { type: "ticket_report", ticketId, status: "review", conversationId: 2, answerEntryId: 40 },
-        { type: "ticket_report", ticketId: "tk-1234abcd", status: "blocked", conversationId: 3 },
+        {
+          type: "ticket_report",
+          run: 1,
+          ticketId,
+          status: "review",
+          conversationId: 2,
+          answerEntryId: 40,
+        },
+        {
+          type: "ticket_report",
+          run: 1,
+          ticketId: "tk-1234abcd",
+          status: "blocked",
+          conversationId: 3,
+        },
       ],
     },
   );

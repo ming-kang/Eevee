@@ -25,6 +25,8 @@ import {
   StreamTaskQuerySchema,
   type TicketEventsQuery,
   TicketEventsQuerySchema,
+  type TicketResultsQuery,
+  TicketResultsQuerySchema,
   TodayDateSchema,
   WindowQuerySchema,
 } from "@eevee/protocol";
@@ -245,6 +247,13 @@ export function parseTicketEventsQuery(url: URL): TicketEventsQuery {
   });
 }
 
+export function parseTicketResultsQuery(url: URL): TicketResultsQuery {
+  return parseQueryWithSchema(url, TicketResultsQuerySchema, {
+    before: queryInt,
+    limit: queryInt,
+  });
+}
+
 export function parseProjectEventsAfter(
   url: URL,
   lastEventId: string | undefined,
@@ -363,6 +372,7 @@ type PathParams = {
   readonly filePath: string;
   readonly date: string;
   readonly ticketId: string;
+  readonly run: number;
   readonly inboxId: InboxId;
   readonly providerId: string;
   readonly modelId: string;
@@ -378,6 +388,7 @@ const PATH_PARAM_PARSERS: { readonly [K in keyof PathParams]: (raw: string) => P
   filePath: (raw) => raw,
   date: (raw) => parseWithSchema(TodayDateSchema, raw, "date"),
   ticketId: (raw) => parseNonEmptySegment(raw, "ticketId"),
+  run: (raw) => parsePositiveInt(raw, "run"),
   inboxId: (raw) => parseWithSchema(InboxIdSchema, raw, "inboxId"),
   providerId: (raw) => parseNonEmptySegment(raw, "providerId"),
   modelId: (raw) => parseNonEmptySegment(raw, "modelId"),

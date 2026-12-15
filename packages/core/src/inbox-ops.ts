@@ -6,7 +6,7 @@ import {
   ROOT_CONVERSATION_ID,
   type Tx,
 } from "@earendil-works/pi-durable";
-import type { AnswerInboxRequest, EntryRef } from "@eevee/protocol";
+import type { AnswerInboxRequest } from "@eevee/protocol";
 import {
   cloneInboxItemDoc,
   cloneQuestionItem,
@@ -39,7 +39,6 @@ export type CreateInboxItemInput =
       readonly kind: "review";
       readonly ticketId?: string;
       readonly summary: string;
-      readonly answerRef?: EntryRef;
     }
   | {
       readonly kind: "failure";
@@ -166,19 +165,15 @@ export async function createInboxItem(
   }
 
   return host.commit(async (tx) => {
-    let answerRef = input.kind === "review" ? input.answerRef : undefined;
     if (ticketId !== undefined) {
       const { tickets } = await tx.doc(TicketsDoc);
       const ticket = tickets.find((item) => item.id === ticketId);
       if (ticket === undefined)
         throw new ProjectError("ticket_not_found", `Unknown Ticket ${ticketId}.`);
-      answerRef ??= ticket.report?.entryRef;
+      if (payload.kind === "review" && ticket.report && ticket.run)
+        payload = { ...payload, reportRun: ticket.run.n };
     }
-    const linked =
-      payload.kind === "review" && answerRef !== undefined
-        ? { ...payload, answerRef: { ...answerRef } }
-        : payload;
-    return appendInboxItem(tx, linked, ticketId, host.now?.() ?? Date.now());
+    return appendInboxItem(tx, payload, ticketId, host.now?.() ?? Date.now());
   }, context);
 }
 
@@ -303,33 +298,7 @@ function validateAndApplyInboxAnswer(
     );
   }
   const response = input.response;
-  if (payload.kind === "review") {
-    return {
-      nextPayload: {
-        kind: "review",
-        summary: payload.summary,
-        ...(payload.answerRef === undefined
-          ? {}
-          : {
-              answerRef: {
-                conversationId: payload.answerRef.conversationId,
-                entryId: payload.answerRef.entryId,
-              },
-            }),
-        response,
-      },
-      response,
-    };
-  }
-  return {
-    nextPayload: {
-      kind: "failure",
-      message: payload.message,
-      ...(payload.detail === undefined ? {} : { detail: payload.detail }),
-      response,
-    },
-    response,
-  };
+  return { nextPayload: { ...payload, response }, response };
 }
 
 export async function answerInboxItem(

@@ -70,6 +70,9 @@ import {
   type TicketEventsQuery,
   type TicketEventsResponse,
   type TicketResponse,
+  type TicketResultResponse,
+  type TicketResultsQuery,
+  type TicketResultsResponse,
   type TodayPageResponse,
   type UpdateProjectRequest,
   type UpdateTicketRequest,
@@ -121,6 +124,12 @@ export type ProjectsHandle = {
     ticketId: string,
     query?: TicketEventsQuery,
   ): Promise<TicketEventsResponse>;
+  listTicketResults(
+    projectId: string,
+    ticketId: string,
+    query?: TicketResultsQuery,
+  ): Promise<TicketResultsResponse>;
+  getTicketResult(projectId: string, ticketId: string, run: number): Promise<TicketResultResponse>;
   getMemory(projectId: string): ProjectMemoryResponse;
   putMemory(projectId: string, input: PutProjectMemoryRequest): ProjectMemoryResponse;
   getUsage(projectId: string): Promise<ProjectUsageResponse>;
@@ -437,6 +446,14 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
 
     listTicketEvents: (projectId, ticketId, query = {}) =>
       inProject(deps, projectId, (handle) => handle.tickets.events(ticketId, query)),
+
+    listTicketResults: (projectId, ticketId, query) =>
+      inProject(deps, projectId, (handle) => handle.tickets.results(ticketId, query)),
+
+    getTicketResult: (projectId, ticketId, run) =>
+      inProject(deps, projectId, async (handle) => ({
+        result: await handle.tickets.result(ticketId, run),
+      })),
 
     getState: async (projectId) => {
       const state = await inProject(deps, projectId, (handle) =>

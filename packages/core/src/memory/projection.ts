@@ -11,9 +11,14 @@ import {
   ToolResultEntry,
   UserEntry,
 } from "@earendil-works/pi-durable";
-import { parseFilePart, parseNoticeData, workerMessagePrefix } from "@eevee/protocol";
+import {
+  parseFilePart,
+  parseNoticeData,
+  ticketReportHeading,
+  ticketReportParts,
+  workerMessagePrefix,
+} from "@eevee/protocol";
 import { NOTICE_ENTRY_KIND, ROUTER_RETRY_ENTRY_KIND, RouterDispatchEntry } from "../docs.ts";
-import { REPORT_BLOCK_SEPARATOR, ticketReportHeading } from "../notice.ts";
 import type { MemoryEvent, MemoryIndex } from "./records.ts";
 
 type Exchange = Omit<MemoryEvent, "id">;
@@ -62,18 +67,8 @@ function incoming(entry: EntryRecord, message: UserMessage): Exchange[] {
     ];
   }
   const reports = notice.type === "ticket_report" ? [notice] : notice.reports;
-  const content = message.content;
-  const parts =
-    typeof content === "string"
-      ? [content]
-      : content.map((item) => (item.type === "text" ? item.text : ""));
-  return reports.map((report, i) => {
+  return ticketReportParts(reports, message.content).map(({ report, text }) => {
     const { status, conversationId, answerEntryId, ticketId } = report;
-    const part = parts.length === reports.length ? parts[i] : undefined;
-    const text =
-      part && i < reports.length - 1 && part.endsWith(REPORT_BLOCK_SEPARATOR)
-        ? part.slice(0, -REPORT_BLOCK_SEPARATOR.length)
-        : part;
     return {
       ...base,
       source: "report",

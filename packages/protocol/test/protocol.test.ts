@@ -599,7 +599,7 @@ test("doc and Worker notice parsers, task helpers, and MCP config schemas", () =
   assert.ok(parseAgentDocPayload({ maxTurns: 1, cwd: "/ws" }));
   assert.equal(parseAgentDocPayload({ maxTurns: 0 }), undefined);
   const notices = [
-    { type: "ticket_report", ticketId: "tk-0a1b2c3d", status: "review", conversationId: 3 },
+    { type: "ticket_report", run: 1, ticketId: "tk-0a1b2c3d", status: "review", conversationId: 3 },
     { type: "inbox_answered", inboxId: "inb-1", kind: "question", answers: ["yes"] },
     { type: "inbox_dismissed", inboxId: "inb-2", kind: "failure", subject: "Broke" },
   ];

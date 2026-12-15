@@ -15,6 +15,7 @@ import {
   EntryRefSchema,
   ModelChoiceSchema,
   RunFailureSummarySchema,
+  RunOutcomeSchema,
   TicketIdSchema,
 } from "./common.ts";
 
@@ -56,10 +57,40 @@ export type TicketTodoInput = Static<typeof TicketTodoInputSchema>;
 export const TicketReportSchema = obj({
   text: str(),
   editedPaths: arr(str()),
-  entryRef: opt(EntryRefSchema),
+  entryRef: EntryRefSchema,
   at: num(),
 });
 export type TicketReport = Static<typeof TicketReportSchema>;
+
+const ticketResultSummaryFields = {
+  run: int({ minimum: 1 }),
+  conversationId: int({ minimum: 1 }),
+  at: num(),
+  outcome: RunOutcomeSchema,
+  specVersion: opt(int({ minimum: 1 })),
+  entryRef: opt(EntryRefSchema),
+  preview: opt(str()),
+  failure: opt(RunFailureSummarySchema),
+  editedCount: int({ minimum: 0 }),
+};
+export const TicketResultSummarySchema = obj(ticketResultSummaryFields);
+export type TicketResultSummary = Static<typeof TicketResultSummarySchema>;
+
+export const TicketResultSchema = obj({
+  ...ticketResultSummaryFields,
+  text: opt(str()),
+  editedPaths: arr(str()),
+});
+export type TicketResult = Static<typeof TicketResultSchema>;
+
+export const TicketResultsResponseSchema = obj({
+  results: arr(TicketResultSummarySchema),
+  more: bool(),
+});
+export type TicketResultsResponse = Static<typeof TicketResultsResponseSchema>;
+
+export const TicketResultResponseSchema = obj({ result: TicketResultSchema });
+export type TicketResultResponse = Static<typeof TicketResultResponseSchema>;
 
 export const TicketRunSchema = obj({
   n: int({ minimum: 1 }),

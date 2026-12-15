@@ -1,9 +1,10 @@
 import type { InboxItem, TicketSummary } from "@eevee/protocol";
 import { Inbox as InboxIcon } from "lucide-react";
 import { useCallback, useMemo, useRef, useState } from "react";
+import { type BoardSelection, ticketNoticeSelection } from "./board.ts";
 import { shortcutLabel } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
-import { inboxTicket } from "./inbox-index.ts";
+import { inboxReviewRun } from "./inbox-index.ts";
 import { InboxPanel } from "./inbox-panel.tsx";
 
 export function useInboxNavigation({
@@ -19,7 +20,7 @@ export function useInboxNavigation({
   disabled: boolean;
   connectionError?: string;
   closeMenu: () => void;
-  navigate: (ticketId?: string) => void;
+  navigate: (selection?: BoardSelection) => void;
 }) {
   const { t } = useI18n();
   const anchor = useRef<HTMLButtonElement>(null);
@@ -38,7 +39,11 @@ export function useInboxNavigation({
   function select(item: InboxItem) {
     setVisible(false);
     setFocus({ id: item.id });
-    navigate(item.kind === "question" ? undefined : inboxTicket(item, tickets)?.id);
+    navigate(
+      item.kind === "question" || !item.ticketId
+        ? undefined
+        : ticketNoticeSelection(item.ticketId, tickets, inboxReviewRun(item)),
+    );
   }
 
   const indicator = useMemo(

@@ -24,6 +24,12 @@ export const TicketEventsQuerySchema = obj({
 });
 export type TicketEventsQuery = Static<typeof TicketEventsQuerySchema>;
 
+export const TicketResultsQuerySchema = obj({
+  before: opt(int({ minimum: 1 })),
+  limit: opt(int({ minimum: 1, maximum: 100 })),
+});
+export type TicketResultsQuery = Static<typeof TicketResultsQuerySchema>;
+
 export const ProjectEventsQuerySchema = obj({
   after: opt(int({ minimum: 0 })),
 });

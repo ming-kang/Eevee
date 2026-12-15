@@ -9,12 +9,14 @@ import {
   SearchTodayResponseSchema,
   type Ticket,
   TicketResponseSchema,
+  TicketResultResponseSchema,
   TodayPageResponseSchema,
   type UpdateTicketRequest,
 } from "@eevee/protocol";
 import { formatModelProfiles, type ProjectConfig } from "../project-config.ts";
 import { DEFAULT_ROUTER_INSTRUCTIONS, ROUTER_EXTENSION, ROUTER_PREAMBLE } from "../roles.ts";
 import { formatTicketBody, listTickets, readTicket } from "../ticket-ops.ts";
+import { readTicketResult } from "../ticket-results.ts";
 import {
   editToday,
   formatTodayOutline,
@@ -37,13 +39,15 @@ const ticketLabel = (ticket: Ticket) => {
     ticket.activeTasks > 0
       ? ` | ${ticket.activeTasks} task${ticket.activeTasks === 1 ? "" : "s"} running`
       : "";
-  return `${ticket.id} | [${ticket.status}] ${singleLine(ticket.title)}${todos}${tasks}`;
+  const run = ticket.run ? ` | run ${ticket.run.n}` : "";
+  return `${ticket.id} | [${ticket.status}] ${singleLine(ticket.title)}${run}${todos}${tasks}`;
 };
 
 export function formatTicketText(ticket: Ticket): string {
   const lines = [
     `${ticket.id} | [${ticket.status}] ${singleLine(ticket.title)} | profile=${ticket.profile ?? "default"}`,
   ];
+  if (ticket.run) lines.push(`Current run: ${ticket.run.n}`);
   const body = formatTicketBody(ticket);
   if (body) lines.push("", body);
   if (ticket.run?.failure !== undefined) {
@@ -82,6 +86,9 @@ export function createRouterExtension(deps: RouterTicketDeps) {
         minLength: 1,
         description: "Ticket id (required for read and send; omit on update to create)",
       }),
+    ),
+    run: opt(
+      int({ minimum: 1, description: "read only: fetch the historical result of this run number" }),
     ),
     title: opt(str({ minLength: 1, description: "Ticket title (required when creating)" })),
     body: opt(str({ description: "Markdown specification" })),
@@ -130,9 +137,15 @@ export function createRouterExtension(deps: RouterTicketDeps) {
         }
         return raw as Static<typeof ticketParameters>;
       },
-      structuredOutputSchema: union([ListTicketsResponseSchema, TicketResponseSchema]),
+      structuredOutputSchema: union([
+        ListTicketsResponseSchema,
+        TicketResponseSchema,
+        TicketResultResponseSchema,
+      ]),
       execute: async (args, api, context) => {
         try {
+          if (args.run !== undefined && args.action !== "read")
+            return toolErrorResult("run is only valid with action='read'.");
           switch (args.action) {
             case "list": {
               const tickets = await listTickets(api, context);
@@ -144,6 +157,24 @@ export function createRouterExtension(deps: RouterTicketDeps) {
             case "read": {
               if (args.ticketId === undefined) {
                 return toolErrorResult("ticketId is required when action='read'.");
+              }
+              if (args.run !== undefined) {
+                const result = await readTicketResult(api, args.ticketId, args.run, context);
+                const description =
+                  result.text ??
+                  result.failure?.detail ??
+                  result.failure?.reason ??
+                  "No report available.";
+                return toolResult(
+                  [
+                    `Historical run ${result.run} (${result.outcome})`,
+                    description,
+                    formatEditedPaths(result.editedPaths),
+                  ]
+                    .filter(Boolean)
+                    .join("\n\n"),
+                  { result },
+                );
               }
               const ticket = await readTicket(api, args.ticketId, context);
               return toolResult(formatTicketText(ticket), { ticket });

@@ -1,44 +1,32 @@
-import type { TicketSummary } from "@eevee/protocol";
 import { ArrowRight, ChevronDown, FilePen } from "lucide-react";
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { TicketStatus } from "./board-shared.tsx";
+import type { TicketNoticeResolver } from "./conversation.tsx";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import type { QuoteAnchor } from "./quote.ts";
-import { type TicketReport, ticketReports } from "./ticket-report.ts";
-import type { TicketReportMeta } from "./transcript.ts";
+import type { TicketReport } from "./ticket-report.ts";
 
 const COLLAPSED_MAX_PX = 144;
 const EDITED_PREVIEW = 4;
-const TICKET_STATUSES = new Set<string>([
-  "draft",
-  "running",
-  "review",
-  "blocked",
-  "stopped",
-  "failed",
-  "done",
-]);
 
 function EditedFiles({
   paths,
-  more,
   openFile,
 }: {
   paths: readonly string[];
-  more: number;
   openFile?: (anchor: QuoteAnchor) => void;
 }) {
   const { t } = useI18n();
   const [showAll, setShowAll] = useState(false);
-  const total = paths.length + more;
+  const total = paths.length;
   const shown = showAll ? paths : paths.slice(0, EDITED_PREVIEW);
   const hidden = paths.length - shown.length;
   return (
     <div className="report-edited">
       <span className="report-edited-label">
         <FilePen aria-hidden="true" />
-        {total === 1 ? "Edited 1 file" : `Edited ${total} files`}
+        {total === 1 ? t("Edited 1 file") : t("Edited {count} files", { count: total })}
       </span>
       <ul>
         {shown.map((path) => {
@@ -66,9 +54,6 @@ function EditedFiles({
             </button>
           </li>
         )}
-        {showAll && more > 0 && (
-          <li className="report-edited-more">{t("+{count} more", { count: more })}</li>
-        )}
       </ul>
     </div>
   );
@@ -84,7 +69,7 @@ function ReportCard({
   report: TicketReport;
   openLabel?: string;
   time?: string;
-  onOpen?: (ticketId: string) => void;
+  onOpen?: TicketNoticeResolver["open"];
   openFile?: (anchor: QuoteAnchor) => void;
 }) {
   const { t } = useI18n();
@@ -110,18 +95,16 @@ function ReportCard({
       <header className="notice-header">
         <span className="report-heading">
           <span className="report-title">{report.title ?? report.ticketId}</span>
-          {TICKET_STATUSES.has(report.status) && (
-            <TicketStatus status={report.status as TicketSummary["status"]} />
-          )}
+          <TicketStatus status={report.status} />
         </span>
         <span className="notice-header-end">
           {onOpen && openLabel && (
             <button
               type="button"
               className="notice-header-action"
-              onClick={() => onOpen(report.ticketId)}
+              onClick={() => onOpen(report.ticketId, report.run)}
             >
-              {openLabel} <ArrowRight />
+              {t("View run {run}", { run: report.run })} <ArrowRight />
             </button>
           )}
           {long && (
@@ -163,9 +146,7 @@ function ReportCard({
                 <Markdown source={report.body} />
               </div>
             )}
-            {report.edited.length > 0 && (
-              <EditedFiles paths={report.edited} more={report.moreEdited} openFile={openFile} />
-            )}
+            {report.edited.length > 0 && <EditedFiles paths={report.edited} openFile={openFile} />}
           </div>
         </div>
       )}
@@ -174,27 +155,21 @@ function ReportCard({
 }
 
 export function WorkerReportNotice({
-  text,
-  meta,
+  reports,
   time,
   labelFor,
   onOpen,
   openFile,
-  fallback,
 }: {
-  text: string;
-  meta?: readonly TicketReportMeta[];
+  reports: readonly TicketReport[];
   time?: string;
   labelFor?: (ticketId: string) => string | undefined;
-  onOpen?: (ticketId: string) => void;
+  onOpen?: TicketNoticeResolver["open"];
   openFile?: (anchor: QuoteAnchor) => void;
-  fallback: ReactNode;
 }) {
-  const reports = ticketReports(text, meta);
-  if (reports.length === 0) return fallback;
   return reports.map((report) => (
     <ReportCard
-      key={`${report.ticketId}:${report.status}`}
+      key={`${report.ticketId}:${report.run}`}
       report={report}
       openLabel={labelFor?.(report.ticketId)}
       time={time}

@@ -12,6 +12,7 @@ import {
   type EeveeEventType,
   EVENT_PAYLOAD_LIMIT_BYTES,
   EVENT_VERSIONS,
+  type RunOutcome,
   type TicketEventsResponse,
 } from "@eevee/protocol";
 import type { StoredTicket } from "./docs.ts";
@@ -35,7 +36,13 @@ export const EventsDoc = defineDocFamily<EventsState, null>({
   checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 50,
 });
 
-export type RouterOutboxEntry = { seq: number; ticketId: string };
+export type RouterOutboxEntry = {
+  seq: number;
+  ticketId: string;
+  run: number;
+  at: number;
+  outcome: RunOutcome;
+};
 
 export const RouterOutboxDoc = defineDoc<{ pending: RouterOutboxEntry[] }>({
   kind: "eevee.router-outbox",
@@ -79,12 +86,6 @@ export type EventDraft = {
     readonly at?: number;
   };
 }[EeveeEventType];
-
-export function notifiesRouter(event: EeveeEvent): boolean {
-  if (event.type !== "run.ended") return false;
-  const { outcome, by } = event.data;
-  return outcome !== "stopped" || by === "user";
-}
 
 export function eventStream(event: Pick<EeveeEvent, "type" | "ticketId" | "data">): string {
   if (event.ticketId !== undefined) return `ticket:${event.ticketId}`;
@@ -183,8 +184,19 @@ export async function appendEvents(
     const doc = await tx.doc(EventsDoc, stream, null);
     doc.events.push(event);
     trimStream(doc, streamLimit(stream));
-    if (notifiesRouter(event) && event.ticketId !== undefined) {
-      (await tx.doc(RouterOutboxDoc)).pending.push({ seq, ticketId: event.ticketId });
+    if (
+      event.type === "run.ended" &&
+      (event.data.outcome !== "stopped" || event.data.by === "user")
+    ) {
+      if (!event.ticketId || event.run === undefined)
+        throw new Error("A Worker result requires a Ticket and run.");
+      (await tx.doc(RouterOutboxDoc)).pending.push({
+        seq,
+        ticketId: event.ticketId,
+        run: event.run,
+        at: event.at,
+        outcome: event.data.outcome,
+      });
     }
     appended.push(event);
   }

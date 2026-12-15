@@ -2,6 +2,7 @@ import type { InboxItem } from "@eevee/protocol";
 import { memo, useEffect, useMemo } from "react";
 import type { TicketNoticeResolver } from "./conversation.tsx";
 import { InboxDecision } from "./inbox-decision.tsx";
+import { inboxReviewRun } from "./inbox-index.ts";
 import { resolvedNotice } from "./inbox-notice.ts";
 import { clearInboxDraft } from "./inbox-question.ts";
 import { InboxReplyNotice } from "./inbox-reply-notice.tsx";
@@ -46,7 +47,9 @@ export const InboxTurn = memo(function InboxTurn({
   const { item } = row;
   const { ticketId } = item;
   const openTicket =
-    ticketId && tickets?.labelFor(ticketId) ? () => tickets.open(ticketId) : undefined;
+    ticketId && tickets?.labelFor(ticketId)
+      ? () => tickets.open(ticketId, inboxReviewRun(item))
+      : undefined;
   useEffect(() => {
     if (item.status !== "pending") clearInboxDraft(projectId, item.id);
   }, [projectId, item.id, item.status]);

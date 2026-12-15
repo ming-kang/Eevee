@@ -260,11 +260,11 @@ export function Workbench({
     disabled: removed,
     connectionError: error,
     closeMenu,
-    navigate(ticketId) {
+    navigate(target) {
       if (drawerOpen) layout.closeInspector();
       showRouter();
-      if (ticketId && !layout.mobile && !layout.drawer) {
-        openBoardItem({ kind: "ticket", id: ticketId }, false);
+      if (target && !layout.mobile && !layout.drawer) {
+        openBoardItem(target, false);
       }
     },
   });

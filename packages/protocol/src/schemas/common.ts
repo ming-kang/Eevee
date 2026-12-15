@@ -184,6 +184,9 @@ export const ReadinessReportSchema = obj({
 });
 export type ReadinessReport = Static<typeof ReadinessReportSchema>;
 
+export const RunOutcomeSchema = oneOf(["review", "blocked", "failed", "stopped"]);
+export type RunOutcome = Static<typeof RunOutcomeSchema>;
+
 export const RunFailureSummarySchema = obj({
   reason: str({ minLength: 1 }),
   detail: opt(str()),

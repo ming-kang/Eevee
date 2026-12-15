@@ -483,8 +483,8 @@ export const Router = memo(function Router({
     () => ({
       labelFor: (ticketId: string) =>
         ticketNoticeSelection(ticketId, tickets) ? t("Open ticket") : undefined,
-      open: (ticketId: string) => {
-        const selection = ticketNoticeSelection(ticketId, tickets);
+      open: (ticketId, run) => {
+        const selection = ticketNoticeSelection(ticketId, tickets, run);
         if (selection) openBoardItem(selection);
       },
     }),

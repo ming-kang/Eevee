@@ -1,11 +1,16 @@
-import { arr, bool, lit, num, obj, opt, type Static, str, union } from "@earendil-works/pi-schema";
 import {
-  EntryRefSchema,
-  InboxIdSchema,
-  InboxKindSchema,
-  InboxStatusSchema,
-  TicketIdSchema,
-} from "./common.ts";
+  arr,
+  bool,
+  int,
+  lit,
+  num,
+  obj,
+  opt,
+  type Static,
+  str,
+  union,
+} from "@earendil-works/pi-schema";
+import { InboxIdSchema, InboxKindSchema, InboxStatusSchema, TicketIdSchema } from "./common.ts";
 
 export { type EntryRef, EntryRefSchema } from "./common.ts";
 
@@ -36,7 +41,7 @@ export const InboxPayloadSchema = union([
   obj({
     kind: lit("review"),
     summary: str({ minLength: 1 }),
-    answerRef: opt(EntryRefSchema),
+    reportRun: opt(int({ minimum: 1 })),
     response: opt(str()),
   }),
   obj({

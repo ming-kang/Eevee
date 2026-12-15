@@ -53,6 +53,40 @@ const stepsOf = (item?: TranscriptItem): ToolStep[] =>
 const u0 = u("Check the release", { timestamp: 1000 });
 const reply = a("Release is ready. Release notes follow.", { timestamp: 5500 });
 
+test("report cards keep their own run even when the report body contains another heading", () => {
+  const card = {
+    type: "ticket_report",
+    ticketId: "tk-12345678",
+    status: "review",
+    conversationId: 3,
+  };
+  const body = "Same answer.\n\n---\n\nTicket tk-12345678 [review] (run 7):\n\nExample.";
+  const content = [2, 1].map((run) => ({
+    type: "text",
+    text: `Ticket tk-12345678 [review] (run ${run}):\n\n${body}${run === 2 ? "\n\n---\n" : ""}`,
+  }));
+  const [notice] = reduce([
+    {
+      ...e(1, [u(content)], "eevee.notice"),
+      data: {
+        type: "ticket_reports",
+        reports: [
+          { ...card, run: 2 },
+          { ...card, run: 1 },
+        ],
+      },
+    },
+  ]);
+  assert.ok(notice?.kind === "notice");
+  assert.deepEqual(
+    notice.reports?.map((item) => [item.run, item.body]),
+    [
+      [2, body],
+      [1, body],
+    ],
+  );
+});
+
 test("retry only on latest completed/truncated/stopped reply or a stopped user-only tail", () => {
   for (const stopReason of ["stop", "length", "aborted"]) {
     const settled = settledOf([
@@ -197,24 +231,6 @@ test("a Worker brief without a Ticket id becomes a chip and keeps only the guida
   assert.deepEqual(brief.references, [{ kind: "ticket", label: 'Fix "setup"' }]);
   const malformed = "<ticket>\nBody\n</ticket>\n\nGo";
   assert.deepEqual(parseRefs(malformed), { text: malformed, references: [] });
-});
-
-test("worker report cards suppress only adjacent echoes", () => {
-  const card = {
-    ...e(1, [u("Worker worker-1 finished:\n\nUpdated the test suite.")], "eevee.notice"),
-    data: { type: "worker_report", workerId: "worker-1" },
-  };
-  const items = reduce([
-    card,
-    e(2, [a("Updated the test suite.")]),
-    e(3, [a("Updated the test suite. I will check the build.")]),
-    e(4, [u0]),
-    e(5, [a("Updated the test suite.")]),
-  ]);
-  assert.deepEqual(
-    items.map((i) => i.kind),
-    ["notice", "assistant", "user", "assistant"],
-  );
 });
 
 test("user images: only complete blob URLs or inline data survive", () => {

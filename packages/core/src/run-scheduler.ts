@@ -9,11 +9,12 @@ import {
 import type { TicketId } from "@eevee/protocol";
 import { localCalendarDate } from "./date-anchor.ts";
 import { DATE_ANCHOR_ENTRY_KIND, type StoredTicket, TicketRunDoc, TicketsDoc } from "./docs.ts";
-import { appendEvents, type TicketEventDraft, ticketEvent } from "./events.ts";
+import { appendEvents, ticketEvent } from "./events.ts";
 import { DEFAULT_PROJECT_LIMITS } from "./project-config.ts";
 import { bumpRevision } from "./revision.ts";
 import { SerialPass } from "./serial-pass.ts";
 import { formatTicketBrief } from "./ticket-ops.ts";
+import { settleTicketRunInTx } from "./ticket-results.ts";
 import { DELIBERATE_FAILURE_REASONS } from "./views.ts";
 import { admitWorkerInputs, SPEC_CHANGED_NOTE } from "./worker-input.ts";
 import { finishWorkerRunInTx } from "./worker-report.ts";
@@ -149,26 +150,15 @@ export class RunScheduler {
         if (current?.status !== "stopping") return false;
         const state = await tx.doc(TicketRunDoc, ticket.id, null);
         const now = Date.now();
-        const to = state.closeAs ?? "stopped";
-        current.status = to;
-        if (current.run !== undefined) current.run.updatedAt = now;
+        const events = await settleTicketRunInTx(
+          tx,
+          current,
+          state,
+          now,
+          state.closeAs ?? "stopped",
+          state.stopBy,
+        );
         bumpRevision(current, now);
-        const events: TicketEventDraft[] = [
-          { type: "ticket.status", data: { from: "stopping", to } },
-        ];
-        if (to === "stopped") {
-          events.push({
-            type: "run.ended",
-            data: {
-              outcome: "stopped",
-              ...(state.stopBy === undefined ? {} : { by: state.stopBy }),
-              durationMs: Math.max(0, now - (state.runStartedAt ?? now)),
-            },
-          });
-        }
-        delete state.stopBy;
-        delete state.closeAs;
-        delete state.runStartedAt;
         await appendEvents(
           tx,
           events.map((draft) => ticketEvent(current, draft, { revised: true })),

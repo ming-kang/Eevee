@@ -87,8 +87,7 @@ export type WorkerInput = { from: TicketCloser; content: JsonRepresentation<User
 
 export type TicketRunState = {
   receipts?: MessageReceipt[];
-  pendingPrompt?: WorkerInput[] | string;
-  pendingPromptFrom?: "router";
+  pendingPrompt?: WorkerInput[];
   queueSeq?: number;
   today?: string;
   specVersionRead?: number;
@@ -97,6 +96,7 @@ export type TicketRunState = {
   closeAs?: "stopped" | "done";
   editedPaths?: string[];
   runStartedAt?: number;
+  minEntryId?: number;
   queuedNoticed?: boolean;
 };
 
@@ -208,27 +208,8 @@ export function cloneInboxItemDoc(item: Readonly<InboxItemDocState>): InboxItem 
       items: item.payload.items.map(cloneQuestionItem),
       ...(item.payload.answers === undefined ? {} : { answers: [...item.payload.answers] }),
     };
-  } else if (item.payload.kind === "review") {
-    payload = {
-      kind: "review",
-      summary: item.payload.summary,
-      ...(item.payload.answerRef === undefined
-        ? {}
-        : {
-            answerRef: {
-              conversationId: item.payload.answerRef.conversationId,
-              entryId: item.payload.answerRef.entryId,
-            },
-          }),
-      ...(item.payload.response === undefined ? {} : { response: item.payload.response }),
-    };
   } else {
-    payload = {
-      kind: "failure",
-      message: item.payload.message,
-      ...(item.payload.detail === undefined ? {} : { detail: item.payload.detail }),
-      ...(item.payload.response === undefined ? {} : { response: item.payload.response }),
-    };
+    payload = { ...item.payload };
   }
   return {
     id: item.id,

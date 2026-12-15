@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { InboxItem, TicketSummary } from "@eevee/protocol";
-import { groupInboxItems, inboxSubject, inboxTicket } from "./inbox-index.ts";
+import { ticketNoticeSelection } from "./board.ts";
+import { groupInboxItems, inboxReviewRun, inboxSubject, inboxTicket } from "./inbox-index.ts";
 
 function item(
   id: string,
@@ -40,6 +41,20 @@ function ticket(id: string, title: string): TicketSummary {
     revision: 1,
   };
 }
+
+test("reopening an answered review targets its original run, not the latest report", () => {
+  const id = "tk-aaaaaaaa";
+  const reportRun = 1;
+  const review = item("inb-1", { kind: "review", summary: "Review A", reportRun }, "answered", id);
+  const tickets = [ticket(id, "Second delivery")];
+  assert.deepEqual(ticketNoticeSelection(id, tickets, inboxReviewRun(review)), {
+    kind: "ticket",
+    id,
+    resultFocus: { run: reportRun },
+  });
+  assert.equal(ticketNoticeSelection(id, [], reportRun), undefined);
+  assert.deepEqual(ticketNoticeSelection(id, tickets), { kind: "ticket", id });
+});
 
 test("groups pending questions and reviews, failures, and every resolved kind without reordering", () => {
   const answeredReview = item("inb-1", { kind: "review", summary: "Old review" }, "answered");

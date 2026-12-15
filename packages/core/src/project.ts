@@ -42,6 +42,9 @@ import type {
   RouterSummary,
   Ticket,
   TicketEventsResponse,
+  TicketResult,
+  TicketResultsQuery,
+  TicketResultsResponse,
   TodayPage,
   TodaySearchMatch,
   TodaySummary,
@@ -84,6 +87,7 @@ import {
   type TaskOwner,
 } from "./task-ops.ts";
 import { deleteTicket, listTickets, markTicketSeen, readTicket } from "./ticket-ops.ts";
+import { listTicketResults, readTicketResult } from "./ticket-results.ts";
 import { editToday, listTodaySummaries, readTodayPage, searchToday } from "./today-ops.ts";
 import type { DailyUsageBucket, TicketUsageTotals } from "./usage.ts";
 import type { AssertReadyFn } from "./worker-launcher.ts";
@@ -171,6 +175,12 @@ export type ProjectTodayHandle = {
 export type ProjectTicketsHandle = {
   list(context?: Context): Promise<Ticket[]>;
   get(ticketId: string, context?: Context): Promise<Ticket>;
+  results(
+    ticketId: string,
+    options?: TicketResultsQuery,
+    context?: Context,
+  ): Promise<TicketResultsResponse>;
+  result(ticketId: string, run: number, context?: Context): Promise<TicketResult>;
   create(input: CreateTicketRequest, context?: Context): Promise<Ticket>;
   update(ticketId: string, input: UpdateTicketRequest, context?: Context): Promise<Ticket>;
   send(
@@ -312,6 +322,9 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
   const tickets: ProjectTicketsHandle = {
     list: (context = BACKGROUND_CONTEXT) => listTickets(harness, context),
     get: (ticketId, context = BACKGROUND_CONTEXT) => readTicket(harness, ticketId, context),
+    results: (id, options = {}, context = BACKGROUND_CONTEXT) =>
+      listTicketResults(harness, id, options, context),
+    result: (id, run, context = BACKGROUND_CONTEXT) => readTicketResult(harness, id, run, context),
     create: (input, context = BACKGROUND_CONTEXT) => runtime.createTicket(input, context),
     update: (ticketId, input, context = BACKGROUND_CONTEXT) =>
       runtime.updateTicket(ticketId, input, context, { by: "user" }),

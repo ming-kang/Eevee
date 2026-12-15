@@ -5,6 +5,7 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 ## [Unreleased]
 
 ### Changed
+- Open a past run in a Ticket’s timeline to see its report and the files it edited, even after another run, compaction, or a restart. Router reports and Inbox reviews link back to the original result.
 - Answer questions in the Router conversation, one at a time. Open Inbox with `Alt+2` to resume a draft or revisit an answer without replacing the conversation. Search and quoted replies take you to the matching question.
 - Today opens as a notebook over the workbench without replacing your document or Board. Press `Alt+3` to write, `Enter` for the next item, `Shift+Enter` for a line break, and `@` to link a Ticket. Edits save automatically.
 - Workers can choose direct tools or Code Mode without a mandatory discovery step. Tool guidance follows the enabled tools.

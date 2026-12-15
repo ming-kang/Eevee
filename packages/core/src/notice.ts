@@ -10,12 +10,15 @@ import {
   type SubmissionId,
   type Tx,
 } from "@earendil-works/pi-durable";
-import { type NoticeData, parseNoticeData } from "@eevee/protocol";
+import {
+  type NoticeData,
+  parseNoticeData,
+  REPORT_BLOCK_SEPARATOR,
+  ticketReportHeading,
+  ticketReportParts,
+} from "@eevee/protocol";
 import { NOTICE_ENTRY_KIND } from "./docs.ts";
 import { RouterOutboxDoc } from "./events.ts";
-
-const REPORT_SEPARATOR = "\n\n---\n\n";
-export const REPORT_BLOCK_SEPARATOR = REPORT_SEPARATOR.slice(0, -1);
 
 export function ticketReportContent(parts: readonly string[]): UserMessage["content"] {
   return parts.length === 1
@@ -24,14 +27,6 @@ export function ticketReportContent(parts: readonly string[]): UserMessage["cont
         type: "text",
         text: index === parts.length - 1 ? text : text + REPORT_BLOCK_SEPARATOR,
       }));
-}
-
-export function ticketReportHeading(report: {
-  readonly ticketId: string;
-  readonly status: string;
-  readonly title?: string;
-}): string {
-  return `Ticket ${report.ticketId} [${report.status}]${report.title === undefined ? "" : ` ${report.title}`}:`;
 }
 
 export async function invalidateTicketReportsInTx(
@@ -59,33 +54,19 @@ export async function invalidateTicketReportsInTx(
     }
     if (notice?.type !== "ticket_report" && notice?.type !== "ticket_reports") continue;
     const reports = notice.type === "ticket_report" ? [notice] : notice.reports;
-    const kept = reports.filter((report) => report.ticketId !== ticketId);
-    if (kept.length === reports.length) continue;
-    if (kept.length === 0) {
+    const keptParts = ticketReportParts(reports, item.content).filter(
+      ({ report }) => report.ticketId !== ticketId,
+    );
+    if (keptParts.length === reports.length) continue;
+    if (!keptParts.length) {
       withdrawn.push(item.id);
       queued.items.splice(i, 1);
       continue;
     }
-    const parts =
-      typeof item.content === "string"
-        ? item.content.split(REPORT_SEPARATOR)
-        : item.content.map((block, index) =>
-            block.type === "text"
-              ? index === item.content.length - 1
-                ? block.text
-                : block.text.slice(0, -REPORT_BLOCK_SEPARATOR.length)
-              : undefined,
-          );
-    const content = reports.flatMap((report, index) => {
-      if (report.ticketId === ticketId) return [];
-      const prefix = ticketReportHeading(report).slice(0, -1);
-      const part = parts.length === reports.length ? parts[index] : undefined;
-      return [
-        part?.startsWith(prefix)
-          ? part
-          : `${ticketReportHeading(report)} see the Ticket for its report.`,
-      ];
-    });
+    const kept = keptParts.map(({ report }) => report);
+    const content = keptParts.map(
+      ({ report, text }) => text || `${ticketReportHeading(report)} see the Ticket for its report.`,
+    );
     const [first] = kept;
     item.entry.data =
       kept.length === 1 && first !== undefined ? first : { type: "ticket_reports", reports: kept };

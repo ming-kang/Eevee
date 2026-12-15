@@ -20,6 +20,7 @@ export * from "./serial-pass.ts";
 export * from "./task-events.ts";
 export * from "./task-ops.ts";
 export * from "./ticket-ops.ts";
+export * from "./ticket-results.ts";
 export * from "./today-ops.ts";
 export * from "./usage.ts";
 export * from "./views.ts";

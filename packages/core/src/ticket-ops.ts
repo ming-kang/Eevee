@@ -50,6 +50,7 @@ import { invalidateTicketInboxInTx } from "./inbox-ops.ts";
 import { admitNotice, invalidateTicketReportsInTx } from "./notice.ts";
 import { assertExpectedRevision, bumpRevision } from "./revision.ts";
 import { type MessageSendOptions, retainReceipts, wasSubmitted } from "./submissions.ts";
+import { settleTicketRunInTx, TicketResultsDoc } from "./ticket-results.ts";
 import { queueWorkerInput, SPEC_CHANGED_NOTE, workerInput } from "./worker-input.ts";
 import type { WorkerLauncher } from "./worker-launcher.ts";
 
@@ -89,9 +90,7 @@ export function toTicket(stored: Readonly<StoredTicket>): Ticket {
           report: {
             text: stored.report.text,
             editedPaths: [...stored.report.editedPaths],
-            ...(stored.report.entryRef === undefined
-              ? {}
-              : { entryRef: { ...stored.report.entryRef } }),
+            entryRef: { ...stored.report.entryRef },
             at: stored.report.at,
           },
         }),
@@ -376,6 +375,7 @@ export async function updateTicket(
       input.status === undefined
         ? []
         : await closeTicketInTx(tx, ticket, input.status, options.by, now);
+    if (input.status !== undefined) await withdrawTicketMessagesInTx(tx, ticket.id, now);
     if (fields.length === 0 && checks.length === 0 && statusEvents.length === 0) {
       return detachTicket(ticket);
     }
@@ -435,13 +435,11 @@ async function closeTicketInTx(
   by: TicketCloser,
   now: number,
 ): Promise<TicketEventDraft[]> {
-  await withdrawTicketMessagesInTx(tx, ticket.id, now);
   const run = await tx.doc(TicketRunDoc, ticket.id, null);
   delete run.outcome;
   if (ticket.status === "running") {
     const queued = run.pendingPrompt !== undefined;
     delete run.pendingPrompt;
-    delete run.pendingPromptFrom;
     delete run.queueSeq;
     delete run.queuedNoticed;
     if (!queued) {
@@ -458,17 +456,10 @@ async function closeTicketInTx(
   }
   const from = ticket.status;
   if (from === status) return [];
+  if (from === "running") return settleTicketRunInTx(tx, ticket, run, now, status, by);
   ticket.status = status;
   if (ticket.run !== undefined) ticket.run.updatedAt = now;
-  const events: TicketEventDraft[] = [{ type: "ticket.status", data: { from, to: status } }];
-  if (from === "running" && status === "stopped") {
-    events.push({
-      type: "run.ended",
-      data: { outcome: "stopped", by, durationMs: Math.max(0, now - (run.runStartedAt ?? now)) },
-    });
-  }
-  delete run.runStartedAt;
-  return events;
+  return [{ type: "ticket.status", data: { from, to: status } }];
 }
 
 export async function sendTicket(
@@ -521,8 +512,6 @@ export async function sendTicket(
     }
     const running = ticket.status === "running";
     delete run.outcome;
-    delete run.stopBy;
-    delete run.closeAs;
     ticket.failedTasks = 0;
     const events: TicketEventDraft[] = [];
     if (ticket.run === undefined) {
@@ -531,6 +520,7 @@ export async function sendTicket(
       }
       const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
       await configure(tx, conversation.id, plan.agent);
+      run.minEntryId = 1;
       ticket.run = {
         n: 1,
         conversationId: conversation.id,
@@ -543,6 +533,8 @@ export async function sendTicket(
     } else {
       ticket.run.updatedAt = now;
       if (!running) {
+        run.minEntryId =
+          ((await tx.latestEntryId(ticket.run.conversationId as ConversationId)) ?? 0) + 1;
         ticket.run.n += 1;
         delete ticket.run.failure;
       }
@@ -550,8 +542,6 @@ export async function sendTicket(
     if (!running) {
       events.push({ type: "ticket.status", data: { from: ticket.status, to: "running" } });
       ticket.status = "running";
-      delete run.runStartedAt;
-      delete run.editedPaths;
       delete ticket.report;
     } else {
       const preview =
@@ -625,6 +615,7 @@ export function deleteTicket(
     }
     await withdrawTicketMessagesInTx(tx, ticket.id, Date.now(), { detached: true });
     tickets.splice(index, 1);
+    await tx.retireDoc(TicketResultsDoc, id);
     await retireTicketStreamInTx(tx, id);
     await appendEvents(tx, [{ type: "ticket.deleted", data: { ticketId: id } }]);
     return id;
