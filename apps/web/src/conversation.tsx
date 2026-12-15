@@ -22,7 +22,6 @@ import {
   type AttachmentPreviewContent,
   imagePreview,
 } from "./attachment-preview.tsx";
-import { followCooledDown, isPinnedToBottom, isScrollUpKey } from "./conversation-scroll.ts";
 import { useEscapeLayer } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
 import { InboxTurn, useInboxRows } from "./inbox.tsx";
@@ -32,8 +31,6 @@ import { Markdown } from "./markdown.tsx";
 import { parseQuoteAnchor, type QuoteAnchor, splitLeadingQuote } from "./quote.ts";
 import { QuoteAnchorLabel, SelectionQuote } from "./selection-quote.tsx";
 import {
-  buildQuotedTargets,
-  findMatches,
   formatMessageTime,
   isGroupedMessage,
   latestRouterRetryKey,
@@ -51,6 +48,8 @@ import {
   TypingDots,
   useTranscriptTps,
 } from "./transcript-awareness.tsx";
+import { buildQuotedTargets, findMatches, type TranscriptTarget } from "./transcript-targets.ts";
+import { useTranscriptViewport } from "./transcript-viewport.ts";
 import {
   AssistantChatMeta,
   AssistantFooter,
@@ -153,8 +152,8 @@ const Message = memo(function Message({
   grouped?: boolean;
   groupedNext?: boolean;
   flashing?: boolean;
-  quoteTarget?: string;
-  onJumpQuote?: (key: string) => void;
+  quoteTarget?: TranscriptTarget;
+  onJumpQuote?: (target: TranscriptTarget) => void;
   noticeLabel?: string;
   noticeLabelFor?: (ticketId: string) => string | undefined;
   onOpenNotice?: (ticketId: string) => void;
@@ -382,66 +381,39 @@ const Message = memo(function Message({
   );
 });
 
-function scrollToItem(target: HTMLElement, smooth = false) {
-  target.scrollIntoView({
-    block: "nearest",
-    behavior:
-      smooth && !window.matchMedia("(prefers-reduced-motion: reduce)").matches
-        ? "smooth"
-        : "instant",
-  });
-}
-
-function highlightMatch(target: HTMLElement, query: string, occurrence: number) {
-  const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT, {
-    acceptNode: (node) =>
-      node.parentElement?.closest(
-        "button, .assistant-footer, .tool-status, .fence-toolbar, .row-time",
-      ) && !node.parentElement?.closest(".tool-heading")
-        ? NodeFilter.FILTER_REJECT
-        : NodeFilter.FILTER_ACCEPT,
-  });
-  const needle = query.trim().toLowerCase();
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const text = (node.textContent ?? "").toLowerCase();
-    for (
-      let start = text.indexOf(needle);
-      start !== -1;
-      start = text.indexOf(needle, start + needle.length)
-    ) {
-      if (occurrence-- !== 0) continue;
-      const range = new Range();
-      range.setStart(node, start);
-      range.setEnd(node, Math.min(node.textContent?.length ?? start, start + needle.length));
-      const pre = node.parentElement?.closest("pre");
-      if (pre) {
-        const hit = range.getBoundingClientRect();
-        const box = pre.getBoundingClientRect();
-        if (hit.bottom > box.bottom || hit.top < box.top) pre.scrollTop += hit.top - box.top - 12;
-        if (hit.right > box.right || hit.left < box.left)
-          pre.scrollLeft += hit.left - box.left - 12;
-      }
-      if (CSS.highlights) {
-        const highlight = new Highlight(range);
-        CSS.highlights.set("transcript-find", highlight);
-        return () => {
-          if (CSS.highlights.get("transcript-find") === highlight)
-            CSS.highlights.delete("transcript-find");
-        };
-      }
-      return;
-    }
-  }
-}
-
-function findTarget(panel: HTMLElement | null, key: string) {
-  return panel?.querySelector<HTMLElement>(`[data-transcript-key="${CSS.escape(key)}"]`);
-}
-
 const extractLeadingQuote = (text: string) => splitLeadingQuote(text).quote;
 
-const SettledRows = memo(function SettledRows({ rows }: { rows: readonly ReactNode[] }) {
-  return rows;
+const TranscriptRows = memo(function TranscriptRows({
+  prefix,
+  tail,
+  renderRow,
+}: {
+  prefix: readonly TranscriptItem[];
+  tail: readonly TranscriptItem[];
+  renderRow: (item: TranscriptItem, grouped: boolean, groupedNext: boolean) => ReactNode;
+}) {
+  const groupedBoundary = isGroupedMessage(prefix.at(-1), tail[0]);
+  const prefixRows = useMemo(
+    () =>
+      prefix.map((item, i) =>
+        renderRow(
+          item,
+          isGroupedMessage(prefix[i - 1], item),
+          i === prefix.length - 1 ? groupedBoundary : isGroupedMessage(item, prefix[i + 1]),
+        ),
+      ),
+    [prefix, renderRow, groupedBoundary],
+  );
+  if (!tail.length) return prefixRows;
+  return prefixRows.concat(
+    tail.map((item, i) =>
+      renderRow(
+        item,
+        i === 0 ? groupedBoundary : isGroupedMessage(tail[i - 1], item),
+        isGroupedMessage(item, tail[i + 1]),
+      ),
+    ),
+  );
 });
 
 type RetryAction = { run: () => void; busy: boolean };
@@ -480,24 +452,7 @@ export const Transcript = memo(function Transcript({
   const { t } = useI18n();
   const [older, setOlder] = useState<EntryRecordPayload[]>([]);
   const [exhausted, setExhausted] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const inner = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
-  const nearEnd = useRef(true);
-  const lastScrollUpAt = useRef(-Infinity);
-  const markScrollUp = () => {
-    lastScrollUpAt.current = performance.now();
-  };
-  const savedScroll = useRef(0);
-  const [showJump, setShowJump] = useState(false);
-  const [unreadCount, setUnreadCount] = useState(0);
-  const [floatingDate, setFloatingDate] = useState<string>();
-  const [flashingKey, setFlashingKey] = useState<string>();
-  const flashTimer = useRef<number>(undefined);
-  const scrollIdleTimer = useRef<number>(undefined);
-  const scrollRaf = useRef<number | undefined>(undefined);
-  const seenIncoming = useRef<Set<string> | undefined>(undefined);
-  const previousHeight = useRef<number>(0);
   const [findOpen, setFindOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
@@ -527,15 +482,11 @@ export const Transcript = memo(function Transcript({
     () => splitLiveTranscript(settledTranscript, live),
     [settledTranscript, live],
   );
-  const { prefix, tail, fallback } = useInboxRows(rawRows, inbox, inboxFocus?.id);
-  const [located, setLocated] = useState<typeof inboxFocus>();
-  const reveal = inboxFocus !== located ? inboxFocus : undefined;
+  const { prefix, tail, focus } = useInboxRows(rawRows, inbox, inboxFocus);
+  const quoteHistory = tail.some((item) => item.kind === "user") ? prefix.concat(tail) : prefix;
   const quoteTargets = useMemo(
-    () =>
-      mode === "chat"
-        ? buildQuotedTargets(settledTranscript.finalItems, extractLeadingQuote)
-        : undefined,
-    [mode, settledTranscript],
+    () => (mode === "chat" ? buildQuotedTargets(quoteHistory, extractLeadingQuote) : undefined),
+    [mode, quoteHistory],
   );
   const prefixMatches = useMemo(
     () => (findOpen ? findMatches(prefix, query) : []),
@@ -549,7 +500,6 @@ export const Transcript = memo(function Transcript({
   const currentIndex = Math.min(index, Math.max(0, matchCount - 1));
   const match = prefixMatches[currentIndex] ?? tailMatches[currentIndex - prefixMatches.length];
   const matchKey = match?.key;
-  const occurrence = match?.occurrence;
 
   function moveMatch(direction: number) {
     if (matchCount) setIndex((currentIndex + matchCount + direction) % matchCount);
@@ -600,127 +550,31 @@ export const Transcript = memo(function Transcript({
     }
   }, [findOpen]);
 
-  const rememberPosition = useCallback((panel: HTMLElement) => {
-    savedScroll.current = panel.scrollTop;
-    const pinned = isPinnedToBottom(panel);
-    nearEnd.current = pinned;
-    setShowJump(!pinned);
-    if (pinned) setUnreadCount(0);
-  }, []);
-  const follow = useCallback(() => {
-    const panel = ref.current;
-    if (!panel?.clientHeight || hidden) return;
-    if (nearEnd.current && followCooledDown(lastScrollUpAt.current, performance.now())) {
-      panel.scrollTop = panel.scrollHeight;
-      savedScroll.current = panel.scrollTop;
-    } else if (!nearEnd.current && isPinnedToBottom(panel)) {
-      rememberPosition(panel);
-    }
-  }, [hidden, rememberPosition]);
-
-  useLayoutEffect(() => {
-    const panel = ref.current;
-    const content = inner.current;
-    if (!panel || !content || hidden) return;
-    panel.scrollTop = nearEnd.current ? panel.scrollHeight : savedScroll.current;
-    const observer = new ResizeObserver(follow);
-    observer.observe(panel);
-    observer.observe(content);
-    return () => observer.disconnect();
-  }, [follow, hidden]);
-  useLayoutEffect(() => {
-    const panel = ref.current;
-    if (!older.length || !panel?.clientHeight || hidden || !previousHeight.current) return;
-    panel.scrollTop = savedScroll.current + panel.scrollHeight - previousHeight.current;
-    previousHeight.current = 0;
-    savedScroll.current = panel.scrollTop;
-  }, [older, hidden]);
-  useLayoutEffect(() => {
-    if (matchKey === undefined || occurrence === undefined || hidden) return;
-    const target = findTarget(ref.current, matchKey);
-    if (!target?.clientHeight) return;
-    nearEnd.current = false;
-    scrollToItem(target);
-    return highlightMatch(target, query, occurrence);
-  }, [matchKey, occurrence, query, hidden]);
-
-  useEffect(
-    () => () => {
-      window.clearTimeout(flashTimer.current);
-      window.clearTimeout(scrollIdleTimer.current);
-      if (scrollRaf.current !== undefined) cancelAnimationFrame(scrollRaf.current);
-    },
-    [],
-  );
-
-  const loaded = view !== undefined;
-  useEffect(() => {
-    if (mode !== "chat" || !loaded) return;
-    const initial = !seenIncoming.current;
-    const seen = seenIncoming.current ?? new Set<string>();
-    seenIncoming.current = seen;
-    let added = 0;
-    for (const item of settledTranscript.finalItems) {
-      if (
-        (item.kind === "assistant" && !item.streaming) ||
-        (item.kind === "notice" && !item.inboxId)
-      ) {
-        if (seen.has(item.key)) continue;
-        seen.add(item.key);
-        if (!initial) added++;
-      }
-    }
-    if (added > 0 && !nearEnd.current) {
-      setUnreadCount((current) => current + added);
-    }
-  }, [settledTranscript, mode, loaded]);
-
-  const handleWorkedExpand = useCallback(() => {
-    nearEnd.current = false;
-    setShowJump(true);
-  }, []);
-
-  function jumpToLatest() {
-    nearEnd.current = true;
-    lastScrollUpAt.current = -Infinity;
-    follow();
-    setShowJump(false);
-    setUnreadCount(0);
-  }
-  const jumpToMessage = useCallback(
-    (key: string, focus = false) => {
-      const panel = ref.current;
-      const target = findTarget(panel, key);
-      if (!target || !panel) return;
-      if (focus) target.focus({ preventScroll: true });
-      else {
-        nearEnd.current = false;
-        setShowJump(true);
-      }
-      target.scrollIntoView({
-        block: target.clientHeight > panel.clientHeight ? "start" : "center",
-        behavior:
-          focus || window.matchMedia("(prefers-reduced-motion: reduce)").matches
-            ? "instant"
-            : "smooth",
-      });
-      if (focus) rememberPosition(panel);
-      setFlashingKey(key);
-      window.clearTimeout(flashTimer.current);
-      flashTimer.current = window.setTimeout(() => setFlashingKey(undefined), 1500);
-    },
-    [rememberPosition],
-  );
-  useLayoutEffect(() => {
-    if (!reveal || hidden || !view) return;
-    setLocated(reveal);
-    jumpToMessage(`inbox:${reveal.id}`, true);
-  }, [reveal, hidden, view, jumpToMessage]);
-  const before = older[0]?.id ?? view?.entries[0]?.id;
   const chat = mode === "chat";
+  const viewport = useTranscriptViewport({
+    hidden,
+    chat,
+    items: view ? settledTranscript.finalItems : undefined,
+    olderCount: older.length,
+    focus,
+    match,
+    query,
+  });
+  const {
+    ref,
+    inner,
+    flashingKey,
+    handleWorkedExpand,
+    showJump,
+    unreadCount,
+    floatingDate,
+    jumpToLatest,
+    jumpTo,
+    jump,
+  } = viewport;
+  const before = older[0]?.id ?? view?.entries[0]?.id;
   const conversationId = view?.conversation.id;
   const matchGroupKey = match?.groupKey;
-  const groupedBoundary = isGroupedMessage(prefix.at(-1), tail[0]);
   const renderRow = useCallback(
     (item: TranscriptItem, grouped: boolean, groupedNext: boolean) =>
       item.kind === "decision" ? (
@@ -729,8 +583,8 @@ export const Transcript = memo(function Transcript({
           row={item}
           projectId={projectId}
           tickets={workerNotice}
-          reveal={reveal?.id === item.item.id ? reveal : undefined}
-          match={matchKey === item.key}
+          reveal={jump?.key === item.key ? jump : undefined}
+          match={matchKey === item.key ? match : undefined}
           flashing={flashingKey === item.key}
         />
       ) : item.kind === "worked" ? (
@@ -776,7 +630,7 @@ export const Transcript = memo(function Transcript({
           groupedNext={chat && groupedNext}
           flashing={flashingKey === item.key}
           quoteTarget={quoteTargets?.get(item.key)}
-          onJumpQuote={quoteTargets ? jumpToMessage : undefined}
+          onJumpQuote={quoteTargets ? jumpTo : undefined}
           noticeLabel={item.ticketId ? workerNotice?.labelFor(item.ticketId) : undefined}
           noticeLabelFor={workerNotice?.labelFor}
           onOpenNotice={workerNotice?.open}
@@ -792,7 +646,8 @@ export const Transcript = memo(function Transcript({
       conversationId,
       matchGroupKey,
       matchKey,
-      reveal,
+      jump,
+      match,
       handleWorkedExpand,
       chat,
       t,
@@ -800,7 +655,7 @@ export const Transcript = memo(function Transcript({
       mode,
       flashingKey,
       quoteTargets,
-      jumpToMessage,
+      jumpTo,
       workerNotice,
       onOpenTask,
       quote,
@@ -809,17 +664,6 @@ export const Transcript = memo(function Transcript({
       retryKey,
       retryTurn,
     ],
-  );
-  const prefixRows = useMemo(
-    () =>
-      prefix.map((item, i) =>
-        renderRow(
-          item,
-          isGroupedMessage(prefix[i - 1], item),
-          i === prefix.length - 1 ? groupedBoundary : isGroupedMessage(item, prefix[i + 1]),
-        ),
-      ),
-    [prefix, renderRow, groupedBoundary],
   );
   const showTypingDots =
     chat &&
@@ -894,45 +738,7 @@ export const Transcript = memo(function Transcript({
           </button>
         </search>
       )}
-      {/* biome-ignore lint/a11y/noStaticElementInteractions: only observes the user's own scrolling. */}
-      <div
-        className="transcript scroll"
-        ref={ref}
-        onWheel={(event) => {
-          if (event.deltaY < 0) markScrollUp();
-        }}
-        onTouchMove={markScrollUp}
-        onKeyDown={(event) => {
-          if (isScrollUpKey(event.key)) markScrollUp();
-        }}
-        onScroll={() => {
-          if (hidden || scrollRaf.current !== undefined) return;
-          scrollRaf.current = requestAnimationFrame(() => {
-            scrollRaf.current = undefined;
-            const panel = ref.current;
-            if (!panel?.clientHeight || hidden) return;
-            rememberPosition(panel);
-            if (chat) {
-              const top = panel.getBoundingClientRect().top;
-              const dividers = panel.querySelectorAll<HTMLElement>(".date-divider");
-              let activeDate: string | undefined;
-              for (const divider of dividers) {
-                const rect = divider.getBoundingClientRect();
-                if (rect.bottom < top + 4) {
-                  activeDate = divider.textContent?.trim() || undefined;
-                } else {
-                  break;
-                }
-              }
-              setFloatingDate((previous) => (previous === activeDate ? previous : activeDate));
-              window.clearTimeout(scrollIdleTimer.current);
-              if (activeDate) {
-                scrollIdleTimer.current = window.setTimeout(() => setFloatingDate(undefined), 1000);
-              }
-            }
-          });
-        }}
-      >
+      <div className="transcript scroll" ref={ref} {...viewport.events}>
         <div className="transcript-inner" ref={inner}>
           {view?.before && before && !exhausted ? (
             <button
@@ -942,7 +748,7 @@ export const Transcript = memo(function Transcript({
               onClick={() =>
                 void history.run(async () => {
                   const result = await loadEarlier(before);
-                  previousHeight.current = ref.current?.scrollHeight ?? 0;
+                  viewport.beforePrepend();
                   if (!result.entries.length) setExhausted(true);
                   setOlder((current) => [...result.entries, ...current]);
                 })
@@ -953,7 +759,8 @@ export const Transcript = memo(function Transcript({
           ) : null}
           <ErrorLine message={history.error} />
           {!entries.length &&
-            !fallback &&
+            !prefix.length &&
+            !tail.length &&
             !live?.busy &&
             (view && empty !== undefined && typeof empty !== "string" ? (
               empty
@@ -966,15 +773,7 @@ export const Transcript = memo(function Transcript({
                 <span />
               </div>
             ))}
-          {fallback && renderRow(fallback, false, false)}
-          <SettledRows rows={prefixRows} />
-          {tail.map((item, i) =>
-            renderRow(
-              item,
-              i === 0 ? groupedBoundary : isGroupedMessage(tail[i - 1], item),
-              isGroupedMessage(item, tail[i + 1]),
-            ),
-          )}
+          <TranscriptRows prefix={prefix} tail={tail} renderRow={renderRow} />
           {showTypingDots && live ? (
             <TypingDots live={live} />
           ) : (
@@ -1009,7 +808,11 @@ export const Transcript = memo(function Transcript({
           <ArrowDown />
         </button>
       )}
-      <TurnRail items={settledTranscript.finalItems} scrollRef={ref} onJump={jumpToMessage} />
+      <TurnRail
+        items={settledTranscript.finalItems}
+        scrollRef={ref}
+        onJump={(key) => jumpTo({ key })}
+      />
     </div>
   );
 });

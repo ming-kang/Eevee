@@ -14,14 +14,7 @@ import { parseUserReferences, type UserReference } from "./message-references.ts
 
 import { isConversationBlobUrl } from "./preview.ts";
 import { settledTps } from "./tps.ts";
-import {
-  asRecord,
-  toolAction,
-  toolDiff,
-  toolInProgress,
-  toolOperandVerb,
-  toolSummary,
-} from "./transcript-tools.ts";
+import { asRecord, toolAction, toolDiff, toolInProgress, toolSummary } from "./transcript-tools.ts";
 
 export { parseUserReferences, userReferenceKey } from "./message-references.ts";
 export { diffStats } from "./transcript-tools.ts";
@@ -129,7 +122,7 @@ type Compaction = { kind: "compaction"; key: string; text: string; delta?: numbe
 type DateAnchor = { kind: "date"; key: string; date: string; weekday?: string };
 type TranscriptUserImages = { mimeType: string; index: number; data?: string; blobUrl?: string }[];
 
-export type Decision = { kind: "decision"; key: string; item: InboxItem; text: string };
+export type Decision = { kind: "decision"; key: string; item: InboxItem };
 export type TranscriptItem = Worked | Prose | Compaction | DateAnchor | Decision;
 type Live = Pick<
   ParsedConversationLive,
@@ -210,6 +203,17 @@ type LoopState = {
   turnStartedAt?: number;
   lastActivityAt?: number;
 };
+
+export function streamingThought(thinking: string, thinkingActive: boolean): Prose {
+  return {
+    kind: "assistant",
+    key: "streaming",
+    text: "",
+    streaming: true,
+    thinking,
+    thinkingActive,
+  };
+}
 
 function reduceMessagesSlice(
   messages: readonly FlatMessage[],
@@ -569,14 +573,12 @@ function reduceMessagesSlice(
   } else if (live && partialThinking) {
     if (group) group.liveThinking = partialThinking;
     else
-      items.push({
-        kind: "assistant",
-        key: "streaming",
-        text: "",
-        streaming: true,
-        thinking: partialThinking,
-        thinkingActive: live.busy && !live.partialToolCalls.length && !live.activeTools.length,
-      });
+      items.push(
+        streamingThought(
+          partialThinking,
+          live.busy && !live.partialToolCalls.length && !live.activeTools.length,
+        ),
+      );
   }
   for (const call of live?.partialToolCalls ?? [])
     addCall(call.id, call.name, call.arguments, undefined, true);
@@ -827,54 +829,6 @@ export function reduceTranscript(
   return result === settled.finalItems ? [...result] : (result as TranscriptItem[]);
 }
 
-type FindMatch = { key: string; groupKey?: string; occurrence: number };
-
-export function findMatches(items: readonly TranscriptItem[], query: string): FindMatch[] {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return [];
-  const matches: FindMatch[] = [];
-  function collect(haystack: string, key: string, groupKey?: string) {
-    const text = haystack.toLowerCase();
-    for (
-      let index = text.indexOf(needle), occurrence = 0;
-      index !== -1;
-      index = text.indexOf(needle, index + needle.length), occurrence++
-    ) {
-      matches.push({ key, groupKey, occurrence });
-    }
-  }
-  for (const item of items) {
-    if (item.kind === "date") continue;
-    if (item.kind !== "worked") collect(item.text, item.key);
-    else {
-      for (const step of item.steps) {
-        if (step.kind === "thought") {
-          collect([step.text ?? "", step.thinking ?? ""].join("\n"), step.key, item.key);
-          continue;
-        }
-        for (const part of [step, ...(step.children ?? [])]) {
-          const action = toolAction(part.name, part);
-          const operand =
-            action !== undefined &&
-            toolOperandVerb(part.name, part, toolInProgress(part.status)) !== undefined;
-          collect(
-            [
-              part.name,
-              action,
-              operand ? undefined : toolSummary(part),
-              toolDiff(part),
-              part.output,
-            ].join("\n"),
-            part.key,
-            item.key,
-          );
-        }
-      }
-    }
-  }
-  return matches;
-}
-
 export function usageTokens(
   usage:
     | {
@@ -922,38 +876,4 @@ export function isGroupedMessage(
     return gap >= 0 && gap <= GROUP_WINDOW_MS;
   }
   return true;
-}
-
-function normalizeForQuoteMatch(text: string): string {
-  return text.trim().replace(/\s+/g, " ").toLowerCase();
-}
-
-export function buildQuotedTargets(
-  items: readonly TranscriptItem[],
-  extractQuote: (text: string) => string | undefined,
-): ReadonlyMap<string, string> {
-  const targets = new Map<string, string>();
-  const normalized: { key: string; text: string }[] = [];
-  for (const item of items) {
-    if (item.kind !== "user" && item.kind !== "assistant" && item.kind !== "notice") {
-      continue;
-    }
-    if (item.kind === "user" && item.text) {
-      const quote = extractQuote(item.text);
-      if (quote) {
-        const needle = normalizeForQuoteMatch(quote);
-        if (needle) {
-          for (let i = normalized.length - 1; i >= 0; i--) {
-            const candidate = normalized[i];
-            if (candidate?.text.includes(needle)) {
-              targets.set(item.key, candidate.key);
-              break;
-            }
-          }
-        }
-      }
-    }
-    normalized.push({ key: item.key, text: normalizeForQuoteMatch(item.text) });
-  }
-  return targets;
 }

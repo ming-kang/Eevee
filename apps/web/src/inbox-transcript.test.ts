@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { EntryRecordPayload, InboxItem } from "@eevee/protocol";
 import { inboxRows, missingDecision } from "./inbox-transcript.ts";
-import { findMatches, reduceTranscript } from "./transcript.ts";
+import { reduceSettledTranscript, reduceTranscript, splitLiveTranscript } from "./transcript.ts";
+import { buildQuotedTargets, findMatches } from "./transcript-targets.ts";
 
 const question: InboxItem = {
   id: "inb-1",
@@ -123,4 +124,87 @@ test("an explicit jump can recover a decision outside loaded history, never a se
   assert.equal(missingDecision(records, new Set(), question.id)?.item, question);
   const { seen } = inboxRows(reduceTranscript([ask]), records);
   assert.equal(missingDecision(records, seen, question.id), undefined);
+});
+
+test("recovery, the live tail and settled history use one decision key", () => {
+  const records = index(question);
+  const settled = reduceSettledTranscript([ask]);
+  const live = splitLiveTranscript(settled, {
+    busy: true,
+    partialText: "",
+    activeTools: [],
+    partialToolCalls: [],
+  });
+  const fallback = missingDecision(records, new Set(), question.id);
+  assert.ok(fallback);
+  const prefix = inboxRows(live.prefix, records);
+  const tail = inboxRows(live.tail, records, prefix.seen);
+  assert.equal(prefix.seen.has(question.id), false);
+  assert.equal(missingDecision(records, tail.seen, question.id), undefined);
+  const finished = inboxRows(splitLiveTranscript(settled).prefix, records);
+  for (const { rows } of [tail, finished]) {
+    assert.deepEqual(
+      rows.filter((row) => row.kind === "decision").map((row) => row.key),
+      [fallback.key],
+    );
+  }
+});
+
+test("a final ask leaves ongoing thinking visible after the decision", () => {
+  const live = {
+    busy: true,
+    partialText: "",
+    partialThinking: "Keep going",
+    partialToolCalls: [],
+    activeTools: [],
+  };
+  const { rows } = inboxRows(reduceTranscript([ask], live), index(question));
+  assert.deepEqual(
+    rows.map((row) => row.kind),
+    ["assistant", "decision", "assistant"],
+  );
+  assert.deepEqual(rows.at(-1), reduceTranscript([], live).at(-1));
+  const following = { ...live, partialToolCalls: [call("next", "read")] };
+  const { rows: continued } = inboxRows(reduceTranscript([ask], following), index(question));
+  assert.deepEqual(
+    continued.map((row) => row.kind),
+    ["assistant", "decision", "worked"],
+  );
+  const work = continued.at(-1);
+  assert.ok(work?.kind === "worked");
+  assert.equal(work.liveThinking, live.partialThinking);
+});
+
+test("search and quotes address the rendered decision and the matching step, not the removed notice", () => {
+  const items = [{ question: "Docs?" }, { question: "What about macOS? macOS paths?" }];
+  const pending: InboxItem = {
+    ...question,
+    payload: { kind: "question", items },
+  };
+  const { rows } = inboxRows(reduceTranscript([ask]), index(pending));
+  assert.deepEqual(
+    findMatches(rows, "macOS").map(({ key, questionIndex, occurrence }) => [
+      key,
+      questionIndex,
+      occurrence,
+    ]),
+    [
+      ["inbox:inb-1", 1, 0],
+      ["inbox:inb-1", 1, 1],
+    ],
+  );
+  const resolved: InboxItem = {
+    ...pending,
+    status: "answered",
+    payload: { kind: "question", items, answers: ["No", "Keep the appendix"] },
+  };
+  const reply = {
+    ...ask,
+    id: 3,
+    model: [{ role: "user", content: "> Keep the appendix\n\nWhich file?" }],
+  };
+  const result = inboxRows(reduceTranscript([ask, notice, reply]), index(resolved));
+  const quotes = buildQuotedTargets(result.rows, (text) => /^> (.+)/.exec(text)?.[1]);
+  assert.deepEqual(quotes.get("3:0"), { key: "inbox:inb-1", questionIndex: 1 });
+  assert.equal(findMatches(result.rows, "appendix")[0]?.questionIndex, 1);
 });

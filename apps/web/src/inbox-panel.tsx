@@ -232,7 +232,7 @@ export function InboxPanel({
       window.visualViewport?.removeEventListener("resize", schedulePlace);
       window.visualViewport?.removeEventListener("scroll", schedulePlace);
       element.close();
-      const returnFocus = visibleElement(anchor.current) ? anchor.current : previousFocus;
+      const returnFocus = visibleElement(previousFocus) ? previousFocus : anchor.current;
       if (visibleElement(returnFocus)) returnFocus.focus({ preventScroll: true });
     };
   }, [anchor]);

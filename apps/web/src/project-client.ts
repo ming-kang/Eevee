@@ -1,0 +1,34 @@
+import { invalidateWorkspaceFiles, retireProject } from "./api.ts";
+import { clearBoardOrder } from "./board-order.ts";
+import { documentTabsKey } from "./document-tabs.ts";
+import { clearProjectTreeExpansion } from "./file-tree.ts";
+import { readStorage, removeStorage, writeStorage } from "./storage.ts";
+import { clearProjectDrafts } from "./use-draft.ts";
+import { clearProjectWorkedFolds } from "./worked-folds.ts";
+
+const iconKey = (id: string) => `eevee:project-icon:${id}`;
+const iconCache = new Map<string, string | undefined>();
+export function getProjectIcon(id: string): string | undefined {
+  if (iconCache.has(id)) return iconCache.get(id);
+  const value = readStorage(iconKey(id)) ?? undefined;
+  iconCache.set(id, value);
+  return value;
+}
+export function setProjectIcon(id: string, icon: string) {
+  writeStorage(iconKey(id), icon);
+  iconCache.set(id, icon);
+}
+function clearProjectIcon(id: string) {
+  removeStorage(iconKey(id));
+  iconCache.delete(id);
+}
+export function cleanupProjectClientState(id: string) {
+  retireProject(id);
+  invalidateWorkspaceFiles(id);
+  clearProjectIcon(id);
+  clearProjectDrafts(id);
+  clearProjectTreeExpansion(id);
+  clearProjectWorkedFolds(id);
+  clearBoardOrder(id);
+  removeStorage(documentTabsKey(id));
+}

@@ -2,6 +2,7 @@ import type { QuestionItem } from "@eevee/protocol";
 import { readStorageJson, removeStorage, writeStorage } from "./storage.ts";
 
 type QuestionChoice = {
+  value: string;
   label: string;
   description?: string;
   preview?: string;
@@ -20,6 +21,12 @@ const recommendationMarkers = /[(（]\s*(?:recommended|推荐)\s*[)）]/giu;
 const recommendationMarker = /[(（]\s*(?:recommended|推荐)\s*[)）]/iu;
 
 function choiceLabel(label: string) {
+  if (!recommendationMarker.test(label)) return label;
+  const display = label.replace(recommendationMarkers, "").trim();
+  return display || label;
+}
+
+function legacyChoiceLabel(label: string) {
   return label.replace(recommendationMarkers, " ").replace(/\s+/g, " ").trim();
 }
 
@@ -33,9 +40,26 @@ export function questionChoices(question: QuestionItem): QuestionChoice[] {
     const marked = recommendationMarker.test(choice.label);
     return {
       ...choice,
+      value: choice.label,
       label,
       recommended: marked || label.toLocaleLowerCase() === recommended,
     };
+  });
+}
+
+export function restoreQuestionSelections(
+  questions: readonly QuestionItem[],
+  selections: readonly (readonly string[])[],
+) {
+  return questions.map((question, index) => {
+    const choices = questionChoices(question);
+    const exact = new Set(choices.map((choice) => choice.value));
+    return (selections[index] ?? []).flatMap((selection) => {
+      if (exact.has(selection)) return [selection];
+      const matches = choices.filter((choice) => legacyChoiceLabel(choice.value) === selection);
+      const match = matches.length === 1 ? matches[0] : undefined;
+      return match ? [match.value] : [];
+    });
   });
 }
 
@@ -44,8 +68,9 @@ export function questionAnswers(
   selections: readonly (readonly string[])[],
   notes: readonly string[],
 ) {
+  const restored = restoreQuestionSelections(questions, selections);
   return questions.map((_, index) =>
-    [...(selections[index] ?? []), notes[index]?.trim()]
+    [...(restored[index] ?? []), notes[index]?.trim()]
       .filter((answer): answer is string => Boolean(answer))
       .join(", "),
   );

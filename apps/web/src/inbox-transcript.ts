@@ -1,19 +1,18 @@
 import { type InboxItem, parseAskUserToolDetails } from "@eevee/protocol";
-import type { Decision, TranscriptItem, Worked, WorkedStep } from "./transcript.ts";
+import {
+  type Decision,
+  streamingThought,
+  type TranscriptItem,
+  type Worked,
+  type WorkedStep,
+} from "./transcript.ts";
 
 type InboxIndex = ReadonlyMap<string, InboxItem>;
 
+export const inboxKey = (id: string) => `inbox:${id}`;
+
 function decision(item: InboxItem): Decision {
-  const { payload } = item;
-  const text =
-    payload.kind === "question"
-      ? payload.items
-          .map(({ question }, i) => [question, payload.answers?.[i]].join("\n"))
-          .join("\n")
-      : [payload.kind === "review" ? payload.summary : payload.message, payload.response].join(
-          "\n",
-        );
-  return { kind: "decision", key: `inbox:${item.id}`, item, text };
+  return { kind: "decision", key: inboxKey(item.id), item };
 }
 
 function askedItem(step: WorkedStep, inbox: InboxIndex) {
@@ -23,7 +22,11 @@ function askedItem(step: WorkedStep, inbox: InboxIndex) {
 }
 
 function workSlice(row: Worked, start: number, end: number): TranscriptItem[] {
-  if (start === end) return [];
+  if (start === end) {
+    return end === row.steps.length && row.liveThinking
+      ? [streamingThought(row.liveThinking, row.live)]
+      : [];
+  }
   if (!start && end === row.steps.length) return [row];
   const steps = row.steps.slice(start, end);
   const tool = steps.find((step) => step.kind !== "thought");
@@ -82,7 +85,7 @@ export function inboxRows(
     }
     result.push(...workSlice(row, start, row.steps.length));
   }
-  return { rows: result, seen };
+  return { rows: result, seen: seen.size === previous.size ? previous : seen };
 }
 
 export function missingDecision(inbox: InboxIndex, seen: ReadonlySet<string>, id?: string) {

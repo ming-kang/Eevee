@@ -5,13 +5,14 @@ import { InboxDecision } from "./inbox-decision.tsx";
 import { resolvedNotice } from "./inbox-notice.ts";
 import { clearInboxDraft } from "./inbox-question.ts";
 import { InboxReplyNotice } from "./inbox-reply-notice.tsx";
-import { inboxRows, missingDecision } from "./inbox-transcript.ts";
+import { inboxKey, inboxRows, missingDecision } from "./inbox-transcript.ts";
 import type { Decision, TranscriptItem } from "./transcript.ts";
+import type { TranscriptTarget } from "./transcript-targets.ts";
 
 export function useInboxRows(
   rows: { prefix: readonly TranscriptItem[]; tail: readonly TranscriptItem[] },
   inbox?: readonly InboxItem[],
-  selectedId?: string,
+  selected?: { id: string },
 ) {
   const index = useMemo(() => new Map(inbox?.map((item) => [item.id, item])), [inbox]);
   const prefix = useMemo(() => inboxRows(rows.prefix, index), [rows.prefix, index]);
@@ -19,8 +20,12 @@ export function useInboxRows(
     () => inboxRows(rows.tail, index, prefix.seen),
     [rows.tail, index, prefix.seen],
   );
-  const fallback = missingDecision(index, tail.seen, selectedId);
-  return { prefix: prefix.rows, tail: tail.rows, fallback };
+  const visiblePrefix = useMemo(() => {
+    const fallback = missingDecision(index, tail.seen, selected?.id);
+    return fallback ? [fallback, ...prefix.rows] : prefix.rows;
+  }, [index, prefix.rows, tail.seen, selected?.id]);
+  const focus = useMemo(() => selected && { key: inboxKey(selected.id) }, [selected]);
+  return { prefix: visiblePrefix, tail: tail.rows, focus };
 }
 
 export const InboxTurn = memo(function InboxTurn({
@@ -33,10 +38,10 @@ export const InboxTurn = memo(function InboxTurn({
 }: {
   projectId: string;
   row: Decision;
-  reveal?: object;
+  reveal?: TranscriptTarget;
   tickets?: TicketNoticeResolver;
   flashing: boolean;
-  match: boolean;
+  match?: TranscriptTarget;
 }) {
   const { item } = row;
   const { ticketId } = item;
@@ -50,16 +55,22 @@ export const InboxTurn = memo(function InboxTurn({
       className="inbox-turn"
       data-transcript-key={row.key}
       data-flash={flashing || undefined}
-      data-match={match || undefined}
+      data-match={Boolean(match) || undefined}
       tabIndex={-1}
     >
       {item.status === "pending" ? (
-        <InboxDecision projectId={projectId} item={item} openTicket={openTicket} reveal={reveal} />
+        <InboxDecision
+          projectId={projectId}
+          item={item}
+          openTicket={openTicket}
+          reveal={reveal}
+          match={match}
+        />
       ) : (
         <InboxReplyNotice
           notice={resolvedNotice(item)}
           openTicket={openTicket}
-          reveal={reveal || match}
+          reveal={reveal ?? match}
         />
       )}
     </div>

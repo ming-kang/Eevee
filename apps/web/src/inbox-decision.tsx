@@ -1,17 +1,22 @@
 import type { InboxItem } from "@eevee/protocol";
 import { ArrowUpRight, ChevronLeft, ChevronRight, MoreHorizontal } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { api, useAction } from "./api.ts";
 import { useI18n } from "./i18n.tsx";
+import { inboxSubject } from "./inbox-index.ts";
 import {
   answersComplete,
   clearInboxDraft,
+  type InboxDecisionDraft,
   questionAnswers,
   questionChoices,
   readInboxDraft,
+  restoreQuestionSelections,
   writeInboxDraft,
 } from "./inbox-question.ts";
+import { InboxFailureDetails } from "./inbox-reply-notice.tsx";
 import { Markdown } from "./markdown.tsx";
+import type { TranscriptTarget } from "./transcript-targets.ts";
 import { ErrorLine } from "./ui.tsx";
 
 function replaceAt<T>(values: readonly T[], index: number, value: T) {
@@ -20,29 +25,64 @@ function replaceAt<T>(values: readonly T[], index: number, value: T) {
   return next;
 }
 
-function subject(item: InboxItem) {
-  if (item.payload.kind === "question") return item.payload.items[0]?.question ?? "";
-  return item.payload.kind === "review" ? item.payload.summary : item.payload.message;
+function openDraft(draft: InboxDecisionDraft, target: TranscriptTarget) {
+  return { ...draft, collapsed: false, questionIndex: target.questionIndex ?? draft.questionIndex };
+}
+
+function useDecisionDraft(
+  projectId: string,
+  item: InboxItem,
+  reveal?: TranscriptTarget,
+  match?: TranscriptTarget,
+) {
+  const [saved, save] = useState(() => {
+    const restored = readInboxDraft(projectId, item.id);
+    return {
+      ...restored,
+      selections: restoreQuestionSelections(
+        item.payload.kind === "question" ? item.payload.items : [],
+        restored.selections,
+      ),
+    };
+  });
+  const [editedMatch, setEditedMatch] = useState<TranscriptTarget>();
+  const draft = match && match !== editedMatch ? openDraft(saved, match) : saved;
+
+  useEffect(() => {
+    writeInboxDraft(projectId, item.id, saved);
+  }, [projectId, item.id, saved]);
+
+  useLayoutEffect(() => {
+    if (!reveal) return;
+    setEditedMatch(match);
+    save((current) => openDraft(current, reveal));
+  }, [reveal, match]);
+
+  function setDraft(change: (current: InboxDecisionDraft) => InboxDecisionDraft) {
+    setEditedMatch(match);
+    save(change(draft));
+  }
+
+  return { draft, setDraft };
 }
 
 export function InboxDecision({
   projectId,
   item,
   reveal,
+  match,
   openTicket,
 }: {
   projectId: string;
   item: InboxItem;
-  reveal?: object;
+  reveal?: TranscriptTarget;
+  match?: TranscriptTarget;
   openTicket?: () => void;
 }) {
   const { t } = useI18n();
   const action = useAction();
   const id = useId();
-  const [draft, setDraft] = useState(() => ({
-    ...readInboxDraft(projectId, item.id),
-    ...(reveal ? { collapsed: false } : {}),
-  }));
+  const { draft, setDraft } = useDecisionDraft(projectId, item, reveal, match);
   const [done, setDone] = useState(false);
   const requestActive = useRef(false);
   const completed = useRef(false);
@@ -52,15 +92,6 @@ export function InboxDecision({
   const question = questions[questionIndex];
   const choices = question ? questionChoices(question) : [];
   const answers = questionAnswers(questions, draft.selections, draft.notes);
-
-  useEffect(() => {
-    writeInboxDraft(projectId, item.id, draft);
-  }, [projectId, item.id, draft]);
-
-  useEffect(() => {
-    if (!reveal) return;
-    setDraft((current) => (current.collapsed ? { ...current, collapsed: false } : current));
-  }, [reveal]);
 
   async function run(request: () => Promise<unknown>) {
     if (requestActive.current || completed.current) return;
@@ -77,15 +108,15 @@ export function InboxDecision({
     }
   }
 
-  function choose(label: string) {
+  function choose(value: string) {
     setDraft((current) => {
       const before = current.selections[questionIndex] ?? [];
       const selected =
-        question?.multiSelect && before.includes(label)
-          ? before.filter((choice) => choice !== label)
+        question?.multiSelect && before.includes(value)
+          ? before.filter((choice) => choice !== value)
           : question?.multiSelect
-            ? [...before, label]
-            : [label];
+            ? [...before, value]
+            : [value];
       return {
         ...current,
         selections: replaceAt(current.selections, questionIndex, selected),
@@ -163,7 +194,7 @@ export function InboxDecision({
       <ErrorLine message={action.error} />
       {draft.collapsed ? (
         <div className="decision-collapsed">
-          <p className="decision-folded-subject">{subject(item)}</p>
+          <p className="decision-folded-subject">{inboxSubject(item)}</p>
           <button
             type="button"
             className="decision-resume"
@@ -177,7 +208,7 @@ export function InboxDecision({
         <>
           {item.payload.kind === "question" && question && (
             <div className="decision-body">
-              <div className="decision-prompt">
+              <div className="decision-prompt" data-question-index={questionIndex}>
                 <Markdown source={question.question} />
               </div>
               {choices.length ? (
@@ -192,7 +223,7 @@ export function InboxDecision({
                     {choices.map((choice, optionIndex) => {
                       const optionId = `${id}-${questionIndex}-${optionIndex}`;
                       const selected =
-                        draft.selections[questionIndex]?.includes(choice.label) ?? false;
+                        draft.selections[questionIndex]?.includes(choice.value) ?? false;
                       return (
                         // biome-ignore lint/suspicious/noArrayIndexKey: choices belong to stable question positions.
                         <div className="decision-option" key={`${questionIndex}:${optionIndex}`}>
@@ -202,7 +233,7 @@ export function InboxDecision({
                               name={`${id}-question-${questionIndex}`}
                               type={question.multiSelect ? "checkbox" : "radio"}
                               checked={selected}
-                              onChange={() => choose(choice.label)}
+                              onChange={() => choose(choice.value)}
                             />
                             <span className="decision-choice-text">
                               <span className="decision-option-label">
@@ -343,12 +374,7 @@ export function InboxDecision({
               <div className="decision-failure">
                 <Markdown source={item.payload.message} />
               </div>
-              {item.payload.detail && (
-                <details className="decision-failure-details">
-                  <summary>{t("Failure details")}</summary>
-                  <pre className="decision-failure-log">{item.payload.detail}</pre>
-                </details>
-              )}
+              <InboxFailureDetails detail={item.payload.detail} />
               <div className="decision-footer">
                 {later}
                 <button

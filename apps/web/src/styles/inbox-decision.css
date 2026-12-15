@@ -48,7 +48,7 @@
   .decision-choice:has(input:checked) { background: var(--ev-selected); }
   .decision-choice > input { @apply mt-1; }
   .decision-choice-text { @apply min-w-0 flex-1 text-sm leading-6 font-normal; }
-  .decision-option-label { @apply wrap-anywhere; }
+  .decision-option-label { @apply wrap-anywhere whitespace-pre-wrap; }
   .decision-recommended {
     @apply ml-2 inline-flex rounded px-1.5 py-px align-[1px] text-[10px] leading-4 font-medium whitespace-nowrap text-accent;
     background: var(--ev-accent-soft);

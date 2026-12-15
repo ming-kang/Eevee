@@ -4,11 +4,9 @@ import type { EntryModelMessagePayload } from "@eevee/protocol";
 import {
   applyLiveTranscript as applyLive,
   diffStats,
-  findMatches,
   formatMessageTime,
   isGroupedMessage,
   parseUserReferences as parseRefs,
-  buildQuotedTargets as quotedTargets,
   reduceTranscript as reduce,
   latestRouterRetryKey as retryKey,
   reduceSettledTranscript as settledOf,
@@ -18,6 +16,7 @@ import {
   toolSummary,
   workedOpen,
 } from "./transcript.ts";
+import { findMatches, buildQuotedTargets as quotedTargets } from "./transcript-targets.ts";
 
 type Live = NonNullable<Parameters<typeof reduce>[1]>;
 type Msg = EntryModelMessagePayload;
@@ -475,7 +474,7 @@ test("timestamps format, same-sender turns group, quoted replies locate their ta
   assert.equal(isGroupedMessage(second, third), false);
   assert.equal(isGroupedMessage(third, fourth), false);
   const targets = quotedTargets(items, (text) => /^> (.+)\n\n/.exec(text)?.[1]);
-  assert.equal(targets.get(fifth.key), fourth.key);
+  assert.deepEqual(targets.get(fifth.key), { key: fourth.key });
 });
 
 test("live frames preserve settled prefix identities and share the prefix array", () => {

@@ -32,17 +32,91 @@ test("recommendation labels stay concise and match explicit or inline recommenda
     ],
   };
   assert.deepEqual(questionChoices(question), [
-    { label: "Safe", description: "Low risk", preview: "**Details**", recommended: true },
-    { label: "快速", recommended: true },
-    { label: "Other", recommended: false },
+    {
+      value: "Safe (Recommended)",
+      label: "Safe",
+      description: "Low risk",
+      preview: "**Details**",
+      recommended: true,
+    },
+    { value: "快速（推荐）", label: "快速", recommended: true },
+    { value: "Other", label: "Other", recommended: false },
   ]);
-  assert.equal(questionChoices({ question: "One", options: ["(Recommended)"] })[0]?.label, "");
+  assert.deepEqual(questionChoices({ question: "One", options: ["(Recommended)"] })[0], {
+    value: "(Recommended)",
+    label: "(Recommended)",
+    recommended: true,
+  });
+});
+
+test("raw option values keep whitespace and markers independent of their display labels", () => {
+  const question: QuestionItem = {
+    question: "Pick both",
+    multiSelect: true,
+    options: ["x    y", "x y", "Safe (Recommended)"],
+  };
+  const choices = questionChoices(question);
+  assert.deepEqual(
+    choices.map(({ value, label }) => ({ value, label })),
+    [
+      { value: "x    y", label: "x    y" },
+      { value: "x y", label: "x y" },
+      { value: "Safe (Recommended)", label: "Safe" },
+    ],
+  );
+  assert.deepEqual(
+    questionAnswers(
+      [question],
+      [[choices[0]?.value ?? "", choices[1]?.value ?? "", choices[2]?.value ?? ""]],
+      [""],
+    ),
+    ["x    y, x y, Safe (Recommended)"],
+  );
+});
+
+test("saved normalized selections restore only unique matches and never submit stale values", () => {
+  assert.deepEqual(
+    questionAnswers(
+      [{ question: "Spacing", multiSelect: true, options: ["x    y"] }],
+      [["x y"]],
+      [""],
+    ),
+    ["x    y"],
+  );
+  assert.deepEqual(
+    questionAnswers([{ question: "Marker", options: ["Safe (Recommended)"] }], [["Safe"]], [""]),
+    ["Safe (Recommended)"],
+  );
+  assert.deepEqual(
+    questionAnswers(
+      [{ question: "Exact", options: ["Safe", "Safe (Recommended)"] }],
+      [["Safe"]],
+      [""],
+    ),
+    ["Safe"],
+  );
+  assert.deepEqual(
+    questionAnswers(
+      [{ question: "Ambiguous", multiSelect: true, options: ["x    y", "x  y"] }],
+      [["x y"]],
+      [""],
+    ),
+    [""],
+  );
+  assert.deepEqual(
+    questionAnswers(
+      [{ question: "Order", multiSelect: true, options: ["x    y", "x y"] }],
+      [["x y", "x    y", "Obsolete"]],
+      [""],
+    ),
+    ["x y, x    y"],
+  );
 });
 
 test("answers retain selection order, trim additions, allow custom text, and require every answer", () => {
   const questions: QuestionItem[] = [
     { question: "Port?" },
-    { question: "Checks?", multiSelect: true },
+    { question: "Checks?", multiSelect: true, options: ["Lint", "Tests"] },
     { question: "Anything else?", options: ["Nothing"] },
   ];
   const selections = [[], ["Lint", "Tests"], []];

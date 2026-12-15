@@ -3,6 +3,18 @@ import { useLayoutEffect, useRef } from "react";
 import { useI18n } from "./i18n.tsx";
 import type { InboxNotice } from "./inbox-notice.ts";
 import { Markdown } from "./markdown.tsx";
+import type { TranscriptTarget } from "./transcript-targets.ts";
+
+export function InboxFailureDetails({ detail }: { detail?: string }) {
+  const { t } = useI18n();
+  if (!detail) return null;
+  return (
+    <details className="decision-failure-details">
+      <summary>{t("Failure details")}</summary>
+      <pre className="decision-failure-log">{detail}</pre>
+    </details>
+  );
+}
 
 export function InboxReplyNotice({
   notice,
@@ -10,7 +22,7 @@ export function InboxReplyNotice({
   openTicket,
 }: {
   notice: InboxNotice;
-  reveal?: object | boolean;
+  reveal?: TranscriptTarget | boolean;
   openTicket?: () => void;
 }) {
   const { t } = useI18n();
@@ -47,7 +59,7 @@ export function InboxReplyNotice({
         <dl className="inbox-answers">
           {notice.pairs.map(({ question, answer }, index) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: answers correspond to question positions in the item.
-            <div key={`${index}:${question}`}>
+            <div key={`${index}:${question}`} data-question-index={index}>
               <dt>
                 <Markdown source={question} />
               </dt>
@@ -61,6 +73,7 @@ export function InboxReplyNotice({
           {notice.response && <Markdown source={notice.response} />}
         </>
       )}
+      {notice.kind === "failure" && <InboxFailureDetails detail={notice.detail} />}
       {openTicket && (
         <button type="button" className="notice-header-action" onClick={openTicket}>
           {t("Open ticket")} <ArrowRight />

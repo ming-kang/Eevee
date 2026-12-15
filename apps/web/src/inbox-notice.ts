@@ -2,28 +2,40 @@ import type { InboxItem } from "@eevee/protocol";
 
 export type InboxNotice =
   | { status: "answered"; kind: "question"; pairs: { question: string; answer: string }[] }
-  | { status: "answered"; kind: "review" | "failure"; subject: string; response: string }
-  | { status: "dismissed"; kind: string; subject?: string };
+  | {
+      status: "answered";
+      kind: "review" | "failure";
+      subject: string;
+      response: string;
+      detail?: string;
+    }
+  | { status: "dismissed"; kind: string; subject?: string; detail?: string };
 
 export function resolvedNotice({ status, payload }: InboxItem): InboxNotice {
-  if (status === "dismissed") {
-    const subject =
-      payload.kind === "question"
-        ? payload.items.map((item) => item.question).join("\n")
-        : payload.kind === "review"
-          ? payload.summary
-          : payload.message;
-    return { status, kind: payload.kind, subject };
-  }
   if (payload.kind === "question") {
+    if (status === "dismissed") {
+      return {
+        status,
+        kind: payload.kind,
+        subject: payload.items.map((item) => item.question).join("\n"),
+      };
+    }
     const pairs = payload.items.map(({ question }, i) => ({
       question,
       answer: payload.answers?.[i] ?? "",
     }));
     return { status: "answered", kind: "question", pairs };
   }
-  const subject = payload.kind === "review" ? payload.summary : payload.message;
-  return { status: "answered", kind: payload.kind, subject, response: payload.response ?? "" };
+  const content = {
+    kind: payload.kind,
+    subject: payload.kind === "review" ? payload.summary : payload.message,
+    ...(payload.kind === "failure" && payload.detail !== undefined
+      ? { detail: payload.detail }
+      : {}),
+  };
+  return status === "dismissed"
+    ? { status, ...content }
+    : { status: "answered", ...content, response: payload.response ?? "" };
 }
 
 const ITEM = String.raw`inbox item \S+(?: \([^)\n]*\))?`;
