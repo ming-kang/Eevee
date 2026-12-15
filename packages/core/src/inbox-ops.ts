@@ -100,7 +100,7 @@ export function formatInboxDismissedNotice(item: InboxItem): string {
 }
 
 export function formatInboxCreated(item: InboxItem): string {
-  return `Added your ${INBOX_KIND_LABELS[item.kind]}${aboutTicket(item)} to the Inbox. You do not need to wait; the user's response will arrive automatically.`;
+  return `Your ${INBOX_KIND_LABELS[item.kind]}${aboutTicket(item)} is visible to the user. Do not repeat it or announce its delivery. The response will arrive automatically.`;
 }
 
 function inboxSubject(payload: Exclude<InboxPayload, { kind: "question" }>): string {

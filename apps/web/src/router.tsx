@@ -7,7 +7,7 @@ import {
   type RestoreRouterInputsResponse,
   type TicketSummary as Ticket,
 } from "@eevee/protocol";
-import { ArrowRight, ArrowUp, ChevronRight, Clock, Pencil, Square, X } from "lucide-react";
+import { ArrowUp, ChevronRight, Clock, Pencil, Square, X } from "lucide-react";
 import {
   memo,
   type ReactNode,
@@ -31,7 +31,6 @@ import { type TicketNoticeResolver, Transcript, useConversation } from "./conver
 import { type Draft, draftMessage, hasDraft, routerDraftKey } from "./drafts.ts";
 import { useI18n } from "./i18n.tsx";
 import type { LocaleKey } from "./i18n-core.ts";
-import { InboxQuestionDock } from "./inbox.tsx";
 import { loadAvailableModels, MessageComposer } from "./message-composer.tsx";
 import { PanelBoundary } from "./panel-boundary.tsx";
 import { ProjectAvatar } from "./project-avatar.tsx";
@@ -360,9 +359,8 @@ export const Router = memo(function Router({
   openBoardItem,
   running,
   failed,
-  pendingInbox,
-  questionItem,
-  openInbox,
+  inbox,
+  inboxFocus,
   quote,
   quoteRequest,
   openQuoteAnchor,
@@ -381,9 +379,8 @@ export const Router = memo(function Router({
   openBoardItem: (selection: BoardSelection) => void;
   running: boolean;
   failed: boolean;
-  pendingInbox: number;
-  questionItem?: InboxItem;
-  openInbox: () => void;
+  inbox: readonly InboxItem[];
+  inboxFocus?: { id: string };
   quote: (text: string) => void;
   quoteRequest?: { text: string };
   openQuoteAnchor?: (anchor: QuoteAnchor) => void;
@@ -544,13 +541,6 @@ export const Router = memo(function Router({
         </div>
       </header>
       <ErrorLine message={actionError || error || connectionError} />
-      {pendingInbox > 0 && !questionItem && (
-        <button className="pending-inbox" type="button" onClick={openInbox}>
-          <span className="attention-dot" aria-hidden="true" />
-          <span className="truncate">{t("{count} pending in Inbox", { count: pendingInbox })}</span>
-          <ArrowRight className="pinned-bar-arrow" />
-        </button>
-      )}
       <PanelBoundary resetKeys={[projectId, view?.conversation.id]}>
         <Transcript
           key={view?.conversation.id}
@@ -563,6 +553,8 @@ export const Router = memo(function Router({
           retry={enabled && failed ? retryAction : undefined}
           retryTurn={enabled && !failed && !running && !queued.length ? retryAction : undefined}
           workerNotice={workerNotice}
+          inbox={inbox}
+          inboxFocus={inboxFocus}
           onOpenTask={openRouterTask}
           empty={emptySurface}
           loadEarlier={loadEarlier}
@@ -570,14 +562,6 @@ export const Router = memo(function Router({
       </PanelBoundary>
       <div className="composer-dock" data-has-messages={!!view?.entries.length || !!queued.length}>
         <RouterTaskStrip key={projectId} projectId={projectId} focus={taskFocus} />
-        {questionItem && (
-          <InboxQuestionDock
-            projectId={projectId}
-            item={questionItem}
-            moreCount={Math.max(0, pendingInbox - 1)}
-            openInbox={openInbox}
-          />
-        )}
         <RouterComposer
           projectId={projectId}
           tickets={tickets}

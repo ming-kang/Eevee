@@ -180,6 +180,7 @@ export function createAskUserTool() {
         "Create a non-blocking Inbox item (question, review, or failure escalation) for the user",
       promptGuidelines: [
         "Ask only when a decision, review, or failure cannot be resolved with a sensible default. Batch related questions and link the Ticket when relevant.",
+        "The user sees the request in context. Do not repeat the options or tell them to check Inbox. Set recommended to the exact option label without adding a recommendation tag to the label.",
         "Keep coordinating while you wait. Treat answers as final decisions unless circumstances change.",
       ],
     },

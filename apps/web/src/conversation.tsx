@@ -1,6 +1,7 @@
 import {
   type ConversationViewPayload,
   type EntryRecordPayload,
+  type InboxItem,
   parseConversationView,
 } from "@eevee/protocol";
 import type { ConversationStreamEvent } from "@eevee/protocol/client";
@@ -24,6 +25,7 @@ import {
 import { followCooledDown, isPinnedToBottom, isScrollUpKey } from "./conversation-scroll.ts";
 import { useEscapeLayer } from "./escape-stack.ts";
 import { useI18n } from "./i18n.tsx";
+import { InboxTurn, useInboxRows } from "./inbox.tsx";
 import { parseInboxNotice } from "./inbox-notice.ts";
 import { InboxReplyNotice } from "./inbox-reply-notice.tsx";
 import { Markdown } from "./markdown.tsx";
@@ -279,7 +281,7 @@ const Message = memo(function Message({
             <MessageActions text={item.text} quote={quote} retry={retry} time={time} />
           )}
           {inboxNotice ? (
-            <InboxReplyNotice notice={inboxNotice} />
+            <InboxReplyNotice notice={inboxNotice} reveal={match} />
           ) : workerNotice ? (
             <WorkerReportNotice
               text={item.text}
@@ -451,6 +453,8 @@ export const Transcript = memo(function Transcript({
   empty,
   hidden = false,
   mode = "log",
+  inbox,
+  inboxFocus,
   workerNotice,
   onOpenTask,
   retry,
@@ -464,6 +468,8 @@ export const Transcript = memo(function Transcript({
   empty?: ReactNode;
   hidden?: boolean;
   mode?: "chat" | "log";
+  inbox?: readonly InboxItem[];
+  inboxFocus?: { id: string };
   workerNotice?: TicketNoticeResolver;
   onOpenTask?: (taskId: string) => void;
   retry?: RetryAction;
@@ -517,10 +523,13 @@ export const Transcript = memo(function Transcript({
     () => (retryTurn && live ? latestRouterRetryKey(settledTranscript, live) : undefined),
     [retryTurn, settledTranscript, live],
   );
-  const { prefix, tail } = useMemo(
+  const rawRows = useMemo(
     () => splitLiveTranscript(settledTranscript, live),
     [settledTranscript, live],
   );
+  const { prefix, tail, fallback } = useInboxRows(rawRows, inbox, inboxFocus?.id);
+  const [located, setLocated] = useState<typeof inboxFocus>();
+  const reveal = inboxFocus !== located ? inboxFocus : undefined;
   const quoteTargets = useMemo(
     () =>
       mode === "chat"
@@ -591,14 +600,23 @@ export const Transcript = memo(function Transcript({
     }
   }, [findOpen]);
 
+  const rememberPosition = useCallback((panel: HTMLElement) => {
+    savedScroll.current = panel.scrollTop;
+    const pinned = isPinnedToBottom(panel);
+    nearEnd.current = pinned;
+    setShowJump(!pinned);
+    if (pinned) setUnreadCount(0);
+  }, []);
   const follow = useCallback(() => {
     const panel = ref.current;
     if (!panel?.clientHeight || hidden) return;
     if (nearEnd.current && followCooledDown(lastScrollUpAt.current, performance.now())) {
       panel.scrollTop = panel.scrollHeight;
       savedScroll.current = panel.scrollTop;
+    } else if (!nearEnd.current && isPinnedToBottom(panel)) {
+      rememberPosition(panel);
     }
-  }, [hidden]);
+  }, [hidden, rememberPosition]);
 
   useLayoutEffect(() => {
     const panel = ref.current;
@@ -638,24 +656,18 @@ export const Transcript = memo(function Transcript({
   const loaded = view !== undefined;
   useEffect(() => {
     if (mode !== "chat" || !loaded) return;
-    const settledItems = settledTranscript.finalItems;
-    if (!seenIncoming.current) {
-      const initial = new Set<string>();
-      for (const item of settledItems) {
-        if ((item.kind === "assistant" && !item.streaming) || item.kind === "notice") {
-          initial.add(item.key);
-        }
-      }
-      seenIncoming.current = initial;
-      return;
-    }
+    const initial = !seenIncoming.current;
+    const seen = seenIncoming.current ?? new Set<string>();
+    seenIncoming.current = seen;
     let added = 0;
-    for (const item of settledItems) {
-      if ((item.kind === "assistant" && !item.streaming) || item.kind === "notice") {
-        if (!seenIncoming.current.has(item.key)) {
-          seenIncoming.current.add(item.key);
-          added++;
-        }
+    for (const item of settledTranscript.finalItems) {
+      if (
+        (item.kind === "assistant" && !item.streaming) ||
+        (item.kind === "notice" && !item.inboxId)
+      ) {
+        if (seen.has(item.key)) continue;
+        seen.add(item.key);
+        if (!initial) added++;
       }
     }
     if (added > 0 && !nearEnd.current) {
@@ -675,21 +687,35 @@ export const Transcript = memo(function Transcript({
     setShowJump(false);
     setUnreadCount(0);
   }
-  const jumpToMessage = useCallback((key: string) => {
-    const target = findTarget(ref.current, key);
-    if (!target) return;
-    nearEnd.current = false;
-    setShowJump(true);
-    target.scrollIntoView({
-      block: "center",
-      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
-        ? "instant"
-        : "smooth",
-    });
-    setFlashingKey(key);
-    window.clearTimeout(flashTimer.current);
-    flashTimer.current = window.setTimeout(() => setFlashingKey(undefined), 1500);
-  }, []);
+  const jumpToMessage = useCallback(
+    (key: string, focus = false) => {
+      const panel = ref.current;
+      const target = findTarget(panel, key);
+      if (!target || !panel) return;
+      if (focus) target.focus({ preventScroll: true });
+      else {
+        nearEnd.current = false;
+        setShowJump(true);
+      }
+      target.scrollIntoView({
+        block: target.clientHeight > panel.clientHeight ? "start" : "center",
+        behavior:
+          focus || window.matchMedia("(prefers-reduced-motion: reduce)").matches
+            ? "instant"
+            : "smooth",
+      });
+      if (focus) rememberPosition(panel);
+      setFlashingKey(key);
+      window.clearTimeout(flashTimer.current);
+      flashTimer.current = window.setTimeout(() => setFlashingKey(undefined), 1500);
+    },
+    [rememberPosition],
+  );
+  useLayoutEffect(() => {
+    if (!reveal || hidden || !view) return;
+    setLocated(reveal);
+    jumpToMessage(`inbox:${reveal.id}`, true);
+  }, [reveal, hidden, view, jumpToMessage]);
   const before = older[0]?.id ?? view?.entries[0]?.id;
   const chat = mode === "chat";
   const conversationId = view?.conversation.id;
@@ -697,7 +723,17 @@ export const Transcript = memo(function Transcript({
   const groupedBoundary = isGroupedMessage(prefix.at(-1), tail[0]);
   const renderRow = useCallback(
     (item: TranscriptItem, grouped: boolean, groupedNext: boolean) =>
-      item.kind === "worked" ? (
+      item.kind === "decision" ? (
+        <InboxTurn
+          key={item.key}
+          row={item}
+          projectId={projectId}
+          tickets={workerNotice}
+          reveal={reveal?.id === item.item.id ? reveal : undefined}
+          match={matchKey === item.key}
+          flashing={flashingKey === item.key}
+        />
+      ) : item.kind === "worked" ? (
         <WorkedGroup
           key={item.key}
           item={item}
@@ -756,6 +792,7 @@ export const Transcript = memo(function Transcript({
       conversationId,
       matchGroupKey,
       matchKey,
+      reveal,
       handleWorkedExpand,
       chat,
       t,
@@ -874,11 +911,7 @@ export const Transcript = memo(function Transcript({
             scrollRaf.current = undefined;
             const panel = ref.current;
             if (!panel?.clientHeight || hidden) return;
-            savedScroll.current = panel.scrollTop;
-            const atEnd = isPinnedToBottom(panel);
-            nearEnd.current = atEnd;
-            setShowJump((previous) => (previous === !atEnd ? previous : !atEnd));
-            if (atEnd) setUnreadCount((previous) => (previous === 0 ? previous : 0));
+            rememberPosition(panel);
             if (chat) {
               const top = panel.getBoundingClientRect().top;
               const dividers = panel.querySelectorAll<HTMLElement>(".date-divider");
@@ -920,6 +953,7 @@ export const Transcript = memo(function Transcript({
           ) : null}
           <ErrorLine message={history.error} />
           {!entries.length &&
+            !fallback &&
             !live?.busy &&
             (view && empty !== undefined && typeof empty !== "string" ? (
               empty
@@ -932,6 +966,7 @@ export const Transcript = memo(function Transcript({
                 <span />
               </div>
             ))}
+          {fallback && renderRow(fallback, false, false)}
           <SettledRows rows={prefixRows} />
           {tail.map((item, i) =>
             renderRow(

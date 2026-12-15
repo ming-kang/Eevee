@@ -1,7 +1,30 @@
+import type { InboxItem } from "@eevee/protocol";
+
 export type InboxNotice =
   | { status: "answered"; kind: "question"; pairs: { question: string; answer: string }[] }
   | { status: "answered"; kind: "review" | "failure"; subject: string; response: string }
-  | { status: "dismissed"; kind: string };
+  | { status: "dismissed"; kind: string; subject?: string };
+
+export function resolvedNotice({ status, payload }: InboxItem): InboxNotice {
+  if (status === "dismissed") {
+    const subject =
+      payload.kind === "question"
+        ? payload.items.map((item) => item.question).join("\n")
+        : payload.kind === "review"
+          ? payload.summary
+          : payload.message;
+    return { status, kind: payload.kind, subject };
+  }
+  if (payload.kind === "question") {
+    const pairs = payload.items.map(({ question }, i) => ({
+      question,
+      answer: payload.answers?.[i] ?? "",
+    }));
+    return { status: "answered", kind: "question", pairs };
+  }
+  const subject = payload.kind === "review" ? payload.summary : payload.message;
+  return { status: "answered", kind: payload.kind, subject, response: payload.response ?? "" };
+}
 
 const ITEM = String.raw`inbox item \S+(?: \([^)\n]*\))?`;
 const ANSWERED = new RegExp(String.raw`^User answered ${ITEM}:\n([\s\S]+)$`);

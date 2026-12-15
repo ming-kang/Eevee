@@ -77,16 +77,22 @@
   .notice-collapse > svg { @apply transition-transform; }
   .notice-collapse[aria-expanded="true"] > svg { @apply rotate-180; }
   .notice-from { @apply mb-1 inline-block text-xs text-subtle; }
-  .inbox-reply { @apply grid gap-1.5; }
-  .inbox-reply-head { @apply flex items-center gap-1.5 text-xs text-subtle; }
-  .inbox-reply-head > svg { @apply size-3.5; }
+  .inbox-turn { @apply min-w-0 wrap-anywhere rounded-xl; scroll-margin-block: 2rem; }
+  .inbox-turn:focus { @apply outline-none; }
+  .inbox-reply { @apply min-w-0 text-sm text-muted wrap-anywhere; }
+  .inbox-reply > summary { @apply flex w-fit max-w-full cursor-pointer list-none items-center gap-1.5 rounded-lg py-1 text-[13px] whitespace-nowrap text-subtle transition-colors; }
+  .inbox-reply > summary:hover, .inbox-reply[open] > summary { @apply text-ink; }
+  .inbox-reply > summary::-webkit-details-marker { display: none; }
+  .inbox-reply > summary svg { @apply size-3.5 shrink-0; }
+  .inbox-reply > summary svg:last-child { @apply transition-transform; }
+  .inbox-reply[open] > summary svg:last-child { @apply rotate-90; }
+  .inbox-reply > :not(summary) { @apply mt-2 ml-1.5 border-l border-line pl-3; }
   .inbox-answers { @apply grid gap-2.5; }
   .inbox-answers dt { @apply text-xs whitespace-pre-line text-muted; }
   .inbox-answers dd { @apply text-sm text-ink; }
   .inbox-answers dt > .markdown { font-size: inherit; line-height: inherit; color: inherit; }
   .inbox-answers dt > .markdown > * { @apply my-0; }
   .inbox-answers dt > .markdown > * + * { @apply mt-1; }
-  .inbox-reply-subject { @apply line-clamp-2 text-xs text-muted; }
   .date-divider { @apply my-1 flex items-center gap-3 text-xs text-caption select-none; }
   .date-divider::before, .date-divider::after { content: ""; @apply h-px flex-1; background: var(--ev-border); }
   .transcript-frame[data-mode="chat"] .date-divider {

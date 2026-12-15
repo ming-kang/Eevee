@@ -101,10 +101,6 @@
     .context-meter { display: none; }
     .composer-row { @apply gap-0.5 p-1; }
   }
-  .pending-inbox { @apply relative flex min-h-9 items-center gap-2 border-b border-line px-(--ev-gutter) text-left text-xs font-medium text-ink tabular-nums transition-colors; background: var(--ev-sidebar); }
-  .pending-inbox:hover { background: var(--ev-fill); }
-  .pinned-bar-arrow { @apply ml-auto size-3.5 text-subtle; }
-  .pending-inbox svg:last-child { @apply ml-auto; }
   .quote-selection {
     @apply fixed z-30 flex items-center gap-1 rounded-lg px-2 py-1 text-[13px] font-normal;
     background: var(--ev-tooltip-bg);

@@ -11,33 +11,10 @@
 @import "./styles/transcript.css";
 @import "./styles/composer.css";
 @import "./styles/today.css";
+@import "./styles/inbox-panel.css";
+@import "./styles/inbox-decision.css";
 
 @layer components {
-  .inbox-list { @apply mx-auto w-full max-w-(--ev-chat-max); }
-  .inbox-resolved > summary { @apply flex w-fit list-none items-center gap-1 rounded-md px-1 text-xs text-subtle can-hover-or-open:text-ink; }
-  .inbox-resolved > summary::-webkit-details-marker { display: none; }
-  .inbox-resolved > summary > svg { @apply size-3.5 transition-transform; }
-  .inbox-resolved[open] > summary > svg { @apply rotate-90; }
-  .inbox-card { @apply rounded-2xl border-0 p-4; background: var(--ev-raised); box-shadow: var(--ev-shadow-panel); }
-  .inbox-card[data-kind="failure"] { box-shadow: var(--ev-shadow-panel), inset 3px 0 0 var(--ev-danger); }
-  .inbox-card-status { @apply justify-self-start; }
-  .inbox-card + .inbox-card, details > .inbox-card { @apply mt-3; }
-  .inbox-options { @apply grid gap-1.5; }
-  .inbox-option label { @apply flex cursor-pointer items-start gap-2.5 rounded-lg border border-line px-3 py-2 transition-colors; }
-  .inbox-option label:hover { background: var(--ev-hover); }
-  .inbox-option label:has(input:checked) { border-color: var(--ev-accent); background: var(--ev-accent-soft); }
-  .inbox-option input { @apply mt-0.5 shrink-0; }
-  .inbox-option small, .inbox-option summary { @apply text-muted; }
-  .inbox-option small { @apply block text-xs; }
-  .inbox-option details { @apply mt-1 ml-9 text-sm; }
-  .inbox-recommended { @apply ml-2 rounded px-1.5 py-px align-[1px] text-[11px] font-medium text-accent; background: var(--ev-accent-soft); }
-  .inbox-question-form input:not([type]) { @apply h-8 text-sm; }
-  .inbox-dock { @apply mx-auto w-full max-w-(--ev-chat-max) shrink-0 px-(--ev-gutter) pt-3; }
-  .inbox-dock-more { @apply mb-1.5 ml-auto flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-xs text-subtle transition-colors can-hover-or-open:text-ink; }
-  .inbox-dock-more:hover { background: var(--ev-hover); }
-  .inbox-dock-more svg { @apply size-3.5; }
-  .inbox-dock .inbox-question-form { @apply rounded-2xl border-0 p-3; background: var(--ev-raised); box-shadow: var(--ev-shadow-panel); }
-
   .document-tabs { @apply flex h-(--ev-subheader-h) min-w-0 shrink-0 items-center gap-1.5 border-b border-line bg-canvas px-2; }
   .document-tab-strip {
     @apply flex h-full min-w-0 items-center gap-1 overflow-x-auto px-1;

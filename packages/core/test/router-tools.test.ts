@@ -297,7 +297,7 @@ test("Inbox notices read as sentences and leave out internal Inbox ids", () => {
   );
   assert.equal(
     formatInboxCreated({ ...question, status: "pending" }),
-    "Added your question about Ticket tk-1 to the Inbox. You do not need to wait; the user's response will arrive automatically.",
+    "Your question about Ticket tk-1 is visible to the user. Do not repeat it or announce its delivery. The response will arrive automatically.",
   );
   for (const text of [formatInboxAnsweredNotice(question), formatInboxCreated(question)])
     assert.equal(text.includes("inb-7"), false);

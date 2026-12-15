@@ -3,6 +3,7 @@ import {
   extractContentText,
   extractContentThinking,
   extractContentToolCalls,
+  type InboxItem,
   type ParsedConversationLive,
   REPLY_RECOVERY_ENTRY_KIND,
   ROUTER_MESSAGE_PREFIX,
@@ -82,6 +83,7 @@ export type Prose = {
   ticketId?: string;
   reports?: TicketReportMeta[];
   inbox?: InboxNotice;
+  inboxId?: string;
   taskId?: string;
   from?: "router" | "worker";
   thinking?: string;
@@ -127,7 +129,8 @@ type Compaction = { kind: "compaction"; key: string; text: string; delta?: numbe
 type DateAnchor = { kind: "date"; key: string; date: string; weekday?: string };
 type TranscriptUserImages = { mimeType: string; index: number; data?: string; blobUrl?: string }[];
 
-export type TranscriptItem = Worked | Prose | Compaction | DateAnchor;
+export type Decision = { kind: "decision"; key: string; item: InboxItem; text: string };
+export type TranscriptItem = Worked | Prose | Compaction | DateAnchor | Decision;
 type Live = Pick<
   ParsedConversationLive,
   "busy" | "partialText" | "partialToolCalls" | "activeTools"
@@ -377,7 +380,7 @@ function reduceMessagesSlice(
       }
     } else if (notice) {
       if (text.trim()) {
-        const { type, taskId, ticketId } = asRecord(data);
+        const { type, taskId, ticketId, inboxId } = asRecord(data);
         if (type === "ticket_message" && typeof ticketId === "string") {
           const prefix = workerMessagePrefix(ticketId);
           items.push({
@@ -401,6 +404,7 @@ function reduceMessagesSlice(
           ...(single ? { ticketId: single.ticketId } : {}),
           ...(reports.length ? { reports } : {}),
           ...(inbox ? { inbox } : {}),
+          ...(inbox && typeof inboxId === "string" ? { inboxId } : {}),
           ...(kind === "eevee.task-notification" && typeof taskId === "string" && taskId
             ? { taskId }
             : {}),

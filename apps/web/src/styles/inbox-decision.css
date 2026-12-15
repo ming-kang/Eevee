@@ -1,0 +1,91 @@
+@layer components {
+  .decision-root { @apply relative min-w-0 py-3 font-sans text-sm text-ink; }
+  .decision-head { @apply flex min-h-7 min-w-0 items-center gap-2; }
+  .decision-waiting { @apply inline-flex min-w-0 shrink-0 items-center gap-2 text-xs font-medium text-muted; }
+  .decision-waiting::before { @apply size-1.5 shrink-0 rounded-full bg-accent; content: ""; }
+  .decision-root[data-kind="failure"] .decision-waiting { color: var(--ev-danger); }
+  .decision-progress { @apply border-l border-line pl-2 text-[11px] font-normal text-subtle tabular-nums; }
+  .decision-ticket, .decision-resume, .decision-later {
+    @apply inline-flex min-h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-muted transition-colors can-hover-or-open:bg-fill can-hover-or-open:text-ink;
+  }
+  .decision-ticket > svg { @apply size-3.5; }
+  .decision-overflow { @apply relative ml-auto shrink-0; }
+  .decision-overflow > summary {
+    @apply grid size-7 list-none place-items-center rounded-md text-subtle transition-colors can-hover-or-open:bg-fill can-hover-or-open:text-ink;
+  }
+  .decision-overflow > summary::-webkit-details-marker { display: none; }
+  .decision-overflow > summary[aria-disabled="true"] { @apply pointer-events-none opacity-40; }
+  .decision-overflow > summary > svg { @apply size-4; }
+  .decision-menu {
+    @apply absolute top-full right-0 z-30 mt-1 min-w-32 rounded-xl p-1;
+    background: var(--ev-raised);
+    box-shadow: var(--ev-shadow-prominent);
+  }
+  .decision-dismiss {
+    @apply flex min-h-8 w-full items-center rounded-lg px-2.5 py-1 text-left text-xs font-medium can-hover-or-open:bg-fill;
+    color: var(--ev-danger);
+  }
+  .decision-root > .error { @apply mt-2 mb-0 text-xs; }
+  .decision-body { @apply mt-2 min-w-0; }
+  .decision-prompt, .decision-review, .decision-failure { @apply min-w-0; }
+  .decision-prompt .markdown, .decision-review .markdown, .decision-failure .markdown {
+    @apply text-sm leading-6;
+  }
+  .decision-prompt .markdown :is(p, ul, ol, blockquote),
+  .decision-review .markdown :is(p, ul, ol, blockquote),
+  .decision-failure .markdown :is(p, ul, ol, blockquote) { @apply my-2; }
+  .decision-prompt .markdown > :first-child,
+  .decision-review .markdown > :first-child,
+  .decision-failure .markdown > :first-child { @apply mt-0; }
+  .decision-prompt .markdown > :last-child,
+  .decision-review .markdown > :last-child,
+  .decision-failure .markdown > :last-child { @apply mb-0; }
+  .decision-options { @apply mt-2 grid min-w-0 gap-0.5 border-0 p-0; }
+  .decision-option { @apply min-w-0; }
+  .decision-choice {
+    @apply flex min-w-0 cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors can-hover-or-open:bg-fill;
+  }
+  .decision-choice:has(input:checked) { background: var(--ev-selected); }
+  .decision-choice > input { @apply mt-1; }
+  .decision-choice-text { @apply min-w-0 flex-1 text-sm leading-6 font-normal; }
+  .decision-option-label { @apply wrap-anywhere; }
+  .decision-recommended {
+    @apply ml-2 inline-flex rounded px-1.5 py-px align-[1px] text-[10px] leading-4 font-medium whitespace-nowrap text-accent;
+    background: var(--ev-accent-soft);
+  }
+  .decision-description { @apply mt-0.5 block text-xs leading-5 font-normal text-muted; }
+  .decision-preview { @apply mt-0.5 ml-[2.125rem] px-2 pb-1 text-xs; }
+  .decision-preview > summary { @apply w-fit rounded py-0.5 text-xs text-subtle can-hover-or-open:text-ink; }
+  .decision-preview > .markdown { @apply mt-1 text-xs leading-5 text-muted; }
+  .decision-preview .markdown :is(p, ul, ol, blockquote) { @apply my-2; }
+  .decision-preview .markdown pre { @apply rounded-lg px-3 py-2 text-xs; }
+  .decision-note { @apply mt-2 h-9 text-sm; }
+  .decision-free-text, .decision-reply { @apply mt-2 min-h-20 resize-y text-sm leading-6; }
+  .decision-footer { @apply mt-3 flex flex-wrap items-center justify-between gap-2; }
+  .decision-footer > .primary { @apply ml-auto; }
+  .decision-nav { @apply ml-auto flex min-w-0 items-center justify-end gap-2; }
+  .decision-nav > :is(.button, .primary) { @apply min-h-8 text-xs; }
+  .decision-nav svg { @apply size-3.5; }
+  .decision-collapsed { @apply mt-1 flex min-w-0 items-center gap-3; }
+  .decision-folded-subject { @apply m-0 min-w-0 flex-1 truncate text-xs text-subtle; }
+  .decision-resume { @apply text-accent; }
+  .decision-failure-details { @apply mt-2; }
+  .decision-failure-details > summary {
+    @apply inline-flex min-h-7 items-center rounded-md px-1.5 text-xs font-medium text-muted can-hover-or-open:bg-fill can-hover-or-open:text-ink;
+  }
+  .decision-failure-log {
+    @apply mt-1 mb-0 max-h-64 overflow-auto rounded-xl px-3 py-2.5 text-xs leading-5 wrap-anywhere whitespace-pre-wrap;
+    background: var(--ev-code-bg);
+  }
+  @media (pointer: coarse) {
+    .decision-choice { @apply min-h-11 py-2.5; }
+    .decision-overflow > summary { @apply size-10; }
+    .decision-ticket, .decision-resume, .decision-later, .decision-failure-details > summary { @apply min-h-10; }
+    .decision-nav > :is(.button, .primary), .decision-footer > .primary { @apply min-h-10; }
+  }
+  @media (max-width: 520px) {
+    .decision-nav { @apply w-full; }
+    .decision-nav > :is(.button, .primary) { @apply min-w-0 flex-1; }
+    .decision-footer > .primary { @apply min-w-0 flex-1; }
+  }
+}

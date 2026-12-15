@@ -58,7 +58,7 @@ import {
   shortcutLabel,
 } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
-import { Inbox } from "./inbox.tsx";
+import { InboxPanel } from "./inbox-panel.tsx";
 import { Inspector } from "./inspector.tsx";
 import { INSPECTOR_MIN } from "./layout.ts";
 import { PanelBoundary } from "./panel-boundary.tsx";
@@ -167,7 +167,9 @@ function Workbench({
   appearance: Command[];
 }) {
   const { t } = useI18n();
-  const [center, setCenter] = useState<"router" | "inbox">("router");
+  const [inboxOpen, setInboxOpen] = useState(false);
+  const inboxAnchor = useRef<HTMLButtonElement>(null);
+  const [inboxFocus, setInboxFocus] = useState<{ id: string }>();
   const [menuOpen, setMenuOpen] = useState(false);
   const [quoteRequest, setQuoteRequest] = useState<{ text: string }>();
   const [surface, setSurface] = useState<"sidebar" | "center" | "inspector">("center");
@@ -298,16 +300,16 @@ function Workbench({
     [layout],
   );
 
-  const navigate = useCallback((next: typeof center) => {
-    setExpanded((wasExpanded) => {
-      if (wasExpanded) setSelection(undefined);
-      return false;
-    });
-    setCenter(next);
+  const showRouter = useCallback(() => {
+    if (expanded) setSelection(undefined);
+    setExpanded(false);
     setSurface("center");
-  }, []);
+  }, [expanded]);
 
-  const openInbox = useCallback(() => navigate("inbox"), [navigate]);
+  const openInbox = useCallback(() => {
+    if (menu.current) menu.current.open = false;
+    setInboxOpen(true);
+  }, []);
   const closeMenu = useCallback(() => {
     if (menu.current) menu.current.open = false;
   }, []);
@@ -325,10 +327,10 @@ function Workbench({
   const quote = useCallback(
     (text: string) => {
       if (drawerOpen) layout.closeInspector();
-      navigate("router");
+      showRouter();
       setQuoteRequest({ text });
     },
-    [drawerOpen, layout.closeInspector, navigate],
+    [drawerOpen, layout.closeInspector, showRouter],
   );
 
   const openBoardItem = useCallback(
@@ -352,6 +354,22 @@ function Workbench({
       layout.closeInspector,
     ],
   );
+
+  function selectInboxItem(item: ProjectState["inbox"][number]) {
+    setInboxOpen(false);
+    if (drawerOpen) layout.closeInspector();
+    showRouter();
+    setInboxFocus({ id: item.id });
+    if (
+      item.kind !== "question" &&
+      item.ticketId &&
+      !layout.mobile &&
+      !layout.drawer &&
+      tickets.some((ticket) => ticket.id === item.ticketId)
+    ) {
+      openBoardItem({ kind: "ticket", id: item.ticketId }, false);
+    }
+  }
 
   const routerOpenBoardItem = useCallback(
     (next: BoardSelection) => openBoardItem(next, expanded),
@@ -402,17 +420,17 @@ function Workbench({
       ) {
         event.preventDefault();
         if (drawerOpen) layout.closeInspector();
-        navigate("router");
+        showRouter();
         requestAnimationFrame(() => {
           shell.current?.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus();
         });
       } else if (event.altKey && !mod && !event.shiftKey) {
         if (event.code === "Digit1") {
           event.preventDefault();
-          navigate("router");
-        } else if (event.code === "Digit2") {
+          showRouter();
+        } else if (event.code === "Digit2" && !removed) {
           event.preventDefault();
-          navigate("inbox");
+          openInbox();
         } else if (event.code === "Digit3" && !removed) {
           event.preventDefault();
           setTodayRequest({ date: localTodayDate(), capture: true });
@@ -421,7 +439,15 @@ function Workbench({
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [togglePane, showInspector, drawerOpen, layout.closeInspector, navigate, removed]);
+  }, [
+    togglePane,
+    showInspector,
+    drawerOpen,
+    layout.closeInspector,
+    showRouter,
+    openInbox,
+    removed,
+  ]);
 
   const openFile = useCallback(
     (file: WorkspaceFile) => {
@@ -481,8 +507,8 @@ function Workbench({
     },
     ...(
       [
-        ["Router", "Alt+1", () => navigate("router")],
-        ["Inbox", "Alt+2", () => navigate("inbox")],
+        ["Router", "Alt+1", showRouter],
+        ["Inbox", "Alt+2", openInbox],
         ["Documents", "Mod+Shift+E", () => showInspector("document")],
         ["Board", "Mod+Shift+B", () => showInspector("board")],
       ] as const
@@ -496,7 +522,7 @@ function Workbench({
     })),
     compactConversationCommand(t, () => {
       if (action.busy || removed) return;
-      navigate("router");
+      showRouter();
       void action.run(async () => {
         await api.compactRouter(project.id);
       });
@@ -567,9 +593,9 @@ function Workbench({
     layout.closeInspector();
   }, [layout.closeInspector]);
   const closeBoardDetail = useCallback(() => {
-    if (detailExpanded) navigate("router");
+    if (detailExpanded) showRouter();
     else setSelection(undefined);
-  }, [detailExpanded, navigate]);
+  }, [detailExpanded, showRouter]);
   useEscapeLayer(menuOpen, closeMenu);
   useEscapeLayer(drawerOpen, dismissInspector);
   const detailInactive = detailExpanded ? drawerOpen : layout.inspectorClosed;
@@ -620,6 +646,28 @@ function Workbench({
         </button>
       ) : undefined,
     [layout.navClosed, layout.toggleNav, t],
+  );
+  const routerActivity = useMemo(
+    () => (
+      <>
+        {pending > 0 && !removed && (layout.navClosed || layout.mobile) && (
+          <button
+            type="button"
+            className="icon relative"
+            aria-haspopup="dialog"
+            aria-expanded={inboxOpen}
+            aria-label={t("{count} pending Inbox items", { count: pending })}
+            title={t("{count} pending Inbox items", { count: pending })}
+            onClick={openInbox}
+          >
+            <InboxIcon />
+            <span className="attention-dot absolute top-1 right-1" />
+          </button>
+        )}
+        {activityPill}
+      </>
+    ),
+    [activityPill, pending, removed, layout.navClosed, layout.mobile, inboxOpen, openInbox, t],
   );
   const openInspector = useMemo(
     () =>
@@ -767,16 +815,21 @@ function Workbench({
               <button
                 className="row"
                 type="button"
-                aria-current={!detailExpanded && center === "router"}
-                onClick={() => navigate("router")}
+                aria-current={!detailExpanded}
+                onClick={showRouter}
               >
                 <MessageSquare /> {t("Router")}
               </button>
               <button
                 className="row"
                 type="button"
-                aria-current={!detailExpanded && center === "inbox"}
-                onClick={() => navigate("inbox")}
+                ref={inboxAnchor}
+                aria-expanded={inboxOpen}
+                aria-haspopup="dialog"
+                aria-keyshortcuts="Alt+2"
+                title={`${t("Inbox")} · ${shortcutLabel("Alt+2")}`}
+                disabled={removed}
+                onClick={openInbox}
               >
                 <InboxIcon /> {t("Inbox")}
                 {pending > 0 && <span className="badge">{pending}</span>}
@@ -825,10 +878,7 @@ function Workbench({
           </div>
         </aside>
         <div className="center pane" inert={drawerOpen || detailExpanded}>
-          <PanelBoundary
-            resetKeys={[project.id, center]}
-            hidden={center !== "router" || detailExpanded}
-          >
+          <PanelBoundary resetKeys={[project.id]} hidden={detailExpanded}>
             <Router
               project={project}
               enabled={!removed}
@@ -837,34 +887,20 @@ function Workbench({
               openBoardItem={routerOpenBoardItem}
               running={state?.router.activity === "running"}
               failed={state?.router.activity === "failed"}
-              pendingInbox={pending}
-              questionItem={items.find(
-                (item) => item.status === "pending" && item.kind === "question",
-              )}
-              openInbox={openInbox}
+              inbox={removed ? EMPTY_INBOX : items}
+              inboxFocus={inboxFocus}
               quote={quote}
               quoteRequest={quoteRequest}
               openQuoteAnchor={openQuoteAnchor}
-              hidden={center !== "router" || detailExpanded}
+              hidden={detailExpanded}
               start={openNav}
               end={openInspector}
               openModels={settings}
               connectionError={error}
               readiness={routerReadiness}
-              activity={activityPill}
+              activity={routerActivity}
             />
           </PanelBoundary>
-          {center === "inbox" && !detailExpanded && (
-            <PanelBoundary resetKeys={[project.id]}>
-              <Inbox
-                projectId={project.id}
-                items={items}
-                connectionError={error}
-                start={openNav}
-                end={openInspector}
-              />
-            </PanelBoundary>
-          )}
         </div>
         <PanelBoundary resetKeys={[project.id, tab, documents.active]}>
           <Inspector
@@ -942,6 +978,16 @@ function Workbench({
           />
         )}
       </main>
+      {inboxOpen && !removed && (
+        <InboxPanel
+          items={items}
+          tickets={tickets}
+          anchor={inboxAnchor}
+          close={() => setInboxOpen(false)}
+          select={selectInboxItem}
+          connectionError={error}
+        />
+      )}
       {todayRequest !== undefined && !removed && (
         <Suspense fallback={null}>
           <TodayView
