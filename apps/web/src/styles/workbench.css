@@ -224,11 +224,7 @@
   }
   .project-popover .project-avatar { @apply size-6; }
   .sidebar-content { @apply flex-1 px-2 py-2; }
-  .side-nav, .note-list { @apply grid gap-0.5; }
-  .notes-heading { @apply mt-4 flex items-center justify-between px-2.5; }
-  .notes-heading h2 { @apply flex items-center gap-2 text-xs font-normal text-subtle; }
-  .notes-heading h2 svg { @apply size-4; }
-  .notes-heading .icon { @apply -mr-1.5; }
+  .side-nav { @apply grid gap-0.5; }
   .sidebar .row { @apply min-h-8 gap-1.5 rounded-xl py-1; }
   .sidebar .row[aria-current="true"] { @apply font-normal; background: var(--ev-selected); }
   .sidebar-footer { @apply grid gap-0.5 p-2 text-muted; }

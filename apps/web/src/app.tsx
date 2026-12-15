@@ -55,6 +55,7 @@ import {
   type Command,
   compactConversationCommand,
   settingsCommands,
+  shortcutLabel,
 } from "./global-commands-core.ts";
 import { useI18n } from "./i18n.tsx";
 import { Inbox } from "./inbox.tsx";
@@ -78,11 +79,13 @@ import { readStorage, removeStorage, writeStorage } from "./storage.ts";
 import { THEME_PRESETS, useTheme } from "./theme.ts";
 import { showToast } from "./toast.tsx";
 import { localTodayDate } from "./today-tree.ts";
+import type { TodayRequest } from "./today-view.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
 import { clearProjectDrafts } from "./use-draft.ts";
 import { useWorkbenchLayout } from "./workbench-layout.ts";
 import { clearProjectWorkedFolds } from "./worked-folds.ts";
 
+const TodayView = lazy(() => import("./today-view.tsx"));
 const BoardDetail = lazy(() =>
   import("./board-detail.tsx").then((m) => ({ default: m.BoardDetail })),
 );
@@ -173,6 +176,9 @@ function Workbench({
   );
   const [tab, setTab] = useState<"document" | "board">("document");
   const [creatingTicket, setCreatingTicket] = useState(false);
+  const [todayRequest, setTodayRequest] = useState<TodayRequest | null>();
+  const openToday = useCallback((date?: string) => setTodayRequest({ date }), []);
+  const closeToday = useCallback(() => setTodayRequest(null), []);
   const [selection, setSelection] = useState<BoardSelection>();
   const [expanded, setExpanded] = useState(false);
   const [titleWidth, setTitleWidth] = useState(0);
@@ -188,6 +194,8 @@ function Workbench({
   const feed = useProjectFeed(project.id, handleRemoved);
   const { state, removed, error } = feed;
   const today = state?.today ?? EMPTY_TODAY;
+  const todayDate = useTodayDate();
+  const openTodos = today.find((page) => page.date === todayDate)?.openTodos ?? 0;
   const loaded = state !== undefined;
   useEffect(() => {
     if (!loaded) return;
@@ -218,7 +226,6 @@ function Workbench({
   const openFiles = useMemo(() => {
     const list: WorkspaceFile[] = [];
     for (const item of documents.tabs) {
-      if (item.kind !== "file") continue;
       const workspace = project.workspaces.indexOf(item.workspaceId);
       if (workspace >= 0) list.push({ ...item.file, workspace });
     }
@@ -406,21 +413,15 @@ function Workbench({
         } else if (event.code === "Digit2") {
           event.preventDefault();
           navigate("inbox");
+        } else if (event.code === "Digit3" && !removed) {
+          event.preventDefault();
+          setTodayRequest({ date: localTodayDate(), capture: true });
         }
       }
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [togglePane, showInspector, drawerOpen, layout.closeInspector, navigate]);
-
-  const openToday = useCallback(
-    (date: string) => {
-      setDocuments((current) => openDocumentTab(current, { kind: "today", date }));
-      showInspector("document");
-    },
-    [showInspector],
-  );
-  const openTodayNow = useCallback(() => openToday(localTodayDate()), [openToday]);
+  }, [togglePane, showInspector, drawerOpen, layout.closeInspector, navigate, removed]);
 
   const openFile = useCallback(
     (file: WorkspaceFile) => {
@@ -505,7 +506,8 @@ function Workbench({
       group: t("Navigate"),
       label: t("Today"),
       keywords: "open today notes 今日 笔记",
-      run: openTodayNow,
+      keys: "Alt+3",
+      run: () => openToday(),
     },
     {
       id: "ticket",
@@ -654,6 +656,16 @@ function Workbench({
             {t((["Project", "Conversation", "Inspector"] as const)[index] ?? "Conversation")}
           </button>
         ))}
+        <button
+          className="icon"
+          type="button"
+          aria-label={t("Open Today")}
+          aria-haspopup="dialog"
+          disabled={removed}
+          onClick={() => openToday()}
+        >
+          <CalendarDays />
+        </button>
       </nav>
       <main
         ref={shell}
@@ -769,39 +781,19 @@ function Workbench({
                 <InboxIcon /> {t("Inbox")}
                 {pending > 0 && <span className="badge">{pending}</span>}
               </button>
-            </nav>
-            <div className="notes-heading">
-              <h2>
-                <CalendarDays /> {t("Today")}
-              </h2>
               <button
-                className="icon"
+                className="row"
                 type="button"
-                aria-label={t("Open Today")}
-                title={t("Open Today")}
+                aria-haspopup="dialog"
+                aria-keyshortcuts="Alt+3"
+                title={`${t("Open Today")} · ${shortcutLabel("Alt+3")}`}
                 disabled={removed}
-                onClick={openTodayNow}
+                onClick={() => openToday()}
               >
-                <Plus />
+                <CalendarDays /> {t("Today")}
+                {openTodos > 0 && <span className="badge">{openTodos}</span>}
               </button>
-            </div>
-            <div className="note-list">
-              {today.map((item) => (
-                <button
-                  className="row"
-                  type="button"
-                  key={item.date}
-                  aria-current={tab === "document" && documents.active === `today:${item.date}`}
-                  onClick={() => openToday(item.date)}
-                >
-                  <CalendarDays />
-                  <span className="grow truncate">{item.date}</span>
-                  {item.openTodos > 0 && (
-                    <span className="text-muted tabular-nums">{item.openTodos}</span>
-                  )}
-                </button>
-              ))}
-            </div>
+            </nav>
             <ErrorLine
               message={
                 action.error ||
@@ -877,7 +869,6 @@ function Workbench({
         <PanelBoundary resetKeys={[project.id, tab, documents.active]}>
           <Inspector
             project={project}
-            today={today}
             documents={documents}
             setDocuments={setDocuments}
             tickets={tickets}
@@ -890,7 +881,6 @@ function Workbench({
             openBoardItem={inspectorOpenBoardItem}
             closed={layout.inspectorClosed}
             closePane={layout.mobile ? undefined : dismissInspector}
-            onOpenToday={removed ? undefined : openTodayNow}
             quote={quote}
           />
         </PanelBoundary>
@@ -952,6 +942,20 @@ function Workbench({
           />
         )}
       </main>
+      {todayRequest !== undefined && !removed && (
+        <Suspense fallback={null}>
+          <TodayView
+            projectId={project.id}
+            today={todayDate}
+            pages={today}
+            tickets={tickets}
+            request={todayRequest}
+            close={closeToday}
+            openTicket={inspectorOpenBoardItem}
+            quote={quote}
+          />
+        </Suspense>
+      )}
       {overlay === "palette" && (
         <Suspense fallback={null}>
           <CommandPalette items={buildCommands()} close={() => setOverlay(undefined)} />
@@ -971,6 +975,22 @@ function Workbench({
       )}
     </ProjectSignalsProvider>
   );
+}
+
+function useTodayDate() {
+  const [date, setDate] = useState(localTodayDate);
+  useEffect(() => {
+    const update = () => setDate(localTodayDate());
+    const next = new Date(`${date}T00:00`);
+    next.setHours(24, 0, 0, 0);
+    const timer = window.setTimeout(update, next.getTime() - Date.now());
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", update);
+    };
+  }, [date]);
+  return date;
 }
 
 function ProjectBadges({ summary }: { summary: ProjectActivity[string] | undefined }) {

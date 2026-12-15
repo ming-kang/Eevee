@@ -312,7 +312,7 @@ async function applyTodayEdit(
     if (text.trim() === "") {
       throw new ProjectError("invalid_message", "text is required to add a note.");
     }
-    const parsed = parseOutline(text);
+    const parsed: ParsedLine[] = input.singleNode ? [{ depth: 0, text }] : parseOutline(text);
     const added: TodayNode[] = [];
     const stack: string[] = [];
     for (const line of parsed) {

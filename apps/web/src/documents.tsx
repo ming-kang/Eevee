@@ -2,13 +2,10 @@ import {
   type GitFileStatusCode,
   MAX_PREVIEW_BYTES,
   type ProjectSummary,
-  type TicketSummary,
-  type TodaySummary,
   type WorkspaceFile,
 } from "@eevee/protocol";
 import { EeveeApiError } from "@eevee/protocol/client";
 import {
-  CalendarDays,
   Check,
   ChevronRight,
   Copy,
@@ -43,7 +40,6 @@ import {
   type DocumentTabs,
   documentTabId,
   openDocumentTab,
-  replaceDocumentTab,
 } from "./document-tabs.ts";
 import { FileExplorer } from "./file-explorer.tsx";
 import type { WorkspaceGitInfo } from "./file-tree.ts";
@@ -63,8 +59,6 @@ import {
 import { anchoredQuote } from "./quote.ts";
 import { SelectionQuote } from "./selection-quote.tsx";
 import { showToast } from "./toast.tsx";
-import { formatDay, localTodayDate } from "./today-tree.ts";
-import { TodayView } from "./today-view.tsx";
 import { Empty, ErrorLine } from "./ui.tsx";
 
 const CodeEditor = lazy(() => import("./code-editor.tsx"));
@@ -595,27 +589,18 @@ const FilePreview = memo(function FilePreview({
 
 export function Documents({
   project,
-  today,
   documents,
   setDocuments,
   active = true,
-  onOpenToday,
   quote,
-  tickets,
-  openTicket,
 }: {
   project: ProjectSummary;
-  today: readonly TodaySummary[];
   documents: DocumentTabs;
   setDocuments: Dispatch<SetStateAction<DocumentTabs>>;
   active?: boolean;
-  onOpenToday?: () => void;
   quote?: (text: string) => void;
-  tickets?: readonly TicketSummary[];
-  openTicket?: (ticketId: string) => void;
 }) {
-  const { t, locale } = useI18n();
-  const todayDate = localTodayDate();
+  const { t } = useI18n();
   const [dirtyTabs, setDirtyTabs] = useState<ReadonlySet<string>>(() => new Set());
   const [recentFileTabs, setRecentFileTabs] = useState<string[]>([]);
   const [gitRevision, setGitRevision] = useState(0);
@@ -644,7 +629,6 @@ export function Documents({
   const tabFileMap = useMemo(() => {
     const map = new Map<string, WorkspaceFile>();
     for (const tab of documents.tabs) {
-      if (tab.kind !== "file") continue;
       const workspace = project.workspaces.indexOf(tab.workspaceId);
       if (workspace >= 0) {
         map.set(documentTabId(tab), { ...tab.file, workspace });
@@ -723,17 +707,9 @@ export function Documents({
         <div className="document-tab-strip">
           {documents.tabs.map((tab) => {
             const id = documentTabId(tab);
-            const title =
-              tab.kind === "today" ? t("Today {date}", { date: tab.date }) : tab.file.name;
-            const label =
-              tab.kind === "file"
-                ? title
-                : tab.date === todayDate
-                  ? t("Today")
-                  : formatDay(tab.date, locale, { today: todayDate });
+            const title = tab.file.name;
             const selected = documents.active === id;
             const dirty = dirtyTabs.has(id);
-            const Icon = tab.kind === "file" ? File : CalendarDays;
             return (
               <div
                 className="document-tab"
@@ -744,7 +720,7 @@ export function Documents({
                 <button
                   type="button"
                   aria-pressed={selected}
-                  title={tab.kind === "file" ? tab.file.label : title}
+                  title={tab.file.label}
                   onClick={() => setDocuments((current) => ({ ...current, active: id }))}
                   onAuxClick={(event) => {
                     if (event.button === 1) {
@@ -753,8 +729,8 @@ export function Documents({
                     }
                   }}
                 >
-                  <Icon />
-                  <span className="truncate">{label}</span>
+                  <File />
+                  <span className="truncate">{title}</span>
                   {dirty && (
                     <span
                       className="document-dirty"
@@ -777,17 +753,6 @@ export function Documents({
             );
           })}
         </div>
-        {onOpenToday && (
-          <button
-            type="button"
-            className="icon document-new-note"
-            aria-label={t("Open Today")}
-            title={t("Open Today")}
-            onClick={onOpenToday}
-          >
-            <CalendarDays />
-          </button>
-        )}
       </nav>
       <PanelBoundary resetKeys={[project.id, documents.active]} hidden={documents.active !== null}>
         <FileExplorer
@@ -803,27 +768,6 @@ export function Documents({
       {documents.tabs.map((tab) => {
         const id = documentTabId(tab);
         const selected = id === documents.active;
-        if (tab.kind === "today") {
-          return (
-            <div className="pane" key={id} hidden={!selected}>
-              <PanelBoundary resetKeys={[project.id, id]}>
-                <TodayView
-                  projectId={project.id}
-                  date={tab.date}
-                  pages={today}
-                  tickets={tickets}
-                  openTicket={openTicket}
-                  quote={quote}
-                  openDate={(next) =>
-                    setDocuments((current) =>
-                      replaceDocumentTab(current, id, { kind: "today", date: next }),
-                    )
-                  }
-                />
-              </PanelBoundary>
-            </div>
-          );
-        }
         const file = tabFileMap.get(id);
         if (!file) return null;
         const wsGit = gitByWorkspace.get(file.workspace);

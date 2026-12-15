@@ -53,6 +53,7 @@ export const EditTodayRequestSchema = obj({
   parentId: opt(nullable(TodayNodeIdSchema)),
   after: opt(nullable(TodayNodeIdSchema)),
   text: opt(str()),
+  singleNode: opt(bool()),
   todo: opt(nullable(TodayTodoStateSchema)),
   folded: opt(bool()),
   remove: opt(bool()),

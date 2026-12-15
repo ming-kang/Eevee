@@ -1,6 +1,14 @@
 import type { TicketSummary as Ticket, WorkspaceFile } from "@eevee/protocol";
 import { isClosedTicket } from "./board.ts";
 
+export type Reference = { start: number; end: number; query: string };
+
+export function referenceAt(text: string, end: number): Reference | undefined {
+  const match = /(?:^|[\s\p{Script=Han}，。；：、])@([^\s@]*)$/u.exec(text.slice(0, end));
+  const query = match?.[1];
+  return query === undefined ? undefined : { start: end - query.length - 1, end, query };
+}
+
 type TicketMatch = Pick<Ticket, "id" | "title" | "status">;
 
 export type Suggestion =

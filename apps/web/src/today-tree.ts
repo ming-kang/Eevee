@@ -44,8 +44,22 @@ export function todayRows(nodes: readonly TodayNode[]): TodayRow[] {
 
 const MENTION_PATTERN = /@(tk-[a-z0-9]{8})\b/g;
 
-export function todayMentions(text: string): string[] {
-  return [...new Set(Array.from(text.matchAll(MENTION_PATTERN), (match) => match[1] as string))];
+export function linkedTodayParts<T extends { readonly id: string }>(
+  text: string,
+  tickets: readonly T[],
+) {
+  const parts: { offset: number; text: string; ticket?: T }[] = [];
+  let cursor = 0;
+  for (const match of text.matchAll(MENTION_PATTERN)) {
+    const ticket = tickets.find((item) => item.id === match[1]);
+    if (!ticket) continue;
+    if (cursor < match.index) parts.push({ offset: cursor, text: text.slice(cursor, match.index) });
+    parts.push({ offset: match.index, text: match[0], ticket });
+    cursor = match.index + match[0].length;
+  }
+  if (!parts.length) return undefined;
+  if (cursor < text.length) parts.push({ offset: cursor, text: text.slice(cursor) });
+  return parts;
 }
 
 export function todayTextConflict(
@@ -107,19 +121,26 @@ export function outdentPlacement(
   return { parentId: parent.parentId ?? null, after: parent.id };
 }
 
-export function nextTodayTodo(todo: TodayNode["todo"]): TodayTodoState | null {
-  return todo === undefined ? "todo" : todo === "todo" ? "done" : null;
+export function nextLine(nodes: readonly TodayNode[], node: TodayNode, start: number, end: number) {
+  if (!node.text.trim()) return undefined;
+  const before = node.text.slice(0, start).trimEnd();
+  const after = node.text.slice(end).trimStart();
+  const previous = nodes
+    .slice(0, nodes.indexOf(node))
+    .findLast((item) => item.parentId === node.parentId);
+  return {
+    before: before || after || node.text,
+    insert: {
+      text: before ? after : "",
+      parentId: node.parentId,
+      after: before ? node.id : (previous?.id ?? null),
+      ...(node.todo ? { todo: "todo" as const } : {}),
+    },
+  };
 }
 
-export function linkedTodayTicket<T extends { readonly id: string }>(
-  text: string,
-  tickets: readonly T[],
-): T | undefined {
-  if (!text.startsWith("@")) return undefined;
-  const [id] = todayMentions(text);
-  return id !== undefined && text === `@${id}`
-    ? tickets.find((ticket) => ticket.id === id)
-    : undefined;
+export function nextTodayTodo(todo: TodayNode["todo"]): TodayTodoState | null {
+  return todo === undefined ? "todo" : todo === "todo" ? "done" : null;
 }
 
 export function earlierTodayDates(

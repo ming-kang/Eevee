@@ -44,7 +44,13 @@ import {
   sendGate,
   TOO_LONG_CHARS,
 } from "./composer-gates.ts";
-import { insertMention, mentionGroups, type Suggestion } from "./composer-mentions.ts";
+import {
+  insertMention,
+  mentionGroups,
+  type Reference,
+  referenceAt,
+  type Suggestion,
+} from "./composer-mentions.ts";
 import {
   compactInvocation,
   filterSlashCommands,
@@ -64,14 +70,6 @@ import { showToast } from "./toast.tsx";
 import { asRecord } from "./transcript.ts";
 import { ErrorLine } from "./ui.tsx";
 import type { useDraft } from "./use-draft.ts";
-
-type Reference = { start: number; end: number; query: string };
-
-function referenceAt(text: string, end: number): Reference | undefined {
-  const match = /(?:^|\s)@([^\s@]*)$/.exec(text.slice(0, end));
-  const query = match?.[1];
-  return query === undefined ? undefined : { start: end - query.length - 1, end, query };
-}
 
 function encodeFile(file: File): Promise<MessageAttachment> {
   return new Promise((resolve, reject) => {

@@ -1,15 +1,18 @@
 import { type CSSProperties, useLayoutEffect, useRef, useState } from "react";
 import { useEscapeLayer } from "./escape-stack.ts";
 
-export function usePickerPopover<Panel extends HTMLElement = HTMLDivElement>(
+export function usePickerPopover<
+  Panel extends HTMLElement = HTMLDivElement,
+  Trigger extends HTMLElement = HTMLButtonElement,
+>(
   placement: "up" | "down",
   preferredWidth: number | "trigger",
   minWidth = 180,
-  align: "start" | "center" = "start",
+  align: "start" | "center" | "end" = "start",
 ) {
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState<CSSProperties>({});
-  const trigger = useRef<HTMLButtonElement>(null);
+  const trigger = useRef<Trigger>(null);
   const popover = useRef<Panel>(null);
   function close(restoreFocus = false) {
     setOpen(false);
@@ -29,7 +32,8 @@ export function usePickerPopover<Panel extends HTMLElement = HTMLDivElement>(
       const desired =
         preferredWidth === "trigger" ? Math.max(rect.width, minWidth) : preferredWidth;
       const width = Math.min(desired, viewport.clientWidth - 16);
-      const desiredLeft = align === "center" ? rect.left + rect.width / 2 - width / 2 : rect.left;
+      const desiredLeft =
+        rect.left + (rect.width - width) * (align === "center" ? 0.5 : align === "end" ? 1 : 0);
       const left = Math.max(8, Math.min(desiredLeft, viewport.clientWidth - width - 8));
       const north = rect.top - 16;
       const south = viewport.clientHeight - rect.bottom - 16;

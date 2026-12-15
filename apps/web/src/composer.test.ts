@@ -7,7 +7,7 @@ import {
   sendGate,
   writeSendShortcut,
 } from "./composer-gates.ts";
-import { insertMention, mentionGroups } from "./composer-mentions.ts";
+import { insertMention, mentionGroups, referenceAt } from "./composer-mentions.ts";
 import { queuedRowText } from "./composer-queue.ts";
 import { compactInvocation, filterSlashCommands, slashQuery } from "./composer-slash.ts";
 import { createCompositionGuard } from "./composition-guard.ts";
@@ -36,6 +36,11 @@ function storage() {
 }
 const photo = { kind: "inline", name: "sketch.png", mimeType: "image/png", data: "AQID" } as const;
 const paste = { kind: "paste", name: "Pasted text", text: "Keep this\r\n  exactly.\n" } as const;
+
+test("ticket suggestions work next to Chinese text but not inside email addresses", () => {
+  assert.deepEqual(referenceAt("跟进@更新", 5), { start: 2, end: 5, query: "更新" });
+  assert.equal(referenceAt("foo@bar", 7), undefined);
+});
 
 test("drafts round-trip losslessly under context keys, tolerate corruption, and track overflow", () => {
   const s = storage();

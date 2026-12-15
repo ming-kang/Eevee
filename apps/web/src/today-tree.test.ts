@@ -5,10 +5,10 @@ import {
   earlierTodayDates,
   formatDay,
   indentPlacement,
-  linkedTodayTicket,
+  linkedTodayParts,
+  nextLine,
   nextTodayTodo,
   outdentPlacement,
-  todayMentions,
   todayRows,
   todaySubtreeRows,
   todayTextConflict,
@@ -41,12 +41,16 @@ test("hides the children of a folded node", () => {
   );
 });
 
-test("finds ticket mentions once each", () => {
-  const cases: [string, string[]][] = [
-    ["@tk-0a1b2c3d and @tk-0a1b2c3d with @tk-zzzzzzzz9", ["tk-0a1b2c3d"]],
-    ["no mentions", []],
-  ];
-  for (const [text, expected] of cases) assert.deepEqual(todayMentions(text), expected);
+test("inline ticket links preserve surrounding text and repeated mentions; stale IDs remain editable", () => {
+  const ticket = { id: "tk-0a1b2c3d" };
+  assert.deepEqual(linkedTodayParts("见@tk-0a1b2c3d 和 @tk-0a1b2c3d!", [ticket]), [
+    { offset: 0, text: "见" },
+    { offset: 1, text: "@tk-0a1b2c3d", ticket },
+    { offset: 13, text: " 和 " },
+    { offset: 16, text: "@tk-0a1b2c3d", ticket },
+    { offset: 28, text: "!" },
+  ]);
+  assert.equal(linkedTodayParts("@tk-ffffffff @tk-0a1b2c3d9", [ticket]), undefined);
 });
 
 test("adopts outside edits unless the line has unsaved changes", () => {
@@ -107,18 +111,27 @@ test("formats day labels without the year unless it differs from today", () => {
     assert.equal(formatDay(date, locale, options), expected);
 });
 
+test("Enter splits a line at the selection and keeps the sibling level and to-do style", () => {
+  const node: TodayNode = {
+    id: "n-eeeeeeee",
+    parentId: "n-aaaaaaaa",
+    text: "Build and ship",
+    todo: "done",
+  };
+  const outline = [...nodes, node];
+  assert.deepEqual(nextLine(outline, node, 5, 10), {
+    before: "Build",
+    insert: { text: "ship", parentId: node.parentId, after: node.id, todo: "todo" },
+  });
+  assert.deepEqual(nextLine(outline, node, 0, 0), {
+    before: "Build and ship",
+    insert: { text: "", parentId: node.parentId, after: "n-bbbbbbbb", todo: "todo" },
+  });
+  assert.equal(nextLine(outline, { ...node, text: "" }, 0, 0), undefined);
+});
+
 test("nextTodayTodo cycles plain, to-do and done", () => {
   assert.equal(nextTodayTodo(undefined), "todo");
   assert.equal(nextTodayTodo("todo"), "done");
   assert.equal(nextTodayTodo("done"), null);
-});
-
-test("linkedTodayTicket resolves only a whole-line @mention, not stale or mixed text", () => {
-  const tickets = [{ id: "tk-0a1b2c3d" }, { id: "tk-4e5f6a7b" }];
-  assert.equal(linkedTodayTicket("@tk-0a1b2c3d", tickets), tickets[0]);
-  assert.equal(linkedTodayTicket("@tk-ffffffff", tickets), undefined);
-  assert.equal(linkedTodayTicket("@tk-0a1b2c3d later", tickets), undefined);
-  assert.equal(linkedTodayTicket("see @tk-0a1b2c3d", tickets), undefined);
-  assert.equal(linkedTodayTicket("plain", tickets), undefined);
-  assert.equal(linkedTodayTicket("@tk-0a1b2c3d @tk-4e5f6a7b", tickets), undefined);
 });

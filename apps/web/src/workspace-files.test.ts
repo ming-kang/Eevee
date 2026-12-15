@@ -87,7 +87,6 @@ test("multi-workspace tree disambiguates duplicate names and supports changedOnl
 });
 
 const empty: DocumentTabs = { tabs: [], active: null };
-const note: DocumentTab = { kind: "today", date: "2026-12-11" };
 const file = {
   kind: "file",
   workspaceId: "workspace-a",
@@ -102,34 +101,35 @@ const file = {
 } satisfies DocumentTab;
 const otherFile = { ...file, workspaceId: "workspace-b" };
 
-test("document tabs open in order, focus/update existing, and jump Today dates in place", () => {
-  const docs = [note, file, otherFile].reduce(openDocumentTab, empty);
-  assert.deepEqual(openDocumentTab(docs, note).active, "today:2026-12-11");
+test("document tabs open in order and focus/update existing files", () => {
+  const docs = [file, otherFile].reduce(openDocumentTab, empty);
   const updated = { ...file, file: { ...file.file, size: 304 } };
-  assert.deepEqual(openDocumentTab(docs, updated).tabs, [note, updated, otherFile]);
+  assert.deepEqual(openDocumentTab(docs, updated), {
+    tabs: [updated, otherFile],
+    active: documentTabId(file),
+  });
 });
 
 test("closing tabs falls back to next/previous/Files; pruning and parsing normalize invalid state", () => {
-  const docs = [note, file, otherFile].reduce(openDocumentTab, empty);
-  assert.deepEqual(closeDocumentTab(docs, documentTabId(otherFile)), {
-    tabs: [note, file],
-    active: documentTabId(file),
-  });
-  assert.deepEqual(
-    closeDocumentTab({ tabs: [note], active: documentTabId(note) }, documentTabId(note)),
-    empty,
-  );
-  assert.deepEqual(pruneDocumentTabs(docs, new Set(["workspace-a"])).tabs, [note, file]);
-  assert.deepEqual(
-    parseDocumentTabs(
-      JSON.stringify({
-        tabs: [note, file, note, null, { kind: "today", date: "bad" }],
-        active: documentTabId(file),
-      }),
-    ),
-    { tabs: [note, file], active: documentTabId(file) },
-  );
+  const docs = [file, otherFile].reduce(openDocumentTab, empty);
+  const first = openDocumentTab(empty, file);
+  assert.deepEqual(closeDocumentTab(docs, documentTabId(otherFile)), first);
+  assert.deepEqual(closeDocumentTab(first, documentTabId(file)), empty);
+  assert.deepEqual(pruneDocumentTabs(docs, new Set(["workspace-a"])), first);
   for (const raw of [null, "{", "[]"]) assert.deepEqual(parseDocumentTabs(raw), empty);
+});
+
+test("restoring a workbench drops legacy Today tabs without disturbing file tabs", () => {
+  const note = { kind: "today", date: "2026-12-11" };
+  const tabs = [note, file, file, null, { kind: "today", date: "bad" }];
+  assert.deepEqual(
+    parseDocumentTabs(JSON.stringify({ tabs, active: documentTabId(file) })),
+    openDocumentTab(empty, file),
+  );
+  assert.deepEqual(parseDocumentTabs(JSON.stringify({ tabs, active: "today:2026-12-11" })), {
+    tabs: [file],
+    active: null,
+  });
 });
 
 test("directory breadcrumbs handle POSIX/Windows/UNC; filter is case-insensitive", () => {

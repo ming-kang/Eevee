@@ -1,4 +1,4 @@
-import type { ProjectSummary, TicketSummary as Ticket, TodaySummary } from "@eevee/protocol";
+import type { ProjectSummary, TicketSummary as Ticket } from "@eevee/protocol";
 import {
   ChevronDown,
   FileText,
@@ -14,7 +14,6 @@ import {
   type Dispatch,
   memo,
   type SetStateAction,
-  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -373,7 +372,6 @@ function Board({
 
 export const Inspector = memo(function Inspector({
   project,
-  today,
   documents,
   setDocuments,
   tickets,
@@ -386,11 +384,9 @@ export const Inspector = memo(function Inspector({
   openBoardItem,
   closed,
   closePane,
-  onOpenToday,
   quote,
 }: {
   project: ProjectSummary;
-  today: readonly TodaySummary[];
   documents: DocumentTabs;
   setDocuments: Dispatch<SetStateAction<DocumentTabs>>;
   tickets: Ticket[];
@@ -403,14 +399,9 @@ export const Inspector = memo(function Inspector({
   openBoardItem: (selection: BoardSelection) => void;
   closed: boolean;
   closePane?: () => void;
-  onOpenToday?: () => void;
   quote?: (text: string) => void;
 }) {
   const { t } = useI18n();
-  const openMentionedTicket = useCallback(
-    (ticketId: string) => openBoardItem({ kind: "ticket", id: ticketId }),
-    [openBoardItem],
-  );
   return (
     <aside
       id="workbench-inspector"
@@ -452,14 +443,10 @@ export const Inspector = memo(function Inspector({
         <PanelBoundary resetKeys={[project.id, tab, documents.active]}>
           <Documents
             project={project}
-            today={today}
             documents={documents}
             setDocuments={setDocuments}
             active={!closed && tab === "document"}
-            onOpenToday={onOpenToday}
             quote={quote}
-            tickets={tickets}
-            openTicket={openMentionedTicket}
           />
         </PanelBoundary>
       </div>

@@ -1,0 +1,133 @@
+@layer components {
+  dialog.today-view {
+    @apply overflow-hidden;
+    width: min(50rem, 100vw - 3rem);
+    height: 82dvh;
+    background: var(--ev-raised);
+    box-shadow: var(--ev-shadow-prominent), 0 24px 80px rgb(0 0 0 / 0.1);
+  }
+  .today-view[open] { @apply flex flex-col outline-none; }
+  .today-view::backdrop { background: color-mix(in srgb, var(--ev-backdrop) 80%, transparent); }
+  .today-toolbar { @apply flex shrink-0 items-center gap-1 px-4 py-3; }
+  .today-toolbar h1 { @apply mr-auto flex items-center gap-2 pl-2 text-sm font-medium text-muted; }
+  .today-toolbar h1 svg { @apply text-subtle; }
+  .today-toolbar .icon svg, .today-calendar svg { @apply size-[17px]; }
+  .today-calendar { @apply relative grid size-8 shrink-0 place-items-center rounded-lg text-muted transition-colors; }
+  .today-calendar:hover, .today-calendar:focus-within { @apply text-ink; background: var(--ev-hover); }
+  .today-calendar:has(:focus-visible) { @apply outline-2 outline-accent; }
+  .today-calendar input[type="date"] { @apply absolute inset-0 size-full cursor-pointer p-0 opacity-0; }
+  .today-calendar input::-webkit-calendar-picker-indicator { @apply absolute inset-0 m-0 size-full cursor-pointer p-0; }
+  .today-close { @apply ml-1; }
+  .today-return, .today-more, .today-focus button {
+    @apply inline-flex min-h-8 items-center gap-1.5 rounded-lg px-2 text-sm text-muted transition-colors;
+  }
+  :is(.today-return, .today-more, .today-focus button):hover { @apply text-ink; background: var(--ev-hover); }
+  .today-return { @apply text-xs text-accent; }
+  .today-keys.picker-popover { @apply gap-1.5 overflow-auto px-4 py-3 text-[13px] text-muted; }
+  .today-keys > div { @apply flex items-center justify-between gap-2; }
+  .today-keys kbd { @apply font-sans text-xs text-subtle; }
+  .today-stream { @apply flex-1 overscroll-contain; scroll-padding-block: 1.5rem; }
+  .today-paper { @apply mx-auto flex min-h-full w-full max-w-[45rem] flex-col px-4 pt-4; }
+  .today-space { @apply min-h-16 grow cursor-text; }
+  .today-day[data-primary="false"] { @apply mt-6 border-t border-line pt-6; }
+  .today-heading { @apply mb-2 flex items-center justify-between gap-2; }
+  .today-heading h2 { @apply text-lg leading-8 font-medium tracking-tight; }
+  .today-day[data-primary="true"] .today-heading { @apply mb-4; }
+  .today-day[data-primary="true"] h2 { @apply text-[26px] leading-9 tracking-tight; }
+  .today-heading button { @apply flex flex-wrap items-baseline gap-x-3 rounded-lg text-left; }
+  .today-heading h2 button:hover { @apply text-accent; }
+  .today-heading span + time { @apply text-sm font-normal tracking-normal text-subtle; }
+  .today-count { @apply flex shrink-0 items-center gap-1.5 text-xs text-subtle tabular-nums; }
+  .today-count-dot { @apply size-1.5 rounded-full bg-accent; }
+  .today-focus { @apply -ml-2 mb-4 flex flex-wrap items-center gap-0.5; }
+  .today-focus button { @apply max-w-52 text-xs; }
+  .today-focus h2 { @apply w-full pt-2 pl-2 wrap-anywhere whitespace-pre-wrap; }
+  .today-error { @apply mb-2 flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm text-muted; background: var(--ev-danger-soft); }
+  .today-more { @apply mx-auto mt-6 flex w-fit; }
+  .today-outline { @apply -mx-2; }
+  .today-row {
+    @apply relative flex min-w-0 items-start rounded-lg;
+    --line-height: max(1.5rem, 1.55em);
+    --row-height: calc(var(--line-height) + 0.5rem);
+    color: var(--ev-fg);
+    font-size: calc(var(--ev-ui-size) + 1px);
+    line-height: var(--line-height);
+    font-family: var(--ev-font-prose);
+  }
+  .today-fold, .today-bullet { @apply flex shrink-0 items-center justify-center rounded-md; height: var(--row-height); }
+  .today-fold { @apply absolute right-full z-1 w-4 text-subtle transition-opacity; }
+  .today-fold svg { @apply size-3.5 transition-transform; }
+  .today-fold[aria-expanded="true"] svg { @apply rotate-90; }
+  .today-bullet { @apply w-6 text-subtle; }
+  .today-row[data-nested]::before {
+    @apply absolute inset-y-0 -left-3;
+    content: "";
+    width: var(--ev-hairline);
+    background: var(--ev-border);
+  }
+  .today-bullet::before { @apply size-[5px] rounded-full bg-current; content: ""; corner-shape: round; }
+  .today-row[data-folded="true"] > .today-bullet::before { box-shadow: 0 0 0 3px var(--ev-selected); }
+  .today-bullet:disabled { @apply cursor-default; }
+  .today-bullet:not(:disabled):hover, .today-row:focus-within .today-bullet { @apply text-accent; }
+  .today-bullet:not(:disabled):hover::before { box-shadow: 0 0 0 4px var(--ev-accent-soft); }
+  .today-row input[type="checkbox"] { @apply mr-1.5 ml-0.5; margin-top: calc((var(--row-height) - 1rem) / 2); }
+  .today-content { @apply min-w-0 flex-1; }
+  textarea.today-text {
+    @apply block w-full resize-none rounded-md border-0 bg-transparent px-1 py-1 shadow-none;
+    min-height: var(--row-height);
+    field-sizing: content;
+    font: inherit;
+    color: inherit;
+    caret-color: var(--ev-accent);
+  }
+  textarea.today-text:focus-visible { @apply shadow-none; }
+  textarea.today-text::placeholder { color: var(--ev-subtle); }
+  .today-row[data-done="true"] :is(.today-text:not(:focus), .today-fragment) {
+    @apply text-subtle line-through;
+    text-decoration-color: var(--ev-caption);
+  }
+  .today-tail .today-bullet::before { @apply border border-current bg-transparent; }
+  .today-row:focus-within:not(.today-tail) { background: color-mix(in oklab, var(--ev-hover) 70%, transparent); }
+  .today-actions, .today-linked > .icon {
+    @apply shrink-0 items-center font-sans transition-opacity;
+    min-height: var(--row-height);
+  }
+  .today-actions { @apply flex pr-0.5; }
+  .today-row .icon { @apply size-7 text-subtle; }
+  .today-row .icon > svg { @apply size-[15px]; }
+  .today-menu.picker-popover { @apply overflow-auto; }
+  .today-menu .picker-row { @apply gap-2; }
+  .today-content .picker-row[aria-selected="true"] { background: var(--ev-selected); }
+  .today-menu .today-remove { color: var(--ev-danger); }
+  .today-conflict { @apply flex flex-wrap items-center gap-2 px-1 pb-2 font-sans text-xs; color: var(--ev-warning-fg); }
+  .today-conflict button { @apply rounded px-1 py-0.5 text-ink hover:bg-fill; }
+  .today-linked { @apply flex min-w-0 items-start gap-1; }
+  .today-linked > div { @apply min-w-0 flex-1 px-1 py-1; }
+  .today-fragment { @apply max-w-full cursor-text text-left wrap-anywhere whitespace-pre-wrap; }
+  .today-mention {
+    @apply inline-flex max-w-full items-center gap-1.5 rounded-md px-1.5 align-top font-sans text-sm transition-colors;
+    min-height: var(--line-height);
+    background: var(--ev-hover);
+  }
+  .today-mention svg { @apply size-3.5 text-muted; }
+  .today-mention:hover { background: var(--ev-selected); }
+  @media (hover: hover) {
+    .today-row:not(:hover, :focus-within) :is(.today-actions, .today-fold, .today-linked > .icon),
+    .today-tail:not(:hover, :focus-within):not(:only-child) .today-bullet { @apply opacity-0; }
+  }
+  @media (max-width: 880px) {
+    dialog.today-view { @apply h-dvh max-h-dvh w-screen max-w-none rounded-none shadow-none; }
+    .today-toolbar { @apply px-2; padding-top: max(0.75rem, env(safe-area-inset-top)); }
+    .today-paper { @apply px-7 pt-2; }
+    .today-row { font-size: max(16px, var(--ev-ui-size)); }
+    .today-fold { @apply w-5; }
+    .today-toolbar .today-help { @apply hidden; }
+  }
+  @media (hover: none) {
+    .today-row .icon { @apply size-8; }
+    .today-row:not(:focus-within) .today-actions > :not(:last-child) { @apply hidden; }
+    .today-row:not(:focus-within) .today-actions > .icon:last-child { @apply opacity-60; }
+    .today-row:not(:focus-within) .today-linked > .icon { @apply opacity-60; }
+    .today-tail:not(:focus-within):not(:only-child) { @apply opacity-0; }
+  }
+}

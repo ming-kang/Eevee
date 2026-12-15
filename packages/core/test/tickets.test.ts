@@ -770,6 +770,10 @@ test("today edit applies the supplied to-do state to top-level added lines only"
       ],
     );
     assert.equal(page.nodes[1]?.parentId, page.nodes[0]?.id);
+    const text = "Keep the line break\n- inside this note";
+    const withBreak = await project.today.edit(undefined, { text, singleNode: true });
+    assert.equal(withBreak.nodes.length, page.nodes.length + 1);
+    assert.equal(withBreak.nodes.at(-1)?.text, text);
   } finally {
     await fixture.close();
   }
