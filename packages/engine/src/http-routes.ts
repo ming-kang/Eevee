@@ -751,14 +751,23 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     }),
     route(
       "POST",
-      "/projects/:projectId/tickets/:ticketId/run/compact",
+      "/projects/:projectId/tickets/:ticketId/workers/:conversationId/compact",
       async ({ req, res, params }) => {
         const input = await readOptionalBody(
           req,
           CompactConversationRequestSchema,
           "CompactConversationRequest",
         );
-        sendJson(res, 202, await projects.compactTicket(params.projectId, params.ticketId, input));
+        sendJson(
+          res,
+          202,
+          await projects.compactTicket(
+            params.projectId,
+            params.ticketId,
+            params.conversationId,
+            input,
+          ),
+        );
       },
     ),
     route("DELETE", "/projects/:projectId/tickets/:ticketId", async ({ req, res, params }) => {
@@ -779,22 +788,34 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
   const runRoutes: readonly Route[] = [
     route(
       "GET",
-      "/projects/:projectId/tickets/:ticketId/run/entries",
+      "/projects/:projectId/tickets/:ticketId/workers/:conversationId/entries",
       async ({ res, url, params }) => {
         const query = parseEntriesQuery(url);
         sendJson(
           res,
           200,
-          await projects.listTicketEntries(params.projectId, params.ticketId, query),
+          await projects.listTicketEntries(
+            params.projectId,
+            params.ticketId,
+            params.conversationId,
+            query,
+          ),
         );
       },
     ),
     route(
       "GET",
-      "/projects/:projectId/tickets/:ticketId/run/stream",
+      "/projects/:projectId/tickets/:ticketId/workers/:conversationId/stream",
       async ({ req, res, url, params }) => {
         const window = parseWindowParams(url, req);
-        await streams.handleTicketStream(req, res, params.projectId, params.ticketId, window);
+        await streams.handleTicketStream(
+          req,
+          res,
+          params.projectId,
+          params.ticketId,
+          params.conversationId,
+          window,
+        );
       },
     ),
     route("GET", "/projects/:projectId/router/tasks", async ({ res, url, params }) => {
@@ -833,7 +854,7 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     }),
     route(
       "GET",
-      "/projects/:projectId/tickets/:ticketId/run/tasks",
+      "/projects/:projectId/tickets/:ticketId/workers/:conversationId/tasks",
       async ({ res, url, params }) => {
         const query = parseListTasksQuery(url);
         sendJson(
@@ -841,7 +862,11 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
           200,
           await projects.listTasks(
             params.projectId,
-            { kind: "ticket", ticketId: params.ticketId },
+            {
+              kind: "ticket",
+              ticketId: params.ticketId,
+              conversationId: params.conversationId,
+            },
             query,
           ),
         );
@@ -849,7 +874,7 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     ),
     route(
       "GET",
-      "/projects/:projectId/tickets/:ticketId/run/tasks/:taskId",
+      "/projects/:projectId/tickets/:ticketId/workers/:conversationId/tasks/:taskId",
       async ({ res, url, params }) => {
         const query = parseReadTaskQuery(url);
         sendJson(
@@ -857,7 +882,11 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
           200,
           await projects.readTask(
             params.projectId,
-            { kind: "ticket", ticketId: params.ticketId },
+            {
+              kind: "ticket",
+              ticketId: params.ticketId,
+              conversationId: params.conversationId,
+            },
             params.taskId,
             query,
           ),
@@ -866,14 +895,18 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     ),
     route(
       "GET",
-      "/projects/:projectId/tickets/:ticketId/run/tasks/:taskId/stream",
+      "/projects/:projectId/tickets/:ticketId/workers/:conversationId/tasks/:taskId/stream",
       async ({ req, res, url, params }) => {
         const query = parseStreamTaskQuery(url);
         await streams.handleTaskStream(
           req,
           res,
           params.projectId,
-          { kind: "ticket", ticketId: params.ticketId },
+          {
+            kind: "ticket",
+            ticketId: params.ticketId,
+            conversationId: params.conversationId,
+          },
           params.taskId,
           query,
         );
@@ -881,14 +914,18 @@ export function createEngineRoutes(engine: Engine, options: EngineRoutesOptions)
     ),
     route(
       "POST",
-      "/projects/:projectId/tickets/:ticketId/run/tasks/:taskId/kill",
+      "/projects/:projectId/tickets/:ticketId/workers/:conversationId/tasks/:taskId/kill",
       async ({ res, params }) => {
         sendJson(
           res,
           200,
           await projects.killTask(
             params.projectId,
-            { kind: "ticket", ticketId: params.ticketId },
+            {
+              kind: "ticket",
+              ticketId: params.ticketId,
+              conversationId: params.conversationId,
+            },
             params.taskId,
           ),
         );

@@ -49,11 +49,14 @@ test("Ticket results survive another run, compaction, event trimming and reopeni
   });
   t.after(() => fixture.close());
   const { project } = fixture;
-  const { id } = await startTicket(project, { title: "Phases", prompt: "write a.ts" });
+  const { id, conversationId } = await startTicket(project, {
+    title: "Phases",
+    prompt: "write a.ts",
+  });
   await waitFor(() => isProjectQuiet(project), "report A");
   const first = (await project.tickets.get(id)).report;
   assert.equal(first?.text, "Finished A.");
-  await project.tickets.send(id, "write b.ts");
+  await project.tickets.send(id, { kind: "continue", conversationId }, "write b.ts");
   assert.equal((await project.tickets.result(id, 1)).text, first.text);
   await waitFor(() => isProjectQuiet(project), "report B");
   const second = await project.tickets.result(id, 2);
@@ -62,7 +65,7 @@ test("Ticket results survive another run, compaction, event trimming and reopeni
   assert.equal(second.specVersion, 1);
   assert.ok(first.entryRef);
   assert.deepEqual((await project.tickets.result(id, 1)).entryRef, first.entryRef);
-  assert.equal((await project.tickets.compact(id)).compacted, true);
+  assert.equal((await project.tickets.compact(id, conversationId)).compacted, true);
   await project.tickets.update(id, { todos: [{ text: "B-only follow-up" }] });
   const reportRef = first.entryRef;
   await project.harness.commit(async (tx) => {
@@ -70,6 +73,7 @@ test("Ticket results survive another run, compaction, event trimming and reopeni
       {
         type: "run.ended",
         ticketId: id,
+        conversationId: first.entryRef.conversationId,
         run: 1,
         data: { outcome: "review", durationMs: 1, reportRef },
       },
@@ -209,12 +213,15 @@ test("a stopped run keeps only its own completed file operations, even without a
     await f.close();
   });
   const { project } = f;
-  const { id } = await startTicket(project, { title: "Interrupt", prompt: "First Write." });
+  const { id, conversationId } = await startTicket(project, {
+    title: "Interrupt",
+    prompt: "First Write.",
+  });
   await waitFor(() => isProjectQuiet(project), "first write");
   assert.deepEqual((await project.tickets.result(id, 1)).editedPaths, ["first.ts"]);
-  await project.tickets.send(id, "Write.");
+  await project.tickets.send(id, { kind: "continue", conversationId }, "Write.");
   await waitFor(() => afterWrite, "second write");
-  await project.tickets.update(id, { status: "stopped" });
+  await project.tickets.update(id, { status: "stopped", conversationId });
   gate.resolve();
   await waitFor(() => isProjectQuiet(project), "interruption");
   const result = await project.tickets.result(id, 2);
@@ -245,7 +252,10 @@ test("closing a queued run and accepting an active one record interruptions only
   const first = await startTicket(project, { title: "Active", prompt: "Hold." });
   await waitFor(() => active, "first Worker");
   const other = await startTicket(project, { title: "Queued", prompt: "Queued." });
-  await project.tickets.update(other.id, { status: "stopped" });
+  await project.tickets.update(other.id, {
+    status: "stopped",
+    conversationId: other.conversationId,
+  });
   await project.tickets.update(first.id, { status: "done" });
   gate.resolve();
   await waitFor(() => isProjectQuiet(project), "both runs stopped");

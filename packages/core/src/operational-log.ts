@@ -17,6 +17,7 @@ export function logOperation(
     readonly route?: string;
     readonly reason?: string;
     readonly ticketId?: string;
+    readonly run?: number;
   } = {},
 ): void {
   console.error(
@@ -91,10 +92,15 @@ export function observeProjectOperations(harness: Harness, fromSeq: number) {
         if (event.seq <= lastSeq) continue;
         lastSeq = event.seq;
         if (event.ticketId === undefined) continue;
+        const binding = {
+          ticketId: event.ticketId,
+          conversationId: event.conversationId,
+          run: event.run,
+        };
         if (event.type === "run.started") {
-          logOperation("ticket.running", { ticketId: event.ticketId });
+          logOperation("ticket.running", binding);
         } else if (event.type === "run.ended") {
-          logOperation(`ticket.${event.data.outcome}`, { ticketId: event.ticketId });
+          logOperation(`ticket.${event.data.outcome}`, binding);
         }
       }
     },

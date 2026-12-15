@@ -97,8 +97,8 @@ const categoryIcons = { ticket: TicketIcon, file: File };
 export const loadAvailableModels = (signal: AbortSignal) =>
   api.listModels({ available: true, signal });
 
-type ComposerTarget = {
-  name: "router" | "ticket";
+export type ComposerTarget = {
+  name: string;
   group: LocaleKey;
   label: LocaleKey;
   placeholder: LocaleKey;

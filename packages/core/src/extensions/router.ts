@@ -7,11 +7,16 @@ import {
   type CreateTicketRequest,
   ListTicketsResponseSchema,
   SearchTodayResponseSchema,
+  type SendTicketResponse,
+  SendTicketResponseSchema,
   type Ticket,
   TicketResponseSchema,
   TicketResultResponseSchema,
   TodayPageResponseSchema,
   type UpdateTicketRequest,
+  validateWithSchema,
+  type WorkerTarget,
+  WorkerTargetSchema,
 } from "@eevee/protocol";
 import { formatModelProfiles, type ProjectConfig } from "../project-config.ts";
 import { DEFAULT_ROUTER_INSTRUCTIONS, ROUTER_EXTENSION, ROUTER_PREAMBLE } from "../roles.ts";
@@ -39,7 +44,7 @@ const ticketLabel = (ticket: Ticket) => {
     ticket.activeTasks > 0
       ? ` | ${ticket.activeTasks} task${ticket.activeTasks === 1 ? "" : "s"} running`
       : "";
-  const run = ticket.run ? ` | run ${ticket.run.n}` : "";
+  const run = ticket.run ? ` | Worker ${ticket.run.conversationId} · run ${ticket.run.n}` : "";
   return `${ticket.id} | [${ticket.status}] ${singleLine(ticket.title)}${run}${todos}${tasks}`;
 };
 
@@ -47,7 +52,12 @@ export function formatTicketText(ticket: Ticket): string {
   const lines = [
     `${ticket.id} | [${ticket.status}] ${singleLine(ticket.title)} | profile=${ticket.profile ?? "default"}`,
   ];
-  if (ticket.run) lines.push(`Current run: ${ticket.run.n}`);
+  if (ticket.run) lines.push(`Current run: ${ticket.run.n} · Worker ${ticket.run.conversationId}`);
+  for (const worker of ticket.workers) {
+    lines.push(
+      `Worker ${worker.conversationId} · run ${worker.n} [${worker.outcome ?? ticket.status}] ${singleLine(worker.assignment)}${worker.profile ? ` · ${worker.profile}` : ""}`,
+    );
+  }
   const body = formatTicketBody(ticket);
   if (body) lines.push("", body);
   if (ticket.run?.failure !== undefined) {
@@ -65,13 +75,20 @@ export function formatTicketText(ticket: Ticket): string {
   return lines.join("\n");
 }
 
-const SEND_HINT = "Send it with action='send' to start its Worker.";
+const SEND_HINT = 'Use action="send" with target={kind:"new",assignment:"..."} and a message.';
 
 export type RouterTicketDeps = {
   readonly config: () => ProjectConfig;
   readonly create: (input: CreateTicketRequest, context: Context) => Promise<Ticket>;
   readonly update: (id: string, input: UpdateTicketRequest, context: Context) => Promise<Ticket>;
-  readonly send: (id: string, content: string, callId: string, context: Context) => Promise<Ticket>;
+  readonly send: (
+    id: string,
+    target: WorkerTarget,
+    content: string,
+    callId: string,
+    taskId: number,
+    context: Context,
+  ) => Promise<SendTicketResponse>;
 };
 
 export function createRouterExtension(deps: RouterTicketDeps) {
@@ -86,6 +103,27 @@ export function createRouterExtension(deps: RouterTicketDeps) {
         minLength: 1,
         description: "Ticket id (required for read and send; omit on update to create)",
       }),
+    ),
+    target: opt(
+      obj(
+        {
+          kind: StringEnum(["new", "continue"] as const),
+          assignment: opt(
+            str({ minLength: 1, description: "new only: self-contained assignment" }),
+          ),
+          profile: opt(str({ minLength: 1, description: "new only: model profile" })),
+          conversationId: opt(
+            int({
+              minimum: 1,
+              description: "continue only: Worker from ticket read or a send receipt",
+            }),
+          ),
+        },
+        { description: "send only: start a new Worker or continue one by conversationId" },
+      ),
+    ),
+    conversationId: opt(
+      int({ minimum: 1, description: "Worker to stop with update status=stopped" }),
     ),
     run: opt(
       int({ minimum: 1, description: "read only: fetch the historical result of this run number" }),
@@ -126,7 +164,7 @@ export function createRouterExtension(deps: RouterTicketDeps) {
     defineTool({
       name: "ticket",
       description:
-        "List, read, create or update Tickets, and send a Ticket to its Worker. Each Ticket has one Worker conversation; its final reply comes back as a report.",
+        'List, read or update Tickets. To send, specify target={kind:"new",assignment,profile?} for an independent Worker, or {kind:"continue",conversationId} for a particular Worker. Only one Worker can run on a Ticket at a time.',
       parameters: ticketParameters,
       prepareArguments: (raw): Static<typeof ticketParameters> => {
         if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
@@ -141,9 +179,19 @@ export function createRouterExtension(deps: RouterTicketDeps) {
         ListTicketsResponseSchema,
         TicketResponseSchema,
         TicketResultResponseSchema,
+        SendTicketResponseSchema,
       ]),
       execute: async (args, api, context) => {
         try {
+          if (args.target !== undefined && args.action !== "send")
+            return toolErrorResult("target is only valid for send.");
+          if (
+            args.conversationId !== undefined &&
+            !(args.action === "update" && args.status === "stopped")
+          )
+            return toolErrorResult(
+              "conversationId is only valid for stopping. Use target to send.",
+            );
           if (args.run !== undefined && args.action !== "read")
             return toolErrorResult("run is only valid with action='read'.");
           switch (args.action) {
@@ -167,7 +215,7 @@ export function createRouterExtension(deps: RouterTicketDeps) {
                   "No report available.";
                 return toolResult(
                   [
-                    `Historical run ${result.run} (${result.outcome})`,
+                    `Historical run ${result.run} (${result.outcome}) · Worker ${result.conversationId}`,
                     description,
                     formatEditedPaths(result.editedPaths),
                   ]
@@ -214,6 +262,7 @@ export function createRouterExtension(deps: RouterTicketDeps) {
                   ...(todos === undefined ? {} : { todos }),
                   ...(args.profile === undefined ? {} : { profile: args.profile || null }),
                   ...(args.status === undefined ? {} : { status: args.status }),
+                  ...(args.conversationId !== undefined && { conversationId: args.conversationId }),
                 },
                 context,
               );
@@ -226,8 +275,25 @@ export function createRouterExtension(deps: RouterTicketDeps) {
               if (args.message === undefined) {
                 return toolErrorResult("message is required when action='send'.");
               }
-              const ticket = await deps.send(args.ticketId, args.message, api.callId, context);
-              return toolResult(`Sent to ${ticketLabel(ticket)}`, { ticket });
+              const target = validateWithSchema(WorkerTargetSchema, args.target);
+              if (!target.ok)
+                return toolErrorResult(
+                  'Choose exactly one target: {kind:"new",assignment,profile?} or {kind:"continue",conversationId}.',
+                );
+              if (args.profile !== undefined)
+                return toolErrorResult("Select a profile inside the new Worker target.");
+              const sent = await deps.send(
+                args.ticketId,
+                target.value,
+                args.message,
+                api.callId,
+                api.taskId,
+                context,
+              );
+              return toolResult(
+                `Sent to Worker ${sent.conversationId} on ${args.ticketId} (run ${sent.run}).`,
+                sent,
+              );
             }
           }
         } catch (error) {

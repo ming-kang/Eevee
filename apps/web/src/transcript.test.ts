@@ -63,7 +63,7 @@ test("report cards keep their own run even when the report body contains another
   const body = "Same answer.\n\n---\n\nTicket tk-12345678 [review] (run 7):\n\nExample.";
   const content = [2, 1].map((run) => ({
     type: "text",
-    text: `Ticket tk-12345678 [review] (run ${run}):\n\n${body}${run === 2 ? "\n\n---\n" : ""}`,
+    text: `Ticket tk-12345678 [review] (Worker 3, run ${run}):\n\n${body}${run === 2 ? "\n\n---\n" : ""}`,
   }));
   const [notice] = reduce([
     {
@@ -192,8 +192,8 @@ test("collaboration messages retain their sender and link, not model-only header
   const items = reduce([
     e(1, [u("[Router]\nKeep it.")], "eevee.router-message"),
     {
-      ...e(2, [u("Worker on Ticket tk-12345678:\n\nWhich version?")], "eevee.notice"),
-      data: { type: "ticket_message", ticketId: "tk-12345678" },
+      ...e(2, [u("Worker 7 on Ticket tk-12345678 (run 2):\n\nWhich version?")], "eevee.notice"),
+      data: { type: "ticket_message", ticketId: "tk-12345678", conversationId: 7, run: 2 },
     },
     e(3, [u("[Router]\nUser text")], "pi.user"),
   ]);

@@ -33,6 +33,7 @@ export type BackgroundTaskRecord = BackgroundTaskRecordPayload;
 export const ProjectTaskItemSchema = obj({
   ...BACKGROUND_TASK_RECORD_PROPERTIES,
   ticketId: opt(TicketIdSchema),
+  conversationId: int({ minimum: 1 }),
 });
 export type ProjectTaskItem = Static<typeof ProjectTaskItemSchema>;
 

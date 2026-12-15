@@ -37,8 +37,13 @@ export async function routerOpening(reader: DocumentReader, context: Context): P
   if (open.length === 0) lines.push("Open Tickets: none");
   else {
     lines.push("Open Tickets:");
-    for (const ticket of open)
+    for (const ticket of open) {
       lines.push(`- ${ticket.id} (${ticket.status}) ${clip(ticket.title)}`);
+      for (const worker of ticket.workers)
+        lines.push(
+          `  Worker ${worker.conversationId} (run ${worker.n}): ${clip(worker.assignment)}`,
+        );
+    }
   }
   if (pending.length === 0) lines.push("Pending Inbox: none");
   else {

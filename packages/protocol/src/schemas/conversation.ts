@@ -20,6 +20,7 @@ import {
   unsafe,
 } from "@earendil-works/pi-schema";
 import { MAX_MESSAGE_ATTACHMENTS } from "../file-parts.ts";
+import { TicketIdSchema } from "./common.ts";
 
 export * from "./conversation-docs.ts";
 
@@ -208,15 +209,26 @@ const withAttachments = {
   attachments: arr(MessageAttachmentSchema, { minItems: 1, maxItems: MAX_MESSAGE_ATTACHMENTS }),
 };
 
+const ticket = opt(obj({ ticketId: TicketIdSchema }));
 export const SendMessageRequestSchema = union([
-  obj({ text: str({ minLength: 1 }), ...withText }),
-  obj({ text: opt(str()), ...withAttachments }),
+  obj({ text: str({ minLength: 1 }), ticket, ...withText }),
+  obj({ text: opt(str()), ticket, ...withAttachments }),
 ]);
 export type SendMessageRequest = Static<typeof SendMessageRequestSchema>;
 
+export const WorkerTargetSchema = union([
+  obj({
+    kind: lit("new"),
+    assignment: str({ minLength: 1, description: "Independent scope for this Worker" }),
+    profile: opt(str({ minLength: 1 })),
+  }),
+  obj({ kind: lit("continue"), conversationId: int({ minimum: 1 }) }),
+]);
+export type WorkerTarget = Static<typeof WorkerTargetSchema>;
+
 export const SendTicketRequestSchema = union([
-  obj({ content: str({ minLength: 1 }), ...withText }),
-  obj({ content: opt(str()), ...withAttachments }),
+  obj({ target: WorkerTargetSchema, content: str({ minLength: 1 }), ...withText }),
+  obj({ target: WorkerTargetSchema, content: opt(str()), ...withAttachments }),
 ]);
 export type SendTicketRequest = Static<typeof SendTicketRequestSchema>;
 

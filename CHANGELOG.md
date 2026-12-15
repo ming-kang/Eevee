@@ -5,6 +5,8 @@ Follow the format of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), a
 ## [Unreleased]
 
 ### Changed
+- A Ticket can have several independent Workers, one active at a time. Message the Router about the whole Ticket or choose a Worker to continue its conversation. Drafts, attachments, queues and task logs stay with their recipient.
+- **Breaking:** Ticket sends now require an explicit new or existing Worker and return its conversation ID and run number. Worker history, streams, compaction and task routes use `/tickets/:ticketId/workers/:conversationId`. This development storage format is not compatible with earlier projects.
 - Open a past run in a Ticket’s timeline to see its report and the files it edited, even after another run, compaction, or a restart. Router reports and Inbox reviews link back to the original result.
 - Answer questions in the Router conversation, one at a time. Open Inbox with `Alt+2` to resume a draft or revisit an answer without replacing the conversation. Search and quoted replies take you to the matching question.
 - Today opens as a notebook over the workbench without replacing your document or Board. Press `Alt+3` to write, `Enter` for the next item, `Shift+Enter` for a line break, and `@` to link a Ticket. Edits save automatically.

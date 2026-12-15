@@ -113,9 +113,9 @@ export function extractContentText(content: unknown): string {
 export const REPORT_BLOCK_SEPARATOR = "\n\n---\n";
 
 export function ticketReportHeading(
-  report: Pick<TicketReportNoticeData, "ticketId" | "status" | "title" | "run">,
+  report: Pick<TicketReportNoticeData, "ticketId" | "status" | "title" | "run" | "conversationId">,
 ): string {
-  return `Ticket ${report.ticketId} [${report.status}]${report.title === undefined ? "" : ` ${report.title}`} (run ${report.run}):`;
+  return `Ticket ${report.ticketId} [${report.status}]${report.title === undefined ? "" : ` ${report.title}`} (Worker ${report.conversationId}, run ${report.run}):`;
 }
 
 export function ticketReportParts(reports: readonly TicketReportNoticeData[], content: unknown) {

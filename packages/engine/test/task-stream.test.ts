@@ -24,7 +24,11 @@ import type { Engine } from "../src/index.ts";
 import { terminateProcessTree } from "../src/process-tree.ts";
 import { waitFor, withTempDir } from "./helpers.ts";
 
-const TICKET_OWNER: TaskOwner = { kind: "ticket", ticketId: "tk-0a1b2c3d" };
+const TICKET_OWNER: TaskOwner = {
+  kind: "ticket",
+  ticketId: "tk-0a1b2c3d",
+  conversationId: 1,
+};
 
 function createStubHandle(options: {
   readonly task: BackgroundTaskRecord;

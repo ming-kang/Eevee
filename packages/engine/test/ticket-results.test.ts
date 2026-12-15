@@ -58,7 +58,10 @@ test("Ticket results keep each run addressable during later work, after compacti
           more: false,
         });
 
-        await client.sendTicket(projectId, ticketId, { content: "deliver A" });
+        const firstSend = await client.sendTicket(projectId, ticketId, {
+          content: "deliver A",
+          target: { kind: "new", assignment: "Deliver reports" },
+        });
         await waitFor(
           async () =>
             (await client.getTicket(projectId, ticketId)).ticket.report?.text === "Report A",
@@ -68,7 +71,10 @@ test("Ticket results keep each run addressable during later work, after compacti
         assert.equal(firstResult.result.text, "Report A");
         assert.deepEqual(firstResult.result.editedPaths, ["a.ts"]);
 
-        await client.sendTicket(projectId, ticketId, { content: "deliver B" });
+        await client.sendTicket(projectId, ticketId, {
+          content: "deliver B",
+          target: { kind: "continue", conversationId: firstSend.conversationId },
+        });
         await secondRunStarted.promise;
         try {
           const duringSecondRun = await client.listTicketResults(projectId, ticketId);
@@ -119,7 +125,10 @@ test("Ticket results keep each run addressable during later work, after compacti
           (error: unknown) => error instanceof EeveeApiError && error.status === 404,
         );
 
-        assert.equal((await client.compactTicket(projectId, ticketId)).compacted, true);
+        assert.equal(
+          (await client.compactTicket(projectId, ticketId, firstSend.conversationId)).compacted,
+          true,
+        );
         assert.equal((await readFirstResult(client)).result.text, "Report A");
       },
       { dir, dataDir: home, responseFactory },

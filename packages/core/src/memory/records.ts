@@ -19,6 +19,8 @@ export type MemoryEvent = {
   at: number;
   text: string;
   ticketId?: string;
+  conversationId?: number;
+  run?: number;
   inboxId?: string;
   report?: Pick<TicketReportNoticeData, "status" | "conversationId" | "answerEntryId">;
 };
@@ -76,9 +78,16 @@ export function episodeRange(episode: Episode): string {
 export function eventHeader(event: MemoryEvent): string {
   const { id, source, at, ticketId } = event;
   const time = new Date(at).toTimeString().slice(0, 5);
-  const label = [id, memoryDay(at), time, source, ticketId, event.report?.status].filter(
-    (part) => part !== undefined,
-  );
+  const label = [
+    id,
+    memoryDay(at),
+    time,
+    source,
+    ticketId,
+    event.conversationId && `Worker ${event.conversationId}`,
+    event.run && `run ${event.run}`,
+    event.report?.status,
+  ].filter((part) => part !== undefined);
   return `[${label.join(" ")}]\n`;
 }
 

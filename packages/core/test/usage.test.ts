@@ -11,12 +11,14 @@ import {
   type ConversationId,
   type EntryRecord,
   type HarnessSettings,
+  UsageDoc,
 } from "@earendil-works/pi-durable";
 import { MemoryStorage } from "@earendil-works/pi-durable/storage/memory";
 import { CompactionUsageDoc, DailyUsageDoc, projectDailyUsage } from "../src/index.ts";
 import {
   conversationEntries,
   fauxResponses,
+  isProjectQuiet,
   lastNonSystem,
   messageText,
   openTestProject,
@@ -105,7 +107,7 @@ test("worker cached-compaction usage persists in CompactionUsageDoc and project.
       ticketTotals.totalTokens,
     );
 
-    const compacted = await fixture.project.tickets.compact(started.id);
+    const compacted = await fixture.project.tickets.compact(started.id, started.conversationId);
     assert.equal(compacted.compacted, true);
     await workerConversation.waitForIdle(BACKGROUND_CONTEXT);
 
@@ -313,6 +315,114 @@ test("projectDailyUsage persists watermarks in DailyUsageDoc, scans only unseen 
     } finally {
       await reopened.close();
     }
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("one Ticket aggregates usage from every Worker without double counting daily entries", async () => {
+  const fixture = await openTestProject({
+    responses: fauxResponses(() => fauxAssistantMessage("done")),
+  });
+  const ledgerUsage = (input: number, output: number, cost: number) => ({
+    input,
+    output,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: input + output,
+    cost: { input: cost, output: 0, cacheRead: 0, cacheWrite: 0, total: cost },
+  });
+  try {
+    const p = fixture.project;
+    const a = await startTicket(p, { title: "Two usage Workers", prompt: "A1" });
+    await waitFor(() => isProjectQuiet(p), "first Worker usage turn");
+    const b = await p.tickets.send(
+      a.id,
+      { kind: "new", assignment: "Independent usage accounting" },
+      "B2",
+    );
+    assert.notEqual(b.conversationId, a.conversationId);
+    assert.equal(b.run, 2);
+    await waitFor(() => isProjectQuiet(p), "second Worker usage turn");
+    const continued = await p.tickets.send(
+      a.id,
+      { kind: "continue", conversationId: a.conversationId },
+      "A3",
+    );
+    assert.equal(continued.conversationId, a.conversationId);
+    assert.equal(continued.run, 3);
+    await waitFor(() => isProjectQuiet(p), "first Worker resumed usage turn");
+    assert.equal(continued.ticket.workers.length, 2);
+    assert.equal(
+      continued.ticket.workers.find((worker) => worker.conversationId === a.conversationId)?.n,
+      3,
+    );
+    assert.equal(
+      continued.ticket.workers.find((worker) => worker.conversationId === b.conversationId)?.n,
+      2,
+    );
+
+    const beforeTicket = await p.ticketUsage();
+    const beforeTotals = beforeTicket[a.id];
+    assert.ok(beforeTotals !== undefined);
+    const beforeReport = await p.usageReport();
+    await p.harness.commit(async (tx) => {
+      const aDoc = await tx.doc(UsageDoc, a.conversationId as ConversationId);
+      aDoc.models["test/worker-a"] = ledgerUsage(10, 4, 1);
+      aDoc.tools["worker-a"] = ledgerUsage(2, 1, 2);
+      const bDoc = await tx.doc(UsageDoc, b.conversationId as ConversationId);
+      bDoc.models["test/worker-b"] = ledgerUsage(20, 6, 4);
+      bDoc.tools["worker-b"] = ledgerUsage(5, 3, 8);
+    }, BACKGROUND_CONTEXT);
+
+    const afterTotals = (await p.ticketUsage())[a.id];
+    assert.ok(afterTotals !== undefined);
+    assert.equal(afterTotals.input - beforeTotals.input, 37);
+    assert.equal(afterTotals.output - beforeTotals.output, 14);
+    assert.equal(afterTotals.totalTokens - beforeTotals.totalTokens, 51);
+    assert.equal(afterTotals.cost - beforeTotals.cost, 15);
+    const afterReport = await p.usageReport();
+    assert.equal(
+      afterReport.byRole.worker.totalTokens - beforeReport.byRole.worker.totalTokens,
+      51,
+    );
+    assert.equal(afterReport.byRole.worker.cost - beforeReport.byRole.worker.cost, 15);
+    const projectUsage = await p.usage();
+    assert.equal(projectUsage.models["test/worker-a"]?.totalTokens, 14);
+    assert.equal(projectUsage.models["test/worker-b"]?.totalTokens, 26);
+    assert.equal(projectUsage.tools["worker-a"]?.totalTokens, 3);
+    assert.equal(projectUsage.tools["worker-b"]?.totalTokens, 8);
+
+    const timestamp = Date.UTC(2026, 4, 15, 12);
+    await p.harness.commit(async (tx) => {
+      for (const [conversationId, text, input, output, cost] of [
+        [a.conversationId, "A usage 1", 100, 10, 1],
+        [a.conversationId, "A usage 2", 1, 1, 0],
+        [b.conversationId, "B usage", 200, 20, 2],
+      ] as const) {
+        await tx.appendEntry(AssistantEntry, conversationId as ConversationId, {
+          model: [
+            {
+              ...fauxAssistantMessage(text, { timestamp }),
+              usage: ledgerUsage(input, output, cost),
+            },
+          ],
+        });
+      }
+    }, BACKGROUND_CONTEXT);
+    const daily = await p.dailyUsage();
+    const bucket = daily.find((item) => item.date === "2026-05-15");
+    assert.deepEqual(bucket, {
+      date: "2026-05-15",
+      input: 301,
+      output: 31,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 332,
+      cost: 3,
+      turns: 3,
+    });
+    assert.deepEqual(await p.dailyUsage(), daily);
   } finally {
     await fixture.close();
   }

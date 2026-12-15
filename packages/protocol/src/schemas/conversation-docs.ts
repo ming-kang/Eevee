@@ -296,11 +296,17 @@ export type InboxDismissedNoticeData = Static<typeof InboxDismissedNoticeDataSch
 
 export const REPLY_RECOVERY_ENTRY_KIND = "eevee.reply-recovery";
 export const ROUTER_MESSAGE_PREFIX = "[Router]\n";
-export const workerMessagePrefix = (ticketId: string) => `Worker on Ticket ${ticketId}:\n\n`;
+export const workerMessagePrefix = (ticketId: string, conversationId: number, run: number) =>
+  `Worker ${conversationId} on Ticket ${ticketId} (run ${run}):\n\n`;
 
 export const NoticeDataSchema = union([
   TicketReportNoticeDataSchema,
-  obj({ type: lit("ticket_message"), ticketId: TicketIdSchema }),
+  obj({
+    type: lit("ticket_message"),
+    ticketId: TicketIdSchema,
+    conversationId: int({ minimum: 1 }),
+    run: int({ minimum: 1 }),
+  }),
   obj({ type: lit("ticket_reports"), reports: arr(TicketReportNoticeDataSchema) }),
   InboxAnsweredNoticeDataSchema,
   InboxDismissedNoticeDataSchema,

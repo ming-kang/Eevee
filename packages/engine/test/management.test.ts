@@ -676,7 +676,10 @@ test("GET /projects/summary/stream multiplexes snapshots, creations, live update
         "summary event for p2",
       );
       const { ticket } = await client.createTicket(p1, { title: "Job" });
-      await client.sendTicket(p1, ticket.id, { content: "Do job" });
+      await client.sendTicket(p1, ticket.id, {
+        content: "Do job",
+        target: { kind: "new", assignment: "Do job" },
+      });
       await waitFor(
         () =>
           events.some(

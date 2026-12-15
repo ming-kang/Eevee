@@ -32,11 +32,18 @@ export function ticketReportContent(parts: readonly string[]): UserMessage["cont
 export async function invalidateTicketReportsInTx(
   tx: Tx,
   ticketId: string,
-  options: { readonly keepMessages?: boolean | undefined } = {},
+  options: {
+    readonly keepMessages?: boolean | undefined;
+    readonly conversationId?: number | undefined;
+  } = {},
 ): Promise<SubmissionId[]> {
+  const matches = (source: { ticketId: string; conversationId: number }) =>
+    source.ticketId === ticketId &&
+    (options.conversationId === undefined || source.conversationId === options.conversationId);
   const buffered = await tx.doc(RouterOutboxDoc);
   for (let i = buffered.pending.length - 1; i >= 0; i--) {
-    if (buffered.pending[i]?.ticketId === ticketId) buffered.pending.splice(i, 1);
+    const item = buffered.pending[i];
+    if (item && matches(item)) buffered.pending.splice(i, 1);
   }
   const queued = await tx.doc(InboxDoc, ROOT_CONVERSATION_ID);
   const withdrawn: SubmissionId[] = [];
@@ -46,7 +53,7 @@ export async function invalidateTicketReportsInTx(
       continue;
     const notice = parseNoticeData(item.entry.data);
     if (notice?.type === "ticket_message") {
-      if (notice.ticketId === ticketId && !options.keepMessages) {
+      if (matches(notice) && !options.keepMessages) {
         withdrawn.push(item.id);
         queued.items.splice(i, 1);
       }
@@ -55,7 +62,7 @@ export async function invalidateTicketReportsInTx(
     if (notice?.type !== "ticket_report" && notice?.type !== "ticket_reports") continue;
     const reports = notice.type === "ticket_report" ? [notice] : notice.reports;
     const keptParts = ticketReportParts(reports, item.content).filter(
-      ({ report }) => report.ticketId !== ticketId,
+      ({ report }) => !matches(report),
     );
     if (keptParts.length === reports.length) continue;
     if (!keptParts.length) {

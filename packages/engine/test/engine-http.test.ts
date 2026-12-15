@@ -103,6 +103,10 @@ test("startEngineHttpServer rejects non-127.0.0.1 hosts, serves same-origin requ
           ["POST", "/shutdown"],
           ["POST", "/projects/demo/conversations/router/messages"],
           ["GET", "/projects/demo/tickets/ticket-a1b2c3/tasks/task-1/stream"],
+          ["GET", "/projects/demo/tickets/ticket-a1b2c3/run/entries"],
+          ["GET", "/projects/demo/tickets/ticket-a1b2c3/run/stream"],
+          ["POST", "/projects/demo/tickets/ticket-a1b2c3/run/compact"],
+          ["GET", "/projects/demo/tickets/ticket-a1b2c3/run/tasks/task-1"],
         ] as const) {
           const res = await fetch(`${server.url}/api${path}`, { method });
           assert.equal(res.status, 404, `${method} ${path}`);
@@ -184,7 +188,13 @@ test("GET /api/ready and assertReady enforce workspace, router model/auth, worke
           title: "Draft without worker",
           body: "v1",
         });
-        await assert.rejects(client.sendTicket(projectId, draft.id, { content: "work" }), notReady);
+        await assert.rejects(
+          client.sendTicket(projectId, draft.id, {
+            content: "work",
+            target: { kind: "new", assignment: "work" },
+          }),
+          notReady,
+        );
 
         await client.patchSettings({
           models: {
@@ -199,14 +209,25 @@ test("GET /api/ready and assertReady enforce workspace, router model/auth, worke
         });
         const handle = await engine.openProject(projectId);
         await handle.root.waitForIdle(BACKGROUND_CONTEXT);
-        await assert.rejects(client.sendTicket(projectId, draft.id, { content: "work" }), notReady);
+        await assert.rejects(
+          client.sendTicket(projectId, draft.id, {
+            content: "work",
+            target: { kind: "new", assignment: "work" },
+          }),
+          notReady,
+        );
 
         await client.patchSettings({
           models: { worker: { provider: faux.provider.id, modelId: MODEL_ID } },
         });
         assert.deepEqual(await client.ready(), { ready: true, issues: [] });
         assert.equal(
-          (await client.sendTicket(projectId, draft.id, { content: "work" })).ticket.status,
+          (
+            await client.sendTicket(projectId, draft.id, {
+              content: "work",
+              target: { kind: "new", assignment: "work" },
+            })
+          ).ticket.status,
           "running",
         );
       },
@@ -324,7 +345,10 @@ test("HTTP endpoints satisfy protocol contracts, stream ProjectState (incl. remo
           await client.sendRouterMessage(projectId, { text: "start work" }),
         );
         const { ticket } = await client.createTicket(projectId, { title: "Help out" });
-        await client.sendTicket(projectId, ticket.id, { content: "helper job" });
+        await client.sendTicket(projectId, ticket.id, {
+          content: "helper job",
+          target: { kind: "new", assignment: "helper job" },
+        });
         ticketId = ticket.id;
         await waitFor(() => {
           const hasRouterFinal = convEvents.some(
@@ -561,6 +585,7 @@ test("failed and stopped Tickets resume their run transcript, and failure reache
         const { ticket: draft } = await client.createTicket(projectId, { title: "Flaky" });
         const { ticket: worker } = await client.sendTicket(projectId, draft.id, {
           content: "first attempt",
+          target: { kind: "new", assignment: "first attempt" },
         });
         assert.ok(worker.run);
         await waitFor(
@@ -576,14 +601,18 @@ test("failed and stopped Tickets resume their run transcript, and failure reache
             ),
           "Router receives the failure notice",
         );
-        const resumed = await client.sendTicket(projectId, worker.id, { content: "follow up" });
+        const resumed = await client.sendTicket(projectId, worker.id, {
+          content: "follow up",
+          target: { kind: "continue", conversationId: worker.run.conversationId },
+        });
         assert.equal(resumed.ticket.run?.conversationId, worker.run.conversationId);
         await waitFor(
           async () => (await client.getTicket(projectId, worker.id)).ticket.status === "review",
           "resumed Ticket report",
         );
         const transcript = JSON.stringify(
-          (await client.listTicketRunEntries(projectId, worker.id)).entries,
+          (await client.listTicketRunEntries(projectId, worker.id, worker.run.conversationId))
+            .entries,
         );
         assert.match(transcript, /first attempt/);
         assert.match(transcript, /recovered report/);
@@ -599,17 +628,28 @@ test("failed and stopped Tickets resume their run transcript, and failure reache
           /first attempt/,
         );
 
-        await client.sendTicket(projectId, worker.id, { content: "interrupt me" });
+        await client.sendTicket(projectId, worker.id, {
+          content: "interrupt me",
+          target: { kind: "continue", conversationId: worker.run.conversationId },
+        });
         await waitFor(() => entered, "interruptible Worker turn");
         assert.equal(
-          (await client.updateTicket(projectId, worker.id, { status: "stopped" })).ticket.status,
+          (
+            await client.updateTicket(projectId, worker.id, {
+              status: "stopped",
+              conversationId: worker.run.conversationId,
+            })
+          ).ticket.status,
           "stopping",
         );
         await waitFor(
           async () => (await client.getTicket(projectId, worker.id)).ticket.status === "stopped",
           "Ticket stopped",
         );
-        const afterStop = await client.sendTicket(projectId, worker.id, { content: "after stop" });
+        const afterStop = await client.sendTicket(projectId, worker.id, {
+          content: "after stop",
+          target: { kind: "continue", conversationId: worker.run.conversationId },
+        });
         assert.equal(afterStop.ticket.run?.conversationId, worker.run.conversationId);
         await waitFor(
           async () =>
@@ -685,6 +725,7 @@ test("HTTP validation, compaction no-op, builtin profiles, requestId dedupe, tic
         });
         const { ticket: profiled } = await client.sendTicket(projectId, draft.id, {
           content: "Do work",
+          target: { kind: "new", assignment: "Do work", profile: "Balanced" },
         });
         assert.equal(profiled.run?.profile, "Balanced");
         const reasoning = { ...model, modelId: "reasoning" };
@@ -700,7 +741,10 @@ test("HTTP validation, compaction no-op, builtin profiles, requestId dedupe, tic
               title: "More work",
               profile: "Balanced",
             });
-            await client.sendTicket(projectId, ticket.id, { content: "Do more work" });
+            await client.sendTicket(projectId, ticket.id, {
+              content: "Do more work",
+              target: { kind: "new", assignment: "Do more work", profile: "Balanced" },
+            });
           })(),
           /Unknown model profile "Balanced"/,
         );
@@ -811,7 +855,10 @@ test("HTTP controls: settings patch, project merge and context settings, env val
         );
 
         const { ticket: worker } = await client.createTicket(projectId, { title: "Work item" });
-        await client.sendTicket(projectId, worker.id, { content: "Work item" });
+        await client.sendTicket(projectId, worker.id, {
+          content: "Work item",
+          target: { kind: "new", assignment: "Work item" },
+        });
         await waitFor(async () => {
           const state = await client.getProjectState(projectId);
           return state.tickets[0]?.status === "review";
@@ -1071,7 +1118,12 @@ test("operational logs record lifecycle and runtime events as JSON without sensi
         await client.compactRouter(projectId);
         const start = async (title: string, content: string) => {
           const { ticket } = await client.createTicket(projectId, { title });
-          return (await client.sendTicket(projectId, ticket.id, { content })).ticket;
+          return (
+            await client.sendTicket(projectId, ticket.id, {
+              content,
+              target: { kind: "new", assignment: content },
+            })
+          ).ticket;
         };
         const done = await start("Finish", "Finish the Worker");
         await waitFor(
@@ -1152,12 +1204,17 @@ test("RouteTrie enforces static-before-param precedence regardless of registrati
 });
 
 test("decodeCursor enforces strict Cursor shape and rejects invalid payloads", () => {
-  assert.deepEqual(decodeCursor(encodeCursor({ after: 42, order: "descending" })), {
+  const scope = "project:worker";
+  assert.deepEqual(decodeCursor(encodeCursor({ after: 42, order: "descending" }, scope), scope), {
     after: 42,
     order: "descending",
   });
-  const legacy = Buffer.from(JSON.stringify({ after: 7 }), "utf8").toString("base64url");
-  assert.deepEqual(decodeCursor(legacy), { after: 7 });
+  assert.deepEqual(decodeCursor(encodeCursor({ after: 7 }, scope), scope), { after: 7 });
+  const scoped = encodeCursor({ after: 9, order: "ascending" }, "project:worker");
+  assert.deepEqual(decodeCursor(scoped, "project:worker"), { after: 9, order: "ascending" });
+  assert.throws(() => decodeCursor(scoped, "project:other"), /another conversation/);
+  const unscoped = Buffer.from(JSON.stringify({ after: 7 })).toString("base64url");
+  assert.throws(() => decodeCursor(unscoped, scope), /another conversation/);
   const badPayloads: unknown[] = [
     null,
     [],
@@ -1171,17 +1228,22 @@ test("decodeCursor enforces strict Cursor shape and rejects invalid payloads", (
     { after: "1", order: "ascending" },
     { after: 1, order: "sideways" },
     { after: 1, order: "ascending", extra: true },
+    { after: 1, scope: 1 },
   ];
   for (const payload of badPayloads) {
-    const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+    const cursor =
+      payload && typeof payload === "object" && !Array.isArray(payload)
+        ? { scope, ...payload }
+        : payload;
+    const encoded = Buffer.from(JSON.stringify(cursor), "utf8").toString("base64url");
     assert.throws(
-      () => decodeCursor(encoded),
+      () => decodeCursor(encoded, scope),
       (err: unknown) => err instanceof EngineError && err.status === 400,
     );
   }
   for (const encoded of ["", "not!base64"]) {
     assert.throws(
-      () => decodeCursor(encoded),
+      () => decodeCursor(encoded, scope),
       (err: unknown) => err instanceof EngineError && err.status === 400,
     );
   }

@@ -93,7 +93,12 @@ function applyTicketEvent(ticket: TicketSummary, event: EeveeEvent): TicketSumma
     case "ticket.status": {
       next = { ...next, status: event.data.to };
       if (event.data.to === "running") {
-        next = { ...next, run: { n: event.run ?? next.run?.n ?? 1 }, failedTasks: 0 };
+        next = {
+          ...withoutKey(next, "progress"),
+          ...(event.data.progress && { progress: event.data.progress }),
+          run: { n: event.run ?? next.run?.n ?? 1 },
+          failedTasks: 0,
+        };
       }
       break;
     }

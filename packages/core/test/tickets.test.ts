@@ -208,9 +208,14 @@ test("Router anchors only the first user message of each local calendar day", as
     const ticket = await startTicket(project, { title: "Dates", prompt: "Check date entry" });
     await waitFor(
       async () =>
-        (await project.tickets.entries(ticket.id, { order: "ascending" }, 20)).items.some(
-          (entry) => entry.kind === DATE_ANCHOR_ENTRY_KIND,
-        ),
+        (
+          await project.tickets.entries(
+            ticket.id,
+            ticket.conversationId,
+            { order: "ascending" },
+            20,
+          )
+        ).items.some((entry) => entry.kind === DATE_ANCHOR_ENTRY_KIND),
       "Ticket date anchor entry",
     );
     assert.ok(
@@ -258,7 +263,14 @@ test("opening a project recovers undelivered Ticket reports exactly once", async
           model: [fauxAssistantMessage(text)],
         });
         ticket.status = "running";
-        ticket.run = { n: 1, conversationId: worker.id, cwd: dir, startedAt: 1, updatedAt: 1 };
+        ticket.workers.push({
+          assignment: ticket.title,
+          n: 1,
+          conversationId: worker.id,
+          cwd: dir,
+          startedAt: 1,
+          updatedAt: 1,
+        });
         await finishWorkerRunInTx(
           tx,
           ticket,
@@ -324,7 +336,11 @@ test("sending and stopping Tickets invalidate linked Inbox items and undelivered
     const stop = await startTicket(project, { title: "Stop", prompt: "initial stop worker" });
     const keep = await startTicket(project, { title: "Keep", prompt: "unrelated worker" });
     await waitFor(() => isProjectQuiet(project), "initial reports delivered");
-    await project.tickets.send(stop.id, "hold worker");
+    await project.tickets.send(
+      stop.id,
+      { kind: "continue", conversationId: stop.conversationId },
+      "hold worker",
+    );
     await workerEntered.promise;
     await project.router.send("hold router");
     await routerEntered.promise;
@@ -345,8 +361,13 @@ test("sending and stopping Tickets invalidate linked Inbox items and undelivered
       conversationId,
       answerEntryId,
     });
-    const heading = (ticketId: string) =>
-      ticketReportHeading({ ticketId, run: 1, status: "review" });
+    const heading = (ticket: typeof resume) =>
+      ticketReportHeading({
+        ticketId: ticket.id,
+        conversationId: ticket.conversationId,
+        run: 1,
+        status: "review",
+      });
     const resumedData = reportData(resume.id, resume.conversationId, 9001);
     const stoppedData = reportData(stop.id, stop.conversationId, 9002);
     const keptData = reportData(keep.id, keep.conversationId, 9003);
@@ -355,8 +376,8 @@ test("sending and stopping Tickets invalidate linked Inbox items and undelivered
         admitNotice(tx, project.root, {
           data: { type: "ticket_reports", reports: [resumedData, keptData] },
           content: ticketReportContent([
-            `${heading(resume.id)}\n\nstale resume report`,
-            `${heading(keep.id)}\n\nkeep this report`,
+            `${heading(resume)}\n\nstale resume report`,
+            `${heading(keep)}\n\nkeep this report`,
           ]),
         }),
       BACKGROUND_CONTEXT,
@@ -365,7 +386,7 @@ test("sending and stopping Tickets invalidate linked Inbox items and undelivered
       (tx) =>
         admitNotice(tx, project.root, {
           data: stoppedData,
-          content: `${heading(stop.id)}\n\nstale stop report`,
+          content: `${heading(stop)}\n\nstale stop report`,
         }),
       BACKGROUND_CONTEXT,
     );
@@ -379,8 +400,20 @@ test("sending and stopping Tickets invalidate linked Inbox items and undelivered
       [batchId, stopId],
     );
 
-    await project.tickets.send(resume.id, "resume with new work");
-    assert.equal((await project.tickets.update(stop.id, { status: "stopped" })).status, "stopping");
+    await project.tickets.send(
+      resume.id,
+      { kind: "continue", conversationId: resume.conversationId },
+      "resume with new work",
+    );
+    assert.equal(
+      (
+        await project.tickets.update(stop.id, {
+          status: "stopped",
+          conversationId: stop.conversationId,
+        })
+      ).status,
+      "stopping",
+    );
 
     const inbox = await project.inbox.list();
     assert.deepEqual(
@@ -483,7 +516,11 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, resume,
     assert.equal(manual.run, undefined);
     assert.equal((await project.tickets.list()).length, 1);
 
-    const sent = await project.tickets.send(manual.id, "Check one more thing");
+    const { ticket: sent } = await project.tickets.send(
+      manual.id,
+      { kind: "new", assignment: manual.title },
+      "Check one more thing",
+    );
     assert.equal(sent.status, "running");
     assert.ok(sent.run);
     const boundConversation = await project.harness.conversation(
@@ -522,7 +559,11 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, resume,
       todos: [{ text: "Compare baseline.csv" }],
     });
     assert.equal(verify.todos[0]?.id, "t1");
-    await project.tickets.send(verify.id, "Verify baseline.csv against table 3.2");
+    await project.tickets.send(
+      verify.id,
+      { kind: "new", assignment: verify.title },
+      "Verify baseline.csv against table 3.2",
+    );
     await waitFor(
       async () => (await project.tickets.get(verify.id)).status === "review",
       "Worker progress and report",
@@ -547,7 +588,11 @@ test("Ticket lifecycle: draft, send with brief, Worker progress, review, resume,
     assert.ok(projectSection.includes(primary));
     assert.ok(projectSection.includes(secondary));
 
-    const woken = await project.tickets.send(verify.id, "Check one more thing");
+    const { ticket: woken } = await project.tickets.send(
+      verify.id,
+      { kind: "continue", conversationId: finished.run.conversationId },
+      "Check one more thing",
+    );
     assert.equal(woken.status, "running");
     assert.equal(woken.run?.conversationId, finished.run.conversationId);
     await waitFor(
@@ -607,7 +652,11 @@ test("Ticket profiles persist, clear, and choose the Worker model when the run s
       "precise",
     );
 
-    const started = await project.tickets.send(draft.id, "Start");
+    const { ticket: started } = await project.tickets.send(
+      draft.id,
+      { kind: "new", assignment: draft.title },
+      "Start",
+    );
     assert.equal(started.run?.profile, "precise");
     assert.equal(started.run?.model?.modelId, "faux-2");
     assert.equal((await project.tickets.get(draft.id)).profile, "precise");
@@ -717,7 +766,7 @@ test("blocked reports name open to-dos and the progress blocker exactly once", a
       title: "Need key",
       todos: [{ text: "Get the key" }],
     });
-    await project.tickets.send(first.id, "go");
+    await project.tickets.send(first.id, { kind: "new", assignment: first.title }, "go");
     await waitFor(
       async () => (await project.tickets.get(first.id)).status === "blocked",
       "first blocked",
@@ -726,7 +775,7 @@ test("blocked reports name open to-dos and the progress blocker exactly once", a
       title: "Need key, second",
       todos: [{ text: "Get credentials" }],
     });
-    await project.tickets.send(second.id, "go");
+    await project.tickets.send(second.id, { kind: "new", assignment: second.title }, "go");
     await waitFor(
       async () => (await project.tickets.get(second.id)).status === "blocked",
       "second blocked",

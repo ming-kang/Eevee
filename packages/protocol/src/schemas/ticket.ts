@@ -92,7 +92,7 @@ export type TicketResultsResponse = Static<typeof TicketResultsResponseSchema>;
 export const TicketResultResponseSchema = obj({ result: TicketResultSchema });
 export type TicketResultResponse = Static<typeof TicketResultResponseSchema>;
 
-export const TicketRunSchema = obj({
+const ticketRunFields = {
   n: int({ minimum: 1 }),
   conversationId: int({ minimum: 1 }),
   cwd: str({ minLength: 1 }),
@@ -101,8 +101,17 @@ export const TicketRunSchema = obj({
   failure: opt(RunFailureSummarySchema),
   startedAt: num(),
   updatedAt: num(),
-});
+};
+export const TicketRunSchema = obj(ticketRunFields);
 export type TicketRun = Static<typeof TicketRunSchema>;
+
+export const TicketWorkerSchema = obj({
+  ...ticketRunFields,
+  assignment: str({ minLength: 1 }),
+  progress: opt(str()),
+  outcome: opt(RunOutcomeSchema),
+});
+export type TicketWorker = Static<typeof TicketWorkerSchema>;
 
 const ticketContentFields = {
   title: str({ minLength: 1 }),
@@ -110,7 +119,7 @@ const ticketContentFields = {
   todos: arr(TicketTodoSchema),
   progress: opt(str()),
 };
-export const TicketContentSchema = obj(ticketContentFields);
+export const TicketContentSchema = obj({ ...ticketContentFields, assignment: opt(str()) });
 export type TicketContent = Static<typeof TicketContentSchema>;
 
 export const TicketSchema = obj({
@@ -120,6 +129,7 @@ export const TicketSchema = obj({
   status: TicketStatusSchema,
   report: opt(TicketReportSchema),
   run: opt(TicketRunSchema),
+  workers: arr(TicketWorkerSchema),
   activeTasks: int({ minimum: 0 }),
   failedTasks: int({ minimum: 0 }),
   createdAt: num(),
@@ -142,11 +152,19 @@ export const UpdateTicketRequestSchema = obj({
   todos: opt(arr(TicketTodoInputSchema)),
   profile: opt(nullable(str())),
   status: opt(TicketCloseStatusSchema),
+  conversationId: opt(int({ minimum: 1 })),
   expectedRevision: opt(int({ minimum: 1 })),
 });
 export type UpdateTicketRequest = Static<typeof UpdateTicketRequestSchema>;
 
 export { type SendTicketRequest, SendTicketRequestSchema } from "./conversation.ts";
+
+export const SendTicketResponseSchema = obj({
+  ticket: TicketSchema,
+  conversationId: int({ minimum: 1 }),
+  run: int({ minimum: 1 }),
+});
+export type SendTicketResponse = Static<typeof SendTicketResponseSchema>;
 
 export const TicketResponseSchema = obj({ ticket: TicketSchema });
 export type TicketResponse = Static<typeof TicketResponseSchema>;

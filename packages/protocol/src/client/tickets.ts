@@ -10,6 +10,7 @@ import {
   type CreateTicketRequest,
   DeleteTicketResponseSchema,
   ListTicketsResponseSchema,
+  SendTicketResponseSchema,
   TicketResponseSchema,
   TicketResultResponseSchema,
   TicketResultsResponseSchema,
@@ -28,6 +29,8 @@ export function createTicketsClient(transport: HttpTransport) {
   const base = (projectId: string) => `/projects/${encodeURIComponent(projectId)}/tickets`;
   const path = (projectId: string, ticketId: string) =>
     `${base(projectId)}/${encodeURIComponent(ticketId)}`;
+  const workerPath = (projectId: string, ticketId: string, conversationId: number) =>
+    `${path(projectId, ticketId)}/workers/${conversationId}`;
   return {
     listTickets: (projectId: string, signal?: AbortSignal) =>
       transport.get(base(projectId), ListTicketsResponseSchema, signal),
@@ -46,15 +49,17 @@ export function createTicketsClient(transport: HttpTransport) {
       ticketId: string,
       input: SendTicketRequest,
       signal?: AbortSignal,
-    ) => transport.post(`${path(projectId, ticketId)}/send`, TicketResponseSchema, input, signal),
+    ) =>
+      transport.post(`${path(projectId, ticketId)}/send`, SendTicketResponseSchema, input, signal),
     compactTicket: (
       projectId: string,
       ticketId: string,
+      conversationId: number,
       input?: CompactConversationRequest,
       signal?: AbortSignal,
     ) =>
       transport.post(
-        `${path(projectId, ticketId)}/run/compact`,
+        `${workerPath(projectId, ticketId, conversationId)}/compact`,
         CompactConversationResponseSchema,
         input,
         signal,
@@ -103,15 +108,25 @@ export function createTicketsClient(transport: HttpTransport) {
     listTicketRunEntries: (
       projectId: string,
       ticketId: string,
+      conversationId: number,
       opts?: ListEntriesOptions,
     ): Promise<ListEntriesResponse> =>
-      listConversationEntries(transport, `${path(projectId, ticketId)}/run/entries`, opts),
+      listConversationEntries(
+        transport,
+        `${workerPath(projectId, ticketId, conversationId)}/entries`,
+        opts,
+      ),
     streamTicketRun: (
       projectId: string,
       ticketId: string,
+      conversationId: number,
       opts?: StreamConversationOptions,
     ): AsyncGenerator<ConversationStreamEvent> =>
-      streamConversationView(transport, `${path(projectId, ticketId)}/run/stream`, opts),
+      streamConversationView(
+        transport,
+        `${workerPath(projectId, ticketId, conversationId)}/stream`,
+        opts,
+      ),
   };
 }
 

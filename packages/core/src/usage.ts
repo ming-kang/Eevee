@@ -178,7 +178,9 @@ export async function scanDailyUsageDeltas(
   ]);
   const convIds = new Set<ConversationId>([routerConversationId]);
   for (const ticket of tickets) {
-    if (ticket.run !== undefined) convIds.add(ticket.run.conversationId as ConversationId);
+    for (const worker of ticket.workers) {
+      convIds.add(worker.conversationId as ConversationId);
+    }
   }
 
   const initialCursors = snapshot?.cursors ?? {};
@@ -373,11 +375,15 @@ export async function ticketUsage(
 ): Promise<Record<string, TicketUsageTotals>> {
   const tickets = await listStoredTickets(harness, context);
   const entries = await Promise.all(
-    tickets.map(async ({ id, run }) => {
-      if (run === undefined) return undefined;
-      const doc = await harness.snapshot(UsageDoc, run.conversationId as ConversationId, context);
-      if (doc === undefined) return undefined;
-      const totals = sumUsageTotals([doc.models, doc.tools]);
+    tickets.map(async ({ id, workers }) => {
+      const usage = await Promise.all(
+        workers.map((worker) =>
+          harness.snapshot(UsageDoc, worker.conversationId as ConversationId, context),
+        ),
+      );
+      const totals = sumUsageTotals(
+        usage.flatMap((doc) => (doc === undefined ? [] : [doc.models, doc.tools])),
+      );
       return totals.totalTokens > 0 || totals.cost > 0 ? ([id, totals] as const) : undefined;
     }),
   );
@@ -394,10 +400,10 @@ export async function projectUsage(
     harness.snapshot(UsageDoc, routerConversationId, context),
     listStoredTickets(harness, context).then((tickets) =>
       Promise.all(
-        tickets.flatMap(({ run }) =>
-          run === undefined
-            ? []
-            : [harness.snapshot(UsageDoc, run.conversationId as ConversationId, context)],
+        tickets.flatMap((ticket) =>
+          ticket.workers.map((worker) =>
+            harness.snapshot(UsageDoc, worker.conversationId as ConversationId, context),
+          ),
         ),
       ),
     ),

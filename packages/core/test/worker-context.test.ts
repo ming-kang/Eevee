@@ -75,7 +75,11 @@ test("a 32K Worker reads four files without summarizing each result, then compac
     assert.equal(reads, 4);
     assert.equal(summaries, 0);
     assert.equal((await compactions()).length, 0);
-    await project.tickets.send(ticket.id, `Continue with extra context: ${"x".repeat(60_000)}`);
+    await project.tickets.send(
+      ticket.id,
+      { kind: "continue", conversationId: ticket.conversationId },
+      `Continue with extra context: ${"x".repeat(60_000)}`,
+    );
     await waitFor(() => isProjectQuiet(project), "threshold compaction and report");
     assert.equal(summaries, 1);
     const checkpoints = await compactions();
@@ -157,10 +161,14 @@ for (const variant of ["missing", "present", "oversized"] as const) {
         todos: [{ text: "Verify the CLI" }],
       });
       brief = formatTicketBrief(t);
-      await project.tickets.send(t.id, "Inspect this");
+      const { conversationId } = await project.tickets.send(
+        t.id,
+        { kind: "new", assignment: t.title },
+        "Inspect this",
+      );
       await waitFor(() => isProjectQuiet(project), "initial run");
-      assert.equal((await project.tickets.compact(t.id)).compacted, true);
-      await project.tickets.send(t.id, "Resume here");
+      assert.equal((await project.tickets.compact(t.id, conversationId)).compacted, true);
+      await project.tickets.send(t.id, { kind: "continue", conversationId }, "Resume here");
       await waitFor(() => isProjectQuiet(project), "resume after compact");
       assert.equal(resumed.at(-1), "Resume here");
       const summary = resumed.find((s) => s.includes("Earlier work finished."));
@@ -173,7 +181,12 @@ for (const variant of ["missing", "present", "oversized"] as const) {
         assert.ok(summary?.includes("[ ] t1 Verify the CLI"));
       }
       assert.equal(resumed.filter((m) => m.includes("<ticket ")).length, 1);
-      const { items } = await project.tickets.entries(t.id, { order: "ascending" }, 50);
+      const { items } = await project.tickets.entries(
+        t.id,
+        conversationId,
+        { order: "ascending" },
+        50,
+      );
       assert.equal(items.filter((e) => e.kind === "pi.user").length, 2);
     } finally {
       await f.close();
@@ -201,7 +214,14 @@ for (const native of [false, true]) {
         }
         if (text === "Delegate it") {
           return reply(
-            [call("ticket", { action: "send", ticketId, message: "Check Windows paths." })],
+            [
+              call("ticket", {
+                action: "send",
+                ticketId,
+                target: { kind: "new", assignment: "API" },
+                message: "Check Windows paths.",
+              }),
+            ],
             {
               stopReason: "toolUse",
             },
@@ -231,19 +251,26 @@ for (const native of [false, true]) {
       ticketId = ticket.id;
       await project.router.send("Delegate it");
       await waitFor(() => isProjectQuiet(project), "Router's opening assignment");
-      await project.tickets.send(ticketId, "Old direction.");
+      const [worker] = (await project.tickets.get(ticketId)).workers;
+      assert.ok(worker);
+      const target = { kind: "continue", conversationId: worker.conversationId } as const;
+      await project.tickets.send(ticketId, target, "Old direction.");
       await waitFor(() => isProjectQuiet(project), "old instruction");
-      await project.tickets.send(ticketId, [
+      await project.tickets.send(ticketId, target, [
         { type: "text", text: '<file name="ref" type="text/plain" size="7">\nPAYLOAD\n</file>' },
         { type: "text", text: "Preserve legacy flags." },
       ]);
       await waitFor(() => isProjectQuiet(project), "latest direct correction");
-      if (!native) assert.equal((await project.tickets.compact(ticketId)).compacted, true);
+      if (!native)
+        assert.equal(
+          (await project.tickets.compact(ticketId, target.conversationId)).compacted,
+          true,
+        );
       await project.tickets.update(ticketId, {
         body: "Current API requirement.",
         todos: [{ text: "Check compatibility" }],
       });
-      await project.tickets.send(ticketId, "Continue now");
+      await project.tickets.send(ticketId, target, "Continue now");
       await waitFor(() => isProjectQuiet(project), "continued after lossy summary");
       assert.equal(requests.length, 2);
       for (const users of requests) {

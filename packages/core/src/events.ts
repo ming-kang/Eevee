@@ -16,6 +16,7 @@ import {
   type TicketEventsResponse,
 } from "@eevee/protocol";
 import type { StoredTicket } from "./docs.ts";
+import { currentWorker } from "./ticket-workers.ts";
 
 export type EventsState = { events: EeveeEvent[]; trimmedBefore?: number };
 
@@ -39,6 +40,7 @@ export const EventsDoc = defineDocFamily<EventsState, null>({
 export type RouterOutboxEntry = {
   seq: number;
   ticketId: string;
+  conversationId: number;
   run: number;
   at: number;
   outcome: RunOutcome;
@@ -82,6 +84,7 @@ export type EventDraft = {
     readonly data: EeveeEventOf<T>["data"];
     readonly ticketId?: string;
     readonly run?: number;
+    readonly conversationId?: number;
     readonly rev?: number;
     readonly at?: number;
   };
@@ -175,6 +178,7 @@ export async function appendEvents(
       at: draft.at ?? now,
       ...(draft.ticketId === undefined ? {} : { ticketId: draft.ticketId }),
       ...(draft.run === undefined ? {} : { run: draft.run }),
+      ...(draft.conversationId !== undefined && { conversationId: draft.conversationId }),
       ...(draft.rev === undefined ? {} : { rev: draft.rev }),
       data: JSON.parse(JSON.stringify(data)),
       ...(truncated ? { truncated: true } : {}),
@@ -188,11 +192,12 @@ export async function appendEvents(
       event.type === "run.ended" &&
       (event.data.outcome !== "stopped" || event.data.by === "user")
     ) {
-      if (!event.ticketId || event.run === undefined)
+      if (!event.ticketId || event.run === undefined || event.conversationId === undefined)
         throw new Error("A Worker result requires a Ticket and run.");
       (await tx.doc(RouterOutboxDoc)).pending.push({
         seq,
         ticketId: event.ticketId,
+        conversationId: event.conversationId,
         run: event.run,
         at: event.at,
         outcome: event.data.outcome,
@@ -212,10 +217,11 @@ export function ticketEvent(
   draft: TicketEventDraft,
   options: { readonly revised?: boolean; readonly at?: number } = {},
 ): EventDraft {
+  const worker = currentWorker(ticket);
   return {
     ...draft,
     ticketId: ticket.id,
-    ...(ticket.run === undefined ? {} : { run: ticket.run.n }),
+    ...(worker && { run: worker.n, conversationId: worker.conversationId }),
     ...(options.revised === true ? { rev: ticket.revision, at: ticket.updatedAt } : {}),
     ...(options.at === undefined ? {} : { at: options.at }),
   } as EventDraft;

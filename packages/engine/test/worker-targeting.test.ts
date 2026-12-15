@@ -1,0 +1,399 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  type FauxResponseFactory,
+  fauxAssistantMessage,
+  fauxToolCall,
+} from "@earendil-works/pi-ai";
+import type { SendTicketRequest } from "@eevee/protocol";
+import {
+  type ConversationStreamEvent,
+  EeveeApiError,
+  type EeveeClient,
+  type TaskOwner,
+} from "@eevee/protocol/client";
+import { lastMessage, messageText, waitFor, withTestEngine } from "./helpers.ts";
+
+function isApiError(status: number, code?: string): (error: unknown) => boolean {
+  return (error) =>
+    error instanceof EeveeApiError &&
+    error.status === status &&
+    (code === undefined || error.error.code === code);
+}
+
+test("Ticket-level messages address the Router, preserve the reference on retry and never dispatch a Worker", async () => {
+  const inputs: string[] = [];
+  await withTestEngine(
+    async ({ client, dir }) => {
+      const {
+        project: { id },
+      } = await client.createProject({ workspaces: [dir], title: "Board" });
+      const { ticket } = await client.createTicket(id, { title: 'Change "direction"' });
+      const message = {
+        ticket: { ticketId: ticket.id },
+        text: "Keep the first draft.",
+        requestId: "send-ticket-to-router",
+      };
+      const sent = await client.sendRouterMessage(id, message);
+      await waitFor(() => inputs.length === 1, "Router saw the Ticket reference");
+      assert.equal(
+        inputs[0],
+        `<ticket id="${ticket.id}" title="Change &quot;direction&quot;"></ticket>\n\nKeep the first draft.`,
+      );
+      const replay = await client.sendRouterMessage(id, message);
+      assert.equal(replay.submissionId, sent.submissionId);
+      assert.equal(replay.deduplicated, true);
+      await assert.rejects(
+        client.sendRouterMessage(id, { ...message, ticket: { ticketId: "tk-aaaaaaaa" } }),
+        isApiError(422, "idempotency_mismatch"),
+      );
+      await assert.rejects(
+        client.sendRouterMessage(id, {
+          ...message,
+          requestId: "missing-ticket",
+          ticket: { ticketId: "tk-aaaaaaaa" },
+        }),
+        isApiError(404, "ticket_not_found"),
+      );
+      assert.deepEqual((await client.getTicket(id, ticket.id)).ticket.workers, []);
+      assert.equal(inputs.length, 1);
+    },
+    {
+      responseFactory: (ctx) => {
+        const last = lastMessage(ctx);
+        if (last) inputs.push(messageText(last));
+        return fauxAssistantMessage("Okay.");
+      },
+    },
+  );
+});
+
+function owner(ticketId: string, conversationId: number): TaskOwner {
+  return { kind: "ticket", ticketId, conversationId };
+}
+
+function entriesTranscript(events: readonly ConversationStreamEvent[]): string {
+  return events
+    .flatMap((event) =>
+      event.type === "snapshot" || event.type === "patch" ? event.view.entries : [],
+    )
+    .map((entry) => JSON.stringify(entry))
+    .join("\n");
+}
+
+async function readAllEntries(
+  client: EeveeClient,
+  projectId: string,
+  ticketId: string,
+  conversationId: number,
+): Promise<string> {
+  const entries: unknown[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await client.listTicketRunEntries(projectId, ticketId, conversationId, {
+      order: "ascending",
+      limit: 2,
+      ...(cursor === undefined ? {} : { cursor }),
+    });
+    entries.push(...page.entries);
+    assert.ok(page.entries.every((entry) => entry.conversationId === conversationId));
+    cursor = page.nextCursor;
+  } while (cursor !== undefined);
+  return JSON.stringify(entries);
+}
+
+test("identical Worker ids in two projects do not share cursors, receipts or messages", async () => {
+  await withTestEngine(
+    async ({ client, dir }) => {
+      const dispatch = async (title: string) => {
+        const { project } = await client.createProject({ title, workspaces: [dir] });
+        const { ticket } = await client.createTicket(project.id, { title });
+        const { conversationId } = await client.sendTicket(project.id, ticket.id, {
+          target: { kind: "new", assignment: title },
+          content: title,
+          requestId: "same-request",
+        });
+        await waitFor(
+          async () => (await client.getTicket(project.id, ticket.id)).ticket.status === "review",
+          `report for ${title}`,
+        );
+        return [project.id, ticket.id, conversationId] as const;
+      };
+      const a = await dispatch("Only in Alice");
+      const b = await dispatch("Only in Bob");
+      assert.equal(a[2], b[2]);
+      const page = await client.listTicketRunEntries(...a, { limit: 1 });
+      assert.ok(page.nextCursor);
+      await assert.rejects(
+        client.listTicketRunEntries(...b, { limit: 1, cursor: page.nextCursor }),
+        isApiError(400, "invalid_query"),
+      );
+      const text = await readAllEntries(client, ...b);
+      assert.match(text, /Only in Bob/);
+      assert.doesNotMatch(text, /Only in Alice/);
+    },
+    { responseFactory: () => fauxAssistantMessage("Done.") },
+  );
+});
+
+test("HTTP Worker targeting preserves A1 B2 A3 bindings, retries, streams, cursors, tasks, and stop ownership", async () => {
+  const holdA = Promise.withResolvers<void>();
+  let holdingA = false;
+  const responseFactory: FauxResponseFactory = async (context) => {
+    const last = lastMessage(context);
+    const text = last === undefined ? "" : messageText(last);
+    if (text.startsWith("Ticket tk-")) return fauxAssistantMessage("Router acknowledged.");
+    if (last?.role === "toolResult" && last.toolName === "bash") {
+      return fauxAssistantMessage("A3 report");
+    }
+    if (text.endsWith("A1")) return fauxAssistantMessage("A1 report");
+    if (text.endsWith("B2")) return fauxAssistantMessage("B2 report");
+    if (last?.role === "user" && text.startsWith("Background task task-1 completed")) {
+      return fauxAssistantMessage("A3 report");
+    }
+    if (last?.role === "user" && text.includes("A3 task")) {
+      const nodeBin = JSON.stringify(process.execPath.replace(/\\/g, "/"));
+      return fauxAssistantMessage(
+        [
+          fauxToolCall("bash", {
+            command: `${nodeBin} -e 'console.log("worker-a-task")'`,
+            background: true,
+          }),
+        ],
+        { stopReason: "toolUse" },
+      );
+    }
+    if (last?.role === "user" && text.includes("hold A")) {
+      holdingA = true;
+      await holdA.promise;
+      return fauxAssistantMessage("", { stopReason: "aborted" });
+    }
+    return fauxAssistantMessage(`Unexpected input: ${last?.role}:${text}`);
+  };
+
+  await withTestEngine(
+    async ({ client, dir }) => {
+      const projectId = (await client.createProject({ workspaces: [dir], title: "Workers" }))
+        .project.id;
+      const ticketId = (await client.createTicket(projectId, { title: "A B A" })).ticket.id;
+      const aInput: SendTicketRequest = {
+        content: "A1",
+        target: { kind: "new", assignment: "Worker A" },
+        requestId: "new-a-1",
+      };
+      const aAbort = new AbortController();
+      const bAbort = new AbortController();
+      const aEvents: ConversationStreamEvent[] = [];
+      const bEvents: ConversationStreamEvent[] = [];
+      const loops: Promise<void>[] = [];
+      try {
+        const [a1, duplicate] = await Promise.all([
+          client.sendTicket(projectId, ticketId, aInput),
+          client.sendTicket(projectId, ticketId, aInput),
+        ]);
+        assert.equal(a1.run, 1);
+        assert.equal(duplicate.run, 1);
+        assert.equal(a1.conversationId, duplicate.conversationId);
+        const aId = a1.conversationId;
+        await waitFor(
+          async () =>
+            (await client.getTicket(projectId, ticketId)).ticket.report?.text === "A1 report",
+          "A1 report",
+        );
+
+        loops.push(
+          (async () => {
+            for await (const event of client.streamTicketRun(projectId, ticketId, aId, {
+              signal: aAbort.signal,
+            })) {
+              aEvents.push(event);
+            }
+          })(),
+        );
+        await waitFor(() => aEvents.some((event) => event.type === "snapshot"), "A snapshot");
+
+        const b2 = await client.sendTicket(projectId, ticketId, {
+          content: "B2",
+          target: { kind: "new", assignment: "Worker B" },
+        });
+        const bId = b2.conversationId;
+        assert.equal(b2.run, 2);
+        assert.notEqual(aId, bId);
+        await waitFor(
+          async () =>
+            (await client.getTicket(projectId, ticketId)).ticket.report?.text === "B2 report",
+          "B2 report",
+        );
+        loops.push(
+          (async () => {
+            for await (const event of client.streamTicketRun(projectId, ticketId, bId, {
+              signal: bAbort.signal,
+            })) {
+              bEvents.push(event);
+            }
+          })(),
+        );
+        await waitFor(() => bEvents.some((event) => event.type === "snapshot"), "B snapshot");
+
+        const a3 = await client.sendTicket(projectId, ticketId, {
+          content: "A3 task",
+          target: { kind: "continue", conversationId: aId },
+        });
+        assert.equal(a3.run, 3);
+        assert.equal(a3.conversationId, aId);
+        await waitFor(
+          async () => (await client.getTicket(projectId, ticketId)).ticket.status === "review",
+          "A3 completion",
+        );
+        const current = (await client.getTicket(projectId, ticketId)).ticket;
+        assert.equal(current.report?.text, "A3 report");
+        assert.deepEqual(
+          current.workers.map((worker) => [worker.conversationId, worker.n, worker.assignment]),
+          [
+            [aId, 3, "Worker A"],
+            [bId, 2, "Worker B"],
+          ],
+        );
+        assert.equal(current.run?.conversationId, aId);
+        assert.equal(current.run?.n, 3);
+
+        const replay = await client.sendTicket(projectId, ticketId, {
+          ...aInput,
+          target: { assignment: "Worker A", kind: "new" as const },
+        });
+        assert.equal(replay.conversationId, aId);
+        assert.equal(replay.run, 1);
+        assert.equal(replay.ticket.run?.n, 3);
+        await assert.rejects(
+          client.sendTicket(projectId, ticketId, {
+            ...aInput,
+            target: { kind: "continue", conversationId: bId },
+          }),
+          isApiError(422, "idempotency_mismatch"),
+        );
+        await assert.rejects(
+          client.sendTicket(projectId, ticketId, {
+            content: "missing Worker",
+            target: { kind: "continue", conversationId: 999999 },
+          }),
+          isApiError(404, "ticket_not_found"),
+        );
+
+        const aEntries = await readAllEntries(client, projectId, ticketId, aId);
+        const bEntries = await readAllEntries(client, projectId, ticketId, bId);
+        assert.match(aEntries, /A1/);
+        assert.match(aEntries, /A3 task/);
+        assert.doesNotMatch(aEntries, /B2/);
+        assert.match(bEntries, /B2/);
+        assert.doesNotMatch(bEntries, /A1|A3 task/);
+        const aFirstPage = await client.listTicketRunEntries(projectId, ticketId, aId, {
+          order: "ascending",
+          limit: 1,
+        });
+        assert.ok(aFirstPage.nextCursor);
+        await assert.rejects(
+          client.listTicketRunEntries(projectId, ticketId, bId, {
+            order: "ascending",
+            limit: 1,
+            cursor: aFirstPage.nextCursor,
+          }),
+          isApiError(400),
+        );
+
+        await waitFor(() => entriesTranscript(aEvents).includes("A3 report"), "A stream resumes A");
+        const aTranscript = entriesTranscript(aEvents);
+        const bTranscript = entriesTranscript(bEvents);
+        assert.match(aTranscript, /A1/);
+        assert.match(aTranscript, /A3 report/);
+        assert.doesNotMatch(aTranscript, /B2/);
+        assert.match(bTranscript, /B2 report/);
+        assert.doesNotMatch(bTranscript, /A1|A3 report/);
+
+        const otherTicketId = (await client.createTicket(projectId, { title: "Other" })).ticket.id;
+        await assert.rejects(
+          client.listTicketRunEntries(projectId, otherTicketId, aId),
+          isApiError(404, "ticket_not_found"),
+        );
+        await assert.rejects(
+          client.sendTicket(projectId, otherTicketId, {
+            content: "wrong Ticket",
+            target: { kind: "continue", conversationId: aId },
+          }),
+          isApiError(404, "ticket_not_found"),
+        );
+        await assert.rejects(
+          async () => {
+            for await (const _event of client.streamTicketRun(projectId, otherTicketId, aId)) {
+            }
+          },
+          isApiError(404, "ticket_not_found"),
+        );
+
+        const aOwner = owner(ticketId, aId);
+        const bOwner = owner(ticketId, bId);
+        await waitFor(async () => {
+          const projectTasks = await client.listProjectTasks(projectId, { limit: 100 });
+          return projectTasks.tasks.some(
+            (task) => task.id === "task-1" && task.conversationId === aId,
+          );
+        }, "project task carries Worker A conversation");
+        assert.equal((await client.listTasks(projectId, bOwner)).tasks.length, 0);
+        assert.match(
+          (await client.readTask(projectId, aOwner, "task-1")).output.text,
+          /worker-a-task/,
+        );
+        await assert.rejects(
+          client.readTask(projectId, bOwner, "task-1"),
+          isApiError(404, "task_not_found"),
+        );
+        await assert.rejects(
+          client.killTask(projectId, bOwner, "task-1"),
+          isApiError(404, "task_not_found"),
+        );
+        await assert.rejects(
+          async () => {
+            for await (const _event of client.streamTask(projectId, bOwner, "task-1")) {
+            }
+          },
+          isApiError(404, "task_not_found"),
+        );
+
+        await client.sendTicket(projectId, ticketId, {
+          content: "hold A",
+          target: { kind: "continue", conversationId: aId },
+        });
+        await waitFor(() => holdingA, "A held for stop ownership");
+        try {
+          await assert.rejects(
+            client.updateTicket(projectId, ticketId, {
+              status: "stopped",
+              conversationId: bId,
+            }),
+            isApiError(409, "ticket_busy"),
+          );
+          assert.equal(
+            (
+              await client.updateTicket(projectId, ticketId, {
+                status: "stopped",
+                conversationId: aId,
+              })
+            ).ticket.status,
+            "stopping",
+          );
+        } finally {
+          holdA.resolve();
+        }
+        await waitFor(
+          async () => (await client.getTicket(projectId, ticketId)).ticket.status === "stopped",
+          "targeted Worker stopped",
+        );
+      } finally {
+        holdA.resolve();
+        aAbort.abort();
+        bAbort.abort();
+        await Promise.allSettled(loops);
+      }
+    },
+    { responseFactory },
+  );
+});

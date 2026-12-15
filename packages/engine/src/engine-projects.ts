@@ -67,6 +67,7 @@ import {
   type SendMessageRequest,
   type SendRouterMessageResponse,
   type SendTicketRequest,
+  type SendTicketResponse,
   type TicketEventsQuery,
   type TicketEventsResponse,
   type TicketResponse,
@@ -176,10 +177,11 @@ export type ProjectsHandle = {
     projectId: string,
     ticketId: string,
     input: SendTicketRequest,
-  ): Promise<TicketResponse>;
+  ): Promise<SendTicketResponse>;
   compactTicket(
     projectId: string,
     ticketId: string,
+    conversationId: number,
     input?: CompactConversationRequest,
   ): Promise<CompactConversationResponse>;
   deleteTicket(
@@ -193,11 +195,13 @@ export type ProjectsHandle = {
   listTicketEntries(
     projectId: string,
     ticketId: string,
+    conversationId: number,
     params?: ListEntriesParams,
   ): Promise<ListEntriesResponse>;
   watchTicket(
     projectId: string,
     ticketId: string,
+    conversationId: number,
     context?: Context,
     window?: ConversationWindow,
   ): Promise<ConversationWatch>;
@@ -253,21 +257,28 @@ function toEntryRecordPayload(entry: EntryRecord): EntryRecordPayload {
   };
 }
 
-function toEntriesPage(page: Page<EntryRecord, Cursor>): ListEntriesResponse {
+function entriesScope(projectId: string, conversationId: "router" | number): string {
+  return JSON.stringify([projectId, conversationId]);
+}
+
+function toEntriesPage(page: Page<EntryRecord, Cursor>, scope: string): ListEntriesResponse {
   return {
     entries: page.items.map(toEntryRecordPayload),
-    ...(page.next === undefined ? {} : { nextCursor: encodeCursor(page.next) }),
+    ...(page.next === undefined ? {} : { nextCursor: encodeCursor(page.next, scope) }),
   };
 }
 
-function prepareEntriesQuery(params: ListEntriesParams): {
+function prepareEntriesQuery(
+  params: ListEntriesParams,
+  scope: string,
+): {
   readonly query: Omit<EntryQuery, "conversationId">;
   readonly limit: number;
   readonly cursor: ReturnType<typeof decodeCursor> | undefined;
 } {
   const validated = parseQueryParams(EntriesQuerySchema, params);
   const limit = validated.limit ?? 50;
-  const cursor = validated.cursor === undefined ? undefined : decodeCursor(validated.cursor);
+  const cursor = validated.cursor === undefined ? undefined : decodeCursor(validated.cursor, scope);
   const query: Omit<EntryQuery, "conversationId"> = {
     ...(validated.order === undefined ? {} : { order: validated.order }),
     ...(validated.minEntryId === undefined ? {} : { minEntryId: validated.minEntryId as EntryId }),
@@ -305,6 +316,7 @@ function canonicalJson(value: unknown): string {
 export function submissionFingerprint(input: SendMessageRequest): string {
   const payload = {
     text: input.text ?? "",
+    ticket: input.ticket,
     attachments: input.attachments ?? [],
     mode: input.mode ?? "steer",
   };
@@ -315,6 +327,22 @@ function messageRequest(input: SendMessageRequest) {
   return input.requestId === undefined
     ? undefined
     : { requestId: input.requestId, fingerprint: submissionFingerprint(input) };
+}
+
+export function ticketSubmissionFingerprint(input: SendTicketRequest): string {
+  const payload = {
+    text: input.content ?? "",
+    target: input.target,
+    attachments: input.attachments ?? [],
+    mode: input.mode ?? "steer",
+  };
+  return createHash("sha256").update(canonicalJson(payload)).digest("hex");
+}
+
+function ticketMessageRequest(input: SendTicketRequest) {
+  return input.requestId === undefined
+    ? undefined
+    : { requestId: input.requestId, fingerprint: ticketSubmissionFingerprint(input) };
 }
 
 function submissionResponse(result: RouterSubmissionResult): SendRouterMessageResponse {
@@ -533,6 +561,7 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
         inProject(deps, projectId, (handle) =>
           handle.router.send(content, BACKGROUND_CONTEXT, {
             mode,
+            ...(input.ticket && { ticket: input.ticket }),
             ...(request === undefined ? {} : { request }),
           }),
         ),
@@ -579,10 +608,14 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
     },
 
     listRouterEntries: guardAsync(assertOpen, async (projectId, params = {}) => {
-      const { query, limit, cursor } = prepareEntriesQuery(params);
+      const scope = entriesScope(projectId, "router");
+      const { query, limit, cursor } = prepareEntriesQuery(params, scope);
       return inProject(deps, projectId, async (handle) =>
         blobsFor(projectId).project(
-          toEntriesPage(await handle.router.entries(query, limit, cursor, BACKGROUND_CONTEXT)),
+          toEntriesPage(
+            await handle.router.entries(query, limit, cursor, BACKGROUND_CONTEXT),
+            scope,
+          ),
         ),
       );
     }),
@@ -619,26 +652,33 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
       inProject(deps, projectId, async (handle) => ({
         ticket: await handle.tickets.update(id, input),
       })),
-    sendTicket: (projectId, id, { content = "", ...options }) =>
+    sendTicket: (projectId, id, input) =>
       inputQueue.enqueue(`${projectId}:${id}`, () =>
         inProject(deps, projectId, async (handle) => {
-          const message = { text: content, ...options };
-          const request = messageRequest(message);
-          if (request && (await handle.tickets.submitted(id, request))) {
-            return { ticket: await handle.tickets.get(id) };
+          const { content = "", target, ...options } = input;
+          const request = ticketMessageRequest(input);
+          if (request) {
+            const receipt = await handle.tickets.submitted(id, target, request);
+            if (receipt) return receipt;
           }
-          const prepared = await prepareMessageContent(deps, projectId, message);
-          return {
-            ticket: await handle.tickets.send(id, prepared, BACKGROUND_CONTEXT, {
-              mode: message.mode ?? "steer",
-              ...(request ? { request } : {}),
-            }),
-          };
+          const prepared = await prepareMessageContent(deps, projectId, {
+            text: content,
+            ...options,
+          });
+          return handle.tickets.send(id, target, prepared, BACKGROUND_CONTEXT, {
+            mode: input.mode ?? "steer",
+            ...(request ? { request } : {}),
+          });
         }),
       ),
-    compactTicket: (projectId, id, input) =>
+    compactTicket: (projectId, id, conversationId, input) =>
       inProject(deps, projectId, (handle) =>
-        handle.tickets.compact(id, input?.instructions?.trim() || undefined, BACKGROUND_CONTEXT),
+        handle.tickets.compact(
+          id,
+          conversationId,
+          input?.instructions?.trim() || undefined,
+          BACKGROUND_CONTEXT,
+        ),
       ),
     deleteTicket: (projectId, id, input) =>
       inProject(deps, projectId, async (handle) => ({
@@ -650,19 +690,33 @@ export function createProjectsHandle(deps: ProjectOpsDeps): ProjectsHandle {
     listInbox: (projectId) =>
       inProject(deps, projectId, async (handle) => ({ inbox: await handle.inbox.list() })),
 
-    listTicketEntries: guardAsync(assertOpen, async (projectId, ticketId, params = {}) => {
-      const { query, limit, cursor } = prepareEntriesQuery(params);
-      return inProject(deps, projectId, async (handle) =>
-        blobsFor(projectId).project(
-          toEntriesPage(
-            await handle.tickets.entries(ticketId, query, limit, cursor, BACKGROUND_CONTEXT),
+    listTicketEntries: guardAsync(
+      assertOpen,
+      async (projectId, ticketId, conversationId, params = {}) => {
+        const scope = entriesScope(projectId, conversationId);
+        const { query, limit, cursor } = prepareEntriesQuery(params, scope);
+        return inProject(deps, projectId, async (handle) =>
+          blobsFor(projectId).project(
+            toEntriesPage(
+              await handle.tickets.entries(
+                ticketId,
+                conversationId,
+                query,
+                limit,
+                cursor,
+                BACKGROUND_CONTEXT,
+              ),
+              scope,
+            ),
           ),
-        ),
-      );
-    }),
+        );
+      },
+    ),
 
-    watchTicket: (projectId, ticketId, context = BACKGROUND_CONTEXT, window) =>
-      inProject(deps, projectId, (handle) => handle.tickets.watch(ticketId, context, window)),
+    watchTicket: (projectId, ticketId, conversationId, context = BACKGROUND_CONTEXT, window) =>
+      inProject(deps, projectId, (handle) =>
+        handle.tickets.watch(ticketId, conversationId, context, window),
+      ),
 
     listProjectTasks: guardAsync(assertOpen, async (projectId, options) => {
       const validated =

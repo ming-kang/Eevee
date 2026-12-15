@@ -29,13 +29,3 @@ export function assertFingerprint(receipt: SubmissionRequest, fingerprint: strin
     );
   }
 }
-
-export function wasSubmitted(
-  receipts: readonly MessageReceipt[] | undefined,
-  request: SubmissionRequest,
-): boolean {
-  const receipt = receipts?.find((item) => item.requestId === request.requestId);
-  if (!receipt) return false;
-  assertFingerprint(receipt, request.fingerprint);
-  return true;
-}

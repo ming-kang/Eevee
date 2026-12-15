@@ -40,6 +40,7 @@ import type {
   ProjectTaskItem,
   RestoreRouterInputsResponse,
   RouterSummary,
+  SendTicketResponse,
   Ticket,
   TicketEventsResponse,
   TicketResult,
@@ -50,8 +51,9 @@ import type {
   TodaySummary,
   TodayTodoState,
   UpdateTicketRequest,
+  WorkerTarget,
 } from "@eevee/protocol";
-import { type RouterSubmissionReceipt, readInboxItems, TicketRunDoc } from "./docs.ts";
+import { type RouterSubmissionReceipt, readInboxItems } from "./docs.ts";
 import type { ProjectEventListener } from "./event-feed.ts";
 import {
   answerInboxItem,
@@ -76,7 +78,7 @@ export {
 
 import { readTicketEvents } from "./events.ts";
 import type { MemoryIndex } from "./memory/records.ts";
-import { type MessageSendOptions, type SubmissionRequest, wasSubmitted } from "./submissions.ts";
+import type { MessageSendOptions, SubmissionRequest } from "./submissions.ts";
 import {
   killTask,
   type ListTasksOptions,
@@ -86,6 +88,7 @@ import {
   subscribeTaskStream,
   type TaskOwner,
 } from "./task-ops.ts";
+import { submittedTicket } from "./ticket-dispatch.ts";
 import { deleteTicket, listTickets, markTicketSeen, readTicket } from "./ticket-ops.ts";
 import { listTicketResults, readTicketResult } from "./ticket-results.ts";
 import { editToday, listTodaySummaries, readTodayPage, searchToday } from "./today-ops.ts";
@@ -185,13 +188,20 @@ export type ProjectTicketsHandle = {
   update(ticketId: string, input: UpdateTicketRequest, context?: Context): Promise<Ticket>;
   send(
     ticketId: string,
+    target: WorkerTarget,
     content: UserInput,
     context?: Context,
     options?: MessageSendOptions,
-  ): Promise<Ticket>;
-  submitted(ticketId: string, request: SubmissionRequest, context?: Context): Promise<boolean>;
+  ): Promise<SendTicketResponse>;
+  submitted(
+    ticketId: string,
+    target: WorkerTarget,
+    request: SubmissionRequest,
+    context?: Context,
+  ): Promise<SendTicketResponse | undefined>;
   compact(
     ticketId: string,
+    conversationId: number,
     instructions?: string,
     context?: Context,
   ): Promise<CompactConversationResponse>;
@@ -204,6 +214,7 @@ export type ProjectTicketsHandle = {
   ): Promise<TicketEventsResponse>;
   entries(
     ticketId: string,
+    conversationId: number,
     query: Omit<EntryQuery, "conversationId">,
     limit: number,
     cursor?: Cursor,
@@ -211,11 +222,13 @@ export type ProjectTicketsHandle = {
   ): Promise<Page<EntryRecord, Cursor>>;
   watch(
     ticketId: string,
+    conversationId: number,
     context?: Context,
     window?: ConversationWindow,
   ): Promise<ConversationWatch>;
   observe(
     ticketId: string,
+    conversationId: number,
     observer: Observer<ConversationView>,
     context?: Context,
     window?: ConversationWindow,
@@ -328,29 +341,40 @@ export async function openProject(storage: Storage, deps: OpenProjectDeps): Prom
     create: (input, context = BACKGROUND_CONTEXT) => runtime.createTicket(input, context),
     update: (ticketId, input, context = BACKGROUND_CONTEXT) =>
       runtime.updateTicket(ticketId, input, context, { by: "user" }),
-    send: (ticketId, content, context = BACKGROUND_CONTEXT, options) =>
-      runtime.sendTicket(ticketId, content, context, { ...options, by: "user" }),
-    submitted: async (ticketId, request, context = BACKGROUND_CONTEXT) =>
-      wasSubmitted((await harness.snapshot(TicketRunDoc, ticketId, context))?.receipts, request),
-    compact: async (ticketId, instructions, context = BACKGROUND_CONTEXT) =>
-      compact(await runtime.resolveTicketConversation(ticketId, context), instructions, context),
+    send: (ticketId, target, content, context = BACKGROUND_CONTEXT, options) =>
+      runtime.sendTicket(ticketId, target, content, context, { ...options, by: "user" }),
+    submitted: (ticketId, target, request, context = BACKGROUND_CONTEXT) =>
+      submittedTicket(harness, ticketId, target, request, context),
+    compact: async (ticketId, conversationId, instructions, context = BACKGROUND_CONTEXT) =>
+      compact(
+        await runtime.resolveTicketConversation(ticketId, conversationId, context),
+        instructions,
+        context,
+      ),
     delete: (ticketId, context = BACKGROUND_CONTEXT, input) =>
       deleteTicket(harness, ticketId, context, input),
     markSeen: (ticketId, context = BACKGROUND_CONTEXT) =>
       markTicketSeen(harness, ticketId, context),
     events: (ticketId, options = {}, context = BACKGROUND_CONTEXT) =>
       readTicketEvents(harness, ticketId, options, context),
-    entries: async (ticketId, query, limit, cursor, context = BACKGROUND_CONTEXT) =>
-      (await runtime.resolveTicketConversation(ticketId, context)).entries(
+    entries: async (ticketId, conversationId, query, limit, cursor, context = BACKGROUND_CONTEXT) =>
+      (await runtime.resolveTicketConversation(ticketId, conversationId, context)).entries(
         query,
         limit,
         cursor,
         context,
       ),
-    watch: async (ticketId, context = BACKGROUND_CONTEXT, window) =>
-      (await runtime.resolveTicketConversation(ticketId, context)).watch(context, window),
-    observe: async (ticketId, observer, context = BACKGROUND_CONTEXT, window) => {
-      const conversation = await runtime.resolveTicketConversation(ticketId, context);
+    watch: async (ticketId, conversationId, context = BACKGROUND_CONTEXT, window) =>
+      (await runtime.resolveTicketConversation(ticketId, conversationId, context)).watch(
+        context,
+        window,
+      ),
+    observe: async (ticketId, conversationId, observer, context = BACKGROUND_CONTEXT, window) => {
+      const conversation = await runtime.resolveTicketConversation(
+        ticketId,
+        conversationId,
+        context,
+      );
       return harness.observeConversation(conversation.id, observer, context, window);
     },
   };

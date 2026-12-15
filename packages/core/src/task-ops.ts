@@ -25,6 +25,7 @@ import {
 import type { ProjectTaskItem, TaskCancelReason, TaskListStatusFilter } from "@eevee/protocol";
 import { ProjectError } from "./errors.ts";
 import { listStoredTickets, readStoredTicket } from "./ticket-ops.ts";
+import { requireWorker } from "./ticket-workers.ts";
 
 export type ListTasksOptions = {
   readonly status?: TaskListStatusFilter;
@@ -33,7 +34,11 @@ export type ListTasksOptions = {
 
 export type TaskOwner =
   | { readonly kind: "router" }
-  | { readonly kind: "ticket"; readonly ticketId: string };
+  | {
+      readonly kind: "ticket";
+      readonly ticketId: string;
+      readonly conversationId: number;
+    };
 
 export type ResolvedTask = {
   readonly label: string;
@@ -45,12 +50,13 @@ async function resolveOwner(
   reader: DocumentReader,
   owner: TaskOwner,
   context: Context,
-): Promise<{ readonly label: string; readonly conversationId: ConversationId | undefined }> {
+): Promise<{ readonly label: string; readonly conversationId: ConversationId }> {
   if (owner.kind === "router") return { label: "Router", conversationId: ROOT_CONVERSATION_ID };
   const ticket = await readStoredTicket(reader, owner.ticketId, context);
+  const worker = requireWorker(ticket, owner.conversationId);
   return {
     label: `Ticket ${ticket.id}`,
-    conversationId: ticket.run?.conversationId as ConversationId | undefined,
+    conversationId: worker.conversationId as ConversationId,
   };
 }
 
@@ -91,12 +97,9 @@ export async function resolveTask(
   context: Context = BACKGROUND_CONTEXT,
 ): Promise<ResolvedTask> {
   const { label, conversationId } = await resolveOwner(reader, owner, context);
-  const tasks =
-    conversationId === undefined
-      ? []
-      : await listConversationTasks(reader, conversationId, context);
+  const tasks = await listConversationTasks(reader, conversationId, context);
   const resolution = resolveTaskId(tasks, taskId);
-  if (conversationId === undefined || resolution.kind === "not_found") {
+  if (resolution.kind === "not_found") {
     throw new ProjectError("task_not_found", `Unknown task ${taskId} on ${label}`);
   }
   if (resolution.kind === "ambiguous") {
@@ -116,7 +119,6 @@ export async function listTasks(
   taskManager?: TaskManager,
 ): Promise<readonly BackgroundTaskRecord[]> {
   const { conversationId } = await resolveOwner(reader, owner, context);
-  if (conversationId === undefined) return [];
   const rawTasks = await listConversationTasks(reader, conversationId, context);
   const tasks =
     taskManager === undefined
@@ -133,9 +135,10 @@ export async function projectTaskOwners(
   return [
     { conversationId: ROOT_CONVERSATION_ID },
     ...tickets.flatMap((ticket) =>
-      ticket.run === undefined
-        ? []
-        : [{ conversationId: ticket.run.conversationId as ConversationId, ticketId: ticket.id }],
+      ticket.workers.map((worker) => ({
+        conversationId: worker.conversationId as ConversationId,
+        ticketId: ticket.id,
+      })),
     ),
   ];
 }
@@ -155,9 +158,11 @@ export async function listProjectTasks(
           taskManager === undefined
             ? task
             : taskManager.overlayLastOutputAt(owner.conversationId, task);
-        return owner.ticketId === undefined
-          ? { ...overlaid }
-          : { ...overlaid, ticketId: owner.ticketId };
+        return {
+          ...overlaid,
+          conversationId: owner.conversationId,
+          ...(owner.ticketId === undefined ? {} : { ticketId: owner.ticketId }),
+        };
       });
     }),
   );

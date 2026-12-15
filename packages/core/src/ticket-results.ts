@@ -15,9 +15,10 @@ import {
   type TicketResultsQuery,
   type TicketResultsResponse,
 } from "@eevee/protocol";
-import { type StoredTicket, type TicketCloser, type TicketRunState, TicketsDoc } from "./docs.ts";
+import { type StoredTicket, type TicketCloser, TicketsDoc, type WorkerRunState } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import type { TicketEventDraft } from "./events.ts";
+import { currentWorker } from "./ticket-workers.ts";
 import { readWorkerEdits } from "./worker-edits.ts";
 
 type StoredResult = Omit<TicketResult, "text" | "editedCount">;
@@ -34,12 +35,13 @@ export const TicketResultsDoc = defineDocFamily<{ results: StoredResult[] }, nul
 export async function settleTicketRunInTx(
   tx: Tx,
   ticket: StoredTicket,
-  state: TicketRunState,
+  state: WorkerRunState,
   at: number,
   to: RunOutcome | "done",
   by?: TicketCloser,
 ): Promise<TicketEventDraft[]> {
-  const { run, report, status: from } = ticket;
+  const { report, status: from } = ticket;
+  const run = currentWorker(ticket);
   if (!run || (from !== "running" && from !== "stopping")) return [];
   const outcome = to === "done" ? "stopped" : to;
   const doc = await tx.doc(TicketResultsDoc, ticket.id, null);
@@ -67,6 +69,7 @@ export async function settleTicketRunInTx(
   });
   ticket.status = to;
   run.updatedAt = at;
+  run.outcome = outcome;
   delete state.runStartedAt;
   delete state.minEntryId;
   delete state.editedPaths;

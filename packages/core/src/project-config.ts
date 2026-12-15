@@ -72,7 +72,7 @@ export function formatModelProfiles(doc: ModelProfilesDocument | undefined): str
   if (doc.profiles.length === 0 && !notes) return undefined;
   const lines: string[] = [];
   if (doc.profiles.length > 0) {
-    lines.push("Configured Worker model profiles (set `profile` on a Ticket):");
+    lines.push("Configured Worker model profiles (set `target.profile` on a new Worker):");
     for (const profile of doc.profiles) {
       lines.push(`- ${profile.id}: ${profile.description}`);
     }

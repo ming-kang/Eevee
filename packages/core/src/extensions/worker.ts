@@ -15,7 +15,7 @@ import {
 import { arr, obj, opt, str } from "@earendil-works/pi-schema";
 import { withToolPromptMeta } from "@eevee/agent";
 import { TicketContentSchema } from "@eevee/protocol";
-import { TicketRunDoc, TicketsDoc } from "../docs.ts";
+import { TicketsDoc, WorkerRunDoc } from "../docs.ts";
 import type { ProjectConfig } from "../project-config.ts";
 import { DEFAULT_WORKER_INSTRUCTIONS, WORKER_EXTENSION, WORKER_PREAMBLE } from "../roles.ts";
 import {
@@ -24,6 +24,7 @@ import {
   workerSendMessage,
   workerUpdateTicket,
 } from "../ticket-ops.ts";
+import { currentWorker, findWorker } from "../ticket-workers.ts";
 import { readWorkerEdits } from "../worker-edits.ts";
 import { finishWorkerRunInTx } from "../worker-report.ts";
 import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
@@ -137,11 +138,14 @@ export function createWorkerExtension(deps: {
             outcome: { status: "completed", result: null },
           } as const;
           const { tickets } = await tx.doc(TicketsDoc);
-          const ticket = tickets.find(
-            (item) => item.run?.conversationId === runtime.conversationId,
-          );
-          if (!ticket?.run || ticket.status !== "running") return completed;
-          const state = await tx.doc(TicketRunDoc, ticket.id, null);
+          const owner = findWorker(tickets, runtime.conversationId);
+          if (
+            owner?.ticket.status !== "running" ||
+            currentWorker(owner.ticket)?.conversationId !== runtime.conversationId
+          )
+            return completed;
+          const { ticket } = owner;
+          const state = await tx.doc(WorkerRunDoc, runtime.conversationId);
           if (state.minEntryId !== undefined && task.input.answer < state.minEntryId)
             return completed;
           if (editedPaths.length) {

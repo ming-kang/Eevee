@@ -86,7 +86,7 @@ test("ticket reports use structured identity, titles and paths rather than parsi
     editedPaths: ["src/env, dev.js", "src/env.js"],
   };
   const content =
-    "Ticket tk-12345678 [review] Merge: env (run 2):\n\nDone.\n\n---\n\nStill part.\n\nEdited (edit/write): src/env, dev.js (+1 more)";
+    "Ticket tk-12345678 [review] Merge: env (Worker 4, run 2):\n\nDone.\n\n---\n\nStill part.\n\nEdited (edit/write): src/env, dev.js (+1 more)";
   assert.deepEqual(ticketReports(report, content), [
     {
       ticketId: report.ticketId,
@@ -100,7 +100,7 @@ test("ticket reports use structured identity, titles and paths rather than parsi
   assert.equal(
     ticketReports(
       { ...report, status: "failed" },
-      "Ticket tk-12345678 [failed] Merge: env (run 2): model_error (rate limited)",
+      "Ticket tk-12345678 [failed] Merge: env (Worker 4, run 2): model_error (rate limited)",
     )[0]?.body,
     "model_error (rate limited)",
   );

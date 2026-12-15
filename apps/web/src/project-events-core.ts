@@ -73,6 +73,25 @@ export type TimelineRun = {
   readonly at: number;
 };
 
+export type TimelineTarget =
+  | { readonly kind: "run"; readonly conversationId: number }
+  | { readonly kind: "task"; readonly taskId: string; readonly conversationId: number };
+
+export function timelineItemTarget(item: TimelineItem): TimelineTarget | undefined {
+  if (item.kind === "task") {
+    const conversationId = item.started?.conversationId ?? item.ended?.conversationId;
+    return conversationId === undefined
+      ? undefined
+      : { kind: "task", taskId: item.taskId, conversationId };
+  }
+  if (item.kind === "event" && item.event.type === "run.steered") {
+    return item.event.conversationId === undefined
+      ? undefined
+      : { kind: "run", conversationId: item.event.conversationId };
+  }
+  return undefined;
+}
+
 export function timelineItemTone(item: TimelineItem): "failed" | "blocked" | undefined {
   if (item.kind === "task") {
     return item.ended !== undefined && FAILED_TASK_STATUSES.has(item.ended.data.status)
@@ -361,9 +380,15 @@ export function pruneStripTasks(tasks: readonly StripTask[], now: number): Strip
   return kept.length === tasks.length ? (tasks as StripTask[]) : kept;
 }
 
-export function ticketEventsTouchTasks(event: EeveeEvent, ticketId: string): boolean {
+export function ticketEventsTouchTasks(
+  event: EeveeEvent,
+  ticketId: string,
+  conversationId: number,
+): boolean {
   return (
-    event.ticketId === ticketId && (event.type === "task.started" || event.type === "task.ended")
+    event.ticketId === ticketId &&
+    event.conversationId === conversationId &&
+    (event.type === "task.started" || event.type === "task.ended")
   );
 }
 

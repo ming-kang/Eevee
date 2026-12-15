@@ -1,57 +1,45 @@
-import {
-  type ConversationViewPayload,
-  type ModelChoice,
-  type ModelProfile,
-  type ModelProfilesDocument,
-  parseConversationView,
-  type Ticket,
-  type TicketSummary,
+import type {
+  ModelChoice,
+  ModelProfile,
+  ModelProfilesDocument,
+  Ticket,
+  TicketSummary,
+  TicketWorker,
 } from "@eevee/protocol";
 import {
   ArrowLeft,
   Check,
   ChevronDown,
   ChevronRight,
-  Clock,
   ListChecks,
   Maximize2,
   Minimize2,
   Square,
   Trash2,
 } from "lucide-react";
-import {
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useState } from "react";
 import { api, errorMessage, useAction, useQuery } from "./api.ts";
 import type { BoardSelection } from "./board.ts";
 import { TicketStatus, TicketToggle } from "./board-shared.tsx";
 import { isStopShortcut } from "./composer-gates.ts";
-import { pendingUserInputs, queuedRowText } from "./composer-queue.ts";
-import { Transcript, useConversation } from "./conversation.tsx";
-import { ticketDraftKey } from "./drafts.ts";
+import { newWorkerDraftKey, ticketDraftKey, workerDraftKey } from "./drafts.ts";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
 import { plainText } from "./markdown-text.ts";
-import { MessageComposer } from "./message-composer.tsx";
 import { thinkingLevelLabel } from "./model-picker-core.ts";
-import { PanelBoundary } from "./panel-boundary.tsx";
 import { usePickerPopover } from "./picker-popover.ts";
 import { ticketDetailKey } from "./project-events-core.ts";
-import { TicketResultDetails } from "./ticket-results.tsx";
-import { TicketTimeline } from "./ticket-timeline.tsx";
 import { TicketUsageBadge, useTicketUsage } from "./ticket-usage.tsx";
 import { showToast } from "./toast.tsx";
-import { AssistantFooter } from "./transcript-work.tsx";
 import { ConfirmDialog, ErrorLine } from "./ui.tsx";
-import { discardDraft, useDraft } from "./use-draft.ts";
-import { RunTasks } from "./worker-tasks.tsx";
+import { discardDraft } from "./use-draft.ts";
+import { TicketSession } from "./worker-site.tsx";
+import {
+  defaultTicketRecipient,
+  selectedTicketWorker,
+  stoppableTicketWorker,
+  type TicketRecipient,
+} from "./worker-targets.ts";
 
 function modelLabel(model: ModelChoice, full = false) {
   return [
@@ -62,12 +50,11 @@ function modelLabel(model: ModelChoice, full = false) {
     .join(" · ");
 }
 
-function RunProfile({ ticket, profile }: { ticket: Ticket; profile?: ModelProfile }) {
+function RunProfile({ worker, profile }: { worker?: TicketWorker; profile?: ModelProfile }) {
   const { t } = useI18n();
-  const run = ticket.run;
-  const label = run?.profile ?? run?.model?.modelId;
+  const label = worker?.profile ?? worker?.model?.modelId;
   if (!label) return null;
-  const title = [label, profile?.description, run?.model && modelLabel(run.model, true)]
+  const title = [label, profile?.description, worker?.model && modelLabel(worker.model, true)]
     .filter(Boolean)
     .join("\n");
   return (
@@ -204,65 +191,6 @@ function TicketProfilePicker({
   );
 }
 
-function TicketComposer({
-  projectId,
-  ticket,
-  inactive,
-  view,
-  fallbackModel,
-  onSent,
-}: {
-  projectId: string;
-  ticket: Ticket;
-  inactive: boolean;
-  view?: ConversationViewPayload;
-  fallbackModel?: ModelChoice;
-  onSent: () => void;
-}) {
-  const { t } = useI18n();
-  const textarea = useRef<HTMLTextAreaElement>(null);
-  const input = useDraft(ticketDraftKey(projectId, ticket.id));
-  const queued = pendingUserInputs(parseConversationView(view).queuedInputs);
-  return (
-    <MessageComposer
-      projectId={projectId}
-      hidden={inactive}
-      textarea={textarea}
-      input={input}
-      view={view}
-      fallbackModel={ticket.run?.model ?? fallbackModel}
-      onSent={onSent}
-      target={{
-        name: "ticket",
-        group: "Worker composer",
-        label: "Message Worker",
-        placeholder: ticket.run ? "Message Worker…" : "Instructions to start…",
-        sendLabel: ticket.run ? "Send to ticket" : "Send ticket",
-        send: ({ text = "", ...options }) =>
-          api.sendTicket(projectId, ticket.id, { content: text, ...options }),
-        compact: ticket.run
-          ? (request) => api.compactTicket(projectId, ticket.id, request)
-          : undefined,
-      }}
-    >
-      {queued.length > 0 && (
-        <ul
-          className="composer-queue queue-tray worker-queue"
-          aria-label={t("Pending messages")}
-          aria-live="polite"
-        >
-          {queued.map((row) => (
-            <li key={row.id}>
-              <Clock aria-hidden="true" />
-              <span className="queue-tray-text">{queuedRowText(row, t("Attachment"))}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </MessageComposer>
-  );
-}
-
 function TicketTodos({
   projectId,
   ticket,
@@ -300,141 +228,6 @@ function TicketTodos({
         </li>
       ))}
     </ul>
-  );
-}
-
-type RunView = "report" | "run" | "timeline";
-
-const RUN_VIEW_LABELS = { report: "Report", run: "Run", timeline: "Timeline" } as const;
-
-function TicketSession({
-  projectId,
-  ticket,
-  resultFocus,
-  quote,
-  inactive,
-  fallbackModel,
-}: {
-  projectId: string;
-  ticket: Ticket;
-  resultFocus?: BoardSelection["resultFocus"];
-  quote: (text: string) => void;
-  inactive: boolean;
-  fallbackModel?: ModelChoice;
-}) {
-  const { t } = useI18n();
-  const [choice, setChoice] = useState<{ view: RunView; focus?: BoardSelection["resultFocus"] }>();
-  const linkedResult = choice?.focus === resultFocus ? undefined : resultFocus?.run;
-  const chosenView = linkedResult !== undefined ? "timeline" : choice?.view;
-  const setChosenView = (view: RunView) => setChoice({ view, focus: resultFocus });
-  const active = ticket.status === "running" || ticket.status === "stopping";
-  const report = active ? undefined : ticket.report?.text;
-  const runView: RunView =
-    chosenView === "report" && !report ? "run" : (chosenView ?? (report ? "report" : "run"));
-  const connect = useCallback(
-    (signal: AbortSignal) => api.streamTicketRun(projectId, ticket.id, { signal }),
-    [projectId, ticket.id],
-  );
-  const hasRun = ticket.run !== undefined;
-  const { view, error } = useConversation(connect, hasRun && !inactive);
-  const loadEarlier = useCallback(
-    async (before: number) => {
-      const result = await api.listTicketRunEntries(projectId, ticket.id, {
-        maxEntryId: before - 1,
-        order: "descending",
-        limit: 60,
-      });
-      return { entries: [...result.entries].reverse() };
-    },
-    [projectId, ticket.id],
-  );
-  const owner = useMemo(() => ({ kind: "ticket" as const, ticketId: ticket.id }), [ticket.id]);
-  const [taskFocus, setTaskFocus] = useState<{ taskId: string; at: number }>();
-  const openTask = useCallback((taskId: string) => setTaskFocus({ taskId, at: Date.now() }), []);
-
-  return (
-    <>
-      {hasRun && (
-        <PanelBoundary resetKeys={[projectId, ticket.id]}>
-          <div className="pane worker-execution">
-            <ErrorLine message={error} />
-            <RunTasks
-              key={`${projectId}:${ticket.id}`}
-              projectId={projectId}
-              owner={owner}
-              focusTask={taskFocus}
-            />
-            <nav className="worker-views" aria-label={t("Run views")}>
-              {(report
-                ? (["report", "run", "timeline"] as const)
-                : (["run", "timeline"] as const)
-              ).map((option) => (
-                <button
-                  key={option}
-                  type="button"
-                  className="tab"
-                  aria-pressed={runView === option}
-                  onClick={() => setChosenView(option)}
-                >
-                  {t(RUN_VIEW_LABELS[option])}
-                </button>
-              ))}
-            </nav>
-            {runView === "report" && report ? (
-              <div className="worker-report scroll">
-                <Markdown source={report} />
-                <AssistantFooter text={report} quote={quote} />
-              </div>
-            ) : linkedResult !== undefined ? (
-              <div className="ticket-timeline scroll" key={linkedResult}>
-                <button
-                  type="button"
-                  className="transcript-action timeline-earlier"
-                  onClick={() => setChosenView("timeline")}
-                >
-                  <ArrowLeft /> {t("Back to timeline")}
-                </button>
-                <TicketResultDetails
-                  projectId={projectId}
-                  ticketId={ticket.id}
-                  run={linkedResult}
-                />
-              </div>
-            ) : runView === "timeline" ? (
-              <TicketTimeline
-                key={`${projectId}:${ticket.id}`}
-                projectId={projectId}
-                ticketId={ticket.id}
-                open={(target) => {
-                  if (target.kind === "task") openTask(target.taskId);
-                  else setChosenView("run");
-                }}
-              />
-            ) : (
-              <Transcript
-                key={view?.conversation.id}
-                projectId={projectId}
-                view={view}
-                quote={quote}
-                empty={t("No run messages yet.")}
-                loadEarlier={loadEarlier}
-                onOpenTask={openTask}
-              />
-            )}
-          </div>
-        </PanelBoundary>
-      )}
-      {ticket.status !== "stopping" && (
-        <TicketComposer
-          projectId={projectId}
-          ticket={ticket}
-          inactive={inactive}
-          view={view}
-          fallbackModel={fallbackModel}
-          onSent={() => setChosenView("run")}
-        />
-      )}
-    </>
   );
 }
 
@@ -540,35 +333,50 @@ function BoardDetailView({
   const placementLabel = t(expanded ? "Dock to right" : "Expand to center");
   const [contextOpen, setContextOpen] = useState<boolean>();
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [recipient, setRecipient] = useState<TicketRecipient>(defaultTicketRecipient);
+  const [dismissedFocus, setDismissedFocus] = useState<BoardSelection["resultFocus"]>();
+  const selectRecipient = useCallback(
+    (target: TicketRecipient) => {
+      setDismissedFocus(resultFocus);
+      setRecipient(target);
+    },
+    [resultFocus],
+  );
   const body = ticket.body;
-  const hasRun = ticket.run !== undefined;
+  const hasRun = ticket.workers.length > 0;
   const showContext = contextOpen ?? !hasRun;
   const active = ticket.status === "running" || ticket.status === "stopping";
-  const failure = ticket.run?.failure;
+  const selectedWorker = selectedTicketWorker(ticket.workers, recipient);
+  const stopWorker = stoppableTicketWorker(ticket, recipient);
+  const canStop = stopWorker !== undefined;
+  const progress = recipient.kind === "worker" ? selectedWorker?.progress : ticket.progress;
   const usage = useTicketUsage(projectId)[ticket.id];
   const { data: profiles, error: profileError } = useQuery(api.getModelProfiles, 0, true, {
     cacheKey: "model-profiles",
     staleTimeMs: 30_000,
   });
-  const { data: settings } = useQuery(api.getSettings, 0, !hasRun, {
+  const { data: settings } = useQuery(api.getSettings, 0, true, {
     cacheKey: "settings",
     staleTimeMs: 30_000,
   });
-  const defaultWorkerModel = settings?.models?.worker ?? settings?.models?.router ?? undefined;
-  const selected = profiles?.profiles.find(
-    (profile) =>
-      profile.id.toLowerCase() === (ticket.run?.profile ?? ticket.profile)?.toLowerCase(),
+  const defaultRouterModel = settings?.models?.router ?? undefined;
+  const defaultWorkerModel = settings?.models?.worker ?? defaultRouterModel;
+  const selectedProfile = profiles?.profiles.find(
+    (profile) => profile.id.toLowerCase() === selectedWorker?.profile?.toLowerCase(),
   );
   const { run: perform, busy: performing } = action;
   const stop = useCallback(() => {
-    if (!performing && ticket.status === "running") {
+    if (!performing && stopWorker) {
       void perform(async () => {
-        await api.updateTicket(projectId, ticket.id, { status: "stopped" });
+        await api.updateTicket(projectId, ticket.id, {
+          status: "stopped",
+          conversationId: stopWorker.conversationId,
+        });
       });
     }
-  }, [performing, perform, projectId, ticket.id, ticket.status]);
+  }, [performing, perform, projectId, ticket.id, stopWorker]);
   useEffect(() => {
-    if (inactive || ticket.status !== "running") return;
+    if (inactive || !canStop) return;
     function shortcut(event: KeyboardEvent) {
       if (!isStopShortcut(event) || document.querySelector("dialog[open]")) return;
       if (
@@ -582,7 +390,7 @@ function BoardDetailView({
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [inactive, expanded, stop, ticket.status]);
+  }, [inactive, expanded, stop, canStop]);
 
   return (
     <section
@@ -605,7 +413,7 @@ function BoardDetailView({
           {expanded && t("Router")}
         </button>
         <div className="grow" />
-        {!hasRun && (
+        {(!hasRun || recipient.kind === "new") && (
           <TicketProfilePicker
             key={ticket.id}
             projectId={projectId}
@@ -639,18 +447,21 @@ function BoardDetailView({
               void action.run(async () => {
                 await api.deleteTicket(projectId, ticket.id);
                 discardDraft(ticketDraftKey(projectId, ticket.id));
+                discardDraft(newWorkerDraftKey(projectId, ticket.id));
+                for (const worker of ticket.workers)
+                  discardDraft(workerDraftKey(projectId, ticket.id, worker.conversationId));
                 showToast("Ticket deleted");
                 close();
               });
             }}
           />
         )}
-        {ticket.status === "running" && (
+        {stopWorker && (
           <button
             type="button"
             className="icon"
-            aria-label={t("Stop ticket")}
-            title={t("Stop ticket")}
+            aria-label={t("Stop Worker: {assignment}", { assignment: stopWorker.assignment })}
+            title={t("Stop Worker: {assignment}", { assignment: stopWorker.assignment })}
             disabled={action.busy}
             onClick={stop}
           >
@@ -680,11 +491,11 @@ function BoardDetailView({
               </span>
             )}
             <TicketUsageBadge usage={usage} detailed />
-            {hasRun && <RunProfile ticket={ticket} profile={selected} />}
+            {selectedWorker && <RunProfile worker={selectedWorker} profile={selectedProfile} />}
           </div>
         </div>
       </div>
-      <ErrorLine message={action.error || failure?.detail || failure?.reason} />
+      <ErrorLine message={action.error} />
       <div className={hasRun ? "board-context board-context-linked" : "board-context scroll"}>
         {body &&
           (hasRun ? (
@@ -709,21 +520,25 @@ function BoardDetailView({
             <Markdown source={body} />
           ))}
         <TicketTodos projectId={projectId} ticket={ticket} action={action} />
-        {ticket.progress?.trim() && (
+        {progress?.trim() && (
           <div className="ticket-banner">
             <span className="ticket-banner-label">{t("Progress")}</span>
-            {ticket.progress}
+            {progress}
           </div>
         )}
       </div>
       <TicketSession
         key={ticket.id}
-        resultFocus={resultFocus}
+        resultFocus={dismissedFocus === resultFocus ? undefined : resultFocus}
         projectId={projectId}
         ticket={ticket}
+        recipient={recipient}
+        onRecipientChange={selectRecipient}
+        profiles={profiles}
+        defaultWorkerModel={defaultWorkerModel}
+        defaultRouterModel={defaultRouterModel}
         quote={quote}
         inactive={inactive}
-        fallbackModel={ticket.profile ? selected?.model : defaultWorkerModel}
       />
     </section>
   );

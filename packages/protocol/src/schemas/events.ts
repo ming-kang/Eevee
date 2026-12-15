@@ -52,6 +52,7 @@ const ENVELOPE = {
   at: num(),
   ticketId: opt(TicketIdSchema),
   run: opt(int({ minimum: 1 })),
+  conversationId: opt(int({ minimum: 1 })),
   rev: opt(int({ minimum: 1 })),
   truncated: opt(bool()),
 } as const;
@@ -75,6 +76,7 @@ export const TicketEditedEventSchema = event("ticket.edited", {
 export const TicketStatusEventSchema = event("ticket.status", {
   from: TicketStatusSchema,
   to: TicketStatusSchema,
+  progress: opt(str()),
 });
 export const TicketSeenEventSchema = event("ticket.seen", {});
 export const TicketDeletedEventSchema = event("ticket.deleted", { ticketId: TicketIdSchema });

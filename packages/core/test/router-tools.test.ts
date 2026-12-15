@@ -80,6 +80,12 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
             }),
             fauxToolCall("ticket", { action: "update", ticketId: createdTicketId, profile: "" }),
             fauxToolCall("ticket", { action: "send", ticketId: createdTicketId }),
+            fauxToolCall("ticket", {
+              action: "send",
+              ticketId: createdTicketId,
+              message: "ambiguous",
+              target: { kind: "new", assignment: "Audit", conversationId: 2 },
+            }),
           ],
           { stopReason: "toolUse" },
         );
@@ -89,6 +95,7 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
             fauxToolCall("ticket", {
               action: "send",
               ticketId: createdTicketId,
+              target: { kind: "new", assignment: "Audit" },
               message: "worker-job",
             }),
           ],
@@ -165,6 +172,7 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
       );
     hasResult("today", false, "Today ");
     hasResult("ticket", true, "title is required to create a Ticket.");
+    hasResult("ticket", true, "Choose exactly one target");
     hasResult("ticket", true, "message is required when action='send'.");
     hasResult("today", true, "todo can be 'todo' or 'done' when searching.");
     hasResult("today", true, "changed since revision 0");
@@ -182,12 +190,22 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
     hasResult("ticket", true, `Recent tickets: ${createdTicketId}`);
     hasResult("ticket", false, "Private ticket body");
 
-    await project.tickets.send(createdTicketId, "ping");
+    const worker = tickets[0]?.workers[0];
+    assert.ok(worker);
+    hasResult("ticket", false, `Sent to Worker ${worker.conversationId}`);
+    await project.tickets.send(
+      createdTicketId,
+      { kind: "continue", conversationId: worker.conversationId },
+      "ping",
+    );
     await waitFor(
       async () => (await project.tickets.get(createdTicketId)).report?.text === "pong",
       "resumed Ticket report",
     );
-    const stopped = await project.tickets.update(createdTicketId, { status: "stopped" });
+    const stopped = await project.tickets.update(createdTicketId, {
+      status: "stopped",
+      conversationId: worker.conversationId,
+    });
     assert.equal(stopped.status, "stopped");
   } finally {
     await fixture.close();

@@ -36,9 +36,10 @@ import {
   REPLY_RECOVERY_ENTRY_KIND,
   type RestoreRouterInputsResponse,
   type RouterSummary,
+  type SendTicketResponse,
   type Ticket,
-  type TicketId,
   type UpdateTicketRequest,
+  type WorkerTarget,
 } from "@eevee/protocol";
 import { localCalendarDate } from "./date-anchor.ts";
 import {
@@ -74,15 +75,17 @@ import { SerialPass } from "./serial-pass.ts";
 import { assertFingerprint, type MessageSendOptions, retainReceipts } from "./submissions.ts";
 import { recordTaskTransition } from "./task-events.ts";
 import { killConversationTasks } from "./task-ops.ts";
+import { sendTicket, type TicketSendOptions } from "./ticket-dispatch.ts";
 import {
   createTicket,
   readStoredTicket,
-  sendTicket,
-  type TicketSendOptions,
+  referenceTicket,
+  requireTicketInTx,
   type TicketUpdateOptions,
   ticketForConversation,
   updateTicket,
 } from "./ticket-ops.ts";
+import { requireWorker, verifyWorkerBindings } from "./ticket-workers.ts";
 import {
   type DailyUsageBucket,
   projectDailyUsage,
@@ -135,7 +138,9 @@ function workerCompactionChanged(previous: ProjectConfig, next: ProjectConfig): 
   );
 }
 
-export type RouterSendOptions = MessageSendOptions;
+export type RouterSendOptions = MessageSendOptions & {
+  readonly ticket?: { readonly ticketId: string };
+};
 
 export type RouterSubmissionResult = {
   readonly submissionId: number;
@@ -225,8 +230,12 @@ export class ProjectRuntime {
         createTicket: (input, context) => this.createTicket(input, context),
         updateTicket: (id, input, context) =>
           this.updateTicket(id, input, context, { by: "router" }),
-        sendTicket: (id, content, callId, context) =>
-          this.sendTicket(id, content, context, { by: "router", callId }),
+        sendTicket: (id, target, content, callId, taskId, context) =>
+          this.sendTicket(id, target, content, context, {
+            by: "router",
+            callId,
+            request: { requestId: `router/${taskId}`, fingerprint: content },
+          }),
         contextDirs: this.#deps.contextDirs,
         extensions: this.#deps.extensions,
         taskManager: this.tasks,
@@ -257,6 +266,7 @@ export class ProjectRuntime {
         BACKGROUND_CONTEXT,
       );
       this.#harness = harness;
+      await verifyWorkerBindings(harness, BACKGROUND_CONTEXT);
       this.#operations = observeProjectOperations(
         harness,
         await readLatestSeq(harness, BACKGROUND_CONTEXT),
@@ -302,7 +312,7 @@ export class ProjectRuntime {
       this.#scheduler = new RunScheduler(harness, {
         context: this.#livingContext,
         maxActiveWorkers: () => this.#config().limits.maxActiveWorkers,
-        onTicketStopped: (ticketId) => this.#killTicketTasks(ticketId),
+        onTicketStopped: (ids) => this.#killTasks(ids),
         ...reportError,
       });
       this.#routerFeed = new RouterFeed(harness, { context: this.#livingContext, ...reportError });
@@ -422,19 +432,18 @@ export class ProjectRuntime {
       }, context);
     }
     const result = await harness.commit(async (tx): Promise<RouterSubmissionResult> => {
-      if (request === undefined) {
-        const submissionId = await root.admit(tx, { type: "input", content, whenBusy: mode });
-        return { submissionId, mode, deduplicated: false };
-      }
-      const submissions = await tx.doc(RouterSubmissionsDoc);
-      const existing = submissions.receipts.find((item) => item.requestId === request.requestId);
-      if (existing !== undefined) return deduplicatedReceipt(existing, request.fingerprint);
+      const submissions = request && (await tx.doc(RouterSubmissionsDoc));
+      const existing =
+        request && submissions?.receipts.find((item) => item.requestId === request.requestId);
+      if (existing && request) return deduplicatedReceipt(existing, request.fingerprint);
+      const ticket = options.ticket && (await requireTicketInTx(tx, options.ticket.ticketId));
       const submissionId = await root.admit(tx, {
         type: "input",
-        content,
+        content: ticket ? referenceTicket(ticket, content) : content,
         whenBusy: mode,
-        requestId: request.requestId,
+        ...(request && { requestId: request.requestId }),
       });
+      if (!request || !submissions) return { submissionId, mode, deduplicated: false };
       submissions.receipts = retainReceipts(submissions.receipts, {
         ...request,
         submissionId,
@@ -573,21 +582,30 @@ export class ProjectRuntime {
     options: TicketUpdateOptions,
   ): Promise<Ticket> {
     const ticket = await updateTicket(this.#requireHarness(), id, input, context, options);
-    if (ticket.status === "stopped" || ticket.status === "done") this.#killTicketTasks(ticket.id);
+    if (
+      input.status === "stopped" &&
+      ticket.status === "stopped" &&
+      input.conversationId !== undefined
+    )
+      this.#killTasks([input.conversationId]);
+    if (input.status === "done" && ticket.status === "done")
+      this.#killTasks(ticket.workers.map((worker) => worker.conversationId));
     this.#scheduler?.request();
     return ticket;
   }
 
   async sendTicket(
     id: string,
+    target: WorkerTarget,
     content: UserInput,
     context: Context,
     options: TicketSendOptions,
-  ): Promise<Ticket> {
+  ): Promise<SendTicketResponse> {
     const ticket = await sendTicket(
       this.#requireHarness(),
       this.#launcher,
       id,
+      target,
       content,
       context,
       options,
@@ -596,16 +614,20 @@ export class ProjectRuntime {
     return ticket;
   }
 
-  async resolveTicketConversation(id: string, context: Context): Promise<Conversation> {
+  async resolveTicketConversation(
+    id: string,
+    conversationId: number,
+    context: Context,
+  ): Promise<Conversation> {
     const harness = this.#requireHarness();
     const ticket = await readStoredTicket(harness, id, context);
-    const conversation =
-      ticket.run === undefined
-        ? undefined
-        : await harness.conversation(ticket.run.conversationId as ConversationId, context);
-    if (conversation === undefined) {
-      throw new ProjectError("ticket_not_found", `Ticket ${ticket.id} has not been sent yet.`);
-    }
+    const worker = requireWorker(ticket, conversationId);
+    const conversation = await harness.conversation(
+      worker.conversationId as ConversationId,
+      context,
+    );
+    if (!conversation)
+      throw new ProjectError("ticket_not_found", `Worker ${conversationId} is unavailable.`);
     return conversation;
   }
 
@@ -614,30 +636,29 @@ export class ProjectRuntime {
     conversationId: ConversationId,
   ): Promise<string | undefined> {
     if (conversationId === ROOT_CONVERSATION_ID) return "Router";
-    const ticket = await ticketForConversation(harness, conversationId, this.#livingContext).catch(
+    const owner = await ticketForConversation(harness, conversationId, this.#livingContext).catch(
       () => undefined,
     );
-    return ticket === undefined ? undefined : `Ticket ${ticket.id} "${ticket.title}"`;
+    return (
+      owner &&
+      `Ticket ${owner.ticket.id} "${owner.ticket.title}" · Worker ${conversationId} "${owner.worker.assignment}"`
+    );
   }
 
-  #killTicketTasks(ticketId: TicketId | string): void {
+  #killTasks(conversationIds: readonly number[]): void {
     const harness = this.#harness;
-    if (harness === undefined || this.#living.signal.aborted) return;
-    void readStoredTicket(harness, ticketId, this.#livingContext)
-      .then((ticket) =>
-        ticket.run === undefined
-          ? 0
-          : killConversationTasks(
-              harness,
-              this.tasks,
-              ticket.run.conversationId as ConversationId,
-              "abort",
-              this.#livingContext,
-            ),
-      )
-      .catch((error: unknown) => {
+    if (!harness || this.#living.signal.aborted) return;
+    for (const id of conversationIds) {
+      void killConversationTasks(
+        harness,
+        this.tasks,
+        id as ConversationId,
+        "abort",
+        this.#livingContext,
+      ).catch((error: unknown) => {
         if (!this.#living.signal.aborted) this.#deps.onError?.(error);
       });
+    }
   }
 
   async usageReport(context: Context) {

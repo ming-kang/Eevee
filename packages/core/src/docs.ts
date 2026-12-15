@@ -15,6 +15,7 @@ import type {
   InputMode,
   QuestionItem,
   Ticket,
+  TicketWorker,
   TodayNode,
 } from "@eevee/protocol";
 import type { MessageReceipt } from "./submissions.ts";
@@ -28,6 +29,8 @@ export const ROUTER_RETRY_ENTRY_KIND = "eevee.router-retry";
 export const RouterDispatchEntry = defineEntry<{
   callId: string;
   ticketId: string;
+  conversationId: number;
+  run: number;
   text: string;
   at: number;
 }>("eevee.router-dispatch");
@@ -44,8 +47,10 @@ export type ProjectIndexState = {
 
 export type InboxItemDocState = InboxItem;
 
-export type StoredTicket = Ticket & {
-  activeTaskRuns?: Record<string, number>;
+export type StoredWorker = TicketWorker & { activeTaskRuns?: Record<string, number> };
+
+export type StoredTicket = Omit<Ticket, "run" | "workers" | "progress"> & {
+  workers: StoredWorker[];
   specVersion: number;
   nextTodoSeq: number;
 };
@@ -85,8 +90,17 @@ export type TicketCloser = "router" | "user";
 
 export type WorkerInput = { from: TicketCloser; content: JsonRepresentation<UserInput> };
 
-export type TicketRunState = {
-  receipts?: MessageReceipt[];
+export type TicketReceipt = MessageReceipt & { conversationId: number; run: number };
+export const TicketSubmissionsDoc = defineDocFamily<{ receipts: TicketReceipt[] }, null>({
+  kind: "eevee.ticket-submissions",
+  version: 1,
+  scope: "session",
+  family: true,
+  initial: () => ({ receipts: [] }),
+  checkpointWhen: () => true,
+});
+
+export type WorkerRunState = {
   pendingPrompt?: WorkerInput[];
   queueSeq?: number;
   today?: string;
@@ -100,11 +114,12 @@ export type TicketRunState = {
   queuedNoticed?: boolean;
 };
 
-export const TicketRunDoc = defineDocFamily<TicketRunState, null>({
-  kind: "eevee.ticket-run",
+export const WorkerRunDoc = defineDoc<WorkerRunState>({
+  kind: "eevee.worker-run",
   version: 1,
-  scope: "session",
-  family: true,
+  scope: "conversation",
+  history: "latest",
+  fork: "initial",
   initial: () => ({}),
   checkpointWhen: () => true,
 });

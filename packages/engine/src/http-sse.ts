@@ -46,6 +46,7 @@ export type SseStreamHandlers = {
     res: ServerResponse,
     projectId: string,
     ticketId: string,
+    conversationId: number,
     window: ConversationWindow | undefined,
   ) => Promise<void>;
   readonly handleTaskStream: (
@@ -579,13 +580,14 @@ export function createSseStreamHandlers(deps: SseStreamDeps): SseStreamHandlers 
     res: ServerResponse,
     projectId: string,
     ticketId: string,
+    conversationId: number,
     window: ConversationWindow | undefined,
   ): Promise<void> {
     return handleWatchStream(
       req,
       res,
       projectId,
-      (ctx, scope) => engine.projects.watchTicket(projectId, ticketId, ctx, scope),
+      (ctx, scope) => engine.projects.watchTicket(projectId, ticketId, conversationId, ctx, scope),
       window,
     );
   }

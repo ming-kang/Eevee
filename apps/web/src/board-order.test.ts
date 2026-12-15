@@ -24,6 +24,7 @@ const ticket = (
   body: "",
   todos: [],
   status,
+  workers: [],
   activeTasks: 0,
   failedTasks: 0,
   createdAt,

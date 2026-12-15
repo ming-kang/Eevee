@@ -295,6 +295,7 @@
   .worker-execution .transcript-inner { @apply gap-4 px-4 py-4; }
   .board-detail[data-expanded="true"] .board-detail-title,
   .board-detail[data-expanded="true"] .board-context,
+  .board-detail[data-expanded="true"] .worker-target-picker,
   .board-detail[data-expanded="true"] .worker-views,
   .board-detail[data-expanded="true"] .worker-report { @apply mx-auto w-full max-w-(--ev-chat-max) px-(--ev-gutter); }
   .board-detail[data-expanded="true"] .board-detail-title h2 { @apply text-xl; }
@@ -302,6 +303,11 @@
   .ev-dot { @apply inline-block size-1.5 shrink-0 rounded-full bg-current; }
   .activity .ev-dot { @apply size-2 text-accent; }
   [data-status="running"] .ev-dot { @apply size-2.5 bg-transparent; border: 1.5px solid var(--ev-accent-soft); border-top-color: currentColor; animation: ev-spin 0.9s linear infinite; }
+  .worker-target-picker { @apply flex shrink-0 items-center gap-2 px-4 pt-2 text-xs font-normal text-muted; }
+  .worker-target-picker > span { @apply shrink-0; }
+  .worker-target-picker select { @apply min-h-8 w-auto min-w-0 flex-1 rounded-lg px-2 py-1 text-xs; }
+  .worker-site { @apply min-h-0; }
+  .worker-new-hint { @apply mx-4 mt-2 text-xs text-subtle; }
   .worker-views { @apply flex shrink-0 gap-1 px-4 pt-2; }
   .worker-views .tab[aria-pressed="true"] { @apply bg-fill shadow-none; }
   .worker-report { @apply flex-1 px-4 py-4; }

@@ -373,6 +373,7 @@ type PathParams = {
   readonly date: string;
   readonly ticketId: string;
   readonly run: number;
+  readonly conversationId: number;
   readonly inboxId: InboxId;
   readonly providerId: string;
   readonly modelId: string;
@@ -389,6 +390,7 @@ const PATH_PARAM_PARSERS: { readonly [K in keyof PathParams]: (raw: string) => P
   date: (raw) => parseWithSchema(TodayDateSchema, raw, "date"),
   ticketId: (raw) => parseNonEmptySegment(raw, "ticketId"),
   run: (raw) => parsePositiveInt(raw, "run"),
+  conversationId: (raw) => parsePositiveInt(raw, "conversationId"),
   inboxId: (raw) => parseWithSchema(InboxIdSchema, raw, "inboxId"),
   providerId: (raw) => parseNonEmptySegment(raw, "providerId"),
   modelId: (raw) => parseNonEmptySegment(raw, "modelId"),

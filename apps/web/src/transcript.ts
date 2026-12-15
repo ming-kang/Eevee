@@ -354,9 +354,14 @@ function reduceMessagesSlice(
       }
     } else if (notice) {
       if (text.trim()) {
-        const { type, taskId, ticketId, inboxId } = asRecord(data);
-        if (type === "ticket_message" && typeof ticketId === "string") {
-          const prefix = workerMessagePrefix(ticketId);
+        const { type, taskId, ticketId, inboxId, conversationId, run } = asRecord(data);
+        if (
+          type === "ticket_message" &&
+          typeof ticketId === "string" &&
+          typeof conversationId === "number" &&
+          typeof run === "number"
+        ) {
+          const prefix = workerMessagePrefix(ticketId, conversationId, run);
           items.push({
             kind: "notice",
             key,

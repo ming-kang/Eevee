@@ -17,6 +17,10 @@ export const emptyDraft = (): Draft => ({ text: "", attachments: [] });
 export const routerDraftKey = (projectId: string) => `eevee:draft:router:${projectId}`;
 export const ticketDraftKey = (projectId: string, ticketId: string) =>
   `eevee:draft:ticket:${projectId}:${ticketId}`;
+export const workerDraftKey = (projectId: string, ticketId: string, conversationId: number) =>
+  `eevee:draft:worker:${projectId}:${ticketId}:${conversationId}`;
+export const newWorkerDraftKey = (projectId: string, ticketId: string) =>
+  `eevee:draft:worker:${projectId}:${ticketId}:new`;
 
 function isAttachment(value: unknown): value is DraftAttachment {
   if (value === null || typeof value !== "object" || !("kind" in value)) return false;

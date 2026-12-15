@@ -167,17 +167,18 @@ export async function reconfigureRoles(
     configureRoleConversation(harness, root, "router", selection, context),
     listStoredTickets(harness, context).then((tickets) =>
       Promise.all(
-        tickets.map(async (ticket) => {
-          if (ticket.run === undefined) return;
-          const convId = ticket.run.conversationId as ConversationId;
-          const conversation = await harness.conversation(convId, context);
-          if (conversation !== undefined) {
-            await configureRoleConversation(harness, conversation, "worker", selection, context, {
-              extensions: workerExtensions,
-              prepared: workerPrepared,
-            });
-          }
-        }),
+        tickets.flatMap((ticket) =>
+          ticket.workers.map(async (worker) => {
+            const convId = worker.conversationId as ConversationId;
+            const conversation = await harness.conversation(convId, context);
+            if (conversation !== undefined) {
+              await configureRoleConversation(harness, conversation, "worker", selection, context, {
+                extensions: workerExtensions,
+                prepared: workerPrepared,
+              });
+            }
+          }),
+        ),
       ),
     ),
   ]);
@@ -243,22 +244,21 @@ export async function reconfigureWorkerCompactions(
 ): Promise<void> {
   const tickets = await listStoredTickets(harness, context);
   await Promise.all(
-    tickets.map(async (ticket) => {
-      if (ticket.run === undefined) return;
-      const compaction = launcher.workerCompaction(
-        ticket.run.model ?? launcher.defaultWorkerModel(),
-      );
-      if (compaction === undefined) return;
-      const convId = ticket.run.conversationId as ConversationId;
-      const [conversation, state] = await Promise.all([
-        harness.conversation(convId, context),
-        harness.snapshot(AgentDoc, convId, context),
-      ]);
-      if (conversation === undefined) return;
-      if (!sameCompactionSettings(state?.compaction, compaction)) {
-        await conversation.configure({ compaction }, context);
-      }
-    }),
+    tickets.flatMap((ticket) =>
+      ticket.workers.map(async (worker) => {
+        const compaction = launcher.workerCompaction(worker.model ?? launcher.defaultWorkerModel());
+        if (compaction === undefined) return;
+        const convId = worker.conversationId as ConversationId;
+        const [conversation, state] = await Promise.all([
+          harness.conversation(convId, context),
+          harness.snapshot(AgentDoc, convId, context),
+        ]);
+        if (conversation === undefined) return;
+        if (!sameCompactionSettings(state?.compaction, compaction)) {
+          await conversation.configure({ compaction }, context);
+        }
+      }),
+    ),
   );
 }
 

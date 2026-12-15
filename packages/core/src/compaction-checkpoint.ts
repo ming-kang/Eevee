@@ -21,7 +21,7 @@ import {
 import { estimateTokens, parseFilePart, ROUTER_MESSAGE_PREFIX } from "@eevee/protocol";
 import { ROUTER_MESSAGE_ENTRY_KIND } from "./docs.ts";
 import { routerOpening } from "./router-opening.ts";
-import { formatTicketBrief, ticketForConversation } from "./ticket-ops.ts";
+import { formatTicketBrief, ticketContent, ticketForConversation } from "./ticket-ops.ts";
 import { SPEC_CHANGED_NOTE } from "./worker-input.ts";
 
 const MAX_BLOCK_TOKENS = 4096;
@@ -93,10 +93,10 @@ async function directions(
 async function ticket(api: HookApi, context: Context): Promise<string | undefined> {
   const current = await ticketForConversation(api, api.conversationId, context);
   if (current === undefined) return undefined;
-  const brief = formatTicketBrief(current);
+  const brief = formatTicketBrief(ticketContent(current.ticket, current.worker));
   if (estimateTokens(brief) <= MAX_BLOCK_TOKENS) return brief;
   return formatTicketBrief({
-    title: current.title,
+    title: current.ticket.title,
     body: "The Ticket is too long to include here. Use ticket read for its instructions and to-dos.",
     todos: [],
   });

@@ -11,7 +11,9 @@ import {
   relativeTime,
   type TimelineItem,
   type TimelineRun,
+  type TimelineTarget,
   taskLabel,
+  timelineItemTarget,
   timelineItemTone,
 } from "./project-events-core.ts";
 import { TicketResultDisclosure, TicketResultHistory } from "./ticket-results.tsx";
@@ -20,15 +22,6 @@ import { Empty, ErrorLine } from "./ui.tsx";
 
 const PAGE_SIZE = 100;
 const RELATIVE_TIME_TICK_MS = 30_000;
-
-type TimelineTarget = { readonly kind: "run" } | { readonly kind: "task"; readonly taskId: string };
-
-function itemTarget(item: TimelineItem): TimelineTarget | undefined {
-  if (item.kind === "task") return { kind: "task", taskId: item.taskId };
-  if (item.kind === "progress") return undefined;
-  if (item.event.type === "run.steered") return { kind: "run" };
-  return undefined;
-}
 
 function itemKey(item: TimelineItem): string {
   if (item.kind === "task") return `task:${item.taskId}`;
@@ -78,7 +71,7 @@ function TimelineGroup({
       {isOpen && (
         <ol className="timeline-items">
           {[...group.items].reverse().map((item) => {
-            const target = itemTarget(item);
+            const target = timelineItemTarget(item);
             const resultRun = ticketResultRun(item);
             const label =
               item.kind === "task"

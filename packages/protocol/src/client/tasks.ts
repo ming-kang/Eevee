@@ -67,13 +67,13 @@ export type TaskStreamEvent =
 
 export type TaskOwner =
   | { readonly kind: "router" }
-  | { readonly kind: "ticket"; readonly ticketId: TicketId };
+  | { readonly kind: "ticket"; readonly ticketId: TicketId; readonly conversationId: number };
 
 export function taskOwnerPath(projectId: string, owner: TaskOwner): string {
   const project = `/projects/${encodeURIComponent(projectId)}`;
   return owner.kind === "router"
     ? `${project}/router/tasks`
-    : `${project}/tickets/${encodeURIComponent(owner.ticketId)}/run/tasks`;
+    : `${project}/tickets/${encodeURIComponent(owner.ticketId)}/workers/${owner.conversationId}/tasks`;
 }
 
 export function createTasksClient(transport: HttpTransport) {

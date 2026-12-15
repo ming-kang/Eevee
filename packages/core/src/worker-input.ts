@@ -6,12 +6,12 @@ import {
   UserEntry,
 } from "@earendil-works/pi-durable";
 import { type InputMode, ROUTER_MESSAGE_PREFIX } from "@eevee/protocol";
-import { ROUTER_MESSAGE_ENTRY_KIND, type TicketRunState, type WorkerInput } from "./docs.ts";
+import { ROUTER_MESSAGE_ENTRY_KIND, type WorkerInput, type WorkerRunState } from "./docs.ts";
 
 export const SPEC_CHANGED_NOTE =
   "The Ticket's spec or to-dos changed since you last read it. Run ticket read before continuing.";
 
-export function queueWorkerInput(state: TicketRunState, input: WorkerInput): void {
+export function queueWorkerInput(state: WorkerRunState, input: WorkerInput): void {
   if (state.pendingPrompt === undefined && state.today === undefined) delete state.specVersionRead;
   state.pendingPrompt ??= [];
   state.pendingPrompt.push(input);
@@ -41,7 +41,7 @@ export function workerInput(
 export async function admitWorkerInputs(
   tx: Tx,
   conversation: ConversationHandle,
-  state: TicketRunState,
+  state: WorkerRunState,
   context?: string,
 ): Promise<void> {
   const [first, ...rest] = state.pendingPrompt ?? [];

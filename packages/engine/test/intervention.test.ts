@@ -31,8 +31,16 @@ after(async () => {
   await sharedCtx?.close();
 });
 
-function owner(ticketId: string): TaskOwner {
-  return { kind: "ticket", ticketId };
+const workerConversations = new Map<string, number>();
+
+function workerConversation(ticketId: string): number {
+  const conversationId = workerConversations.get(ticketId);
+  assert.ok(conversationId !== undefined, `Missing Worker for ${ticketId}`);
+  return conversationId;
+}
+
+function owner(ticketId: string, conversationId = workerConversation(ticketId)): TaskOwner {
+  return { kind: "ticket", ticketId, conversationId };
 }
 
 async function startTicket(
@@ -42,7 +50,11 @@ async function startTicket(
   content: string,
 ): Promise<string> {
   const { ticket } = await client.createTicket(projectId, { title });
-  await client.sendTicket(projectId, ticket.id, { content });
+  const { conversationId } = await client.sendTicket(projectId, ticket.id, {
+    content,
+    target: { kind: "new", assignment: content },
+  });
+  workerConversations.set(ticket.id, conversationId);
   return ticket.id;
 }
 
@@ -119,8 +131,8 @@ test("router, ticket, inbox, and task routes enforce representative 405 Allow he
       for (const [method, path, allow] of [
         ["POST", `/projects/${projectId}/router/entries`, "GET"],
         ["PUT", `/projects/${projectId}/tickets`, "GET, POST"],
-        ["POST", `/projects/${projectId}/tickets/tk-11111111/run/tasks/task-1`, "GET"],
-        ["GET", `/projects/${projectId}/tickets/tk-11111111/run/tasks/task-1/kill`, "POST"],
+        ["POST", `/projects/${projectId}/tickets/tk-11111111/workers/1/tasks/task-1`, "GET"],
+        ["GET", `/projects/${projectId}/tickets/tk-11111111/workers/1/tasks/task-1/kill`, "POST"],
       ] as const) {
         const res = await fetch(`${url}/api${path}`, { method });
         assert.equal(res.status, 405, `${method} ${path}`);
@@ -131,12 +143,15 @@ test("router, ticket, inbox, and task routes enforce representative 405 Allow he
         `/projects/${projectId}/router/entries?limit=0`,
         `/projects/${projectId}/router/entries?order=sideways`,
         `/projects/${projectId}/router/entries?cursor=not!valid`,
-        `/projects/${projectId}/tickets/tk-11111111/run/tasks?status=bogus`,
-        `/projects/${projectId}/tickets/tk-11111111/run/tasks?limit=101`,
-        `/projects/${projectId}/tickets/tk-11111111/run/tasks/task-1?mode=middle`,
-        `/projects/${projectId}/tickets/tk-11111111/run/tasks/task-1?bytes=0`,
-        `/projects/${projectId}/tickets/tk-11111111/run/tasks/task-1?filter=${encodeURIComponent("/[/")}`,
-        `/projects/${projectId}/tickets/tk-11111111/run/tasks/task-1?contextLines=1`,
+        `/projects/${projectId}/tickets/tk-11111111/workers/0/entries`,
+        `/projects/${projectId}/tickets/tk-11111111/workers/01/stream`,
+        `/projects/${projectId}/tickets/tk-11111111/workers/9007199254740992/tasks`,
+        `/projects/${projectId}/tickets/tk-11111111/workers/1/tasks?status=bogus`,
+        `/projects/${projectId}/tickets/tk-11111111/workers/1/tasks?limit=101`,
+        `/projects/${projectId}/tickets/tk-11111111/workers/1/tasks/task-1?mode=middle`,
+        `/projects/${projectId}/tickets/tk-11111111/workers/1/tasks/task-1?bytes=0`,
+        `/projects/${projectId}/tickets/tk-11111111/workers/1/tasks/task-1?filter=${encodeURIComponent("/[/")}`,
+        `/projects/${projectId}/tickets/tk-11111111/workers/1/tasks/task-1?contextLines=1`,
       ]) {
         const res = await fetch(`${url}/api${path}`);
         assert.equal(res.status, 400, path);
@@ -390,9 +405,12 @@ test("readWorkerTask supports head/tail/sinceBytes and killWorkerTask cancels ta
         return view.tasks.some((t) => t.id === "task-1" && t.status === "running");
       }, "worker task-1 to start running");
       await waitFor(async () => {
-        const entries = await client.listTicketRunEntries(projectId, workerId, {
-          order: "ascending",
-        });
+        const entries = await client.listTicketRunEntries(
+          projectId,
+          workerId,
+          workerConversation(workerId),
+          { order: "ascending" },
+        );
         return entries.entries.some((e) => JSON.stringify(e).includes("started background task-1"));
       }, "worker initial turn to settle");
 
@@ -431,7 +449,7 @@ test("readWorkerTask supports head/tail/sinceBytes and killWorkerTask cancels ta
       );
 
       await assert.rejects(
-        client.readTask(projectId, owner("tk-99999999"), "task-1"),
+        client.readTask(projectId, owner("tk-99999999", 999999), "task-1"),
         (err: unknown) =>
           err instanceof EeveeApiError &&
           err.status === 404 &&
@@ -457,9 +475,12 @@ test("readWorkerTask supports head/tail/sinceBytes and killWorkerTask cancels ta
         async () => (await client.getTicket(projectId, workerId)).ticket.status === "review",
         "worker to settle after kill",
       );
-      const workerAfterKill = await client.listTicketRunEntries(projectId, workerId, {
-        limit: 500,
-      });
+      const workerAfterKill = await client.listTicketRunEntries(
+        projectId,
+        workerId,
+        workerConversation(workerId),
+        { limit: 500 },
+      );
       assert.ok(
         workerAfterKill.entries.some((e) => JSON.stringify(e).includes("cancelled by the user")),
       );
@@ -706,6 +727,7 @@ test("Worker messages share Router attachments, workspace mentions, templates an
         });
         const input: SendTicketRequest = {
           content: "/inspect layout",
+          target: { kind: "new", assignment: "Inspect layout" },
           attachments: [image, { kind: "workspace", workspace: 0, path: "notes.md" }],
           requestId: "message-1",
         };
@@ -728,7 +750,7 @@ test("Worker messages share Router attachments, workspace mentions, templates an
           1,
         );
         assert.ok(m.content.some((p) => p.type === "image" && p.data === image.data));
-        const page = await client.listTicketRunEntries(id, t.id);
+        const page = await client.listTicketRunEntries(id, t.id, first.conversationId);
         const opening = page.entries.find((entry) => entry.kind === "pi.user");
         assert.match(JSON.stringify(opening), /blobUrl/);
         assert.ok(!JSON.stringify(opening).includes(image.data));
@@ -737,13 +759,14 @@ test("Worker messages share Router attachments, workspace mentions, templates an
         assert.equal(replay.ticket.run?.n, 1);
         assert.equal(replay.ticket.status, "review");
         await assert.rejects(
-          client.sendTicket(id, t.id, { content: "Different", requestId: "message-1" }),
+          client.sendTicket(id, t.id, { ...input, content: "Different" }),
           (e: unknown) =>
             e instanceof EeveeApiError &&
             e.status === 422 &&
             e.error.code === "idempotency_mismatch",
         );
         const second = await client.sendTicket(id, t.id, {
+          target: { kind: "continue", conversationId: first.conversationId },
           attachments: [image],
           requestId: "message-2",
         });
@@ -757,22 +780,23 @@ test("Worker messages share Router attachments, workspace mentions, templates an
         assert.ok(
           img?.role === "user" && Array.isArray(img.content) && img.content[0]?.type === "image",
         );
-        const compact = await client.compactTicket(id, t.id, {
+        const compact = await client.compactTicket(id, t.id, first.conversationId, {
           instructions: "Keep layout details",
         });
         assert.equal(compact.ok, true);
         assert.equal(compact.compacted, true);
-        assert.equal((await client.compactTicket(id, t.id)).compacted, false);
+        assert.equal((await client.compactTicket(id, t.id, first.conversationId)).compacted, false);
         assert.equal(summaries.length, 1);
         assert.match(summaries[0] ?? "", /Keep layout details/);
         assert.equal((await client.getTicket(id, t.id)).ticket.run?.n, 2);
         const { ticket: other } = await client.createTicket(id, { title: "Second" });
         await assert.rejects(
-          client.compactTicket(id, other.id),
+          client.compactTicket(id, other.id, first.conversationId),
           (e: unknown) => e instanceof EeveeApiError && e.status === 404,
         );
         await assert.rejects(
           client.sendTicket(id, other.id, {
+            target: { kind: "new", assignment: "Other Ticket" },
             attachments: [{ kind: "workspace", workspace: 5, path: "notes.md" }],
           }),
           (e: unknown) => e instanceof EeveeApiError && e.status === 400,
@@ -780,6 +804,7 @@ test("Worker messages share Router attachments, workspace mentions, templates an
         assert.equal((await client.getTicket(id, other.id)).ticket.run, undefined);
         await client.sendTicket(id, other.id, {
           content: "Another assignment",
+          target: { kind: "new", assignment: "Another assignment" },
           requestId: "message-1",
         });
         await waitFor(() => seen.length === 3, "other Ticket accepts same requestId");
@@ -822,10 +847,15 @@ test("Worker follow-up waits past the tool round, deduplicates and produces only
       const tid = await startTicket(client, id, "Guide", "Hold me");
       try {
         await waitFor(() => started, "held Worker");
-        const sent = { content: "After that", mode: "followUp", requestId: "follow-1" } as const;
+        const sent = {
+          content: "After that",
+          target: { kind: "continue", conversationId: workerConversation(tid) },
+          mode: "followUp",
+          requestId: "follow-1",
+        } as const;
         await Promise.all([client.sendTicket(id, tid, sent), client.sendTicket(id, tid, sent)]);
         const handle = await engine.openProject(id);
-        const watch = await handle.tickets.watch(tid);
+        const watch = await handle.tickets.watch(tid, workerConversation(tid));
         try {
           const queued = parseConversationView(
             JSON.parse(JSON.stringify(watch.value)),
@@ -865,7 +895,10 @@ test("Worker rejects images before starting a text-only model", async () => {
       } = await client.createProject({ workspaces: [dir] });
       const { ticket } = await client.createTicket(id, { title: "Text only" });
       await assert.rejects(
-        client.sendTicket(id, ticket.id, { attachments: [image] }),
+        client.sendTicket(id, ticket.id, {
+          target: { kind: "new", assignment: "Inspect image" },
+          attachments: [image],
+        }),
         (e: unknown) =>
           e instanceof EeveeApiError &&
           e.status === 400 &&

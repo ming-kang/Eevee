@@ -11,11 +11,11 @@ function isScanOrder(value: unknown): value is ScanOrder {
   return value === "ascending" || value === "descending";
 }
 
-export function encodeCursor(cursor: Cursor): string {
-  return Buffer.from(JSON.stringify(cursor), "utf8").toString("base64url");
+export function encodeCursor(cursor: Cursor, scope: string): string {
+  return Buffer.from(JSON.stringify({ ...cursor, scope }), "utf8").toString("base64url");
 }
 
-export function decodeCursor(raw: string): Cursor {
+export function decodeCursor(raw: string, expectedScope: string): Cursor {
   if (raw.length === 0 || !/^[A-Za-z0-9_-]+$/.test(raw)) {
     throw new EngineError(400, "invalid_query", "Invalid pagination cursor");
   }
@@ -26,10 +26,17 @@ export function decodeCursor(raw: string): Cursor {
       throw new EngineError(400, "invalid_query", "Invalid pagination cursor");
     }
     const keys = Object.keys(parsed);
-    if (keys.some((key) => key !== "after" && key !== "order")) {
+    if (keys.some((key) => key !== "after" && key !== "order" && key !== "scope")) {
       throw new EngineError(400, "invalid_query", "Invalid pagination cursor");
     }
-    const { after, order } = parsed;
+    const { after, order, scope } = parsed;
+    if (scope !== expectedScope) {
+      throw new EngineError(
+        400,
+        "invalid_query",
+        "Pagination cursor belongs to another conversation",
+      );
+    }
     if (typeof after !== "number" || !Number.isSafeInteger(after) || after < 0) {
       throw new EngineError(400, "invalid_query", "Invalid pagination cursor");
     }

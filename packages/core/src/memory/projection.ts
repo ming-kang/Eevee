@@ -8,7 +8,6 @@ import {
   type EntryId,
   type EntryRecord,
   ResetEntry,
-  ToolResultEntry,
   UserEntry,
 } from "@earendil-works/pi-durable";
 import {
@@ -45,12 +44,14 @@ function incoming(entry: EntryRecord, message: UserMessage): Exchange[] {
   if (!notice) return [];
   if (notice.type === "ticket_message") {
     const text = userText(message.content);
-    const prefix = workerMessagePrefix(notice.ticketId);
+    const prefix = workerMessagePrefix(notice.ticketId, notice.conversationId, notice.run);
     return [
       {
         ...base,
         source: "worker",
         ticketId: notice.ticketId,
+        conversationId: notice.conversationId,
+        run: notice.run,
         text: text.startsWith(prefix) ? text.slice(prefix.length) : text,
       },
     ];
@@ -73,6 +74,8 @@ function incoming(entry: EntryRecord, message: UserMessage): Exchange[] {
       ...base,
       source: "report",
       ticketId,
+      conversationId,
+      run: report.run,
       report: { status, conversationId, answerEntryId },
       text: text || `${ticketReportHeading(report)} (report unavailable)`,
     };
@@ -93,11 +96,10 @@ export function assistantText(message: Message): string {
 
 export class ExchangeStream {
   readonly #parts: Exchange[] = [];
-  readonly #sends = new Map<string, { ticketId: string; text: string }>();
   readonly #events: Exchange[] = [];
 
   get pending(): boolean {
-    return this.#parts.length > 0 || this.#sends.size > 0;
+    return this.#parts.length > 0;
   }
 
   take(start: number): MemoryEvent[] {
@@ -113,45 +115,24 @@ export class ExchangeStream {
   push(entry: EntryRecord): void {
     const message = entry.model?.[0];
     if (RouterDispatchEntry.is(entry)) {
-      const { callId, ticketId, text, at } = entry.data;
-      this.#sends.delete(callId);
+      const { ticketId, conversationId, run, text, at } = entry.data;
       this.#flush();
-      this.#events.push({ entryId: entry.id, source: "dispatch", ticketId, text, at });
+      this.#events.push({
+        entryId: entry.id,
+        source: "dispatch",
+        ticketId,
+        conversationId,
+        run,
+        text,
+        at,
+      });
     } else if (CompactionEntry.is(entry)) {
       this.#flush(entry.head);
     } else if (AssistantEntry.is(entry) && message?.role === "assistant") {
       const text = assistantText(message);
       if (text)
         this.#parts.push({ entryId: entry.id, at: message.timestamp, source: "assistant", text });
-      this.#sends.clear();
-      for (const part of message.content) {
-        if (
-          part.type === "toolCall" &&
-          part.name === "ticket" &&
-          part.arguments.action === "send" &&
-          typeof part.arguments.ticketId === "string" &&
-          typeof part.arguments.message === "string"
-        ) {
-          this.#sends.set(part.id, {
-            ticketId: part.arguments.ticketId,
-            text: part.arguments.message,
-          });
-        }
-      }
       if (message.stopReason !== "toolUse") this.#flush();
-    } else if (ToolResultEntry.is(entry) && message?.role === "toolResult") {
-      // Direct sends in older histories have no dispatch entry.
-      const send = this.#sends.get(message.toolCallId);
-      this.#sends.delete(message.toolCallId);
-      if (send && !message.isError && message.toolName === "ticket") {
-        this.#flush();
-        this.#events.push({
-          entryId: entry.id,
-          source: "dispatch",
-          at: message.timestamp,
-          ...send,
-        });
-      }
     } else if (message?.role === "user") {
       this.#flush();
       this.#events.push(...incoming(entry, message));

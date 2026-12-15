@@ -140,20 +140,35 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
       }
       if (text === "Fail a send") {
         return reply(
-          [fauxToolCall("ticket", { action: "send", ticketId: "tk-missing", message: failed })],
+          [
+            fauxToolCall("ticket", {
+              action: "send",
+              ticketId: "tk-missing",
+              message: failed,
+              target: { kind: "new", assignment: failed },
+            }),
+          ],
           { stopReason: "toolUse" },
         );
       }
       if (text === "Dispatch directly") {
-        return reply([fauxToolCall("ticket", { action: "send", ticketId, message: direct })], {
-          stopReason: "toolUse",
-        });
+        return reply(
+          [
+            fauxToolCall("ticket", {
+              action: "send",
+              ticketId,
+              message: direct,
+              target: { kind: "new", assignment: direct },
+            }),
+          ],
+          { stopReason: "toolUse" },
+        );
       }
       if (text === "Dispatch through Code Mode") {
         return reply(
           [
             fauxToolCall("codemode", {
-              code: `await tools.ticket(${JSON.stringify({ action: "send", ticketId, message: nested })}); throw new Error("later failure");`,
+              code: `await tools.ticket(${JSON.stringify({ action: "send", ticketId, message: nested, target: { kind: "new", assignment: nested } })}); throw new Error("later failure");`,
             }),
           ],
           { stopReason: "toolUse" },
@@ -190,7 +205,12 @@ test("Router records exact direct and Code Mode dispatches once and rebuilds the
       assert.ok(beforeRebuild.indexOf(direct) < beforeRebuild.indexOf(nested));
       assert.doesNotMatch(beforeRebuild, new RegExp(failed));
 
-      await project.tickets.send(ticketId, userOnly);
+      await project.tickets.send(
+        ticketId,
+        { kind: "new", assignment: userOnly },
+        userOnly,
+        context,
+      );
       await talk(project, "Recall");
       assert.doesNotMatch(recalls.at(-1) ?? "", new RegExp(userOnly));
       const entries = await project.root.entries({ order: "ascending" }, 200, undefined, context);

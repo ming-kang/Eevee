@@ -1,0 +1,155 @@
+import {
+  type ConversationViewPayload,
+  type ModelChoice,
+  parseConversationView,
+  type Ticket,
+} from "@eevee/protocol";
+import { Clock } from "lucide-react";
+import { useEffect, useRef } from "react";
+import { api } from "./api.ts";
+import { pendingUserInputs, queuedRowText } from "./composer-queue.ts";
+import { newWorkerDraftKey, ticketDraftKey, workerDraftKey } from "./drafts.ts";
+import { useI18n } from "./i18n.tsx";
+import { type ComposerTarget, MessageComposer } from "./message-composer.tsx";
+import { ErrorLine } from "./ui.tsx";
+import { useDraft } from "./use-draft.ts";
+import {
+  routerTicketMessage,
+  type TicketRecipient,
+  ticketWorkerTarget,
+  workerSendBlock,
+} from "./worker-targets.ts";
+
+function draftKey(projectId: string, ticketId: string, recipient: TicketRecipient) {
+  switch (recipient.kind) {
+    case "router":
+      return ticketDraftKey(projectId, ticketId);
+    case "new":
+      return newWorkerDraftKey(projectId, ticketId);
+    case "worker":
+      return workerDraftKey(projectId, ticketId, recipient.conversationId);
+  }
+}
+
+export function TicketComposer({
+  projectId,
+  ticket,
+  recipient,
+  view,
+  fallbackModel,
+  inactive,
+  onPendingChange,
+  onCreated,
+  onSent,
+}: {
+  projectId: string;
+  ticket: Ticket;
+  recipient: TicketRecipient;
+  view?: ConversationViewPayload;
+  fallbackModel?: ModelChoice;
+  inactive: boolean;
+  onPendingChange: (busy: boolean) => void;
+  onCreated?: (conversationId: number) => void;
+  onSent?: () => void;
+}) {
+  const { t } = useI18n();
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  const input = useDraft(draftKey(projectId, ticket.id, recipient));
+  const block = workerSendBlock(ticket, recipient);
+  const queued = pendingUserInputs(parseConversationView(view).queuedInputs);
+  useEffect(() => {
+    onPendingChange(input.busy);
+    return () => onPendingChange(false);
+  }, [input.busy, onPendingChange]);
+
+  function destination(): ComposerTarget {
+    if (recipient.kind === "router")
+      return {
+        name: "ticket-router",
+        group: "Router composer",
+        label: "Message Router",
+        placeholder: "Message Router about this ticket…",
+        sendLabel: "Send to Router",
+        send: (message) =>
+          api.sendRouterMessage(projectId, routerTicketMessage(ticket.id, message)),
+      };
+    const start = recipient.kind === "new";
+    return {
+      name: start ? "new-worker" : `worker-${recipient.conversationId}`,
+      group: "Worker composer",
+      label: "Message Worker",
+      placeholder: start ? "Instructions for a new Worker…" : "Message Worker…",
+      sendLabel: start ? "Start Worker" : "Send to Worker",
+      send: async ({ text = "", ...options }) => {
+        const target = ticketWorkerTarget(recipient, text, ticket.profile);
+        if (target.kind === "new" && !target.assignment)
+          throw new Error(t("New Worker instructions are required."));
+        const sent = await api.sendTicket(projectId, ticket.id, {
+          content: text,
+          ...options,
+          target,
+        });
+        if (start) onCreated?.(sent.conversationId);
+        return sent;
+      },
+      ...(!start && {
+        compact: (request) =>
+          api.compactTicket(projectId, ticket.id, recipient.conversationId, request),
+      }),
+    };
+  }
+
+  return (
+    <>
+      {recipient.kind === "new" && (
+        <p className="worker-new-hint">
+          {t(
+            block
+              ? "Finish or stop the active Worker before starting another."
+              : "The first instructions become this Worker's assignment.",
+          )}
+        </p>
+      )}
+      {block === "missing" && (
+        <ErrorLine message={t("Selected Worker is unavailable. Its draft was not reassigned.")} />
+      )}
+      <MessageComposer
+        projectId={projectId}
+        hidden={inactive}
+        textarea={textarea}
+        input={input}
+        view={view}
+        fallbackModel={fallbackModel}
+        disabled={
+          inactive ||
+          block === "missing" ||
+          (recipient.kind !== "router" && ticket.status === "stopping")
+        }
+        blockReason={
+          block === "active"
+            ? "Another Worker is active."
+            : block === "missing"
+              ? "Selected Worker is unavailable."
+              : undefined
+        }
+        onSent={onSent}
+        target={destination()}
+      >
+        {queued.length > 0 && (
+          <ul
+            className="composer-queue queue-tray worker-queue"
+            aria-label={t("Pending messages")}
+            aria-live="polite"
+          >
+            {queued.map((row) => (
+              <li key={row.id}>
+                <Clock aria-hidden="true" />
+                <span className="queue-tray-text">{queuedRowText(row, t("Attachment"))}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </MessageComposer>
+    </>
+  );
+}

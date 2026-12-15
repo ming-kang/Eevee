@@ -15,6 +15,7 @@ import { appendEvents, RouterOutboxDoc } from "./events.ts";
 import { admitNotice, ticketReportContent } from "./notice.ts";
 import { SerialPass } from "./serial-pass.ts";
 import { ticketResultInTx } from "./ticket-results.ts";
+import { currentWorker } from "./ticket-workers.ts";
 import { formatEditedPaths, formatOpenTodos, MAX_REPORT_CHARS } from "./worker-report.ts";
 
 export const REPORT_WINDOW_MS = 350;
@@ -35,11 +36,12 @@ function reportBody(ticket: StoredTicket, result: TicketResult): string {
   const text = report.slice(0, MAX_REPORT_CHARS) || "(empty final reply)";
   const suffix =
     report.length > MAX_REPORT_CHARS ? "\n\n[Truncated; read the Ticket for the full report.]" : "";
-  const current = ticket.run?.n === result.run;
+  const worker = currentWorker(ticket);
+  const current = worker?.n === result.run;
   const open = current ? formatOpenTodos(ticket.todos) : "";
   const progress =
     current && outcome === "blocked"
-      ? progressSummary(ticket.progress?.replace(/\s+/g, " ").trim())
+      ? progressSummary(worker?.progress?.replace(/\s+/g, " ").trim())
       : undefined;
   const parts = [text + suffix, open];
   if (progress !== undefined && !text.replace(/\s+/g, " ").includes(progress)) {
@@ -130,11 +132,11 @@ export class RouterFeed {
       doc.pending.splice(0, batch.length);
       const { tickets } = await tx.doc(TicketsDoc);
       const parts = [];
-      for (const { ticketId, run, seq } of batch) {
+      for (const { ticketId, conversationId, run, seq } of batch) {
         const ticket = tickets.find((item) => item.id === ticketId);
         if (!ticket) continue;
         const result = await ticketResultInTx(tx, ticketId, run);
-        if (!result) continue;
+        if (!result || result.conversationId !== conversationId) continue;
         const report: TicketReportNoticeData = {
           type: "ticket_report",
           ticketId,

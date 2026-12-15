@@ -1,10 +1,11 @@
 import type { ConversationId, Tx } from "@earendil-works/pi-durable";
 import { pendingTasksInTx } from "@eevee/agent";
 import { clipText, type RunFailureSummary, type TicketTodo } from "@eevee/protocol";
-import type { StoredTicket, TicketRunState } from "./docs.ts";
+import type { StoredTicket, WorkerRunState } from "./docs.ts";
 import { appendEvents, ticketEvent } from "./events.ts";
 import { bumpRevision } from "./revision.ts";
 import { settleTicketRunInTx } from "./ticket-results.ts";
+import { currentWorker } from "./ticket-workers.ts";
 
 export const MAX_REPORT_CHARS = 4000;
 const MAX_EDITED_BYTES = 1024;
@@ -55,7 +56,7 @@ type WorkerResult =
   | { outcome: "review" | "blocked"; text: string; entryId: number }
   | Exclude<WorkerEnd, ReplyEnd>;
 
-function classifyReply(input: ReplyEnd, outcome: TicketRunState["outcome"]): WorkerResult {
+function classifyReply(input: ReplyEnd, outcome: WorkerRunState["outcome"]): WorkerResult {
   if (input.truncated) {
     return {
       outcome: "failed",
@@ -81,10 +82,10 @@ function classifyReply(input: ReplyEnd, outcome: TicketRunState["outcome"]): Wor
 export async function finishWorkerRunInTx(
   tx: Tx,
   ticket: StoredTicket,
-  state: TicketRunState,
+  state: WorkerRunState,
   end: WorkerEnd,
 ): Promise<void> {
-  const run = ticket.run;
+  const run = currentWorker(ticket);
   if (!run || ticket.status !== "running") return;
   const active =
     (ticket.activeTasks ?? 0) > 0

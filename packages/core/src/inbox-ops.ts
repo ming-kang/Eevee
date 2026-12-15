@@ -22,6 +22,8 @@ import {
 import { ProjectError } from "./errors.ts";
 import { appendEvents, type EventDraft } from "./events.ts";
 import { admitNotice } from "./notice.ts";
+import { TicketResultsDoc } from "./ticket-results.ts";
+import { currentWorker } from "./ticket-workers.ts";
 
 export type InboxMutationHost = DocumentReader & {
   commit<T>(change: (tx: Tx) => T | Promise<T>, context: Context): Promise<T>;
@@ -170,8 +172,9 @@ export async function createInboxItem(
       const ticket = tickets.find((item) => item.id === ticketId);
       if (ticket === undefined)
         throw new ProjectError("ticket_not_found", `Unknown Ticket ${ticketId}.`);
-      if (payload.kind === "review" && ticket.report && ticket.run)
-        payload = { ...payload, reportRun: ticket.run.n };
+      const worker = currentWorker(ticket);
+      if (payload.kind === "review" && ticket.report && worker)
+        payload = { ...payload, reportRun: worker.n };
     }
     return appendInboxItem(tx, payload, ticketId, host.now?.() ?? Date.now());
   }, context);
@@ -200,7 +203,7 @@ export async function invalidateTicketInboxInTx(
   tx: Tx,
   ticketId: string,
   now: number,
-  options: { readonly detached?: boolean } = {},
+  options: { readonly detached?: boolean; readonly conversationId?: number } = {},
 ): Promise<void> {
   const index = await tx.doc(ProjectIndexDoc);
   const candidates = index.pendingInboxIds ?? index.inboxOrder;
@@ -215,6 +218,21 @@ export async function invalidateTicketInboxInTx(
     const item = items[i];
     if (item === undefined || item.status !== "pending") continue;
     if (item.ticketId === ticketId) {
+      if (
+        options.conversationId !== undefined &&
+        item.payload.kind === "review" &&
+        item.payload.reportRun !== undefined
+      ) {
+        const { reportRun } = item.payload;
+        const history = await tx.doc(TicketResultsDoc, ticketId, null);
+        if (
+          history.results.find((r) => r.run === reportRun)?.conversationId !==
+          options.conversationId
+        ) {
+          remaining.push(item.id);
+          continue;
+        }
+      }
       item.status = "dismissed";
       item.updatedAt = now;
       events.push(

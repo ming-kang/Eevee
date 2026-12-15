@@ -27,12 +27,14 @@ function TaskTail({
   owner,
   taskId,
   onStatus,
+  enabled,
 }: {
   id: string;
   projectId: string;
   owner: TaskOwner;
   taskId: string;
   onStatus: (task: BackgroundTaskRecord) => void;
+  enabled: boolean;
 }) {
   const { t } = useI18n();
   const [output, setOutput] = useState("");
@@ -71,7 +73,7 @@ function TaskTail({
     },
     [onStatus],
   );
-  const error = useStream(connect, receive);
+  const error = useStream(connect, receive, enabled);
   useLayoutEffect(() => {
     void output;
     const element = viewport.current;
@@ -99,11 +101,13 @@ function TaskLastLine({
   owner,
   taskId,
   onStatus,
+  enabled,
 }: {
   projectId: string;
   owner: TaskOwner;
   taskId: string;
   onStatus: (task: BackgroundTaskRecord) => void;
+  enabled: boolean;
 }) {
   const [output, setOutput] = useState("");
   const connect = useCallback(
@@ -135,7 +139,7 @@ function TaskLastLine({
     },
     [onStatus],
   );
-  useStream(connect, receive);
+  useStream(connect, receive, enabled);
   const line = lastOutputLine(cleanOutput(output));
   if (!line) return null;
   return (
@@ -149,10 +153,12 @@ export function RunTasks({
   projectId,
   owner,
   focusTask,
+  enabled = true,
 }: {
   projectId: string;
   owner: TaskOwner;
-  focusTask?: { readonly taskId: string; readonly at: number };
+  focusTask?: { readonly taskId: string };
+  enabled?: boolean;
 }) {
   const { t } = useI18n();
   const [tasks, setTasks] = useState<BackgroundTaskRecord[]>([]);
@@ -165,16 +171,18 @@ export function RunTasks({
   const action = useAction();
   const hasActive = tasks.some(isActiveTask);
   useProjectSignal((signal) => {
+    if (!enabled) return;
     if (
       signal.type === "snapshot" ||
       (owner.kind === "router"
         ? routerTaskEvent(signal.event)
-        : ticketEventsTouchTasks(signal.event, owner.ticketId))
+        : ticketEventsTouchTasks(signal.event, owner.ticketId, owner.conversationId))
     )
       setRefresh((value) => value + 1);
   });
   useEffect(() => {
     void refresh;
+    if (!enabled) return;
     const abort = new AbortController();
     api.listTasks(projectId, owner, { signal: abort.signal }).then(
       (result) => {
@@ -187,7 +195,7 @@ export function RunTasks({
       },
     );
     return () => abort.abort();
-  }, [refresh, projectId, owner]);
+  }, [refresh, projectId, owner, enabled]);
   useEffect(() => {
     if (!focusTask) return;
     setOpened(focusTask.taskId);
@@ -198,7 +206,7 @@ export function RunTasks({
     );
   }, [focusTask]);
   useEffect(() => {
-    if (!hasActive) return;
+    if (!hasActive || !enabled) return;
     let timer: ReturnType<typeof setInterval> | undefined;
     const tick = () => setNow(Date.now());
     const start = () => {
@@ -222,7 +230,7 @@ export function RunTasks({
       document.removeEventListener("visibilitychange", handleVisibility);
       stop();
     };
-  }, [hasActive]);
+  }, [hasActive, enabled]);
   const update = useCallback((next: BackgroundTaskRecord) => {
     setTasks((current) =>
       current.map((task) =>
@@ -297,6 +305,7 @@ export function RunTasks({
                 owner={owner}
                 taskId={task.id}
                 onStatus={update}
+                enabled={enabled}
               />
             )}
             {opened === task.id && (
@@ -306,6 +315,7 @@ export function RunTasks({
                 owner={owner}
                 taskId={task.id}
                 onStatus={update}
+                enabled={enabled}
               />
             )}
           </li>

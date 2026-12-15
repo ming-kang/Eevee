@@ -16,7 +16,7 @@ import {
   UserEntry,
 } from "@earendil-works/pi-durable";
 import { estimateTokens, workerMessagePrefix } from "@eevee/protocol";
-import { NOTICE_ENTRY_KIND } from "../src/docs.ts";
+import { NOTICE_ENTRY_KIND, RouterDispatchEntry } from "../src/docs.ts";
 import { ExchangeStream } from "../src/memory/projection.ts";
 import { type Episode, type MemoryEvent, memoryDay } from "../src/memory/records.ts";
 import { needsIdleRefresh } from "../src/memory/runtime.ts";
@@ -74,9 +74,24 @@ test("the six exchange types preserve attribution without tool noise, failed dis
       { stopReason: "toolUse" },
     ),
   );
+  stream.push({
+    id: ++id as EntryId,
+    conversationId: ROOT_CONVERSATION_ID,
+    kind: RouterDispatchEntry.kind,
+    data: {
+      callId: "ok",
+      ticketId,
+      conversationId: 2,
+      run: 1,
+      text: "Inspect the toolbar",
+      at: now,
+    },
+  });
   send(ToolResultEntry.kind, result("ok", "tool output"));
-  send(NOTICE_ENTRY_KIND, user(`${workerMessagePrefix(ticketId)}Which screen?`), {
+  send(NOTICE_ENTRY_KIND, user(`${workerMessagePrefix(ticketId, 2, 1)}Which screen?`), {
     type: "ticket_message",
+    conversationId: 2,
+    run: 1,
     ticketId,
   });
   send(NOTICE_ENTRY_KIND, user("Small screens"), {
@@ -122,6 +137,13 @@ test("the six exchange types preserve attribution without tool noise, failed dis
     ],
   );
   assert.equal(events[2]?.ticketId, ticketId);
+  assert.deepEqual(
+    events.slice(2, 4).map((event) => [event.conversationId, event.run]),
+    [
+      [2, 1],
+      [2, 1],
+    ],
+  );
   assert.equal(events[5]?.report?.answerEntryId, 40);
   assert.equal(events[6]?.report?.status, "blocked");
 });

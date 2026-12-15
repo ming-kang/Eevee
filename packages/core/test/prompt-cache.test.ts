@@ -71,6 +71,7 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
               fauxToolCall("ticket", {
                 action: "send",
                 ticketId: draft.id,
+                target: { kind: "new", assignment: draft.title },
                 message: "worker-turn-1",
               }),
             ],
@@ -196,7 +197,11 @@ test("Router and Worker enforce exact prompt-cache section ordering, concise pre
     const routerMemDelta = routerSysAfter.at(-1)?.model?.[0] as SystemMessage;
     assert.deepEqual(Object.keys(routerMemDelta.sections ?? {}), ["project-memory"]);
 
-    await project.tickets.send(worker.id, "worker-turn-2");
+    await project.tickets.send(
+      worker.id,
+      { kind: "continue", conversationId: worker.run.conversationId },
+      "worker-turn-2",
+    );
     await waitFor(
       async () => (await systemEntries(workerConv)).length > workerSysCountBefore,
       "Worker prompt delta",

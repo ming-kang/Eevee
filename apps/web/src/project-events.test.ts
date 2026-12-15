@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { EeveeEvent, ProjectState } from "@eevee/protocol";
+import type { EeveeEvent, EeveeEventOf, ProjectState } from "@eevee/protocol";
 import { type Translate, translate } from "./i18n-core.ts";
 import {
   buildTimeline,
@@ -14,6 +14,7 @@ import {
   taskLabel,
   ticketDetailKey,
   ticketEventsTouchTasks,
+  timelineItemTarget,
 } from "./project-events-core.ts";
 import {
   appendTaskOutput,
@@ -113,7 +114,13 @@ test("router strip tracks only router tasks, drops ended after a while, and summ
     type: "task.started",
     data: { taskId: "r1", owner: "router", command: "git fetch" },
   });
-  const ticketTask = tev(2, "task.started", { taskId: "t1", owner: "ticket", command: "npm test" });
+  const ticketTask = event(2, {
+    type: "task.started",
+    ticketId: TICKET,
+    run: 1,
+    conversationId: 11,
+    data: { taskId: "t1", owner: "ticket", command: "npm test" },
+  });
   let tasks = routerStripTasks(routerStripTasks([], started, 1000), ticketTask, 1000);
   assert.deepEqual(
     tasks.map(({ taskId }) => taskId),
@@ -126,7 +133,8 @@ test("router strip tracks only router tasks, drops ended after a while, and summ
   tasks = routerStripTasks(tasks, ended, 3000);
   assert.deepEqual(tasks[0]?.ended, { at: 3000, status: "completed", exitCode: 0 });
   assert.deepEqual(pruneStripTasks(tasks, 3000 + RECENT_TASK_MS), []);
-  assert.equal(ticketEventsTouchTasks(ticketTask, TICKET), true);
+  assert.equal(ticketEventsTouchTasks(ticketTask, TICKET, 11), true);
+  assert.equal(ticketEventsTouchTasks(ticketTask, TICKET, 22), false);
   const running = { taskId: "a", command: "sleep 9", startedAt: 1 };
   const failed = { ...running, taskId: "c", ended: { at: 3, status: "failed", exitCode: 2 } };
   assert.deepEqual(stripSummary([running, failed]), { label: "{count} failed", count: 1 });
@@ -160,6 +168,34 @@ test("worker tasks: timers, bounded tail, failed-first ordering, and refresh nev
   const ended = { id: "a", command: "x", status: "completed", startedAt: 1, endedAt: 2 } as const;
   const stale = { id: "a", command: "x", status: "running", startedAt: 1 } as const;
   assert.deepEqual(mergeTaskList([ended], [stale]), [ended]);
+});
+
+test("timeline task and run targets retain their actual Worker identity", () => {
+  const started = event(1, {
+    type: "task.started",
+    ticketId: TICKET,
+    run: 2,
+    conversationId: 22,
+    data: { taskId: "job-b", owner: "ticket", command: "npm test" },
+  }) as EeveeEventOf<"task.started">;
+  assert.deepEqual(timelineItemTarget({ kind: "task", taskId: "job-b", started }), {
+    kind: "task",
+    taskId: "job-b",
+    conversationId: 22,
+  });
+  const steered = event(2, {
+    type: "run.steered",
+    ticketId: TICKET,
+    run: 1,
+    conversationId: 11,
+    data: { preview: "Continue A", by: "user" },
+  });
+  assert.deepEqual(timelineItemTarget({ kind: "event", event: steered }), {
+    kind: "run",
+    conversationId: 11,
+  });
+  const withoutWorker = tev(3, "run.steered", { preview: "Ambiguous", by: "user" });
+  assert.equal(timelineItemTarget({ kind: "event", event: withoutWorker }), undefined);
 });
 
 test("running task rows show the last non-empty output line", () => {

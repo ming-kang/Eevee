@@ -137,6 +137,9 @@ export function TicketResultDetails({
         <>
           <div className="ticket-result-meta">
             <span>{label}</span>
+            <span>
+              {t("Worker")} #{result.conversationId}
+            </span>
             <span data-outcome={result.outcome}>{t(RESULT_OUTCOME_LABELS[result.outcome])}</span>
             <time dateTime={new Date(result.at).toISOString()}>
               {absoluteTime(result.at, locale)}

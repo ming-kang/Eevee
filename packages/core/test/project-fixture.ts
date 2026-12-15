@@ -81,7 +81,11 @@ export async function startTicket(
     title: input.title,
     ...(input.profile === undefined ? {} : { profile: input.profile }),
   });
-  const sent = await project.tickets.send(created.id, input.prompt);
+  const { ticket: sent } = await project.tickets.send(
+    created.id,
+    { kind: "new", assignment: input.title },
+    input.prompt,
+  );
   assert.ok(sent.run, "sending a Ticket starts its run");
   return { ...sent, run: sent.run, conversationId: sent.run.conversationId };
 }
