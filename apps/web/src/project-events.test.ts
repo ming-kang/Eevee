@@ -1,11 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { EeveeEvent, EeveeEventOf, ProjectState } from "@eevee/protocol";
+import type {
+  EeveeEvent,
+  EeveeEventOf,
+  ProjectState,
+  Ticket,
+  TicketSummary,
+} from "@eevee/protocol";
 import { type Translate, translate } from "./i18n-core.ts";
 import {
   buildTimeline,
   describeEvent,
   foldProjectFrame,
+  mergeTicketDetail,
   pruneStripTasks,
   RECENT_TASK_MS,
   routerStripTasks,
@@ -109,6 +116,20 @@ test("timeline groups by run newest-first, merges progress/tasks, and dedupes by
   assert.ok(ended?.kind === "event" && describeEvent(ended.event, en) === "Run failed: boom");
 });
 
+test("starting or stopping a peer updates the snapshot without a fake Ticket transition in the timeline", () => {
+  const dispatched = tev(5, "ticket.status", { from: "running", to: "running" }, 2);
+  const started = tev(6, "run.started", {}, 2);
+  const stopping = tev(7, "ticket.status", { from: "running", to: "running" }, 1);
+  const ended = tev(8, "run.ended", { outcome: "stopped" }, 1);
+  const { state } = foldProjectFrame(base, { type: "event", event: dispatched });
+  assert.equal(state?.tickets[0]?.run?.n, 2);
+  const timeline = buildTimeline([dispatched, started, stopping, ended]);
+  assert.deepEqual(
+    timeline.map((group) => group.items),
+    [[{ kind: "event", event: started }], [{ kind: "event", event: ended }]],
+  );
+});
+
 test("router strip tracks only router tasks, drops ended after a while, and summarizes", () => {
   const started = event(1, {
     type: "task.started",
@@ -138,6 +159,42 @@ test("router strip tracks only router tasks, drops ended after a while, and summ
   const running = { taskId: "a", command: "sleep 9", startedAt: 1 };
   const failed = { ...running, taskId: "c", ended: { at: 3, status: "failed", exitCode: 2 } };
   assert.deepEqual(stripSummary([running, failed]), { label: "{count} failed", count: 1 });
+});
+
+test("ticket detail merges current status and revision without reassigning Workers or reports", () => {
+  const a = { n: 1, conversationId: 11, assignment: "A", status: "review", progress: "A" };
+  const b = { n: 2, conversationId: 22, assignment: "B", status: "running", progress: "B" };
+  const detail = {
+    id: TICKET,
+    title: "Old title",
+    status: "review",
+    revision: 3,
+    activeTasks: 0,
+    failedTasks: 1,
+    progress: "A summary",
+    workers: [a, b],
+    run: { n: 1, conversationId: 11 },
+    report: { text: "A report", entryRef: { conversationId: 11, entryId: 4 } },
+  } as Ticket;
+  const summary = {
+    ...base.tickets[0],
+    title: "Current title",
+    status: "running",
+    revision: 4,
+    activeTasks: 2,
+    failedTasks: 0,
+    run: { n: 2 },
+  } as TicketSummary;
+  const merged = mergeTicketDetail(summary, detail);
+  assert.equal(merged.title, "Current title");
+  assert.equal(merged.status, "running");
+  assert.equal(merged.revision, 4);
+  assert.equal(merged.activeTasks, 2);
+  assert.equal(merged.failedTasks, 0);
+  assert.equal(merged.progress, undefined);
+  assert.equal(merged.workers, detail.workers);
+  assert.equal(merged.report, detail.report);
+  assert.equal(merged.run, detail.run);
 });
 
 test("ticket detail key and short ages", () => {

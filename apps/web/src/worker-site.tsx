@@ -2,7 +2,7 @@ import type { ModelChoice, ModelProfilesDocument, Ticket, TicketWorker } from "@
 import { ArrowLeft } from "lucide-react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { api } from "./api.ts";
-import type { BoardSelection } from "./board.ts";
+import { type BoardSelection, TICKET_STATUS_LABELS } from "./board.ts";
 import { Transcript, useConversation } from "./conversation.tsx";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
@@ -14,9 +14,9 @@ import { TicketTimeline } from "./ticket-timeline.tsx";
 import { AssistantFooter } from "./transcript-work.tsx";
 import { ErrorLine } from "./ui.tsx";
 import {
-  activeTicketWorker,
   selectedTicketWorker,
   type TicketRecipient,
+  ticketWorkerReport,
   workerSendBlock,
 } from "./worker-targets.ts";
 import { RunTasks } from "./worker-tasks.tsx";
@@ -134,7 +134,8 @@ function WorkerTargetSelect({
         <option value="router">{t("Router (Ticket)")}</option>
         {ticket.workers.map((worker) => (
           <option key={worker.conversationId} value={`worker:${worker.conversationId}`}>
-            {worker.assignment} · #{worker.conversationId}
+            {worker.assignment} · #{worker.conversationId} ·{" "}
+            {t(TICKET_STATUS_LABELS[worker.status])}
           </option>
         ))}
         {selectedMissing && recipient.kind === "worker" && (
@@ -178,11 +179,7 @@ function WorkerSite({
   onOpenWorker: (conversationId: number, target: TimelineTarget) => void;
 }) {
   const { t } = useI18n();
-  const active = activeTicketWorker(ticket)?.conversationId === worker.conversationId;
-  const report =
-    !active && ticket.run?.conversationId === worker.conversationId
-      ? ticket.report?.text
-      : undefined;
+  const report = ticketWorkerReport(ticket, worker.conversationId)?.text;
   const { linkedResult, runView, setRunView } = useRunView(
     report,
     true,
@@ -300,8 +297,7 @@ function TicketOverview({
   onOpenWorker: (conversationId: number, target: TimelineTarget) => void;
 }) {
   const { t } = useI18n();
-  const active = ticket.status === "running" || ticket.status === "stopping";
-  const report = active ? undefined : ticket.report?.text;
+  const report = ticket.report?.text;
   const { linkedResult, runView, setRunView } = useRunView(report, false, resultFocus);
   if (!ticket.workers.length && !report && linkedResult === undefined) return null;
   return (
@@ -392,7 +388,7 @@ export function TicketSession({
       <WorkerTargetSelect
         ticket={ticket}
         recipient={recipient}
-        disabled={operationsBusy || ticket.status === "stopping"}
+        disabled={operationsBusy}
         onChange={selectRecipient}
       />
       {visited.map((conversationId) => {

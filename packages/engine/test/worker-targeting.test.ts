@@ -358,16 +358,33 @@ test("HTTP Worker targeting preserves A1 B2 A3 bindings, retries, streams, curso
           isApiError(404, "task_not_found"),
         );
 
-        await client.sendTicket(projectId, ticketId, {
+        const a4 = await client.sendTicket(projectId, ticketId, {
           content: "hold A",
           target: { kind: "continue", conversationId: aId },
         });
+        assert.equal(a4.run, 4);
         await waitFor(() => holdingA, "A held for stop ownership");
         try {
           await assert.rejects(
             client.updateTicket(projectId, ticketId, {
               status: "stopped",
+              conversationId: aId,
+            }),
+            isApiError(400, "invalid_request"),
+          );
+          await assert.rejects(
+            client.updateTicket(projectId, ticketId, {
+              status: "stopped",
+              conversationId: aId,
+              run: a3.run,
+            }),
+            isApiError(409, "ticket_busy"),
+          );
+          await assert.rejects(
+            client.updateTicket(projectId, ticketId, {
+              status: "stopped",
               conversationId: bId,
+              run: b2.run,
             }),
             isApiError(409, "ticket_busy"),
           );
@@ -376,6 +393,7 @@ test("HTTP Worker targeting preserves A1 B2 A3 bindings, retries, streams, curso
               await client.updateTicket(projectId, ticketId, {
                 status: "stopped",
                 conversationId: aId,
+                run: a4.run,
               })
             ).ticket.status,
             "stopping",
@@ -383,10 +401,23 @@ test("HTTP Worker targeting preserves A1 B2 A3 bindings, retries, streams, curso
         } finally {
           holdA.resolve();
         }
-        await waitFor(
-          async () => (await client.getTicket(projectId, ticketId)).ticket.status === "stopped",
-          "targeted Worker stopped",
-        );
+        await waitFor(async () => {
+          const { ticket } = await client.getTicket(projectId, ticketId);
+          return (
+            ticket.status === "review" &&
+            ticket.workers.find((w) => w.conversationId === aId)?.status === "stopped" &&
+            ticket.workers.find((w) => w.conversationId === bId)?.status === "review"
+          );
+        }, "targeted Worker stopped without replacing B's review");
+        const stopped = (await client.getTicket(projectId, ticketId)).ticket;
+        assert.equal(stopped.run?.n, a4.run);
+        assert.equal(stopped.run?.conversationId, aId);
+        const retry = await client.updateTicket(projectId, ticketId, {
+          status: "stopped",
+          conversationId: aId,
+          run: a4.run,
+        });
+        assert.deepEqual(retry.ticket, stopped);
       } finally {
         holdA.resolve();
         aAbort.abort();

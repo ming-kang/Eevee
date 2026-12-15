@@ -1,0 +1,256 @@
+import assert from "node:assert/strict";
+import { type TestContext, test } from "node:test";
+import { fauxToolCall as call, fauxAssistantMessage as reply } from "@earendil-works/pi-ai";
+import {
+  applyEvent,
+  type EeveeEvent,
+  type ProjectState,
+  type UpdateTicketRequest,
+} from "@eevee/protocol";
+import { EeveeApiError } from "@eevee/protocol/client";
+import { lastMessage, messageText, startTestEngine, waitFor } from "./helpers.ts";
+
+function apiError(status: number, code?: string) {
+  return (error: unknown) =>
+    error instanceof EeveeApiError &&
+    error.status === status &&
+    (!code || error.error.code === code);
+}
+
+async function parallelTicket(t: TestContext, maxActiveWorkers: number) {
+  const gates = new Map<string, ReturnType<typeof Promise.withResolvers<void>>>();
+  const entered = new Set<string>();
+  const aborted = new Set<string>();
+  const engine = await startTestEngine({
+    maxActiveWorkers,
+    responseFactory: async (context, options) => {
+      const last = lastMessage(context);
+      const text = last?.role === "user" ? messageText(last) : "";
+      if (text.endsWith("\n\nlaunch service")) {
+        const node = JSON.stringify(process.execPath.replaceAll("\\", "/"));
+        return reply(
+          [
+            call("bash", {
+              command: `${node} -e 'setInterval(() => {}, 1000);'`,
+              background: true,
+            }),
+          ],
+          { stopReason: "toolUse" },
+        );
+      }
+      if (last?.role === "toolResult" && last.toolName === "bash")
+        return reply([call("ticket", { action: "update", outcome: "done" })], {
+          stopReason: "toolUse",
+        });
+      if (last?.role === "toolResult" && last.toolName === "ticket") return reply("Service ready.");
+      const label = text.split("\n").at(-1) ?? "";
+      const gate = gates.get(label);
+      if (!gate) return reply("Noted.");
+      entered.add(label);
+      const signal = options?.signal;
+      const abort = () => {
+        aborted.add(label);
+        gate.resolve();
+      };
+      if (signal?.aborted) abort();
+      else signal?.addEventListener("abort", abort, { once: true });
+      await gate.promise;
+      signal?.removeEventListener("abort", abort);
+      return aborted.has(label) ? reply("", { stopReason: "aborted" }) : reply(`${label} report`);
+    },
+  });
+  const { client, dir } = engine;
+  const streamAbort = new AbortController();
+  const events: EeveeEvent[] = [];
+  let state: ProjectState | undefined;
+  let stream: Promise<void> | undefined;
+  t.after(async () => {
+    for (const gate of gates.values()) gate.resolve();
+    streamAbort.abort();
+    try {
+      await stream;
+    } finally {
+      await engine.close();
+    }
+  });
+  const projectId = (await client.createProject({ workspaces: [dir], title: "Parallel" })).project
+    .id;
+  const ticketId = (await client.createTicket(projectId, { title: "Shared Ticket" })).ticket.id;
+  stream = (async () => {
+    for await (const frame of client.streamProjectEvents(projectId, {
+      signal: streamAbort.signal,
+    })) {
+      if (frame.type === "snapshot") state = frame.state;
+      if (frame.type === "event" && state) {
+        state = applyEvent(state, frame.event);
+        if (frame.event.ticketId === ticketId) events.push(frame.event);
+      }
+    }
+  })();
+  await waitFor(() => !!state, "initial Project SSE snapshot");
+  async function checkProjection() {
+    const current = (await client.getProjectState(projectId)).tickets[0];
+    await waitFor(
+      () => state?.tickets[0]?.last?.seq === current?.last?.seq,
+      "Project SSE catches up",
+    );
+    assert.deepEqual(state?.tickets[0], current);
+  }
+  return {
+    client,
+    projectId,
+    ticketId,
+    events,
+    aborted,
+    entered,
+    checkProjection,
+    dispatch(label: string) {
+      if (label !== "launch service") gates.set(label, Promise.withResolvers<void>());
+      return client.sendTicket(projectId, ticketId, {
+        target: { kind: "new", assignment: `Worker: ${label}` },
+        content: label,
+      });
+    },
+    release: (label: string) => gates.get(label)?.resolve(),
+    ticket: async () => (await client.getTicket(projectId, ticketId)).ticket,
+    update: async (input: UpdateTicketRequest) =>
+      (await client.updateTicket(projectId, ticketId, input)).ticket,
+    result: async (run: number) => (await client.getTicketResult(projectId, ticketId, run)).result,
+    results: async () =>
+      (await client.listTicketResults(projectId, ticketId, { limit: 10 })).results.map((r) => [
+        r.run,
+        r.conversationId,
+        r.outcome,
+      ]),
+  };
+}
+
+test("HTTP stops only the targeted concurrent Worker; SSE attributes both runs and matches the snapshot", async (t) => {
+  const p = await parallelTicket(t, 2);
+  const a = await p.dispatch("A");
+  await waitFor(() => p.entered.has("A"), "A active");
+  const b = await p.dispatch("B");
+  await waitFor(() => p.entered.has("B"), "B active concurrently");
+  assert.notEqual(a.conversationId, b.conversationId);
+  assert.deepEqual(
+    (await p.ticket()).workers.map((w) => [w.conversationId, w.n, w.status]),
+    [
+      [a.conversationId, 1, "running"],
+      [b.conversationId, 2, "running"],
+    ],
+  );
+  await p.checkProjection();
+  const stop = { status: "stopped", conversationId: a.conversationId, run: a.run } as const;
+  await assert.rejects(p.update({ status: "done" }), apiError(409, "ticket_busy"));
+  await assert.rejects(p.update({ status: "stopped" }), apiError(400, "invalid_request"));
+  await assert.rejects(
+    p.update({ ...stop, conversationId: 999999 }),
+    apiError(404, "ticket_not_found"),
+  );
+  await assert.rejects(p.update({ ...stop, run: b.run }), apiError(409, "ticket_busy"));
+  const stopping = await p.update(stop);
+  assert.equal(stopping.status, "running");
+  assert.deepEqual(
+    stopping.workers.map((w) => w.status),
+    ["stopping", "running"],
+  );
+  await waitFor(async () => (await p.ticket()).workers[0]?.status === "stopped", "only A stopped");
+  assert.deepEqual([...p.aborted], ["A"]);
+  assert.equal((await p.ticket()).status, "running");
+  await assert.rejects(p.update({ status: "done" }), apiError(409, "ticket_busy"));
+  assert.equal((await p.result(a.run)).text, undefined);
+  await assert.rejects(p.result(b.run), apiError(404, "ticket_not_found"));
+  await p.checkProjection();
+  p.release("B");
+  await waitFor(async () => (await p.ticket()).status === "review", "B reports after A stopped");
+  assert.equal((await p.result(b.run)).text, "B report");
+  const expected = [
+    [1, a.conversationId, "stopped"],
+    [2, b.conversationId, "review"],
+  ];
+  assert.deepEqual(await p.results(), expected.toReversed());
+  await p.checkProjection();
+  assert.deepEqual(
+    p.events.filter((e) => e.type === "run.started").map((e) => [e.run, e.conversationId]),
+    [
+      [1, a.conversationId],
+      [2, b.conversationId],
+    ],
+  );
+  assert.deepEqual(
+    p.events
+      .filter((e) => e.type === "run.ended")
+      .map((e) => [e.run, e.conversationId, e.data.outcome]),
+    expected,
+  );
+});
+
+test("HTTP whole-Ticket stop cancels active, queued and service work while done reports ticket_busy", async (t) => {
+  const p = await parallelTicket(t, 1);
+  const a = await p.dispatch("launch service");
+  const owner = { kind: "ticket", ticketId: p.ticketId, conversationId: a.conversationId } as const;
+  const task = async () => (await p.client.readTask(p.projectId, owner, "task-1")).task;
+  await waitFor(
+    async () => (await p.ticket()).status === "review" && (await task()).status === "running",
+    "A delivered a persistent service",
+  );
+  await assert.rejects(p.update({ status: "done" }), apiError(409, "ticket_busy"));
+  const b = await p.dispatch("B");
+  await waitFor(() => p.entered.has("B"), "B active");
+  const c = await p.dispatch("C");
+  await waitFor(
+    () =>
+      p.events.some(
+        (e) => e.type === "run.queued" && e.run === c.run && e.conversationId === c.conversationId,
+      ),
+    "C queued behind B",
+  );
+  const before = await p.ticket();
+  assert.equal(before.activeTasks, 1);
+  assert.equal(before.run?.n, c.run);
+  assert.deepEqual(
+    before.workers.map((w) => w.status),
+    ["review", "running", "running"],
+  );
+  const stop = { status: "stopped", allWorkers: true } as const;
+  await assert.rejects(
+    p.update({ ...stop, conversationId: c.conversationId, run: c.run }),
+    apiError(400, "invalid_request"),
+  );
+  await assert.rejects(
+    p.update({ ...stop, expectedRevision: before.revision - 1 }),
+    apiError(409, "conflict"),
+  );
+  const stopping = await p.update({ ...stop, expectedRevision: before.revision });
+  assert.equal(stopping.status, "stopping");
+  assert.deepEqual(
+    stopping.workers.map((w) => w.status),
+    ["review", "stopping", "stopped"],
+  );
+  await waitFor(async () => (await p.ticket()).status === "stopped", "all work stopped");
+  const stopped = await p.ticket();
+  assert.equal(stopped.activeTasks, 0);
+  assert.deepEqual(
+    stopped.workers.map((w) => w.status),
+    ["review", "stopped", "stopped"],
+  );
+  assert.deepEqual([...p.aborted], ["B"]);
+  assert.equal(p.entered.has("C"), false);
+  assert.equal((await task()).status, "cancelled");
+  assert.deepEqual(await p.update(stop), stopped);
+  assert.equal((await p.result(a.run)).text, "Service ready.");
+  const expected = [
+    [3, c.conversationId, "stopped"],
+    [2, b.conversationId, "stopped"],
+    [1, a.conversationId, "review"],
+  ];
+  assert.deepEqual(await p.results(), expected);
+  await p.checkProjection();
+  const ended = p.events
+    .filter((e) => e.type === "run.ended")
+    .sort((x, y) => (y.run ?? 0) - (x.run ?? 0));
+  assert.deepEqual(
+    ended.map((e) => [e.run, e.conversationId, e.data.outcome]),
+    expected,
+  );
+});

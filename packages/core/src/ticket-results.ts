@@ -11,14 +11,15 @@ import {
   clipText,
   REPORT_PREVIEW_CHARS,
   type RunOutcome,
+  type TicketReport,
   type TicketResult,
   type TicketResultsQuery,
   type TicketResultsResponse,
 } from "@eevee/protocol";
-import { type StoredTicket, type TicketCloser, TicketsDoc, type WorkerRunState } from "./docs.ts";
+import { type StoredTicket, type StoredWorker, TicketsDoc, type WorkerRunState } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
 import type { TicketEventDraft } from "./events.ts";
-import { currentWorker } from "./ticket-workers.ts";
+import { latestDispatch } from "./ticket-workers.ts";
 import { readWorkerEdits } from "./worker-edits.ts";
 
 type StoredResult = Omit<TicketResult, "text" | "editedCount">;
@@ -35,17 +36,16 @@ export const TicketResultsDoc = defineDocFamily<{ results: StoredResult[] }, nul
 export async function settleTicketRunInTx(
   tx: Tx,
   ticket: StoredTicket,
+  run: StoredWorker,
   state: WorkerRunState,
   at: number,
-  to: RunOutcome | "done",
-  by?: TicketCloser,
-): Promise<TicketEventDraft[]> {
-  const { report, status: from } = ticket;
-  const run = currentWorker(ticket);
-  if (!run || (from !== "running" && from !== "stopping")) return [];
-  const outcome = to === "done" ? "stopped" : to;
+  outcome: RunOutcome,
+  report?: TicketReport,
+): Promise<TicketEventDraft> {
+  const by = state.stopBy;
   const doc = await tx.doc(TicketResultsDoc, ticket.id, null);
-  if (doc.results.some((row) => row.run === run.n)) return [];
+  if (run.status !== "running" && run.status !== "stopping")
+    throw new ProjectError("ticket_busy", "Worker already settled.");
   const conversationId = run.conversationId as ConversationId;
   let editedPaths = report?.editedPaths ?? state.editedPaths ?? [];
   if (!report && state.runStartedAt !== undefined && state.minEntryId !== undefined) {
@@ -56,7 +56,8 @@ export async function settleTicketRunInTx(
   }
   const preview = report && clipText(report.text, REPORT_PREVIEW_CHARS);
   const durationMs = Math.max(0, at - (state.runStartedAt ?? at));
-  doc.results.push({
+  const next = doc.results.findLastIndex((row) => row.run < run.n) + 1;
+  doc.results.splice(next, 0, {
     run: run.n,
     conversationId,
     at,
@@ -67,29 +68,30 @@ export async function settleTicketRunInTx(
     ...(report && { entryRef: { ...report.entryRef }, preview }),
     ...(run.failure && { failure: { ...run.failure } }),
   });
-  ticket.status = to;
+  if (report && latestDispatch(ticket)?.n === run.n) ticket.report = report;
   run.updatedAt = at;
-  run.outcome = outcome;
+  run.status = outcome;
+  delete state.pendingPrompt;
+  delete state.pendingSpecChange;
+  delete state.queueSeq;
+  delete state.queuedNoticed;
   delete state.runStartedAt;
   delete state.minEntryId;
   delete state.editedPaths;
   delete state.outcome;
   delete state.stopBy;
-  delete state.closeAs;
-  return [
-    { type: "ticket.status", data: { from, to } },
-    {
-      type: "run.ended",
-      data: {
-        outcome,
-        durationMs,
-        editedCount: editedPaths.length,
-        ...(to === "stopped" && by !== undefined && { by }),
-        ...(report && { preview, reportRef: { ...report.entryRef } }),
-        ...run.failure,
-      },
+  return {
+    type: "run.ended",
+    worker: run,
+    data: {
+      outcome,
+      durationMs,
+      editedCount: editedPaths.length,
+      ...(outcome === "stopped" && by !== undefined && { by }),
+      ...(report && { preview, reportRef: { ...report.entryRef } }),
+      ...run.failure,
     },
-  ];
+  };
 }
 
 export async function listTicketResults(

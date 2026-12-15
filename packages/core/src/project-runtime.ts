@@ -312,7 +312,8 @@ export class ProjectRuntime {
       this.#scheduler = new RunScheduler(harness, {
         context: this.#livingContext,
         maxActiveWorkers: () => this.#config().limits.maxActiveWorkers,
-        onTicketStopped: (ids) => this.#killTasks(ids),
+        stopTasks: (id) =>
+          killConversationTasks(harness, this.tasks, id, "abort", this.#livingContext),
         ...reportError,
       });
       this.#routerFeed = new RouterFeed(harness, { context: this.#livingContext, ...reportError });
@@ -582,14 +583,6 @@ export class ProjectRuntime {
     options: TicketUpdateOptions,
   ): Promise<Ticket> {
     const ticket = await updateTicket(this.#requireHarness(), id, input, context, options);
-    if (
-      input.status === "stopped" &&
-      ticket.status === "stopped" &&
-      input.conversationId !== undefined
-    )
-      this.#killTasks([input.conversationId]);
-    if (input.status === "done" && ticket.status === "done")
-      this.#killTasks(ticket.workers.map((worker) => worker.conversationId));
     this.#scheduler?.request();
     return ticket;
   }
@@ -643,22 +636,6 @@ export class ProjectRuntime {
       owner &&
       `Ticket ${owner.ticket.id} "${owner.ticket.title}" · Worker ${conversationId} "${owner.worker.assignment}"`
     );
-  }
-
-  #killTasks(conversationIds: readonly number[]): void {
-    const harness = this.#harness;
-    if (!harness || this.#living.signal.aborted) return;
-    for (const id of conversationIds) {
-      void killConversationTasks(
-        harness,
-        this.tasks,
-        id as ConversationId,
-        "abort",
-        this.#livingContext,
-      ).catch((error: unknown) => {
-        if (!this.#living.signal.aborted) this.#deps.onError?.(error);
-      });
-    }
   }
 
   async usageReport(context: Context) {

@@ -5,6 +5,8 @@ import {
   FAILED_TASK_STATUSES,
   type ProjectState,
   stateWithoutRouter,
+  type Ticket,
+  type TicketSummary,
 } from "@eevee/protocol";
 import type { ProjectEventsStreamEvent } from "@eevee/protocol/client";
 import type { LocaleKey, Translate } from "./i18n-core.ts";
@@ -116,6 +118,7 @@ export function buildTimeline(events: readonly EeveeEvent[]): TimelineRun[] {
   const runs = new Map<string, { run: number | undefined; items: TimelineItem[]; at: number }>();
   const tasks = new Map<string, number>();
   for (const event of sorted) {
+    if (event.type === "ticket.status" && event.data.from === event.data.to) continue;
     const key = String(event.run ?? 0);
     let group = runs.get(key);
     if (group === undefined) {
@@ -404,6 +407,20 @@ export function ticketDetailKey(ticket: {
   readonly run?: { readonly n: number };
 }): string {
   return `${ticket.revision}:${ticket.status}:${ticket.run?.n ?? 0}`;
+}
+
+export function mergeTicketDetail(summary: TicketSummary, detail: Ticket): Ticket {
+  return {
+    ...detail,
+    title: summary.title,
+    status: summary.status,
+    profile: summary.profile,
+    progress: summary.progress,
+    todos: summary.todos,
+    activeTasks: summary.activeTasks,
+    failedTasks: summary.failedTasks,
+    revision: summary.revision,
+  };
 }
 
 export function mergeTimelineEvents(

@@ -7,13 +7,41 @@ import {
 import type { TicketRun, TicketWorker } from "@eevee/protocol";
 import { type StoredTicket, type StoredWorker, TicketsDoc } from "./docs.ts";
 import { ProjectError } from "./errors.ts";
+import type { TicketEventDraft } from "./events.ts";
 
-export function currentWorker(ticket: Readonly<StoredTicket>): StoredWorker | undefined {
+export function latestDispatch(ticket: Readonly<StoredTicket>): StoredWorker | undefined {
   let current: StoredWorker | undefined;
   for (const worker of ticket.workers) {
     if (!current || worker.n > current.n) current = worker;
   }
   return current;
+}
+
+export function hasActiveRun(
+  worker: StoredWorker,
+): worker is StoredWorker & { status: "running" | "stopping" } {
+  return worker.status === "running" || worker.status === "stopping";
+}
+
+function workStatus(ticket: Readonly<StoredTicket>): StoredTicket["status"] {
+  if (ticket.wholeStopRequested)
+    return ticket.activeTasks || ticket.workers.some(hasActiveRun) ? "stopping" : "stopped";
+  if (ticket.workers.some((w) => w.status === "running")) return "running";
+  if (ticket.workers.some((w) => w.status === "stopping")) return "stopping";
+  const first = ticket.workers[0];
+  if (!first) return ticket.status;
+  return ticket.workers.every((w) => w.status === first.status) ? first.status : "review";
+}
+
+export function syncTicketActivity(
+  ticket: StoredTicket,
+  worker?: StoredWorker,
+): TicketEventDraft[] {
+  const from = ticket.status;
+  const to = workStatus(ticket);
+  if (from === to) return [];
+  ticket.status = to;
+  return [{ type: "ticket.status", data: { from, to }, worker }];
 }
 
 export function requireWorker(
@@ -56,7 +84,7 @@ export function toWorker(worker: StoredWorker): TicketWorker {
     ...workerRun(worker),
     assignment: worker.assignment,
     ...(worker.progress && { progress: worker.progress }),
-    ...(worker.outcome && { outcome: worker.outcome }),
+    status: worker.status,
   };
 }
 
@@ -79,7 +107,18 @@ export async function verifyWorkerBindings(harness: Harness, context: Context): 
       seen.add(conversationId);
       runs.add(n);
     }
-    if ((ticket.status === "running" || ticket.status === "stopping") && !ticket.workers.length)
-      throw new ProjectError("invalid_action", `No Worker for active Ticket ${ticket.id}.`);
+    const running = ticket.workers.some((w) => w.status === "running");
+    const stopping = ticket.workers.some((w) => w.status === "stopping");
+    const consistent = ticket.wholeStopRequested
+      ? !running &&
+        (ticket.status === "stopping" ||
+          (ticket.status === "stopped" && !stopping && !ticket.activeTasks))
+      : (ticket.status === "running") === running &&
+        (ticket.status === "stopping") === (!running && stopping);
+    if (!consistent)
+      throw new ProjectError(
+        "invalid_action",
+        `Inconsistent Worker activity for Ticket ${ticket.id}.`,
+      );
   }
 }

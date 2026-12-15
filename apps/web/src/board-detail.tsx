@@ -5,6 +5,7 @@ import type {
   Ticket,
   TicketSummary,
   TicketWorker,
+  UpdateTicketRequest,
 } from "@eevee/protocol";
 import {
   ArrowLeft,
@@ -28,7 +29,7 @@ import { Markdown } from "./markdown.tsx";
 import { plainText } from "./markdown-text.ts";
 import { thinkingLevelLabel } from "./model-picker-core.ts";
 import { usePickerPopover } from "./picker-popover.ts";
-import { ticketDetailKey } from "./project-events-core.ts";
+import { mergeTicketDetail, ticketDetailKey } from "./project-events-core.ts";
 import { TicketUsageBadge, useTicketUsage } from "./ticket-usage.tsx";
 import { showToast } from "./toast.tsx";
 import { ConfirmDialog, ErrorLine } from "./ui.tsx";
@@ -36,9 +37,11 @@ import { discardDraft } from "./use-draft.ts";
 import { TicketSession } from "./worker-site.tsx";
 import {
   defaultTicketRecipient,
+  selectedTicketProgress,
   selectedTicketWorker,
-  stoppableTicketWorker,
   type TicketRecipient,
+  ticketStopRequest,
+  workerStopRequest,
 } from "./worker-targets.ts";
 
 function modelLabel(model: ModelChoice, full = false) {
@@ -259,17 +262,7 @@ function useTicketDetail(projectId: string, summary: TicketSummary) {
     return () => controller.abort();
   }, [projectId, summary.id, key]);
   if (!state.ticket || state.ticket.id !== summary.id) return { error: state.error };
-  const ticket: Ticket = {
-    ...state.ticket,
-    title: summary.title,
-    status: summary.status,
-    profile: summary.profile,
-    progress: summary.progress,
-    todos: summary.todos,
-    activeTasks: summary.activeTasks,
-    failedTasks: summary.failedTasks,
-  };
-  return { ticket, error: state.error };
+  return { ticket: mergeTicketDetail(summary, state.ticket), error: state.error };
 }
 
 export function BoardDetail({
@@ -333,6 +326,7 @@ function BoardDetailView({
   const placementLabel = t(expanded ? "Dock to right" : "Expand to center");
   const [contextOpen, setContextOpen] = useState<boolean>();
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [pendingStop, setPendingStop] = useState<UpdateTicketRequest>();
   const [recipient, setRecipient] = useState<TicketRecipient>(defaultTicketRecipient);
   const [dismissedFocus, setDismissedFocus] = useState<BoardSelection["resultFocus"]>();
   const selectRecipient = useCallback(
@@ -347,9 +341,11 @@ function BoardDetailView({
   const showContext = contextOpen ?? !hasRun;
   const active = ticket.status === "running" || ticket.status === "stopping";
   const selectedWorker = selectedTicketWorker(ticket.workers, recipient);
-  const stopWorker = stoppableTicketWorker(ticket, recipient);
+  const stopRequest = workerStopRequest(ticket, recipient);
+  const stopWorker = stopRequest === undefined ? undefined : selectedWorker;
+  const stopTicketRequest = ticketStopRequest(ticket);
   const canStop = stopWorker !== undefined;
-  const progress = recipient.kind === "worker" ? selectedWorker?.progress : ticket.progress;
+  const progress = selectedTicketProgress(ticket, recipient);
   const usage = useTicketUsage(projectId)[ticket.id];
   const { data: profiles, error: profileError } = useQuery(api.getModelProfiles, 0, true, {
     cacheKey: "model-profiles",
@@ -366,15 +362,12 @@ function BoardDetailView({
   );
   const { run: perform, busy: performing } = action;
   const stop = useCallback(() => {
-    if (!performing && stopWorker) {
+    if (!performing && stopRequest) {
       void perform(async () => {
-        await api.updateTicket(projectId, ticket.id, {
-          status: "stopped",
-          conversationId: stopWorker.conversationId,
-        });
+        await api.updateTicket(projectId, ticket.id, stopRequest);
       });
     }
-  }, [performing, perform, projectId, ticket.id, stopWorker]);
+  }, [performing, perform, projectId, ticket.id, stopRequest]);
   useEffect(() => {
     if (inactive || !canStop) return;
     function shortcut(event: KeyboardEvent) {
@@ -467,6 +460,32 @@ function BoardDetailView({
           >
             <Square />
           </button>
+        )}
+        {recipient.kind === "router" && stopTicketRequest && (
+          <button
+            type="button"
+            className="icon"
+            aria-label={t("Stop ticket")}
+            title={t("Stop ticket")}
+            disabled={action.busy}
+            onClick={() => setPendingStop(stopTicketRequest)}
+          >
+            <Square />
+          </button>
+        )}
+        {pendingStop && (
+          <ConfirmDialog
+            title={t("Stop ticket")}
+            message={t("Stop all Workers and background services for this ticket?")}
+            confirm={t("Stop ticket")}
+            onClose={() => setPendingStop(undefined)}
+            onConfirm={() => {
+              setPendingStop(undefined);
+              void action.run(async () => {
+                await api.updateTicket(projectId, ticket.id, pendingStop);
+              });
+            }}
+          />
         )}
         <button
           type="button"

@@ -264,6 +264,7 @@ test("opening a project recovers undelivered Ticket reports exactly once", async
         });
         ticket.status = "running";
         ticket.workers.push({
+          status: "running",
           assignment: ticket.title,
           n: 1,
           conversationId: worker.id,
@@ -271,9 +272,12 @@ test("opening a project recovers undelivered Ticket reports exactly once", async
           startedAt: 1,
           updatedAt: 1,
         });
+        const active = ticket.workers[0];
+        assert.ok(active);
         await finishWorkerRunInTx(
           tx,
           ticket,
+          active,
           { editedPaths: ["src/a.ts"], specVersionRead: 1 },
           { outcome: "reply", entryId: entry.id, text, truncated: false },
         );
@@ -409,7 +413,7 @@ test("sending and stopping Tickets invalidate linked Inbox items and undelivered
       (
         await project.tickets.update(stop.id, {
           status: "stopped",
-          conversationId: stop.conversationId,
+          allWorkers: true,
         })
       ).status,
       "stopping",

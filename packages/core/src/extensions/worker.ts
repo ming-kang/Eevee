@@ -24,7 +24,7 @@ import {
   workerSendMessage,
   workerUpdateTicket,
 } from "../ticket-ops.ts";
-import { currentWorker, findWorker } from "../ticket-workers.ts";
+import { findWorker } from "../ticket-workers.ts";
 import { readWorkerEdits } from "../worker-edits.ts";
 import { finishWorkerRunInTx } from "../worker-report.ts";
 import { projectToolError, toolErrorResult, toolResult } from "./tool-result.ts";
@@ -139,12 +139,8 @@ export function createWorkerExtension(deps: {
           } as const;
           const { tickets } = await tx.doc(TicketsDoc);
           const owner = findWorker(tickets, runtime.conversationId);
-          if (
-            owner?.ticket.status !== "running" ||
-            currentWorker(owner.ticket)?.conversationId !== runtime.conversationId
-          )
-            return completed;
-          const { ticket } = owner;
+          if (owner?.worker.status !== "running") return completed;
+          const { ticket, worker } = owner;
           const state = await tx.doc(WorkerRunDoc, runtime.conversationId);
           if (state.minEntryId !== undefined && task.input.answer < state.minEntryId)
             return completed;
@@ -153,12 +149,13 @@ export function createWorkerExtension(deps: {
           }
           const inbox = await tx.doc(InboxDoc, runtime.conversationId);
           if (
+            state.pendingSpecChange ||
             state.pendingPrompt !== undefined ||
             inbox.items.some((item) => item.mode !== "write")
           ) {
             return completed;
           }
-          await finishWorkerRunInTx(tx, ticket, state, {
+          await finishWorkerRunInTx(tx, ticket, worker, state, {
             outcome: "reply",
             text: report,
             entryId: task.input.answer,

@@ -15,7 +15,6 @@ import { appendEvents, RouterOutboxDoc } from "./events.ts";
 import { admitNotice, ticketReportContent } from "./notice.ts";
 import { SerialPass } from "./serial-pass.ts";
 import { ticketResultInTx } from "./ticket-results.ts";
-import { currentWorker } from "./ticket-workers.ts";
 import { formatEditedPaths, formatOpenTodos, MAX_REPORT_CHARS } from "./worker-report.ts";
 
 export const REPORT_WINDOW_MS = 350;
@@ -35,8 +34,10 @@ function reportBody(ticket: StoredTicket, result: TicketResult): string {
   const report = result.text ?? "(Original report unavailable.)";
   const text = report.slice(0, MAX_REPORT_CHARS) || "(empty final reply)";
   const suffix =
-    report.length > MAX_REPORT_CHARS ? "\n\n[Truncated; read the Ticket for the full report.]" : "";
-  const worker = currentWorker(ticket);
+    report.length > MAX_REPORT_CHARS
+      ? "\n\n[Truncated; use ticket read with this run number for the full report.]"
+      : "";
+  const worker = ticket.workers.find((w) => w.conversationId === result.conversationId);
   const current = worker?.n === result.run;
   const open = current ? formatOpenTodos(ticket.todos) : "";
   const progress =

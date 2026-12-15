@@ -15,8 +15,7 @@ import {
   type RunOutcome,
   type TicketEventsResponse,
 } from "@eevee/protocol";
-import type { StoredTicket } from "./docs.ts";
-import { currentWorker } from "./ticket-workers.ts";
+import type { StoredTicket, StoredWorker } from "./docs.ts";
 
 export type EventsState = { events: EeveeEvent[]; trimmedBefore?: number };
 
@@ -209,7 +208,11 @@ export async function appendEvents(
 }
 
 export type TicketEventDraft = {
-  [T in EeveeEventType]: { readonly type: T; readonly data: EeveeEventOf<T>["data"] };
+  [T in EeveeEventType]: {
+    readonly type: T;
+    readonly data: EeveeEventOf<T>["data"];
+    readonly worker?: StoredWorker;
+  };
 }[EeveeEventType];
 
 export function ticketEvent(
@@ -217,9 +220,9 @@ export function ticketEvent(
   draft: TicketEventDraft,
   options: { readonly revised?: boolean; readonly at?: number } = {},
 ): EventDraft {
-  const worker = currentWorker(ticket);
+  const { worker, ...event } = draft;
   return {
-    ...draft,
+    ...event,
     ticketId: ticket.id,
     ...(worker && { run: worker.n, conversationId: worker.conversationId }),
     ...(options.revised === true ? { rev: ticket.revision, at: ticket.updatedAt } : {}),

@@ -168,8 +168,16 @@ test("same-numbered tasks on two Workers keep separate output, streams, events, 
     assert.equal(remainingB[0]?.status, "running");
     assert.match((await readB()).output.text, /worker-b-output/);
 
-    const killedB = await p.backgroundTasks.kill(ownerB, "task-1");
-    assert.equal(killedB.status, "cancelled");
+    await assert.rejects(p.tickets.update(a.id, { status: "done" }), { code: "ticket_busy" });
+    assert.equal((await p.backgroundTasks.list(ownerB, { status: "active" })).length, 1);
+    const closing = await p.tickets.update(a.id, { status: "stopped", allWorkers: true });
+    assert.equal(closing.status, "stopping");
+    await waitFor(
+      async () => (await p.tickets.get(a.id)).status === "stopped",
+      "service cleaned up before stopped",
+    );
+    assert.equal((await p.backgroundTasks.list(ownerB, { status: "active" })).length, 0);
+    assert.equal((await p.tickets.results(a.id)).results.length, 2);
     await p.harness.waitForIdle(BACKGROUND_CONTEXT);
     await waitFor(() => isProjectQuiet(p), "both Workers settled");
     assert.equal((await p.tickets.get(a.id)).activeTasks, 0);

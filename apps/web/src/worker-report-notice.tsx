@@ -1,6 +1,5 @@
 import { ArrowRight, ChevronDown, FilePen } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
-import { TicketStatus } from "./board-shared.tsx";
 import type { TicketNoticeResolver } from "./conversation.tsx";
 import { useI18n } from "./i18n.tsx";
 import { Markdown } from "./markdown.tsx";
@@ -9,6 +8,12 @@ import type { TicketReport } from "./ticket-report.ts";
 
 const COLLAPSED_MAX_PX = 144;
 const EDITED_PREVIEW = 4;
+const REPORT_STATUS_LABELS = {
+  review: "Report ready",
+  blocked: "Run blocked",
+  failed: "Run failed",
+  stopped: "Run stopped",
+} as const;
 
 function EditedFiles({
   paths,
@@ -95,7 +100,9 @@ function ReportCard({
       <header className="notice-header">
         <span className="report-heading">
           <span className="report-title">{report.title ?? report.ticketId}</span>
-          <TicketStatus status={report.status} />
+          <span className="ticket-status" data-status={report.status}>
+            {t(REPORT_STATUS_LABELS[report.status])}
+          </span>
         </span>
         <span className="notice-header-end">
           {onOpen && openLabel && (

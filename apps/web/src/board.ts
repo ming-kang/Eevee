@@ -31,6 +31,14 @@ export function isClosedTicket(ticket: Pick<Ticket, "status">) {
   return CLOSED_TICKET_STATUSES.has(ticket.status);
 }
 
+export function canMarkTicketDone(ticket: Pick<Ticket, "status" | "activeTasks">): boolean {
+  return (
+    !CLOSED_TICKET_STATUSES.has(ticket.status) &&
+    !ACTIVE_TICKET_STATUSES.has(ticket.status) &&
+    ticket.activeTasks === 0
+  );
+}
+
 export function ticketNoticeSelection(
   ticketId: string,
   tickets: readonly Ticket[],

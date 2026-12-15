@@ -1,4 +1,9 @@
-import type { SendMessageRequest, Ticket, TicketWorker } from "@eevee/protocol";
+import type {
+  SendMessageRequest,
+  Ticket,
+  TicketWorker,
+  UpdateTicketRequest,
+} from "@eevee/protocol";
 
 export type TicketRecipient =
   | { readonly kind: "router" }
@@ -18,37 +23,51 @@ export function selectedTicketWorker(
     : undefined;
 }
 
-export function activeTicketWorker(ticket: Ticket): TicketWorker | undefined {
-  if (ticket.status !== "running" && ticket.status !== "stopping") return undefined;
-  return ticket.workers.find(
-    (worker) =>
-      worker.conversationId === ticket.run?.conversationId && worker.outcome === undefined,
-  );
-}
-
 export function stoppableTicketWorker(
   ticket: Ticket,
   recipient: TicketRecipient,
 ): TicketWorker | undefined {
   const selected = selectedTicketWorker(ticket.workers, recipient);
-  return ticket.status === "running" &&
-    selected &&
-    activeTicketWorker(ticket)?.conversationId === selected.conversationId
-    ? selected
+  return ticket.status === "running" && selected?.status === "running" ? selected : undefined;
+}
+
+export function workerStopRequest(
+  ticket: Ticket,
+  recipient: TicketRecipient,
+): UpdateTicketRequest | undefined {
+  const worker = stoppableTicketWorker(ticket, recipient);
+  return worker
+    ? { status: "stopped", conversationId: worker.conversationId, run: worker.n }
+    : undefined;
+}
+
+export function ticketStopRequest(ticket: Ticket): UpdateTicketRequest | undefined {
+  return ticket.status === "running" || (ticket.activeTasks > 0 && ticket.status !== "stopping")
+    ? { status: "stopped", allWorkers: true, expectedRevision: ticket.revision }
     : undefined;
 }
 
 export function workerSendBlock(
   ticket: Ticket,
   recipient: TicketRecipient,
-): "active" | "missing" | undefined {
+): "missing" | "ticket-stopping" | "worker-stopping" | undefined {
   if (recipient.kind === "router") return undefined;
-  const busy = ticket.status === "running" || ticket.status === "stopping";
-  if (recipient.kind === "new") return busy ? "active" : undefined;
-  if (!selectedTicketWorker(ticket.workers, recipient)) return "missing";
-  return busy && activeTicketWorker(ticket)?.conversationId !== recipient.conversationId
-    ? "active"
-    : undefined;
+  const selected = selectedTicketWorker(ticket.workers, recipient);
+  if (recipient.kind === "worker" && !selected) return "missing";
+  if (ticket.status === "stopping") return "ticket-stopping";
+  return selected?.status === "stopping" ? "worker-stopping" : undefined;
+}
+
+export function selectedTicketProgress(
+  ticket: Ticket,
+  recipient: TicketRecipient,
+): string | undefined {
+  if (recipient.kind === "worker") return selectedTicketWorker(ticket.workers, recipient)?.progress;
+  return ticket.workers.length > 1 ? undefined : ticket.progress;
+}
+
+export function ticketWorkerReport(ticket: Ticket, conversationId: number): Ticket["report"] {
+  return ticket.report?.entryRef.conversationId === conversationId ? ticket.report : undefined;
 }
 
 export function newWorkerAssignment(instructions: string): string {

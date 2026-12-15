@@ -109,7 +109,7 @@ export const TicketWorkerSchema = obj({
   ...ticketRunFields,
   assignment: str({ minLength: 1 }),
   progress: opt(str()),
-  outcome: opt(RunOutcomeSchema),
+  status: oneOf(["running", "stopping", "review", "blocked", "failed", "stopped"]),
 });
 export type TicketWorker = Static<typeof TicketWorkerSchema>;
 
@@ -153,6 +153,8 @@ export const UpdateTicketRequestSchema = obj({
   profile: opt(nullable(str())),
   status: opt(TicketCloseStatusSchema),
   conversationId: opt(int({ minimum: 1 })),
+  run: opt(int({ minimum: 1 })),
+  allWorkers: opt(lit(true)),
   expectedRevision: opt(int({ minimum: 1 })),
 });
 export type UpdateTicketRequest = Static<typeof UpdateTicketRequestSchema>;

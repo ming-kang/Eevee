@@ -116,7 +116,7 @@ test("one Ticket can dispatch A, then B, then resume A after restart without bor
   assert.deepEqual((await reopened.tickets.get(other.id)).workers, []);
 });
 
-test("a second Worker cannot run or stop its peer, and progress stays with the author", async (t) => {
+test("a Worker can resume alongside a peer without losing its own progress or accepting a stale stop", async (t) => {
   const gate = Promise.withResolvers<void>();
   let held = false;
   const f = await openTestProject({
@@ -139,36 +139,34 @@ test("a second Worker cannot run or stop its peer, and progress stays with the a
     await f.close();
   });
   const { tickets } = f.project;
-  const { id } = await tickets.create({ title: "Sequential" });
+  const { id } = await tickets.create({ title: "Concurrent" });
   const a = await tickets.send(id, { kind: "new", assignment: "Writer" }, "Write.");
   await waitFor(() => isProjectQuiet(f.project), "writer");
   const b = await tickets.send(id, { kind: "new", assignment: "Reviewer" }, "Wait.");
   await waitFor(() => held, "reviewer");
   assert.equal(b.ticket.progress, undefined);
   assert.equal(b.ticket.workers[0]?.progress, "Only A");
-  await assert.rejects(
-    tickets.send(id, { kind: "continue", conversationId: a.conversationId }, "Wrong."),
-    { code: "ticket_busy" },
-  );
-  await assert.rejects(tickets.send(id, { kind: "new", assignment: "Third" }, "Too soon."), {
-    code: "ticket_busy",
-  });
-  await assert.rejects(
-    tickets.update(id, { status: "stopped", conversationId: a.conversationId }),
-    { code: "ticket_busy" },
-  );
-  assert.equal((await tickets.get(id)).status, "running");
-  await tickets.update(id, { status: "stopped", conversationId: b.conversationId });
-  gate.resolve();
-  await waitFor(() => isProjectQuiet(f.project), "reviewer stopped");
-  assert.equal((await tickets.result(id, 2)).outcome, "stopped");
   const again = await tickets.send(
     id,
     { kind: "continue", conversationId: a.conversationId },
     "Finish.",
   );
-  assert.equal(again.ticket.progress, "Only A");
-  await waitFor(() => isProjectQuiet(f.project), "writer resumed");
+  assert.equal(again.ticket.progress, undefined);
+  assert.equal(again.ticket.workers[0]?.progress, "Only A");
+  await assert.rejects(
+    tickets.update(id, { status: "stopped", conversationId: a.conversationId, run: a.run }),
+    { code: "ticket_busy" },
+  );
+  await waitFor(
+    async () => (await tickets.results(id)).results.some((r) => r.run === again.run),
+    "writer resumed",
+  );
+  assert.equal((await tickets.get(id)).status, "running");
+  await tickets.update(id, { status: "stopped", conversationId: b.conversationId, run: b.run });
+  gate.resolve();
+  await waitFor(() => isProjectQuiet(f.project), "reviewer stopped");
+  assert.equal((await tickets.result(id, 2)).outcome, "stopped");
+  assert.equal((await tickets.get(id)).status, "review");
   assert.equal((await tickets.get(id)).workers.length, 2);
 });
 

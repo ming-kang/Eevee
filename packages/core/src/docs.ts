@@ -51,6 +51,8 @@ export type StoredWorker = TicketWorker & { activeTaskRuns?: Record<string, numb
 
 export type StoredTicket = Omit<Ticket, "run" | "workers" | "progress"> & {
   workers: StoredWorker[];
+  wholeStopRequested?: true;
+  lastCloseRevision?: number;
   specVersion: number;
   nextTodoSeq: number;
 };
@@ -105,9 +107,9 @@ export type WorkerRunState = {
   queueSeq?: number;
   today?: string;
   specVersionRead?: number;
+  pendingSpecChange?: true;
   outcome?: "done" | "blocked";
   stopBy?: TicketCloser;
-  closeAs?: "stopped" | "done";
   editedPaths?: string[];
   runStartedAt?: number;
   minEntryId?: number;

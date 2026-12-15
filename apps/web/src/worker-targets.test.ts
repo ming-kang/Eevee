@@ -3,29 +3,46 @@ import { test } from "node:test";
 import type { Ticket, TicketWorker } from "@eevee/protocol";
 import { readDraft, routerDraftKey, ticketDraftKey, workerDraftKey, writeDraft } from "./drafts.ts";
 import {
-  activeTicketWorker,
   defaultTicketRecipient,
   newWorkerAssignment,
   routerTicketMessage,
+  selectedTicketProgress,
   selectedTicketWorker,
   stoppableTicketWorker,
+  ticketStopRequest,
+  ticketWorkerReport,
   ticketWorkerTarget,
   workerSendBlock,
+  workerStopRequest,
 } from "./worker-targets.ts";
 
-const worker = (conversationId: number, assignment: string, outcome?: TicketWorker["outcome"]) =>
+const worker = (
+  conversationId: number,
+  assignment: string,
+  status: TicketWorker["status"] = "running",
+  n = conversationId,
+) =>
   ({
-    n: conversationId,
+    n,
     conversationId,
     assignment,
+    status,
     cwd: "/work",
     startedAt: conversationId,
     updatedAt: conversationId,
-    ...(outcome ? { outcome } : {}),
   }) as TicketWorker;
 
 const ticket = (workers: TicketWorker[], status: Ticket["status"], recent = 22) =>
-  ({ workers, status, run: { n: 2, conversationId: recent } }) as Ticket;
+  ({
+    workers,
+    status,
+    run: {
+      n: workers.find((item) => item.conversationId === recent)?.n ?? 2,
+      conversationId: recent,
+    },
+    activeTasks: 0,
+    revision: 7,
+  }) as Ticket;
 
 function storage() {
   const values = new Map<string, string>();
@@ -59,33 +76,121 @@ test("worker drafts, attachments, and request identity stay isolated across A-B-
   assert.equal(readDraft(store, router).text, "Router direction");
 });
 
-test("worker selection is exact and does not follow the latest run or a newly appearing worker", () => {
-  const a = worker(11, "Input stability", "review");
-  const b = worker(22, "Narrow screens");
-  const current = ticket([a, b], "running");
+test("concurrent Workers can be dispatched, resumed, steered, and stopped independently", () => {
+  const a = worker(11, "Input stability", "review", 1);
+  const b = worker(22, "Narrow screens", "running", 2);
+  const c = worker(33, "Protocol checks", "running", 3);
+  const current = ticket([a, b, c], "running", 33);
   assert.deepEqual(defaultTicketRecipient(), { kind: "router" });
   assert.equal(selectedTicketWorker(current.workers, { kind: "worker", conversationId: 11 }), a);
   assert.equal(selectedTicketWorker(current.workers, { kind: "worker", conversationId: 22 }), b);
   assert.equal(selectedTicketWorker(current.workers, { kind: "router" }), undefined);
   assert.equal(
-    selectedTicketWorker(current.workers, { kind: "worker", conversationId: 33 }),
+    selectedTicketWorker(current.workers, { kind: "worker", conversationId: 44 }),
     undefined,
   );
-  assert.equal(activeTicketWorker(current), b);
   assert.equal(stoppableTicketWorker(current, { kind: "worker", conversationId: 11 }), undefined);
   assert.equal(stoppableTicketWorker(current, { kind: "worker", conversationId: 22 }), b);
-  assert.equal(workerSendBlock(current, { kind: "new" }), "active");
-  assert.equal(workerSendBlock(current, { kind: "worker", conversationId: 11 }), "active");
+  assert.equal(stoppableTicketWorker(current, { kind: "worker", conversationId: 33 }), c);
+  assert.equal(workerSendBlock(current, { kind: "new" }), undefined);
+  assert.equal(workerSendBlock(current, { kind: "worker", conversationId: 11 }), undefined);
   assert.equal(workerSendBlock(current, { kind: "worker", conversationId: 22 }), undefined);
-  assert.equal(workerSendBlock(current, { kind: "worker", conversationId: 33 }), "missing");
+  assert.equal(workerSendBlock(current, { kind: "worker", conversationId: 33 }), undefined);
+  assert.equal(workerSendBlock(current, { kind: "worker", conversationId: 44 }), "missing");
+  assert.deepEqual(workerStopRequest(current, { kind: "worker", conversationId: 22 }), {
+    status: "stopped",
+    conversationId: 22,
+    run: 2,
+  });
 });
 
-test("a running summary with stale Worker details cannot stop or address the previous Worker", () => {
-  const old = worker(11, "First", "review");
+test("only missing or stopping targets and Ticket-wide stopping block sends", () => {
+  const stopping = worker(11, "Stopping", "stopping", 1);
+  const idle = worker(22, "Idle", "failed", 2);
+  const running = worker(33, "Running", "running", 3);
+  const current = ticket([stopping, idle, running], "running", 33);
+  assert.equal(workerSendBlock(current, { kind: "router" }), undefined);
+  assert.equal(workerSendBlock(current, { kind: "new" }), undefined);
+  assert.equal(workerSendBlock(current, { kind: "worker", conversationId: 11 }), "worker-stopping");
+  assert.equal(workerSendBlock(current, { kind: "worker", conversationId: 22 }), undefined);
+  assert.equal(workerSendBlock(current, { kind: "worker", conversationId: 33 }), undefined);
+  const wholeTicket = ticket([stopping, idle, running], "stopping", 33);
+  assert.equal(workerSendBlock(wholeTicket, { kind: "router" }), undefined);
+  assert.equal(workerSendBlock(wholeTicket, { kind: "new" }), "ticket-stopping");
+  assert.equal(
+    workerSendBlock(wholeTicket, { kind: "worker", conversationId: 22 }),
+    "ticket-stopping",
+  );
+  assert.equal(workerSendBlock(wholeTicket, { kind: "worker", conversationId: 44 }), "missing");
+  assert.deepEqual(ticketStopRequest(current), {
+    status: "stopped",
+    allWorkers: true,
+    expectedRevision: 7,
+  });
+  assert.equal(ticketStopRequest(wholeTicket), undefined);
+});
+
+test("finished and already stopping Workers cannot be stopped again", () => {
+  for (const status of ["stopping", "review", "blocked", "failed", "stopped"] as const) {
+    const current = ticket([worker(11, "Finished", status, 4)], "running");
+    const recipient = { kind: "worker", conversationId: 11 } as const;
+    assert.equal(stoppableTicketWorker(current, recipient), undefined);
+    assert.equal(workerStopRequest(current, recipient), undefined);
+    if (status !== "stopping") assert.equal(workerSendBlock(current, recipient), undefined);
+  }
+});
+
+test("a stale dispatch summary cannot retarget stops or serially gate idle Workers", () => {
+  const old = worker(11, "First", "review", 1);
   const stale = ticket([old], "running", 11);
-  assert.equal(stoppableTicketWorker(stale, { kind: "worker", conversationId: 11 }), undefined);
-  assert.equal(workerSendBlock(stale, { kind: "worker", conversationId: 11 }), "active");
-  assert.equal(workerSendBlock(stale, { kind: "new" }), "active");
+  const recipient = { kind: "worker", conversationId: 11 } as const;
+  assert.equal(stoppableTicketWorker(stale, recipient), undefined);
+  assert.equal(workerStopRequest(stale, recipient), undefined);
+  assert.equal(workerSendBlock(stale, recipient), undefined);
+  assert.equal(workerSendBlock(stale, { kind: "new" }), undefined);
+});
+
+test("progress and the latest report stay with their authoring Worker while others run", () => {
+  const a = { ...worker(11, "A", "review", 1), progress: "A progress" };
+  const b = { ...worker(22, "B", "running", 2), progress: "B progress" };
+  const current = {
+    ...ticket([a, b], "running", 22),
+    progress: "B summary",
+    report: {
+      text: "A report",
+      editedPaths: [],
+      entryRef: { conversationId: 11, entryId: 9 },
+      at: 10,
+    },
+  } as Ticket;
+  assert.equal(
+    selectedTicketProgress(current, { kind: "worker", conversationId: 11 }),
+    "A progress",
+  );
+  assert.equal(
+    selectedTicketProgress(current, { kind: "worker", conversationId: 22 }),
+    "B progress",
+  );
+  assert.equal(selectedTicketProgress(current, { kind: "worker", conversationId: 33 }), undefined);
+  assert.equal(selectedTicketProgress(current, { kind: "router" }), undefined);
+  assert.equal(ticketWorkerReport(current, 11)?.text, "A report");
+  assert.equal(ticketWorkerReport(current, 22), undefined);
+});
+
+test("whole Ticket stops carry the displayed revision and never reuse a Worker target", () => {
+  const current = ticket([worker(11, "A", "running", 1)], "running", 11);
+  assert.deepEqual(ticketStopRequest(current), {
+    status: "stopped",
+    allWorkers: true,
+    expectedRevision: 7,
+  });
+  assert.equal(ticketStopRequest({ ...current, revision: 8 })?.expectedRevision, 8);
+  assert.equal(ticketStopRequest({ ...current, status: "review" }), undefined);
+  assert.equal(
+    ticketStopRequest({ ...current, status: "review", activeTasks: 1 })?.allWorkers,
+    true,
+  );
+  assert.equal(ticketStopRequest({ ...current, status: "stopping", activeTasks: 1 }), undefined);
 });
 
 test("dispatch targets preserve continue identity and derive a new assignment from direct instructions", () => {

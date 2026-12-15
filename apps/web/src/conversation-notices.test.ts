@@ -104,6 +104,12 @@ test("ticket reports use structured identity, titles and paths rather than parsi
     )[0]?.body,
     "model_error (rate limited)",
   );
+  const stopped = ticketReports(
+    { ...report, status: "stopped" },
+    "Ticket tk-12345678 [stopped] Merge: env (Worker 4, run 2): stopped by the user from the board.",
+  )[0];
+  assert.equal(stopped?.body, "");
+  assert.deepEqual(stopped?.edited, report.editedPaths);
   assert.deepEqual(ticketReports(undefined, content), []);
 });
 

@@ -10,7 +10,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { api, type useAction } from "./api.ts";
-import { isClosedTicket, TICKET_STATUS_LABELS } from "./board.ts";
+import { canMarkTicketDone, isClosedTicket, TICKET_STATUS_LABELS } from "./board.ts";
 import { useI18n } from "./i18n.tsx";
 
 const statusIcons = {
@@ -44,7 +44,10 @@ export function TicketToggle({
 }) {
   const { t } = useI18n();
   const closed = isClosedTicket(ticket);
-  const label = t(closed ? "Ticket closed" : "Mark ticket done");
+  const available = canMarkTicketDone(ticket);
+  const label = t(
+    closed ? "Ticket closed" : available ? "Mark ticket done" : "Ticket has active work",
+  );
   const StatusIcon = statusIcons[ticket.status];
   return (
     <button
@@ -53,10 +56,13 @@ export function TicketToggle({
       data-status={ticket.status}
       aria-label={label}
       title={label}
-      disabled={action.busy || closed}
+      disabled={action.busy || closed || !available}
       onClick={() =>
         void action.run(async () => {
-          await api.updateTicket(projectId, ticket.id, { status: "done" });
+          await api.updateTicket(projectId, ticket.id, {
+            status: "done",
+            expectedRevision: ticket.revision,
+          });
         })
       }
     >

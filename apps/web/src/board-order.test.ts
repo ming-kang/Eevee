@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Ticket } from "@eevee/protocol";
-import { activeBoardWork } from "./board.ts";
+import { activeBoardWork, canMarkTicketDone } from "./board.ts";
 import {
   clearBoardOrder,
   loadBoardOrder,
@@ -102,6 +102,17 @@ test("active board work counts running/stopping tickets and opens the latest", (
   });
   assert.equal(activeBoardWork([review]), undefined);
   assert.equal(activeBoardWork([]), undefined);
+});
+
+test("completion is unavailable during Worker execution, stopping, or background services", () => {
+  assert.equal(canMarkTicketDone(ticket("review", 1, "review")), true);
+  assert.equal(canMarkTicketDone(ticket("blocked", 1, "blocked")), true);
+  assert.equal(canMarkTicketDone(ticket("failed", 1, "failed")), true);
+  assert.equal(canMarkTicketDone(ticket("running", 1, "running")), false);
+  assert.equal(canMarkTicketDone(ticket("stopping", 1, "stopping")), false);
+  assert.equal(canMarkTicketDone({ ...ticket("services", 1, "review"), activeTasks: 1 }), false);
+  assert.equal(canMarkTicketDone(ticket("done", 1, "done")), false);
+  assert.equal(canMarkTicketDone(ticket("stopped", 1, "stopped")), false);
 });
 
 test("keyboard move stays inside the pinned and unpinned zones", () => {

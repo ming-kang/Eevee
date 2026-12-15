@@ -44,7 +44,12 @@ const ticketLabel = (ticket: Ticket) => {
     ticket.activeTasks > 0
       ? ` | ${ticket.activeTasks} task${ticket.activeTasks === 1 ? "" : "s"} running`
       : "";
-  const run = ticket.run ? ` | Worker ${ticket.run.conversationId} · run ${ticket.run.n}` : "";
+  const run =
+    ticket.workers.length > 1
+      ? ` | ${ticket.workers.length} Workers`
+      : ticket.run
+        ? ` | Worker ${ticket.run.conversationId} · run ${ticket.run.n}`
+        : "";
   return `${ticket.id} | [${ticket.status}] ${singleLine(ticket.title)}${run}${todos}${tasks}`;
 };
 
@@ -52,23 +57,27 @@ export function formatTicketText(ticket: Ticket): string {
   const lines = [
     `${ticket.id} | [${ticket.status}] ${singleLine(ticket.title)} | profile=${ticket.profile ?? "default"}`,
   ];
-  if (ticket.run) lines.push(`Current run: ${ticket.run.n} · Worker ${ticket.run.conversationId}`);
   for (const worker of ticket.workers) {
     lines.push(
-      `Worker ${worker.conversationId} · run ${worker.n} [${worker.outcome ?? ticket.status}] ${singleLine(worker.assignment)}${worker.profile ? ` · ${worker.profile}` : ""}`,
+      `Worker ${worker.conversationId} · run ${worker.n} [${worker.status}] ${singleLine(worker.assignment)}${worker.profile ? ` · ${worker.profile}` : ""}`,
     );
+    if (ticket.workers.length > 1 && worker.progress) lines.push(`Progress: ${worker.progress}`);
+    if (worker.failure) {
+      lines.push(`Failure: ${worker.failure.reason}`);
+      if (worker.failure.detail) lines.push(worker.failure.detail);
+    }
   }
   const body = formatTicketBody(ticket);
   if (body) lines.push("", body);
-  if (ticket.run?.failure !== undefined) {
-    lines.push("", `Failure: ${ticket.run.failure.reason}`);
-    if (ticket.run.failure.detail) lines.push(ticket.run.failure.detail);
-  }
   if (ticket.activeTasks > 0 || ticket.failedTasks > 0) {
     lines.push("", `Background tasks: ${ticket.activeTasks} running, ${ticket.failedTasks} failed`);
   }
-  if (ticket.report !== undefined) {
-    lines.push("", "Report:", ticket.report.text || "(empty final reply)");
+  if (ticket.report && ticket.run) {
+    lines.push(
+      "",
+      `Report from Worker ${ticket.run.conversationId} · run ${ticket.run.n}:`,
+      ticket.report.text || "(empty final reply)",
+    );
     const edited = formatEditedPaths(ticket.report.editedPaths);
     if (edited !== "") lines.push("", edited);
   }
@@ -125,8 +134,17 @@ export function createRouterExtension(deps: RouterTicketDeps) {
     conversationId: opt(
       int({ minimum: 1, description: "Worker to stop with update status=stopped" }),
     ),
+    allWorkers: opt(
+      bool({
+        description:
+          "Set true with status=stopped to stop the entire Ticket, including all Workers and services, instead of selecting one Worker.",
+      }),
+    ),
     run: opt(
-      int({ minimum: 1, description: "read only: fetch the historical result of this run number" }),
+      int({
+        minimum: 1,
+        description: "Run number to read, or to stop together with its conversationId",
+      }),
     ),
     title: opt(str({ minLength: 1, description: "Ticket title (required when creating)" })),
     body: opt(str({ description: "Markdown specification" })),
@@ -148,7 +166,8 @@ export function createRouterExtension(deps: RouterTicketDeps) {
     ),
     status: opt(
       StringEnum(["stopped", "done"] as const, {
-        description: "Close the Ticket: stopped to halt its Worker, done to accept the work",
+        description:
+          "stopped requires conversationId and run, or allWorkers=true. done accepts idle work only",
       }),
     ),
     message: opt(
@@ -164,7 +183,7 @@ export function createRouterExtension(deps: RouterTicketDeps) {
     defineTool({
       name: "ticket",
       description:
-        'List, read or update Tickets. To send, specify target={kind:"new",assignment,profile?} for an independent Worker, or {kind:"continue",conversationId} for a particular Worker. Only one Worker can run on a Ticket at a time.',
+        'List, read or update Tickets. To send, specify target={kind:"new",assignment,profile?} for an independent Worker, or {kind:"continue",conversationId} for a particular Worker. Independent Workers may run in parallel on one Ticket.',
       parameters: ticketParameters,
       prepareArguments: (raw): Static<typeof ticketParameters> => {
         if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
@@ -192,8 +211,11 @@ export function createRouterExtension(deps: RouterTicketDeps) {
             return toolErrorResult(
               "conversationId is only valid for stopping. Use target to send.",
             );
-          if (args.run !== undefined && args.action !== "read")
-            return toolErrorResult("run is only valid with action='read'.");
+          const stopping = args.action === "update" && args.status === "stopped";
+          if (args.allWorkers !== undefined && (!stopping || !args.allWorkers))
+            return toolErrorResult("allWorkers must be true and is only valid for stopping.");
+          if (args.run !== undefined && args.action !== "read" && !stopping)
+            return toolErrorResult("run is only valid for reading or stopping a specific run.");
           switch (args.action) {
             case "list": {
               const tickets = await listTickets(api, context);
@@ -263,6 +285,8 @@ export function createRouterExtension(deps: RouterTicketDeps) {
                   ...(args.profile === undefined ? {} : { profile: args.profile || null }),
                   ...(args.status === undefined ? {} : { status: args.status }),
                   ...(args.conversationId !== undefined && { conversationId: args.conversationId }),
+                  ...(args.run !== undefined && { run: args.run }),
+                  ...(args.allWorkers && { allWorkers: true }),
                 },
                 context,
               );

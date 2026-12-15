@@ -92,21 +92,24 @@ function applyTicketEvent(ticket: TicketSummary, event: EeveeEvent): TicketSumma
     }
     case "ticket.status": {
       next = { ...next, status: event.data.to };
-      if (event.data.to === "running") {
+      if (
+        event.data.to === "running" &&
+        event.run !== undefined &&
+        event.run > (next.run?.n ?? 0)
+      ) {
         next = {
           ...withoutKey(next, "progress"),
           ...(event.data.progress && { progress: event.data.progress }),
-          run: { n: event.run ?? next.run?.n ?? 1 },
-          failedTasks: 0,
+          run: { n: event.run },
         };
       }
       break;
     }
     case "ticket.seen":
-    case "run.steered":
       next = { ...next, failedTasks: 0 };
       break;
     case "progress.set": {
+      if (event.data.workerOnly) break;
       const progress = progressSummary(event.data.text);
       next = progress === undefined ? withoutKey(next, "progress") : { ...next, progress };
       break;
@@ -132,7 +135,7 @@ function applyTicketEvent(ticket: TicketSummary, event: EeveeEvent): TicketSumma
       }
       break;
     case "run.ended":
-      if (event.data.outcome === "failed") {
+      if (event.data.outcome === "failed" && next.run?.n === event.run) {
         next = {
           ...next,
           run: {

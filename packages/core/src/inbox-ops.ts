@@ -23,7 +23,6 @@ import { ProjectError } from "./errors.ts";
 import { appendEvents, type EventDraft } from "./events.ts";
 import { admitNotice } from "./notice.ts";
 import { TicketResultsDoc } from "./ticket-results.ts";
-import { currentWorker } from "./ticket-workers.ts";
 
 export type InboxMutationHost = DocumentReader & {
   commit<T>(change: (tx: Tx) => T | Promise<T>, context: Context): Promise<T>;
@@ -172,7 +171,7 @@ export async function createInboxItem(
       const ticket = tickets.find((item) => item.id === ticketId);
       if (ticket === undefined)
         throw new ProjectError("ticket_not_found", `Unknown Ticket ${ticketId}.`);
-      const worker = currentWorker(ticket);
+      const worker = ticket.workers.length === 1 ? ticket.workers[0] : undefined;
       if (payload.kind === "review" && ticket.report && worker)
         payload = { ...payload, reportRun: worker.n };
     }
@@ -218,17 +217,13 @@ export async function invalidateTicketInboxInTx(
     const item = items[i];
     if (item === undefined || item.status !== "pending") continue;
     if (item.ticketId === ticketId) {
-      if (
-        options.conversationId !== undefined &&
-        item.payload.kind === "review" &&
-        item.payload.reportRun !== undefined
-      ) {
-        const { reportRun } = item.payload;
-        const history = await tx.doc(TicketResultsDoc, ticketId, null);
-        if (
-          history.results.find((r) => r.run === reportRun)?.conversationId !==
-          options.conversationId
-        ) {
+      if (options.conversationId !== undefined) {
+        const run = item.payload.kind === "review" ? item.payload.reportRun : undefined;
+        const result =
+          run === undefined
+            ? undefined
+            : (await tx.doc(TicketResultsDoc, ticketId, null)).results.find((r) => r.run === run);
+        if (result?.conversationId !== options.conversationId) {
           remaining.push(item.id);
           continue;
         }

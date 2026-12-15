@@ -204,7 +204,7 @@ test("Router today and ticket tools validate parameters and execute end-to-end",
     );
     const stopped = await project.tickets.update(createdTicketId, {
       status: "stopped",
-      conversationId: worker.conversationId,
+      allWorkers: true,
     });
     assert.equal(stopped.status, "stopped");
   } finally {

@@ -22,6 +22,13 @@ export function ticketReports(data: unknown, content: unknown): TicketReport[] {
       const editedAt = body.lastIndexOf("\n\nEdited (edit/write): ");
       if (editedAt !== -1) body = body.slice(0, editedAt);
     }
-    return { ticketId, run, status, title, body: body.trim(), edited: editedPaths };
+    return {
+      ticketId,
+      run,
+      status,
+      title,
+      body: status === "stopped" ? "" : body.trim(),
+      edited: editedPaths,
+    };
   });
 }

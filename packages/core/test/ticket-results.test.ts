@@ -221,7 +221,7 @@ test("a stopped run keeps only its own completed file operations, even without a
   assert.deepEqual((await project.tickets.result(id, 1)).editedPaths, ["first.ts"]);
   await project.tickets.send(id, { kind: "continue", conversationId }, "Write.");
   await waitFor(() => afterWrite, "second write");
-  await project.tickets.update(id, { status: "stopped", conversationId });
+  await project.tickets.update(id, { status: "stopped", conversationId, run: 2 });
   gate.resolve();
   await waitFor(() => isProjectQuiet(project), "interruption");
   const result = await project.tickets.result(id, 2);
@@ -230,7 +230,7 @@ test("a stopped run keeps only its own completed file operations, even without a
   assert.deepEqual(result.editedPaths, ["second.ts"]);
 });
 
-test("closing a queued run and accepting an active one record interruptions only once", async (t) => {
+test("accepting active work is refused and explicit stops record interruptions only once", async (t) => {
   const gate = Promise.withResolvers<void>();
   let active = false;
   const f = await openTestProject({
@@ -255,11 +255,15 @@ test("closing a queued run and accepting an active one record interruptions only
   await project.tickets.update(other.id, {
     status: "stopped",
     conversationId: other.conversationId,
+    run: other.run.n,
   });
-  await project.tickets.update(first.id, { status: "done" });
+  await assert.rejects(project.tickets.update(first.id, { status: "done" }), {
+    code: "ticket_busy",
+  });
+  await project.tickets.update(first.id, { status: "stopped", allWorkers: true });
   gate.resolve();
   await waitFor(() => isProjectQuiet(project), "both runs stopped");
-  assert.equal((await project.tickets.get(first.id)).status, "done");
+  assert.equal((await project.tickets.get(first.id)).status, "stopped");
   for (const { id } of [first, other]) {
     const results = await project.tickets.results(id);
     const { events } = await project.tickets.events(id);

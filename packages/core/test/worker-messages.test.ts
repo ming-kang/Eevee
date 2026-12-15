@@ -71,7 +71,7 @@ test("the first admitted Worker prompt uses the latest brief and preserves each 
       async () => (await p.tickets.events(id)).events.some((e) => e.type === "run.queued"),
       "queued",
     );
-    await p.tickets.update(id, { status: "stopped", conversationId });
+    await p.tickets.update(id, { status: "stopped", conversationId, run: first.run });
     const resumed = await p.tickets.send(id, { kind: "continue", conversationId }, "Only docs.");
     assert.equal(first.conversationId, resumed.conversationId);
     await p.router.send("add guidance");
@@ -251,7 +251,11 @@ test("a blank Worker message is rejected and a pending one is withdrawn when the
     const b = await startTicket(p, { title: "Ask", prompt: "Ask twice." });
     id = b.id;
     await waitFor(() => invalid && queued, "worker messages");
-    await p.tickets.update(id, { status: "stopped", conversationId: b.conversationId });
+    await p.tickets.update(id, {
+      status: "stopped",
+      conversationId: b.conversationId,
+      run: b.run.n,
+    });
     worker.resolve();
     chat.resolve();
     await waitFor(() => isProjectQuiet(p), "settled");

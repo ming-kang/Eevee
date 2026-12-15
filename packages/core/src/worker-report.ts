@@ -1,11 +1,11 @@
 import type { ConversationId, Tx } from "@earendil-works/pi-durable";
 import { pendingTasksInTx } from "@eevee/agent";
 import { clipText, type RunFailureSummary, type TicketTodo } from "@eevee/protocol";
-import type { StoredTicket, WorkerRunState } from "./docs.ts";
+import type { StoredTicket, StoredWorker, WorkerRunState } from "./docs.ts";
 import { appendEvents, ticketEvent } from "./events.ts";
 import { bumpRevision } from "./revision.ts";
 import { settleTicketRunInTx } from "./ticket-results.ts";
-import { currentWorker } from "./ticket-workers.ts";
+import { syncTicketActivity } from "./ticket-workers.ts";
 
 export const MAX_REPORT_CHARS = 4000;
 const MAX_EDITED_BYTES = 1024;
@@ -82,11 +82,11 @@ function classifyReply(input: ReplyEnd, outcome: WorkerRunState["outcome"]): Wor
 export async function finishWorkerRunInTx(
   tx: Tx,
   ticket: StoredTicket,
+  run: StoredWorker,
   state: WorkerRunState,
   end: WorkerEnd,
 ): Promise<void> {
-  const run = currentWorker(ticket);
-  if (!run || ticket.status !== "running") return;
+  if (run.status !== "running" && !(run.status === "stopping" && end.outcome === "stopped")) return;
   const active =
     (ticket.activeTasks ?? 0) > 0
       ? await pendingTasksInTx(tx, run.conversationId as ConversationId)
@@ -95,17 +95,20 @@ export async function finishWorkerRunInTx(
   for (const task of active) task.detached = true;
   const result = end.outcome === "reply" ? classifyReply(end, state.outcome) : end;
   const now = Date.now();
-  if ("text" in result) {
-    ticket.report = {
-      text: result.text,
-      editedPaths: [...(state.editedPaths ?? [])],
-      entryRef: { conversationId: run.conversationId, entryId: result.entryId },
-      at: now,
-    };
-  } else if (result.outcome === "failed") {
+  const report =
+    "text" in result
+      ? {
+          text: result.text,
+          editedPaths: [...(state.editedPaths ?? [])],
+          entryRef: { conversationId: run.conversationId, entryId: result.entryId },
+          at: now,
+        }
+      : undefined;
+  if (result.outcome === "failed") {
     run.failure = { ...result.failure };
   }
-  const events = await settleTicketRunInTx(tx, ticket, state, now, result.outcome);
+  const ended = await settleTicketRunInTx(tx, ticket, run, state, now, result.outcome, report);
+  const events = [...syncTicketActivity(ticket, run), ended];
   bumpRevision(ticket, now);
   await appendEvents(
     tx,

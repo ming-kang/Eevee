@@ -43,7 +43,7 @@ import {
   toTicket,
   withdrawTicketMessagesInTx,
 } from "./ticket-ops.ts";
-import { currentWorker, requireWorker } from "./ticket-workers.ts";
+import { latestDispatch, requireWorker } from "./ticket-workers.ts";
 import { queueWorkerInput, SPEC_CHANGED_NOTE, workerInput } from "./worker-input.ts";
 import type { WorkerLauncher, WorkerLaunchPlan } from "./worker-launcher.ts";
 
@@ -85,14 +85,10 @@ export async function submittedTicket(
 function checkTarget(ticket: StoredTicket, target: WorkerTarget) {
   const worker =
     target.kind === "continue" ? requireWorker(ticket, target.conversationId) : undefined;
-  if (
-    ticket.status === "stopping" ||
-    (ticket.status === "running" &&
-      (!worker || currentWorker(ticket)?.conversationId !== worker.conversationId))
-  )
+  if (ticket.status === "stopping" || worker?.status === "stopping")
     throw new ProjectError(
       "ticket_busy",
-      `Ticket ${ticket.id} is ${ticket.status}. Wait for its Worker to finish before switching.`,
+      "Wait for the stop to finish before dispatching more work.",
     );
   return worker;
 }
@@ -109,6 +105,7 @@ async function startWorker(
   await configure(tx, conversation.id, plan.agent);
   const worker = {
     n,
+    status: "running" as const,
     assignment,
     conversationId: conversation.id,
     cwd: plan.cwd,
@@ -176,9 +173,17 @@ export async function sendTicket(
       if (replay) return { ticket: toTicket(ticket), ...replay };
     }
     const now = Date.now();
-    const running = ticket.status === "running";
-    const next = (currentWorker(ticket)?.n ?? 0) + 1;
     let worker = checkTarget(ticket, target);
+    if (
+      (ticket.lastCloseRevision ?? 0) > before.revision ||
+      (existing?.status === "running" && (worker?.n !== existing.n || worker.status === "stopped"))
+    )
+      throw new ProjectError(
+        "ticket_busy",
+        "Work stopped while this message was being prepared. Confirm the target and send again.",
+      );
+    const running = worker?.status === "running";
+    const next = (latestDispatch(ticket)?.n ?? 0) + 1;
     if (!worker) {
       if (!plan || target.kind !== "new" || (!target.profile && ticket.profile !== before.profile))
         throw new ProjectError("ticket_busy", `Ticket ${id} changed; send again.`);
@@ -188,20 +193,21 @@ export async function sendTicket(
     const state = await tx.doc(WorkerRunDoc, conversationId);
     const events: TicketEventDraft[] = [];
     worker.updatedAt = now;
-    ticket.failedTasks = 0;
     delete state.outcome;
+    delete state.pendingSpecChange;
     if (!running) {
       state.minEntryId = existing ? ((await tx.latestEntryId(conversationId)) ?? 0) + 1 : 1;
       worker.n = next;
       worker.startedAt = now;
       delete worker.failure;
-      delete worker.outcome;
-      const progress = progressSummary(worker.progress);
+      worker.status = "running";
+      const progress = ticket.workers.length === 1 ? progressSummary(worker.progress) : undefined;
       events.push({
         type: "ticket.status",
         data: { from: ticket.status, to: "running", ...(progress && { progress }) },
       });
       ticket.status = "running";
+      delete ticket.wholeStopRequested;
       delete ticket.report;
     } else {
       events.push({ type: "run.steered", data: { preview: preview(content), by: options.by } });
@@ -236,7 +242,7 @@ export async function sendTicket(
     bumpRevision(ticket, now);
     await appendEvents(
       tx,
-      events.map((draft) => ticketEvent(ticket, draft, { revised: true })),
+      events.map((draft) => ticketEvent(ticket, { ...draft, worker }, { revised: true })),
     );
     if (options.by === "router" && typeof content === "string")
       await tx.appendEntry(RouterDispatchEntry, ROOT_CONVERSATION_ID, {

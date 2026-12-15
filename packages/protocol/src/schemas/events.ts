@@ -86,7 +86,10 @@ export const RunStartedEventSchema = event("run.started", {
   profile: opt(str()),
 });
 export const RunSteeredEventSchema = event("run.steered", { preview: str(), by: ActorSchema });
-export const ProgressSetEventSchema = event("progress.set", { text: str() });
+export const ProgressSetEventSchema = event("progress.set", {
+  text: str(),
+  workerOnly: opt(lit(true)),
+});
 export const TodoCheckedEventSchema = event("todo.checked", {
   todoId: str(),
   text: str(),

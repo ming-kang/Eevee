@@ -103,11 +103,7 @@ export function TicketComposer({
     <>
       {recipient.kind === "new" && (
         <p className="worker-new-hint">
-          {t(
-            block
-              ? "Finish or stop the active Worker before starting another."
-              : "The first instructions become this Worker's assignment.",
-          )}
+          {t("The first instructions become this Worker's assignment.")}
         </p>
       )}
       {block === "missing" && (
@@ -120,17 +116,15 @@ export function TicketComposer({
         input={input}
         view={view}
         fallbackModel={fallbackModel}
-        disabled={
-          inactive ||
-          block === "missing" ||
-          (recipient.kind !== "router" && ticket.status === "stopping")
-        }
+        disabled={inactive || block !== undefined}
         blockReason={
-          block === "active"
-            ? "Another Worker is active."
-            : block === "missing"
-              ? "Selected Worker is unavailable."
-              : undefined
+          block === "missing"
+            ? "Selected Worker is unavailable."
+            : block === "ticket-stopping"
+              ? "Ticket is stopping."
+              : block === "worker-stopping"
+                ? "Selected Worker is stopping."
+                : undefined
         }
         onSent={onSent}
         target={destination()}

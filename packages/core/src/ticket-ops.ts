@@ -1,7 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { Context } from "@earendil-works/chord/context";
 import {
-  type Conversation,
   type ConversationId,
   type DocumentReader,
   type Harness,
@@ -44,9 +43,10 @@ import {
 import { invalidateTicketInboxInTx } from "./inbox-ops.ts";
 import { admitNotice, invalidateTicketReportsInTx } from "./notice.ts";
 import { assertExpectedRevision, bumpRevision } from "./revision.ts";
-import { settleTicketRunInTx, TicketResultsDoc } from "./ticket-results.ts";
-import { currentWorker, findWorker, requireWorker, toWorker, workerRun } from "./ticket-workers.ts";
-import { SPEC_CHANGED_NOTE, workerInput } from "./worker-input.ts";
+import { TicketResultsDoc } from "./ticket-results.ts";
+import { closeTicketInTx } from "./ticket-stop.ts";
+import { findWorker, latestDispatch, toWorker, workerRun } from "./ticket-workers.ts";
+import { SPEC_CHANGED_NOTE } from "./worker-input.ts";
 
 type TicketHost = DocumentReader & {
   commit<T>(change: (tx: Tx) => T | Promise<T>, context: Context): Promise<T>;
@@ -77,7 +77,7 @@ export function ticketContent(
 }
 
 export function toTicket(stored: Readonly<StoredTicket>): Ticket {
-  const worker = currentWorker(stored);
+  const worker = latestDispatch(stored);
   return {
     id: stored.id,
     ...ticketContent(stored),
@@ -95,7 +95,7 @@ export function toTicket(stored: Readonly<StoredTicket>): Ticket {
         }),
     workers: stored.workers.map(toWorker),
     ...(worker && { run: workerRun(worker) }),
-    ...(worker?.progress && { progress: worker.progress }),
+    ...(stored.workers.length === 1 && worker?.progress && { progress: worker.progress }),
     activeTasks: stored.activeTasks,
     failedTasks: stored.failedTasks,
     createdAt: stored.createdAt,
@@ -334,24 +334,9 @@ export async function updateTicket(
   context: Context,
   options: TicketUpdateOptions = { by: "user" },
 ): Promise<Ticket> {
-  const before = await readStoredTicket(harness, ticketId, context);
-  const current = currentWorker(before);
-  const handle =
-    current && (await harness.conversation(current.conversationId as ConversationId, context));
   const stored = await harness.commit(async (tx) => {
     const ticket = await requireTicketInTx(tx, ticketId);
     assertExpectedRevision(`Ticket ${ticket.id}`, ticket, input.expectedRevision);
-    if (input.status === "stopped") {
-      if (input.conversationId === undefined)
-        throw new ProjectError("invalid_message", "Select the Worker to stop.");
-      const target = requireWorker(ticket, input.conversationId);
-      if (currentWorker(ticket)?.conversationId !== target.conversationId)
-        throw new ProjectError("ticket_busy", "This Worker is not the current run.");
-    } else if (input.conversationId !== undefined)
-      throw new ProjectError(
-        "invalid_message",
-        "conversationId is only valid for stopping a Worker.",
-      );
     const now = Date.now();
     const fields: TicketEditedField[] = [];
     const checks: TicketTodo[] = [];
@@ -388,14 +373,11 @@ export async function updateTicket(
     }
     const specChanged = checks.length > 0 || fields.some((field) => field !== "profile");
     if (specChanged) ticket.specVersion += 1;
-    if (specChanged && ticket.status === "running" && !input.status) {
-      await notifySpecChangeInTx(tx, ticket, handle);
+    const statusEvents = await closeTicketInTx(tx, ticket, input, options.by, now);
+    if (specChanged && ticket.status === "running") {
+      await queueSpecChangesInTx(tx, ticket);
     }
-    const statusEvents =
-      input.status === undefined
-        ? []
-        : await closeTicketInTx(tx, ticket, input.status, options.by, now);
-    if (input.status !== undefined)
+    if (statusEvents.length)
       await withdrawTicketMessagesInTx(
         tx,
         ticket.id,
@@ -406,6 +388,8 @@ export async function updateTicket(
       return detachTicket(ticket);
     }
     bumpRevision(ticket, now);
+    if (statusEvents.length && input.conversationId === undefined)
+      ticket.lastCloseRevision = ticket.revision;
     const edited: TicketEventDraft[] =
       fields.length === 0
         ? []
@@ -441,47 +425,13 @@ export async function updateTicket(
   return toTicket(stored);
 }
 
-async function notifySpecChangeInTx(
-  tx: Tx,
-  ticket: StoredTicket,
-  conversation: Conversation | undefined,
-): Promise<void> {
-  if (!conversation || conversation.id !== currentWorker(ticket)?.conversationId) return;
-  const run = await tx.doc(WorkerRunDoc, conversation.id);
-  if (run.pendingPrompt !== undefined) return;
-  const live = await tx.doc(LiveDoc, conversation.id);
-  if (live.run === undefined) return;
-  await conversation.admit(tx, workerInput({ from: "router", content: SPEC_CHANGED_NOTE }));
-}
-
-async function closeTicketInTx(
-  tx: Tx,
-  ticket: StoredTicket,
-  status: "stopped" | "done",
-  by: TicketCloser,
-  now: number,
-): Promise<TicketEventDraft[]> {
-  const worker = currentWorker(ticket);
-  const from = ticket.status;
-  if (from === "running" || from === "stopping") {
-    if (!worker) throw new ProjectError("invalid_action", "Active Ticket has no Worker.");
-    const run = await tx.doc(WorkerRunDoc, worker.conversationId as ConversationId);
-    if (run.pendingPrompt !== undefined) {
-      delete run.pendingPrompt;
-      delete run.queueSeq;
-      delete run.queuedNoticed;
-      return settleTicketRunInTx(tx, ticket, run, now, status, by);
-    }
-    run.stopBy = by;
-    run.closeAs = status;
-    if (from === "stopping") return [];
-    ticket.status = "stopping";
-    worker.updatedAt = now;
-    return [{ type: "ticket.status", data: { from, to: "stopping" } }];
+async function queueSpecChangesInTx(tx: Tx, ticket: StoredTicket): Promise<void> {
+  for (const worker of ticket.workers) {
+    if (worker.status !== "running") continue;
+    const id = worker.conversationId as ConversationId;
+    const run = await tx.doc(WorkerRunDoc, id);
+    if (!run.pendingPrompt && (await tx.doc(LiveDoc, id)).run) run.pendingSpecChange = true;
   }
-  if (from === status) return [];
-  ticket.status = status;
-  return [{ type: "ticket.status", data: { from, to: status } }];
 }
 
 export function deleteTicket(
@@ -534,10 +484,7 @@ async function requireWorkerTicketInTx(tx: Tx, conversationId: number) {
   const owner = findWorker(tickets, conversationId);
   if (!owner)
     throw new ProjectError("not_ticket_worker", "This conversation is not bound to a Ticket.");
-  if (
-    owner.ticket.status !== "running" ||
-    currentWorker(owner.ticket)?.conversationId !== conversationId
-  )
+  if (owner.worker.status !== "running")
     throw new ProjectError("ticket_busy", "This Worker is no longer running.");
   return owner;
 }
@@ -551,6 +498,7 @@ export function workerReadTicket(
     const { ticket, worker } = await requireWorkerTicketInTx(tx, conversationId);
     const run = await tx.doc(WorkerRunDoc, conversationId as ConversationId);
     run.specVersionRead = ticket.specVersion;
+    delete run.pendingSpecChange;
     return ticketContent(ticket, worker);
   }, context);
 }
@@ -594,7 +542,13 @@ export function workerUpdateTicket(
       const progress = input.progress.trim();
       if (progress === "") delete worker.progress;
       else worker.progress = progress;
-      events.push({ type: "progress.set", data: { text: progressSummary(progress) ?? "" } });
+      events.push({
+        type: "progress.set",
+        data: {
+          text: progressSummary(progress) ?? "",
+          ...(ticket.workers.length > 1 && { workerOnly: true }),
+        },
+      });
     }
     if (input.outcome !== undefined) {
       const run = await tx.doc(WorkerRunDoc, conversationId as ConversationId);
@@ -604,7 +558,7 @@ export function workerUpdateTicket(
       bumpRevision(ticket);
       await appendEvents(
         tx,
-        events.map((draft) => ticketEvent(ticket, draft, { revised: true })),
+        events.map((draft) => ticketEvent(ticket, { ...draft, worker }, { revised: true })),
       );
     }
     return ticketContent(ticket, worker);

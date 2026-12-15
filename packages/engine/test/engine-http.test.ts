@@ -628,7 +628,7 @@ test("failed and stopped Tickets resume their run transcript, and failure reache
           /first attempt/,
         );
 
-        await client.sendTicket(projectId, worker.id, {
+        const interrupted = await client.sendTicket(projectId, worker.id, {
           content: "interrupt me",
           target: { kind: "continue", conversationId: worker.run.conversationId },
         });
@@ -638,6 +638,7 @@ test("failed and stopped Tickets resume their run transcript, and failure reache
             await client.updateTicket(projectId, worker.id, {
               status: "stopped",
               conversationId: worker.run.conversationId,
+              run: interrupted.run,
             })
           ).ticket.status,
           "stopping",
@@ -645,6 +646,10 @@ test("failed and stopped Tickets resume their run transcript, and failure reache
         await waitFor(
           async () => (await client.getTicket(projectId, worker.id)).ticket.status === "stopped",
           "Ticket stopped",
+        );
+        assert.equal(
+          (await client.getTicket(projectId, worker.id)).ticket.workers[0]?.status,
+          "stopped",
         );
         const afterStop = await client.sendTicket(projectId, worker.id, {
           content: "after stop",

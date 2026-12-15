@@ -41,7 +41,7 @@ export async function routerOpening(reader: DocumentReader, context: Context): P
       lines.push(`- ${ticket.id} (${ticket.status}) ${clip(ticket.title)}`);
       for (const worker of ticket.workers)
         lines.push(
-          `  Worker ${worker.conversationId} (run ${worker.n}): ${clip(worker.assignment)}`,
+          `  Worker ${worker.conversationId} (run ${worker.n}, ${worker.status}): ${clip(worker.assignment)}`,
         );
     }
   }
